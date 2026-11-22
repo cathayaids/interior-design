@@ -14,7 +14,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createRenderScheduler } from './render-scheduler.js';
 import { buildScene, loadAssets } from './scene.js';
 
-import { ROOM as DEFAULT_ROOM } from './layout.js';
+import { roomLayout, ROOM as DEFAULT_ROOM } from './layout.js';
 // Camera set-ups for the default room; scaled with the room so a bigger room still fits the frame.
 const TARGET = [-0.35, 0.85, -0.2];
 export const VIEWS = { A: [5.9, 3.6, 6.2], B: [1.2, 2.2, 8.2], C: [7.8, 4.8, 2.4] };
@@ -36,12 +36,21 @@ const loadHDRI = () => (hdri ??= new EXRLoader().loadAsync(new URL('../assets/en
 export const preload = (look) => { loadAssets(look).catch(() => {}); loadHDRI().catch(() => {}); };
 
 const DEFAULT_ZOOM_INDEX = 1;
+const DAYLIGHT = {
+  morning: {color:'#ffe1b2', sun:2.6, sky:0.55, env:0.48, x:-0.4, y:0.75},
+  noon: {color:'#fff0d6', sun:3.2, sky:0.65, env:0.55, x:0.3, y:1.2},
+  evening: {color:'#ffab6c', sun:1.8, sky:0.45, env:0.36, x:1.5, y:0.55},
+  night: {color:'#9eb8ee', sun:0.13, sky:0.24, env:0.13, x:0.55, y:0.9},
+};
 
-export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, onContextLost, initialZoomIndex = DEFAULT_ZOOM_INDEX) {
+export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, onContextLost, initialZoomIndex = DEFAULT_ZOOM_INDEX, experience = null) {
   const reference = Boolean(size.reference);
+  const walking = experience?.mode === 'walk';
+  let lightTime = experience?.time ?? 'noon';
+  let lightsOn = experience?.lightsOn ?? false;
   const scaleOf = (sz) => Math.max(sz.w / DEFAULT_ROOM.w, sz.d / DEFAULT_ROOM.d, sz.h / DEFAULT_ROOM.h, 0.7);
   let f = scaleOf(size), gen = 0;
-  const viewPos = (v) => new T.Vector3(...VIEWS[v]).multiplyScalar(f);
+  const viewPos = (v) => new T.Vector3(...VIEWS[v]).multiplyScalar(f * (experience ? 1.1 : 1));
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   const gl = renderer.getContext();
   const adapter = reference && gl.getExtension('WEBGL_debug_renderer_info');
@@ -65,7 +74,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const camera = new T.PerspectiveCamera(32, 1, 0.1, 60 * f);
   const zoomSteps = [0.8, 1, 1.25, 1.5];
   let zoomIndex = T.MathUtils.clamp(initialZoomIndex, 0, zoomSteps.length - 1);
-  camera.zoom = zoomSteps[zoomIndex];
+  camera.zoom = walking ? 1 : zoomSteps[zoomIndex];
   camera.updateProjectionMatrix();
   camera.position.copy(viewPos(view));
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -73,6 +82,43 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   Object.assign(controls, { enableDamping: false, enablePan: false, enableZoom: false, rotateSpeed: 0.6,
     minAzimuthAngle: 0.06, maxAzimuthAngle: 1.42, minPolarAngle: 0.8, maxPolarAngle: 1.45 });
   controls.update();
+  controls.enabled = !walking;
+  renderer.domElement.tabIndex = experience ? 0 : -1;
+  renderer.domElement.setAttribute('aria-label', walking ? '第一人稱空間，使用 WASD 移動' : '3D 空間');
+  const forward = new T.Vector3();
+  const right = new T.Vector3();
+  let yaw = 0, pitch = -0.1;
+  const orient = () => {
+    forward.set(Math.sin(yaw), 0, -Math.cos(yaw));
+    right.set(-forward.z, 0, forward.x);
+    camera.lookAt(camera.position.clone().addScaledVector(forward, Math.cos(pitch)).add(new T.Vector3(0, Math.sin(pitch), 0)));
+    experience?.onPose?.(camera.position.x, camera.position.z, T.MathUtils.radToDeg(yaw));
+  };
+  const geometry = walking ? roomLayout(size) : null;
+  const footprints = geometry ? [
+    geometry.layout.sofa, geometry.layout.table, geometry.layout.chair, geometry.layout.bed, geometry.layout.sideboard,
+    geometry.layout.nightA, geometry.layout.nightB,
+    ...(geometry.layout.fixtures ?? []).filter(piece => piece.t !== 'upper'),
+    ...(!geometry.layout.noCabinet ? [{
+      x:(geometry.cabinet.x0 + geometry.cabinet.x1) / 2, z:-size.d / 2 + geometry.cabinet.depth / 2,
+      sx:geometry.cabinet.x1 - geometry.cabinet.x0, sz:geometry.cabinet.depth,
+    }] : []),
+  ].filter(Boolean) : [];
+  const clear = (x, z) => Math.abs(x) <= size.w / 2 - 0.18 && Math.abs(z) <= size.d / 2 - 0.18
+    && !footprints.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + 0.08 && Math.abs(z - piece.z) < piece.sz / 2 + 0.08);
+  if (walking) {
+    const depths = [0.43, 0.35, 0.22, 0.08, -0.08, -0.22, -0.35, -0.43];
+    const widths = geometry.layout.sofa ? [0.28, 0.16, 0, 0.4, -0.16, -0.36] : [0, 0.18, -0.18, 0.36, -0.36];
+    const start = depths.flatMap(z => widths.map(x => [x * size.w, z * size.d]))
+      .find(([x, z]) => clear(x, z)) ?? [0, 0];
+    const eye = Math.min(1.6, size.h - 0.35);
+    const subjectX = geometry.layout.sofa ? -size.w * 0.21 : 0;
+    const subjectZ = -size.d * 0.19;
+    yaw = Math.atan2(subjectX - start[0], start[1] - subjectZ);
+    pitch = Math.atan2(1.16 - eye, Math.max(1, Math.hypot(subjectX - start[0], subjectZ - start[1])));
+    camera.position.set(start[0], eye, start[1]);
+    orient();
+  }
 
   // Run the cutaway directly so switching rooms stays responsive, even in software WebGL.
   let composer, renderPass, ao;
@@ -101,12 +147,97 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   controls.addEventListener('change', scheduler.request);
   controls.addEventListener('end', scheduler.end);
 
+  const paintLight = () => {
+    if (!room || !experience) return;
+    const preset = DAYLIGHT[lightTime];
+    const sun = room.sun;
+    sun.color.set(preset.color);
+    sun.intensity = size.windowType === '無窗' ? 0 : preset.sun;
+    const scale = 1 + Math.max(size.w, size.d) / 8;
+    sun.position.set(sun.target.position.x + preset.x * 4 * scale, preset.y * 4 * scale, sun.target.position.z - 8 * scale);
+    room.scene.environmentIntensity = preset.env;
+    if (room.windowGlow) {
+      room.windowGlow.color.set(lightTime === 'night' ? '#536074' : preset.color).lerp(new T.Color('#fff'), lightTime === 'night' ? 0.12 : 0.72);
+      room.windowGlow.emissive.copy(room.windowGlow.color);
+      room.windowGlow.emissiveIntensity = lightTime === 'night' ? 0.08 : lightTime === 'evening' ? 0.64 : 0.98;
+    }
+    for (const object of room.scene.children) {
+      if (object.isHemisphereLight) object.intensity = preset.sky;
+      if (object.isPointLight) {
+        object.userData.installedIntensity ??= object.intensity;
+        object.intensity = lightsOn ? object.userData.installedIntensity * 3 : 0;
+      }
+    }
+    renderer.shadowMap.needsUpdate = true;
+    scheduler.request();
+  };
+
+  const moveToward = (x, z) => {
+    const dx = x - camera.position.x;
+    const dz = z - camera.position.z;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.08));
+    for (let n = 0; n < steps; n++) {
+      const nextX = camera.position.x + dx / steps;
+      const nextZ = camera.position.z + dz / steps;
+      if (!clear(nextX, nextZ)) break;
+      camera.position.x = nextX;
+      camera.position.z = nextZ;
+    }
+    orient();
+    scheduler.request();
+  };
+  const walk = (direction) => {
+    if (!walking) return;
+    const vector = {forward, back:forward.clone().negate(), left:right.clone().negate(), right}[direction];
+    if (vector) moveToward(camera.position.x + vector.x * 0.28, camera.position.z + vector.z * 0.28);
+  };
+  const canvas = renderer.domElement;
+  if (walking) {
+    let pointer;
+    canvas.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      canvas.focus({preventScroll:true});
+      canvas.setPointerCapture(event.pointerId);
+      pointer = {x:event.clientX, y:event.clientY, moved:false};
+    });
+    canvas.addEventListener('pointermove', event => {
+      if (!pointer || !event.isPrimary) return;
+      const dx = event.clientX - pointer.x;
+      const dy = event.clientY - pointer.y;
+      if (!pointer.moved && Math.hypot(dx, dy) < 4) return;
+      pointer = {x:event.clientX, y:event.clientY, moved:true};
+      yaw += dx * 0.006;
+      pitch = T.MathUtils.clamp(pitch + dy * 0.006, -1.35, 1.35);
+      orient();
+      scheduler.request();
+    });
+    canvas.addEventListener('pointerup', event => {
+      if (!event.isPrimary) return;
+      if (pointer && !pointer.moved) {
+        const rect = canvas.getBoundingClientRect();
+        const ray = new T.Raycaster();
+        ray.setFromCamera(new T.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2), camera);
+        const hit = ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), new T.Vector3());
+        if (hit && clear(hit.x, hit.z)) moveToward(hit.x, hit.z);
+      }
+      pointer = undefined;
+    });
+    canvas.addEventListener('pointercancel', () => { pointer = undefined; });
+    canvas.addEventListener('keydown', event => {
+      const direction = {w:'forward', s:'back', a:'left', d:'right', ArrowUp:'forward', ArrowDown:'back', ArrowLeft:'left', ArrowRight:'right'}[event.key.length === 1 ? event.key.toLowerCase() : event.key];
+      if (direction && !event.altKey && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        walk(direction);
+      }
+    });
+  }
+
   // First frame right away with the hand-built room; swap in the scanned furniture when it has arrived
   // (usually already cached, because the swipe screen preloads it).
   const show = (assets, final = true) => {
     if (disposed) return;
     room?.dispose();
-    room = buildScene(look, { assets, size });
+    room = buildScene(look, { assets, size, closed:walking, softDaylight:walking && size.space === '客廳' });
     if (lite || reference) room.sun.shadow.mapSize.set(1024, 1024);
     room.scene.environmentIntensity = 0.55;
     room.scene.environment = env;
@@ -115,6 +246,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       ao.scene = room.scene;
     }
     renderer.shadowMap.needsUpdate = true;
+    paintLight();
     if (final) { ready = true; container.dataset.ready = 'true'; }
     scheduler.request();
   };
@@ -146,6 +278,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     camera.aspect = w / h;
     // keep the whole room in frame on tall, narrow screens
     camera.fov = Math.min(62, (2 * Math.atan(Math.tan(T.MathUtils.degToRad(16)) * Math.max(1, 1.3 / camera.aspect)) * 180) / Math.PI);
+    if (walking) camera.fov = camera.aspect < 0.8 ? 92 : 61;
     camera.updateProjectionMatrix();
     scheduler.request();
   });
@@ -179,6 +312,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     scheduler.request();
   }
   return {
+    walk,
+    setLighting(time, on) { lightTime = time; lightsOn = on; paintLight(); },
     zoomBy(delta) {
       if (delta) setZoomIndex(zoomIndex + delta);
       return { index: zoomIndex, atMin: zoomIndex === 0, atMax: zoomIndex === zoomSteps.length - 1 };

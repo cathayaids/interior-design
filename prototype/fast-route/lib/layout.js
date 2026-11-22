@@ -53,12 +53,12 @@ export function roomSize(cond, ping) {
  * 餐廳／書房／廚房／衛浴 put their own pieces in `fixtures` (axis-aligned boxes: t = dtable, dchair, desk, counter, upper, fridge, vanity, toilet, shower),
  * name the main piece as `anchor`, and may set noCabinet / noCurtain; rug is null where a rug makes no sense.
  */
-export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, windowType, removed = [], positions = {} }) {
+export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, removed = [], positions = {} }) {
   const L = -w / 2, R = w / 2, B = -d / 2, F = d / 2;
   const cabinet = { x0: L, x1: L + Math.min(1.75, w * 0.36), depth: 0.42 };
   const x1 = R - 0.45, x0 = Math.max(cabinet.x1 + 0.3, x1 - Math.min(8, 2.4 * Math.max(1, w / ROOM.w)));
   const head = Math.min(2.55 + (h - ROOM.h) * 0.8, h - 0.25);
-  const window = { x0, x1, y0: windowType === '半窗' ? 0.95 : windowType ? 0 : 0.45, y1: head, passage: windowType === '開放通道' };
+  const window = windowType === '無窗' ? {x0:0, x1:0, y0:0, y1:h, none:true} : { x0, x1, y0: windowType === '半窗' ? 0.95 : windowType ? 0 : 0.45, y1: head, passage: windowType === '開放通道' };
   const sofaLen = Math.max(1.5, Math.min(2.3, d - 0.5));  // two-seater when the room is short
   const sz = d >= 3.4 ? 0.06 * d : 0.15;                  // seating group sits a little forward of centre
   const sofa = { x: L + 0.48, z: Math.min(sz, F - sofaLen / 2 - 0.1), sx: 0.96, sz: sofaLen };
@@ -77,6 +77,20 @@ export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, win
       .filter((c) => c.z - 0.23 >= B + cabinet.depth + 0.05 && c.z + 0.23 <= F - 0.02);
     return { room: { w, d, h }, window, cabinet, layout: { ...empty, sideboard, plant: plantAt(null), pendant: { x: tx, z: tz }, anchor, fixtures: [anchor, ...seats],
       rug: { x: tx, z: tz, sx: Math.min(tw + 0.9, w - 0.3), sz: Math.min(td + 1.5, d - 0.5) } } };
+  }
+  if (space === '儲藏室' || space === '自訂空間') {
+    return { room: { w, d, h }, window, cabinet, layout: { ...empty,
+      noCabinet: space === '自訂空間', noCurtain: true, pendant: { x: 0, z: 0 },
+    } };
+  }
+  if (space === '書房' && deskByWindow && !window.none && !window.passage) {
+    const deskWidth = Math.min(2.2, w - 0.5);
+    const dx = clamp((x0 + x1) / 2, L + deskWidth / 2 + 0.15, R - deskWidth / 2 - 0.15);
+    const dz = B + 0.43;
+    const anchor = box('desk', dx, dz, deskWidth, 0.64, {ry:-Math.PI / 2});
+    const seat = box('dchair', dx, dz + 0.68, 0.46, 0.44, {ry:Math.PI});
+    return {room:{w,d,h},window,cabinet,layout:{...empty, noCabinet:true, noCurtain:true,
+      pendant:{x:dx,z:0},anchor,fixtures:[anchor,seat]}};
   }
   if (space === '書房') {
     // 書桌靠左牆、人面向牆；後牆的高櫃是書櫃；房間夠大再放一張閱讀椅
