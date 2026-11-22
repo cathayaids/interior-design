@@ -716,6 +716,23 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await context.close();
 }
 
+for (const viewport of [{width:320,height:720}, {width:768,height:1024}, {width:1920,height:1080}]) {
+  const page = await browser.newPage({viewport, reducedMotion:'reduce'});
+  try {
+    for (const route of ['entry', 'idea', 'refine', 'space', 'result', 'pricing']) {
+      await page.goto(base + '#' + route + '?project=oak');
+      await page.locator('body[data-page="' + route + '"]').waitFor();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(overflow <= 1, route + ' 有水平捲動 ' + overflow + 'px');
+    }
+    console.log(viewport.width + ' px：六個新版頁面沒有水平溢位 通過');
+  } catch (error) {
+    failures.push(viewport.width + ' px：' + error.message);
+  } finally {
+    await page.close();
+  }
+}
+
 await browser.close();
 if (failures.length) {
   console.error('\n' + failures.length + ' 項失敗：\n' + failures.join('\n'));

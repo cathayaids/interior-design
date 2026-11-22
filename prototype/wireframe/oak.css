@@ -1525,3 +1525,8 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .furniture-sketch summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
 .furniture-sketch canvas{display:block;width:100%;height:auto;border:1px solid var(--line);background:var(--paper);touch-action:none}
 .furniture-sketch button{margin-top:6px;min-height:44px}
+@media(max-width:360px){
+  .workspace .site-header{gap:4px;padding-inline:8px 4px}
+  .phase-compact{gap:2px}
+  .phase-compact a{padding-inline:2px;font-size:10px}
+}
