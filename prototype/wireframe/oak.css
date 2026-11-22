@@ -1716,6 +1716,7 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 }
 
 /* Keep the walkthrough controls at the edges of the scene. */
+html:has(.focused-result) {scrollbar-gutter:auto}
 .focus-lighting {position:relative;pointer-events:auto}
 .focus-lighting>summary {display:none}
 @media(max-width:720px) {

@@ -110,9 +110,10 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     const {start:entryStart, end:entryEnd} = roomEntry(size.d, size.openKitchen);
     const depths = [0.43, 0.35, 0.22, 0.08, -0.08, -0.22, -0.35, -0.43];
     const widths = [0.4, 0.32, 0.18, 0, -0.18, -0.36, -0.43];
-    const targetX = geometry.window.none ? 0 : (geometry.window.x0 + geometry.window.x1) / 2;
-    const targetZ = -size.d / 2;
-    const candidates = [[size.w / 2 - 0.35, (entryStart + entryEnd) / 2],
+    const windowCenter = (geometry.window.x0 + geometry.window.x1) / 2;
+    const targetX = geometry.layout.sofa ? windowCenter * 0.27 - size.w * 0.17 : windowCenter * 0.65;
+    const targetZ = -size.d * 0.43;
+    const candidates = [[size.w / 2 - Math.min(0.72, size.w * 0.18), (entryStart + entryEnd) / 2],
       ...depths.flatMap(z => widths.map(x => [x * size.w, z * size.d]))];
     let start, bestClearance = -1;
     for (const [x, z] of candidates) {
@@ -134,7 +135,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     start ??= [0, 0];
     const eye = Math.min(1.6, size.h - 0.35);
     yaw = Math.atan2(targetX - start[0], start[1] - targetZ);
-    pitch = Math.atan2(1.18 - eye, Math.max(1, Math.hypot(targetX - start[0], targetZ - start[1])));
+    pitch = Math.atan2(0.88 - eye, Math.max(1, Math.hypot(targetX - start[0], targetZ - start[1])));
     camera.position.set(start[0], eye, start[1]);
     orient();
   }
