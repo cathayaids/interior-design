@@ -74,7 +74,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const camera = new T.PerspectiveCamera(32, 1, 0.1, 60 * f);
   const zoomSteps = [0.8, 1, 1.25, 1.5];
   let zoomIndex = T.MathUtils.clamp(initialZoomIndex, 0, zoomSteps.length - 1);
-  camera.zoom = zoomSteps[zoomIndex];
+  camera.zoom = walking ? 1 : zoomSteps[zoomIndex];
   camera.updateProjectionMatrix();
   camera.position.copy(viewPos(view));
   const controls = new OrbitControls(camera, renderer.domElement);
