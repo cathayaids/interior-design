@@ -2035,9 +2035,14 @@ function focusedResultPage() {
   }, {passive:false});
 
   const canEstimate = space.room !== null;
-  const costs = canEstimate ? roomCostItems(space.room, draft.changes, {
-    ...draft, roomSizes:new Map([[space.room,size]]), source:null,
-  }) : [];
+  const geometry = roomLayout(size);
+  const useLegacyLivingEstimate = space.kind === '客廳' && !geometry.window.none;
+  const costs = !canEstimate ? [] : useLegacyLivingEstimate
+    ? roomCostItems(0, draft.changes, {...draft, roomSizes:new Map([[0,size]]), source:null})
+    : designEstimate({space:space.kind, ping:Math.round(size.w * size.d / 3.3058 * 10) / 10, age:houseAge()}, look).items
+      .filter(item => !(item.key === 'cabinet' && space.kind === '書房' && geometry.layout.noCabinet)
+        && !(item.key === 'curtain' && (geometry.layout.noCurtain || geometry.window.none)))
+      .map(({name,basis,low,high}) => ({name,basis,values:[Math.round(low),Math.round(high)]}));
   const detail = el('details', {class:'focus-result-info'},
     el('summary', {}, canEstimate ? '初估 ' + price(sumCosts(costs)) + ' · 設計資訊' : '設計資訊'),
     el('div', {class:'focus-info-panel'},

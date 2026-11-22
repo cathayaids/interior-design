@@ -50,7 +50,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   let lightsOn = experience?.lightsOn ?? false;
   const scaleOf = (sz) => Math.max(sz.w / DEFAULT_ROOM.w, sz.d / DEFAULT_ROOM.d, sz.h / DEFAULT_ROOM.h, 0.7);
   let f = scaleOf(size), gen = 0;
-  const viewPos = (v) => new T.Vector3(...VIEWS[v]).multiplyScalar(f);
+  const viewPos = (v) => new T.Vector3(...VIEWS[v]).multiplyScalar(f * (experience ? 1.1 : 1));
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   const gl = renderer.getContext();
   const adapter = reference && gl.getExtension('WEBGL_debug_renderer_info');
