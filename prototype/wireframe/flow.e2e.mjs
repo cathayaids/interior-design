@@ -166,7 +166,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.focus-result-info summary').click();
     await main.getByText('查看示意報價明細').click();
     await main.getByText(/書桌、布面工作椅/).waitFor();
-    assert.equal(await main.getByText(/床架|床頭燈/).count(), 0);
+    assert.equal(await main.getByText(/床架|床頭燈|地毯/).count(), 0);
     await main.locator('.focus-result-info summary').click();
     const plan = main.getByRole('img', {name:'辦公室平面配置・4600 × 3800 × 2650 mm'});
     await plan.waitFor();
