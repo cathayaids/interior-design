@@ -2088,6 +2088,7 @@ function focusedSpacePage() {
     roomControls, form, wholePlanInput());
 }
 
+let walkthroughHintShown = false;
 const LIGHT_TIMES = [['morning','早上'],['noon','中午'],['evening','傍晚'],['night','夜晚']];
 
 function focusedResultPage() {
@@ -2146,6 +2147,7 @@ function focusedResultPage() {
     queueMicrotask(mount);
   }
 
+  const walking = mode === 'walk';
   const timeBar = el('div', {class:'focus-time','aria-label':'光影',role:'group'});
   const timeOfDay = el('input', {type:'range',min:0,max:3,step:1,value:LIGHT_TIMES.findIndex(([key]) => key === draft.daylight),
     'aria-label':'光影時間','aria-valuetext':LIGHT_TIMES.find(([key]) => key === draft.daylight)[1],
@@ -2155,24 +2157,85 @@ function focusedResultPage() {
     draft.daylight = key;
     timeOfDay.value = index;
     timeOfDay.setAttribute('aria-valuetext', label);
+    timeTicks.forEach((tick, position) => tick.toggleAttribute('data-current', index === position));
     timeButtons.forEach((item, position) => item.setAttribute('aria-pressed', String(index === position)));
     stage.dataset.light = key;
     sceneApi?.setLighting(key, draft.lightsOn);
   };
-  const timeButtons = LIGHT_TIMES.map(([key,label], index) => button(label, () => selectTime(index), draft.daylight === key));
-  const lamp = button(draft.lightsOn ? '關燈' : '開燈', event => {
-    draft.lightsOn = !draft.lightsOn;
-    event.currentTarget.setAttribute('aria-pressed', String(draft.lightsOn));
-    event.currentTarget.textContent = draft.lightsOn ? '關燈' : '開燈';
-    sceneApi?.setLighting(draft.daylight, draft.lightsOn);
-  }, draft.lightsOn);
-  timeBar.append(el('div', {class:'focus-time-input'}, timeOfDay, el('div', {}, timeButtons)), lamp);
+  const timeTicks = walking ? LIGHT_TIMES.map(([,label]) =>
+    el('span', {'data-current':label === timeOfDay.getAttribute('aria-valuetext')}, label)) : [];
+  const timeButtons = walking ? [] : LIGHT_TIMES.map(([key,label], index) => button(label, () => selectTime(index), draft.daylight === key));
+  const lamp = el('button', {type:'button', class:'focus-lamp', 'aria-label':'室內燈光', 'aria-pressed':String(draft.lightsOn),
+    onclick:event => {
+      draft.lightsOn = !draft.lightsOn;
+      event.currentTarget.setAttribute('aria-pressed', String(draft.lightsOn));
+      sceneApi?.setLighting(draft.daylight, draft.lightsOn);
+    }}, ic('<path d="M9 18h6m-5 3h4m-5-6v-1a6 6 0 1 1 6 0v1"/>'));
+  timeBar.append(walking ? el('div', {class:'walk-time'}, timeOfDay, el('div', {class:'walk-time-ticks','aria-hidden':'true'}, timeTicks))
+    : el('div', {class:'focus-time-input'}, timeOfDay, el('div', {}, timeButtons)), lamp);
   const lightingToggle = el('summary', {'aria-label':'光影設定'}, ic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>'));
   const lighting = el('details', {class:'focus-lighting'}, lightingToggle, timeBar);
   lighting.open = !matchMedia('(max-width: 720px)').matches;
   const dismissLighting = () => {
-    if (matchMedia('(max-width: 720px)').matches) lighting.open = false;
+    if (!walking && matchMedia('(max-width: 720px)').matches) lighting.open = false;
   };
+
+  const help = walking && !walkthroughHintShown && el('p', {class:'focus-walk-help',hidden:true},
+    '拖曳看四周・' + (matchMedia('(max-width: 720px)').matches ? '用搖桿移動' : '用 WASD 或點地板移動'));
+  if (help) {
+    const ready = new MutationObserver(() => {
+      if (!stage.dataset.ready && stage.isConnected) return;
+      ready.disconnect();
+      if (!stage.isConnected || walkthroughHintShown) return;
+      walkthroughHintShown = true;
+      help.hidden = false;
+      setTimeout(() => { help.hidden = true; }, 4000);
+    });
+    ready.observe(status, {attributes:true,attributeFilter:['hidden']});
+  }
+  const stick = walking && el('button', {type:'button',class:'focus-walk','aria-label':'移動搖桿'},
+    el('span', {class:'focus-walk-knob','aria-hidden':'true'}));
+  if (stick) {
+    let frame, previous, x = 0, y = 0;
+    const steer = event => {
+      const bounds = stick.getBoundingClientRect();
+      x = (event.clientX - bounds.left - bounds.width / 2) / 28;
+      y = (event.clientY - bounds.top - bounds.height / 2) / 28;
+      const magnitude = Math.max(1, Math.hypot(x, y));
+      x /= magnitude;
+      y /= magnitude;
+      stick.style.setProperty('--stick-x', (x * 22) + 'px');
+      stick.style.setProperty('--stick-y', (y * 22) + 'px');
+    };
+    const step = now => {
+      if (!stick.isConnected) return;
+      sceneApi?.steer(x, -y, Math.min(now - previous, 50) * 0.002);
+      previous = now;
+      frame = requestAnimationFrame(step);
+    };
+    stick.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      stick.setPointerCapture(event.pointerId);
+      steer(event);
+      previous = performance.now();
+      frame = requestAnimationFrame(step);
+    });
+    stick.addEventListener('pointermove', event => {
+      if (stick.hasPointerCapture(event.pointerId)) steer(event);
+    });
+    stick.addEventListener('lostpointercapture', () => {
+      cancelAnimationFrame(frame);
+      stick.style.removeProperty('--stick-x');
+      stick.style.removeProperty('--stick-y');
+    });
+    stick.addEventListener('keydown', event => {
+      const direction = {ArrowUp:'forward', ArrowDown:'back', ArrowLeft:'left', ArrowRight:'right'}[event.key];
+      if (!direction) return;
+      event.preventDefault();
+      sceneApi?.walk(direction);
+    });
+  }
 
   const zoom = change => {
     const result = sceneApi?.zoomBy(change);
@@ -2217,31 +2280,30 @@ function focusedResultPage() {
   return el('section', {class:'focused-result','data-light':draft.daylight,
     onpointerdown:event => { if (!lighting.contains(event.target)) dismissLighting(); },
     onkeydown:event => {
-      if (event.key === 'Escape' && lighting.open && matchMedia('(max-width: 720px)').matches) {
+      if (!walking && event.key === 'Escape' && lighting.open && matchMedia('(max-width: 720px)').matches) {
         dismissLighting();
         lightingToggle.focus();
       }
     }},
     stage,
     el('header', {class:'focus-scene-header'}, el('div', {},
-      mode === 'walk' ? el('button', {type:'button',class:'focus-exit','aria-label':'離開',
-        onclick:refresh(() => { draft.sceneMode = 'orbit'; })}, ic('<path d="m14 7-5 5 5 5"/>'))
+      walking ? el('button', {type:'button',class:'focus-exit',
+        onclick:refresh(() => { draft.sceneMode = 'orbit'; })}, ic('<path d="m7 7 10 10M17 7 7 17"/>'), '離開')
         : link('‹ 平面配置', 'layout-preview', 'text-link'),
-      el('h1', {}, space.name + '・' + looks[draft.style]), roomsMenu),
+      el('h1', {class:walking ? 'sr-only' : ''}, space.name + '・' + looks[draft.style]), !walking && roomsMenu),
       el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
         modes.map(([key,label]) => button(label, refresh(() => { draft.sceneMode = key; }), key === mode)))),
     mode === 'orbit' && el('p', {class:'focus-orbit-help'}, '拖曳旋轉・滾輪縮放'),
     mode === 'orbit' && el('div', {class:'focus-zoom'},
       el('button', {type:'button','aria-label':'放大 3D',onclick:() => zoom(1)}, '+'),
       el('button', {type:'button','aria-label':'縮小 3D',onclick:() => zoom(-1)}, '−')),
-    map && el('div', {class:'focus-walk-plan'}, map),
-    mode === 'walk' && el('p', {class:'focus-walk-help'}, '拖曳看四周，點地板或用 WASD 移動'),
-    mode === 'walk' && el('div', {class:'focus-walk','aria-label':'第一人稱移動',role:'group'},
-      [['forward','↑','向前'],['left','←','向左'],['back','↓','向後'],['right','→','向右']].map(([key,icon,label]) =>
-        el('button', {type:'button','aria-label':label,onclick:() => sceneApi?.walk(key)}, icon))),
+    map && el('figure', {class:'focus-walk-plan'}, map,
+      el('figcaption', {}, '視點高度 ' + Math.round(Math.min(1.6, size.h - 0.35) * 100) + ' 公分')),
+    help, stick,
     el('footer', {class:'focus-scene-footer'},
-      mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size)) : lighting,
-      el('div', {class:'focus-result-actions'}, detail, action)));
+      mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size))
+        : walking ? timeBar : lighting,
+      !walking && el('div', {class:'focus-result-actions'}, detail, action)));
 }
 
 const planOptions = [
