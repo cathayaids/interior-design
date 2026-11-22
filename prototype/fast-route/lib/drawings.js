@@ -62,9 +62,9 @@ function shell(openKitchen = OPEN_KITCHEN) {
 <rect class="wall" x="${x0 - t}" y="${z0 - t}" width="${wx0 - x0 + t}" height="${t}"/><rect class="wall" x="${wx1}" y="${z0 - t}" width="${x1 - wx1 + t}" height="${t}"/>
 <rect class="wall" x="${x0 - t}" y="${z0}" width="${t}" height="${z1 - z0 + t}"/><rect class="wall" x="${x1}" y="${z0}" width="${t}" height="${openingTop - z0}"/>
 <rect class="wall" x="${x1}" y="${openingBottom}" width="${t}" height="${z1 - openingBottom + t}"/><rect class="wall" x="${x0}" y="${z1}" width="${x1 - x0}" height="${t}"/>
-<g class="thin">${WINDOW.passage ? '' : `<rect x="${wx0}" y="${z0 - t}" width="${wx1 - wx0}" height="${t}"/><path d="M${wx0} ${z0 - t / 2}H${wx1}M${(wx0 + wx1) / 2} ${z0 - t}v${t}"/>`}
+<g class="thin">${WINDOW.passage || WINDOW.none ? '' : `<rect x="${wx0}" y="${z0 - t}" width="${wx1 - wx0}" height="${t}"/><path d="M${wx0} ${z0 - t / 2}H${wx1}M${(wx0 + wx1) / 2} ${z0 - t}v${t}"/>`}
 ${doorSwing}</g>
-${text(x1 + t + 6, (openingTop + openingBottom) / 2, openKitchen ? '開口（示意）' : '門（示意）', 'style="font-size:9px"')}${text(wx1 + 6, z0 - t - 4, windowLabel + '（示意）', 'style="font-size:9px"')}</g>`;
+${text(x1 + t + 6, (openingTop + openingBottom) / 2, openKitchen ? '開口（示意）' : '門（示意）', 'style="font-size:9px"')}${WINDOW.none ? '' : text(wx1 + 6, z0 - t - 4, windowLabel + '（示意）', 'style="font-size:9px"')}</g>`;
 }
 function furniture() {
   const r = (L, rx = 4) => `<rect x="${px(L.x - L.sx / 2)}" y="${pz(L.z - L.sz / 2)}" width="${(L.sx * S).toFixed(1)}" height="${(L.sz * S).toFixed(1)}" rx="${Math.min(rx, S / 12)}"/>`;
@@ -127,6 +127,20 @@ export function roomReferencePlan(size, look, edit = false) {
     </style>
     ${shell()}${furniture()}${roomDimsSVG(roomDims(size))}${markers}
   </svg>`;
+}
+
+/** Compact ceiling view with the viewer's position projected onto the same room geometry. */
+export function roomNavigationPlan(size, look) {
+  useRoom(size);
+  RUG = Boolean(look.rug);
+  const project = [OX, OZ, S];
+  const marker = `<g data-viewpoint><path d="M0 -17L-10 6H10Z" fill="#a8482f" opacity=".55"/><circle r="4" fill="#1f1d1a" stroke="#fff" stroke-width="2"/></g>`;
+  const bounds = [px(-ROOM.w / 2) - 12, pz(-ROOM.d / 2) - 12, ROOM.w * S + 24, ROOM.d * S + 24].join(' ');
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bounds}" role="img" aria-label="第一人稱位置平面圖">
+    <style>.wall{fill:#48443f}.thin>*{fill:#ded7cb;stroke:#9a9187;stroke-width:2}.thin path,.thin .dash{fill:none}text{display:none}</style>
+    ${shell()}${furniture()}${marker}
+  </svg>`;
+  return {markup, project};
 }
 
 /** Section through the window wall, using the same opening and heights as the 3D model. */
