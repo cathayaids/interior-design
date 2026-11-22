@@ -1,6 +1,6 @@
-// End-to-end walk of the Quiet Oak flow, matching the 50-artboard design canvas:
-//   free   入口（沒想法先逛）→ 解析＋問屋型 → 空間條件 → 推薦風格 → 生成 3D → 你家的樣子 → 這個家
-//   paid   解鎖 → 解鎖完成 → 這個家（已解鎖）→ 編輯你的家 → 施工圖 → 交給團隊 → 送出完成 → LINE 通知
+// End-to-end walk of the idea-first design flow:
+//   free   入口 → 你的想像／收斂風格 → 你家的空間 → 生成 3D → 成品與初步報價
+//   paid   方案與價格 → 模擬升級 → 編輯你的家 → 施工圖 → 團隊交接 → LINE 通知
 //   add-ons entered from 這個家; dashboard (我的家) & free tool (免費小工具) also verified.
 import { strict as assert } from 'node:assert';
 import { readFile } from 'node:fs/promises';
@@ -68,10 +68,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
     await main.getByRole('navigation', {name:'首頁導覽'}).getByRole('link', {name:'我的家'}).waitFor();
-    await main.getByText('用範例試看設計與估價。選檔只記錄檔名。').waitFor();
-    assert.equal(await main.locator('.start-upload input[type=file]').count(), 1, '入口只有一個上傳按鈕');
-    const bg = await main.locator('.start-upload').evaluate(node => getComputedStyle(node).backgroundColor);
-    assert.equal(bg, 'rgb(31, 29, 26)', '入口上傳按鈕須為墨色 #1F1D1A');
+    await button('開始設計我的家').waitFor();
+    assert.equal(await main.locator('input[type=file]').count(), 0);
   });
 
   await step('01b 看設計範例', async () => {
@@ -105,6 +103,39 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.locator('#entry-title').waitFor();
   });
 
+  await step('01d 你的想像、收斂風格與空間', async () => {
+    await button('開始設計我的家').click();
+    await title('你心中的家，長什麼樣？');
+    await button('主臥').click();
+    assert.equal(await button('主臥').getAttribute('aria-pressed'), 'true');
+    await button('客廳').click();
+    await main.getByRole('textbox', {name:'說說你想要的家'}).fill('米白橡木，客廳要很安靜');
+    await link(/沒什麼想法？看幾張參考/).click();
+    await title(mobile ? '喜歡這個嗎？' : '喜歡哪幾張？');
+    await snap('page-refine');
+    const firstPhoto = await main.locator('.reference-card img').first().getAttribute('src');
+    if (mobile) {
+      const card = await main.locator('.reference-stack').boundingBox();
+      await page.mouse.move(card.x + 35, card.y + 60);
+      await page.mouse.down();
+      await page.mouse.move(card.x + 130, card.y + 60, {steps:5});
+      await page.mouse.up();
+      assert.notEqual(await main.locator('.reference-card img').first().getAttribute('src'), firstPhoto);
+      await button('不喜歡').click();
+    } else {
+      await button('喜歡 淺木與米白').click();
+      assert.equal(await button('喜歡 淺木與米白').getAttribute('aria-pressed'), 'true');
+    }
+    await main.getByText('最接近：靜謐橡木').waitFor();
+    await button('換一組').click();
+    await main.getByText('第 2 輪／3').waitFor();
+    await button('換一組').click();
+    await main.getByText('第 3 輪／3').waitFor();
+    await link('就是這個感覺，下一步').click();
+    await title('你家的空間');
+    await main.getByText('米白橡木，客廳要很安靜').waitFor();
+  });
+
   await step('02 解析中＋問屋型', async () => {
     await upload('建商平面圖.pdf');
     await title('準備範例空間條件');
@@ -119,7 +150,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('03 空間條件（讀圖）與拍照引導', async () => {
     await link('確認範例空間').click();
     await title('確認範例空間條件');
-    await firstScreen('下一步：選風格');
+    await firstScreen('看 3D 與初步報價');
     await main.getByText('範例平面・8 個空間・約 32.5 坪').waitFor();
     await main.getByText('空間條件 72%').waitFor();
     assert.equal(await main.locator('.plan-float-pin').count(), 4, '平面圖須有 4 個狀態標記');
@@ -142,7 +173,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('04 推薦風格', async () => {
-    await link('下一步：選風格').click();
+    const id = new URL(page.url()).hash.split('project=')[1];
+    await page.goto(base + '#style?project=' + id);
     await title('我先推薦三個方向');
     const options = main.getByRole('group', {name:'風格方向'}).locator('button strong');
     assert.deepEqual(await options.allTextContents(), ['A 靜謐橡木', 'B 霧灰', 'C 墨綠']);
@@ -167,7 +199,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('05 生成 3D', async () => {
     await page.emulateMedia({reducedMotion:'no-preference'});
-    await link('用 A 預覽成品與報價').click();
+    const id = new URL(page.url()).hash.split('project=')[1];
+    await page.goto(base + '#read?project=' + id);
+    await link('看 3D 與初步報價').click();
     await title('正在準備範例預覽');
     await title('範例預覽已準備好');
     assert.equal(await route(), 'generating');
@@ -191,19 +225,39 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('平面').click();
     await main.locator('.room-preview img.reference-plan').waitFor();
     await button('實景').click();
-    await link('解鎖施工圖').waitFor();
+    await button('剖面').click();
+    await main.getByRole('img', {name:/窗牆剖面/}).waitFor();
+    await button('3D').click();
+    await main.locator('.reference-stage canvas').waitFor({timeout:30000});
+    if (mobile) {
+      const tabs = await main.locator('.view-modes').boundingBox();
+      const dimensions = await main.locator('.reference-meta').boundingBox();
+      assert.ok(tabs.y >= dimensions.y + dimensions.height, '手機 3D 選單不能遮住尺寸');
+    }
+    const roomPicker = main.getByRole('combobox', {name:'換房間'});
+    await roomPicker.selectOption('2');
+    await title('廚房・靜謐橡木');
+    await roomPicker.selectOption('0');
+    await title('客廳・靜謐橡木');
+    await link(/消防法規/).waitFor();
+    await link(/建築法規/).waitFor();
+    await link(/風水/).waitFor();
+    await link('訂閱，解鎖完整設計').waitFor();
     await main.locator('details.cost-details summary').click();
     await firstScreen('進到這個家');
-    assert.match(await link('進到這個家').getAttribute('class'), /primary/);
-    assert.equal(await main.locator('.drawings-thumb .lock-dot').count(), 3, '未解鎖施工圖縮圖須有 3 個鎖頭');
+    await firstScreen('訂閱，解鎖完整設計');
+    await link(/消防法規/).click();
+    await title('選一個方案');
+    await main.getByRole('link', {name:'關閉方案與價格'}).click();
+    await title('客廳・靜謐橡木');
   });
 
   await step('07 這個家（未解鎖）', async () => {
     await link('進到這個家').click();
     await title('你家・客廳');
-    await firstScreen('解鎖施工圖');
+    await firstScreen('升級進階');
     const cards = main.locator('.addon-card');
-    assert.deepEqual((await cards.locator('strong').allTextContents()), ['家具與材質', '毛胚到完成', '法規細評', '風水評估', '生活測驗', '解鎖施工圖']);
+    assert.deepEqual((await cards.locator('strong').allTextContents()), ['家具與材質', '毛胚到完成', '法規細評', '風水評估', '生活測驗', '升級進階']);
     const targets = await cards.evaluateAll(nodes => nodes.map(node => new URL(node.href).hash.slice(1).split('?')[0]));
     assert.deepEqual(targets, ['materials', 'compare', 'unlock', 'unlock', 'unlock', 'unlock']);
     if (!mobile) assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 2), '桌機「這個家」須完全一屏看完');
@@ -347,15 +401,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const id = new URL(page.url()).hash.split('project=')[1];
     for (const name of ['edit', 'own', 'quiz', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices', 'unlocked']) {
       await page.goto(base + '#' + name + '?project=' + id);
-      await title('解鎖編輯與示意施工圖');
+      await title('選一個方案');
     }
   });
 
   await step('08 解鎖與解鎖完成', async () => {
-    await main.getByText('示意解鎖，不會收費。').waitFor();
-    await main.getByText('報價為示意。圖面未經覆核，僅供了解流程。').waitFor();
-    await button('解鎖').click();
-    await title('解鎖了。現在可以把它變成你的。');
+    await main.getByText(/試玩不收費，也不會建立訂閱/).waitFor();
+    if (mobile) {
+      await button('專業').click();
+      await button('試玩專業').waitFor();
+      await button('進階').click();
+    }
+    await button('年繳').click();
+    await main.locator('.pricing-card.featured').getByText('定價中').waitFor();
+    await button('月繳').click();
+    await main.getByText('NT$200–300').waitFor();
+    await snap('page-pricing');
+    await button('試玩進階').click();
+    await title('升級完成。現在可以把它變成你的。');
     assert.equal(await route(), 'unlocked');
     await link('開始編輯').waitFor();
   });
@@ -421,7 +484,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await button('放進我家').isDisabled(), true);
     await main.getByLabel('深（公分）').fill('72');
     await fitStatus.filter({hasText:/^放得下/}).waitFor();
+    await main.locator('.furniture-sketch summary').click();
+    const canvasBox = await main.locator('.furniture-sketch canvas').boundingBox();
+    await page.mouse.move(canvasBox.x + 25, canvasBox.y + 25);
+    await page.mouse.down();
+    await page.mouse.move(canvasBox.x + 70, canvasBox.y + 50, {steps:4});
+    await page.mouse.up();
     await button('放進我家').click();
+    await main.getByText(/屋主自備・附手繪/).waitFor();
     await main.locator('.edited-rows').getByText('你自己的家具').waitFor();
   });
 
@@ -536,8 +606,45 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('尚未送出交接包');
   });
 
+  await step('移動家具同步到平面、3D 與圖面', async () => {
+    const id = new URL(page.url()).hash.split('project=')[1];
+    await page.goto(base + '#project?project=' + id);
+    await viewMode('平面').click();
+    const plan = main.locator('.reference-plan');
+    const before = await plan.getAttribute('src');
+    await page.goto(base + '#drawings?project=' + id);
+    const beforeSheet = await main.locator('.cad-stage img').first().getAttribute('src');
+    await page.goto(base + '#edit?project=' + id);
+    await button('移動').click();
+    const piece = main.locator('[data-piece="sofa"]');
+    const original = Number(await piece.getAttribute('data-z'));
+    const rect = await piece.boundingBox();
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2 + 22, {steps:4});
+    await page.mouse.up();
+    await main.getByText('沙發已移動。').first().waitFor();
+    assert.ok(Number(await piece.getAttribute('data-z')) > original);
+    await piece.press('ArrowDown');
+    const afterKeyboard = Number(await piece.getAttribute('data-z'));
+    await main.getByLabel('或說一句話').fill('沙發往窗邊移 15 公分');
+    await button('套用這句話').click();
+    assert.ok(Math.abs(Number(await piece.getAttribute('data-z')) - afterKeyboard + .15) < .001);
+    await main.getByText('已移動配置').waitFor();
+    await page.goto(base + '#project?project=' + id);
+    assert.notEqual(await plan.getAttribute('src'), before);
+    const moved = await plan.getAttribute('src');
+    await viewMode('等角').click();
+    await main.locator('.reference-stage canvas').waitFor({timeout:30000});
+    assert.equal(await plan.getAttribute('src'), moved);
+    await page.goto(base + '#drawings?project=' + id);
+    assert.notEqual(await main.locator('.cad-stage img').first().getAttribute('src'), beforeSheet);
+  });
+
   await step('03b 空間條件（掃描檔）', async () => {
     await page.goto(base + '#entry');
+    await button('開始設計我的家').click();
+    await link('下一步：你家的空間').click();
     await upload('living-room.usdz');
     await title('準備範例空間條件');
     const id = new URL(page.url()).hash.split('project=')[1];
@@ -552,8 +659,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('確認範例掃描尺寸');
     await main.getByText('已選機電圖：mep.pdf（僅記錄檔名）').waitFor();
     await main.getByLabel('天花板高度（公分）').fill('265');
-    await link('下一步：選風格').click();
-    await title('我先推薦三個方向');
+    await link('看 3D 與初步報價').click();
+    await title('範例預覽已準備好');
     await page.goto(base + '#project?project=' + id);
     await viewMode('平面').click();
     const currentLayout = main.locator('.reference-stage');

@@ -53,7 +53,7 @@ export function roomSize(cond, ping) {
  * 餐廳／書房／廚房／衛浴 put their own pieces in `fixtures` (axis-aligned boxes: t = dtable, dchair, desk, counter, upper, fridge, vanity, toilet, shower),
  * name the main piece as `anchor`, and may set noCabinet / noCurtain; rug is null where a rug makes no sense.
  */
-export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, windowType, removed = [] }) {
+export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, windowType, removed = [], positions = {} }) {
   const L = -w / 2, R = w / 2, B = -d / 2, F = d / 2;
   const cabinet = { x0: L, x1: L + Math.min(1.75, w * 0.36), depth: 0.42 };
   const x1 = R - 0.45, x0 = Math.max(cabinet.x1 + 0.3, x1 - Math.min(8, 2.4 * Math.max(1, w / ROOM.w)));
@@ -119,13 +119,21 @@ export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, win
       },
     };
   }
+  const placed = (key, item) => {
+    if (!item || removed.includes(key)) return null;
+    const position = positions[key];
+    if (!position) return item;
+    const x = Math.max(L + item.sx / 2, Math.min(R - item.sx / 2, position.x));
+    const z = Math.max(B + item.sz / 2, Math.min(F - item.sz / 2, position.z));
+    return {...item, x, z};
+  };
   return {
     room: { w, d, h }, window, cabinet,
     layout: {
       bed: null, nightA: null, nightB: null,
-      sofa: removed.includes('sofa') ? null : sofa, table, pendant: { x: Math.min(L + 1.65, R - 0.5), z: sofa.z },
+      sofa: placed('sofa', sofa), table, pendant: { x: Math.min(L + 1.65, R - 0.5), z: sofa.z },
       rug: { x: L + 0.8 + Math.min(2.0, w - 0.9) / 2, z: sofa.z, sx: Math.min(2.0, w - 0.9), sz: Math.min(2.6, d - 0.5) },
-      chair: removed.includes('chair') ? null : chair,
+      chair: placed('chair', chair),
       sideboard,
       lamp: d >= 3.2 ? { x: L + 0.35, z: Math.min(sofa.z + 1.5, F - 0.3) } : null,
       sidetable: d >= 3.6 ? { x: L + 0.3, z: Math.max(sofa.z - 1.5, B + 0.8) } : null,
