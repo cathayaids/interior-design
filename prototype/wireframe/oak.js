@@ -2273,6 +2273,13 @@ function focusedResultPage() {
     el('div', {}, draft.spaces.map((item, index) =>
       button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
   const modes = [['orbit','環繞'],['plan','平面'],['walk','走進去']];
+  const switchMode = key => {
+    if (draft.sceneMode === key) return;
+    draft.sceneMode = key;
+    render(false);
+    screen.querySelector('.focus-modes button[aria-pressed="true"]')?.focus({preventScroll:true});
+  };
+
   const action = draft.unlocked
     ? space.kind === '客廳' ? link('繼續編輯', 'edit', 'button primary')
       : el('span', {class:'focus-unlocked'}, '進階試玩已開啟')
@@ -2280,6 +2287,13 @@ function focusedResultPage() {
   return el('section', {class:'focused-result','data-light':draft.daylight,
     onpointerdown:event => { if (!lighting.contains(event.target)) dismissLighting(); },
     onkeydown:event => {
+      if (walking && event.target.closest('button') && !event.altKey && !event.metaKey && !event.ctrlKey) {
+        const direction = {w:'forward',a:'left',s:'back',d:'right'}[event.key.toLowerCase()];
+        if (direction) {
+          event.preventDefault();
+          sceneApi?.walk(direction);
+        }
+      }
       if (!walking && event.key === 'Escape' && lighting.open && matchMedia('(max-width: 720px)').matches) {
         dismissLighting();
         lightingToggle.focus();
@@ -2288,11 +2302,11 @@ function focusedResultPage() {
     stage,
     el('header', {class:'focus-scene-header'}, el('div', {},
       walking ? el('button', {type:'button',class:'focus-exit',
-        onclick:refresh(() => { draft.sceneMode = 'orbit'; })}, ic('<path d="m7 7 10 10M17 7 7 17"/>'), '離開')
+        onclick:() => switchMode('orbit')}, ic('<path d="m7 7 10 10M17 7 7 17"/>'), '離開')
         : link('‹ 平面配置', 'layout-preview', 'text-link'),
       el('h1', {class:walking ? 'sr-only' : ''}, space.name + '・' + looks[draft.style]), !walking && roomsMenu),
       el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
-        modes.map(([key,label]) => button(label, refresh(() => { draft.sceneMode = key; }), key === mode)))),
+        modes.map(([key,label]) => button(label, () => switchMode(key), key === mode)))),
     mode === 'orbit' && el('p', {class:'focus-orbit-help'}, '拖曳旋轉・滾輪縮放'),
     mode === 'orbit' && el('div', {class:'focus-zoom'},
       el('button', {type:'button','aria-label':'放大 3D',onclick:() => zoom(1)}, '+'),

@@ -189,7 +189,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await drag(box.x + 44, box.y + 44, 0, -28);
     } else {
       await stick.waitFor({state:'hidden'});
-      await canvas.press('w');
+      await viewMode('走進去').press('w');
     }
     assert.notEqual(await viewer.getAttribute('transform'), startPosition);
     assert.notDeepEqual(await canvas.screenshot(), walkStart);
