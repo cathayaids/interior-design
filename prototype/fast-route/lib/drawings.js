@@ -100,20 +100,60 @@ const roomDimsSVG = (dm) => dimH(px(-ROOM.w / 2), px(ROOM.w / 2), pz(-ROOM.d / 2
 const legend = (rows, x = W - 234, y = 40) => `<g><rect x="${x}" y="${y}" width="220" height="${rows.length * 22 + 30}" style="fill:#fdfdfb"/>${text(x + 10, y + 18, '圖例', 'style="font-weight:700"')}${rows.map(([sym, label], i) => `<g transform="translate(${x + 22} ${y + 40 + i * 22})">${sym}</g>${text(x + 44, y + 44 + i * 22, label)}`).join('')}</g>`;
 
 /** Compact room plan for comparing placement with the matching 3D geometry. */
-export function roomReferencePlan(size, look) {
+export function roomReferencePlan(size, look, edit = false) {
   useRoom(size);
   RUG = Boolean(look.rug);
   const w = ROOM.w * S, d = ROOM.d * S;
+  const markers = edit ? ['sofa','chair'].filter(key => LAYOUT[key]).map(key => {
+    const piece = LAYOUT[key];
+    const label = key === 'sofa' ? '沙發' : '單椅';
+    return `<g class="move-piece" data-piece="${key}" data-x="${piece.x}" data-z="${piece.z}"
+      data-sx="${piece.sx}" data-sz="${piece.sz}" tabindex="0" role="button" aria-label="移動${label}"
+      transform="translate(${px(piece.x)} ${pz(piece.z)})">
+      <rect width="${piece.sx * S}" height="${piece.sz * S}" x="${-piece.sx * S / 2}" y="${-piece.sz * S / 2}"/>
+      <text y="4" text-anchor="middle">${label}</text></g>`;
+  }).join('') : '';
   const viewBox = [OX - w / 2 - 51, OZ - d / 2 - 49, w + 158, d + 69].join(' ');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" ${edit ? `data-scale="${S}"` : ''}>
     <style>
       text{fill:#29251f;font:12px sans-serif}
       path,rect,circle,ellipse,line{fill:none;stroke:#29251f;stroke-width:1.2}
       .wall{fill:#29251f;stroke:none}
       .thin rect,.thin ellipse{fill:#f2e8d9}
       .dash,.dash rect{fill:none;stroke-dasharray:5 4}
+      .move-piece rect{fill:#6f7f68;stroke:#33433a}
+      .move-piece text{fill:white;pointer-events:none}
+      .move-piece:focus rect{stroke:#a04937;stroke-width:3}
     </style>
-    ${shell()}${furniture()}${roomDimsSVG(roomDims(size))}
+    ${shell()}${furniture()}${roomDimsSVG(roomDims(size))}${markers}
+  </svg>`;
+}
+
+/** Section through the window wall, using the same opening and heights as the 3D model. */
+export function roomReferenceSection(size) {
+  useRoom(size);
+  const left = 54, top = 38, width = ROOM.w * S, height = ROOM.h * S;
+  const floor = top + height;
+  const x0 = left + (WINDOW.x0 + ROOM.w / 2) * S;
+  const x1 = left + (WINDOW.x1 + ROOM.w / 2) * S;
+  const head = floor - WINDOW.y1 * S;
+  const sill = floor - WINDOW.y0 * S;
+  const dims = roomDims(size);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width + 90} ${height + 86}">
+    <style>
+      text{font:12px sans-serif;fill:#29251f}
+      path,rect{fill:none;stroke:#29251f;stroke-width:1.2}
+      .section-cut{fill:#29251f;stroke:none}
+      .section-opening{fill:${WINDOW.passage ? '#fdfcf9' : '#eaf1f2'}}
+    </style>
+    <rect x="${left}" y="${top}" width="${width}" height="${height}" style="fill:#f2e8d9"/>
+    <rect class="section-opening" x="${x0}" y="${head}" width="${x1 - x0}" height="${sill - head}"/>
+    ${WINDOW.passage ? '' : `<path d="M${(x0 + x1) / 2} ${head}V${sill}"/>`}
+    ${text((x0 + x1) / 2, (head + sill) / 2 + 4, WINDOW.passage ? '通道' : '窗', 'text-anchor="middle"')}
+    <rect class="section-cut" x="${left - 5}" y="${top - 5}" width="${width + 10}" height="5"/>
+    <rect class="section-cut" x="${left - 5}" y="${floor}" width="${width + 10}" height="8"/>
+    ${dimH(left, left + width, floor + 29, String(dims.w))}
+    ${dimV(top, floor, left - 24, String(dims.h))}
   </svg>`;
 }
 
@@ -281,7 +321,7 @@ export function drawingSet(cond, look, est, date) {
 /** Numbered specimen sheets for the Wireframe project. The published fast route keeps its original series. */
 export function wireframeDrawingSet(cond, look, est, date, appliedLayout = false) {
   const size = roomSize(cond, cond.ping ?? est.ping);
-  const room = { ...size, space:cond.space, windowType:cond.windowType, removed:cond.removed,
+  const room = { ...size, space:cond.space, windowType:cond.windowType, removed:cond.removed, positions:cond.positions,
     openKitchen:appliedLayout && cond.space === '廚房' };
   useRoom(room);
   RUG = Boolean(look.rug);
