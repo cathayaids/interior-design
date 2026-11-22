@@ -87,7 +87,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   renderer.domElement.setAttribute('aria-label', walking ? '第一人稱空間，使用 WASD 移動' : '3D 空間');
   const forward = new T.Vector3();
   const right = new T.Vector3();
-  let yaw = 0.25, pitch = -0.12;
+  let yaw = 0, pitch = -0.1;
   const orient = () => {
     forward.set(Math.sin(yaw), 0, -Math.cos(yaw));
     right.set(-forward.z, 0, forward.x);
@@ -107,10 +107,16 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const clear = (x, z) => Math.abs(x) <= size.w / 2 - 0.18 && Math.abs(z) <= size.d / 2 - 0.18
     && !footprints.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + 0.08 && Math.abs(z - piece.z) < piece.sz / 2 + 0.08);
   if (walking) {
-    const starts = [0.42, 0.3, 0.15, 0, -0.15, -0.3, -0.42];
-    const start = starts.flatMap(z => [0, 0.2, -0.2, 0.4, -0.4].map(x => [x * size.w, z * size.d]))
+    const depths = [0.43, 0.35, 0.22, 0.08, -0.08, -0.22, -0.35, -0.43];
+    const widths = geometry.layout.sofa ? [0.28, 0.16, 0, 0.4, -0.16, -0.36] : [0, 0.18, -0.18, 0.36, -0.36];
+    const start = depths.flatMap(z => widths.map(x => [x * size.w, z * size.d]))
       .find(([x, z]) => clear(x, z)) ?? [0, 0];
-    camera.position.set(start[0], Math.min(1.6, size.h - 0.35), start[1]);
+    const eye = Math.min(1.6, size.h - 0.35);
+    const subjectX = geometry.layout.sofa ? -size.w * 0.21 : 0;
+    const subjectZ = -size.d * 0.19;
+    yaw = Math.atan2(subjectX - start[0], start[1] - subjectZ);
+    pitch = Math.atan2(1.16 - eye, Math.max(1, Math.hypot(subjectX - start[0], subjectZ - start[1])));
+    camera.position.set(start[0], eye, start[1]);
     orient();
   }
 
@@ -150,6 +156,11 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     const scale = 1 + Math.max(size.w, size.d) / 8;
     sun.position.set(sun.target.position.x + preset.x * 4 * scale, preset.y * 4 * scale, sun.target.position.z - 8 * scale);
     room.scene.environmentIntensity = preset.env;
+    if (room.windowGlow) {
+      room.windowGlow.color.set(lightTime === 'night' ? '#536074' : preset.color).lerp(new T.Color('#fff'), lightTime === 'night' ? 0.12 : 0.72);
+      room.windowGlow.emissive.copy(room.windowGlow.color);
+      room.windowGlow.emissiveIntensity = lightTime === 'night' ? 0.08 : lightTime === 'evening' ? 0.64 : 0.98;
+    }
     for (const object of room.scene.children) {
       if (object.isHemisphereLight) object.intensity = preset.sky;
       if (object.isPointLight) {
@@ -226,7 +237,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const show = (assets, final = true) => {
     if (disposed) return;
     room?.dispose();
-    room = buildScene(look, { assets, size, closed:walking });
+    room = buildScene(look, { assets, size, closed:walking, softDaylight:walking && size.space === '客廳' });
     if (lite || reference) room.sun.shadow.mapSize.set(1024, 1024);
     room.scene.environmentIntensity = 0.55;
     room.scene.environment = env;
@@ -267,7 +278,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     camera.aspect = w / h;
     // keep the whole room in frame on tall, narrow screens
     camera.fov = Math.min(62, (2 * Math.atan(Math.tan(T.MathUtils.degToRad(16)) * Math.max(1, 1.3 / camera.aspect)) * 180) / Math.PI);
-    if (walking) camera.fov = 62;
+    if (walking) camera.fov = camera.aspect < 0.8 ? 92 : 61;
     camera.updateProjectionMatrix();
     scheduler.request();
   });

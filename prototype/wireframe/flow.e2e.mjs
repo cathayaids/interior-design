@@ -155,6 +155,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await canvas.waitFor({timeout:30000});
     assert.ok((await canvas.boundingBox()).height > viewport.height * 0.8);
     const before = await canvas.screenshot();
+    if (mobile) {
+      await main.getByRole('slider',{name:'光影時間'}).waitFor({state:'hidden'});
+      await main.locator('summary[aria-label="光影設定"]').click();
+    }
     await button('夜晚').click();
     await button('開燈').click();
     assert.equal(await button('夜晚').getAttribute('aria-pressed'), 'true');
@@ -163,6 +167,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.notDeepEqual(await canvas.screenshot(), before);
     await viewMode('走進去').click();
     await canvas.waitFor({timeout:30000});
+    if (mobile) await main.getByRole('slider',{name:'光影時間'}).waitFor({state:'hidden'});
     const walkStart = await canvas.screenshot();
     const viewer = main.locator('[data-viewpoint]');
     const startPosition = await viewer.getAttribute('transform');

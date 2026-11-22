@@ -242,7 +242,7 @@ export async function loadAssets(look) {
  *   pathtrace: lighting tuned for the path tracer (area lights instead of fill tricks).
  *   assets: result of loadAssets(look). Without it the room falls back to hand-built furniture and painted textures.
  */
-export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM } = {}) {
+export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, softDaylight = false } = {}) {
   seed = 97;
   useRoom(size);
   const scene = new T.Scene();
@@ -328,7 +328,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
       add(worldBox(T_W, h, d + T_W * 2, 1.6), wallMat, [w / 2 + T_W / 2, h / 2, 0]);
     }
     add(worldBox(w, h, T_W, 1.6), wallMat, [0, h / 2, d / 2 + T_W / 2]);
-    add(new T.BoxGeometry(w + 0.3, 0.1, d + 0.3), std({ color: '#f4f2ee', roughness: 0.95 }), [0, h + 0.05, 0], { cast: true });
+    add(new T.BoxGeometry(w + 0.3, 0.1, d + 0.3), std({ color: '#f4f2ee', roughness: 0.95, ...(softDaylight ? {emissive:'#e4dece',emissiveIntensity:0.25} : {}) }), [0, h + 0.05, 0], { cast: true });
     // recessed downlights
     for (const [lx, lz] of [[-1.3, -0.7], [-1.3, 1.2], [0.6, -0.7], [0.6, 1.2], [1.9, 0.3]]) {
       if (Math.abs(lx) >= w / 2 || Math.abs(lz) >= d / 2) continue;
@@ -358,8 +358,19 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   }
   // the view outside: in the cut-away it sits right behind the opening so it can never show past the wall
   const vw = closed ? 9 : x1 - x0, vh = closed ? 5.5 : y1 - y0;
-  if (!WINDOW.passage && !WINDOW.none) add(new T.PlaneGeometry(vw, vh), std({ color: '#000', emissive: '#ffffff', emissiveMap: tex(viewTexture()), emissiveIntensity: pathtrace ? 2.2 : 1 }),
-    [(x0 + x1) / 2, closed ? 1.6 : (y0 + y1) / 2, -d / 2 - (closed ? 1.4 : 0.1)], { cast: false, receive: false });
+  let windowGlow;
+  if (!WINDOW.passage && !WINDOW.none) {
+    if (softDaylight) {
+      const material = fabric('#eee9df', 'linen', 256);
+      windowGlow = std({color:'#f2eee6', map:tex(material.map), bumpMap:tex(material.bump), bumpScale:0.014,
+        roughness:1, emissive:'#f6ede2', emissiveIntensity:0.85});
+      add(folds(x1 - x0, y1 - y0, 0.012, 15, 96), windowGlow,
+        [(x0 + x1) / 2, (y0 + y1) / 2, -d / 2 + 0.055], {cast:false});
+    } else {
+      add(new T.PlaneGeometry(vw, vh), std({color:'#000', emissive:'#ffffff', emissiveMap:tex(viewTexture()), emissiveIntensity:pathtrace ? 2.2 : 1}),
+        [(x0 + x1) / 2, closed ? 1.6 : (y0 + y1) / 2, -d / 2 - (closed ? 1.4 : 0.1)], {cast:false, receive:false});
+    }
+  }
 
   /* sheer curtains, bunched at both sides, on a slim track (not in kitchens and bathrooms) */
   if (!LAYOUT.noCurtain && !WINDOW.passage && !WINDOW.none) {
@@ -419,7 +430,11 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   if (S) sofa(group(S.x, 0, S.z, Math.PI / 2), put, { L: S.sz, D: S.sx, seats: S.sz < 1.9 ? 2 : 3, mat: sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowA, pillowB], uv: has(look.sofaTex) ? 2.5 : 1 });
   const chairRy = B ? Math.PI - 0.5 : Math.PI / 2 + 0.35;
   if (!C) { /* no room for an armchair */ } else if (!size.reference && has(look.chairModel)) place(look.chairModel, C.x, C.z, { ry: chairRy, scale: look.chairScale ?? 1 });
-  else sofa(group(C.x, 0, C.z, chairRy - Math.PI), put, { L: C.sz, D: C.sx, seats: 1, mat: look.chairFabric ? std({ map: tex(fabric(look.chairFabric).map), roughness: 0.95 }) : sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowB] });
+  else if (softDaylight) {
+    const textile = fabric(mix(look.chairFabric ?? look.sofa, '#807065', 0.2), 'linen');
+    const upholstery = std({map:tex(textile.map),bumpMap:tex(textile.bump),bumpScale:0.06,roughness:0.98});
+    loungeChair(group(C.x, 0, C.z, chairRy - Math.PI), put, C.sz, C.sx, upholstery, accentWood);
+  } else sofa(group(C.x, 0, C.z, chairRy - Math.PI), put, { L: C.sz, D: C.sx, seats: 1, mat: look.chairFabric ? std({ map: tex(fabric(look.chairFabric).map), roughness: 0.95 }) : sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowB] });
   // throw on the sofa arm
   if (S) add(soft(0.5, 0.05, 0.46, 0.02), pillowB, [S.x + 0.05, 0.665, S.z + S.sz / 2 - 0.12], { rot: [0, 0.1, 0.05] });
   if (B) {
@@ -573,7 +588,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     scene.traverse((o) => { if (o.isMesh && !o.userData.shared) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); } });
     owned.forEach((t) => t.dispose());
   };
-  return { scene, dispose, sun };
+  return { scene, dispose, sun, windowGlow };
 }
 
 /* ---------------- furniture ---------------- */
@@ -600,6 +615,22 @@ function sofa(g, put, { L, D, seats, mat, legs = 'wood', metal, wood, pillows, u
     const sx = (i === 0 ? -1 : 1) * (inner / 2 - 0.22);
     p(soft(0.4, 0.4, 0.13, 0.06), pm, [seats === 1 ? 0 : sx, y0 + baseH + 0.33, -D / 2 + 0.42], { rot: [-0.25, (i === 0 ? 1 : -1) * 0.15, (i === 0 ? 1 : -1) * 0.12] });
   });
+}
+
+function loungeChair(group, put, width, depth, textile, oak) {
+  const part = (geo, material, at, rot) => put(group, geo, material, at, {rot});
+  const rail = width / 2 - 0.068;
+  for (const side of [-1, 1]) {
+    for (const end of [-1, 1]) {
+      part(new T.CylinderGeometry(0.027, 0.016, 0.55, 12), oak,
+        [side * rail, 0.275, end * (depth / 2 - 0.11)], [end * 0.12, 0, -side * 0.09]);
+    }
+    part(soft(0.063, 0.054, depth - 0.11, 0.023), oak, [side * rail, 0.56, 0.02], [0.045, 0, 0]);
+    part(soft(0.043, 0.075, depth - 0.12, 0.012), oak, [side * rail, 0.33, 0]);
+  }
+  part(soft(width - 0.12, 0.09, depth - 0.15, 0.029), oak, [0, 0.345, 0]);
+  part(soft(width - 0.17, 0.125, depth - 0.2, 0.053), textile, [0, 0.425, 0.045], [0.07, 0, 0]);
+  part(soft(width - 0.18, 0.43, 0.125, 0.053), textile, [0, 0.615, -depth / 2 + 0.16], [0.20, 0, 0]);
 }
 
 /** A bed built from the headboard end (g sits at the wall, the bed runs along +x). L length, W width. */

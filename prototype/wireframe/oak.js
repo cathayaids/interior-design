@@ -2167,6 +2167,12 @@ function focusedResultPage() {
     sceneApi?.setLighting(draft.daylight, draft.lightsOn);
   }, draft.lightsOn);
   timeBar.append(el('div', {class:'focus-time-input'}, timeOfDay, el('div', {}, timeButtons)), lamp);
+  const lightingToggle = el('summary', {'aria-label':'光影設定'}, ic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>'));
+  const lighting = el('details', {class:'focus-lighting'}, lightingToggle, timeBar);
+  lighting.open = !matchMedia('(max-width: 720px)').matches;
+  const dismissLighting = () => {
+    if (matchMedia('(max-width: 720px)').matches) lighting.open = false;
+  };
 
   const zoom = change => {
     const result = sceneApi?.zoomBy(change);
@@ -2208,10 +2214,18 @@ function focusedResultPage() {
     ? space.kind === '客廳' ? link('繼續編輯', 'edit', 'button primary')
       : el('span', {class:'focus-unlocked'}, '進階試玩已開啟')
     : link('解鎖完整設計', 'pricing', 'button primary');
-  return el('section', {class:'focused-result','data-light':draft.daylight},
+  return el('section', {class:'focused-result','data-light':draft.daylight,
+    onpointerdown:event => { if (!lighting.contains(event.target)) dismissLighting(); },
+    onkeydown:event => {
+      if (event.key === 'Escape' && lighting.open && matchMedia('(max-width: 720px)').matches) {
+        dismissLighting();
+        lightingToggle.focus();
+      }
+    }},
     stage,
     el('header', {class:'focus-scene-header'}, el('div', {},
-      mode === 'walk' ? button('離開', refresh(() => { draft.sceneMode = 'orbit'; }), null, 'focus-exit')
+      mode === 'walk' ? el('button', {type:'button',class:'focus-exit','aria-label':'離開',
+        onclick:refresh(() => { draft.sceneMode = 'orbit'; })}, ic('<path d="m14 7-5 5 5 5"/>'))
         : link('‹ 平面配置', 'layout-preview', 'text-link'),
       el('h1', {}, space.name + '・' + looks[draft.style]), roomsMenu),
       el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
@@ -2222,12 +2236,11 @@ function focusedResultPage() {
       el('button', {type:'button','aria-label':'縮小 3D',onclick:() => zoom(-1)}, '−')),
     map && el('div', {class:'focus-walk-plan'}, map),
     mode === 'walk' && el('p', {class:'focus-walk-help'}, '拖曳看四周，點地板或用 WASD 移動'),
-    mode === 'walk' && el('span', {class:'focus-eye-height'}, '視點高度 160 公分'),
     mode === 'walk' && el('div', {class:'focus-walk','aria-label':'第一人稱移動',role:'group'},
       [['forward','↑','向前'],['left','←','向左'],['back','↓','向後'],['right','→','向右']].map(([key,icon,label]) =>
         el('button', {type:'button','aria-label':label,onclick:() => sceneApi?.walk(key)}, icon))),
     el('footer', {class:'focus-scene-footer'},
-      mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size)) : timeBar,
+      mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size)) : lighting,
       el('div', {class:'focus-result-actions'}, detail, action)));
 }
 
