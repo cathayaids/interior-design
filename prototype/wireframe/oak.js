@@ -1597,8 +1597,11 @@ function recommendedStyles() {
 }
 
 function ideaInput(label, placeholder, onChange = () => {}, action = null, state = draft) {
-  const field = el('textarea', {rows:action ? '2' : '3',maxlength:'800','aria-label':label,placeholder,
-    oninput:() => { state.idea = field.value; onChange(); }}, state.idea);
+  const attrs = {maxlength:800,'aria-label':label,placeholder,
+    oninput:() => { state.idea = field.value; onChange(); }};
+  const field = state === entryBrief
+    ? el('input', {...attrs,type:'text',value:state.idea})
+    : el('textarea', {...attrs,rows:action ? 2 : 3}, state.idea);
   const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
   const status = el('small', {role:'status', class:'muted'});
   const mic = (Recognition || action) && el('button', {type:'button', 'aria-label':'用語音輸入', class:'idea-mic',
@@ -2275,7 +2278,7 @@ const pages = {
       el('h1', {id:'entry-title'}, '把家的想像，', el('br'), '變成真的。'),
       el('p', {id:'entry-description'}, '說說你想要的空間，馬上畫給你看。')),
     el('div', {class:'hero-start'},
-      ideaInput('描述想設計的空間', '想設計什麼空間？說說看，或打字', () => {},
+      ideaInput('描述想設計的空間', matchMedia('(max-width: 720px)').matches ? '想設計什麼空間？' : '想設計什麼空間？說說看，或打字', () => {},
         idea => beginIdea('sketching', idea), entryBrief),
       button('還沒想法？先看幾張圖', () => beginIdea('refine'), null, 'hero-example text-link'))),
 
