@@ -1631,3 +1631,85 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .focus-walk-plan {position:absolute;top:82px;right:clamp(10px,3vw,36px);width:138px;height:120px;display:grid;place-items:center;padding:6px;background:#fff;border-radius:7px;pointer-events:none}
 .focus-walk-plan svg {width:100%;height:100%}
 @media(max-width:720px) {.focus-walk-plan {top:114px;width:90px;height:78px}}
+
+/* The exported boards start inside the home hero and confirm the plan before rendering. */
+.hero-start {display:grid;justify-items:start;width:min(100%,500px);gap:4px}
+.hero-start .hero-example {background:transparent;padding:0;min-height:44px;border-radius:0;text-align:left}
+.hero-start .hero-example + .hero-example {font-size:13px;font-weight:500}
+.hero-start .idea-composer {max-width:480px;border-radius:12px;box-shadow:0 6px 20px #31261b15}
+.hero-start .idea-composer textarea {resize:none;min-height:54px}
+.focused-phases {width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:0;margin:0;list-style:none;font-size:12px;color:#776e62}
+.focused-phases li {padding:5px 0 0;border-top:2px solid #ded6ca;line-height:1.3}
+.focused-phases li[data-done],.focused-phases li[aria-current] {border-color:#1f1d1a;color:#1f1d1a}
+.focused-phases li[aria-current] {font-weight:700}
+.impression .focused-idea-copy {gap:16px}
+.impression-tags,.impression-looks,.impression-adjust {width:100%}
+.impression-tags h2,.impression-looks h2 {margin:0 0 6px;font-size:14px}
+.impression-tags div {display:flex;flex-wrap:wrap;gap:5px}
+.impression-tags span {background:#ece5db;padding:3px 9px;border-radius:5px;font-size:13px}
+.impression-style {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.impression-style button {display:grid;gap:0;justify-items:stretch;padding:0;overflow:hidden;min-width:0}
+.impression-style img {width:100%;height:68px;object-fit:cover}
+.impression-style button span {padding:5px}
+.impression-adjust summary,.whole-plan-source summary,.layout-room-detail summary {cursor:pointer;min-height:44px;display:flex;align-items:center;color:#3d372f;text-decoration:underline}
+.impression-adjust .idea-composer {margin-top:8px}
+.focused-layout-review {display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);min-height:calc(100svh - 56px)}
+.focused-layout-drawing {position:relative;display:grid;place-items:center;min-height:350px;padding:clamp(18px,5vw,75px);background:#e8e2d9}
+.focused-layout-drawing img {display:block;width:100%;max-height:73svh;object-fit:contain}
+.focused-layout-drawing small {position:absolute;left:16px;top:12px;padding:4px 9px;background:white;color:#40392f;border-radius:5px}
+.layout-room-detail,.layout-room-detail img {width:100%}
+.whole-room-plans {display:flex;gap:6px;flex-wrap:wrap}
+.whole-room-plans button {padding-inline:9px;min-height:44px;border-radius:5px}
+.whole-plan-source {background:#fff;padding:0 14px 12px;border:1px solid #e3dbcf;border-radius:6px}
+.whole-plan-source:not([open]) {padding-bottom:0}
+.whole-plan-source>div {display:grid;gap:7px;justify-items:start;padding:6px 0}
+.whole-plan-source input {max-width:100%;min-height:44px}
+.whole-plan-source p {font-size:13px}
+.space-attachment img {display:block;flex-basis:100%;width:100%;max-height:240px;object-fit:contain;background:#f0ebe2}
+.focus-grid-art img,.progress-scan {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.focus-grid-art .progress-reveal {clip-path:inset(0 calc(100% - var(--progress,0%)) 0 0)}
+.progress-scan {width:2px;left:var(--progress,0%);background:#f0cba5;box-shadow:0 0 10px #fff}
+.focus-progress-copy blockquote {margin:0;background:white;padding:9px 12px;border-left:2px solid #b48f6b}
+.focus-progress-steps {margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.focus-progress-steps li {display:flex;align-items:center;gap:8px;color:#74695c}
+.focus-progress-steps li[data-state="active"],.focus-progress-steps li[data-state="done"] {color:var(--ink)}
+.focus-progress-steps li span {display:grid;place-items:center;height:19px;width:19px;border:1px solid #9b8d7c;border-radius:50%;font-size:12px}
+.focus-progress-steps li[data-state="active"] span {border-top-color:#a8482f;border-width:2px;animation:dcSpin .9s linear infinite}
+.focus-progress-steps li[data-state="done"] span::before {content:"✓"}
+.focus-time-input {display:grid;min-width:0}
+.focus-time-input input {width:calc(100% - 16px);margin:0 8px;height:24px;accent-color:#2c251f}
+.focus-time-input>div {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.focused-result .focus-time-input button {font-size:12px;min-height:44px;padding:0 6px}
+.focused-result .focus-time>button:last-child {align-self:center}
+.focus-exit {min-height:44px;padding:0 8px;background:#f3efe8;border-radius:5px}
+.focus-eye-height,.focus-orbit-help {position:absolute;margin:0;padding:5px 9px;border-radius:4px;background:#fff;font-size:12px;pointer-events:none}
+.focus-eye-height {right:clamp(10px,3vw,36px);top:205px}
+.focus-orbit-help {right:clamp(10px,3vw,36px);top:calc(50% + 60px)}
+@media(max-width:720px) {
+  .hero-start {padding-top:44px;justify-items:stretch;margin-top:auto}
+  .hero-start .idea-composer {width:100%}
+  .hero-start .hero-example {justify-content:center}
+  .focused-layout-review {grid-template-columns:minmax(0,1fr);align-content:start}
+  .focused-layout-drawing {min-height:0;height:35svh;padding:18px;padding-top:32px}
+  .focused-layout-drawing img {height:100%}
+  .impression-style img {height:48px}
+  .focus-walk-plan {top:120px}
+  .focus-eye-height {top:203px;right:10px}
+  .focus-orbit-help {display:none}
+  .focus-walk-help {bottom:135px}
+  .focus-walk {bottom:150px}
+}
+.sr-only {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.focus-unlocked-mark {display:grid;place-items:center;width:50px;height:50px;border-radius:50%;background:#dfe6dd;color:#46543f;animation:viewIn .4s ease-out both}
+.focused-unlocked .button {justify-self:start}
+.focused-result:has([data-mode="walk"]) .focus-walk {right:auto;left:clamp(10px,3vw,36px);border-radius:50%;gap:0;padding:12px;background:#fffffff0}
+.focused-result:has([data-mode="walk"]) .focus-walk-help {left:50%;translate:-50% 0;white-space:nowrap}
+@media(min-width:721px) {
+  .focus-scene-header .focus-modes {position:absolute;left:50%;transform:translateX(-50%)}
+  .focus-result-actions>.button {position:fixed;top:clamp(10px,2vw,25px);right:clamp(10px,3vw,36px)}
+  .focused-result:has([data-mode="walk"]) .focus-result-actions>.button {position:static}
+}
+@media(max-width:720px) {
+  .focused-result:has([data-mode="walk"]) .focus-walk-help {font-size:11px}
+  .focused-result:has([data-mode="walk"]) .focus-walk {padding:5px}
+}

@@ -11,7 +11,8 @@ import { PINS } from './lib/pins.js';
 import { contextScore, pingFromDims, tighten, aboutThisHome, missingForHome, fieldError } from './lib/context.js';
 import { GREETING, swipeReply, nextQuestion, designNotes, editReply, parseEdit } from './lib/voice.js';
 import { summaryText } from './lib/summary.js';
-import { roomsFromPlan, PLAN_ERRORS, MAX_EDGE, MAX_BYTES } from './lib/plan.js';
+import { PLAN_ERRORS } from './lib/plan.js';
+import { readPlan } from './lib/plan-client.js';
 import { templateRooms, KINDS as ROOM_KINDS, kindOf, roomPing, homeTitle, planSVG, homeEstimate } from './lib/home.js';
 import { KEY, serialize, restore, toShare, fromShare } from './lib/persist.js';
 import { KINDS, ACCEPT, MAX_FILES, MAX_MB, guessKind, rejectReason, summarize } from './lib/docs.js';
@@ -378,26 +379,6 @@ const REG_NOTE = `提醒，不是合格判定。條號由 AI 在 ${CHECKED} 對�
 
 /* ================= screens ================= */
 const SCREENS = [];
-
-/* ---- 讀平面圖：圖片先縮小再送，PDF 原檔送；回 {rooms} 或 {error} ---- */
-const b64of = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(blob); });
-async function shrink(file) {
-  const bmp = await createImageBitmap(file), k = Math.min(1, MAX_EDGE / Math.max(bmp.width, bmp.height));
-  const c = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
-  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
-  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.88));
-}
-async function readPlan(file, signal) {
-  try {
-    const pdf = file.type === 'application/pdf', blob = pdf ? file : await shrink(file);
-    if (!blob || blob.size > MAX_BYTES) return { error: 'toobig' };
-    const res = await fetch('/api/read-plan', { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.any([signal, AbortSignal.timeout(75000)]),
-      body: JSON.stringify({ media: pdf ? 'application/pdf' : 'image/jpeg', data: await b64of(blob) }) });
-    const body = await res.json();
-    const rooms = res.ok && Array.isArray(body.rooms) ? roomsFromPlan({ is_floor_plan: true, rooms: body.rooms.map((r) => ({ name: r.name, length_m: Number(r.len), width_m: Number(r.wid), size_source: r.unsure ? 'scaled' : 'labeled' })) }) : null;
-    return rooms ? { rooms } : { error: body.error ?? 'failed' };
-  } catch { return { error: 'failed' }; }
-}
 
 /* ---- 開場：先講承諾、先給成果看、先問想弄哪裡 ---- */
 function intro() {

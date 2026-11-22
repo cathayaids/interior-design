@@ -83,7 +83,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
     await main.getByRole('navigation', {name:'首頁導覽'}).getByRole('link', {name:'我的家'}).waitFor();
-    await button('開始設計我的家').waitFor();
+    await main.getByRole('textbox', {name:'描述想設計的空間'}).waitFor();
     assert.equal(await main.locator('input[type=file]').count(), 0);
   });
 
@@ -119,9 +119,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('新版從想像、單間尺寸到全螢幕 3D', async () => {
-    await button('開始設計我的家').click();
-    await title('你想設計什麼空間？');
-    assert.equal(await main.locator('.idea-rooms').count(), 0);
+    await page.locator('#entry-title').waitFor();
+    assert.equal(await main.locator('.idea-rooms, .hero-rooms').count(), 0);
     assert.equal(await main.locator('.plan-stage').count(), 0);
     const mic = await button('用語音輸入').boundingBox();
     const send = await button('先畫一版').boundingBox();
@@ -132,9 +131,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.emulateMedia({reducedMotion:'no-preference'});
     await button('先畫一版').click();
     await title('正在畫你說的空間');
-    await title('先看看這個感覺');
-    await link('放進我的空間').click();
-    await title('這個空間有多大？');
+    await title('照你說的，先畫一版感覺');
+    await main.getByRole('heading', {name:'我聽到的'}).waitFor();
+    await link('放進我家的真實空間').click();
+    await title('辦公室有多大？');
     assert.equal(await main.locator('.plan-stage').count(), 0);
     const spaces = main.getByRole('group', {name:'本案空間'});
     assert.deepEqual((await spaces.getByRole('button').allTextContents()).slice(0, 2), ['辦公室', '儲藏室']);
@@ -143,7 +143,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByLabel('高度（公尺）').fill('2.65');
     await main.getByLabel('窗戶').selectOption('半窗');
     await button('畫出空間配置').click();
-    await title('正在把空間搭起來');
+    await title('辦公室的平面配置');
+    const confirmedPlan = await main.getByRole('img', {name:'辦公室平面配置・4600 × 3800 × 2650 mm'}).getAttribute('src');
+    assert.equal(await main.locator('canvas').count(), 0);
+    await link('看 3D').click();
+    await title('正在把空間蓋出來');
+    await main.getByRole('progressbar').waitFor();
     await title('辦公室・靜謐橡木');
     const canvas = main.locator('.focus-scene-stage[data-ready] canvas');
     await canvas.waitFor({timeout:30000});
@@ -152,6 +157,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('夜晚').click();
     await button('開燈').click();
     assert.equal(await button('夜晚').getAttribute('aria-pressed'), 'true');
+    assert.equal(await main.getByRole('slider',{name:'光影時間'}).getAttribute('aria-valuetext'), '夜晚');
     assert.equal(await button('關燈').getAttribute('aria-pressed'), 'true');
     assert.notDeepEqual(await canvas.screenshot(), before);
     await viewMode('走進去').click();
@@ -162,6 +168,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('向前').click();
     assert.notEqual(await viewer.getAttribute('transform'), startPosition);
     assert.notDeepEqual(await canvas.screenshot(), walkStart);
+    await button('離開').click();
     await viewMode('平面').click();
     await main.locator('.focus-result-info > summary').click();
     await main.getByText('查看示意報價明細').click();
@@ -170,19 +177,54 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.focus-result-info > summary').click();
     const plan = main.getByRole('img', {name:'辦公室平面配置・4600 × 3800 × 2650 mm'});
     await plan.waitFor();
-    assert.match(decodeURIComponent(await plan.getAttribute('src')), /4600.*3800|3800.*4600/s);
+    assert.equal(await plan.getAttribute('src'), confirmedPlan);
     await main.getByText('切換空間', {exact:true}).click();
     await button('儲藏室').click();
     await title('儲藏室・靜謐橡木');
     await main.getByRole('img', {name:/儲藏室平面配置/}).waitFor();
-    await link('‹ 空間條件').click();
+    await link('‹ 平面配置').click();
+    await link('修改空間條件').click();
     await button('＋ 加一個空間').click();
     await main.getByLabel('空間名稱').fill('瑜伽教室');
     await button('畫出空間配置').click();
-    await title('瑜伽教室・靜謐橡木');
-    await viewMode('平面').click();
+    await title('瑜伽教室的平面配置');
     await main.getByRole('img', {name:/瑜伽教室平面配置/}).waitFor();
     await page.emulateMedia({reducedMotion:'reduce'});
+  });
+
+  await step('依整戶上傳結果列房間，失敗保留原案', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.goto(base);
+    await button('還沒想法？先看幾張圖').click();
+    await title(mobile ? '喜歡這個嗎？' : '喜歡哪幾張？');
+    await link('就是這個感覺，下一步').click();
+    await link('放進我家的真實空間').click();
+    const disclose = main.getByText('有整戶平面圖？',{exact:true});
+    await disclose.click();
+    const file = main.getByLabel('選擇整戶平面圖');
+    const pdf = {name:'我家的平面圖.pdf',mimeType:'application/pdf',buffer:Buffer.from('example-pdf')};
+    await page.route('**/api/read-plan', async route => {
+      assert.equal(route.request().postDataJSON().media, 'application/pdf');
+      await route.fulfill({json:{rooms:[
+        {name:'客廳',len:'5.2',wid:'4.4'},
+        {name:'廚房',len:'3.2',wid:'2.8',unsure:true},
+      ]}});
+    },{times:1});
+    await file.setInputFiles(pdf);
+    await button('讀取整戶平面圖').click();
+    await title('客廳有多大？');
+    await page.route('**/api/read-plan', route => route.fulfill({json:{error:'notplan'}}), {times:1});
+    await file.setInputFiles(pdf);
+    await button('讀取整戶平面圖').click();
+    await main.getByRole('alert').filter({hasText:'原本輸入的空間仍在'}).waitFor();
+    await button('畫出空間配置').click();
+    await title('整戶的平面配置');
+    await main.getByText(/2 間・約/).waitFor();
+    await main.getByRole('button', {name:/廚房 3.2 × 2.8/}).click();
+    await main.getByText('查看廚房平面',{exact:true}).click();
+    await main.getByRole('img',{name:/廚房平面配置/}).last().waitFor();
+    await link('看各空間 3D').click();
+    await title('廚房・靜謐橡木');
   });
 
   await step('01d 既有範例的風格與資料流程', async () => {

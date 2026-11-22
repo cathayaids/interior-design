@@ -100,7 +100,7 @@ const roomDimsSVG = (dm) => dimH(px(-ROOM.w / 2), px(ROOM.w / 2), pz(-ROOM.d / 2
 const legend = (rows, x = W - 234, y = 40) => `<g><rect x="${x}" y="${y}" width="220" height="${rows.length * 22 + 30}" style="fill:#fdfdfb"/>${text(x + 10, y + 18, '圖例', 'style="font-weight:700"')}${rows.map(([sym, label], i) => `<g transform="translate(${x + 22} ${y + 40 + i * 22})">${sym}</g>${text(x + 44, y + 44 + i * 22, label)}`).join('')}</g>`;
 
 /** Compact room plan for comparing placement with the matching 3D geometry. */
-export function roomReferencePlan(size, look, edit = false) {
+export function roomReferencePlan(size, look, edit = false, labelFurniture = false) {
   useRoom(size);
   RUG = Boolean(look.rug);
   const w = ROOM.w * S, d = ROOM.d * S;
@@ -113,6 +113,15 @@ export function roomReferencePlan(size, look, edit = false) {
       <rect width="${piece.sx * S}" height="${piece.sz * S}" x="${-piece.sx * S / 2}" y="${-piece.sz * S / 2}"/>
       <text y="4" text-anchor="middle">${label}</text></g>`;
   }).join('') : '';
+  const anchorName = {desk:'書桌',dtable:'餐桌',vanity:'洗手台',counter:'流理台'}[LAYOUT.anchor?.t];
+  const labels = !labelFurniture ? '' : [
+    ['沙發', LAYOUT.sofa], ['茶几', LAYOUT.table], ['單椅', LAYOUT.chair], ['床', LAYOUT.bed],
+    ['收納櫃', LAYOUT.noCabinet ? null : {
+      x:(CABINET.x0 + CABINET.x1) / 2, z:-ROOM.d / 2 + CABINET.depth / 2,
+    }],
+    [anchorName, anchorName ? LAYOUT.anchor : null],
+  ].filter(([,item]) => item).map(([label,item]) =>
+    text(px(item.x), pz(item.z) + 4, label, 'class="plan-furniture-label" text-anchor="middle"')).join('');
   const viewBox = [OX - w / 2 - 51, OZ - d / 2 - 49, w + 158, d + 69].join(' ');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" ${edit ? `data-scale="${S}"` : ''}>
     <style>
@@ -124,8 +133,9 @@ export function roomReferencePlan(size, look, edit = false) {
       .move-piece rect{fill:#6f7f68;stroke:#33433a}
       .move-piece text{fill:white;pointer-events:none}
       .move-piece:focus rect{stroke:#a04937;stroke-width:3}
+      .plan-furniture-label{font-size:10px;paint-order:stroke;stroke:#f2e8d9;stroke-width:3px}
     </style>
-    ${shell()}${furniture()}${roomDimsSVG(roomDims(size))}${markers}
+    ${shell()}${furniture()}${roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}
   </svg>`;
 }
 
