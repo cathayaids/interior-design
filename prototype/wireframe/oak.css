@@ -1713,3 +1713,21 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   .focused-result:has([data-mode="walk"]) .focus-walk-help {font-size:11px}
   .focused-result:has([data-mode="walk"]) .focus-walk {padding:5px}
 }
+.hero-start {width:min(100%,640px)}
+.hero-start .idea-composer {grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0;width:100%;max-width:none;
+  padding:5px 6px 5px 9px;border-radius:999px;border-color:#eeeae3;background:#fff}
+.hero-start .idea-composer textarea {display:block;min-height:48px;height:48px;padding:13px 10px 8px;border-radius:16px;font-size:16px}
+.hero-start .idea-composer>.actions {flex-wrap:nowrap;gap:4px}
+.hero-start .idea-composer .idea-mic,.hero-start .idea-composer .button {display:grid;place-items:center;width:50px;height:50px;min-height:50px;border-radius:50%;padding:0}
+.hero-start .idea-composer .idea-mic {background:transparent;border:0}
+.hero-start .idea-composer .idea-send-label {position:absolute;overflow:hidden;white-space:nowrap;width:1px;height:1px;clip-path:inset(50%)}
+.hero-start .idea-composer small {grid-column:1/-1;text-align:left;padding:3px 12px}
+.hero-header .entry-home-link {border:0;background:transparent;color:#62594e;padding:0;font-weight:500}
+.hero-start .hero-example {font-size:14px;font-weight:500;color:#62594e}
+@media(max-width:720px) {
+  .hero-photo,.hero::before {inset:300px 0 0;height:calc(100% - 300px)}
+  .hero-photo {object-position:68% 80%}
+  .hero-start {margin-inline:-5px;width:calc(100% + 10px);padding-top:25px}
+  .hero-start .idea-composer .idea-mic,.hero-start .idea-composer .button {width:46px;height:46px;min-height:46px}
+  .hero-start .idea-composer textarea {padding:13px 6px 8px}
+}

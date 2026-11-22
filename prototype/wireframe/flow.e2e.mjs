@@ -88,6 +88,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('01b 看設計範例', async () => {
+    await button('還沒想法？先看幾張圖').click();
     await link('看設計範例').click();
     await title(/先逛幾個家/);
     await snap('page-browse');

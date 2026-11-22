@@ -1637,7 +1637,7 @@ function ideaInput(label, placeholder, onChange = () => {}, action = null, state
       }
     });
     return el('div', {class:'idea-input idea-composer'}, field,
-      actions(mic, button(['先畫一版', IC.arrow()], send, null, 'button primary')), status);
+      actions(mic, button([el('span',{class:'idea-send-label'},'先畫一版'), IC.arrow()], send, null, 'button primary')), status);
   }
   return el('div', {class:'idea-input'}, el('div', {}, field, mic), status);
 }
@@ -1728,7 +1728,8 @@ function refinePage() {
       el('aside', {class:'reference-summary'}, el('h2', {}, '我們猜你喜歡'), summary,
         ideaInput('還想補充？', '例如：電視牆不要木頭', updateSummary),
         link('就是這個感覺，下一步', draft.spaces ? 'sketching' : 'space', 'button primary'),
-        link('回到你的想像', 'idea', 'text-link'))));
+        link('回到你的想像', 'idea', 'text-link'),
+        draft.spaces && el('a', {href:'#browse',class:'text-link'}, '看設計範例'))));
 }
 
 function spaceNext() {
@@ -2269,15 +2270,14 @@ const pages = {
     el('header', {class:'hero-header'},
       el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
       el('nav', {'aria-label':'首頁導覽'},
-        el('a', {href:'#homes', class:'entry-home-link'}, IC.home(), '我的家'))),
+        el('a', {href:'#homes', class:'entry-home-link'}, '我的家'))),
     el('div', {class:'hero-copy'},
       el('h1', {id:'entry-title'}, '把家的想像，', el('br'), '變成真的。'),
       el('p', {id:'entry-description'}, '說說你想要的空間，馬上畫給你看。')),
     el('div', {class:'hero-start'},
       ideaInput('描述想設計的空間', '想設計什麼空間？說說看，或打字', () => {},
         idea => beginIdea('sketching', idea), entryBrief),
-      button(['還沒想法？先看幾張圖', IC.arrow()], () => beginIdea('refine'), null, 'hero-example text-link'),
-      el('a', {href:'#browse', class:'hero-example'}, '看設計範例'))),
+      button('還沒想法？先看幾張圖', () => beginIdea('refine'), null, 'hero-example text-link'))),
 
   idea: ideaPage,
   refine: refinePage,
