@@ -17,6 +17,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const context = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
   context.setDefaultTimeout(8000);
   const page = await context.newPage();
+  const touch = mobile ? await context.newCDPSession(page) : null;
+  const drag = async (x, y, dx, dy) => {
+    if (touch) {
+      await touch.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y}]});
+      for (const part of [.5,1]) {
+        await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x:x + dx * part,y:y + dy * part}]});
+      }
+      await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    } else {
+      await page.mouse.move(x,y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx,y + dy,{steps:5});
+      await page.mouse.up();
+    }
+  };
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -116,10 +131,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const firstPhoto = await main.locator('.reference-card img').first().getAttribute('src');
     if (mobile) {
       const card = await main.locator('.reference-stack').boundingBox();
-      await page.mouse.move(card.x + 35, card.y + 60);
-      await page.mouse.down();
-      await page.mouse.move(card.x + 130, card.y + 60, {steps:5});
-      await page.mouse.up();
+      await drag(card.x + 35, card.y + 60, 95, 0);
       assert.notEqual(await main.locator('.reference-card img').first().getAttribute('src'), firstPhoto);
       await button('不喜歡').click();
     } else {
@@ -618,11 +630,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('移動').click();
     const piece = main.locator('[data-piece="sofa"]');
     const original = Number(await piece.getAttribute('data-z'));
+    await piece.scrollIntoViewIfNeeded();
     const rect = await piece.boundingBox();
-    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2 + 22, {steps:4});
-    await page.mouse.up();
+    await drag(rect.x + rect.width / 2, rect.y + rect.height / 2, 0, 22);
     await main.getByText('沙發已移動。').first().waitFor();
     assert.ok(Number(await piece.getAttribute('data-z')) > original);
     await piece.press('ArrowDown');

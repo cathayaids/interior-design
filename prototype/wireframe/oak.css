@@ -1506,7 +1506,7 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 }
 @media(prefers-reduced-motion:reduce){.reference-stack{animation:none}}
 .arrangement-stage{min-width:0;min-height:310px;background:var(--paper);display:grid;grid-template-rows:minmax(0,1fr) auto;place-items:center;padding:18px;border:1px solid var(--line)}
-.arrangement-stage svg{width:min(100%,720px);height:100%;max-height:min(67svh,660px);user-select:none}
+.arrangement-stage svg{width:min(100%,720px);height:100%;max-height:min(67svh,660px);user-select:none;touch-action:none}
 .arrangement-stage .move-piece{cursor:grab;touch-action:none}
 .arrangement-stage .move-piece:active{cursor:grabbing}
 .arrangement-stage p{margin:0;text-align:center}
