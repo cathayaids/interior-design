@@ -24,6 +24,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       for (const part of [.5,1]) {
         await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x:x + dx * part,y:y + dy * part}]});
       }
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
     } else {
       await page.mouse.move(x,y);
@@ -160,20 +161,41 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await main.locator('summary[aria-label="光影設定"]').click();
     }
     await button('夜晚').click();
-    await button('開燈').click();
+    await button('室內燈光').click();
     assert.equal(await button('夜晚').getAttribute('aria-pressed'), 'true');
     assert.equal(await main.getByRole('slider',{name:'光影時間'}).getAttribute('aria-valuetext'), '夜晚');
-    assert.equal(await button('關燈').getAttribute('aria-pressed'), 'true');
+    assert.equal(await button('室內燈光').getAttribute('aria-pressed'), 'true');
     assert.notDeepEqual(await canvas.screenshot(), before);
     await viewMode('走進去').click();
     await canvas.waitFor({timeout:30000});
-    if (mobile) await main.getByRole('slider',{name:'光影時間'}).waitFor({state:'hidden'});
+    const walkLight = main.getByRole('slider',{name:'光影時間'});
+    await walkLight.waitFor();
+    assert.equal(await walkLight.getAttribute('aria-valuetext'), '夜晚');
+    assert.equal(await button('室內燈光').getAttribute('aria-pressed'), 'true');
+    assert.equal(await link('解鎖完整設計').count(), 0);
+    assert.equal(await main.locator('.focus-result-info').count(), 0);
+    await main.getByText('視點高度 160 公分').waitFor();
+    assert.equal(await main.locator('.focus-time button').count(), 1);
+    const header = main.locator('.focus-scene-header');
+    assert.ok((await header.boundingBox()).height <= (mobile ? 44 : 52));
     const walkStart = await canvas.screenshot();
     const viewer = main.locator('[data-viewpoint]');
     const startPosition = await viewer.getAttribute('transform');
-    await button('向前').click();
+    const stick = button('移動搖桿');
+    if (mobile) {
+      const box = await stick.boundingBox();
+      assert.equal(box.width, 88);
+      assert.equal(box.height, 88);
+      await drag(box.x + 44, box.y + 44, 0, -28);
+    } else {
+      await stick.waitFor({state:'hidden'});
+      await viewMode('走進去').press('w');
+    }
     assert.notEqual(await viewer.getAttribute('transform'), startPosition);
     assert.notDeepEqual(await canvas.screenshot(), walkStart);
+    await walkLight.fill('0');
+    assert.equal(await walkLight.getAttribute('aria-valuetext'), '早上');
+    await main.locator('.focus-walk-help').waitFor({state:'hidden',timeout:5000});
     await button('離開').click();
     await viewMode('平面').click();
     await main.locator('.focus-result-info > summary').click();

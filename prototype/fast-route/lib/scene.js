@@ -41,7 +41,7 @@ function blotches(x, s, color, count, rMin, rMax, aMax) {
 }
 
 /** Wood planks: colour map + bump (gaps). One texture tile covers 1.2 m. */
-function planks(base, { rows = 6, size = 1024, vary = 0.1, joints = true } = {}) {
+function planks(base, { rows = 6, size = 1024, vary = 0.1, joints = true, seam = 0.4 } = {}) {
   const c = canvas(size), b = canvas(size), x = c.getContext('2d'), y = b.getContext('2d');
   x.fillStyle = base; x.fillRect(0, 0, size, size);
   y.fillStyle = '#fff'; y.fillRect(0, 0, size, size);
@@ -66,11 +66,11 @@ function planks(base, { rows = 6, size = 1024, vary = 0.1, joints = true } = {})
           const kx = sx + rand() * len, ky = r * rh + rh * (0.3 + rand() * 0.4);
           x.fillStyle = 'rgba(60,35,15,.28)'; x.beginPath(); x.ellipse(kx, ky, 6 + rand() * 8, 3 + rand() * 3, 0, 0, Math.PI * 2); x.fill();
         }
-        if (joints) { x.fillStyle = 'rgba(30,18,8,.4)'; x.fillRect(sx + len - 1, r * rh, 1.5, rh); y.fillStyle = '#000'; y.fillRect(sx + len - 1, r * rh, 2, rh); }
+        if (joints) { x.fillStyle = `rgba(30,18,8,${seam})`; x.fillRect(sx + len - 1, r * rh, 1.5, rh); y.fillStyle = '#000'; y.fillRect(sx + len - 1, r * rh, 2, rh); }
       }
       px += len;
     }
-    if (joints) { x.fillStyle = 'rgba(30,18,8,.4)'; x.fillRect(0, r * rh, size, 1.5); y.fillStyle = '#000'; y.fillRect(0, r * rh, size, 2); }
+    if (joints) { x.fillStyle = `rgba(30,18,8,${seam})`; x.fillRect(0, r * rh, size, 1.5); y.fillStyle = '#000'; y.fillRect(0, r * rh, size, 2); }
   }
   blotches(x, size, [255, 245, 225], 30, 40, 160, 0.06);
   return { map: toTexture(c), bump: toTexture(b, false) };
@@ -242,7 +242,7 @@ export async function loadAssets(look) {
  *   pathtrace: lighting tuned for the path tracer (area lights instead of fill tricks).
  *   assets: result of loadAssets(look). Without it the room falls back to hand-built furniture and painted textures.
  */
-export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, softDaylight = false } = {}) {
+export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, softDaylight = false, quietOak = false } = {}) {
   seed = 97;
   useRoom(size);
   const scene = new T.Scene();
@@ -286,15 +286,19 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   const brass = std({ color: '#b48a4e', roughness: 0.3, metalness: 1 });
   const white = std({ color: '#f3f0ea', roughness: 0.6 });
   let floorMat;
-  if (has(look.floorTex)) floorMat = pbr(look.floorTex, look.floor, { envMapIntensity: 0.6 });
+  if (quietOak) {
+    const oak = planks('#dfc8a6', {rows:4, vary:0.042, seam:0.15});
+    floorMat = std({map:tex(oak.map), bumpMap:tex(oak.bump), bumpScale:0.025, roughness:0.68});
+  } else if (has(look.floorTex)) floorMat = pbr(look.floorTex, look.floor, { envMapIntensity: 0.6 });
   else if (look.floorType === 'concrete') floorMat = std({ map: tex(concrete(look.floor)), roughness: 0.45, metalness: 0 });
   else { const p = planks(look.floor); floorMat = std({ map: tex(p.map), bumpMap: tex(p.bump), bumpScale: 0.6, roughness: 0.42 }); }
-  const wallMat = has(look.wallTex) ? pbr(look.wallTex, look.wall) : std({ map: tex(look.wallType === 'concrete' ? concrete(look.wall, 512) : plaster(look.wall)), roughness: 0.92 });
+  const wallMat = quietOak ? std({color:'#f2efe9', roughness:0.98}) : has(look.wallTex) ? pbr(look.wallTex, look.wall) : std({ map: tex(look.wallType === 'concrete' ? concrete(look.wall, 512) : plaster(look.wall)), roughness: 0.92 });
   const woodTone = (hex) => { const p = planks(hex, { rows: 2, size: 512, vary: 0.04, joints: false }); p.bump.dispose(); p.map.rotation = Math.PI / 2; return std({ map: tex(p.map), roughness: 0.5 }); };
-  const cabinetMat = has(look.cabinetTex) ? pbr(look.cabinetTex, null, { roughness: 0.75 }) : look.cabinetWood ? woodTone(look.cabinet) : std({ color: look.cabinet, roughness: 0.55 });
-  const accentWood = has(look.woodTex) ? pbr(look.woodTex, null, { roughness: 0.8 }) : has(look.cabinetTex) ? cabinetMat : woodTone(look.woodAccent ?? look.cabinet);
-  const fab = has(look.sofaTex) ? null : fabric(look.sofa, look.fabric ?? 'linen');
-  const sofaMat = has(look.sofaTex) ? pbr(look.sofaTex, look.sofa, look.fabric === 'leather' ? { roughness: 0.75, envMapIntensity: 0.6 } : { roughnessMap: null, roughness: 1, envMapIntensity: 0.25 }) : std({ map: tex(fab.map), bumpMap: tex(fab.bump), bumpScale: 0.4, roughness: look.fabric === 'leather' ? 0.48 : 0.95, ...(look.fabric === 'velvet' ? { sheen: 1 } : {}) });
+  const cabinetMat = quietOak ? woodTone('#dcc5a5') : has(look.cabinetTex) ? pbr(look.cabinetTex, null, { roughness: 0.75 }) : look.cabinetWood ? woodTone(look.cabinet) : std({ color: look.cabinet, roughness: 0.55 });
+  const accentWood = quietOak ? woodTone('#c09c74') : has(look.woodTex) ? pbr(look.woodTex, null, { roughness: 0.8 }) : has(look.cabinetTex) ? cabinetMat : woodTone(look.woodAccent ?? look.cabinet);
+  const upholsteryColor = quietOak && look.sofa === '#d5c7af' ? '#e8e1d5' : look.sofa;
+  const fab = has(look.sofaTex) && !quietOak ? null : fabric(upholsteryColor, look.fabric ?? 'linen');
+  const sofaMat = !fab ? pbr(look.sofaTex, look.sofa, look.fabric === 'leather' ? { roughness: 0.75, envMapIntensity: 0.6 } : { roughnessMap: null, roughness: 1, envMapIntensity: 0.25 }) : std({ map: tex(fab.map), bumpMap: tex(fab.bump), bumpScale: quietOak ? 0.035 : 0.4, roughness: look.fabric === 'leather' ? 0.48 : 0.95, ...(look.fabric === 'velvet' ? { sheen: 1 } : {}) });
   const pillowA = std({ map: tex(fabric(mix(look.accent, '#ffffff', 0.15)).map), roughness: 1 });
   const pillowB = std({ map: tex(fabric(mix(look.rug ?? '#e8e0d2', '#ffffff', 0.1)).map), roughness: 1 });
 
@@ -358,10 +362,18 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   }
   // the view outside: in the cut-away it sits right behind the opening so it can never show past the wall
   const vw = closed ? 9 : x1 - x0, vh = closed ? 5.5 : y1 - y0;
-  let windowGlow;
+  let windowGlow, windowNight;
   if (!WINDOW.passage && !WINDOW.none) {
     if (softDaylight) {
       const material = fabric('#eee9df', 'linen', 256);
+      const night = canvas(64);
+      const context = night.getContext('2d');
+      const gradient = context.createLinearGradient(0, 0, 36, 64);
+      gradient.addColorStop(0, '#2a2723');
+      gradient.addColorStop(1, '#1f1d1a');
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, 64, 64);
+      windowNight = tex(toTexture(night));
       windowGlow = std({color:'#f2eee6', map:tex(material.map), bumpMap:tex(material.bump), bumpScale:0.014,
         roughness:1, emissive:'#f6ede2', emissiveIntensity:0.85});
       add(folds(x1 - x0, y1 - y0, 0.012, 15, 96), windowGlow,
@@ -385,7 +397,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   if (!LAYOUT.noCabinet) {
     const { x0: cx0, x1: cx1, depth } = CABINET;
     const cw = cx1 - cx0, cz = -d / 2 + depth / 2, top = h;
-    const bay = cw / 3, g = 0.004, front = -d / 2 + depth + 0.01, carcass = std({ color: mix(look.cabinet, '#000', 0.08), roughness: 0.7 });
+    const bay = cw / 3, g = 0.004, front = -d / 2 + depth + 0.01, carcass = std({ color: quietOak ? '#cbb292' : mix(look.cabinet, '#000', 0.08), roughness: 0.7 });
     for (const i of [0, 2]) add(new T.BoxGeometry(bay, top, depth - 0.02), carcass, [cx0 + bay * (i + 0.5), top / 2, cz - 0.01]);
     add(new T.BoxGeometry(bay, 0.88, depth - 0.02), carcass, [cx0 + bay * 1.5, 0.44, cz - 0.01]);
     add(new T.BoxGeometry(bay, top - 1.8, depth - 0.02), carcass, [cx0 + bay * 1.5, (top + 1.8) / 2, cz - 0.01]);
@@ -427,16 +439,17 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
 
   /* sofa against the left wall, an armchair facing it (bedroom: a bed instead, the chair turns to the window) */
   const S = LAYOUT.sofa, C = LAYOUT.chair, B = LAYOUT.bed;
-  if (S) sofa(group(S.x, 0, S.z, Math.PI / 2), put, { L: S.sz, D: S.sx, seats: S.sz < 1.9 ? 2 : 3, mat: sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowA, pillowB], uv: has(look.sofaTex) ? 2.5 : 1 });
+  if (S && quietOak) modularSofa(group(S.x, 0, S.z, Math.PI / 2), put, S.sz, S.sx, sofaMat, pillowB);
+  else if (S) sofa(group(S.x, 0, S.z, Math.PI / 2), put, { L: S.sz, D: S.sx, seats: S.sz < 1.9 ? 2 : 3, mat: sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowA, pillowB], uv: has(look.sofaTex) ? 2.5 : 1 });
   const chairRy = B ? Math.PI - 0.5 : Math.PI / 2 + 0.35;
   if (!C) { /* no room for an armchair */ } else if (!size.reference && has(look.chairModel)) place(look.chairModel, C.x, C.z, { ry: chairRy, scale: look.chairScale ?? 1 });
-  else if (softDaylight) {
-    const textile = fabric(mix(look.chairFabric ?? look.sofa, '#807065', 0.2), 'linen');
+  else if (quietOak) {
+    const textile = fabric(look.chairFabric === '#a64c42' ? '#a8482f' : look.chairFabric ?? look.sofa, 'linen');
     const upholstery = std({map:tex(textile.map),bumpMap:tex(textile.bump),bumpScale:0.06,roughness:0.98});
     loungeChair(group(C.x, 0, C.z, chairRy - Math.PI), put, C.sz, C.sx, upholstery, accentWood);
   } else sofa(group(C.x, 0, C.z, chairRy - Math.PI), put, { L: C.sz, D: C.sx, seats: 1, mat: look.chairFabric ? std({ map: tex(fabric(look.chairFabric).map), roughness: 0.95 }) : sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowB] });
   // throw on the sofa arm
-  if (S) add(soft(0.5, 0.05, 0.46, 0.02), pillowB, [S.x + 0.05, 0.665, S.z + S.sz / 2 - 0.12], { rot: [0, 0.1, 0.05] });
+  if (S && !quietOak) add(soft(0.5, 0.05, 0.46, 0.02), pillowB, [S.x + 0.05, 0.665, S.z + S.sz / 2 - 0.12], { rot: [0, 0.1, 0.05] });
   if (B) {
     const linen = std({ map: tex(fabric(mix(look.wall, '#ffffff', 0.55)).map), roughness: 1 });
     bed(group(B.x - B.sx / 2, 0, B.z), put, { L: B.sx, W: B.sz, head: sofaMat, wood: accentWood, linen, duvet: pillowB, throwMat: pillowA, legs: look.legs, metal });
@@ -588,7 +601,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     scene.traverse((o) => { if (o.isMesh && !o.userData.shared) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); } });
     owned.forEach((t) => t.dispose());
   };
-  return { scene, dispose, sun, windowGlow };
+  return { scene, dispose, sun, windowGlow, windowNight };
 }
 
 /* ---------------- furniture ---------------- */
@@ -615,6 +628,25 @@ function sofa(g, put, { L, D, seats, mat, legs = 'wood', metal, wood, pillows, u
     const sx = (i === 0 ? -1 : 1) * (inner / 2 - 0.22);
     p(soft(0.4, 0.4, 0.13, 0.06), pm, [seats === 1 ? 0 : sx, y0 + baseH + 0.33, -D / 2 + 0.42], { rot: [-0.25, (i === 0 ? 1 : -1) * 0.15, (i === 0 ? 1 : -1) * 0.12] });
   });
+}
+
+function modularSofa(group, put, length, depth, textile, cushion) {
+  const modules = length < 1.9 ? 2 : 3;
+  const arm = 0.14;
+  const seat = (length - 2 * arm) / modules;
+  put(group, soft(length - 0.14, 0.11, depth - 0.14, 0.04), textile, [0, 0.08, 0]);
+  for (const side of [-1, 1]) {
+    put(group, soft(arm, 0.42, depth - 0.025, 0.06), textile,
+      [side * (length - arm) / 2, 0.31, 0]);
+  }
+  for (let i = 0; i < modules; i++) {
+    const x = (i + 0.5 - modules / 2) * seat;
+    put(group, soft(seat - 0.008, 0.29, depth - 0.18, 0.065), textile, [x, 0.24, 0.07]);
+    put(group, soft(seat - 0.014, 0.52, 0.21, 0.085), textile,
+      [x, 0.47, -depth / 2 + 0.14], {rot:[-0.08, 0, 0]});
+  }
+  put(group, soft(0.34, 0.33, 0.12, 0.06), cushion,
+    [-length / 2 + 0.32, 0.55, -depth / 2 + 0.31], {rot:[-0.24, -0.15, 0.14]});
 }
 
 function loungeChair(group, put, width, depth, textile, oak) {

@@ -1587,15 +1587,11 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .focus-scene-header>div:first-child {min-width:0;max-width:min(55%,500px);background:#fff;padding:6px 12px;border-radius:6px}
 .focus-scene-header h1 {font-size:clamp(17px,2.3vw,30px);line-height:1.2;margin:0 0 5px;overflow-wrap:anywhere}
 .focus-scene-header a {min-height:44px;display:inline-flex;align-items:center}
-.focus-modes,.focus-time,.focus-zoom,.focus-walk {display:flex;gap:3px;padding:4px;background:#fff;border-radius:7px;box-shadow:0 2px 12px #34230916}
+.focus-modes,.focus-time,.focus-zoom {display:flex;gap:3px;padding:4px;background:#fff;border-radius:7px;box-shadow:0 2px 12px #34230916}
 .focused-result :is(.focus-modes,.focus-time,.focus-zoom,.focus-walk,.focus-rooms) button {min-height:44px;min-width:44px;padding:0 10px;border:0;background:transparent;color:var(--ink);border-radius:4px}
 .focused-result :is(.focus-modes,.focus-time,.focus-rooms) button[aria-pressed=true] {background:var(--ink);color:#fff}
 .focused-result .focus-time button:last-child {background:#eeeae3;margin-inline-start:4px}
-.focused-result .focus-time button:last-child[aria-pressed=true] {background:#a8482f}
-.focus-zoom,.focus-walk {position:absolute;right:clamp(10px,3vw,36px);top:50%;flex-direction:column;translate:0 -50%}
-.focus-walk {top:auto;bottom:118px;translate:0;display:grid;grid-template-columns:repeat(3,44px)}
-.focus-walk button:first-child {grid-column:2}
-.focus-walk button:nth-child(2) {grid-column:1}
+.focus-zoom {position:absolute;right:clamp(10px,3vw,36px);top:50%;flex-direction:column;translate:0 -50%}
 .focus-result-actions {display:flex;align-items:end;gap:8px;min-width:0}
 .focus-result-info,.focus-rooms {position:relative}
 .focus-result-info summary,.focus-unlocked,.focus-scene-caption {min-height:44px;display:flex;align-items:center;padding:0 12px;background:#fff;border-radius:5px;font-size:13px}
@@ -1617,20 +1613,18 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   .focus-result-actions {justify-content:space-between}
   .focus-result-info summary,.focus-scene-caption {padding:0 8px}
   .focus-info-panel {right:auto;left:0}
-  .focus-walk {bottom:126px}
   .focus-scene-plan {inset:126px 10px 112px;height:calc(100% - 238px)}
 }
 @media(prefers-reduced-motion:reduce) {
   .focus-grid-art span {animation:none}
 }
-.focus-scene-stage[data-light="morning"]:not([data-mode="plan"]) {background:#ebddc5}
-.focus-scene-stage[data-light="evening"]:not([data-mode="plan"]) {background:#d2b5a0}
-.focus-scene-stage[data-light="night"]:not([data-mode="plan"]) {background:#505565}
-.focus-walk-help {position:absolute;left:clamp(10px,3vw,36px);bottom:78px;margin:0;padding:5px 9px;border-radius:4px;background:#fff;font-size:12px;pointer-events:none}
-@media(max-width:720px) {.focus-walk-help {bottom:111px}}
-.focus-walk-plan {position:absolute;top:82px;right:clamp(10px,3vw,36px);width:138px;height:120px;display:grid;place-items:center;padding:6px;background:#fff;border-radius:7px;pointer-events:none}
-.focus-walk-plan svg {width:100%;height:100%}
-@media(max-width:720px) {.focus-walk-plan {top:114px;width:90px;height:78px}}
+.focus-scene-stage:not([data-mode="plan"]) {background:#f6f4ef}
+.focus-scene-stage:not([data-mode="plan"])::before {
+  content:"";position:absolute;inset:0;background:linear-gradient(160deg,#2a2723,#1f1d1a 75%);
+  opacity:0;transition:opacity .35s ease;pointer-events:none;
+}
+.focus-scene-stage[data-light="night"]::before {opacity:1}
+@media(prefers-reduced-motion:reduce) {.focus-scene-stage::before {transition:none}}
 
 /* The exported boards start inside the home hero and confirm the plan before rendering. */
 .hero-start {display:grid;justify-items:start;width:min(100%,500px);gap:4px}
@@ -1682,8 +1676,7 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .focused-result .focus-time-input button {font-size:12px;min-height:44px;padding:0 6px}
 .focused-result .focus-time>button:last-child {align-self:center}
 .focus-exit {min-height:44px;padding:0 8px;background:#f3efe8;border-radius:5px}
-.focus-eye-height,.focus-orbit-help {position:absolute;margin:0;padding:5px 9px;border-radius:4px;background:#fff;font-size:12px;pointer-events:none}
-.focus-eye-height {right:clamp(10px,3vw,36px);top:205px}
+.focus-orbit-help {position:absolute;margin:0;padding:5px 9px;border-radius:4px;background:#fff;font-size:12px;pointer-events:none}
 .focus-orbit-help {right:clamp(10px,3vw,36px);top:calc(50% + 60px)}
 @media(max-width:720px) {
   .hero-start {padding-top:44px;justify-items:stretch;margin-top:auto}
@@ -1693,25 +1686,15 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   .focused-layout-drawing {min-height:0;height:35svh;padding:18px;padding-top:32px}
   .focused-layout-drawing img {height:100%}
   .impression-style img {height:48px}
-  .focus-walk-plan {top:120px}
-  .focus-eye-height {top:203px;right:10px}
   .focus-orbit-help {display:none}
-  .focus-walk-help {bottom:135px}
-  .focus-walk {bottom:150px}
 }
 .sr-only {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 .focus-unlocked-mark {display:grid;place-items:center;width:50px;height:50px;border-radius:50%;background:#dfe6dd;color:#46543f;animation:viewIn .4s ease-out both}
 .focused-unlocked .button {justify-self:start}
-.focused-result:has([data-mode="walk"]) .focus-walk {right:auto;left:clamp(10px,3vw,36px);border-radius:50%;gap:0;padding:12px;background:#fffffff0}
-.focused-result:has([data-mode="walk"]) .focus-walk-help {left:50%;translate:-50% 0;white-space:nowrap}
 @media(min-width:721px) {
   .focus-scene-header .focus-modes {position:absolute;left:50%;transform:translateX(-50%)}
   .focus-result-actions>.button {position:fixed;top:clamp(10px,2vw,25px);right:clamp(10px,3vw,36px)}
   .focused-result:has([data-mode="walk"]) .focus-result-actions>.button {position:static}
-}
-@media(max-width:720px) {
-  .focused-result:has([data-mode="walk"]) .focus-walk-help {display:none}
-  .focused-result:has([data-mode="walk"]) .focus-walk {padding:5px}
 }
 .hero-start {width:min(100%,640px)}
 .hero-start .idea-composer {grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0;width:100%;max-width:none;
@@ -1732,38 +1715,11 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   .hero-start .idea-composer input {padding:0 6px}
 }
 
-/* Walking controls stay outside the centre of the view. */
+/* Keep the walkthrough controls at the edges of the scene. */
+html:has(.focused-result) {scrollbar-gutter:auto}
 .focus-lighting {position:relative;pointer-events:auto}
 .focus-lighting>summary {display:none}
-.focused-result .focus-exit {width:44px;min-width:44px;padding:0}
 @media(max-width:720px) {
-  .focused-result:has([data-mode="walk"])::before {
-    content:"";position:absolute;z-index:1;inset:0 0 auto;height:144px;pointer-events:none;
-    background:linear-gradient(#201a16b8,transparent)
-  }
-  .focused-result:has([data-mode="walk"]) .focus-scene-header {z-index:2;gap:2px}
-  .focused-result:has([data-mode="walk"]) .focus-scene-header>div:first-child {
-    background:none;padding:0;gap:6px;color:#fff;max-width:calc(100% - 72px)
-  }
-  .focused-result:has([data-mode="walk"]) .focus-scene-header h1 {font-size:16px;font-weight:600;text-shadow:0 1px 4px #21170c}
-  .focused-result:has([data-mode="walk"]) .focus-exit {
-    background:#201a16a8;color:#fff;border:1px solid #ffffff47;border-radius:50%;backdrop-filter:blur(10px)
-  }
-  .focused-result:has([data-mode="walk"]) .focus-modes {
-    background:#24201bd9;color:white;box-shadow:none;padding:0 3px;border-radius:22px;backdrop-filter:blur(10px)
-  }
-  .focused-result:has([data-mode="walk"]) .focus-modes button {color:#fff;font-size:13px;border-radius:19px;padding:0 12px}
-  .focused-result:has([data-mode="walk"]) .focus-modes button[aria-pressed=true] {background:#f4eee3;color:#262018}
-  .focused-result:has([data-mode="walk"]) .focus-walk-plan {
-    top:17px;width:68px;height:59px;z-index:2;background:#f4eee2ed;border-radius:10px;box-shadow:0 3px 16px #2b211c26
-  }
-  .focused-result:has([data-mode="walk"]) .focus-walk {
-    left:10px;bottom:72px;min-width:0;border-radius:18px;padding:0;background:none;box-shadow:none;gap:3px;
-  }
-  .focused-result:has([data-mode="walk"]) .focus-walk button {
-    padding:0;background:#201a16c9;color:#fff;backdrop-filter:blur(8px);border:1px solid #ffffff3a;border-radius:13px
-  }
-  .focused-result:has([data-mode="walk"]) .focus-walk button:active {background:#514232}
   .focus-scene-footer {z-index:3;display:flex;align-items:end;gap:6px;flex-wrap:wrap}
   .focus-lighting>summary {
     display:grid;place-items:center;width:44px;height:44px;cursor:pointer;list-style:none;
@@ -1775,7 +1731,94 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   .focus-result-actions {flex:1;justify-content:space-between;gap:6px}
   .focus-result-actions>.button {padding-inline:10px;min-height:44px;font-size:13px}
   .focus-result-info>summary {font-size:12px;line-height:1.22}
-  .focused-result:has([data-mode="walk"]) .focus-result-info>summary {
-    background:#201a16df;color:#fff;backdrop-filter:blur(10px)
+}
+
+.focused-result:has([data-mode="walk"]) {
+  --walk-control:52px;
+  --walk-edge:clamp(12px,2.5vw,32px);
+  --walk-glass:#ffffffeb;
+  --walk-ink:#27231d;
+}
+.focused-result:has([data-mode="walk"]) .focus-scene-header {
+  inset:max(var(--walk-edge),env(safe-area-inset-top)) auto auto var(--walk-edge);
+  z-index:2;display:flex;align-items:center;gap:6px;width:max-content;max-width:calc(100% - 2 * var(--walk-edge));
+}
+.focused-result:has([data-mode="walk"]) .focus-scene-header>div:first-child {
+  background:none;max-width:none;padding:0;flex-shrink:0;
+}
+.focused-result:has([data-mode="walk"]) :is(.focus-exit,.focus-modes,.focus-time,.focus-walk-plan,.focus-walk) {
+  color:var(--walk-ink);background:var(--walk-glass);border:1px solid #ffffff80;
+  box-shadow:0 6px 24px #00000024;backdrop-filter:blur(14px);
+}
+.focused-result:has([data-mode="walk"]) .focus-exit {
+  border-radius:calc(var(--walk-control) / 2);height:var(--walk-control);
+  display:flex;align-items:center;gap:2px;padding:0 13px;font-size:13px;
+}
+.focused-result:has([data-mode="walk"]) .focus-modes {
+  position:static;transform:none;gap:0;height:var(--walk-control);padding:0 2px;
+  border-radius:calc(var(--walk-control) / 2);
+}
+.focused-result:has([data-mode="walk"]) .focus-modes button {
+  min-height:0;border-radius:inherit;padding-inline:clamp(9px,2.2vw,16px);font-size:13px;white-space:nowrap;
+}
+.focused-result:has([data-mode="walk"]) .focus-modes button[aria-pressed=true] {background:#373128;color:#fff}
+.focus-walk-plan {
+  position:absolute;top:max(var(--walk-edge),env(safe-area-inset-top));right:var(--walk-edge);
+  width:110px;display:grid;gap:3px;margin:0;padding:7px;border-radius:16px;pointer-events:none;
+}
+.focus-walk-plan svg {display:block;width:100%;height:auto;max-height:78px}
+.focus-walk-plan figcaption {font-size:10px;text-align:center;white-space:nowrap}
+.focused-result:has([data-mode="walk"]) .focus-scene-footer {
+  z-index:2;display:flex;justify-content:center;left:var(--walk-edge);right:var(--walk-edge);
+  bottom:max(var(--walk-edge),env(safe-area-inset-bottom));
+}
+.focused-result:has([data-mode="walk"]) .focus-time {
+  display:flex;align-items:center;gap:6px;max-width:100%;padding:0 2px 0 15px;
+  height:var(--walk-control);border-radius:calc(var(--walk-control) / 2);
+}
+.walk-time {display:grid;align-content:center;width:clamp(160px,46vw,222px);min-width:0}
+.walk-time input {display:block;width:100%;height:21px;margin:0;accent-color:#443a30;cursor:pointer}
+.walk-time-ticks {display:flex;justify-content:space-between;font-size:10px;color:#665d50;line-height:14px}
+.walk-time-ticks [data-current] {color:#29231c;font-weight:650}
+.focused-result .focus-time>.focus-lamp {
+  display:grid;place-items:center;flex-shrink:0;border-radius:50%;margin:0;padding:0;color:#4d4438;
+}
+.focused-result .focus-time>.focus-lamp[aria-pressed=true] {background:#efd7b7;color:#452d17}
+.focused-result:has([data-mode="walk"]) .focus-lamp {
+  min-width:0;min-height:0;width:calc(var(--walk-control) - 6px);height:calc(var(--walk-control) - 6px);
+}
+.focus-walk-help {
+  position:absolute;z-index:2;left:50%;transform:translateX(-50%);
+  bottom:calc(max(var(--walk-edge),env(safe-area-inset-bottom)) + var(--walk-control) + 9px);
+  width:max-content;max-width:calc(100% - 24px);margin:0;padding:5px 10px;border-radius:999px;
+  font-size:12px;color:#fff;background:#302922cc;pointer-events:none;
+}
+.focus-walk {display:none}
+@media(max-width:720px) {
+  .focused-result:has([data-mode="walk"]) {--walk-control:44px}
+  .focus-walk-plan {top:calc(max(var(--walk-edge),env(safe-area-inset-top)) + 52px);width:94px;padding:5px}
+  .focus-walk-plan svg {max-height:58px}
+  .focus-walk {
+    position:absolute;z-index:2;display:grid;place-items:center;left:var(--walk-edge);
+    bottom:calc(max(var(--walk-edge),env(safe-area-inset-bottom)) + var(--walk-control) + 41px);
+    width:88px;height:88px;padding:0;border-radius:50%;touch-action:none;cursor:grab;
   }
+  .focused-result:has([data-mode="walk"]) .focus-walk {background:#ffffff59;animation:walk-stick-idle .4s 3s forwards}
+  .focus-walk:is(:active,:focus-visible) {cursor:grabbing;opacity:1!important}
+  @keyframes walk-stick-idle {to {opacity:.4}}
+  .focus-walk-knob {
+    width:36px;height:36px;border-radius:50%;background:#52483d;
+    box-shadow:0 1px 6px #33241940;transform:translate(var(--stick-x,0px),var(--stick-y,0px));
+  }
+}
+
+.focus-scene-header>div:first-child,.focus-modes,.focus-time,.focus-zoom {
+  background:#ffffffeb;backdrop-filter:blur(14px);border-radius:26px;box-shadow:0 6px 24px #00000024;
+}
+.focus-scene-header h1 {margin-inline:8px}
+.focused-result :is(.focus-modes,.focus-time,.focus-zoom) button,
+.focus-result-info summary,.focus-result-actions>.button {border-radius:999px}
+.focus-result-info summary,.focus-orbit-help {background:#ffffffeb;backdrop-filter:blur(14px);border-radius:999px}
+@media(max-width:720px) {
+  .focus-scene-header>div:first-child,.focus-modes,.focus-time,.focus-zoom {border-radius:22px}
 }

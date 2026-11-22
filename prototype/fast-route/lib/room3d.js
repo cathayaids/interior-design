@@ -14,7 +14,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createRenderScheduler } from './render-scheduler.js';
 import { buildScene, loadAssets } from './scene.js';
 
-import { roomLayout, ROOM as DEFAULT_ROOM } from './layout.js';
+import { roomEntry, roomLayout, ROOM as DEFAULT_ROOM } from './layout.js';
 // Camera set-ups for the default room; scaled with the room so a bigger room still fits the frame.
 const TARGET = [-0.35, 0.85, -0.2];
 export const VIEWS = { A: [5.9, 3.6, 6.2], B: [1.2, 2.2, 8.2], C: [7.8, 4.8, 2.4] };
@@ -107,15 +107,35 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const clear = (x, z) => Math.abs(x) <= size.w / 2 - 0.18 && Math.abs(z) <= size.d / 2 - 0.18
     && !footprints.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + 0.08 && Math.abs(z - piece.z) < piece.sz / 2 + 0.08);
   if (walking) {
+    const {start:entryStart, end:entryEnd} = roomEntry(size.d, size.openKitchen);
     const depths = [0.43, 0.35, 0.22, 0.08, -0.08, -0.22, -0.35, -0.43];
-    const widths = geometry.layout.sofa ? [0.28, 0.16, 0, 0.4, -0.16, -0.36] : [0, 0.18, -0.18, 0.36, -0.36];
-    const start = depths.flatMap(z => widths.map(x => [x * size.w, z * size.d]))
-      .find(([x, z]) => clear(x, z)) ?? [0, 0];
+    const widths = [0.4, 0.32, 0.18, 0, -0.18, -0.36, -0.43];
+    const windowCenter = (geometry.window.x0 + geometry.window.x1) / 2;
+    const targetX = geometry.layout.sofa ? windowCenter * 0.27 - size.w * 0.17 : windowCenter * 0.65;
+    const targetZ = -size.d * 0.43;
+    const candidates = [[size.w / 2 - Math.min(0.72, size.w * 0.18), (entryStart + entryEnd) / 2],
+      ...depths.flatMap(z => widths.map(x => [x * size.w, z * size.d]))];
+    let start, bestClearance = -1;
+    for (const [x, z] of candidates) {
+      if (!clear(x, z)) continue;
+      const distance = Math.hypot(targetX - x, targetZ - z);
+      let clearance = 0;
+      // Check the path immediately ahead of the lens before preferring the entry.
+      for (let i = 1; i <= 30; i++) {
+        const ahead = i * 0.05;
+        if (ahead >= distance || !clear(x + (targetX - x) * ahead / distance, z + (targetZ - z) * ahead / distance)) break;
+        clearance = ahead;
+      }
+      if (clearance > bestClearance) {
+        start = [x, z];
+        bestClearance = clearance;
+      }
+      if (clearance >= 1.5) break;
+    }
+    start ??= [0, 0];
     const eye = Math.min(1.6, size.h - 0.35);
-    const subjectX = geometry.layout.sofa ? -size.w * 0.21 : 0;
-    const subjectZ = -size.d * 0.19;
-    yaw = Math.atan2(subjectX - start[0], start[1] - subjectZ);
-    pitch = Math.atan2(1.16 - eye, Math.max(1, Math.hypot(subjectX - start[0], subjectZ - start[1])));
+    yaw = Math.atan2(targetX - start[0], start[1] - targetZ);
+    pitch = Math.atan2(0.88 - eye, Math.max(1, Math.hypot(targetX - start[0], targetZ - start[1])));
     camera.position.set(start[0], eye, start[1]);
     orient();
   }
@@ -157,9 +177,15 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     sun.position.set(sun.target.position.x + preset.x * 4 * scale, preset.y * 4 * scale, sun.target.position.z - 8 * scale);
     room.scene.environmentIntensity = preset.env;
     if (room.windowGlow) {
-      room.windowGlow.color.set(lightTime === 'night' ? '#536074' : preset.color).lerp(new T.Color('#fff'), lightTime === 'night' ? 0.12 : 0.72);
+      room.windowGlow.color.set(lightTime === 'night' ? '#302a25' : preset.color).lerp(new T.Color('#fff'), lightTime === 'night' ? 0 : 0.80);
       room.windowGlow.emissive.copy(room.windowGlow.color);
-      room.windowGlow.emissiveIntensity = lightTime === 'night' ? 0.08 : lightTime === 'evening' ? 0.64 : 0.98;
+      const nightMap = lightTime === 'night' ? room.windowNight : null;
+      if (room.windowGlow.emissiveMap !== nightMap) {
+        room.windowGlow.emissiveMap = nightMap;
+        room.windowGlow.needsUpdate = true;
+      }
+      if (nightMap) room.windowGlow.emissive.set('#ffffff');
+      room.windowGlow.emissiveIntensity = lightTime === 'night' ? 0.72 : lightTime === 'evening' ? 0.64 : 0.98;
     }
     for (const object of room.scene.children) {
       if (object.isHemisphereLight) object.intensity = preset.sky;
@@ -237,7 +263,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const show = (assets, final = true) => {
     if (disposed) return;
     room?.dispose();
-    room = buildScene(look, { assets, size, closed:walking, softDaylight:walking && size.space === '客廳' });
+    room = buildScene(look, { assets, size, closed:walking, softDaylight:walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
+      quietOak:Boolean(experience && look.name === '靜謐橡木' && size.space === '客廳') });
     if (lite || reference) room.sun.shadow.mapSize.set(1024, 1024);
     room.scene.environmentIntensity = 0.55;
     room.scene.environment = env;
@@ -278,7 +305,10 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     camera.aspect = w / h;
     // keep the whole room in frame on tall, narrow screens
     camera.fov = Math.min(62, (2 * Math.atan(Math.tan(T.MathUtils.degToRad(16)) * Math.max(1, 1.3 / camera.aspect)) * 180) / Math.PI);
-    if (walking) camera.fov = camera.aspect < 0.8 ? 92 : 61;
+    if (walking) {
+      const verticalForWideView = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(35)) / camera.aspect));
+      camera.fov = Math.max(54, verticalForWideView);
+    }
     camera.updateProjectionMatrix();
     scheduler.request();
   });
@@ -313,6 +343,11 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   }
   return {
     walk,
+    steer(side, front, distance) {
+      if (!walking || Math.hypot(side, front) < 0.12 || distance <= 0) return;
+      moveToward(camera.position.x + (right.x * side + forward.x * front) * distance,
+        camera.position.z + (right.z * side + forward.z * front) * distance);
+    },
     setLighting(time, on) { lightTime = time; lightsOn = on; paintLight(); },
     zoomBy(delta) {
       if (delta) setZoomIndex(zoomIndex + delta);
