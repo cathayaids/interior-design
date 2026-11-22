@@ -1710,7 +1710,7 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   .focused-result:has([data-mode="walk"]) .focus-result-actions>.button {position:static}
 }
 @media(max-width:720px) {
-  .focused-result:has([data-mode="walk"]) .focus-walk-help {font-size:11px}
+  .focused-result:has([data-mode="walk"]) .focus-walk-help {display:none}
   .focused-result:has([data-mode="walk"]) .focus-walk {padding:5px}
 }
 .hero-start {width:min(100%,640px)}
