@@ -3371,6 +3371,9 @@ const pages = {
     const planPreviews = () => spaces
       ? spaces.map(space => projectPlanPreview(space))
       : [planDiagram(draft, draft.appliedLayout)];
+    const labeledPlans = () => spaces
+      ? spaces.map(space => el('figure', {}, el('figcaption', {}, space.name), projectPlanPreview(space)))
+      : planPreviews();
     const handoverLeft = el('div', {class:'handover-stage'},
       el('button', {type:'button', class:'handover-summary', 'aria-expanded':'false', 'aria-controls':'handover-grid',
         onclick:event => {
@@ -3390,7 +3393,7 @@ const pages = {
         el('div', {class:'handover-card'},
           el('div', {class:'h-media plan-mini'}, el('div', {class:'handover-plans'}, planPreviews())),
           el('div', {class:'h-body'}, el('b', {}, '施工圖 ' + drawingCount + ' 張（示意初稿）'), el('span', {}, '平面・立面・水電'),
-            button('放大平面配置', () => openHandoverPreview('平面配置', planPreviews()), null, 'text-link'))),
+            button('放大平面配置', () => openHandoverPreview('平面配置', labeledPlans()), null, 'text-link'))),
         el('div', {class:'handover-card'},
           el('div', {class:'h-body'}, el('b', {}, '報價與施工清單'), el('span', {}, (spaces ? projectCostItems().length : 13) + ' 類工項、材料與家具型號、數量'))),
         el('div', {class:'handover-card'},

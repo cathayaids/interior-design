@@ -2072,6 +2072,8 @@ body:has(main>:is(.scoped-workspace,.scoped-hub,.pricing-shell))>.site-header {d
 .handover-preview header {position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;background:white}
 .handover-preview h2 {margin:0;font-size:18px}
 .handover-preview-content {display:grid;gap:12px;padding:12px}
+.handover-preview-content figure {display:grid;gap:8px;margin:0;min-width:0}
+.handover-preview-content figcaption {font-weight:600;overflow-wrap:anywhere}
 .handover-preview-content img {display:block;width:100%;max-height:calc(86dvh - 82px);object-fit:contain}
 .handover-preview-content .plan {width:100%;min-height:220px}
 .work-panel .rows li>span {overflow-wrap:anywhere}
