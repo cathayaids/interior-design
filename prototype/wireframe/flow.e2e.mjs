@@ -379,6 +379,38 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await quote.textContent(), expected);
   });
 
+  await step('客廳換家具前後，編輯、3D 和施工圖報價一致', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill(mobile ? '客廳和主臥，橡木與米白' : '想設計客廳，白色與木頭');
+    await button('先畫一版').click();
+    await link('放進我家的真實空間').click();
+    if (!mobile) {
+      await main.getByLabel('長（公尺）').fill('7.2');
+      await main.getByLabel('寬（公尺）').fill('4.1');
+      await main.getByLabel('窗戶').selectOption('無窗');
+    }
+    await button('畫出空間配置').click();
+    await link('看 3D').click();
+    const resultQuote = main.locator('.focus-result-info summary strong');
+    const original = await resultQuote.textContent();
+    assert.equal(original, mobile ? '26–46 萬' : '26–47 萬');
+    await link('解鎖完整設計').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    const editQuote = main.locator('.edit-stage .stage-quote strong');
+    assert.equal(await editQuote.textContent(), original);
+    await button('換材質').click();
+    await button(/^墨綠絨布/).click();
+    const updated = await editQuote.textContent();
+    assert.equal(updated, mobile ? '27–47 萬' : '27–48 萬');
+    await link('改好了，出施工圖').click();
+    const row = main.locator('.drawing-controls li').filter({hasText:'客廳初步報價'});
+    assert.equal(await row.locator('strong').textContent(), updated);
+    await link('回編輯').click();
+    await link('看更新後的 3D').click();
+    assert.equal(await resultQuote.textContent(), updated);
+  });
+
   await step('依整戶上傳結果列房間，失敗保留原案', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.goto(base);

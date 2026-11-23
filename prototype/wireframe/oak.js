@@ -352,18 +352,13 @@ function modelControls(container, size, look) {
 const addPrices = ([low, high], [extraLow, extraHigh]) => [low + extraLow, high + extraHigh];
 const sumCosts = items => items.reduce((total, item) => addPrices(total, item.values), [0,0]);
 
-function roomCostItems(index = draft.room, changeKeys = draft.changes, projectDraft = draft) {
-  const space = roomKind(index);
-  const baseline = baseRoomCosts[index];
-  const cond = {space, ping:roomArea(index, projectDraft), age:houseAge(projectDraft)};
-  const look = roomLook(projectDraft);
-  const defaultTerms = designEstimate({...cond, ping:areas[index]}, look).items;
+function roomCostAdjustments(index, changeKeys = draft.changes, projectDraft = draft) {
   const adjustments = new Map();
   const add = (key, values) => adjustments.set(key, addPrices(adjustments.get(key) ?? [0,0], values));
 
   if (projectDraft.changedRooms.has(index)) {
     const materialExtra = index === 0 ? livingFurniture[1].extra : [1,2];
-    add(baseline.furniture ? 'furniture' : 'cabinet', materialExtra);
+    add(baseRoomCosts[index].furniture ? 'furniture' : 'cabinet', materialExtra);
   }
   if (index === 0 && projectDraft.chairChanged) add('furniture', livingFurniture[0].extra);
   if (index === 0 && projectDraft.materialTier !== 'base') {
@@ -377,7 +372,15 @@ function roomCostItems(index = draft.room, changeKeys = draft.changes, projectDr
   if (index === 0) for (const item of livingFurniture) {
     if (projectDraft.removed.has(item.key)) add('furniture', item.cut.map(value => -value));
   }
+  return adjustments;
+}
 
+function roomCostItems(index = draft.room, changeKeys = draft.changes, projectDraft = draft) {
+  const baseline = baseRoomCosts[index];
+  const cond = {space:roomKind(index), ping:roomArea(index, projectDraft), age:houseAge(projectDraft)};
+  const look = roomLook(projectDraft);
+  const defaultTerms = designEstimate({...cond, ping:areas[index]}, look).items;
+  const adjustments = roomCostAdjustments(index, changeKeys, projectDraft);
   return designEstimate(cond, look).items.map(({key, name, basis, low, high}, i) => {
     const terms = defaultTerms[i];
     const areaDelta = [Math.round(low - terms.low), Math.round(high - terms.high)];
@@ -404,11 +407,13 @@ function focusedRoomCosts(space, size = focusedRoomGeometry(space), look = roomL
   if (space.kind === '客廳' && !window.none) {
     return roomCostItems(0, draft.changes, {...draft, roomSizes:new Map([[0,size]]), source:null});
   }
+  const adjustments = space.kind === '客廳' ? roomCostAdjustments(0) : new Map();
   return designEstimate({space:space.kind, ping:Math.round(size.w * size.d / 3.3058 * 10) / 10, age:houseAge()},
     {...look, rug:layout.rug && look.rug}).items
     .filter(item => !(item.key === 'cabinet' && space.kind === '書房' && layout.noCabinet)
       && !(item.key === 'curtain' && (layout.noCurtain || window.none)))
-    .map(({name,basis,low,high}) => ({name,basis,values:[Math.round(low),Math.round(high)]}));
+    .map(({key,name,basis,low,high}) => ({name,basis,
+      values:addPrices([Math.round(low),Math.round(high)], adjustments.get(key) ?? [0,0])}));
 }
 function projectCostItems() {
   if (!draft.spaces) return homeCosts().wholeHome;
@@ -1234,7 +1239,7 @@ function editPage() {
       }}, IC.plus(), '加一樣東西')),
     el('div', {class:'stage-quote', role:'status', 'aria-label':'改完的報價'},
       el('small', {}, '改完的報價・示意'),
-      el('strong', {}, price(sumCosts(roomCostItems(0))))));
+      el('strong', {}, estimate())));
 
   const bodyTab = draft.editTab === '拿掉'
     ? stack(
