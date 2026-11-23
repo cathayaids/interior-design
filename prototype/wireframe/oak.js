@@ -5,7 +5,7 @@ import { readPlan } from './fast-route/lib/plan-client.js';
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
-import { LIMITS, roomLayout, roomSize } from './fast-route/lib/layout.js';
+import { LIMITS, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 
 const screen = document.querySelector('#screen');
 const railLinks = document.querySelectorAll('[data-rail]');
@@ -213,6 +213,7 @@ const actions = (...children) => el('div', {class:'actions'}, ...children);
 const stack = (...children) => el('div', {class:'stack'}, ...children);
 const workspaceGrid = (left, right, extra = '') => el('div', {class:'workspace-grid ' + extra}, left, right);
 const href = (page, id = projectId) => '#' + page + '?project=' + id;
+const room3DLink = (label, className) => el('a', {href:href('result') + '&view=orbit',class:className}, label);
 const go = (page, id = projectId) => {
   const target = href(page, id);
   if (location.hash === target) render();
@@ -275,7 +276,7 @@ function referenceRoom() {
   if (space) {
     const living = space.kind === '客廳';
     return {...spaceSize(space), space:space.kind, windowType:space.window || undefined, deskByWindow:space.deskByWindow, reference:true,
-      removed:living ? [...draft.removed] : [], positions:living ? draft.positions : {}};
+      removed:living ? [...draft.removed] : [], positions:living ? draft.positions : space.positions};
   }
   const condition = roomCondition();
   return {...roomSize(condition, condition.ping), space:condition.space, windowType:condition.windowType,
@@ -970,9 +971,9 @@ function homesPage() {
             el('div', {}, el('b', {style:'display:block;font-size:14px'}, '同一個家，三種看法'), el('small', {}, '風格照看材質，等角和平面對照配置')),
             el('a', {href:href('project', 'oak'), class:'text-link', style:'font-size:13px'}, '打開這個家')),
           el('div', {class:'dash-views'},
-            ...[['實景', el('img', {src:'./imagery/living-4.webp', alt:''})], ['等角', IC.cube()], ['平面', IC.grid()]].map(([view, visual]) =>
+            ...[['實景', cardThumbs.oak], ['等角', cardThumbs.family], ['平面', cardThumbs.floorplan]].map(([view, src]) =>
               el('a', {href:href('project', 'oak') + '&view=' + encodeURIComponent(view), class:'dash-view-tile'},
-                visual, el('span', {}, view))))),
+                el('div', {class:'dash-view-visual'}, el('img', {src, alt:''})), el('span', {}, view))))),
         el('section', {class:'dash-panel'},
           el('div', {class:'dash-panel-head'},
             el('div', {}, el('b', {style:'display:block;font-size:14px'}, '你家用到的家具'), el('small', {}, '示意型錄，點了就能換')),
@@ -1031,29 +1032,33 @@ function scanningPage() {
 
 function moveFurniture(key, x, z) {
   const size = referenceRoom();
-  const layout = roomLayout(size).layout;
-  const piece = layout[key];
+  const {layout, cabinet} = roomLayout(size);
+  const [, label, piece] = movableRoomFurniture(layout).find(([id]) => id === key) ?? [];
   if (!piece) return {message:'目前配置沒有這件家具。'};
   const {sx, sz} = piece;
   const clamp = (value, range, footprint) => Math.min((range - footprint) / 2, Math.max((footprint - range) / 2, value));
   x = clamp(x, size.w, sx);
   z = clamp(z, size.d, sz);
-  const blocked = ['sofa','chair','table','sideboard'].some(other => {
-    const item = layout[other];
-    return other !== key && item && Math.abs(x - item.x) < (sx + item.sx) / 2 && Math.abs(z - item.z) < (sz + item.sz) / 2;
-  });
+  const objects = [layout.sofa, layout.chair, layout.table, layout.sideboard, layout.bed, layout.nightA, layout.nightB,
+    ...(layout.fixtures ?? [])];
+  if (!layout.noCabinet && size.space !== '客廳') {
+    objects.push({x:(cabinet.x0 + cabinet.x1) / 2,z:-size.d / 2 + cabinet.depth / 2,
+      sx:cabinet.x1 - cabinet.x0,sz:cabinet.depth});
+  }
+  const blocked = objects.some(item => item && item !== piece && Math.abs(x - item.x) < (sx + item.sx) / 2
+    && Math.abs(z - item.z) < (sz + item.sz) / 2);
   if (blocked) return {message:'這個位置會和其他家具重疊。'};
   const distance = Math.round(Math.hypot(x - piece.x, z - piece.z) * 100);
   if (!distance) return {message:'已到這一側的房間邊界。'};
-  draft.positions = {...draft.positions, [key]:{x,z}};
+  const space = draft.spaces?.[draft.activeSpace];
+  const target = space && space.kind !== '客廳' ? space : draft;
+  target.positions = {...target.positions, [key]:{x,z}};
   draft.layoutVersion++;
-  const label = livingFurniture.find(item => item.key === key).label;
   return {moved:true, message:label + '已移動。'};
 }
 
 function arrangementStage() {
   const size = referenceRoom();
-  const layout = roomLayout(size).layout;
   const plan = svg(roomReferencePlan(size, roomLook(), true));
   const scale = Number(plan.dataset.scale);
   const status = el('p', {role:'status', class:'muted'}, draft.editMessage || '拖動標籤，或用方向鍵每次移動 5 公分。');
@@ -1070,7 +1075,7 @@ function arrangementStage() {
     screen.querySelector('[data-piece="' + key + '"]')?.focus({preventScroll:true});
   };
   for (const piece of plan.querySelectorAll('.move-piece')) {
-    const {x,z} = layout[piece.dataset.piece];
+    const x = Number(piece.dataset.x), z = Number(piece.dataset.z);
     const point = event => new DOMPoint(event.clientX,event.clientY).matrixTransform(plan.getScreenCTM().inverse());
     let origin;
     piece.addEventListener('pointerdown', event => {
@@ -1093,6 +1098,7 @@ function arrangementStage() {
       const dx = (current.x - origin.x) / scale, dz = (current.y - origin.y) / scale;
       origin = null;
       if (Math.abs(dx) + Math.abs(dz) > 0.02) apply(piece, x + dx, z + dz);
+      else piece.removeAttribute('style');
     });
     piece.addEventListener('keydown', event => {
       const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
@@ -1104,8 +1110,32 @@ function arrangementStage() {
   return el('div', {class:'arrangement-stage'}, plan, status);
 }
 
+function focusedRoomEdit(space) {
+  const size = referenceRoom();
+  const canMove = movableRoomFurniture(roomLayout(size).layout).length > 0;
+  const visual = canMove ? arrangementStage() : el('div', {class:'focused-layout-drawing'},
+    svg(roomReferencePlan(size, roomLook(), false, true)));
+  visual.classList.add('focus-flow-visual', 'focus-room-edit-visual');
+  return focusedFlow('focus-room-edit', 3, visual, [
+    el('h1', {}, '編輯' + space.name),
+    !canMove && el('p', {}, '這個空間可調整尺寸與門窗。'),
+    link('修改空間條件', 'space', 'text-link'),
+    space.positions && Object.keys(space.positions).length > 0 && button('還原家具位置', refresh(() => {
+      space.positions = {};
+      draft.layoutVersion++;
+      draft.editMessage = '已還原家具位置。';
+    }), null, 'secondary'),
+  ], [
+    el('div', {class:'focus-footer-links'}, link('查看平面', 'layout-preview', 'text-link'),
+      room3DLink('看更新後的 3D', 'text-link')),
+    link('查看示意施工圖', 'drawings', 'button primary'),
+  ]);
+}
+
 // ===== EDIT PAGE (N62_Layout) =====
 function editPage() {
+  const space = draft.spaces?.[draft.activeSpace];
+  if (space && space.kind !== '客廳') return focusedRoomEdit(space);
   setRoom(0);
   const range = values => values[0] === values[1] ? values[0] + ' 萬' : price(values);
   const baseVariant = key => (key === 'sofa' && draft.style === 1) || (key === 'chair' && draft.style === 2) ? 1 : 0;
@@ -1861,13 +1891,19 @@ function layoutPreviewPage() {
         }), space === selected))),
       whole && el('details', {class:'layout-room-detail'}, el('summary', {}, '查看' + selected.name + '平面'), drawing.cloneNode(true)),
       whole && el('small', {}, '已擷取個別房間尺寸。房間的相對位置以原圖為準。'),
-      !draft.unlocked && el('a', {class:'plan-upgrade',href:href('pricing')},
+      !draft.unlocked && el('a', {class:'plan-upgrade',href:href('pricing'),'aria-label':'看完整設計方案'},
         el('span', {class:'plan-upgrade-icon'}, IC.lock()),
         el('span', {}, el('strong', {}, whole ? '想換隔間、改擺法？' : '想換擺法、移家具？'),
           el('small', {}, '精修在完整設計開放')), el('b', {}, '看方案')),
-      draft.unlocked && selected.kind === '客廳' && link('開始精修格局', 'edit', 'text-link'),
       link('修改空間條件','space','text-link'),
-    ], link(whole ? '看各空間 3D' : '看 3D','generating','button primary'));
+    ], [
+      draft.unlocked && el('div', {class:'focus-footer-links'},
+        room3DLink(whole ? '看各空間 3D' : '看 3D', 'text-link'), link('查看示意施工圖', 'drawings', 'text-link')),
+      !draft.unlocked && (draft.seenReveal
+        ? room3DLink(whole ? '看各空間 3D' : '看 3D', 'button primary')
+        : link(whole ? '看各空間 3D' : '看 3D', 'generating', 'button primary')),
+      draft.unlocked && link('編輯空間', 'edit', 'button primary'),
+    ]);
 }
 
 function wholePlanInput() {
@@ -1948,6 +1984,21 @@ function impressionPicture(room, style, className) {
     style:room === 0 ? '' : 'filter:' + ['none','saturate(.56) hue-rotate(-9deg)','sepia(.18) hue-rotate(18deg) saturate(.86)'][style]});
 }
 
+function finishFocusedSketch(style, proposed) {
+  setStyle(style);
+  if (draft.lastBrief !== draft.idea) {
+    const existing = draft.spaces.filter(space => space.name);
+    const manual = existing.filter(space => !space.fromBrief);
+    draft.spaces = [...proposed.map(space => {
+      const saved = existing.find(item => item.name === space.name);
+      return {...(saved ?? space), deskByWindow:space.deskByWindow, fromBrief:true};
+    }), ...manual.filter(space => !proposed.some(item => item.name === space.name))];
+    draft.lastBrief = draft.idea;
+    draft.activeSpace = 0;
+  }
+  if (draft.spaces.length) useSelectedSpace();
+}
+
 function focusedProgress(sketch) {
   const progress = el('progress', {max:100, value:0, 'aria-label':'準備進度'});
   const count = el('span', {}, '0%');
@@ -2011,20 +2062,8 @@ function focusedProgress(sketch) {
       if (fraction < 1) return;
       clearInterval(ticker);
       if (draft !== state || location.hash !== hash) return;
-      if (sketch) {
-        setStyle(style);
-        if (state.lastBrief !== state.idea) {
-          const existing = state.spaces.filter(space => space.name);
-          const manual = existing.filter(space => !space.fromBrief);
-          state.spaces = [...proposed.map(space => {
-            const saved = existing.find(item => item.name === space.name);
-            return {...(saved ?? space), deskByWindow:space.deskByWindow, fromBrief:true};
-          }), ...manual.filter(space => !proposed.some(item => item.name === space.name))];
-          state.lastBrief = state.idea;
-          state.activeSpace = 0;
-        }
-        if (state.spaces.length) useSelectedSpace();
-      }
+      if (sketch) finishFocusedSketch(style, proposed);
+      state.seenReveal = true;
       location.replace(href(sketch ? 'impression' : 'result', id));
     }, 60);
   };
@@ -2365,8 +2404,7 @@ function focusedResultPage() {
   };
 
   const action = () => draft.unlocked
-    ? space.kind === '客廳' ? link('繼續編輯', 'edit', 'button primary')
-      : el('span', {class:'focus-unlocked'}, '進階試玩已開啟')
+    ? link('編輯空間', 'edit', 'button primary')
     : el('a', {href:href('pricing'),class:'button primary'}, IC.lock(), '解鎖完整設計');
   return el('section', {class:'focused-result','data-light':draft.daylight,'data-view':mode,
     onpointerdown:event => {
@@ -2392,16 +2430,17 @@ function focusedResultPage() {
     stage,
     walking && el('span', {class:'focus-walk-target','aria-hidden':'true'}),
     el('header', {class:'focus-scene-header'}, el('div', {class:'focus-room-heading'},
-      walking ? el('button', {type:'button',class:'focus-exit','aria-label':'離開',
-        onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'), el('span', {}, '離開'))
-        : mode === 'plan' ? link('‹ 平面配置', 'layout-preview', 'text-link')
-          : el('a', {href:'#entry','aria-label':'首頁',class:'focus-result-home'}, brandMark(30)),
-      el('h1', {class:walking ? 'sr-only' : ''}, space.name + '・' + looks[draft.style]), !walking && roomsMenu),
+      walking ? el('button', {type:'button',class:'focus-view-nav','aria-label':'離開',title:'離開走進去',
+        onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'))
+        : mode === 'plan' ? el('a', {href:href('layout-preview'),class:'focus-view-nav',
+          'aria-label':'‹ 平面配置',title:'回到平面配置'}, ic('<path d="m15 5-7 7 7 7"/>'))
+          : el('a', {href:'#entry','aria-label':'首頁',class:'focus-view-nav focus-result-home'}, brandMark(30)),
+      el('h1', {}, space.name + '・' + looks[draft.style]), !walking && roomsMenu),
       el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
         modes.map(([key,label,icon]) => el('button', {
           type:'button','aria-pressed':String(key === mode),onclick:() => switchMode(key),
         }, ic(icon, 16), label))),
-      mode === 'orbit' && el('div', {class:'focus-orbit-action'}, action())),
+      !walking && el('div', {class:'focus-header-action'}, action())),
     mode === 'orbit' && el('p', {class:'focus-orbit-help'}, '拖曳旋轉・滾輪縮放'),
     mode === 'orbit' && el('div', {class:'focus-zoom'},
       el('button', {type:'button','aria-label':'放大 3D',onclick:() => zoom(1)}, '+'),
@@ -2961,15 +3000,14 @@ const pages = {
 
   unlocked: () => {
     if (draft.spaces) {
-      const canEdit = draft.spaces[draft.activeSpace]?.kind === '客廳';
       const fromPlan = draft.planReturn === 'layout-preview';
       return el('section',{class:'focused-space focused-unlocked'},
         focusedPhases(3), el('span',{class:'focus-unlocked-mark','aria-hidden':'true'},IC.check()),
         el('h1',{},'打開了。現在可以把它變成你的。'),
-        el('p',{},canEdit ? '可以拖拉家具、輸入修改指令或放進自己的家具。' : '目前精修編輯示範支援客廳。這個空間可以繼續查看原本的設計。'),
         el('p',{},'試玩已開啟。這次沒有建立訂閱。'),
-        link(canEdit ? '開始編輯' : '回到空間設計', canEdit ? 'edit' : fromPlan ? 'layout-preview' : 'result', 'button primary'),
-        fromPlan && canEdit && link('回到平面配置', 'layout-preview', 'text-link'));
+        link('開始編輯', 'edit', 'button primary'),
+        link('查看示意施工圖', 'drawings', 'text-link'),
+        link(fromPlan ? '回到平面配置' : '回到空間設計', fromPlan ? 'layout-preview' : 'result', 'text-link'));
     }
     const sheets = drawingSheets();
     return workspaceGrid(
@@ -3318,7 +3356,8 @@ const railSections = {
 };
 
 function updateNavigation(page) {
-  const immersed = Boolean(draft.spaces) && ['idea','refine','space','impression','sketching','layout-preview','generating','result','unlocked'].includes(page);
+  const roomEditor = page === 'edit' && draft.spaces?.[draft.activeSpace]?.kind !== '客廳';
+  const immersed = Boolean(draft.spaces) && (roomEditor || ['idea','refine','space','impression','sketching','layout-preview','generating','result','unlocked'].includes(page));
   document.body.classList.toggle('focused-design', immersed);
   const work = !immersed && !standalone.includes(page) && page !== 'unlock';
   document.body.dataset.page = page;
@@ -3354,12 +3393,18 @@ function render(focus = true) {
   const requiresBrief = ['impression','sketching','layout-preview'].includes(route);
   const requested = Object.hasOwn(pages, route) && (!requiresBrief || draft.spaces) ? route : 'entry';
   const page = premium.includes(requested) && !draft.unlocked ? 'unlock' : requested;
+  if (draft.spaces && draft.seenReveal && (page === 'sketching' || page === 'generating')) {
+    if (page === 'sketching') finishFocusedSketch(draft.impressionStyle ?? recommendedStyles()[0].style, proposedSpaces(draft.idea));
+    location.replace(href(page === 'sketching' ? 'impression' : 'result'));
+    return;
+  }
   const roomParam = params.get('room');
   if (page === 'idea' && lastHash !== location.hash && /^[0-7]$/.test(roomParam ?? '')) setRoom(Number(roomParam));
   const from = params.get('from');
   if (lastHash !== location.hash && ['pricing','unlock'].includes(page)) draft.planReturn = from ?? (['project','whole','layout-preview'].includes(lastPage) ? lastPage : 'result');
   const view = params.get('view');
   if (lastHash !== location.hash && page === 'project' && previewViews.includes(view)) draft.view = view;
+  if (lastHash !== location.hash && page === 'result' && view === 'orbit' && draft.spaces) draft.sceneMode = 'orbit';
   lastHash = location.hash;
   if (draft.pendingSource && page === 'read') {
     confirmSource();

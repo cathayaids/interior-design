@@ -1,7 +1,7 @@
 // 施工圖草稿：依這個家的實際尺寸（lib/layout.js 的 roomSize / roomLayout）產生的 SVG 圖紙。純函式、不碰 DOM。
 // 圖面跟著尺寸重新配置（牆、窗、櫃、家具、燈位、插座），不是同一張範本換數字。
 // 這是交給設計師與施工團隊覆核的草稿；每張圖上都標示「草稿・待專業覆核」。
-import { roomEntry, roomLayout, roomSize } from './layout.js';
+import { movableRoomFurniture, roomEntry, roomLayout, roomSize } from './layout.js';
 
 const W = 840, H = 594;                     // sheet in px; printed on A3 landscape, 1 px = 0.5 mm
 const SCALES = [20, 25, 30, 40, 50, 60, 75, 100, 150, 200, 250, 300, 400, 500];
@@ -107,9 +107,7 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
   useRoom(size);
   RUG = Boolean(look.rug);
   const w = ROOM.w * S, d = ROOM.d * S;
-  const markers = edit ? ['sofa','chair'].filter(key => LAYOUT[key]).map(key => {
-    const piece = LAYOUT[key];
-    const label = key === 'sofa' ? '沙發' : '單椅';
+  const markers = edit ? movableRoomFurniture(LAYOUT).map(([key, label, piece]) => {
     return `<g class="move-piece" data-piece="${key}" data-x="${piece.x}" data-z="${piece.z}"
       data-sx="${piece.sx}" data-sz="${piece.sz}" tabindex="0" role="button" aria-label="移動${label}"
       transform="translate(${px(piece.x)} ${pz(piece.z)})">
@@ -126,17 +124,17 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
   ].filter(([,item]) => item).map(([label,item]) =>
     text(px(item.x), pz(item.z) + 4, label, 'class="plan-furniture-label" text-anchor="middle"')).join('');
   const viewBox = [OX - w / 2 - 51, OZ - d / 2 - 49, w + 158, d + 69].join(' ');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" ${edit ? `data-scale="${S}"` : ''}>
+  return `<svg class="room-reference-plan" xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" ${edit ? `data-scale="${S}"` : ''}>
     <style>
-      text{fill:#29251f;font:12px sans-serif}
-      path,rect,circle,ellipse,line{fill:none;stroke:#29251f;stroke-width:1.2}
-      .wall{fill:#29251f;stroke:none}
-      .thin rect,.thin ellipse{fill:#f2e8d9}
-      .dash,.dash rect{fill:none;stroke-dasharray:5 4}
-      .move-piece rect{fill:#6f7f68;stroke:#33433a}
-      .move-piece text{fill:white;pointer-events:none}
-      .move-piece:focus rect{stroke:#a04937;stroke-width:3}
-      .plan-furniture-label{font-size:10px;paint-order:stroke;stroke:#f2e8d9;stroke-width:3px}
+      .room-reference-plan text{fill:#29251f;font:12px sans-serif}
+      .room-reference-plan :is(path,rect,circle,ellipse,line){fill:none;stroke:#29251f;stroke-width:1.2}
+      .room-reference-plan .wall{fill:#29251f;stroke:none}
+      .room-reference-plan .thin :is(rect,ellipse){fill:#f2e8d9}
+      .room-reference-plan :is(.dash,.dash rect){fill:none;stroke-dasharray:5 4}
+      .room-reference-plan .move-piece rect{fill:#6f7f6833;stroke:#6f7f68}
+      .room-reference-plan .move-piece text{fill:#33433a;paint-order:stroke;stroke:#f2e8d9;stroke-width:3;pointer-events:none}
+      .room-reference-plan .move-piece:focus rect{stroke:#a04937;stroke-width:3}
+      .room-reference-plan .plan-furniture-label{font-size:10px;paint-order:stroke;stroke:#f2e8d9;stroke-width:3px}
     </style>
     ${shell()}${furniture()}${roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}
   </svg>`;
