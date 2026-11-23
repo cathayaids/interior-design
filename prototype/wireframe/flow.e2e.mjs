@@ -187,8 +187,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.ok(phases.y + phases.height <= figure.y && figure.y + figure.height <= details.y, '平面圖須有獨立的版面空間');
     }
     assert.equal(await main.locator('canvas').count(), 0);
-    assert.match(await link('看 3D').getAttribute('href'), /^#result\?/);
+    assert.match(await link('看 3D').getAttribute('href'), /^#generating\?/);
     await link('看 3D').click();
+    await title('正在把空間蓋出來');
+    assert.equal(await main.locator('.progress-reveal').count(), 0, '首次準備 3D 只顯示平面');
     await title('辦公室・靜謐橡木', 12000);
     const canvas = main.locator('.focus-scene-stage[data-ready] canvas');
     await canvas.waitFor({timeout:30000});
@@ -312,8 +314,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('編輯房間');
     const bed = button('移動床');
     const originalX = await bed.getAttribute('data-x');
+    const originalZ = Number(await bed.getAttribute('data-z'));
     await bed.press('ArrowRight');
     assert.notEqual(await bed.getAttribute('data-x'), originalX);
+    await bed.press('ArrowDown');
+    await bed.press('ArrowDown');
+    assert.ok(Number(await bed.getAttribute('data-z')) - originalZ > 0.09);
     await link('查看平面').click();
     const updated = await planImage.getAttribute('src');
     assert.notEqual(updated, original);
@@ -334,7 +340,43 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('‹ 平面配置').click();
     await main.getByRole('group',{name:'本案平面'}).getByRole('button',{name:/辦公室/}).click();
     await link('編輯空間').click();
-    await button('移動書桌').waitFor();
+    const desk = button('移動書桌');
+    const originalDesk = Number(await desk.getAttribute('data-x'));
+    await desk.press('ArrowRight');
+    await desk.press('ArrowRight');
+    assert.ok(Number(await desk.getAttribute('data-x')) - originalDesk > 0.09);
+  });
+
+  await step('單間報價在 3D 與施工圖一致', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計主臥，雙人床和衣櫃');
+    await button('先畫一版').click();
+    await link('放進我家的真實空間').click();
+    await main.getByLabel('長（公尺）').fill('5.4');
+    await main.getByLabel('寬（公尺）').fill('4.6');
+    await main.getByLabel('窗戶').selectOption('半窗');
+    await button('畫出空間配置').click();
+    await link('看 3D').click();
+    const quote = main.locator('.focus-result-info summary strong');
+    await quote.waitFor();
+    const expected = await quote.textContent();
+    assert.equal(expected, '25–47 萬');
+    await viewMode('平面').click();
+    await link('‹ 平面配置').click();
+    await link('看完整設計方案').click();
+    await button('試玩進階').click();
+    await link('查看示意施工圖').click();
+    await title('主臥示意施工圖');
+    const billedRoom = main.locator('.drawing-controls li').filter({hasText:'主臥初步報價'});
+    assert.equal(await billedRoom.locator('strong').textContent(), expected);
+    assert.equal(await main.getByText('整戶初步報價（示意）',{exact:true}).count(), 0);
+    await button('估價明細').click();
+    await main.getByRole('heading',{name:'主臥估價明細（示意）'}).waitFor();
+    assert.equal(await main.locator('.whole-total-box strong').textContent(), expected);
+    assert.doesNotMatch(await main.locator('.cad-sheet-wrap').innerText(), /整戶|餐廳|廚房|衛浴/);
+    await link('回編輯').click();
+    await link('看更新後的 3D').click();
+    assert.equal(await quote.textContent(), expected);
   });
 
   await step('依整戶上傳結果列房間，失敗保留原案', async () => {
