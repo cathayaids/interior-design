@@ -56,10 +56,13 @@ function shell(openKitchen = OPEN_KITCHEN) {
   const entry = roomEntry(ROOM.d, openKitchen);
   const openingTop = pz(entry.start), openingBottom = pz(entry.end);
   const windowLabel = WINDOW.passage ? '通道' : '窗';
+  const topWall = WINDOW.none
+    ? `<rect class="wall" x="${x0 - t}" y="${z0 - t}" width="${x1 - x0 + 2 * t}" height="${t}"/>`
+    : `<rect class="wall" x="${x0 - t}" y="${z0 - t}" width="${wx0 - x0 + t}" height="${t}"/><rect class="wall" x="${wx1}" y="${z0 - t}" width="${x1 - wx1 + t}" height="${t}"/>`;
   const doorSwing = openKitchen ? '' :
     `<path d="M${x1} ${openingBottom}h${-door}" /><path class="dash" d="M${x1 - door} ${openingBottom}A${door} ${door} 0 0 1 ${x1} ${openingTop}"/>`;
   return `<g>
-<rect class="wall" x="${x0 - t}" y="${z0 - t}" width="${wx0 - x0 + t}" height="${t}"/><rect class="wall" x="${wx1}" y="${z0 - t}" width="${x1 - wx1 + t}" height="${t}"/>
+${topWall}
 <rect class="wall" x="${x0 - t}" y="${z0}" width="${t}" height="${z1 - z0 + t}"/><rect class="wall" x="${x1}" y="${z0}" width="${t}" height="${openingTop - z0}"/>
 <rect class="wall" x="${x1}" y="${openingBottom}" width="${t}" height="${z1 - openingBottom + t}"/><rect class="wall" x="${x0}" y="${z1}" width="${x1 - x0}" height="${t}"/>
 <g class="thin">${WINDOW.passage || WINDOW.none ? '' : `<rect x="${wx0}" y="${z0 - t}" width="${wx1 - wx0}" height="${t}"/><path d="M${wx0} ${z0 - t / 2}H${wx1}M${(wx0 + wx1) / 2} ${z0 - t}v${t}"/>`}
@@ -171,9 +174,9 @@ export function roomReferenceSection(size) {
       .section-opening{fill:${WINDOW.passage ? '#fdfcf9' : '#eaf1f2'}}
     </style>
     <rect x="${left}" y="${top}" width="${width}" height="${height}" style="fill:#f2e8d9"/>
-    <rect class="section-opening" x="${x0}" y="${head}" width="${x1 - x0}" height="${sill - head}"/>
+    ${WINDOW.none ? '' : `<rect class="section-opening" x="${x0}" y="${head}" width="${x1 - x0}" height="${sill - head}"/>
     ${WINDOW.passage ? '' : `<path d="M${(x0 + x1) / 2} ${head}V${sill}"/>`}
-    ${text((x0 + x1) / 2, (head + sill) / 2 + 4, WINDOW.passage ? '通道' : '窗', 'text-anchor="middle"')}
+    ${text((x0 + x1) / 2, (head + sill) / 2 + 4, WINDOW.passage ? '通道' : '窗', 'text-anchor="middle"')}`}
     <rect class="section-cut" x="${left - 5}" y="${top - 5}" width="${width + 10}" height="5"/>
     <rect class="section-cut" x="${left - 5}" y="${floor}" width="${width + 10}" height="8"/>
     ${dimH(left, left + width, floor + 29, String(dims.w))}
@@ -213,13 +216,14 @@ function planSheet(meta, dm, openKitchen = OPEN_KITCHEN) {
   return sheet({ ...meta, no: 'A-01', title: '平面配置圖' }, shell(openKitchen) + furniture() + roomDimsSVG(dm)
     + (meta.demo ? text(24, H - 42, '空間尺寸 ' + dm.w + ' × ' + dm.d + ' mm') : '')
     + (LAYOUT.noCabinet ? '' : dimH(px(CABINET.x0), px(CABINET.x1), back - 14, String(dm.mm(CABINET.x1 - CABINET.x0))))
-    + dimH(px(WINDOW.x0), px(WINDOW.x1), back - 14, String(dm.mm(WINDOW.x1 - WINDOW.x0)))
+    + (WINDOW.none ? '' : dimH(px(WINDOW.x0), px(WINDOW.x1), back - 14, String(dm.mm(WINDOW.x1 - WINDOW.x0))))
     + (table && sofa ? dimH(px(sofa.x + sofa.sx / 2), px(table.x - table.sx / 2), pz(sofa.z + table.sz / 2) + 14, String(dm.mm(table.x - table.sx / 2 - (sofa.x + sofa.sx / 2)))) : '')
     + (sofa ? dimV(pz(sofa.z - sofa.sz / 2), pz(sofa.z + sofa.sz / 2), px(sofa.x - sofa.sx / 2) + 16, String(dm.mm(sofa.sz)))
       : main ? dimV(pz(main.z - main.sz / 2), pz(main.z + main.sz / 2), px(main.x + main.sx / 2) + (bed ? -14 : 16), String(dm.mm(main.sz))) + (bed || main.sx >= 0.9 ? dimH(px(main.x - main.sx / 2), px(main.x + main.sx / 2), pz(main.z + main.sz / 2) + 16, String(dm.mm(main.sx))) : '') : '')
     + tags.map(([n, , x, z]) => tag(n, x, z)).join('')
     + legend([...(RUG ? [['<path class="dash" d="M-10 0h20"/>', '地毯範圍']] : []), ['<rect x="-8" y="-4" width="16" height="8"/>', '固定櫃體（木作／系統）'], ['<circle r="6"/>', '活動家具'],
-      ...tags.map(([n, label]) => [tagSym(n), label]), ['<path d="M-10 0h20"/>', openKitchen ? '開口、窗位置為示意，以現場為準' : '門、窗位置為示意，以現場為準']]));
+      ...tags.map(([n, label]) => [tagSym(n), label]), ['<path d="M-10 0h20"/>',
+        (openKitchen ? '開口' : '門') + (WINDOW.none ? '（無窗）' : WINDOW.passage ? '、通道' : '、窗') + '位置為示意，以現場為準']]));
 }
 /** 嵌燈依房間大小排成格點：約每 2.2 m 一盞，離牆半個間距。 */
 export function downlights(room) {
@@ -239,7 +243,7 @@ function lightingSheet(meta, dm) {
 ${at(R - 0.08, swz, SYM.sw)}${at(R - 0.08, swz - 0.15, SYM.sw)}
 ${text(px(R) - 44, pz(swz) + 16, 'S1 S2')}${downs.length <= 16 ? downs.map(([x, z], i) => text(px(x) + 9, pz(z) - 8, `L${i + 1}`)).join('') : ''}${text(px(LAYOUT.pendant.x) + 12, pz(LAYOUT.pendant.z) - 10, 'P1')}</g>`
     + `<g class="red">${text(px(-ROOM.w / 2) + 6, pz(F) - 22, `天花板重做：火警偵測器／住宅用火災警報器${meta.sprinkler === 'no' ? '' : '、撒水頭'}位置待現場標註，嵌燈與造型需避開`, 'style="font-size:9px"')}</g>`
-    + text(px(-ROOM.w / 2) + 6, pz(F) - 8, `現況淨高 ${dm.h}；完成天花板 CH=${dm.h - 200}（預留 200 走燈具與管線），窗簾盒深 180`)
+    + text(px(-ROOM.w / 2) + 6, pz(F) - 8, `現況淨高 ${dm.h}；完成天花板 CH=${dm.h - 200}（預留 200 走燈具與管線）${WINDOW.none || WINDOW.passage ? '' : '，窗簾盒深 180'}`)
     + legend([[SYM.down, `嵌燈 Ø95　9W 3000K ×${downs.length}`], [SYM.pendant, '吊燈　E27 ×1'], [SYM.strip, '層板 LED 燈條 2700K'], ...(LAYOUT.lamp ? [[SYM.floor, '立燈（插座迴路）']] : []), [SYM.sw, '單切開關 H=1200']].map(([sym, l]) => [`<g class="red">${sym}</g>`, l])));
 }
 function powerSheet(meta, dm) {
@@ -263,16 +267,21 @@ function elevationSheet(meta, dm) {
   const ex = (x) => +(100 + (640 - ROOM.w * E) / 2 + (x + ROOM.w / 2) * E).toFixed(1), ey = (y) => +(110 + (ROOM.h - y) * E).toFixed(1);
   const cw = CABINET.x1 - CABINET.x0, bay = cw / 3, c0 = CABINET.x0, sb = LAYOUT.sideboard;
   const rect = (x0, y0, x1, y1, o = '') => `<rect x="${ex(x0)}" y="${ey(y1)}" width="${((x1 - x0) * E).toFixed(1)}" height="${((y1 - y0) * E).toFixed(1)}" ${o}/>`;
+  const opening = WINDOW.none ? '' : rect(WINDOW.x0, WINDOW.y0, WINDOW.x1, WINDOW.y1)
+    + (WINDOW.passage ? '' : `<path d="M${ex((WINDOW.x0 + WINDOW.x1) / 2)} ${ey(WINDOW.y0)}V${ey(WINDOW.y1)}"/>`);
+  const openingDim = WINDOW.none ? '' : dimH(ex(WINDOW.x0), ex(WINDOW.x1), ey(ROOM.h) - 16, String(dm.mm(WINDOW.x1 - WINDOW.x0)));
+  const openingNote = text(ex(WINDOW.x0) + 8, ey(WINDOW.y1) + 16,
+    WINDOW.none ? '無窗' : WINDOW.passage ? '開放通道（示意）' : '既有鋁窗（不更動）');
   const ELEV = { 臥室: '衣櫃', 餐廳: '餐櫃', 書房: '書櫃', 廚房: '廚房', 衛浴: '衛浴' }[meta.kind] ?? '收納櫃';
   const frame = `<path style="stroke-width:1.8" d="M${ex(-ROOM.w / 2)} ${ey(0)}H${ex(ROOM.w / 2)}M${ex(-ROOM.w / 2)} ${ey(ROOM.h)}H${ex(ROOM.w / 2)}M${ex(-ROOM.w / 2)} ${ey(0)}V${ey(ROOM.h)}M${ex(ROOM.w / 2)} ${ey(0)}V${ey(ROOM.h)}"/>`;
   const fire = meta.sprinkler === 'no' ? '' : `<g class="red"><path class="dash" d="M${ex(-ROOM.w / 2)} ${ey(ROOM.h - 0.45)}H${ex(ROOM.w / 2)}"/>${text(ex(-ROOM.w / 2) + 8, ey(ROOM.h - 0.45) + 11, `撒水頭淨空：迴水板下方 450、水平 300 內不得有櫃體或天花造型（${meta.sprinkler === 'yes' ? '屋主回報有撒水頭，位置待現場標註' : '有無撒水頭待現場確認'}）`, 'style="font-size:8px"')}</g>`;
   if (LAYOUT.noCabinet) {   // 廚房、衛浴：這面牆只有窗；流理台、吊櫃、浴櫃沿側牆，高度用文字註明
     const side = meta.kind === '廚房' ? ['流理台檯面 H900（沿左牆，見平面圖）', 0.9, '吊櫃底 H1500、頂 H2200', 1.5] : ['洗手台檯面 H830（沿左牆，見平面圖）', 0.83, '壁磚到頂；淋浴間拉門 H1950', 1.95];
     return sheet({ ...meta, no: 'A-02', title: `${ELEV}窗牆立面圖`, scale: `1 : ${EN}` }, frame
-      + `<g class="thin">${rect(WINDOW.x0, WINDOW.y0, WINDOW.x1, WINDOW.y1)}<path d="M${ex((WINDOW.x0 + WINDOW.x1) / 2)} ${ey(WINDOW.y0)}V${ey(WINDOW.y1)}"/><path class="dash" d="M${ex(-ROOM.w / 2)} ${ey(side[1])}h${0.7 * E}M${ex(-ROOM.w / 2)} ${ey(side[3])}h${0.7 * E}"/></g>`
-      + dimH(ex(WINDOW.x0), ex(WINDOW.x1), ey(ROOM.h) - 16, String(dm.mm(WINDOW.x1 - WINDOW.x0))) + dimH(ex(-ROOM.w / 2), ex(ROOM.w / 2), ey(ROOM.h) - 40, String(dm.w)) + dimV(ey(ROOM.h), ey(0), ex(-ROOM.w / 2) - 30, String(dm.h))
+      + `<g class="thin">${opening}<path class="dash" d="M${ex(-ROOM.w / 2)} ${ey(side[1])}h${0.7 * E}M${ex(-ROOM.w / 2)} ${ey(side[3])}h${0.7 * E}"/></g>`
+      + openingDim + dimH(ex(-ROOM.w / 2), ex(ROOM.w / 2), ey(ROOM.h) - 40, String(dm.w)) + dimV(ey(ROOM.h), ey(0), ex(-ROOM.w / 2) - 30, String(dm.h))
       + text(ex(-ROOM.w / 2) + 8, ey(side[1]) - 5, side[0], 'style="font-size:9px"') + text(ex(-ROOM.w / 2) + 8, ey(side[3]) - 5, side[2], 'style="font-size:9px"')
-      + fire + text(ex(WINDOW.x0) + 8, ey(WINDOW.y1) + 16, '既有鋁窗（不更動）'));
+      + fire + openingNote);
   }
   const hatch = []; for (let i = 0; i < Math.max(0, Math.floor((bay * E - 8) / 6)); i++) hatch.push(`M${ex(c0 + bay) + 4 + i * 6} ${ey(1.8) + 3}v${0.92 * E - 6}`);
   return sheet({ ...meta, no: 'A-02', title: `${ELEV}與窗牆立面圖`, scale: `1 : ${EN}` },
@@ -280,15 +289,15 @@ function elevationSheet(meta, dm) {
 <g class="thin">${rect(c0, 0.08, c0 + bay, ROOM.h)}${rect(c0 + bay * 2, 0.08, CABINET.x1, ROOM.h)}${rect(c0 + bay, 0.08, c0 + bay * 2, 0.88)}${rect(c0 + bay, 1.8, c0 + bay * 2, ROOM.h)}${rect(c0, 0, CABINET.x1, 0.08)}
 <path d="M${ex(c0 + bay)} ${ey(1.33)}h${bay * E}"/><g class="hatch"><path d="${hatch.join('')}"/></g>
 <path class="dash" d="M${ex(c0)} ${ey(ROOM.h)}L${ex(c0 + bay)} ${ey(1.4)}L${ex(c0)} ${ey(0.08)}M${ex(CABINET.x1)} ${ey(ROOM.h)}L${ex(c0 + bay * 2)} ${ey(1.4)}L${ex(CABINET.x1)} ${ey(0.08)}"/>
-${rect(WINDOW.x0, WINDOW.y0, WINDOW.x1, WINDOW.y1)}<path d="M${ex((WINDOW.x0 + WINDOW.x1) / 2)} ${ey(WINDOW.y0)}V${ey(WINDOW.y1)}M${ex(WINDOW.x0)} ${ey(Math.min(2.05, WINDOW.y1 - 0.4))}H${ex(WINDOW.x1)}"/>
+${opening}${WINDOW.none || WINDOW.passage ? '' : `<path d="M${ex(WINDOW.x0)} ${ey(Math.min(2.05, WINDOW.y1 - 0.4))}H${ex(WINDOW.x1)}"/>`}
 ${sb ? `${rect(sb.x - sb.sx / 2, 0.11, sb.x + sb.sx / 2, 0.47)}<path d="M${ex(sb.x)} ${ey(0.11)}V${ey(0.47)}M${ex(sb.x - sb.sx / 4)} ${ey(0.11)}V${ey(0.47)}M${ex(sb.x + sb.sx / 4)} ${ey(0.11)}V${ey(0.47)}"/>` : ''}</g>`
     + dimH(ex(c0), ex(c0 + bay), ey(ROOM.h) - 16, String(dm.mm(bay))) + dimH(ex(c0 + bay), ex(c0 + bay * 2), ey(ROOM.h) - 16, String(dm.mm(bay))) + dimH(ex(c0 + bay * 2), ex(CABINET.x1), ey(ROOM.h) - 16, String(dm.mm(bay)))
-    + dimH(ex(WINDOW.x0), ex(WINDOW.x1), ey(ROOM.h) - 16, String(dm.mm(WINDOW.x1 - WINDOW.x0))) + dimH(ex(-ROOM.w / 2), ex(ROOM.w / 2), ey(ROOM.h) - 40, String(dm.w))
+    + openingDim + dimH(ex(-ROOM.w / 2), ex(ROOM.w / 2), ey(ROOM.h) - 40, String(dm.w))
     + dimV(ey(ROOM.h), ey(0), ex(-ROOM.w / 2) - 30, String(dm.h)) + dimV(ey(1.8), ey(0.88), ex(c0 + bay) - 8, '920') + dimV(ey(0.88), ey(0.08), ex(c0 + bay) - 8, '800')
     + text(ex(c0 + bay) + 6, ey(1.5), meta.bedroom ? '開放格（包包、摺衣）' : meta.kind === '書房' ? '開放書格' : '開放層格', 'style="font-size:9px"') + text(ex(c0 + bay) + 6, ey(1.86), 'LED 燈條', 'style="font-size:8px"')
     + text(ex(c0) + 6, ey(0.3), `門片：${meta.cabinet}`, 'style="font-size:9px"') + text(ex(c0) + 6, ey(0.02) + 12, '踢腳 H80 內縮 30')
     + (meta.sprinkler === 'no' ? '' : `<g class="red"><path class="dash" d="M${ex(-ROOM.w / 2)} ${ey(ROOM.h - 0.45)}H${ex(ROOM.w / 2)}"/>${text(ex(CABINET.x1) + 8, ey(ROOM.h - 0.45) + 11, `撒水頭淨空：迴水板下方 450、水平 300 內不得有櫃體或天花造型（${meta.sprinkler === 'yes' ? '屋主回報有撒水頭，位置待現場標註' : '有無撒水頭待現場確認'}）`, 'style="font-size:8px"')}${text(ex(c0) + 6, ey(ROOM.h - 0.45) + 11, '櫃頂進入淨空處需降低', 'style="font-size:8px"')}</g>`)
-    + text(ex(WINDOW.x0) + 8, ey(WINDOW.y1) + 16, '既有鋁窗（不更動）') + (sb ? text(ex(sb.x - sb.sx / 2), ey(0.5) - 4, `${meta.bedroom ? '斗櫃' : '低櫃'} W${dm.mm(sb.sx)}×D400×H470`, 'style="font-size:9px"') : ''));
+    + openingNote + (sb ? text(ex(sb.x - sb.sx / 2), ey(0.5) - 4, `${meta.bedroom ? '斗櫃' : '低櫃'} W${dm.mm(sb.sx)}×D400×H470`, 'style="font-size:9px"') : ''));
 }
 function floorSheet(meta, dm) {
   const x0 = px(-ROOM.w / 2), x1 = px(ROOM.w / 2), z0 = pz(-ROOM.d / 2), z1 = pz(ROOM.d / 2);
@@ -300,7 +309,7 @@ function floorSheet(meta, dm) {
   const area = ((dm.w / 1000) * (dm.d / 1000)).toFixed(1);
   return sheet({ ...meta, no: 'A-03', title: '地坪材料計畫圖' }, `<g class="hatch"><path d="${lines.join('')}"/></g>` + shell() + roomDimsSVG(dm)
     + `<rect x="${px(0) - 95}" y="${pz(0) - 31}" width="190" height="62" style="fill:#fdfdfb"/>` + text(px(0) - 85, pz(0) - 11, `FL-01　${meta.floorName}`, 'style="font-weight:700"')
-    + text(px(0) - 85, pz(0) + 5, `面積 ${area} m²（${meta.ping} 坪）損耗 8%`) + text(px(0) - 85, pz(0) + 21, meta.floorType === 'concrete' ? '分割縫 1200×1200，收邊留 5mm' : '鋪設方向：平行長邊；起鋪點：窗側')
+    + text(px(0) - 85, pz(0) + 5, `面積 ${area} m²（${meta.ping} 坪）損耗 8%`) + text(px(0) - 85, pz(0) + 21, meta.floorType === 'concrete' ? '分割縫 1200×1200，收邊留 5mm' : '鋪設方向：平行長邊；起鋪點：' + (WINDOW.none || WINDOW.passage ? '待現場確認' : '窗側'))
     + `<path style="stroke-width:1.4" d="M${px(-ROOM.w / 4)} ${pz(ROOM.d / 2) - 22}h${Math.min(1.4, ROOM.w / 3) * S}m-9 -5l9 5l-9 5"/>`
     + legend([['<path d="M-10 0h20M-10 5h20M-2 0v5"/>', meta.floorName], ['<path d="M-10 -4h20v8h-20z" class="fill"/>', '既有 RC 牆'], ['<path class="dash" d="M-10 0h20"/>', '門檻／收邊條']]));
 }
@@ -343,15 +352,12 @@ export function drawingSet(cond, look, est, date) {
 }
 
 /** Numbered specimen sheets for the Wireframe project. The published fast route keeps its original series. */
-export function wireframeDrawingSet(cond, look, est, date, appliedLayout = false) {
-  const size = roomSize(cond, cond.ping ?? est.ping);
-  const room = { ...size, space:cond.space, windowType:cond.windowType, removed:cond.removed, positions:cond.positions,
-    openKitchen:appliedLayout && cond.space === '廚房' };
+export function wireframeDrawingSet(room, look, date) {
   useRoom(room);
   RUG = Boolean(look.rug);
-  const dm = roomDims(size);
-  const meta = { project: cond.space + '・' + look.name, date, kind: cond.space,
-    bedroom: cond.space === '臥室', ping: est.ping, floorType: look.floorType,
+  const dm = roomDims(room);
+  const meta = { project: (room.name ?? room.space) + '・' + look.name, date, kind: room.space,
+    bedroom: room.space === '臥室', ping: Math.round(room.w * room.d / 3.3058 * 10) / 10, floorType: look.floorType,
     floorName: '示意地板', cabinet: '示意櫃體', demo: true };
   const outline = shell() + roomDimsSVG(dm);
   const elevation = (label, width, x) => {
@@ -365,7 +371,7 @@ export function wireframeDrawingSet(cond, look, est, date, appliedLayout = false
     ['平面', 'A-01', '平面配置圖', planSheet, '示意初稿・待覆核'],
     ['平面', 'A-02', '尺寸平面圖', label => sheet(label, outline), '示意初稿・待覆核'],
     ['平面', 'A-03', '地坪材料計畫圖', floorSheet, '示意初稿・待覆核'],
-    ['立面', 'E-01', '窗牆與收納立面圖', elevationSheet, '示意初稿・待覆核'],
+    ['立面', 'E-01', WINDOW.none ? '牆面與收納立面圖' : WINDOW.passage ? '通道與收納立面圖' : '窗牆與收納立面圖', elevationSheet, '示意初稿・待覆核'],
     ['立面', 'E-02', '主臥衣櫃立面', label => sheet(label, elevation('衣櫃', 260, 120)), '示意初稿・待覆核'],
     ['立面', 'E-03', '玄關櫃立面', label => sheet(label, elevation('玄關收納', 180, 180)), '示意初稿・待覆核'],
     ['立面', 'E-04', '電視牆立面', label => sheet(label, elevation('電視牆', 330, 110)), '示意初稿・待覆核'],

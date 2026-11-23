@@ -1359,8 +1359,8 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   .cad-inner img.drawing{width:100%;height:auto}
   .cad-stamp{position:static;justify-self:end;text-align:center;font-size:11px}
   .cad-titleblock{grid-template-columns:repeat(2,1fr)}
-  .drawing-controls[data-panel="drawings"]{padding-bottom:0}
-  .drawing-controls[data-panel="drawings"] .panel-footer{position:static;display:grid;grid-template-columns:auto minmax(0,1fr);box-shadow:none}
+  .drawing-controls[data-panel="drawings"] .panel-footer{display:grid;grid-template-columns:auto minmax(0,1fr);
+    padding:10px 16px max(18px,env(safe-area-inset-bottom))}
   .drawing-controls[data-panel="drawings"] .panel-footer .button{white-space:normal;text-align:center}
   .handover-grid{grid-template-columns:minmax(0,1fr)}
   .style-card{grid-template-columns:92px minmax(0,1fr) auto;gap:10px}
@@ -1769,7 +1769,7 @@ html:has(.focused-result) {scrollbar-gutter:auto}
   z-index:2;display:flex;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 2 * var(--walk-edge));
 }
 .focused-result:has([data-mode="walk"]) .focus-scene-header>div:first-child {
-  background:none;max-width:none;padding:0;flex-shrink:0;box-shadow:none;backdrop-filter:none;
+  background:none;width:auto;max-width:none;padding:0;flex:none;box-shadow:none;backdrop-filter:none;
 }
 .focused-result:has([data-mode="walk"]) :is(.focus-exit,.focus-modes,.focus-time,.focus-walk-plan) {
   color:var(--walk-ink);background:var(--walk-glass);
@@ -1837,6 +1837,7 @@ html:has(.focused-result) {scrollbar-gutter:auto}
   .focus-scene-stage[data-mode="walk"] {border-radius:0}
   .focus-walk-target {top:46%;width:18px;height:18px}
   .focused-result:has([data-mode="walk"]) .focus-scene-header {gap:8px}
+  .focused-result:has([data-mode="walk"]) .focus-modes {min-width:0;max-width:calc(100% - 52px)}
   .focused-result:has([data-mode="walk"]) .focus-exit {width:44px;height:44px;padding:0}
   .focus-exit span {display:none}
   .focused-result:has([data-mode="walk"]) .focus-modes button {padding-inline:clamp(7px,3vw,12px);font-size:13px}
@@ -1973,7 +1974,7 @@ body:has(main>:is(.focus-flow,.refine-shell))>.site-header {display:none}
 .focus-result-info>summary strong {font-size:17px;white-space:nowrap}
 .focus-result-info>summary i {display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:50%;background:var(--paper)}
 .focus-result-actions>.button {min-height:52px}
-@media(min-width:961px) {
+@media(min-width:721px) {
   .focused-result[data-view="orbit"] .focus-scene-header {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
   .focused-result[data-view="orbit"] .focus-orbit-action {display:block;justify-self:end}
   .focus-orbit-action .button {border-radius:999px}
@@ -1982,13 +1983,12 @@ body:has(main>:is(.focus-flow,.refine-shell))>.site-header {display:none}
   .focused-result[data-view="orbit"] .focus-time {grid-column:2;grid-row:1}
   .focused-result[data-view="orbit"] .focus-result-actions {grid-column:1;grid-row:1;justify-self:start}
   .focused-result[data-view="orbit"] .focus-info-panel {left:0;right:auto}
+}
+@media(min-width:961px) {
   .hero {margin:16px;min-height:calc(100svh - 32px);border-radius:28px;--entry-gutter:clamp(56px,6.67vw,96px)}
   .hero-header {inset:30px clamp(36px,4vw,56px) auto}
   .hero-start {max-width:640px}
   .hero-copy p {font-size:21px}
-}
-@media(min-width:721px) and (max-width:960px) {
-  .focused-result[data-view="orbit"] .focus-scene-footer {align-items:end;flex-wrap:wrap}
 }
 @media(max-width:720px) {
   .focus-flow {height:auto;min-height:100svh;grid-template-columns:minmax(0,1fr);grid-template-rows:52px auto minmax(0,1fr);
@@ -2016,7 +2016,8 @@ body:has(main>:is(.focus-flow,.refine-shell))>.site-header {display:none}
   .focused-result[data-view="orbit"] {--orbit-frame:0px;--orbit-edge:12px}
   .focus-scene-stage[data-mode="orbit"] {border-radius:0}
   .focused-result[data-view="orbit"] .focus-scene-header {display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px}
-  .focus-result-home {width:44px;height:44px}
+  .focused-result[data-view="orbit"] .focus-scene-header>div:first-child {width:auto}
+  .focus-scene-header .focus-result-home {width:44px;height:44px}
   .focused-result[data-view="orbit"] h1 {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;padding:0}
   .focused-result[data-view="orbit"] .focus-modes {width:auto;max-width:100%;display:flex;gap:2px}
   .focused-result[data-view="orbit"] .focus-modes button {min-height:44px;padding-inline:clamp(6px,3vw,12px)}

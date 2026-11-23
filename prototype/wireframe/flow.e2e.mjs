@@ -149,12 +149,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     const supplement = main.getByRole('textbox',{name:'補充你的想法'});
     assert.equal(await supplement.inputValue(), '');
+    await button('墨綠').click();
     await supplement.fill('保留自然光');
     await button('送出補充想法').click();
     await title('正在畫你說的空間');
     await title('照你說的，先畫一版感覺', 12000);
     await main.locator('.focus-brief-message').getByText(/辦公室.*保留自然光/).waitFor();
     assert.equal(await supplement.inputValue(), '');
+    assert.equal(await button('墨綠').getAttribute('aria-pressed'), 'true');
+    await button('靜謐橡木').click();
     await link('放進我家的真實空間').click();
     await title('辦公室有多大？');
     assert.equal(await main.locator('.plan-stage').count(), 0);
@@ -167,6 +170,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('畫出空間配置').click();
     await title('辦公室的平面配置');
     const confirmedPlan = await main.getByRole('img', {name:'辦公室平面配置・4600 × 3800 × 2650 mm'}).getAttribute('src');
+    const planRooms = main.getByRole('group', {name:'本案平面'});
+    await planRooms.getByRole('button', {name:/儲藏室/}).click();
+    await title('儲藏室的平面配置');
+    await planRooms.getByRole('button', {name:/辦公室/}).click();
+    await title('辦公室的平面配置');
     if (mobile) {
       const figure = await main.locator('.focused-layout-drawing').boundingBox();
       const drawing = await main.locator('.focused-layout-drawing img').boundingBox();
@@ -185,6 +193,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok((await canvas.boundingBox()).height > viewport.height * 0.8);
     const before = await canvas.screenshot();
     const light = main.getByRole('slider',{name:'光影時間'});
+    const estimate = main.locator('.focus-result-info');
+    await estimate.locator('summary').first().click();
+    await estimate.locator('summary').first().press('Escape');
+    assert.equal(await estimate.evaluate(details => details.open), false);
+    await estimate.locator('summary').first().click();
+    await canvas.click({position:{x:100,y:130}});
+    assert.equal(await estimate.evaluate(details => details.open), false);
     await light.fill('3');
     await button('室內燈光').click();
     assert.equal(await light.getAttribute('aria-valuetext'), '夜晚');
@@ -212,6 +227,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const target = await main.locator('.focus-walk-target').boundingBox();
     assert.equal(target.width, mobile ? 18 : 20);
     assert.equal(await header.locator('.focus-modes button svg').count(), 3);
+    for (const name of ['環繞','平面','走進去']) {
+      const tab = await viewMode(name).boundingBox();
+      assert.ok(tab.x >= 0 && tab.x + tab.width <= width, name + ' 須完整顯示');
+    }
+    assert.doesNotMatch(await main.locator('.focus-time').innerText(), /false|undefined/);
     const walkStart = await canvas.screenshot();
     const viewer = main.locator('[data-viewpoint]');
     const startPosition = await viewer.getAttribute('transform');
@@ -275,6 +295,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('放進我家的真實空間').click();
     const disclose = main.getByText('有整戶平面圖？',{exact:true});
     await disclose.click();
+    assert.doesNotMatch(await main.locator('.whole-plan-source').innerText(), /false|undefined/);
     const file = main.getByLabel('選擇整戶平面圖');
     const pdf = {name:'我家的平面圖.pdf',mimeType:'application/pdf',buffer:Buffer.from('example-pdf')};
     await page.route('**/api/read-plan', async route => {
@@ -746,6 +767,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('改好了，出施工圖').click();
     await title('客廳示意施工圖');
     await main.locator('img.drawing').waitFor();
+    if (mobile) await firstScreen('交給團隊做出來');
     assert.equal(await main.locator('.review-bars li[aria-current]').textContent(), 'AI 初稿');
     await button('估價明細').click();
     await main.getByRole('heading', {name:'整戶估價明細（示意）'}).waitFor();

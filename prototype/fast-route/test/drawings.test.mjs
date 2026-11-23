@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawingSet, roomDims, downlights } from '../lib/drawings.js';
+import { drawingSet, roomDims, downlights, wireframeDrawingSet } from '../lib/drawings.js';
 import { roomSize } from '../lib/layout.js';
 import { designEstimate } from '../lib/estimate.js';
 import { STYLES } from '../lib/taste.js';
@@ -41,6 +41,18 @@ test('屋主給了實際長寬高：圖面跟著重新配置，不是同一張�
   assert.ok(sheets[0].svg.includes('6200') && sheets[0].svg.includes('4300'));
   assert.ok(sheets[3].svg.includes('3000'));
   assert.notEqual(sheets[0].svg.replace(/\d+/g, ''), base[0].svg.replace(/\d+/g, ''), 'geometry differs, not only the numbers');
+});
+
+test('原型施工圖使用目前房間的實際尺寸和開口', () => {
+  const room = {w:7.2, d:4.1, h:2.8, space:'客廳', windowType:'無窗'};
+  const get = (type, arch = room) => wireframeDrawingSet(arch, STYLES.muji, '2026-11-23').find(sheet => sheet.no === type);
+  const plan = get('A-01');
+  assert.match(plan.svg, /空間尺寸 7200 × 4100 mm/);
+  assert.doesNotMatch(plan.svg, /窗（示意）|窗下低櫃/);
+  assert.match(get('E-01').svg, /無窗/);
+  assert.doesNotMatch(get('E-01').svg, /既有鋁窗/);
+  assert.doesNotMatch(get('M-03').svg, /窗簾盒/);
+  assert.match(get('A-01', {...room, windowType:'半窗'}).svg, /窗（示意）/);
 });
 
 test('圖面比例是業界標準比例，大房子自動換小比例；燈數跟著面積', () => {
