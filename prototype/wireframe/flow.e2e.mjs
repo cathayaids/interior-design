@@ -38,7 +38,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 
   const main = page.locator('main');
-  const title = name => main.getByRole('heading', {level:1, name, exact:typeof name === 'string'}).waitFor({timeout:5000});
+  const title = (name, timeout = 5000) => main.getByRole('heading', {level:1, name, exact:typeof name === 'string'}).waitFor({timeout});
   const link = name => main.getByRole('link', {name, exact:typeof name === 'string'});
   const button = name => main.getByRole('button', {name, exact:typeof name === 'string'});
   const viewMode = name => main.getByRole('group', {name:'房間檢視'}).getByRole('button', {name, exact:true});
@@ -129,12 +129,35 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(mic.y, send.y);
     assert.equal(mic.height, send.height);
     const prompt = main.getByRole('textbox', {name:'描述想設計的空間'});
+    const entryField = await prompt.boundingBox();
+    assert.equal(entryField.y, mic.y);
+    assert.equal(entryField.height, mic.height);
     await prompt.fill('我想做安靜的辦公室，長4.6公尺、寬3.8公尺，桌子靠窗，另外也想做儲藏室。');
     await page.emulateMedia({reducedMotion:'no-preference'});
     await button('先畫一版').click();
     await title('正在畫你說的空間');
-    await title('照你說的，先畫一版感覺');
+    await title('照你說的，先畫一版感覺', 12000);
     await main.getByRole('heading', {name:'我聽到的'}).waitFor();
+    const visual = await main.locator('.impression .focus-flow-visual').boundingBox();
+    const panel = await main.locator('.impression .focus-flow-panel').boundingBox();
+    if (mobile) {
+      assert.equal(visual.x, 12);
+      assert.equal(visual.height, 300);
+      assert.equal(panel.y, visual.y + visual.height + 12);
+    } else {
+      assert.equal(panel.width, 480);
+    }
+    const supplement = main.getByRole('textbox',{name:'補充你的想法'});
+    assert.equal(await supplement.inputValue(), '');
+    await button('墨綠').click();
+    await supplement.fill('保留自然光');
+    await button('送出補充想法').click();
+    await title('正在畫你說的空間');
+    await title('照你說的，先畫一版感覺', 12000);
+    await main.locator('.focus-brief-message').getByText(/辦公室.*保留自然光/).waitFor();
+    assert.equal(await supplement.inputValue(), '');
+    assert.equal(await button('墨綠').getAttribute('aria-pressed'), 'true');
+    await button('靜謐橡木').click();
     await link('放進我家的真實空間').click();
     await title('辦公室有多大？');
     assert.equal(await main.locator('.plan-stage').count(), 0);
@@ -147,23 +170,39 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('畫出空間配置').click();
     await title('辦公室的平面配置');
     const confirmedPlan = await main.getByRole('img', {name:'辦公室平面配置・4600 × 3800 × 2650 mm'}).getAttribute('src');
+    const planRooms = main.getByRole('group', {name:'本案平面'});
+    await planRooms.getByRole('button', {name:/儲藏室/}).click();
+    await title('儲藏室的平面配置');
+    await planRooms.getByRole('button', {name:/辦公室/}).click();
+    await title('辦公室的平面配置');
+    if (mobile) {
+      const figure = await main.locator('.focused-layout-drawing').boundingBox();
+      const drawing = await main.locator('.focused-layout-drawing img').boundingBox();
+      const phases = await main.locator('.focus-flow-header').boundingBox();
+      const details = await main.locator('.focus-flow-panel').boundingBox();
+      assert.ok(drawing.y >= figure.y && drawing.y + drawing.height <= figure.y + figure.height);
+      assert.ok(phases.y + phases.height <= figure.y && figure.y + figure.height <= details.y, '平面圖須有獨立的版面空間');
+    }
     assert.equal(await main.locator('canvas').count(), 0);
     await link('看 3D').click();
     await title('正在把空間蓋出來');
     await main.getByRole('progressbar').waitFor();
-    await title('辦公室・靜謐橡木');
+    await title('辦公室・靜謐橡木', 12000);
     const canvas = main.locator('.focus-scene-stage[data-ready] canvas');
     await canvas.waitFor({timeout:30000});
     assert.ok((await canvas.boundingBox()).height > viewport.height * 0.8);
     const before = await canvas.screenshot();
-    if (mobile) {
-      await main.getByRole('slider',{name:'光影時間'}).waitFor({state:'hidden'});
-      await main.locator('summary[aria-label="光影設定"]').click();
-    }
-    await button('夜晚').click();
+    const light = main.getByRole('slider',{name:'光影時間'});
+    const estimate = main.locator('.focus-result-info');
+    await estimate.locator('summary').first().click();
+    await estimate.locator('summary').first().press('Escape');
+    assert.equal(await estimate.evaluate(details => details.open), false);
+    await estimate.locator('summary').first().click();
+    await canvas.click({position:{x:100,y:130}});
+    assert.equal(await estimate.evaluate(details => details.open), false);
+    await light.fill('3');
     await button('室內燈光').click();
-    assert.equal(await button('夜晚').getAttribute('aria-pressed'), 'true');
-    assert.equal(await main.getByRole('slider',{name:'光影時間'}).getAttribute('aria-valuetext'), '夜晚');
+    assert.equal(await light.getAttribute('aria-valuetext'), '夜晚');
     assert.equal(await button('室內燈光').getAttribute('aria-pressed'), 'true');
     assert.notDeepEqual(await canvas.screenshot(), before);
     await viewMode('走進去').click();
@@ -188,6 +227,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const target = await main.locator('.focus-walk-target').boundingBox();
     assert.equal(target.width, mobile ? 18 : 20);
     assert.equal(await header.locator('.focus-modes button svg').count(), 3);
+    for (const name of ['環繞','平面','走進去']) {
+      const tab = await viewMode(name).boundingBox();
+      assert.ok(tab.x >= 0 && tab.x + tab.width <= width, name + ' 須完整顯示');
+    }
+    assert.doesNotMatch(await main.locator('.focus-time').innerText(), /false|undefined/);
     const walkStart = await canvas.screenshot();
     const viewer = main.locator('[data-viewpoint]');
     const startPosition = await viewer.getAttribute('transform');
@@ -216,6 +260,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const plan = main.getByRole('img', {name:'辦公室平面配置・4600 × 3800 × 2650 mm'});
     await plan.waitFor();
     assert.equal(await plan.getAttribute('src'), confirmedPlan);
+    if (mobile) {
+      const footer = await main.locator('.focus-scene-footer').boundingBox();
+      const designInfo = await main.locator('.focus-result-info > summary').boundingBox();
+      const unlock = await link('解鎖完整設計').boundingBox();
+      assert.ok(designInfo.width >= 130 && designInfo.height <= 52);
+      assert.equal(designInfo.y, unlock.y);
+      assert.ok(unlock.x + unlock.width <= footer.x + footer.width);
+    }
     await main.getByText('切換空間', {exact:true}).click();
     await button('儲藏室').click();
     await title('儲藏室・靜謐橡木');
@@ -235,10 +287,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base);
     await button('還沒想法？先看幾張圖').click();
     await title(mobile ? '喜歡這個嗎？' : '喜歡哪幾張？');
+    const box = await main.locator('.reference-summary .idea-input-box').boundingBox();
+    const mic = await button('用語音輸入').boundingBox();
+    assert.ok(mic.x >= box.x && mic.x + mic.width <= box.x + box.width);
+    assert.ok(mic.y >= box.y && mic.y + mic.height <= box.y + box.height);
     await link('就是這個感覺，下一步').click();
     await link('放進我家的真實空間').click();
     const disclose = main.getByText('有整戶平面圖？',{exact:true});
     await disclose.click();
+    assert.doesNotMatch(await main.locator('.whole-plan-source').innerText(), /false|undefined/);
     const file = main.getByLabel('選擇整戶平面圖');
     const pdf = {name:'我家的平面圖.pdf',mimeType:'application/pdf',buffer:Buffer.from('example-pdf')};
     await page.route('**/api/read-plan', async route => {
@@ -710,6 +767,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('改好了，出施工圖').click();
     await title('客廳示意施工圖');
     await main.locator('img.drawing').waitFor();
+    if (mobile) await firstScreen('交給團隊做出來');
     assert.equal(await main.locator('.review-bars li[aria-current]').textContent(), 'AI 初稿');
     await button('估價明細').click();
     await main.getByRole('heading', {name:'整戶估價明細（示意）'}).waitFor();

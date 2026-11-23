@@ -672,9 +672,8 @@ const detailRows = items => el('ul', {class:'detail-rows'}, items.map(([name, de
     value && pill(value, badgeTone(value)))));
 
 function drawingSheets() {
-  const cond = roomCondition();
-  const look = roomLook();
-  return wireframeDrawingSet(cond, look, designEstimate(cond, look), '2026-11-19', draft.appliedLayout);
+  const name = draft.spaces?.[draft.activeSpace]?.name;
+  return wireframeDrawingSet({...referenceRoom(), name}, roomLook(), '2026-11-19');
 }
 function stylePrice(style) {
   const keep = [draft.style, draft.changedRooms.has(0), draft.chairChanged];
@@ -1589,22 +1588,26 @@ function beginIdea(page, idea = '') {
   go(page, id);
 }
 
+function styleRequest(brief) {
+  return brief.split(/[，。；、\n]/).filter(phrase => !/不要|不想|不喜歡|避免/.test(phrase)).join(' ');
+}
+
 function recommendedStyles() {
-  const wanted = draft.idea.split(/[，。；、\n]/).filter(phrase => !/不要|不想|不喜歡|避免/.test(phrase)).join(' ');
+  const wanted = styleRequest(draft.idea);
   const scores = palette.map(({keywords}) => keywords.test(wanted) ? 3 : 0);
   for (const {id, style} of allReferences) scores[style] += draft.referenceVotes.get(id) ?? 0;
   return scores.map((score, style) => ({style, score})).sort((a,b) => b.score - a.score || a.style - b.style);
 }
 
-function ideaInput(label, placeholder, onChange = () => {}, action = null, state = draft) {
+function ideaInput(label, placeholder, onChange = () => {}, action = null, state = draft, compact = false) {
   const attrs = {maxlength:800,'aria-label':label,placeholder,
     oninput:() => { state.idea = field.value; onChange(); }};
-  const field = state === entryBrief
+  const field = state === entryBrief || compact
     ? el('input', {...attrs,type:'text',value:state.idea})
     : el('textarea', {...attrs,rows:action ? 2 : 3}, state.idea);
   const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
   const status = el('small', {role:'status', class:'muted'});
-  const mic = (Recognition || action) && el('button', {type:'button', 'aria-label':'用語音輸入', class:'idea-mic',
+  const mic = el('button', {type:'button', 'aria-label':'用語音輸入', class:'idea-mic',
     title:'語音由瀏覽器辨識，可能透過網路處理',
     onclick:() => {
       if (!Recognition) { status.textContent = '這個瀏覽器無法辨識語音，可以直接打字。'; field.focus(); return; }
@@ -1624,6 +1627,7 @@ function ideaInput(label, placeholder, onChange = () => {}, action = null, state
       };
       try { speech.start(); } catch { speech.onerror(); speech.onend(); }
     }}, IC.mic());
+  let submit;
   if (action) {
     const send = () => {
       if (!state.idea.trim()) {
@@ -1639,10 +1643,11 @@ function ideaInput(label, placeholder, onChange = () => {}, action = null, state
         send();
       }
     });
-    return el('div', {class:'idea-input idea-composer'}, field,
-      actions(mic, button([el('span',{class:'idea-send-label'},'先畫一版'), IC.arrow()], send, null, 'button primary')), status);
+    submit = button([el('span',{class:'idea-send-label'},compact ? '送出補充想法' : '先畫一版'), IC.arrow()], send, null, 'button primary');
   }
-  return el('div', {class:'idea-input'}, el('div', {}, field, mic), status);
+  return el('div', {class:'idea-input' + (action ? ' idea-composer' : '') + (compact ? ' idea-composer-compact' : '')},
+    el('div', {class:'idea-input-box'}, field, el('div', {class:'idea-input-tools'}, mic, submit)),
+    status);
 }
 
 function ideaPage() {
@@ -1708,18 +1713,20 @@ function refinePage() {
       render(false);
     });
   }
-  return el('section', {class:'idea-shell'},
-    draft.spaces ? link('‹ 回到想像', 'idea', 'text-link') : phaseNav('refine'),
-    el('header', {class:'idea-heading refine-heading'},
+  return el('section', {class:'idea-shell refine-shell'},
+    el('div', {class:'refine-gallery'},
+      el('header', {class:'focus-flow-header'},
+        el('a', {href:'#entry','aria-label':'首頁'}, brandMark(30)), focusedPhases(0)),
+      el('div', {class:'refine-gallery-body'},
+        el('div', {class:'idea-heading refine-heading'},
       el('h1', {}, mobile ? '喜歡這個嗎？' : '喜歡哪幾張？'),
       el('span', {class:'muted'}, '第 ' + (round + 1) + ' 輪／' + referenceGroups.length),
       round < referenceGroups.length - 1 && button('換一組', refresh(nextRound), null, 'secondary')),
-    el('div', {class:'refine-layout'},
-      mobile
+        mobile
         ? el('div', {class:'reference-deck'},
             current ? [stack, el('div', {class:'reference-votes'},
-              button('不喜歡', refresh(() => vote(current, -1, true)), null, 'secondary'),
-              button('喜歡 ♡', refresh(() => vote(current, 2, true)), null, 'primary'))]
+              button([el('span', {class:'sr-only'}, '不喜歡'), el('span', {'aria-hidden':'true'}, '×')], refresh(() => vote(current, -1, true)), null, 'secondary'),
+              button([el('span', {class:'sr-only'}, '喜歡 ♡'), el('span', {'aria-hidden':'true'}, '♡')], refresh(() => vote(current, 2, true)), null, 'primary'))]
             : el('p', {role:'status'}, '三輪都看完了。'))
         : el('div', {class:'reference-grid'}, refs.map(ref => el('div', {},
           photoCard(ref),
@@ -1727,12 +1734,12 @@ function refinePage() {
             el('button', {type:'button','aria-label':'不喜歡 ' + ref.title,'aria-pressed':String(draft.referenceVotes.get(ref.id) === -1),
               onclick:refresh(() => vote(ref, -1, false))}, '×'),
             el('button', {type:'button','aria-label':'喜歡 ' + ref.title,'aria-pressed':String(draft.referenceVotes.get(ref.id) === 2),
-              onclick:refresh(() => vote(ref, 2, false))}, '♡'))))),
-      el('aside', {class:'reference-summary'}, el('h2', {}, '我們猜你喜歡'), summary,
+              onclick:refresh(() => vote(ref, 2, false))}, '♡'))))))),
+    el('aside', {class:'reference-summary'}, el('h2', {}, '我們猜你喜歡'), summary,
         ideaInput('還想補充？', '例如：電視牆不要木頭', updateSummary),
         link('就是這個感覺，下一步', draft.spaces ? 'sketching' : 'space', 'button primary'),
         link('回到你的想像', 'idea', 'text-link'),
-        draft.spaces && el('a', {href:'#browse',class:'text-link'}, '看設計範例'))));
+        draft.spaces && el('a', {href:'#browse',class:'text-link'}, '看設計範例')));
 }
 
 function spaceNext() {
@@ -1816,6 +1823,16 @@ function focusedPhases(active) {
       el('li', { ...(index === active ? {'aria-current':'step'} : {}), 'data-done':index < active }, label)));
 }
 
+function focusedFlow(name, step, visual, body, footer) {
+  return el('section', {class:'focus-flow ' + name},
+    el('header', {class:'focus-flow-header'},
+      el('a', {href:'#entry','aria-label':'首頁'}, brandMark(30)), focusedPhases(step)),
+    visual,
+    el('section', {class:'focus-flow-panel'},
+      el('div', {class:'focus-flow-content'}, body),
+      el('footer', {class:'focus-flow-footer'}, footer)));
+}
+
 function layoutPreviewPage() {
   const selected = draft.spaces[draft.activeSpace];
   if (!selected?.name) return focusedSpacePage();
@@ -1828,27 +1845,29 @@ function layoutPreviewPage() {
     const {w,d} = spaceSize(space);
     return sum + w * d;
   }, 0);
-  return el('section', {class:'focused-layout-review'},
-    el('div', {class:'focused-layout-drawing'},
+  const visual = el('div', {class:'focused-layout-drawing focus-flow-visual'},
       whole && draft.wholePlan.photo
         ? el('img', {alt:'上傳的整戶原始平面圖',src:draft.wholePlan.photo})
         : drawing,
-      el('small', {}, whole && draft.wholePlan.photo ? '上傳的原始圖面' : '配置草案')),
-    el('div', {class:'focused-idea-copy'},
-      focusedPhases(1),
+      el('small', {}, whole && draft.wholePlan.photo ? '上傳的原始圖面' : '配置草案'));
+  return focusedFlow('focused-layout-review', 1, visual, [
       el('h1', {}, whole ? '整戶的平面配置' : selected.name + '的平面配置'),
       whole ? el('p', {}, draft.spaces.length + ' 間・約 ' + (total / 3.3058).toFixed(1) + ' 坪。先核對各房間尺寸。')
         : el('p', {}, size.w + ' × ' + size.d + ' 公尺' + (selected.w && selected.d ? '' : '・含預設尺寸')),
-      whole && el('div', {class:'whole-room-plans'}, draft.spaces.map((space,index) =>
+      draft.spaces.length > 1 && el('div', {class:'whole-room-plans',role:'group','aria-label':'本案平面'}, draft.spaces.map((space,index) =>
         button([space.name, ' ' + spaceSize(space).w + ' × ' + spaceSize(space).d + ' m'], refresh(() => {
           draft.activeSpace = index;
           useSelectedSpace();
         }), space === selected))),
       whole && el('details', {class:'layout-room-detail'}, el('summary', {}, '查看' + selected.name + '平面'), drawing.cloneNode(true)),
       whole && el('small', {}, '已擷取個別房間尺寸。房間的相對位置以原圖為準。'),
-      el('p', {}, '想換擺法或移動家具？格局精修在完整設計開放。'),
-      actions(link('修改空間條件','space','text-link'),
-        link(whole ? '看各空間 3D' : '看 3D','generating','button primary'))));
+      !draft.unlocked && el('a', {class:'plan-upgrade',href:href('pricing')},
+        el('span', {class:'plan-upgrade-icon'}, IC.lock()),
+        el('span', {}, el('strong', {}, whole ? '想換隔間、改擺法？' : '想換擺法、移家具？'),
+          el('small', {}, '精修在完整設計開放')), el('b', {}, '看方案')),
+      draft.unlocked && selected.kind === '客廳' && link('開始精修格局', 'edit', 'text-link'),
+      link('修改空間條件','space','text-link'),
+    ], link(whole ? '看各空間 3D' : '看 3D','generating','button primary'));
 }
 
 function wholePlanInput() {
@@ -1890,8 +1909,8 @@ function wholePlanInput() {
   });
   source.append(el('summary', {}, '有整戶平面圖？'),
     wholePlanRequest ? el('p', {role:'status'}, '正在讀整戶平面圖…') : el('div', {}, input, selectedFile, start),
-    el('p', {}, '讀取後會把檔案送到讀圖服務。試玩時可使用範例圖面。'),
-    state.wholePlanError && el('p', {role:'alert'}, state.wholePlanError));
+    el('p', {}, '讀取後會把檔案送到讀圖服務。試玩時可使用範例圖面。'));
+  if (state.wholePlanError) source.append(el('p', {role:'alert'}, state.wholePlanError));
   return source;
 }
 
@@ -1906,6 +1925,29 @@ function focusedIdeaPage() {
       link('還沒想法？看看參考圖', 'refine', 'text-link')));
 }
 
+const impressionColors = [
+  ['#d6b790','#f2eee4','#a7523d'],
+  ['#bcb3a4','#e7e6e3','#72777a'],
+  ['#c5a47d','#eee3d0','#636b50'],
+];
+
+function impressionTags(spaces, brief) {
+  const tags = [...new Set([...spaces.map(item => item.name),
+    ...(brief.match(/安靜|暖白|米白|白色|橡木|木頭|木質|紅色單椅|紅椅|自然光|收納|窗邊|靠窗|簡約|霧灰|墨綠/g) ?? []),
+  ])].filter(Boolean);
+  return tags.length > 0 && el('section', {class:'impression-tags'},
+    el('h2', {}, '我聽到的'), el('div', {}, tags.map(tag => el('span', {}, tag))));
+}
+
+function impressionPicture(room, style, className) {
+  if (room === null) {
+    return el('div', {class:className + ' impression-palette','aria-hidden':'true'},
+      impressionColors[style].map(color => el('span', {style:'background:' + color})));
+  }
+  return el('img', {class:className, src:room === 0 ? image(style) : roomScene(room),alt:'',
+    style:room === 0 ? '' : 'filter:' + ['none','saturate(.56) hue-rotate(-9deg)','sepia(.18) hue-rotate(18deg) saturate(.86)'][style]});
+}
+
 function focusedProgress(sketch) {
   const progress = el('progress', {max:100, value:0, 'aria-label':'準備進度'});
   const count = el('span', {}, '0%');
@@ -1913,90 +1955,124 @@ function focusedProgress(sketch) {
   const lines = sketch ? ['讀取想法','挑選配色和材質','準備風格草案'] : ['套用確認的尺寸','放進家具與材質','準備光影和 3D 場景'];
   const rows = lines.map(label => el('li', {}, el('span', {'aria-hidden':'true'}), label));
   const step = el('span', {role:'status',class:'sr-only'}, lines[0]);
-  const frame = el('div', {class:'focus-grid-art','aria-hidden':'true'});
-  const style = sketch ? recommendedStyles()[0].style : draft.style;
+  const frame = el('div', {class:'focus-grid-art focus-flow-visual'});
+  const style = sketch ? draft.impressionStyle ?? recommendedStyles()[0].style : draft.style;
   const space = draft.spaces[draft.activeSpace];
-  const room = sketch ? proposedSpaces(draft.idea)[0]?.room : space?.room;
-  if (room != null || sketch && !draft.idea.trim()) {
+  const proposed = sketch ? proposedSpaces(draft.idea) : [];
+  const room = sketch ? (proposed.length ? proposed[0].room : 0) : space?.room;
+  const hasRoomPhoto = room != null;
+  const phase = hasRoomPhoto && el('span', {class:'progress-scene-label'}, '毛胚屋・設計前');
+  if (hasRoomPhoto) {
     const index = room ?? 0;
-    const finish = index === 0 ? image(style) : roomScene(index);
     frame.append(el('img', {src:roomScene(index, 0),alt:''}),
-      el('img', {class:'progress-reveal',src:finish,alt:''}), el('div', {class:'progress-scan'}));
-  } else frame.append(el('span'), el('span'), el('span'));
+      impressionPicture(index, style, 'progress-reveal'), el('div', {class:'progress-scan','aria-hidden':'true'}), phase);
+  } else {
+    frame.append(el('div', {class:'focus-grid-outline','aria-hidden':'true'}, el('span'), el('span'), el('span')));
+  }
   const state = draft;
   const id = projectId;
   const hash = location.hash;
-  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 140 : sketch ? 1800 : 2400;
-  const started = performance.now();
-  ticker = setInterval(() => {
-    const fraction = Math.min(1, (performance.now() - started) / duration);
-    const percent = Math.floor(fraction * 100);
-    progress.value = percent;
-    count.textContent = percent + '%';
-    frame.style.setProperty('--progress', percent + '%');
-    remaining.textContent = fraction >= 1 ? '完成' : '約剩 ' + Math.ceil((1 - fraction) * duration / 1000) + ' 秒';
-    const active = Math.min(lines.length - 1, Math.floor(fraction * lines.length));
-    rows.forEach((row, index) => {
-      row.dataset.state = fraction === 1 || index < active ? 'done' : index === active ? 'active' : 'waiting';
-    });
-    const label = lines[active];
-    if (label !== step.textContent) step.textContent = label;
-    if (fraction < 1) return;
-    clearInterval(ticker);
-    if (draft !== state || location.hash !== hash) return;
-    if (sketch) {
-      setStyle(style);
-      if (state.lastBrief !== state.idea) {
-        const proposed = proposedSpaces(state.idea);
-        const existing = state.spaces.filter(space => space.name);
-        const manual = existing.filter(space => !space.fromBrief);
-        state.spaces = [...proposed.map(space => {
-          const saved = existing.find(item => item.name === space.name);
-          return {...(saved ?? space), deskByWindow:space.deskByWindow, fromBrief:true};
-        }), ...manual.filter(space => !proposed.some(item => item.name === space.name))];
-        state.lastBrief = state.idea;
-        state.activeSpace = 0;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const revealStart = hasRoomPhoto ? 1600 : 0;
+  const revealDuration = reducedMotion ? 0 : sketch ? 2700 : 3100;
+  const revealEnd = revealStart + revealDuration;
+  const duration = revealEnd + (reducedMotion ? 600 : 900);
+  remaining.textContent = '約剩 ' + Math.ceil(duration / 1000) + ' 秒';
+  const images = [...frame.querySelectorAll('img')];
+  let running = false;
+  const start = () => {
+    if (draft !== state || location.hash !== hash || !frame.isConnected || running) return;
+    running = true;
+    let visibleTime = 0;
+    let previous = performance.now();
+    ticker = setInterval(() => {
+      const now = performance.now();
+      if (!document.hidden) visibleTime += Math.min(now - previous, 120);
+      previous = now;
+      const fraction = Math.min(1, visibleTime / duration);
+      const percent = Math.floor(fraction * 100);
+      progress.value = percent;
+      count.textContent = percent + '%';
+      if (phase) {
+        const reveal = visibleTime < revealStart ? 0 : visibleTime >= revealEnd ? 100
+          : (visibleTime - revealStart) / revealDuration * 100;
+        frame.style.setProperty('--progress', reveal + '%');
+        frame.dataset.revealing = String(reveal > 0 && reveal < 100);
+        const sceneLabel = reveal === 0 ? '毛胚屋・設計前' : reveal < 100 ? '毛胚屋 → 風格草案' : '風格草案・示意';
+        if (phase.textContent !== sceneLabel) phase.textContent = sceneLabel;
       }
-      if (state.spaces.length) useSelectedSpace();
-    }
-    location.replace(href(sketch ? 'impression' : 'result', id));
-  }, 80);
-  return el('section', {class:'focus-progress'},
-    frame,
-    el('div', {class:'focus-progress-copy'}, focusedPhases(sketch ? 0 : 2), el('small', {}, '示範資料'),
-      el('h1', {}, sketch ? '正在畫你說的空間' : '正在把空間蓋出來'),
-      sketch && draft.idea.trim() && el('blockquote', {}, draft.idea.trim()),
-      step, el('div', {class:'progress-track'}, progress, count), remaining, el('ol', {class:'focus-progress-steps'}, rows),
-      link('返回上一步', sketch ? 'idea' : 'layout-preview', 'text-link')));
+      remaining.textContent = fraction >= 1 ? '完成' : '約剩 ' + Math.ceil((1 - fraction) * duration / 1000) + ' 秒';
+      const active = Math.min(lines.length - 1, Math.floor(fraction * lines.length));
+      rows.forEach((row, index) => {
+        row.dataset.state = fraction === 1 || index < active ? 'done' : index === active ? 'active' : 'waiting';
+      });
+      const label = lines[active];
+      if (label !== step.textContent) step.textContent = label;
+      if (fraction < 1) return;
+      clearInterval(ticker);
+      if (draft !== state || location.hash !== hash) return;
+      if (sketch) {
+        setStyle(style);
+        if (state.lastBrief !== state.idea) {
+          const existing = state.spaces.filter(space => space.name);
+          const manual = existing.filter(space => !space.fromBrief);
+          state.spaces = [...proposed.map(space => {
+            const saved = existing.find(item => item.name === space.name);
+            return {...(saved ?? space), deskByWindow:space.deskByWindow, fromBrief:true};
+          }), ...manual.filter(space => !proposed.some(item => item.name === space.name))];
+          state.lastBrief = state.idea;
+          state.activeSpace = 0;
+        }
+        if (state.spaces.length) useSelectedSpace();
+      }
+      location.replace(href(sketch ? 'impression' : 'result', id));
+    }, 60);
+  };
+  if (images.length) {
+    const loadDeadline = setTimeout(start, 2800);
+    Promise.allSettled(images.map(img => img.decode())).then(() => {
+      clearTimeout(loadDeadline);
+      start();
+    });
+  } else queueMicrotask(start);
+  if (sketch) frame.append(el('div', {class:'sketch-status'},
+    el('span', {class:'sketch-spinner','aria-hidden':'true'}), el('h1', {}, '正在畫你說的空間'), remaining));
+  return focusedFlow('focus-progress ' + (sketch ? 'focus-sketch' : 'focus-generating'), sketch ? 0 : 2, frame, [
+    !sketch && el('h1', {}, '正在把空間蓋出來'),
+    sketch && draft.idea.trim() && el('blockquote', {class:'focus-brief-message'}, draft.idea.trim()),
+    sketch && impressionTags(proposed, draft.idea),
+    step, el('div', {class:'progress-track'}, progress, count), !sketch && remaining,
+    el('ol', {class:'focus-progress-steps'}, rows),
+  ], [el('small', {}, '示範預覽，準備好會自動開啟。'), link('返回上一步', sketch ? 'idea' : 'layout-preview', 'text-link')]);
 }
 
 function impressionPage() {
   const first = draft.spaces[0];
   const illustration = first?.room ?? (first ? null : 0);
-  const scenePicture = illustration === null ? null : illustration === 0 ? image() : roomScene(illustration);
-  const tags = [...new Set([...draft.spaces.map(item => item.name),
-    ...(draft.idea.match(/安靜|暖白|米白|白色|橡木|木頭|木質|紅色單椅|紅椅|自然光|收納|窗邊|靠窗|簡約|霧灰|墨綠/g) ?? []),
-  ])];
-  const adjustment = el('details', {class:'impression-adjust'}, el('summary', {}, '想改什麼？再說一句'),
-    ideaInput('補充你的想法','例如：想暖一點，多一點木質。', () => {}, () => go('sketching')));
-  return el('section', {class:'focused-idea impression'},
-    el('div', {class:'focused-idea-photo'},
-      scenePicture ? el('img', {src:scenePicture,alt:'風格參考圖'})
-        : el('div', {class:'impression-palette','aria-label':'示意色票'},
-          [roomLook().floor, roomLook().wall, roomLook().accent].map(color => el('span', {style:'background:' + color}))),
-      el('span', {}, scenePicture ? '風格參考・尚未套用尺寸' : '配色草案・尚未套用尺寸')),
-    el('div', {class:'focused-idea-copy'},
-      focusedPhases(0),
-      el('h1', {}, '照你說的，先畫一版感覺'),
-      draft.idea.trim() && el('blockquote', {}, draft.idea.trim()),
-      tags.length > 0 && el('section', {class:'impression-tags'}, el('h2', {}, '我聽到的'), el('div', {}, tags.map(tag => el('span', {}, tag)))),
-      el('section', {class:'impression-looks'}, el('h2', {}, '更像哪一個？'),
+  const supplement = draft.impressionNote ??= {idea:''};
+  const visual = el('div', {class:'focused-idea-photo focus-flow-visual'},
+      impressionPicture(illustration, draft.style, 'impression-cover'),
+      el('h1', {class:'impression-photo-title'}, '照你說的，先畫一版感覺'),
+      el('span', {}, illustration === null ? '配色草案・尚未套用尺寸' : '風格參考・尚未套用尺寸'));
+  return focusedFlow('impression', 0, visual, [
+      draft.idea.trim() && el('blockquote', {class:'focus-brief-message'}, draft.idea.trim()),
+      impressionTags(draft.spaces, draft.idea),
+      el('section', {class:'impression-looks'}, el('h2', {}, illustration === 0 ? '喜歡哪種搭配？' : '喜歡哪種色調？'),
         el('div', {class:'impression-style',role:'group','aria-label':'調整風格'},
-          [[0,'這個'],[1,'灰一點'],[2,'暖一點']].map(([index,name]) => button(
-            [el('img',{src:image(index),alt:''}), el('span', {}, name)],
-            refresh(() => setStyle(index)), draft.style === index)))),
-      adjustment,
-      link('放進我家的真實空間', 'space', 'button primary')));
+          (illustration === 0 ? ['橡木・米白','霧灰沙發','墨綠單椅'] : looks).map((name,index) => button(
+            [el('span', {class:'impression-thumb-frame'}, impressionPicture(illustration, index, 'impression-thumb')),
+              el('span', {class:'impression-option-label'}, name)],
+            refresh(() => { draft.impressionStyle = index; setStyle(index); }), draft.style === index, 'impression-option')))),
+    ], [
+      ideaInput('補充你的想法','再說一句', () => {}, text => {
+        const requested = palette.flatMap(({keywords}, index) => keywords.test(styleRequest(text)) ? [index] : []);
+        if (requested.length === 1) draft.impressionStyle = requested[0];
+        draft.idea = [draft.idea.trim(), text].filter(Boolean).join('。');
+        supplement.idea = '';
+        go('sketching');
+      }, supplement, true),
+      link('放進我家的真實空間', 'space', 'button primary'),
+    ]);
 }
 
 function focusedSpacePage() {
@@ -2008,7 +2084,7 @@ function focusedSpacePage() {
     const preset = namedSpace(name);
     Object.assign(selected, {name, kind:preset.kind, room:preset.room, defaults:preset.defaults, fromBrief:false});
   };
-  const form = el('form', {class:'focused-space-form', onsubmit:event => {
+  const form = el('form', {id:'focused-space-form',class:'focused-space-form', onsubmit:event => {
     event.preventDefault();
     const missing = spaces.findIndex(space => !space.name.trim());
     if (missing !== -1) {
@@ -2021,9 +2097,9 @@ function focusedSpacePage() {
     draft.sceneMode = 'orbit';
     go('layout-preview');
   }});
-  const tabs = el('div', {class:'space-tabs','aria-label':'資料來源',role:'group'},
-    [['photo','拍照'],['plan','平面圖'],['manual','說尺寸']].map(([key,label]) =>
-      button(label, refresh(() => {
+  const tabs = el('div', {class:'space-tabs space-source-tabs','aria-label':'資料來源',role:'group'},
+    [['photo','拍照',IC.camera],['plan','平面圖',IC.grid],['manual','說尺寸',IC.mic]].map(([key,label,icon]) =>
+      button([icon(), label], refresh(() => {
         if (selected.source !== key) {
           if (selected.photo) URL.revokeObjectURL(selected.photo);
           selected.file = selected.photo = '';
@@ -2059,7 +2135,7 @@ function focusedSpacePage() {
           selected.photo = file.type.startsWith('image/') ? URL.createObjectURL(file) : '';
           render(false);
         }),
-      indicator, selected.photo && el('img',{alt:'你選的空間照片或圖面',src:selected.photo}),
+      indicator,
       el('small', {}, '照片在這台裝置預覽。請填入已知尺寸，留白會採用預設值。'));
   }
   form.append(
@@ -2073,19 +2149,24 @@ function focusedSpacePage() {
     el('div', {class:'space-dimensions'}, fields),
     el('label', {}, '窗戶', el('select', {onchange:event => { selected.window = event.target.value; }},
       [['','尚未確認'],['落地窗','落地窗'],['半窗','半窗'],['無窗','無窗'],['開放通道','開放通道']].map(([value,label]) =>
-        el('option', {value,selected:selected.window === value}, label)))),
-    el('footer', {class:'focused-space-actions'}, link('上一步', 'impression', 'text-link'),
+        el('option', {value,selected:selected.window === value}, label)))));
+  const visual = el('div', {class:'focused-idea-photo focus-flow-visual focus-space-photo'},
+    selected.photo || selected.room !== null ? el('img', {src:selected.photo || roomScene(selected.room, 0),alt:''}) : null,
+    el('span', {}, selected.photo ? '你選的照片或圖面' : selected.room !== null ? '空間示意・請填實際尺寸' : '可提供照片、平面圖或尺寸'));
+  return focusedFlow('focused-space-review', 1, visual, [
+    el('h1', {}, selected.name ? selected.name + '有多大？' : '這個空間有多大？'),
+    selected.unsure && el('p', {role:'status'}, '這間的長寬由圖面估算，請核對。'),
+    spaces.length > 1 && roomControls,
+    form,
+    spaces.length === 1 && roomControls,
+    wholePlanInput(),
+    el('div', {class:'focused-space-actions'}, link('上一步', 'impression', 'text-link'),
       spaces.length > 1 && button('移除此空間', refresh(() => {
         if (selected.photo) URL.revokeObjectURL(selected.photo);
         spaces.splice(draft.activeSpace, 1);
         setSelected(Math.min(draft.activeSpace, spaces.length - 1));
-      }), null, 'text-link'),
-      el('button', {type:'submit',class:'button primary'}, '畫出空間配置')));
-  return el('section', {class:'focused-space'},
-    focusedPhases(1),
-    el('h1', {}, selected.name ? selected.name + '有多大？' : '這個空間有多大？'),
-    selected.unsure && el('p', {role:'status'}, '這間的長寬由圖面估算，請核對。'),
-    roomControls, form, wholePlanInput());
+      }), null, 'text-link')),
+  ], el('button', {type:'submit',form:'focused-space-form',class:'button primary'}, '畫出空間配置'));
 }
 
 let walkthroughHintShown = false;
@@ -2158,27 +2239,21 @@ function focusedResultPage() {
     timeOfDay.value = index;
     timeOfDay.setAttribute('aria-valuetext', label);
     timeTicks.forEach((tick, position) => tick.toggleAttribute('data-current', index === position));
-    timeButtons.forEach((item, position) => item.setAttribute('aria-pressed', String(index === position)));
     stage.dataset.light = key;
     sceneApi?.setLighting(key, draft.lightsOn);
   };
-  const timeTicks = walking ? LIGHT_TIMES.map(([,label]) =>
-    el('span', {'data-current':label === timeOfDay.getAttribute('aria-valuetext')}, label)) : [];
-  const timeButtons = walking ? [] : LIGHT_TIMES.map(([key,label], index) => button(label, () => selectTime(index), draft.daylight === key));
+  const timeTicks = LIGHT_TIMES.map(([,label]) =>
+    el('span', {'data-current':label === timeOfDay.getAttribute('aria-valuetext')}, label));
+  const lampState = !walking && el('span', {}, draft.lightsOn ? '已開燈' : '已關燈');
   const lamp = el('button', {type:'button', class:'focus-lamp', 'aria-label':'室內燈光', 'aria-pressed':String(draft.lightsOn),
     onclick:event => {
       draft.lightsOn = !draft.lightsOn;
       event.currentTarget.setAttribute('aria-pressed', String(draft.lightsOn));
+      if (lampState) lampState.textContent = draft.lightsOn ? '已開燈' : '已關燈';
       sceneApi?.setLighting(draft.daylight, draft.lightsOn);
-    }}, ic('<path d="M9 18h6m-5 3h4m-5-6v-1a6 6 0 1 1 6 0v1"/>'));
-  timeBar.append(walking ? el('div', {class:'walk-time'}, timeOfDay, el('div', {class:'walk-time-ticks','aria-hidden':'true'}, timeTicks))
-    : el('div', {class:'focus-time-input'}, timeOfDay, el('div', {}, timeButtons)), lamp);
-  const lightingToggle = el('summary', {'aria-label':'光影設定'}, ic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>'));
-  const lighting = el('details', {class:'focus-lighting'}, lightingToggle, timeBar);
-  lighting.open = !matchMedia('(max-width: 720px)').matches;
-  const dismissLighting = () => {
-    if (!walking && matchMedia('(max-width: 720px)').matches) lighting.open = false;
-  };
+    }}, ic('<path d="M9 18h6m-5 3h4m-5-6v-1a6 6 0 1 1 6 0v1"/>'), lampState);
+  if (!walking) timeBar.append(ic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>'));
+  timeBar.append(el('div', {class:'walk-time'}, timeOfDay, el('div', {class:'walk-time-ticks','aria-hidden':'true'}, timeTicks)), lamp);
 
   const help = walking && !walkthroughHintShown && el('p', {class:'focus-walk-help',hidden:true},
     '拖曳看四周・' + (matchMedia('(max-width: 720px)').matches ? '用搖桿移動' : '用 WASD 或點地板移動'));
@@ -2258,7 +2333,8 @@ function focusedResultPage() {
         && !(item.key === 'curtain' && (geometry.layout.noCurtain || geometry.window.none)))
       .map(({name,basis,low,high}) => ({name,basis,values:[Math.round(low),Math.round(high)]}));
   const detail = el('details', {class:'focus-result-info'},
-    el('summary', {}, canEstimate ? '初估 ' + price(sumCosts(costs)) + ' · 設計資訊' : '設計資訊'),
+    el('summary', {}, el('span', {}, el('small', {}, canEstimate ? '初步報價' : '設計資訊'),
+      canEstimate && el('strong', {}, price(sumCosts(costs)))), el('i', {'aria-hidden':'true'}, IC.arrow())),
     el('div', {class:'focus-info-panel'},
       el('strong', {}, space.name + '・配置草案'),
       el('span', {}, dimensionLabel(size) + (space.w && space.d && space.h ? '' : '・含預設尺寸')),
@@ -2266,12 +2342,14 @@ function focusedResultPage() {
       canEstimate ? costDetails('查看示意報價明細', costs)
         : el('p', {}, '這個空間的工項與報價待補。'),
       el('p', {}, '消防、建築與風水細節待依現況評估。'),
+      link('查看平面配置', 'layout-preview', 'text-link'),
       link('修改空間條件', 'space', 'text-link')));
 
   const roomsMenu = draft.spaces.length > 1 && el('details', {class:'focus-rooms'},
     el('summary', {}, '切換空間'),
     el('div', {}, draft.spaces.map((item, index) =>
       button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
+  const resultMenus = [detail, roomsMenu].filter(Boolean);
   const modes = [
     ['orbit','環繞','<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>'],
     ['plan','平面','<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h7v8m4-16v6h5"/>'],
@@ -2284,13 +2362,23 @@ function focusedResultPage() {
     screen.querySelector('.focus-modes button[aria-pressed="true"]')?.focus({preventScroll:true});
   };
 
-  const action = draft.unlocked
+  const action = () => draft.unlocked
     ? space.kind === '客廳' ? link('繼續編輯', 'edit', 'button primary')
       : el('span', {class:'focus-unlocked'}, '進階試玩已開啟')
-    : link('解鎖完整設計', 'pricing', 'button primary');
-  return el('section', {class:'focused-result','data-light':draft.daylight,
-    onpointerdown:event => { if (!lighting.contains(event.target)) dismissLighting(); },
+    : el('a', {href:href('pricing'),class:'button primary'}, IC.lock(), '解鎖完整設計');
+  return el('section', {class:'focused-result','data-light':draft.daylight,'data-view':mode,
+    onpointerdown:event => {
+      resultMenus.forEach(menu => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
+    },
     onkeydown:event => {
+      if (event.key === 'Escape') {
+        const openMenu = resultMenus.find(menu => menu.open);
+        if (openMenu) {
+          event.preventDefault();
+          resultMenus.forEach(menu => { menu.open = false; });
+          openMenu.querySelector('summary').focus({preventScroll:true});
+        }
+      }
       if (walking && event.target.closest('button') && !event.altKey && !event.metaKey && !event.ctrlKey) {
         const direction = {w:'forward',a:'left',s:'back',d:'right'}[event.key.toLowerCase()];
         if (direction) {
@@ -2298,22 +2386,20 @@ function focusedResultPage() {
           sceneApi?.walk(direction);
         }
       }
-      if (!walking && event.key === 'Escape' && lighting.open && matchMedia('(max-width: 720px)').matches) {
-        dismissLighting();
-        lightingToggle.focus();
-      }
     }},
     stage,
     walking && el('span', {class:'focus-walk-target','aria-hidden':'true'}),
-    el('header', {class:'focus-scene-header'}, el('div', {},
+    el('header', {class:'focus-scene-header'}, el('div', {class:'focus-room-heading'},
       walking ? el('button', {type:'button',class:'focus-exit','aria-label':'離開',
         onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'), el('span', {}, '離開'))
-        : link('‹ 平面配置', 'layout-preview', 'text-link'),
+        : mode === 'plan' ? link('‹ 平面配置', 'layout-preview', 'text-link')
+          : el('a', {href:'#entry','aria-label':'首頁',class:'focus-result-home'}, brandMark(30)),
       el('h1', {class:walking ? 'sr-only' : ''}, space.name + '・' + looks[draft.style]), !walking && roomsMenu),
       el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
         modes.map(([key,label,icon]) => el('button', {
           type:'button','aria-pressed':String(key === mode),onclick:() => switchMode(key),
-        }, walking && ic(icon, 16), label)))),
+        }, ic(icon, 16), label))),
+      mode === 'orbit' && el('div', {class:'focus-orbit-action'}, action())),
     mode === 'orbit' && el('p', {class:'focus-orbit-help'}, '拖曳旋轉・滾輪縮放'),
     mode === 'orbit' && el('div', {class:'focus-zoom'},
       el('button', {type:'button','aria-label':'放大 3D',onclick:() => zoom(1)}, '+'),
@@ -2323,8 +2409,8 @@ function focusedResultPage() {
     help, stick,
     el('footer', {class:'focus-scene-footer'},
       mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size))
-        : walking ? timeBar : lighting,
-      !walking && el('div', {class:'focus-result-actions'}, detail, action)));
+        : timeBar,
+      !walking && el('div', {class:'focus-result-actions'}, detail, action())));
 }
 
 const planOptions = [
@@ -2874,12 +2960,14 @@ const pages = {
   unlocked: () => {
     if (draft.spaces) {
       const canEdit = draft.spaces[draft.activeSpace]?.kind === '客廳';
+      const fromPlan = draft.planReturn === 'layout-preview';
       return el('section',{class:'focused-space focused-unlocked'},
         focusedPhases(3), el('span',{class:'focus-unlocked-mark','aria-hidden':'true'},IC.check()),
         el('h1',{},'打開了。現在可以把它變成你的。'),
         el('p',{},canEdit ? '可以拖拉家具、輸入修改指令或放進自己的家具。' : '目前精修編輯示範支援客廳。這個空間可以繼續查看原本的設計。'),
         el('p',{},'試玩已開啟。這次沒有建立訂閱。'),
-        link(canEdit ? '開始編輯' : '回到空間設計', canEdit ? 'edit' : 'result', 'button primary'));
+        link(canEdit ? '開始編輯' : '回到空間設計', canEdit ? 'edit' : fromPlan ? 'layout-preview' : 'result', 'button primary'),
+        fromPlan && canEdit && link('回到平面配置', 'layout-preview', 'text-link'));
     }
     const sheets = drawingSheets();
     return workspaceGrid(
@@ -3004,6 +3092,7 @@ const pages = {
   },
 
   drawings: () => {
+    const roomName = draft.spaces?.[draft.activeSpace]?.name || rooms[draft.room];
     const sheets = drawingSheets();
     const selected = sheets.find(sheet => sheet.no === draft.drawing) ?? sheets[0];
     const types = [...new Set(sheets.map(sheet => sheet.type))];
@@ -3032,7 +3121,7 @@ const pages = {
         : cadFrame(selected, {stamp:'AI 初稿・待設計師覆核'}));
 
     return workspaceGrid(leftStage, workPanel({
-      page:'drawings', extraClass:'drawing-controls', eyebrowText:'03 示意施工圖／待覆核', titleText:rooms[draft.room] + '示意施工圖',
+      page:'drawings', extraClass:'drawing-controls', eyebrowText:'03 示意施工圖／待覆核', titleText:roomName + '示意施工圖',
       body:[
         el('ol', {class:'review-bars review-stages', 'aria-label':'圖面進度'},
           ['AI 初稿', '設計師覆核', '現場丈量', '定稿可施工'].map((name, i) =>
@@ -3051,10 +3140,10 @@ const pages = {
           ['整戶初步報價（示意）', price(sumCosts(wholeHome))],
           ...(draft.own.length ? [['屋主自備家具', draft.own.length + ' 件・不計入報價']] : []),
         ].map(([k, v]) => el('li', {}, el('span', {}, k), el('strong', {}, v)))),
-        actions(button('列印或存成 PDF', () => window.print(), null, 'pill-btn')),
+        link('回編輯', 'edit', 'text-link'),
       ],
       footer:[
-        link('回編輯', 'edit', 'button secondary'),
+        button('列印或存成 PDF', () => window.print(), null, 'button secondary'),
         link('交給團隊做出來', 'team', 'button primary'),
       ],
     }));
