@@ -2066,6 +2066,8 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .scoped-workspace .whole-room-row b {overflow-wrap:anywhere}
 .scoped-workspace .whole-room-row small {grid-column:1;grid-row:2}
 .scoped-workspace .whole-room-row span {grid-column:2;grid-row:1 / span 2;white-space:nowrap}
+.scoped-workspace [data-panel="whole"] .whole-total-box {gap:10px}
+.scoped-workspace [data-panel="whole"] .whole-total-box strong {flex:none;white-space:nowrap;font-size:clamp(22px,6vw,30px)}
 .scoped-materials-list small {display:block;color:var(--muted)}
 .scoped-workspace>.focus-flow-header,.scoped-hub>.focus-flow-header {display:none}
 .project-plan-preview {display:grid;place-items:center;width:100%;min-width:0;min-height:0}
