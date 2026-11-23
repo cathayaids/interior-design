@@ -64,3 +64,15 @@ test('餐廳、書房、廚房、衛浴各有自己的工項', async () => {
   assert.equal(kitchen.high, noRug.high, 'a kitchen has no rug to remove');
   assert.match(kitchen.items.find((i) => i.key === 'floor').basis, /磁磚/);
 });
+
+test('omits the absent cabinet or curtains independently', () => {
+  for (const space of ['客廳', '臥室', '書房', '餐廳']) {
+    const full = designEstimate(cond({ space }), STYLES.warm);
+    const withoutSideboard = designEstimate(cond({ space, hasSideboard: false }), STYLES.warm);
+    const windowless = designEstimate(cond({ space, hasSideboard: false, hasCurtains: false }), STYLES.warm);
+    assert.doesNotMatch(windowless.items.find(item => item.key === 'cabinet').basis, /窗下/);
+    assert.equal(windowless.items.some(item => item.key === 'curtain'), false);
+    assert.equal(withoutSideboard.items.some(item => item.key === 'curtain'), true);
+    assert.ok(windowless.high < withoutSideboard.high && withoutSideboard.high < full.high);
+  }
+});
