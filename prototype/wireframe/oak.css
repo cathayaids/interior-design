@@ -2054,3 +2054,119 @@ body:has(main>:is(.focus-flow,.refine-shell))>.site-header {display:none}
   body[data-page="drawings"] .cad-stamp {justify-self:end}
   .drawing-controls .eyebrow {letter-spacing:.05em}
 }
+
+/* Keep the visual and its controls usable before the desktop split fits. */
+.scoped-workspace,.scoped-hub {padding:16px}
+body:has(main>:is(.scoped-workspace,.scoped-hub,.pricing-shell))>.site-header {display:none}
+.scoped-workspace>.focus-flow-header,.scoped-hub>.focus-flow-header {display:none}
+.project-plan-preview {display:grid;place-items:center;width:100%;min-width:0;min-height:0}
+.project-plan-preview img {display:block;width:100%;height:100%;min-height:0;object-fit:contain}
+.scoped-review-plan {display:grid;grid-template-rows:minmax(0,1fr);padding:44px 24px 16px}
+.handover-plans {display:flex;align-items:stretch;overflow:auto;width:100%;height:100%}
+.handover-plans .project-plan-preview {flex:1 0 min(120px,100%)}
+.work-panel .rows li>span {overflow-wrap:anywhere}
+.work-panel .rows li>strong {flex:none;white-space:nowrap}
+.project-space-picker {width:auto;max-width:48%;min-height:44px;text-overflow:ellipsis}
+.room-edit-heading {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.room-edit-heading h1 {overflow-wrap:anywhere}
+.focus-room-edit-visual {position:relative}
+.focus-room-edit .edit-stage {container-type:size;background:#e5ded1}
+.edit-photo-layer {position:absolute;inset:0;width:min(100%,150cqh);aspect-ratio:3 / 2;max-height:100%;margin:auto}
+.edit-photo-layer>img {display:block;width:100%;height:100%;object-fit:contain}
+.focus-room-edit .edit-stage>.stage-pill {display:none}
+.room-edit-tools {position:absolute;z-index:3;top:10px;left:50%;transform:translateX(-50%);display:flex;
+  gap:3px;padding:4px;max-width:calc(100% - 20px);background:#fffffff5;border-radius:16px;box-shadow:0 6px 18px #1f1d1a24}
+.room-edit-tools :is(button,a) {min-height:44px;padding-inline:clamp(5px,1.5vw,14px);white-space:nowrap;font-size:13px;border-radius:12px}
+.focus-room-edit .edit-stage-actions {display:none}
+.focus-room-edit .stage-quote {top:auto;bottom:12px;right:12px;pointer-events:none}
+.focus-space-photo[data-source="plan"] img {object-fit:contain}
+.focus-entitlements .unlock-visual {position:relative;display:grid;min-width:0;min-height:0;background:var(--linen);padding:18px;overflow:hidden}
+.focus-entitlements .unlock-visual .cad-sheet-wrap {height:100%;min-height:0;padding:14px}
+.focus-entitlements .unlock-visual .cad-inner {height:100%;min-height:0}
+.focus-entitlements .unlock-visual .drawing {max-height:100%}
+.focus-entitlements .feature-list small {display:block;color:var(--muted)}
+.unlock-cover {position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;
+  text-align:center;background:#29251f48;color:white;padding:16px}
+.unlock-cover>span {display:grid;place-items:center;width:58px;height:58px;border-radius:20px;background:#fff;color:var(--ink)}
+.focus-entitlements .unlock-plan-name {font-size:clamp(24px,4vw,38px)}
+.unlock-actions {display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
+.pricing-header>a {inset:0 0 auto auto;border-radius:50%;background:#fff}
+.pricing-card {border-radius:22px}
+.plan-price strong {font-size:clamp(26px,3.35vw,48px);white-space:nowrap}
+.pricing-card .plan-price {min-height:54px}
+.hub-photo {isolation:isolate}
+.hub-photo::before {content:"";position:absolute;inset:0;z-index:-1;background:var(--hub-photo) center/cover;filter:blur(18px);opacity:.6}
+.dash-aside .dash-brand {flex:none;white-space:nowrap}
+.home-project-meta,.home-project-link {min-width:0;overflow-wrap:anywhere}
+
+@media(min-width:1024px) {
+  .scoped-workspace {height:100svh}
+  .scoped-hub {height:100svh}
+}
+@media(max-width:1023px) {
+  .focus-flow {height:auto;min-height:100svh;grid-template-columns:minmax(0,1fr);grid-template-rows:52px auto minmax(0,1fr);padding:0}
+  .focus-flow-header {grid-area:1 / 1;display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px;padding:0 8px;border-radius:0;background:transparent}
+  .focus-flow-header a {margin-inline-start:0}
+  .focus-flow-header .focused-phases {justify-self:center;display:flex;gap:4px;width:auto}
+  .focus-flow-header .focused-phases li {width:22px;height:3px;overflow:hidden;white-space:nowrap;padding:0;border-top-width:3px;border-radius:2px;text-indent:40px}
+  .focus-flow-visual {grid-area:2 / 1;margin:0 12px 12px;min-height:0;height:clamp(220px,39.1svh,420px);border-radius:20px}
+  .focus-flow-panel {grid-area:3 / 1;border-radius:24px 24px 0 0}
+  .focus-flow-content {overflow:visible;gap:10px;padding:16px}
+  .focus-flow-content h1 {font-size:22px}
+  .focus-flow-footer {padding:10px 16px calc(18px + env(safe-area-inset-bottom))}
+  .impression .focus-flow-visual,.focus-generating .focus-flow-visual,.focus-room-edit .focus-flow-visual {height:clamp(205px,35.55svh,340px)}
+  .focused-space-review .focus-flow-visual,.focus-entitlements .focus-flow-visual {height:clamp(160px,29.62svh,285px)}
+  .focused-layout-drawing {padding:32px 14px 14px}
+  .refine-shell {grid-template-columns:minmax(0,1fr);align-content:start}
+  .refine-shell .reference-summary {padding:16px}
+  .scoped-workspace,.scoped-hub {padding:0}
+  .scoped-workspace>.focus-flow-header,.scoped-hub>.focus-flow-header {display:grid}
+  .scoped-workspace {row-gap:0}
+  .scoped-workspace>.work-panel {height:auto}
+  .scoped-workspace .panel-footer .primary {min-width:0;white-space:normal}
+  .focus-flow:is(.focus-room-edit,.focused-space-review,.focus-entitlements) {height:100dvh;min-height:0}
+  .focus-flow:is(.focus-room-edit,.focused-space-review,.focus-entitlements) .focus-flow-content {overflow:auto}
+  .focus-room-edit .focus-footer-links {gap:4px}
+  .focus-room-edit .focus-footer-links .text-link {min-height:34px}
+  .focus-entitlements .focus-footer-links .text-link {min-height:34px}
+  .refine-shell .reference-deck .reference-card img {height:clamp(220px,53svh,448px)}
+  .scoped-hub .hub-journey {display:none}
+}
+@media(max-width:420px) {
+  .home-project-info {flex-direction:column;align-items:flex-start;gap:6px;padding-inline:10px}
+  .home-project-meta {width:100%}
+  .home-project-link {line-height:1.3}
+  .room-edit-tools :is(button,a) {font-size:12px}
+}
+@media print {
+  .scoped-workspace>.focus-flow-header {display:none!important}
+}
+
+.focus-result-info>summary>.result-review-summary {display:none}
+.unlocked-room-photo {display:none}
+@media(min-width:1024px) {
+  .focused-result[data-view="orbit"] .focus-result-info>summary>.result-review-summary {
+    display:grid;gap:3px;padding-inline-start:10px;border-inline-start:1px solid var(--line)
+  }
+}
+@media(max-width:720px) {
+  .impression .focus-flow-visual,.focus-generating .focus-flow-visual,.focus-room-edit .focus-flow-visual {max-height:300px}
+  .focus-entitlements .unlock-visual:has(.unlocked-room-photo) {padding:0}
+  .focus-entitlements .unlock-visual:has(.unlocked-room-photo) .cad-sheet-wrap {display:none}
+  .unlocked-room-photo {display:block;width:100%;height:100%;object-fit:cover;object-position:center 66%}
+}
+.focus-progress-meta {display:flex;align-items:baseline;gap:10px}
+.focus-progress-meta .focus-progress-count {font-size:clamp(28px,5vw,48px);font-weight:700;line-height:1.1}
+.focus-generating .focus-progress-steps li {min-height:44px;border-bottom:1px solid var(--line)}
+.focus-generating .progress-track progress {height:6px;accent-color:var(--ink)}
+@media(min-width:1024px) {
+  .hero {padding-block:72px 104px}
+  .hero-start {margin-top:36px}
+  .hero-start .hero-example {margin-inline-start:20px;text-decoration:underline}
+  .refine-shell .reference-grid .reference-card img {aspect-ratio:1 / 1.16}
+  .refine-shell .reference-summary {display:flex;flex-direction:column}
+  .refine-shell .reference-summary>.primary {margin-top:auto}
+}
+@media(min-width:721px) and (max-width:1023px) {
+  .focus-room-edit .option-card .furniture-thumb {height:auto;aspect-ratio:1.4}
+}

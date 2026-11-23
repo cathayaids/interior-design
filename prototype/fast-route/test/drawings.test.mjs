@@ -59,6 +59,15 @@ test('原型施工圖使用目前房間的實際尺寸和開口', () => {
   }
 });
 
+test('自建案只列目前房型適用的配置、立面與水電圖', () => {
+  const forRoom = space => wireframeDrawingSet({w:4, d:3, h:2.8, name:'我的' + space, space}, STYLES.muji, '2026-11-23');
+  const common = ['A-01','A-02','A-03','E-01','M-01','M-03'];
+  assert.deepEqual(forRoom('客廳').map(sheet => sheet.no), common);
+  assert.deepEqual(forRoom('書房').map(sheet => sheet.no), common);
+  assert.ok(forRoom('臥室').some(sheet => sheet.no === 'E-02'));
+  assert.ok(forRoom('衛浴').some(sheet => sheet.no === 'M-02'));
+});
+
 test('圖面比例是業界標準比例，大房子自動換小比例；燈數跟著面積', () => {
   const scale = (c) => Number(set(STYLES.warm, c)[0].svg.match(/比例 1 : (\d+)/)[1]);
   const std = [20, 25, 30, 40, 50, 60, 75, 100, 150, 200, 250, 300, 400, 500];
