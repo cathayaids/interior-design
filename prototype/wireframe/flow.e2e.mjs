@@ -251,6 +251,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await walkLight.getAttribute('aria-valuetext'), '早上');
     await main.locator('.focus-walk-help').waitFor({state:'hidden',timeout:5000});
     await button('離開').click();
+    if (mobile) {
+      const orbitHeader = await header.boundingBox();
+      const views = await header.locator('.focus-modes').boundingBox();
+      assert.equal(orbitHeader.height, 52, '多空間的環繞頁首維持單列');
+      assert.ok(views.x + views.width <= width, '三個檢視鍵都在畫面內');
+    }
     await viewMode('平面').click();
     await main.locator('.focus-result-info > summary').click();
     await main.getByText('查看示意報價明細').click();
@@ -268,7 +274,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.equal(designInfo.y, unlock.y);
       assert.ok(unlock.x + unlock.width <= footer.x + footer.width);
     }
-    await main.getByText('切換空間', {exact:true}).click();
+    const roomMenu = header.locator('.focus-rooms > summary');
+    assert.equal(await roomMenu.textContent(), '切換空間');
+    await roomMenu.click();
     await button('儲藏室').click();
     await title('儲藏室・靜謐橡木');
     await main.getByRole('img', {name:/儲藏室平面配置/}).waitFor();

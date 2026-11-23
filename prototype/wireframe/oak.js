@@ -2346,7 +2346,9 @@ function focusedResultPage() {
       link('修改空間條件', 'space', 'text-link')));
 
   const roomsMenu = draft.spaces.length > 1 && el('details', {class:'focus-rooms'},
-    el('summary', {}, '切換空間'),
+    el('summary', {},
+      ic('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18M11 4v8"/>', 18),
+      el('span', {}, '切換空間')),
     el('div', {}, draft.spaces.map((item, index) =>
       button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
   const resultMenus = [detail, roomsMenu].filter(Boolean);
