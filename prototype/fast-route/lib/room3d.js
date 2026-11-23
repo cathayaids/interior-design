@@ -155,9 +155,36 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   }
 
   let frames = 0, disposed = false, tween = null, moving = false;
+  const roomCorner = new T.Vector3();
+  const fitOrbit = () => {
+    if (experience?.mode !== 'orbit') return;
+    let fit = 1;
+    if (camera.aspect < 1) {
+      camera.updateMatrixWorld();
+      const vertical = Math.tan(T.MathUtils.degToRad(camera.fov / 2));
+      const halfWidth = size.w / 2 + 0.18;
+      const halfDepth = size.d / 2 + 0.18;
+      for (const x of [-halfWidth, halfWidth]) {
+        for (const y of [-0.18, size.h + 0.18]) {
+          for (const z of [-halfDepth, halfDepth]) {
+            roomCorner.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+            const halfHeight = -roomCorner.z * vertical;
+            const extent = Math.max(Math.abs(roomCorner.x) / camera.aspect, Math.abs(roomCorner.y));
+            fit = Math.min(fit, 0.90 * halfHeight / extent);
+          }
+        }
+      }
+    }
+    const zoom = fit * zoomSteps[zoomIndex];
+    if (camera.zoom !== zoom) {
+      camera.zoom = zoom;
+      camera.updateProjectionMatrix();
+    }
+  };
   const scheduler = createRenderScheduler({
     draw: () => {
       if (disposed) return;
+      fitOrbit();
       if (moving || !room || !composer) renderer.render(room?.scene ?? stage, camera); else composer.render();
       frames += 1;
     },

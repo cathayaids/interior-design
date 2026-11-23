@@ -55,6 +55,15 @@ export function roomSize(cond, ping) {
  */
 export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, removed = [], positions = {} }) {
   const L = -w / 2, R = w / 2, B = -d / 2, F = d / 2;
+  const placed = (key, item, companions = []) => {
+    if (!item || (space === '客廳' && removed.includes(key))) return null;
+    const position = positions[key];
+    if (!position) return item;
+    const {minX, maxX, minZ, maxZ} = furnitureBounds([item, ...companions]);
+    const x = clamp(position.x, L + item.x - minX, R + item.x - maxX);
+    const z = clamp(position.z, B + item.z - minZ, F + item.z - maxZ);
+    return {...item, x, z};
+  };
   const cabinet = { x0: L, x1: L + Math.min(1.75, w * 0.36), depth: 0.42 };
   const x1 = R - 0.45, x0 = Math.max(cabinet.x1 + 0.3, x1 - Math.min(8, 2.4 * Math.max(1, w / ROOM.w)));
   const head = Math.min(2.55 + (h - ROOM.h) * 0.8, h - 0.25);
@@ -69,6 +78,7 @@ export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, win
   const sideboard = x1 - x0 >= 1.8 && (!windowType || windowType === '半窗') ? { x: (x0 + x1) / 2, z: B + 0.2, sx: 1.6, sz: 0.4 } : null;
   const empty = { sofa: null, table: null, lamp: null, sidetable: null, bed: null, nightA: null, nightB: null, chair: null };
   const box = (t, x, z, sx, sz, o = {}) => ({ t, x, z, sx, sz, ...o });
+  const follow = (item, from, to) => item && (from === to ? item : {...item, x:item.x + (to.x - from.x), z:item.z + (to.z - from.z)});
   if (space === '餐廳') {
     // 餐桌在中間，長邊各兩張椅子；餐櫃用後牆的高櫃，窗下是備餐的低櫃
     const big = w >= 2.8 && d >= 2.6, tw = big ? 1.5 : 1.0, td = big ? 0.85 : 0.7, tz = Math.min(0.06 * d, F - td / 2 - 0.75), tx = Math.max(L + tw / 2 + 0.5, Math.min(0, R - tw / 2 - 0.5));
@@ -87,18 +97,22 @@ export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, win
     const deskWidth = Math.min(2.2, w - 0.5);
     const dx = clamp((x0 + x1) / 2, L + deskWidth / 2 + 0.15, R - deskWidth / 2 - 0.15);
     const dz = B + 0.43;
-    const anchor = box('desk', dx, dz, deskWidth, 0.64, {ry:-Math.PI / 2});
+    const desk = box('desk', dx, dz, deskWidth, 0.64, {ry:-Math.PI / 2});
     const seat = box('dchair', dx, dz + 0.68, 0.46, 0.44, {ry:Math.PI});
+    const anchor = placed('desk', desk, [seat]);
     return {room:{w,d,h},window,cabinet,layout:{...empty, noCabinet:true, noCurtain:true,
-      pendant:{x:dx,z:0},anchor,fixtures:[anchor,seat]}};
+      pendant:follow({x:dx,z:0},desk,anchor),anchor,fixtures:[anchor,follow(seat,desk,anchor)]}};
   }
   if (space === '書房') {
     // 書桌靠左牆、人面向牆；後牆的高櫃是書櫃；房間夠大再放一張閱讀椅
     const dl = Math.max(1.0, Math.min(1.5, d - 1.2)), dz = Math.min(Math.max(B + cabinet.depth + 0.4 + dl / 2, 0.08 * d), F - dl / 2 - 0.1);
-    const anchor = box('desk', L + 0.34, dz, 0.64, dl), seat = box('dchair', L + 0.95, dz, 0.46, 0.44, { ry: Math.PI / 2 });
+    const desk = box('desk', L + 0.34, dz, 0.64, dl);
+    const seat = box('dchair', L + 0.95, dz, 0.46, 0.44, { ry: Math.PI / 2 });
+    const anchor = placed('desk', desk, [seat]);
     const reading = w >= 3.8 && d >= 3.2 ? { x: Math.min(L + 3.2, R - 0.75), z: B + 1.15, sx: 0.85, sz: 0.85 } : null;
-    return { room: { w, d, h }, window, cabinet, layout: { ...empty, chair: reading, sideboard, plant: plantAt(reading), pendant: { x: Math.min(0, R - 0.6), z: dz }, anchor, fixtures: [anchor, seat],
-      rug: { x: L + 0.7 + Math.min(1.8, w - 0.9) / 2, z: dz, sx: Math.min(1.8, w - 0.9), sz: Math.min(dl + 0.6, d - 0.5) } } };
+    return { room: { w, d, h }, window, cabinet, layout: { ...empty, chair: placed('chair', reading), sideboard, plant: plantAt(reading),
+      pendant:follow({x:Math.min(0,R - 0.6),z:dz},desk,anchor), anchor, fixtures: [anchor, follow(seat,desk,anchor)],
+      rug: follow({ x: L + 0.7 + Math.min(1.8, w - 0.9) / 2, z: dz, sx: Math.min(1.8, w - 0.9), sz: Math.min(dl + 0.6, d - 0.5) },desk,anchor) } };
   }
   if (space === '廚房') {
     // 一字型：流理台沿左牆，上面是吊櫃，前端放冰箱。不放地毯和窗簾
@@ -119,28 +133,22 @@ export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, win
     // 床頭靠左牆（和客廳的沙發同一面），衣櫃在後牆左側，窗下是斗櫃。房間短就改單人床；床頭櫃放得下才放。
     const bw = d >= 3 ? 1.5 : 1.05, bl = Math.min(2.0, w - 0.02);
     const bz = Math.min(Math.max(B + cabinet.depth + 0.5 + bw / 2, 0.06 * d), F - bw / 2 - 0.05);
-    const bed = { x: L + bl / 2, z: bz, sx: bl, sz: bw };
+    const baseBed = { x: L + bl / 2, z: bz, sx: bl, sz: bw };
     const night = (z) => (z - 0.21 >= B + cabinet.depth + 0.03 && z + 0.21 <= F - 0.02 && w >= 2.4 ? { x: L + 0.24, z, sx: 0.42, sz: 0.42 } : null);
+    const nightA = night(bz - bw / 2 - 0.27), nightB = night(bz + bw / 2 + 0.27);
+    const bed = placed('bed', baseBed, [nightA, nightB]);
     const seat = w >= 4 && d >= 3.4 ? { x: Math.min(L + 3.3, R - 0.75), z: B + 1.1, sx: 0.85, sz: 0.85 } : null;
     return {
       room: { w, d, h }, window, cabinet,
       layout: {
         sofa: null, table: null, lamp: null, sidetable: null,
-        bed, nightA: night(bz - bw / 2 - 0.27), nightB: night(bz + bw / 2 + 0.27),
-        pendant: { x: bed.x, z: bz },
-        rug: { x: L + 0.9 + Math.min(2.0, w - 0.95) / 2, z: Math.min(bz, F - Math.min(bw + 0.9, d - 0.5) / 2 - 0.05), sx: Math.min(2.0, w - 0.95), sz: Math.min(bw + 0.9, d - 0.5) },
-        chair: seat, sideboard, plant: plantAt(seat),
+        bed, nightA: follow(nightA,baseBed,bed), nightB: follow(nightB,baseBed,bed),
+        pendant: { x: bed.x, z: bed.z },
+        rug: follow({ x: L + 0.9 + Math.min(2.0, w - 0.95) / 2, z: Math.min(bz, F - Math.min(bw + 0.9, d - 0.5) / 2 - 0.05), sx: Math.min(2.0, w - 0.95), sz: Math.min(bw + 0.9, d - 0.5) },baseBed,bed),
+        chair: placed('chair', seat), sideboard, plant: plantAt(seat),
       },
     };
   }
-  const placed = (key, item) => {
-    if (!item || removed.includes(key)) return null;
-    const position = positions[key];
-    if (!position) return item;
-    const x = Math.max(L + item.sx / 2, Math.min(R - item.sx / 2, position.x));
-    const z = Math.max(B + item.sz / 2, Math.min(F - item.sz / 2, position.z));
-    return {...item, x, z};
-  };
   return {
     room: { w, d, h }, window, cabinet,
     layout: {
@@ -153,6 +161,23 @@ export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, win
       sidetable: d >= 3.6 ? { x: L + 0.3, z: Math.max(sofa.z - 1.5, B + 0.8) } : null,
       plant: plantAt(chair),   // 盆栽放窗邊角落；會和單椅擠在一起就不放（另一個角落是門）
     },
+  };
+}
+
+export function movableRoomFurniture(layout) {
+  return [
+    ['sofa', '沙發', layout.sofa],
+    ['chair', '單椅', layout.chair],
+    ['bed', '床', layout.bed, [layout.nightA, layout.nightB].filter(Boolean)],
+    ['desk', '書桌', layout.anchor?.t === 'desk' ? layout.anchor : null, layout.fixtures?.filter(item => item.t === 'dchair')],
+  ].filter(([, , item]) => item);
+}
+
+export function furnitureBounds(items) {
+  const pieces = items.filter(Boolean);
+  return {
+    minX:Math.min(...pieces.map(item => item.x - item.sx / 2)), maxX:Math.max(...pieces.map(item => item.x + item.sx / 2)),
+    minZ:Math.min(...pieces.map(item => item.z - item.sz / 2)), maxZ:Math.max(...pieces.map(item => item.z + item.sz / 2)),
   };
 }
 

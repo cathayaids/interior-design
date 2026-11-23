@@ -115,6 +115,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.recent-homes .home-project').count(), 1);
     await search.fill('');
     await main.getByText('同一個家，三種看法').waitFor();
+    assert.equal(await main.locator('.dash-view-tile img').count(), 3);
+    const previewImages = main.locator('.home-project-visual img, .dash-view-tile img');
+    assert.ok((await previewImages.evaluateAll(images => images.map(image =>
+      getComputedStyle(image).objectFit))).every(fit => fit === 'contain'), '照片與圖面預覽應完整顯示');
     await main.getByText('你家用到的家具').waitFor();
     await link('＋ 新的家').click();
     await page.locator('#entry-title').waitFor();
@@ -152,9 +156,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('墨綠').click();
     await supplement.fill('保留自然光');
     await button('送出補充想法').click();
-    await title('正在畫你說的空間');
-    await title('照你說的，先畫一版感覺', 12000);
     await main.locator('.focus-brief-message').getByText(/辦公室.*保留自然光/).waitFor();
+    assert.equal(await route(), 'impression');
     assert.equal(await supplement.inputValue(), '');
     assert.equal(await button('墨綠').getAttribute('aria-pressed'), 'true');
     await button('靜謐橡木').click();
@@ -184,9 +187,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.ok(phases.y + phases.height <= figure.y && figure.y + figure.height <= details.y, '平面圖須有獨立的版面空間');
     }
     assert.equal(await main.locator('canvas').count(), 0);
+    assert.match(await link('看 3D').getAttribute('href'), /^#generating\?/);
     await link('看 3D').click();
     await title('正在把空間蓋出來');
-    await main.getByRole('progressbar').waitFor();
+    assert.equal(await main.locator('.progress-reveal').count(), 0, '首次準備 3D 只顯示平面');
     await title('辦公室・靜謐橡木', 12000);
     const canvas = main.locator('.focus-scene-stage[data-ready] canvas');
     await canvas.waitFor({timeout:30000});
@@ -205,6 +209,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await light.getAttribute('aria-valuetext'), '夜晚');
     assert.equal(await button('室內燈光').getAttribute('aria-pressed'), 'true');
     assert.notDeepEqual(await canvas.screenshot(), before);
+    const header = main.locator('.focus-scene-header');
+    const headerControls = header.locator('.focus-view-nav, .focus-modes button');
+    const controlBounds = () => Promise.all([header, ...(Array.from({length:4}, (_, index) => headerControls.nth(index)))].map(node => node.boundingBox()));
+    const orbitControls = await controlBounds();
     await viewMode('走進去').click();
     await canvas.waitFor({timeout:30000});
     const walkLight = main.getByRole('slider',{name:'光影時間'});
@@ -215,7 +223,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.focus-result-info').count(), 0);
     await main.getByText('視點 160 公分').waitFor();
     assert.equal(await main.locator('.focus-time button').count(), 1);
-    const header = main.locator('.focus-scene-header');
+    assert.deepEqual(await controlBounds(), orbitControls, '環繞與走進去共用相同頁首位置');
     assert.equal((await header.boundingBox()).height, mobile ? 48 : 52);
     assert.equal((await button('離開').boundingBox()).height, mobile ? 44 : 52);
     if (mobile) assert.equal((await button('離開').boundingBox()).width, 44);
@@ -251,7 +259,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await walkLight.getAttribute('aria-valuetext'), '早上');
     await main.locator('.focus-walk-help').waitFor({state:'hidden',timeout:5000});
     await button('離開').click();
+    if (mobile) {
+      const orbitHeader = await header.boundingBox();
+      const views = await header.locator('.focus-modes').boundingBox();
+      assert.equal(orbitHeader.height, 48, '多空間的環繞頁首維持單列');
+      assert.ok(views.x + views.width <= width, '三個檢視鍵都在畫面內');
+    }
     await viewMode('平面').click();
+    assert.deepEqual(await controlBounds(), orbitControls, '切到平面時頁首與視角按鈕留在同一位置');
     await main.locator('.focus-result-info > summary').click();
     await main.getByText('查看示意報價明細').click();
     await main.getByText(/書桌、布面工作椅/).waitFor();
@@ -268,7 +283,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.equal(designInfo.y, unlock.y);
       assert.ok(unlock.x + unlock.width <= footer.x + footer.width);
     }
-    await main.getByText('切換空間', {exact:true}).click();
+    const roomMenu = header.locator('.focus-rooms > summary');
+    assert.equal(await roomMenu.textContent(), '切換空間');
+    await roomMenu.click();
     await button('儲藏室').click();
     await title('儲藏室・靜謐橡木');
     await main.getByRole('img', {name:/儲藏室平面配置/}).waitFor();
@@ -280,6 +297,118 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('瑜伽教室的平面配置');
     await main.getByRole('img', {name:/瑜伽教室平面配置/}).waitFor();
     await page.emulateMedia({reducedMotion:'reduce'});
+  });
+
+  await step('臥室解鎖後可以移床並查看完整設計', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('房間與辦公室');
+    await button('先畫一版').click();
+    await main.getByText('毛胚屋・設計前',{exact:true}).waitFor();
+    await link('放進我家的真實空間').click();
+    await button('畫出空間配置').click();
+    const planImage = main.locator('.focused-layout-drawing img');
+    const original = await planImage.getAttribute('src');
+    await link('看完整設計方案').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    await title('編輯房間');
+    const bed = button('移動床');
+    const originalX = await bed.getAttribute('data-x');
+    const originalZ = Number(await bed.getAttribute('data-z'));
+    await bed.press('ArrowRight');
+    assert.notEqual(await bed.getAttribute('data-x'), originalX);
+    await bed.press('ArrowDown');
+    await bed.press('ArrowDown');
+    assert.ok(Number(await bed.getAttribute('data-z')) - originalZ > 0.09);
+    await link('查看平面').click();
+    const updated = await planImage.getAttribute('src');
+    assert.notEqual(updated, original);
+    await link('查看示意施工圖').click();
+    await title('房間示意施工圖');
+    await link('回編輯').click();
+    assert.notEqual(await bed.getAttribute('data-x'), originalX);
+    await link('看更新後的 3D').click();
+    await title('房間・靜謐橡木');
+    assert.equal(await route(), 'result');
+    assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
+    await viewMode('平面').click();
+    assert.equal(await main.locator('.focus-scene-plan').getAttribute('src'), updated);
+    await link('‹ 平面配置').click();
+    await link('看 3D').click();
+    assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
+    await viewMode('平面').click();
+    await link('‹ 平面配置').click();
+    await main.getByRole('group',{name:'本案平面'}).getByRole('button',{name:/辦公室/}).click();
+    await link('編輯空間').click();
+    const desk = button('移動書桌');
+    const originalDesk = Number(await desk.getAttribute('data-x'));
+    await desk.press('ArrowRight');
+    await desk.press('ArrowRight');
+    assert.ok(Number(await desk.getAttribute('data-x')) - originalDesk > 0.09);
+  });
+
+  await step('單間報價在 3D 與施工圖一致', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計主臥，雙人床和衣櫃');
+    await button('先畫一版').click();
+    await link('放進我家的真實空間').click();
+    await main.getByLabel('長（公尺）').fill('5.4');
+    await main.getByLabel('寬（公尺）').fill('4.6');
+    await main.getByLabel('窗戶').selectOption('半窗');
+    await button('畫出空間配置').click();
+    await link('看 3D').click();
+    const quote = main.locator('.focus-result-info summary strong');
+    await quote.waitFor();
+    const expected = await quote.textContent();
+    assert.equal(expected, '25–47 萬');
+    await viewMode('平面').click();
+    await link('‹ 平面配置').click();
+    await link('看完整設計方案').click();
+    await button('試玩進階').click();
+    await link('查看示意施工圖').click();
+    await title('主臥示意施工圖');
+    const billedRoom = main.locator('.drawing-controls li').filter({hasText:'主臥初步報價'});
+    assert.equal(await billedRoom.locator('strong').textContent(), expected);
+    assert.equal(await main.getByText('整戶初步報價（示意）',{exact:true}).count(), 0);
+    await button('估價明細').click();
+    await main.getByRole('heading',{name:'主臥估價明細（示意）'}).waitFor();
+    assert.equal(await main.locator('.whole-total-box strong').textContent(), expected);
+    assert.doesNotMatch(await main.locator('.cad-sheet-wrap').innerText(), /整戶|餐廳|廚房|衛浴/);
+    await link('回編輯').click();
+    await link('看更新後的 3D').click();
+    assert.equal(await quote.textContent(), expected);
+  });
+
+  await step('客廳換家具前後，編輯、3D 和施工圖報價一致', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill(mobile ? '客廳和主臥，橡木與米白' : '想設計客廳，白色與木頭');
+    await button('先畫一版').click();
+    await link('放進我家的真實空間').click();
+    if (!mobile) {
+      await main.getByLabel('長（公尺）').fill('7.2');
+      await main.getByLabel('寬（公尺）').fill('4.1');
+      await main.getByLabel('窗戶').selectOption('無窗');
+    }
+    await button('畫出空間配置').click();
+    await link('看 3D').click();
+    const resultQuote = main.locator('.focus-result-info summary strong');
+    const original = await resultQuote.textContent();
+    assert.equal(original, mobile ? '26–46 萬' : '26–47 萬');
+    await link('解鎖完整設計').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    const editQuote = main.locator('.edit-stage .stage-quote strong');
+    assert.equal(await editQuote.textContent(), original);
+    await button('換材質').click();
+    await button(/^墨綠絨布/).click();
+    const updated = await editQuote.textContent();
+    assert.equal(updated, mobile ? '27–47 萬' : '27–48 萬');
+    await link('改好了，出施工圖').click();
+    const row = main.locator('.drawing-controls li').filter({hasText:'客廳初步報價'});
+    assert.equal(await row.locator('strong').textContent(), updated);
+    await link('回編輯').click();
+    await link('看更新後的 3D').click();
+    assert.equal(await resultQuote.textContent(), updated);
   });
 
   await step('依整戶上傳結果列房間，失敗保留原案', async () => {
@@ -472,6 +601,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('07 這個家（未解鎖）', async () => {
     await link('進到這個家').click();
     await title('你家・客廳');
+    const photoFit = await main.locator('.hub-stage [data-view="實景"] .media > img').evaluate(async image => {
+      await image.decode();
+      const rect = image.getBoundingClientRect();
+      const frame = image.parentElement.getBoundingClientRect();
+      return {loaded:image.naturalWidth > 0, fit:getComputedStyle(image).objectFit, height:rect.height, frame:frame.height};
+    });
+    assert.equal(photoFit.loaded, true);
+    assert.equal(photoFit.fit, 'contain');
+    assert.equal(photoFit.height, photoFit.frame);
     await firstScreen('升級進階');
     const cards = main.locator('.addon-card');
     assert.deepEqual((await cards.locator('strong').allTextContents()), ['家具與材質', '毛胚到完成', '法規細評', '風水評估', '生活測驗', '升級進階']);
