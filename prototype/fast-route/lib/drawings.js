@@ -258,7 +258,8 @@ function powerSheet(meta, dm) {
   return sheet({ ...meta, no: 'E-02', title: '插座與弱電配置圖' }, shell() + `<g style="opacity:.28">${furniture()}</g>` + roomDimsSVG(dm)
     + `<g class="blue">${pts.map(([x, z, sym, t]) => at(x, z, sym) + text(px(x) + (x > r - 0.5 ? -46 : 10), pz(z) + 4, t, 'style="font-size:8px"')).join('')}
 <path class="dash thin" style="stroke-width:.6" d="M${px(l)} ${pz(sz0)}V${pz(sz1)}${tv ? `M${px(r)} ${pz(sofa.z - 0.45)}V${pz(sofa.z + 0.45)}` : ''}"/></g>`
-    + (tv ? text(px(r) - 96, pz(sofa.z - 0.45) - 12, '電視牆（預留管 2 吋）') : text(px(l) + 12, pz(sz0) - 10, NOTE, 'style="font-size:9px"'))
+    + (tv ? text(px(r) - 96, pz(sofa.z - 0.45) - 12, '電視牆（預留管 2 吋）')
+      : NOTE ? text(px(l) + 12, pz(sz0) - 10, NOTE, 'style="font-size:9px"') : '')
     + text(px(-ROOM.w / 2) + 6, pz(ROOM.d / 2) - 8, k === '衛浴' ? '專用迴路：暖風機 1、插座 1（漏電斷路器）' : k === '廚房' ? '專用迴路：冰箱、爐具、抽油煙機、檯面插座' : '專用迴路：冷氣 1、插座 2（2.0mm² ／ 20A）')
     + legend([[SYM.socket, '單聯插座 110V'], [SYM.socketD, '雙聯插座 110V（接地）'], [SYM.net, '網路出線口 CAT6'], ...(tv ? [[SYM.tv, '電視出線口']] : [])].map(([sym, lbl]) => [`<g class="blue">${sym}</g>`, lbl])));
 }
@@ -275,12 +276,17 @@ function elevationSheet(meta, dm) {
   const ELEV = { 臥室: '衣櫃', 餐廳: '餐櫃', 書房: '書櫃', 廚房: '廚房', 衛浴: '衛浴' }[meta.kind] ?? '收納櫃';
   const frame = `<path style="stroke-width:1.8" d="M${ex(-ROOM.w / 2)} ${ey(0)}H${ex(ROOM.w / 2)}M${ex(-ROOM.w / 2)} ${ey(ROOM.h)}H${ex(ROOM.w / 2)}M${ex(-ROOM.w / 2)} ${ey(0)}V${ey(ROOM.h)}M${ex(ROOM.w / 2)} ${ey(0)}V${ey(ROOM.h)}"/>`;
   const fire = meta.sprinkler === 'no' ? '' : `<g class="red"><path class="dash" d="M${ex(-ROOM.w / 2)} ${ey(ROOM.h - 0.45)}H${ex(ROOM.w / 2)}"/>${text(ex(-ROOM.w / 2) + 8, ey(ROOM.h - 0.45) + 11, `撒水頭淨空：迴水板下方 450、水平 300 內不得有櫃體或天花造型（${meta.sprinkler === 'yes' ? '屋主回報有撒水頭，位置待現場標註' : '有無撒水頭待現場確認'}）`, 'style="font-size:8px"')}</g>`;
-  if (LAYOUT.noCabinet) {   // 廚房、衛浴：這面牆只有窗；流理台、吊櫃、浴櫃沿側牆，高度用文字註明
-    const side = meta.kind === '廚房' ? ['流理台檯面 H900（沿左牆，見平面圖）', 0.9, '吊櫃底 H1500、頂 H2200', 1.5] : ['洗手台檯面 H830（沿左牆，見平面圖）', 0.83, '壁磚到頂；淋浴間拉門 H1950', 1.95];
-    return sheet({ ...meta, no: 'A-02', title: `${ELEV}窗牆立面圖`, scale: `1 : ${EN}` }, frame
-      + `<g class="thin">${opening}<path class="dash" d="M${ex(-ROOM.w / 2)} ${ey(side[1])}h${0.7 * E}M${ex(-ROOM.w / 2)} ${ey(side[3])}h${0.7 * E}"/></g>`
+  if (LAYOUT.noCabinet) {
+    const markers = {
+      廚房: [['流理台檯面 H900（沿左牆，見平面圖）', 0.9], ['吊櫃底 H1500、頂 H2200', 1.5]],
+      衛浴: [['洗手台檯面 H830（沿左牆，見平面圖）', 0.83], ['壁磚到頂；淋浴間拉門 H1950', 1.95]],
+    }[meta.kind] ?? [];
+    const side = markers.map(([label, height]) =>
+      `<path class="dash" d="M${ex(-ROOM.w / 2)} ${ey(height)}h${0.7 * E}"/>`
+      + text(ex(-ROOM.w / 2) + 8, ey(height) - 5, label, 'style="font-size:9px"')).join('');
+    return sheet({ ...meta, no: 'A-02', title: markers.length ? `${ELEV}窗牆立面圖` : `${meta.kind}牆面立面圖`, scale: `1 : ${EN}` }, frame
+      + `<g class="thin">${opening}${side}</g>`
       + openingDim + dimH(ex(-ROOM.w / 2), ex(ROOM.w / 2), ey(ROOM.h) - 40, String(dm.w)) + dimV(ey(ROOM.h), ey(0), ex(-ROOM.w / 2) - 30, String(dm.h))
-      + text(ex(-ROOM.w / 2) + 8, ey(side[1]) - 5, side[0], 'style="font-size:9px"') + text(ex(-ROOM.w / 2) + 8, ey(side[3]) - 5, side[2], 'style="font-size:9px"')
       + fire + openingNote);
   }
   const hatch = []; for (let i = 0; i < Math.max(0, Math.floor((bay * E - 8) / 6)); i++) hatch.push(`M${ex(c0 + bay) + 4 + i * 6} ${ey(1.8) + 3}v${0.92 * E - 6}`);
@@ -367,11 +373,12 @@ export function wireframeDrawingSet(room, look, date) {
   };
   const plumbing = outline + `<g class="blue"><path class="dash" d="M${px(-ROOM.w / 3)} ${pz(-ROOM.d / 4)}H${px(ROOM.w / 3)}V${pz(ROOM.d / 4)}"/>`
     + text(px(0), pz(0), '給排水路徑示意・待現場丈量') + '</g>';
+  const elevationTitle = (WINDOW.none ? '牆面' : WINDOW.passage ? '通道' : '窗牆') + (LAYOUT.noCabinet ? '' : '與收納') + '立面圖';
   const specs = [
     ['平面', 'A-01', '平面配置圖', planSheet, '示意初稿・待覆核'],
     ['平面', 'A-02', '尺寸平面圖', label => sheet(label, outline), '示意初稿・待覆核'],
     ['平面', 'A-03', '地坪材料計畫圖', floorSheet, '示意初稿・待覆核'],
-    ['立面', 'E-01', WINDOW.none ? '牆面與收納立面圖' : WINDOW.passage ? '通道與收納立面圖' : '窗牆與收納立面圖', elevationSheet, '示意初稿・待覆核'],
+    ['立面', 'E-01', elevationTitle, elevationSheet, '示意初稿・待覆核'],
     ['立面', 'E-02', '主臥衣櫃立面', label => sheet(label, elevation('衣櫃', 260, 120)), '示意初稿・待覆核'],
     ['立面', 'E-03', '玄關櫃立面', label => sheet(label, elevation('玄關收納', 180, 180)), '示意初稿・待覆核'],
     ['立面', 'E-04', '電視牆立面', label => sheet(label, elevation('電視牆', 330, 110)), '示意初稿・待覆核'],

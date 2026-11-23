@@ -53,6 +53,10 @@ test('原型施工圖使用目前房間的實際尺寸和開口', () => {
   assert.doesNotMatch(get('E-01').svg, /既有鋁窗/);
   assert.doesNotMatch(get('M-03').svg, /窗簾盒/);
   assert.match(get('A-01', {...room, windowType:'半窗'}).svg, /窗（示意）/);
+  for (const space of ['書房', '儲藏室', '自訂空間']) {
+    const sheets = wireframeDrawingSet({...room, space, windowType:'半窗', deskByWindow:true}, STYLES.muji, '2026-11-23');
+    assert.ok(sheets.every(sheet => !/undefined|淋浴間拉門/.test(sheet.svg)), space);
+  }
 });
 
 test('圖面比例是業界標準比例，大房子自動換小比例；燈數跟著面積', () => {
