@@ -213,6 +213,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const headerControls = header.locator('.focus-view-nav, .focus-modes button');
     const controlBounds = () => Promise.all([header, ...(Array.from({length:4}, (_, index) => headerControls.nth(index)))].map(node => node.boundingBox()));
     const orbitControls = await controlBounds();
+    const roomHeading = header.getByRole('heading', {level:1});
+    assert.ok((await roomHeading.boundingBox()).width > 44, '成果頁看得到目前的房名');
     await viewMode('走進去').click();
     await canvas.waitFor({timeout:30000});
     const walkLight = main.getByRole('slider',{name:'光影時間'});
@@ -267,6 +269,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     await viewMode('平面').click();
     assert.deepEqual(await controlBounds(), orbitControls, '切到平面時頁首與視角按鈕留在同一位置');
+    if (mobile) {
+      const headingBox = await roomHeading.boundingBox();
+      const planBox = await main.locator('.focus-scene-stage').boundingBox();
+      assert.ok(headingBox.y + headingBox.height <= planBox.y, '房名要留在平面圖上方');
+    }
     await main.locator('.focus-result-info > summary').click();
     await main.getByText('查看示意報價明細').click();
     await main.getByText(/書桌、布面工作椅/).waitFor();
@@ -344,6 +351,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await main.locator('.handover-grid').innerText(), /2 個空間/);
     assert.equal(await main.getByRole('img', {name:'辦公室平面配置',exact:true}).count(), 1);
     assert.equal(await main.getByText('客衛',{exact:true}).count(), 0);
+    const enlarge = button('放大平面配置');
+    await enlarge.click();
+    const enlargedPlans = main.getByRole('dialog', {name:'平面配置'});
+    await enlargedPlans.getByRole('img', {name:'辦公室平面配置',exact:true}).waitFor();
+    assert.equal(await enlargedPlans.getByRole('img').count(), 2);
+    await page.keyboard.press('Escape');
+    await enlargedPlans.waitFor({state:'hidden'});
+    assert.ok(await enlarge.evaluate(node => node === document.activeElement));
+    await button('放大風格參考照').click();
+    const enlargedPhoto = main.getByRole('dialog', {name:'風格參考照'});
+    await enlargedPhoto.getByRole('img', {name:'風格參考照',exact:true}).waitFor();
+    await enlargedPhoto.getByRole('button', {name:'關閉預覽'}).click();
     await page.goBack();
     await link('回編輯').click();
     assert.notEqual(await bed.getAttribute('data-x'), originalX);
@@ -414,7 +433,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看 3D').click();
     const resultQuote = main.locator('.focus-result-info summary strong');
     const original = await resultQuote.textContent();
-    assert.equal(original, mobile ? '26–46 萬' : '26–47 萬');
+    assert.equal(original, mobile ? '26–46 萬' : '24–44 萬');
+    if (!mobile) {
+      const resultInfo = main.locator('.focus-result-info');
+      await resultInfo.locator(':scope > summary').click();
+      await main.getByText('查看示意報價明細').click();
+      assert.doesNotMatch(await resultInfo.locator('.cost-breakdown').innerText(), /窗下|窗簾/);
+      await resultInfo.locator(':scope > summary').click();
+    }
     await link('解鎖完整設計').click();
     await title('喜歡的話，把它變成你的');
     await main.getByText(/示意施工圖 .* 張，還鎖著/).waitFor();
@@ -428,7 +454,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('換材質').click();
     await button(/^墨綠絨布/).click();
     const updated = await editQuote.textContent();
-    assert.equal(updated, mobile ? '27–47 萬' : '27–48 萬');
+    assert.equal(updated, mobile ? '27–47 萬' : '25–45 萬');
     await link('改好了，出施工圖').click();
     const row = main.locator('.drawing-controls li').filter({hasText:'客廳初步報價'});
     assert.equal(await row.locator('strong').textContent(), updated);

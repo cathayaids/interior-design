@@ -29,7 +29,7 @@ export function resolvePing(cond) {
 }
 
 /**
- * @param {{space:string, ping:string|number, age:string, noFurniture?:boolean}} cond　noFurniture：沿用舊家具或自己買，不計家具軟裝
+ * @param {{space:string, ping:string|number, age:string, noFurniture?:boolean, hasSideboard?:boolean, hasCurtains?:boolean}} cond　noFurniture：沿用舊家具或自己買，不計家具軟裝
  * @param {object} look 目前的設計（STYLES 的一筆，可能被修改過）
  * @returns {{low:number, high:number, ping:number, assumedPing:boolean,
  *   items:{key:string, name:string, basis:string, low:number, high:number}[]}}
@@ -52,10 +52,20 @@ export function designEstimate(cond, look) {
 
   // 櫃體：高櫃寬 175 cm ≈ 5.8 尺；低櫃 160 cm ≈ 5.3 尺。廚具以公分計（一字型約 240 cm）
   const tall = [5.8 * (wood ? 0.75 : 0.65), 5.8 * (wood ? 1.3 : 1.1)], low = [5.3 * 0.35, 5.3 * 0.6];
-  if (space === '臥室') add('cabinet', '衣櫃與斗櫃', `${finish}系統衣櫃 5.8 尺（含吊桿、抽屜）＋窗下斗櫃 5.3 尺`, 5.8 * (wood ? 0.85 : 0.75) + 5.3 * 0.4, 5.8 * (wood ? 1.5 : 1.3) + 5.3 * 0.7);
-  else if (space === '廚房') add('cabinet', '廚具', `一字型廚具約 240 公分：${finish}門片、人造石檯面、吊櫃（不含家電）`, 9, 16);
+  const hasSideboard = cond.hasSideboard !== false;
+  if (space === '臥室') {
+    add('cabinet', hasSideboard ? '衣櫃與斗櫃' : '衣櫃',
+      `${finish}系統衣櫃 5.8 尺（含吊桿、抽屜）${hasSideboard ? '＋窗下斗櫃 5.3 尺' : ''}`,
+      5.8 * (wood ? 0.85 : 0.75) + (hasSideboard ? 5.3 * 0.4 : 0),
+      5.8 * (wood ? 1.5 : 1.3) + (hasSideboard ? 5.3 * 0.7 : 0));
+  } else if (space === '廚房') add('cabinet', '廚具', `一字型廚具約 240 公分：${finish}門片、人造石檯面、吊櫃（不含家電）`, 9, 16);
   else if (space === '衛浴') add('cabinet', '浴櫃與鏡櫃', '防水發泡板浴櫃 80 公分＋鏡櫃', 1.8, 3.6);
-  else add('cabinet', space === '書房' ? '書櫃與低櫃' : space === '餐廳' ? '餐櫃與備餐櫃' : '收納櫃', `${finish}系統高櫃 5.8 尺＋窗下低櫃 5.3 尺`, tall[0] + low[0], tall[1] + low[1]);
+  else {
+    const cabinetName = space === '書房' ? (hasSideboard ? '書櫃與低櫃' : '書櫃')
+      : space === '餐廳' ? (hasSideboard ? '餐櫃與備餐櫃' : '餐櫃') : '收納櫃';
+    add('cabinet', cabinetName, `${finish}系統高櫃 5.8 尺${hasSideboard ? '＋窗下低櫃 5.3 尺' : ''}`,
+      tall[0] + (hasSideboard ? low[0] : 0), tall[1] + (hasSideboard ? low[1] : 0));
+  }
 
   if (space === '衛浴') {
     add('fixture', '衛浴設備', '馬桶、面盆龍頭、淋浴龍頭、淋浴拉門', 5, 10);
@@ -64,7 +74,7 @@ export function designEstimate(cond, look) {
   } else {
     if (space === '廚房') add('water', '給排水與瓦斯', '水槽給排水、瓦斯管與排油煙風管', 1.5, 3.5);
     add('light', '燈具與電工', `嵌燈、${space === '廚房' ? '吊櫃下燈條、家電專用' : space === '臥室' ? '吊燈、床頭燈與' : space === '餐廳' ? '餐桌吊燈與' : space === '書房' ? '吊燈、書桌燈與' : '吊燈、立燈與'}迴路 × ${ping} 坪`, 0.3 * ping + 1 + (space === '廚房' ? 1 : 0), 0.55 * ping + 2.5 + (space === '廚房' ? 2 : 0));
-    if (space !== '廚房') add('curtain', '窗簾', space === '臥室' ? '遮光簾＋紗簾＋軌道' : '落地窗紗簾＋軌道', space === '臥室' ? 1.8 : 1.2, space === '臥室' ? 3.6 : 2.8);
+    if (space !== '廚房' && cond.hasCurtains !== false) add('curtain', '窗簾', space === '臥室' ? '遮光簾＋紗簾＋軌道' : '落地窗紗簾＋軌道', space === '臥室' ? 1.8 : 1.2, space === '臥室' ? 3.6 : 2.8);
   }
 
   // 家具軟裝：廚房與衛浴沒有這一項

@@ -413,14 +413,15 @@ function homeCosts(changeKeys = draft.changes) {
 function focusedRoomCosts(space, size = focusedRoomGeometry(space), look = roomLook()) {
   if (space.room === null) return [];
   const {layout, window} = roomLayout(size);
-  if (space.kind === '客廳' && !window.none) {
+  const hasCurtains = !layout.noCurtain && !window.none && !window.passage;
+  if (space.kind === '客廳' && layout.sideboard && hasCurtains) {
     return roomCostItems(0, draft.changes, {...draft, roomSizes:new Map([[0,size]]), source:null});
   }
   const adjustments = space.kind === '客廳' ? roomCostAdjustments(0) : new Map();
-  return designEstimate({space:space.kind, ping:Math.round(size.w * size.d / 3.3058 * 10) / 10, age:houseAge()},
-    {...look, rug:layout.rug && look.rug}).items
-    .filter(item => !(item.key === 'cabinet' && space.kind === '書房' && layout.noCabinet)
-      && !(item.key === 'curtain' && (layout.noCurtain || window.none)))
+  const conditions = {space:space.kind, ping:Math.round(size.w * size.d / 3.3058 * 10) / 10, age:houseAge(),
+    hasSideboard:Boolean(layout.sideboard), hasCurtains};
+  return designEstimate(conditions, {...look, rug:layout.rug && look.rug}).items
+    .filter(item => item.key !== 'cabinet' || space.kind !== '書房' || !layout.noCabinet)
     .map(({key,name,basis,low,high}) => ({name,basis,
       values:addPrices([Math.round(low),Math.round(high)], adjustments.get(key) ?? [0,0])}));
 }
@@ -564,6 +565,16 @@ function projectPlanPreview(space = activeSpace()) {
     src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(focusedRoomGeometry(space), roomLook(), false, true)),
     alt:space.name + '平面配置',
   }));
+}
+
+function openHandoverPreview(title, content) {
+  const dialog = el('dialog', {class:'handover-preview', 'aria-labelledby':'handover-preview-title',
+    onclose:event => event.currentTarget.remove()},
+    el('header', {}, el('h2', {id:'handover-preview-title'}, title),
+      el('button', {type:'button', class:'button secondary', autofocus:'', onclick:() => dialog.close()}, '關閉預覽')),
+    el('div', {class:'handover-preview-content'}, content));
+  screen.append(dialog);
+  dialog.showModal();
 }
 
 function projectReviewPlan(options) {
@@ -2555,7 +2566,7 @@ function focusedResultPage() {
         : mode === 'plan' ? el('a', {href:href('layout-preview'),class:'focus-view-nav',
           'aria-label':'‹ 平面配置',title:'回到平面配置'}, ic('<path d="m15 5-7 7 7 7"/>'))
           : el('a', {href:'#entry','aria-label':'首頁',class:'focus-view-nav focus-result-home'}, brandMark(30)),
-      el('h1', {}, space.name + '・' + looks[draft.style]), !walking && roomsMenu),
+      el('h1', {title:space.name + '・' + looks[draft.style]}, space.name + '・' + looks[draft.style]), !walking && roomsMenu),
       el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
         modes.map(([key,label,icon]) => el('button', {
           type:'button','aria-pressed':String(key === mode),onclick:() => switchMode(key),
@@ -3356,6 +3367,13 @@ const pages = {
     const shownTeams = locked ? new Set(draft.sentTeams) : draft.teams;
     const spaces = namedProjectSpaces();
     const drawingCount = spaces ? spaces.reduce((count, space) => count + drawingSheets(space).length, 0) : drawingSheets().length;
+    const photo = projectPhoto();
+    const planPreviews = () => spaces
+      ? spaces.map(space => projectPlanPreview(space))
+      : [planDiagram(draft, draft.appliedLayout)];
+    const labeledPlans = () => spaces
+      ? spaces.map(space => el('figure', {}, el('figcaption', {}, space.name), projectPlanPreview(space)))
+      : planPreviews();
     const handoverLeft = el('div', {class:'handover-stage'},
       el('button', {type:'button', class:'handover-summary', 'aria-expanded':'false', 'aria-controls':'handover-grid',
         onclick:event => {
@@ -3369,13 +3387,13 @@ const pages = {
         el('h2', {}, '團隊一打開就看得懂你要什麼，', el('br'), '不用從頭再講一次。')),
       el('div', {id:'handover-grid', class:'handover-grid'},
         el('div', {class:'handover-card'},
-          el('div', {class:'h-media'}, el('img', {src:projectPhoto(), alt:'風格參考照'})),
-          el('div', {class:'h-body'}, el('b', {}, '風格參考照'), el('span', {}, (spaces?.length ?? rooms.length) + ' 個空間・' + looks[draft.style]))),
+          el('div', {class:'h-media'}, el('img', {src:photo, alt:'風格參考照'})),
+          el('div', {class:'h-body'}, el('b', {}, '風格參考照'), el('span', {}, (spaces?.length ?? rooms.length) + ' 個空間・' + looks[draft.style]),
+            button('放大風格參考照', () => openHandoverPreview('風格參考照', el('img', {src:photo, alt:'風格參考照'})), null, 'text-link'))),
         el('div', {class:'handover-card'},
-          el('div', {class:'h-media plan-mini'}, spaces
-            ? el('div', {class:'handover-plans'}, spaces.map(space => projectPlanPreview(space)))
-            : planDiagram(draft, draft.appliedLayout)),
-          el('div', {class:'h-body'}, el('b', {}, '施工圖 ' + drawingCount + ' 張（示意初稿）'), el('span', {}, '平面・立面・水電'))),
+          el('div', {class:'h-media plan-mini'}, el('div', {class:'handover-plans'}, planPreviews())),
+          el('div', {class:'h-body'}, el('b', {}, '施工圖 ' + drawingCount + ' 張（示意初稿）'), el('span', {}, '平面・立面・水電'),
+            button('放大平面配置', () => openHandoverPreview('平面配置', labeledPlans()), null, 'text-link'))),
         el('div', {class:'handover-card'},
           el('div', {class:'h-body'}, el('b', {}, '報價與施工清單'), el('span', {}, (spaces ? projectCostItems().length : 13) + ' 類工項、材料與家具型號、數量'))),
         el('div', {class:'handover-card'},
