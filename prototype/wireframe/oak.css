@@ -1646,6 +1646,17 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   .focused-idea,.focus-progress {grid-template-columns:minmax(0,1fr);align-content:start}
   .focused-idea-photo {min-height:clamp(165px,29svh,250px)}
   .focused-idea-copy {padding:20px 16px 28px;gap:12px}
+  .focused-idea>.focused-idea-photo {margin-inline:16px;border-radius:20px}
+  .focused-idea>.focused-idea-photo img {object-position:center 72%}
+  .focused-idea>.focused-idea-photo>span {inset:12px auto auto 12px;border-radius:999px;background:#fffffff2}
+  .focused-idea-copy h1 {font-size:clamp(26px,7.25vw,32px);line-height:1.2}
+  .focused-idea-copy p {line-height:1.6}
+  .focused-idea-copy .idea-input-box {grid-template-columns:minmax(0,1fr);gap:6px;padding:8px;border-radius:20px}
+  .focused-idea-copy .idea-composer textarea {width:100%;min-height:76px;line-height:1.5}
+  .focused-idea-copy .idea-input-tools {gap:8px}
+  .focused-idea-copy .idea-mic {flex:0 0 44px;border-radius:12px}
+  .focused-idea-copy .idea-input-tools .button {flex:1;justify-content:center;border-radius:12px}
+  .focused-idea-copy>.text-link {display:inline-flex;align-items:center;min-height:44px}
   .focus-grid-art {min-height:29svh}
   .focus-result-info {position:static}
   .focus-info-panel {inset:auto 0 calc(100% + 8px);width:auto;max-height:min(52dvh,400px)}

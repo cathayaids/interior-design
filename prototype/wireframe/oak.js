@@ -1995,7 +1995,7 @@ function focusedIdeaPage() {
     el('div', {class:'focused-idea-copy'},
       el('h1', {}, '你想設計什麼空間？'),
       el('p', {}, '說說你想怎麼用、喜歡什麼感覺。先畫一版給你看。'),
-      ideaInput('描述想設計的空間', '例如：我想做一間安靜的辦公室，靠窗放長桌。', () => {}, () => go('sketching')),
+      ideaInput('描述想設計的空間', '例如：安靜的辦公室，靠窗放長桌。', () => {}, () => go('sketching')),
       link('還沒想法？看看參考圖', 'refine', 'text-link')));
 }
 
