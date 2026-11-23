@@ -138,6 +138,23 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('正在畫你說的空間');
     await title('照你說的，先畫一版感覺', 12000);
     await main.getByRole('heading', {name:'我聽到的'}).waitFor();
+    const visual = await main.locator('.impression .focus-flow-visual').boundingBox();
+    const panel = await main.locator('.impression .focus-flow-panel').boundingBox();
+    if (mobile) {
+      assert.equal(visual.x, 12);
+      assert.equal(visual.height, 300);
+      assert.equal(panel.y, visual.y + visual.height + 12);
+    } else {
+      assert.equal(panel.width, 480);
+    }
+    const supplement = main.getByRole('textbox',{name:'補充你的想法'});
+    assert.equal(await supplement.inputValue(), '');
+    await supplement.fill('保留自然光');
+    await button('送出補充想法').click();
+    await title('正在畫你說的空間');
+    await title('照你說的，先畫一版感覺', 12000);
+    await main.locator('.focus-brief-message').getByText(/辦公室.*保留自然光/).waitFor();
+    assert.equal(await supplement.inputValue(), '');
     await link('放進我家的真實空間').click();
     await title('辦公室有多大？');
     assert.equal(await main.locator('.plan-stage').count(), 0);
@@ -153,9 +170,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     if (mobile) {
       const figure = await main.locator('.focused-layout-drawing').boundingBox();
       const drawing = await main.locator('.focused-layout-drawing img').boundingBox();
-      const phases = await main.locator('.focused-phases').boundingBox();
+      const phases = await main.locator('.focus-flow-header').boundingBox();
+      const details = await main.locator('.focus-flow-panel').boundingBox();
       assert.ok(drawing.y >= figure.y && drawing.y + drawing.height <= figure.y + figure.height);
-      assert.ok(figure.y + figure.height <= phases.y, '平面圖須有獨立的版面空間');
+      assert.ok(phases.y + phases.height <= figure.y && figure.y + figure.height <= details.y, '平面圖須有獨立的版面空間');
     }
     assert.equal(await main.locator('canvas').count(), 0);
     await link('看 3D').click();
@@ -166,14 +184,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await canvas.waitFor({timeout:30000});
     assert.ok((await canvas.boundingBox()).height > viewport.height * 0.8);
     const before = await canvas.screenshot();
-    if (mobile) {
-      await main.getByRole('slider',{name:'光影時間'}).waitFor({state:'hidden'});
-      await main.locator('summary[aria-label="光影設定"]').click();
-    }
-    await button('夜晚').click();
+    const light = main.getByRole('slider',{name:'光影時間'});
+    await light.fill('3');
     await button('室內燈光').click();
-    assert.equal(await button('夜晚').getAttribute('aria-pressed'), 'true');
-    assert.equal(await main.getByRole('slider',{name:'光影時間'}).getAttribute('aria-valuetext'), '夜晚');
+    assert.equal(await light.getAttribute('aria-valuetext'), '夜晚');
     assert.equal(await button('室內燈光').getAttribute('aria-pressed'), 'true');
     assert.notDeepEqual(await canvas.screenshot(), before);
     await viewMode('走進去').click();
