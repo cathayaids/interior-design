@@ -43,7 +43,7 @@ function sheet({ no, title, scale = `1 : ${N}`, project, date, label, demo }, bo
 ${body}
 <g class="tb"><rect x="${W - 234}" y="${H - 104}" width="220" height="90" style="fill:#fdfdfb"/><path d="M${W - 234} ${H - 74}h220M${W - 234} ${H - 44}h220M${W - 124} ${H - 44}v30"/>
 ${text(W - 226, H - 85, title, 'class="big"')}
-${text(W - 226, H - 55, '專案：' + project)}
+${text(W - 226, H - 55, '專案：' + (Array.from(project).length > 24 ? Array.from(project).slice(0, 23).join('') + '…' : project))}
 ${text(W - 226, H - 25, '圖號 ' + no)}${text(W - 116, H - 31, '比例 ' + scale)}${text(W - 116, H - 19, '日期 ' + date)}</g>
 ${text(24, H - 22, demo ? '示意圖面・待丈量與專業覆核' : 'AI 初稿・需現場丈量，經專業團隊確認後才是可施工的圖', 'style="font-size:9px;fill:#6b6b68"')}
 </g></svg>`;
@@ -384,7 +384,11 @@ export function wireframeDrawingSet(room, look, date) {
     ['水電', 'M-02', '給排水配置圖', label => sheet(label, plumbing), '待現場丈量'],
     ['水電', 'M-03', '天花板燈具配置圖', lightingSheet, '待現場丈量'],
   ];
-  return specs.map(([type, no, title, draw, status]) => ({
+  const scoped = room.name ? specs.filter(([, no]) =>
+    no === 'E-02' ? room.space === '臥室' && !LAYOUT.noCabinet :
+    no === 'E-03' || no === 'E-04' ? false :
+    no === 'M-02' ? ['廚房','衛浴'].includes(room.space) : true) : specs;
+  return scoped.map(([type, no, title, draw, status]) => ({
     type, no, title, status, svg: draw({ ...meta, no, title, label: {no, title} }, dm),
   }));
 }
