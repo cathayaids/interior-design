@@ -2059,7 +2059,14 @@ body:has(main>:is(.focus-flow,.refine-shell))>.site-header {display:none}
 
 /* Keep the visual and its controls usable before the desktop split fits. */
 .scoped-workspace,.scoped-hub {padding:16px}
-body:has(main>:is(.scoped-workspace,.scoped-hub,.pricing-shell))>.site-header {display:none}
+body:has(main>:is(.scoped-workspace,.scoped-hub,.pricing-shell))>.site-header,
+body.focused-design[data-page="notices"]>.site-header {display:none}
+.focused-design .line-wrap {padding:16px 12px max(16px,env(safe-area-inset-bottom))}
+.scoped-workspace .whole-room-row {grid-template-columns:minmax(0,1fr) auto;text-align:left}
+.scoped-workspace .whole-room-row b {overflow-wrap:anywhere}
+.scoped-workspace .whole-room-row small {grid-column:1;grid-row:2}
+.scoped-workspace .whole-room-row span {grid-column:2;grid-row:1 / span 2;white-space:nowrap}
+.scoped-materials-list small {display:block;color:var(--muted)}
 .scoped-workspace>.focus-flow-header,.scoped-hub>.focus-flow-header {display:none}
 .project-plan-preview {display:grid;place-items:center;width:100%;min-width:0;min-height:0}
 .project-plan-preview img {display:block;width:100%;height:100%;min-height:0;object-fit:contain}
@@ -2182,3 +2189,5 @@ body:has(main>:is(.scoped-workspace,.scoped-hub,.pricing-shell))>.site-header {d
 @media(min-width:721px) and (max-width:1023px) {
   .focus-room-edit .option-card .furniture-thumb {height:auto;aspect-ratio:1.4}
 }
+
+.hub-stage>.scoped-review-plan {flex:1;min-height:280px;padding-block:64px}

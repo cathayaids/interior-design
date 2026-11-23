@@ -386,6 +386,65 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(Number(await desk.getAttribute('data-x')) - originalDesk > 0.09);
   });
 
+  await step('自建案的加值、空間清單和通知保留原案房間', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計辦公室與儲藏室');
+    await button('先畫一版').click();
+    await link('放進我家的真實空間').click();
+    await button('畫出空間配置').click();
+    await link('看完整設計方案').click();
+    await link('看方案').click();
+    await button('試玩進階').click();
+    await link('查看示意施工圖').click();
+    await main.getByLabel('換房間').selectOption({label:'辦公室'});
+    await link(/消防與裝修法規/).click();
+    await link('回這個家').click();
+    await title('你家・辦公室');
+    await link(/^家具與材質/).click();
+    await title('辦公室用到的');
+    assert.match(await main.locator('.scoped-materials-list').innerText(), /書桌/);
+    assert.doesNotMatch(await main.innerText(), /次臥|三房兩廳/);
+    await link('看本案空間清單').click();
+    await title('本案空間清單');
+    assert.deepEqual(await main.locator('.whole-room-row b').allTextContents(), ['辦公室', '儲藏室']);
+    await button(/^儲藏室/).click();
+    await main.getByRole('img', {name:'儲藏室平面配置', exact:true}).waitFor();
+    await link('回家具與材質').click();
+    await title('儲藏室用到的');
+    await main.getByText('這個空間的家具、材料與估價待補。', {exact:true}).waitFor();
+    assert.equal(await main.locator('.product-spotlight').count(), 0);
+    await link('‹ 回這個家').click();
+    await link(/^毛胚到完成/).click();
+    await main.getByText('儲藏室目前沒有施工階段參考照。', {exact:true}).waitFor();
+    await main.getByLabel('換房間').selectOption({label:'辦公室'});
+    await main.getByText(/辦公室・施工階段示意/).waitFor();
+    await link('‹ 回這個家').click();
+    await link(/^生活測驗/).click();
+    await main.getByRole('img', {name:'辦公室平面配置',exact:true}).waitFor();
+    assert.equal(await main.locator('.plan-room').count(), 0);
+    for (const label of ['下一關：怎麼煮','下一關：怎麼收','下一關：怎麼睡','下一關：誰會來']) {
+      await main.locator('.quiz-radio-btn').first().click();
+      await button(label).click();
+    }
+    await main.locator('.quiz-radio-btn').first().click();
+    await link('看測驗結果').click();
+    await main.getByRole('img', {name:'辦公室平面配置',exact:true}).waitFor();
+    const project = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project');
+    await page.goto(base + '#notices?project=' + project);
+    await title('LINE 通知長這樣');
+    assert.equal(await page.locator('body > .site-header').isVisible(), false);
+    const notes = main.locator('.notice-list');
+    assert.match(await notes.innerText(), /辦公室・靜謐橡木/);
+    assert.doesNotMatch(await notes.innerText(), /客廳|次臥/);
+    await notes.getByRole('link', {name:'去選團隊',exact:true}).click();
+    await button(/^示意團隊 A/).click();
+    await button('送出交接包，約現場丈量').click();
+    await link('看 LINE 通知長什麼樣').click();
+    assert.match(await notes.innerText(), /辦公室・靜謐橡木/);
+    await main.getByRole('link',{name:'回這個家',exact:true}).last().click();
+    await title('你家・辦公室');
+  });
+
   await step('單間報價在 3D 與施工圖一致', async () => {
     await page.goto(base);
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計主臥，雙人床和衣櫃');
