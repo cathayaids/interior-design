@@ -2272,7 +2272,11 @@ function focusedResultPage() {
     el('summary', {}, '切換空間'),
     el('div', {}, draft.spaces.map((item, index) =>
       button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
-  const modes = [['orbit','環繞'],['plan','平面'],['walk','走進去']];
+  const modes = [
+    ['orbit','環繞','<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>'],
+    ['plan','平面','<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h7v8m4-16v6h5"/>'],
+    ['walk','走進去','<circle cx="13" cy="4" r="2"/><path d="m10 21 2-6 3 3v3m-8-9 3-4 4 1 2 4m-4 2-2-4"/>'],
+  ];
   const switchMode = key => {
     if (draft.sceneMode === key) return;
     draft.sceneMode = key;
@@ -2300,19 +2304,22 @@ function focusedResultPage() {
       }
     }},
     stage,
+    walking && el('span', {class:'focus-walk-target','aria-hidden':'true'}),
     el('header', {class:'focus-scene-header'}, el('div', {},
-      walking ? el('button', {type:'button',class:'focus-exit',
-        onclick:() => switchMode('orbit')}, ic('<path d="m7 7 10 10M17 7 7 17"/>'), '離開')
+      walking ? el('button', {type:'button',class:'focus-exit','aria-label':'離開',
+        onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'), el('span', {}, '離開'))
         : link('‹ 平面配置', 'layout-preview', 'text-link'),
       el('h1', {class:walking ? 'sr-only' : ''}, space.name + '・' + looks[draft.style]), !walking && roomsMenu),
       el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
-        modes.map(([key,label]) => button(label, () => switchMode(key), key === mode)))),
+        modes.map(([key,label,icon]) => el('button', {
+          type:'button','aria-pressed':String(key === mode),onclick:() => switchMode(key),
+        }, walking && ic(icon, 16), label)))),
     mode === 'orbit' && el('p', {class:'focus-orbit-help'}, '拖曳旋轉・滾輪縮放'),
     mode === 'orbit' && el('div', {class:'focus-zoom'},
       el('button', {type:'button','aria-label':'放大 3D',onclick:() => zoom(1)}, '+'),
       el('button', {type:'button','aria-label':'縮小 3D',onclick:() => zoom(-1)}, '−')),
-    map && el('figure', {class:'focus-walk-plan'}, map,
-      el('figcaption', {}, '視點高度 ' + Math.round(Math.min(1.6, size.h - 0.35) * 100) + ' 公分')),
+    map && el('figure', {class:'focus-walk-plan'}, el('div', {class:'focus-walk-map'}, map),
+      el('figcaption', {}, '視點 ' + Math.round(Math.min(1.6, size.h - 0.35) * 100) + ' 公分')),
     help, stick,
     el('footer', {class:'focus-scene-footer'},
       mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size))

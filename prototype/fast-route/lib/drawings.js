@@ -144,7 +144,7 @@ export function roomNavigationPlan(size, look) {
   useRoom(size);
   RUG = Boolean(look.rug);
   const project = [OX, OZ, S];
-  const marker = `<g data-viewpoint><path d="M0 -17L-10 6H10Z" fill="#a8482f" opacity=".55"/><circle r="4" fill="#1f1d1a" stroke="#fff" stroke-width="2"/></g>`;
+  const marker = `<g data-viewpoint><path d="M0 0L-46 -99H46Z" fill="#1f1d1a" opacity=".18"/><circle r="16" fill="#1f1d1a" stroke="#fff" stroke-width="6"/></g>`;
   const bounds = [px(-ROOM.w / 2) - 12, pz(-ROOM.d / 2) - 12, ROOM.w * S + 24, ROOM.d * S + 24].join(' ');
   const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bounds}" role="img" aria-label="第一人稱位置平面圖">
     <style>.wall{fill:#48443f}.thin>*{fill:#ded7cb;stroke:#9a9187;stroke-width:2}.thin path,.thin .dash{fill:none}text{display:none}</style>
