@@ -38,7 +38,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 
   const main = page.locator('main');
-  const title = name => main.getByRole('heading', {level:1, name, exact:typeof name === 'string'}).waitFor({timeout:5000});
+  const title = (name, timeout = 5000) => main.getByRole('heading', {level:1, name, exact:typeof name === 'string'}).waitFor({timeout});
   const link = name => main.getByRole('link', {name, exact:typeof name === 'string'});
   const button = name => main.getByRole('button', {name, exact:typeof name === 'string'});
   const viewMode = name => main.getByRole('group', {name:'房間檢視'}).getByRole('button', {name, exact:true});
@@ -129,11 +129,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(mic.y, send.y);
     assert.equal(mic.height, send.height);
     const prompt = main.getByRole('textbox', {name:'描述想設計的空間'});
+    const entryField = await prompt.boundingBox();
+    assert.equal(entryField.y, mic.y);
+    assert.equal(entryField.height, mic.height);
     await prompt.fill('我想做安靜的辦公室，長4.6公尺、寬3.8公尺，桌子靠窗，另外也想做儲藏室。');
     await page.emulateMedia({reducedMotion:'no-preference'});
     await button('先畫一版').click();
     await title('正在畫你說的空間');
-    await title('照你說的，先畫一版感覺');
+    await title('照你說的，先畫一版感覺', 12000);
     await main.getByRole('heading', {name:'我聽到的'}).waitFor();
     await link('放進我家的真實空間').click();
     await title('辦公室有多大？');
@@ -147,11 +150,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('畫出空間配置').click();
     await title('辦公室的平面配置');
     const confirmedPlan = await main.getByRole('img', {name:'辦公室平面配置・4600 × 3800 × 2650 mm'}).getAttribute('src');
+    if (mobile) {
+      const figure = await main.locator('.focused-layout-drawing').boundingBox();
+      const drawing = await main.locator('.focused-layout-drawing img').boundingBox();
+      const phases = await main.locator('.focused-phases').boundingBox();
+      assert.ok(drawing.y >= figure.y && drawing.y + drawing.height <= figure.y + figure.height);
+      assert.ok(figure.y + figure.height <= phases.y, '平面圖須有獨立的版面空間');
+    }
     assert.equal(await main.locator('canvas').count(), 0);
     await link('看 3D').click();
     await title('正在把空間蓋出來');
     await main.getByRole('progressbar').waitFor();
-    await title('辦公室・靜謐橡木');
+    await title('辦公室・靜謐橡木', 12000);
     const canvas = main.locator('.focus-scene-stage[data-ready] canvas');
     await canvas.waitFor({timeout:30000});
     assert.ok((await canvas.boundingBox()).height > viewport.height * 0.8);
@@ -216,6 +226,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const plan = main.getByRole('img', {name:'辦公室平面配置・4600 × 3800 × 2650 mm'});
     await plan.waitFor();
     assert.equal(await plan.getAttribute('src'), confirmedPlan);
+    if (mobile) {
+      const footer = await main.locator('.focus-scene-footer').boundingBox();
+      const designInfo = await main.locator('.focus-result-info > summary').boundingBox();
+      const unlock = await link('解鎖完整設計').boundingBox();
+      assert.ok(designInfo.width >= 130 && designInfo.height <= 52);
+      assert.equal(designInfo.y, unlock.y);
+      assert.ok(unlock.x + unlock.width <= footer.x + footer.width);
+    }
     await main.getByText('切換空間', {exact:true}).click();
     await button('儲藏室').click();
     await title('儲藏室・靜謐橡木');
@@ -235,6 +253,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base);
     await button('還沒想法？先看幾張圖').click();
     await title(mobile ? '喜歡這個嗎？' : '喜歡哪幾張？');
+    const box = await main.locator('.reference-summary .idea-input-box').boundingBox();
+    const mic = await button('用語音輸入').boundingBox();
+    assert.ok(mic.x >= box.x && mic.x + mic.width <= box.x + box.width);
+    assert.ok(mic.y >= box.y && mic.y + mic.height <= box.y + box.height);
     await link('就是這個感覺，下一步').click();
     await link('放進我家的真實空間').click();
     const disclose = main.getByText('有整戶平面圖？',{exact:true});

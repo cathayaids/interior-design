@@ -1604,7 +1604,7 @@ function ideaInput(label, placeholder, onChange = () => {}, action = null, state
     : el('textarea', {...attrs,rows:action ? 2 : 3}, state.idea);
   const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
   const status = el('small', {role:'status', class:'muted'});
-  const mic = (Recognition || action) && el('button', {type:'button', 'aria-label':'用語音輸入', class:'idea-mic',
+  const mic = el('button', {type:'button', 'aria-label':'用語音輸入', class:'idea-mic',
     title:'語音由瀏覽器辨識，可能透過網路處理',
     onclick:() => {
       if (!Recognition) { status.textContent = '這個瀏覽器無法辨識語音，可以直接打字。'; field.focus(); return; }
@@ -1624,6 +1624,7 @@ function ideaInput(label, placeholder, onChange = () => {}, action = null, state
       };
       try { speech.start(); } catch { speech.onerror(); speech.onend(); }
     }}, IC.mic());
+  let submit;
   if (action) {
     const send = () => {
       if (!state.idea.trim()) {
@@ -1639,10 +1640,11 @@ function ideaInput(label, placeholder, onChange = () => {}, action = null, state
         send();
       }
     });
-    return el('div', {class:'idea-input idea-composer'}, field,
-      actions(mic, button([el('span',{class:'idea-send-label'},'先畫一版'), IC.arrow()], send, null, 'button primary')), status);
+    submit = button([el('span',{class:'idea-send-label'},'先畫一版'), IC.arrow()], send, null, 'button primary');
   }
-  return el('div', {class:'idea-input'}, el('div', {}, field, mic), status);
+  return el('div', {class:'idea-input' + (action ? ' idea-composer' : '')},
+    el('div', {class:'idea-input-box'}, field, el('div', {class:'idea-input-tools'}, mic, submit)),
+    status);
 }
 
 function ideaPage() {
@@ -1906,6 +1908,21 @@ function focusedIdeaPage() {
       link('還沒想法？看看參考圖', 'refine', 'text-link')));
 }
 
+const impressionColors = [
+  ['#d6b790','#f2eee4','#a7523d'],
+  ['#bcb3a4','#e7e6e3','#72777a'],
+  ['#c5a47d','#eee3d0','#636b50'],
+];
+
+function impressionPicture(room, style, className) {
+  if (room === null) {
+    return el('div', {class:className + ' impression-palette','aria-hidden':'true'},
+      impressionColors[style].map(color => el('span', {style:'background:' + color})));
+  }
+  return el('img', {class:className, src:room === 0 ? image(style) : roomScene(room),alt:'',
+    style:room === 0 ? '' : 'filter:' + ['none','saturate(.56) hue-rotate(-9deg)','sepia(.18) hue-rotate(18deg) saturate(.86)'][style]});
+}
+
 function focusedProgress(sketch) {
   const progress = el('progress', {max:100, value:0, 'aria-label':'準備進度'});
   const count = el('span', {}, '0%');
@@ -1913,54 +1930,86 @@ function focusedProgress(sketch) {
   const lines = sketch ? ['讀取想法','挑選配色和材質','準備風格草案'] : ['套用確認的尺寸','放進家具與材質','準備光影和 3D 場景'];
   const rows = lines.map(label => el('li', {}, el('span', {'aria-hidden':'true'}), label));
   const step = el('span', {role:'status',class:'sr-only'}, lines[0]);
-  const frame = el('div', {class:'focus-grid-art','aria-hidden':'true'});
+  const frame = el('div', {class:'focus-grid-art'});
   const style = sketch ? recommendedStyles()[0].style : draft.style;
   const space = draft.spaces[draft.activeSpace];
   const room = sketch ? proposedSpaces(draft.idea)[0]?.room : space?.room;
-  if (room != null || sketch && !draft.idea.trim()) {
+  const hasRoomPhoto = room != null || sketch && !draft.idea.trim();
+  const phase = hasRoomPhoto && el('span', {class:'progress-scene-label'}, '毛胚屋・設計前');
+  if (hasRoomPhoto) {
     const index = room ?? 0;
-    const finish = index === 0 ? image(style) : roomScene(index);
     frame.append(el('img', {src:roomScene(index, 0),alt:''}),
-      el('img', {class:'progress-reveal',src:finish,alt:''}), el('div', {class:'progress-scan'}));
-  } else frame.append(el('span'), el('span'), el('span'));
+      impressionPicture(index, style, 'progress-reveal'), el('div', {class:'progress-scan','aria-hidden':'true'}), phase);
+  } else {
+    frame.setAttribute('aria-hidden','true');
+    frame.append(el('span'), el('span'), el('span'));
+  }
   const state = draft;
   const id = projectId;
   const hash = location.hash;
-  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 140 : sketch ? 1800 : 2400;
-  const started = performance.now();
-  ticker = setInterval(() => {
-    const fraction = Math.min(1, (performance.now() - started) / duration);
-    const percent = Math.floor(fraction * 100);
-    progress.value = percent;
-    count.textContent = percent + '%';
-    frame.style.setProperty('--progress', percent + '%');
-    remaining.textContent = fraction >= 1 ? '完成' : '約剩 ' + Math.ceil((1 - fraction) * duration / 1000) + ' 秒';
-    const active = Math.min(lines.length - 1, Math.floor(fraction * lines.length));
-    rows.forEach((row, index) => {
-      row.dataset.state = fraction === 1 || index < active ? 'done' : index === active ? 'active' : 'waiting';
-    });
-    const label = lines[active];
-    if (label !== step.textContent) step.textContent = label;
-    if (fraction < 1) return;
-    clearInterval(ticker);
-    if (draft !== state || location.hash !== hash) return;
-    if (sketch) {
-      setStyle(style);
-      if (state.lastBrief !== state.idea) {
-        const proposed = proposedSpaces(state.idea);
-        const existing = state.spaces.filter(space => space.name);
-        const manual = existing.filter(space => !space.fromBrief);
-        state.spaces = [...proposed.map(space => {
-          const saved = existing.find(item => item.name === space.name);
-          return {...(saved ?? space), deskByWindow:space.deskByWindow, fromBrief:true};
-        }), ...manual.filter(space => !proposed.some(item => item.name === space.name))];
-        state.lastBrief = state.idea;
-        state.activeSpace = 0;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const revealStart = hasRoomPhoto ? 1600 : 0;
+  const revealDuration = reducedMotion ? 0 : sketch ? 2700 : 3100;
+  const revealEnd = revealStart + revealDuration;
+  const duration = revealEnd + (reducedMotion ? 600 : 900);
+  const images = [...frame.querySelectorAll('img')];
+  let running = false;
+  const start = () => {
+    if (draft !== state || location.hash !== hash || !frame.isConnected || running) return;
+    running = true;
+    let visibleTime = 0;
+    let previous = performance.now();
+    ticker = setInterval(() => {
+      const now = performance.now();
+      if (!document.hidden) visibleTime += Math.min(now - previous, 120);
+      previous = now;
+      const fraction = Math.min(1, visibleTime / duration);
+      const percent = Math.floor(fraction * 100);
+      progress.value = percent;
+      count.textContent = percent + '%';
+      if (phase) {
+        const reveal = visibleTime < revealStart ? 0 : visibleTime >= revealEnd ? 100
+          : (visibleTime - revealStart) / revealDuration * 100;
+        frame.style.setProperty('--progress', reveal + '%');
+        frame.dataset.revealing = String(reveal > 0 && reveal < 100);
+        const sceneLabel = reveal === 0 ? '毛胚屋・設計前' : reveal < 100 ? '毛胚屋 → 風格草案' : '風格草案・示意';
+        if (phase.textContent !== sceneLabel) phase.textContent = sceneLabel;
       }
-      if (state.spaces.length) useSelectedSpace();
-    }
-    location.replace(href(sketch ? 'impression' : 'result', id));
-  }, 80);
+      remaining.textContent = fraction >= 1 ? '完成' : '約剩 ' + Math.ceil((1 - fraction) * duration / 1000) + ' 秒';
+      const active = Math.min(lines.length - 1, Math.floor(fraction * lines.length));
+      rows.forEach((row, index) => {
+        row.dataset.state = fraction === 1 || index < active ? 'done' : index === active ? 'active' : 'waiting';
+      });
+      const label = lines[active];
+      if (label !== step.textContent) step.textContent = label;
+      if (fraction < 1) return;
+      clearInterval(ticker);
+      if (draft !== state || location.hash !== hash) return;
+      if (sketch) {
+        setStyle(style);
+        if (state.lastBrief !== state.idea) {
+          const proposed = proposedSpaces(state.idea);
+          const existing = state.spaces.filter(space => space.name);
+          const manual = existing.filter(space => !space.fromBrief);
+          state.spaces = [...proposed.map(space => {
+            const saved = existing.find(item => item.name === space.name);
+            return {...(saved ?? space), deskByWindow:space.deskByWindow, fromBrief:true};
+          }), ...manual.filter(space => !proposed.some(item => item.name === space.name))];
+          state.lastBrief = state.idea;
+          state.activeSpace = 0;
+        }
+        if (state.spaces.length) useSelectedSpace();
+      }
+      location.replace(href(sketch ? 'impression' : 'result', id));
+    }, 60);
+  };
+  if (images.length) {
+    const loadDeadline = setTimeout(start, 2800);
+    Promise.allSettled(images.map(img => img.decode())).then(() => {
+      clearTimeout(loadDeadline);
+      start();
+    });
+  } else queueMicrotask(start);
   return el('section', {class:'focus-progress'},
     frame,
     el('div', {class:'focus-progress-copy'}, focusedPhases(sketch ? 0 : 2), el('small', {}, '示範資料'),
@@ -1973,7 +2022,6 @@ function focusedProgress(sketch) {
 function impressionPage() {
   const first = draft.spaces[0];
   const illustration = first?.room ?? (first ? null : 0);
-  const scenePicture = illustration === null ? null : illustration === 0 ? image() : roomScene(illustration);
   const tags = [...new Set([...draft.spaces.map(item => item.name),
     ...(draft.idea.match(/安靜|暖白|米白|白色|橡木|木頭|木質|紅色單椅|紅椅|自然光|收納|窗邊|靠窗|簡約|霧灰|墨綠/g) ?? []),
   ])];
@@ -1981,20 +2029,19 @@ function impressionPage() {
     ideaInput('補充你的想法','例如：想暖一點，多一點木質。', () => {}, () => go('sketching')));
   return el('section', {class:'focused-idea impression'},
     el('div', {class:'focused-idea-photo'},
-      scenePicture ? el('img', {src:scenePicture,alt:'風格參考圖'})
-        : el('div', {class:'impression-palette','aria-label':'示意色票'},
-          [roomLook().floor, roomLook().wall, roomLook().accent].map(color => el('span', {style:'background:' + color}))),
-      el('span', {}, scenePicture ? '風格參考・尚未套用尺寸' : '配色草案・尚未套用尺寸')),
+      impressionPicture(illustration, draft.style, 'impression-cover'),
+      el('span', {}, illustration === null ? '配色草案・尚未套用尺寸' : '風格參考・尚未套用尺寸')),
     el('div', {class:'focused-idea-copy'},
       focusedPhases(0),
       el('h1', {}, '照你說的，先畫一版感覺'),
       draft.idea.trim() && el('blockquote', {}, draft.idea.trim()),
       tags.length > 0 && el('section', {class:'impression-tags'}, el('h2', {}, '我聽到的'), el('div', {}, tags.map(tag => el('span', {}, tag)))),
-      el('section', {class:'impression-looks'}, el('h2', {}, '更像哪一個？'),
+      el('section', {class:'impression-looks'}, el('h2', {}, illustration === 0 ? '喜歡哪種搭配？' : '喜歡哪種色調？'),
         el('div', {class:'impression-style',role:'group','aria-label':'調整風格'},
-          [[0,'這個'],[1,'灰一點'],[2,'暖一點']].map(([index,name]) => button(
-            [el('img',{src:image(index),alt:''}), el('span', {}, name)],
-            refresh(() => setStyle(index)), draft.style === index)))),
+          (illustration === 0 ? ['橡木・米白','霧灰沙發','墨綠單椅'] : looks).map((name,index) => button(
+            [impressionPicture(illustration, index, 'impression-thumb'), el('span', {}, name),
+              draft.style === index && el('i', {class:'impression-picked','aria-hidden':'true'}, IC.check())],
+            refresh(() => setStyle(index)), draft.style === index, 'impression-option')))),
       adjustment,
       link('放進我家的真實空間', 'space', 'button primary')));
 }
@@ -2288,7 +2335,7 @@ function focusedResultPage() {
     ? space.kind === '客廳' ? link('繼續編輯', 'edit', 'button primary')
       : el('span', {class:'focus-unlocked'}, '進階試玩已開啟')
     : link('解鎖完整設計', 'pricing', 'button primary');
-  return el('section', {class:'focused-result','data-light':draft.daylight,
+  return el('section', {class:'focused-result','data-light':draft.daylight,'data-view':mode,
     onpointerdown:event => { if (!lighting.contains(event.target)) dismissLighting(); },
     onkeydown:event => {
       if (walking && event.target.closest('button') && !event.altKey && !event.metaKey && !event.ctrlKey) {
