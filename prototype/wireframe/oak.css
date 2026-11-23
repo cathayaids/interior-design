@@ -2006,7 +2006,8 @@ body:has(main>:is(.focus-flow,.refine-shell))>.site-header {display:none}
   .focus-room-heading h1 {
     position:absolute;width:1px;height:1px;padding:0;margin:0;clip-path:inset(50%)
   }
-  .focused-result .focus-modes button {padding-inline:clamp(4px,1.7vw,10px)}
+  .focus-modes {padding-block:2px}
+  .focused-result .focus-modes button {min-height:44px;padding-inline:clamp(4px,1.7vw,10px)}
   .focus-scene-header .focus-rooms {position:absolute;inset-inline-end:0;top:2px;pointer-events:auto}
   .focus-scene-header .focus-rooms>div {inset-inline:auto 0}
   .focus-rooms summary {display:grid;place-items:center;width:44px;border-radius:50%;background:#ffffffeb}
