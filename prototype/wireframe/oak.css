@@ -2167,3 +2167,6 @@ body:has(main>:is(.scoped-workspace,.scoped-hub,.pricing-shell))>.site-header {d
   .refine-shell .reference-summary {display:flex;flex-direction:column}
   .refine-shell .reference-summary>.primary {margin-top:auto}
 }
+@media(min-width:721px) and (max-width:1023px) {
+  .focus-room-edit .option-card .furniture-thumb {height:auto;aspect-ratio:1.4}
+}
