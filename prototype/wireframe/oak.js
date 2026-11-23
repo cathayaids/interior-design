@@ -2117,7 +2117,7 @@ function finishFocusedSketch(style, proposed) {
 
 function focusedProgress(sketch) {
   const progress = el('progress', {max:100, value:0, 'aria-label':'準備進度'});
-  const count = el('span', {}, '0%');
+  const count = el('span', {class:'focus-progress-count'}, '0%');
   const remaining = el('small', {class:'progress-eta'});
   const lines = sketch ? ['讀取想法','挑選配色和材質','準備風格草案'] : ['套用確認的尺寸','放進家具與材質','準備光影和 3D 場景'];
   const rows = lines.map(label => el('li', {}, el('span', {'aria-hidden':'true'}), label));
@@ -2203,7 +2203,8 @@ function focusedProgress(sketch) {
     !sketch && el('h1', {}, '正在把空間蓋出來'),
     sketch && draft.idea.trim() && el('blockquote', {class:'focus-brief-message'}, draft.idea.trim()),
     sketch && impressionTags(proposed, draft.idea),
-    step, el('div', {class:'progress-track'}, progress, count), !sketch && remaining,
+    step, sketch ? el('div', {class:'progress-track'}, progress, count)
+      : [el('div', {class:'focus-progress-meta'}, count, remaining), el('div', {class:'progress-track'}, progress)],
     el('ol', {class:'focus-progress-steps'}, rows),
   ], [el('small', {}, '示範預覽，準備好會自動開啟。'), link('返回上一步', sketch ? 'idea' : 'layout-preview', 'text-link')]);
 }
