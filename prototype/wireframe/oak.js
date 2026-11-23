@@ -211,7 +211,7 @@ const IC = {
 const liangBubble = (...content) => el('div', {class:'liang-bubble'}, liangSvg(30), el('span', {}, ...content));
 const actions = (...children) => el('div', {class:'actions'}, ...children);
 const stack = (...children) => el('div', {class:'stack'}, ...children);
-const scopedPages = ['own','drawings','team','sent','notices','compliance','feng','quiz','profile','materials','compare','project'];
+const scopedPages = ['own','drawings','team','sent','notices','compliance','feng','quiz','profile','materials','compare','project','whole'];
 const workspaceGrid = (left, right, extra = '') => {
   const scoped = draft.spaces && scopedPages.includes(right.dataset.panel);
   return el('div', {class:'workspace-grid ' + extra + (scoped ? ' scoped-workspace' : '')},
@@ -281,6 +281,7 @@ const roomCondition = () => {
 const activeSpace = (state = draft) => state.spaces?.[state.activeSpace];
 const activeRoomName = (state = draft) => activeSpace(state)?.name || rooms[state.room];
 const namedProjectSpaces = () => draft.spaces?.filter(space => space.name);
+const floorAreaPing = ({w,d}) => Math.round(w * d / 3.3058 * 10) / 10;
 
 function referenceRoom() {
   const space = draft.spaces?.[draft.activeSpace];
@@ -418,7 +419,7 @@ function focusedRoomCosts(space, size = focusedRoomGeometry(space), look = roomL
     return roomCostItems(0, draft.changes, {...draft, roomSizes:new Map([[0,size]]), source:null});
   }
   const adjustments = space.kind === '客廳' ? roomCostAdjustments(0) : new Map();
-  const conditions = {space:space.kind, ping:Math.round(size.w * size.d / 3.3058 * 10) / 10, age:houseAge(),
+  const conditions = {space:space.kind, ping:floorAreaPing(size), age:houseAge(),
     hasSideboard:Boolean(layout.sideboard), hasCurtains};
   return designEstimate(conditions, {...look, rug:layout.rug && look.rug}).items
     .filter(item => item.key !== 'cabinet' || space.kind !== '書房' || !layout.noCabinet)
@@ -579,7 +580,7 @@ function openHandoverPreview(title, content) {
 
 function projectReviewPlan(options) {
   return activeSpace()
-    ? el('div', {class:'plan-stage scoped-review-plan'}, el('div', {class:'stage-pill'}, options.topPill), projectPlanPreview())
+    ? el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill), projectPlanPreview())
     : planStage(options);
 }
 
@@ -620,7 +621,7 @@ function preview({topPill = '', hotspots = false, onSpot = null, activeSpot = 'c
             el('a', {class:'hotspot', href:href('materials'), style:'left:47%;top:80%', 'aria-label':'查看沙發與材質'}),
           ]),
       showQuote && el('div', {class:'stage-quote'},
-        el('small', {}, rooms[draft.room] + '・初步報價（示意）'),
+        el('small', {}, activeRoomName() + '・初步報價（示意）'),
         el('strong', {}, estimate())));
   } else {
     const size = referenceRoom();
@@ -1571,6 +1572,8 @@ function ownPage() {
 // ===== HOME HUB (NW_Work / NW2_Unlocked / NM06_Work) =====
 function projectPage() {
   const locked = !draft.unlocked;
+  const space = activeSpace();
+  const planOnly = space?.room === null;
   const addon = (name, note, page, mobileIcon, paid = false) => {
     const gated = paid && locked;
     return el('a', {href:href(gated ? 'unlock' : page), class:'addon-card' + (gated ? ' locked' : '')},
@@ -1592,7 +1595,7 @@ function projectPage() {
       el('span', {class:'hub-next-hint'},
         '下一步：', el('strong', {}, locked ? '選擇方案，開啟編輯與施工圖' : '點右下「繼續編輯」調整家具，或看施工圖交給團隊'))),
     el('div', {class:'hub-stage'},
-      preview({
+      planOnly ? projectReviewPlan({}) : preview({
         hubTitle:true,
         extraOverlay: el('p', {class:'hub-price'},
           el('small', {}, '初步報價・示意金額'),
@@ -1600,7 +1603,9 @@ function projectPage() {
       }),
       el('div', {class:'hub-title'},
         el('h1', {}, '你家・' + activeRoomName()),
-        draft.view === '實景' ? el('span', {class:'hub-style-label'}, '風格參考照') : el('small', {}, roomArea() + ' 坪'),
+        !planOnly && draft.view === '實景'
+          ? el('span', {class:'hub-style-label'}, '風格參考照')
+          : el('small', {}, (space ? floorAreaPing(spaceSize(space)) : roomArea()) + ' 坪'),
         !locked && pill('已解鎖', 'red')),
       el('div', {class:'hub-rooms'}, draft.spaces
         ? [link('本案平面', 'layout-preview'), projectSpacePicker()]
@@ -1641,7 +1646,7 @@ function profilePage() {
     ['在家工作', answers[0] === 0 ? 40 : 25],
   ];
   return workspaceGrid(
-    planStage({topPill:'測驗完成・' + answered + '／5 關・格局還沒動', marks:draft.changes}),
+    projectReviewPlan({topPill:'測驗完成・' + answered + '／5 關・格局還沒動', marks:draft.changes}),
     workPanel({
       page:'profile', addon:true, eyebrowText:'03 生活測驗・結果',
       body:[
@@ -3023,6 +3028,28 @@ const pages = {
   project: projectPage,
 
   whole: () => {
+    if (draft.spaces) {
+      const costs = projectCostItems();
+      return workspaceGrid(
+        projectReviewPlan({topPill:activeRoomName() + '・本案平面'}),
+        workPanel({page:'whole', addon:true, eyebrowText:'02 本案空間', titleText:'本案空間清單',
+          body:[
+            el('div', {class:'stack'}, draft.spaces.map((space, index) => {
+              if (!space.name) return null;
+              const size = focusedRoomGeometry(space);
+              return el('button', {type:'button', class:'whole-room-row', 'aria-pressed':String(index === draft.activeSpace),
+                onclick:refresh(() => { draft.activeSpace = index; useSelectedSpace(); })},
+                el('b', {}, space.name), el('small', {}, dimensionLabel(size)),
+                el('span', {}, estimateRange(focusedRoomCosts(space, size))));
+            })),
+            costs.length > 0 && costDetails('查看本案工項明細', costs),
+            el('div', {class:'whole-total-box'},
+              el('small', {}, '本案已估價空間・示意總額'), el('strong', {}, estimateRange(costs))),
+          ],
+          footer:[link('回家具與材質', 'materials', 'button secondary'),
+            draft.unlocked ? link('繼續編輯', 'edit', 'button primary') : link('解鎖精修與施工', 'unlock', 'button premium-action')],
+        }));
+    }
     const {byRoom:costsByRoom, wholeHome} = homeCosts();
     const next = (draft.room + 1) % rooms.length;
     return workspaceGrid(
@@ -3052,12 +3079,30 @@ const pages = {
   },
 
   materials: () => {
-    const isLiving = draft.room === 0;
+    const space = activeSpace();
+    const name = activeRoomName();
+    if (space && space.kind !== '客廳') {
+      const costs = focusedRoomCosts(space);
+      return workspaceGrid(
+        space.room === null ? projectReviewPlan({topPill:name + '・本案平面'}) : preview({showQuote:true}),
+        workPanel({page:'materials', addon:true, eyebrowText:'家具與材質', titleText:name + '用到的',
+          headerRight:projectSpacePicker(),
+          body:[costs.length ? [
+            el('p', {}, name + '・家具與材料示例'),
+            el('ul', {class:'rows scoped-materials-list'}, costs.map(item =>
+              el('li', {}, el('span', {}, el('strong', {}, item.name), el('small', {}, item.basis))))),
+            el('p', {class:'muted'}, '目前' + name + '初步報價（示意）：', el('strong', {class:'price'}, estimateRange(costs))),
+          ] : liangBubble('這個空間的家具、材料與估價待補。')],
+          footer:[link('看本案空間清單', 'whole', 'button secondary'),
+            link('看初步報價', 'result', 'button primary')],
+        }));
+    }
+    const isLiving = (space?.kind ?? roomKind()) === '客廳';
     const activeItem = livingFurniture.find(x => x.key === draft.libItem) ?? livingFurniture[0];
     const changed = isLiving ? itemChanged(activeItem.key) : changedRoom();
     const specRows = isLiving
       ? [
-          ['淺橡木地板', roomArea(0) + ' 坪', catalogue.FLOORS[0].n + '（示意）'],
+          ['淺橡木地板', (space ? floorAreaPing(spaceSize(space)) : roomArea(0)) + ' 坪', catalogue.FLOORS[0].n + '（示意）'],
           ['橡木牆板', '3.2 × 2.8 米', '木作飾面（示意）'],
           ['橡木懸浮櫃', '2.6 米', '系統木作（示意）'],
           ['嵌燈', '8 盞', '3000K 防眩（示意）'],
@@ -3084,7 +3129,7 @@ const pages = {
       }),
       workPanel({
         page:'materials', addon:true, eyebrowText:'素材行情資料庫',
-        titleText: isLiving ? (activeItem.label + '的規格示例') : (rooms[draft.room] + '用到的'),
+        titleText:isLiving ? activeItem.label + '的規格示例' : name + '用到的', headerRight:projectSpacePicker(),
         body:[
           isLiving && el('div', {class:'segmented', role:'group', 'aria-label':'選擇客廳家具'},
             livingFurniture.map(f => button(f.label, refresh(() => { draft.libItem = f.key; }), draft.libItem === f.key, 'seg-btn'))),
@@ -3118,20 +3163,27 @@ const pages = {
                 if (changedRoom()) draft.changedRooms.delete(draft.room);
                 else draft.changedRooms.add(draft.room);
               }), changedRoom())),
-          el('b', {style:'font-size:13px'}, rooms[draft.room] + '・家具與材料示例'),
+          el('b', {style:'font-size:13px'}, name + '・家具與材料示例'),
           el('div', {class:'spec-table'}, specRows.map(([n, qty, spec]) =>
             el('div', {class:'spec-row'}, el('b', {}, n), el('span', {}, qty), el('span', {}, spec)))),
-          el('p', {class:'muted', style:'font-size:12px'}, '目前' + rooms[draft.room] + '初步報價（示意）：', el('strong', {class:'price', style:'font-size:15px'}, estimate())),
+          el('p', {class:'muted', style:'font-size:12px'}, '目前' + name + '初步報價（示意）：', el('strong', {class:'price', style:'font-size:15px'}, estimate())),
         ],
         footer:[
-          link('看整戶清單', 'whole', 'button secondary'),
+          link(space ? '看本案空間清單' : '看整戶清單', 'whole', 'button secondary'),
           link('換好了，更新報價', 'result', 'button primary'),
         ],
       }));
   },
 
   compare: () => {
-    const room = rooms[draft.room];
+    const room = activeRoomName();
+    if (activeSpace()?.room === null) {
+      return workspaceGrid(projectReviewPlan({topPill:room + '・本案平面'}),
+        workPanel({page:'compare', addon:true, eyebrowText:'02 從毛胚到完成', titleText:'從毛胚到完成',
+          headerRight:projectSpacePicker(),
+          body:[liangBubble(room + '目前沒有施工階段參考照。')],
+          footer:[link('回這個家', 'project', 'button secondary')]}));
+    }
     const stageIdx = draft.comparisonStage;
     const notice = el('small', {role:'status'});
     const stagePhoto = index => draft.room === 0 && index === stages.length - 1
@@ -3148,7 +3200,7 @@ const pages = {
       cmp.stage,
       workPanel({
         page:'compare', addon:true, eyebrowText:'02 從毛胚到完成', titleText:'從毛胚到完成',
-        body:[
+        headerRight:projectSpacePicker(), body:[
           liangBubble(room + '・施工階段示意。拖曳圖片上的把手，或點選施工階段。'),
           el('ol', {class:'stage-steps', role:'group', 'aria-label':'施工階段'}, stages.map((name, i) =>
             el('li', {}, el('button', {type:'button', class:'stage-step-btn', 'aria-pressed':String(i === stageIdx), onclick:event => {
@@ -3217,7 +3269,7 @@ const pages = {
     const answered = draft.quizAnswers[step] != null;
     const info = quizRoomMap[step];
     return workspaceGrid(
-      planStage({topPill:'生活測驗・第 ' + (step + 1) + ' 關／5・這一題跟' + info.hint + '有關', highlightRoom:info.room, marks:draft.changes}),
+      projectReviewPlan({topPill:'生活測驗・第 ' + (step + 1) + ' 關／5・這一題跟' + info.hint + '有關', highlightRoom:info.room, marks:draft.changes}),
       workPanel({
         page:'quiz', addon:true, eyebrowText:'03 生活測驗',
         body:[
@@ -3431,7 +3483,8 @@ const pages = {
           : [el('button', {type:'button', class:'primary', ...(draft.teams.size ? {} : {disabled:''}), onclick:() => {
               draft.sentTeams = [...draft.teams].sort();
               draft.sentSnapshot = {
-                teams: [...draft.sentTeams], room: draft.spaces?.[draft.activeSpace]?.name ?? rooms[draft.room], estimate: estimate(),
+                teams: [...draft.sentTeams], room: activeRoomName(), estimate: estimate(),
+                style: looks[draft.style], drawingCount: drawingSheets().length,
                 wholeEstimate: estimateRange(projectCostItems()),
                 layoutVersion: draft.layoutVersion, photo: projectPhoto(),
               };
@@ -3496,7 +3549,7 @@ const pages = {
   notices: () => {
     const snap = draft.sent ? draft.sentSnapshot : null;
     const ver = snap ? snap.layoutVersion : draft.layoutVersion;
-    const estText = snap ? snap.estimate : price(sumCosts(roomCostItems(0)));
+    const estText = snap?.estimate ?? estimate();
     const drifted = Boolean(snap && draft.layoutVersion !== snap.layoutVersion);
     const openLabel = drifted ? '打開看（目前第 ' + draft.layoutVersion + ' 版）' : '打開看（第 ' + ver + ' 版）';
     const drawLabel = drifted ? '看施工圖（目前第 ' + draft.layoutVersion + ' 版）' : '看施工圖（第 ' + ver + ' 版）';
@@ -3504,8 +3557,8 @@ const pages = {
       ? ['團隊回覆時', teams[snap.teams[0]][0] + ' 想約你丈量', '對應第 ' + ver + ' 版交接包，提了兩個現場丈量時段。（最多只會有 3 組團隊聯絡你）', '選時段', 'slot']
       : ['團隊回覆時', '送出後團隊會從這裡約丈量', '目前尚未送出交接包；送出後，你選的團隊會在此提現場丈量時段。', '去選團隊', 'team'];
     const notes = [
-      ['生成完成時', '範例設計預覽已就緒', '第 ' + ver + ' 版・' + (snap?.room ?? '客廳') + '・' + looks[draft.style] + '，初步報價 ' + estText + '。', openLabel, 'result'],
-      ['圖面通知範例', '可查看 ' + drawingSheets().length + ' 張示意施工圖', '圖面為目前房間的示意配置，尚未覆核。', drawLabel, 'drawings'],
+      ['生成完成時', '範例設計預覽已就緒', '第 ' + ver + ' 版・' + (snap?.room ?? activeRoomName()) + '・' + (snap?.style ?? looks[draft.style]) + '，初步報價 ' + estText + '。', openLabel, 'result'],
+      ['圖面通知範例', '可查看 ' + (snap?.drawingCount ?? drawingSheets().length) + ' 張示意施工圖', '圖面為目前房間的示意配置，尚未覆核。', drawLabel, 'drawings'],
       thirdCard,
     ];
     return el('div', {class:'line-wrap'},
