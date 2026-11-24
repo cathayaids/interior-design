@@ -378,7 +378,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     setLighting(time, on) { lightTime = time; lightsOn = on; paintLight(); },
     zoomBy(delta) {
       if (delta) setZoomIndex(zoomIndex + delta);
-      return { index: zoomIndex, atMin: zoomIndex === 0, atMax: zoomIndex === zoomSteps.length - 1 };
+      return { index: zoomIndex, factor: zoomSteps[zoomIndex], atMin: zoomIndex === 0, atMax: zoomIndex === zoomSteps.length - 1 };
     },
     resetZoom() { setZoomIndex(DEFAULT_ZOOM_INDEX); },
     setView(v) { current = v; flyTo(viewPos(v), 520); },
