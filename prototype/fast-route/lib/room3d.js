@@ -183,6 +183,8 @@ function createEditor(ctx) {
   const forget = (root) => root.traverse((o) => { if (o.geometry && owned.delete(o.geometry)) o.geometry.dispose(); });
 
   let selected = null, selection = null, drag = null, press = null, hoverQueued = false, flashTimer = null;
+  // what the page asked for last: re-applied when the scene is (re)built, so a call made before the room is ready is not lost
+  let wanted = null, lastPreview = null;
   const slots = {};          // 'drag' | 'flash' | 'preview:<n>' → {keys, group, tone}
   const ray = new T.Raycaster(), ndc = new T.Vector2();
 
@@ -198,6 +200,17 @@ function createEditor(ctx) {
     try { return validate(cmd) ?? { ok: false, reason: '', warnings: [] }; } catch (error) { return { ok: false, reason: String(error?.message ?? error), warnings: [] }; }
   };
   const stop = (event) => { event.stopImmediatePropagation(); event.preventDefault(); };
+  // The page usually re-renders inside these callbacks and may detach and re-attach the stage, which drops keyboard
+  // focus to <body>. Take it back (only from <body>, so a deliberate focus move by the page wins) so R / Delete /
+  // arrows keep working right after a click or an edit.
+  const tell = (callback, ...args) => {
+    const had = document.activeElement === canvas;
+    callback?.(...args);
+    if (!had) return;
+    const back = () => { if (canvas.isConnected && (document.activeElement === document.body || !document.activeElement)) canvas.focus({ preventScroll: true }); };
+    back();
+    requestAnimationFrame(back);
+  };
 
   /* ----- picking ----- */
   const aim = (event) => {
@@ -245,12 +258,13 @@ function createEditor(ctx) {
   };
   const setSelected = (k, user = false) => {
     k = k ? ownerOf(k, geo().layout) : null;
+    wanted = k;
     if (k && !pickable(k)) k = null;
     if (k === selected) return;
     selected = k;
     refreshSelection();
     scheduler.request();
-    if (user) onSelect?.(k);
+    if (user) tell(onSelect, k);
   };
 
   /* ----- ghosts ----- */
@@ -313,9 +327,9 @@ function createEditor(ctx) {
   /* ----- commands ----- */
   const send = (cmd) => {
     const result = check(cmd);
-    if (!result.ok) { onReject?.(cmd, result); flash(cmd, result); return result; }
+    if (!result.ok) { tell(onReject, cmd, result); flash(cmd, result); return result; }
     const final = cmd.op === 'move' && result.clamped ? { ...cmd, x: cm(result.clamped.x), z: cm(result.clamped.z) } : cmd;
-    onCommand?.(final, result);
+    tell(onCommand, final, result);
     return result;
   };
   const forward = () => {
@@ -458,9 +472,11 @@ function createEditor(ctx) {
 
   /* ----- AI preview: proposed commands as see-through ghosts ----- */
   let previewCount = 0;
-  const clearPreview = () => { for (const name of Object.keys(slots)) if (name.startsWith('preview:')) clearSlot(name); scheduler.request(); };
+  const dropPreview = () => { for (const name of Object.keys(slots)) if (name.startsWith('preview:')) clearSlot(name); scheduler.request(); };
+  const clearPreview = () => { lastPreview = null; dropPreview(); };
   const preview = (commands = [], next = null) => {
-    clearPreview();
+    dropPreview();
+    lastPreview = { commands, next };
     const now = items(), virtual = { ...now };
     const shown = [], skipped = [];
     const draw = (poses, tone, framed = true) => { showGhost(`preview:${previewCount++}`, poses, tone, framed); };
@@ -518,14 +534,16 @@ function createEditor(ctx) {
     rebuilt() {
       if (drag) endDrag(false);
       for (const name of Object.keys(slots)) clearSlot(name);
+      if (!selected && wanted && pickable(wanted)) selected = wanted;
       refreshSelection();
+      if (lastPreview) preview(lastPreview.commands, lastPreview.next);
     },
     /** Pieces moved or were taken out: follow them. */
     moved() {
       if (drag && !pickable(drag.key)) endDrag(false);
       const before = selected;
       refreshSelection();
-      if (before && !selected) onSelect?.(null);
+      if (before && !selected) tell(onSelect, null);
     },
     /** Pieces currently drawn as ghosts (drag, refusal flash and AI preview together). */
     ghosts: () => ghostRoot.children.reduce((n, g) => n + g.children.length, 0),
@@ -1071,7 +1089,9 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
     },
     stats: () => ({ ready, size, frames, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio(),
-      rebuilds, layoutUpdates, pieces: room?.pieces?.size ?? 0, selected: editor?.selected() ?? null, ghosts: editor?.ghosts() ?? 0 }),
+      rebuilds, layoutUpdates, pieces: room?.pieces?.size ?? 0, selected: editor?.selected() ?? null, ghosts: editor?.ghosts() ?? 0,
+      // GPU resources alive right now: should stay flat across repeated edits
+      geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),
     dispose() {
       if (disposed) return;
       disposed = true; clearTimeout(standIn);
