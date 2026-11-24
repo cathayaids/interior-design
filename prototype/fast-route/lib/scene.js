@@ -159,6 +159,14 @@ function labelTexture(text, w = 448, h = 112) {
   const t = toTexture(c); t.wrapS = t.wrapT = T.ClampToEdgeWrapping;
   return t;
 }
+/** Diagonal hatch (warm grey on paper), the drawings' mark for 屋主自備. */
+function hatchTexture(size = 128) {
+  const c = canvas(size), x = c.getContext('2d');
+  x.fillStyle = '#e9e3d8'; x.fillRect(0, 0, size, size);
+  x.strokeStyle = '#b8ad9c'; x.lineWidth = size * 0.07;
+  for (let i = -size; i <= size * 2; i += size / 4) { x.beginPath(); x.moveTo(i, size); x.lineTo(i + size, 0); x.stroke(); }
+  return toTexture(c);
+}
 /** Out-of-focus Taipei-ish view: sky, far towers, a tree line. */
 function viewTexture(w = 1024, h = 600) {
   const c = canvas(w, h), x = c.getContext('2d');
@@ -665,11 +673,27 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     if (p.t === 'lamp') return floorLamp(p);
     if (p.t === 'plant') return pottedPlant(p);
     if (p.t === 'sidetable') return sideTable(p);
+    if (p.t === 'armchair') return sofa(group(p.x, 0, p.z), put, { L: p.sx, D: p.sz, seats: 1, mat: sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowB] });
+    if (p.t === 'bookshelf') {
+      // open shelving, back to the wall behind it (-z in its base orientation), a few books per shelf
+      const g = group(p.x, 0, p.z), H = p.h ?? 2.0, n = Math.max(3, Math.round(H / 0.38));
+      for (const sx of [-1, 1]) put(g, new T.BoxGeometry(0.025, H, p.sz), accentWood, [sx * (p.sx / 2 - 0.0125), H / 2, 0]);
+      put(g, new T.BoxGeometry(p.sx, H, 0.012), accentWood, [0, H / 2, -p.sz / 2 + 0.006]);
+      for (let i = 0; i <= n; i++) {
+        const y = 0.06 + i * (H - 0.08) / n;
+        put(g, new T.BoxGeometry(p.sx - 0.05, 0.022, p.sz - 0.015), accentWood, [0, y, 0.004]);
+        if (i < n && i % 2 === 0) books(g, (ge, m, p2, o) => put(g, ge, m, p2, o), -p.sx / 2 + 0.06, y + 0.011, 0, Math.max(3, Math.round(p.sx * 8)), look);
+      }
+      return;
+    }
     const ph = Math.max(0.05, p.h ?? 0.75);
-    add(soft(p.sx, ph, p.sz, Math.min(0.03, ph / 3)), std({ color: p.own ? '#d9d2c6' : '#cbbfae', roughness: 0.85 }), [p.x, ph / 2, p.z]);
+    // the homeowner's own piece is hatched like on the drawings, so it never reads as part of the design
+    const map = p.own ? tex(hatchTexture()) : null;
+    if (map) map.repeat.set(Math.max(1, p.sx / 0.3), Math.max(1, ph / 0.3));
+    add(soft(p.sx, ph, p.sz, Math.min(0.03, ph / 3)), std({ color: p.own ? '#ffffff' : '#cbbfae', map, roughness: 0.9 }), [p.x, ph / 2, p.z]);
     if (p.own || p.label) {
-      const label = new T.Sprite(new T.SpriteMaterial({ map: tex(labelTexture(p.own ? '屋主自備' : p.label)), depthWrite: false, transparent: true }));
-      label.position.set(p.x, ph + 0.16, p.z); label.scale.set(0.56, 0.14, 1); label.renderOrder = 2;
+      const label = new T.Sprite(new T.SpriteMaterial({ map: tex(labelTexture(p.own ? '屋主自備' : p.label)), depthWrite: false, depthTest: false, transparent: true, toneMapped: false }));
+      label.position.set(p.x, ph + 0.2, p.z); label.scale.set(0.72, 0.18, 1); label.renderOrder = 3;   // always readable, even behind a shelf
       scene.add(label);
     }
   });

@@ -82,12 +82,14 @@ test('pieceItems：轉過的家具保留轉角；吊燈、掛畫不能點選；�
   assert.ok(items['own:a'] && items['added:b']);
 });
 
-test('自備家具畫成方塊並掛上「屋主自備」標籤；新增立燈沿用立燈的做法', () => {
+test('自備家具畫成斜線方塊並掛上「屋主自備」標籤；新增的立燈、書櫃、單椅有各自的造型', () => {
   const size = { ...ROOM, space: '客廳' };
   const geometry = roomLayout(size);
   geometry.layout = { ...geometry.layout,
     own: [{ key: 'own:1', t: 'own', x: 1.5, z: 1.2, sx: 0.6, sz: 0.4, h: 0.9, own: true }],
-    added: [{ key: 'added:1', t: 'lamp', x: 1.8, z: -0.4, sx: 0.44, sz: 0.44 }] };
+    added: [{ key: 'added:1', t: 'lamp', x: 1.8, z: -0.4, sx: 0.44, sz: 0.44 },
+      { key: 'added:2', t: 'bookshelf', x: 2.2, z: 1.5, sx: 0.8, sz: 0.35, h: 2.4 },
+      { key: 'added:3', t: 'armchair', x: 0.6, z: 1.4, sx: 0.8, sz: 0.8, h: 0.8 }] };
   const room = buildScene(LOOK, { size, geometry });
   const own = room.pieces.get('own:1');
   const block = own.children.find((o) => o.isMesh);
@@ -97,6 +99,10 @@ test('自備家具畫成方塊並掛上「屋主自備」標籤；新增立燈�
   assert.equal(sprites, 1);
   let light = 0; room.pieces.get('added:1').traverse((o) => { if (o.isPointLight) light++; });
   assert.equal(light, 1);
+  const shelf = new T.Box3().setFromObject(room.pieces.get('added:2')).getSize(new T.Vector3());
+  assert.ok(near(shelf.y, 2.4, 0.02) && near(shelf.x, 0.8, 0.02), `bookshelf ${shelf.x}×${shelf.y}`);
+  const chair = new T.Box3().setFromObject(room.pieces.get('added:3')).getSize(new T.Vector3());
+  assert.ok(near(chair.x, 0.8, 0.1) && near(chair.z, 0.8, 0.1), `armchair ${chair.x}×${chair.z}`);
   room.dispose();
 });
 

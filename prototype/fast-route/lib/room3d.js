@@ -230,13 +230,15 @@ function createEditor(ctx) {
     const over = new T.Mesh(mine(frameGeometry(it.sx, it.sz, 0.026, 0.038)), paperMat);
     for (const m of [under, over]) { m.position.set(it.x, 0.008, it.z); m.renderOrder = 5; group.add(m); }
     over.renderOrder = 6;
-    const box = new T.Box3();
-    pivot.traverse((o) => { if (o.isMesh) box.expandByObject(o); });
+    const box = new T.Box3(), top = new T.Box3();
+    pivot.updateWorldMatrix(true, true);   // a fresh or just-moved pivot has not been drawn yet
+    pivot.traverse((o) => { if (o.isMesh) box.expandByObject(o); if (o.isSprite) top.expandByObject(o); });
     if (!box.isEmpty()) {
       const size = box.getSize(new T.Vector3()), centre = box.getCenter(new T.Vector3());
       const edges = new T.LineSegments(mine(new T.EdgesGeometry(new T.BoxGeometry(size.x + 0.02, size.y + 0.02, size.z + 0.02))), edgeMat);
       edges.position.copy(centre); edges.renderOrder = 4; group.add(edges);
-      if (movable(selected)) { handle.position.set(centre.x, box.max.y + 0.3, centre.z); handle.visible = true; }
+      // the rotate button floats above the piece, and above its tag when it has one
+      if (movable(selected)) { handle.position.set(centre.x, Math.max(box.max.y + 0.3, top.isEmpty() ? 0 : top.max.y + 0.22), centre.z); handle.visible = true; }
     }
     markRoot.add(group);
     selection = group;
@@ -311,7 +313,7 @@ function createEditor(ctx) {
   const send = (cmd) => {
     const result = check(cmd);
     if (!result.ok) { onReject?.(cmd, result); flash(cmd, result); return result; }
-    const final = cmd.op === 'move' && result.clamped ? { ...cmd, x: result.clamped.x, z: result.clamped.z } : cmd;
+    const final = cmd.op === 'move' && result.clamped ? { ...cmd, x: cm(result.clamped.x), z: cm(result.clamped.z) } : cmd;
     onCommand?.(final, result);
     return result;
   };
@@ -523,7 +525,8 @@ function createEditor(ctx) {
       refreshSelection();
       if (before && !selected) onSelect?.(null);
     },
-    ghosts: () => ghostRoot.children.length,
+    /** Pieces currently drawn as ghosts (drag, refusal flash and AI preview together). */
+    ghosts: () => ghostRoot.children.reduce((n, g) => n + g.children.length, 0),
     /** Draw the ghosts and marks over the finished frame. */
     draw() {
       const hasGhosts = ghostRoot.children.length > 0, hasMarks = markRoot.children.length > 0 || handle.visible;
@@ -1056,6 +1059,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
         const pivot = room?.pieces?.get(target);
         if (!pivot?.visible) return null;
         const box = new T.Box3();
+        pivot.updateWorldMatrix(true, true);
         pivot.traverse((o) => { if (o.isMesh) box.expandByObject(o); });
         p = box.getCenter(new T.Vector3());
       } else if (target) p = new T.Vector3(target.x, target.y ?? 0, target.z);
