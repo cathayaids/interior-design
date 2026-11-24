@@ -117,3 +117,28 @@ export function variantSize(space, key, index) {
   if (variant.depth) return { depth: variant.depth };
   return null;
 }
+
+/**
+ * The look after the homeowner's finish and material choices, for the 3D view, drawings and estimate.
+ * Texture names are dropped when a colour or finish replaces them, so the new colour actually shows.
+ */
+export function editedLook(look, edits, space = '客廳') {
+  const out = { ...look };
+  const set = (patch) => { for (const [k, v] of Object.entries(patch)) { if (v === null) delete out[k]; else out[k] = v; } };
+  for (const [key, finish] of Object.entries(FINISHES)) {
+    const option = finish.options.find((o) => o.id === edits?.materials?.[key]);
+    if (option?.look) set(option.look);
+  }
+  const pieces = piecesFor(space);
+  for (const [key, id] of Object.entries(edits?.materials ?? {})) {
+    const info = pieces[key];
+    const m = info?.materials?.find((o) => o.id === id);
+    if (!m || info.legacy && space === '客廳') continue;
+    if (key === 'bed') set({ sofa: m.color, sofaTex: null, ...(m.fabric ? { fabric: m.fabric } : {}) });
+    else if (key === 'chair') set({ chairFabric: m.color });
+    else if (['table', 'dtable', 'desk'].includes(key)) set({ woodAccent: m.color, woodTex: null });
+    else if (key === 'counter') set({ cabinet: m.color, cabinetWood: m.cabinetWood, cabinetTex: null });
+    else if (key === 'vanity') set({ cabinet: m.color, cabinetTex: null });
+  }
+  return out;
+}

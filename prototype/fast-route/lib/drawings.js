@@ -69,21 +69,34 @@ ${topWall}
 ${doorSwing}</g>
 ${text(x1 + t + 6, (openingTop + openingBottom) / 2, openKitchen ? '開口（示意）' : '門（示意）', 'style="font-size:9px"')}${WINDOW.none ? '' : text(wx1 + 6, z0 - t - 4, windowLabel + '（示意）', 'style="font-size:9px"')}</g>`;
 }
+/** Draw `svg` (made for the unturned piece) turned the way the piece is turned. Same sense as three.js rotation.y. */
+const turned = (p, svg) => (p?.turn ? `<g transform="rotate(${+(-p.turn * 180 / Math.PI).toFixed(2)} ${px(p.x)} ${pz(p.z)})">${svg}</g>` : svg);
+/** The piece as it was before turning: footprint swapped back on odd quarter turns. */
+const unturned = (p) => (p?.turn && Math.round(p.turn / (Math.PI / 2)) % 2 ? { ...p, sx: p.sz, sz: p.sx } : p);
+/** Owner's pieces (hatched, 自備) and pieces added in the editor. */
+function extras() {
+  const box = (p) => `<rect x="${px(p.x - p.sx / 2)}" y="${pz(p.z - p.sz / 2)}" width="${(p.sx * S).toFixed(1)}" height="${(p.sz * S).toFixed(1)}" rx="2"/>`;
+  const own = (LAYOUT.own ?? []).map((p) => `<g class="own-piece">${box(p)}<path d="M${px(p.x - p.sx / 2)} ${pz(p.z - p.sz / 2)}L${px(p.x + p.sx / 2)} ${pz(p.z + p.sz / 2)}M${px(p.x + p.sx / 2)} ${pz(p.z - p.sz / 2)}L${px(p.x - p.sx / 2)} ${pz(p.z + p.sz / 2)}"/></g>`).join('');
+  const added = (LAYOUT.added ?? []).map((p) => (p.t === 'lamp' || p.t === 'plant' ? `<circle cx="${px(p.x)}" cy="${pz(p.z)}" r="${(Math.min(p.sx, p.sz) / 2 * S).toFixed(1)}"/>` : box(p))).join('');
+  return own + added;
+}
 function furniture() {
   const r = (L, rx = 4) => `<rect x="${px(L.x - L.sx / 2)}" y="${pz(L.z - L.sz / 2)}" width="${(L.sx * S).toFixed(1)}" height="${(L.sz * S).toFixed(1)}" rx="${Math.min(rx, S / 12)}"/>`;
   const { sofa, table, chair, rug, sideboard, lamp, sidetable, plant, bed, nightA, nightB } = LAYOUT;
   const cab = { x: (CABINET.x0 + CABINET.x1) / 2, z: -ROOM.d / 2 + CABINET.depth / 2, sx: CABINET.x1 - CABINET.x0, sz: CABINET.depth };
   const pr = 0.3 * S;
-  const sofaSVG = () => {
+  const sofaSVG = () => turned(sofa, sofaShape(unturned(sofa)));
+  const sofaShape = (sofa) => {
     const seats = sofa.sz < 1.9 ? 2 : 3, seat = sofa.sz / seats, sx0 = px(sofa.x - sofa.sx / 2 + 0.22);
     const cuts = seats === 3 ? [sofa.z - seat / 2, sofa.z + seat / 2] : [sofa.z];
     return `${r(sofa, 8)}<path d="M${sx0} ${pz(sofa.z - sofa.sz / 2 + 0.17)}v${(sofa.sz - 0.34) * S}${cuts.map((z) => `M${sx0} ${pz(z)}h${(sofa.sx - 0.22) * S}`).join('')}"/>`;
   };
   // 床：床頭板、枕頭、被子反摺線
-  const bedSVG = () => {
+  const bedSVG = () => turned(bed, bedShape(unturned(bed))) + [nightA, nightB].filter(Boolean).map((t) => r(t, 2)).join('');
+  const bedShape = (bed) => {
     const bx = bed.x - bed.sx / 2, n = bed.sz >= 1.3 ? 2 : 1, pw = bed.sz / n - 0.16;
     const pillows = Array.from({ length: n }, (_, i) => r({ x: bx + 0.4, z: bed.z - bed.sz / 2 + (bed.sz / n) * (i + 0.5), sx: 0.4, sz: pw }, 5)).join('');
-    return `${r(bed, 3)}${r({ x: bx + 0.04, z: bed.z, sx: 0.08, sz: bed.sz }, 0)}${pillows}<path d="M${px(bx + 0.78)} ${pz(bed.z - bed.sz / 2)}v${bed.sz * S}M${px(bx + 0.95)} ${pz(bed.z - bed.sz / 2)}v${bed.sz * S}"/>${[nightA, nightB].filter(Boolean).map((t) => r(t, 2)).join('')}`;
+    return `${r(bed, 3)}${r({ x: bx + 0.04, z: bed.z, sx: 0.08, sz: bed.sz }, 0)}${pillows}<path d="M${px(bx + 0.78)} ${pz(bed.z - bed.sz / 2)}v${bed.sz * S}M${px(bx + 0.95)} ${pz(bed.z - bed.sz / 2)}v${bed.sz * S}"/>`;
   };
   // 餐廳、書房、廚房、衛浴的家具與設備
   const FIX = { dtable: 6, dchair: 6, desk: 2, counter: 0, upper: 0, fridge: 2, vanity: 2, toilet: 10, shower: 0 };
@@ -94,23 +107,23 @@ function furniture() {
 ${LAYOUT.noCabinet ? '' : `${r(cab, 0)}<path d="M${px(CABINET.x0)} ${pz(-ROOM.d / 2)}L${px(CABINET.x1)} ${pz(-ROOM.d / 2 + CABINET.depth)}M${px(CABINET.x0 + cab.sx / 3)} ${pz(-ROOM.d / 2)}v${CABINET.depth * S}M${px(CABINET.x0 + (cab.sx * 2) / 3)} ${pz(-ROOM.d / 2)}v${CABINET.depth * S}"/>
 `}${sideboard ? r(sideboard, 1) : ''}${sofa ? sofaSVG() : ''}${bed ? bedSVG() : ''}
 ${table ? `<ellipse cx="${px(table.x)}" cy="${pz(table.z)}" rx="${(table.sx / 2) * S}" ry="${(table.sz / 2) * S}"/>` : ''}
-${chair ? `<g transform="rotate(-20 ${px(chair.x)} ${pz(chair.z)})">${r(chair, 8)}<path d="M${px(chair.x + chair.sx / 2 - 0.2)} ${pz(chair.z - chair.sz / 2 + 0.1)}v${(chair.sz - 0.2) * S}"/></g>` : ''}
+${chair ? `<g transform="rotate(${-20 - (chair.turn ?? 0) * 180 / Math.PI} ${px(chair.x)} ${pz(chair.z)})">${r(unturned(chair), 8)}<path d="M${px(chair.x + unturned(chair).sx / 2 - 0.2)} ${pz(chair.z - unturned(chair).sz / 2 + 0.1)}v${(unturned(chair).sz - 0.2) * S}"/></g>` : ''}
 ${lamp ? `<circle cx="${px(lamp.x)}" cy="${pz(lamp.z)}" r="${0.2 * S}"/>` : ''}
 ${sidetable ? `<circle cx="${px(sidetable.x)}" cy="${pz(sidetable.z)}" r="${0.22 * S}"/>` : ''}
-${plant ? `<circle cx="${px(plant.x)}" cy="${pz(plant.z)}" r="${pr}"/><path d="M${px(plant.x) - pr * 0.7} ${pz(plant.z) - pr * 0.7}l${pr * 1.4} ${pr * 1.4}M${px(plant.x) - pr * 0.7} ${pz(plant.z) + pr * 0.7}l${pr * 1.4} ${-pr * 1.4}"/>` : ''}</g>`;
+${plant ? `<circle cx="${px(plant.x)}" cy="${pz(plant.z)}" r="${pr}"/><path d="M${px(plant.x) - pr * 0.7} ${pz(plant.z) - pr * 0.7}l${pr * 1.4} ${pr * 1.4}M${px(plant.x) - pr * 0.7} ${pz(plant.z) + pr * 0.7}l${pr * 1.4} ${-pr * 1.4}"/>` : ''}${extras()}</g>`;
 }
 const roomDimsSVG = (dm) => dimH(px(-ROOM.w / 2), px(ROOM.w / 2), pz(-ROOM.d / 2) - 34, String(dm.w)) + dimV(pz(-ROOM.d / 2), pz(ROOM.d / 2), px(-ROOM.w / 2) - 34, String(dm.d));
 const legend = (rows, x = W - 234, y = 40) => `<g><rect x="${x}" y="${y}" width="220" height="${rows.length * 22 + 30}" style="fill:#fdfdfb"/>${text(x + 10, y + 18, '圖例', 'style="font-weight:700"')}${rows.map(([sym, label], i) => `<g transform="translate(${x + 22} ${y + 40 + i * 22})">${sym}</g>${text(x + 44, y + 44 + i * 22, label)}`).join('')}</g>`;
 
 /** Compact room plan for comparing placement with the matching 3D geometry. */
-export function roomReferencePlan(size, look, edit = false, labelFurniture = false) {
+export function roomReferencePlan(size, look, edit = false, labelFurniture = false, selected = null) {
   useRoom(size);
   RUG = Boolean(look.rug);
   const w = ROOM.w * S, d = ROOM.d * S;
   const markers = edit ? movableRoomFurniture(LAYOUT).map(([key, label, piece]) => {
-    return `<g class="move-piece" data-piece="${key}" data-x="${piece.x}" data-z="${piece.z}"
-      data-sx="${piece.sx}" data-sz="${piece.sz}" tabindex="0" role="button" aria-label="移動${label}"
-      transform="translate(${px(piece.x)} ${pz(piece.z)})">
+    return `<g class="move-piece${key === selected ? ' selected' : ''}" data-piece="${key}" data-x="${piece.x}" data-z="${piece.z}"
+      data-sx="${piece.sx}" data-sz="${piece.sz}" data-turn="${piece.turn ?? 0}" tabindex="0" role="button" aria-label="移動${esc(label)}"
+      ${key === selected ? 'aria-pressed="true"' : 'aria-pressed="false"'} transform="translate(${px(piece.x)} ${pz(piece.z)})">
       <rect width="${piece.sx * S}" height="${piece.sz * S}" x="${-piece.sx * S / 2}" y="${-piece.sz * S / 2}"/>
       <text y="4" text-anchor="middle">${label}</text></g>`;
   }).join('') : '';
@@ -134,7 +147,9 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
       .room-reference-plan :is(.dash,.dash rect){fill:none;stroke-dasharray:5 4}
       .room-reference-plan .move-piece rect{fill:#6f7f6833;stroke:#6f7f68}
       .room-reference-plan .move-piece text{fill:#33433a;paint-order:stroke;stroke:#f2e8d9;stroke-width:3;pointer-events:none}
-      .room-reference-plan .move-piece:focus rect{stroke:#a04937;stroke-width:3}
+      .room-reference-plan .move-piece:focus rect,.room-reference-plan .move-piece.selected rect{stroke:#a04937;stroke-width:3}
+      .room-reference-plan .move-piece.selected rect{fill:#a0493722}
+      .room-reference-plan .own-piece rect{fill:#e9eef2}
       .room-reference-plan .plan-furniture-label{font-size:10px;paint-order:stroke;stroke:#f2e8d9;stroke-width:3px}
     </style>
     ${shell()}${furniture()}${roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}
@@ -209,7 +224,9 @@ function planSheet(meta, dm, openKitchen = OPEN_KITCHEN) {
     ...(bed ? [[bed.sz >= 1.3 ? '雙人床 150×200' : '單人床 105×200', bed.x + 0.35, bed.z]] : sofa ? [[sofa.sz < 1.9 ? '雙人沙發' : '三人沙發', sofa.x + 0.12, sofa.z - sofa.sz / 2 + 0.3]] : anchor ? [[MAIN[anchor.t], anchor.x, anchor.z]] : []),
     ...Object.keys(OTHER).filter((t) => fx.some((f) => f.t === t)).map((t) => { const f = fx.find((x) => x.t === t); return [OTHER[t], f.x, f.t === 'upper' ? f.z + f.sz / 2 - 0.2 : f.z]; }),
     ...(fx.some((f) => f.t === 'dchair') ? [[k === '餐廳' ? `餐椅 ×${fx.filter((f) => f.t === 'dchair').length}` : '工作椅', fx.find((f) => f.t === 'dchair').x, fx.find((f) => f.t === 'dchair').z]] : []),
-    ...(chair ? [[k === '書房' ? '閱讀椅' : '單椅', chair.x, chair.z]] : [])];
+    ...(chair ? [[k === '書房' ? '閱讀椅' : '單椅', chair.x, chair.z]] : []),
+    ...(LAYOUT.own ?? []).map((p) => [`屋主自備 ${Math.round(p.sx * 100)}×${Math.round(p.sz * 100)}（不計入報價）`, p.x, p.z]),
+    ...(LAYOUT.added ?? []).map((p) => [`${p.label}（加的・示意）`, p.x, p.z])];
   const tags = named.map(([label, x, z], i) => [String(i + 1), label, x, z]);
   const main = sofa ?? bed ?? anchor;
   return sheet({ ...meta, no: 'A-01', title: '平面配置圖' }, shell(openKitchen) + furniture() + roomDimsSVG(dm)
