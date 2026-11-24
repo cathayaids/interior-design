@@ -6,8 +6,7 @@
 //   2. 設定 EDIT_AI_LIVE=1；
 //   3. 前端以 ?ai=live 開啟編輯頁（否則一律用本機 mock）。
 // 少任何一項都回 503，前端退回本機 mock，畫面標「AI 示意模式」。
-import Anthropic from '@anthropic-ai/sdk';
-import OpenAI from 'openai';
+// The SDKs load only when a model is actually called, so the off / no-key paths need no dependencies.
 
 export const config = { maxDuration: 30 };
 
@@ -40,6 +39,7 @@ const clean = (body) => ({
 });
 
 async function viaOpenAI(text, room) {
+  const { default: OpenAI } = await import('openai');
   const response = await new OpenAI().responses.create({
     model: process.env.OPENAI_MODEL || 'gpt-5.5', store: false,
     input: [{ role: 'user', content: [{ type: 'input_text', text: `${EDIT_PROMPT}\n房間摘要：${JSON.stringify(room)}\n屋主說：${text}` }] }],
@@ -49,6 +49,7 @@ async function viaOpenAI(text, room) {
 }
 
 async function viaClaude(text, room) {
+  const { default: Anthropic } = await import('@anthropic-ai/sdk');
   const message = await new Anthropic().messages.create({
     model: 'claude-opus-5-5', max_tokens: 4000,
     output_config: { format: { type: 'json_schema', schema: EDIT_SCHEMA } },
@@ -73,8 +74,8 @@ export default async function handler(req, res) {
     if (!body || !Array.isArray(body.commands)) return send(res, 502, { error: 'failed' });
     return send(res, 200, clean(body));
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError || error instanceof OpenAI.AuthenticationError) return send(res, 503, { error: 'nokey' });
-    if (error instanceof Anthropic.RateLimitError || error instanceof OpenAI.RateLimitError) return send(res, 429, { error: 'busy' });
+    if (error?.status === 401 || error?.status === 403) return send(res, 503, { error: 'nokey' });
+    if (error?.status === 429) return send(res, 429, { error: 'busy' });
     console.error('edit-room', error?.name);
     return send(res, 502, { error: 'failed' });
   }
