@@ -169,8 +169,8 @@ function createEditor(ctx) {
   const key = new T.DirectionalLight('#ffffff', 1.1); key.position.set(2, 5, 3); ghosts.add(key);
   marks.add(markRoot);
   const depthOnly = new T.MeshBasicMaterial({ colorWrite: false });
-  const ghostMat = Object.fromEntries(Object.entries(TONE).map(([k, c]) => [k,
-    new T.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.32, transparent: true, opacity: 0.5, depthWrite: false })]));
+  const ghostMat = Object.fromEntries(Object.entries(TONE).flatMap(([k, c]) => [[k, 0.5], [`${k}-faint`, 0.22]].map(([name, opacity]) => [name,
+    new T.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.32, transparent: true, opacity, depthWrite: false })])));
   const flat = (color, opacity) => new T.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false, side: T.DoubleSide, toneMapped: false });
   const inkMat = flat(INK, 0.55), paperMat = flat(PAPER, 0.96);
   const toneMat = Object.fromEntries(Object.entries(TONE).map(([k, c]) => [k, flat(c, 0.95)]));
@@ -273,26 +273,27 @@ function createEditor(ctx) {
     for (const f of s.frames) { forget(f); f.removeFromParent(); }
     delete slots[name];
   };
-  /** Draw ghosts for poses [{key, x, z, turn, item?}] in one tone; the first pose also gets a floor frame in that tone. */
-  const showGhost = (name, poses, tone) => {
+  /** Draw ghosts for poses [{key, x, z, turn, item?}] in one tone; the first pose also gets a floor frame unless `framed` is false. */
+  const showGhost = (name, poses, tone, framed = true) => {
     if (!poses?.length) { clearSlot(name); return; }
     const sig = poses.map((p) => p.key).join(',');
     let s = slots[name];
     if (!s || s.sig !== sig) {
       clearSlot(name);
       const group = new T.Group();
-      const parts = poses.map((p) => { const pivot = pivotOf(p.key); const g = pivot ? ghostOf(pivot, tone) : blockGhost(p.item ?? items()[p.key] ?? { sx: 0.5, sz: 0.5 }, tone); group.add(g); return g; });
+      const look = framed ? tone : `${tone}-faint`;   // pieces that only follow are drawn fainter
+      const parts = poses.map((p) => { const pivot = pivotOf(p.key); const g = pivot ? ghostOf(pivot, look) : blockGhost(p.item ?? items()[p.key] ?? { sx: 0.5, sz: 0.5 }, look); group.add(g); return g; });
       ghostRoot.add(group);
       s = slots[name] = { sig, group, parts, frames: [], tone };
     }
     if (s.tone !== tone) {
-      s.group.traverse((o) => { if (o.isMesh) o.material = ghostMat[tone]; });
+      s.group.traverse((o) => { if (o.isMesh) o.material = ghostMat[framed ? tone : `${tone}-faint`]; });
       s.tone = tone;
     }
     poses.forEach((p, i) => { s.parts[i].position.set(p.x, 0, p.z); s.parts[i].rotation.y = p.turn ?? 0; });
     for (const f of s.frames) { forget(f); f.removeFromParent(); }
     const lead = poses[0], it = lead.item ?? items()[lead.key];
-    if (it) {
+    if (it && framed) {
       const odd = (quarter(lead.turn ?? 0) - quarter(it.turn ?? 0) + 4) % 2 === 1;
       const frame = new T.Mesh(mine(frameGeometry(odd ? it.sz : it.sx, odd ? it.sx : it.sz, 0.03, 0.03)), toneMat[tone]);
       frame.position.set(lead.x, 0.01, lead.z); frame.renderOrder = 6;
@@ -462,7 +463,7 @@ function createEditor(ctx) {
     clearPreview();
     const now = items(), virtual = { ...now };
     const shown = [], skipped = [];
-    const draw = (poses, tone) => { showGhost(`preview:${previewCount++}`, poses, tone); };
+    const draw = (poses, tone, framed = true) => { showGhost(`preview:${previewCount++}`, poses, tone, framed); };
     // With the geometry after the edits, every piece that changes is drawn exactly where roomLayout puts it.
     const after = next ? pieceItems(next) : null;
     const toneOf = {};
@@ -498,7 +499,8 @@ function createEditor(ctx) {
         if (it.hanging || it.wall) continue;
         const was = now[k];
         if (was && samePose(was, it) && shapeOf(was) === shapeOf(it)) continue;
-        draw([{ key: pivotOf(k) && (!was || shapeOf(was) === shapeOf(it)) ? k : `preview-new:${k}`, x: it.x, z: it.z, turn: it.turn ?? 0, item: it }], toneFor(k));
+        // pieces that only follow (bedside tables, rug, chairs) get a ghost but no frame, so the proposal stays readable
+        draw([{ key: pivotOf(k) && (!was || shapeOf(was) === shapeOf(it)) ? k : `preview-new:${k}`, x: it.x, z: it.z, turn: it.turn ?? 0, item: it }], toneFor(k), !was || k in toneOf);
       }
       for (const [k, it] of Object.entries(now)) if (!after[k] && !it.hanging && !it.wall) draw([{ key: k, x: it.x, z: it.z, turn: it.turn ?? 0 }], 'remove');
     }
