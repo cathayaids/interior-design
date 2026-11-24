@@ -131,7 +131,7 @@ const newDraft = () => ({
   idea: '', referenceRound:0, referenceVotes:new Map(), referenceSeen:new Set(), planCycle:'month', planTier:1, planReturn:'result',
   tuneMessage: '', photos: [], supplementalPhotos: [], source: null, pendingSource: null, mepFile: '',
   houseAge: null, windowType: '落地窗', scan: {len:562, wid:471, ceil:285, beam:242},
-  appliedLayout: false, changes: [], layoutVersion: 1, removed: new Set(), positions:{}, editMode:'plan', own: [],
+  appliedLayout: false, changes: [], layoutVersion: 1, removed: new Set(), positions:{}, editMode:'3d', own: [],
   edits: null, history: [], future: [], confirmReset: false, aiPlan: null,
   ownDraft: {w:68, d:72, h:76, link:'', photo:''},
   editItem: 'chair', editTab: '換一款', editMessage: '', addOpen: false,
@@ -1379,12 +1379,93 @@ function arrangementStage(selected = draft.editItem) {
   return el('div', {class:'arrangement-stage'}, plan, status);
 }
 
-/** Live 3D of the room being edited. Re-mounted on each change; the 3D teammate's editable API plugs in here. */
+/**
+ * Editable 3D of the room being edited. The scene stays mounted while the panel re-renders: after each command the
+ * page calls setLayout() (only moved pieces change); a different look or another room remounts it.
+ * Drag, turn (R) and remove (Delete) in 3D send the same EditCommands as the panel, through validate().
+ */
+let editScene = null;
+function disposeEditScene() {
+  editScene?.api?.dispose();
+  editScene = null;
+}
+function aiPreviewGeometry(room) {
+  let edits = room.edits;
+  for (const item of draft.aiPlan?.items ?? []) if (item.pick && item.ok) edits = applyEdit(edits, item.cmd, {...room, edits});
+  return roomLayout({...room, edits});
+}
+function syncEditScene(room) {
+  const api = editScene?.api;
+  if (!api) return;
+  api.setLayout(roomLayout(room));
+  api.select(draft.editItem);
+  if (draft.aiPlan) api.preview(draft.aiPlan.items.filter(item => item.pick).map(item => item.cmd), aiPreviewGeometry(room));
+  else api.clearPreview();
+}
 function editModelStage(room, look) {
+  const key = projectId + ':' + (draft.activeSpace ?? '-');
+  const lookKey = JSON.stringify(look) + '|' + room.w + 'x' + room.d + 'x' + room.h;
+  if (editScene && editScene.key === key && editScene.lookKey === lookKey) {
+    editScene.room = room;
+    queueMicrotask(() => syncEditScene(room));
+    return editScene.container;
+  }
+  disposeEditScene();
   const container = el('div', {class:'edit-3d model', role:'group', 'aria-label':'3D 編輯畫面'});
-  const {controls, restart} = modelControls(container, room, look);
-  container.append(controls);
-  queueMicrotask(() => { if (container.isConnected) restart(); });
+  const notice = el('small', {role:'status', class:'edit-3d-notice'}, '載入 3D');
+  const zoomOut = el('button', {type:'button','aria-label':'縮小 3D'}, '−');
+  const zoomIn = el('button', {type:'button','aria-label':'放大 3D'}, '＋');
+  container.append(el('div', {class:'model-controls'}, notice, zoomOut, zoomIn));
+  const own = editScene = {key, lookKey, container, room, api:null};
+  const fallBack = () => {
+    if (editScene !== own) return;
+    disposeEditScene();
+    draft.editMode = 'plan';
+    draft.editMessage = '這台裝置無法顯示 3D，改用平面編輯；修改一樣會同步到 3D、施工圖與報價。';
+    if (location.hash.startsWith('#edit')) render(false);
+  };
+  queueMicrotask(async () => {
+    try {
+      const {mountRoom3D} = await loadModel();
+      if (editScene !== own || !container.isConnected) return;
+      own.api = mountRoom3D(container, look, 'A', room, fallBack, draft.zoomIndex, {
+        mode:'orbit', editable:true,
+        validate:cmd => validateEdit(editScene?.room ?? room, cmd),
+        onCommand:cmd => {
+          const result = runCommand(cmd);
+          draft.editMessage = result.message;
+          if (result.ok && cmd.target) draft.editItem = cmd.target;
+          render(false);
+        },
+        onSelect:selected => {
+          if (!selected || selected === draft.editItem) return;
+          draft.editItem = selected;
+          draft.editMessage = '';
+          render(false);
+        },
+        onReject:(cmd, result) => {
+          notice.textContent = result.reason;
+          draft.editMessage = result.reason;
+          render(false);
+        },
+      });
+      const zoom = delta => {
+        const {index, atMin, atMax} = own.api.zoomBy(delta);
+        draft.zoomIndex = index;
+        zoomOut.disabled = atMin;
+        zoomIn.disabled = atMax;
+      };
+      zoomOut.onclick = () => zoom(-1);
+      zoomIn.onclick = () => zoom(1);
+      zoom(0);
+      notice.textContent = '點家具選取、拖曳移動；R 旋轉、Delete 拿掉';
+      // Read-only hook for the end-to-end test (where a piece is on screen, render counters).
+      window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected()};
+      syncEditScene(own.room);
+    } catch {
+      fallBack();
+    }
+  });
   return container;
 }
 
@@ -1428,7 +1509,10 @@ function aiPanel() {
     el('ul', {class:'rows'}, plan.items.map((item, index) => el('li', {},
       el('label', {class:'ai-pick'},
         el('input', {type:'checkbox', ...(item.pick ? {checked:''} : {}), ...(item.ok ? {} : {disabled:''}),
-          onchange:event => { draft.aiPlan.items[index].pick = event.target.checked; }}),
+          onchange:event => {
+            draft.aiPlan.items[index].pick = event.target.checked;
+            if (editScene?.api) syncEditScene(editScene.room);
+          }}),
         el('span', {}, item.label, !item.ok && el('small', {class:'ai-blocked'}, '不能套用：' + item.reason),
           item.ok && item.warnings.length > 0 && el('small', {}, item.warnings.join(' '))))))),
     plan.unknown.length > 0 && el('div', {class:'ai-unknown'}, el('small', {}, '聽不懂的部分：'),
@@ -1478,8 +1562,8 @@ function editPage() {
   };
 
   /* ---- stage: plan (default), 3D, or the reference photo in the living room ---- */
-  const views = [['plan','平面'], ['3d','3D'], ...(living ? [['photo','照片']] : [])];
-  if (!views.some(([key]) => key === draft.editMode)) draft.editMode = 'plan';
+  const views = [['3d','3D'], ['plan','平面'], ...(living ? [['photo','照片']] : [])];
+  if (!views.some(([key]) => key === draft.editMode)) draft.editMode = '3d';
   const spot = (entry, left, top, tagLeft = false) => el('button', {
     type:'button', class:'edit-spot' + (tagLeft ? ' tag-left' : ''), 'aria-label':'選' + entry.label,
     'aria-pressed':String(draft.editItem === entry.key), style:`left:${left};top:${top}`,
@@ -1816,7 +1900,6 @@ function ownPage() {
           piece.sketch = '';
           const mine = roomEdits(space).own.at(-1);
           draft.editItem = 'own:' + mine.id;
-          draft.editMode = 'plan';
           draft.editMessage = '你的家具放進來了（平面、3D、施工圖都看得到，標「屋主自備」，不計入報價）。 ' + result.message;
           go('edit');
         }},
@@ -4263,6 +4346,7 @@ function render(focus = true) {
   scene?.dispose();
   scene = undefined;
   const [route, query] = location.hash.slice(1).split('?');
+  if (route !== 'edit' || !editScene?.container.isConnected && editScene?.api) disposeEditScene();
   const params = new URLSearchParams(query);
   const id = params.get('project');
   if (projects.has(id)) projectId = id;
@@ -4306,6 +4390,7 @@ function render(focus = true) {
   lastProjectId = projectId;
   updateNavigation(page);
   const layout = pages[page](projects.has(id));
+  if (editScene && (page !== 'edit' || draft.editMode !== '3d' || !layout.contains(editScene.container))) disposeEditScene();
   if (project.isExample && !standalone.includes(page)) {
     screen.replaceChildren(el('aside', {class:'example-banner'},
       el('strong', {}, '範例的家 · 示意'), el('a', {href:'#entry'}, '回首頁')), layout);

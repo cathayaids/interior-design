@@ -333,6 +333,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('編輯辦公室');
     await picker.selectOption(bedroom);
     await title('編輯房間');
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
     const bed = button('移動床');
     const originalX = await bed.getAttribute('data-x');
     const originalZ = Number(await bed.getAttribute('data-z'));
@@ -386,6 +387,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('‹ 平面配置').click();
     await main.getByRole('group',{name:'本案平面'}).getByRole('button',{name:/辦公室/}).click();
     await link('編輯空間').click();
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
     const desk = button('移動書桌');
     const originalDesk = Number(await desk.getAttribute('data-x'));
     await desk.press('ArrowRight');
@@ -1144,6 +1146,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('開始編輯').click();
     await title('編輯房間');
     assert.doesNotMatch(await main.innerText(), /客廳示意|示意圖不會更新/);
+    // 3D 是預設的編輯畫面：在 3D 裡拖床，放開後平面、報價一起更新；只移動群組，不重建場景
+    await main.locator('.edit-3d canvas').waitFor({timeout:30000});
+    await page.waitForFunction(() => window.roomEditor3D?.locate('bed'), null, {timeout:30000});
+    const before3D = await page.evaluate(() => window.roomEditor3D.stats());
+    const at = await page.evaluate(() => window.roomEditor3D.locate('bed'));
+    if (mobile) {   // 手機：先點一下選取，再單指拖曳
+      await page.touchscreen.tap(at.x, at.y);
+      await page.waitForFunction(() => window.roomEditor3D.selected() === 'bed');
+    }
+    await drag(at.x, at.y, mobile ? 30 : 60, 0);
+    await main.locator('.edit-message').filter({hasText:/床已移動|放不下|重疊|門口|邊界/}).waitFor();
+    const after3D = await page.evaluate(() => window.roomEditor3D.stats());
+    assert.equal(after3D.rebuilds, before3D.rebuilds, '在 3D 裡移動不重建場景');
+    if (await main.locator('.edit-message').filter({hasText:/床已移動/}).count()) {
+      assert.ok(after3D.layoutUpdates > before3D.layoutUpdates, '移動後 3D 用 setLayout 更新');
+      await button('復原上一步').click();
+    }
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
     const furniture = main.getByRole('group', {name:'家具'});
     const pickPiece = name => furniture.getByRole('button', {name, exact:true}).click();
     const finishes = main.getByRole('group', {name:'裝潢'});
@@ -1193,11 +1213,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // 自備家具進幾何：平面看得到、施工圖標「屋主自備」、報價不計
     await page.goto(base + '#edit?project=' + project);
     const quoteBeforeOwn = await quote.textContent();
-    await main.locator('.add-menu summary').click();
+    if (!(await main.locator('.add-menu').evaluate(node => node.open))) await main.locator('.add-menu summary').click();
     await link('帶入自備家具（屋主自備）').click();
     await title('放你自己的家具');
     await button('放進我家').click();
     await title('編輯房間');
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
     await main.locator('[data-piece^="own:"]').waitFor();
     assert.equal(await quote.textContent(), quoteBeforeOwn, '自備家具不計入報價');
     await link('改好了，出施工圖').click();
