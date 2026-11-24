@@ -514,6 +514,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText(/示意施工圖 .* 張，還鎖著/).waitFor();
     await link('看方案').click();
     await button('試玩進階').click();
+    await link('開始編輯').waitFor();   // count() does not wait for the hash-change render
     assert.equal(await main.locator('.feature-list li').count(), 3);
     await link('開始編輯').click();
     if (mobile) await firstScreen('改好了，出施工圖');
@@ -788,6 +789,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const slider = main.getByRole('slider', {name:'毛胚與完成比較拉桿'});
       const frame = main.locator('.compare-stage');
       const stageButtons = main.getByRole('group', {name:'施工階段'}).getByRole('button');
+      await slider.waitFor();   // .all() does not wait for the hash-change render
       const roomImages = new Set();
       for (const [index, stageButton] of (await stageButtons.all()).entries()) {
         await stageButton.click();
