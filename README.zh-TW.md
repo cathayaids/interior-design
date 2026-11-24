@@ -29,3 +29,5 @@
 3. 頁面網址加 `?ai=live`。
 
 少任何一項，`api/edit-room.js` 回 503，頁面退回 mock。模型的回答只是提議：每一條指令仍要經過 `validate()`，屋主看過預覽按「套用」才寫入。
+
+**費用提醒：** 開啟後，每按一次「套用這句話」就呼叫一次付費模型。正式開放前請先設定供應商的用量上限與帳單警示；測試與預覽環境不要設定 `EDIT_AI_LIVE`。細節見 [`prototype/fast-route/README.md`](prototype/fast-route/README.md)。

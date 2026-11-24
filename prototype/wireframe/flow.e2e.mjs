@@ -1116,7 +1116,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await piece.scrollIntoViewIfNeeded();
     const rect = await piece.boundingBox();
     await drag(rect.x + rect.width / 2, rect.y + rect.height / 2, 0, 22);
-    await main.getByText('沙發已移動。').first().waitFor();
+    await main.locator('.edit-message').filter({hasText:'沙發已移動。'}).waitFor();
     assert.ok(Number(await piece.getAttribute('data-z')) > original);
     await piece.press('ArrowDown');
     const afterKeyboard = Number(await piece.getAttribute('data-z'));
@@ -1179,7 +1179,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await bed.focus();
     await page.keyboard.press('r');
     // 轉 180° 時床頭櫃會轉到走道上：可能轉成，也可能因走道不足被擋下並說明
-    await main.getByText(/床轉到 180°|放不下：走道不足/).first().waitFor();
+    await main.locator('.edit-message').filter({hasText:/床轉到 180°|放不下：走道不足/}).waitFor();
     while (await button('復原上一步').isEnabled()) await button('復原上一步').click();
     // AI 提議的修改也要過走道與重疊檢查；不通過的列出原因
     await main.getByLabel('或說一句話').fill('床放中間，然後幫我變魔術');

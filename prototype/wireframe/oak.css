@@ -2338,3 +2338,4 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .edit-message:focus{outline:2px solid var(--ink);outline-offset:2px}
 .edit-stage-3d .edit-3d{position:absolute;inset:0;min-height:0;border-radius:inherit;overflow:hidden}
 .style-confirm{display:grid;gap:6px;padding:12px;border:1px solid #e3b79d;border-radius:14px;background:#fff8f2}
+@media (max-width:720px){.edit-stage .arrangement-stage>p{display:none}}

@@ -1364,6 +1364,12 @@ function arrangementStage(selected = draft.editItem) {
     render(false);
     screen.querySelector('[data-piece="' + CSS.escape(key) + '"]')?.focus({preventScroll:true});
   };
+  // A refused change is explained in the panel too (the plan's status line is hidden on phones).
+  const refused = (key, message) => {
+    draft.editMessage = message;
+    render(false);
+    screen.querySelector('[data-piece="' + CSS.escape(key) + '"]')?.focus({preventScroll:true});
+  };
   for (const piece of plan.querySelectorAll('.move-piece')) {
     const key = piece.dataset.piece;
     const x = Number(piece.dataset.x), z = Number(piece.dataset.z);
@@ -1387,7 +1393,7 @@ function arrangementStage(selected = draft.editItem) {
       origin = null;
       if (Math.abs(dx) + Math.abs(dz) > 0.02) {
         const result = runCommand({op:'move', target:key, x:x + dx, z:z + dz});
-        if (!result.ok) { piece.removeAttribute('style'); status.textContent = result.message; return; }
+        if (!result.ok) { refused(key, result.message); return; }
         after(key, result);
       } else {
         piece.removeAttribute('style');
@@ -1405,7 +1411,7 @@ function arrangementStage(selected = draft.editItem) {
       if (!cmd) return;
       event.preventDefault();
       const result = runCommand(cmd);
-      if (!result.ok) { status.textContent = result.message; return; }
+      if (!result.ok) { refused(key, result.message); return; }
       after(key, result);
     });
   }
@@ -1431,7 +1437,8 @@ function syncEditScene(room) {
   const api = editScene?.api;
   if (!api) return;
   api.setLayout(roomLayout(room));
-  api.select(draft.editItem);
+  // Esc or a click on empty floor clears the 3D selection; keep it cleared until the panel picks another piece.
+  if (editScene.deselected !== draft.editItem) api.select(draft.editItem);
   if (draft.aiPlan) api.preview(draft.aiPlan.items.filter(item => item.pick).map(item => item.cmd), aiPreviewGeometry(room));
   else api.clearPreview();
 }
@@ -1471,7 +1478,9 @@ function editModelStage(room, look) {
           render(false);
         },
         onSelect:selected => {
-          if (!selected || selected === draft.editItem) return;
+          if (!selected) { own.deselected = draft.editItem; return; }
+          own.deselected = null;
+          if (selected === draft.editItem) return;
           draft.editItem = selected;
           draft.editMessage = '';
           render(false);
@@ -1491,7 +1500,9 @@ function editModelStage(room, look) {
       zoomOut.onclick = () => zoom(-1);
       zoomIn.onclick = () => zoom(1);
       zoom(0);
-      notice.textContent = '點家具選取、拖曳移動；R 旋轉、Delete 拿掉';
+      notice.textContent = matchMedia('(pointer: coarse)').matches
+        ? '點或長按選取、單指拖曳、雙指轉視角'
+        : '點家具選取、拖曳移動；R 旋轉、Delete 拿掉';
       // Read-only hook for the end-to-end test (where a piece is on screen, render counters).
       window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected()};
       syncEditScene(own.room);

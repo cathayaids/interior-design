@@ -29,3 +29,5 @@ Describe your space with **voice or text and reference images**. Explore a **3D 
 3. the page is opened with `?ai=live`.
 
 Otherwise `api/edit-room.js` answers 503 and the page falls back to the mock. Model answers are proposals: each command still goes through `validate()` and the homeowner applies them from a preview.
+
+**Cost:** once switched on, every “套用這句話” is one paid model call. Set provider usage limits and billing alerts first, and leave `EDIT_AI_LIVE` unset in test and preview environments. Details: [`prototype/fast-route/README.md`](prototype/fast-route/README.md).
