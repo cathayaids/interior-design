@@ -1229,8 +1229,16 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(sheet, /屋主自備 68×72（不計入報價）/);
     assert.match(sheet, /高書櫃（加的・示意）/);
     assert.match(await main.locator('.drawing-controls').innerText(), /屋主自備家具\s*1 件・不計入報價/);
-    // 重新整理後修改還在
+    // 換風格時先問：保留修改，或全部換成新風格
     await page.goto(base + '#edit?project=' + project);
+    const rowsBeforeStyle = await rowsChanged();
+    await page.goto(base + '#impression?project=' + project);
+    await main.getByRole('group', {name:'調整風格'}).locator('button[aria-pressed="false"]').first().click();
+    await main.getByRole('alertdialog', {name:'換風格'}).waitFor();
+    await button('保留我的修改').click();
+    await page.goto(base + '#edit?project=' + project);
+    assert.equal(await rowsChanged(), rowsBeforeStyle, '保留修改後，改過的都還在');
+    // 重新整理後修改還在
     const rows = await rowsChanged();
     await page.reload();
     await title('編輯房間');

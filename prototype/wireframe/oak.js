@@ -570,6 +570,39 @@ function selectItem(key, changed) {
   else draft.changedRooms.delete(0);
   draft.layoutVersion++;
 }
+/** True when any space has furniture or finish edits that a new style would affect. */
+function hasRoomEdits(state = draft) {
+  const filled = edits => edits && (Object.keys(edits.positions ?? {}).length || Object.keys(edits.rotations ?? {}).length
+    || edits.removed?.length || Object.keys(edits.variants ?? {}).length || Object.keys(edits.materials ?? {}).length
+    || edits.added?.length || edits.own?.length);
+  return Boolean(filled(state.edits) || state.spaces?.some(space => filled(space?.edits)));
+}
+/** Picking another style asks first when the homeowner has already edited the room. */
+const chooseStyle = (style, before = () => {}) => refresh(() => {
+  before();
+  if (style !== draft.style && hasRoomEdits()) draft.pendingStyle = style;
+  else setStyle(style);
+});
+function styleConfirm() {
+  if (draft.pendingStyle == null) return null;
+  const finish = keep => refresh(() => {
+    const style = draft.pendingStyle;
+    draft.pendingStyle = null;
+    if (!keep) {
+      draft.edits = null;
+      for (const space of draft.spaces ?? []) if (space) { space.edits = null; space.positions = {}; }
+      draft.removed = new Set();
+      draft.positions = {};
+      draft.layoutVersion++;
+    }
+    setStyle(style);
+  });
+  return el('div', {class:'style-confirm', role:'alertdialog', 'aria-label':'換風格'},
+    el('strong', {}, '換成「' + looks[draft.pendingStyle] + '」：你改過的家具與裝潢要保留嗎？'),
+    el('small', {}, '保留：位置、加減的東西、自備家具和你選的材質都留著，其他換成新風格。全部換：回到新風格的系統配置。'),
+    actions(button('保留我的修改', finish(true), null, 'primary'), button('全部換成新風格', finish(false), null, 'secondary'),
+      button('取消', refresh(() => { draft.pendingStyle = null; }), null, 'secondary')));
+}
 function setStyle(style) {
   draft.style = style;
   if (style === 1) draft.changedRooms.add(0);
@@ -2759,7 +2792,8 @@ function impressionPage() {
           (illustration === 0 ? ['橡木・米白','霧灰沙發','墨綠單椅'] : looks).map((name,index) => button(
             [el('span', {class:'impression-thumb-frame'}, impressionPicture(illustration, index, 'impression-thumb')),
               el('span', {class:'impression-option-label'}, name)],
-            refresh(() => { draft.impressionStyle = index; setStyle(index); }), draft.style === index, 'impression-option')))),
+            chooseStyle(index, () => { draft.impressionStyle = index; }), draft.style === index, 'impression-option'))),
+        styleConfirm()),
     ], [
       ideaInput('補充你的想法','再說一句', () => {}, text => {
         const requested = palette.flatMap(({keywords}, index) => keywords.test(styleRequest(text)) ? [index] : []);
@@ -3617,10 +3651,11 @@ const pages = {
       body:[
         liangBubble('以同一個範例客廳比較三種風格。選一張卡片會切換預覽，各卡金額為初步估價示例。'),
         el('div', {class:'style-options', role:'group', 'aria-label':'風格方向'}, looks.map((name, i) =>
-          el('button', {type:'button', class:'style-card', 'aria-pressed':String(draft.style === i), onclick:refresh(() => setStyle(i))},
+          el('button', {type:'button', class:'style-card', 'aria-pressed':String(draft.style === i), onclick:chooseStyle(i)},
             el('img', {src:image(i), alt:'', loading:'lazy'}),
             el('span', {class:'meta'}, el('strong', {}, 'ABC'[i] + ' ' + name), el('small', {}, lookNotes[i])),
             el('span', {class:'tag-price'}, stylePrice(i))))),
+        styleConfirm(),
         link('都不像？說一句話或丟參考圖', 'brief', 'text-link'),
       ],
       footer:[
