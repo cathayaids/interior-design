@@ -178,8 +178,11 @@ function livingDesk({room:{w,d}, window, cabinet, layout}, placement, windowType
   const occupied = byWindow ? {...desk,z:desk.z + .14,sz:desk.sz + .28}
     : {...desk,x:desk.x - .26,sx:desk.sx + .52};
   const {start,end} = roomEntry(d, openKitchen);
+  const passageClearance = 0.9;
+  const passage = window.passage && {x:(window.x0+window.x1)/2,z:-d/2+passageClearance/2,
+    sx:window.x1-window.x0,sz:passageClearance};
   const blockers = [
-    layout.sofa,layout.table,layout.chair,layout.sideboard,
+    passage,layout.sofa,layout.table,layout.chair,layout.sideboard,
     ...[layout.lamp,layout.sidetable,layout.plant].filter(Boolean).map(piece => ({...piece,sx:.44,sz:.44})),
     {x:(cabinet.x0+cabinet.x1)/2,z:-d/2+cabinet.depth/2,sx:cabinet.x1-cabinet.x0,sz:cabinet.depth},
     {x:w/2-.55,z:(start+end)/2,sx:1.1,sz:end-start+.28},

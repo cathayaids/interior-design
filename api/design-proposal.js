@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import { reserveDesignRequest } from '../server/design-quota.js';
 import { DESIGN_SCHEMA, designContext, designProposal } from '../prototype/fast-route/lib/design-proposal.js';
 
 export const config = {maxDuration:10};
@@ -32,8 +33,12 @@ export default async function handler(req, res) {
   if (requests.length >= 12) return send(res,429,{error:'busy'});
   requests.push(now);
 
+  const quota = await reserveDesignRequest();
+  if (quota === 'limited') return send(res,429,{error:'busy'});
+  if (quota !== 'allowed') return send(res,503,{error:'unavailable'});
+
   try {
-    const client = new OpenAI({timeout:4600,maxRetries:0});
+    const client = new OpenAI({timeout:4200,maxRetries:0});
     const response = await client.responses.create({
       model:process.env.OPENAI_DESIGN_MODEL || 'gpt-4.1-mini',
       store:false,

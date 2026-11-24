@@ -215,12 +215,16 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       camera.updateProjectionMatrix();
     }
   };
+  let afterRoomFrame;
   const scheduler = createRenderScheduler({
     draw: () => {
       if (disposed || gl.isContextLost()) return;
       fitOrbit();
       if (moving || !room || !composer) renderer.render(room?.scene ?? stage, camera); else composer.render();
       frames += 1;
+      const onFrame = afterRoomFrame;
+      afterRoomFrame = undefined;
+      onFrame?.();
     },
     onInteraction: (m) => { moving = m; renderer.setPixelRatio(dpr(m)); if (!m) composer?.setPixelRatio(dpr(false)); },
   });
@@ -349,13 +353,16 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     loadAssets(look).then((a) => { clearTimeout(standIn); if (!disposed && mine === gen) show(a); },
       () => { clearTimeout(standIn); if (disposed || mine !== gen) return; show(null, false); ready = true; container.dataset.ready = 'true'; }); // offline or blocked: the hand-built room
   };
-  if (experience?.quickStart && !walking) {
+  const showBasicFirst = onFrame => {
+    const generation = ++gen;
+    afterRoomFrame = onFrame;
     show(null,true,true);
-    const generation = gen;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (!disposed && gen === generation) load();
     }));
-  } else load();
+  };
+  if (experience?.quickStart && !walking) showBasicFirst();
+  else load();
   if (!software) loadHDRI().then((t) => {
     if (disposed || gl.isContextLost()) return;
     const pmrem = new T.PMREMGenerator(renderer);
@@ -422,7 +429,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     },
     resetZoom() { setZoomIndex(DEFAULT_ZOOM_INDEX); },
     setView(v) { current = v; flyTo(viewPos(v), 520); },
-    update(nextLook, nextSize) {
+    update(nextLook, nextSize, onFrame) {
+      afterRoomFrame = undefined;
       const resized = nextSize.w !== size.w || nextSize.d !== size.d || nextSize.h !== size.h;
       look = nextLook; size = nextSize;
       if (resized) {                      // 房間變大變小：鏡頭跟著拉遠或拉近，讓整個房間留在畫面裡
@@ -431,7 +439,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
         controls.target.set(...TARGET).multiplyScalar(f);
         flyTo(viewPos(current), 600);
       }
-      load();                             // 素材通常已在快取：下一個畫面就是新的房間；舊的房間留到新的準備好
+      if (onFrame && !walking) showBasicFirst(onFrame);
+      else load();
     },
     stats: () => ({ ready, size, frames, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio() }),
     dispose() {

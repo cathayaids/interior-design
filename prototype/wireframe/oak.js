@@ -2086,6 +2086,12 @@ function designInput(space) {
     hasSofa:Boolean(roomLayout(size).layout.sofa)});
 }
 
+function designRoomLabel(space) {
+  const size = spaceSize(space);
+  const estimated = !space.w || !space.d || !space.h || space.unsure || size.clamped;
+  return estimated ? '含估算尺寸 ' + dimensionLabel(size) + '。確認後可用此尺寸產生提案。' : '';
+}
+
 function designSnapshot(space, input) {
   return JSON.stringify([input,focusedRoomGeometry(space),baseRoomLook()]);
 }
@@ -2141,7 +2147,8 @@ function layoutPreviewPage() {
         el('span', {}, el('strong', {}, whole ? '想換隔間、改擺法？' : '想換擺法、移家具？'),
           el('small', {}, '精修在完整設計開放')), el('b', {}, '看方案')),
       link('修改空間條件','space','text-link'),
-      designInput(selected) && el('small',{class:'muted'},'AI 提案會將需求文字與房間條件送至 AI 服務。'),
+      designInput(selected) && el('small',{class:'muted'},'AI 提案會將需求文字與房間條件送至 AI 服務。',
+        designRoomLabel(selected)),
     ], [
       draft.unlocked && el('div', {class:'focus-footer-links'},
         room3DLink(whole ? '看各空間 3D' : '看 3D', 'text-link'), link('查看示意施工圖', 'drawings', 'text-link')),
@@ -2541,6 +2548,7 @@ function focusedResultPage() {
   let size = referenceRoom();
   let look = roomLook();
   let previewDesign;
+  let previewPainted = false;
   const mode = draft.sceneMode;
   let map;
   let onPose;
@@ -2594,6 +2602,12 @@ function focusedResultPage() {
         sceneApi?.dispose();
         if (scene === sceneApi) scene = undefined;
         sceneApi = undefined;
+        if (previewDesign) {
+          previewDesign = undefined;
+          detail.open = true;
+          syncScene();
+          syncProposal();
+        }
         delete stage.dataset.ready;
         showFallback(moveToRetry);
       };
@@ -2613,6 +2627,7 @@ function focusedResultPage() {
           target?.focus({preventScroll:true});
         }
         status.hidden = true;
+        syncProposal();
         focusBeforeLoss = undefined;
         observer.disconnect();
       };
@@ -2743,11 +2758,11 @@ function focusedResultPage() {
     syncProposal();
     syncCosts();
   };
-  const syncScene = () => {
+  const syncScene = onFrame => {
     size = focusedRoomGeometry(space, previewDesign ?? space.aiProposal);
     look = previewDesign ? proposedLook(baseRoomLook(), previewDesign) : roomLook();
     plan.src = planSource();
-    if (mode === 'orbit') sceneApi?.update(look, size);
+    if (mode === 'orbit') sceneApi?.update(look, size, onFrame);
   };
   const syncCosts = () => {
     deskQuoteHint.hidden = !space.aiProposal?.desk || space.aiProposal.desk === 'none' || !hasDesk(size);
@@ -2795,7 +2810,8 @@ function focusedResultPage() {
       aiStatus.textContent = proposalLabels(proposal,deskFits).join('・') || '提案沿用目前配置。';
       if (previewDesign) {
         aiStatus.textContent += '。預覽中，報價以已套用配置為準。';
-        aiChoices.append(button('套用 AI 提案', () => {
+        const apply = button('套用 AI 提案', () => {
+          if (!previewPainted) return;
           if (session.snapshot !== designSnapshot(space,designInput(space))) {
             previewDesign = undefined;
             syncScene();
@@ -2809,27 +2825,37 @@ function focusedResultPage() {
           syncScene();
           syncCosts();
           syncProposal();
-        },null,'button primary'),button('取消預覽', () => {
+        },null,'button primary');
+        if (!previewPainted) apply.setAttribute('aria-disabled','true');
+        aiChoices.append(apply,button('取消預覽', () => {
           previewDesign = undefined;
           detail.open = true;
           syncScene();
           syncProposal();
         },null,'button secondary'));
       } else {
-        aiChoices.append(button('預覽 AI 提案', () => {
-          if (session.snapshot === designSnapshot(space,designInput(space))) {
+        const preview = button('預覽 AI 提案', () => {
+          if (stage.dataset.sceneState === 'ready' && session.snapshot === designSnapshot(space,designInput(space))) {
             previewDesign = suggested;
-            syncScene();
+            previewPainted = false;
+            syncScene(() => {
+              if (!stage.isConnected || previewDesign !== suggested) return;
+              previewPainted = true;
+              aiChoices.querySelector('[aria-disabled]')?.removeAttribute('aria-disabled');
+            });
             detail.open = false;
           }
           syncProposal();
           if (previewDesign) aiChoices.querySelector('button')?.focus({preventScroll:true});
-        },null,'button secondary'));
+        },null,'button secondary');
+        if (stage.dataset.sceneState !== 'ready') preview.setAttribute('aria-disabled','true');
+        aiChoices.append(preview);
       }
     } else if (session?.status === 'loading' && latest) {
       aiStatus.textContent = '正在產生 AI 提案…';
     } else {
-      aiStatus.textContent = session ? '提案暫時無法使用，或空間條件已更新。' : '依你的描述生成客廳設計提案。';
+      aiStatus.textContent = session ? '提案暫時無法使用，或空間條件已更新。'
+        : '依你的描述生成客廳設計提案。' + designRoomLabel(space);
       aiChoices.append(button(session ? '重試 AI 提案' : '產生 AI 提案',generate,null,'button secondary'));
     }
     if (moveFocus) (aiChoices.querySelector('button') ?? aiStatus).focus({preventScroll:true});
