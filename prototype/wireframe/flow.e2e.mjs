@@ -85,7 +85,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.locator('#entry-title').waitFor();
     await main.getByRole('navigation', {name:'首頁導覽'}).getByRole('link', {name:'我的家'}).waitFor();
     await main.getByRole('textbox', {name:'描述想設計的空間'}).waitFor();
-    assert.equal(await main.locator('input[type=file]').count(), 0);
+    await main.getByLabel('上傳平面圖或現場照片').waitFor({state:'attached'});
   });
 
   await step('01b 看設計範例', async () => {
@@ -194,7 +194,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('辦公室・靜謐橡木', 12000);
     const canvas = main.locator('.focus-scene-stage[data-ready] canvas');
     await canvas.waitFor({timeout:30000});
-    assert.ok((await canvas.boundingBox()).height > viewport.height * 0.8);
+    const orbitBounds = await canvas.boundingBox();
+    assert.ok(orbitBounds.height >= (mobile ? 320 : 480), '3D 畫布高度須符合排版規格');
+    if (mobile) {
+      assert.equal(orbitBounds.width, width - 32);
+      assert.equal(orbitBounds.x, 16);
+    } else {
+      assert.ok(orbitBounds.width <= 1200 && Math.abs(orbitBounds.width / orbitBounds.height - 16 / 9) < 0.01);
+    }
     const before = await canvas.screenshot();
     const light = main.getByRole('slider',{name:'光影時間'});
     const estimate = main.locator('.focus-result-info');
@@ -202,7 +209,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await estimate.locator('summary').first().press('Escape');
     assert.equal(await estimate.evaluate(details => details.open), false);
     await estimate.locator('summary').first().click();
-    await canvas.click({position:{x:100,y:130}});
+    await canvas.click({position:{x:100,y:24}});
     assert.equal(await estimate.evaluate(details => details.open), false);
     await light.fill('3');
     await button('室內燈光').click();
@@ -1175,22 +1182,229 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await plan.getAttribute('src'), manualPlan);
   });
 
+  await step('首頁上傳照片與平面圖，先確認結果', async () => {
+    await page.goto(base);
+    const upload = main.getByLabel('上傳平面圖或現場照片');
+    const uploadControl = main.locator('.entry-image-upload .start-upload');
+    await uploadControl.waitFor();
+    assert.ok((await uploadControl.boundingBox()).height >= 54);
+    await snap('p0-entry');
+    const photo = {name:'客廳.jpg', mimeType:'image/jpeg',
+      buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))};
+    await page.route('**/api/read-plan', async route => {
+      const request = route.request().postDataJSON();
+      assert.equal(request.allowPhoto, true);
+      assert.equal(request.media, 'image/jpeg');
+      assert.ok(request.data.length > 1000);
+      await route.fulfill({json:{photo:{room:'客廳', observations:['圖中可見一面落地窗'], windowType:'落地窗'}}});
+    }, {times:1});
+    await upload.setInputFiles(photo);
+    await title('客廳有多大？');
+    await main.getByText('圖中可見一面落地窗', {exact:true}).waitFor();
+    assert.equal(await main.getByLabel('長（公尺）', {exact:true}).inputValue(), '');
+    const windowChoice = main.locator('#focused-space-form select');
+    assert.equal(await windowChoice.inputValue(), '');
+    assert.equal(await button('採用落地窗').count(), 1, '可辨識的窗型應提供確認操作');
+    await snap('p0-confirm');
+    await button('採用落地窗').click();
+    assert.equal(await windowChoice.inputValue(), '落地窗');
+    await button('畫出空間配置').click();
+    await link('看 3D').click();
+    const canvas = main.locator('.focus-scene-stage[data-ready="true"] canvas');
+    await canvas.waitFor({timeout:30000});
+    assert.equal(await main.getByLabel('3D 縮放比例').textContent(), '100%');
+    await button('放大 3D').click();
+    assert.equal(await main.getByLabel('3D 縮放比例').textContent(), '125%');
+    const existingCanvas = await canvas.elementHandle();
+    const plan = main.locator('.focus-scene-plan');
+    const originalPlan = await plan.getAttribute('src');
+    assert.match(decodeURIComponent(originalPlan), /窗（示意）/);
+    const bounds = await canvas.boundingBox();
+    const frame = () => page.screenshot({clip:{x:bounds.x + bounds.width * 0.15, y:bounds.y + bounds.height * 0.28,
+      width:bounds.width * 0.7, height:bounds.height * 0.44}});
+    const before = await frame();
+    await snap('confirmed-window');
+    const resultInfo = main.locator('.focus-result-info');
+    await resultInfo.locator(':scope > summary').click();
+    const curtain = resultInfo.getByText('窗簾', {exact:true});
+    await resultInfo.getByText('查看示意報價明細').click();
+    await curtain.waitFor();
+    await snap('p0-single-quote');
+    const liveChoice = main.getByLabel('空間窗型（即時預覽）');
+    assert.equal(await liveChoice.inputValue(), '落地窗');
+    await liveChoice.focus();
+    await liveChoice.selectOption('無窗');
+    assert.ok(await liveChoice.evaluate(el => el === document.activeElement));
+    await curtain.waitFor({state:'detached'});
+    assert.equal(await resultInfo.locator('.cost-details').getAttribute('open'), '');
+    await resultInfo.locator(':scope > summary').click();
+    assert.ok(await canvas.evaluate((current, previous) => current === previous, existingCanvas));
+    const after = await frame();
+    assert.notDeepEqual(after, before, '窗型異動應重繪同一個畫布');
+    await snap('live-no-window');
+    await viewMode('平面').click();
+    await resultInfo.locator(':scope > summary').click();
+    assert.equal(await liveChoice.inputValue(), '無窗');
+    assert.doesNotMatch(decodeURIComponent(await plan.getAttribute('src')), /窗（示意）/);
+    await viewMode('環繞').click();
+    await canvas.waitFor({timeout:30000});
+    const zoomGroup = main.getByRole('group',{name:'3D 縮放'});
+    const bar = await zoomGroup.boundingBox();
+    const stage = await canvas.boundingBox();
+    assert.equal(bar.height, 56);
+    assert.ok(Math.abs(bar.y - stage.y - stage.height) <= 1);
+    for (const name of ['放大 3D','縮小 3D']) {
+      const target = await button(name).boundingBox();
+      assert.ok(target.width >= 44 && target.height >= 44);
+    }
+    await snap('qa-bottom-zoom-bar');
+    await button('放大 3D').focus();
+    await canvas.dispatchEvent('webglcontextlost', {cancelable:true});
+    await button('重試 3D').waitFor();
+    assert.ok(await button('重試 3D').evaluate(node => node === document.activeElement));
+    await plan.waitFor();
+    const fallbackPlan = await plan.boundingBox();
+    const retryCard = await main.locator('.focus-scene-status').boundingBox();
+    assert.ok(fallbackPlan.height >= 160 && fallbackPlan.y + fallbackPlan.height <= retryCard.y,
+      '重試卡片不得遮住替代平面圖');
+    assert.equal(await button('放大 3D').isDisabled(), true);
+    await snap('p0-3d-retry');
+    await button('重試 3D').press('Enter');
+    await canvas.waitFor({timeout:30000});
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '放大 3D');
+    await snap('qa-zoom-focus-restored');
+    assert.equal(await main.getByLabel('3D 縮放比例').textContent(), '125%');
+
+    await page.goto(base);
+    await page.route('**/api/read-plan', route => route.fulfill({json:{error:'notplan'}}), {times:1});
+    await upload.setInputFiles(photo);
+    await main.getByRole('alert').filter({hasText:'讀不出'}).waitFor();
+    await main.getByText('客廳.jpg',{exact:true}).waitFor();
+    await page.route('**/api/read-plan', route => route.fulfill({json:{error:'busy'}}), {times:1});
+    await upload.setInputFiles(photo);
+    await button('重試解析').waitFor();
+    await snap('p0-failed');
+    await page.route('**/api/read-plan', route => route.fulfill({json:{error:'notplan'}}), {times:1});
+    await button('重試解析').click();
+    await main.getByRole('alert').filter({hasText:'讀不出'}).waitFor();
+
+    let releaseResult;
+    const delayed = new Promise(resolve => { releaseResult = resolve; });
+    await page.route('**/api/read-plan', async route => {
+      await delayed;
+      await route.fulfill({json:{photo:{room:'客廳', observations:['過期的結果']}}}).catch(() => {});
+    }, {times:1});
+    const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/read-plan');
+    await upload.setInputFiles(photo);
+    await request;
+    await main.getByText('正在解析檔案…').waitFor();
+    assert.equal(await upload.isDisabled(), true);
+    await snap('p0-parsing');
+    await button('取消解析').click();
+    releaseResult();
+    await page.locator('#entry-title').waitFor();
+
+    await page.route('**/api/read-plan', async route => {
+      assert.equal(route.request().postDataJSON().media, 'application/pdf');
+      await route.fulfill({json:{rooms:[{name:'廚房',len:'3.4',wid:'2.8',unsure:true},{name:'客廳',len:'4.1',wid:'3.2'}]}});
+    }, {times:1});
+    await upload.setInputFiles({name:'新家.pdf',mimeType:'application/pdf',buffer:Buffer.from('example-pdf')});
+    await title('廚房有多大？');
+    assert.equal(await main.getByLabel('長（公尺）', {exact:true}).inputValue(), '3.4');
+    await main.getByText('這間的長寬由圖面估算，請核對。', {exact:true}).waitFor();
+    const fixture = {name:'新家.pdf', mimeType:'application/pdf', buffer:Buffer.from('example-pdf')};
+    const values = () => Promise.all(['長（公尺）','寬（公尺）','高度（公尺）','窗戶'].map(name =>
+      main.getByLabel(name,{exact:true}).inputValue()));
+    await button('客廳').click();
+    await main.getByLabel('長（公尺）',{exact:true}).fill('5.4');
+    await main.getByLabel('寬（公尺）',{exact:true}).fill('3.8');
+    await main.getByLabel('高度（公尺）',{exact:true}).fill('2.65');
+    await main.getByLabel('窗戶',{exact:true}).selectOption('半窗');
+    await main.getByRole('group',{name:'資料來源'}).getByRole('button',{name:'平面圖',exact:true}).click();
+    await main.getByLabel('選擇平面圖',{exact:true}).setInputFiles(fixture);
+    assert.deepEqual(await values(), ['5.4','3.8','2.65','半窗']);
+    const reloadPlan = async rooms => {
+      await page.route('**/api/read-plan', route => route.fulfill({json:{rooms}}), {times:1});
+      await main.getByLabel('選擇整戶平面圖').setInputFiles(fixture);
+      await button('讀取整戶平面圖').click();
+      await main.getByText('正在讀整戶平面圖…').waitFor({state:'hidden'});
+    };
+    await reloadPlan([
+      {name:'廚房',len:'3.4',wid:'2.8',unsure:true},{name:'客廳',len:'4.1',wid:'3.2'},
+    ]);
+    const roomList = main.getByRole('group',{name:'本案空間'});
+    await roomList.getByRole('button',{name:'客廳',exact:true}).click();
+    assert.deepEqual(await values(), ['5.4','3.8','2.65','半窗']);
+    await snap('qa-room-edits-kept');
+    await reloadPlan([{name:'客廳',len:'4.5',wid:'3.6'},{name:'書房',len:'3.3',wid:'2.7'}]);
+    assert.deepEqual(await values(), ['5.4','3.8','2.65','半窗']);
+    await roomList.getByRole('button',{name:'書房',exact:true}).click();
+    assert.deepEqual(await values(), ['3.3','2.7','','']);
+    await snap('qa-new-room-no-edit-leak');
+    await reloadPlan([{name:'客廳',len:'4.1',wid:'3.2'},{name:'客廳',len:'5',wid:'3'}]);
+    assert.deepEqual(await values(), ['4.1','3.2','','']);
+    await roomList.getByRole('button',{name:'客廳 2',exact:true}).click();
+    assert.deepEqual(await values(), ['5','3','','']);
+    await snap('qa-ambiguous-no-edit-leak');
+    await reloadPlan([{name:'廚房',len:'3.4',wid:'2.8',unsure:true},{name:'客廳',len:'4.1',wid:'3.2'}]);
+    await roomList.getByRole('button',{name:'廚房',exact:true}).click();
+    await button('畫出空間配置').click();
+    await link('看各空間 3D').click();
+    await title('廚房・靜謐橡木',12000);
+    await main.locator('.focus-result-info > summary').click();
+    await link('看整戶報價').click();
+    await title('本案空間清單');
+    assert.equal(await main.locator('.whole-room-row').count(), 2);
+    await main.locator('[data-panel=whole] .cost-details > summary').click();
+    await main.locator('.whole-total-box').waitFor();
+    assert.match(await main.locator('.whole-total-box strong').textContent(), /萬/);
+    const total = await main.locator('.whole-total-box').boundingBox();
+    assert.ok(total.y >= 0 && total.y + total.height <= viewport.height, '明細展開後總價須留在可見範圍');
+    await snap('p0-whole-quote');
+    await page.goto(base + '#refine?project=oak');
+    await title(mobile ? '喜歡這個嗎？' : '喜歡哪幾張？');
+    if (mobile) assert.equal(await main.locator('.reference-deck .reference-card').count(), 1);
+    else assert.equal((await main.locator('.reference-grid').evaluate(grid =>
+      getComputedStyle(grid).gridTemplateColumns.split(' '))).length, 3);
+    await snap('p0-refine');
+  });
+
+  await step('範例讀圖更換附件保留原房間手改', async () => {
+    await page.goto(base + '#read?project=floorplan');
+    await title('確認範例空間條件');
+    await main.getByRole('button',{name:/^客廳 \d/}).click();
+    const details = main.locator('details.cost-details').first();
+    if (!(await details.evaluate(node => node.open))) await details.locator('summary').click();
+    await main.getByLabel('長度（公尺）').fill('5.4');
+    await main.getByLabel('寬度（公尺）').fill('3.8');
+    await button('儲存客廳尺寸').click();
+    await main.getByLabel('重選平面圖',{exact:true}).setInputFiles({
+      name:'範例重選.pdf', mimeType:'application/pdf', buffer:Buffer.from('example-pdf'),
+    });
+    await link('確認範例空間').click();
+    await title('確認範例空間條件');
+    if (!(await details.evaluate(node => node.open))) await details.locator('summary').click();
+    assert.equal(await main.getByLabel('長度（公尺）').inputValue(), '5.4');
+    assert.equal(await main.getByLabel('寬度（公尺）').inputValue(), '3.8');
+    await snap('qa-sample-manual-kept');
+  });
+
   await step('沒有程式錯誤', async () => {
     assert.equal(errors.length, 0, errors.join(' | '));
   });
   await context.close();
 }
 
-for (const viewport of [{width:320,height:720}, {width:768,height:1024}, {width:1920,height:1080}]) {
+for (const viewport of [{width:320,height:720}, {width:375,height:812}, {width:768,height:1024}, {width:1024,height:768}, {width:1920,height:1080}]) {
   const page = await browser.newPage({viewport, reducedMotion:'reduce'});
   try {
-    for (const route of ['entry', 'idea', 'refine', 'space', 'result', 'pricing']) {
+    for (const route of ['entry', 'idea', 'refine', 'space', 'result', 'pricing', 'whole']) {
       await page.goto(base + '#' + route + '?project=oak');
       await page.locator('body[data-page="' + route + '"]').waitFor();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       assert.ok(overflow <= 1, route + ' 有水平捲動 ' + overflow + 'px');
     }
-    console.log(viewport.width + ' px：六個新版頁面沒有水平溢位 通過');
+    console.log(viewport.width + ' px：主要頁面沒有水平溢位 通過');
   } catch (error) {
     failures.push(viewport.width + ' px：' + error.message);
   } finally {

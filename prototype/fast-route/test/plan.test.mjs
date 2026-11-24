@@ -21,6 +21,7 @@ test('bad rows are dropped, long names cut, repeated names numbered', () => {
   const rooms = roomsFromPlan({ is_floor_plan: true, rooms: [null, room('', 3, 3), room('臥室', 3, 3), room('臥室', 3.2, 3), room('一二三四五六七八九十', 3, 3), room('<b>廚房</b>', NaN, 2)] });
   assert.deepEqual(rooms.map((r) => r.name), ['臥室', '臥室 2', '一二三四五六七八', 'b 廚房 /b']);
   assert.equal(rooms[3].unsure, true);
+  assert.deepEqual(rooms.map(room => room.identityAmbiguous ?? false), [true,true,false,false]);
   assert.ok(rooms.every((r) => r.name.length <= 8 && !/[<>&"']/.test(r.name)));
 });
 
