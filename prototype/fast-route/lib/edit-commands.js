@@ -117,7 +117,7 @@ export function editableItems(room) {
     out.push(entry(key, piece, info));
   }
   for (const p of layout.own ?? []) out.push({ ...entry(p.key, p, pieceInfo(p.key)), label: p.label ?? '你自己的家具', own: true });
-  for (const p of layout.added ?? []) out.push({ ...entry(p.key, p, pieceInfo(p.key)), label: p.label });
+  for (const p of layout.added ?? []) out.push({ ...entry(p.key, p, pieceInfo(p.key)), label: `${p.label}（加的）` });
   for (const [key, f] of Object.entries(FINISHES)) {
     if (key === 'cabinet' && layout.noCabinet && !['廚房', '衛浴'].includes(room.space)) continue;
     out.push({ key, label: f.label, piece: null, finish: true, fixed: false, removed: false, movable: false, rotatable: false, removable: false, variants: [], materials: f.options });
