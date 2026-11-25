@@ -164,15 +164,36 @@ RWD：820px 以下單欄、主要按鈕貼底。
 ### AI 一句話：預設不呼叫付費模型
 
 - 預設：`lib/edit-ai.js` 的本機規則（mock）把一句話變成指令清單，畫面標「AI 示意模式（本機規則，不呼叫付費模型）」。不需要任何金鑰，也沒有費用。
-- 真實模型：`api/edit-room.js`（Vercel 函式，OpenAI 或 Anthropic 的結構化輸出）。**三項都成立才會呼叫：**
-  1. 伺服器環境變數有 `OPENAI_API_KEY`（可用 `OPENAI_MODEL` 換模型）或 `ANTHROPIC_API_KEY`，和 `api/read-plan.js` 相同；金鑰只在伺服器，不會送到瀏覽器。
+- 真實模型：`api/edit-room.js`。供應商 `EDIT_AI_PROVIDER`：`openrouter`（預設，專案正式；`OPENROUTER_API_KEY`、模型 `EDIT_AI_MODEL`，預設 `openai/gpt-6.1-terra`）、`ollama`（本機）、`openai`／`anthropic`（直連）。**以下都成立才會呼叫：**
+  1. 伺服器有該供應商的金鑰；金鑰只在伺服器，不會送到瀏覽器，也不寫進回應或 log。
   2. 伺服器環境變數 `EDIT_AI_LIVE=1`。只有金鑰、沒有這一項時回 `503 {error:'off'}`。
-  3. 編輯頁網址加 `?ai=live`（例如 `https://<網域>/?ai=live#edit?project=…`）。沒有加就一律用 mock，不會發出請求。
-- 沒開、沒有金鑰、模型失敗或網路錯誤時，前端退回 mock，預覽上註明「模型沒有開啟，改用示意模式」。
+  3. 付費供應商：先通過每台每分鐘 12 次，以及 PR #44 的共用每日額度（`server/design-quota.js`，key `interior-design:ai-edit:v1`，每天 `EDIT_AI_DAILY_LIMIT` 次，預設 200）。額度拿不到回 `429 busy`，額度存放處沒設好回 `503 unavailable`，都不呼叫模型。
+  4. 編輯頁網址加 `?ai=live`（例如 `https://<網域>/?ai=live#edit?project=…`）。沒有加就一律用 mock，不會發出請求。
+- OpenRouter 請求：`POST https://openrouter.ai/api/v1/chat/completions`，`response_format` 帶 `EDIT_SCHEMA` 的嚴格版（每個欄位都列為必填、選填的可為 null；`clean()` 會丟掉 null），`max_completion_tokens`＝`EDIT_AI_MAX_TOKENS`（預設 1000，含推理），`reasoning: {effort:'low', exclude:true}`，`provider.require_parameters`，逾時 `EDIT_AI_TIMEOUT_MS`（預設 20000）。不送署名 header。回應的 `usage`（tokens、cost）會一起回給頁面與評測。
+- 送給模型的內容：固定的指示＋房間摘要在前（同一個房間每句都一樣，模型服務可以重用：提示快取），句子在最後。房間摘要（`roomBrief`）不隨句子變動，含每面牆的位置、窗、門與靠牆家具（`walls`）。
+- 沒開、沒有金鑰、額度不足、模型失敗或網路錯誤時，前端退回 mock，預覽上註明原因（例如「模型服務的額度不足，改用示意模式」）。
 - 模型只能提議：回傳的每一條指令在瀏覽器仍要經過 `validate()`，屋主在預覽勾選後按「套用」才寫入；不通過的列出原因，聽不懂的片段照實列出。
-- **費用提醒：** 開啟後，屋主每按一次「套用這句話」就呼叫一次付費模型（輸入含房間摘要，約數千 tokens）。正式開放前請設定供應商的用量上限與帳單警示，並評估是否要加使用次數限制；測試與預覽環境請不要設定 `EDIT_AI_LIVE`。
+- **費用提醒：** 開啟後，每次「套用這句話」只要規則無法單獨處理就呼叫一次付費模型（`openai/gpt-6.1-terra`：輸入每百萬 tokens 1 美元、輸出 5 美元）。請替 OpenRouter 金鑰設額度上限；測試與預覽環境不要設定 `EDIT_AI_LIVE`。設定方式見 repo 根目錄 README 與 `.env.example`。
 
-測試：`node --test test/edit-ai.test.mjs` 涵蓋 mock 的句型、沒有金鑰或沒開時退回 mock、`api/edit-room.js` 在沒有金鑰或只有金鑰時都回 503（測試不會呼叫任何模型）。
+### 混合模式與共用防護
+
+- `?ai=live` 是**混合模式**：規則只當明確指令的快速通道（「拿掉地毯」「沙發往窗邊移 50 公分」「左牆換清水模」），不嘗試理解口語。句子裡有規則聽不懂的部分，或有規則不擅長的說法（左／右／前／後、旁邊、對面、門板、把手、一點點、不過、可是、但、不要、先別、剛剛），就把**整句**交給模型，附上規則的理解當參考（句子有「不要、先別、可是、但、不過」時不附）。以模型的理解為準；被取代的規則理解列在預覽上。預覽每一項標「規則」「模型」或「規則＋模型」。`?ai=model` 則每句都只用模型。
+- 共用防護（任何供應商都經過）：句子提到房間沒有的東西（電視櫃、流理台、加吊燈…）時不產生修改，回「房間裡沒有X，你是指Y嗎？」並附候選（不打勾），也不問模型；「改回來」指向「復原上一步」。模型給的指令，動作或對象沒出現在句子裡就丟掉；句子要保留的家具不改（套風格時改成只換沒改過的並保留其材質）；一句只留一個風格；材質名稱容許一個字的錯字（灰錄→灰綠，只有一個候選時才採用）。
+- 模型只回相對的移動（dx／dz，公分）、位置詞、轉幾度，以及選項的名稱；頁面依目前的房間換算成絕對座標，名稱做比對，有多個接近的就列出候選讓屋主選，材質庫沒有的顏色改成自訂顏色，說明不是繁體中文就改寫（`normalizeModelPlan`）。
+
+### 本機免費試：Ollama
+
+```sh
+sh scripts/build-site.sh
+EDIT_AI_LIVE=1 EDIT_AI_PROVIDER=ollama OLLAMA_MODEL=qwen2.5-coder:7b OLLAMA_FAST_MODEL=qwen3:1.7b node scripts/dev-server.mjs
+# 打開 http://127.0.0.1:5182/?ai=live ，進「編輯你的家」，按右下「問 AI」
+```
+- `scripts/dev-server.mjs` 同時提供 `dist/` 和 `api/*.js`，預設 127.0.0.1:5182，可用 `PORT` 改；每日額度在這裡用記憶體計數（上限相同，Vercel 不會用到）。
+- `OLLAMA_URL`（預設 http://127.0.0.1:11434）、`OLLAMA_MODEL`、`OLLAMA_FAST_MODEL`（頁面選「快速」時用）、`OLLAMA_TIMEOUT_MS`（預設 30000）、`OLLAMA_NUM_PREDICT`（預設 320）。請求用 `/api/chat` 的結構化輸出（`format` 帶 `EDIT_SCHEMA`），temperature 0，`think:false`。Ollama 伺服器的 `OLLAMA_KEEP_ALIVE`（預設 5 分鐘）決定閒置多久卸載模型，卸載後第一次提問要重新載入。
+- 小模型只用同一份精簡提示，沒有額外的範例或規則補強；分數見評測紀錄。
+- 評測腳本與結果：`Shared/interior-design/ollama-eval/`（不在 repo 裡）。
+
+測試：`test/edit-ai.test.mjs` 涵蓋 mock 的句型、沒有金鑰或沒開時退回 mock；`test/edit-room-openrouter.test.mjs` 用假的 fetch 檢查 OpenRouter 的請求格式（網址、headers、嚴格 schema、上限、推理設定）、結構化輸出解析與 usage、200 帶 error、輸出被截斷、401／402／403／408／429／逾時，以及額度與每分鐘上限沒過時完全不呼叫模型；`test/edit-room-ollama.test.mjs` 檢查 Ollama 請求與提示的排列（摘要在前、句子在後）。測試不會呼叫任何模型。
 
 ## 執行
 

@@ -534,7 +534,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.feature-list li').count(), 3);
     await link('開始編輯').click();
     if (mobile) await firstScreen('改好了，出施工圖');
-    const editQuote = main.locator('.edit-stage .stage-quote strong');
+    const editQuote = main.locator('.quote-fold .stage-quote strong');   // folded under 「看報價」 until opened
     assert.equal(await editQuote.textContent(), original);
     await panelTab('選中');
     await button('換材質').click();
@@ -938,7 +938,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await panelTab('選中');
     await main.getByRole('group', {name:'家具'}).getByRole('button', {name:'單椅', exact:true}).click();
     await title('單椅');
-    const quote = main.getByRole('status', {name:'改完的報價'});
+    const quote = main.locator('.quote-fold .stage-quote');
     const before = await quote.textContent();
     assert.equal(await rowsChanged(), 0);
     await button(/^墨綠絨布/).click();
@@ -953,10 +953,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('拿掉').click();
     await button('拿掉沙發').click();
     assert.equal(await rowsChanged(), 2);
-    const verBeforeUndo = await main.locator('.edit-panel h2 small').textContent();
+    const stepsBeforeUndo = await main.locator('.history-count').textContent();   // 「紀錄」 shows the step count (was 「第 N 版」)
     await button('復原：沙發').click();
     assert.equal(await rowsChanged(), 1);
-    assert.notEqual(await main.locator('.edit-panel h2 small').textContent(), verBeforeUndo, '復原拿掉要進新版');
+    assert.notEqual(await main.locator('.history-count').textContent(), stepsBeforeUndo, '復原拿掉要進新的一步');
     await button('換材質').click();
     await main.locator('.swatch-btn').nth(1).click();
     await button('復原：沙發').click();
@@ -1204,7 +1204,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.ai-blocked').filter({hasText:/不能套用：(放不下：走道不足|這個位置會和)/}).waitFor();
     await main.locator('.ai-unknown').getByText(/幫我變魔術/).waitFor();
     await button('取消').click();
-    const quote = main.getByRole('status', {name:'改完的報價'});
+    const quote = main.locator('.quote-fold .stage-quote');
     const before = await quote.textContent();
     await button('換一款').click();
     await button(/^加大雙人床 180×200/).click();
@@ -1312,9 +1312,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     } else {
       const wall = await page.evaluate(() => { const r = window.roomEditor3D.room(); return window.roomEditor3D.locate({x:-r.w / 2 + 0.01, y:1.7, z:0.3}); });
       await page.mouse.click(wall.x, wall.y, {button:'right'});
-      await menu.getByRole('menuitem', {name:'清水模'}).hover();
+      await menu.getByRole('menuitemradio', {name:'清水模'}).hover();
       assert.ok((await page.evaluate(() => window.roomEditor3D.stats().previewMaterials)) >= 1, '滑過就預覽');
-      await menu.getByRole('menuitem', {name:'清水模'}).click();
+      await menu.getByRole('menuitemradio', {name:'清水模'}).click();
     }
     await main.locator('.edit-message').filter({hasText:/牆換成清水模|左牆換成清水模/}).waitFor();
     // 套風格「只換沒改過的」：手動換過的那面牆保留
@@ -1352,17 +1352,27 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('套用這句話').click();
     await main.locator('.ai-blocked').filter({hasText:/已鎖定/}).waitFor();
     await button('取消').click();
-    // Ctrl+Z 復原、修改紀錄分得出你或 AI，可以跳回
-    const steps = await main.locator('.history-log li').count();
-    await main.locator('.history-log summary').click();
-    assert.ok(await main.locator('.history-log .who.ai').count() >= 1, '紀錄標出 AI 的修改');
+    // Ctrl+Z 復原；「紀錄」列出每一步（目前那步標出來、復原掉的還在），分得出你或 AI，可以跳回也可以跳回來
+    const history = main.locator('.history-pop');
+    await main.locator('.history-toggle').click();
+    const steps = await history.locator('.history-row').count();   // the steps plus 「系統配置」
+    assert.ok(await history.locator('.who.ai').count() >= 1, '紀錄標出 AI 的修改');
+    assert.equal(await history.locator('[aria-current=step]').count(), 1, '標出目前這一步');
+    await page.keyboard.press('Escape');
+    await history.waitFor({state:'detached'});
     await page.locator('body').click({position:{x:2, y:2}});
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
     await main.locator('.edit-message').filter({hasText:/已復原/}).waitFor();
-    if (!(await main.locator('.history-log').evaluate(node => node.open))) await main.locator('.history-log summary').click();
-    await main.locator('.history-log').getByRole('button', {name:'跳回這一步'}).first().click();
+    await main.locator('.history-toggle').click();
+    assert.equal(await history.locator('.history-row.undone').count(), 1, '復原掉的那步還在，灰色');
+    assert.equal(await history.locator('.history-row').count(), steps, '復原不會刪掉紀錄');
+    await history.getByRole('button', {name:/^回到第 1 步/}).click();
     await main.locator('.edit-message').filter({hasText:/已跳回第 1 步/}).waitFor();
-    assert.ok(await main.locator('.history-log li').count() < steps);
+    await history.getByRole('button', {name:/^重做到第 2 步/}).click();
+    await main.locator('.edit-message').filter({hasText:/已跳回第 2 步/}).waitFor();
+    await history.getByRole('button', {name:/^回到第 1 步/}).click();
+    await main.locator('.edit-message').filter({hasText:/已跳回第 1 步/}).waitFor();
+    await page.keyboard.press('Escape');
     await main.getByRole('tab', {name:'物件', exact:true}).click();
   });
 

@@ -11,7 +11,7 @@ import { apply as applyEdit, describe as describeEdit, editableItems, emptyRoomS
   nameOf, normalizeRoomState, validate as validateEdit } from './fast-route/lib/edit-commands.js';
 import { ADDABLE, editedLook, FINISHES, piecesFor } from './fast-route/lib/furniture-catalog.js';
 import { changeNote } from './fast-route/lib/summary.js';
-import { planEdits } from './fast-route/lib/edit-ai.js';
+import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
 import { setCatalog } from './fast-route/lib/edit-commands.js';
 import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libraryItems, libraryLook, material, materialCost, materialSpecs,
   searchLibrary, styleNames, surfaceOptions } from './fast-route/lib/style-library.js';
@@ -218,6 +218,15 @@ const IC = {
   heart: () => ic('<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>', 18),
   chat: () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 18),
   bell: () => ic('<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>', 18),
+  swap: () => ic('<path d="M4 8h13"/><path d="m14 4 4 4-4 4"/><path d="M20 16H7"/><path d="m10 12-4 4 4 4"/>', 18),
+  palette: () => ic('<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.1-.9-1.5-.9-2.5 0-1 .8-1.8 1.9-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/>', 18),
+  rotate: () => ic('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>', 18),
+  copy: () => ic('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>', 18),
+  eye: () => ic('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', 18),
+  eyeOff: () => ic('<path d="M3 3l18 18"/><path d="M10.6 5.1A9.6 9.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1"/><path d="M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>', 18),
+  unlock: () => ic('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>', 18),
+  trash: () => ic('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>', 18),
+  close: () => ic('<path d="M6 6l12 12M18 6 6 18"/>', 18),
 };
 
 const liangBubble = (...content) => el('div', {class:'liang-bubble'}, liangSvg(30), el('span', {}, ...content));
@@ -1241,7 +1250,7 @@ function commit(space, label, source, change) {
   const before = snapshot(space), costBefore = sumCosts(currentCosts(space));
   change();
   draft.layoutVersion++;
-  draft.history = [...(draft.history ?? []), {space:spaceIndexOf(space), before, after:snapshot(space), label, source}].slice(-60);
+  draft.history = [...(draft.history ?? []), {space:spaceIndexOf(space), before, after:snapshot(space), label, source, at:Date.now()}].slice(-60);
   draft.future = [];
   draft.confirmReset = false;
   return changeNote({before:costBefore, after:sumCosts(currentCosts(space))});
@@ -1481,19 +1490,41 @@ function editModelStage(room, look) {
   return container;
 }
 
-let aiProvider = new URLSearchParams(location.search).get('ai') === 'live' ? 'live' : 'mock';
+// ?ai=live: rules first, the local/live model only for what the rules do not understand (the demo default);
+// ?ai=model: the model for everything; no parameter: rules only.
+const aiParam = new URLSearchParams(location.search).get('ai');
+let aiProvider = aiParam === 'live' ? 'hybrid' : aiParam === 'model' ? 'live' : 'mock';
+// Each question gets an id; a reply is kept only if it is still the latest question, for the same project and room, and
+// nothing changed in the room while the model was answering (otherwise its positions would be stale).
+let aiRequest = 0;
 async function askAi(text, space = activeSpace()) {
+  const id = ++aiRequest, project = projectId, spaceIndex = spaceIndexOf(space), version = draft.layoutVersion;
   const room = editRoom(space);
-  const plan = await planEdits(text, room, {provider:aiProvider});
-  const checked = plan.commands.map(cmd => ({cmd, verdict:validateEdit(room, cmd)}));
-  draft.aiPlan = {text, explanation:plan.explanation, unknown:plan.unknown, provider:plan.provider, fallback:plan.fallback,
-    items:checked.map(({cmd, verdict}) => ({cmd, label:describeEdit(cmd, room), ok:verdict.ok, reason:verdict.reason, warnings:verdict.warnings, pick:verdict.ok}))};
+  const plan = await planEdits(text, room, {provider:aiProvider, fast:Boolean(draft.aiFast)});
+  if (id !== aiRequest) return 'superseded';
+  if (projectId !== project || spaceIndexOf(activeSpace()) !== spaceIndex) return 'moved';
+  if (draft.layoutVersion !== version) { draft.aiPlan = null; return 'changed'; }
+  const strip = ({via, said, ...cmd}) => cmd;
+  const item = (raw, extra = {}) => {
+    const cmd = strip(raw), verdict = validateEdit(room, cmd);
+    return {cmd, via:raw.via ?? extra.via, label:(extra.prefix ?? '') + describeEdit(cmd, room), ok:verdict.ok, reason:verdict.reason, warnings:verdict.warnings,
+      pick:verdict.ok && !extra.prefix};
+  };
+  // Ambiguous names come back as candidates: listed unticked so the homeowner picks one.
+  const candidates = (plan.choices ?? []).flatMap(choice => choice.options.map(option => item(option.cmd, {via:'model', prefix:'候選：'})));
+  draft.aiPlan = {text, project, space:spaceIndex, explanation:plan.explanation, unknown:plan.unknown, provider:plan.provider, fallback:plan.fallback, model:plan.model, conflicts:plan.conflicts ?? [],
+    choiceNotes:(plan.choices ?? []).map(choice => choice.reason), items:[...plan.commands.map(cmd => item(cmd)), ...candidates]};
+  return 'ok';
 }
+const AI_DROPPED = {moved:'你換了房間，剛剛那句的提議沒有套用。', changed:'等待期間房間有變動，剛剛那句的提議沒有套用，請再說一次。'};
 function applyAiPlan() {
   const plan = draft.aiPlan;
   const lines = [];
+  // Apply to the room the plan was made for, never to whatever room is open now.
+  if (plan.project !== projectId || (plan.space != null && plan.space !== spaceIndexOf(activeSpace()))) { draft.aiPlan = null; return AI_DROPPED.moved; }
+  const space = plan.space != null ? spaceAt(plan.space) : activeSpace();
   for (const item of plan.items.filter(entry => entry.pick)) {
-    const result = runCommand(item.cmd, {source:'ai'});
+    const result = runCommand(item.cmd, {source:'ai', space});
     lines.push(result.ok ? result.message : item.label + '：沒有套用，' + result.message);
   }
   draft.aiPlan = null;
@@ -1505,19 +1536,26 @@ function aiPanel() {
     const input = event.currentTarget.querySelector('input');
     const text = input.value.trim();
     if (!text) return;
-    await askAi(text);
-    draft.editMessage = '';
+    const outcome = await askAi(text);
+    if (outcome === 'superseded') return;
+    draft.editMessage = AI_DROPPED[outcome] ?? '';
     render(false);
     screen.querySelector('.ai-preview button.primary, .edit-form input')?.focus({preventScroll:true});
   }},
   el('input', {type:'text', 'aria-label':'或說一句話', required:'', placeholder:'例如：沙發往窗邊移 50 公分，牆換暖白'}),
   el('button', {type:'submit', class:'primary', 'aria-label':'套用這句話'}, '套用'));
   const plan = draft.aiPlan;
-  const mode = el('small', {class:'ai-mode'}, aiProvider === 'live' && plan?.provider === 'live' ? 'AI 模型' : 'AI 示意模式（本機規則，不呼叫付費模型）');
-  if (!plan) return stack(form, mode);
+  const mode = el('small', {class:'ai-mode'}, aiProvider === 'hybrid'
+    ? 'AI 混合模式：先用本機規則，聽不懂的才交給模型' + (plan?.model ? '（' + plan.model + '）' : '') + '；提議仍要經過檢查'
+    : aiProvider === 'live' && plan?.provider === 'live' ? 'AI 模型' + (plan.model ? '：' + plan.model : '') + '（提議仍要經過檢查）'
+    : 'AI 示意模式（本機規則，不呼叫付費模型）');
+  // Accurate (default model) or fast (the server's fast model), for the hybrid and model-only modes.
+  const speed = aiProvider !== 'mock' && el('div', {class:'segmented ai-speed', role:'group', 'aria-label':'模型'},
+    [[false, '準確'], [true, '快速']].map(([fast, name]) => button(name, () => { draft.aiFast = fast; render(false); }, Boolean(draft.aiFast) === fast, 'seg-btn')));
+  if (!plan) return stack(form, mode, speed);
   const preview = el('div', {class:'ai-preview', role:'group', 'aria-label':'AI 提議的修改'},
     el('strong', {}, '「' + plan.text + '」'),
-    el('small', {}, plan.explanation + (plan.fallback ? '（模型沒有開啟，改用示意模式）' : '')),
+    el('small', {}, plan.explanation + (plan.fallback ? '（' + (FALLBACK_REASONS[plan.fallback] ?? '模型暫時無法使用') + '，改用示意模式）' : '')),
     el('ul', {class:'rows'}, plan.items.map((item, index) => el('li', {},
       el('label', {class:'ai-pick'},
         el('input', {type:'checkbox', ...(item.pick ? {checked:''} : {}), ...(item.ok ? {} : {disabled:''}),
@@ -1525,8 +1563,11 @@ function aiPanel() {
             draft.aiPlan.items[index].pick = event.target.checked;
             if (editScene?.api) syncEditScene(editScene.room);
           }}),
-        el('span', {}, item.label, !item.ok && el('small', {class:'ai-blocked'}, '不能套用：' + item.reason),
+        el('span', {}, el('span', {}, item.via && el('small', {class:'via-tag via-' + item.via}, {model:'模型', both:'規則＋模型', rule:'規則'}[item.via] ?? '規則'), ' ', item.label),
+          !item.ok && el('small', {class:'ai-blocked'}, '不能套用：' + item.reason),
           item.ok && item.warnings.length > 0 && el('small', {}, item.warnings.join(' '))))))),
+    plan.conflicts?.length > 0 && el('div', {class:'ai-conflicts', role:'note'}, el('small', {}, '規則原本理解為：' + plan.conflicts.join('、') + '；和模型不同，已改用模型的理解。')),
+    plan.choiceNotes?.length > 0 && el('div', {class:'ai-choices'}, plan.choiceNotes.map(note => el('small', {}, note))),
     plan.unknown.length > 0 && el('div', {class:'ai-unknown'}, el('small', {}, '聽不懂的部分：'),
       el('ul', {}, plan.unknown.map(part => el('li', {}, '「' + part.text + '」' + part.reason)))),
     actions(
@@ -1558,10 +1599,22 @@ const libraryMaterials = (space = activeSpace()) => lib() ? materialSpecs(lib(),
 function showToast(message, undoable = true) {
   draft.toast = {message, undoable, at:Date.now()};
 }
-function jumpTo(index) {
-  while ((draft.history?.length ?? 0) > index + 1) undoEdit();
-  return '已跳回第 ' + (index + 1) + ' 步：' + (draft.history.at(-1)?.label ?? '系統配置') + '。';
+/** Go to step n of the edit history (0 = the system layout), back with undo or forward with redo. */
+function jumpToStep(n) {
+  while ((draft.history?.length ?? 0) > n && undoEdit()) {}
+  while ((draft.history?.length ?? 0) < n && (draft.future?.length ?? 0) && undoEdit(true)) {}
+  return n === 0 ? '已回到系統配置（可以再按重做拿回來）。' : '已跳回第 ' + n + ' 步：' + (draft.history.at(-1)?.label ?? '') + '。';
 }
+const jumpTo = index => jumpToStep(index + 1);
+/** 「剛剛」「3 分鐘前」「14:05」 for a history entry. */
+const whenText = at => {
+  if (!at) return '';
+  const s = Math.round((Date.now() - at) / 1000);
+  if (s < 45) return '剛剛';
+  if (s < 3600) return Math.round(s / 60) + ' 分鐘前';
+  const d = new Date(at);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+};
 function duplicateSelected(space = activeSpace()) {
   const key = draft.editItem;
   const edits = roomEdits(space);
@@ -1585,6 +1638,27 @@ document.addEventListener('keydown', event => {
   if (key === 'd') { const result = duplicateSelected(); draft.editMessage = result.message; if (result.ok) showToast(result.message); }
   else draft.editMessage = undoEdit(event.shiftKey) || (event.shiftKey ? '沒有可以重做的。' : '沒有可以復原的。');
   render(false);
+});
+// A click or tap outside the context menu closes it. The node is removed directly (no re-render), so a press on the
+// 3D view still reaches the view, and a right click there can open the next menu.
+document.addEventListener('pointerdown', event => {
+  if (draft.historyOpen && !event.target.closest?.('.history-pop, .history-toggle')) {
+    draft.historyOpen = false;
+    document.querySelector('.history-pop')?.remove();
+    document.querySelector('.history-toggle')?.setAttribute('aria-expanded', 'false');
+  }
+  if (!draft.menu || event.target.closest?.('.ctx-menu')) return;
+  draft.menu = null;
+  document.querySelector('.ctx-menu')?.remove();
+}, true);
+// Escape closes the history list wherever the focus is.
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !draft.historyOpen) return;
+  draft.historyOpen = false;
+  document.querySelector('.history-pop')?.remove();
+  const toggle = document.querySelector('.history-toggle');
+  toggle?.setAttribute('aria-expanded', 'false');
+  toggle?.focus();
 });
 
 function editPage() {
@@ -1651,6 +1725,9 @@ function editPage() {
     button('復原上一步', () => { draft.editMessage = undoEdit(); rerender('.undo-bar button'); }, null, 'secondary'),
     button('重做', () => { draft.editMessage = undoEdit(true); rerender('.undo-bar button'); }, null, 'secondary'),
     el('small', {class:'undo-next'}, history.length ? '復原：' + history.at(-1).label : future.length ? '重做：' + future.at(-1).label : '還沒有修改・⌘/Ctrl+Z 復原'),
+    (history.length + future.length) > 0 && el('button', {type:'button', class:'history-toggle', 'aria-expanded':String(Boolean(draft.historyOpen)),
+      'aria-controls':'history-pop', onclick:() => { draft.historyOpen = !draft.historyOpen; rerender('.history-toggle'); }},
+      IC.list(), '紀錄 ', el('span', {class:'history-count'}, history.length + (future.length ? '／' + (history.length + future.length) : ''))),
     draft.confirmReset
       ? el('span', {class:'reset-confirm', role:'alert'}, el('small', {}, '確定全部回到系統配置？可以再按復原拿回來。'),
           button('確定全部重設', () => { draft.editMessage = runCommand({op:'reset', scope:'room'}).message; rerender('.undo-bar button'); }, null, 'primary'),
@@ -1683,61 +1760,130 @@ function editPage() {
     topBar, visual,
     replace.length > 0 && el('div', {class:'edit-replace', role:'alert'}, '房間尺寸變了，這幾件需要重新擺：' + replace.join('、'),
       button('還原家具位置', () => run({op:'reset', scope:'positions'}, '.edit-views button'), null, 'secondary')),
-    floating, contextMenu(), toast,
+    floating, contextMenu(), historyPopover(), toast,
     el('div', {class:'edit-stage-actions'},
       el('button', {type:'button', class:'edit-stage-add', onclick:() => { draft.panelTab = '物件'; draft.addOpen = true; rerender('.add-drawer summary'); }}, IC.plus(), '加一樣東西')),
-    el('div', {class:'stage-quote', role:'status', 'aria-label':'改完的報價'},
-      el('small', {}, '改完的報價・示意'),
-      el('strong', {}, estimate())),
     !phone() && aiDock(style));
 
+  /* ---------------- edit history (from the 「紀錄」 button in the undo bar) ---------------- */
+  // Newest first. The current step is marked; undone steps stay listed (greyed) so you can go forward to them.
+  // Clicking any row jumps there; 「系統配置」 at the bottom is the starting point.
+  function historyPopover() {
+    if (!draft.historyOpen) return null;
+    const all = [...history, ...[...future].reverse()];
+    const now = history.length;
+    const close = () => { draft.historyOpen = false; };
+    const row = (n, label, extra = {}) => el('li', {class:'history-row' + (n === now ? ' current' : n > now ? ' undone' : '')},
+      el('button', {type:'button', class:'history-jump', 'aria-current':n === now ? 'step' : null,
+        'aria-label':(n === now ? '目前：' : n > now ? '重做到第 ' + n + ' 步：' : n === 0 ? '回到系統配置' : '回到第 ' + n + ' 步：') + label,
+        disabled:n === now ? '' : null,
+        onclick:() => { draft.editMessage = jumpToStep(n); rerender('.history-pop [aria-current=step]'); }},
+        el('span', {class:'history-n'}, n === 0 ? '●' : String(n)),
+        el('span', {class:'history-label'}, extra.who ? el('small', {class:'who ' + (extra.who === 'AI' ? 'ai' : 'you')}, extra.who) : null, label),
+        el('small', {class:'history-meta'}, n === now ? '目前' : n > now ? '已復原' : extra.when ?? '')));
+    const node = el('div', {class:'history-pop' + (phone() ? ' sheet' : ''), id:'history-pop', role:'dialog', 'aria-label':'修改紀錄',
+      onkeydown:event => { if (event.key === 'Escape') { close(); rerender('.history-toggle'); } }},
+      el('div', {class:'history-pop-head'},
+        el('div', {}, el('strong', {}, '修改紀錄'), el('small', {}, '第 ' + now + ' 步／共 ' + all.length + ' 步・點一列就回到那時候')),
+        el('button', {type:'button', class:'ctx-close', 'aria-label':'關閉紀錄', onclick:() => { close(); rerender('.history-toggle'); }}, IC.close())),
+      el('ol', {class:'history-list', reversed:''},
+        all.map((entry, i) => row(i + 1, entry.label, {who:entry.source === 'ai' ? 'AI' : '你', when:whenText(entry.at)})).reverse(),
+        row(0, '系統配置（開始）')));
+    return node;
+  }
+  /** The quote, folded until the homeowner asks for it: the range and what changed it. */
+  function quoteFold() {
+    const rows = editedRows(space, room, edits, range).filter(r => r.cost && !/^未加價$/.test(r.cost));
+    return el('details', {class:'quote-fold', ...(draft.quoteOpen ? {open:''} : {}), ontoggle:event => { draft.quoteOpen = event.target.open; }},
+      el('summary', {}, '看報價', el('small', {}, '示意')),
+      el('div', {class:'stage-quote', role:'status', 'aria-label':'改完的報價'},
+        el('small', {}, '改完的報價・示意'),
+        el('strong', {}, estimate())),
+      rows.length ? el('ul', {class:'quote-rows', 'aria-label':'影響報價的修改'}, rows.map(r => el('li', {}, el('span', {}, r.name), el('span', {}, r.cost))))
+        : el('small', {}, '還沒有影響報價的修改。'));
+  }
+
   /* ---------------- context menu (right click / long press / Shift+F10 from the 3D view) ---------------- */
+  // Layout: a header (name, size, current material, × close), quick colours with the current one ringed and the hovered
+  // name shown, then actions in groups (change it / place it / its state) with icons and shortcut hints, and 拿掉 last.
+  // It stays inside the window, closes on Escape or a click outside, and arrow keys move between items.
   function contextMenu() {
     const menu = draft.menu;
     if (!menu) return null;
     const target = all.find(entry => entry.key === menu.target);
     if (!target) return null;
     const isLocked = edits.locked.includes(target.key);
+    const isHidden = edits.hidden.includes(target.key);
+    const sheet = matchMedia('(max-width: 720px)').matches;
     const close = () => { draft.menu = null; editScene?.api?.clearPreview('material'); };
-    const mi = (label, act, attrs = {}) => el('button', {type:'button', role:'menuitem', class:'ctx-item', ...attrs, onclick:() => { close(); act(); }}, label);
+    const mi = (icon, label, act, {hint = '', danger = false} = {}) => el('button', {type:'button', role:'menuitem', class:'ctx-item' + (danger ? ' danger' : ''),
+      onclick:() => { close(); act(); }}, el('span', {class:'ctx-icon'}, icon), el('span', {class:'ctx-label'}, label), hint && !sheet ? el('kbd', {}, hint) : null);
+    const group = (...items) => { const list = items.filter(Boolean); return list.length ? el('div', {class:'ctx-group', role:'group'}, ...list) : null; };
     const options = target.surface || ['sofa','rug','lamp'].includes(target.key) && lib() ? surfaceOptions(lib(), target.key).slice(0, 13) : [];
-    const sizeText = () => {
-      const p = target.piece;
-      const info = p ? Math.round((p.sx ?? 0) * 100) + ' × ' + Math.round((p.sz ?? 0) * 100) + ' 公分' + (p.h ? ' × 高 ' + Math.round(p.h * 100) : '') : '表面';
-      const m = lib() && material(lib(), effectiveMaterials(lib(), {...edits, style:{name:style}})[target.key]);
-      return target.label + '：' + info + (m ? '・' + m.name + '・價格等級 ' + '$'.repeat(m.tier) + '（示意）' : '');
+    const current = lib() && effectiveMaterials(lib(), {...edits, style:{name:style}})[target.key];
+    const now = lib() && material(lib(), current);
+    const p = target.piece;
+    const size = p ? Math.round((p.sx ?? 0) * 100) + ' × ' + Math.round((p.sz ?? 0) * 100) + ' 公分' + (p.h ? '・高 ' + Math.round(p.h * 100) : '') : null;
+    const meta = [size, now && now.name, now && '$'.repeat(now.tier) + ' 示意'].filter(Boolean).join('・');
+    const header = el('div', {class:'ctx-head'},
+      el('div', {}, el('strong', {}, target.label), isLocked ? el('span', {class:'ctx-badge'}, IC.lock(12), '已鎖定') : null,
+        meta ? el('small', {}, meta) : null),
+      el('button', {type:'button', class:'ctx-close', 'aria-label':'關閉選單', onclick:() => { close(); rerender('.edit-views button'); }}, IC.close()));
+    const targetFor = () => (draft.menuAllWalls && target.key.startsWith('wall:') ? 'wall:all' : target.key);
+    const label = el('small', {class:'ctx-swatch-name', 'aria-live':'polite'}, now ? '目前：' + now.name : '滑過顏色先預覽');
+    const preview = option => {
+      editScene?.api?.previewMaterial(target.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})});
+      label.textContent = option.name + '・' + '$'.repeat(option.tier ?? 1) + ' 示意';
     };
-    const body = isLocked ? [
-      mi('解除鎖定', () => run({op:'lock', target:target.key, locked:false}, '.edit-views button')),
-      mi('看尺寸與價格', () => { draft.editMessage = sizeText(); rerender('.edit-message'); }),
+    const swatches = !isLocked && options.length > 0 && el('section', {class:'ctx-colors', 'aria-label':target.label + '的顏色與材質'},
+      el('div', {class:'ctx-swatches', role:'group', 'aria-label':target.label + '的材質（滑過先預覽）'},
+        options.map(option => el('button', {type:'button', role:'menuitemradio', class:'ctx-swatch', title:option.name, 'aria-label':option.name,
+          'aria-checked':String(option.id === current), style:'background:' + option.color,
+          onmouseenter:() => preview(option), onfocus:() => preview(option),
+          onmouseleave:() => { editScene?.api?.clearPreview('material'); label.textContent = now ? '目前：' + now.name : '滑過顏色先預覽'; },
+          onclick:() => { close(); run({op:'material', target:targetFor(), material:option.id}, '.edit-views button'); },
+        }))),
+      label,
+      el('div', {class:'ctx-color-row'},
+        target.key.startsWith('wall:') && el('label', {class:'ctx-allwalls'}, el('input', {type:'checkbox', ...(draft.menuAllWalls ? {checked:''} : {}),
+          onchange:event => { draft.menuAllWalls = event.target.checked; }}), '套用到整間的牆'),
+        el('label', {class:'ctx-color'}, el('input', {type:'color', value:'#d9cbb6', 'aria-label':'自訂' + target.label + '顏色',
+          oninput:event => editScene?.api?.previewMaterial(target.key, event.target.value),
+          onchange:event => { close(); run({op:'material', target:targetFor(), color:event.target.value}, '.edit-views button'); }}), '自訂顏色')));
+    const groups = isLocked ? [
+      group(mi(IC.unlock(), '解除鎖定', () => run({op:'lock', target:target.key, locked:false}, '.edit-views button'))),
     ] : [
-      target.variants?.length > 1 && mi('換一款…', () => { pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
-      (target.materials?.length > 0 || options.length > 0) && mi('顏色與材質…', () => { pick(target.key); draft.editTab = '換材質'; rerender('.swatch-grid button'); }),
-      target.movable && mi('轉 90°', () => run({op:'rotate', target:target.key, ry:(target.piece?.turn ?? 0) + Math.PI / 2}, '.edit-views button')),
-      (target.key.startsWith('added:') || target.key.startsWith('own:')) && mi('複製', () => { draft.editItem = target.key; const r = duplicateSelected(space); draft.editMessage = r.message; rerender('.edit-message'); }),
-      target.removable && mi('拿掉', () => run({op:'remove', target:target.key}, '.edit-views button')),
-      mi('鎖定', () => run({op:'lock', target:target.key, locked:true}, '.edit-views button')),
-      !target.surface && mi(edits.hidden.includes(target.key) ? '顯示' : '隱藏', () => run({op:'hide', target:target.key, hidden:!edits.hidden.includes(target.key)}, '.edit-views button')),
-      mi('看尺寸與價格', () => { draft.editMessage = sizeText(); rerender('.edit-message'); }),
+      group(
+        target.variants?.length > 1 && mi(IC.swap(), '換一款…', () => { pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
+        (target.materials?.length > 0 || options.length > 0) && mi(IC.palette(), options.length ? '更多顏色與材質…' : '顏色與材質…', () => { pick(target.key); draft.editTab = '換材質'; rerender('.swatch-grid button'); })),
+      group(
+        target.movable && mi(IC.rotate(), '轉 90°', () => run({op:'rotate', target:target.key, ry:(target.piece?.turn ?? 0) + Math.PI / 2}, '.edit-views button'), {hint:'R'}),
+        (target.key.startsWith('added:') || target.key.startsWith('own:')) && mi(IC.copy(), '複製', () => { draft.editItem = target.key; const r = duplicateSelected(space); draft.editMessage = r.message; rerender('.edit-message'); })),
+      group(
+        mi(IC.lock(18), '鎖定', () => run({op:'lock', target:target.key, locked:true}, '.edit-views button')),
+        !target.surface && mi(isHidden ? IC.eye() : IC.eyeOff(), isHidden ? '顯示' : '隱藏', () => run({op:'hide', target:target.key, hidden:!isHidden}, '.edit-views button'))),
+      target.removable && group(mi(IC.trash(), '拿掉', () => run({op:'remove', target:target.key}, '.edit-views button'), {hint:'Delete', danger:true})),
     ];
-    const swatches = !isLocked && options.length > 0 && el('div', {class:'ctx-swatches', role:'group', 'aria-label':target.label + '的材質（滑過先預覽）'},
-      options.map(option => el('button', {type:'button', role:'menuitem', class:'ctx-swatch', title:option.name, 'aria-label':option.name,
-        style:'background:' + option.color,
-        onmouseenter:() => editScene?.api?.previewMaterial(target.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})}),
-        onfocus:() => editScene?.api?.previewMaterial(target.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})}),
-        onmouseleave:() => editScene?.api?.clearPreview('material'),
-        onclick:() => { close(); run({op:'material', target:draft.menuAllWalls && target.key.startsWith('wall:') ? 'wall:all' : target.key, material:option.id}, '.edit-views button'); },
-      })),
-      target.key.startsWith('wall:') && el('label', {class:'ctx-allwalls'}, el('input', {type:'checkbox', ...(draft.menuAllWalls ? {checked:''} : {}),
-        onchange:event => { draft.menuAllWalls = event.target.checked; }}), '套用到整間的牆'),
-      el('label', {class:'ctx-color'}, '自訂顏色', el('input', {type:'color', value:'#d9cbb6', 'aria-label':'自訂' + target.label + '顏色',
-        oninput:event => editScene?.api?.previewMaterial(target.key, event.target.value),
-        onchange:event => { close(); run({op:'material', target:draft.menuAllWalls && target.key.startsWith('wall:') ? 'wall:all' : target.key, color:event.target.value}, '.edit-views button'); }})));
-    const node = el('div', {class:'ctx-menu' + (matchMedia('(max-width: 720px)').matches ? ' sheet' : ''), role:'menu', 'aria-label':target.label + '的選單',
-      style:menu.x != null && !matchMedia('(max-width: 720px)').matches ? `left:${menu.x}px;top:${menu.y}px` : '',
-      onkeydown:event => { if (event.key === 'Escape') { close(); rerender('.edit-views button'); } }},
-      el('strong', {}, target.label + (isLocked ? '（已鎖定）' : '')), ...body.filter(Boolean), swatches,
-      mi('關閉', () => rerender('.edit-views button')));
+    const node = el('div', {class:'ctx-menu' + (sheet ? ' sheet' : ''), role:'menu', 'aria-label':target.label + '的選單',
+      style:menu.x != null && !sheet ? `left:${menu.x}px;top:${menu.y}px` : '',
+      onkeydown:event => {
+        if (event.key === 'Escape') { close(); rerender('.edit-views button'); return; }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        const list = [...node.querySelectorAll('[role^=menuitem]')];
+        const at = list.indexOf(document.activeElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+        list[next]?.focus();
+        event.preventDefault();
+      }},
+      sheet ? el('div', {class:'ctx-grabber', 'aria-hidden':'true'}) : null, header, swatches, ...groups.filter(Boolean));
+    // Keep the menu inside the window: open up / left when there is no room below / right.
+    if (!sheet && menu.x != null) requestAnimationFrame(() => {
+      if (!node.isConnected) return;
+      const r = node.getBoundingClientRect(), pad = 8;
+      const left = Math.max(pad, Math.min(menu.x, innerWidth - r.width - pad));
+      const top = menu.y + r.height > innerHeight - pad ? Math.max(pad, Math.min(menu.y - r.height, innerHeight - r.height - pad)) : menu.y;
+      node.style.left = left + 'px'; node.style.top = top + 'px';
+    });
     return node;
   }
 
@@ -1779,16 +1925,30 @@ function editPage() {
       el('div', {class:'style-head'}, el('strong', {}, style + (edits.style?.look ? '・' + edits.style.look : '')), el('small', {}, fitText)),
       el('div', {class:'segmented style-mode', role:'group', 'aria-label':'套用方式'},
         [['untouched','只換沒改過的'], ['all','整間套用']].map(([key, name]) => button(name, () => { draft.styleMode = key; rerender('.style-mode button'); }, mode === key, 'seg-btn'))),
-      el('h3', {class:'tab-h'}, '推薦造型'),
-      el('div', {class:'style-cards'}, cards.map(card => el('div', {class:'style-card-v2'},
-        el('button', {type:'button', class:'style-card-main', 'aria-label':'套用造型：' + card.style + '・' + card.look,
-          onmouseenter:() => previewLook(card), onfocus:() => previewLook(card), onmouseleave:() => editScene?.api?.clearPreview('material'),
-          onclick:() => applyLook(card)},
-          el('span', {class:'style-swatches', 'aria-hidden':'true'}, card.colors.map(c => el('i', {style:'background:' + c}))),
-          el('strong', {}, card.style + '・' + card.look), el('small', {}, (card.fit != null ? '和你的偏好符合 ' + card.fit + '%・' : '') + card.why)),
-        el('span', {class:'style-feedback'},
-          button('喜歡', () => { draft.prefs = learn(window.HB_RECO, draft.prefs, lookItemsOf(card), true); draft.editMessage = '記下了：多推薦像「' + card.look + '」的。'; rerender('.style-cards button'); }, null, 'pill-btn'),
-          button('不要這個', () => { draft.prefs = learn(window.HB_RECO, draft.prefs, lookItemsOf(card), false); draft.editMessage = '記下了：少推薦像「' + card.look + '」的。'; rerender('.style-cards button'); }, null, 'pill-btn'))))),
+      el('div', {class:'tab-h-row'}, el('h3', {class:'tab-h'}, '推薦造型'), el('small', {}, phone() ? '點卡片套用' : '滑過先預覽，點卡片套用')),
+      el('div', {class:'style-cards'}, cards.map(card => {
+        const liked = draft.lookVotes?.[card.id];
+        const vote = (up) => () => {
+          draft.prefs = learn(window.HB_RECO, draft.prefs, lookItemsOf(card), up);
+          draft.lookVotes = {...(draft.lookVotes ?? {}), [card.id]:up ? 'up' : 'down'};
+          draft.editMessage = up ? '記下了：多推薦像「' + card.look + '」的。' : '記下了：少推薦像「' + card.look + '」的。';
+          rerender('.style-cards button');
+        };
+        return el('div', {class:'style-card-v2' + (liked ? ' voted-' + liked : '')},
+          el('button', {type:'button', class:'style-card-main', 'aria-label':'套用造型：' + card.style + '・' + card.look,
+            title:card.items.slice(0, 6).join('、'),
+            onmouseenter:() => previewLook(card), onfocus:() => previewLook(card), onmouseleave:() => editScene?.api?.clearPreview('material'),
+            onclick:() => applyLook(card)},
+            el('span', {class:'style-tile', 'aria-hidden':'true'}, card.colors.map(c => el('i', {style:'background:' + c}))),
+            el('span', {class:'style-text'},
+              el('strong', {}, card.look),
+              el('small', {class:'style-of'}, card.style),
+              el('small', {class:'style-why'}, card.why)),
+            card.fit != null ? el('span', {class:'style-fit', title:'和你的偏好符合的程度'}, card.fit + '%') : null),
+          el('span', {class:'style-feedback', role:'group', 'aria-label':'對「' + card.look + '」的看法'},
+            el('button', {type:'button', class:'vote-btn', 'aria-label':'喜歡', title:'喜歡，多推薦這種', 'aria-pressed':String(liked === 'up'), onclick:vote(true)}, IC.heart()),
+            el('button', {type:'button', class:'vote-btn', 'aria-label':'不要這個', title:'不要，少推薦這種', 'aria-pressed':String(liked === 'down'), onclick:vote(false)}, IC.close())));
+      })),
       el('h3', {class:'tab-h'}, '微調風格'),
       range('色溫', 'warmth', '冷', '暖'), range('深淺', 'depth', '淺', '深'),
       choice('年代', 'era', [['modern','現代'], ['retro','復古'], ['nature','自然']]),
@@ -1972,22 +2132,17 @@ function editPage() {
 
   function historyPanel() {
     const rows = editedRows(space, room, edits, range);
-    return el('div', {class:'stack', style:'gap:6px'},
-      el('h2', {style:'font-size:13px'}, '你改過的 ', el('small', {}, '第 ' + draft.layoutVersion + ' 版')),
+    return el('div', {class:'stack edited-summary', style:'gap:6px'},
+      el('h2', {style:'font-size:13px'}, rows.length ? '和系統配置比，改了 ' + rows.length + ' 項' : '你改過的'),
       rows.length
         ? el('ul', {class:'rows edited-rows'}, rows.map(row => el('li', {},
             el('span', {}, el('strong', {}, row.name), ' ', el('small', {}, row.detail)),
-            el('span', {style:'font-size:13px;white-space:nowrap'}, row.cost),
             el('button', {type:'button', class:'undo-link', 'aria-label':'復原：' + row.name, onclick:() => {
               const message = commit(space, '復原' + row.name, 'user', row.undo);
               draft.editMessage = '已復原「' + row.name + '」。 ' + message;
               rerender('.edit-form input');
             }}, '復原'))))
-        : el('small', {}, '還沒改過。在 3D 點家具，或從上面選。'),
-      history.length > 0 && el('details', {class:'history-log'}, el('summary', {}, '修改紀錄（' + history.length + ' 步）'),
-        el('ol', {class:'rows'}, history.map((entry, index) => el('li', {},
-          el('span', {}, el('small', {class:'who ' + (entry.source === 'ai' ? 'ai' : 'you')}, entry.source === 'ai' ? 'AI' : '你'), ' ', entry.label),
-          index < history.length - 1 && button('跳回這一步', () => { draft.editMessage = jumpTo(index); rerender('.history-log summary'); }, null, 'pill-btn'))))));
+        : el('small', {}, '還沒改過。在 3D 點家具，或從上面選。'));
   }
 
   // Tabs first (風格 by default); the piece chips live in 「選中」.
@@ -2000,7 +2155,7 @@ function editPage() {
   ];
   if (!space) return workspaceGrid(stage, workPanel({
     page:'edit', extraClass:'edit-panel', eyebrowText:'03 編輯你的家・' + activeRoomName(), titleText:item.label, body,
-    footer:[link('回這個家', 'project', 'button secondary'), link('改好了，出施工圖', 'drawings', 'button primary')],
+    footer:[quoteFold(), link('回這個家', 'project', 'button secondary'), link('改好了，出施工圖', 'drawings', 'button primary')],
   }));
   stage.classList.add('focus-flow-visual','focus-room-edit-visual');
   return focusedFlow('focus-room-edit edit-panel', 3, stage, [
@@ -2009,6 +2164,7 @@ function editPage() {
   ], [
     el('div', {class:'focus-footer-links'}, link('查看平面', 'layout-preview', 'text-link'),
       room3DLink('看更新後的 3D', 'text-link')),
+    quoteFold(),
     link('改好了，出施工圖', 'drawings', 'button primary'),
   ]);
 }
@@ -2024,7 +2180,7 @@ function aiDock(style, inline = false) {
   return el('div', {class:'ai-dock open' + (inline ? ' inline' : '')}, toggle,
     el('div', {class:'ai-dock-panel'}, aiPanel(),
       !draft.aiPlan && el('div', {class:'ai-hints'}, el('small', {}, '可以這樣說（目前風格：' + style + '）'),
-        hints.map(text => button(text, async () => { await askAi(text); render(false); screen.querySelector('.ai-preview button.primary, .ai-preview button')?.focus({preventScroll:true}); }, null, 'pill-btn')))));
+        hints.map(text => button(text, async () => { const outcome = await askAi(text); if (outcome === 'superseded') return; draft.editMessage = AI_DROPPED[outcome] ?? ''; render(false); screen.querySelector('.ai-preview button.primary, .ai-preview button')?.focus({preventScroll:true}); }, null, 'pill-btn')))));
 }
 
 /** 「你改過的」: one row per difference from the system layout, each with its own undo. */
@@ -4684,7 +4840,7 @@ function render(focus = true) {
   if (page !== 'entry' && page !== 'scanning' && Object.hasOwn(projectProgress, page)) {
     project.page = page;
   }
-  if (lastPage === 'edit' && page !== 'edit') draft.editMessage = '';
+  if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; }
   lastPage = page;
   lastProjectId = projectId;
   updateNavigation(page);
