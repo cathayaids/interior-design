@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { loadCatalog } from './catalog-env.mjs';
 import { roomLayout } from '../lib/layout.js';
 import { emptyRoomState, setCatalog, validate } from '../lib/edit-commands.js';
-import { normalizeModelPlan, planEdits } from '../lib/edit-ai.js';
+import { mockPlan, normalizeModelPlan, planEdits } from '../lib/edit-ai.js';
 
 const { cat } = loadCatalog();
 before(() => setCatalog(cat));
@@ -48,16 +48,24 @@ test('relative moves (cm), place words and degrees become positions and angles',
 test('hybrid: whole sentence to the model with the rules\' reading; the model wins and conflicts are shown', async () => {
   const asked = [];
   const model = (reply) => async (_url, init) => { asked.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ ...reply, provider: 'ollama:qwen2.5-coder:7b' }) }; };
-  // PO's case: the rules read 「左邊的牆」 as every wall; the model reads the left wall and wins.
+  // PO's case: the rules now read 「左邊的牆」 as the left wall themselves; the model agrees.
   const po = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'material', target: 'wall:west', material: '灰綠' }], explanation: '左牆換灰綠', unknown: [] }) });
   assert.equal(asked[0].text, '左邊的牆換成灰綠色', 'the whole sentence');
-  assert.deepEqual(asked[0].handled, ['牆面換成灰綠乳膠漆'], 'with what the rules made of it');
-  assert.deepEqual(po.commands.map((c) => [c.target, c.material, c.via]), [['wall:west', 'wall/灰綠', 'model']]);
-  assert.deepEqual(po.conflicts, ['牆面換成灰綠乳膠漆']);
+  assert.deepEqual(asked[0].handled, ['左牆換成灰綠'], 'with what the rules made of it');
+  assert.deepEqual(po.commands.map((c) => [c.target, c.material, c.via]), [['wall:west', 'wall/灰綠', 'both']]);
+  assert.deepEqual(po.conflicts, []);
+  // The wall the sentence names beats the model's wall.
+  const wrongWall = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'material', target: 'wall:north', material: '灰綠' }], explanation: '換灰綠', unknown: [] }) });
+  assert.deepEqual(wrongWall.commands.map((c) => c.target), ['wall:west']);
+  // The model's different reading of the same request wins (its coordinates are used).
+  const rules = mockPlan('單椅放到右邊角落', living).commands[0];
+  const corner = await planEdits('單椅放到右邊角落', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'move', target: 'chair', x: 1.9, z: 1.5 }], explanation: '單椅往右', unknown: [] }) });
+  assert.deepEqual(corner.commands.map((c) => [c.op, c.target, c.x, c.z]), [['move', 'chair', 1.9, 1.5]]);
+  assert.notDeepEqual([rules.x, rules.z], [1.9, 1.5]);
   // A part the rules did not understand: whole sentence too; agreeing commands are marked 'both'.
   const mixed = await planEdits('拿掉地毯，幫我把左邊那面牆弄成淺藍', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'remove', target: 'rug' }, { op: 'material', target: 'wall:west', color: '淺藍' }], explanation: '好', unknown: [] }) });
-  assert.equal(asked[1].text, '拿掉地毯，幫我把左邊那面牆弄成淺藍');
-  assert.deepEqual(mixed.commands.map((c) => [c.op, c.via]), [['remove', 'both'], ['material', 'model']]);
+  assert.equal(asked.at(-1).text, '拿掉地毯，幫我把左邊那面牆弄成淺藍');
+  assert.deepEqual(mixed.commands.map((c) => [c.op, c.via]), [['remove', 'both'], ['material', 'both']], 'the rules now read the left wall too');
   // The model only offers candidates and the rules picked one of them: the rules' pick is used.
   const pick = await planEdits('改成日式但保留沙發', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'style', style: '日式', mode: 'untouched' }], explanation: '改日式', unknown: [] }) });
   assert.ok(pick.commands.some((c) => c.op === 'style' && c.style === '無印日式' && c.mode === 'untouched' && c.via === 'rule'));

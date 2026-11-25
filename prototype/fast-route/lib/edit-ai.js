@@ -6,6 +6,7 @@ import { catalog, describe, doorZone, editableItems, findPiece, solidPieces } fr
 import { effectiveMaterials, styleNames, surfaceOptions } from './style-library.js';
 import { tune } from './style-advisor.js';
 import { ADDABLE, FINISHES } from './furniture-catalog.js';
+import { STYLES as TASTE } from './taste.js';
 import { roomEntry } from './layout.js';
 
 /** Words people use for each piece, longest first when matched. */
@@ -15,9 +16,80 @@ const SYNONYMS = {
   sideboard: ['低櫃', '斗櫃', '備餐櫃', '矮櫃'], counter: ['流理台', '廚具'], vanity: ['洗手台', '浴櫃'], toilet: ['馬桶'], shower: ['淋浴間', '淋浴'],
   wall: ['牆面', '牆壁', '牆'], floor: ['地板', '地面', '地坪'], cabinet: ['櫃體', '系統櫃', '衣櫃', '書櫃門片', '櫃子'],
 };
-const ADD_WORDS = { lamp: ['立燈', '落地燈', '燈'], plant: ['盆栽', '植物'], sidetable: ['邊几'], bookshelf: ['高書櫃', '書櫃', '書架'], armchair: ['單椅', '椅子'] };
+const ADD_WORDS = { lamp: ['立燈', '落地燈', '燈'], plant: ['盆栽', '植物'], sidetable: ['邊几', '邊桌', '小桌'], bookshelf: ['高書櫃', '書櫃', '書架'], armchair: ['單椅', '椅子'] };
 const DIRS = { 左: [-1, 0], 右: [1, 0], 窗邊: [0, -1], 窗戶: [0, -1], 後: [0, -1], 裡: [0, -1], 前: [0, 1], 門口: [0, 1], 外: [0, 1] };
 const MAT_TRIM = /(乳膠漆|木地板|地板|地坪|門片|檯面|木皮|烤漆|絨布|布)$/;
+
+/* ---------- reading the whole sentence before any clause (round 3) ---------- */
+
+/**
+ * Things people name that a room may not have. A named thing that is not in the room is never swapped for the most
+ * similar piece: the answer is 「房間裡沒有…」 (with the nearest piece as a candidate to pick), and no edit.
+ */
+const NOUNS = { 電視櫃: { keys: [], near: 'sideboard' }, 電視牆: { keys: [] }, 電視: { keys: [], near: 'sideboard' }, 流理台: { keys: ['counter'] }, 廚具: { keys: ['counter'] },
+  餐桌: { keys: ['dtable'], near: 'table' }, 餐椅: { keys: ['dchair:0'] }, 書桌: { keys: ['desk'], near: 'table' }, 床頭櫃: { keys: ['nightA', 'nightB'], near: 'sidetable' },
+  床: { keys: ['bed'] }, 冰箱: { keys: ['fridge'] }, 中島: { keys: ['island'] }, 洗手台: { keys: ['vanity'] }, 馬桶: { keys: ['toilet'] }, 淋浴間: { keys: ['shower'] },
+  浴缸: { keys: [] }, 鞋櫃: { keys: [] }, 鋼琴: { keys: [] }, 衣櫃: { keys: [], wardrobe: true }, 吊燈: { keys: [], pendant: true } };
+/** What the sentence names that this room does not have. 吊燈 exists (the pendant) but cannot be added. */
+function missingThings(text, room, layout) {
+  const out = [];
+  let rest = text;
+  for (const noun of Object.keys(NOUNS).sort((a, b) => b.length - a.length)) {
+    if (!rest.includes(noun)) continue;
+    rest = rest.split(noun).join('　');
+    const n = NOUNS[noun];
+    if (n.pendant) { if (/加|多一|再一|裝/.test(text)) out.push({ noun, reason: '目前沒辦法加吊燈，只能換現有吊燈的款式' }); continue; }
+    if (n.wardrobe) { if (room.space === '臥室' && !layout.noCabinet) continue; }
+    else if (n.keys.some((k) => findPiece(layout, k))) continue;
+    if (/加|多放|再放|擺一/.test(text) && Object.values(ADD_WORDS).flat().some((w) => noun.includes(w))) continue;
+    out.push({ noun, near: n.near && findPiece(layout, n.near) ? n.near : null });
+  }
+  return out;
+}
+const UNDO_WORDS = /剛剛|剛才|改回來|改回去|復原|上一步|還原剛/;
+const PROTECT = /不要換|不要動|不要改|先別動|先別換|不用換|不用動|不用改|別動|別換|留著|保留|不變|維持|那面不用|不用了?$/;
+const NEGATION = /不要|先別|可是|但|不過|不用|別/;
+const REMOVE_WORDS = /拿掉|移除|刪掉|去掉|撤掉|收起來|收掉|拿走|不喜歡|不想要|不要了|不需要/;
+/** Pieces the sentence asks to keep as they are (「沙發不要換」「立燈留著」). */
+function protectedKeys(text, items) {
+  return clauses(text).filter((c) => PROTECT.test(c)).flatMap((c) => items.filter((i) => !i.finish && [i.label, ...(SYNONYMS[i.key.split(':')[0]] ?? [])].some((w) => c.includes(w))).map((i) => i.key));
+}
+/** Which wall(s) a phrase means: by name, by the window or the door, or by a piece standing against it. */
+function wallsFromText(text, layout, items, room) {
+  const out = new Set();
+  const w = room.w ?? 5, d = room.d ?? 4.2;
+  for (const item of items.filter((i) => !i.finish && i.piece)) {
+    const names = [item.label, ...(SYNONYMS[item.key.split(':')[0]] ?? [])];
+    if (!names.some((n) => new RegExp(`${n}的?(後面|背後|後方|靠的|靠著的)的?那?一?面?牆`).test(text))) continue;
+    const p = item.piece, gaps = [[p.x - p.sx / 2 + w / 2, 'west'], [w / 2 - p.x - p.sx / 2, 'east'], [p.z - p.sz / 2 + d / 2, 'north'], [d / 2 - p.z - p.sz / 2, 'south']];
+    out.add(`wall:${gaps.sort((a, b) => a[0] - b[0])[0][1]}`);
+  }
+  if (/窗戶?的?那?一?面牆|有窗戶?的牆|窗牆/.test(text)) out.add('wall:north');
+  if (/門的?那?一?面牆|有門的牆/.test(text)) out.add('wall:east');
+  if (/左(邊|側)?的?那?一?面?牆|左牆/.test(text)) out.add('wall:west');
+  if (/右(邊|側)?的?那?一?面?牆|右牆/.test(text)) out.add('wall:east');
+  if (/前(面|方)?的?那?一?面?牆|前牆/.test(text)) out.add('wall:south');
+  if (/(?<!的)後(面|方)?的?那?一?面?牆|後牆/.test(text) && !out.size) out.add('wall:north');
+  return [...out];
+}
+/**
+ * Same-sound typos of surface words (地版 → 地板). Only this explicit list: a free one-character rule would also turn real
+ * words into surfaces (「牆改」 is not 「牆壁」). Material names get the free one-character rule (materialFromText).
+ */
+const SURFACE_TYPO = { 地版: '地板', 地闆: '地板', 牆避: '牆壁', 牆璧: '牆壁', 天花版: '天花板', 窗廉: '窗簾', 地談: '地毯', 沙法: '沙發', 茶機: '茶几' };
+export const fixTypos = (text) => Object.entries(SURFACE_TYPO).reduce((t, [typo, word]) => t.split(typo).join(word), String(text ?? ''));
+const lumOf = (hex) => { const n = parseInt(String(hex).slice(1), 16); return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255; };
+/** Edit distance (for one-character typos such as 灰錄 → 灰綠). */
+function editDistance(a, b) {
+  const m = a.length, n = b.length, dp = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 1; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[m][n];
+}
+/** The base colours of the room before any library choice (the wireframe's starter looks). */
+const STARTER_LOOK = { 無印日式: TASTE.muji, 日光北歐: TASTE.nordic, 日式北歐: TASTE.warm };
+/** The facing (three.js yaw) of a piece at turn 0: sofas and beds face +x, the living-room armchair faces the sofa side. */
+const baseYaw = (key, layout) => (key === 'sofa' || key === 'bed' ? Math.PI / 2 : key === 'chair' ? (layout.bed ? -0.5 : -Math.PI / 2 + 0.35) : 0);
 
 /** Split a sentence into separate requests: 「沙發往窗邊移 50 公分，牆換暖白」. */
 const clauses = (text) => String(text ?? '').split(/[，,。；;、\n]|然後|並且|再來|接著|另外|還有/).map((s) => s.trim()).filter(Boolean);
@@ -65,7 +137,7 @@ function parseClause(text, room, items, geometry) {
   // 放回／加回
   if (/放回|加回|恢復|還原/.test(text) && target) return { op: 'restore', target };
   // 拿掉
-  if (/拿掉|移除|不要|刪掉|去掉|撤掉/.test(text)) return target ? { op: 'remove', target } : { error: '要拿掉哪一件？' };
+  if (REMOVE_WORDS.test(text)) return target ? { op: 'remove', target } : { error: '要拿掉哪一件？' };
 
   // 材質／顏色：「牆換暖白」「地板換深色」「沙發換霧灰」
   const finishKey = ['wall', 'floor', 'cabinet'].find((k) => (SYNONYMS[k]).some((x) => text.includes(x)) && (!target || target === k || !piece));
@@ -103,8 +175,8 @@ function parseClause(text, room, items, geometry) {
   if (/移|挪|放|靠|搬|往|推/.test(text)) {
     if (!target) return { error: '要移動哪一件？' };
     if (!piece) return { error: `目前配置沒有${item?.label ?? '這件家具'}。` };
-    const dist = distance(text);
-    const dirWord = Object.keys(DIRS).find((k) => text.includes('往' + k) || text.includes('向' + k) || (dist && text.includes(k)));
+    const dist = distance(text) ?? (/一點點|一點|一些|稍微/.test(text) ? 0.1 : null);
+    const dirWord = Object.keys(DIRS).find((k) => text.includes('往' + k) || text.includes('向' + k) || text.includes(k + '邊') || (dist && text.includes(k)));
     if (dist && dirWord) {
       const [ux, uz] = DIRS[dirWord];
       return { op: 'move', target, x: piece.x + ux * dist, z: piece.z + uz * dist };
@@ -143,12 +215,23 @@ const MOODS = [[/(再|更)?(溫暖|暖)(一點|一些)/, { warmth: 1 }], [/(冷|
   [/(淺|亮|明亮)(一點|一些)/, { depth: -1 }], [/復古(一點|一些)|老派一點/, { era: 'retro' }], [/現代(一點|一些)|俐落(一點|一些)/, { era: 'modern' }],
   [/自然(一點|一些)/, { era: 'nature' }], [/圓(潤|弧)?(一點|一些)/, { shape: 'curve' }], [/直線(一點|一些)/, { shape: 'straight' }]];
 /** A clear spot matching a place word (窗邊, 左邊, 右邊, 角落), searched outward from the wall; {} when none is clear. */
-const PLACE = (text, geometry, sx, sz) => {
+const PLACE = (text, geometry, sx, sz, items = []) => {
   const { room: { w, d }, window } = geometry;
   const L = -w / 2 + sx / 2, R = w / 2 - sx / 2, B = -d / 2 + sz / 2, F = d / 2 - sz / 2;
   let xs, zs;
   const span = (a, b) => { const out = []; for (let v = a; a <= b ? v <= b + 1e-9 : v >= b - 1e-9; v += a <= b ? 0.1 : -0.1) out.push(v); return out; };
-  if (/窗邊|窗前|靠窗/.test(text) && !window.none) {
+  // 「沙發旁邊」: around that piece, nearest spots first
+  const anchorKey = items.length && /旁邊|旁|附近|邊上/.test(text) ? targetOf(text.split(/旁邊|旁|附近|邊上/)[0], items) : null;
+  const anchor = anchorKey ? findPiece(geometry.layout, anchorKey) : null;
+  if (anchor) {
+    const ring = [];
+    for (let x = L; x <= R + 1e-9; x += 0.1) for (let z = B; z <= F + 1e-9; z += 0.1) {
+      const gap = Math.hypot(Math.max(0, Math.abs(x - anchor.x) - (anchor.sx + sx) / 2), Math.max(0, Math.abs(z - anchor.z) - (anchor.sz + sz) / 2));
+      if (gap <= 0.9) ring.push([gap, x, z]);
+    }
+    ring.sort((p, q) => p[0] - q[0]);
+    xs = null; zs = ring;
+  } else if (/窗邊|窗前|靠窗|窗戶旁|窗旁/.test(text) && !window.none) {
     const mid = (window.x0 + window.x1) / 2;
     xs = span(mid, Math.min(R, window.x1)).flatMap((x, i) => [x, mid - (x - mid)]).filter((x, i, a) => x >= L && x <= R && a.indexOf(x) === i);
     zs = span(B + 0.02, Math.min(F, -d / 2 + 1.6));
@@ -158,74 +241,193 @@ const PLACE = (text, geometry, sx, sz) => {
   else return {};
   const solids = solidPieces(geometry), door = doorZone(geometry);
   const hit = (a, b) => b && Math.abs(a.x - b.x) < (a.sx + b.sx) / 2 && Math.abs(a.z - b.z) < (a.sz + b.sz) / 2;
+  if (!xs) {
+    for (const [, x, z] of zs) { const p = { x, z, sx, sz }; if (!solids.some((q) => hit(p, q)) && !hit(p, door)) return { x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 }; }
+    return {};
+  }
   for (const z of zs) for (const x of xs) {
     const p = { x, z, sx, sz };
     if (!solids.some((s) => hit(p, s)) && !hit(p, door)) return { x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 };
   }
   return {};
 };
-/** Library-aware reading of one clause; null when it is not about the library (the phase-1 parser takes over). */
-function libraryClause(text, room, geometry, items) {
+/**
+ * The material a phrase asks for on one target, read from the text itself: an option name (longest match), a one-character
+ * typo of one (灰錄 → 灰綠), 「深／淺一點的木頭」 (darkest / lightest option of that family), a colour word that starts an
+ * option name (白 → 白色平頂), or a colour word outside the library (a custom colour). null when the text names no material.
+ */
+export function materialFromText(text, target, room) {
   const cat = catalog();
   if (!cat) return null;
-  const style = room.edits?.style?.name ?? room.baseStyle ?? '無印日式';
-  // Style: 「換成侘寂風」「改成日式但保留沙發」「套用灰泥茶席」
-  const look = cat.LOOKS.find((lk) => text.includes(lk.name));
-  const named = styleNames(cat).find((n) => text.includes(n.replace(/風$/, ''))) ?? Object.entries(STYLE_ALIAS).find(([k]) => text.includes(k + '風') || text.includes('改成' + k) || text.includes('換成' + k))?.[1];
-  if ((look || named) && /風|換成|改成|套用|整間/.test(text) && !SURFACE_WORDS.slice(0, 9).some(([re]) => re.test(text))) {
-    const keep = /保留|只換沒改|不要動/.test(text);
-    const cmds = [{ op: 'style', style: look?.style ?? named, ...(look ? { look: look.name } : {}), mode: keep ? 'untouched' : 'all' }];
-    const kept = keep ? items.filter((i) => !i.finish && text.includes(i.label)).map((i) => i.key) : [];
-    const now = effectiveMaterials(cat, { ...room.edits, style: room.edits?.style ?? { name: style } });
-    for (const k of kept) if (now[k]) cmds.unshift({ op: 'material', target: k, material: now[k] });
-    return cmds;
+  const options = surfaceOptions(cat, target === 'wall:all' ? 'wall:north' : target);
+  if (!options.length) return null;
+  const GENERIC = /^(地板|木地板|木皮|烤漆|平頂|把手|檯面|人造石|乳膠漆|壁紙|磁磚)$/;   // surface words, never a material by themselves
+  const short = (n) => [n, n.replace(/(木皮|烤漆|平頂|把手|檯面|人造石|木地板|地板)$/, ''), ...(n.length >= 4 && !/(木皮|烤漆|平頂|把手|檯面)$/.test(n) ? [n.slice(-2), n.slice(0, -1)] : [])].filter((x) => x.length >= 2 && !GENERIC.test(x));
+  const matchLen = (o) => Math.max(0, ...short(o.name).filter((x) => text.includes(x)).map((x) => x.length));
+  const best = [...options].sort((x, y) => matchLen(y) - matchLen(x))[0];
+  if (best && matchLen(best)) return { material: best.id };
+  // the words after the verb: 「換成灰錄色」 → 灰錄
+  const wanted = (text.match(/(?:換成|改成|刷成|漆成|弄成|換|改|刷|漆|弄|貼|鋪)(.+)$/)?.[1] ?? '').replace(/[的色了吧啊喔嗎]|顏色|那種|系/g, '').trim();
+  if (wanted.length >= 2) {
+    const typo = options.filter((o) => short(o.name).some((n) => n.length === wanted.length && editDistance(n, wanted) === 1));
+    if (typo.length === 1) return { material: typo[0].id };
   }
-  // Mood: 「再溫暖一點」「深一點」 → the tuning sliders
-  const mood = MOODS.filter(([re]) => re.test(text)).reduce((a, [, v]) => ({ ...a, ...v }), null);
-  if (mood) {
-    const cmds = tune(cat, room.edits, style, mood);
-    return cmds.length ? cmds : { error: '目前的配置已經最接近這個方向了。' };
-  }
-  // Surfaces: 「客廳牆換灰綠壁紙」「系統櫃門片換胡桃木」「左牆換清水模」
-  const surface = SURFACE_WORDS.find(([re]) => re.test(text))?.[1];
-  if (surface && /換|改|用|刷/.test(text)) {
-    const options = surfaceOptions(cat, surface === 'wall:all' ? 'wall:north' : surface);
-    const short = (n) => [n, n.replace(/(木皮|烤漆|平頂|把手|檯面|人造石)$/, ''), ...(n.length >= 4 && !/(木皮|烤漆|平頂|把手|檯面)$/.test(n) ? [n.slice(-2), n.slice(0, -1)] : [])].filter((x) => x.length >= 2);
-    const matchLen = (o) => Math.max(0, ...short(o.name).filter((x) => text.includes(x)).map((x) => x.length));
-    const hit = [...options].sort((a, b) => matchLen(b) - matchLen(a))[0];
-    if (hit && !matchLen(hit)) return null;
-    const specific = !['floor', 'wall:all'].includes(surface) || /清水模|灰泥|大理石|水磨石|人字拼|拼花|水泥|胡桃|壁紙/.test(text);
-    if (hit && specific) return { op: 'material', target: surface, material: hit.id };
-    const hex = text.match(/#[0-9a-f]{6}/i)?.[0];
-    if (hex) return { op: 'material', target: surface, color: hex };
-  }
-  // Library pieces: 「窗邊加一張中古躺椅」
-  if (/加|放/.test(text)) {
-    const piece = Object.values(cat.FURN).sort((a, b) => b.n.length - a.n.length).find((f) => text.includes(f.n));
-    if (piece) return { op: 'add', item: `lib:${piece.k}`, ...PLACE(text, geometry, 0.8, 0.8) };
+  const family = /木/.test(text) ? options.filter((o) => /木|橡|胡桃|柚/.test(o.name)) : options;
+  if (/深|暗/.test(text) && family.length && /木|色/.test(text)) return { material: [...family].sort((x, y) => lumOf(x.color) - lumOf(y.color))[0].id };
+  if (/淺|亮|白/.test(text) && family.length && /木/.test(text)) return { material: [...family].sort((x, y) => lumOf(y.color) - lumOf(x.color))[0].id };
+  const word = Object.keys(COLOR_WORDS).sort((x, y) => y.length - x.length).find((k) => text.includes(k));
+  if (word) {
+    const starts = options.filter((o) => o.name.startsWith(word));
+    if (starts.length) return { material: starts.sort((x, y) => x.name.length - y.name.length)[0].id };
+    if (/^(wall|floor|ceiling|cabinet:)/.test(target)) return { color: COLOR_WORDS[word] };
   }
   return null;
 }
 
+/** 「亮一點／暗一點」: for each target, the nearest option that is lighter (or darker) than what is there now. */
+function brightness(dir, targets, room) {
+  const cat = catalog();
+  const style = room.edits?.style?.name ?? room.baseStyle ?? '無印日式';
+  const starter = !room.edits?.style && STARTER_LOOK[style];
+  const now = effectiveMaterials(cat, starter ? (room.edits ?? {}) : { ...room.edits, style: room.edits?.style ?? { name: style } });
+  const base = starter || {};
+  const listOf = { wall: cat.WALLS, floor: cat.FLOORS, sofa: cat.SOFAS, rug: cat.RUGS };
+  const out = [];
+  for (const t of targets) {
+    const part = t.startsWith('wall') ? 'wall' : t;
+    const cur = now[t === 'wall:all' ? 'wall:north' : t];
+    const curColor = cur ? cat[{ wall: 'WALLS', floor: 'FLOORS', sofa: 'SOFAS', rug: 'RUGS' }[part]]?.find((o) => `${part}/${o.n}` === cur)?.c : base[part];
+    const list = listOf[part];
+    if (!list || !curColor) continue;
+    const L0 = lumOf(curColor);
+    const ok = list.filter((o) => (dir < 0 ? lumOf(o.c) > L0 + 0.005 : lumOf(o.c) < L0 - 0.005));
+    const pick = [...ok].sort((x, y) => (Number(y.s.includes(style)) - Number(x.s.includes(style))) || (Math.abs(lumOf(x.c) - L0) - Math.abs(lumOf(y.c) - L0)))[0];
+    if (pick) out.push({ op: 'material', target: t, material: `${part}/${pick.n}` });
+  }
+  return out;
+}
+const MOOD_TARGETS = [[/牆/, 'wall:all'], [/地板|地面|地坪|地/, 'floor'], [/沙發/, 'sofa'], [/地毯/, 'rug']];
+const BRIGHT = /亮一點|亮一些|明亮一點|太暗|淺一點|淺一些/, DARK = /暗一點|暗一些|太亮|深一點|深一些/;
+
+/** Library-aware reading of one clause; null when it is not about the library (the phase-1 parser takes over). */
+function libraryClause(text, room, geometry, items, ctx = {}) {
+  const cat = catalog();
+  if (!cat) return null;
+  const style = room.edits?.style?.name ?? room.baseStyle ?? '無印日式';
+  // Style: 「換成侘寂風」「改成日式但保留沙發」「套用灰泥茶席」; the whole sentence decides what is kept.
+  const look = cat.LOOKS.find((lk) => text.includes(lk.name));
+  const named = styleNames(cat).find((n) => text.includes(n.replace(/風$/, ''))) ?? Object.entries(STYLE_ALIAS).find(([k]) => text.includes(k + '風') || text.includes('改成' + k) || text.includes('換成' + k))?.[1];
+  if ((look || named) && /風|換成|改成|套用|整間/.test(text) && !SURFACE_WORDS.slice(0, 9).some(([re]) => re.test(text))) {
+    const kept = [...new Set([...(ctx.protect ?? []), ...(PROTECT.test(text) || /只換沒改/.test(text) ? items.filter((i) => !i.finish && text.includes(i.label)).map((i) => i.key) : [])])];
+    const keep = kept.length > 0 || /只換沒改/.test(text);
+    const cmds = [{ op: 'style', style: look?.style ?? named, ...(look ? { look: look.name } : {}), mode: keep ? 'untouched' : 'all' }];
+    const now = effectiveMaterials(cat, { ...room.edits, style: room.edits?.style ?? { name: style } });
+    for (const k of kept) if (now[k]) cmds.unshift({ op: 'material', target: k, material: now[k] });
+    return cmds;
+  }
+  // Mood: 「再溫暖一點」 → the tuning sliders (brightness is handled for the whole sentence in mockPlan)
+  const mood = MOODS.filter(([re]) => re.test(text)).filter(([, v]) => v.depth === undefined).reduce((a, [, v]) => ({ ...a, ...v }), null);
+  const surfaceNamed = wallsFromText(text, geometry.layout, items, geometry.room).length || SURFACE_WORDS.some(([re]) => re.test(text)) || /門板/.test(text);
+  if (mood && !(surfaceNamed && /換|改|刷|漆/.test(text))) {
+    const cmds = tune(cat, room.edits, style, mood);
+    return cmds.length ? cmds : { error: '目前的配置已經最接近這個方向了。' };
+  }
+  // Surfaces: 「左牆換清水模」「窗戶那面牆改成清水模」「左牆跟右牆換奶茶色」「門板換深一點的木頭」「天花板漆白的」
+  const walls = wallsFromText(text, geometry.layout, items, geometry.room);
+  const surface = walls.length ? null : /門板/.test(text) ? 'cabinet:door' : SURFACE_WORDS.find(([re]) => re.test(text))?.[1];
+  const targets = walls.length ? walls : surface ? [surface] : [];
+  if (targets.length && /換|改|用|刷|漆|弄|貼|鋪/.test(text)) {
+    // Plain 「牆換暖白」「地板換深色」 keep their phase-1 finish meaning when one matches.
+    if (!walls.length && ['floor', 'wall:all'].includes(surface) && !/清水模|灰泥|大理石|水磨石|人字拼|拼花|水泥|胡桃|壁紙/.test(text)) {
+      const phase1 = FINISHES[surface === 'wall:all' ? 'wall' : 'floor']?.options ?? [];
+      if (materialOf(text, phase1)) return null;
+    }
+    const pick = materialFromText(text, targets[0], room);
+    if (pick) return targets.map((t) => ({ op: 'material', target: t, ...pick }));
+    const hex = text.match(/#[0-9a-f]{6}/i)?.[0];
+    if (hex) return targets.map((t) => ({ op: 'material', target: t, color: hex }));
+  }
+  // Library pieces: 「窗邊加一張中古躺椅」
+  if (/加|放/.test(text)) {
+    const piece = Object.values(cat.FURN).sort((x, y) => y.n.length - x.n.length).find((f) => text.includes(f.n));
+    if (piece) return { op: 'add', item: `lib:${piece.k}`, ...PLACE(text, geometry, 0.8, 0.8, items) };
+  }
+  return null;
+}
+
+/** 「沙發換成皮的」: a material word several options share becomes a choice, never a guess. */
+function chooseMaterial(clause, items) {
+  const key = targetOf(clause, items), item = items.find((i) => i.key === key);
+  const wanted = (clause.match(/(?:換成|改成|換|改)(.+)$/)?.[1] ?? '').replace(/[的了吧啊喔嗎]|材質|款式?|那種/g, '').trim();
+  const cat = catalog();
+  const options = [...(cat && /^(sofa|rug)$/.test(key ?? '') ? surfaceOptions(cat, key) : []), ...(item?.materials ?? [])];
+  if (!options.length || !wanted) return null;
+  const hits = options.filter((o) => o.name.includes(wanted));
+  if (hits.length < 2) return null;
+  return { text: clause, reason: `「${wanted}」有 ${hits.length} 種，請選一個。`, options: hits.slice(0, 4).map((o) => ({ label: o.name, cmd: { op: 'material', target: key, material: o.id } })) };
+}
+
+/** 「單椅轉過來對著沙發」: the first piece named turns to face the other. */
+function faceClause(text, items, layout) {
+  const m = text.match(/(.+?)(?:轉過來|轉過去|轉向|轉)?(?:對著|面向|朝向|面對)(.+)/);
+  if (!m) return null;
+  const subject = targetOf(m[1], items), object = targetOf(m[2], items);
+  const s = subject && findPiece(layout, subject), o = object && findPiece(layout, object);
+  if (!s || !o || subject === object) return null;
+  const want = Math.atan2(o.x - s.x, o.z - s.z), turn = want - baseYaw(subject, layout);
+  return { op: 'rotate', target: subject, ry: Math.atan2(Math.sin(turn), Math.cos(turn)) };
+}
+
 export function mockPlan(text, room) {
+  text = fixTypos(text);
   const geometry = roomLayout(room);
   const items = editableItems(room);
-  const commands = [], unknown = [];
+  const done = (commands, unknown, extra = {}) => ({ commands, unknown, choices: [], explanation: commands.length
+    ? `我聽懂 ${commands.length} 項${unknown.length ? `，有 ${unknown.length} 段聽不懂` : ''}。先看預覽，按「套用」才會改。` : '這句話我還聽不懂。', provider: 'mock', ...extra });
+  // 「把剛剛那個改回來」: undo is a button, not an edit.
+  if (UNDO_WORDS.test(text) && !targetOf(text, items)) return done([], [{ text, reason: '要復原剛剛的修改，請按上方的「復原上一步」。' }], { stop: true });
+  // Things the room does not have are never swapped for the nearest piece.
+  const missing = missingThings(text, room, geometry.layout);
+  if (missing.length) {
+    const choices = missing.filter((m) => m.near).map((m) => {
+      const near = items.find((i) => i.key === m.near);
+      const alt = mockPlan(text.split(m.noun).join(near.label), room);
+      return { text, reason: `房間裡沒有${m.noun}，你是指${near.label}嗎？`, options: alt.commands.map(({ said, ...cmd }) => ({ label: near.label, cmd })) };
+    }).filter((c) => c.options.length);
+    const label = (m) => items.find((i) => i.key === m.near)?.label;
+    return { ...done([], missing.map((m) => ({ text, reason: m.reason ?? (m.near ? `房間裡沒有${m.noun}，你是指${label(m)}嗎？` : `房間裡沒有${m.noun}，這句不會改任何東西。`) }))), choices, stop: true };
+  }
+  const protect = protectedKeys(text, items);
+  const commands = [], unknown = [], choices = [];
+  // 「感覺太暗了，牆跟地板都亮一點」: brightness is about the whole sentence and the surfaces it names.
+  const dir = BRIGHT.test(text) ? -1 : DARK.test(text) && !/換|改|刷|漆/.test(text) ? 1 : 0;
+  if (dir) {
+    const named = MOOD_TARGETS.filter(([re]) => re.test(text)).map(([, t]) => t);
+    const cmds = brightness(dir, named.length ? named : ['wall:all', 'floor'], room);
+    if (cmds.length) commands.push(...cmds.map((c) => ({ ...c, said: text })));
+    else unknown.push({ text, reason: dir < 0 ? '目前已經是最亮的選項了。' : '目前已經是最深的選項了。' });
+  }
   for (const clause of clauses(text)) {
-    const lib = libraryClause(clause, room, geometry, items);
-    let out = lib ?? parseClause(clause, room, items, geometry);
+    if (dir && (BRIGHT.test(clause) || DARK.test(clause) || /太暗|太亮/.test(clause))) continue;
+    // 「不過立燈留著」「其他牆不要動」: keeping something is not an edit.
+    if (PROTECT.test(clause) && !/換成|改成|刷成|加|拿掉|移到|搬|轉/.test(clause.replace(PROTECT, ''))) continue;
+    const facing = /對著|面向|朝向|面對/.test(clause) ? faceClause(clause, items, geometry.layout) : null;
+    const lib = facing ? null : libraryClause(clause, room, geometry, items, { protect });
+    let out = facing ?? lib ?? parseClause(clause, room, items, geometry);
     if (out && !Array.isArray(out) && out.op === 'add' && ADDABLE[out.item]) {
       const a = ADDABLE[out.item];
-      out = { ...out, ...PLACE(clause, geometry, a.size[0], a.size[1]) };
+      out = { ...out, ...PLACE(clause, geometry, a.size[0], a.size[1], items) };
     }
+    if (out?.choose) { choices.push({ text: clause, reason: out.reason, options: out.choose }); continue; }
+    if (out.error && commands.at(-1)?.op === 'swap' && /^(再)?(小|大|圓|方|矮|高|長|短)(一點|一些|的)?$/.test(clause)) continue;   // 「茶几換小一點、圓的」
+    if (out.error) { const pick = chooseMaterial(clause, items); if (pick) { choices.push(pick); continue; } }
     if (Array.isArray(out)) commands.push(...out.map((c) => ({ ...c, said: clause })));
     else if (out.error) unknown.push({ text: clause, reason: out.error });
     else commands.push({ ...out, said: clause });
   }
-  const explanation = commands.length
-    ? `我聽懂 ${commands.length} 項${unknown.length ? `，有 ${unknown.length} 段聽不懂` : ''}。先看預覽，按「套用」才會改。`
-    : '這句話我還聽不懂。';
-  return { commands, explanation, unknown, provider: 'mock' };
+  // Nothing may touch a piece the sentence asked to keep (except keeping its material under a new style).
+  const kept = commands.filter((c) => !protect.includes(c.target) || (c.op === 'material' && commands.some((x) => x.op === 'style')));
+  return { ...done(kept, unknown), choices };
 }
 
 /**
@@ -350,7 +552,10 @@ export function normalizeModelPlan(body, room, text = '') {
       const lib = !key && cat ? (cat.FURN[name.replace(/^lib:/, '')] ? name.replace(/^lib:/, '') : Object.values(cat.FURN).find((f) => f.n === name || name.includes(f.n) || f.n.includes(name))?.k) : null;
       if (!key && !lib) { miss(`物件庫沒有「${name}」。`); continue; }
       const size = key ? ADDABLE[key].size : [0.8, 0.8];
-      commands.push({ op: 'add', item: key ?? `lib:${lib}`, ...(c.place ? PLACE(String(c.place), geometry, size[0], size[1]) : {}) });
+      // 「沙發旁邊再加…」: the sentence's anchor decides where it goes, whatever place word the model chose
+      const anchored = /旁邊|旁|附近|邊上/.test(text) && targetOf(text.split(/旁邊|旁|附近|邊上/)[0], items);
+      const where = anchored ? PLACE(text, geometry, size[0], size[1], items) : c.place ? PLACE(String(c.place), geometry, size[0], size[1]) : {};
+      commands.push({ op: 'add', item: key ?? `lib:${lib}`, ...where });
     } else if (c.op === 'swap') {
       if (!item) { miss(`找不到「${c.target ?? ''}」。`); continue; }
       const v = num(c.variant);
@@ -363,8 +568,12 @@ export function normalizeModelPlan(body, room, text = '') {
       const surfaceTarget = target === 'wall:all' ? 'wall:north' : target;
       const options = [...(cat && /^(wall|floor|ceiling|cabinet:|sofa|rug)/.test(surfaceTarget) ? surfaceOptions(cat, surfaceTarget) : []), ...(item?.materials ?? [])];
       const wanted = c.material ?? c.color ?? '';
-      const hit = bestOptions(wanted, options);
-      if (hit.length === 1) commands.push({ op: 'material', target, material: hit[0].id });
+      let hit = bestOptions(wanted, options);
+      const colorWord = /^#[0-9a-f]{6}$/i.test(String(c.color ?? '')) || COLOR_WORDS[norm(wanted)];
+      if (!hit.length && !colorWord && norm(wanted).length >= 2) hit = options.filter((o) => norm(o.name).length === norm(wanted).length && editDistance(norm(o.name), norm(wanted)) === 1);
+      const fromText = hit.length !== 1 && text && /^(wall|floor|ceiling|cabinet:)/.test(surfaceTarget) ? materialFromText(text, target, room) : null;
+      if (fromText) commands.push({ op: 'material', target, ...fromText });
+      else if (hit.length === 1) commands.push({ op: 'material', target, material: hit[0].id });
       else if (hit.length > 1) choices.push({ text: said, reason: `「${wanted}」有 ${hit.length} 個接近的選項，請選一個。`, options: hit.slice(0, 4).map((o) => ({ label: o.name, cmd: { op: 'material', target, material: o.id } })) });
       else {
         const hex = /^#[0-9a-f]{6}$/i.test(String(c.color ?? '')) ? c.color : COLOR_WORDS[norm(wanted)] ?? Object.entries(COLOR_WORDS).sort((a, b) => b[0].length - a[0].length).find(([k]) => norm(wanted).includes(k))?.[1];
@@ -383,12 +592,76 @@ export function normalizeModelPlan(body, room, text = '') {
       else miss(`風格庫沒有「${c.style ?? ''}」。`);
     }
   }
-  if (!commands.length && !choices.length && !unknown.length) unknown.push({ text, reason: '模型沒有給出可以用的修改。' });
+  // the phase-1 'wall' finish only takes its own finishes; a library material or a colour goes on every wall
+  for (const [i, c] of commands.entries()) if (c.op === 'material' && c.target === 'wall' && (c.color || String(c.material ?? '').startsWith('wall/'))) commands[i] = { ...c, target: 'wall:all' };
+  const fitted = text ? fitToSentence(commands, text, room, items, geometry) : commands;
+  const dropped = commands.length - fitted.length;
+  commands.splice(0, commands.length, ...fitted);
+  if (!commands.length && !choices.length && !unknown.length) unknown.push({ text, reason: dropped ? '模型給的修改和這句話對不上，沒有採用。' : '模型沒有給出可以用的修改。' });
   const explanation = isTraditional(String(body?.explanation ?? '')) ? firstSentence(String(body.explanation))
     : commands.length ? `我理解成：${commands.map((c) => describe(c, room)).join('、')}。` : '這句話我沒辦法轉成修改。';
   return { commands, unknown, choices, explanation };
 }
 const OPS_FOR_MODEL = ['move', 'rotate', 'remove', 'restore', 'add', 'swap', 'material', 'style'];
+
+/** The words that must be in the sentence for each kind of edit (a model edit without them was not asked for). */
+const OP_WORDS = { move: /移|搬|挪|推|拉|放到|放在|靠|往|擺到|擺在|對調|過去|過來/, rotate: /轉|對著|面向|朝|面對|度/, remove: REMOVE_WORDS,
+  restore: /放回|加回|恢復|拿回|找回/, add: /加|放|添|多一|再一|擺|買/, swap: /換|改|小一|大一|圓|方|款/,
+  material: /換|改|刷|漆|弄|貼|鋪|色|一點|一些|材質|太暗|太亮|木頭/, style: /風|套用|整間|換成|改成/ };
+/**
+ * Keep only what the sentence asked for: the kind of edit and the thing it is on must be in the sentence, pieces the
+ * sentence keeps are left alone, walls the sentence names replace the model's walls, and a material the sentence names
+ * (or misspells by one character) beats the model's reading. Mood sentences (「再溫暖一點」) may touch any surface.
+ */
+function fitToSentence(commands, text, room, items, geometry) {
+  const cat = catalog();
+  const names = (i) => [i.label, ...(SYNONYMS[i.key.split(':')[0]] ?? [])].filter(Boolean);
+  const mentioned = new Set(items.filter((i) => names(i).some((w) => text.includes(w))).map((i) => i.key));
+  const protect = protectedKeys(text, items);
+  const walls = wallsFromText(text, geometry.layout, items, geometry.room);
+  const mood = (MOODS.some(([re]) => re.test(text)) || BRIGHT.test(text) || DARK.test(text)) && !/換|改|刷|漆/.test(text);
+  const named = (t) => t.startsWith('wall') ? /牆/.test(text) || walls.length > 0 : t === 'floor' ? /地板|地面|地坪|地磚/.test(text) : t === 'ceiling' ? /天花/.test(text)
+    : t.startsWith('cabinet:') ? /櫃|門板|門片|把手|檯面/.test(text) : mentioned.has(t);
+  const hasStyle = /風|套用|整間/.test(text) || (cat && styleNames(cat).some((n) => text.includes(n.replace(/風$/, '')))) || Object.keys(STYLE_ALIAS).some((k) => text.includes(k));
+  let out = commands.filter((c) => {
+    if (!OP_WORDS[c.op]?.test(text)) return false;
+    if (c.op === 'style') return hasStyle;
+    if (c.op === 'add') return true;
+    if (c.op === 'material') return mood || named(c.target);
+    return mentioned.has(c.target);
+  });
+  // walls named in the sentence replace the model's walls (one command per named wall)
+  if (walls.length) {
+    const wallCmds = out.filter((c) => c.op === 'material' && c.target.startsWith('wall'));
+    if (wallCmds.length) {
+      const first = wallCmds[0];
+      out = [...out.filter((c) => !wallCmds.includes(c)), ...walls.map((w) => ({ ...first, target: w }))];
+    }
+  }
+  // the sentence's own material word first: per surface, from the clause that names it
+  if (!mood) {
+    const parts = clauses(text);
+    out = out.map((c) => {
+      if (c.op !== 'material' || !/^(wall|floor|ceiling|cabinet:)/.test(c.target)) return c;
+      const clause = parts.find((p) => (c.target.startsWith('wall') ? /牆/.test(p) : named(c.target) && (c.target === 'floor' ? /地/.test(p) : c.target === 'ceiling' ? /天花/.test(p) : /櫃|門|把手|檯面/.test(p)))) ?? text;
+      const pick = materialFromText(clause, c.target, room);
+      if (!pick) return c;
+      const { material, color, ...rest } = c;
+      return { ...rest, ...pick };
+    });
+  }
+  // kept pieces: no edit on them; a new style keeps their material
+  if (protect.length) {
+    const styled = out.some((c) => c.op === 'style');
+    out = out.filter((c) => !protect.includes(c.target) || (styled && c.op === 'material'));
+    if (styled && cat) {
+      const now = effectiveMaterials(cat, { ...room.edits, style: room.edits?.style ?? { name: room.baseStyle ?? '無印日式' } });
+      out = out.map((c) => (c.op === 'style' ? { ...c, mode: 'untouched' } : c));
+      for (const k of protect) if (now[k] && !out.some((c) => c.op === 'material' && c.target === k)) out.unshift({ op: 'material', target: k, material: now[k] });
+    }
+  }
+  return out;
+}
 
 async function askModel(text, room, fetchImpl, endpoint, extra = {}) {
   const res = await fetchImpl(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, room: roomBrief(room, text), ...extra }) });
@@ -416,15 +689,19 @@ const sameEdit = (a, b) => a.op === b.op && (a.target ?? a.item) === (b.target ?
  * `fast` asks the server for its fast model. Model failures fall back to the rules and `fallback` says why.
  */
 export async function planEdits(text, room, { provider = 'mock', fetchImpl = globalThis.fetch, endpoint = '/api/edit-room', fast = false } = {}) {
+  text = fixTypos(text);
   const rules = mockPlan(text, room);
   const tag = (list, via) => list.map((c) => ({ ...c, via }));
-  const ruleOnly = (extra = {}) => ({ ...rules, commands: tag(rules.commands, 'rule'), choices: [], conflicts: [], ...extra });
+  const ruleOnly = (extra = {}) => ({ ...rules, commands: tag(rules.commands, 'rule'), choices: rules.choices ?? [], conflicts: [], ...extra });
   if (provider === 'mock' || !fetchImpl) return ruleOnly();
+  // Things the room does not have, and undo requests: answered here for every provider, the model is not asked.
+  if (rules.stop) return ruleOnly({ provider: provider === 'hybrid' ? 'hybrid' : 'live' });
   const hybrid = provider === 'hybrid';
   const deferred = hybrid && DEFER_WORDS.test(text);
   if (hybrid && !rules.unknown.length && !deferred) return ruleOnly({ provider: 'hybrid' });
   const strip = ({ said, ...c }) => c;
-  const handled = hybrid ? rules.commands.map((c) => describe(strip(c), room)) : [];
+  // After 「不要／先別／可是／但／不過」 the rules' reading is not passed on: it is easily wrong there and the model copies it.
+  const handled = hybrid && !NEGATION.test(text) ? rules.commands.map((c) => describe(strip(c), room)) : [];
   try {
     const got = await askModel(text, room, fetchImpl, endpoint, { ...(handled.length ? { handled } : {}), ...(fast ? { fast: true } : {}) });
     if (got.error) return ruleOnly({ fallback: got.error });
@@ -442,10 +719,16 @@ export async function planEdits(text, room, { provider = 'mock', fetchImpl = glo
     const fromRules = [...picked, ...(picked.length ? rules.commands.filter((r) => !picked.includes(r) && r.op === 'material' && r.target === 'sofa' && picked.some((p) => p.op === 'style')) : [])];
     const merged = [...tag(fromRules.map(strip), 'rule'),
       ...n.commands.map((c) => ({ ...c, via: rules.commands.some((r) => sameEdit(strip(r), c)) ? 'both' : 'model' }))];
-    // One move / turn / material per piece: when the model repeats a piece, keep the version that agrees with the rules.
+    // A move or turn the rules read from an explicit number and direction (「往後移 20 公分」「轉 45 度」) is exact: it beats the model's.
+    const sure = rules.commands.filter((r) => (r.op === 'move' && distance(r.said ?? '') !== null && /[左右前後]|窗|門/.test(r.said ?? '')) || (r.op === 'rotate' && /\d+\s*度/.test(r.said ?? '')));
+    for (const [i, c] of merged.entries()) {
+      const r = sure.find((x) => x.op === c.op && x.target === c.target);
+      if (r) merged[i] = { ...strip(r), via: JSON.stringify(strip(r)) === JSON.stringify((({ via, ...x }) => x)(c)) ? 'both' : 'rule' };
+    }
+    // One move / turn / material per piece and one style per sentence: when the model repeats one, keep the version that agrees with the rules.
     const exact = (c) => rules.commands.some((r) => JSON.stringify(strip(r)) === JSON.stringify((({ via, ...x }) => x)(c)));
     const commands = merged.filter((c, i) => {
-      if (!['move', 'rotate', 'material', 'swap'].includes(c.op)) return true;
+      if (!['move', 'rotate', 'material', 'swap', 'style'].includes(c.op)) return true;
       const same = merged.filter((d) => d.op === c.op && d.target === c.target);
       if (same.length < 2) return true;
       const keep = same.find(exact) ?? same[0];
