@@ -273,7 +273,10 @@ const COLOR_WORDS = { 暖白: '#f5ede0', 米白: '#efe6d6', 奶油白: '#f3e9d6'
 const NOISE = /(的|色|顏色|系|那種|一點|壁紙|塗料|油漆|乳膠漆|木皮|烤漆|平頂|檯面|把手|木地板|地板|門片|\s)/g;
 const norm = (s) => String(s ?? '').replace(/^[a-z]+\//, '').replace(NOISE, '');
 const WALL_ALIAS = { left: 'west', right: 'east', back: 'north', window: 'north', front: 'south', all: 'all', 左: 'west', 右: 'east', 後: 'north', 窗: 'north', 前: 'south' };
-const isTraditional = (s) => /[一-鿿]/.test(s) && !/[这个们为说没对应发换转让设样还么吗进运]/.test(s) && (s.match(/[一-鿿]/g).length >= (s.match(/[A-Za-z]/g) ?? []).length);
+// Traditional Chinese only: no simplified characters and no English words or raw keys (wall:west).
+const isTraditional = (s) => /[一-鿿]/.test(s) && !/[这个们为说没对应发换转让设样还么吗进运]/.test(s) && !/[A-Za-z]{3,}/.test(s);
+/** One short sentence: models sometimes keep talking. */
+const firstSentence = (s) => { const t = s.trim(); const cut = t.search(/[。！？]/); return cut > 0 && t.length > 40 ? t.slice(0, cut + 1) : t; };
 
 /** Best option(s) for a name: exact, then normalised equal, then contains. Several equally good ones become a choice. */
 function bestOptions(query, options) {
@@ -381,7 +384,7 @@ export function normalizeModelPlan(body, room, text = '') {
     }
   }
   if (!commands.length && !choices.length && !unknown.length) unknown.push({ text, reason: '模型沒有給出可以用的修改。' });
-  const explanation = isTraditional(String(body?.explanation ?? '')) ? String(body.explanation)
+  const explanation = isTraditional(String(body?.explanation ?? '')) ? firstSentence(String(body.explanation))
     : commands.length ? `我理解成：${commands.map((c) => describe(c, room)).join('、')}。` : '這句話我沒辦法轉成修改。';
   return { commands, unknown, choices, explanation };
 }

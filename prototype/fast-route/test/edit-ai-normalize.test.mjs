@@ -18,6 +18,10 @@ test('PO case: 「灰綠色」 on the left wall becomes the library option; an E
   const left = normalizeModelPlan({ commands: [{ op: 'material', target: '左邊的牆', material: 'wall/灰綠' }], explanation: '左牆換灰綠', unknown: [] }, living);
   assert.equal(left.commands[0].target, 'wall:west');
   assert.equal(left.explanation, '左牆換灰綠');
+  const keys = normalizeModelPlan({ commands: [{ op: 'remove', target: 'rug' }], explanation: '把 rug 拿掉。wall:west 不變。', unknown: [] }, living);
+  assert.match(keys.explanation, /^我理解成：拿掉地毯/, 'raw keys or English words are rewritten');
+  const long = normalizeModelPlan({ commands: [{ op: 'remove', target: 'rug' }], explanation: '把地毯拿掉。這樣客廳會更寬敞，走動也比較方便，整體看起來會更清爽，也比較好打掃，視覺上更有層次感。', unknown: [] }, living);
+  assert.equal(long.explanation, '把地毯拿掉。');
 });
 
 test('several close names become a choice; colours outside the library become custom colours', () => {
