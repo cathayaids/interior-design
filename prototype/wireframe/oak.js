@@ -139,6 +139,7 @@ const newDraft = () => ({
   houseAge: null, windowType: '落地窗', scan: {len:562, wid:471, ceil:285, beam:242},
   appliedLayout: false, changes: [], layoutVersion: 1, removed: new Set(), positions:{}, editMode:'3d', own: [],
   edits: null, history: [], future: [], confirmReset: false, aiPlan: null,
+  aiText: '', aiLoading: false, aiApplied: null, aiLastTarget: null, aiProgress: 0,
   ownDraft: {w:68, d:72, h:76, link:'', photo:''},
   editItem: 'chair', editTab: '換一款', editMessage: '', addOpen: false,
   dismissed: new Set(), fengOn: true, quizStep: 0, quizAnswers: [], prefsShared: false, shareMessage: '',
@@ -1622,43 +1623,102 @@ function editModelStage(room, look) {
 // ?ai=model: the model for everything; no parameter: rules only.
 const aiParam = new URLSearchParams(location.search).get('ai');
 let aiProvider = aiParam === 'live' ? 'hybrid' : aiParam === 'model' ? 'live' : 'mock';
-// Each question gets an id; a reply is kept only if it is still the latest question, for the same project and room, and
-// nothing changed in the room while the model was answering (otherwise its positions would be stale).
-let aiRequest = 0;
-async function askAi(text, space = activeSpace()) {
-  const id = ++aiRequest, project = projectId, spaceIndex = spaceIndexOf(space), version = draft.layoutVersion;
-  const room = editRoom(space);
-  const plan = await planEdits(text, room, {provider:aiProvider, fast:Boolean(draft.aiFast)});
-  if (id !== aiRequest) return 'superseded';
-  if (projectId !== project || spaceIndexOf(activeSpace()) !== spaceIndex) return 'moved';
-  if (draft.layoutVersion !== version) { draft.aiPlan = null; return 'changed'; }
-  const strip = ({via, said, ...cmd}) => cmd;
-  const item = (raw, extra = {}) => {
-    const cmd = strip(raw), verdict = validateEdit(room, cmd);
-    return {cmd, via:raw.via ?? extra.via, label:(extra.prefix ?? '') + describeEdit(cmd, room), ok:verdict.ok, reason:verdict.reason, warnings:verdict.warnings,
-      pick:verdict.ok && !extra.prefix};
-  };
-  // Ambiguous names come back as candidates: listed unticked so the homeowner picks one.
-  const candidates = (plan.choices ?? []).flatMap(choice => choice.options.map(option => item(option.cmd, {via:'model', prefix:'候選：'})));
-  draft.aiPlan = {text, project, space:spaceIndex, explanation:plan.explanation, unknown:plan.unknown, provider:plan.provider, fallback:plan.fallback, model:plan.model, conflicts:plan.conflicts ?? [],
-    choiceNotes:(plan.choices ?? []).map(choice => choice.reason), items:[...plan.commands.map(cmd => item(cmd)), ...candidates]};
-  return 'ok';
+const aiDelay = Number(new URLSearchParams(location.search).get('delay')) || 0;
+const aiFail = new URLSearchParams(location.search).get('aifail');
+const AI_DROPPED = {moved:'你換了房間，剛剛那句的提議沒有套用。', changed:'房間有變動，剛剛那句的提議沒有套用，請再說一次。'};
+let activeAiRequest = null;
+
+function cancelAiRequest() {
+  if (!activeAiRequest) return;
+  const {state, timer} = activeAiRequest;
+  clearTimeout(timer);
+  state.aiLoading = false;
+  state.aiProgress = 0;
+  activeAiRequest = null;
 }
-const AI_DROPPED = {moved:'你換了房間，剛剛那句的提議沒有套用。', changed:'等待期間房間有變動，剛剛那句的提議沒有套用，請再說一次。'};
+
+async function askAi(text, space = activeSpace()) {
+  cancelAiRequest();
+  const state = draft, project = projectId, spaceIndex = spaceIndexOf(space), version = state.layoutVersion;
+  const room = editRoom(space);
+  const request = {state, timer:null};
+  activeAiRequest = request;
+  state.aiText = text;
+  state.aiLoading = true;
+  state.aiPlan = null;
+  state.aiApplied = null;
+  state.aiProgress = 0;
+  state.editMessage = '';
+  render(false);
+
+  const outcome = () => {
+    if (activeAiRequest !== request || draft !== state || projectId !== project || state.aiPlan) return 'superseded';
+    if (spaceIndexOf(activeSpace()) !== spaceIndex) return 'moved';
+    return state.layoutVersion === version ? 'ok' : 'changed';
+  };
+  request.timer = setTimeout(() => {
+    if (outcome() === 'ok') { state.aiProgress = 1; render(false); }
+  }, 3000);
+
+  try {
+    if (aiDelay) await new Promise(resolve => setTimeout(resolve, aiDelay));
+    const before = outcome();
+    if (before !== 'ok') return before;
+    if (aiFail === '503') throw new Error('Simulated AI service failure');
+    const plan = await planEdits(text, room, {provider:aiProvider, fast:Boolean(state.aiFast)});
+    const after = outcome();
+    if (after !== 'ok') return after;
+
+    const item = ({via, said, ...cmd}, extra = {}) => {
+      const verdict = validateEdit(room, cmd);
+      return {cmd, via:via ?? extra.via, label:(extra.prefix ?? '') + describeEdit(cmd, room), ok:verdict.ok,
+        reason:verdict.reason, warnings:verdict.warnings, pick:verdict.ok && !extra.prefix};
+    };
+    const candidates = (plan.choices ?? []).flatMap(choice => choice.options.map(option => item(option.cmd, {via:'model', prefix:'候選：'})));
+    state.aiPlan = {text, project, space:spaceIndex, version, explanation:plan.explanation, unknown:plan.unknown,
+      provider:plan.provider, fallback:plan.fallback, model:plan.model, conflicts:plan.conflicts ?? [],
+      choiceNotes:(plan.choices ?? []).map(choice => choice.reason), items:[...plan.commands.map(cmd => item(cmd)), ...candidates]};
+    return 'ok';
+  } catch {
+    const after = outcome();
+    if (after !== 'ok') return after;
+    state.aiPlan = {text, project, space:spaceIndex, version, explanation:'AI 暫時沒回應，只用基本方式理解你的話',
+      unknown:[], provider:'mock', fallback:'service-unavailable', model:null, conflicts:[], choiceNotes:[], items:[]};
+    return 'ok';
+  } finally {
+    if (activeAiRequest === request) cancelAiRequest();
+  }
+}
+
 function applyAiPlan() {
   const plan = draft.aiPlan;
-  const lines = [];
-  // Apply to the room the plan was made for, never to whatever room is open now.
-  if (plan.project !== projectId || (plan.space != null && plan.space !== spaceIndexOf(activeSpace()))) { draft.aiPlan = null; return AI_DROPPED.moved; }
+  draft.aiPlan = null;
+  if (plan.project !== projectId || plan.space !== spaceIndexOf(activeSpace())) return AI_DROPPED.moved;
+  if (plan.version !== draft.layoutVersion) return AI_DROPPED.changed;
+
   const space = plan.space != null ? spaceAt(plan.space) : activeSpace();
-  for (const item of plan.items.filter(entry => entry.pick)) {
+  const room = editRoom(space);
+  const lines = [];
+  let count = 0, lastTarget = null;
+  for (const item of plan.items.filter(entry => entry.pick && entry.ok)) {
     const result = runCommand(item.cmd, {source:'ai', space});
+    if (result.ok) {
+      count++;
+      if (item.cmd.target) lastTarget = {key:item.cmd.target, name:nameOf(item.cmd.target, room.space)};
+    }
     lines.push(result.ok ? result.message : item.label + '：沒有套用，' + result.message);
   }
-  draft.aiPlan = null;
+  if (count > 0) {
+    draft.aiApplied = {count, space:plan.space, version:draft.layoutVersion};
+    if (lastTarget) draft.aiLastTarget = lastTarget;
+  }
+  draft.aiText = '';
   return lines.join(' ') || '沒有選任何一項。';
 }
 function aiPanel() {
+  const plan = draft.aiPlan;
+  const room = editRoom();
+  // U2: preserve text across renders
   const form = el('form', {class:'result-tune edit-form', onsubmit:async event => {
     event.preventDefault();
     const input = event.currentTarget.querySelector('input');
@@ -1670,42 +1730,161 @@ function aiPanel() {
     render(false);
     screen.querySelector('.ai-preview button.primary, .edit-form input')?.focus({preventScroll:true});
   }},
-  el('input', {type:'text', 'aria-label':'或說一句話', required:'', placeholder:'例如：沙發往窗邊移 50 公分，牆換暖白'}),
-  el('button', {type:'submit', class:'primary', 'aria-label':'套用這句話'}, '套用'));
-  const plan = draft.aiPlan;
-  const mode = el('small', {class:'ai-mode'}, aiProvider === 'hybrid'
+  el('input', {type:'text', 'aria-label':'讓 AI 試試', required:'', placeholder:'例如：沙發往窗邊移 50 公分，牆換暖白',
+    value: draft.aiText || ''}),
+  !plan && !draft.aiLoading && el('button', {type:'submit', class:'primary', 'aria-label':'讓 AI 試試'}, '讓 AI 試試'));
+  // P4: only show provider label in debug mode (?debug=ai)
+  const debugAi = new URLSearchParams(location.search).get('debug') === 'ai';
+  const mode = debugAi && el('small', {class:'ai-mode'}, aiProvider === 'hybrid'
     ? 'AI 混合模式：先用本機規則，聽不懂的才交給模型' + (plan?.model ? '（' + plan.model + '）' : '') + '；提議仍要經過檢查'
     : aiProvider === 'live' && plan?.provider === 'live' ? 'AI 模型' + (plan.model ? '：' + plan.model : '') + '（提議仍要經過檢查）'
     : 'AI 示意模式（本機規則，不呼叫付費模型）');
   // Accurate (default model) or fast (the server's fast model), for the hybrid and model-only modes.
   const speed = aiProvider !== 'mock' && el('div', {class:'segmented ai-speed', role:'group', 'aria-label':'模型'},
     [[false, '準確'], [true, '快速']].map(([fast, name]) => button(name, () => { draft.aiFast = fast; render(false); }, Boolean(draft.aiFast) === fast, 'seg-btn')));
+  // U6: loading state
+  if (draft.aiLoading && !plan) {
+    const progressMsgs = ['讀你家的配置…', '找可以放的位置…', '整理提議…'];
+    const progress = draft.aiProgress > 0 && el('small', {class:'ai-progress'}, progressMsgs[(draft.aiProgress - 1) % progressMsgs.length]);
+    return stack(form,
+      el('div', {class:'ai-loading', role:'status'},
+        el('span', {class:'ai-spinner', 'aria-hidden':'true'}),
+        el('span', {}, '正在想…'),
+        progress,
+        button('取消', () => { cancelAiRequest(); render(false); screen.querySelector('.edit-form input')?.focus({preventScroll:true}); }, null, 'secondary')));
+  }
+  // U5: post-apply banner (panel stays open after apply)
+  const applied = draft.aiApplied;
+  if (applied && !plan && applied.space === spaceIndexOf(activeSpace()) && applied.version === draft.layoutVersion) {
+    return stack(form, mode, speed,
+      el('div', {class:'ai-applied-banner', role:'status'},
+        el('span', {}, '已套用 ' + applied.count + ' 項・'),
+        button('復原', () => {
+          for (let i = 0; i < applied.count; i++) undoEdit();
+          draft.aiApplied = null;
+          draft.editMessage = '已復原 AI 修改。';
+          render(false);
+          screen.querySelector('.edit-message')?.focus({preventScroll:true});
+        }, null, 'secondary pill-btn')));
+  }
   if (!plan) return stack(form, mode, speed);
+  // U5: last-target context badge
+  const lastTargetBadge = draft.aiLastTarget && el('div', {class:'ai-last-target'},
+    el('small', {}, '沿用上一句的對象：' + (draft.aiLastTarget.name ?? draft.aiLastTarget)),
+    el('button', {type:'button', class:'icon-btn', 'aria-label':'清除上一句對象', onclick:() => { draft.aiLastTarget = null; render(false); }}, '×'));
+  // P5 / U2b: show ok count + blocked count; pickCount = currently-picked ok items (syncs with checkboxes)
+  const okCount = plan.items.filter(i => i.ok).length;
+  const blockedCount = plan.items.filter(i => !i.ok).length;
+  const totalCount = plan.items.length;
+  const pickCount = plan.items.filter(i => i.pick && i.ok).length;
+  const countLine = plan.provider === 'mock'
+    ? (blockedCount > 0
+      ? `聽懂 ${totalCount} 項，可以套用 ${okCount} 項`
+      : `聽懂 ${totalCount} 項`)
+    : plan.explanation;
+  const fallbackNote = plan.fallback ? `（${FALLBACK_REASONS[plan.fallback] ?? '模型暫時無法使用'}，改用基本方式理解你的話）` : '';
+  // U9: aria-live announcement
+  const liveAnnounce = el('div', {'aria-live':'polite', 'aria-atomic':'true', class:'sr-only'},
+    plan.unknown.length > 0
+      ? `找到 ${okCount} 項${blockedCount > 0 ? '，' + blockedCount + ' 項放不下' : ''}，${plan.unknown.length} 項聽不懂`
+      : blockedCount > 0 ? `找到 ${okCount} 項，${blockedCount} 項放不下` : `找到 ${okCount} 項`);
+  // U4: estimate price delta per command type (UI layer only, no model calls)
+  const pieces = piecesFor(room.space);
+  const cmdPriceDelta = cmd => {
+    if (!cmd || cmd.op === 'move' || cmd.op === 'rotate') return null;
+    if (cmd.op === 'remove') { const cut = pieces[cmd.target]?.cut; return cut ? '－' + price([Math.min(...cut), Math.max(...cut)]) : null; }
+    if (cmd.op === 'add') { const a = ADDABLE[cmd.item]; return a ? '＋' + price([a.cost, a.cost + (a.delta ?? 0)]) : '＋示意'; }
+    if (cmd.op === 'swap') { const v = pieces[cmd.target]?.variants?.[cmd.variant]; return v?.delta ? (v.delta[0] >= 0 ? '＋' : '') + price(v.delta.map(Math.abs)) : null; }
+    if (cmd.op === 'style' || cmd.op === 'material' || cmd.op === 'finish') return '依材質重算';
+    return null;
+  };
+  // U3: find nearest valid alternative position for blocked move commands
+  const findAlt = item => {
+    if (item.cmd?.op !== 'move') return null;
+    const offsets = [[0.3,0],[-0.3,0],[0,0.3],[0,-0.3],[0.42,0.42],[-0.42,0.42],[0.42,-0.42],[-0.42,-0.42]];
+    for (const [dx, dz] of offsets) {
+      const tryCmd = {...item.cmd, x:(item.cmd.x ?? 0) + dx, z:(item.cmd.z ?? 0) + dz};
+      if (validateEdit(room, tryCmd).ok) return {cmd:tryCmd, dist:Math.round(Math.hypot(dx, dz) * 100)};
+    }
+    return null;
+  };
+  // Build item rows: ok items get checkboxes; U3b: blocked items get warning row without checkbox
+  const itemsList = el('ul', {class:'rows'},
+    plan.items.map((item, index) => {
+      if (!item.ok) {
+        const alt = findAlt(item);
+        return el('li', {class:'blocked'},
+          el('div', {class:'ai-blocked-row'},
+            el('span', {class:'ai-blocked-label'}, item.label),
+            el('small', {class:'ai-blocked'}, '放不下：' + item.reason),
+            alt
+              ? button('改放到旁邊 ' + alt.dist + ' 公分處', () => {
+                  draft.aiPlan.items[index] = {...item, cmd:alt.cmd, ok:true, pick:true, reason:'', warnings:[], label:describeEdit(alt.cmd, room)};
+                  if (editScene?.api) syncEditScene(editScene.room);
+                  render(false);
+                }, null, 'pill-btn secondary')
+              : button('手動拖曳', () => {
+                  if (item.cmd?.target) { draft.editItem = item.cmd.target; draft.panelTab = '選中'; }
+                  draft.aiPlan = null;
+                  render(false);
+                }, null, 'pill-btn secondary')));
+      }
+      const delta = cmdPriceDelta(item.cmd);
+      return el('li', {},
+        el('label', {class:'ai-pick'},
+          el('input', {type:'checkbox', ...(item.pick ? {checked:''} : {}),
+            onchange:event => {
+              draft.aiPlan.items[index].pick = event.target.checked;
+              if (editScene?.api) syncEditScene(editScene.room);
+              render(false);
+            }}),
+          el('span', {class:'ai-pick-body'},
+            el('span', {class:'ai-pick-label'},
+              item.via && el('small', {class:'via-tag via-' + item.via}, {model:'模型', both:'規則＋模型', rule:'規則'}[item.via] ?? '規則'),
+              ' ', item.label),
+            delta && el('small', {class:'ai-price'}, delta),
+            item.warnings.length > 0 && el('small', {}, item.warnings.join(' ')))));
+    }));
+  // U10: for unrecognized parts, show rewrite suggestions instead of just the error
+  const unknownSection = plan.unknown.length > 0 && el('div', {class:'ai-unknown'},
+    el('small', {}, '沒聽懂的部分：'),
+    el('ul', {}, plan.unknown.map(part => {
+      const knownKeys = Object.keys(pieces).filter(k => part.text.includes(nameOf(k, room.space)));
+      const suggestions = knownKeys.length > 0
+        ? knownKeys.flatMap(k => {
+            const n = nameOf(k, room.space);
+            return [`${n}往左移 30 公分`, `${n}轉 90 度`, `換掉${n}`];
+          }).slice(0, 3)
+        : null;
+      return el('li', {class:'ai-unknown-item'},
+        el('span', {}, '「' + part.text + '」'),
+        el('small', {class:'ai-blocked'}, part.reason),
+        suggestions && el('div', {class:'ai-unknown-suggestions'},
+          el('small', {}, '試試：'),
+          suggestions.map(sug => button(sug, () => {
+            const input = screen.querySelector('.edit-form input');
+            if (input) { input.value = sug; draft.aiText = sug; input.focus(); }
+          }, null, 'pill-btn secondary'))));
+    })));
+  // U2: apply button shows dynamic count
+  const applyLabel = `套用 ${pickCount} 項`;
   const preview = el('div', {class:'ai-preview', role:'group', 'aria-label':'AI 提議的修改'},
+    liveAnnounce,
     el('strong', {}, '「' + plan.text + '」'),
-    el('small', {}, plan.explanation + (plan.fallback ? '（' + (FALLBACK_REASONS[plan.fallback] ?? '模型暫時無法使用') + '，改用示意模式）' : '')),
-    el('ul', {class:'rows'}, plan.items.map((item, index) => el('li', {},
-      el('label', {class:'ai-pick'},
-        el('input', {type:'checkbox', ...(item.pick ? {checked:''} : {}), ...(item.ok ? {} : {disabled:''}),
-          onchange:event => {
-            draft.aiPlan.items[index].pick = event.target.checked;
-            if (editScene?.api) syncEditScene(editScene.room);
-          }}),
-        el('span', {}, el('span', {}, item.via && el('small', {class:'via-tag via-' + item.via}, {model:'模型', both:'規則＋模型', rule:'規則'}[item.via] ?? '規則'), ' ', item.label),
-          !item.ok && el('small', {class:'ai-blocked'}, '不能套用：' + item.reason),
-          item.ok && item.warnings.length > 0 && el('small', {}, item.warnings.join(' '))))))),
+    el('small', {}, countLine + fallbackNote),
+    lastTargetBadge,
+    itemsList,
     plan.conflicts?.length > 0 && el('div', {class:'ai-conflicts', role:'note'}, el('small', {}, '規則原本理解為：' + plan.conflicts.join('、') + '；和模型不同，已改用模型的理解。')),
     plan.choiceNotes?.length > 0 && el('div', {class:'ai-choices'}, plan.choiceNotes.map(note => el('small', {}, note))),
-    plan.unknown.length > 0 && el('div', {class:'ai-unknown'}, el('small', {}, '聽不懂的部分：'),
-      el('ul', {}, plan.unknown.map(part => el('li', {}, '「' + part.text + '」' + part.reason)))),
+    unknownSection,
     actions(
-      button('取消', () => { draft.aiPlan = null; render(false); screen.querySelector('.edit-form input')?.focus({preventScroll:true}); }, null, 'secondary'),
-      plan.items.some(item => item.ok) && button('套用選取的修改', () => {
+      button('不要了', () => { draft.aiPlan = null; draft.aiText = ''; render(false); screen.querySelector('.edit-form input')?.focus({preventScroll:true}); }, null, 'secondary'),
+      button(applyLabel, () => {
         draft.editMessage = applyAiPlan();
         render(false);
         screen.querySelector('.edit-message')?.focus({preventScroll:true});
-      }, null, 'primary')));
-  return stack(form, mode, preview);
+      }, pickCount === 0, 'primary')));
+  return stack(form, mode, speed, preview);
 }
 
 // ===== EDIT PAGE (phase 2): style-first panel, direct manipulation in 3D, same commands =====
@@ -1838,6 +2017,21 @@ document.addEventListener('keydown', event => {
   const toggle = document.querySelector('.history-toggle');
   toggle?.setAttribute('aria-expanded', 'false');
   toggle?.focus();
+});
+// U9: Escape closes the AI panel and clears any preview
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  if (!draft.aiPlan && !draft.aiOpen && !draft.aiLoading) return;
+  if (event.target.closest?.('.ai-dock') || document.activeElement?.closest?.('.ai-dock')) {
+    event.stopPropagation();
+    draft.aiPlan = null;
+    draft.aiText = '';
+    draft.aiApplied = null;
+    draft.aiOpen = false;
+    if (draft.aiLoading) cancelAiRequest();
+    render(false);
+    screen.querySelector('.ai-fab')?.focus({preventScroll:true});
+  }
 });
 
 function editPage() {
@@ -2455,15 +2649,31 @@ function editPage() {
 const phone = () => matchMedia('(max-width: 720px)').matches;
 /** The AI, docked bottom-right of the stage (inline above the panel on phones): a button that opens the one-sentence box and its preview. */
 function aiDock(style, inline = false) {
-  const open = draft.aiOpen || Boolean(draft.aiPlan);
-  const toggle = el('button', {type:'button', class:'ai-fab', 'aria-expanded':String(open), onclick:refresh(() => { draft.aiOpen = !open; if (open) draft.aiPlan = null; })},
-    open ? '收起 AI' : '問 AI');
+  const open = draft.aiOpen || Boolean(draft.aiPlan) || draft.aiLoading;
+  const toggle = el('button', {type:'button', class:'ai-fab', 'aria-expanded':String(open), onclick:refresh(() => {
+    draft.aiOpen = !open;
+    if (open) { draft.aiPlan = null; draft.aiApplied = null; cancelAiRequest(); }
+  })},
+  open ? '收起' : '用說的改');
   if (!open) return el('div', {class:'ai-dock' + (inline ? ' inline' : '')}, toggle);
-  const hints = ['再溫暖一點', '改成日式但保留沙發', '客廳換成侘寂風', '左牆換清水模', '沙發轉 45 度'];
+  // U8: context-aware hints based on selected furniture
+  const selectedItem = draft.editItem ? nameOf(draft.editItem, editRoom().space) : null;
+  const itemHints = selectedItem && draft.editItem !== 'chair'
+    ? [`${selectedItem}往窗邊移 30 公分`, `換掉${selectedItem}`, `${selectedItem}轉 90 度`]
+    : [];
+  const styleHints = ['再溫暖一點', '改成日式但保留沙發', '客廳換成侘寂風', '左牆換清水模'];
+  const hints = [...itemHints.slice(0, 2), ...styleHints].slice(0, 4);
   return el('div', {class:'ai-dock open' + (inline ? ' inline' : '')}, toggle,
     el('div', {class:'ai-dock-panel'}, aiPanel(),
-      !draft.aiPlan && el('div', {class:'ai-hints'}, el('small', {}, '可以這樣說（目前風格：' + style + '）'),
-        hints.map(text => button(text, async () => { const outcome = await askAi(text); if (outcome === 'superseded') return; draft.editMessage = AI_DROPPED[outcome] ?? ''; render(false); screen.querySelector('.ai-preview button.primary, .ai-preview button')?.focus({preventScroll:true}); }, null, 'pill-btn')))));
+      !draft.aiPlan && !draft.aiLoading && el('div', {class:'ai-hints'},
+        el('small', {}, selectedItem ? `選中「${selectedItem}」，可以這樣說：` : `可以這樣說（目前風格：${style}）`),
+        hints.map(text => button(text, async () => {
+          const outcome = await askAi(text);
+          if (outcome === 'superseded') return;
+          draft.editMessage = AI_DROPPED[outcome] ?? '';
+          render(false);
+          screen.querySelector('.ai-preview button.primary, .ai-preview button')?.focus({preventScroll:true});
+        }, null, 'pill-btn')))));
 }
 
 /** 「你改過的」: one row per difference from the system layout, each with its own undo. */

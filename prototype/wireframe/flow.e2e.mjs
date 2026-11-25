@@ -100,8 +100,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.check-links a').nth(n).click();
   };
   const askBox = async () => {
-    const box = main.getByLabel('或說一句話');
-    if (!(await box.isVisible())) await button('問 AI').click();
+    const box = main.getByRole('textbox', {name:'讓 AI 試試', exact:true});
+    if (!(await box.isVisible())) await button('用說的改').click();
     return box;
   };
 
@@ -970,9 +970,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.swatch-btn').nth(1).click();
     await button('復原：沙發').click();
     await (await askBox()).fill('單椅換磚紅');
-    await button('套用這句話').click();
-    await main.getByText('AI 示意模式（本機規則，不呼叫付費模型）').waitFor();
-    await button('套用選取的修改').click();
+    await button('讓 AI 試試').click();
+    await main.locator('.ai-preview button.primary').click();
     assert.equal(await rowsChanged(), 0);
     await openAdd();
     await button('＋ 立燈').click();
@@ -1147,8 +1146,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await piece.press('ArrowDown');
     const afterKeyboard = Number(await piece.getAttribute('data-z'));
     await (await askBox()).fill('沙發往窗邊移 15 公分');
-    await button('套用這句話').click();
-    await button('套用選取的修改').click();
+    await button('讓 AI 試試').click();
+    await main.locator('.ai-preview button.primary').click();
     assert.ok(Math.abs(Number(await piece.getAttribute('data-z')) - afterKeyboard + .15) < .001);
     await main.getByText('已移動配置').waitFor();
     await page.goto(base + '#project?project=' + id);
@@ -1210,10 +1209,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     while (await button('復原上一步').isEnabled()) await button('復原上一步').click();
     // AI 提議的修改也要過走道與重疊檢查；不通過的列出原因
     await (await askBox()).fill('床放中間，然後幫我變魔術');
-    await button('套用這句話').click();
-    await main.locator('.ai-blocked').filter({hasText:/不能套用：(放不下：走道不足|這個位置會和)/}).waitFor();
+    await button('讓 AI 試試').click();
+    await main.locator('.ai-blocked').filter({hasText:/放不下：(走道不足|這個位置會和)/}).waitFor();
     await main.locator('.ai-unknown').getByText(/幫我變魔術/).waitFor();
-    await button('取消').click();
+    await button('不要了').click();
     const quote = main.locator('.quote-fold .stage-quote');
     const before = await quote.textContent();
     await button('換一款').click();
@@ -1316,9 +1315,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('位置').click();
     await main.getByText(/移動涉及給排水，需專業評估/).waitFor();
     await (await askBox()).fill('流理台往右移 30 公分');
-    await button('套用這句話').click();
+    await button('讓 AI 試試').click();
     await main.locator('.ai-blocked').filter({hasText:/給排水/}).waitFor();
-    await button('取消').click();
+    await button('不要了').click();
     await button('換材質').click();
     await button(/^木皮門片/).click();
     await main.locator('.edited-rows').getByText('換成木皮門片').waitFor();
@@ -1328,7 +1327,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
 
   await step('第二階段：右鍵換牆面、套風格只換沒改過的、物件庫拖進 3D、任意角度、鎖定、Ctrl+Z、紀錄跳回', async () => {
-    await page.goto(base);
+    await page.goto(base + '?delay=1200');
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
     await button('先畫一版').click();
     await link('放進我家的真實空間').click();
@@ -1390,8 +1389,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.edit-message').filter({hasText:new RegExp('加一個' + itemName + '|找不到|重疊|走道|門口')}).waitFor();
     // 任意角度：一句話轉 45 度，平面上的角度跟著變
     await (await askBox()).fill('單椅轉 45 度');
-    await button('套用這句話').click();
-    await button('套用選取的修改').click();
+    await button('讓 AI 試試').click();
+    await main.locator('.ai-preview button.primary').click();
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
     const turn = Number(await main.locator('[data-piece="chair"]').getAttribute('data-turn'));
     assert.ok(Math.abs(turn - Math.PI / 4) < 1e-6, '單椅轉了 45°：' + turn);
@@ -1399,9 +1398,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('tab', {name:'物件', exact:true}).click();
     await main.locator('.room-items li').filter({hasText:/^沙發/}).getByRole('button', {name:'鎖定', exact:true}).click();
     await (await askBox()).fill('沙發往窗邊移 20 公分');
-    await button('套用這句話').click();
+    await button('讓 AI 試試').click();
     await main.locator('.ai-blocked').filter({hasText:/已鎖定/}).waitFor();
-    await button('取消').click();
+    await button('不要了').click();
     // Ctrl+Z 復原；「紀錄」列出每一步（目前那步標出來、復原掉的還在），分得出你或 AI，可以跳回也可以跳回來
     const history = main.locator('.history-pop');
     await main.locator('.history-toggle').click();
@@ -1427,6 +1426,37 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('tab', {name:'檢查', exact:true}).click();
     await main.locator('.finding-card').first().waitFor();
     assert.ok(await main.locator('.finding-card').filter({hasText:'風水'}).count() >= 1);
+  });
+
+  await step('AI 面板：取消和配置變更都會丟棄舊提議', async () => {
+    if (mobile) return;
+    const preview = main.locator('.ai-preview');
+    const submit = async text => {
+      await (await askBox()).fill(text);
+      await button('讓 AI 試試').click();
+      await main.locator('.ai-loading').waitFor();
+    };
+
+    await submit('單椅轉 45 度');
+    await main.locator('.ai-loading').getByRole('button', {name:'取消', exact:true}).click();
+    await main.locator('.ai-loading').waitFor({state:'detached'});
+
+    await submit('單椅轉 90 度');
+    await button('復原上一步').click();
+    await main.locator('.edit-message').filter({hasText:/房間有變動/}).waitFor();
+    assert.equal(await preview.count(), 0);
+
+    await submit('單椅轉 45 度');
+    await preview.waitFor();
+    await button('重做').click();
+    await preview.locator('button.primary').click();
+    await main.locator('.edit-message').filter({hasText:/房間有變動/}).waitFor();
+    await preview.waitFor({state:'detached'});
+
+    await submit('單椅轉 45 度');
+    await preview.waitFor();
+    await button('不要了').click();
+    await preview.waitFor({state:'detached'});
   });
 
   await step('03b 空間條件（掃描檔）', async () => {
