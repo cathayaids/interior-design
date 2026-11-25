@@ -2,15 +2,27 @@
 // so the editor's ?ai=live path can reach /api/edit-room. Not used in production (Vercel serves both there).
 //
 //   sh scripts/build-site.sh
-//   EDIT_AI_LIVE=1 EDIT_AI_PROVIDER=ollama OLLAMA_MODEL=qwen2.5-coder:7b OLLAMA_FAST_MODEL=qwen3:1.7b node scripts/dev-server.mjs
-//   (Ollama runs the small-model profile by default; OLLAMA_PROFILE=standard switches those helpers off)
+//   node --env-file=.env.local scripts/dev-server.mjs                       (variables in a KEY=VALUE file, see .env.example)
+//   OPENROUTER_API_KEY="$(cat '<key file>')" EDIT_AI_LIVE=1 node scripts/dev-server.mjs   (a file that holds only the key)
+//   EDIT_AI_LIVE=1 EDIT_AI_PROVIDER=ollama node scripts/dev-server.mjs      (local Ollama, free)
 //   open http://127.0.0.1:5182/?ai=live
 //
-// PORT (default 5182) and HOST (default 127.0.0.1) can be changed. Nothing paid is called unless you set the keys yourself.
+// PORT (default 5182) and HOST (default 127.0.0.1) can be changed. Nothing paid is called unless you set a key yourself.
+// The daily AI quota is counted in memory here (same limits as production); on Vercel it is the shared Redis counter.
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setQuotaBackend } from '../server/design-quota.js';
+
+// Local daily quota: the same limits as the shared Redis counter (server/design-quota.js), kept in this process only.
+const used = new Map();
+setQuotaBackend((key, limit) => {
+  const day = new Date().toISOString().slice(0, 10), k = `${day}:${key}`;
+  if ((used.get(k) ?? 0) >= limit) return 'limited';
+  used.set(k, (used.get(k) ?? 0) + 1);
+  return 'allowed';
+});
 
 const root = resolve('dist');
 const apiDir = resolve('api');
@@ -47,7 +59,11 @@ createServer(async (req, res) => {
     res.end();
   }
 }).listen(port, host, () => {
-  const provider = process.env.EDIT_AI_PROVIDER === 'ollama' ? `ollama ${process.env.OLLAMA_MODEL || 'qwen2.5-coder:7b'}${process.env.OLLAMA_FAST_MODEL ? ` (fast: ${process.env.OLLAMA_FAST_MODEL})` : ''}` : process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY ? 'paid model (key set)' : 'none (mock only)';
-  const profile = ['small', 'standard'].includes(process.env.OLLAMA_PROFILE) ? process.env.OLLAMA_PROFILE : process.env.EDIT_AI_PROVIDER === 'ollama' ? 'small' : 'standard';
-  console.log(`dev server http://${host}:${port}/  AI: ${provider}, profile ${profile}, EDIT_AI_LIVE=${process.env.EDIT_AI_LIVE === '1' ? 'on' : 'off'}  (add ?ai=live to the page URL)`);
+  // Never print a key: only whether one is set.
+  const p = process.env.EDIT_AI_PROVIDER || 'openrouter';
+  const keyed = (name) => (process.env[name] ? 'key set' : `no ${name}`);
+  const provider = p === 'ollama' ? `ollama ${process.env.OLLAMA_MODEL || 'qwen2.5-coder:7b'}${process.env.OLLAMA_FAST_MODEL ? ` (fast: ${process.env.OLLAMA_FAST_MODEL})` : ''}`
+    : p === 'openrouter' ? `openrouter ${process.env.EDIT_AI_MODEL || 'openai/gpt-6.1-terra'} (${keyed('OPENROUTER_API_KEY')}, daily limit ${process.env.EDIT_AI_DAILY_LIMIT || 200}, local count)`
+    : p === 'openai' ? `openai (${keyed('OPENAI_API_KEY')})` : p === 'anthropic' ? `anthropic (${keyed('ANTHROPIC_API_KEY')})` : `unknown provider ${p}`;
+  console.log(`dev server http://${host}:${port}/  AI: ${provider}, EDIT_AI_LIVE=${process.env.EDIT_AI_LIVE === '1' ? 'on' : 'off'}  (add ?ai=live to the page URL)`);
 });

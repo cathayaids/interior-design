@@ -82,14 +82,16 @@ test('live provider falls back to the mock when the server has no key or fails',
 test('api/edit-room answers nokey without keys and never calls a model unless switched on', async () => {
   const call = async (env, body = { text: '牆換暖白', room: roomBrief(living) }) => {
     const saved = { ...process.env };
-    for (const k of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'EDIT_AI_LIVE']) delete process.env[k];
+    for (const k of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'EDIT_AI_PROVIDER', 'EDIT_AI_LIVE']) delete process.env[k];
     Object.assign(process.env, env);
     const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(text) { this.body = JSON.parse(text); } };
     try { await handler({ method: 'POST', headers: { host: 'x' }, body }, res); } finally { process.env = saved; }
     return res;
   };
   assert.deepEqual([(await call({})).statusCode, (await call({})).body.error], [503, 'nokey']);
-  const keyButOff = await call({ OPENAI_API_KEY: 'sk-test' });
+  const keyButOff = await call({ OPENROUTER_API_KEY: 'sk-or-test' });
   assert.deepEqual([keyButOff.statusCode, keyButOff.body.error], [503, 'off'], 'a key alone does not switch on paid calls');
-  assert.equal((await call({ OPENAI_API_KEY: 'sk-test', EDIT_AI_LIVE: '1' }, { text: '' })).statusCode, 400);
+  assert.equal((await call({ OPENROUTER_API_KEY: 'sk-or-test', EDIT_AI_LIVE: '1' }, { text: '' })).statusCode, 400);
+  const direct = await call({ EDIT_AI_PROVIDER: 'openai', OPENAI_API_KEY: 'sk-test' });
+  assert.deepEqual([direct.statusCode, direct.body.error], [503, 'off'], 'the direct OpenAI path is unchanged');
 });

@@ -40,53 +40,42 @@ test('ollama still needs EDIT_AI_LIVE=1; bad answers, timeouts and a stopped ser
   assert.deepEqual([down.res.statusCode, down.res.body.error], [503, 'unreachable']);
 });
 
-test('ollama: the small profile (default for Ollama) adds the examples and the rules\' reading; OLLAMA_PROFILE=standard is lean; fast uses OLLAMA_FAST_MODEL', async () => {
-  const savedFetch = globalThis.fetch;
-  const run = async (env) => {
-    const saved = { ...process.env };
-    Object.assign(process.env, { EDIT_AI_LIVE: '1', EDIT_AI_PROVIDER: 'ollama', OLLAMA_MODEL: 'qwen2.5-coder:7b', OLLAMA_FAST_MODEL: 'qwen3:1.7b', ...env });
-    if (!env.OLLAMA_PROFILE) delete process.env.OLLAMA_PROFILE;
-    const seen = [];
-    globalThis.fetch = async (url, init) => { seen.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ message: { content: '{"commands":[],"explanation":"好","unknown":[]}' } }) }; };
-    const res = { headers: {}, setHeader() {}, end(t) { this.body = JSON.parse(t); } };
-    try { await handler({ method: 'POST', headers: { host: 'x' }, body: { text: '左邊的牆換成灰綠色', room: {}, handled: ['左牆換成灰綠'], fast: true } }, res); }
-    finally { process.env = saved; globalThis.fetch = savedFetch; }
-    return { prompt: seen[0].messages[0].content, model: seen[0].model, body: res.body };
-  };
-  const small = await run({});
-  assert.equal(small.body.profile, 'small', 'Ollama without OLLAMA_PROFILE runs the small profile');
-  assert.equal(small.model, 'qwen3:1.7b');
-  assert.match(small.prompt, /本機規則對這句話的理解.*左牆換成灰綠/);
-  assert.match(small.prompt, /例子：/);
-  assert.deepEqual([small.body.provider, small.body.profile], ['ollama:qwen3:1.7b', 'small']);
-  const lean = await run({ OLLAMA_PROFILE: 'standard' });
-  assert.doesNotMatch(lean.prompt, /本機規則|例子：/, 'standard: schema and room brief only');
-  assert.equal(lean.body.profile, 'standard');
-  assert.ok(lean.prompt.length < small.prompt.length / 1.5);
+test('messages: instructions and room brief first (the same for every sentence), the sentence last; rules\' reading as context', async () => {
+  const savedFetch = globalThis.fetch, saved = { ...process.env };
+  Object.assign(process.env, { EDIT_AI_LIVE: '1', EDIT_AI_PROVIDER: 'ollama', OLLAMA_MODEL: 'qwen2.5-coder:7b', OLLAMA_FAST_MODEL: 'qwen3:1.7b' });
+  const seen = [];
+  globalThis.fetch = async (url, init) => { seen.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ message: { content: '{"commands":[],"explanation":"好","unknown":[]}' } }) }; };
+  const ask = async (text, extra = {}) => handler({ method: 'POST', headers: { host: 'x' }, body: { text, room: { space: '客廳', walls: { 'wall:west': '左邊' } }, ...extra } }, { setHeader() {}, end() {} });
+  try {
+    await ask('左邊的牆換成灰綠色', { handled: ['左牆換成灰綠'], fast: true });
+    await ask('拿掉地毯');
+  } finally { process.env = saved; globalThis.fetch = savedFetch; }
+  const [a, b] = seen;
+  assert.deepEqual(a.messages.map((m) => m.role), ['system', 'user']);
+  assert.equal(a.messages[0].content, b.messages[0].content, 'the same start for every sentence about this room');
+  assert.match(a.messages[0].content, /房間摘要：.*wall:west/);
+  assert.doesNotMatch(a.messages[0].content, /例子：/, 'no worked examples in the prompt');
+  assert.match(a.messages[1].content, /本機規則對這句話的理解.*左牆換成灰綠[\s\S]*屋主說：左邊的牆換成灰綠色$/);
+  assert.equal(b.messages[1].content, '屋主說：拿掉地毯');
+  assert.equal(a.model, 'qwen3:1.7b', 'fast uses OLLAMA_FAST_MODEL');
 });
 
-test('provider choice: a paid provider without its key answers nokey and calls nothing; GET reports the profile', async () => {
+test('provider choice: OpenRouter by default; a paid provider without its key answers nokey and calls nothing', async () => {
   const saved = { ...process.env }, savedFetch = globalThis.fetch;
   let called = 0;
   globalThis.fetch = async () => { called++; throw new Error('no network in this test'); };
   const res = () => ({ headers: {}, setHeader() {}, end(t) { this.body = JSON.parse(t); } });
   try {
-    for (const p of ['openai', 'anthropic']) {
-      Object.assign(process.env, { EDIT_AI_LIVE: '1', EDIT_AI_PROVIDER: p });
-      delete process.env.OPENAI_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+    for (const p of [undefined, 'openrouter', 'openai', 'anthropic']) {
+      for (const k of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'EDIT_AI_PROVIDER']) delete process.env[k];
+      Object.assign(process.env, { EDIT_AI_LIVE: '1', ...(p ? { EDIT_AI_PROVIDER: p } : {}) });
       const r = res();
       await handler({ method: 'POST', headers: { host: 'x' }, body: { text: '拿掉地毯', room: {} } }, r);
-      assert.deepEqual([r.statusCode, r.body.error], [503, 'nokey'], p);
+      assert.deepEqual([r.statusCode, r.body.error], [503, 'nokey'], String(p));
     }
-    Object.assign(process.env, { EDIT_AI_PROVIDER: 'ollama' });
-    delete process.env.OLLAMA_PROFILE;
-    const g = res();
-    await handler({ method: 'GET', headers: { host: 'x' } }, g);
-    assert.deepEqual(g.body, { live: true, profile: 'small' });
-    process.env.OLLAMA_PROFILE = 'standard';
-    const off = res();
-    await handler({ method: 'GET', headers: { host: 'x' } }, off);
-    assert.equal(off.body.profile, 'standard');
+    const get = res();
+    await handler({ method: 'GET', headers: { host: 'x' } }, get);
+    assert.equal(get.statusCode, 405);
   } finally { process.env = saved; globalThis.fetch = savedFetch; }
   assert.equal(called, 0);
 });

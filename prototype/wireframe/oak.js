@@ -1594,17 +1594,9 @@ function editModelStage(room, look) {
 // ?ai=model: the model for everything; no parameter: rules only.
 const aiParam = new URLSearchParams(location.search).get('ai');
 let aiProvider = aiParam === 'live' ? 'hybrid' : aiParam === 'model' ? 'live' : 'mock';
-// The server says which profile it runs ('small' = OLLAMA_PROFILE=small for small local models); asked once, never with a model call.
-let aiProfile = null;
-const loadAiProfile = async () => {
-  if (aiProfile || aiProvider === 'mock') return aiProfile ?? 'standard';
-  try { aiProfile = (await (await fetch('/api/edit-room', {method:'GET'})).json()).profile === 'small' ? 'small' : 'standard'; }
-  catch { aiProfile = 'standard'; }
-  return aiProfile;
-};
 async function askAi(text, space = activeSpace()) {
   const room = editRoom(space);
-  const plan = await planEdits(text, room, {provider:aiProvider, fast:Boolean(draft.aiFast), profile:await loadAiProfile()});
+  const plan = await planEdits(text, room, {provider:aiProvider, fast:Boolean(draft.aiFast)});
   const strip = ({via, said, ...cmd}) => cmd;
   const item = (raw, extra = {}) => {
     const cmd = strip(raw), verdict = validateEdit(room, cmd);

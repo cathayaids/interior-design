@@ -1,5 +1,6 @@
-// The same Redis primary is used by every deployment instance. INCR and its
-// expiry run atomically so failures cannot create an unbounded or permanent counter.
+// Shared AI quota (PR #44): one daily counter per feature in the same Redis primary, used by every deployment instance.
+// INCR and its expiry run atomically so failures cannot create an unbounded or permanent counter. Any failure answers
+// 'unavailable' and the caller does not call a model (fail closed).
 const reserve = `
   local used = tonumber(redis.call('GET', KEYS[1]) or '0')
   if used >= tonumber(ARGV[1]) then return 0 end
@@ -10,7 +11,13 @@ const reserve = `
 `;
 const dailyLimit = 200;
 
-export async function reserveDesignRequest() {
+// Local development only (scripts/dev-server.mjs): an in-memory counter instead of Redis. Never set on Vercel.
+let localBackend = null;
+export function setQuotaBackend(fn) { localBackend = typeof fn === 'function' ? fn : null; }
+
+/** Reserve one request on the daily counter `key` (at most `limit` per 24 h): 'allowed', 'limited' or 'unavailable'. */
+export async function reserveAiRequest(key, limit) {
+  if (localBackend) return localBackend(key, limit);
   const {UPSTASH_REDIS_REST_URL:url, UPSTASH_REDIS_REST_TOKEN:token} = process.env;
   if (!url || !token) return 'unavailable';
 
@@ -20,7 +27,7 @@ export async function reserveDesignRequest() {
     const response = await fetch(endpoint, {
       method:'POST',
       headers:{'authorization':'Bearer ' + token,'content-type':'application/json'},
-      body:JSON.stringify(['EVAL',reserve,1,'interior-design:ai-proposal:v1',dailyLimit]),
+      body:JSON.stringify(['EVAL',reserve,1,key,limit]),
       signal:AbortSignal.timeout(800),
       redirect:'error',
     });
@@ -30,4 +37,9 @@ export async function reserveDesignRequest() {
     if (result === 0) return 'limited';
   } catch {}
   return 'unavailable';
+}
+
+/** The AI proposal feature's counter (unchanged: 200 a day). */
+export async function reserveDesignRequest() {
+  return reserveAiRequest('interior-design:ai-proposal:v1', dailyLimit);
 }
