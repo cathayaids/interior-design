@@ -1324,9 +1324,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     } else {
       const wall = await page.evaluate(() => { const r = window.roomEditor3D.room(); return window.roomEditor3D.locate({x:-r.w / 2 + 0.01, y:1.7, z:0.3}); });
       await page.mouse.click(wall.x, wall.y, {button:'right'});
-      await menu.getByRole('menuitem', {name:'清水模'}).hover();
+      await menu.getByRole('menuitemradio', {name:'清水模'}).hover();
       assert.ok((await page.evaluate(() => window.roomEditor3D.stats().previewMaterials)) >= 1, '滑過就預覽');
-      await menu.getByRole('menuitem', {name:'清水模'}).click();
+      await menu.getByRole('menuitemradio', {name:'清水模'}).click();
     }
     await main.locator('.edit-message').filter({hasText:/牆換成清水模|左牆換成清水模/}).waitFor();
     // 套風格「只換沒改過的」：手動換過的那面牆保留

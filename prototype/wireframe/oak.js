@@ -220,6 +220,15 @@ const IC = {
   heart: () => ic('<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>', 18),
   chat: () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 18),
   bell: () => ic('<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>', 18),
+  swap: () => ic('<path d="M4 8h13"/><path d="m14 4 4 4-4 4"/><path d="M20 16H7"/><path d="m10 12-4 4 4 4"/>', 18),
+  palette: () => ic('<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.1-.9-1.5-.9-2.5 0-1 .8-1.8 1.9-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/>', 18),
+  rotate: () => ic('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>', 18),
+  copy: () => ic('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>', 18),
+  eye: () => ic('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', 18),
+  eyeOff: () => ic('<path d="M3 3l18 18"/><path d="M10.6 5.1A9.6 9.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1"/><path d="M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>', 18),
+  unlock: () => ic('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>', 18),
+  trash: () => ic('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>', 18),
+  close: () => ic('<path d="M6 6l12 12M18 6 6 18"/>', 18),
 };
 
 const liangBubble = (...content) => el('div', {class:'liang-bubble'}, liangSvg(30), el('span', {}, ...content));
@@ -1730,6 +1739,13 @@ document.addEventListener('keydown', event => {
   else draft.editMessage = undoEdit(event.shiftKey) || (event.shiftKey ? '沒有可以重做的。' : '沒有可以復原的。');
   render(false);
 });
+// A click or tap outside the context menu closes it. The node is removed directly (no re-render), so a press on the
+// 3D view still reaches the view, and a right click there can open the next menu.
+document.addEventListener('pointerdown', event => {
+  if (!draft.menu || event.target.closest?.('.ctx-menu')) return;
+  draft.menu = null;
+  document.querySelector('.ctx-menu')?.remove();
+}, true);
 
 function editPage() {
   const space = activeSpace();
@@ -1846,52 +1862,86 @@ function editPage() {
     !phone() && aiDock(style));
 
   /* ---------------- context menu (right click / long press / Shift+F10 from the 3D view) ---------------- */
+  // Layout: a header (name, size, current material, × close), quick colours with the current one ringed and the hovered
+  // name shown, then actions in groups (change it / place it / its state) with icons and shortcut hints, and 拿掉 last.
+  // It stays inside the window, closes on Escape or a click outside, and arrow keys move between items.
   function contextMenu() {
     const menu = draft.menu;
     if (!menu) return null;
     const target = all.find(entry => entry.key === menu.target);
     if (!target) return null;
     const isLocked = edits.locked.includes(target.key);
+    const isHidden = edits.hidden.includes(target.key);
+    const sheet = matchMedia('(max-width: 720px)').matches;
     const close = () => { draft.menu = null; editScene?.api?.clearPreview('material'); };
-    const mi = (label, act, attrs = {}) => el('button', {type:'button', role:'menuitem', class:'ctx-item', ...attrs, onclick:() => { close(); act(); }}, label);
+    const mi = (icon, label, act, {hint = '', danger = false} = {}) => el('button', {type:'button', role:'menuitem', class:'ctx-item' + (danger ? ' danger' : ''),
+      onclick:() => { close(); act(); }}, el('span', {class:'ctx-icon'}, icon), el('span', {class:'ctx-label'}, label), hint && !sheet ? el('kbd', {}, hint) : null);
+    const group = (...items) => { const list = items.filter(Boolean); return list.length ? el('div', {class:'ctx-group', role:'group'}, ...list) : null; };
     const options = target.surface || ['sofa','rug','lamp'].includes(target.key) && lib() ? surfaceOptions(lib(), target.key).slice(0, 13) : [];
-    const sizeText = () => {
-      const p = target.piece;
-      const info = p ? Math.round((p.sx ?? 0) * 100) + ' × ' + Math.round((p.sz ?? 0) * 100) + ' 公分' + (p.h ? ' × 高 ' + Math.round(p.h * 100) : '') : '表面';
-      const m = lib() && material(lib(), effectiveMaterials(lib(), {...edits, style:{name:style}})[target.key]);
-      return target.label + '：' + info + (m ? '・' + m.name + '・價格等級 ' + '$'.repeat(m.tier) + '（示意）' : '');
+    const current = lib() && effectiveMaterials(lib(), {...edits, style:{name:style}})[target.key];
+    const now = lib() && material(lib(), current);
+    const p = target.piece;
+    const size = p ? Math.round((p.sx ?? 0) * 100) + ' × ' + Math.round((p.sz ?? 0) * 100) + ' 公分' + (p.h ? '・高 ' + Math.round(p.h * 100) : '') : null;
+    const meta = [size, now && now.name, now && '$'.repeat(now.tier) + ' 示意'].filter(Boolean).join('・');
+    const header = el('div', {class:'ctx-head'},
+      el('div', {}, el('strong', {}, target.label), isLocked ? el('span', {class:'ctx-badge'}, IC.lock(12), '已鎖定') : null,
+        meta ? el('small', {}, meta) : null),
+      el('button', {type:'button', class:'ctx-close', 'aria-label':'關閉選單', onclick:() => { close(); rerender('.edit-views button'); }}, IC.close()));
+    const targetFor = () => (draft.menuAllWalls && target.key.startsWith('wall:') ? 'wall:all' : target.key);
+    const label = el('small', {class:'ctx-swatch-name', 'aria-live':'polite'}, now ? '目前：' + now.name : '滑過顏色先預覽');
+    const preview = option => {
+      editScene?.api?.previewMaterial(target.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})});
+      label.textContent = option.name + '・' + '$'.repeat(option.tier ?? 1) + ' 示意';
     };
-    const body = isLocked ? [
-      mi('解除鎖定', () => run({op:'lock', target:target.key, locked:false}, '.edit-views button')),
-      mi('看尺寸與價格', () => { draft.editMessage = sizeText(); rerender('.edit-message'); }),
+    const swatches = !isLocked && options.length > 0 && el('section', {class:'ctx-colors', 'aria-label':target.label + '的顏色與材質'},
+      el('div', {class:'ctx-swatches', role:'group', 'aria-label':target.label + '的材質（滑過先預覽）'},
+        options.map(option => el('button', {type:'button', role:'menuitemradio', class:'ctx-swatch', title:option.name, 'aria-label':option.name,
+          'aria-checked':String(option.id === current), style:'background:' + option.color,
+          onmouseenter:() => preview(option), onfocus:() => preview(option),
+          onmouseleave:() => { editScene?.api?.clearPreview('material'); label.textContent = now ? '目前：' + now.name : '滑過顏色先預覽'; },
+          onclick:() => { close(); run({op:'material', target:targetFor(), material:option.id}, '.edit-views button'); },
+        }))),
+      label,
+      el('div', {class:'ctx-color-row'},
+        target.key.startsWith('wall:') && el('label', {class:'ctx-allwalls'}, el('input', {type:'checkbox', ...(draft.menuAllWalls ? {checked:''} : {}),
+          onchange:event => { draft.menuAllWalls = event.target.checked; }}), '套用到整間的牆'),
+        el('label', {class:'ctx-color'}, el('input', {type:'color', value:'#d9cbb6', 'aria-label':'自訂' + target.label + '顏色',
+          oninput:event => editScene?.api?.previewMaterial(target.key, event.target.value),
+          onchange:event => { close(); run({op:'material', target:targetFor(), color:event.target.value}, '.edit-views button'); }}), '自訂顏色')));
+    const groups = isLocked ? [
+      group(mi(IC.unlock(), '解除鎖定', () => run({op:'lock', target:target.key, locked:false}, '.edit-views button'))),
     ] : [
-      target.variants?.length > 1 && mi('換一款…', () => { pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
-      (target.materials?.length > 0 || options.length > 0) && mi('顏色與材質…', () => { pick(target.key); draft.editTab = '換材質'; rerender('.swatch-grid button'); }),
-      target.movable && mi('轉 90°', () => run({op:'rotate', target:target.key, ry:(target.piece?.turn ?? 0) + Math.PI / 2}, '.edit-views button')),
-      (target.key.startsWith('added:') || target.key.startsWith('own:')) && mi('複製', () => { draft.editItem = target.key; const r = duplicateSelected(space); draft.editMessage = r.message; rerender('.edit-message'); }),
-      target.removable && mi('拿掉', () => run({op:'remove', target:target.key}, '.edit-views button')),
-      mi('鎖定', () => run({op:'lock', target:target.key, locked:true}, '.edit-views button')),
-      !target.surface && mi(edits.hidden.includes(target.key) ? '顯示' : '隱藏', () => run({op:'hide', target:target.key, hidden:!edits.hidden.includes(target.key)}, '.edit-views button')),
-      mi('看尺寸與價格', () => { draft.editMessage = sizeText(); rerender('.edit-message'); }),
+      group(
+        target.variants?.length > 1 && mi(IC.swap(), '換一款…', () => { pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
+        (target.materials?.length > 0 || options.length > 0) && mi(IC.palette(), options.length ? '更多顏色與材質…' : '顏色與材質…', () => { pick(target.key); draft.editTab = '換材質'; rerender('.swatch-grid button'); })),
+      group(
+        target.movable && mi(IC.rotate(), '轉 90°', () => run({op:'rotate', target:target.key, ry:(target.piece?.turn ?? 0) + Math.PI / 2}, '.edit-views button'), {hint:'R'}),
+        (target.key.startsWith('added:') || target.key.startsWith('own:')) && mi(IC.copy(), '複製', () => { draft.editItem = target.key; const r = duplicateSelected(space); draft.editMessage = r.message; rerender('.edit-message'); })),
+      group(
+        mi(IC.lock(18), '鎖定', () => run({op:'lock', target:target.key, locked:true}, '.edit-views button')),
+        !target.surface && mi(isHidden ? IC.eye() : IC.eyeOff(), isHidden ? '顯示' : '隱藏', () => run({op:'hide', target:target.key, hidden:!isHidden}, '.edit-views button'))),
+      target.removable && group(mi(IC.trash(), '拿掉', () => run({op:'remove', target:target.key}, '.edit-views button'), {hint:'Delete', danger:true})),
     ];
-    const swatches = !isLocked && options.length > 0 && el('div', {class:'ctx-swatches', role:'group', 'aria-label':target.label + '的材質（滑過先預覽）'},
-      options.map(option => el('button', {type:'button', role:'menuitem', class:'ctx-swatch', title:option.name, 'aria-label':option.name,
-        style:'background:' + option.color,
-        onmouseenter:() => editScene?.api?.previewMaterial(target.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})}),
-        onfocus:() => editScene?.api?.previewMaterial(target.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})}),
-        onmouseleave:() => editScene?.api?.clearPreview('material'),
-        onclick:() => { close(); run({op:'material', target:draft.menuAllWalls && target.key.startsWith('wall:') ? 'wall:all' : target.key, material:option.id}, '.edit-views button'); },
-      })),
-      target.key.startsWith('wall:') && el('label', {class:'ctx-allwalls'}, el('input', {type:'checkbox', ...(draft.menuAllWalls ? {checked:''} : {}),
-        onchange:event => { draft.menuAllWalls = event.target.checked; }}), '套用到整間的牆'),
-      el('label', {class:'ctx-color'}, '自訂顏色', el('input', {type:'color', value:'#d9cbb6', 'aria-label':'自訂' + target.label + '顏色',
-        oninput:event => editScene?.api?.previewMaterial(target.key, event.target.value),
-        onchange:event => { close(); run({op:'material', target:draft.menuAllWalls && target.key.startsWith('wall:') ? 'wall:all' : target.key, color:event.target.value}, '.edit-views button'); }})));
-    const node = el('div', {class:'ctx-menu' + (matchMedia('(max-width: 720px)').matches ? ' sheet' : ''), role:'menu', 'aria-label':target.label + '的選單',
-      style:menu.x != null && !matchMedia('(max-width: 720px)').matches ? `left:${menu.x}px;top:${menu.y}px` : '',
-      onkeydown:event => { if (event.key === 'Escape') { close(); rerender('.edit-views button'); } }},
-      el('strong', {}, target.label + (isLocked ? '（已鎖定）' : '')), ...body.filter(Boolean), swatches,
-      mi('關閉', () => rerender('.edit-views button')));
+    const node = el('div', {class:'ctx-menu' + (sheet ? ' sheet' : ''), role:'menu', 'aria-label':target.label + '的選單',
+      style:menu.x != null && !sheet ? `left:${menu.x}px;top:${menu.y}px` : '',
+      onkeydown:event => {
+        if (event.key === 'Escape') { close(); rerender('.edit-views button'); return; }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        const list = [...node.querySelectorAll('[role^=menuitem]')];
+        const at = list.indexOf(document.activeElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+        list[next]?.focus();
+        event.preventDefault();
+      }},
+      sheet ? el('div', {class:'ctx-grabber', 'aria-hidden':'true'}) : null, header, swatches, ...groups.filter(Boolean));
+    // Keep the menu inside the window: open up / left when there is no room below / right.
+    if (!sheet && menu.x != null) requestAnimationFrame(() => {
+      if (!node.isConnected) return;
+      const r = node.getBoundingClientRect(), pad = 8;
+      const left = Math.max(pad, Math.min(menu.x, innerWidth - r.width - pad));
+      const top = menu.y + r.height > innerHeight - pad ? Math.max(pad, Math.min(menu.y - r.height, innerHeight - r.height - pad)) : menu.y;
+      node.style.left = left + 'px'; node.style.top = top + 'px';
+    });
     return node;
   }
 
