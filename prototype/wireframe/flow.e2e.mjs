@@ -85,15 +85,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await panelTab('物件');
     if (!(await main.locator('.add-menu').evaluate(node => node.open))) await main.locator('.add-menu summary').click();
   };
+  // 「全部重設」 lives in the toolbar's ⋯ menu.
+  const openResetAll = async () => {
+    const item = main.getByRole('menuitem', {name:'全部重設', exact:true});
+    if (!(await item.isVisible().catch(() => false))) await main.getByRole('button', {name:'更多', exact:true}).click();
+    await item.click();
+  };
+  const resetAll = async () => {
+    await openResetAll();
+    await button('確定全部重設').click();
+  };
+  const openProjectAddon = async name => {
+    await link('回這個家').click();
+    await link(name).click();
+  };
   const askBox = async () => {
     const box = main.getByLabel('或說一句話');
     if (!(await box.isVisible())) await button('問 AI').click();
     return box;
-  };
-
-  const openProjectAddon = async name => {
-    await link('回這個家').click();
-    await link(name).click();
   };
 
   await step('01 入口', async () => {
@@ -1125,8 +1134,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base + '#edit?project=' + id);
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
     // 前面步驟加的立燈、邊几會擋住沙發；先回到系統配置再測拖曳
-    await button('全部重設').click();
-    await button('確定全部重設').click();
+    await resetAll();
     const piece = main.locator('[data-piece="sofa"]');
     const original = Number(await piece.getAttribute('data-z'));
     await piece.scrollIntoViewIfNeeded();
@@ -1248,11 +1256,36 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await rowsChanged(), rowsBeforeStyle, '保留修改後，改過的都還在');
     await main.locator('[data-piece^="own:"]').waitFor();
     // 全部重設要二次確認，也能復原
-    await button('全部重設').click();
-    await button('確定全部重設').click();
+    await resetAll();
     assert.equal(await rowsChanged(), 0);
     await button('復原上一步').click();
-    assert.equal(await rowsChanged(), rows);
+    assert.equal(await rowsChanged(), rowsBeforeStyle);
+  });
+
+  await step('鎖定的家具不會被全部重設', async () => {
+    // Continues the bedroom above: the bed is the 180 cm variant and the walls are 灰綠.
+    const edited = main.locator('.edited-rows');
+    await edited.getByText('換成加大雙人床 180×200').waitFor();
+    await edited.getByText('換成灰綠乳膠漆').waitFor();
+    await panelTab('物件');
+    const bedRow = main.locator('.room-items li').filter({has:page.getByRole('button', {name:'床', exact:true})});
+    await bedRow.getByRole('button', {name:'鎖定', exact:true}).click();
+    await openResetAll();
+    await main.locator('.reset-confirm').getByText(/鎖定的 1 件會維持原樣；要一起重設，請先在「物件」清單解除鎖定/).waitFor();
+    await button('確定全部重設').click();
+    await main.locator('.edit-message').filter({hasText:/鎖定的 1 件維持原樣/}).waitFor();
+    await edited.getByText('換成加大雙人床 180×200').waitFor();
+    assert.equal(await edited.getByText('換成灰綠乳膠漆').count(), 0, '沒鎖定的牆回到系統配置');
+    assert.equal(await main.locator('[data-piece^="own:"]').count(), 0, '沒鎖定的自備家具拿掉了');
+    // Undo brings everything back; unlocking then resetting clears the bed too.
+    await button('復原上一步').click();
+    await edited.getByText('換成灰綠乳膠漆').waitFor();
+    await panelTab('物件');
+    await bedRow.getByRole('button', {name:'解鎖', exact:true}).click();
+    await openResetAll();
+    assert.equal(await main.locator('.reset-confirm').getByText(/鎖定的/).count(), 0, '沒有鎖定時不顯示那句');
+    await button('確定全部重設').click();
+    assert.equal(await rowsChanged(), 0);
   });
 
   await step('廚衛固定設備不能移動，可以換款與材質', async () => {
@@ -1317,6 +1350,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await menu.getByRole('menuitemradio', {name:'清水模'}).click();
     }
     await main.locator('.edit-message').filter({hasText:/牆換成清水模|左牆換成清水模/}).waitFor();
+    // 修改後的提示在 3D 底部，不蓋住上方工具列：提示出現時，復原按鈕可以點
+    if (!mobile) {
+      await main.locator('.edit-toast').waitFor();
+      await main.getByRole('button', {name:'復原上一步', exact:true}).click({trial:true});
+    }
     // 套風格「只換沒改過的」：手動換過的那面牆保留
     await main.getByRole('tab', {name:'風格', exact:true}).click();
     await button('只換沒改過的').click();

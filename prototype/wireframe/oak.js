@@ -8,8 +8,8 @@ import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { LIMITS, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { apply as applyEdit, describe as describeEdit, editableItems, emptyRoomState, findFreeSpot, findPiece,
-  nameOf, normalizeRoomState, validate as validateEdit } from './fast-route/lib/edit-commands.js';
-import { ADDABLE, editedLook, FINISHES, piecesFor } from './fast-route/lib/furniture-catalog.js';
+  nameOf, normalizeRoomState, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
+import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/furniture-catalog.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
 import { setCatalog } from './fast-route/lib/edit-commands.js';
@@ -218,6 +218,7 @@ const IC = {
   heart: () => ic('<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>', 18),
   chat: () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 18),
   bell: () => ic('<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>', 18),
+  resize: () => ic('<path d="M4 9V4h5"/><path d="M20 15v5h-5"/><path d="M4 4l6 6"/><path d="M20 20l-6-6"/>', 18),
   swap: () => ic('<path d="M4 8h13"/><path d="m14 4 4 4-4 4"/><path d="M20 16H7"/><path d="m10 12-4 4 4 4"/>', 18),
   palette: () => ic('<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.1-.9-1.5-.9-2.5 0-1 .8-1.8 1.9-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/>', 18),
   rotate: () => ic('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>', 18),
@@ -227,6 +228,12 @@ const IC = {
   unlock: () => ic('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>', 18),
   trash: () => ic('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>', 18),
   close: () => ic('<path d="M6 6l12 12M18 6 6 18"/>', 18),
+  undo: () => ic('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>', 18),
+  redo: () => ic('<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>', 18),
+  more: () => ic('<circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/>', 18),
+  check: () => ic('<path d="m5 12 5 5 9-10"/>', 16),
+  expand: () => ic('<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>', 18),
+  ruler: () => ic('<path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/>', 18),
 };
 
 const liangBubble = (...content) => el('div', {class:'liang-bubble'}, liangSvg(30), el('span', {}, ...content));
@@ -442,6 +449,12 @@ function roomCostAdjustments(index, changeKeys = draft.changes, projectDraft = d
   }
   return adjustments;
 }
+/** A resized rug is priced by area against this room's own rug: {rugArea, rugScale} for designEstimate, {} when not resized. */
+function rugPricing(room) {
+  if (!room?.edits?.sizes?.rug) return {};
+  const now = roomLayout(room).layout.rug, plain = roomLayout({...room, edits:{...room.edits, sizes:{}}}).layout.rug;
+  return now && plain ? {rugArea:now.sx * now.sz, rugScale:(now.sx * now.sz) / (plain.sx * plain.sz)} : {};
+}
 /** Estimate item and illustrative price of one added piece: phase-1 add list, or an object-library piece by its size. */
 function addedCost(piece) {
   if (ADDABLE[piece.item]) return [ADDABLE[piece.item].cost, ADDABLE[piece.item].delta];
@@ -474,7 +487,8 @@ function roomCostItems(index = draft.room, changeKeys = draft.changes, projectDr
   const removedHere = index === 0 ? roomEdits(null, projectDraft).removed : [];
   const cond = {space:roomKind(index), ping:roomArea(index, projectDraft), age:houseAge(projectDraft),
     ...(removedHere.includes('sideboard') ? {hasSideboard:false} : {})};
-  const look = {...roomLook(projectDraft, null), ...(removedHere.includes('rug') ? {rug:null} : {})};
+  const look = {...roomLook(projectDraft, null), ...(removedHere.includes('rug') ? {rug:null} : {}),
+    ...(index === 0 && projectDraft === draft ? rugPricing(referenceRoom()) : {})};
   const defaultTerms = designEstimate({...cond, ping:areas[index], hasSideboard:true}, roomLook(projectDraft, null)).items;
   const adjustments = roomCostAdjustments(index, changeKeys, projectDraft);
   return withExtraRows(designEstimate(cond, look).items.map(({key, name, basis, low, high}) => {
@@ -517,7 +531,7 @@ function focusedRoomCosts(space, size = focusedRoomGeometry(space), look = roomL
     (key, values) => adjustments.set(key, addPrices(adjustments.get(key) ?? [0,0], values)), floorAreaPing(size));
   const conditions = {space:space.kind, ping:floorAreaPing(size), age:houseAge(),
     hasSideboard:Boolean(layout.sideboard), hasCurtains};
-  return withExtraRows(designEstimate(conditions, {...look, rug:layout.rug && look.rug}).items
+  return withExtraRows(designEstimate(conditions, {...look, rug:layout.rug && look.rug, ...rugPricing(size)}).items
     .filter(item => item.key !== 'cabinet' || space.kind !== '書房' || !layout.noCabinet)
     .map(({key,name,basis,low,high}) => ({key,name,basis,
       values:addPrices([Math.round(low),Math.round(high)], adjustments.get(key) ?? [0,0])})), adjustments);
@@ -1273,8 +1287,10 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
       return;
     }
     if (cmd.op === 'reset' && cmd.scope !== 'positions' && livingTarget(space)) {
-      if (draft.style === 1) draft.changedRooms.add(0); else draft.changedRooms.delete(0);
-      draft.chairChanged = draft.style === 2;
+      // Locked pieces keep what they show: the sofa's and chair's photo colourways live on the draft.
+      const kept = roomEdits(space).locked;
+      if (!kept.includes('sofa')) { if (draft.style === 1) draft.changedRooms.add(0); else draft.changedRooms.delete(0); }
+      if (!kept.includes('chair')) draft.chairChanged = draft.style === 2;
     }
     let next = applyEdit(edits, final, room);
     if ((cmd.op === 'swap' || cmd.op === 'material') && next.removed.includes(cmd.target)) next = applyEdit(next, {op:'restore', target:cmd.target});
@@ -1315,7 +1331,7 @@ function arrangementStage(selected = draft.editItem) {
   const status = el('p', {role:'status', class:'muted'}, draft.editMessage || '點一件家具選取；拖動或用方向鍵每次移動 5 公分，R 旋轉。');
   const after = (key, result) => {
     draft.editMessage = result.message;
-    if (result.ok) draft.editItem = key;
+    if (result.ok) { draft.editItem = key; draft.pieceActive = true; }
     render(false);
     screen.querySelector('[data-piece="' + CSS.escape(key) + '"]')?.focus({preventScroll:true});
   };
@@ -1411,7 +1427,14 @@ function editModelStage(room, look) {
   const notice = el('small', {role:'status', class:'edit-3d-notice'}, '載入 3D');
   const zoomOut = el('button', {type:'button','aria-label':'縮小 3D'}, '−');
   const zoomIn = el('button', {type:'button','aria-label':'放大 3D'}, '＋');
-  container.append(el('div', {class:'model-controls'}, notice, zoomOut, zoomIn));
+  // How to use the 3D view: shown once (until the first select or drag), then behind 「?」.
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const hintText = coarse ? '點或長按選取、單指拖曳、雙指轉視角' : '點家具選取、拖曳移動；R 旋轉、Delete 拿掉；右鍵看更多';
+  const hint = el('p', {class:'edit-3d-hint', role:'note', hidden:draft.hintSeen && !draft.hintOpen ? '' : null}, hintText);
+  const help = el('button', {type:'button', class:'edit-3d-help', 'aria-label':'3D 操作說明', 'aria-expanded':String(!hint.hidden), title:'3D 操作說明',
+    onclick:() => { draft.hintOpen = hint.hidden; hint.hidden = !hint.hidden; help.setAttribute('aria-expanded', String(!hint.hidden)); }}, '?');
+  const seen = () => { if (draft.hintSeen && !draft.hintOpen) return; draft.hintSeen = true; draft.hintOpen = false; hint.hidden = true; help.setAttribute('aria-expanded', 'false'); };
+  container.append(el('div', {class:'model-controls'}, notice, help, zoomOut, zoomIn), hint);
   const own = editScene = {key, lookKey, container, room, api:null};
   // Drag from the object library onto the 3D floor: the drop point becomes the add position (still validated).
   container.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('text/x-library')) event.preventDefault(); });
@@ -1440,15 +1463,20 @@ function editModelStage(room, look) {
         mode:'orbit', editable:true,
         validate:cmd => validateEdit(editScene?.room ?? room, cmd),
         onCommand:cmd => {
+          seen();
           const result = runCommand(cmd);
           draft.editMessage = result.message;
           if (result.ok && cmd.target) draft.editItem = cmd.target;
           render(false);
         },
         onSelect:selected => {
-          if (!selected) { own.deselected = draft.editItem; return; }
+          if (!selected) { own.deselected = draft.editItem; draft.pieceActive = false; screen.querySelector('.float-tools')?.setAttribute('hidden', ''); return; }
+          seen();
+          const wasActive = draft.pieceActive;
+          draft.pieceActive = true;
           own.deselected = null;
-          if (selected === draft.editItem && draft.panelTab === '選中') return;
+          // Same piece again: only bring the floating tools back if they had been hidden by a deselect.
+          if (selected === draft.editItem && draft.panelTab === '選中') { if (!wasActive) render(false); return; }
           draft.editItem = selected;
           draft.panelTab = '選中';
           draft.editTab = '';
@@ -1463,6 +1491,7 @@ function editModelStage(room, look) {
         },
         onReject:(cmd, result) => {
           notice.textContent = result.reason;
+          setTimeout(() => { if (notice.textContent === result.reason) notice.textContent = ''; }, 5000);
           draft.editMessage = result.reason;
           render(false);
         },
@@ -1476,11 +1505,10 @@ function editModelStage(room, look) {
       zoomOut.onclick = () => zoom(-1);
       zoomIn.onclick = () => zoom(1);
       zoom(0);
-      notice.textContent = matchMedia('(pointer: coarse)').matches
-        ? '點或長按選取、單指拖曳、雙指轉視角'
-        : '點家具選取、拖曳移動；R 旋轉、Delete 拿掉';
+      notice.textContent = '';
       // Read-only hook for the end-to-end test (where a piece is on screen, render counters).
       window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected(),
+        locateGrip:i => own.api?.locateGrip(i),
         room:() => ({w:own.room.w, d:own.room.d, h:own.room.h})};
       syncEditScene(own.room);
     } catch {
@@ -1639,9 +1667,35 @@ document.addEventListener('keydown', event => {
   else draft.editMessage = undoEdit(event.shiftKey) || (event.shiftKey ? '沒有可以重做的。' : '沒有可以復原的。');
   render(false);
 });
+/**
+ * Keep the floating tools above the selected piece while the camera moves (one locate per frame, only while mounted).
+ * Near an edge, under the top bar, or when the piece cannot be located, they stay docked at the bottom centre.
+ */
+function followPiece(node, key) {
+  const step = () => {
+    if (!node.isConnected) return;
+    const stage = node.closest('.edit-stage'), at = editScene?.api?.locate?.(key);
+    if (stage && at && Number.isFinite(at.x)) {
+      const r = stage.getBoundingClientRect(), bar = stage.querySelector('.edit-topbar')?.getBoundingClientRect();
+      const w = node.offsetWidth, h = node.offsetHeight;
+      const left = at.x - r.left, top = at.y - r.top - h - 28;
+      const fits = left - w / 2 > 8 && left + w / 2 < r.width - 8 && top > (bar ? bar.bottom - r.top + 8 : 8) && top + h < r.height - 72;
+      node.classList.toggle('docked', !fits);
+      node.style.left = fits ? left + 'px' : '';
+      node.style.top = fits ? top + 'px' : '';
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 // A click or tap outside the context menu closes it. The node is removed directly (no re-render), so a press on the
 // 3D view still reaches the view, and a right click there can open the next menu.
 document.addEventListener('pointerdown', event => {
+  if (draft.moreOpen && !event.target.closest?.('.more-wrap')) {
+    draft.moreOpen = false; draft.confirmReset = false;
+    document.querySelector('.more-menu')?.remove();
+    document.querySelector('.more-btn')?.setAttribute('aria-expanded', 'false');
+  }
   if (draft.historyOpen && !event.target.closest?.('.history-pop, .history-toggle')) {
     draft.historyOpen = false;
     document.querySelector('.history-pop')?.remove();
@@ -1653,6 +1707,14 @@ document.addEventListener('pointerdown', event => {
 }, true);
 // Escape closes the history list wherever the focus is.
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && draft.moreOpen) {
+    draft.moreOpen = false; draft.confirmReset = false;
+    document.querySelector('.more-menu')?.remove();
+    const btn = document.querySelector('.more-btn');
+    btn?.setAttribute('aria-expanded', 'false');
+    btn?.focus();
+    return;
+  }
   if (event.key !== 'Escape' || !draft.historyOpen) return;
   draft.historyOpen = false;
   document.querySelector('.history-pop')?.remove();
@@ -1696,7 +1758,7 @@ function editPage() {
     rerender(selector);
     return result;
   };
-  const pick = (key, tab = '選中') => { draft.editItem = key; draft.panelTab = tab; draft.editTab = ''; draft.menu = null; draft.editMessage = ''; };
+  const pick = (key, tab = '選中') => { draft.editItem = key; draft.panelTab = tab; draft.editTab = ''; draft.menu = null; draft.editMessage = ''; draft.pieceActive = true; };
   const baseVariant = key => (key === 'sofa' && draft.style === 1) || (key === 'chair' && draft.style === 2) ? 1 : 0;
   const variantPhoto = (key, variant) => {
     const sofa = key === 'sofa' ? Boolean(variant) : itemChanged('sofa');
@@ -1704,7 +1766,6 @@ function editPage() {
     const parts = [sofa && 'sofa', chair && 'chair'].filter(Boolean).join('-');
     return (parts && hqLivingVariants[parts]) || photo;
   };
-
   /* ---------------- stage: top bar, view, floating tools, menu, toast, AI ---------------- */
   const views = [['3d','3D'], ['plan','平面'], ...(living ? [['photo','照片']] : [])];
   if (!views.some(([key]) => key === draft.editMode)) draft.editMode = '3d';
@@ -1721,37 +1782,55 @@ function editPage() {
   const visual = draft.editMode === '3d' ? editModelStage(room, roomLookBase())
     : draft.editMode === 'photo' ? photoStage() : arrangementStage(item.piece ? item.key : null);
   const history = draft.history ?? [], future = draft.future ?? [];
+  // One toolbar row: views · style · undo / redo (icons, what they do in the tooltip) · 紀錄 · ⋯.
+  const nextUndo = history.length ? '復原：' + history.at(-1).label : '沒有可以復原的';
+  const nextRedo = future.length ? '重做：' + future.at(-1).label : '沒有可以重做的';
+  const iconBtn = (icon, label, tip, act, cls = '') => el('button', {type:'button', class:'icon-btn ' + cls, 'aria-label':label, title:tip, onclick:act}, icon);
   const undoBar = el('div', {class:'edit-history undo-bar', role:'group', 'aria-label':'復原與重做'},
-    button('復原上一步', () => { draft.editMessage = undoEdit(); rerender('.undo-bar button'); }, null, 'secondary'),
-    button('重做', () => { draft.editMessage = undoEdit(true); rerender('.undo-bar button'); }, null, 'secondary'),
-    el('small', {class:'undo-next'}, history.length ? '復原：' + history.at(-1).label : future.length ? '重做：' + future.at(-1).label : '還沒有修改・⌘/Ctrl+Z 復原'),
+    iconBtn(IC.undo(), '復原上一步', nextUndo + '（⌘/Ctrl+Z）', () => { draft.editMessage = undoEdit(); rerender('.undo-bar button'); }),
+    iconBtn(IC.redo(), '重做', nextRedo + '（⌘/Ctrl+Shift+Z）', () => { draft.editMessage = undoEdit(true); rerender('.undo-bar button'); }),
     (history.length + future.length) > 0 && el('button', {type:'button', class:'history-toggle', 'aria-expanded':String(Boolean(draft.historyOpen)),
-      'aria-controls':'history-pop', onclick:() => { draft.historyOpen = !draft.historyOpen; rerender('.history-toggle'); }},
-      IC.list(), '紀錄 ', el('span', {class:'history-count'}, history.length + (future.length ? '／' + (history.length + future.length) : ''))),
-    draft.confirmReset
-      ? el('span', {class:'reset-confirm', role:'alert'}, el('small', {}, '確定全部回到系統配置？可以再按復原拿回來。'),
-          button('確定全部重設', () => { draft.editMessage = runCommand({op:'reset', scope:'room'}).message; rerender('.undo-bar button'); }, null, 'primary'),
-          button('取消', () => { draft.confirmReset = false; rerender('.undo-bar button'); }, null, 'secondary'))
-      : button('全部重設', () => { draft.confirmReset = true; rerender('.reset-confirm button'); }, null, 'secondary'));
+      'aria-controls':'history-pop', title:'修改紀錄', onclick:() => { draft.historyOpen = !draft.historyOpen; draft.moreOpen = false; rerender('.history-toggle'); }},
+      IC.list(), '紀錄 ', el('span', {class:'history-count'}, history.length + (future.length ? '／' + (history.length + future.length) : ''))));
   const [undoButton, redoButton] = undoBar.querySelectorAll('button');
   if (!history.length) undoButton.disabled = true;
   if (!future.length) redoButton.disabled = true;
   // Fit to what the homeowner liked (reco.js); no number until there is something to go on.
   const prefFit = lib() && window.HB_RECO ? preferenceFit(lib(), window.HB_RECO, draft.prefs, edits, style) : null;
   const fitText = prefFit == null ? '多按幾次喜歡，推薦會更準' : '和你的偏好符合 ' + prefFit + '%';
+  // ⋯ : less frequent actions; 全部重設 last, in red, still confirmed.
+  const moreItems = [
+    space && el('a', {href:href('space'), role:'menuitem', class:'ctx-item'}, el('span', {class:'ctx-icon'}, IC.ruler()), el('span', {class:'ctx-label'}, '修改空間條件')),
+    el('div', {class:'ctx-group', role:'group'},
+      draft.confirmReset
+        ? el('div', {class:'reset-confirm', role:'alert'}, el('small', {}, '確定全部回到系統配置？可以再按復原拿回來。' + (roomEdits().locked.length
+            ? '鎖定的 ' + roomEdits().locked.length + ' 件會維持原樣；要一起重設，請先在「物件」清單解除鎖定。' : '')),
+            button('確定全部重設', () => { draft.moreOpen = false; draft.editMessage = runCommand({op:'reset', scope:'room'}).message; rerender('.undo-bar button'); }, null, 'danger-btn'),
+            button('取消', () => { draft.confirmReset = false; rerender('.more-btn'); }, null, 'secondary'))
+        : el('button', {type:'button', role:'menuitem', class:'ctx-item danger', onclick:() => { draft.confirmReset = true; rerender('.reset-confirm button'); }},
+            el('span', {class:'ctx-icon'}, IC.trash()), el('span', {class:'ctx-label'}, '全部重設'))),
+  ];
+  const more = el('div', {class:'more-wrap'},
+    el('button', {type:'button', class:'icon-btn more-btn', 'aria-label':'更多', title:'更多', 'aria-haspopup':'menu', 'aria-expanded':String(Boolean(draft.moreOpen)),
+      onclick:() => { draft.moreOpen = !draft.moreOpen; draft.historyOpen = false; if (!draft.moreOpen) draft.confirmReset = false; rerender('.more-btn'); }}, IC.more()),
+    draft.moreOpen && el('div', {class:'ctx-menu more-menu', role:'menu', 'aria-label':'更多'}, ...moreItems.filter(Boolean)));
   const topBar = el('div', {class:'edit-topbar'},
     el('div', {class:'segmented edit-views', role:'group', 'aria-label':'編輯畫面'},
       views.map(([key, name]) => button(name, refresh(() => { draft.editMode = key; }), draft.editMode === key, 'seg-btn'))),
-    lib() && el('span', {class:'style-badge'}, el('small', {}, '風格'), el('strong', {}, style), el('small', {}, fitText)),
-    undoBar);
+    lib() && el('span', {class:'style-badge', title:fitText}, el('small', {}, '風格'), el('strong', {}, style)),
+    undoBar, el('span', {class:'topbar-spacer'}), more);
   const replace = needsReplacing(room);
-  // Floating tools next to the selection (labels differ from the panel's so each control has one name).
-  const floating = item.piece && !item.surface && !locked && el('div', {class:'float-tools', role:'toolbar', 'aria-label':'選中物件的工具：' + item.label},
+  // Floating tools above the selected piece (projected from 3D); docked at the bottom centre near an edge, in plan view,
+  // or when the piece cannot be located. Named, so it is clear what they act on. Hidden while nothing is selected.
+  const floating = draft.pieceActive && item.piece && !item.surface && !locked && el('div', {class:'float-tools docked', role:'toolbar', 'aria-label':'選中物件的工具：' + item.label},
+    el('strong', {class:'float-name'}, item.label),
     item.movable && button('轉 90°', () => run({op:'rotate', target:item.key, ry:(item.piece.turn ?? 0) + Math.PI / 2}, '.float-tools button'), null, 'pill-btn'),
     item.variants.length > 1 && button('換款', () => run({op:'swap', target:item.key, variant:(variantNow + 1) % item.variants.length}, '.float-tools button'), null, 'pill-btn'),
     (item.key.startsWith('added:') || item.key.startsWith('own:')) && button('複製', () => { const r = duplicateSelected(space); draft.editMessage = r.message; if (r.ok) showToast(r.message); rerender('.float-tools button'); }, null, 'pill-btn'),
-    item.removable && button('拿掉這件', () => run({op:'remove', target:item.key}, '.edit-views button'), null, 'pill-btn'),
-    button('更多…', () => { draft.menu = {target:item.key}; rerender('.ctx-menu [role=menuitem]'); }, null, 'pill-btn'));
+    button('更多…', () => { draft.menu = {target:item.key}; rerender('.ctx-menu [role=menuitem]'); }, null, 'pill-btn'),
+    item.removable && el('button', {type:'button', class:'pill-btn float-remove', 'aria-label':'拿掉這件', title:'拿掉這件',
+      onclick:() => run({op:'remove', target:item.key}, '.edit-views button')}, IC.trash()));
+  if (floating && draft.editMode === '3d') followPiece(floating, item.key);
   const toast = draft.toast && Date.now() - draft.toast.at < 6000 && el('div', {class:'edit-toast', role:'status'},
     el('span', {}, draft.toast.message.split(' ')[0]),
     draft.toast.undoable && button('復原這一步', () => { draft.toast = null; draft.editMessage = undoEdit(); rerender('.undo-bar button'); }, null, 'pill-btn'));
@@ -1855,6 +1934,7 @@ function editPage() {
     ] : [
       group(
         target.variants?.length > 1 && mi(IC.swap(), '換一款…', () => { pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
+        RESIZE[target.key] && target.piece && mi(IC.resize(), '調整尺寸…', () => { pick(target.key); draft.editTab = '尺寸'; rerender('.size-row button'); }),
         (target.materials?.length > 0 || options.length > 0) && mi(IC.palette(), options.length ? '更多顏色與材質…' : '顏色與材質…', () => { pick(target.key); draft.editTab = '換材質'; rerender('.swatch-grid button'); })),
       group(
         target.movable && mi(IC.rotate(), '轉 90°', () => run({op:'rotate', target:target.key, ry:(target.piece?.turn ?? 0) + Math.PI / 2}, '.edit-views button'), {hint:'R'}),
@@ -2059,7 +2139,7 @@ function editPage() {
         lib() && alternatives(lib(), edits, style, item.key, 3).length > 0 && el('small', {}, '符合「' + style + '」的建議：' + alternatives(lib(), edits, style, item.key, 3).map(a => a.name).join('、')));
     }
     const tabs = [
-      item.variants.length > 1 && '換一款', item.materials.length > 0 && '換材質', '位置', (item.removable || removed) && '拿掉',
+      item.variants.length > 1 && '換一款', RESIZE[item.key] && item.piece && '尺寸', item.materials.length > 0 && '換材質', '位置', (item.removable || removed) && '拿掉',
     ].filter(Boolean);
     if (!tabs.includes(draft.editTab)) draft.editTab = tabs[0];
     const verdictFor = cmd => validateEdit(room, cmd);
@@ -2114,6 +2194,55 @@ function editPage() {
               rerender('.tab-body button');
             }, null, 'secondary')),
           el('small', {}, '在 3D 拖動或用旋轉環轉（每 15° 一格，Shift 自由）；鍵盤：方向鍵移動 5 公分、R 轉 90°、Delete 拿掉、Shift+F10 開選單。'));
+    /** 尺寸: −／＋ buttons (the phone's way to resize; on a desktop the 3D view also has edge grips). */
+    function sizeTab() {
+      const spec = RESIZE[item.key], p = item.piece;
+      if (!spec || !p) return null;
+      const odd = Math.abs(Math.round((p.turn ?? 0) / (Math.PI / 2))) % 2 === 1;
+      const now = {w:odd ? p.sz : p.sx, d:odd ? p.sx : p.sz};
+      const cmOf = v => Math.round(v * 100);
+      const step = (label, cmd, aria) => {
+        const verdict = cmd ? validateEdit(room, cmd) : {ok:false, reason:''};
+        return el('button', {type:'button', class:'nudge-btn size-btn', 'aria-label':aria, title:verdict.ok ? aria : verdict.reason || aria,
+          ...(verdict.ok ? {} : {disabled:''}), onclick:() => run(cmd, '.size-row button[aria-label="' + aria + '"]')}, label);
+      };
+      if (spec.widths) {
+        const widths = spec.widths.map(([w]) => w), width = Math.min(now.w, now.d);
+        const standard = widths.some(w => Math.abs(w - width) < 0.01);
+        const toWidth = w => w == null ? null : now.w <= now.d ? {op:'resize', target:item.key, w, d:spec.length} : {op:'resize', target:item.key, w:spec.length, d:w};
+        const narrower = [...widths].reverse().find(w => w < width - 0.01), wider = widths.find(w => w > width + 0.01);
+        return stack(
+          el('div', {class:'size-row', role:'group', 'aria-label':item.label + '的寬度'},
+            el('span', {}, '床寬'),
+            step('−', toWidth(narrower), '床寬改小一級'),
+            el('strong', {'aria-live':'polite'}, cmOf(width) + ' × ' + cmOf(spec.length) + ' 公分'),
+            step('＋', toWidth(wider), '床寬改大一級')),
+          el('small', {}, '只會跳到標準尺寸：單人 105、雙人 150、加大 180、特大 190 公分寬，長 200 公分' + (standard ? '' : '（目前是這個房間的配置尺寸）') + '；放不下的尺寸按鈕會停用。'));
+      }
+      const row = (axis, name) => {
+        const value = now[axis];
+        const next = delta => {
+          const want = snapSize(item.key, axis === 'w' ? value + delta : now.w, axis === 'd' ? value + delta : now.d);
+          return want && Math.abs(want[axis] - value) > 0.005 ? {op:'resize', target:item.key, ...want} : null;
+        };
+        return el('div', {class:'size-row', role:'group', 'aria-label':item.label + '的' + name},
+          el('span', {}, name),
+          step('−', next(-spec.step), name + '減 10 公分'),
+          el('strong', {'aria-live':'polite'}, cmOf(value) + ' 公分'),
+          step('＋', next(spec.step), name + '加 10 公分'));
+      };
+      return stack(row('w', '寬（左右）'), row('d', '深（前後）'),
+        el('small', {}, '每次 10 公分，' + cmOf(spec.min) + '–' + cmOf(spec.max) + ' 公分；比房間大會擋下。桌機也可以在 3D 拖地毯邊上的方塊。'),
+        (edits.sizes ?? {})[item.key] && actions(button('還原原本的尺寸', () => {
+          const message = commit(space, '還原' + item.label + '的尺寸', 'user', () => {
+            const next = cloneEdits(edits);
+            delete next.sizes[item.key];
+            (living ? draft : space).edits = next;
+          });
+          draft.editMessage = '已還原' + item.label + '的尺寸。 ' + message;
+          rerender('.tab-body button');
+        }, null, 'secondary')));
+    }
     const removeTab = stack(
       el('p', {class:'muted'}, removed ? item.label + '已拿掉，平面、3D、施工圖和報價都已扣掉這一件。' : '拿掉後平面、3D、施工圖和報價會一起更新。'),
       actions(button(removed ? '放回' + item.label : '拿掉' + item.label,
@@ -2121,7 +2250,7 @@ function editPage() {
     const body = locked
       ? stack(el('p', {class:'muted'}, item.label + '已鎖定：不能拖動、改材質或拿掉，AI 也不能改。'),
           actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary')))
-      : {換一款:variantCards, 換材質:swatches, 位置:positionTab, 拿掉:removeTab}[draft.editTab];
+      : {換一款:variantCards, 尺寸:sizeTab(), 換材質:swatches, 位置:positionTab, 拿掉:removeTab}[draft.editTab];
     return stack(
       picks,
       el('h3', {class:'tab-h'}, item.label + (hidden ? '（隱藏中）' : '')),
@@ -2213,6 +2342,10 @@ function editedRows(space, room, edits, range) {
   for (const key of edits.removed) {
     const cut = living && livingFurniture.find(entry => entry.key === key)?.cut || pieces[key]?.cut;
     list.push({name:name(key), detail:'已拿掉', cost:cut ? '－' + range(cut) : '報價已扣除', undo:write(next => { next.removed = next.removed.filter(value => value !== key); })});
+  }
+  for (const [key, size] of Object.entries(edits.sizes ?? {})) {
+    list.push({name:name(key), detail:'尺寸改成 ' + Math.round(size.w * 100) + ' × ' + Math.round(size.d * 100) + ' 公分', cost:'依面積重算・示意',
+      undo:write(next => { delete next.sizes[key]; })});
   }
   for (const [key, index] of Object.entries(edits.variants)) {
     const variant = pieces[key]?.variants?.[index];

@@ -2504,3 +2504,40 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .quote-rows small{color:var(--muted)}
 .quote-fold>small{display:block;margin:0 14px;color:var(--muted);font-size:12px}
 @media (max-width:720px){.quote-fold>summary{min-height:40px}.quote-fold{border-radius:10px}}
+/* edit UI polish A: one-row toolbar, ⋯ menu, one-time 3D hint, floating tools on the piece, toast at the bottom */
+.edit-topbar{flex-wrap:nowrap;gap:6px;min-height:56px;padding:6px 10px}
+.edit-topbar .edit-views .seg-btn{min-height:40px;min-width:48px}
+.edit-topbar .style-badge{white-space:nowrap}
+.topbar-spacer{flex:1}
+.icon-btn{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:10px;background:transparent;color:var(--ink)}
+.icon-btn:hover:not(:disabled),.icon-btn:focus-visible{background:var(--paper)}
+.icon-btn:disabled{color:#b9b3aa;background:transparent;cursor:default}
+.undo-bar{gap:2px;flex-wrap:nowrap}
+.undo-bar .history-toggle{min-height:40px;margin-left:4px}
+.more-wrap{position:relative}
+.more-menu{position:absolute;top:calc(100% + 6px);right:0;left:auto;width:240px}
+.more-menu .reset-confirm{display:grid;gap:6px;padding:8px}
+.more-menu .reset-confirm small{color:var(--ink)}
+.more-menu a.ctx-item{text-decoration:none}
+.danger-btn{min-height:40px;padding:0 14px;border-radius:999px;background:#b3402e;color:#fff;font-weight:700}
+.edit-3d-help{font-weight:700}
+.edit-3d-hint{position:absolute;top:64px;right:12px;z-index:4;max-width:260px;margin:0;padding:8px 12px;border-radius:10px;background:#fff;box-shadow:var(--shadow-float);font-size:12px;line-height:1.5;color:var(--ink)}
+.edit-3d-hint[hidden]{display:none}
+.edit-3d .model-controls>small:empty{display:none}
+.float-tools{align-items:center;transition:left .08s linear,top .08s linear}
+.float-tools:not(.docked){bottom:auto;transform:translateX(-50%)}
+.float-tools.docked{left:50%;top:auto;bottom:14px;transform:translateX(-50%)}
+.float-name{padding:0 8px 0 10px;font-size:13px;white-space:nowrap}
+.float-remove{display:inline-grid;place-items:center;width:44px;padding:0;color:#b3402e;background:transparent}
+.float-remove:hover,.float-remove:focus-visible{background:#b3402e14}
+.edit-toast{top:auto;bottom:86px}
+@media (max-width:720px),(pointer:coarse){
+  .edit-topbar .edit-views .seg-btn,.icon-btn,.undo-bar .history-toggle{min-height:44px}
+  .icon-btn{width:44px;height:44px}
+}
+
+/* 尺寸 tab: −／＋ size steps (rug in 10 cm, bed by standard widths) */
+.size-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.size-row > span{min-width:5.5em;font-size:13px;color:var(--muted, #6b645a)}
+.size-row > strong{min-width:7.5em;text-align:center;font-variant-numeric:tabular-nums}
+.size-row .size-btn[disabled]{opacity:.4;cursor:not-allowed}
