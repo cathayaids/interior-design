@@ -4,7 +4,7 @@
 // 預設關閉，不會呼叫付費 API。要開啟，必須同時：
 //   1. 選一個供應商：
 //      - 本機 Ollama（免費，只在本機）：EDIT_AI_PROVIDER=ollama，可選 OLLAMA_URL（預設 http://127.0.0.1:11434）、
-//        OLLAMA_PROFILE=small（小模型設定：提示加上範例與細規定，頁面也開啟規則修正模型；換成強模型時不要設）、OLLAMA_MODEL（預設 qwen2.5-coder:7b）、OLLAMA_FAST_MODEL（頁面選「快速」時用，例如 qwen3:1.7b）、OLLAMA_TIMEOUT_MS（預設 30000）、OLLAMA_NUM_PREDICT（輸出上限，預設 320 tokens）；
+//        OLLAMA_PROFILE（小模型設定，Ollama 預設 small：提示加上範例與細規定，頁面也開啟規則修正模型；換成強模型時設 standard 整組關掉）、OLLAMA_MODEL（預設 qwen2.5-coder:7b）、OLLAMA_FAST_MODEL（頁面選「快速」時用，例如 qwen3:1.7b）、OLLAMA_TIMEOUT_MS（預設 30000）、OLLAMA_NUM_PREDICT（輸出上限，預設 320 tokens）；
 //      - 或付費模型：EDIT_AI_PROVIDER=openai＋OPENAI_API_KEY（模型可用 OPENAI_MODEL 換），或 EDIT_AI_PROVIDER=anthropic＋ANTHROPIC_API_KEY（金鑰只在伺服器，同 api/read-plan.js）；
 //   2. 設定 EDIT_AI_LIVE=1；
 //   3. 前端以 ?ai=live 開啟編輯頁（否則一律用本機 mock）。
@@ -50,8 +50,8 @@ material 用 surfaces 或該家具 materials 裡的名稱，清單沒有的顏�
 add 的 item 用 addable 的 key 或物件庫名稱；swap 的 variant 是 variants 的索引（從 0 開始）。`;
 
 /**
- * Small-model profile (OLLAMA_PROFILE=small): extra wording and worked examples that small local models need. A strong
- * model does not; leave OLLAMA_PROFILE unset and only EDIT_PROMPT is sent.
+ * Small-model profile (OLLAMA_PROFILE=small, the default for Ollama): extra wording and worked examples that small local
+ * models need. A strong model does not; with OLLAMA_PROFILE=standard only EDIT_PROMPT is sent.
  */
 export const EDIT_PROMPT_SMALL = `補充：一句話有幾件事就給幾個指令，不要硬編。
 方向：往窗邊／往後 = dz 為負；往門口／往前 = dz 為正；往右 = dx 為正；往左 = dx 為負。半公尺 = 50。
@@ -69,8 +69,13 @@ export const EDIT_PROMPT_SMALL = `補充：一句話有幾件事就給幾個指�
 「換成侘寂風，但沙發不要動」→ {"op":"style","style":"侘寂","mode":"untouched"}
 「幫我訂機票」→ commands 空陣列，unknown 寫原因。`;
 
-/** 'small' when OLLAMA_PROFILE=small (small local models), otherwise 'standard'. Sent back so the page applies the same profile. */
-export const profileOf = () => (process.env.OLLAMA_PROFILE === 'small' ? 'small' : 'standard');
+/**
+ * The profile: OLLAMA_PROFILE=small | standard when set; unset, 'small' for Ollama (today's local models) and 'standard'
+ * for the paid providers. Set OLLAMA_PROFILE=standard to switch the small-model helpers off. Sent back so the page applies
+ * the same profile.
+ */
+export const profileOf = () => (['small', 'standard'].includes(process.env.OLLAMA_PROFILE) ? process.env.OLLAMA_PROFILE
+  : process.env.EDIT_AI_PROVIDER === 'ollama' ? 'small' : 'standard');
 
 const OPS = EDIT_SCHEMA.properties.commands.items.anyOf.map((o) => o.properties.op.enum[0]);
 /** Drop null fields; null when the answer is not the agreed shape (the page then falls back to the mock and says so). */

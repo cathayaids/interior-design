@@ -69,7 +69,24 @@ function explicitWalls(text) {
   }
   return [...out];
 }
-/** A wall described by what is near it; the rules leave those to the model. */
+/**
+ * Small-model profile only: walls described by what is near them (「沙發後面那面牆」「窗戶那面牆」「門那面牆」), worked out
+ * from the layout. Without the profile the model decides from roomBrief.walls.
+ */
+function inferWalls(text, geometry, items) {
+  const out = new Set(explicitWalls(text));
+  const { w, d } = geometry.room;
+  const nearestWall = (x, z, sx = 0.4, sz = 0.4) => [[x - sx / 2 + w / 2, 'wall:west'], [w / 2 - x - sx / 2, 'wall:east'], [z - sz / 2 + d / 2, 'wall:north'], [d / 2 - z - sz / 2, 'wall:south']].sort((a, b) => a[0] - b[0])[0][1];
+  for (const item of items.filter((i) => !i.finish && i.piece)) {
+    const names = [item.label, ...(SYNONYMS[item.key.split(':')[0]] ?? [])];
+    if (names.some((n) => new RegExp(`${n}的?(後面|背後|後方|靠的|靠著的)的?那?一?面?牆`).test(text))) out.add(nearestWall(item.piece.x, item.piece.z, item.piece.sx, item.piece.sz));
+  }
+  if (/窗戶?的?那?一?面牆|有窗戶?的牆|窗牆/.test(text) && geometry.window && !geometry.window.none) out.add('wall:north');
+  const door = doorZone(geometry);
+  if (/門的?那?一?面牆|有門的牆/.test(text) && door) out.add(nearestWall(door.x, door.z, door.sx, door.sz));
+  return [...out];
+}
+/** A wall described by what is near it; the rules leave those to the model (unless the small profile works it out). */
 const QUALIFIED_WALL = /(那|這)一?面牆|(後面|背後|後方|旁邊|對面|上面)的?那?一?面?牆|靠的?牆|有[^，,]{1,4}的牆/;
 /**
  * Same-sound typos of surface words (地版 → 地板). Only this explicit list: a free one-character rule would also turn real
@@ -334,13 +351,13 @@ function libraryClause(text, room, geometry, items, ctx = {}) {
   }
   // Mood: 「再溫暖一點」 → the tuning sliders (brightness is handled for the whole sentence in mockPlan)
   const mood = MOODS.filter(([re]) => re.test(text)).filter(([, v]) => !small || v.depth === undefined).reduce((a, [, v]) => ({ ...a, ...v }), null);
-  const surfaceNamed = explicitWalls(text).length || SURFACE_WORDS.some(([re]) => re.test(text)) || /門板/.test(text);
+  const surfaceNamed = (small ? inferWalls(text, geometry, items) : explicitWalls(text)).length || SURFACE_WORDS.some(([re]) => re.test(text)) || /門板/.test(text);
   if (mood && !(surfaceNamed && /換|改|刷|漆/.test(text))) {
     const cmds = tune(cat, room.edits, style, mood);
     return cmds.length ? cmds : { error: '目前的配置已經最接近這個方向了。' };
   }
   // Surfaces: 「左牆換清水模」「窗戶那面牆改成清水模」「左牆跟右牆換奶茶色」「門板換深一點的木頭」「天花板漆白的」
-  const walls = explicitWalls(text);
+  const walls = small ? inferWalls(text, geometry, items) : explicitWalls(text);
   if (!walls.length && /牆/.test(text) && /換|改|刷|漆|貼|鋪/.test(text) && QUALIFIED_WALL.test(text)) return { error: '聽不出是哪一面牆（可以說左牆、右牆、前牆或窗牆）。' };
   const surface = walls.length ? null : /門板/.test(text) ? 'cabinet:door' : SURFACE_WORDS.find(([re]) => re.test(text))?.[1];
   const targets = walls.length ? walls : surface ? [surface] : [];
@@ -659,9 +676,10 @@ const OP_WORDS = { move: /移|搬|挪|推|拉|放到|放在|靠|往|擺到|擺�
   material: /換|改|刷|漆|弄|貼|鋪|色|一點|一些|材質|太暗|太亮|木頭/, style: /風|套用|整間|換成|改成/ };
 /**
  * Shared guard for any model: keep only what the sentence asked for. The kind of edit and the thing it is on must be in
- * the sentence (mood sentences such as 「再溫暖一點」 may touch any surface). With `small` (small-model profile) it also
- * corrects the model from the text: walls named by side replace the model's walls, the sentence's own material word
- * wins, and pieces the sentence keeps are left alone (a new style then keeps their material).
+ * the sentence (mood sentences such as 「再溫暖一點」 may touch any surface), one style per sentence, and pieces the
+ * sentence keeps are left alone (a new style then keeps their material). With `small` (small-model profile) it also
+ * corrects the model from the text: walls the sentence names or describes replace the model's walls, and the sentence's
+ * own material word wins.
  */
 function fitToSentence(commands, text, room, items, geometry, small = false) {
   const cat = catalog();
@@ -678,9 +696,22 @@ function fitToSentence(commands, text, room, items, geometry, small = false) {
     if (c.op === 'material') return mood || named(c.target);
     return mentioned.has(c.target);
   });
+  // One style per sentence (the first one the model gave).
+  out = out.filter((c, i) => c.op !== 'style' || out.findIndex((d) => d.op === 'style') === i);
+  // Pieces the sentence keeps (「沙發不要換」「立燈留著」) get no edit; a new style then only changes untouched parts and keeps their material.
+  const protect = protectedKeys(text, items);
+  if (protect.length) {
+    const styled = out.some((c) => c.op === 'style');
+    out = out.filter((c) => !protect.includes(c.target) || (styled && c.op === 'material'));
+    if (styled && cat) {
+      const now = effectiveMaterials(cat, { ...room.edits, style: room.edits?.style ?? { name: room.baseStyle ?? '無印日式' } });
+      out = out.map((c) => (c.op === 'style' ? { ...c, mode: 'untouched' } : c));
+      for (const k of protect) if (now[k] && !out.some((c) => c.op === 'material' && c.target === k)) out.unshift({ op: 'material', target: k, material: now[k] });
+    }
+  }
   if (!small) return out;
-  // small-model profile: walls named by side replace the model's walls (one command per named wall)
-  const walls = explicitWalls(text);
+  // small-model profile: walls the sentence names or describes replace the model's walls (one command per wall)
+  const walls = inferWalls(text, geometry, items);
   if (walls.length) {
     const wallCmds = out.filter((c) => c.op === 'material' && c.target.startsWith('wall'));
     if (wallCmds.length) out = [...out.filter((c) => !wallCmds.includes(c)), ...walls.map((w) => ({ ...wallCmds[0], target: w }))];
@@ -696,17 +727,6 @@ function fitToSentence(commands, text, room, items, geometry, small = false) {
       const { material, color, ...rest } = c;
       return { ...rest, ...pick };
     });
-  }
-  // small-model profile: kept pieces get no edit; a new style keeps their material
-  const protect = protectedKeys(text, items);
-  if (protect.length) {
-    const styled = out.some((c) => c.op === 'style');
-    out = out.filter((c) => !protect.includes(c.target) || (styled && c.op === 'material'));
-    if (styled && cat) {
-      const now = effectiveMaterials(cat, { ...room.edits, style: room.edits?.style ?? { name: room.baseStyle ?? '無印日式' } });
-      out = out.map((c) => (c.op === 'style' ? { ...c, mode: 'untouched' } : c));
-      for (const k of protect) if (now[k] && !out.some((c) => c.op === 'material' && c.target === k)) out.unshift({ op: 'material', target: k, material: now[k] });
-    }
   }
   return out;
 }
@@ -735,7 +755,7 @@ const sameEdit = (a, b) => a.op === b.op && (a.target ?? a.item) === (b.target ?
  *            rule readings it replaced are listed in `conflicts`. Each command says `via`: 'rule', 'model' or 'both'.
  * Every provider passes the same guards: sentenceGuard (undo, things the room does not have) before, normalizeModelPlan
  * (names, one-character typos, the sentence filter) after.
- * `profile: 'small'` (OLLAMA_PROFILE=small, for small local models; switch it off for a strong model) adds:
+ * `profile: 'small'` (OLLAMA_PROFILE=small, the server default for Ollama; OLLAMA_PROFILE=standard for a strong model) adds:
  *   the rules' reading as context for the model (not after negation words), the rules' colloquial helpers (mockPlan small),
  *   and rules over the model: the rules' pick among the model's candidates, the rules' answer when the model is silent,
  *   explicit numbers from the rules over the model's, duplicates resolved towards the rules, and the text corrections of

@@ -75,6 +75,11 @@ test('A: negation fixes in the rules: 「不要」 is not removal, a kept piece 
   assert.equal(asked[0].handled, undefined);
   assert.deepEqual(r.commands.map((c) => [c.target, c.via]), [['wall:north', 'model']], 'standard: no rule overrides the model');
   assert.equal(r.conflicts.length, 1);
+  // shared on the model path too: a kept piece gets no edit (a new style keeps its material), one style per sentence
+  const kept = await planEdits('整間改北歐風，可是沙發不要換', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'style', style: '日光北歐', mode: 'all' }, { op: 'style', style: '日式北歐', mode: 'all' }, { op: 'remove', target: 'sofa' }], unknown: [] }) });
+  assert.ok(!kept.commands.some((c) => c.op === 'remove'));
+  assert.deepEqual(kept.commands.filter((c) => c.op === 'style').map((c) => [c.style, c.mode]), [['日光北歐', 'untouched']]);
+  assert.ok(kept.commands.some((c) => c.op === 'material' && c.target === 'sofa'));
 });
 
 /* ---------- B: small-model profile ---------- */
@@ -94,6 +99,10 @@ test('B: colloquial helpers exist only in the small profile', () => {
   assert.deepEqual(leather.choices[0].options.map((o) => o.cmd.material).sort(), ['sofa/切斯特皮', 'sofa/雕花皮革']);
   assert.deepEqual(small('地版換成深一點的木頭').commands.map(strip), [{ op: 'material', target: 'floor', material: 'floor/胡桃木' }]);
   assert.ok(gapTo(small('沙發旁邊再加一張小邊桌').commands[0], sofa()) <= 1);
+  // walls described by what is near them are worked out only in the small profile
+  assert.deepEqual(small('沙發後面那面牆換橄欖綠').commands.map((c) => c.target), ['wall:west']);
+  assert.deepEqual(small('窗戶那面牆改成清水模').commands.map((c) => c.target), ['wall:north']);
+  assert.deepEqual(small('門那面牆換奶茶色').commands.map((c) => c.target), ['wall:east']);
   for (const c of [...bright, ...face]) assert.equal(validate(living, c).ok, true, JSON.stringify(c));
 });
 
@@ -105,6 +114,8 @@ test('B: in the small profile the rules correct the model', async () => {
   assert.equal(asked.at(-1).handled, undefined, 'not after a negation word');
   const wall = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [{ op: 'material', target: 'wall:north', material: '灰綠' }], unknown: [] }) });
   assert.deepEqual(wall.commands.map((c) => c.target), ['wall:west']);
+  const behind = await planEdits('沙發後面那面牆換橄欖綠', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [{ op: 'material', target: 'wall:south', material: '橄欖綠' }], unknown: [] }) });
+  assert.deepEqual(behind.commands.map((c) => c.target), ['wall:west']);
   const kept = await planEdits('整間改北歐風，可是沙發不要換', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [{ op: 'style', style: '日光北歐', mode: 'all' }, { op: 'remove', target: 'sofa' }], unknown: [] }) });
   assert.ok(!kept.commands.some((c) => c.op === 'remove'));
   assert.equal(kept.commands.find((c) => c.op === 'style').mode, 'untouched');

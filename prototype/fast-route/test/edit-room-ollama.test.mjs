@@ -40,7 +40,7 @@ test('ollama still needs EDIT_AI_LIVE=1; bad answers, timeouts and a stopped ser
   assert.deepEqual([down.res.statusCode, down.res.body.error], [503, 'unreachable']);
 });
 
-test('ollama: OLLAMA_PROFILE=small adds the examples and the rules\' reading; without it the prompt is lean; fast uses OLLAMA_FAST_MODEL', async () => {
+test('ollama: the small profile (default for Ollama) adds the examples and the rules\' reading; OLLAMA_PROFILE=standard is lean; fast uses OLLAMA_FAST_MODEL', async () => {
   const savedFetch = globalThis.fetch;
   const run = async (env) => {
     const saved = { ...process.env };
@@ -53,12 +53,13 @@ test('ollama: OLLAMA_PROFILE=small adds the examples and the rules\' reading; wi
     finally { process.env = saved; globalThis.fetch = savedFetch; }
     return { prompt: seen[0].messages[0].content, model: seen[0].model, body: res.body };
   };
-  const small = await run({ OLLAMA_PROFILE: 'small' });
+  const small = await run({});
+  assert.equal(small.body.profile, 'small', 'Ollama without OLLAMA_PROFILE runs the small profile');
   assert.equal(small.model, 'qwen3:1.7b');
   assert.match(small.prompt, /本機規則對這句話的理解.*左牆換成灰綠/);
   assert.match(small.prompt, /例子：/);
   assert.deepEqual([small.body.provider, small.body.profile], ['ollama:qwen3:1.7b', 'small']);
-  const lean = await run({});
+  const lean = await run({ OLLAMA_PROFILE: 'standard' });
   assert.doesNotMatch(lean.prompt, /本機規則|例子：/, 'standard: schema and room brief only');
   assert.equal(lean.body.profile, 'standard');
   assert.ok(lean.prompt.length < small.prompt.length / 1.5);
@@ -77,10 +78,15 @@ test('provider choice: a paid provider without its key answers nokey and calls n
       await handler({ method: 'POST', headers: { host: 'x' }, body: { text: '拿掉地毯', room: {} } }, r);
       assert.deepEqual([r.statusCode, r.body.error], [503, 'nokey'], p);
     }
-    Object.assign(process.env, { EDIT_AI_PROVIDER: 'ollama', OLLAMA_PROFILE: 'small' });
+    Object.assign(process.env, { EDIT_AI_PROVIDER: 'ollama' });
+    delete process.env.OLLAMA_PROFILE;
     const g = res();
     await handler({ method: 'GET', headers: { host: 'x' } }, g);
     assert.deepEqual(g.body, { live: true, profile: 'small' });
+    process.env.OLLAMA_PROFILE = 'standard';
+    const off = res();
+    await handler({ method: 'GET', headers: { host: 'x' } }, off);
+    assert.equal(off.body.profile, 'standard');
   } finally { process.env = saved; globalThis.fetch = savedFetch; }
   assert.equal(called, 0);
 });

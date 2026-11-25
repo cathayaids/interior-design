@@ -2,8 +2,8 @@
 // so the editor's ?ai=live path can reach /api/edit-room. Not used in production (Vercel serves both there).
 //
 //   sh scripts/build-site.sh
-//   EDIT_AI_LIVE=1 EDIT_AI_PROVIDER=ollama OLLAMA_PROFILE=small OLLAMA_MODEL=qwen2.5-coder:7b OLLAMA_FAST_MODEL=qwen3:1.7b node scripts/dev-server.mjs
-//   (OLLAMA_PROFILE=small: helpers for small local models; leave it unset for a strong model)
+//   EDIT_AI_LIVE=1 EDIT_AI_PROVIDER=ollama OLLAMA_MODEL=qwen2.5-coder:7b OLLAMA_FAST_MODEL=qwen3:1.7b node scripts/dev-server.mjs
+//   (Ollama runs the small-model profile by default; OLLAMA_PROFILE=standard switches those helpers off)
 //   open http://127.0.0.1:5182/?ai=live
 //
 // PORT (default 5182) and HOST (default 127.0.0.1) can be changed. Nothing paid is called unless you set the keys yourself.
@@ -48,6 +48,6 @@ createServer(async (req, res) => {
   }
 }).listen(port, host, () => {
   const provider = process.env.EDIT_AI_PROVIDER === 'ollama' ? `ollama ${process.env.OLLAMA_MODEL || 'qwen2.5-coder:7b'}${process.env.OLLAMA_FAST_MODEL ? ` (fast: ${process.env.OLLAMA_FAST_MODEL})` : ''}` : process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY ? 'paid model (key set)' : 'none (mock only)';
-  const profile = process.env.OLLAMA_PROFILE === 'small' ? 'small' : 'standard';
+  const profile = ['small', 'standard'].includes(process.env.OLLAMA_PROFILE) ? process.env.OLLAMA_PROFILE : process.env.EDIT_AI_PROVIDER === 'ollama' ? 'small' : 'standard';
   console.log(`dev server http://${host}:${port}/  AI: ${provider}, profile ${profile}, EDIT_AI_LIVE=${process.env.EDIT_AI_LIVE === '1' ? 'on' : 'off'}  (add ?ai=live to the page URL)`);
 });
