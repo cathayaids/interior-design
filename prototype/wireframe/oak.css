@@ -840,6 +840,13 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   font-size:13px;font-weight:500;text-decoration:underline;border-radius:10px;
 }
 .undo-link:hover{color:var(--ink)}
+.check-links{margin-top:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.check-pill-link{
+  min-height:48px;padding:0 14px;border-radius:14px;background:var(--paper);
+  color:var(--ink);text-decoration:none;display:flex;align-items:center;gap:8px;font-size:13px;
+}
+.check-pill-link svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6}
+.check-pill-link .chk-val{margin-left:auto;font-weight:700}
 .add-drawer{
   border-radius:16px;background:var(--paper);padding:10px 14px;
 }
@@ -1338,6 +1345,9 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   .edit-spot .spot-tag{display:none}
   .edit-stage .stage-pill{font-size:12px;min-height:34px;padding:0 12px;top:10px;left:10px}
   .edit-sync-note{top:50px;left:10px;right:auto;max-width:calc(100% - 20px)}
+  .check-pill-link{padding:0 10px;gap:6px;font-size:12px}
+  .check-pill-link>span:first-of-type{white-space:nowrap}
+  .check-pill-link .chk-val{font-size:12px;text-align:right}
 
   /* Mobile media heights */
   .room-preview .media,.media,.compare-stage,.gen-stage{min-height:260px}
@@ -2334,6 +2344,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .edit-stage{display:grid;grid-template-rows:auto minmax(0,1fr)}
 .edit-topbar{position:relative;z-index:6;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;background:rgba(255,255,255,.94);border-bottom:1px solid var(--line)}
 .edit-topbar .edit-views{position:static;background:var(--paper)}
+.edit-topbar .check-links{margin-left:auto;display:flex;gap:6px}
 .edit-stage-3d .edit-3d{position:relative;inset:auto;min-height:340px;height:100%}
 .edit-stage>.arrangement-stage{min-height:340px}
 .style-badge{display:flex;gap:6px;align-items:baseline;padding:0 6px}
@@ -2344,7 +2355,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .edit-stage .stage-quote{top:auto;right:auto;left:12px;bottom:72px;pointer-events:none}
 .edit-stage-actions{left:12px;bottom:12px}
 .float-tools{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;z-index:6;display:flex;gap:6px;padding:6px;border-radius:999px;background:#fff;box-shadow:var(--shadow-float)}
-.float-tools .pill-btn,.room-item-tools .pill-btn,.style-feedback .pill-btn,.alt-btn,.history-log .pill-btn,.ai-hints .pill-btn,.edit-toast .pill-btn{min-height:44px}
+.float-tools .pill-btn,.room-item-tools .pill-btn,.style-feedback .pill-btn,.alt-btn,.history-log .pill-btn,.finding-card .pill-btn,.ai-hints .pill-btn,.edit-toast .pill-btn{min-height:44px}
 .ctx-menu{position:fixed;z-index:50;width:288px;max-height:calc(100vh - 16px);overflow:auto;display:grid;gap:0;padding:6px;border:1px solid var(--line);border-radius:14px;background:#fff;box-shadow:0 16px 40px #2a1f1430,0 2px 6px #2a1f1414}
 .ctx-menu.sheet{left:0;right:0;bottom:0;top:auto;width:auto;max-height:78vh;padding:6px 10px calc(10px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0}
 .ctx-grabber{width:40px;height:4px;margin:4px auto 6px;border-radius:2px;background:var(--line)}
@@ -2434,9 +2445,16 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .who{display:inline-block;padding:1px 6px;border-radius:6px;font-size:11px;font-weight:700}
 .who.you{background:var(--paper)}
 .who.ai{background:#e7eef6;color:#1d4f91}
+.module-toggles{display:flex;gap:12px;font-size:13px}
+.module-toggles label{display:flex;gap:6px;align-items:center;min-height:44px}
+.finding-cards{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.finding-card{display:grid;gap:4px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.finding-card[data-focus]{box-shadow:0 0 0 2px var(--ink)}
+.finding-card .pill{justify-self:start}
 @media (max-width:720px){
   .edit-topbar{gap:6px;padding:8px}
   .undo-next,.style-badge small:last-child{display:none}
+  .edit-topbar .check-links{margin-left:0}
   .float-tools{bottom:62px;max-width:calc(100% - 24px);overflow:auto}
   .edit-stage .stage-quote{bottom:12px}
   .ai-dock{width:calc(100% - 24px)}
@@ -2448,7 +2466,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
   .edit-stage-3d .edit-3d,.edit-stage>.arrangement-stage,.edit-stage>.edit-photo-layer{min-height:0;height:360px}
   .edit-topbar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .edit-topbar::-webkit-scrollbar{display:none}
-  .edit-topbar>*,.edit-topbar .undo-bar{flex:none;flex-wrap:nowrap}
+  .edit-topbar>*,.edit-topbar .undo-bar,.edit-topbar .check-links{flex:none;flex-wrap:nowrap}
   .edit-stage .stage-quote{top:auto;bottom:auto;left:8px;right:auto;margin-top:0;transform:scale(.72);transform-origin:top left}
   .edit-stage>.stage-quote{position:absolute;top:72px}
   .float-tools{left:8px;right:76px;bottom:8px;transform:none;justify-content:flex-start}
@@ -2514,6 +2532,11 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .icon-btn:disabled{color:#b9b3aa;background:transparent;cursor:default}
 .undo-bar{gap:2px;flex-wrap:nowrap}
 .undo-bar .history-toggle{min-height:40px;margin-left:4px}
+.check-light{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;border-radius:999px;background:var(--paper);font-size:13px;font-weight:600;white-space:nowrap;color:var(--ink)}
+.check-light i{width:8px;height:8px;border-radius:50%;background:#3f8a5a}
+.check-light.amber i{background:#c48a1c}
+.check-light.red i{background:#b3402e}
+.check-light:hover,.check-light:focus-visible{background:#ebe5da}
 .more-wrap{position:relative}
 .more-menu{position:absolute;top:calc(100% + 6px);right:0;left:auto;width:240px}
 .more-menu .reset-confirm{display:grid;gap:6px;padding:8px}
@@ -2532,7 +2555,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .float-remove:hover,.float-remove:focus-visible{background:#b3402e14}
 .edit-toast{top:auto;bottom:86px}
 @media (max-width:720px),(pointer:coarse){
-  .edit-topbar .edit-views .seg-btn,.icon-btn,.undo-bar .history-toggle{min-height:44px}
+  .edit-topbar .edit-views .seg-btn,.icon-btn,.undo-bar .history-toggle,.check-light{min-height:44px}
   .icon-btn{width:44px;height:44px}
 }
 

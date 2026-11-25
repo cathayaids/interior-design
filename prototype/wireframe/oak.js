@@ -7,15 +7,17 @@ import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { LIMITS, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
-import { apply as applyEdit, describe as describeEdit, editableItems, emptyRoomState, findFreeSpot, findPiece,
+import { aisleWidth, apply as applyEdit, describe as describeEdit, editableItems, emptyRoomState, findFreeSpot, findPiece,
   nameOf, normalizeRoomState, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
 import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/furniture-catalog.js';
+import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
 import { setCatalog } from './fast-route/lib/edit-commands.js';
 import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libraryItems, libraryLook, material, materialCost, materialSpecs,
   searchLibrary, styleNames, surfaceOptions } from './fast-route/lib/style-library.js';
 import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, preferenceFit, recommendLooks, tune } from './fast-route/lib/style-advisor.js';
+import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 
 const screen = document.querySelector('#screen');
@@ -1002,7 +1004,19 @@ function prefSuggestions() {
   const answers = draft.quizAnswers;
   return [answers[0] === 0 && 'entry', answers[3] === 0 && 'bed'].filter(Boolean);
 }
+/** Findings that follow the furniture (walkway, flame-retardant rug, sprinkler clearance), in this page's wording. */
+function layoutComplianceFindings(space = activeSpace()) {
+  const room = space ? focusedRoomGeometry(space) : referenceRoom();
+  const geometry = roomLayout(room);
+  const status = {conflict:'要處理', action:'要處理', review:'待覆核', missing:'待補資料', ok:'沒問題', na:'沒問題'};
+  return layoutFindings(geometry, {space:room.space, aisle:aisleWidth(geometry, room.openKitchen), unitFloor:draft.floor})
+    .map(finding => ({id:finding.id, name:finding.title, where:space?.name ?? '客廳', source:'依目前家具配置檢查（示意）',
+      detail:finding.detail, status:status[finding.state]}));
+}
 function complianceFindings() {
+  return [...baseComplianceFindings(), ...layoutComplianceFindings()];
+}
+function baseComplianceFindings() {
   const keep = draft.changes.includes('ceiling');
   if (activeSpace()) return [
     {id:'permit', name:'室內裝修許可', where:activeRoomName(), source:'建築法規示例',
@@ -1024,14 +1038,21 @@ function complianceFindings() {
       detail:'依這個範例的空間資料，沒有撒水頭。', status:'沒問題'},
   ];
 }
+/**
+ * 風水 findings. For a real room they come from evaluate()'s feng-shui module (geometry-based example rules) in the
+ * shared findings format, plus the fields this page shows (name, where, status, advice, adopt).
+ */
 function fengFindings() {
   const space = activeSpace();
-  if (space) return [
-    {id:'door', name:'門與動線', where:space.name, source:'風水規則示例',
-      detail:'請核對門向和動線後再評估。', status:'待補資料'},
-    ...(space.kind === '臥室' && space.window !== '無窗' ? [{id:'bed', name:'床頭與窗戶', where:space.name,
-      source:'風水規則示例', detail:'請核對實際窗戶與床頭位置。', status:'待覆核'}] : []),
-  ];
+  if (space) {
+    const room = editRoom(space);
+    const status = {要處理:'要處理', 提醒:'要處理', 待補資料:'待補資料', 待覆核:'待覆核', 沒問題:'沒問題'};
+    return evaluate(roomLayout(room), {on:{budget:false, compliance:false, fengshui:true}, openKitchen:room.openKitchen}).map(f => ({
+      ...f, name:f.message, where:space.name, status:status[f.severity],
+      ...(f.suggestions.length && f.severity !== '沒問題' ? {advice:describeEdit(f.suggestions[0], room),
+        adopt:() => { const result = runCommand(f.suggestions[0], {space}); draft.editMessage = result.message; }} : {}),
+    }));
+  }
   const stove = !draft.changes.includes('screen');
   const bed = !draft.changes.includes('bed');
   return [
@@ -1051,6 +1072,16 @@ function fengFindings() {
 }
 const openFindings = (findings, prefix) =>
   findings.filter(item => item.status === '要處理' && !draft.dismissed.has(prefix + item.id)).length;
+function findingBadgeLabel(label, findings, prefix) {
+  const open = openFindings(findings, prefix);
+  const missing = findings.filter(item => item.status === '待補資料').length;
+  const review = findings.filter(item => item.status === '待覆核').length;
+  if (open && missing) return label + ' ' + open + ' 要處理・' + missing + ' 待補';
+  if (open) return label + ' ' + open + ' 要處理';
+  if (missing) return label + ' 0 要處理・' + missing + ' 待補';
+  if (review) return label + ' 待覆核 ' + review;
+  return label + ' 沒問題';
+}
 function findingCounts(findings, prefix) {
   const count = status => findings.filter(item => item.status === status).length;
   const open = openFindings(findings, prefix);
@@ -1320,15 +1351,16 @@ function restoreSnapshot(space, snap) {
     draft.chairChanged = snap.chair;
   }
 }
-/** Run one change with history, version bump and a price summary. */
+/** Run one change with history, version bump and the money/rules sentence. */
+const ruleTitles = () => complianceFindings().map(finding => ({title:finding.name, status:finding.status}));
 function commit(space, label, source, change) {
-  const before = snapshot(space), costBefore = sumCosts(currentCosts(space));
+  const before = snapshot(space), costBefore = sumCosts(currentCosts(space)), rulesBefore = ruleTitles();
   change();
   draft.layoutVersion++;
   draft.history = [...(draft.history ?? []), {space:spaceIndexOf(space), before, after:snapshot(space), label, source, at:Date.now()}].slice(-60);
   draft.future = [];
   draft.confirmReset = false;
-  return changeNote({before:costBefore, after:sumCosts(currentCosts(space))});
+  return changeNote({before:costBefore, after:sumCosts(currentCosts(space)), rulesBefore, rulesAfter:ruleTitles()});
 }
 /** The single write path for the panel, the plan, the keyboard, the 3D view and the AI. */
 function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
@@ -1472,6 +1504,7 @@ function syncEditScene(room) {
   // Esc or a click on empty floor clears the 3D selection; keep it cleared until the panel picks another piece.
   if (editScene.deselected !== draft.editItem) api.select(draft.editItem);
   api.setMaterials?.(libraryMaterials());
+  api.setPins?.(pinsOf(findingsFor()));
   if (draft.aiPlan) api.preview(draft.aiPlan.items.filter(item => item.pick).map(item => item.cmd), aiPreviewGeometry(room));
   else api.clearPreview('ai');
 }
@@ -1549,6 +1582,12 @@ function editModelStage(room, look) {
           draft.menu = {target, x:at?.x, y:at?.y};
           render(false);
           screen.querySelector('.ctx-menu [role=menuitem]')?.focus({preventScroll:true});
+        },
+        onPinClick:id => {
+          draft.panelTab = '檢查';
+          draft.focusFinding = id;
+          render(false);
+          screen.querySelector('#finding-' + CSS.escape(id))?.scrollIntoView({block:'nearest'});
         },
         onReject:(cmd, result) => {
           notice.textContent = result.reason;
@@ -1670,7 +1709,7 @@ function aiPanel() {
 }
 
 // ===== EDIT PAGE (phase 2): style-first panel, direct manipulation in 3D, same commands =====
-const PANEL_TABS = ['風格', '物件', '選中'];
+const PANEL_TABS = ['風格', '物件', '選中', '檢查'];
 const roomStyleName = (space = activeSpace()) => roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式';
 const lib = () => catalogue ?? null;
 let libraryData = null;
@@ -1685,6 +1724,23 @@ if (catalogue) {
 }
 const textureBase = new URL('./style-studio/prototype/textures/', location.href).href;
 const libraryMaterials = (space = activeSpace()) => lib() ? materialSpecs(lib(), roomEdits(space), textureBase) : {};
+const findingsFor = (space = activeSpace()) => {
+  const room = editRoom(space);
+  const geometry = roomLayout(room);
+  const costs = sumCosts(currentCosts(space));
+  const target = livingTarget(space) ? draft : space;
+  const saved = target.edits;
+  target.edits = emptyRoomState();
+  const baseline = sumCosts(currentCosts(space));
+  target.edits = saved;
+  const style = roomStyleName(space);
+  const expensive = lib() ? Object.entries(effectiveMaterials(lib(), {...roomEdits(space), style:{name:style}}))
+    .filter(([, id]) => material(lib(), id)?.tier === 3)
+    .flatMap(([t]) => alternatives(lib(), roomEdits(space), style, t, 3).filter(a => a.tier < 3).slice(0, 1)
+      .map(a => ({command:{...a.command, target:t.startsWith('wall:') ? 'wall:all' : t}}))) : [];
+  return evaluate(geometry, {costs, baseline, expensive, space:room.space, aisle:aisleWidth(geometry, room.openKitchen),
+    unitFloor:draft.floor, openKitchen:room.openKitchen, on:{fengshui:draft.fengOn}});
+};
 function showToast(message, undoable = true) {
   draft.toast = {message, undoable, at:Date.now()};
 }
@@ -1827,6 +1883,8 @@ function editPage() {
     const parts = [sofa && 'sofa', chair && 'chair'].filter(Boolean).join('-');
     return (parts && hqLivingVariants[parts]) || photo;
   };
+  const findings = findingsFor(space);
+
   /* ---------------- stage: top bar, view, floating tools, menu, toast, AI ---------------- */
   const views = [['3d','3D'], ['plan','平面'], ...(living ? [['photo','照片']] : [])];
   if (!views.some(([key]) => key === draft.editMode)) draft.editMode = '3d';
@@ -1843,7 +1901,7 @@ function editPage() {
   const visual = draft.editMode === '3d' ? editModelStage(room, roomLookBase())
     : draft.editMode === 'photo' ? photoStage() : arrangementStage(item.piece ? item.key : null);
   const history = draft.history ?? [], future = draft.future ?? [];
-  // One toolbar row: views · style · undo / redo (icons, what they do in the tooltip) · 紀錄 · ⋯.
+  // One toolbar row: views · style · undo / redo (icons, what they do in the tooltip) · 紀錄 · checks · ⋯.
   const nextUndo = history.length ? '復原：' + history.at(-1).label : '沒有可以復原的';
   const nextRedo = future.length ? '重做：' + future.at(-1).label : '沒有可以重做的';
   const iconBtn = (icon, label, tip, act, cls = '') => el('button', {type:'button', class:'icon-btn ' + cls, 'aria-label':label, title:tip, onclick:act}, icon);
@@ -1856,9 +1914,20 @@ function editPage() {
   const [undoButton, redoButton] = undoBar.querySelectorAll('button');
   if (!history.length) undoButton.disabled = true;
   if (!future.length) redoButton.disabled = true;
+  const compList = complianceFindings();
+  const fengList = fengFindings();
+  const compLabel = findingBadgeLabel('法規', compList, 'c:');
+  const fengLabel = draft.fengOn ? findingBadgeLabel('風水', fengList, 'f:') : '風水 未納入';
   // Fit to what the homeowner liked (reco.js); no number until there is something to go on.
   const prefFit = lib() && window.HB_RECO ? preferenceFit(lib(), window.HB_RECO, draft.prefs, edits, style) : null;
   const fitText = prefFit == null ? '多按幾次喜歡，推薦會更準' : '和你的偏好符合 ' + prefFit + '%';
+  // One light for 法規 + 風水: what needs doing; it opens the 「檢查」 tab.
+  const openCount = openFindings(compList, 'c:') + (draft.fengOn ? openFindings(fengList, 'f:') : 0);
+  const missingCount = compList.filter(f => f.status === '待補資料').length + (draft.fengOn ? fengList.filter(f => f.status === '待補資料').length : 0);
+  const checkText = openCount ? openCount + ' 項要處理' : missingCount ? missingCount + ' 項待補' : '檢查都沒問題';
+  const checkLight = el('button', {type:'button', class:'check-light ' + (openCount ? 'red' : missingCount ? 'amber' : 'green'),
+    'aria-label':'檢查：' + checkText + '（' + compLabel + '；' + fengLabel + '）', title:compLabel + '・' + fengLabel,
+    onclick:() => { draft.panelTab = '檢查'; rerender('.check-links a'); }}, el('i', {'aria-hidden':'true'}), checkText);
   // ⋯ : less frequent actions; 全部重設 last, in red, still confirmed.
   const moreItems = [
     space && el('a', {href:href('space'), role:'menuitem', class:'ctx-item'}, el('span', {class:'ctx-icon'}, IC.ruler()), el('span', {class:'ctx-label'}, '修改空間條件')),
@@ -1879,7 +1948,7 @@ function editPage() {
     el('div', {class:'segmented edit-views', role:'group', 'aria-label':'編輯畫面'},
       views.map(([key, name]) => button(name, refresh(() => { draft.editMode = key; }), draft.editMode === key, 'seg-btn'))),
     lib() && el('span', {class:'style-badge', title:fitText}, el('small', {}, '風格'), el('strong', {}, style)),
-    undoBar, el('span', {class:'topbar-spacer'}), more);
+    undoBar, el('span', {class:'topbar-spacer'}), checkLight, more);
   const replace = needsReplacing(room);
   // Floating tools above the selected piece (projected from 3D); docked at the bottom centre near an edge, in plan view,
   // or when the piece cannot be located. Named, so it is clear what they act on. Hidden while nothing is selected.
@@ -2038,7 +2107,7 @@ function editPage() {
   const tabBar = el('div', {class:'segmented panel-tabs', role:'tablist', 'aria-label':'編輯面板'},
     PANEL_TABS.map(name => el('button', {type:'button', role:'tab', class:'seg-btn', 'aria-selected':String(draft.panelTab === name),
       onclick:refresh(() => { draft.panelTab = name; })}, name)));
-  const content = {風格:styleTab, 物件:objectTab, 選中:selectedTab}[draft.panelTab]();
+  const content = {風格:styleTab, 物件:objectTab, 選中:selectedTab, 檢查:checkTab}[draft.panelTab]();
 
   function styleTab() {
     if (!lib()) return el('p', {class:'muted'}, '風格庫載入中。');
@@ -2333,6 +2402,30 @@ function editPage() {
               rerender('.edit-form input');
             }}, '復原'))))
         : el('small', {}, '還沒改過。在 3D 點家具，或從上面選。'));
+  }
+
+  function checkTab() {
+    const modules = Object.entries(MODULES);
+    return stack(
+      el('div', {class:'check-links'},
+        el('a', {href:href('compliance'), class:'check-pill-link', 'aria-label':compLabel + '：看逐條法規細評'},
+          IC.shield(), el('span', {}, '法規'), el('span', {class:'chk-val'}, compLabel.replace(/^法規\s*/, ''))),
+        el('a', {href:href('feng'), class:'check-pill-link', 'aria-label':fengLabel + '：看風水評估'},
+          IC.compass(), el('span', {}, '風水'), el('span', {class:'chk-val'}, fengLabel.replace(/^風水\s*/, '')))),
+      el('div', {class:'module-toggles', role:'group', 'aria-label':'評估模組'},
+        modules.map(([key, name]) => el('label', {}, el('input', {type:'checkbox', ...(key !== 'fengshui' || draft.fengOn ? {checked:''} : {}), ...(key === 'fengshui' ? {} : {disabled:''}),
+          onchange:() => { if (key === 'fengshui') { draft.fengOn = !draft.fengOn; rerender('.module-toggles input'); } }}), name))),
+      el('ul', {class:'finding-cards'}, findings.map(f => el('li', {class:'finding-card sev-' + f.severity, id:'finding-' + f.id, ...(draft.focusFinding === f.id ? {'data-focus':'true'} : {})},
+        el('span', {class:'pill ' + (f.severity === '沒問題' ? 'green' : f.severity === '要處理' ? 'red' : 'linen')}, MODULES[f.module] + '・' + f.severity),
+        el('strong', {}, f.message), f.detail && el('small', {}, f.detail), el('small', {}, '來源：' + f.source),
+        f.suggestions.length > 0 && button('預覽建議', () => {
+          const plan = {text:f.message, project:projectId, space:spaceIndexOf(space), version:draft.layoutVersion, explanation:'檢查建議：先看預覽，按「套用」才會改。', unknown:[], provider:'mock',
+            items:f.suggestions.map(cmd => { const v = validateEdit(room, cmd); return {cmd, label:describeEdit(cmd, room), ok:v.ok, reason:v.reason, warnings:v.warnings, pick:v.ok}; })};
+          draft.aiPlan = plan;
+          draft.aiOpen = true;
+          rerender('.ai-preview button.primary');
+        }, null, 'pill-btn')))),
+      el('small', {}, '預算為示意估價；法規是提醒、不是合格判定；風水為規則示例，不代表專業判斷。'));
   }
 
   // Tabs first (風格 by default); the piece chips live in 「選中」.

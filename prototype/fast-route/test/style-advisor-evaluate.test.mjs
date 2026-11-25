@@ -1,13 +1,16 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadCatalog } from './catalog-env.mjs';
-import { apply, emptyRoomState, setCatalog, validate } from '../lib/edit-commands.js';
+import { roomLayout } from '../lib/layout.js';
+import { aisleWidth, apply, emptyRoomState, setCatalog, validate } from '../lib/edit-commands.js';
 import { alternatives, clashes, learn, learnFromCommand, preferenceFit, recommendLooks, roomItems, styleFit, tune, uncertainGroups } from '../lib/style-advisor.js';
 import { effectiveMaterials } from '../lib/style-library.js';
+import { evaluate, pinsOf } from '../lib/evaluate.js';
 
 const { cat, reco } = loadCatalog();
 before(() => setCatalog(cat));
 const living = (edits = emptyRoomState()) => ({ w: 5, d: 4.2, h: 2.8, space: '客廳', edits });
+const bedroom = (edits = emptyRoomState()) => ({ w: 4.2, d: 3.8, h: 2.7, space: '臥室', edits });
 
 test('recommended looks: 3–5 cards with fit, a reason and commands; learning moves them toward what was liked', () => {
   const plain = recommendLooks(cat, reco, reco.fresh(), emptyRoomState(), '無印日式', 4);
@@ -52,4 +55,25 @@ test('alternatives fit the style; clashes are reported; fit drops when parts lea
   assert.ok(styleFit(cat, emptyRoomState(), '侘寂') === 100);
   assert.ok(styleFit(cat, { ...emptyRoomState(), materials: { floor: 'floor/大理石', sofa: 'sofa/香檳絨' } }, '侘寂') < 100);
   assert.ok(roomItems(cat, emptyRoomState(), '侘寂').length >= 6);
+});
+
+test('evaluate: one findings format; feng shui follows the bed; suggestions are valid commands', () => {
+  const room = bedroom();
+  const g = roomLayout(room);
+  const all = evaluate(g, { costs: [30, 50], baseline: [22, 42], expensive: [{ command: { op: 'material', target: 'floor', material: 'floor/灰色超耐磨' } }], space: '臥室', aisle: aisleWidth(g) });
+  for (const f of all) {
+    assert.ok(['budget', 'compliance', 'fengshui'].includes(f.module) && f.severity && f.message && f.source && Array.isArray(f.suggestions), JSON.stringify(f));
+  }
+  assert.equal(all.find((f) => f.id === 'budget-over').severity, '提醒');
+  assert.ok(all.filter((f) => f.module === 'fengshui').every((f) => f.source === '風水規則示例'));
+  assert.equal(all.find((f) => f.id === 'bed-window').severity, '沒問題', 'default bed head is on the solid left wall');
+  // Turn the bed so its head is against the window wall: the item appears, and its suggestion turns it back.
+  const wide = { w: 5, d: 4.6, h: 2.8, space: '臥室', edits: emptyRoomState() };
+  const turned = { ...wide, edits: apply(apply(wide.edits, { op: 'move', target: 'bed', x: 0.4, z: -0.95 }), { op: 'rotate', target: 'bed', ry: -Math.PI / 2 }) };
+  const fs = evaluate(roomLayout(turned), { on: { budget: false, compliance: false } });
+  const byWindow = fs.find((f) => f.id === 'bed-window');
+  assert.equal(byWindow.severity, '提醒', JSON.stringify(roomLayout(turned).layout.bed));
+  assert.ok(pinsOf(fs).some((p) => p.id === 'bed-window'));
+  assert.deepEqual(byWindow.suggestions, [{ op: 'rotate', target: 'bed', ry: 0 }]);
+  assert.equal(evaluate(g, { on: { fengshui: false } }).some((f) => f.module === 'fengshui'), false, 'module switch');
 });

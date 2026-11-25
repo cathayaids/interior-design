@@ -37,15 +37,21 @@ export function summaryText({ cond, look, edits, size, est, findings, reasons, s
 }
 
 /**
- * One sentence after each edit: how the estimated price changed.
- * @param {{before:number[], after:number[]}} p
+ * One sentence after each edit: how the price moved and which rule items appeared, went away or changed.
+ * @param {{before:number[], after:number[], rulesBefore:{title:string,status:string}[], rulesAfter:{title:string,status:string}[]}} p
  *   before/after are [low, high] in 萬
  */
-export function changeNote({ before, after }) {
+export function changeNote({ before, after, rulesBefore = [], rulesAfter = [] }) {
   const fmt = (v) => String(Math.round(Math.abs(v) * 10) / 10);
   const dl = after[0] - before[0], dh = after[1] - before[1];
   const total = `${fmt(after[0])}–${fmt(after[1])} 萬`;
   const money = Math.abs(dl) < 0.05 && Math.abs(dh) < 0.05 ? `報價不變（${total}）`
     : `報價 ${dl + dh >= 0 ? '＋' : '－'}${fmt(Math.min(Math.abs(dl), Math.abs(dh)))}${Math.abs(Math.abs(dl) - Math.abs(dh)) >= 0.05 ? '–' + fmt(Math.max(Math.abs(dl), Math.abs(dh))) : ''} 萬（${total}）`;
-  return money + '。';
+  const titles = (list) => new Map(list.map((f) => [f.title, f.status]));
+  const was = titles(rulesBefore), now = titles(rulesAfter);
+  const added = [...now.keys()].filter((t) => !was.has(t));
+  const gone = [...was.keys()].filter((t) => !now.has(t));
+  const changed = [...now.keys()].filter((t) => was.has(t) && was.get(t) !== now.get(t)).map((t) => `${t}改為${now.get(t)}`);
+  const rules = [added.length && `法規多了「${added.join('」「')}」`, gone.length && `少了「${gone.join('」「')}」`, changed.length && changed.join('、')].filter(Boolean);
+  return `${money}；${rules.length ? rules.join('，') : '法規沒有變化'}。`;
 }

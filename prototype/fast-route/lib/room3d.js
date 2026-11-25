@@ -209,7 +209,7 @@ function handleTexture() {
  */
 function createEditor(ctx) {
   const { canvas, camera, controls, scheduler, renderer } = ctx;
-  const { onCommand, validate, onSelect, onReject, onContextMenu } = ctx.options;
+  const { onCommand, validate, onSelect, onReject, onContextMenu, onPinClick } = ctx.options;
   const ghosts = new T.Scene(), marks = new T.Scene();
   const ghostRoot = new T.Group(), markRoot = new T.Group();
   ghosts.add(new T.HemisphereLight('#ffffff', '#8c8378', 2.2), ghostRoot);
@@ -237,6 +237,7 @@ function createEditor(ctx) {
     transform: 'translate(-50%, calc(-100% - 14px))', whiteSpace: 'nowrap' });
   label.setAttribute('aria-hidden', 'true');
   ctx.container?.append(label);
+  const pinTex = {};
   const owned = new Set();   // geometries this layer made (ghost clones share the room's geometry and are not listed)
   const mine = (g) => { owned.add(g); return g; };
   const forget = (root) => root.traverse((o) => { if (o.geometry && owned.delete(o.geometry)) o.geometry.dispose(); });
@@ -303,12 +304,14 @@ function createEditor(ctx) {
     ray.setFromCamera(ndc, camera);
   };
   /**
-   * What is under the pointer: the 90° button, the rotation ring, or a piece / surface. `target` is what a click
+   * What is under the pointer: a pin, the 90° button, the rotation ring, or a piece / surface. `target` is what a click
    * selects (a piece wins over its own surfaces, so the kitchen counter still moves as one), `menuTarget` what a
    * right-click is about (the exact surface: the counter's door, top or handle).
    */
   const pick = (event) => {
     aim(event);
+    const pin = pinSprites.length ? ray.intersectObjects(pinSprites, false)[0] : null;
+    if (pin) return { pin: pin.object.userData.pinId };
     if (handle.visible && ray.intersectObject(handle, false).length) return { handle: true };
     const grip = grips.length ? ray.intersectObjects(grips.map((g) => g.hit), false)[0] : null;
     if (grip) return { grip: grip.object.userData.grip };
@@ -708,6 +711,7 @@ function createEditor(ctx) {
     canvas.focus({ preventScroll: true });
     ctx.clearMaterialPreview?.();      // a click outside an open menu never leaves its preview behind
     const hit = pick(event);
+    if (hit?.pin) { stop(event); tell(onPinClick, hit.pin); return; }
     if (hit?.handle) { stop(event); rotateSelected(); return; }
     if (hit?.ring) { stop(event); beginRing(event); return; }
     if (hit?.grip) { stop(event); beginResize(event, hit.grip); return; }
@@ -752,7 +756,9 @@ function createEditor(ctx) {
         if (disposed) return;
         const hit = pick(event);
         setHover(hit?.target ?? null);
-        canvas.style.cursor = hit?.handle ? 'pointer' : hit?.grip ? 'ew-resize' : hit?.ring ? 'grab' : hit?.key && movable(hit.key) ? 'grab' : hit ? 'pointer' : '';
+        const pin = hit?.pin && pins.find((f) => f.id === hit.pin);
+        canvas.title = pin ? pin.message ?? '' : '';
+        canvas.style.cursor = hit?.pin || hit?.handle ? 'pointer' : hit?.grip ? 'ew-resize' : hit?.ring ? 'grab' : hit?.key && movable(hit.key) ? 'grab' : hit ? 'pointer' : '';
       });
     }
   };
@@ -808,6 +814,48 @@ function createEditor(ctx) {
   canvas.addEventListener('pointerleave', onLeave);
   canvas.addEventListener('contextmenu', onContext);
   canvas.addEventListener('keydown', onKey);
+
+  /* ----- pins: findings of the budget / compliance / feng-shui checks, anchored in the room ----- */
+  const PIN_COLOR = { 要處理: '#d2453b', 提醒: '#d4892b', 待補資料: '#7d8b74', 待覆核: '#5b7a8c' };
+  const PIN_PX = 30;
+  let pins = [], pinSprites = [];
+  const pinTexture = (severity) => {
+    const colour = PIN_COLOR[severity] ?? PIN_COLOR.提醒;
+    if (pinTex[colour]) return pinTex[colour];
+    const c = document.createElement('canvas'); c.width = 64; c.height = 80;
+    const x = c.getContext('2d');
+    x.fillStyle = colour; x.strokeStyle = PAPER; x.lineWidth = 5;
+    x.beginPath(); x.arc(32, 28, 24, Math.PI * 0.85, Math.PI * 0.15); x.lineTo(32, 76); x.closePath(); x.fill(); x.stroke();
+    x.fillStyle = PAPER; x.font = '700 30px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(severity === '待補資料' || severity === '待覆核' ? '?' : '!', 32, 30);
+    const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
+    return (pinTex[colour] = t);
+  };
+  /** Where a finding's pin stands: its own `pin` {x, y?, z}, else above its piece, else on its surface, else mid-room. */
+  const pinAt = (f) => {
+    if (Number.isFinite(f.pin?.x) && Number.isFinite(f.pin?.z)) return new T.Vector3(f.pin.x, f.pin.y ?? 1.1, f.pin.z);
+    const t = f.target && !isSurface(f.target) ? ownerOf(f.target, geo().layout) : f.target;
+    if (t && isPiece(t) && pivotOf(t)?.visible) {
+      const pivot = pivotOf(t), { box } = pieceBox(pivot), c = box.getCenter(new T.Vector3());
+      return new T.Vector3(c.x, box.max.y + 0.12, c.z).applyMatrix4(pivot.matrixWorld);
+    }
+    if (t && isSurface(t)) {
+      const box = new T.Box3();
+      for (const m of surfaceMeshes(t)) { m.updateWorldMatrix(true, false); box.expandByObject(m); }
+      if (!box.isEmpty()) { const c = box.getCenter(new T.Vector3()); return t === 'floor' ? c.setY(0.05) : c; }
+    }
+    return new T.Vector3(0, geo().room.h * 0.7, 0);
+  };
+  const placePins = () => {
+    for (const sp of pinSprites) { sp.material.dispose(); sp.removeFromParent(); }
+    pinSprites = pins.map((f) => {
+      const sp = new T.Sprite(new T.SpriteMaterial({ map: pinTexture(f.severity), depthTest: false, depthWrite: false, toneMapped: false, sizeAttenuation: false }));
+      sp.center.set(0.5, 0); sp.position.copy(pinAt(f)); sp.renderOrder = 12; sp.userData.pinId = f.id;
+      marks.add(sp);
+      return sp;
+    });
+    scheduler.request();
+  };
 
   /* ----- AI preview: proposed commands as see-through ghosts ----- */
   let previewCount = 0;
@@ -875,6 +923,9 @@ function createEditor(ctx) {
     grips: () => grips.length,
     /** World position of resize grip `i` (for tests and screen hints), or null. */
     gripPoint(i = 0) { const g = grips[i]; if (!g) return null; const v = g.hit.getWorldPosition(new T.Vector3()); return { x: v.x, y: v.y, z: v.z, axis: g.axis, sign: g.sign }; },
+    /** Findings with a pin (budget, compliance, feng shui): [{id, severity, target?, pin?:{x,y?,z}, message?}]. */
+    setPins(findings = []) { pins = findings.filter((f) => f && f.id != null); placePins(); },
+    pins: () => pinSprites.length,
     /** The scene was rebuilt (new pivots): drop anything that points at the old ones. */
     rebuilt() {
       if (drag) endDrag(false);
@@ -887,6 +938,7 @@ function createEditor(ctx) {
       hovered = null;
       if (!selected && wanted && pickable(wanted)) selected = wanted;
       refreshSelection();
+      placePins();
       if (lastPreview) preview(lastPreview.commands, lastPreview.next);
     },
     /** Pieces moved or were taken out: follow them. */
@@ -895,17 +947,19 @@ function createEditor(ctx) {
       if (rot && !pickable(rot.key)) endRing(false);
       const before = selected;
       refreshSelection();
+      if (pins.length) placePins();
       if (before && !selected) tell(onSelect, null);
     },
     /** Pieces currently drawn as ghosts (drag, refusal flash and AI preview together). */
     ghosts: () => ghostRoot.children.reduce((n, g) => n + g.children.length, 0),
     /** Draw the ghosts and marks over the finished frame. */
     draw() {
-      const hasGhosts = ghostRoot.children.length > 0, hasMarks = markRoot.children.length > 0 || handle.visible;
+      const hasGhosts = ghostRoot.children.length > 0, hasMarks = markRoot.children.length > 0 || handle.visible || pinSprites.length > 0;
       if (!hasGhosts && !hasMarks) return;
-      // The rotation button keeps a fixed size on screen.
+      // buttons and pins keep a fixed size on screen
       const px = 2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2)) / ((canvas.clientHeight || 1) * camera.zoom);
       if (handle.visible) handle.scale.set(px * HANDLE_PX, px * HANDLE_PX, 1);
+      for (const sp of pinSprites) sp.scale.set(px * PIN_PX * 0.8, px * PIN_PX, 1);
       renderer.setRenderTarget(null);
       renderer.autoClear = false;
       renderer.clearDepth();
@@ -931,11 +985,13 @@ function createEditor(ctx) {
       for (const name of Object.keys(slots)) clearSlot(name);
       clearSelectionMarks();
       if (hoverMarks) forget(hoverMarks);
+      pins = []; placePins();
       owned.forEach((g) => g.dispose()); owned.clear();
       for (const e of edgeCache.values()) e.dispose();
       edgeCache.clear();
       label.remove();
       [depthOnly, inkMat, paperMat, edgeMat, accentLine, hoverLine, hoverMat, ringHitMat, handle.material, ...Object.values(ghostMat), ...Object.values(toneMat)].forEach((m) => m.dispose());
+      Object.values(pinTex).forEach((t) => t.dispose());
       handleMap.dispose();
     },
   };
@@ -1524,6 +1580,7 @@ function locateOnScreen(target) {
     clearPreview(kind) { if (kind !== 'material') editor?.clearPreview(); if (kind !== 'ai') painter.clearPreview(room); },
     /** The finishes the room keeps: {target: spec}; targets left out go back to how the look builds them. */
     setMaterials(map) { painter.set(room, map); },
+    setPins(findings) { editor?.setPins(findings); },
     /** Select a piece or surface and open its menu at client point `at` (e.g. from the room list); fires onContextMenu. */
     openMenu(target, at) { editor?.openMenu(target, at ?? locateOnScreen(target) ?? { x: 0, y: 0 }); },
     /** Draw the room's plan into `canvas` (the page places it); a tap looks at that spot, or calls onPick({x, z}). */
@@ -1556,7 +1613,7 @@ function locateOnScreen(target) {
     },
     stats: () => ({ ready, size, frames, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio(),
       rebuilds, layoutUpdates, pieces: room?.pieces?.size ?? 0, selected: editor?.selected() ?? null, ghosts: editor?.ghosts() ?? 0, grips: editor?.grips() ?? 0,
-      hovered: editor?.hovered() ?? null, previewMaterials: painter.held().previewMaterials,
+      hovered: editor?.hovered() ?? null, pins: editor?.pins() ?? 0, previewMaterials: painter.held().previewMaterials,
       libraryModels: library?.loaded().length ?? 0,
       // GPU resources alive right now: should stay flat across repeated edits
       geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),

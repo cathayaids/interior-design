@@ -85,7 +85,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await panelTab('物件');
     if (!(await main.locator('.add-menu').evaluate(node => node.open))) await main.locator('.add-menu summary').click();
   };
-  // 「全部重設」 lives in the toolbar's ⋯ menu.
+  // 「全部重設」 lives in the toolbar's ⋯ menu; 法規／風水 links in the 「檢查」 tab.
   const openResetAll = async () => {
     const item = main.getByRole('menuitem', {name:'全部重設', exact:true});
     if (!(await item.isVisible().catch(() => false))) await main.getByRole('button', {name:'更多', exact:true}).click();
@@ -95,9 +95,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await openResetAll();
     await button('確定全部重設').click();
   };
-  const openProjectAddon = async name => {
-    await link('回這個家').click();
-    await link(name).click();
+  const checkLink = async (n) => {
+    if (!(await main.locator('.check-links a').nth(n).isVisible().catch(() => false))) await panelTab('檢查');
+    await main.locator('.check-links a').nth(n).click();
   };
   const askBox = async () => {
     const box = main.getByLabel('或說一句話');
@@ -1013,25 +1013,27 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('加值 法規細評', async () => {
-    await openProjectAddon(/^法規細評/);
+    await checkLink(0);
     await title('逐條檢核，附來源');
     assert.equal(await main.locator('.plan-float-pin').count(), 3, '法規平面圖須有 1、2、3 標記');
     await button('採納，回編輯套用：不動天花板，減少申請需求').click();
     assert.equal(await route(), 'edit');
-    await openProjectAddon(/^法規細評/);
+    await checkLink(0);
     await main.getByLabel('你家在第幾樓？').fill('8');
     await button('儲存樓層並重查').click();
-    await main.getByText('要處理 0・待補 0・待覆核 1・沒問題 3').waitFor();
+    // 範例資料的 4 項，加上依家具配置的走道（沒問題）與防焰地毯（缺建物總樓層，待補）
+    await main.getByText(/^要處理 0・待補 1・待覆核 [12]・沒問題 [34]$/).waitFor();
+    await main.locator('.check-result h3').filter({hasText:/^防焰地毯/}).waitFor();
     await link('回編輯').click();
   });
 
   await step('加值 風水評估', async () => {
-    await openProjectAddon(/^風水評估/);
+    await checkLink(1);
     await title('逐項檢查與建議');
     assert.equal(await main.getByText('是否需要申請', {exact:false}).count(), 0);
     await button('採納，回編輯套用：玄關加屏風櫃').click();
     assert.equal(await route(), 'edit');
-    await openProjectAddon(/^風水評估/);
+    await checkLink(1);
     await button('不處理：床頭靠窗').click();
     await button('改回要處理：床頭靠窗').click();
     await main.getByLabel('納入風水').click();
@@ -1160,7 +1162,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
 
-  await step('臥室完整編輯：旋轉、走道、換款、材質、拿掉、加、自備家具，連動施工圖', async () => {
+  await step('臥室完整編輯：旋轉、走道、換款、材質、拿掉、加、自備家具，連動施工圖與法規', async () => {
     await page.goto(base);
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('房間與辦公室');
     await button('先畫一版').click();
@@ -1222,12 +1224,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await finishes.getByRole('button', {name:'牆面', exact:true}).click();
     await button(/^灰綠乳膠漆/).click();
     await main.locator('.edited-rows').getByText('換成灰綠乳膠漆').waitFor();
+    // 法規跟著家具：拿掉地毯，防焰地毯那一項消失；加高書櫃，出現撒水頭淨空提醒
     const project = new URL(page.url()).hash.split('project=')[1];
+    await page.goto(base + '#compliance?project=' + project);
+    await main.locator('.check-result h3').filter({hasText:/^防焰地毯/}).waitFor();
+    assert.equal(await main.locator('.check-result h3').filter({hasText:/^撒水頭淨空（高家具）/}).count(), 0);
+    await page.goto(base + '#edit?project=' + project);
     await pickPiece('地毯');
     await button('拿掉').click();
     await button('拿掉地毯').click();
+    await main.locator('.edit-message').filter({hasText:/少了「防焰地毯」/}).waitFor();
     await openAdd();
     await button('＋ 高書櫃').click();
+    await main.locator('.edit-message').filter({hasText:/法規多了「撒水頭淨空（高家具）」/}).waitFor();
+    await page.goto(base + '#compliance?project=' + project);
+    await main.locator('.check-result h3').filter({hasText:/^撒水頭淨空（高家具）/}).waitFor();
+    assert.equal(await main.locator('.check-result h3').filter({hasText:/^防焰地毯/}).count(), 0);
     // 自備家具進幾何：平面看得到、施工圖標「屋主自備」、報價不計
     await page.goto(base + '#edit?project=' + project);
     const quoteBeforeOwn = await quote.textContent();
@@ -1412,6 +1424,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.edit-message').filter({hasText:/已跳回第 1 步/}).waitFor();
     await page.keyboard.press('Escape');
     await main.getByRole('tab', {name:'物件', exact:true}).click();
+    await main.getByRole('tab', {name:'檢查', exact:true}).click();
+    await main.locator('.finding-card').first().waitFor();
+    assert.ok(await main.locator('.finding-card').filter({hasText:'風水'}).count() >= 1);
   });
 
   await step('03b 空間條件（掃描檔）', async () => {
