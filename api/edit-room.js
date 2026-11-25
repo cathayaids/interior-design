@@ -4,7 +4,7 @@
 // 預設關閉，不會呼叫付費 API。要開啟，必須同時：
 //   1. 選一個供應商：
 //      - 本機 Ollama（免費，只在本機）：EDIT_AI_PROVIDER=ollama，可選 OLLAMA_URL（預設 http://127.0.0.1:11434）、
-//        OLLAMA_MODEL（預設 qwen2.5-coder:7b）、OLLAMA_TIMEOUT_MS（預設 30000）、OLLAMA_NUM_PREDICT（輸出上限，預設 320 tokens）；
+//        OLLAMA_MODEL（預設 qwen2.5-coder:7b）、OLLAMA_FAST_MODEL（頁面選「快速」時用，例如 qwen3:1.7b）、OLLAMA_TIMEOUT_MS（預設 30000）、OLLAMA_NUM_PREDICT（輸出上限，預設 320 tokens）；
 //      - 或付費模型：OPENAI_API_KEY（模型可用 OPENAI_MODEL 換）或 ANTHROPIC_API_KEY（金鑰只在伺服器，同 api/read-plan.js）；
 //   2. 設定 EDIT_AI_LIVE=1；
 //   3. 前端以 ?ai=live 開啟編輯頁（否則一律用本機 mock）。
@@ -74,17 +74,22 @@ export const clean = (body) => {
     unknown: Array.isArray(body.unknown) ? body.unknown.filter((u) => u && typeof u.text === 'string') : [],
   };
 };
-const ask = (text, room) => `${EDIT_PROMPT}\n房間摘要：${JSON.stringify(room)}\n屋主說：${text}`;
+const ask = (text, room, handled = []) => `${EDIT_PROMPT}\n房間摘要：${JSON.stringify(room)}`
+  + (handled.length ? `\n本機規則對這句話的理解（僅供參考，可能有錯；請回覆整句完整的指令，包含規則已理解且正確的部分）：${handled.join('、')}` : '')
+  + `\n屋主說：${text}`;
+
+/** The model to use: OLLAMA_MODEL (accurate default), or OLLAMA_FAST_MODEL when the page asks for the fast option. */
+const ollamaModel = (fast) => (fast && process.env.OLLAMA_FAST_MODEL) || process.env.OLLAMA_MODEL || 'qwen2.5-coder:7b';
 
 /** Local Ollama with structured output: POST /api/chat, the JSON schema in `format` (docs/api.md, 「Structured outputs」). */
-export async function viaOllama(text, room, { fetchImpl = globalThis.fetch } = {}) {
+export async function viaOllama(text, room, { fetchImpl = globalThis.fetch, handled = [], fast = false } = {}) {
   const base = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
-  const model = process.env.OLLAMA_MODEL || 'qwen2.5-coder:7b';
+  const model = ollamaModel(fast);
   const response = await fetchImpl(`${base}/api/chat`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     signal: AbortSignal.timeout(Number(process.env.OLLAMA_TIMEOUT_MS) || 30000),
     // think:false keeps thinking models (qwen3) from writing their reasoning first; other models ignore it.
-    body: JSON.stringify({ model, messages: [{ role: 'user', content: ask(text, room) }], stream: false, format: EDIT_SCHEMA,
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: ask(text, room, handled) }], stream: false, format: EDIT_SCHEMA,
       options: { temperature: 0, num_predict: Number(process.env.OLLAMA_NUM_PREDICT) || 320 }, think: process.env.OLLAMA_THINK === '1' }),
   });
   if (!response.ok) { const e = new Error('ollama'); e.status = response.status; throw e; }
@@ -121,14 +126,15 @@ export default async function handler(req, res) {
     : process.env.OPENAI_API_KEY ? viaOpenAI : process.env.ANTHROPIC_API_KEY ? viaClaude : null;
   if (!provider) return send(res, 503, { error: 'nokey' });
   if (process.env.EDIT_AI_LIVE !== '1') return send(res, 503, { error: 'off' });
-  const { text, room } = req.body ?? {};
+  const { text, room, fast } = req.body ?? {};
+  const handled = Array.isArray(req.body?.handled) ? req.body.handled.filter((h) => typeof h === 'string').slice(0, 8) : [];
   if (typeof text !== 'string' || !text.trim() || text.length > 500 || !room || typeof room !== 'object') return send(res, 400, { error: 'failed' });
   try {
-    const raw = await provider(text.trim(), room);
+    const raw = provider === viaOllama ? await viaOllama(text.trim(), room, { handled, fast: fast === true }) : await provider(text.trim(), room);
     let body = null; try { body = JSON.parse(raw); } catch { /* 下面當成格式不對 */ }
     const out = clean(body);
     if (!out) return send(res, 502, { error: 'badformat' });
-    return send(res, 200, { ...out, provider: process.env.EDIT_AI_PROVIDER === 'ollama' ? `ollama:${process.env.OLLAMA_MODEL || 'qwen2.5-coder:7b'}` : 'live' });
+    return send(res, 200, { ...out, provider: process.env.EDIT_AI_PROVIDER === 'ollama' ? `ollama:${ollamaModel(fast === true)}` : 'live' });
   } catch (error) {
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return send(res, 504, { error: 'timeout' });
     if (error?.cause?.code === 'ECONNREFUSED') return send(res, 503, { error: 'unreachable' });

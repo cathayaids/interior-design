@@ -242,6 +242,7 @@ const go = (page, id = projectId) => {
 };
 /* ---------- saving: the homeowner's own projects survive a reload (built-in examples always start fresh) ---------- */
 const STORE_KEY = 'interior-design.projects.v1';
+const TRANSIENT = ['aiPlan', 'aiOpen', 'menu', 'toast', 'confirmReset', 'focusFinding', 'pendingStyle'];
 function encodeDraft(state) {
   roomEdits(null, state);   // fold legacy fields into the per-space edit state before saving
   for (const space of state.spaces ?? []) if (space?.name && !livingTarget(space)) roomEdits(space, state);
@@ -251,6 +252,8 @@ function encodeDraft(state) {
     if (typeof value === 'function' || (typeof Blob !== 'undefined' && value instanceof Blob)) return undefined;
     if (typeof value === 'string' && value.length > 300000) return '';   // large photos do not fit the browser's storage
     if (key === 'space' && value && typeof value === 'object') return undefined;
+    // Pending AI previews, menus and toasts are moments, not part of the design: never saved.
+    if (this === state && TRANSIENT.includes(key)) return undefined;
     return value;
   });
 }
@@ -1584,7 +1587,7 @@ const aiParam = new URLSearchParams(location.search).get('ai');
 let aiProvider = aiParam === 'live' ? 'hybrid' : aiParam === 'model' ? 'live' : 'mock';
 async function askAi(text, space = activeSpace()) {
   const room = editRoom(space);
-  const plan = await planEdits(text, room, {provider:aiProvider});
+  const plan = await planEdits(text, room, {provider:aiProvider, fast:Boolean(draft.aiFast)});
   const strip = ({via, said, ...cmd}) => cmd;
   const item = (raw, extra = {}) => {
     const cmd = strip(raw), verdict = validateEdit(room, cmd);
@@ -1593,7 +1596,7 @@ async function askAi(text, space = activeSpace()) {
   };
   // Ambiguous names come back as candidates: listed unticked so the homeowner picks one.
   const candidates = (plan.choices ?? []).flatMap(choice => choice.options.map(option => item(option.cmd, {via:'model', prefix:'候選：'})));
-  draft.aiPlan = {text, explanation:plan.explanation, unknown:plan.unknown, provider:plan.provider, fallback:plan.fallback, model:plan.model,
+  draft.aiPlan = {text, explanation:plan.explanation, unknown:plan.unknown, provider:plan.provider, fallback:plan.fallback, model:plan.model, conflicts:plan.conflicts ?? [],
     choiceNotes:(plan.choices ?? []).map(choice => choice.reason), items:[...plan.commands.map(cmd => item(cmd)), ...candidates]};
 }
 function applyAiPlan() {
@@ -1624,7 +1627,10 @@ function aiPanel() {
     ? 'AI 混合模式：先用本機規則，聽不懂的才交給模型' + (plan?.model ? '（' + plan.model + '）' : '') + '；提議仍要經過檢查'
     : aiProvider === 'live' && plan?.provider === 'live' ? 'AI 模型' + (plan.model ? '：' + plan.model : '') + '（提議仍要經過檢查）'
     : 'AI 示意模式（本機規則，不呼叫付費模型）');
-  if (!plan) return stack(form, mode);
+  // Accurate (default model) or fast (the server's fast model), for the hybrid and model-only modes.
+  const speed = aiProvider !== 'mock' && el('div', {class:'segmented ai-speed', role:'group', 'aria-label':'模型'},
+    [[false, '準確'], [true, '快速']].map(([fast, name]) => button(name, () => { draft.aiFast = fast; render(false); }, Boolean(draft.aiFast) === fast, 'seg-btn')));
+  if (!plan) return stack(form, mode, speed);
   const preview = el('div', {class:'ai-preview', role:'group', 'aria-label':'AI 提議的修改'},
     el('strong', {}, '「' + plan.text + '」'),
     el('small', {}, plan.explanation + (plan.fallback ? '（' + (FALLBACK_REASONS[plan.fallback] ?? '模型暫時無法使用') + '，改用示意模式）' : '')),
@@ -1635,9 +1641,10 @@ function aiPanel() {
             draft.aiPlan.items[index].pick = event.target.checked;
             if (editScene?.api) syncEditScene(editScene.room);
           }}),
-        el('span', {}, el('span', {}, item.via && el('small', {class:'via-tag via-' + item.via}, item.via === 'model' ? '模型' : '規則'), ' ', item.label),
+        el('span', {}, el('span', {}, item.via && el('small', {class:'via-tag via-' + item.via}, {model:'模型', both:'規則＋模型', rule:'規則'}[item.via] ?? '規則'), ' ', item.label),
           !item.ok && el('small', {class:'ai-blocked'}, '不能套用：' + item.reason),
           item.ok && item.warnings.length > 0 && el('small', {}, item.warnings.join(' '))))))),
+    plan.conflicts?.length > 0 && el('div', {class:'ai-conflicts', role:'note'}, el('small', {}, '規則原本理解為：' + plan.conflicts.join('、') + '；和模型不同，已改用模型的理解。')),
     plan.choiceNotes?.length > 0 && el('div', {class:'ai-choices'}, plan.choiceNotes.map(note => el('small', {}, note))),
     plan.unknown.length > 0 && el('div', {class:'ai-unknown'}, el('small', {}, '聽不懂的部分：'),
       el('ul', {}, plan.unknown.map(part => el('li', {}, '「' + part.text + '」' + part.reason)))),
@@ -4842,7 +4849,7 @@ function render(focus = true) {
   if (page !== 'entry' && page !== 'scanning' && Object.hasOwn(projectProgress, page)) {
     project.page = page;
   }
-  if (lastPage === 'edit' && page !== 'edit') draft.editMessage = '';
+  if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; }
   lastPage = page;
   lastProjectId = projectId;
   updateNavigation(page);

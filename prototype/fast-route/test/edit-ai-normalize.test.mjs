@@ -45,17 +45,31 @@ test('relative moves (cm), place words and degrees become positions and angles',
   assert.equal(normalizeModelPlan({ commands: [{ op: 'move', target: 'sofa', dz: -0.5 }], unknown: [] }, living).commands[0].z, Math.round((s.z - 0.5) * 1000) / 1000, 'metres are recognised');
 });
 
-test('hybrid: rules handle what they understand; only the rest goes to the model, tagged', async () => {
+test('hybrid: whole sentence to the model with the rules\' reading; the model wins and conflicts are shown', async () => {
   const asked = [];
-  const fetchImpl = async (_url, init) => { const body = JSON.parse(init.body); asked.push(body.text);
-    return { ok: true, status: 200, json: async () => ({ commands: [{ op: 'material', target: 'wall:west', material: '灰綠色' }], explanation: '左牆換灰綠', unknown: [], provider: 'ollama:qwen3:1.7b' }) }; };
-  const plan = await planEdits('拿掉地毯，幫我把左邊那面牆弄成淺藍', living, { provider: 'hybrid', fetchImpl });
-  assert.deepEqual(asked, ['幫我把左邊那面牆弄成淺藍'], 'only the part the rules did not understand');
-  assert.deepEqual(plan.commands.map((c) => [c.op, c.via]), [['remove', 'rule'], ['material', 'model']]);
-  assert.equal(plan.model, 'ollama:qwen3:1.7b');
-  const all = await planEdits('拿掉地毯', living, { provider: 'hybrid', fetchImpl });
-  assert.equal(asked.length, 1, 'no model call when the rules understand everything');
-  assert.equal(all.commands[0].via, 'rule');
-  const down = await planEdits('幫我把左邊那面牆弄成淺藍', living, { provider: 'hybrid', fetchImpl: async () => ({ ok: false, status: 504, json: async () => ({ error: 'timeout' }) }) });
+  const model = (reply) => async (_url, init) => { asked.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ ...reply, provider: 'ollama:qwen2.5-coder:7b' }) }; };
+  // PO's case: the rules read 「左邊的牆」 as every wall; the model reads the left wall and wins.
+  const po = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'material', target: 'wall:west', material: '灰綠' }], explanation: '左牆換灰綠', unknown: [] }) });
+  assert.equal(asked[0].text, '左邊的牆換成灰綠色', 'the whole sentence');
+  assert.deepEqual(asked[0].handled, ['牆面換成灰綠乳膠漆'], 'with what the rules made of it');
+  assert.deepEqual(po.commands.map((c) => [c.target, c.material, c.via]), [['wall:west', 'wall/灰綠', 'model']]);
+  assert.deepEqual(po.conflicts, ['牆面換成灰綠乳膠漆']);
+  // A part the rules did not understand: whole sentence too; agreeing commands are marked 'both'.
+  const mixed = await planEdits('拿掉地毯，幫我把左邊那面牆弄成淺藍', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'remove', target: 'rug' }, { op: 'material', target: 'wall:west', color: '淺藍' }], explanation: '好', unknown: [] }) });
+  assert.equal(asked[1].text, '拿掉地毯，幫我把左邊那面牆弄成淺藍');
+  assert.deepEqual(mixed.commands.map((c) => [c.op, c.via]), [['remove', 'both'], ['material', 'model']]);
+  // The model only offers candidates and the rules picked one of them: the rules' pick is used.
+  const pick = await planEdits('改成日式但保留沙發', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'style', style: '日式', mode: 'untouched' }], explanation: '改日式', unknown: [] }) });
+  assert.ok(pick.commands.some((c) => c.op === 'style' && c.style === '無印日式' && c.mode === 'untouched' && c.via === 'rule'));
+  assert.equal(pick.choices.length, 0);
+  // No defer words and nothing unknown: no model call. The fast flag reaches the server.
+  const before = asked.length;
+  const rulesOnly = await planEdits('拿掉地毯', living, { provider: 'hybrid', fetchImpl: model({ commands: [], unknown: [] }) });
+  assert.equal(asked.length, before);
+  assert.equal(rulesOnly.commands[0].via, 'rule');
+  await planEdits('把手換黃銅', living, { provider: 'hybrid', fast: true, fetchImpl: model({ commands: [{ op: 'material', target: 'cabinet:handle', material: '黃銅把手' }], unknown: [] }) });
+  assert.equal(asked.at(-1).fast, true);
+  const down = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', fetchImpl: async () => ({ ok: false, status: 504, json: async () => ({ error: 'timeout' }) }) });
   assert.equal(down.fallback, 'timeout');
+  assert.equal(down.commands[0].via, 'rule', 'the rules answer when the model cannot');
 });

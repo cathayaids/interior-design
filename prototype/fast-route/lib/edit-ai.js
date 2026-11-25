@@ -390,35 +390,59 @@ export function normalizeModelPlan(body, room, text = '') {
 }
 const OPS_FOR_MODEL = ['move', 'rotate', 'remove', 'restore', 'add', 'swap', 'material', 'style'];
 
-async function askModel(text, room, fetchImpl, endpoint) {
-  const res = await fetchImpl(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, room: roomBrief(room, text) }) });
+async function askModel(text, room, fetchImpl, endpoint, extra = {}) {
+  const res = await fetchImpl(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, room: roomBrief(room, text), ...extra }) });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !Array.isArray(body.commands)) return { error: body.error ?? `http ${res.status}` };
   return { body, model: typeof body.provider === 'string' ? body.provider : null };
 }
 
 /**
+ * Words the rules do not really read (sides, nearness, cabinet parts, degree words, “but / don't / just now”). A sentence
+ * with any of them goes to the model whole, with the rules' reading as context, instead of trusting the rules.
+ */
+export const DEFER_WORDS = /[左右前後]|旁邊|對面|門板|把手|一點點|不過|可是|但|不要|先別|剛剛|剛才/;
+const sameEdit = (a, b) => a.op === b.op && (a.target ?? a.item) === (b.target ?? b.item)
+  && (a.op !== 'material' || (a.material ?? a.color) === (b.material ?? b.color)) && (a.op !== 'style' || a.style === b.style);
+
+/**
  * Plan edits with the chosen provider:
  *   'mock'   local rules only (default; never calls the network)
  *   'live'   the model only (/api/edit-room), its answer normalised
- *   'hybrid' rules first; only the parts the rules do not understand go to the model. Each command says `via`.
- * Model failures fall back to the rules and `fallback` says why.
+ *   'hybrid' rules first. The whole sentence goes to the model, with what the rules made of it, when the rules did not
+ *            understand part of it or it has words the rules ignore (DEFER_WORDS). The model's reading wins; rule readings it
+ *            replaced are listed in `conflicts`. When the model only offers candidates and the rules picked one of them, the
+ *            rules' pick is used. Each command says `via`: 'rule', 'model' or 'both'.
+ * `fast` asks the server for its fast model. Model failures fall back to the rules and `fallback` says why.
  */
-export async function planEdits(text, room, { provider = 'mock', fetchImpl = globalThis.fetch, endpoint = '/api/edit-room' } = {}) {
+export async function planEdits(text, room, { provider = 'mock', fetchImpl = globalThis.fetch, endpoint = '/api/edit-room', fast = false } = {}) {
   const rules = mockPlan(text, room);
   const tag = (list, via) => list.map((c) => ({ ...c, via }));
-  if (provider === 'mock' || !fetchImpl) return { ...rules, commands: tag(rules.commands, 'rule'), choices: [] };
+  const ruleOnly = (extra = {}) => ({ ...rules, commands: tag(rules.commands, 'rule'), choices: [], conflicts: [], ...extra });
+  if (provider === 'mock' || !fetchImpl) return ruleOnly();
   const hybrid = provider === 'hybrid';
-  if (hybrid && !rules.unknown.length) return { ...rules, commands: tag(rules.commands, 'rule'), choices: [], provider: 'hybrid' };
-  const ask = hybrid ? rules.unknown.map((u) => u.text).join('，') : text;
+  const deferred = hybrid && DEFER_WORDS.test(text);
+  if (hybrid && !rules.unknown.length && !deferred) return ruleOnly({ provider: 'hybrid' });
+  const strip = ({ said, ...c }) => c;
+  const handled = hybrid ? rules.commands.map((c) => describe(strip(c), room)) : [];
   try {
-    const got = await askModel(ask, room, fetchImpl, endpoint);
-    if (got.error) return { ...rules, commands: tag(rules.commands, 'rule'), choices: [], fallback: got.error };
-    const n = normalizeModelPlan(got.body, room, ask);
-    const commands = [...(hybrid ? tag(rules.commands, 'rule') : []), ...tag(n.commands, 'model')];
-    const explanation = hybrid ? `規則處理 ${rules.commands.length} 項，模型處理 ${n.commands.length} 項。${n.explanation}` : n.explanation;
-    return { commands, unknown: n.unknown, choices: n.choices, explanation, provider: hybrid ? 'hybrid' : 'live', model: got.model };
+    const got = await askModel(text, room, fetchImpl, endpoint, { ...(handled.length ? { handled } : {}), ...(fast ? { fast: true } : {}) });
+    if (got.error) return ruleOnly({ fallback: got.error });
+    const n = normalizeModelPlan(got.body, room, text);
+    if (!hybrid) return { commands: tag(n.commands, 'model'), unknown: n.unknown, choices: n.choices, conflicts: [], explanation: n.explanation, provider: 'live', model: got.model };
+    // The model is unsure between candidates and the rules chose one of them: take the rules' choice.
+    const choices = [], picked = [];
+    for (const choice of n.choices) {
+      const hit = rules.commands.find((r) => choice.options.some((o) => sameEdit(strip(r), o.cmd)));
+      if (hit) picked.push(hit); else choices.push(choice);
+    }
+    const fromRules = [...picked, ...(picked.length ? rules.commands.filter((r) => !picked.includes(r) && r.op === 'material' && r.target === 'sofa' && picked.some((p) => p.op === 'style')) : [])];
+    const commands = [...tag(fromRules.map(strip), 'rule'),
+      ...n.commands.map((c) => ({ ...c, via: rules.commands.some((r) => sameEdit(strip(r), c)) ? 'both' : 'model' }))];
+    const conflicts = rules.commands.filter((r) => !commands.some((c) => sameEdit(strip(r), c))).map((r) => describe(strip(r), room));
+    const why = deferred ? '這句有規則不擅長的說法，整句交給模型。' : '有規則聽不懂的部分，整句交給模型。';
+    return { commands, unknown: n.unknown, choices, conflicts, explanation: why + n.explanation, provider: 'hybrid', model: got.model };
   } catch {
-    return { ...rules, commands: tag(rules.commands, 'rule'), choices: [], fallback: 'network' };
+    return ruleOnly({ fallback: 'network' });
   }
 }

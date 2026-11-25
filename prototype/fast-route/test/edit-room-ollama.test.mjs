@@ -39,3 +39,17 @@ test('ollama still needs EDIT_AI_LIVE=1; bad answers, timeouts and a stopped ser
   const down = await call(live, () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); });
   assert.deepEqual([down.res.statusCode, down.res.body.error], [503, 'unreachable']);
 });
+
+test('ollama: the rules\' reading goes into the prompt; the fast option uses OLLAMA_FAST_MODEL', async () => {
+  const saved = { ...process.env }, savedFetch = globalThis.fetch;
+  Object.assign(process.env, { EDIT_AI_LIVE: '1', EDIT_AI_PROVIDER: 'ollama', OLLAMA_MODEL: 'qwen2.5-coder:7b', OLLAMA_FAST_MODEL: 'qwen3:1.7b' });
+  const seen = [];
+  globalThis.fetch = async (url, init) => { seen.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ message: { content: '{"commands":[],"explanation":"好","unknown":[]}' } }) }; };
+  const res = { headers: {}, setHeader() {}, end(t) { this.body = JSON.parse(t); } };
+  try {
+    await handler({ method: 'POST', headers: { host: 'x' }, body: { text: '左邊的牆換成灰綠色', room: {}, handled: ['牆面換成灰綠乳膠漆'], fast: true } }, res);
+  } finally { process.env = saved; globalThis.fetch = savedFetch; }
+  assert.equal(seen[0].model, 'qwen3:1.7b');
+  assert.match(seen[0].messages[0].content, /本機規則對這句話的理解.*牆面換成灰綠乳膠漆/);
+  assert.equal(res.body.provider, 'ollama:qwen3:1.7b');
+});
