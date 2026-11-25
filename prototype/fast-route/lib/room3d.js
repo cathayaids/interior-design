@@ -291,10 +291,12 @@ function createEditor(ctx) {
     const pin = pinSprites.length ? ray.intersectObjects(pinSprites, false)[0] : null;
     if (pin) return { pin: pin.object.userData.pinId };
     if (handle.visible && ray.intersectObject(handle, false).length) return { handle: true };
-    if (ring && ray.intersectObject(ring.hit, false).length) return { ring: true };
     const scene = room()?.scene;
     const list = [...[...(room()?.pieces?.values() ?? [])].filter((p) => pickable(p.userData.key)), ...surfaces().loose.filter(visibleInRoom)];
     const hit = ray.intersectObjects(list, true).find((h) => h.object.isMesh && h.object.material?.visible !== false);
+    // the ring lies on the floor: it wins over the floor and walls behind it, never over a piece standing in front of it
+    const ringHit = ring && ray.intersectObject(ring.hit, false)[0];
+    if (ringHit && (!hit || ringHit.distance < hit.distance)) return { ring: true };
     if (!hit) return null;
     let pivot = null;
     for (let q = hit.object; q && q !== scene; q = q.parent) if (q.userData?.key && q.parent === scene) pivot = q;
@@ -1426,8 +1428,16 @@ function locateOnScreen(target) {
     select: (key) => editor?.select(key) ?? null,
     selected: () => editor?.selected() ?? null,
     preview: (commands, next) => editor?.preview(commands, next) ?? { shown: [], skipped: commands ?? [] },
-    clearPreview: () => editor?.clearPreview(),
     locate: (target) => locateOnScreen(target),
+    /** The room spot on the floor under a screen point (client pixels): {x, z}, or null outside the room. For drops from the page. */
+    floorAt(clientX, clientY) {
+      const r = canvas.getBoundingClientRect();
+      const ray = new T.Raycaster();
+      ray.setFromCamera(new T.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2), camera);
+      const p = ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), new T.Vector3());
+      if (!p || Math.abs(p.x) > size.w / 2 || Math.abs(p.z) > size.d / 2) return null;
+      return { x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 };
+    },
     previewMaterial(target, spec) { painter.preview(room, target && spec ? { [target]: spec } : {}); },
     /** A whole look at once: {target: spec} for walls, floor, ceiling, cabinet and pieces (a style card under the pointer). */
     previewLook(map) { painter.preview(room, map); },
