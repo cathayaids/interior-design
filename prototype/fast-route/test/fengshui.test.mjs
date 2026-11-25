@@ -55,6 +55,24 @@ test('床頭靠窗 is flagged when the pillow end sits beside the window, not be
   assert.equal(byWindow.move, undefined, 'no automatic move for this rule');
 });
 
+// The edit page refuses a move when any piece of the moved group overlaps other furniture or the wardrobe.
+const collides = ({room, cabinet, layout}) => {
+  const hit = (a, b) => Math.abs(a.x - b.x) < (a.sx + b.sx) / 2 && Math.abs(a.z - b.z) < (a.sz + b.sz) / 2;
+  const group = [layout.bed, layout.nightA, layout.nightB].filter(Boolean);
+  const others = [layout.chair, layout.sideboard,
+    {x:(cabinet.x0 + cabinet.x1) / 2, z:-room.d / 2 + cabinet.depth / 2, sx:cabinet.x1 - cabinet.x0, sz:cabinet.depth}].filter(Boolean);
+  return group.some(piece => others.some(other => hit(piece, other)));
+};
+
+test('床頭靠窗 can be reached through the editor: bedside tables against the window wall count', () => {
+  // 3.6 × 3.4 m has no armchair; the bedside table stops just past the wardrobe, 0.43 m from the window wall.
+  const geometry = bedroom(3.6, 3.4, {positions:{bed:{x:0.2, z:-0.04}}});
+  assert.equal(collides(geometry), false, 'the editor allows this position');
+  const bed = geometry.layout.bed;
+  assert.ok(bed.z - bed.sz / 2 + 3.4 / 2 > 0.5, 'the mattress itself is more than 0.5 m from the wall');
+  assert.equal(bedHeadWindow(geometry).status, '要處理');
+});
+
 test('床頭靠窗 follows the window type: no window passes, an open passage is named as an opening', () => {
   const moved = {positions:{bed:{x:0.3, z:-2}}};
   assert.equal(bedHeadWindow(bedroom(4, 3.7, {...moved, windowType:'無窗'})).status, '沒問題');

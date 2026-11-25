@@ -54,8 +54,11 @@ export function bedHeadWindow({room, window, layout}) {
   const opening = window.passage ? '開口' : '窗';
   const head = bed.x - bed.sx / 2;
   const back = -room.d / 2;
+  // Measure from the bed together with its bedside tables: when they stand against the window wall,
+  // the pillows are beside the window even though the mattress edge is ~0.5 m away.
+  const group = furnitureBounds([bed, layout.nightA, layout.nightB]);
   const nearWindow = overlaps(head, head + PILLOW_DEPTH, window.x0, window.x1)
-    && bed.z - bed.sz / 2 < back + WINDOW_REACH;
+    && group.minZ < back + WINDOW_REACH;
   if (!nearWindow) return {...base, status:'沒問題', detail:'床頭旁邊沒有' + opening + '。'};
   return {...base, status:'要處理',
     detail:'床頭旁邊就是' + opening + '，傳統認為床頭要有實牆當「靠山」。實際上靠窗也容易受西曬、噪音和冷風影響。',
