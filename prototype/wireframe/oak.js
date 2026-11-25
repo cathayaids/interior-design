@@ -13,6 +13,12 @@ import { ADDABLE, editedLook, FINISHES, piecesFor } from './fast-route/lib/furni
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { planEdits } from './fast-route/lib/edit-ai.js';
+import { setCatalog } from './fast-route/lib/edit-commands.js';
+import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libraryItems, libraryLook, material, materialCost, materialSpecs,
+  searchLibrary, styleNames, surfaceOptions } from './fast-route/lib/style-library.js';
+import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, recommendLooks, styleFit, tune } from './fast-route/lib/style-advisor.js';
+import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
+import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 
 const screen = document.querySelector('#screen');
 const railLinks = document.querySelectorAll('[data-rail]');
@@ -272,6 +278,7 @@ function loadProjects() {
       const restored = {...newDraft(), ...decodeDraft(JSON.stringify(project.draft ?? {}))};
       for (const key of ['roomSizes', 'referenceVotes']) if (!(restored[key] instanceof Map)) restored[key] = new Map();
       for (const key of ['changedRooms', 'removed', 'referenceSeen', 'dismissed', 'teams']) if (!(restored[key] instanceof Set)) restored[key] = new Set(restored[key] ?? []);
+      Object.assign(restored, {menu:null, toast:null, aiPlan:null, aiOpen:false, confirmReset:false});
       projects.set(project.id, {name:project.name, page:project.page ?? 'project', draft:restored, isNew:true});
     } catch (error) {
       console.warn('saved project skipped', error?.name);
@@ -363,8 +370,11 @@ function placeLoose(room) {
 
 const activeSpace = (state = draft) => state.spaces?.[state.activeSpace];
 // Style → AI living-room proposal (#44) → the homeowner's own finish and material edits.
-const roomLook = (state = draft, space = activeSpace(state)) =>
+const roomLookBase = (state = draft, space = activeSpace(state)) =>
   editedLook(proposedLook(baseRoomLook(state), space?.aiProposal), roomEdits(space, state), space?.kind ?? '客廳');
+// …then the style library's finishes (only once the homeowner picked a style or a library material).
+const roomLook = (state = draft, space = activeSpace(state)) => ({...roomLookBase(state, space),
+  ...(window.HB_CATALOG ? libraryLook(window.HB_CATALOG, roomEdits(space, state)) : {})});
 const activeRoomName = (state = draft) => activeSpace(state)?.name || rooms[state.room];
 const namedProjectSpaces = () => draft.spaces?.filter(space => space.name);
 const floorAreaPing = ({w,d}) => Math.round(w * d / 3.3058 * 10) / 10;
@@ -468,12 +478,19 @@ function roomCostAdjustments(index, changeKeys = draft.changes, projectDraft = d
   if (index === 0) {
     const edits = roomEdits(null, projectDraft);
     for (const item of livingFurniture) if (edits.removed.includes(item.key)) add('furniture', item.cut.map(value => -value));
-    editAdjustments('客廳', edits, add);
+    editAdjustments('客廳', edits, add, roomArea(0, projectDraft));
   }
   return adjustments;
 }
+/** Estimate item and illustrative price of one added piece: phase-1 add list, or an object-library piece by its size. */
+function addedCost(piece) {
+  if (ADDABLE[piece.item]) return [ADDABLE[piece.item].cost, ADDABLE[piece.item].delta];
+  const big = (piece.sx ?? 0) * (piece.sz ?? 0) > 0.5 || (piece.h ?? 0) > 1.5;
+  return [String(piece.item).startsWith('lib:') && /櫃|架|條案|斗櫃|桌/.test(piece.label ?? '') ? 'cabinet' : 'furniture', big ? [1.5, 3] : [0.5, 1.2]];
+}
 /** Price deltas of the catalogue edits (styles, sizes, materials, removed and added pieces), all illustrative. */
-function editAdjustments(kind, edits, add) {
+function editAdjustments(kind, edits, add, ping = 8) {
+  if (window.HB_CATALOG) for (const [key, values] of materialCost(window.HB_CATALOG, edits, ping)) add(key, values);
   const pieces = piecesFor(kind);
   const legacy = key => kind === '客廳' && pieces[key]?.legacy;   // the living room's sofa and chair keep their photo-backed pricing
   for (const key of edits.removed) {
@@ -489,7 +506,7 @@ function editAdjustments(kind, edits, add) {
     const material = options?.find(option => option.id === id);
     if (material?.delta && !legacy(key)) add(FINISHES[key]?.cost ?? pieces[key].cost, material.delta);
   }
-  for (const piece of edits.added) add(ADDABLE[piece.item].cost, ADDABLE[piece.item].delta);
+  for (const piece of edits.added) add(...addedCost(piece));
 }
 
 function roomCostItems(index = draft.room, changeKeys = draft.changes, projectDraft = draft) {
@@ -537,7 +554,7 @@ function focusedRoomCosts(space, size = focusedRoomGeometry(space), look = roomL
   }
   const adjustments = space.kind === '客廳' ? roomCostAdjustments(0) : new Map();
   if (space.kind !== '客廳') editAdjustments(space.kind, roomEdits(space),
-    (key, values) => adjustments.set(key, addPrices(adjustments.get(key) ?? [0,0], values)));
+    (key, values) => adjustments.set(key, addPrices(adjustments.get(key) ?? [0,0], values)), floorAreaPing(size));
   const conditions = {space:space.kind, ping:floorAreaPing(size), age:houseAge(),
     hasSideboard:Boolean(layout.sideboard), hasCurtains};
   return withExtraRows(designEstimate(conditions, {...look, rug:layout.rug && look.rug}).items
@@ -984,14 +1001,21 @@ function baseComplianceFindings() {
       detail:'依這個範例的空間資料，沒有撒水頭。', status:'沒問題'},
   ];
 }
+/**
+ * 風水 findings. For a real room they come from evaluate()'s feng-shui module (geometry-based example rules) in the
+ * shared findings format, plus the fields this page shows (name, where, status, advice, adopt).
+ */
 function fengFindings() {
   const space = activeSpace();
-  if (space) return [
-    {id:'door', name:'門與動線', where:space.name, source:'風水規則示例',
-      detail:'請核對門向和動線後再評估。', status:'待補資料'},
-    ...(space.kind === '臥室' && space.window !== '無窗' ? [{id:'bed', name:'床頭與窗戶', where:space.name,
-      source:'風水規則示例', detail:'請核對實際窗戶與床頭位置。', status:'待覆核'}] : []),
-  ];
+  if (space) {
+    const room = editRoom(space);
+    const status = {要處理:'要處理', 提醒:'要處理', 待補資料:'待補資料', 待覆核:'待覆核', 沒問題:'沒問題'};
+    return evaluate(roomLayout(room), {on:{budget:false, compliance:false, fengshui:true}, openKitchen:room.openKitchen}).map(f => ({
+      ...f, name:f.message, where:space.name, status:status[f.severity],
+      ...(f.suggestions.length && f.severity !== '沒問題' ? {advice:describeEdit(f.suggestions[0], room),
+        adopt:() => { const result = runCommand(f.suggestions[0], {space}); draft.editMessage = result.message; }} : {}),
+    }));
+  }
   const stove = !draft.changes.includes('screen');
   const bed = !draft.changes.includes('bed');
   return [
@@ -1273,7 +1297,8 @@ function scanningPage() {
 }
 
 /* ===== EDITING: every change is an EditCommand → validate → write → history ===== */
-const editRoom = (space = activeSpace()) => space ? focusedRoomGeometry(space) : referenceRoom();
+const editRoom = (space = activeSpace()) => ({...(space ? focusedRoomGeometry(space) : referenceRoom()),
+  baseStyle:roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式'});
 const spaceIndexOf = space => space ? draft.spaces.indexOf(space) : null;
 const spaceAt = index => index == null ? null : draft.spaces?.[index] ?? null;
 const cloneEdits = edits => JSON.parse(JSON.stringify(edits));
@@ -1439,8 +1464,10 @@ function syncEditScene(room) {
   api.setLayout(roomLayout(room));
   // Esc or a click on empty floor clears the 3D selection; keep it cleared until the panel picks another piece.
   if (editScene.deselected !== draft.editItem) api.select(draft.editItem);
+  api.setMaterials?.(libraryMaterials());
+  api.setPins?.(pinsOf(findingsFor()));
   if (draft.aiPlan) api.preview(draft.aiPlan.items.filter(item => item.pick).map(item => item.cmd), aiPreviewGeometry(room));
-  else api.clearPreview();
+  else api.clearPreview('ai');
 }
 function editModelStage(room, look) {
   const key = projectId + ':' + (draft.activeSpace ?? '-');
@@ -1457,6 +1484,18 @@ function editModelStage(room, look) {
   const zoomIn = el('button', {type:'button','aria-label':'放大 3D'}, '＋');
   container.append(el('div', {class:'model-controls'}, notice, zoomOut, zoomIn));
   const own = editScene = {key, lookKey, container, room, api:null};
+  // Drag from the object library onto the 3D floor: the drop point becomes the add position (still validated).
+  container.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('text/x-library')) event.preventDefault(); });
+  container.addEventListener('drop', event => {
+    const id = event.dataTransfer?.getData('text/x-library');
+    if (!id) return;
+    event.preventDefault();
+    const at = own.api?.floorAt?.(event.clientX, event.clientY);
+    const result = runCommand({op:'add', item:id, ...(at ? {x:at.x, z:at.z} : {})});
+    draft.editMessage = result.ok ? result.message : result.message + '（可以點物件庫的項目，讓系統找空位）';
+    if (result.ok) showToast(result.message);
+    render(false);
+  });
   const fallBack = () => {
     if (editScene !== own) return;
     disposeEditScene();
@@ -1480,10 +1519,24 @@ function editModelStage(room, look) {
         onSelect:selected => {
           if (!selected) { own.deselected = draft.editItem; return; }
           own.deselected = null;
-          if (selected === draft.editItem) return;
+          if (selected === draft.editItem && draft.panelTab === '選中') return;
           draft.editItem = selected;
+          draft.panelTab = '選中';
+          draft.editTab = '';
           draft.editMessage = '';
           render(false);
+        },
+        onContextMenu:(target, at) => {
+          draft.editItem = target;
+          draft.menu = {target, x:at?.x, y:at?.y};
+          render(false);
+          screen.querySelector('.ctx-menu [role=menuitem]')?.focus({preventScroll:true});
+        },
+        onPinClick:id => {
+          draft.panelTab = '檢查';
+          draft.focusFinding = id;
+          render(false);
+          screen.querySelector('#finding-' + CSS.escape(id))?.scrollIntoView({block:'nearest'});
         },
         onReject:(cmd, result) => {
           notice.textContent = result.reason;
@@ -1571,32 +1624,107 @@ function aiPanel() {
   return stack(form, mode, preview);
 }
 
-// ===== EDIT PAGE (N62_Layout): every room, same commands =====
+// ===== EDIT PAGE (phase 2): style-first panel, direct manipulation in 3D, same commands =====
+const PANEL_TABS = ['風格', '物件', '選中', '檢查'];
+const roomStyleName = (space = activeSpace()) => roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式';
+const lib = () => catalogue ?? null;
+let libraryData = null;
+if (catalogue) {
+  setCatalog(catalogue);
+  loadLibraryData().then(data => {
+    if (!data) return;
+    libraryData = data;
+    setCatalog(catalogue, data.items ?? {});
+    if (location.hash.startsWith('#edit') && document.querySelector('.library-grid')) render(false);
+  });
+}
+const textureBase = new URL('./style-studio/prototype/textures/', location.href).href;
+const libraryMaterials = (space = activeSpace()) => lib() ? materialSpecs(lib(), roomEdits(space), textureBase) : {};
+const findingsFor = (space = activeSpace()) => {
+  const room = editRoom(space);
+  const geometry = roomLayout(room);
+  const costs = sumCosts(currentCosts(space));
+  const target = livingTarget(space) ? draft : space;
+  const saved = target.edits;
+  target.edits = emptyRoomState();
+  const baseline = sumCosts(currentCosts(space));
+  target.edits = saved;
+  const style = roomStyleName(space);
+  const expensive = lib() ? Object.entries(effectiveMaterials(lib(), {...roomEdits(space), style:{name:style}}))
+    .filter(([, id]) => material(lib(), id)?.tier === 3)
+    .flatMap(([t]) => alternatives(lib(), roomEdits(space), style, t, 3).filter(a => a.tier < 3).slice(0, 1)
+      .map(a => ({command:{...a.command, target:t.startsWith('wall:') ? 'wall:all' : t}}))) : [];
+  return evaluate(geometry, {costs, baseline, expensive, space:room.space, aisle:aisleWidth(geometry, room.openKitchen),
+    unitFloor:draft.floor, openKitchen:room.openKitchen, on:{fengshui:draft.fengOn}});
+};
+function showToast(message, undoable = true) {
+  draft.toast = {message, undoable, at:Date.now()};
+}
+function jumpTo(index) {
+  while ((draft.history?.length ?? 0) > index + 1) undoEdit();
+  return '已跳回第 ' + (index + 1) + ' 步：' + (draft.history.at(-1)?.label ?? '系統配置') + '。';
+}
+function duplicateSelected(space = activeSpace()) {
+  const key = draft.editItem;
+  const edits = roomEdits(space);
+  if (key?.startsWith('added:')) {
+    const piece = edits.added.find(entry => 'added:' + entry.id === key);
+    return runCommand({op:'add', item:piece.item, ...(piece.tint ? {tint:piece.tint} : {})});
+  }
+  if (key?.startsWith('own:')) {
+    const piece = edits.own.find(entry => 'own:' + entry.id === key);
+    return runCommand({op:'own', w:piece.w, d:piece.d, h:piece.h, ...(piece.label ? {label:piece.label} : {})});
+  }
+  return {ok:false, message:'目前只能複製加進來的物件和自備家具。'};
+}
+// Shortcuts on the edit page: ⌘/Ctrl+Z undo, ⌘/Ctrl+Shift+Z redo, ⌘/Ctrl+D duplicate. Not while typing.
+document.addEventListener('keydown', event => {
+  if (!location.hash.startsWith('#edit') || !(event.metaKey || event.ctrlKey)) return;
+  if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  const key = event.key.toLowerCase();
+  if (key !== 'z' && key !== 'd') return;
+  event.preventDefault();
+  if (key === 'd') { const result = duplicateSelected(); draft.editMessage = result.message; if (result.ok) showToast(result.message); }
+  else draft.editMessage = undoEdit(event.shiftKey) || (event.shiftKey ? '沒有可以重做的。' : '沒有可以復原的。');
+  render(false);
+});
+
 function editPage() {
   const space = activeSpace();
   if (!space) setRoom(0);
   const room = editRoom(space);
-  const kind = room.space;
   const living = livingTarget(space);
   const edits = roomEdits(space);
+  const style = roomStyleName(space);
   const items = editableItems(room);
+  const surfaces = lib() ? SURFACES.filter(t => !t.startsWith('cabinet:') || !roomLayout(room).layout.noCabinet || ['廚房','衛浴'].includes(room.space))
+    .map(key => ({key, label:SURFACE_NAMES[key], surface:true, piece:null, finish:true, variants:[], materials:[], movable:false, removable:false})) : [];
   const range = values => values[0] === values[1] ? values[0] + ' 萬' : price(values);
   const signed = values => (values[0] + values[1] >= 0 ? '＋' : '－') + range(values.map(Math.abs)) + '・示意';
-  const item = items.find(entry => entry.key === draft.editItem) ?? items.find(entry => !entry.finish && entry.piece) ?? items[0];
+  const all = [...items, ...surfaces];
+  const item = all.find(entry => entry.key === draft.editItem) ?? items.find(entry => !entry.finish && entry.piece) ?? items[0];
   draft.editItem = item.key;
+  if (!PANEL_TABS.includes(draft.panelTab)) draft.panelTab = '風格';
+  const locked = edits.locked.includes(item.key), hidden = edits.hidden.includes(item.key);
   const legacy = legacyPiece(space, item.key);
   const removed = item.removed;
   const variantNow = legacy ? Number(itemChanged(item.key)) : edits.variants[item.key] ?? 0;
   const materialNow = legacy ? item.materials[Number(itemChanged(item.key))]?.id : edits.materials[item.key] ?? item.materials[0]?.id;
   const rerender = selector => {
     render(false);
-    screen.querySelector(selector)?.focus({preventScroll:true});
+    if (selector) screen.querySelector(selector)?.focus({preventScroll:true});
   };
-  const run = (cmd, selector) => {
-    const result = runCommand(cmd);
+  const run = (cmd, selector, source = 'user') => {
+    const result = runCommand(cmd, {source});
     draft.editMessage = result.message;
+    if (result.ok) {
+      showToast(result.message);
+      if (lib() && cmd.op === 'material') draft.prefs = learnFromCommand(lib(), window.HB_RECO, draft.prefs, cmd);
+    }
     rerender(selector);
+    return result;
   };
+  const pick = (key, tab = '選中') => { draft.editItem = key; draft.panelTab = tab; draft.editTab = ''; draft.menu = null; draft.editMessage = ''; };
   const baseVariant = key => (key === 'sofa' && draft.style === 1) || (key === 'chair' && draft.style === 2) ? 1 : 0;
   const variantPhoto = (key, variant) => {
     const sofa = key === 'sofa' ? Boolean(variant) : itemChanged('sofa');
@@ -1604,150 +1732,356 @@ function editPage() {
     const parts = [sofa && 'sofa', chair && 'chair'].filter(Boolean).join('-');
     return (parts && hqLivingVariants[parts]) || photo;
   };
+  const findings = findingsFor(space);
 
-  /* ---- stage: plan (default), 3D, or the reference photo in the living room ---- */
+  /* ---------------- stage: top bar, view, floating tools, menu, toast, AI ---------------- */
   const views = [['3d','3D'], ['plan','平面'], ...(living ? [['photo','照片']] : [])];
   if (!views.some(([key]) => key === draft.editMode)) draft.editMode = '3d';
   const spot = (entry, left, top, tagLeft = false) => el('button', {
     type:'button', class:'edit-spot' + (tagLeft ? ' tag-left' : ''), 'aria-label':'選' + entry.label,
     'aria-pressed':String(draft.editItem === entry.key), style:`left:${left};top:${top}`,
-    onclick:() => { draft.editItem = entry.key; draft.editTab = '換一款'; rerender('.edit-spot[aria-pressed="true"]'); },
+    onclick:() => { pick(entry.key); draft.editTab = '換一款'; rerender('.edit-spot[aria-pressed="true"]'); },
   }, el('span', {class:'spot-tag', 'aria-hidden':'true'}, entry.label));
-  const pick = key => items.find(entry => entry.key === key);
   const photoStage = () => el('div', {class:'edit-photo-layer'},
     el('img', {src:projectPhoto(), alt:'客廳・風格參考照片'}),
     ...[['sofa','47%','80%'], ['cabinet','13%','62%'], ['table','30%','86%'], ['chair','82%','65%', true]]
-      .filter(([key]) => pick(key)).map(([key, left, top, tagLeft]) => spot(pick(key), left, top, tagLeft)),
+      .filter(([key]) => items.some(entry => entry.key === key)).map(([key, left, top, tagLeft]) => spot(items.find(entry => entry.key === key), left, top, tagLeft)),
     el('div', {class:'stage-pill'}, '參考照片：沙發、單椅的款式會換照片；位置與加減請看平面或 3D'));
-  const visual = draft.editMode === '3d' ? editModelStage(room, roomLook())
-    : draft.editMode === 'photo' ? photoStage() : arrangementStage(item.key);
-  const replace = needsReplacing(room);
-  const stage = el('div', {class:'media edit-stage edit-stage-' + draft.editMode},
-    el('div', {class:'segmented edit-views', role:'group', 'aria-label':'編輯畫面'},
-      views.map(([key, name]) => button(name, refresh(() => { draft.editMode = key; }), draft.editMode === key, 'seg-btn'))),
-    visual,
-    replace.length > 0 && el('div', {class:'edit-replace', role:'alert'}, '房間尺寸變了，這幾件需要重新擺：' + replace.join('、'),
-      button('還原家具位置', () => run({op:'reset', scope:'positions'}, '.edit-views button'), null, 'secondary')),
-    el('div', {class:'edit-stage-actions'},
-      el('button', {type:'button', class:'edit-stage-add', onclick:() => {
-        draft.addOpen = true;
-        rerender('.add-drawer summary');
-      }}, IC.plus(), '加一樣東西')),
-    el('div', {class:'stage-quote', role:'status', 'aria-label':'改完的報價'},
-      el('small', {}, '改完的報價・示意'),
-      el('strong', {}, estimate())));
-
-  /* ---- what to change ---- */
-  const chip = entry => el('button', {type:'button', class:'pick-chip', 'aria-pressed':String(entry.key === item.key),
-    onclick:() => { draft.editItem = entry.key; draft.editTab = entry.finish ? '換材質' : '換一款'; draft.editMessage = ''; rerender('.pick-chip[aria-pressed="true"]'); }},
-    entry.label + (entry.removed ? '（已拿掉）' : ''));
-  const picks = el('div', {class:'edit-picks'},
-    el('div', {class:'pick-row', role:'group', 'aria-label':'家具'}, items.filter(entry => !entry.finish).map(chip)),
-    el('div', {class:'pick-row', role:'group', 'aria-label':'裝潢'}, items.filter(entry => entry.finish).map(chip)));
-  const tabs = item.finish ? ['換材質'] : [
-    item.variants.length > 1 && '換一款', item.materials.length > 0 && '換材質', '位置', (item.removable || removed) && '拿掉',
-  ].filter(Boolean);
-  if (!tabs.includes(draft.editTab)) draft.editTab = tabs[0];
-  const verdictFor = cmd => validateEdit(room, cmd);
-  const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價・示意';
-  const variantCards = el('div', {class:'option-cards', role:'group', 'aria-label':item.label + '的款式'},
-    item.variants.map((variant, index) => {
-      const verdict = legacy || index === variantNow ? {ok:true} : verdictFor({op:'swap', target:item.key, variant:index});
-      return el('button', {
-        type:'button', class:'option-card', 'aria-pressed':String(!removed && variantNow === index), ...(verdict.ok ? {} : {disabled:''}),
-        onclick:() => run({op:'swap', target:item.key, variant:index}, '.option-cards [aria-pressed="true"]'),
-      },
-      legacy && el('span', {class:'furniture-thumb ' + item.key}, el('img', {src:variantPhoto(item.key, index), alt:''})),
-      el('strong', {}, legacy ? item.materials[index].name : variant.name),
-      el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
-        : verdict.ok ? deltaText(variant.delta, index === variantNow) : verdict.reason));
-    }),
-    !item.fixed && el('a', {href:href('own'), class:'own-card'},
-      el('span', {class:'own-icon', 'aria-hidden':'true'}, IC.upload()),
-      el('strong', {}, '放你自己的'),
-      el('small', {}, '照片、連結或手繪')));
-  const swatches = el('div', {class:'swatch-grid', role:'group', 'aria-label':item.label + '的材質'},
-    item.materials.map(material => el('button', {
-      type:'button', class:'swatch-btn', 'aria-pressed':String(!removed && materialNow === material.id),
-      onclick:() => run({op:'material', target:item.key, material:material.id}, '.swatch-grid [aria-pressed="true"]'),
-    }, el('span', {class:'swatch-dot', style:'background:' + (material.color ?? material.look?.wall ?? material.look?.floor ?? material.look?.cabinet ?? roomLook()[item.key] ?? '#e8e1d5')}),
-    el('span', {style:'display:flex;flex-direction:column;line-height:1.3'},
-      el('strong', {}, material.name),
-      el('small', {}, legacy ? (item.materials.indexOf(material) === baseVariant(item.key) ? '原本的' : (item.materials.indexOf(material) ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
-        : deltaText(material.delta, materialNow === material.id))))));
-  const piece = item.piece;
-  const nudge = (label, dx, dz) => el('button', {type:'button', class:'nudge-btn', 'aria-label':label,
-    onclick:() => run({op:'move', target:item.key, x:piece.x + dx, z:piece.z + dz}, '.nudge-btn[aria-label="' + label + '"]')},
-    {往左移:'←', 往右移:'→', 往窗邊移:'↑', 往門口方向移:'↓'}[label.split(' ')[0]]);
-  const positionTab = item.fixed
-    ? el('p', {class:'muted'}, item.label + '是固定設備：移動涉及給排水，需專業評估。可以換款或換材質。')
-    : !item.movable ? el('p', {class:'muted'}, item.label + '跟著其他家具擺，可以拿掉或換款。')
-    : !piece ? el('p', {class:'muted'}, item.label + '已拿掉，放回來才能移動。')
-    : stack(
-        el('div', {class:'nudge-pad', role:'group', 'aria-label':'移動' + item.label},
-          nudge('往窗邊移 5 公分', 0, -.05), nudge('往左移 5 公分', -.05, 0), nudge('往右移 5 公分', .05, 0), nudge('往門口方向移 5 公分', 0, .05)),
-        actions(
-          button('旋轉 90°', () => run({op:'rotate', target:item.key, ry:(piece.turn ?? 0) + Math.PI / 2}, '.tab-body button'), null, 'secondary'),
-          (edits.positions[item.key] || edits.rotations[item.key]) && button('還原這件的位置', () => {
-            const message = commit(space, '還原' + item.label + '的位置', 'user', () => {
-              const next = cloneEdits(edits);
-              delete next.positions[item.key];
-              delete next.rotations[item.key];
-              (living ? draft : space).edits = next;
-            });
-            draft.editMessage = '已還原' + item.label + '的位置。 ' + message;
-            rerender('.tab-body button');
-          }, null, 'secondary')),
-        el('small', {}, '在平面上可直接拖動；鍵盤：方向鍵移動 5 公分、R 旋轉、Delete 拿掉。'));
-  const removeTab = stack(
-    el('p', {class:'muted'}, removed ? item.label + '已拿掉，平面、3D、施工圖和報價都已扣掉這一件。' : '拿掉後平面、3D、施工圖和報價會一起更新。'),
-    actions(button(removed ? '放回' + item.label : '拿掉' + item.label,
-      () => run({op:removed ? 'restore' : 'remove', target:item.key}, '.tab-body button'))));
-  const bodyTab = {換一款:variantCards, 換材質:swatches, 位置:positionTab, 拿掉:removeTab}[draft.editTab];
-
-  /* ---- add, history, checks ---- */
-  const addButtons = [
-    ...Object.entries(ADDABLE).map(([key, entry]) => button('＋ ' + entry.label, () => run({op:'add', item:key}, '.add-drawer summary'), null, 'pill-btn')),
-    ...items.filter(entry => entry.removed).map(entry => button('放回' + entry.label, () => run({op:'restore', target:entry.key}, '.add-drawer summary'), null, 'pill-btn')),
-  ];
-  const legacyAdds = !space ? ['entry', ...(prefSuggestions().includes('bed') ? ['bed'] : [])].filter(key => !draft.changes.includes(key))
-    .map(key => button('＋ ' + extraChanges[key].name + (key === 'bed' ? '（生活測驗）' : '') + '（' + extraChanges[key].detail + '・不在這個平面）', () => {
-      setChange(key, true);
-      draft.editMessage = '已加入' + extraChanges[key].name + '，報價與施工清單已更新。';
-      rerender('.edit-form input');
-    }, null, 'pill-btn')) : [];
-  const rows = editedRows(space, room, edits, range);
+  const visual = draft.editMode === '3d' ? editModelStage(room, roomLookBase())
+    : draft.editMode === 'photo' ? photoStage() : arrangementStage(item.piece ? item.key : null);
+  const history = draft.history ?? [], future = draft.future ?? [];
+  const undoBar = el('div', {class:'edit-history undo-bar', role:'group', 'aria-label':'復原與重做'},
+    button('復原上一步', () => { draft.editMessage = undoEdit(); rerender('.undo-bar button'); }, null, 'secondary'),
+    button('重做', () => { draft.editMessage = undoEdit(true); rerender('.undo-bar button'); }, null, 'secondary'),
+    el('small', {class:'undo-next'}, history.length ? '復原：' + history.at(-1).label : future.length ? '重做：' + future.at(-1).label : '還沒有修改・⌘/Ctrl+Z 復原'),
+    draft.confirmReset
+      ? el('span', {class:'reset-confirm', role:'alert'}, el('small', {}, '確定全部回到系統配置？可以再按復原拿回來。'),
+          button('確定全部重設', () => { draft.editMessage = runCommand({op:'reset', scope:'room'}).message; rerender('.undo-bar button'); }, null, 'primary'),
+          button('取消', () => { draft.confirmReset = false; rerender('.undo-bar button'); }, null, 'secondary'))
+      : button('全部重設', () => { draft.confirmReset = true; rerender('.reset-confirm button'); }, null, 'secondary'));
+  const [undoButton, redoButton] = undoBar.querySelectorAll('button');
+  if (!history.length) undoButton.disabled = true;
+  if (!future.length) redoButton.disabled = true;
   const compList = complianceFindings();
   const fengList = fengFindings();
   const compLabel = findingBadgeLabel('法規', compList, 'c:');
   const fengLabel = draft.fengOn ? findingBadgeLabel('風水', fengList, 'f:') : '風水 未納入';
-  const history = el('div', {class:'edit-history', role:'group', 'aria-label':'復原與重做'},
-    button('復原上一步', () => { draft.editMessage = undoEdit(); rerender('.edit-history button'); }, null, 'secondary'),
-    button('重做', () => { draft.editMessage = undoEdit(true); rerender('.edit-history button'); }, null, 'secondary'),
-    draft.confirmReset
-      ? el('span', {class:'reset-confirm', role:'alert'}, el('small', {}, '確定全部回到系統配置？可以再按復原拿回來。'),
-          button('確定全部重設', () => { draft.editMessage = runCommand({op:'reset', scope:'room'}).message; rerender('.edit-history button'); }, null, 'primary'),
-          button('取消', () => { draft.confirmReset = false; rerender('.edit-history button'); }, null, 'secondary'))
-      : button('全部重設', () => { draft.confirmReset = true; rerender('.reset-confirm button'); }, null, 'secondary'));
-  const [undoButton, redoButton] = history.querySelectorAll('button');
-  if (!draft.history?.length) undoButton.disabled = true;
-  if (!draft.future?.length) redoButton.disabled = true;
+  const fit = lib() ? styleFit(lib(), edits, style) : null;
+  const topBar = el('div', {class:'edit-topbar'},
+    el('div', {class:'segmented edit-views', role:'group', 'aria-label':'編輯畫面'},
+      views.map(([key, name]) => button(name, refresh(() => { draft.editMode = key; }), draft.editMode === key, 'seg-btn'))),
+    lib() && el('span', {class:'style-badge'}, el('small', {}, '風格'), el('strong', {}, style), fit != null && el('small', {}, '符合 ' + fit + '%')),
+    undoBar,
+    el('div', {class:'check-links'},
+      el('a', {href:href('compliance'), class:'check-pill-link', 'aria-label':compLabel},
+        IC.shield(), el('span', {}, '法規'), el('span', {class:'chk-val'}, compLabel.replace(/^法規\s*/, ''))),
+      el('a', {href:href('feng'), class:'check-pill-link', 'aria-label':fengLabel},
+        IC.compass(), el('span', {}, '風水'), el('span', {class:'chk-val'}, fengLabel.replace(/^風水\s*/, '')))));
+  const replace = needsReplacing(room);
+  // Floating tools next to the selection (labels differ from the panel's so each control has one name).
+  const floating = item.piece && !item.surface && !locked && el('div', {class:'float-tools', role:'toolbar', 'aria-label':'選中物件的工具：' + item.label},
+    item.movable && button('轉 90°', () => run({op:'rotate', target:item.key, ry:(item.piece.turn ?? 0) + Math.PI / 2}, '.float-tools button'), null, 'pill-btn'),
+    item.variants.length > 1 && button('換款', () => run({op:'swap', target:item.key, variant:(variantNow + 1) % item.variants.length}, '.float-tools button'), null, 'pill-btn'),
+    (item.key.startsWith('added:') || item.key.startsWith('own:')) && button('複製', () => { const r = duplicateSelected(space); draft.editMessage = r.message; if (r.ok) showToast(r.message); rerender('.float-tools button'); }, null, 'pill-btn'),
+    item.removable && button('拿掉這件', () => run({op:'remove', target:item.key}, '.edit-views button'), null, 'pill-btn'),
+    button('更多…', () => { draft.menu = {target:item.key}; rerender('.ctx-menu [role=menuitem]'); }, null, 'pill-btn'));
+  const toast = draft.toast && Date.now() - draft.toast.at < 6000 && el('div', {class:'edit-toast', role:'status'},
+    el('span', {}, draft.toast.message.split(' ')[0]),
+    draft.toast.undoable && button('復原這一步', () => { draft.toast = null; draft.editMessage = undoEdit(); rerender('.undo-bar button'); }, null, 'pill-btn'));
+  if (toast) setTimeout(() => { if (toast.isConnected) { toast.remove(); draft.toast = null; } }, Math.max(0, 6000 - (Date.now() - draft.toast.at)));
+  const stage = el('div', {class:'media edit-stage edit-stage-' + draft.editMode},
+    topBar, visual,
+    replace.length > 0 && el('div', {class:'edit-replace', role:'alert'}, '房間尺寸變了，這幾件需要重新擺：' + replace.join('、'),
+      button('還原家具位置', () => run({op:'reset', scope:'positions'}, '.edit-views button'), null, 'secondary')),
+    floating, contextMenu(), toast,
+    el('div', {class:'edit-stage-actions'},
+      el('button', {type:'button', class:'edit-stage-add', onclick:() => { draft.panelTab = '物件'; draft.addOpen = true; rerender('.add-drawer summary'); }}, IC.plus(), '加一樣東西')),
+    el('div', {class:'stage-quote', role:'status', 'aria-label':'改完的報價'},
+      el('small', {}, '改完的報價・示意'),
+      el('strong', {}, estimate())),
+    aiDock(style));
 
-  const body = [
-    picks,
-    el('div', {class:'segmented edit-tabs', role:'group', 'aria-label':'怎麼改'},
-      tabs.map(tab => button(tab, refresh(() => { draft.editTab = tab; }), draft.editTab === tab, 'seg-btn'))),
-    el('div', {class:'tab-body'}, bodyTab),
-    aiPanel(),
-    draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
-    el('details', {class:'add-drawer add-menu', ...(draft.addOpen ? {open:''} : {}),
-      ontoggle:event => { if (event.currentTarget.isConnected) draft.addOpen = event.currentTarget.open; }},
-      el('summary', {}, '＋ 加一樣東西'),
-      stack(
-        el('div', {class:'actions', style:'padding-top:6px'}, addButtons, legacyAdds),
-        el('a', {href:href('own'), class:'text-link'}, '帶入自備家具（屋主自備）'),
-        el('small', {}, '加的東西會自動找放得下的位置（留 60 公分走道），平面、3D、施工圖和報價一起更新；款式與金額為示意。'))),
-    el('div', {class:'stack', style:'gap:6px'},
+  /* ---------------- context menu (right click / long press / Shift+F10 from the 3D view) ---------------- */
+  function contextMenu() {
+    const menu = draft.menu;
+    if (!menu) return null;
+    const target = all.find(entry => entry.key === menu.target);
+    if (!target) return null;
+    const isLocked = edits.locked.includes(target.key);
+    const close = () => { draft.menu = null; editScene?.api?.clearPreview('material'); };
+    const mi = (label, act, attrs = {}) => el('button', {type:'button', role:'menuitem', class:'ctx-item', ...attrs, onclick:() => { close(); act(); }}, label);
+    const options = target.surface || ['sofa','rug','lamp'].includes(target.key) && lib() ? surfaceOptions(lib(), target.key).slice(0, 13) : [];
+    const sizeText = () => {
+      const p = target.piece;
+      const info = p ? Math.round((p.sx ?? 0) * 100) + ' × ' + Math.round((p.sz ?? 0) * 100) + ' 公分' + (p.h ? ' × 高 ' + Math.round(p.h * 100) : '') : '表面';
+      const m = lib() && material(lib(), effectiveMaterials(lib(), {...edits, style:{name:style}})[target.key]);
+      return target.label + '：' + info + (m ? '・' + m.name + '・價格等級 ' + '$'.repeat(m.tier) + '（示意）' : '');
+    };
+    const body = isLocked ? [
+      mi('解除鎖定', () => run({op:'lock', target:target.key, locked:false}, '.edit-views button')),
+      mi('看尺寸與價格', () => { draft.editMessage = sizeText(); rerender('.edit-message'); }),
+    ] : [
+      target.variants?.length > 1 && mi('換一款…', () => { pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
+      (target.materials?.length > 0 || options.length > 0) && mi('顏色與材質…', () => { pick(target.key); draft.editTab = '換材質'; rerender('.swatch-grid button'); }),
+      target.movable && mi('轉 90°', () => run({op:'rotate', target:target.key, ry:(target.piece?.turn ?? 0) + Math.PI / 2}, '.edit-views button')),
+      (target.key.startsWith('added:') || target.key.startsWith('own:')) && mi('複製', () => { draft.editItem = target.key; const r = duplicateSelected(space); draft.editMessage = r.message; rerender('.edit-message'); }),
+      target.removable && mi('拿掉', () => run({op:'remove', target:target.key}, '.edit-views button')),
+      mi('鎖定', () => run({op:'lock', target:target.key, locked:true}, '.edit-views button')),
+      !target.surface && mi(edits.hidden.includes(target.key) ? '顯示' : '隱藏', () => run({op:'hide', target:target.key, hidden:!edits.hidden.includes(target.key)}, '.edit-views button')),
+      mi('看尺寸與價格', () => { draft.editMessage = sizeText(); rerender('.edit-message'); }),
+    ];
+    const swatches = !isLocked && options.length > 0 && el('div', {class:'ctx-swatches', role:'group', 'aria-label':target.label + '的材質（滑過先預覽）'},
+      options.map(option => el('button', {type:'button', role:'menuitem', class:'ctx-swatch', title:option.name, 'aria-label':option.name,
+        style:'background:' + option.color,
+        onmouseenter:() => editScene?.api?.previewMaterial(target.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})}),
+        onfocus:() => editScene?.api?.previewMaterial(target.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})}),
+        onmouseleave:() => editScene?.api?.clearPreview('material'),
+        onclick:() => { close(); run({op:'material', target:draft.menuAllWalls && target.key.startsWith('wall:') ? 'wall:all' : target.key, material:option.id}, '.edit-views button'); },
+      })),
+      target.key.startsWith('wall:') && el('label', {class:'ctx-allwalls'}, el('input', {type:'checkbox', ...(draft.menuAllWalls ? {checked:''} : {}),
+        onchange:event => { draft.menuAllWalls = event.target.checked; }}), '套用到整間的牆'),
+      el('label', {class:'ctx-color'}, '自訂顏色', el('input', {type:'color', value:'#d9cbb6', 'aria-label':'自訂' + target.label + '顏色',
+        oninput:event => editScene?.api?.previewMaterial(target.key, event.target.value),
+        onchange:event => { close(); run({op:'material', target:draft.menuAllWalls && target.key.startsWith('wall:') ? 'wall:all' : target.key, color:event.target.value}, '.edit-views button'); }})));
+    const node = el('div', {class:'ctx-menu' + (matchMedia('(max-width: 720px)').matches ? ' sheet' : ''), role:'menu', 'aria-label':target.label + '的選單',
+      style:menu.x != null && !matchMedia('(max-width: 720px)').matches ? `left:${menu.x}px;top:${menu.y}px` : '',
+      onkeydown:event => { if (event.key === 'Escape') { close(); rerender('.edit-views button'); } }},
+      el('strong', {}, target.label + (isLocked ? '（已鎖定）' : '')), ...body.filter(Boolean), swatches,
+      mi('關閉', () => rerender('.edit-views button')));
+    return node;
+  }
+
+  /* ---------------- panel tabs ---------------- */
+  const chip = entry => el('button', {type:'button', class:'pick-chip', 'aria-pressed':String(entry.key === item.key),
+    onclick:() => { pick(entry.key); draft.editTab = entry.finish ? '換材質' : '換一款'; rerender('.pick-chip[aria-pressed="true"]'); }},
+    entry.label + (entry.removed ? '（已拿掉）' : '') + (edits.locked.includes(entry.key) ? ' 🔒' : '') + (edits.hidden.includes(entry.key) ? '（隱藏）' : ''));
+  const picks = el('div', {class:'edit-picks'},
+    el('div', {class:'pick-row', role:'group', 'aria-label':'家具'}, items.filter(entry => !entry.finish).map(chip)),
+    el('div', {class:'pick-row', role:'group', 'aria-label':'裝潢'}, items.filter(entry => entry.finish).map(chip)));
+  const tabBar = el('div', {class:'segmented panel-tabs', role:'tablist', 'aria-label':'編輯面板'},
+    PANEL_TABS.map(name => el('button', {type:'button', role:'tab', class:'seg-btn', 'aria-selected':String(draft.panelTab === name),
+      onclick:refresh(() => { draft.panelTab = name; })}, name)));
+  const content = {風格:styleTab, 物件:objectTab, 選中:selectedTab, 檢查:checkTab}[draft.panelTab]();
+
+  function styleTab() {
+    if (!lib()) return el('p', {class:'muted'}, '風格庫載入中。');
+    const prefs = draft.prefs;
+    const cards = window.HB_RECO ? recommendLooks(lib(), window.HB_RECO, prefs, edits, style, 4) : [];
+    const mode = draft.styleMode ?? 'untouched';
+    const looks = styleNames(lib());
+    const previewLook = card => {
+      if (!editScene?.api) return;
+      const next = applyEdit(edits, card.commands[0]);
+      editScene.api.previewLook(materialSpecs(lib(), next, textureBase));
+    };
+    const applyLook = card => run({...card.commands[0], mode}, '.style-cards button');
+    const sliders = draft.sliders ?? {warmth:0, depth:0, era:null, shape:null};
+    const tuned = tune(lib(), edits, style, sliders, {all:mode === 'all'});
+    const clash = clashes(lib(), edits, style);
+    const range = (label, key, left, right) => el('label', {class:'tune-range'}, el('span', {}, label),
+      el('small', {}, left), el('input', {type:'range', min:'-1', max:'1', step:'1', value:String(sliders[key]), 'aria-label':label,
+        onchange:event => { draft.sliders = {...sliders, [key]:Number(event.target.value)}; rerender('.tune-range input[aria-label="' + label + '"]'); }}), el('small', {}, right));
+    const choice = (label, key, opts) => el('div', {class:'segmented tune-choice', role:'group', 'aria-label':label},
+      opts.map(([value, name]) => button(name, () => { draft.sliders = {...sliders, [key]:sliders[key] === value ? null : value}; rerender('.tune-choice button'); }, sliders[key] === value, 'seg-btn')));
+    const altTargets = [['wall:north', '牆面'], ['floor', '地板'], ['sofa', '沙發'], ['cabinet:door', '系統櫃門片']];
+    const now = effectiveMaterials(lib(), {...edits, style:{name:style, ...(edits.style?.look ? {look:edits.style.look} : {})}});
+    return stack(
+      el('div', {class:'style-head'}, el('strong', {}, style + (edits.style?.look ? '・' + edits.style.look : '')), el('small', {}, '符合度 ' + fit + '%（家具庫的適用風格）')),
+      el('div', {class:'segmented style-mode', role:'group', 'aria-label':'套用方式'},
+        [['untouched','只換沒改過的'], ['all','整間套用']].map(([key, name]) => button(name, () => { draft.styleMode = key; rerender('.style-mode button'); }, mode === key, 'seg-btn'))),
+      el('h3', {class:'tab-h'}, '推薦造型'),
+      el('div', {class:'style-cards'}, cards.map(card => el('div', {class:'style-card-v2'},
+        el('button', {type:'button', class:'style-card-main', 'aria-label':'套用造型：' + card.style + '・' + card.look,
+          onmouseenter:() => previewLook(card), onfocus:() => previewLook(card), onmouseleave:() => editScene?.api?.clearPreview('material'),
+          onclick:() => applyLook(card)},
+          el('span', {class:'style-swatches', 'aria-hidden':'true'}, card.colors.map(c => el('i', {style:'background:' + c}))),
+          el('strong', {}, card.style + '・' + card.look), el('small', {}, '符合 ' + card.fit + '%・' + card.why)),
+        el('span', {class:'style-feedback'},
+          button('喜歡', () => { draft.prefs = learn(window.HB_RECO, draft.prefs, lookItemsOf(card), true); draft.editMessage = '記下了：多推薦像「' + card.look + '」的。'; rerender('.style-cards button'); }, null, 'pill-btn'),
+          button('不要這個', () => { draft.prefs = learn(window.HB_RECO, draft.prefs, lookItemsOf(card), false); draft.editMessage = '記下了：少推薦像「' + card.look + '」的。'; rerender('.style-cards button'); }, null, 'pill-btn'))))),
+      el('h3', {class:'tab-h'}, '微調風格'),
+      range('色溫', 'warmth', '冷', '暖'), range('深淺', 'depth', '淺', '深'),
+      choice('年代', 'era', [['modern','現代'], ['retro','復古'], ['nature','自然']]),
+      choice('造型', 'shape', [['curve','圓弧'], ['straight','直線']]),
+      tuned.length
+        ? el('div', {class:'tune-result'}, el('small', {}, '會換 ' + tuned.length + ' 項：' + tuned.map(c => describeEdit(c, room).replace(/換成/, '→')).join('、')),
+            actions(
+              button('預覽調整', () => editScene?.api?.previewLook(materialSpecs(lib(), tuned.reduce((acc, c) => applyEdit(acc, c), edits), textureBase)), null, 'secondary'),
+              button('套用調整', () => {
+                const lines = tuned.map(c => runCommand(c).message.split(' ')[0]);
+                draft.editMessage = '已套用微調：' + lines.join('、');
+                showToast('已套用風格微調（' + tuned.length + ' 項）');
+                rerender('.tune-result button');
+              }, null, 'primary')))
+        : el('small', {}, '目前的配置已經最接近這個方向。'),
+      clash.length > 0 && el('div', {class:'clash-note', role:'note'}, clash.map(c => el('p', {}, c.message))),
+      el('h3', {class:'tab-h'}, '逐項建議'),
+      el('ul', {class:'rows alt-rows'}, altTargets.filter(([t]) => now[t]).map(([t, name]) => el('li', {},
+        el('span', {}, el('strong', {}, name), el('small', {}, material(lib(), now[t])?.name ?? '')),
+        el('span', {class:'alt-options'}, alternatives(lib(), edits, style, t, 3).map(alt =>
+          button(alt.name, () => run(t.startsWith('wall:') ? {...alt.command, target:'wall:all'} : alt.command, '.alt-rows button'), null, 'pill-btn alt-btn')))))),
+      el('label', {class:'style-select'}, '換整個風格',
+        el('select', {'aria-label':'換整個風格', onchange:event => run({op:'style', style:event.target.value, mode}, '.style-select select')},
+          looks.map(name => el('option', {value:name, selected:name === style}, name)))),
+      el('small', {}, '造型、材質與價格等級都是示意資料；手動改過的項目會被「只換沒改過的」保留。'));
+  }
+  function lookItemsOf(card) {
+    const lk = lib().LOOKS.find(entry => entry.style === card.style && entry.name === card.look);
+    return lk ? lib().lookItems(lk) : [];
+  }
+
+  function objectTab() {
+    const libItems = lib() ? libraryItems(lib(), libraryData?.items ?? {}) : [];
+    const filter = draft.libFilter ?? {category:'chair', text:'', style:null};
+    const shown = searchLibrary(libItems, filter).slice(0, 24);
+    const thumb = it => {
+      const css = it.model && libraryData ? thumbnailStyle(libraryData, it.model, 64) : null;
+      return el('span', {class:'lib-thumb', 'aria-hidden':'true', style:css ? Object.entries(css).map(([k, v]) => k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ':' + v).join(';') : 'background:' + (it.color ?? '#e8e1d5')});
+    };
+    const addFromLibrary = it => it.kind === 'furniture'
+      ? run({op:'add', item:it.id}, '.library-grid button')
+      : run({op:'material', target:it.target === 'wall:north' ? 'wall:all' : it.target, material:it.id}, '.library-grid button');
+    const roomList = [...items.filter(entry => !entry.finish), ...surfaces];
+    return stack(
+      el('details', {class:'add-drawer add-menu', ...(draft.addOpen ? {open:''} : {}),
+        ontoggle:event => { if (event.currentTarget.isConnected) draft.addOpen = event.currentTarget.open; }},
+        el('summary', {}, '＋ 加一樣東西'),
+        stack(
+          el('div', {class:'actions', style:'padding-top:6px'},
+            ...Object.entries(ADDABLE).map(([key, entry]) => button('＋ ' + entry.label, () => run({op:'add', item:key}, '.add-drawer summary'), null, 'pill-btn')),
+            ...items.filter(entry => entry.removed).map(entry => button('放回' + entry.label, () => run({op:'restore', target:entry.key}, '.add-drawer summary'), null, 'pill-btn')),
+            ...(!space ? ['entry', ...(prefSuggestions().includes('bed') ? ['bed'] : [])].filter(key => !draft.changes.includes(key))
+              .map(key => button('＋ ' + extraChanges[key].name + (key === 'bed' ? '（生活測驗）' : '') + '（' + extraChanges[key].detail + '・不在這個平面）', () => {
+                setChange(key, true);
+                draft.editMessage = '已加入' + extraChanges[key].name + '，報價與施工清單已更新。';
+                rerender('.edit-form input');
+              }, null, 'pill-btn')) : [])),
+          el('a', {href:href('own'), class:'text-link'}, '帶入自備家具（屋主自備）'),
+          el('small', {}, '加的東西會自動找放得下的位置（留 60 公分走道），平面、3D、施工圖和報價一起更新；款式與金額為示意。'))),
+      lib() && el('section', {class:'library', 'aria-label':'物件庫'},
+        el('h3', {class:'tab-h'}, '物件庫'),
+        el('input', {type:'search', 'aria-label':'搜尋物件庫', placeholder:'搜尋名稱或標籤，例如 黃銅', value:filter.text,
+          onchange:event => { draft.libFilter = {...filter, text:event.target.value}; rerender('.library input[type=search]'); }}),
+        el('div', {class:'pick-row', role:'group', 'aria-label':'物件分類'}, CATEGORIES.map(([key, name]) =>
+          button(name, () => { draft.libFilter = {...filter, category:key}; rerender('.library .pick-row button'); }, filter.category === key, 'pick-chip'))),
+        el('label', {class:'lib-style'}, '適用風格',
+          el('select', {'aria-label':'依風格篩選', onchange:event => { draft.libFilter = {...filter, style:event.target.value || null}; rerender('.lib-style select'); }},
+            el('option', {value:''}, '全部'), styleNames(lib()).map(name => el('option', {value:name, selected:filter.style === name}, name)))),
+        el('div', {class:'library-grid'}, shown.length ? shown.map(it => el('button', {type:'button', class:'lib-item', draggable:it.kind === 'furniture' ? 'true' : 'false',
+          'aria-label':(it.kind === 'furniture' ? '加入' : '套用') + it.name,
+          ondragstart:event => { event.dataTransfer.setData('text/x-library', it.id); draft.dragItem = it.id; },
+          onclick:() => addFromLibrary(it)},
+          thumb(it), el('strong', {}, it.name),
+          el('small', {}, (it.kind === 'furniture' ? Math.round(it.sx * 100) + '×' + Math.round(it.sz * 100) + (it.sizeKnown ? '' : '（約）') + '・' : '') + '$'.repeat(it.tier) + '・示意'),
+          el('small', {class:'lib-styles'}, it.styles.slice(0, 3).join('、'))))
+          : el('small', {}, '沒有符合的物件。'))),
+      el('section', {class:'room-list', 'aria-label':'房間裡有什麼'},
+        el('h3', {class:'tab-h'}, '房間裡有什麼'),
+        el('ul', {class:'rows room-items'}, roomList.map(entry => el('li', {},
+          el('button', {type:'button', class:'room-item-name', 'aria-pressed':String(entry.key === item.key),
+            onclick:() => { pick(entry.key); rerender('.edit-views button'); }}, entry.label + (entry.removed ? '（已拿掉）' : '')),
+          el('span', {class:'room-item-tools'},
+            !entry.surface && !entry.removed && button(edits.hidden.includes(entry.key) ? '顯示' : '隱藏',
+              () => run({op:'hide', target:entry.key, hidden:!edits.hidden.includes(entry.key)}, '.room-items button'), null, 'pill-btn'),
+            !entry.removed && button(edits.locked.includes(entry.key) ? '解鎖' : '鎖定',
+              () => run({op:'lock', target:entry.key, locked:!edits.locked.includes(entry.key)}, '.room-items button'), null, 'pill-btn'))))),
+        el('small', {}, '鎖定的物件不能被拖動、改材質或拿掉，AI 也不能改；隱藏只影響畫面，報價與施工圖照算。')),
+      el('details', {class:'licences'}, el('summary', {}, '素材來源與授權'),
+        el('p', {}, '3D 模型與材質大多來自 Poly Haven（CC0）。以下兩件為 CC BY 4.0，需標示作者：'),
+        el('ul', {}, LICENCES.map(l => el('li', {}, el('a', {href:l.url, target:'_blank', rel:'noopener'}, l.title), '（', l.file, '）— ', l.author, '・', l.licence, '・', l.changes))),
+        el('small', {}, '完整清單見 style-studio/prototype/models/CREDITS.md。')));
+  }
+
+  function selectedTab() {
+    if (item.surface) {
+      const options = surfaceOptions(lib(), item.key);
+      const now = effectiveMaterials(lib(), {...edits, style:{name:style}})[item.key];
+      return stack(el('h3', {class:'tab-h'}, item.label + (locked ? '（已鎖定）' : '')),
+        locked ? actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary'))
+          : el('div', {class:'swatch-grid', role:'group', 'aria-label':item.label + '的材質'}, options.map(option => el('button', {
+              type:'button', class:'swatch-btn', 'aria-pressed':String(now === option.id),
+              onmouseenter:() => editScene?.api?.previewMaterial(item.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})}),
+              onmouseleave:() => editScene?.api?.clearPreview('material'),
+              onclick:() => run({op:'material', target:item.key, material:option.id}, '.swatch-grid [aria-pressed="true"]'),
+            }, el('span', {class:'swatch-dot', style:'background:' + option.color}),
+            el('span', {style:'display:flex;flex-direction:column;line-height:1.3'}, el('strong', {}, option.name), el('small', {}, '$'.repeat(option.tier) + '・示意'))))),
+        item.key.startsWith('wall:') && !locked && actions(button('這面材質套到每一面牆', () => run({op:'material', target:'wall:all', material:now}, '.tab-body button'), null, 'secondary')),
+        lib() && alternatives(lib(), edits, style, item.key, 3).length > 0 && el('small', {}, '符合「' + style + '」的建議：' + alternatives(lib(), edits, style, item.key, 3).map(a => a.name).join('、')));
+    }
+    const tabs = [
+      item.variants.length > 1 && '換一款', item.materials.length > 0 && '換材質', '位置', (item.removable || removed) && '拿掉',
+    ].filter(Boolean);
+    if (!tabs.includes(draft.editTab)) draft.editTab = tabs[0];
+    const verdictFor = cmd => validateEdit(room, cmd);
+    const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價・示意';
+    const variantCards = el('div', {class:'option-cards', role:'group', 'aria-label':item.label + '的款式'},
+      item.variants.map((variant, index) => {
+        const verdict = legacy || index === variantNow ? {ok:true} : verdictFor({op:'swap', target:item.key, variant:index});
+        return el('button', {
+          type:'button', class:'option-card', 'aria-pressed':String(!removed && variantNow === index), ...(verdict.ok ? {} : {disabled:''}),
+          onclick:() => run({op:'swap', target:item.key, variant:index}, '.option-cards [aria-pressed="true"]'),
+        },
+        legacy && el('span', {class:'furniture-thumb ' + item.key}, el('img', {src:variantPhoto(item.key, index), alt:''})),
+        el('strong', {}, legacy ? item.materials[index].name : variant.name),
+        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
+          : verdict.ok ? deltaText(variant.delta, index === variantNow) : verdict.reason));
+      }),
+      !item.fixed && el('a', {href:href('own'), class:'own-card'},
+        el('span', {class:'own-icon', 'aria-hidden':'true'}, IC.upload()),
+        el('strong', {}, '放你自己的'),
+        el('small', {}, '照片、連結或手繪')));
+    const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
+    const swatches = el('div', {class:'swatch-grid', role:'group', 'aria-label':item.label + '的材質'},
+      [...item.materials.map(m => ({...m, legacyIndex:item.materials.indexOf(m)})), ...libSwatches].map(m => el('button', {
+        type:'button', class:'swatch-btn', 'aria-pressed':String(!removed && materialNow === m.id),
+        onclick:() => run({op:'material', target:item.key, material:m.id}, '.swatch-grid [aria-pressed="true"]'),
+      }, el('span', {class:'swatch-dot', style:'background:' + (m.color ?? m.look?.wall ?? m.look?.floor ?? m.look?.cabinet ?? '#e8e1d5')}),
+      el('span', {style:'display:flex;flex-direction:column;line-height:1.3'},
+        el('strong', {}, m.name),
+        el('small', {}, legacy && m.legacyIndex != null && m.legacyIndex >= 0 ? (m.legacyIndex === baseVariant(item.key) ? '原本的' : (m.legacyIndex ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
+          : m.tier ? '$'.repeat(m.tier) + '・示意' : deltaText(m.delta, materialNow === m.id))))));
+    const piece = item.piece;
+    const nudge = (label, dx, dz) => el('button', {type:'button', class:'nudge-btn', 'aria-label':label,
+      onclick:() => run({op:'move', target:item.key, x:piece.x + dx, z:piece.z + dz}, '.nudge-btn[aria-label="' + label + '"]')},
+      {往左移:'←', 往右移:'→', 往窗邊移:'↑', 往門口方向移:'↓'}[label.split(' ')[0]]);
+    const positionTab = item.fixed
+      ? el('p', {class:'muted'}, item.label + '是固定設備：移動涉及給排水，需專業評估。可以換款或換材質。')
+      : !item.movable ? el('p', {class:'muted'}, item.label + '跟著其他家具擺，可以拿掉或換款。')
+      : !piece ? el('p', {class:'muted'}, item.label + '已拿掉，放回來才能移動。')
+      : stack(
+          el('div', {class:'nudge-pad', role:'group', 'aria-label':'移動' + item.label},
+            nudge('往窗邊移 5 公分', 0, -.05), nudge('往左移 5 公分', -.05, 0), nudge('往右移 5 公分', .05, 0), nudge('往門口方向移 5 公分', 0, .05)),
+          actions(
+            button('旋轉 90°', () => run({op:'rotate', target:item.key, ry:(piece.turn ?? 0) + Math.PI / 2}, '.tab-body button'), null, 'secondary'),
+            (edits.positions[item.key] || edits.rotations[item.key]) && button('還原這件的位置', () => {
+              const message = commit(space, '還原' + item.label + '的位置', 'user', () => {
+                const next = cloneEdits(edits);
+                delete next.positions[item.key];
+                delete next.rotations[item.key];
+                (living ? draft : space).edits = next;
+              });
+              draft.editMessage = '已還原' + item.label + '的位置。 ' + message;
+              rerender('.tab-body button');
+            }, null, 'secondary')),
+          el('small', {}, '在 3D 拖動或用旋轉環轉（每 15° 一格，Shift 自由）；鍵盤：方向鍵移動 5 公分、R 轉 90°、Delete 拿掉、Shift+F10 開選單。'));
+    const removeTab = stack(
+      el('p', {class:'muted'}, removed ? item.label + '已拿掉，平面、3D、施工圖和報價都已扣掉這一件。' : '拿掉後平面、3D、施工圖和報價會一起更新。'),
+      actions(button(removed ? '放回' + item.label : '拿掉' + item.label,
+        () => run({op:removed ? 'restore' : 'remove', target:item.key}, '.tab-body button'))));
+    const body = locked
+      ? stack(el('p', {class:'muted'}, item.label + '已鎖定：不能拖動、改材質或拿掉，AI 也不能改。'),
+          actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary')))
+      : {換一款:variantCards, 換材質:swatches, 位置:positionTab, 拿掉:removeTab}[draft.editTab];
+    return stack(
+      el('h3', {class:'tab-h'}, item.label + (hidden ? '（隱藏中）' : '')),
+      !locked && el('div', {class:'segmented edit-tabs', role:'group', 'aria-label':'怎麼改'},
+        tabs.map(tab => button(tab, refresh(() => { draft.editTab = tab; }), draft.editTab === tab, 'seg-btn'))),
+      el('div', {class:'tab-body'}, body));
+  }
+
+  function historyPanel() {
+    const rows = editedRows(space, room, edits, range);
+    return el('div', {class:'stack', style:'gap:6px'},
       el('h2', {style:'font-size:13px'}, '你改過的 ', el('small', {}, '第 ' + draft.layoutVersion + ' 版')),
       rows.length
         ? el('ul', {class:'rows edited-rows'}, rows.map(row => el('li', {},
@@ -1758,13 +2092,38 @@ function editPage() {
               draft.editMessage = '已復原「' + row.name + '」。 ' + message;
               rerender('.edit-form input');
             }}, '復原'))))
-        : el('small', {}, '還沒改過。在平面上點家具，或從上面選。'),
-      history),
-    el('div', {class:'check-links'},
-      el('a', {href:href('compliance'), class:'check-pill-link', 'aria-label':compLabel},
-        IC.shield(), el('span', {}, '法規'), el('span', {class:'chk-val'}, compLabel.replace(/^法規\s*/, ''))),
-      el('a', {href:href('feng'), class:'check-pill-link', 'aria-label':fengLabel},
-        IC.compass(), el('span', {}, '風水'), el('span', {class:'chk-val'}, fengLabel.replace(/^風水\s*/, '')))),
+        : el('small', {}, '還沒改過。在 3D 點家具，或從上面選。'),
+      history.length > 0 && el('details', {class:'history-log'}, el('summary', {}, '修改紀錄（' + history.length + ' 步）'),
+        el('ol', {class:'rows'}, history.map((entry, index) => el('li', {},
+          el('span', {}, el('small', {class:'who ' + (entry.source === 'ai' ? 'ai' : 'you')}, entry.source === 'ai' ? 'AI' : '你'), ' ', entry.label),
+          index < history.length - 1 && button('跳回這一步', () => { draft.editMessage = jumpTo(index); rerender('.history-log summary'); }, null, 'pill-btn'))))));
+  }
+
+  function checkTab() {
+    const modules = Object.entries(MODULES);
+    return stack(
+      el('div', {class:'module-toggles', role:'group', 'aria-label':'評估模組'},
+        modules.map(([key, name]) => el('label', {}, el('input', {type:'checkbox', ...(key !== 'fengshui' || draft.fengOn ? {checked:''} : {}), ...(key === 'fengshui' ? {} : {disabled:''}),
+          onchange:() => { if (key === 'fengshui') { draft.fengOn = !draft.fengOn; rerender('.module-toggles input'); } }}), name))),
+      el('ul', {class:'finding-cards'}, findings.map(f => el('li', {class:'finding-card sev-' + f.severity, id:'finding-' + f.id, ...(draft.focusFinding === f.id ? {'data-focus':'true'} : {})},
+        el('span', {class:'pill ' + (f.severity === '沒問題' ? 'green' : f.severity === '要處理' ? 'red' : 'linen')}, MODULES[f.module] + '・' + f.severity),
+        el('strong', {}, f.message), f.detail && el('small', {}, f.detail), el('small', {}, '來源：' + f.source),
+        f.suggestions.length > 0 && button('預覽建議', () => {
+          const plan = {text:f.message, explanation:'檢查建議：先看預覽，按「套用」才會改。', unknown:[], provider:'mock',
+            items:f.suggestions.map(cmd => { const v = validateEdit(room, cmd); return {cmd, label:describeEdit(cmd, room), ok:v.ok, reason:v.reason, warnings:v.warnings, pick:v.ok}; })};
+          draft.aiPlan = plan;
+          draft.aiOpen = true;
+          rerender('.ai-preview button.primary');
+        }, null, 'pill-btn')))),
+      el('small', {}, '預算為示意估價；法規是提醒、不是合格判定；風水為規則示例，不代表專業判斷。'));
+  }
+
+  const body = [
+    picks,
+    tabBar,
+    el('div', {class:'panel-tab-body', role:'tabpanel', 'aria-label':draft.panelTab}, content),
+    draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
+    historyPanel(),
   ];
   if (!space) return workspaceGrid(stage, workPanel({
     page:'edit', extraClass:'edit-panel', eyebrowText:'03 編輯你的家・' + activeRoomName(), titleText:item.label, body,
@@ -1780,6 +2139,19 @@ function editPage() {
       room3DLink('看更新後的 3D', 'text-link')),
     link('改好了，出施工圖', 'drawings', 'button primary'),
   ]);
+}
+
+/** The AI, docked bottom-right of the stage: a button that opens the one-sentence box and its preview. */
+function aiDock(style) {
+  const open = draft.aiOpen || Boolean(draft.aiPlan);
+  const toggle = el('button', {type:'button', class:'ai-fab', 'aria-expanded':String(open), onclick:refresh(() => { draft.aiOpen = !open; if (open) draft.aiPlan = null; })},
+    open ? '收起 AI' : '問 AI');
+  if (!open) return el('div', {class:'ai-dock'}, toggle);
+  const hints = ['再溫暖一點', '改成日式但保留沙發', '客廳換成侘寂風', '左牆換清水模', '沙發轉 45 度'];
+  return el('div', {class:'ai-dock open'}, toggle,
+    el('div', {class:'ai-dock-panel'}, aiPanel(),
+      !draft.aiPlan && el('div', {class:'ai-hints'}, el('small', {}, '可以這樣說（目前風格：' + style + '）'),
+        hints.map(text => button(text, async () => { await askAi(text); render(false); screen.querySelector('.ai-preview button.primary, .ai-preview button')?.focus({preventScroll:true}); }, null, 'pill-btn')))));
 }
 
 /** 「你改過的」: one row per difference from the system layout, each with its own undo. */
@@ -1823,7 +2195,7 @@ function editedRows(space, room, edits, range) {
     if (material) list.push({name:FINISHES[key]?.label ?? name(key), detail:'換成' + material.name, cost:material.delta ? '＋' + range(material.delta) + '・示意' : '依工項重算', undo:write(next => { delete next.materials[key]; })});
   }
   for (const piece of edits.added) {
-    list.push({name:piece.label, detail:'加的（示意）', cost:'＋' + range(ADDABLE[piece.item].delta), undo:write(next => { next.added = next.added.filter(entry => entry.id !== piece.id); })});
+    list.push({name:piece.label, detail:String(piece.item).startsWith('lib:') ? '物件庫・示意' : '加的（示意）', cost:'＋' + range(addedCost(piece)[1]), undo:write(next => { next.added = next.added.filter(entry => entry.id !== piece.id); })});
   }
   for (const piece of edits.own) {
     list.push({name:'你自己的家具', detail:piece.w + ' × ' + piece.d + ' × ' + piece.h + ' 公分・屋主自備' + (piece.sketch ? '・附手繪' : ''),

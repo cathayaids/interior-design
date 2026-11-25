@@ -79,6 +79,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     name, mimeType:name.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream', buffer:Buffer.from('demo'),
   });
   const rowsChanged = () => main.locator('.edited-rows li').count();
+  // Phase 2 layout: the panel has tabs, 加一樣 lives in 「物件」, the AI sits behind a corner button.
+  const panelTab = name => main.getByRole('tab', {name, exact:true}).click();
+  const openAdd = async () => {
+    await panelTab('物件');
+    if (!(await main.locator('.add-menu').evaluate(node => node.open))) await main.locator('.add-menu summary').click();
+  };
+  const askBox = async () => {
+    const box = main.getByLabel('或說一句話');
+    if (!(await box.isVisible())) await button('問 AI').click();
+    return box;
+  };
 
   await step('01 入口', async () => {
     await page.goto(base);
@@ -942,12 +953,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('換材質').click();
     await main.locator('.swatch-btn').nth(1).click();
     await button('復原：沙發').click();
-    await main.getByLabel('或說一句話').fill('單椅換磚紅');
+    await (await askBox()).fill('單椅換磚紅');
     await button('套用這句話').click();
     await main.getByText('AI 示意模式（本機規則，不呼叫付費模型）').waitFor();
     await button('套用選取的修改').click();
     assert.equal(await rowsChanged(), 0);
-    await main.locator('.add-menu summary').click();
+    await openAdd();
     await button('＋ 立燈').click();
     assert.equal(await rowsChanged(), 1);
     await main.getByText(/加一個立燈。.*報價 ＋/).waitFor();
@@ -959,6 +970,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('10b 放你自己的家具（寬深高檢查）', async () => {
+    await panelTab('選中');
     await button('換一款').click();
     await link(/^放你自己的/).click();
     await title('放你自己的家具');
@@ -1078,9 +1090,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await button(/^示意團隊 C/).isDisabled(), true);
     const id = new URL(page.url()).hash.split('project=')[1];
     await page.goto(base + '#edit?project=' + id);
-    if (!(await main.locator('.add-drawer').evaluate(node => node.open))) {
-      await (mobile ? main.locator('.add-drawer summary') : main.locator('.edit-stage-add')).click();
-    }
+    await openAdd();
     await button('＋ 邊几').click();
     await page.goto(base + '#sent?project=' + id);
     assert.equal(await main.locator('.stage-quote').textContent(), sentQuote);
@@ -1120,7 +1130,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(Number(await piece.getAttribute('data-z')) > original);
     await piece.press('ArrowDown');
     const afterKeyboard = Number(await piece.getAttribute('data-z'));
-    await main.getByLabel('或說一句話').fill('沙發往窗邊移 15 公分');
+    await (await askBox()).fill('沙發往窗邊移 15 公分');
     await button('套用這句話').click();
     await button('套用選取的修改').click();
     assert.ok(Math.abs(Number(await piece.getAttribute('data-z')) - afterKeyboard + .15) < .001);
@@ -1182,7 +1192,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.edit-message').filter({hasText:/床轉到 180°|放不下：走道不足/}).waitFor();
     while (await button('復原上一步').isEnabled()) await button('復原上一步').click();
     // AI 提議的修改也要過走道與重疊檢查；不通過的列出原因
-    await main.getByLabel('或說一句話').fill('床放中間，然後幫我變魔術');
+    await (await askBox()).fill('床放中間，然後幫我變魔術');
     await button('套用這句話').click();
     await main.locator('.ai-blocked').filter({hasText:/不能套用：(放不下：走道不足|這個位置會和)/}).waitFor();
     await main.locator('.ai-unknown').getByText(/幫我變魔術/).waitFor();
@@ -1206,7 +1216,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('拿掉').click();
     await button('拿掉地毯').click();
     await main.locator('.edit-message').filter({hasText:/少了「防焰地毯」/}).waitFor();
-    await main.locator('.add-menu summary').click();
+    await openAdd();
     await button('＋ 高書櫃').click();
     await main.locator('.edit-message').filter({hasText:/法規多了「撒水頭淨空（高家具）」/}).waitFor();
     await page.goto(base + '#compliance?project=' + project);
@@ -1215,7 +1225,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // 自備家具進幾何：平面看得到、施工圖標「屋主自備」、報價不計
     await page.goto(base + '#edit?project=' + project);
     const quoteBeforeOwn = await quote.textContent();
-    if (!(await main.locator('.add-menu').evaluate(node => node.open))) await main.locator('.add-menu summary').click();
+    await openAdd();
     await link('帶入自備家具（屋主自備）').click();
     await title('放你自己的家具');
     await button('放進我家').click();
@@ -1266,7 +1276,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('group', {name:'家具'}).getByRole('button', {name:'流理台', exact:true}).click();
     await button('位置').click();
     await main.getByText(/移動涉及給排水，需專業評估/).waitFor();
-    await main.getByLabel('或說一句話').fill('流理台往右移 30 公分');
+    await (await askBox()).fill('流理台往右移 30 公分');
     await button('套用這句話').click();
     await main.locator('.ai-blocked').filter({hasText:/給排水/}).waitFor();
     await button('取消').click();
