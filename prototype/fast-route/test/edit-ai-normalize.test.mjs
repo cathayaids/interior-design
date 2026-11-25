@@ -45,47 +45,51 @@ test('relative moves (cm), place words and degrees become positions and angles',
   assert.equal(normalizeModelPlan({ commands: [{ op: 'move', target: 'sofa', dz: -0.5 }], unknown: [] }, living).commands[0].z, Math.round((s.z - 0.5) * 1000) / 1000, 'metres are recognised');
 });
 
-test('hybrid: whole sentence to the model with the rules\' reading; the model wins and conflicts are shown', async () => {
+test('hybrid (small-model profile): whole sentence to the model with the rules\' reading; the model wins and conflicts are shown', async () => {
   const asked = [];
   const model = (reply) => async (_url, init) => { asked.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ ...reply, provider: 'ollama:qwen2.5-coder:7b' }) }; };
   // PO's case: the rules now read 「左邊的牆」 as the left wall themselves; the model agrees.
-  const po = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'material', target: 'wall:west', material: '灰綠' }], explanation: '左牆換灰綠', unknown: [] }) });
+  const po = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [{ op: 'material', target: 'wall:west', material: '灰綠' }], explanation: '左牆換灰綠', unknown: [] }) });
   assert.equal(asked[0].text, '左邊的牆換成灰綠色', 'the whole sentence');
   assert.deepEqual(asked[0].handled, ['左牆換成灰綠'], 'with what the rules made of it');
   assert.deepEqual(po.commands.map((c) => [c.target, c.material, c.via]), [['wall:west', 'wall/灰綠', 'both']]);
   assert.deepEqual(po.conflicts, []);
   // The wall the sentence names beats the model's wall.
-  const wrongWall = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'material', target: 'wall:north', material: '灰綠' }], explanation: '換灰綠', unknown: [] }) });
+  const wrongWall = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [{ op: 'material', target: 'wall:north', material: '灰綠' }], explanation: '換灰綠', unknown: [] }) });
   assert.deepEqual(wrongWall.commands.map((c) => c.target), ['wall:west']);
-  // The model's different reading of the same request wins (its coordinates are used).
+  // Standard profile: the model's different reading of the same request wins (its coordinates are used);
+  // small profile: a move the rules read from explicit place words wins.
   const rules = mockPlan('單椅放到右邊角落', living).commands[0];
-  const corner = await planEdits('單椅放到右邊角落', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'move', target: 'chair', x: 1.9, z: 1.5 }], explanation: '單椅往右', unknown: [] }) });
+  const reply = { commands: [{ op: 'move', target: 'chair', x: 1.9, z: 1.5 }], explanation: '單椅往右', unknown: [] };
+  const corner = await planEdits('單椅放到右邊角落', living, { provider: 'hybrid', fetchImpl: model(reply) });
   assert.deepEqual(corner.commands.map((c) => [c.op, c.target, c.x, c.z]), [['move', 'chair', 1.9, 1.5]]);
   assert.notDeepEqual([rules.x, rules.z], [1.9, 1.5]);
+  const cornerSmall = await planEdits('單椅放到右邊角落', living, { provider: 'hybrid', profile: 'small', fetchImpl: model(reply) });
+  assert.deepEqual(cornerSmall.commands.map((c) => [c.x, c.z]), [[rules.x, rules.z]]);
   // A part the rules did not understand: whole sentence too; agreeing commands are marked 'both'.
-  const mixed = await planEdits('拿掉地毯，幫我把左邊那面牆弄成淺藍', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'remove', target: 'rug' }, { op: 'material', target: 'wall:west', color: '淺藍' }], explanation: '好', unknown: [] }) });
+  const mixed = await planEdits('拿掉地毯，幫我把左邊那面牆弄成淺藍', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [{ op: 'remove', target: 'rug' }, { op: 'material', target: 'wall:west', color: '淺藍' }], explanation: '好', unknown: [] }) });
   assert.equal(asked.at(-1).text, '拿掉地毯，幫我把左邊那面牆弄成淺藍');
   assert.deepEqual(mixed.commands.map((c) => [c.op, c.via]), [['remove', 'both'], ['material', 'both']], 'the rules now read the left wall too');
   // The model only offers candidates and the rules picked one of them: the rules' pick is used.
-  const pick = await planEdits('改成日式但保留沙發', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'style', style: '日式', mode: 'untouched' }], explanation: '改日式', unknown: [] }) });
+  const pick = await planEdits('改成日式但保留沙發', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [{ op: 'style', style: '日式', mode: 'untouched' }], explanation: '改日式', unknown: [] }) });
   assert.ok(pick.commands.some((c) => c.op === 'style' && c.style === '無印日式' && c.mode === 'untouched' && c.via === 'rule'));
   assert.equal(pick.choices.length, 0);
   // No defer words and nothing unknown: no model call. The fast flag reaches the server.
   const before = asked.length;
-  const rulesOnly = await planEdits('拿掉地毯', living, { provider: 'hybrid', fetchImpl: model({ commands: [], unknown: [] }) });
+  const rulesOnly = await planEdits('拿掉地毯', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [], unknown: [] }) });
   assert.equal(asked.length, before);
   assert.equal(rulesOnly.commands[0].via, 'rule');
-  await planEdits('把手換黃銅', living, { provider: 'hybrid', fast: true, fetchImpl: model({ commands: [{ op: 'material', target: 'cabinet:handle', material: '黃銅把手' }], unknown: [] }) });
+  await planEdits('把手換黃銅', living, { provider: 'hybrid', profile: 'small', fast: true, fetchImpl: model({ commands: [{ op: 'material', target: 'cabinet:handle', material: '黃銅把手' }], unknown: [] }) });
   assert.equal(asked.at(-1).fast, true);
   // A silent model (nothing, no reason) does not override the rules; an explicit refusal does.
-  const silent = await planEdits('改成日式但保留沙發', living, { provider: 'hybrid', fetchImpl: model({ commands: [], explanation: '', unknown: [] }) });
+  const silent = await planEdits('改成日式但保留沙發', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [], explanation: '', unknown: [] }) });
   assert.ok(silent.commands.some((c) => c.op === 'style' && c.via === 'rule'));
-  const refuse = await planEdits('改成日式但保留沙發', living, { provider: 'hybrid', fetchImpl: model({ commands: [], explanation: '', unknown: [{ text: '改成日式但保留沙發', reason: '不確定是哪一種日式' }] }) });
+  const refuse = await planEdits('改成日式但保留沙發', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [], explanation: '', unknown: [{ text: '改成日式但保留沙發', reason: '不確定是哪一種日式' }] }) });
   assert.equal(refuse.commands.length, 0);
   // Two moves of the same piece: keep the one that agrees with the rules.
-  const twice = await planEdits('單椅放到右邊角落', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'move', target: 'chair', place: '右邊' }, { op: 'move', target: 'chair', dz: 50 }], unknown: [] }) });
+  const twice = await planEdits('單椅放到右邊角落', living, { provider: 'hybrid', profile: 'small', fetchImpl: model({ commands: [{ op: 'move', target: 'chair', place: '右邊' }, { op: 'move', target: 'chair', dz: 50 }], unknown: [] }) });
   assert.equal(twice.commands.filter((c) => c.target === 'chair').length, 1);
-  const down = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', fetchImpl: async () => ({ ok: false, status: 504, json: async () => ({ error: 'timeout' }) }) });
+  const down = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', profile: 'small', fetchImpl: async () => ({ ok: false, status: 504, json: async () => ({ error: 'timeout' }) }) });
   assert.equal(down.fallback, 'timeout');
   assert.equal(down.commands[0].via, 'rule', 'the rules answer when the model cannot');
 });
