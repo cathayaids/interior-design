@@ -1,0 +1,520 @@
+{
+ "cell": 160,
+ "cols": 8,
+ "rows": 8,
+ "atlas": "library-thumbs.webp",
+ "items": {
+  "glam": {
+   "sx": 2.19,
+   "sy": 0.79,
+   "sz": 1.02,
+   "slot": "sofa",
+   "file": "sofa.glb",
+   "cell": 0
+  },
+  "sofa02": {
+   "sx": 1.81,
+   "sy": 0.71,
+   "sz": 0.82,
+   "slot": "sofa",
+   "file": "sofa-02.glb",
+   "cell": 1
+  },
+  "sofa01": {
+   "sx": 1.57,
+   "sy": 0.8,
+   "sz": 0.66,
+   "slot": "sofa",
+   "file": "sofa-01.glb",
+   "cell": 2
+  },
+  "sheenSofa": {
+   "sx": 2.73,
+   "sy": 1.12,
+   "sz": 0.92,
+   "slot": "sofa",
+   "file": "sheen-wood-leather-sofa.glb",
+   "cell": 3
+  },
+  "globe": {
+   "sx": 0.43,
+   "sy": 0.95,
+   "sz": 0.43,
+   "slot": "lamp",
+   "file": "ceiling-lamp.glb",
+   "cell": 4
+  },
+  "chandelier01": {
+   "sx": 0.75,
+   "sy": 0.8,
+   "sz": 0.82,
+   "slot": "lamp",
+   "file": "chandelier-01.glb",
+   "cell": 5
+  },
+  "chandelier02": {
+   "sx": 0.68,
+   "sy": 0.85,
+   "sz": 0.62,
+   "slot": "lamp",
+   "file": "chandelier-02.glb",
+   "cell": 6
+  },
+  "industrialLamp": {
+   "sx": 0.55,
+   "sy": 1.36,
+   "sz": 0.55,
+   "slot": "lamp",
+   "file": "hanging-industrial-lamp.glb",
+   "cell": 7
+  },
+  "lantern": {
+   "sx": 0.56,
+   "sy": 0.85,
+   "sz": 0.56,
+   "slot": "lamp",
+   "file": "lantern-chandelier-01.glb",
+   "cell": 8
+  },
+  "coffee": {
+   "sx": 1.2,
+   "sy": 0.39,
+   "sz": 0.6,
+   "slot": "table",
+   "file": "coffee-table.glb",
+   "cell": 9
+  },
+  "roundTable": {
+   "sx": 1,
+   "sy": 0.38,
+   "sz": 1,
+   "slot": "table",
+   "file": "coffee-table-round-01.glb",
+   "cell": 10
+  },
+  "woodTable": {
+   "sx": 0.92,
+   "sy": 0.53,
+   "sz": 0.44,
+   "slot": "table",
+   "file": "small-wooden-table-01.glb",
+   "cell": 11
+  },
+  "gothicTable": {
+   "sx": 1.1,
+   "sy": 0.43,
+   "sz": 1.1,
+   "slot": "table",
+   "file": "gothic-coffee-table.glb",
+   "cell": 12
+  },
+  "ironTable": {
+   "sx": 0.61,
+   "sy": 0.5,
+   "sz": 0.59,
+   "slot": "table",
+   "file": "industrial-coffee-table.glb",
+   "cell": 13
+  },
+  "teaTable": {
+   "sx": 0.84,
+   "sy": 0.5,
+   "sz": 0.84,
+   "slot": "table",
+   "file": "chinese-tea-table.glb",
+   "cell": 14
+  },
+  "succulent": {
+   "sx": 0.27,
+   "sy": 0.43,
+   "sz": 0.3,
+   "slot": "plant",
+   "file": "plant.glb",
+   "cell": 15
+  },
+  "bigPlant": {
+   "sx": 0.59,
+   "sy": 1.35,
+   "sz": 0.63,
+   "slot": "plant",
+   "file": "potted-plant-01.glb",
+   "cell": 16
+  },
+  "potPlant": {
+   "sx": 0.7,
+   "sy": 0.84,
+   "sz": 0.66,
+   "slot": "plant",
+   "file": "potted-plant-02.glb",
+   "cell": 17
+  },
+  "sheenChair": {
+   "sx": 0.83,
+   "sy": 0.69,
+   "sz": 0.57,
+   "slot": "chair",
+   "file": "sheen-chair.glb",
+   "cell": 18
+  },
+  "woodSofa": {
+   "sx": 2.45,
+   "sy": 1.28,
+   "sz": 0.79,
+   "slot": "sofa",
+   "file": "wood-sofa.glb",
+   "cell": 19
+  },
+  "chineseSofa": {
+   "sx": 2.29,
+   "sy": 0.86,
+   "sz": 0.97,
+   "slot": "sofa",
+   "file": "chinese-sofa.glb",
+   "cell": 20
+  },
+  "dayBed": {
+   "sx": 1.97,
+   "sy": 1.13,
+   "sz": 0.85,
+   "slot": "sofa",
+   "file": "day-bed.glb",
+   "cell": 21
+  },
+  "woodBench": {
+   "sx": 1.16,
+   "sy": 0.89,
+   "sz": 0.5,
+   "slot": "sofa",
+   "file": "wooden-bench.glb",
+   "cell": 22
+  },
+  "ottoman": {
+   "sx": 0.88,
+   "sy": 0.62,
+   "sz": 0.62,
+   "slot": "chair",
+   "file": "ottoman.glb",
+   "cell": 23
+  },
+  "dispShelf": {
+   "sx": 1.08,
+   "sy": 1.56,
+   "sz": 0.37,
+   "slot": "side",
+   "file": "display-shelves.glb",
+   "cell": 24
+  },
+  "lightShelf": {
+   "sx": 0.51,
+   "sy": 1.13,
+   "sz": 0.37,
+   "slot": "side",
+   "file": "light-shelves.glb",
+   "cell": 25
+  },
+  "drawer": {
+   "sx": 1.15,
+   "sy": 0.73,
+   "sz": 0.68,
+   "slot": "side",
+   "file": "vintage-drawer.glb",
+   "cell": 26
+  },
+  "steelShelf": {
+   "sx": 1.4,
+   "sy": 1.38,
+   "sz": 0.43,
+   "slot": "side",
+   "file": "steel-shelves.glb",
+   "cell": 27
+  },
+  "paintCab": {
+   "sx": 1.19,
+   "sy": 1.18,
+   "sz": 0.62,
+   "slot": "side",
+   "file": "painted-cabinet.glb",
+   "cell": 28
+  },
+  "screenCn": {
+   "sx": 1.29,
+   "sy": 1.6,
+   "sz": 0.38,
+   "slot": "screen",
+   "file": "screen-panels.glb",
+   "cell": 29
+  },
+  "vaseOld": {
+   "sx": 0.26,
+   "sy": 0.44,
+   "sz": 0.26,
+   "slot": "accent",
+   "file": "vase-antique.glb",
+   "cell": 30
+  },
+  "vaseJp": {
+   "sx": 0.11,
+   "sy": 0.41,
+   "sz": 0.11,
+   "slot": "accent",
+   "file": "vase-ceramic.glb",
+   "cell": 31
+  },
+  "vaseBrass": {
+   "sx": 0.21,
+   "sy": 0.53,
+   "sz": 0.21,
+   "slot": "accent",
+   "file": "vase-brass.glb",
+   "cell": 32
+  },
+  "frenchChair": {
+   "sx": 0.85,
+   "sy": 1.07,
+   "sz": 0.77,
+   "slot": "chair",
+   "file": "armchair-01.glb",
+   "cell": 33
+  },
+  "loungeChair": {
+   "sx": 1.01,
+   "sy": 1.17,
+   "sz": 1.19,
+   "slot": "chair",
+   "file": "mid-century-lounge-chair.glb",
+   "cell": 34
+  },
+  "leatherChair": {
+   "sx": 0.82,
+   "sy": 1.02,
+   "sz": 0.99,
+   "slot": "chair",
+   "file": "modern-arm-chair-01.glb",
+   "cell": 35
+  },
+  "cnChair": {
+   "sx": 0.53,
+   "sy": 1,
+   "sz": 0.5,
+   "slot": "chair",
+   "file": "chinese-armchair.glb",
+   "cell": 36
+  },
+  "rockChair": {
+   "sx": 0.71,
+   "sy": 0.99,
+   "sz": 0.83,
+   "slot": "chair",
+   "file": "rocking-chair.glb",
+   "cell": 37
+  },
+  "greenChair": {
+   "sx": 0.6,
+   "sy": 0.95,
+   "sz": 0.6,
+   "slot": "chair",
+   "file": "green-chair.glb",
+   "cell": 38
+  },
+  "roundWoodTable": {
+   "sx": 1,
+   "sy": 0.31,
+   "sz": 1,
+   "slot": "table",
+   "file": "coffee-table-02.glb",
+   "cell": 39
+  },
+  "classicTable": {
+   "sx": 1.2,
+   "sy": 0.41,
+   "sz": 0.76,
+   "slot": "table",
+   "file": "coffee-table-classic.glb",
+   "cell": 40
+  },
+  "cnCabinet": {
+   "sx": 0.88,
+   "sy": 2,
+   "sz": 0.38,
+   "slot": "side",
+   "file": "chinese-cabinet.glb",
+   "cell": 41
+  },
+  "tallCab": {
+   "sx": 0.74,
+   "sy": 1.9,
+   "sz": 0.53,
+   "slot": "side",
+   "file": "painted-cabinet-02.glb",
+   "cell": 42
+  },
+  "wornShelf": {
+   "sx": 1.33,
+   "sy": 2,
+   "sz": 0.56,
+   "slot": "side",
+   "file": "worn-bookshelf.glb",
+   "cell": 43
+  },
+  "planterBox": {
+   "sx": 0.91,
+   "sy": 0.42,
+   "sz": 0.41,
+   "slot": "plant",
+   "file": "planter-box.glb",
+   "cell": 44
+  },
+  "bust": {
+   "sx": 0.18,
+   "sy": 0.35,
+   "sz": 0.2,
+   "slot": "accent",
+   "file": "marble-bust.glb",
+   "cell": 45
+  },
+  "elephant": {
+   "sx": 0.22,
+   "sy": 0.19,
+   "sz": 0.12,
+   "slot": "accent",
+   "file": "wooden-elephant.glb",
+   "cell": 46
+  },
+  "clock": {
+   "sx": 0.34,
+   "sy": 0.16,
+   "sz": 0.13,
+   "slot": "accent",
+   "file": "mantel-clock.glb",
+   "cell": 47
+  },
+  "horse": {
+   "sx": 0.21,
+   "sy": 0.29,
+   "sz": 0.14,
+   "slot": "accent",
+   "file": "horse-statue.glb",
+   "cell": 48
+  },
+  "catStatue": {
+   "sx": 0.15,
+   "sy": 0.28,
+   "sz": 0.25,
+   "slot": "accent",
+   "file": "cat-statue.glb",
+   "cell": 49
+  },
+  "vaseTall": {
+   "sx": 0.17,
+   "sy": 0.34,
+   "sz": 0.17,
+   "slot": "accent",
+   "file": "vase-ceramic-01.glb",
+   "cell": 50
+  },
+  "teaSet": {
+   "sx": 0.5,
+   "sy": 0.09,
+   "sz": 0.26,
+   "slot": "accent",
+   "file": "tea-set.glb",
+   "cell": 51
+  },
+  "chandelier03": {
+   "sx": 0.67,
+   "sy": 0.9,
+   "sz": 0.68,
+   "slot": "lamp",
+   "file": "chandelier-03.glb",
+   "cell": 52
+  },
+  "cnLantern": {
+   "sx": 0.88,
+   "sy": 0.75,
+   "sz": 0.88,
+   "slot": "lamp",
+   "file": "chinese-chandelier.glb",
+   "cell": 53
+  },
+  "caneChair": {
+   "sx": 0.58,
+   "sy": 1.03,
+   "sz": 0.6,
+   "slot": "chair",
+   "file": "gallinera-chair.glb",
+   "cell": 54
+  },
+  "cnStool": {
+   "sx": 0.6,
+   "sy": 0.63,
+   "sz": 0.51,
+   "slot": "chair",
+   "file": "chinese-stool.glb",
+   "cell": 55
+  },
+  "paintChair": {
+   "sx": 0.43,
+   "sy": 0.96,
+   "sz": 0.54,
+   "slot": "chair",
+   "file": "painted-chair.glb",
+   "cell": 56
+  },
+  "woodChair": {
+   "sx": 0.39,
+   "sy": 1.3,
+   "sz": 0.38,
+   "slot": "chair",
+   "file": "wooden-chair.glb",
+   "cell": 57
+  },
+  "console": {
+   "sx": 1.54,
+   "sy": 0.95,
+   "sz": 0.59,
+   "slot": "side",
+   "file": "classic-console.glb",
+   "cell": 58
+  },
+  "commode": {
+   "sx": 1.2,
+   "sy": 1.21,
+   "sz": 0.58,
+   "slot": "side",
+   "file": "gothic-commode.glb",
+   "cell": 59
+  },
+  "drawerCab": {
+   "sx": 1.14,
+   "sy": 1.88,
+   "sz": 0.49,
+   "slot": "side",
+   "file": "drawer-cabinet.glb",
+   "cell": 60
+  },
+  "cnConsole": {
+   "sx": 1.72,
+   "sy": 0.66,
+   "sz": 0.34,
+   "slot": "side",
+   "file": "chinese-console.glb",
+   "cell": 61
+  },
+  "caneTable": {
+   "sx": 0.83,
+   "sy": 0.49,
+   "sz": 0.52,
+   "slot": "table",
+   "file": "gallinera-table.glb",
+   "cell": 62
+  },
+  "paintTable": {
+   "sx": 1.2,
+   "sy": 0.48,
+   "sz": 0.57,
+   "slot": "table",
+   "file": "painted-table.glb",
+   "cell": 63
+  }
+ }
+}
