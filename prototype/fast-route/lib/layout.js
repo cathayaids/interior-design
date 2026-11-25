@@ -53,7 +53,7 @@ export function roomSize(cond, ping) {
  * 餐廳／書房／廚房／衛浴 put their own pieces in `fixtures` (axis-aligned boxes: t = dtable, dchair, desk, counter, upper, fridge, vanity, toilet, shower),
  * name the main piece as `anchor`, and may set noCabinet / noCurtain; rug is null where a rug makes no sense.
  */
-export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, removed = [], positions = {} }) {
+export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, proposalDesk, removed = [], positions = {} }) {
   const L = -w / 2, R = w / 2, B = -d / 2, F = d / 2;
   const placed = (key, item, companions = []) => {
     if (!item || (space === '客廳' && removed.includes(key))) return null;
@@ -149,7 +149,7 @@ export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, win
       },
     };
   }
-  return {
+  const current = {
     room: { w, d, h }, window, cabinet,
     layout: {
       bed: null, nightA: null, nightB: null,
@@ -162,6 +162,35 @@ export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, win
       plant: plantAt(chair),   // 盆栽放窗邊角落；會和單椅擠在一起就不放（另一個角落是門）
     },
   };
+  if (proposalDesk === 'window' || proposalDesk === 'side') {
+    const desk = livingDesk(current, proposalDesk, windowType, openKitchen);
+    if (desk) current.layout.fixtures = [desk];
+  }
+  return current;
+}
+
+function livingDesk({room:{w,d}, window, cabinet, layout}, placement, windowType, openKitchen) {
+  const byWindow = placement === 'window';
+  if (byWindow && (!windowType || window.none || window.passage || window.x1 - window.x0 < 1.1)) return null;
+  const desk = byWindow
+    ? {t:'desk', x:(window.x0 + window.x1) / 2, z:-d / 2 + 0.76, sx:1.1, sz:0.54}
+    : {t:'desk', x:w / 2 - 0.52, z:-d / 2 + 0.91, sx:0.54, sz:1.1};
+  const occupied = byWindow ? {...desk,z:desk.z + .14,sz:desk.sz + .28}
+    : {...desk,x:desk.x - .26,sx:desk.sx + .52};
+  const {start,end} = roomEntry(d, openKitchen);
+  const passageClearance = 0.9;
+  const passage = window.passage && {x:(window.x0+window.x1)/2,z:-d/2+passageClearance/2,
+    sx:window.x1-window.x0,sz:passageClearance};
+  const blockers = [
+    passage,layout.sofa,layout.table,layout.chair,layout.sideboard,
+    ...[layout.lamp,layout.sidetable,layout.plant].filter(Boolean).map(piece => ({...piece,sx:.44,sz:.44})),
+    {x:(cabinet.x0+cabinet.x1)/2,z:-d/2+cabinet.depth/2,sx:cabinet.x1-cabinet.x0,sz:cabinet.depth},
+    {x:w/2-.55,z:(start+end)/2,sx:1.1,sz:end-start+.28},
+  ].filter(Boolean);
+  const {minX,maxX,minZ,maxZ} = furnitureBounds([occupied]);
+  if (minX < -w/2+.1 || maxX > w/2-.1 || minZ < -d/2+.1 || maxZ > d/2-.1) return null;
+  return blockers.some(piece => Math.abs(piece.x-occupied.x) < (piece.sx+occupied.sx)/2+.08
+    && Math.abs(piece.z-occupied.z) < (piece.sz+occupied.sz)/2+.08) ? null : desk;
 }
 
 export function movableRoomFurniture(layout) {

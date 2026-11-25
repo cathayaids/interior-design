@@ -2292,3 +2292,14 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
   .focused-result[data-view="orbit"] {--orbit-reserved:132px;min-height:max(100svh,640px)}
   .focus-orbit-frame {top:calc(var(--scene-top) + var(--scene-control) + 38px)}
 }
+
+.focus-ai-proposal {display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:8px}
+.focus-ai-proposal .button {min-height:44px}
+.focus-ai-review {
+  position:absolute;z-index:2;top:calc(var(--scene-top) + var(--scene-control) + 46px);
+  inset-inline:16px;margin-inline:auto;width:max-content;max-width:calc(100% - 32px);
+  padding:4px 8px;border-radius:12px;background:white;box-shadow:0 4px 18px #34230916;
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;font-size:13px;
+}
+.focus-ai-review .actions {flex-wrap:nowrap;gap:4px}
+.focus-ai-review .button {min-height:44px;padding-inline:9px;font-size:13px}

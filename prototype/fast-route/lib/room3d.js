@@ -43,6 +43,40 @@ const DAYLIGHT = {
   night: {color:'#9eb8ee', sun:0.13, sky:0.24, env:0.13, x:0.55, y:0.9},
 };
 
+function basicRoom(look, size) {
+  const scene = new T.Scene();
+  const sun = new T.DirectionalLight('#fff2df',2.2);
+  scene.add(sun, new T.HemisphereLight('#ffffff','#d3c8b2',1.6));
+  sun.position.set(2,5,-4);
+  const {w,d,h} = size;
+  const {window,cabinet,layout} = roomLayout(size);
+  const pieces = [];
+  const box = (sx,sy,sz,x,y,z,color) => {
+    if (sx <= 0 || sy <= 0 || sz <= 0) return;
+    const piece = new T.Mesh(new T.BoxGeometry(sx,sy,sz),new T.MeshStandardMaterial({color}));
+    piece.position.set(x,y,z);
+    scene.add(piece);
+    pieces.push(piece);
+  };
+  box(w,.1,d,0,-.05,0,look.floor);
+  box(.1,h,d,-w/2,h/2,0,look.wall);
+  const back = (left,right,height,y) => box(right-left,height,.1,(left+right)/2,y,-d/2,look.wall);
+  if (window.none) back(-w/2,w/2,h,h/2);
+  else {
+    back(-w/2,window.x0,h,h/2);
+    back(window.x1,w/2,h,h/2);
+    back(window.x0,window.x1,window.y0,window.y0/2);
+    back(window.x0,window.x1,h-window.y1,(h+window.y1)/2);
+  }
+  if (!layout.noCabinet) box(cabinet.x1-cabinet.x0,2,cabinet.depth,(cabinet.x0+cabinet.x1)/2,1,-d/2+cabinet.depth/2,look.cabinet);
+  for (const [item,height,color] of [[layout.sofa,.79,look.sofa],[layout.chair,.74,look.chairFabric],
+    [layout.table,.36,look.woodAccent],[layout.sideboard,.65,look.cabinet],
+    ...(layout.fixtures ?? []).map(piece => [piece,.76,look.woodAccent])]) {
+    if (item) box(item.sx,height,item.sz,item.x,height/2,item.z,color);
+  }
+  return {scene,sun,dispose() { for (const piece of pieces) {piece.geometry.dispose();piece.material.dispose();} }};
+}
+
 export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, onContextLost, initialZoomIndex = DEFAULT_ZOOM_INDEX, experience = null) {
   const reference = Boolean(size.reference);
   const walking = experience?.mode === 'walk';
@@ -181,12 +215,16 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       camera.updateProjectionMatrix();
     }
   };
+  let afterRoomFrame;
   const scheduler = createRenderScheduler({
     draw: () => {
-      if (disposed) return;
+      if (disposed || gl.isContextLost()) return;
       fitOrbit();
       if (moving || !room || !composer) renderer.render(room?.scene ?? stage, camera); else composer.render();
       frames += 1;
+      const onFrame = afterRoomFrame;
+      afterRoomFrame = undefined;
+      onFrame?.();
     },
     onInteraction: (m) => { moving = m; renderer.setPixelRatio(dpr(m)); if (!m) composer?.setPixelRatio(dpr(false)); },
   });
@@ -287,10 +325,10 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
 
   // First frame right away with the hand-built room; swap in the scanned furniture when it has arrived
   // (usually already cached, because the swipe screen preloads it).
-  const show = (assets, final = true) => {
+  const show = (assets, final = true, basic = false) => {
     if (disposed) return;
     room?.dispose();
-    room = buildScene(look, { assets, size, closed:walking, softDaylight:walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
+    room = basic ? basicRoom(look,size) : buildScene(look, { assets, size, closed:walking, softDaylight:walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
       quietOak:Boolean(experience && look.name === '靜謐橡木' && size.space === '客廳') });
     if (lite || reference) room.sun.shadow.mapSize.set(1024, 1024);
     room.scene.environmentIntensity = 0.55;
@@ -307,17 +345,26 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   // Only pay for the stand-in when the real assets are not already cached.
   const standIn = reference ? undefined : setTimeout(() => { if (!room) show(null, false); }, 120);
   const load = () => {
+    const mine = ++gen;
     if (software) {
       show(null);
       return;
     }
-    const mine = ++gen;
     loadAssets(look).then((a) => { clearTimeout(standIn); if (!disposed && mine === gen) show(a); },
       () => { clearTimeout(standIn); if (disposed || mine !== gen) return; show(null, false); ready = true; container.dataset.ready = 'true'; }); // offline or blocked: the hand-built room
   };
-  load();
+  const showBasicFirst = onFrame => {
+    const generation = ++gen;
+    afterRoomFrame = onFrame;
+    show(null,true,true);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!disposed && gen === generation) load();
+    }));
+  };
+  if (experience?.quickStart && !walking) showBasicFirst();
+  else load();
   if (!software) loadHDRI().then((t) => {
-    if (disposed) return;
+    if (disposed || gl.isContextLost()) return;
     const pmrem = new T.PMREMGenerator(renderer);
     env = pmrem.fromEquirectangular(t).texture;
     pmrem.dispose();
@@ -382,7 +429,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     },
     resetZoom() { setZoomIndex(DEFAULT_ZOOM_INDEX); },
     setView(v) { current = v; flyTo(viewPos(v), 520); },
-    update(nextLook, nextSize) {
+    update(nextLook, nextSize, onFrame) {
+      afterRoomFrame = undefined;
       const resized = nextSize.w !== size.w || nextSize.d !== size.d || nextSize.h !== size.h;
       look = nextLook; size = nextSize;
       if (resized) {                      // 房間變大變小：鏡頭跟著拉遠或拉近，讓整個房間留在畫面裡
@@ -391,7 +439,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
         controls.target.set(...TARGET).multiplyScalar(f);
         flyTo(viewPos(current), 600);
       }
-      load();                             // 素材通常已在快取：下一個畫面就是新的房間；舊的房間留到新的準備好
+      if (onFrame && !walking) showBasicFirst(onFrame);
+      else load();
     },
     stats: () => ({ ready, size, frames, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio() }),
     dispose() {

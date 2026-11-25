@@ -1389,6 +1389,62 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap('qa-sample-manual-kept');
   });
 
+  await step('AI 提案等待、失敗重試與同畫布確認', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計客廳，暖米牆，保留沙發，窗邊加書桌');
+    await button('先畫一版').click();
+    await title('照你說的，先畫一版感覺',12000);
+    await link('放進我家的真實空間').click();
+    await main.getByLabel('長（公尺）',{exact:true}).fill('5.6');
+    await main.getByLabel('寬（公尺）',{exact:true}).fill('4.7');
+    await main.getByLabel('窗戶',{exact:true}).selectOption('半窗');
+    await button('畫出空間配置').click();
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/design-proposal',async route => {
+      const request = route.request().postDataJSON();
+      assert.equal(request.hasSofa,true);
+      assert.equal(request.window,'半窗');
+      await wait;
+      await route.fulfill({json:{error:'timeout'}});
+    },{times:1});
+    const started = Date.now();
+    await link('看 3D 並產生 AI 提案').click();
+    const canvas = main.locator('.focus-scene-stage[data-ready="true"] canvas');
+    await canvas.waitFor({timeout:30000});
+    console.log(width + ' px AI 基本場景可見（單次 ms）', Date.now()-started);
+    const original = await canvas.elementHandle();
+    const plan = main.locator('.focus-scene-plan');
+    const planMarkup = async () => decodeURIComponent(await plan.getAttribute('src'));
+    assert.doesNotMatch(await planMarkup(), /書桌/);
+    await button('放大 3D').click();
+    await main.locator('.focus-result-info > summary').click();
+    await main.getByText('正在產生 AI 提案…').waitFor();
+    release();
+    await button('重試 AI 提案').waitFor();
+    await page.route('**/api/design-proposal', route => route.fulfill({
+      json:{proposal:{palette:'warm',floor:'oak',desk:'window'}},
+    }),{times:1});
+    await button('重試 AI 提案').click();
+    await button('預覽 AI 提案').waitFor();
+    assert.doesNotMatch(await planMarkup(), /書桌/);
+    await button('預覽 AI 提案').click();
+    assert.match(await planMarkup(), /沙發/);
+    assert.match(await planMarkup(), /書桌/);
+    assert.ok(await canvas.evaluate((node,before) => node === before,original));
+    assert.equal(await main.getByLabel('3D 縮放比例').textContent(),'125%');
+    await snap('ai-living-preview');
+    await button('取消預覽').click();
+    assert.doesNotMatch(await planMarkup(), /書桌/);
+    await button('預覽 AI 提案').click();
+    await button('套用 AI 提案').click();
+    await main.getByText('已套用 AI 提案。',{exact:true}).waitFor();
+    await viewMode('平面').click();
+    assert.match(await planMarkup(), /書桌/);
+    assert.match(await planMarkup(), /沙發/);
+    await snap('ai-living-applied');
+  });
+
   await step('沒有程式錯誤', async () => {
     assert.equal(errors.length, 0, errors.join(' | '));
   });

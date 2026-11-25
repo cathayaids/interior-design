@@ -121,6 +121,7 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
       x:(CABINET.x0 + CABINET.x1) / 2, z:-ROOM.d / 2 + CABINET.depth / 2,
     }],
     [anchorName, anchorName ? LAYOUT.anchor : null],
+    ['書桌', size.proposalDesk ? LAYOUT.fixtures?.find(item => item.t === 'desk') : null],
   ].filter(([,item]) => item).map(([label,item]) =>
     text(px(item.x), pz(item.z) + 4, label, 'class="plan-furniture-label" text-anchor="middle"')).join('');
   const viewBox = [OX - w / 2 - 51, OZ - d / 2 - 49, w + 158, d + 69].join(' ');

@@ -7,10 +7,10 @@ name: site
 #   deploy     Vercel's Git integration builds main (production) and every pull request (preview); see vercel.json
 on:
   pull_request:
-    paths: ["prototype/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "package*.json", "vercel.json", ".github/workflows/site.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "package*.json", "vercel.json", ".github/workflows/site.yml"]
   push:
     branches: [main]
-    paths: ["prototype/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "package*.json", "vercel.json", ".github/workflows/site.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "package*.json", "vercel.json", ".github/workflows/site.yml"]
   workflow_dispatch:
 
 permissions:
@@ -24,10 +24,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci
       - name: Unit tests
         working-directory: prototype/fast-route
         run: npm test
-      - run: npm ci
       - name: Build site
         run: sh scripts/build-site.sh
       - name: End-to-end (desktop + phone)
