@@ -71,9 +71,9 @@ export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, win
   const place = (key, item, companions = [], followers = []) => {
     if (!item || gone(key)) return { item: null, companions: companions.map(() => null), followers };
     const base = sized(key, item);
-    const q = quarter(st.rotations[key]);
-    const turn = (p) => (p && q ? turnAbout(p, base, q) : p);
-    let main = q ? { ...turnAbout(base, base, q) } : base, comps = companions.map(turn), fols = followers.map(turn);
+    const a = st.rotations[key] ?? 0;
+    const turn = (p) => (p && a ? turnBy(p, base, a) : p);
+    let main = a ? { ...turnBy(base, base, a) } : base, comps = companions.map(turn), fols = followers.map(turn);
     const position = st.positions[key];
     const { minX, maxX, minZ, maxZ } = furnitureBounds([main, ...comps]);
     const tx = position ? position.x - main.x : 0, tz = position ? position.z - main.z : 0;
@@ -242,6 +242,27 @@ export function turnAbout(p, centre, q) {
   if (q % 2 && p.sx != null) { out.sx = p.sz; out.sz = p.sx; }
   return out;
 }
+/** Any angle in [0, 2π). */
+export const normAngle = (a) => { const t = (Number(a) || 0) % (2 * Math.PI); const n = t < 0 ? t + 2 * Math.PI : t; return Math.abs(n - 2 * Math.PI) < 1e-9 ? 0 : n; };
+/** True when an angle is (close to) a multiple of 90°. */
+export const isQuarter = (a) => Math.abs(normAngle(a) / QUARTER - Math.round(normAngle(a) / QUARTER)) < 1e-6;
+/**
+ * Turn `p` about `centre` by any angle (radians, three.js rotation.y sense). `turn` keeps the exact angle; sx/sz stay
+ * the base footprint swapped for the nearest quarter turn, so models are built from them and collisions use the rotated rectangle.
+ */
+export function turnBy(p, centre, a) {
+  const c = Math.cos(a), s = Math.sin(a), dx = p.x - centre.x, dz = p.z - centre.z;
+  const was = p.turn ?? 0, now = normAngle(was + a);
+  const out = { ...p, x: centre.x + dx * c + dz * s, z: centre.z - dx * s + dz * c, turn: now };
+  if ((quarter(was) - quarter(now)) % 2 && p.sx != null) { out.sx = p.sz; out.sz = p.sx; }
+  return out;
+}
+/** Half extents along x and z of a piece as it actually stands (rotated rectangle's bounding box). */
+export function halfExtents(p) {
+  if (!p.turn || isQuarter(p.turn)) return [p.sx / 2, p.sz / 2];
+  const odd = quarter(p.turn) % 2, bx = odd ? p.sz : p.sx, bz = odd ? p.sx : p.sz, c = Math.abs(Math.cos(p.turn)), s = Math.abs(Math.sin(p.turn));
+  return [(bx * c + bz * s) / 2, (bx * s + bz * c) / 2];
+}
 
 /** Normalised edit state that roomLayout understands. Accepts the legacy removed/positions arguments too. */
 function layoutEdits(edits, removed, positions) {
@@ -253,32 +274,38 @@ function layoutEdits(edits, removed, positions) {
     variants: { ...(e.variants ?? {}) },
     own: e.own ?? [],
     added: e.added ?? [],
+    locked: new Set(e.locked ?? []),
+    hidden: new Set(e.hidden ?? []),
   };
 }
 
 /** Tag every piece with its edit key and append the homeowner's own and added pieces. */
 function finish(result, st, space) {
   const { layout, room } = result;
+  const flags = (key) => ({ ...(st.locked.has(key) ? { locked: true } : {}), ...(st.hidden.has(key) ? { hidden: true } : {}) });
   for (const key of ['sofa', 'table', 'chair', 'rug', 'sideboard', 'lamp', 'sidetable', 'plant', 'pendant', 'bed', 'nightA', 'nightB']) {
-    if (layout[key]) layout[key] = { ...layout[key], key };
+    if (layout[key]) layout[key] = { ...layout[key], key, ...flags(key) };
   }
   const seen = {};
   if (layout.fixtures) layout.fixtures = layout.fixtures.map((f) => {
     const n = seen[f.t] = (seen[f.t] ?? -1) + 1;
-    return { ...f, key: f.t === 'dchair' || n ? `${f.t}:${n}` : f.t };
+    const key = f.t === 'dchair' || n ? `${f.t}:${n}` : f.t;
+    return { ...f, key, ...flags(key) };
   });
   if (layout.anchor) layout.anchor = layout.fixtures?.find((f) => f.t === layout.anchor.t) ?? layout.anchor;
   const L = -room.w / 2, R = room.w / 2, B = -room.d / 2, F = room.d / 2;
   const free = (key, piece) => {
     if (st.removed.has(key)) return null;
-    const q = quarter(st.rotations[key]);
-    let p = q ? turnAbout(piece, piece, q) : piece;
+    const a = st.rotations[key] ?? 0;
+    let p = a ? turnBy(piece, piece, a) : piece;
     const at = st.positions[key];
-    const x = clamp(at?.x ?? p.x, L + p.sx / 2, R - p.sx / 2), z = clamp(at?.z ?? p.z, B + p.sz / 2, F - p.sz / 2);
-    return { ...p, x, z, key };
+    const [hx, hz] = halfExtents(p);
+    const x = clamp(at?.x ?? p.x, L + hx, R - hx), z = clamp(at?.z ?? p.z, B + hz, F - hz);
+    return { ...p, x, z, key, ...(st.locked.has(key) ? { locked: true } : {}), ...(st.hidden.has(key) ? { hidden: true } : {}) };
   };
   const own = st.own.map((o) => free(`own:${o.id}`, { t: 'own', id: o.id, x: o.x ?? 0, z: o.z ?? 0, sx: o.w / 100, sz: o.d / 100, h: o.h / 100, own: true, label: o.label ?? '屋主自備' })).filter(Boolean);
-  const added = st.added.map((a) => free(`added:${a.id}`, { t: a.item, id: a.id, x: a.x ?? 0, z: a.z ?? 0, sx: a.sx, sz: a.sz, h: a.h, label: a.label })).filter(Boolean);
+  const added = st.added.map((a) => free(`added:${a.id}`, { t: a.model ? 'lib' : a.item, id: a.id, x: a.x ?? 0, z: a.z ?? 0, sx: a.sx, sz: a.sz, h: a.h, label: a.label,
+    ...(a.model ? { model: a.model } : {}), ...(a.tint ? { tint: a.tint } : {}), ...(a.material ? { material: a.material } : {}) })).filter(Boolean);
   // Only present when there is something in them, so code that walks every layout entry keeps working.
   if (own.length) layout.own = own;
   if (added.length) layout.added = added;
@@ -303,10 +330,10 @@ export function movableRoomFurniture(layout) {
 }
 
 export function furnitureBounds(items) {
-  const pieces = items.filter(Boolean);
+  const pieces = items.filter(Boolean).map((item) => [item, item.sx == null ? [0, 0] : halfExtents(item)]);
   return {
-    minX:Math.min(...pieces.map(item => item.x - item.sx / 2)), maxX:Math.max(...pieces.map(item => item.x + item.sx / 2)),
-    minZ:Math.min(...pieces.map(item => item.z - item.sz / 2)), maxZ:Math.max(...pieces.map(item => item.z + item.sz / 2)),
+    minX:Math.min(...pieces.map(([item, [hx]]) => item.x - hx)), maxX:Math.max(...pieces.map(([item, [hx]]) => item.x + hx)),
+    minZ:Math.min(...pieces.map(([item, [, hz]]) => item.z - hz)), maxZ:Math.max(...pieces.map(([item, [, hz]]) => item.z + hz)),
   };
 }
 
