@@ -531,6 +531,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     if (mobile) await firstScreen('改好了，出施工圖');
     const editQuote = main.locator('.edit-stage .stage-quote strong');
     assert.equal(await editQuote.textContent(), original);
+    await panelTab('選中');
     await button('換材質').click();
     await button(/^墨綠絨布/).click();
     const updated = await editQuote.textContent();
@@ -1043,6 +1044,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button(/^以家人為主/).click();
     await link('看測驗結果').click();
     await main.getByRole('heading', {name:'窩居料理派'}).waitFor();
+    await main.locator('.trait-bar').first().waitFor();   // count() does not wait for the render
     assert.equal(await main.locator('.trait-bar').count(), 4);
     await button('把偏好帶去編輯').click();
     assert.equal(await route(), 'edit');
@@ -1285,6 +1287,95 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.edited-rows').getByText('換成木皮門片').waitFor();
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'3D', exact:true}).click();
     await main.locator('.edit-3d canvas').waitFor({timeout:30000});
+  });
+
+
+  await step('第二階段：右鍵換牆面、套風格只換沒改過的、物件庫拖進 3D、任意角度、鎖定、Ctrl+Z、紀錄跳回、重新整理', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
+    await button('先畫一版').click();
+    await link('放進我家的真實空間').click();
+    await button('畫出空間配置').click();
+    await link('看 3D').click();
+    await link('解鎖完整設計').click();
+    await link('看方案').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    await page.waitForFunction(() => window.roomEditor3D?.locate('sofa'), null, {timeout:30000});
+    assert.equal(await main.getByRole('tab', {name:'風格', exact:true}).getAttribute('aria-selected'), 'true', '預設打開「風格」');
+    await main.locator('.style-card-main').first().waitFor();
+    // 右鍵（手機長按）牆面 → 選單換材質，滑過先預覽，點了才算一次修改
+    const sofa = await page.evaluate(() => window.roomEditor3D.locate('sofa'));
+    let menu = main.locator('.ctx-menu');
+    if (mobile) {
+      await main.getByRole('tab', {name:'物件', exact:true}).click();
+      await main.locator('.room-items').getByRole('button', {name:'左牆', exact:true}).click();
+      await button('更多…').waitFor({state:'detached'}).catch(() => {});
+      await main.getByRole('tab', {name:'選中', exact:true}).click();
+      await main.locator('.swatch-grid').getByRole('button', {name:/^清水模/}).click();
+    } else {
+      const wall = await page.evaluate(() => { const r = window.roomEditor3D.room(); return window.roomEditor3D.locate({x:-r.w / 2 + 0.01, y:1.7, z:0.3}); });
+      await page.mouse.click(wall.x, wall.y, {button:'right'});
+      await menu.getByRole('menuitem', {name:'清水模'}).hover();
+      assert.ok((await page.evaluate(() => window.roomEditor3D.stats().previewMaterials)) >= 1, '滑過就預覽');
+      await menu.getByRole('menuitem', {name:'清水模'}).click();
+    }
+    await main.locator('.edit-message').filter({hasText:/牆換成清水模|左牆換成清水模/}).waitFor();
+    // 套風格「只換沒改過的」：手動換過的那面牆保留
+    await main.getByRole('tab', {name:'風格', exact:true}).click();
+    await button('只換沒改過的').click();
+    await main.getByLabel('換整個風格').selectOption('工業風');
+    await main.locator('.edit-message').filter({hasText:/只換沒改過的部分「工業風」/}).waitFor();
+    await main.getByRole('tab', {name:'物件', exact:true}).click();
+    await main.locator('.room-items').getByRole('button', {name:'左牆', exact:true}).click();
+    assert.equal(await main.locator('.swatch-grid [aria-pressed="true"]').innerText().then(t => t.split('\n')[0]), '清水模', '手動改過的牆被保留');
+    // 物件庫拖進 3D（桌機）／點一下放到系統找的空位（手機）
+    await main.getByRole('tab', {name:'物件', exact:true}).click();
+    await main.getByRole('group', {name:'物件分類'}).getByRole('button', {name:'椅子', exact:true}).click();
+    const item = main.locator('.library-grid .lib-item').first();
+    const itemName = (await item.getAttribute('aria-label')).replace(/^加入/, '');
+    if (mobile) await item.click();
+    else {
+      const canvas = main.locator('.edit-3d canvas');
+      const box = await canvas.boundingBox();
+      await item.dragTo(canvas, {targetPosition:{x:box.width * 0.42, y:box.height * 0.58}});
+    }
+    // The drop point is validated like any edit: it lands, or the refusal says why.
+    await main.locator('.edit-message').filter({hasText:new RegExp('加一個' + itemName + '|找不到|重疊|走道|門口')}).waitFor();
+    // 任意角度：一句話轉 45 度，平面上的角度跟著變
+    await (await askBox()).fill('單椅轉 45 度');
+    await button('套用這句話').click();
+    await button('套用選取的修改').click();
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
+    const turn = Number(await main.locator('[data-piece="chair"]').getAttribute('data-turn'));
+    assert.ok(Math.abs(turn - Math.PI / 4) < 1e-6, '單椅轉了 45°：' + turn);
+    // 鎖定的物件，AI 不能改
+    await main.getByRole('tab', {name:'物件', exact:true}).click();
+    await main.locator('.room-items li').filter({hasText:/^沙發/}).getByRole('button', {name:'鎖定', exact:true}).click();
+    await (await askBox()).fill('沙發往窗邊移 20 公分');
+    await button('套用這句話').click();
+    await main.locator('.ai-blocked').filter({hasText:/已鎖定/}).waitFor();
+    await button('取消').click();
+    // Ctrl+Z 復原、修改紀錄分得出你或 AI，可以跳回
+    const steps = await main.locator('.history-log li').count();
+    await main.locator('.history-log summary').click();
+    assert.ok(await main.locator('.history-log .who.ai').count() >= 1, '紀錄標出 AI 的修改');
+    await page.locator('body').click({position:{x:2, y:2}});
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+    await main.locator('.edit-message').filter({hasText:/已復原/}).waitFor();
+    if (!(await main.locator('.history-log').evaluate(node => node.open))) await main.locator('.history-log summary').click();
+    await main.locator('.history-log').getByRole('button', {name:'跳回這一步'}).first().click();
+    await main.locator('.edit-message').filter({hasText:/已跳回第 1 步/}).waitFor();
+    assert.ok(await main.locator('.history-log li').count() < steps);
+    // 重新整理後全部還在
+    const rows = await rowsChanged();
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('.edited-rows'), null, {timeout:15000});
+    assert.equal(await rowsChanged(), rows, '重新整理後修改還在');
+    await main.getByRole('tab', {name:'物件', exact:true}).click();
+    await main.getByRole('tab', {name:'檢查', exact:true}).click();
+    await main.locator('.finding-card').first().waitFor();
+    assert.ok(await main.locator('.finding-card').filter({hasText:'風水'}).count() >= 1);
   });
 
   await step('03b 空間條件（掃描檔）', async () => {

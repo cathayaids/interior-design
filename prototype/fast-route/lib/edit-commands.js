@@ -373,7 +373,7 @@ export function validate(room, cmd) {
     return { ok: true, reason: '', warnings: st.locked.some((k) => LIBRARY_TARGETS.has(k)) ? ['鎖定的表面維持原樣。'] : [] };
   }
   // Library materials have '<list>/<name>' ids (or a custom colour); phase-1 finish ids ('warm', 'mineral', …) keep the old path.
-  if (cmd.op === 'material' && (cmd.target === 'wall:all' || cmd.color || String(cmd.material ?? '').includes('/') || (LIBRARY_TARGETS.has(cmd.target) && !FINISHES[cmd.target]))) {
+  if (cmd.op === 'material' && (cmd.target === 'wall:all' || cmd.color || String(cmd.material ?? '').includes('/') || (SURFACES.includes(cmd.target) && !FINISHES[cmd.target]))) {
     if (!CATALOG) return no('材質庫還沒載入。');
     const target = cmd.target === 'wall:all' ? 'wall:north' : cmd.target;
     const id = cmd.color ? `color/${String(cmd.color).toLowerCase()}` : cmd.material;

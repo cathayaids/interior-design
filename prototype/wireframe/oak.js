@@ -258,13 +258,24 @@ const decodeDraft = text => JSON.parse(text, (key, value) =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? Array.isArray(value.$set) ? new Set(value.$set) : Array.isArray(value.$map) ? new Map(value.$map) : value
     : value);
+/** History snapshots copy the room's edits; keep the last steps and leave sketch images out of them (they stay on the piece). */
+const lightHistory = (entries = [], keep = 20) => entries.slice(-keep).map(entry => {
+  const strip = snap => snap && {...snap, edits:{...snap.edits, own:(snap.edits?.own ?? []).map(({sketch, ...piece}) => piece)}};
+  return {...entry, before:strip(entry.before), after:strip(entry.after)};
+});
 function saveProjects() {
-  try {
+  const write = keep => {
     const own = [...projects].filter(([, project]) => project.isNew)
-      .map(([id, project]) => ({id, name:project.name, page:project.page, draft:JSON.parse(encodeDraft(project.draft))}));
+      .map(([id, project]) => {
+        const saved = JSON.parse(encodeDraft(project.draft));
+        return {id, name:project.name, page:project.page, draft:{...saved, history:lightHistory(saved.history, keep), future:lightHistory(saved.future, keep)}};
+      });
     localStorage.setItem(STORE_KEY, JSON.stringify({v:1, count:projectCount, projects:own}));
-  } catch (error) {
-    console.warn('project not saved', error?.name);
+  };
+  try { write(20); }
+  catch {
+    try { write(0); }   // over the browser's storage quota: keep every project's edits, drop the undo history
+    catch (error) { console.warn('project not saved', error?.name); }
   }
 }
 function loadProjects() {
@@ -1557,7 +1568,8 @@ function editModelStage(room, look) {
         ? '點或長按選取、單指拖曳、雙指轉視角'
         : '點家具選取、拖曳移動；R 旋轉、Delete 拿掉';
       // Read-only hook for the end-to-end test (where a piece is on screen, render counters).
-      window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected()};
+      window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected(),
+        room:() => ({w:own.room.w, d:own.room.d, h:own.room.h})};
       syncEditScene(own.room);
     } catch {
       fallBack();
@@ -1799,7 +1811,7 @@ function editPage() {
     el('div', {class:'stage-quote', role:'status', 'aria-label':'改完的報價'},
       el('small', {}, '改完的報價・示意'),
       el('strong', {}, estimate())),
-    aiDock(style));
+    !phone() && aiDock(style));
 
   /* ---------------- context menu (right click / long press / Shift+F10 from the 3D view) ---------------- */
   function contextMenu() {
@@ -2119,6 +2131,7 @@ function editPage() {
   }
 
   const body = [
+    phone() && aiDock(style, true),
     picks,
     tabBar,
     el('div', {class:'panel-tab-body', role:'tabpanel', 'aria-label':draft.panelTab}, content),
@@ -2141,14 +2154,15 @@ function editPage() {
   ]);
 }
 
-/** The AI, docked bottom-right of the stage: a button that opens the one-sentence box and its preview. */
-function aiDock(style) {
+const phone = () => matchMedia('(max-width: 720px)').matches;
+/** The AI, docked bottom-right of the stage (inline above the panel on phones): a button that opens the one-sentence box and its preview. */
+function aiDock(style, inline = false) {
   const open = draft.aiOpen || Boolean(draft.aiPlan);
   const toggle = el('button', {type:'button', class:'ai-fab', 'aria-expanded':String(open), onclick:refresh(() => { draft.aiOpen = !open; if (open) draft.aiPlan = null; })},
     open ? '收起 AI' : '問 AI');
-  if (!open) return el('div', {class:'ai-dock'}, toggle);
+  if (!open) return el('div', {class:'ai-dock' + (inline ? ' inline' : '')}, toggle);
   const hints = ['再溫暖一點', '改成日式但保留沙發', '客廳換成侘寂風', '左牆換清水模', '沙發轉 45 度'];
-  return el('div', {class:'ai-dock open'}, toggle,
+  return el('div', {class:'ai-dock open' + (inline ? ' inline' : '')}, toggle,
     el('div', {class:'ai-dock-panel'}, aiPanel(),
       !draft.aiPlan && el('div', {class:'ai-hints'}, el('small', {}, '可以這樣說（目前風格：' + style + '）'),
         hints.map(text => button(text, async () => { await askAi(text); render(false); screen.querySelector('.ai-preview button.primary, .ai-preview button')?.focus({preventScroll:true}); }, null, 'pill-btn')))));
@@ -2189,11 +2203,19 @@ function editedRows(space, room, edits, range) {
     const variant = pieces[key]?.variants?.[index];
     if (variant) list.push({name:name(key), detail:'換成' + variant.name, cost:variant.delta ? '＋' + range(variant.delta) + '・示意' : '同價', undo:write(next => { delete next.variants[key]; })});
   }
+  if (edits.style?.name) list.push({name:'風格', detail:'套用' + edits.style.name + (edits.style.look ? '・' + edits.style.look : ''), cost:'依材質重算・示意',
+    undo:write(next => { next.style = null; })});
   for (const [key, id] of Object.entries(edits.materials)) {
     const options = FINISHES[key]?.options ?? pieces[key]?.materials ?? [];
-    const material = options.find(option => option.id === id);
-    if (material) list.push({name:FINISHES[key]?.label ?? name(key), detail:'換成' + material.name, cost:material.delta ? '＋' + range(material.delta) + '・示意' : '依工項重算', undo:write(next => { delete next.materials[key]; })});
+    const finish = options.find(option => option.id === id);
+    const fromLibrary = !finish && window.HB_CATALOG ? material(window.HB_CATALOG, id) : null;
+    const chosen = finish ?? fromLibrary;
+    if (chosen) list.push({name:FINISHES[key]?.label ?? SURFACE_NAMES[key] ?? name(key), detail:'換成' + chosen.name,
+      cost:finish?.delta ? '＋' + range(finish.delta) + '・示意' : fromLibrary ? '$'.repeat(fromLibrary.tier) + '・示意' : '依工項重算',
+      undo:write(next => { delete next.materials[key]; })});
   }
+  for (const key of edits.locked) list.push({name:SURFACE_NAMES[key] ?? name(key), detail:'已鎖定', cost:'—', undo:write(next => { next.locked = next.locked.filter(value => value !== key); })});
+  for (const key of edits.hidden) list.push({name:name(key), detail:'隱藏中（報價照算）', cost:'—', undo:write(next => { next.hidden = next.hidden.filter(value => value !== key); })});
   for (const piece of edits.added) {
     list.push({name:piece.label, detail:String(piece.item).startsWith('lib:') ? '物件庫・示意' : '加的（示意）', cost:'＋' + range(addedCost(piece)[1]), undo:write(next => { next.added = next.added.filter(entry => entry.id !== piece.id); })});
   }

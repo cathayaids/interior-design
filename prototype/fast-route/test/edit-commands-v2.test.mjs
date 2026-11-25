@@ -86,3 +86,9 @@ test('hide is view-only and saved; lock and hide round-trip through JSON', () =>
   assert.deepEqual([st.hidden, st.locked], [['plant'], ['wall:north']]);
   assert.equal(findPiece(roomLayout(room).layout, 'plant').hidden, true, 'still in the layout, flagged hidden');
 });
+
+test('phase-1 colourways of the living-room sofa and chair still validate with the library loaded', () => {
+  assert.equal(validate(living(), { op: 'material', target: 'sofa', material: 'fog' }).ok, true);
+  assert.equal(validate(living(), { op: 'material', target: 'chair', material: 'green' }).ok, true);
+  assert.equal(validate(living(), { op: 'material', target: 'sofa', material: 'sofa/焦糖絨' }).ok, true, 'library fabrics too');
+});
