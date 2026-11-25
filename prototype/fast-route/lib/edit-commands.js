@@ -12,6 +12,14 @@
 //   { op:'swap',     target:'sofa', variant:1 }             style or size
 //   { op:'material', target:'sofa' | 'wall' | 'floor' | 'cabinet', material:'linen' }
 //   { op:'reset',    scope:'room' | 'positions' }
+// Phase 2 (style library, see style-library.js; call setCatalog(window.HB_CATALOG) first):
+//   { op:'material', target:'wall:north'|'wall:west'|'wall:east'|'wall:south'|'floor'|'ceiling'|'cabinet:door'|'cabinet:top'|'cabinet:handle'|'sofa'|'rug'|'curtain'|'lamp',
+//     material:'wall/灰綠' } or { …, color:'#rrggbb' }
+//   { op:'style',    style:'侘寂', look?:'經典侘寂', mode:'all' | 'untouched' }   untouched keeps the hand-picked materials
+//   { op:'lock',     target, locked:true|false }          locked pieces refuse every other command (panel, 3D and AI)
+//   { op:'hide',     target, hidden:true|false }          view only: hidden pieces still count in drawings and the estimate
+//   { op:'add',      item:'lib:<catalogue FURN key>', x?, z?, ry?, tint? }
+//   rotate takes any angle (the 3D ring snaps to 15°, Shift is free).
 //
 // Room state (one per space, JSON):
 //   { v, positions:{key:{x,z}}, rotations:{key:ry}, removed:[key], variants:{key:index}, materials:{key:id},
@@ -19,16 +27,28 @@
 //
 // A "room" below is the roomLayout() argument: { w, d, h, space, windowType?, openKitchen?, deskByWindow?, edits }.
 
-import { roomEntry, roomLayout, quarter } from './layout.js';
+import { halfExtents, isQuarter, normAngle, quarter, roomEntry, roomLayout } from './layout.js';
 import { ADDABLE, FINISHES, pieceInfo, piecesFor } from './furniture-catalog.js';
+import { STYLE_PARTS, SURFACES, SURFACE_NAMES, effectiveMaterials, fits, libraryItems, material as libMaterial, surfaceOptions } from './style-library.js';
+
+/** The style-studio catalogue (window.HB_CATALOG). Without it, phase-1 commands still work; library ones explain why not. */
+let CATALOG = null;
+let LIBRARY = new Map();
+export function setCatalog(cat, measured = {}) {
+  CATALOG = cat ?? null;
+  LIBRARY = new Map(cat ? libraryItems(cat, measured).filter((i) => i.kind === 'furniture').map((i) => [i.id, i]) : []);
+}
+export const catalog = () => CATALOG;
+const LIBRARY_TARGETS = new Set([...SURFACES, ...Object.keys(STYLE_PARTS).filter((k) => k !== 'wall' && k !== 'floor')]);
 
 export const STATE_VERSION = 1;
-export const OPS = ['move', 'rotate', 'remove', 'restore', 'add', 'own', 'swap', 'material', 'reset'];
+export const OPS = ['move', 'rotate', 'remove', 'restore', 'add', 'own', 'swap', 'material', 'reset', 'style', 'lock', 'hide'];
 /** Main walkway rule shared with 「放你自己的家具」: below 60 cm is blocked, 60–75 cm is allowed with a warning. */
 export const AISLE = { min: 0.6, comfy: 0.75 };
 
 export function emptyRoomState() {
-  return { v: STATE_VERSION, positions: {}, rotations: {}, removed: [], variants: {}, materials: {}, added: [], own: [], nextId: 1 };
+  return { v: STATE_VERSION, positions: {}, rotations: {}, removed: [], variants: {}, materials: {}, added: [], own: [], nextId: 1,
+    style: null, locked: [], hidden: [] };
 }
 
 /**
@@ -41,12 +61,17 @@ export function normalizeRoomState(raw, legacy = {}) {
   const num = (v) => Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null;
   const point = (p) => (p && num(p.x) !== null && num(p.z) !== null ? { x: num(p.x), z: num(p.z) } : null);
   for (const [k, p] of Object.entries({ ...(legacy.positions ?? {}), ...(src.positions ?? {}) })) { const v = point(p); if (v) st.positions[k] = v; }
-  for (const [k, r] of Object.entries(src.rotations ?? {})) if (num(r) !== null && quarter(r)) st.rotations[k] = quarter(r) * Math.PI / 2;
+  for (const [k, r] of Object.entries(src.rotations ?? {})) if (num(r) !== null && normAngle(r) > 1e-6) st.rotations[k] = normAngle(r);
   st.removed = [...new Set([...(legacy.removed ?? []), ...(Array.isArray(src.removed) ? src.removed : [])].map(String))];
   for (const [k, i] of Object.entries(src.variants ?? {})) if (Number.isInteger(i) && i >= 0) st.variants[k] = i;
   for (const [k, m] of Object.entries(src.materials ?? {})) if (typeof m === 'string') st.materials[k] = m;
-  st.added = (Array.isArray(src.added) ? src.added : []).filter((a) => a && ADDABLE[a.item] && a.id != null)
-    .map((a) => ({ ...addedPiece(a.item, a.id), ...(point(a) ?? {}) }));
+  st.added = (Array.isArray(src.added) ? src.added : []).filter((a) => a && a.id != null && (ADDABLE[a.item] || (String(a.item).startsWith('lib:') && num(a.sx) > 0 && num(a.sz) > 0)))
+    .map((a) => (ADDABLE[a.item] ? { ...addedPiece(a.item, a.id), ...(point(a) ?? {}) }
+      : { id: String(a.id), item: a.item, model: String(a.model ?? a.item.slice(4)), sx: num(a.sx), sz: num(a.sz), h: num(a.h) ?? 0.8, label: String(a.label ?? '物件庫'),
+        ...(a.tint ? { tint: String(a.tint) } : {}), ...(a.material ? { material: String(a.material) } : {}), ...(point(a) ?? {}) }));
+  if (src.style && typeof src.style.name === 'string') st.style = { name: src.style.name, ...(typeof src.style.look === 'string' ? { look: src.style.look } : {}) };
+  st.locked = [...new Set((Array.isArray(src.locked) ? src.locked : []).map(String))];
+  st.hidden = [...new Set((Array.isArray(src.hidden) ? src.hidden : []).map(String))];
   st.own = (Array.isArray(legacy.own) ? legacy.own : []).concat(Array.isArray(src.own) ? src.own : [])
     .filter((o) => o && num(o.w) > 0 && num(o.d) > 0 && num(o.h) > 0)
     .map((o, i) => ({ id: String(o.id ?? `legacy${i + 1}`), w: num(o.w), d: num(o.d), h: num(o.h), ...(point(o) ?? {}),
@@ -57,11 +82,16 @@ export function normalizeRoomState(raw, legacy = {}) {
 }
 
 const addedPiece = (item, id) => {
+  if (String(item).startsWith('lib:')) {
+    const it = LIBRARY.get(item);
+    return { id: String(id), item, model: it.model, sx: it.sx, sz: it.sz, h: it.h, label: it.name };
+  }
   const a = ADDABLE[item];
   return { id: String(id), item, sx: a.size[0], sz: a.size[1], h: a.h, label: a.label };
 };
 const clone = (st) => ({ ...st, positions: { ...st.positions }, rotations: { ...st.rotations }, removed: [...st.removed],
-  variants: { ...st.variants }, materials: { ...st.materials }, added: st.added.map((a) => ({ ...a })), own: st.own.map((o) => ({ ...o })) });
+  variants: { ...st.variants }, materials: { ...st.materials }, added: st.added.map((a) => ({ ...a })), own: st.own.map((o) => ({ ...o })),
+  style: st.style ? { ...st.style } : null, locked: [...st.locked], hidden: [...st.hidden] });
 
 /* ---------- what is in the room and what can be done with it ---------- */
 
@@ -72,7 +102,7 @@ const POINT_SIZE = { lamp: 0.4, sidetable: 0.44, plant: 0.5 };
 export function solidPieces(geometry) {
   const { layout, cabinet, room } = geometry;
   const out = [];
-  const push = (key, p, group = key) => p && out.push({ key, group, x: p.x, z: p.z, sx: p.sx, sz: p.sz, h: p.h });
+  const push = (key, p, group = key) => p && out.push({ key, group, x: p.x, z: p.z, sx: p.sx, sz: p.sz, h: p.h, ...(p.turn ? { turn: p.turn } : {}) });
   for (const key of ['sofa', 'table', 'chair', 'sideboard', 'bed', 'nightA', 'nightB']) push(key, layout[key], COMPANION_OF[key] ?? key);
   for (const key of ['lamp', 'sidetable', 'plant']) {
     if (layout[key]) push(key, { ...layout[key], sx: POINT_SIZE[key], sz: POINT_SIZE[key] }, key !== 'plant' && layout.sofa ? 'sofa' : key);
@@ -136,17 +166,20 @@ export function apply(state, cmd, room = null) {
   const t = cmd.target;
   switch (cmd.op) {
     case 'move': st.positions[t] = { x: round(cmd.x), z: round(cmd.z) }; break;
-    case 'rotate': { const q = quarter(cmd.ry); if (q) st.rotations[t] = q * Math.PI / 2; else delete st.rotations[t]; break; }
+    case 'rotate': { const a = normAngle(cmd.ry); if (a > 1e-6) st.rotations[t] = a; else delete st.rotations[t]; break; }
     case 'remove':
       if (t.startsWith('own:')) st.own = st.own.filter((o) => `own:${o.id}` !== t);
       else if (t.startsWith('added:')) st.added = st.added.filter((a) => `added:${a.id}` !== t);
       else if (!st.removed.includes(t)) st.removed.push(t);
+      st.locked = st.locked.filter((k) => k !== t);
+      st.hidden = st.hidden.filter((k) => k !== t);
       break;
     case 'restore': st.removed = st.removed.filter((k) => k !== t); break;
     case 'add': {
-      const piece = addedPiece(cmd.item, st.nextId++);
+      const piece = { ...addedPiece(cmd.item, st.nextId++), ...(cmd.tint ? { tint: cmd.tint } : {}) };
       const spot = cmd.x != null && cmd.z != null ? { x: cmd.x, z: cmd.z } : room ? findFreeSpot({ ...room, edits: st }, piece.sx, piece.sz) : null;
       st.added.push({ ...piece, ...(spot ? { x: round(spot.x), z: round(spot.z) } : { x: 0, z: 0 }) });
+      if (cmd.ry && normAngle(cmd.ry) > 1e-6) st.rotations[`added:${piece.id}`] = normAngle(cmd.ry);
       break;
     }
     case 'own': {
@@ -156,7 +189,24 @@ export function apply(state, cmd, room = null) {
       break;
     }
     case 'swap': if (cmd.variant) st.variants[t] = cmd.variant; else delete st.variants[t]; break;
-    case 'material': if (cmd.material && cmd.material !== 'style') st.materials[t] = cmd.material; else delete st.materials[t]; break;
+    case 'material': {
+      const id = cmd.color ? `color/${String(cmd.color).toLowerCase()}` : cmd.material;
+      if (t === 'wall:all') {
+        for (const side of SURFACES.filter((x) => x.startsWith('wall:'))) st.materials[side] = id;
+        delete st.materials.wall;
+      } else if (id && id !== 'style') st.materials[t] = id; else delete st.materials[t];
+      break;
+    }
+    case 'style': {
+      // Locked surfaces keep what they show now, so a new style never changes them.
+      const keepNow = CATALOG ? effectiveMaterials(CATALOG, st) : {};
+      st.style = { name: cmd.style, ...(cmd.look ? { look: cmd.look } : {}) };
+      if (cmd.mode !== 'untouched') for (const k of Object.keys(st.materials)) if (LIBRARY_TARGETS.has(k) || ['wall', 'floor', 'cabinet'].includes(k)) delete st.materials[k];
+      for (const k of st.locked) if (keepNow[k]) st.materials[k] = keepNow[k];
+      break;
+    }
+    case 'lock': st.locked = cmd.locked === false ? st.locked.filter((k) => k !== t) : [...new Set([...st.locked, t])]; break;
+    case 'hide': st.hidden = cmd.hidden === false ? st.hidden.filter((k) => k !== t) : [...new Set([...st.hidden, t])]; break;
     case 'reset':
       if (cmd.scope === 'positions') { st.positions = {}; st.rotations = {}; }
       else return emptyRoomState();
@@ -169,8 +219,38 @@ const round = (v) => Math.round(Number(v) * 1000) / 1000;
 
 /* ---------- validate ---------- */
 
-const overlap = (a, b) => Math.max(0, Math.min(a.x + a.sx / 2, b.x + b.sx / 2) - Math.max(a.x - a.sx / 2, b.x - b.sx / 2))
+const aabbOverlap = (a, b) => Math.max(0, Math.min(a.x + a.sx / 2, b.x + b.sx / 2) - Math.max(a.x - a.sx / 2, b.x - b.sx / 2))
   * Math.max(0, Math.min(a.z + a.sz / 2, b.z + b.sz / 2) - Math.max(a.z - a.sz / 2, b.z - b.sz / 2));
+/** Corners of a piece's footprint as it stands (base size turned by `turn`, three.js rotation.y sense). */
+export function corners(p) {
+  const odd = quarter(p.turn ?? 0) % 2, bx = (odd ? p.sz : p.sx) / 2, bz = (odd ? p.sx : p.sz) / 2;
+  const c = Math.cos(p.turn ?? 0), s = Math.sin(p.turn ?? 0);
+  return [[-bx, -bz], [bx, -bz], [bx, bz], [-bx, bz]].map(([lx, lz]) => [p.x + lx * c + lz * s, p.z - lx * s + lz * c]);
+}
+const area = (poly) => Math.abs(poly.reduce((sum, [x, z], i) => { const [x2, z2] = poly[(i + 1) % poly.length]; return sum + x * z2 - x2 * z; }, 0)) / 2;
+/** Area where two convex polygons overlap (Sutherland–Hodgman clipping). */
+function clipArea(subject, clip) {
+  let out = subject;
+  const orient = Math.sign(clip.reduce((sum, [x, z], i) => { const [x2, z2] = clip[(i + 1) % clip.length]; return sum + x * z2 - x2 * z; }, 0)) || 1;
+  for (let i = 0; i < clip.length && out.length; i++) {
+    const [ax, az] = clip[i], [bx, bz] = clip[(i + 1) % clip.length];
+    const inside = ([x, z]) => orient * ((bx - ax) * (z - az) - (bz - az) * (x - ax)) >= -1e-12;
+    const cross = ([px, pz], [qx, qz]) => {
+      const a1 = bz - az, b1 = ax - bx, c1 = a1 * ax + b1 * az, a2 = qz - pz, b2 = px - qx, c2 = a2 * px + b2 * pz, det = a1 * b2 - a2 * b1;
+      return Math.abs(det) < 1e-12 ? [px, pz] : [(b2 * c1 - b1 * c2) / det, (a1 * c2 - a2 * c1) / det];
+    };
+    const input = out;
+    out = [];
+    for (let j = 0; j < input.length; j++) {
+      const cur = input[j], prev = input[(j + input.length - 1) % input.length];
+      if (inside(cur)) { if (!inside(prev)) out.push(cross(prev, cur)); out.push(cur); }
+      else if (inside(prev)) out.push(cross(prev, cur));
+    }
+  }
+  return out.length >= 3 ? area(out) : 0;
+}
+/** Overlap area of two footprints; rotated pieces use their real (oriented) rectangle. */
+const overlap = (a, b) => ((!a.turn || isQuarter(a.turn)) && (!b.turn || isQuarter(b.turn)) ? aabbOverlap(a, b) : clipArea(corners(a), corners(b)));
 const cm = (m) => Math.round(m * 100);
 
 /** The strip just inside the door that has to stay clear for the door to open. */
@@ -193,7 +273,12 @@ export function aisleWidth(geometry, openKitchen = false) {
   const res = Math.min(0.25, Math.max(0.05, Math.max(room.w, room.d) / 160));
   const nx = Math.max(1, Math.round(room.w / res)), nz = Math.max(1, Math.round(room.d / res));
   const gx = room.w / nx, gz = room.d / nz;
-  const rectDist = (px, pz, r) => Math.hypot(Math.max(0, Math.abs(px - r.x) - r.sx / 2), Math.max(0, Math.abs(pz - r.z) - r.sz / 2));
+  const rectDist = (px, pz, r) => {
+    if (!r.turn || isQuarter(r.turn)) return Math.hypot(Math.max(0, Math.abs(px - r.x) - r.sx / 2), Math.max(0, Math.abs(pz - r.z) - r.sz / 2));
+    const odd = quarter(r.turn) % 2, bx = odd ? r.sz : r.sx, bz = odd ? r.sx : r.sz, c = Math.cos(r.turn), s = Math.sin(r.turn);
+    const dx = px - r.x, dz = pz - r.z, lx = dx * c - dz * s, lz = dx * s + dz * c;
+    return Math.hypot(Math.max(0, Math.abs(lx) - bx / 2), Math.max(0, Math.abs(lz) - bz / 2));
+  };
   const clearance = new Float32Array(nx * nz);
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
     const px = L + (i + 0.5) * gx, pz = B + (j + 0.5) * gz;
@@ -275,6 +360,28 @@ export function validate(room, cmd) {
   const piece = cmd.target ? findPiece(before.layout, cmd.target) : null;
 
   if (cmd.op === 'reset') return { ok: true, reason: '', warnings: [] };
+  const lockedKey = cmd.target && (st.locked.includes(cmd.target) || (cmd.target === 'wall:all' && st.locked.some((k) => k.startsWith('wall:'))));
+  if (lockedKey && cmd.op !== 'lock' && cmd.op !== 'hide') return no(`${SURFACE_NAMES[cmd.target] ?? label ?? '這一項'}已鎖定：先解除鎖定才能改。`);
+  if (cmd.op === 'lock' || cmd.op === 'hide') {
+    if (!cmd.target || (!piece && !SURFACES.includes(cmd.target))) return no(`目前配置沒有${label ?? '這一項'}。`);
+    return { ok: true, reason: '', warnings: [] };
+  }
+  if (cmd.op === 'style') {
+    if (!CATALOG) return no('風格庫還沒載入。');
+    if (!CATALOG.STYLES[cmd.style]) return no(`風格庫沒有「${cmd.style}」。`);
+    if (cmd.look && !CATALOG.LOOKS.some((lk) => lk.style === cmd.style && lk.name === cmd.look)) return no(`「${cmd.style}」沒有「${cmd.look}」這組造型。`);
+    return { ok: true, reason: '', warnings: st.locked.some((k) => LIBRARY_TARGETS.has(k)) ? ['鎖定的表面維持原樣。'] : [] };
+  }
+  // Library materials have '<list>/<name>' ids (or a custom colour); phase-1 finish ids ('warm', 'mineral', …) keep the old path.
+  if (cmd.op === 'material' && (cmd.target === 'wall:all' || cmd.color || String(cmd.material ?? '').includes('/') || (SURFACES.includes(cmd.target) && !FINISHES[cmd.target]))) {
+    if (!CATALOG) return no('材質庫還沒載入。');
+    const target = cmd.target === 'wall:all' ? 'wall:north' : cmd.target;
+    const id = cmd.color ? `color/${String(cmd.color).toLowerCase()}` : cmd.material;
+    if (!LIBRARY_TARGETS.has(target) && !(cmd.color && piece)) return no(`${label ?? cmd.target}不能用材質庫換材質。`);
+    if (!libMaterial(CATALOG, id) || (!cmd.color && !fits(CATALOG, target, id))) return no(`${SURFACE_NAMES[target] ?? label}沒有「${String(id).split('/').pop()}」這個選項。`);
+    if (['sofa', 'rug', 'lamp'].includes(target) && !findPiece(before.layout, target) && target !== 'lamp') return no(`目前配置沒有${label}。`);
+    return { ok: true, reason: '', warnings: [] };
+  }
   if (cmd.op === 'material') {
     const options = FINISHES[cmd.target]?.options ?? info?.materials;
     if (!options?.length) return no(`${label ?? '這一項'}目前沒有可換的材質。`);
@@ -285,7 +392,8 @@ export function validate(room, cmd) {
   if (cmd.op === 'restore') {
     if (!st.removed.includes(cmd.target)) return no(`${label}沒有被拿掉。`);
   } else if (cmd.op === 'add') {
-    if (!ADDABLE[cmd.item]) return no(`示意版還不能加「${cmd.item}」。`);
+    if (String(cmd.item).startsWith('lib:')) { if (!LIBRARY.has(cmd.item)) return no(`物件庫沒有「${cmd.item.slice(4)}」。`); }
+    else if (!ADDABLE[cmd.item]) return no(`示意版還不能加「${cmd.item}」。`);
   } else if (cmd.op === 'own') {
     if (!(cmd.w > 0 && cmd.d > 0 && cmd.h > 0)) return no('請填寬、深、高。');
     if (cmd.h / 100 > before.room.h) return no(`放不下：高度超過天花板高度（${cm(before.room.h)} 公分）。`);
@@ -303,7 +411,7 @@ export function validate(room, cmd) {
   if ((cmd.op === 'add' || cmd.op === 'own') && cmd.x == null) {
     const placed = (cmd.op === 'add' ? next.added : next.own).at(-1);
     if (placed.x === 0 && placed.z === 0 && !findFreeSpot({ ...room, edits: st }, cmd.op === 'add' ? placed.sx : placed.w / 100, cmd.op === 'add' ? placed.sz : placed.d / 100)) {
-      return no(`房間裡找不到放得下${cmd.op === 'add' ? ADDABLE[cmd.item].label : '這件家具'}的位置（要留 60 公分走道）。`);
+      return no(`房間裡找不到放得下${cmd.op === 'add' ? placed.label : '這件家具'}的位置（要留 60 公分走道）。`);
     }
   }
   const after = roomLayout({ ...room, edits: next });
@@ -358,13 +466,19 @@ export function describe(cmd, room = {}) {
   const info = cmd.target ? (piecesFor(space)[cmd.target.split(':')[0]] ?? pieceInfo(cmd.target)) : null;
   switch (cmd.op) {
     case 'move': return `${name}移到新位置`;
-    case 'rotate': return `${name}轉到 ${quarter(cmd.ry) * 90}°`;
+    case 'rotate': return `${name}轉到 ${Math.round(normAngle(cmd.ry) * 180 / Math.PI) % 360}°`;
     case 'remove': return `拿掉${name}`;
     case 'restore': return `放回${name}`;
-    case 'add': return `加一個${ADDABLE[cmd.item]?.label ?? cmd.item}`;
+    case 'add': return `加一個${ADDABLE[cmd.item]?.label ?? LIBRARY.get(cmd.item)?.name ?? cmd.item}`;
+    case 'style': return `${cmd.mode === 'untouched' ? '只換沒改過的部分' : '整間套用'}「${cmd.style}${cmd.look ? '・' + cmd.look : ''}」`;
+    case 'lock': return `${SURFACE_NAMES[cmd.target] ?? name}${cmd.locked === false ? '解除鎖定' : '鎖定'}`;
+    case 'hide': return `${SURFACE_NAMES[cmd.target] ?? name}${cmd.hidden === false ? '顯示' : '隱藏'}`;
     case 'own': return `放進你自己的家具 ${cmd.w}×${cmd.d}×${cmd.h} 公分`;
     case 'swap': return `${name}換成${info?.variants?.[cmd.variant]?.name ?? '另一款'}`;
     case 'material': {
+      const target = cmd.target === 'wall:all' ? '每一面牆' : SURFACE_NAMES[cmd.target] ?? name;
+      if (cmd.color) return `${target}換成自訂顏色 ${cmd.color}`;
+      if (CATALOG && String(cmd.material).includes('/')) return `${target}換成${libMaterial(CATALOG, cmd.material)?.name ?? cmd.material.split('/').pop()}`;
       const options = FINISHES[cmd.target]?.options ?? info?.materials ?? [];
       return `${name}換成${options.find((m) => m.id === cmd.material)?.name ?? cmd.material}`;
     }
