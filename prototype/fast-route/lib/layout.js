@@ -164,10 +164,19 @@ export function roomLayout({ w, d, h, space = '客廳', openKitchen = false, win
     const nightA = night(baseBed.z - baseBed.sz / 2 - 0.27), nightB = night(baseBed.z + baseBed.sz / 2 + 0.27);
     const rug = { x: L + 0.9 + Math.min(2.0, w - 0.95) / 2, z: Math.min(bz, F - Math.min(bw + 0.9, d - 0.5) / 2 - 0.05), sx: Math.min(2.0, w - 0.95), sz: Math.min(bw + 0.9, d - 0.5) };
     const g = place('bed', baseBed, [nightA, nightB], [{ x: baseBed.x, z: baseBed.z }, rug]);
+    // A bedside table follows the bed until the homeowner moves or turns it on its own; then it keeps its own spot.
+    const bedside = (key, p) => {
+      if (!p || gone(key)) return null;
+      const at = st.positions[key], a = st.rotations[key];
+      if (!at && a == null) return p;
+      const q = a != null ? turnBy(p, p, a - (p.turn ?? 0)) : p;
+      const [hx, hz] = halfExtents(q);
+      return { ...q, x: clamp(at?.x ?? q.x, L + hx, R - hx), z: clamp(at?.z ?? q.z, B + hz, F - hz), detached: true };
+    };
     const seat = w >= 4 && d >= 3.4 ? { x: Math.min(L + 3.3, R - 0.75), z: B + 1.1, sx: 0.85, sz: 0.85 } : null;
     return done({
         sofa: null, table: null, lamp: null, sidetable: null,
-        bed: g.item, nightA: g.companions[0], nightB: g.companions[1],
+        bed: g.item, nightA: bedside('nightA', g.companions[0]), nightB: bedside('nightB', g.companions[1]),
         pendant: g.followers[0],
         rug: keep('rug', g.followers[1]),
         chair: placed('chair', seat), sideboard: sideboardAt(), plant: keep('plant', plantAt(seat)),
@@ -276,12 +285,22 @@ function layoutEdits(edits, removed, positions) {
     added: e.added ?? [],
     locked: new Set(e.locked ?? []),
     hidden: new Set(e.hidden ?? []),
+    sizes: { ...(e.sizes ?? {}) },
   };
 }
 
 /** Tag every piece with its edit key and append the homeowner's own and added pieces. */
 function finish(result, st, space) {
   const { layout, room } = result;
+  const L = -room.w / 2, R = room.w / 2, B = -room.d / 2, F = room.d / 2;
+  // Resized loose pieces (the rug): keep the centre, slide back inside the walls. The bed's sizes are variants (sized()).
+  for (const [key, size] of Object.entries(st.sizes)) {
+    const p = layout[key];
+    if (!p || key === 'bed' || !(size?.w > 0 && size?.d > 0)) continue;
+    const odd = quarter(p.turn ?? 0) % 2, sx = odd ? size.d : size.w, sz = odd ? size.w : size.d;
+    const fit = (c, s, lo, hi) => (s >= hi - lo ? (lo + hi) / 2 : clamp(c, lo + s / 2, hi - s / 2));
+    layout[key] = { ...p, sx, sz, x: fit(p.x, sx, L, R), z: fit(p.z, sz, B, F) };
+  }
   const flags = (key) => ({ ...(st.locked.has(key) ? { locked: true } : {}), ...(st.hidden.has(key) ? { hidden: true } : {}) });
   for (const key of ['sofa', 'table', 'chair', 'rug', 'sideboard', 'lamp', 'sidetable', 'plant', 'pendant', 'bed', 'nightA', 'nightB']) {
     if (layout[key]) layout[key] = { ...layout[key], key, ...flags(key) };
@@ -293,7 +312,6 @@ function finish(result, st, space) {
     return { ...f, key, ...flags(key) };
   });
   if (layout.anchor) layout.anchor = layout.fixtures?.find((f) => f.t === layout.anchor.t) ?? layout.anchor;
-  const L = -room.w / 2, R = room.w / 2, B = -room.d / 2, F = room.d / 2;
   const free = (key, piece) => {
     if (st.removed.has(key)) return null;
     const a = st.rotations[key] ?? 0;

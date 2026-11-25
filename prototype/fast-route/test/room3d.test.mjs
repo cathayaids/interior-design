@@ -36,7 +36,7 @@ test('R 每次轉 90°，轉滿一圈回到 0', () => {
 
 test('點到床頭櫃選到床、點到餐椅選到餐桌；沙發的立燈和邊几跟著沙發', () => {
   const dining = roomLayout({ w: 4, d: 3.6, h: 2.8, space: '餐廳' });
-  assert.equal(ownerOf('nightA', bedroom().layout), 'bed');
+  assert.equal(ownerOf('nightA', bedroom().layout), 'nightA');   // bedside tables are picked on their own
   assert.equal(ownerOf('dchair:2', dining.layout), 'dtable');
   assert.equal(ownerOf('sofa', living().layout), 'sofa');
   assert.deepEqual(companionsOf('sofa', Object.keys(built(living()))), ['lamp', 'sidetable']);
@@ -142,4 +142,24 @@ test('setLayout 比對：「隱藏」的家具（房間清單）當成拿掉，�
   assert.deepEqual(diffPieces(before, built(before), hiddenGeo), { rebuild: false, moved: [], hidden: ['plant'], shown: [] });
   const builtHidden = { ...built(before), plant: { ...built(before).plant, hidden: true } };
   assert.deepEqual(diffPieces(hiddenGeo, builtHidden, before).shown, ['plant']);
+});
+
+test('resize grips: the rug grows on both sides in 10 cm steps, the bed only across its width to standard sizes', async () => {
+  const { resizeFromGrip, gripAxes } = await import('../lib/room3d.js');
+  assert.deepEqual(gripAxes('rug', { bx: 2, bz: 2.6 }), ['x', 'z']);
+  assert.deepEqual(gripAxes('bed', { bx: 2, bz: 1.5 }), ['z']);
+  assert.deepEqual(gripAxes('sofa', { bx: 0.96, bz: 2.3 }), []);
+  assert.deepEqual(resizeFromGrip('rug', { bx: 2, bz: 2.6 }, 'x', -1.234), { w: 2.5, d: 2.6 });
+  assert.deepEqual(resizeFromGrip('rug', { bx: 2, bz: 2.6 }, 'z', 0.2), { w: 2, d: 1.2 });
+  assert.deepEqual(resizeFromGrip('bed', { bx: 2, bz: 1.5 }, 'z', 0.93), { w: 2, d: 1.9 });
+});
+
+test('a bedside table moved on its own no longer rides along in the bed ghost', () => {
+  const l = bedroom();
+  const moved = bedroom({ positions: { nightA: { x: l.layout.nightA.x + 0.6, z: l.layout.nightA.z } } });
+  const items = built(moved);
+  assert.equal(items.nightA.detached, true);
+  assert.deepEqual(companionsOf('bed', items), ['nightB']);
+  const poses = ghostPoses({ op: 'move', target: 'bed', x: items.bed.x, z: items.bed.z + 0.1 }, items);
+  assert.deepEqual(poses.map((p) => p.key), ['bed', 'nightB']);
 });

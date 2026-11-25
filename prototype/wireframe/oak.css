@@ -2522,3 +2522,9 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .quote-rows small{color:var(--muted)}
 .quote-fold>small{display:block;margin:0 14px;color:var(--muted);font-size:12px}
 @media (max-width:720px){.quote-fold>summary{min-height:40px}.quote-fold{border-radius:10px}}
+
+/* 尺寸 tab: −／＋ size steps (rug in 10 cm, bed by standard widths) */
+.size-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.size-row > span{min-width:5.5em;font-size:13px;color:var(--muted, #6b645a)}
+.size-row > strong{min-width:7.5em;text-align:center;font-variant-numeric:tabular-nums}
+.size-row .size-btn[disabled]{opacity:.4;cursor:not-allowed}

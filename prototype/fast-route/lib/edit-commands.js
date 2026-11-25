@@ -12,6 +12,8 @@
 //   { op:'swap',     target:'sofa', variant:1 }             style or size
 //   { op:'material', target:'sofa' | 'wall' | 'floor' | 'cabinet', material:'linen' }
 //   { op:'reset',    scope:'room' | 'positions' }
+//   { op:'resize',   target:'rug', w:2.4, d:3.0 }          base-orientation size in metres (see RESIZE); the bed snaps to
+//                                                          a standard width and is stored as a variant swap
 // Phase 2 (style library, see style-library.js; call setCatalog(window.HB_CATALOG) first):
 //   { op:'material', target:'wall:north'|'wall:west'|'wall:east'|'wall:south'|'floor'|'ceiling'|'cabinet:door'|'cabinet:top'|'cabinet:handle'|'sofa'|'rug'|'curtain'|'lamp',
 //     material:'wall/灰綠' } or { …, color:'#rrggbb' }
@@ -23,12 +25,13 @@
 //
 // Room state (one per space, JSON):
 //   { v, positions:{key:{x,z}}, rotations:{key:ry}, removed:[key], variants:{key:index}, materials:{key:id},
-//     added:[{id,item,x,z,sx,sz,h,label}], own:[{id,w,d,h,x,z,label,sketch}], nextId }
+//     added:[{id,item,x,z,sx,sz,h,label}], own:[{id,w,d,h,x,z,label,sketch}], nextId, sizes:{key:{w,d}} }
+//   `sizes` came later: older drafts have none and read as no resized pieces.
 //
 // A "room" below is the roomLayout() argument: { w, d, h, space, windowType?, openKitchen?, deskByWindow?, edits }.
 
 import { halfExtents, isQuarter, normAngle, quarter, roomEntry, roomLayout } from './layout.js';
-import { ADDABLE, FINISHES, pieceInfo, piecesFor } from './furniture-catalog.js';
+import { ADDABLE, FINISHES, RESIZE, bedSize, pieceInfo, piecesFor } from './furniture-catalog.js';
 import { STYLE_PARTS, SURFACES, SURFACE_NAMES, effectiveMaterials, fits, libraryItems, material as libMaterial, surfaceOptions } from './style-library.js';
 
 /** The style-studio catalogue (window.HB_CATALOG). Without it, phase-1 commands still work; library ones explain why not. */
@@ -42,13 +45,13 @@ export const catalog = () => CATALOG;
 const LIBRARY_TARGETS = new Set([...SURFACES, ...Object.keys(STYLE_PARTS).filter((k) => k !== 'wall' && k !== 'floor')]);
 
 export const STATE_VERSION = 1;
-export const OPS = ['move', 'rotate', 'remove', 'restore', 'add', 'own', 'swap', 'material', 'reset', 'style', 'lock', 'hide'];
+export const OPS = ['move', 'rotate', 'remove', 'restore', 'add', 'own', 'swap', 'material', 'reset', 'style', 'lock', 'hide', 'resize'];
 /** Main walkway rule shared with 「放你自己的家具」: below 60 cm is blocked, 60–75 cm is allowed with a warning. */
 export const AISLE = { min: 0.6, comfy: 0.75 };
 
 export function emptyRoomState() {
   return { v: STATE_VERSION, positions: {}, rotations: {}, removed: [], variants: {}, materials: {}, added: [], own: [], nextId: 1,
-    style: null, locked: [], hidden: [] };
+    style: null, locked: [], hidden: [], sizes: {} };
 }
 
 /**
@@ -70,6 +73,9 @@ export function normalizeRoomState(raw, legacy = {}) {
       : { id: String(a.id), item: a.item, model: String(a.model ?? a.item.slice(4)), sx: num(a.sx), sz: num(a.sz), h: num(a.h) ?? 0.8, label: String(a.label ?? '物件庫'),
         ...(a.tint ? { tint: String(a.tint) } : {}), ...(a.material ? { material: String(a.material) } : {}), ...(point(a) ?? {}) }));
   if (src.style && typeof src.style.name === 'string') st.style = { name: src.style.name, ...(typeof src.style.look === 'string' ? { look: src.style.look } : {}) };
+  for (const [k, z] of Object.entries(src.sizes && typeof src.sizes === 'object' ? src.sizes : {})) {
+    if (num(z?.w) > 0 && num(z?.d) > 0) st.sizes[k] = { w: num(z.w), d: num(z.d) };
+  }
   st.locked = [...new Set((Array.isArray(src.locked) ? src.locked : []).map(String))];
   st.hidden = [...new Set((Array.isArray(src.hidden) ? src.hidden : []).map(String))];
   st.own = (Array.isArray(legacy.own) ? legacy.own : []).concat(Array.isArray(src.own) ? src.own : [])
@@ -91,7 +97,8 @@ const addedPiece = (item, id) => {
 };
 const clone = (st) => ({ ...st, positions: { ...st.positions }, rotations: { ...st.rotations }, removed: [...st.removed],
   variants: { ...st.variants }, materials: { ...st.materials }, added: st.added.map((a) => ({ ...a })), own: st.own.map((o) => ({ ...o })),
-  style: st.style ? { ...st.style } : null, locked: [...st.locked], hidden: [...st.hidden] });
+  style: st.style ? { ...st.style } : null, locked: [...st.locked], hidden: [...st.hidden],
+  sizes: Object.fromEntries(Object.entries(st.sizes).map(([k, z]) => [k, { ...z }])) });
 
 /* ---------- what is in the room and what can be done with it ---------- */
 
@@ -103,7 +110,8 @@ export function solidPieces(geometry) {
   const { layout, cabinet, room } = geometry;
   const out = [];
   const push = (key, p, group = key) => p && out.push({ key, group, x: p.x, z: p.z, sx: p.sx, sz: p.sz, h: p.h, ...(p.turn ? { turn: p.turn } : {}) });
-  for (const key of ['sofa', 'table', 'chair', 'sideboard', 'bed', 'nightA', 'nightB']) push(key, layout[key], COMPANION_OF[key] ?? key);
+  // a bedside table moved on its own (detached) is its own group; otherwise it moves with the bed
+  for (const key of ['sofa', 'table', 'chair', 'sideboard', 'bed', 'nightA', 'nightB']) push(key, layout[key], layout[key]?.detached ? key : COMPANION_OF[key] ?? key);
   for (const key of ['lamp', 'sidetable', 'plant']) {
     if (layout[key]) push(key, { ...layout[key], sx: POINT_SIZE[key], sz: POINT_SIZE[key] }, key !== 'plant' && layout.sofa ? 'sofa' : key);
   }
@@ -137,7 +145,7 @@ export function editableItems(room) {
     movable: Boolean(info.movable && !info.fixed), rotatable: Boolean(info.movable && !info.fixed),
     removable: Boolean(info.removable && !info.fixed), variants: info.variants ?? [], materials: info.materials ?? [],
   });
-  const keys = ['sofa', 'bed', 'dtable', 'desk', 'counter', 'vanity', 'toilet', 'shower', 'fridge', 'island', 'chair', 'table', 'sideboard', 'rug', 'lamp', 'sidetable', 'plant'];
+  const keys = ['sofa', 'bed', 'nightA', 'nightB', 'dtable', 'desk', 'counter', 'vanity', 'toilet', 'shower', 'fridge', 'island', 'chair', 'table', 'sideboard', 'rug', 'lamp', 'sidetable', 'plant'];
   // Pieces that are gone still appear (so they can be put back) when the unedited room would have them.
   const base = roomLayout({ ...room, edits: { ...st, removed: [], positions: {}, rotations: {} } }).layout;
   for (const key of keys) {
@@ -188,7 +196,14 @@ export function apply(state, cmd, room = null) {
       st.own.push({ ...piece, ...(spot ? { x: round(spot.x), z: round(spot.z) } : { x: 0, z: 0 }) });
       break;
     }
-    case 'swap': if (cmd.variant) st.variants[t] = cmd.variant; else delete st.variants[t]; break;
+    case 'swap': if (cmd.variant) st.variants[t] = cmd.variant; else delete st.variants[t]; delete st.sizes[t]; break;
+    case 'resize': {
+      const bed = resizeAsSwap(cmd, room, st);
+      if (bed) { if (bed.variant) st.variants[t] = bed.variant; else delete st.variants[t]; break; }
+      st.sizes[t] = { w: round(cmd.w), d: round(cmd.d) };
+      delete st.variants[t];
+      break;
+    }
     case 'material': {
       const id = cmd.color ? `color/${String(cmd.color).toLowerCase()}` : cmd.material;
       if (t === 'wall:all') {
@@ -216,6 +231,34 @@ export function apply(state, cmd, room = null) {
   return st;
 }
 const round = (v) => Math.round(Number(v) * 1000) / 1000;
+
+/** The bed's width under its current variant, or under the room's own default (variant 0) with `base`. */
+function bedWidth(room, st, base = false) {
+  const edits = base ? { ...st, variants: { ...st.variants, bed: 0 } } : st;
+  const bed = roomLayout({ ...room, edits }).layout.bed;
+  return bed ? Math.min(bed.sx, bed.sz) : null;
+}
+/**
+ * A bed resize is a variant swap: the narrower side snaps to the nearest standard width. Returns {variant, width}
+ * (variant 0 when that width is the room's own default bed), or null for anything that is not a bed resize.
+ */
+export function resizeAsSwap(cmd, room = null, state = null) {
+  if (cmd?.op !== 'resize' || cmd.target !== 'bed') return null;
+  const [width, variant] = bedSize(Math.min(Number(cmd.w), Number(cmd.d)));
+  if (room) {
+    const base = bedWidth(room, normalizeRoomState(state ?? room.edits), true);
+    if (base != null && Math.abs(base - width) < 0.01) return { variant: 0, width };
+  }
+  return { variant, width };
+}
+/** Clamp and snap a wanted size for `key` to what RESIZE allows ({w, d}, metres); null when the piece cannot be resized. */
+export function snapSize(key, w, d) {
+  const spec = RESIZE[key];
+  if (!spec) return null;
+  if (spec.widths) { const [width] = bedSize(Math.min(w, d)); return w <= d ? { w: width, d: spec.length } : { w: spec.length, d: width }; }
+  const fit = (v) => Math.round(Math.min(spec.max, Math.max(spec.min, v)) / spec.step) * spec.step;
+  return { w: Math.round(fit(w) * 100) / 100, d: Math.round(fit(d) * 100) / 100 };
+}
 
 /* ---------- validate ---------- */
 
@@ -389,7 +432,26 @@ export function validate(room, cmd) {
     if (!FINISHES[cmd.target] && !piece) return no(`目前配置沒有${label}。`);
     return { ok: true, reason: '', warnings: [] };
   }
-  if (cmd.op === 'restore') {
+  if (cmd.op === 'resize') {
+    const spec = RESIZE[cmd.target];
+    if (!spec || !info) return no(`${label ?? '這一項'}不能調整尺寸。`);
+    if (!piece) return no(`目前配置沒有${label}${st.removed.includes(cmd.target) ? '（已拿掉）' : ''}。`);
+    if (!(Number.isFinite(cmd.w) && Number.isFinite(cmd.d) && cmd.w > 0 && cmd.d > 0)) return no('調整尺寸需要寬和深。');
+    const bed = resizeAsSwap(cmd, room, st);
+    if (bed) {
+      const now = bedWidth(room, st);
+      if (now != null && Math.abs(now - bed.width) < 0.01) return no(`床已經是 ${cm(bed.width)} 公分寬。`);
+      const verdict = validate(room, { op: 'swap', target: 'bed', variant: bed.variant });
+      return verdict.ok ? verdict : { ...verdict, reason: verdict.reason.replace(/^這個位置/, `${cm(bed.width)} 公分寬的床`) };
+    }
+    const lo = spec.min - 1e-6, hi = spec.max + 1e-6;
+    if (cmd.w < lo || cmd.d < lo) return no(`${label}最小 ${cm(spec.min)} × ${cm(spec.min)} 公分。`);
+    if (cmd.w > hi || cmd.d > hi) return no(`${label}最大 ${cm(spec.max)} × ${cm(spec.max)} 公分。`);
+    const odd = quarter(piece.turn ?? 0) % 2, sx = odd ? cmd.d : cmd.w, sz = odd ? cmd.w : cmd.d;
+    if (sx > before.room.w + 1e-6 || sz > before.room.d + 1e-6) {
+      return no(`放不下：${label} ${cm(sx)} × ${cm(sz)} 公分，比房間的 ${cm(before.room.w)} × ${cm(before.room.d)} 公分還大。`);
+    }
+  } else if (cmd.op === 'restore') {
     if (!st.removed.includes(cmd.target)) return no(`${label}沒有被拿掉。`);
   } else if (cmd.op === 'add') {
     if (String(cmd.item).startsWith('lib:')) { if (!LIBRARY.has(cmd.item)) return no(`物件庫沒有「${cmd.item.slice(4)}」。`); }
@@ -453,7 +515,7 @@ export function validate(room, cmd) {
 /** Chinese name for a layout key, for messages. */
 export function nameOf(key, space = '客廳') {
   if (key === 'cabinet') return { 臥室: '衣櫃', 餐廳: '餐櫃', 書房: '書櫃' }[space] ?? '收納櫃';
-  if (key === 'nightA' || key === 'nightB') return '床頭櫃';
+  if (key === 'nightA' || key === 'nightB') return piecesFor(space)[key].label;
   if (key?.startsWith('dchair')) return space === '書房' ? '工作椅' : '餐椅';
   const base = key?.split(':')[0];
   return piecesFor(space)[base]?.label ?? pieceInfo(key)?.label ?? key;
@@ -483,6 +545,11 @@ export function describe(cmd, room = {}) {
       return `${name}換成${options.find((m) => m.id === cmd.material)?.name ?? cmd.material}`;
     }
     case 'reset': return cmd.scope === 'positions' ? '還原家具位置' : '全部回到系統配置';
+    case 'resize': {
+      const bed = resizeAsSwap(cmd, room.w ? room : null);
+      if (bed) return `${name}換成${bed.variant ? info?.variants?.[bed.variant]?.name ?? `${cm(bed.width)} 公分寬` : '原本的尺寸'}`;
+      return `${name}改成 ${cm(cmd.w)} × ${cm(cmd.d)} 公分`;
+    }
     default: return '修改';
   }
 }

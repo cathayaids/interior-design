@@ -37,8 +37,13 @@ const PIECES = {
   sidetable: { label: '邊几', cost: 'furniture', removable: true, cut: [0.2, 0.4] },
   plant: { label: '盆栽', cost: 'furniture', removable: true, cut: [0.1, 0.2] },
   bed: { label: '床', cost: 'furniture', movable: true, removable: true, cut: [3, 6],
-    variants: [{ name: '目前的床' }, { name: '單人床 105×200', size: [2.0, 1.05], delta: [-1, -2] }, { name: '加大雙人床 180×200', size: [2.0, 1.8], delta: [0.8, 1.5] }],
+    // New sizes go at the end: saved drafts and AI answers refer to variants by index.
+    variants: [{ name: '目前的床' }, { name: '單人床 105×200', size: [2.0, 1.05], delta: [-1, -2] }, { name: '加大雙人床 180×200', size: [2.0, 1.8], delta: [0.8, 1.5] },
+      { name: '雙人床 150×200', size: [2.0, 1.5] }, { name: '特大雙人床 190×200', size: [2.0, 1.9], delta: [1, 2] }],
     materials: UPHOLSTERY },
+  // Bedside tables stand against the bed and move with it until the homeowner moves or turns one on its own.
+  nightA: { label: '床頭櫃（窗側）', cost: 'furniture', movable: true, removable: true, cut: [0.3, 0.6] },
+  nightB: { label: '床頭櫃（門側）', cost: 'furniture', movable: true, removable: true, cut: [0.3, 0.6] },
   dtable: { label: '餐桌', cost: 'furniture', movable: true, removable: false,
     variants: [{ name: '目前的餐桌' }, { name: '小餐桌 100×70', size: [1.0, 0.7], delta: [-0.8, -1.5] }, { name: '六人餐桌 180×90', size: [1.8, 0.9], delta: [0.8, 1.6] }],
     materials: WOODS },
@@ -55,6 +60,21 @@ const PIECES = {
   toilet: { label: '馬桶', cost: 'fixture', fixed: true, variants: [{ name: '單體馬桶（目前）' }, { name: '壁掛馬桶', delta: [1, 2] }] },
   shower: { label: '淋浴間', cost: 'fixture', fixed: true, variants: [{ name: '淋浴拉門（目前）' }, { name: '固定淋浴隔屏', delta: [-0.5, -0.8] }] },
 };
+
+/**
+ * Pieces whose size the homeowner can drag (`{op:'resize'}`), metres in the piece's base orientation.
+ * The rug takes any size in `step`s between min and max; the bed only snaps to standard mattress widths
+ * (it stays a variant swap underneath, so price and drawings follow the variant).
+ */
+export const RESIZE = {
+  rug: { min: 1.2, max: 3.5, step: 0.1 },
+  bed: { length: 2.0, widths: [[1.05, 1], [1.5, 3], [1.8, 2], [1.9, 4]] },   // [width, variant index]
+};
+/** Nearest standard bed width to `w` (metres) and its variant index. */
+export function bedSize(w) {
+  const widths = RESIZE.bed.widths;
+  return widths.reduce((best, entry) => (Math.abs(entry[0] - w) < Math.abs(best[0] - w) ? entry : best), widths[0]);
+}
 
 /** Finishes: walls, floor and built-in cabinets. Each option is a partial look override. */
 export const FINISHES = {

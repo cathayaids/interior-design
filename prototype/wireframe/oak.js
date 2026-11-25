@@ -8,8 +8,8 @@ import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { LIMITS, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { aisleWidth, apply as applyEdit, describe as describeEdit, editableItems, emptyRoomState, findFreeSpot, findPiece,
-  nameOf, normalizeRoomState, validate as validateEdit } from './fast-route/lib/edit-commands.js';
-import { ADDABLE, editedLook, FINISHES, piecesFor } from './fast-route/lib/furniture-catalog.js';
+  nameOf, normalizeRoomState, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
+import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/furniture-catalog.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
@@ -220,6 +220,7 @@ const IC = {
   heart: () => ic('<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>', 18),
   chat: () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 18),
   bell: () => ic('<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>', 18),
+  resize: () => ic('<path d="M4 9V4h5"/><path d="M20 15v5h-5"/><path d="M4 4l6 6"/><path d="M20 20l-6-6"/>', 18),
   swap: () => ic('<path d="M4 8h13"/><path d="m14 4 4 4-4 4"/><path d="M20 16H7"/><path d="m10 12-4 4 4 4"/>', 18),
   palette: () => ic('<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.1-.9-1.5-.9-2.5 0-1 .8-1.8 1.9-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/>', 18),
   rotate: () => ic('<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>', 18),
@@ -505,6 +506,12 @@ function roomCostAdjustments(index, changeKeys = draft.changes, projectDraft = d
   }
   return adjustments;
 }
+/** A resized rug is priced by area against this room's own rug: {rugArea, rugScale} for designEstimate, {} when not resized. */
+function rugPricing(room) {
+  if (!room?.edits?.sizes?.rug) return {};
+  const now = roomLayout(room).layout.rug, plain = roomLayout({...room, edits:{...room.edits, sizes:{}}}).layout.rug;
+  return now && plain ? {rugArea:now.sx * now.sz, rugScale:(now.sx * now.sz) / (plain.sx * plain.sz)} : {};
+}
 /** Estimate item and illustrative price of one added piece: phase-1 add list, or an object-library piece by its size. */
 function addedCost(piece) {
   if (ADDABLE[piece.item]) return [ADDABLE[piece.item].cost, ADDABLE[piece.item].delta];
@@ -537,7 +544,8 @@ function roomCostItems(index = draft.room, changeKeys = draft.changes, projectDr
   const removedHere = index === 0 ? roomEdits(null, projectDraft).removed : [];
   const cond = {space:roomKind(index), ping:roomArea(index, projectDraft), age:houseAge(projectDraft),
     ...(removedHere.includes('sideboard') ? {hasSideboard:false} : {})};
-  const look = {...roomLook(projectDraft, null), ...(removedHere.includes('rug') ? {rug:null} : {})};
+  const look = {...roomLook(projectDraft, null), ...(removedHere.includes('rug') ? {rug:null} : {}),
+    ...(index === 0 && projectDraft === draft ? rugPricing(referenceRoom()) : {})};
   const defaultTerms = designEstimate({...cond, ping:areas[index], hasSideboard:true}, roomLook(projectDraft, null)).items;
   const adjustments = roomCostAdjustments(index, changeKeys, projectDraft);
   return withExtraRows(designEstimate(cond, look).items.map(({key, name, basis, low, high}) => {
@@ -580,7 +588,7 @@ function focusedRoomCosts(space, size = focusedRoomGeometry(space), look = roomL
     (key, values) => adjustments.set(key, addPrices(adjustments.get(key) ?? [0,0], values)), floorAreaPing(size));
   const conditions = {space:space.kind, ping:floorAreaPing(size), age:houseAge(),
     hasSideboard:Boolean(layout.sideboard), hasCurtains};
-  return withExtraRows(designEstimate(conditions, {...look, rug:layout.rug && look.rug}).items
+  return withExtraRows(designEstimate(conditions, {...look, rug:layout.rug && look.rug, ...rugPricing(size)}).items
     .filter(item => item.key !== 'cabinet' || space.kind !== '書房' || !layout.noCabinet)
     .map(({key,name,basis,low,high}) => ({key,name,basis,
       values:addPrices([Math.round(low),Math.round(high)], adjustments.get(key) ?? [0,0])})), adjustments);
@@ -1581,6 +1589,7 @@ function editModelStage(room, look) {
         : '點家具選取、拖曳移動；R 旋轉、Delete 拿掉';
       // Read-only hook for the end-to-end test (where a piece is on screen, render counters).
       window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected(),
+        locateGrip:i => own.api?.locateGrip(i),
         room:() => ({w:own.room.w, d:own.room.d, h:own.room.h})};
       syncEditScene(own.room);
     } catch {
@@ -1969,6 +1978,7 @@ function editPage() {
     ] : [
       group(
         target.variants?.length > 1 && mi(IC.swap(), '換一款…', () => { pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
+        RESIZE[target.key] && target.piece && mi(IC.resize(), '調整尺寸…', () => { pick(target.key); draft.editTab = '尺寸'; rerender('.size-row button'); }),
         (target.materials?.length > 0 || options.length > 0) && mi(IC.palette(), options.length ? '更多顏色與材質…' : '顏色與材質…', () => { pick(target.key); draft.editTab = '換材質'; rerender('.swatch-grid button'); })),
       group(
         target.movable && mi(IC.rotate(), '轉 90°', () => run({op:'rotate', target:target.key, ry:(target.piece?.turn ?? 0) + Math.PI / 2}, '.edit-views button'), {hint:'R'}),
@@ -2173,7 +2183,7 @@ function editPage() {
         lib() && alternatives(lib(), edits, style, item.key, 3).length > 0 && el('small', {}, '符合「' + style + '」的建議：' + alternatives(lib(), edits, style, item.key, 3).map(a => a.name).join('、')));
     }
     const tabs = [
-      item.variants.length > 1 && '換一款', item.materials.length > 0 && '換材質', '位置', (item.removable || removed) && '拿掉',
+      item.variants.length > 1 && '換一款', RESIZE[item.key] && item.piece && '尺寸', item.materials.length > 0 && '換材質', '位置', (item.removable || removed) && '拿掉',
     ].filter(Boolean);
     if (!tabs.includes(draft.editTab)) draft.editTab = tabs[0];
     const verdictFor = cmd => validateEdit(room, cmd);
@@ -2228,6 +2238,55 @@ function editPage() {
               rerender('.tab-body button');
             }, null, 'secondary')),
           el('small', {}, '在 3D 拖動或用旋轉環轉（每 15° 一格，Shift 自由）；鍵盤：方向鍵移動 5 公分、R 轉 90°、Delete 拿掉、Shift+F10 開選單。'));
+    /** 尺寸: −／＋ buttons (the phone's way to resize; on a desktop the 3D view also has edge grips). */
+    function sizeTab() {
+      const spec = RESIZE[item.key], p = item.piece;
+      if (!spec || !p) return null;
+      const odd = Math.abs(Math.round((p.turn ?? 0) / (Math.PI / 2))) % 2 === 1;
+      const now = {w:odd ? p.sz : p.sx, d:odd ? p.sx : p.sz};
+      const cmOf = v => Math.round(v * 100);
+      const step = (label, cmd, aria) => {
+        const verdict = cmd ? validateEdit(room, cmd) : {ok:false, reason:''};
+        return el('button', {type:'button', class:'nudge-btn size-btn', 'aria-label':aria, title:verdict.ok ? aria : verdict.reason || aria,
+          ...(verdict.ok ? {} : {disabled:''}), onclick:() => run(cmd, '.size-row button[aria-label="' + aria + '"]')}, label);
+      };
+      if (spec.widths) {
+        const widths = spec.widths.map(([w]) => w), width = Math.min(now.w, now.d);
+        const standard = widths.some(w => Math.abs(w - width) < 0.01);
+        const toWidth = w => w == null ? null : now.w <= now.d ? {op:'resize', target:item.key, w, d:spec.length} : {op:'resize', target:item.key, w:spec.length, d:w};
+        const narrower = [...widths].reverse().find(w => w < width - 0.01), wider = widths.find(w => w > width + 0.01);
+        return stack(
+          el('div', {class:'size-row', role:'group', 'aria-label':item.label + '的寬度'},
+            el('span', {}, '床寬'),
+            step('−', toWidth(narrower), '床寬改小一級'),
+            el('strong', {'aria-live':'polite'}, cmOf(width) + ' × ' + cmOf(spec.length) + ' 公分'),
+            step('＋', toWidth(wider), '床寬改大一級')),
+          el('small', {}, '只會跳到標準尺寸：單人 105、雙人 150、加大 180、特大 190 公分寬，長 200 公分' + (standard ? '' : '（目前是這個房間的配置尺寸）') + '；放不下的尺寸按鈕會停用。'));
+      }
+      const row = (axis, name) => {
+        const value = now[axis];
+        const next = delta => {
+          const want = snapSize(item.key, axis === 'w' ? value + delta : now.w, axis === 'd' ? value + delta : now.d);
+          return want && Math.abs(want[axis] - value) > 0.005 ? {op:'resize', target:item.key, ...want} : null;
+        };
+        return el('div', {class:'size-row', role:'group', 'aria-label':item.label + '的' + name},
+          el('span', {}, name),
+          step('−', next(-spec.step), name + '減 10 公分'),
+          el('strong', {'aria-live':'polite'}, cmOf(value) + ' 公分'),
+          step('＋', next(spec.step), name + '加 10 公分'));
+      };
+      return stack(row('w', '寬（左右）'), row('d', '深（前後）'),
+        el('small', {}, '每次 10 公分，' + cmOf(spec.min) + '–' + cmOf(spec.max) + ' 公分；比房間大會擋下。桌機也可以在 3D 拖地毯邊上的方塊。'),
+        (edits.sizes ?? {})[item.key] && actions(button('還原原本的尺寸', () => {
+          const message = commit(space, '還原' + item.label + '的尺寸', 'user', () => {
+            const next = cloneEdits(edits);
+            delete next.sizes[item.key];
+            (living ? draft : space).edits = next;
+          });
+          draft.editMessage = '已還原' + item.label + '的尺寸。 ' + message;
+          rerender('.tab-body button');
+        }, null, 'secondary')));
+    }
     const removeTab = stack(
       el('p', {class:'muted'}, removed ? item.label + '已拿掉，平面、3D、施工圖和報價都已扣掉這一件。' : '拿掉後平面、3D、施工圖和報價會一起更新。'),
       actions(button(removed ? '放回' + item.label : '拿掉' + item.label,
@@ -2235,7 +2294,7 @@ function editPage() {
     const body = locked
       ? stack(el('p', {class:'muted'}, item.label + '已鎖定：不能拖動、改材質或拿掉，AI 也不能改。'),
           actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary')))
-      : {換一款:variantCards, 換材質:swatches, 位置:positionTab, 拿掉:removeTab}[draft.editTab];
+      : {換一款:variantCards, 尺寸:sizeTab(), 換材質:swatches, 位置:positionTab, 拿掉:removeTab}[draft.editTab];
     return stack(
       picks,
       el('h3', {class:'tab-h'}, item.label + (hidden ? '（隱藏中）' : '')),
@@ -2346,6 +2405,10 @@ function editedRows(space, room, edits, range) {
   for (const key of edits.removed) {
     const cut = living && livingFurniture.find(entry => entry.key === key)?.cut || pieces[key]?.cut;
     list.push({name:name(key), detail:'已拿掉', cost:cut ? '－' + range(cut) : '報價已扣除', undo:write(next => { next.removed = next.removed.filter(value => value !== key); })});
+  }
+  for (const [key, size] of Object.entries(edits.sizes ?? {})) {
+    list.push({name:name(key), detail:'尺寸改成 ' + Math.round(size.w * 100) + ' × ' + Math.round(size.d * 100) + ' 公分', cost:'依面積重算・示意',
+      undo:write(next => { delete next.sizes[key]; })});
   }
   for (const [key, index] of Object.entries(edits.variants)) {
     const variant = pieces[key]?.variants?.[index];

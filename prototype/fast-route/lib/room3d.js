@@ -13,7 +13,8 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createRenderScheduler } from './render-scheduler.js';
 import { buildScene, loadAssets, pieceItems } from './scene.js';
-import { pieceInfo, piecesFor, ADDABLE } from './furniture-catalog.js';
+import { pieceInfo, piecesFor, ADDABLE, RESIZE } from './furniture-catalog.js';
+import { snapSize } from './edit-commands.js';
 import { createPainter, isSurface } from './materials3d.js';
 import { createModelLibrary } from './model-library.js';
 import { createMinimap } from './minimap.js';
@@ -28,7 +29,8 @@ export const STEP = 0.05;
 /** A dragged piece is pulled flat against a wall once its edge comes this close (metres). */
 export const WALL_SNAP = 0.12;
 // Pieces that only move with another one: picking them picks their owner (see roomLayout companions).
-const OWNER = { nightA: 'bed', nightB: 'bed' };
+// Bedside tables are picked on their own (they follow the bed until moved on their own, see layout.js).
+const OWNER = {};
 const COMPANIONS = { sofa: ['lamp', 'sidetable'], bed: ['nightA', 'nightB'] };
 
 /** The piece a pick or a command acts on: bedside tables belong to the bed, dining / desk chairs to their table. */
@@ -37,10 +39,26 @@ export function ownerOf(key, layout) {
   if (key?.startsWith('dchair:') && layout?.anchor?.key) return layout.anchor.key;
   return key;
 }
-/** Keys that move and turn together with `key`, among `keys`. */
+/** Keys that move and turn together with `key`, among `keys` (an item map drops companions placed on their own). */
 export function companionsOf(key, keys) {
-  const list = COMPANIONS[key] ?? (key === 'dtable' || key === 'desk' ? keys.filter((k) => k.startsWith('dchair:')) : []);
-  return list.filter((k) => keys.includes(k));
+  const items = Array.isArray(keys) ? null : keys, list0 = items ? Object.keys(items) : keys;
+  const list = COMPANIONS[key] ?? (key === 'dtable' || key === 'desk' ? list0.filter((k) => k.startsWith('dchair:')) : []);
+  return list.filter((k) => list0.includes(k) && !items?.[k]?.detached);
+}
+/**
+ * Resize by dragging an edge grip: the piece grows on both sides of its centre along the grip's axis ('x' or 'z' of
+ * the piece's own, unturned frame). `local` is the pointer's distance from the centre along that axis (metres).
+ * Returns the snapped {w, d} (RESIZE rules), or null when the piece cannot be resized.
+ */
+export function resizeFromGrip(key, { bx, bz }, axis, local) {
+  const half = Math.abs(local);
+  return axis === 'x' ? snapSize(key, 2 * half, bz) : snapSize(key, bx, 2 * half);
+}
+/** The axes a piece can be resized along: the rug both, the bed only across its width (the shorter side). */
+export function gripAxes(key, { bx, bz }) {
+  const spec = RESIZE[key];
+  if (!spec) return [];
+  return spec.widths ? [bx <= bz ? 'x' : 'z'] : ['x', 'z'];
 }
 /** Keep a footprint inside the room and pull it flat against a wall when it comes within `snap`. Positions in whole centimetres. */
 export function snapToWalls({ x, z }, { sx, sz }, room, snap = WALL_SNAP) {
@@ -92,7 +110,7 @@ export const rotateAbout = (p, centre, angle) => {
 export function ghostPoses(cmd, items, at = null, room = null) {
   const main = items[cmd?.target];
   if (!main) return null;
-  const keys = [cmd.target, ...(cmd.op === 'remove' ? [] : companionsOf(cmd.target, Object.keys(items)))];
+  const keys = [cmd.target, ...(cmd.op === 'remove' ? [] : companionsOf(cmd.target, items))];
   if (cmd.op === 'move') {
     const dx = (at?.x ?? cmd.x) - main.x, dz = (at?.z ?? cmd.z) - main.z;
     return keys.map((k) => ({ key: k, x: items[k].x + dx, z: items[k].z + dz, turn: items[k].turn ?? 0 }));
@@ -224,6 +242,7 @@ function createEditor(ctx) {
   const forget = (root) => root.traverse((o) => { if (o.geometry && owned.delete(o.geometry)) o.geometry.dispose(); });
 
   let selected = null, selection = null, drag = null, press = null, hoverQueued = false, flashTimer = null, disposed = false;
+  let grips = [], sizing = null;   // resize grips of the selected piece, and the resize gesture in progress
   // what the page asked for last: re-applied when the scene is (re)built, so a call made before the room is ready is not lost
   let wanted = null, lastPreview = null;
   const slots = {};          // 'drag' | 'flash' | 'preview:<n>' → {keys, group, tone}
@@ -293,6 +312,8 @@ function createEditor(ctx) {
     const pin = pinSprites.length ? ray.intersectObjects(pinSprites, false)[0] : null;
     if (pin) return { pin: pin.object.userData.pinId };
     if (handle.visible && ray.intersectObject(handle, false).length) return { handle: true };
+    const grip = grips.length ? ray.intersectObjects(grips.map((g) => g.hit), false)[0] : null;
+    if (grip) return { grip: grip.object.userData.grip };
     const scene = room()?.scene;
     const list = [...[...(room()?.pieces?.values() ?? [])].filter((p) => pickable(p.userData.key)), ...surfaces().loose.filter(visibleInRoom)];
     const hit = ray.intersectObjects(list, true).find((h) => h.object.isMesh && h.object.material?.visible !== false);
@@ -308,7 +329,7 @@ function createEditor(ctx) {
   const floorAt = (event, y) => { aim(event); return ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -y), new T.Vector3()); };
 
   /* ----- marks: selection frame, box and rotate handle ----- */
-  const clearSelectionMarks = () => { if (selection) { forget(selection); selection.removeFromParent(); selection = null; } handle.visible = false; ring = null; };
+  const clearSelectionMarks = () => { if (selection) { forget(selection); selection.removeFromParent(); selection = null; } handle.visible = false; ring = null; grips = []; };
   /** Outline of a surface: the edges of each of its meshes, drawn through everything. */
   const outline = (meshes, material) => {
     const g = new T.Group();
@@ -364,6 +385,27 @@ function createEditor(ctx) {
     g.updateMatrixWorld(true);
     return { group: g, hit, radius: r };
   };
+  // Resize grips: only with a fine pointer on a wide screen; phones get −／＋ buttons in the page's 「選中」 panel instead.
+  const fineUI = () => typeof matchMedia !== 'function' || !matchMedia('(max-width: 720px), (pointer: coarse)').matches;
+  const resizable = (k) => Boolean(RESIZE[k] && infoOf(k) && !items()[k]?.locked);
+  /** Square grips at the middle of the edges the piece can be resized along, turned with it, with a wide invisible grip. */
+  const gripsFor = (it) => {
+    const size = baseSize(it), g = new T.Group(), out = [];
+    for (const axis of gripAxes(it.key, size)) for (const sign of [-1, 1]) {
+      const at = axis === 'x' ? [sign * (size.bx / 2 + 0.04), 0.02, 0] : [0, 0.02, sign * (size.bz / 2 + 0.04)];
+      const rim = new T.Mesh(mine(new T.PlaneGeometry(0.16, 0.16).rotateX(-Math.PI / 2)), inkMat);
+      const face = new T.Mesh(mine(new T.PlaneGeometry(0.11, 0.11).rotateX(-Math.PI / 2)), paperMat);
+      const hit = new T.Mesh(mine(new T.PlaneGeometry(0.3, 0.3).rotateX(-Math.PI / 2)), ringHitMat);
+      for (const m of [rim, face, hit]) { m.position.set(...at); g.add(m); }
+      face.position.y += 0.001;
+      hit.userData.grip = { axis, sign };
+      out.push({ hit, axis, sign });
+    }
+    g.position.set(it.x, 0, it.z); g.rotation.y = it.turn ?? 0;
+    g.traverse((o) => { o.renderOrder = 8; });
+    g.updateMatrixWorld(true);
+    return { group: g, grips: out };
+  };
   let ring = null;
   const refreshSelection = () => {
     clearSelectionMarks();
@@ -388,6 +430,11 @@ function createEditor(ctx) {
           handle.position.set(above.x, Math.max(above.y + 0.3, top.isEmpty() ? 0 : top.max.y + 0.22), above.z); handle.visible = true;
           ring = ringFor(it);
           group.add(ring.group);
+        }
+        if (resizable(selected) && fineUI() && !sizing) {
+          const made = gripsFor(it);
+          group.add(made.group);
+          grips = made.grips;
         }
       }
     }
@@ -594,6 +641,51 @@ function createEditor(ctx) {
     scheduler.request();
   };
 
+  /* ----- resize grips: drag an edge, the piece grows on both sides; live ghost and size label; one command on release ----- */
+  const beginResize = (event, grip) => {
+    const it = items()[selected];
+    if (!it) return;
+    const size = baseSize(it);
+    sizing = { key: selected, pointerId: event.pointerId, ...grip, base: { w: size.bx, d: size.bz }, want: null, queued: false };
+    try { canvas.setPointerCapture(event.pointerId); } catch { /* captured */ }
+    controls.enabled = false;
+    scheduler.start();
+    showLabel(`${Math.round(size.bx * 100)} × ${Math.round(size.bz * 100)} 公分`, event);
+  };
+  const paintResize = () => {
+    const z = sizing, it = items()[z.key];
+    if (!it || !z.want) return;
+    const cmd = { op: 'resize', target: z.key, w: z.want.w, d: z.want.d };
+    const same = Math.abs(z.want.w - z.base.w) < 0.005 && Math.abs(z.want.d - z.base.d) < 0.005;
+    const result = same ? { ok: true } : check(cmd);
+    const ghost = { sx: z.want.w, sz: z.want.d, h: z.key === 'rug' ? 0.03 : it.h ?? 0.5 };
+    showGhost('drag', [{ key: `resize:${z.want.w}x${z.want.d}`, x: it.x, z: it.z, turn: it.turn ?? 0, item: ghost }], result.ok ? 'ok' : 'blocked');
+    scheduler.request();
+  };
+  const moveResize = (event) => {
+    const z = sizing, it = items()[z.key], p = it && floorAt(event, 0.02);
+    if (!p) return;
+    const t = it.turn ?? 0, dx = p.x - it.x, dz = p.z - it.z;
+    const local = z.axis === 'x' ? dx * Math.cos(t) - dz * Math.sin(t) : dx * Math.sin(t) + dz * Math.cos(t);
+    z.want = resizeFromGrip(z.key, { bx: z.base.w, bz: z.base.d }, z.axis, local);
+    if (!z.want) return;
+    showLabel(`${Math.round(z.want.w * 100)} × ${Math.round(z.want.d * 100)} 公分${RESIZE[z.key]?.widths ? ' · 標準床寬' : ' · 10 公分一格'}`, event);
+    if (!z.queued) { z.queued = true; requestAnimationFrame(() => { z.queued = false; if (sizing === z) paintResize(); }); }
+  };
+  const endResize = (commit) => {
+    const z = sizing;
+    sizing = null;
+    hideLabel();
+    controls.enabled = true;
+    canvas.style.cursor = '';
+    try { canvas.releasePointerCapture(z.pointerId); } catch { /* released */ }
+    clearSlot('drag');
+    scheduler.end();
+    if (commit && z.want && (Math.abs(z.want.w - z.base.w) >= 0.005 || Math.abs(z.want.d - z.base.d) >= 0.005)) send({ op: 'resize', target: z.key, w: z.want.w, d: z.want.d });
+    refreshSelection();
+    scheduler.request();
+  };
+
   /* ----- context menu: right-click, long-press then release, Shift+F10 / the menu key ----- */
   const openMenu = (target, at) => {
     if (!target || !pickable(target)) return;
@@ -603,7 +695,7 @@ function createEditor(ctx) {
   const onContext = (event) => {
     event.preventDefault();
     ctx.clearMaterialPreview?.();
-    if (drag || rot) return;
+    if (drag || rot || sizing) return;
     const hit = pick(event);
     if (hit?.menuTarget) openMenu(hit.menuTarget, { x: event.clientX, y: event.clientY });
   };
@@ -612,7 +704,7 @@ function createEditor(ctx) {
   // A click on a wall or the floor selects it but does not take the gesture: dragging from there still turns the view.
   const cancelPress = () => { if (press?.timer) clearTimeout(press.timer); press = null; };
   const onDown = (event) => {
-    if (!event.isPrimary) { if (drag) endDrag(false); if (rot) endRing(false); cancelPress(); return; }   // a second finger turns the view
+    if (!event.isPrimary) { if (drag) endDrag(false); if (rot) endRing(false); if (sizing) endResize(false); cancelPress(); return; }   // a second finger turns the view
     if (event.pointerType === 'mouse' && event.button !== 0) return;   // the right button opens the menu (contextmenu)
     canvas.focus({ preventScroll: true });
     ctx.clearMaterialPreview?.();      // a click outside an open menu never leaves its preview behind
@@ -620,6 +712,7 @@ function createEditor(ctx) {
     if (hit?.pin) { stop(event); tell(onPinClick, hit.pin); return; }
     if (hit?.handle) { stop(event); rotateSelected(); return; }
     if (hit?.ring) { stop(event); beginRing(event); return; }
+    if (hit?.grip) { stop(event); beginResize(event, hit.grip); return; }
     const touch = event.pointerType !== 'mouse';
     if (hit?.key && (!touch || hit.key === selected)) {
       stop(event);                          // the view controls never see this gesture
@@ -647,6 +740,7 @@ function createEditor(ctx) {
   };
   const onMove = (event) => {
     if (rot && event.pointerId === rot.pointerId) { moveRing(event); return; }
+    if (sizing && event.pointerId === sizing.pointerId) { moveResize(event); return; }
     if (drag && event.pointerId === drag.pointerId) {
       moveDrag(event);
       if (drag?.active && press?.pointerId === event.pointerId && press.timer) { clearTimeout(press.timer); press.timer = null; }
@@ -662,13 +756,14 @@ function createEditor(ctx) {
         setHover(hit?.target ?? null);
         const pin = hit?.pin && pins.find((f) => f.id === hit.pin);
         canvas.title = pin ? pin.message ?? '' : '';
-        canvas.style.cursor = hit?.pin || hit?.handle ? 'pointer' : hit?.ring ? 'grab' : hit?.key && movable(hit.key) ? 'grab' : hit ? 'pointer' : '';
+        canvas.style.cursor = hit?.pin || hit?.handle ? 'pointer' : hit?.grip ? 'ew-resize' : hit?.ring ? 'grab' : hit?.key && movable(hit.key) ? 'grab' : hit ? 'pointer' : '';
       });
     }
   };
-  const onLeave = () => { if (!drag && !rot) setHover(null); };
+  const onLeave = () => { if (!drag && !rot && !sizing) setHover(null); };
   const onUp = (event) => {
     if (rot && event.pointerId === rot.pointerId) { endRing(true); return; }
+    if (sizing && event.pointerId === sizing.pointerId) { endResize(true); return; }
     if (drag && event.pointerId === drag.pointerId) {
       const carried = drag.active, held = press?.pointerId === event.pointerId && press.held, target = press?.menuTarget ?? drag.key;
       endDrag(true); cancelPress();
@@ -683,7 +778,7 @@ function createEditor(ctx) {
       else openMenu(menuTarget ?? target, { x: event.clientX, y: event.clientY });
     }
   };
-  const onCancel = (event) => { if (drag && event.pointerId === drag.pointerId) endDrag(false); if (rot && event.pointerId === rot.pointerId) endRing(false); cancelPress(); controls.enabled = true; };
+  const onCancel = (event) => { if (drag && event.pointerId === drag.pointerId) endDrag(false); if (rot && event.pointerId === rot.pointerId) endRing(false); if (sizing && event.pointerId === sizing.pointerId) endResize(false); cancelPress(); controls.enabled = true; };
   const onKey = (event) => {
     if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
       if (!selected) return;
@@ -695,12 +790,12 @@ function createEditor(ctx) {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key === 'Escape') {
       ctx.clearMaterialPreview?.();
-      if (rot) endRing(false); else if (drag) endDrag(false); else if (selected) setSelected(null, true); else return;
+      if (sizing) endResize(false); else if (rot) endRing(false); else if (drag) endDrag(false); else if (selected) setSelected(null, true); else return;
       event.preventDefault();
       return;
     }
     const it = isPiece(selected) && items()[selected];
-    if (!it || drag || rot) return;
+    if (!it || drag || rot || sizing) return;
     const step = arrowStep(event.key, forward());
     let cmd;
     if (step) cmd = { op: 'move', target: selected, x: cm(it.x + step.x), z: cm(it.z + step.z) };
@@ -822,6 +917,10 @@ function createEditor(ctx) {
     preview,
     clearPreview,
     rotateSelected,
+    /** Resize grips shown on the selected piece (0 on phones and for pieces that cannot be resized). */
+    grips: () => grips.length,
+    /** World position of resize grip `i` (for tests and screen hints), or null. */
+    gripPoint(i = 0) { const g = grips[i]; if (!g) return null; const v = g.hit.getWorldPosition(new T.Vector3()); return { x: v.x, y: v.y, z: v.z, axis: g.axis, sign: g.sign }; },
     /** Findings with a pin (budget, compliance, feng shui): [{id, severity, target?, pin?:{x,y?,z}, message?}]. */
     setPins(findings = []) { pins = findings.filter((f) => f && f.id != null); placePins(); },
     pins: () => pinSprites.length,
@@ -829,6 +928,7 @@ function createEditor(ctx) {
     rebuilt() {
       if (drag) endDrag(false);
       if (rot) endRing(false);
+      if (sizing) endResize(false);
       for (const name of Object.keys(slots)) clearSlot(name);
       for (const e of edgeCache.values()) e.dispose();
       edgeCache.clear();
@@ -1446,6 +1546,8 @@ function locateOnScreen(target) {
     selected: () => editor?.selected() ?? null,
     preview: (commands, next) => editor?.preview(commands, next) ?? { shown: [], skipped: commands ?? [] },
     locate: (target) => locateOnScreen(target),
+    /** Where resize grip `i` of the selected piece is on screen ({x, y, axis, sign}), or null when there is none. */
+    locateGrip(i = 0) { const g = editor?.gripPoint(i); const at = g && locateOnScreen(g); return at ? { ...at, axis: g.axis, sign: g.sign } : null; },
     /** The room spot on the floor under a screen point (client pixels): {x, z}, or null outside the room. For drops from the page. */
     floorAt(clientX, clientY) {
       const r = canvas.getBoundingClientRect();
@@ -1494,7 +1596,7 @@ function locateOnScreen(target) {
       requestAnimationFrame(step);
     },
     stats: () => ({ ready, size, frames, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio(),
-      rebuilds, layoutUpdates, pieces: room?.pieces?.size ?? 0, selected: editor?.selected() ?? null, ghosts: editor?.ghosts() ?? 0,
+      rebuilds, layoutUpdates, pieces: room?.pieces?.size ?? 0, selected: editor?.selected() ?? null, ghosts: editor?.ghosts() ?? 0, grips: editor?.grips() ?? 0,
       hovered: editor?.hovered() ?? null, pins: editor?.pins() ?? 0, previewMaterials: painter.held().previewMaterials,
       libraryModels: library?.loaded().length ?? 0,
       // GPU resources alive right now: should stay flat across repeated edits
