@@ -12,7 +12,7 @@ import { aisleWidth, apply as applyEdit, describe as describeEdit, editableItems
 import { ADDABLE, editedLook, FINISHES, piecesFor } from './fast-route/lib/furniture-catalog.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
-import { planEdits } from './fast-route/lib/edit-ai.js';
+import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
 import { setCatalog } from './fast-route/lib/edit-commands.js';
 import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libraryItems, libraryLook, material, materialCost, materialSpecs,
   searchLibrary, styleNames, surfaceOptions } from './fast-route/lib/style-library.js';
@@ -1583,7 +1583,7 @@ async function askAi(text, space = activeSpace()) {
   const room = editRoom(space);
   const plan = await planEdits(text, room, {provider:aiProvider});
   const checked = plan.commands.map(cmd => ({cmd, verdict:validateEdit(room, cmd)}));
-  draft.aiPlan = {text, explanation:plan.explanation, unknown:plan.unknown, provider:plan.provider, fallback:plan.fallback,
+  draft.aiPlan = {text, explanation:plan.explanation, unknown:plan.unknown, provider:plan.provider, fallback:plan.fallback, model:plan.model,
     items:checked.map(({cmd, verdict}) => ({cmd, label:describeEdit(cmd, room), ok:verdict.ok, reason:verdict.reason, warnings:verdict.warnings, pick:verdict.ok}))};
 }
 function applyAiPlan() {
@@ -1610,11 +1610,13 @@ function aiPanel() {
   el('input', {type:'text', 'aria-label':'或說一句話', required:'', placeholder:'例如：沙發往窗邊移 50 公分，牆換暖白'}),
   el('button', {type:'submit', class:'primary', 'aria-label':'套用這句話'}, '套用'));
   const plan = draft.aiPlan;
-  const mode = el('small', {class:'ai-mode'}, aiProvider === 'live' && plan?.provider === 'live' ? 'AI 模型' : 'AI 示意模式（本機規則，不呼叫付費模型）');
+  const mode = el('small', {class:'ai-mode'}, aiProvider === 'live' && plan?.provider === 'live'
+    ? 'AI 模型' + (plan.model ? '：' + plan.model : '') + '（提議仍要經過檢查）'
+    : 'AI 示意模式（本機規則，不呼叫付費模型）');
   if (!plan) return stack(form, mode);
   const preview = el('div', {class:'ai-preview', role:'group', 'aria-label':'AI 提議的修改'},
     el('strong', {}, '「' + plan.text + '」'),
-    el('small', {}, plan.explanation + (plan.fallback ? '（模型沒有開啟，改用示意模式）' : '')),
+    el('small', {}, plan.explanation + (plan.fallback ? '（' + (FALLBACK_REASONS[plan.fallback] ?? '模型暫時無法使用') + '，改用示意模式）' : '')),
     el('ul', {class:'rows'}, plan.items.map((item, index) => el('li', {},
       el('label', {class:'ai-pick'},
         el('input', {type:'checkbox', ...(item.pick ? {checked:''} : {}), ...(item.ok ? {} : {disabled:''}),

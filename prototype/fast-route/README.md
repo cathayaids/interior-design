@@ -172,7 +172,20 @@ RWD：820px 以下單欄、主要按鈕貼底。
 - 模型只能提議：回傳的每一條指令在瀏覽器仍要經過 `validate()`，屋主在預覽勾選後按「套用」才寫入；不通過的列出原因，聽不懂的片段照實列出。
 - **費用提醒：** 開啟後，屋主每按一次「套用這句話」就呼叫一次付費模型（輸入含房間摘要，約數千 tokens）。正式開放前請設定供應商的用量上限與帳單警示，並評估是否要加使用次數限制；測試與預覽環境請不要設定 `EDIT_AI_LIVE`。
 
-測試：`node --test test/edit-ai.test.mjs` 涵蓋 mock 的句型、沒有金鑰或沒開時退回 mock、`api/edit-room.js` 在沒有金鑰或只有金鑰時都回 503（測試不會呼叫任何模型）。
+### 本機免費試：Ollama
+
+不需要金鑰、只在本機：
+```sh
+sh scripts/build-site.sh
+EDIT_AI_LIVE=1 EDIT_AI_PROVIDER=ollama OLLAMA_MODEL=qwen2.5-coder:7b node scripts/dev-server.mjs
+# 打開 http://127.0.0.1:5182/?ai=live ，進「編輯你的家」，按右下「問 AI」
+```
+- `scripts/dev-server.mjs` 同時提供 `dist/` 和 `api/*.js`（靜態伺服器跑不了 `/api`），預設 127.0.0.1:5182，可用 `PORT` 改。
+- `OLLAMA_URL`（預設 http://127.0.0.1:11434）、`OLLAMA_MODEL`、`OLLAMA_TIMEOUT_MS`（預設 30000）。請求用 Ollama `/api/chat` 的結構化輸出（`format` 帶 `EDIT_SCHEMA`），temperature 0，`think:false`（qwen3 這類思考型模型才不會先寫推理）。
+- 模型逾時、連不上或格式不對時退回 mock，預覽上寫原因（例如「本機模型回應逾時，改用示意模式」）。畫面上會顯示用的是哪個模型。
+- 評測腳本與結果：`Shared/interior-design/ollama-eval/`（不在 repo 裡）。
+
+測試：`node --test test/edit-ai.test.mjs` 涵蓋 mock 的句型、沒有金鑰或沒開時退回 mock、`api/edit-room.js` 在沒有金鑰或只有金鑰時都回 503；`test/edit-room-ollama.test.mjs` 用假的 fetch 檢查 Ollama 請求格式與逾時、格式錯誤、連不上時的退回（測試不會呼叫任何模型）。
 
 ## 執行
 

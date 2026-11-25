@@ -238,8 +238,25 @@ export function roomBrief(room) {
       movable: i.movable, removable: i.removable, removed: i.removed, fixed: i.fixed,
       variants: i.variants.map((v) => v.name), materials: i.materials.map((m) => m.id) })),
     addable: Object.keys(ADDABLE),
+    ...libraryBrief(room),
   };
 }
+/** What the style library adds to the summary: surface options, styles, library pieces, locked keys. */
+function libraryBrief(room) {
+  const cat = catalog();
+  if (!cat) return {};
+  const ids = (target) => surfaceOptions(cat, target).map((o) => o.id);
+  return {
+    surfaces: { 'wall:north|wall:west|wall:east|wall:south|wall:all': ids('wall:north'), floor: ids('floor'), ceiling: ids('ceiling'),
+      'cabinet:door': ids('cabinet:door'), 'cabinet:top': ids('cabinet:top'), 'cabinet:handle': ids('cabinet:handle'), sofa: ids('sofa') },
+    styles: styleNames(cat), currentStyle: room.edits?.style?.name ?? room.baseStyle ?? null,
+    library: Object.values(cat.FURN).map((f) => ({ item: `lib:${f.k}`, name: f.n })),
+    locked: room.edits?.locked ?? [],
+  };
+}
+/** Why the live model was not used, in the homeowner's words. */
+export const FALLBACK_REASONS = { nokey: '模型沒有開啟', off: '模型沒有開啟', network: '連不到模型服務', unreachable: '連不到本機 Ollama',
+  timeout: '本機模型回應逾時', badformat: '模型回傳的格式不對', failed: '模型暫時無法使用', busy: '模型忙碌中' };
 
 /**
  * Plan edits with the chosen provider. 'mock' (default) stays local. 'live' asks /api/edit-room and falls back
@@ -251,7 +268,8 @@ export async function planEdits(text, room, { provider = 'mock', fetchImpl = glo
     const res = await fetchImpl(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, room: roomBrief(room) }) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok || !Array.isArray(body.commands)) return { ...mockPlan(text, room), fallback: body.error ?? `http ${res.status}` };
-    return { commands: body.commands, explanation: String(body.explanation ?? ''), unknown: Array.isArray(body.unknown) ? body.unknown : [], provider: 'live' };
+    return { commands: body.commands, explanation: String(body.explanation ?? ''), unknown: Array.isArray(body.unknown) ? body.unknown : [], provider: 'live',
+      model: typeof body.provider === 'string' ? body.provider : null };
   } catch {
     return { ...mockPlan(text, room), fallback: 'network' };
   }
