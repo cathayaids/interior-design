@@ -994,7 +994,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     const was = geometryNow;
     geometryNow = next;
     layoutUpdates += 1;
-    if (!room) return { rebuilt: false };          // the first build will use it
+    if (!room?.pieces) return { rebuilt: false };  // the first build (or the real room after #44's quick-start stand-in) will use it
     const change = diffPieces(was, builtItems, next);
     if (change.rebuild) { show(shownAssets, ready); return { rebuilt: true }; }
     const after = pieceItems(next);

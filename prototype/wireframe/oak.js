@@ -3158,7 +3158,7 @@ function focusedResultPage() {
   };
   const syncScene = onFrame => {
     size = focusedRoomGeometry(space, previewDesign ?? space.aiProposal);
-    look = previewDesign ? proposedLook(baseRoomLook(), previewDesign) : roomLook();
+    look = previewDesign ? editedLook(proposedLook(baseRoomLook(), previewDesign), roomEdits(space), space.kind) : roomLook();
     plan.src = planSource();
     if (mode === 'orbit') sceneApi?.update(look, size, onFrame);
   };
