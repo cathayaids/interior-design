@@ -104,7 +104,7 @@ export function createModelLibrary({ models = globalThis.HB_CATALOG?.MODELS ?? {
       copy.traverse((o) => {
         if (!o.isMesh) return;
         o.userData.shared = true;   // the scene's dispose() must leave library geometry alone
-        if (t.userData.tint.includes(o.material)) { o.material = o.material.clone(); o.material.userData.libraryClone = true; tint.push(o.material); }
+        if (t.userData.tint.includes(o.material)) { o.material = o.material.clone(); o.material.userData.libraryClone = true; o.userData.ownMaterial = true; tint.push(o.material); }
       });
       copy.userData = { ...t.userData, tint };
       return copy;

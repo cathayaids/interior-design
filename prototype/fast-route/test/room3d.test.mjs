@@ -2,7 +2,7 @@ import './three-env.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { snapToWalls, arrowStep, nextTurn, ownerOf, companionsOf, ghostPoses, diffPieces, STEP, WALL_SNAP } = await import('../lib/room3d.js');
+const { snapToWalls, arrowStep, nextTurn, ownerOf, companionsOf, ghostPoses, diffPieces, STEP, WALL_SNAP, normAngle, snapAngle, degrees, rotateAbout, baseSize, RING_STEP } = await import('../lib/room3d.js');
 const { pieceItems } = await import('../lib/scene.js');
 const { roomLayout, ROOM } = await import('../lib/layout.js');
 
@@ -93,4 +93,45 @@ test('setLayout 比對：換尺寸、加新家具、房間尺寸變了才重建'
   assert.equal(diffPieces(before, built(before), living({ added: [{ id: '1', item: 'lamp', x: 1, z: 1, sx: 0.4, sz: 0.4, h: 1.6, label: '立燈' }] })).rebuild, true);
   assert.equal(diffPieces(before, built(before), roomLayout({ w: 5.4, d: 4.2, h: 2.8, space: '客廳' })).rebuild, true);
   assert.equal(diffPieces(before, built(before), living()).rebuild, false);
+});
+
+const deg = (d) => d * Math.PI / 180;
+test('旋轉環：預設每 15° 吸附，按住 Shift 自由；角度標示取整數度', () => {
+  assert.equal(RING_STEP, deg(15));
+  assert.ok(Math.abs(snapAngle(deg(37)) - deg(30)) < 1e-12);
+  assert.ok(Math.abs(snapAngle(deg(38)) - deg(45)) < 1e-12);
+  assert.ok(Math.abs(snapAngle(deg(37), true) - deg(37)) < 1e-12);
+  assert.equal(snapAngle(deg(-7)), 0);
+  assert.ok(Math.abs(snapAngle(deg(-10)) - deg(345)) < 1e-9);
+  assert.equal(degrees(deg(359.6)), 0);
+  assert.equal(degrees(deg(-90)), 270);
+  assert.equal(normAngle(Math.PI * 2 - 1e-12), 0);
+});
+
+test('R 從任何角度都再轉 90°（30° → 120°），不會跳回 90° 的倍數', () => {
+  assert.ok(Math.abs(nextTurn(deg(30)) - deg(120)) < 1e-12);
+  assert.ok(Math.abs(nextTurn(deg(300)) - deg(30)) < 1e-12);
+});
+
+test('任意角度的影子：床頭櫃繞床中心轉 45°，和床距離不變；轉 90° 仍和 roomLayout 一致', () => {
+  const items = built(bedroom()), bed = items.bed;
+  const poses = ghostPoses({ op: 'rotate', target: 'bed', ry: deg(45) }, items);
+  const night = poses.find((p) => p.key === 'nightA');
+  const was = Math.hypot(items.nightA.x - bed.x, items.nightA.z - bed.z), now = Math.hypot(night.x - bed.x, night.z - bed.z);
+  assert.ok(Math.abs(was - now) < 1e-9);
+  assert.ok(Math.abs(night.turn - deg(45)) < 1e-12);
+  const p = rotateAbout({ x: 1, z: 0 }, { x: 0, z: 0 }, Math.PI / 2);
+  assert.ok(Math.abs(p.x) < 1e-12 && Math.abs(p.z + 1) < 1e-12, 'three.js rotation.y: +x turns to -z');
+  assert.deepEqual(baseSize({ sx: 2, sz: 1, turn: Math.PI / 2 }), { bx: 1, bz: 2 });
+});
+
+test('setLayout 比對：只轉 15° 也算「移動」，就地轉，不重建', () => {
+  const before = living();
+  const items = built(before);
+  const turned = { ...items, chair: { ...items.chair, turn: deg(15) } };
+  const geometry = { ...before, layout: { ...before.layout, chair: { ...before.layout.chair, turn: deg(15) } } };
+  const change = diffPieces(before, items, geometry);
+  assert.equal(change.rebuild, false);
+  assert.deepEqual(change.moved, ['chair']);
+  assert.equal(diffPieces(geometry, turned, geometry).moved.length, 0);
 });

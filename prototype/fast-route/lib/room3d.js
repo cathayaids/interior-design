@@ -14,6 +14,9 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createRenderScheduler } from './render-scheduler.js';
 import { buildScene, loadAssets, pieceItems } from './scene.js';
 import { pieceInfo, piecesFor, ADDABLE } from './furniture-catalog.js';
+import { createPainter, isSurface } from './materials3d.js';
+import { createModelLibrary } from './model-library.js';
+import { createMinimap } from './minimap.js';
 
 import { roomEntry, roomLayout, quarter, turnAbout, ROOM as DEFAULT_ROOM } from './layout.js';
 
@@ -60,8 +63,26 @@ export function arrowStep(key, forward) {
   const [vx, vz] = dir;
   return Math.abs(vx) >= Math.abs(vz) ? { x: Math.sign(vx) * STEP, z: 0 } : { x: 0, z: Math.sign(vz) * STEP };
 }
-/** Absolute angle after one more quarter turn, in [0, 2π). */
-export const nextTurn = (turn = 0) => quarter(turn + QUARTER) * QUARTER;
+const TAU = Math.PI * 2;
+/** An angle in [0, 2π), with float noise near a whole turn folded to 0. */
+export const normAngle = (a) => { const r = ((a % TAU) + TAU) % TAU; return r > TAU - 1e-9 ? 0 : r; };
+/** Absolute angle after one more quarter turn (R, the 90° button), in [0, 2π). */
+export const nextTurn = (turn = 0) => normAngle(turn + QUARTER);
+/** The rotation ring's default step. */
+export const RING_STEP = Math.PI / 12;
+/** Snap an absolute angle to the ring's 15° steps unless `free` (Shift held). */
+export const snapAngle = (ry, free = false, step = RING_STEP) => normAngle(free ? ry : Math.round(ry / step) * step);
+/** Whole degrees for the angle label. */
+export const degrees = (ry) => Math.round(T.MathUtils.radToDeg(normAngle(ry))) % 360;
+/** A piece's size before any turn: roomLayout swaps sx / sz for odd quarter turns. */
+export const baseSize = (it) => (quarter(it.turn ?? 0) % 2 === 1 ? { bx: it.sz, bz: it.sx } : { bx: it.sx, bz: it.sz });
+/** Half extents of a piece's footprint turned by `turn` (axis-aligned box around the turned rectangle). */
+const halfExtent = ({ bx, bz }, turn) => { const c = Math.abs(Math.cos(turn)), s = Math.abs(Math.sin(turn)); return { hx: (bx * c + bz * s) / 2, hz: (bx * s + bz * c) / 2 }; };
+/** Turn point `p` about `centre` by `angle` (three.js rotation.y convention). */
+export const rotateAbout = (p, centre, angle) => {
+  const c = Math.cos(angle), s = Math.sin(angle), dx = p.x - centre.x, dz = p.z - centre.z;
+  return { x: centre.x + dx * c + dz * s, z: centre.z - dx * s + dz * c };
+};
 
 /**
  * Where `cmd` would put a piece and its companions: [{key, x, z, turn}]. `at` overrides a move's target
@@ -77,13 +98,18 @@ export function ghostPoses(cmd, items, at = null, room = null) {
     return keys.map((k) => ({ key: k, x: items[k].x + dx, z: items[k].z + dz, turn: items[k].turn ?? 0 }));
   }
   if (cmd.op === 'rotate') {
-    const q = quarter(cmd.ry - (main.turn ?? 0));
-    const poses = keys.map((k) => { const p = turnAbout(items[k], main, q); return { key: k, x: p.x, z: p.z, sx: p.sx, sz: p.sz, turn: (items[k].turn ?? 0) + q * QUARTER }; });
-    if (!room) return poses;
+    // any angle: companions turn about the main piece's centre (exact quarter turns go through roomLayout's own turnAbout)
+    const delta = cmd.ry - (main.turn ?? 0), q = Math.abs(delta / QUARTER - Math.round(delta / QUARTER)) < 1e-9 ? quarter(delta) : null;
+    const poses = keys.map((k) => {
+      const p = q !== null ? turnAbout(items[k], main, q) : rotateAbout(items[k], main, delta);
+      const turn = normAngle((items[k].turn ?? 0) + delta);
+      return { key: k, x: p.x, z: p.z, turn, ...halfExtent(baseSize(items[k]), turn) };
+    });
+    if (!room) return poses.map(({ key, x, z, turn }) => ({ key, x, z, turn }));
     // like roomLayout: a turned group that would stick through a wall slides back in
-    const span = (a, s) => [Math.min(...poses.map((p) => p[a] - p[s] / 2)), Math.max(...poses.map((p) => p[a] + p[s] / 2))];
+    const span = (a, h) => [Math.min(...poses.map((p) => p[a] - p[h])), Math.max(...poses.map((p) => p[a] + p[h]))];
     const push = ([lo, hi], half) => (lo < -half ? -half - lo : hi > half ? half - hi : 0);
-    const dx = push(span('x', 'sx'), room.w / 2), dz = push(span('z', 'sz'), room.d / 2);
+    const dx = push(span('x', 'hx'), room.w / 2), dz = push(span('z', 'hz'), room.d / 2);
     return poses.map((p) => ({ key: p.key, x: p.x + dx, z: p.z + dz, turn: p.turn }));
   }
   if (cmd.op === 'remove' || cmd.op === 'restore') return keys.map((k) => ({ key: k, x: items[k].x, z: items[k].z, turn: items[k].turn ?? 0 }));
@@ -93,11 +119,12 @@ export function ghostPoses(cmd, items, at = null, room = null) {
 // What has to be rebuilt rather than moved: the shell, and each piece's base size / kind.
 const shellOf = (g) => JSON.stringify([g.room, g.window, g.cabinet, g.space ?? null, Boolean(g.layout.noCabinet), Boolean(g.layout.noCurtain)]);
 const shapeOf = (it) => {
-  const odd = quarter(it.turn) % 2 === 1;
-  return [odd ? it.sz : it.sx, odd ? it.sx : it.sz, it.h, it.t, it.label, it.ry, it.own]
+  const { bx, bz } = baseSize(it);
+  return [bx, bz, it.h, it.t, it.label, it.ry, it.own, it.model]
     .map((v) => (typeof v === 'number' ? Math.round(v * 1000) : v ?? '')).join('|');
 };
-const samePose = (a, b) => Math.abs(a.x - b.x) < 1e-4 && Math.abs(a.z - b.z) < 1e-4 && quarter(a.turn) === quarter(b.turn);
+const sameAngle = (a, b) => { const d = Math.abs(normAngle(a ?? 0) - normAngle(b ?? 0)); return Math.min(d, TAU - d) < 1e-4; };
+const samePose = (a, b) => Math.abs(a.x - b.x) < 1e-4 && Math.abs(a.z - b.z) < 1e-4 && sameAngle(a.turn, b.turn);
 
 /**
  * How to get from the built scene to `next` (both roomLayout results). `built` maps key → item for every pivot in
@@ -162,7 +189,7 @@ function handleTexture() {
  */
 function createEditor(ctx) {
   const { canvas, camera, controls, scheduler, renderer } = ctx;
-  const { onCommand, validate, onSelect, onReject } = ctx.options;
+  const { onCommand, validate, onSelect, onReject, onContextMenu, onPinClick } = ctx.options;
   const ghosts = new T.Scene(), marks = new T.Scene();
   const ghostRoot = new T.Group(), markRoot = new T.Group();
   ghosts.add(new T.HemisphereLight('#ffffff', '#8c8378', 2.2), ghostRoot);
@@ -178,11 +205,24 @@ function createEditor(ctx) {
   const handleMap = handleTexture();
   const handle = new T.Sprite(new T.SpriteMaterial({ map: handleMap, depthTest: false, depthWrite: false, toneMapped: false, sizeAttenuation: false }));
   handle.renderOrder = 10; handle.visible = false; marks.add(handle);
+  const accentLine = new T.LineBasicMaterial({ color: '#e8a35a', transparent: true, opacity: 0.95, depthTest: false, toneMapped: false });
+  const hoverLine = new T.LineBasicMaterial({ color: PAPER, transparent: true, opacity: 0.75, depthTest: false, toneMapped: false });
+  const hoverMat = flat(PAPER, 0.7);
+  const ringHitMat = new T.MeshBasicMaterial({ visible: false, side: T.DoubleSide });
+  const edgeCache = new Map();   // surface mesh → its outline (kept until the room is rebuilt)
+  // the rotation ring's live angle, next to the pointer
+  const label = document.createElement('div');
+  Object.assign(label.style, { position: 'absolute', left: '0', top: '0', pointerEvents: 'none', display: 'none', zIndex: '3',
+    padding: '3px 9px', borderRadius: '999px', background: 'rgba(41,37,31,.88)', color: PAPER, font: '600 13px/1.2 system-ui, sans-serif',
+    transform: 'translate(-50%, calc(-100% - 14px))', whiteSpace: 'nowrap' });
+  label.setAttribute('aria-hidden', 'true');
+  ctx.container?.append(label);
+  const pinTex = {};
   const owned = new Set();   // geometries this layer made (ghost clones share the room's geometry and are not listed)
   const mine = (g) => { owned.add(g); return g; };
   const forget = (root) => root.traverse((o) => { if (o.geometry && owned.delete(o.geometry)) o.geometry.dispose(); });
 
-  let selected = null, selection = null, drag = null, press = null, hoverQueued = false, flashTimer = null;
+  let selected = null, selection = null, drag = null, press = null, hoverQueued = false, flashTimer = null, disposed = false;
   // what the page asked for last: re-applied when the scene is (re)built, so a call made before the room is ready is not lost
   let wanted = null, lastPreview = null;
   const slots = {};          // 'drag' | 'flash' | 'preview:<n>' → {keys, group, tone}
@@ -192,7 +232,30 @@ function createEditor(ctx) {
   const geo = () => ctx.geometry();
   const items = () => ctx.items();
   const pivotOf = (k) => room()?.pieces?.get(k);
-  const pickable = (k) => { const it = items()[k], p = pivotOf(k); return Boolean(it && p?.visible && !it.hanging && !it.wall); };
+  // surface meshes of the current room: `loose` ones are hit-tested directly, the rest live inside a keyed piece
+  let surfaceCache = { room: null, all: [], loose: [] };
+  const surfaces = () => {
+    const r = room();
+    if (surfaceCache.room !== r) {
+      const all = [], loose = [];
+      r?.scene?.traverse((o) => {
+        if (!o.isMesh || !o.userData.surface) return;
+        all.push(o);
+        let inPiece = false;
+        for (let q = o.parent; q && q !== r.scene; q = q.parent) if (q.userData?.key && q.parent === r.scene) inPiece = true;
+        if (!inPiece) loose.push(o);
+      });
+      surfaceCache = { room: r, all, loose };
+    }
+    return surfaceCache;
+  };
+  const surfaceMeshes = (target) => surfaces().all.filter((m) => m.userData.surface === target && visibleInRoom(m));
+  const visibleInRoom = (o) => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+  const pickable = (k) => {
+    if (isSurface(k)) return surfaceMeshes(k).length > 0;
+    const it = items()[k], p = pivotOf(k); return Boolean(it && p?.visible && !it.hanging && !it.wall);
+  };
+  const isPiece = (k) => Boolean(k && !isSurface(k) && items()[k]);
   const infoOf = (k) => piecesFor(geo().space ?? '客廳')[String(k).split(':')[0]] ?? pieceInfo(k);
   const movable = (k) => { const i = infoOf(k); return Boolean(i?.movable && !i.fixed); };
   const check = (cmd) => {
@@ -218,50 +281,134 @@ function createEditor(ctx) {
     ndc.set((event.clientX - r.left) / r.width * 2 - 1, 1 - (event.clientY - r.top) / r.height * 2);
     ray.setFromCamera(ndc, camera);
   };
+  /**
+   * What is under the pointer: a pin, the 90° button, the rotation ring, or a piece / surface. `target` is what a click
+   * selects (a piece wins over its own surfaces, so the kitchen counter still moves as one), `menuTarget` what a
+   * right-click is about (the exact surface: the counter's door, top or handle).
+   */
   const pick = (event) => {
     aim(event);
+    const pin = pinSprites.length ? ray.intersectObjects(pinSprites, false)[0] : null;
+    if (pin) return { pin: pin.object.userData.pinId };
     if (handle.visible && ray.intersectObject(handle, false).length) return { handle: true };
+    if (ring && ray.intersectObject(ring.hit, false).length) return { ring: true };
     const scene = room()?.scene;
-    const list = [...(room()?.pieces?.values() ?? [])].filter((p) => pickable(p.userData.key));
-    const hit = ray.intersectObjects(list, true).find((h) => h.object.isMesh);
+    const list = [...[...(room()?.pieces?.values() ?? [])].filter((p) => pickable(p.userData.key)), ...surfaces().loose.filter(visibleInRoom)];
+    const hit = ray.intersectObjects(list, true).find((h) => h.object.isMesh && h.object.material?.visible !== false);
     if (!hit) return null;
-    let o = hit.object;
-    while (o.parent && o.parent !== scene) o = o.parent;
-    return { key: ownerOf(o.userData.key, geo().layout), point: hit.point };
+    let pivot = null;
+    for (let q = hit.object; q && q !== scene; q = q.parent) if (q.userData?.key && q.parent === scene) pivot = q;
+    const key = pivot ? ownerOf(pivot.userData.key, geo().layout) : null, surface = hit.object.userData.surface ?? null;
+    return { key, surface, target: key ?? surface, menuTarget: surface ?? key, point: hit.point };
   };
   const floorAt = (event, y) => { aim(event); return ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -y), new T.Vector3()); };
 
   /* ----- marks: selection frame, box and rotate handle ----- */
-  const clearSelectionMarks = () => { if (selection) { forget(selection); selection.removeFromParent(); selection = null; } handle.visible = false; };
+  const clearSelectionMarks = () => { if (selection) { forget(selection); selection.removeFromParent(); selection = null; } handle.visible = false; ring = null; };
+  /** Outline of a surface: the edges of each of its meshes, drawn through everything. */
+  const outline = (meshes, material) => {
+    const g = new T.Group();
+    for (const m of meshes) {
+      let e = edgeCache.get(m);
+      if (!e) { e = new T.EdgesGeometry(m.geometry, 30); edgeCache.set(m, e); }
+      m.updateWorldMatrix(true, false);
+      const line = new T.LineSegments(e, material);
+      line.matrixAutoUpdate = false; line.matrix.copy(m.matrixWorld); line.renderOrder = 6;
+      g.add(line);
+    }
+    return g;
+  };
+  /** Floor frame of a piece, turned with it (any angle). */
+  const footFrame = (it, width, pad, material, y = 0.008) => {
+    const { bx, bz } = baseSize(it);
+    const m = new T.Mesh(mine(frameGeometry(bx, bz, width, pad)), material);
+    m.position.set(it.x, y, it.z); m.rotation.y = it.turn ?? 0; m.renderOrder = 5;
+    return m;
+  };
+  /** Box of a piece in its own turned frame, so a piece at 30° gets a tight box. */
+  const pieceBox = (pivot) => {
+    pivot.updateWorldMatrix(true, true);
+    const inv = pivot.matrixWorld.clone().invert(), box = new T.Box3(), part = new T.Box3(), m4 = new T.Matrix4(), top = new T.Box3();
+    pivot.traverse((o) => {
+      if (o.isSprite) top.expandByObject(o);
+      if (!o.isMesh) return;
+      o.geometry.boundingBox ?? o.geometry.computeBoundingBox();
+      box.union(part.copy(o.geometry.boundingBox).applyMatrix4(m4.multiplyMatrices(inv, o.matrixWorld)));
+    });
+    return { box, top };
+  };
+  /** The rotation ring: lies on the floor around the piece; 15° ticks, a knob at the piece's front, a wide invisible grip. */
+  const ringFor = (it) => {
+    const { bx, bz } = baseSize(it), r = Math.hypot(bx, bz) / 2 + 0.16, g = new T.Group();
+    const band = (a, b, mat) => new T.Mesh(mine(new T.RingGeometry(a, b, 96).rotateX(-Math.PI / 2)), mat);
+    g.add(band(r - 0.04, r + 0.04, inkMat), band(r - 0.02, r + 0.02, paperMat));
+    const ticks = [];
+    for (let i = 0; i < 24; i++) {
+      const a = i * RING_STEP, len = i % 6 === 0 ? 0.1 : 0.05, c = Math.cos(a), sn = Math.sin(a);
+      ticks.push(c * (r + 0.03), 0, -sn * (r + 0.03), c * (r + 0.03 + len), 0, -sn * (r + 0.03 + len));
+    }
+    const tickGeo = mine(new T.BufferGeometry()); tickGeo.setAttribute('position', new T.Float32BufferAttribute(ticks, 3));
+    g.add(new T.LineSegments(tickGeo, hoverLine));
+    const knob = new T.Mesh(mine(new T.CircleGeometry(0.055, 24).rotateX(-Math.PI / 2)), paperMat);
+    const knobRim = new T.Mesh(mine(new T.CircleGeometry(0.075, 24).rotateX(-Math.PI / 2)), inkMat);
+    const turn = it.turn ?? 0;
+    for (const k of [knobRim, knob]) { k.position.set(Math.sin(turn) * r, 0.001, Math.cos(turn) * r); g.add(k); }
+    const hit = new T.Mesh(mine(new T.RingGeometry(r - 0.1, r + 0.12, 64).rotateX(-Math.PI / 2)), ringHitMat);
+    g.add(hit);
+    g.position.set(it.x, 0.012, it.z);
+    g.traverse((o) => { o.renderOrder = 7; });
+    g.updateMatrixWorld(true);
+    return { group: g, hit, radius: r };
+  };
+  let ring = null;
   const refreshSelection = () => {
     clearSelectionMarks();
     if (selected && !pickable(selected)) selected = null;
     if (!selected) return;
-    const it = items()[selected], pivot = pivotOf(selected);
     const group = new T.Group();
-    const under = new T.Mesh(mine(frameGeometry(it.sx, it.sz, 0.05, 0.05)), inkMat);
-    const over = new T.Mesh(mine(frameGeometry(it.sx, it.sz, 0.026, 0.038)), paperMat);
-    for (const m of [under, over]) { m.position.set(it.x, 0.008, it.z); m.renderOrder = 5; group.add(m); }
-    over.renderOrder = 6;
-    const box = new T.Box3(), top = new T.Box3();
-    pivot.updateWorldMatrix(true, true);   // a fresh or just-moved pivot has not been drawn yet
-    pivot.traverse((o) => { if (o.isMesh) box.expandByObject(o); if (o.isSprite) top.expandByObject(o); });
-    if (!box.isEmpty()) {
-      const size = box.getSize(new T.Vector3()), centre = box.getCenter(new T.Vector3());
-      const edges = new T.LineSegments(mine(new T.EdgesGeometry(new T.BoxGeometry(size.x + 0.02, size.y + 0.02, size.z + 0.02))), edgeMat);
-      edges.position.copy(centre); edges.renderOrder = 4; group.add(edges);
-      // the rotate button floats above the piece, and above its tag when it has one
-      if (movable(selected)) { handle.position.set(centre.x, Math.max(box.max.y + 0.3, top.isEmpty() ? 0 : top.max.y + 0.22), centre.z); handle.visible = true; }
+    if (isSurface(selected)) {
+      group.add(outline(surfaceMeshes(selected), accentLine));
+    } else {
+      const it = items()[selected], pivot = pivotOf(selected);
+      group.add(footFrame(it, 0.05, 0.05, inkMat), footFrame(it, 0.026, 0.038, paperMat));
+      group.children[1].renderOrder = 6;
+      const { box, top } = pieceBox(pivot);
+      if (!box.isEmpty()) {
+        const size = box.getSize(new T.Vector3()), centre = box.getCenter(new T.Vector3());
+        const edges = new T.LineSegments(mine(new T.EdgesGeometry(new T.BoxGeometry(size.x + 0.02, size.y + 0.02, size.z + 0.02))), edgeMat);
+        edges.matrixAutoUpdate = false; edges.matrix.copy(pivot.matrixWorld).multiply(new T.Matrix4().makeTranslation(centre.x, centre.y, centre.z));
+        edges.renderOrder = 4; group.add(edges);
+        if (movable(selected)) {
+          // the 90° button floats above the piece (and above its tag); the free-angle ring lies on the floor
+          const above = new T.Vector3(centre.x, box.max.y, centre.z).applyMatrix4(pivot.matrixWorld);
+          handle.position.set(above.x, Math.max(above.y + 0.3, top.isEmpty() ? 0 : top.max.y + 0.22), above.z); handle.visible = true;
+          ring = ringFor(it);
+          group.add(ring.group);
+        }
+      }
     }
     markRoot.add(group);
     selection = group;
   };
+  // hover: a lighter version of the selection marks, for what a click would pick
+  let hovered = null, hoverMarks = null;
+  const setHover = (t) => {
+    if (t === hovered) return;
+    hovered = t;
+    if (hoverMarks) { forget(hoverMarks); hoverMarks.removeFromParent(); hoverMarks = null; }
+    if (t && t !== selected && pickable(t)) {
+      hoverMarks = isSurface(t) ? outline(surfaceMeshes(t), hoverLine) : footFrame(items()[t], 0.018, 0.03, hoverMat, 0.006);
+      markRoot.add(hoverMarks);
+    }
+    scheduler.request();
+  };
   const setSelected = (k, user = false) => {
-    k = k ? ownerOf(k, geo().layout) : null;
+    k = k && !isSurface(k) ? ownerOf(k, geo().layout) : k ?? null;
     wanted = k;
     if (k && !pickable(k)) k = null;
     if (k === selected) return;
     selected = k;
+    if (hovered === k) setHover(null);
     refreshSelection();
     scheduler.request();
     if (user) tell(onSelect, k);
@@ -395,66 +542,158 @@ function createEditor(ctx) {
     scheduler.request();
   };
 
+  /* ----- rotation ring: drag to turn, 15° steps, Shift for any angle; the angle shows next to the pointer ----- */
+  let rot = null;
+  const showLabel = (text, event) => {
+    if (!ctx.container) return;
+    const box = ctx.container.getBoundingClientRect();
+    label.textContent = text;
+    label.style.left = `${event.clientX - box.left}px`; label.style.top = `${event.clientY - box.top}px`;
+    label.style.display = 'block';
+  };
+  const hideLabel = () => { label.style.display = 'none'; };
+  const angleAt = (event, c) => { const p = floorAt(event, 0.012); return p ? Math.atan2(-(p.z - c.z), p.x - c.x) : null; };
+  const beginRing = (event) => {
+    const it = items()[selected];
+    const a0 = it && angleAt(event, it);
+    if (a0 === null || a0 === undefined) return;
+    rot = { key: selected, pointerId: event.pointerId, base: normAngle(it.turn ?? 0), a0, ry: normAngle(it.turn ?? 0), queued: false };
+    try { canvas.setPointerCapture(event.pointerId); } catch { /* captured */ }
+    controls.enabled = false;
+    scheduler.start();
+    canvas.style.cursor = 'grabbing';
+    showLabel(`${degrees(rot.ry)}°`, event);
+  };
+  const paintRing = () => {
+    const cmd = { op: 'rotate', target: rot.key, ry: rot.ry };
+    const result = check(cmd);
+    showGhost('drag', ghostPoses(cmd, items(), null, geo().room), result.ok ? 'ok' : 'blocked');
+    scheduler.request();
+  };
+  const moveRing = (event) => {
+    const it = items()[rot.key], a = it && angleAt(event, it);
+    if (a === null || a === undefined) return;
+    rot.ry = snapAngle(rot.base + (a - rot.a0), event.shiftKey);
+    showLabel(`${degrees(rot.ry)}°${event.shiftKey ? '' : ' · 15° 一格'}`, event);
+    if (!rot.queued) { rot.queued = true; const r = rot; requestAnimationFrame(() => { r.queued = false; if (rot === r) paintRing(); }); }
+  };
+  const endRing = (commit) => {
+    const r = rot;
+    rot = null;
+    hideLabel();
+    controls.enabled = true;
+    canvas.style.cursor = '';
+    try { canvas.releasePointerCapture(r.pointerId); } catch { /* released */ }
+    clearSlot('drag');
+    scheduler.end();
+    if (commit && !sameAngle(r.ry, r.base)) send({ op: 'rotate', target: r.key, ry: r.ry });
+    scheduler.request();
+  };
+
+  /* ----- context menu: right-click, long-press then release, Shift+F10 / the menu key ----- */
+  const openMenu = (target, at) => {
+    if (!target || !pickable(target)) return;
+    if (target !== selected) setSelected(target, true);
+    tell(onContextMenu, target, { x: Math.round(at.x), y: Math.round(at.y) });
+  };
+  const onContext = (event) => {
+    event.preventDefault();
+    if (drag || rot) return;
+    const hit = pick(event);
+    if (hit?.menuTarget) openMenu(hit.menuTarget, { x: event.clientX, y: event.clientY });
+  };
+
   /* ----- pointer: mouse picks and drags at once; touch taps or long-presses to pick, one finger drags a picked piece ----- */
+  // A click on a wall or the floor selects it but does not take the gesture: dragging from there still turns the view.
   const cancelPress = () => { if (press?.timer) clearTimeout(press.timer); press = null; };
   const onDown = (event) => {
-    if (!event.isPrimary) { if (drag) endDrag(false); cancelPress(); return; }   // a second finger turns the view
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (!event.isPrimary) { if (drag) endDrag(false); if (rot) endRing(false); cancelPress(); return; }   // a second finger turns the view
+    if (event.pointerType === 'mouse' && event.button !== 0) return;   // the right button opens the menu (contextmenu)
     canvas.focus({ preventScroll: true });
     const hit = pick(event);
+    if (hit?.pin) { stop(event); tell(onPinClick, hit.pin); return; }
     if (hit?.handle) { stop(event); rotateSelected(); return; }
+    if (hit?.ring) { stop(event); beginRing(event); return; }
     const touch = event.pointerType !== 'mouse';
-    if (hit && (!touch || hit.key === selected)) {
+    if (hit?.key && (!touch || hit.key === selected)) {
       stop(event);                          // the view controls never see this gesture
       if (hit.key !== selected) setSelected(hit.key, true);
       if (movable(hit.key)) beginDrag(event, hit.key, hit.point);
+      if (touch) {                          // holding still on the picked piece opens its menu on release
+        const d = drag;
+        press = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, target: hit.key, menuTarget: hit.menuTarget, held: false,
+          timer: setTimeout(() => { if (press && (!d || !d.active)) { press.held = true; navigator.vibrate?.(12); } }, LONG_PRESS_MS) };
+      }
       return;
     }
-    press = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, key: hit?.key ?? null, point: hit?.point ?? null, timer: null, held: false };
+    press = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, target: hit?.target ?? null, menuTarget: hit?.menuTarget ?? null, key: hit?.key ?? null, point: hit?.point ?? null, timer: null, held: false };
     if (hit && touch) {
       const from = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY };
       press.timer = setTimeout(() => {
         if (!press) return;
         press.held = true; press.timer = null;
         controls.enabled = false;            // stop the turn the controls began
-        setSelected(press.key, true);
+        setSelected(press.target, true);
         navigator.vibrate?.(12);
-        if (movable(press.key)) beginDrag(from, press.key, press.point);
+        if (press.key && movable(press.key)) beginDrag(from, press.key, press.point);   // keep the finger moving to carry it
       }, LONG_PRESS_MS);
     }
   };
   const onMove = (event) => {
-    if (drag && event.pointerId === drag.pointerId) { moveDrag(event); return; }
+    if (rot && event.pointerId === rot.pointerId) { moveRing(event); return; }
+    if (drag && event.pointerId === drag.pointerId) {
+      moveDrag(event);
+      if (drag?.active && press?.pointerId === event.pointerId && press.timer) { clearTimeout(press.timer); press.timer = null; }
+      return;
+    }
     if (press && event.pointerId === press.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) cancelPress();
     if (event.pointerType === 'mouse' && !event.buttons && !hoverQueued) {
       hoverQueued = true;
       requestAnimationFrame(() => {
         hoverQueued = false;
+        if (disposed) return;
         const hit = pick(event);
-        canvas.style.cursor = hit?.handle ? 'pointer' : hit && movable(hit.key) ? 'grab' : hit ? 'pointer' : '';
+        setHover(hit?.target ?? null);
+        const pin = hit?.pin && pins.find((f) => f.id === hit.pin);
+        canvas.title = pin ? pin.message ?? '' : '';
+        canvas.style.cursor = hit?.pin || hit?.handle ? 'pointer' : hit?.ring ? 'grab' : hit?.key && movable(hit.key) ? 'grab' : hit ? 'pointer' : '';
       });
     }
   };
+  const onLeave = () => { if (!drag && !rot) setHover(null); };
   const onUp = (event) => {
-    if (drag && event.pointerId === drag.pointerId) { endDrag(true); cancelPress(); return; }
+    if (rot && event.pointerId === rot.pointerId) { endRing(true); return; }
+    if (drag && event.pointerId === drag.pointerId) {
+      const carried = drag.active, held = press?.pointerId === event.pointerId && press.held, target = press?.menuTarget ?? drag.key;
+      endDrag(true); cancelPress();
+      if (held && !carried) openMenu(target, { x: event.clientX, y: event.clientY });   // long-pressed, never moved: the menu
+      return;
+    }
     if (press && event.pointerId === press.pointerId) {
-      const tap = !press.held;
-      const k = press.key;
+      const { held, target, menuTarget } = press;
       cancelPress();
       controls.enabled = true;
-      if (tap) setSelected(k, true);       // tap on a piece picks it, tap on the floor lets go
+      if (!held) setSelected(target, true);                 // a tap picks what is under it, or lets go on empty space
+      else openMenu(menuTarget ?? target, { x: event.clientX, y: event.clientY });
     }
   };
-  const onCancel = (event) => { if (drag && event.pointerId === drag.pointerId) endDrag(false); cancelPress(); controls.enabled = true; };
+  const onCancel = (event) => { if (drag && event.pointerId === drag.pointerId) endDrag(false); if (rot && event.pointerId === rot.pointerId) endRing(false); cancelPress(); controls.enabled = true; };
   const onKey = (event) => {
+    if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
+      if (!selected) return;
+      event.preventDefault();
+      const at = ctx.locate(selected) ?? (() => { const r = canvas.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })();
+      openMenu(selected, at);
+      return;
+    }
     if (event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key === 'Escape') {
-      if (drag) endDrag(false); else if (selected) setSelected(null, true); else return;
+      if (rot) endRing(false); else if (drag) endDrag(false); else if (selected) setSelected(null, true); else return;
       event.preventDefault();
       return;
     }
-    const it = selected && items()[selected];
-    if (!it || drag) return;
+    const it = isPiece(selected) && items()[selected];
+    if (!it || drag || rot) return;
     const step = arrowStep(event.key, forward());
     let cmd;
     if (step) cmd = { op: 'move', target: selected, x: cm(it.x + step.x), z: cm(it.z + step.z) };
@@ -468,7 +707,51 @@ function createEditor(ctx) {
   canvas.addEventListener('pointermove', onMove);
   canvas.addEventListener('pointerup', onUp);
   canvas.addEventListener('pointercancel', onCancel);
+  canvas.addEventListener('pointerleave', onLeave);
+  canvas.addEventListener('contextmenu', onContext);
   canvas.addEventListener('keydown', onKey);
+
+  /* ----- pins: findings of the budget / compliance / feng-shui checks, anchored in the room ----- */
+  const PIN_COLOR = { 要處理: '#d2453b', 提醒: '#d4892b', 待補資料: '#7d8b74', 待覆核: '#5b7a8c' };
+  const PIN_PX = 30;
+  let pins = [], pinSprites = [];
+  const pinTexture = (severity) => {
+    const colour = PIN_COLOR[severity] ?? PIN_COLOR.提醒;
+    if (pinTex[colour]) return pinTex[colour];
+    const c = document.createElement('canvas'); c.width = 64; c.height = 80;
+    const x = c.getContext('2d');
+    x.fillStyle = colour; x.strokeStyle = PAPER; x.lineWidth = 5;
+    x.beginPath(); x.arc(32, 28, 24, Math.PI * 0.85, Math.PI * 0.15); x.lineTo(32, 76); x.closePath(); x.fill(); x.stroke();
+    x.fillStyle = PAPER; x.font = '700 30px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(severity === '待補資料' || severity === '待覆核' ? '?' : '!', 32, 30);
+    const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
+    return (pinTex[colour] = t);
+  };
+  /** Where a finding's pin stands: its own `pin` {x, y?, z}, else above its piece, else on its surface, else mid-room. */
+  const pinAt = (f) => {
+    if (Number.isFinite(f.pin?.x) && Number.isFinite(f.pin?.z)) return new T.Vector3(f.pin.x, f.pin.y ?? 1.1, f.pin.z);
+    const t = f.target && !isSurface(f.target) ? ownerOf(f.target, geo().layout) : f.target;
+    if (t && isPiece(t) && pivotOf(t)?.visible) {
+      const pivot = pivotOf(t), { box } = pieceBox(pivot), c = box.getCenter(new T.Vector3());
+      return new T.Vector3(c.x, box.max.y + 0.12, c.z).applyMatrix4(pivot.matrixWorld);
+    }
+    if (t && isSurface(t)) {
+      const box = new T.Box3();
+      for (const m of surfaceMeshes(t)) { m.updateWorldMatrix(true, false); box.expandByObject(m); }
+      if (!box.isEmpty()) { const c = box.getCenter(new T.Vector3()); return t === 'floor' ? c.setY(0.05) : c; }
+    }
+    return new T.Vector3(0, geo().room.h * 0.7, 0);
+  };
+  const placePins = () => {
+    for (const sp of pinSprites) { sp.material.dispose(); sp.removeFromParent(); }
+    pinSprites = pins.map((f) => {
+      const sp = new T.Sprite(new T.SpriteMaterial({ map: pinTexture(f.severity), depthTest: false, depthWrite: false, toneMapped: false, sizeAttenuation: false }));
+      sp.center.set(0.5, 0); sp.position.copy(pinAt(f)); sp.renderOrder = 12; sp.userData.pinId = f.id;
+      marks.add(sp);
+      return sp;
+    });
+    scheduler.request();
+  };
 
   /* ----- AI preview: proposed commands as see-through ghosts ----- */
   let previewCount = 0;
@@ -527,34 +810,46 @@ function createEditor(ctx) {
   return {
     select(k) { setSelected(k, false); return selected; },
     selected: () => selected,
+    hovered: () => hovered,
     preview,
     clearPreview,
     rotateSelected,
+    /** Findings with a pin (budget, compliance, feng shui): [{id, severity, target?, pin?:{x,y?,z}, message?}]. */
+    setPins(findings = []) { pins = findings.filter((f) => f && f.id != null); placePins(); },
+    pins: () => pinSprites.length,
     /** The scene was rebuilt (new pivots): drop anything that points at the old ones. */
     rebuilt() {
       if (drag) endDrag(false);
+      if (rot) endRing(false);
       for (const name of Object.keys(slots)) clearSlot(name);
+      for (const e of edgeCache.values()) e.dispose();
+      edgeCache.clear();
+      if (hoverMarks) { forget(hoverMarks); hoverMarks.removeFromParent(); hoverMarks = null; }
+      hovered = null;
       if (!selected && wanted && pickable(wanted)) selected = wanted;
       refreshSelection();
+      placePins();
       if (lastPreview) preview(lastPreview.commands, lastPreview.next);
     },
     /** Pieces moved or were taken out: follow them. */
     moved() {
       if (drag && !pickable(drag.key)) endDrag(false);
+      if (rot && !pickable(rot.key)) endRing(false);
       const before = selected;
       refreshSelection();
+      if (pins.length) placePins();
       if (before && !selected) tell(onSelect, null);
     },
     /** Pieces currently drawn as ghosts (drag, refusal flash and AI preview together). */
     ghosts: () => ghostRoot.children.reduce((n, g) => n + g.children.length, 0),
     /** Draw the ghosts and marks over the finished frame. */
     draw() {
-      const hasGhosts = ghostRoot.children.length > 0, hasMarks = markRoot.children.length > 0 || handle.visible;
+      const hasGhosts = ghostRoot.children.length > 0, hasMarks = markRoot.children.length > 0 || handle.visible || pinSprites.length > 0;
       if (!hasGhosts && !hasMarks) return;
-      if (handle.visible) {
-        const s = 2 * HANDLE_PX * Math.tan(T.MathUtils.degToRad(camera.fov / 2)) / ((canvas.clientHeight || 1) * camera.zoom);
-        handle.scale.set(s, s, 1);
-      }
+      // buttons and pins keep a fixed size on screen
+      const px = 2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2)) / ((canvas.clientHeight || 1) * camera.zoom);
+      if (handle.visible) handle.scale.set(px * HANDLE_PX, px * HANDLE_PX, 1);
+      for (const sp of pinSprites) sp.scale.set(px * PIN_PX * 0.8, px * PIN_PX, 1);
       renderer.setRenderTarget(null);
       renderer.autoClear = false;
       renderer.clearDepth();
@@ -568,16 +863,25 @@ function createEditor(ctx) {
       renderer.autoClear = true;
     },
     dispose() {
+      disposed = true;
       clearTimeout(flashTimer); cancelPress();
       canvas.removeEventListener('pointerdown', onDown, { capture: true });
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointercancel', onCancel);
+      canvas.removeEventListener('pointerleave', onLeave);
+      canvas.removeEventListener('contextmenu', onContext);
       canvas.removeEventListener('keydown', onKey);
       for (const name of Object.keys(slots)) clearSlot(name);
       clearSelectionMarks();
+      if (hoverMarks) forget(hoverMarks);
+      pins = []; placePins();
       owned.forEach((g) => g.dispose()); owned.clear();
-      [depthOnly, inkMat, paperMat, edgeMat, handle.material, ...Object.values(ghostMat), ...Object.values(toneMat)].forEach((m) => m.dispose());
+      for (const e of edgeCache.values()) e.dispose();
+      edgeCache.clear();
+      label.remove();
+      [depthOnly, inkMat, paperMat, edgeMat, accentLine, hoverLine, hoverMat, ringHitMat, handle.material, ...Object.values(ghostMat), ...Object.values(toneMat)].forEach((m) => m.dispose());
+      Object.values(pinTex).forEach((t) => t.dispose());
       handleMap.dispose();
     },
   };
@@ -909,6 +1213,38 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
 
   // First frame right away with the hand-built room; swap in the scanned furniture when it has arrived
   // (usually already cached, because the swipe screen preloads it).
+  // Finishes (walls, floor, ceiling, cabinet, a piece's fabric) change without rebuilding the room; the furniture
+  // library's scanned models load on demand and replace their stand-in block when they arrive.
+  const painter = createPainter({ textures: experience?.textureBase, request: () => scheduler.request() });
+  if (experience?.materials) painter.set(null, experience.materials);
+  let library = null, minimap = null;
+  const libraryModels = () => (library ??= createModelLibrary({ models: experience?.libraryModels ?? globalThis.HB_CATALOG?.MODELS ?? {}, base: experience?.libraryBase }));
+  const hydrate = () => {
+    const r = room;
+    for (const it of Object.values(builtItems)) {
+      const pivot = r?.pieces?.get(it.key);
+      if (!it.model || !pivot || pivot.userData.libraryModel === it.model || !libraryModels().has(it.model)) continue;
+      libraryModels().instance(it.model).then((copy) => {
+        if (disposed || room !== r || pivot.userData.libraryModel === it.model) return;
+        for (const child of [...pivot.children]) {
+          if (child.isLight) continue;
+          child.traverse((o) => {
+            if (o.isMesh && !o.userData.shared) { o.geometry.dispose(); [o.material].flat().forEach((m) => m.dispose()); }
+            if (o.isSprite) o.material.dispose();
+          });
+          child.removeFromParent();
+        }
+        pivot.add(copy);
+        pivot.userData.libraryModel = it.model;
+        painter.set(room, painter.applied());
+        renderer.shadowMap.needsUpdate = true;
+        editor?.moved();
+        scheduler.request();
+      }).catch(() => { /* offline: the stand-in block stays */ });
+    }
+  };
+  const minimapCamera = () => ({ x: camera.position.x, z: camera.position.z, tx: controls.target.x, tz: controls.target.z });
+  const syncMinimap = () => minimap?.update({ geometry: geometryNow, camera: minimapCamera(), selected: editor?.selected() ?? null });
   let shownAssets = null;
   const show = (assets, final = true, basic = false) => {
     if (disposed) return;
@@ -919,6 +1255,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     builtItems = pieceItems(geometryNow);
     rebuilds += 1;
     editor?.rebuilt();
+    if (room.pieces) { painter.rebuilt(room); hydrate(); }
+    syncMinimap();
     if (lite || reference) room.sun.shadow.mapSize.set(1024, 1024);
     room.scene.environmentIntensity = 0.55;
     room.scene.environment = env;
@@ -983,7 +1321,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   });
 
   if (editable) {
-    editor = createEditor({ canvas, camera, controls, scheduler, renderer, options: experience,
+    editor = createEditor({ canvas, camera, controls, scheduler, renderer, options: experience, container, locate: (t) => locateOnScreen(t),
       room: () => room, geometry: () => geometryNow, builtItems: () => builtItems,
       items: () => Object.fromEntries(Object.entries(builtItems).filter(([, it]) => !it.hidden)) });
   }
@@ -1012,11 +1350,28 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     if (change.moved.length || change.shown.length || change.hidden.length) {
       renderer.shadowMap.needsUpdate = true;
       editor?.moved();
+      syncMinimap();
       scheduler.request();
     }
     return { rebuilt: false, ...change };
   };
 
+/** Where a piece (its bounding-box centre) or a room point {x, y?, z} is on screen, in client pixels; for tests and HUD anchors. */
+function locateOnScreen(target) {
+    let p;
+    if (typeof target === 'string') {
+      const pivot = room?.pieces?.get(target);
+      if (!pivot?.visible) return null;
+      const box = new T.Box3();
+      pivot.updateWorldMatrix(true, true);
+      pivot.traverse((o) => { if (o.isMesh) box.expandByObject(o); });
+      p = box.getCenter(new T.Vector3());
+    } else if (target) p = new T.Vector3(target.x, target.y ?? 0, target.z);
+    else return null;
+    p.project(camera);
+    const r = canvas.getBoundingClientRect();
+    return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
+  }
   let current = view;
   const flyTo = (to, ms) => {
       const from = camera.position.clone(), t0 = performance.now();
@@ -1039,7 +1394,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     camera.updateProjectionMatrix();
     scheduler.request();
   }
-  return {
+  const api = {
     walk,
     steer(side, front, distance) {
       if (!walking || Math.hypot(side, front) < 0.12 || distance <= 0) return;
@@ -1072,34 +1427,57 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     selected: () => editor?.selected() ?? null,
     preview: (commands, next) => editor?.preview(commands, next) ?? { shown: [], skipped: commands ?? [] },
     clearPreview: () => editor?.clearPreview(),
-    /** Where a piece (its bounding-box centre) or a room point {x, y?, z} is on screen, in client pixels; for tests and HUD anchors. */
-    locate(target) {
-      let p;
-      if (typeof target === 'string') {
-        const pivot = room?.pieces?.get(target);
-        if (!pivot?.visible) return null;
-        const box = new T.Box3();
-        pivot.updateWorldMatrix(true, true);
-        pivot.traverse((o) => { if (o.isMesh) box.expandByObject(o); });
-        p = box.getCenter(new T.Vector3());
-      } else if (target) p = new T.Vector3(target.x, target.y ?? 0, target.z);
-      else return null;
-      p.project(camera);
-      const r = canvas.getBoundingClientRect();
-      return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
+    locate: (target) => locateOnScreen(target),
+    previewMaterial(target, spec) { painter.preview(room, target && spec ? { [target]: spec } : {}); },
+    /** A whole look at once: {target: spec} for walls, floor, ceiling, cabinet and pieces (a style card under the pointer). */
+    previewLook(map) { painter.preview(room, map); },
+    /** clearPreview() ends both the AI ghosts and a material preview; 'ai' or 'material' ends only one of them. */
+    clearPreview(kind) { if (kind !== 'material') editor?.clearPreview(); if (kind !== 'ai') painter.clearPreview(room); },
+    /** The finishes the room keeps: {target: spec}; targets left out go back to how the look builds them. */
+    setMaterials(map) { painter.set(room, map); },
+    setPins(findings) { editor?.setPins(findings); },
+    /** Draw the room's plan into `canvas` (the page places it); a tap looks at that spot, or calls onPick({x, z}). */
+    attachMinimap(canvasEl, { onPick } = {}) {
+      minimap?.dispose();
+      minimap = createMinimap(canvasEl, { onPick: onPick ?? ((at) => api.lookAt(at.x, at.z)) });
+      syncMinimap();
+      return minimap;
+    },
+    /** Swing the view towards a spot of the room (keeps the camera's direction and distance). */
+    lookAt(x, z) {
+      if (walking) return;
+      const spot = new T.Vector3(T.MathUtils.clamp(x, -size.w / 2, size.w / 2), controls.target.y, T.MathUtils.clamp(z, -size.d / 2, size.d / 2));
+      const goal = new T.Vector3(...TARGET).multiplyScalar(f).lerp(spot, 0.6);   // keep most of the room in view
+      const from = controls.target.clone(), offset = camera.position.clone().sub(from), t0 = performance.now();
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const mine = tween = {};
+      scheduler.start();
+      const step = (now) => {
+        if (disposed || tween !== mine) return;
+        const t = reduced ? 1 : Math.min(1, (now - t0) / 450), q = t * t * (3 - 2 * t);
+        controls.target.lerpVectors(from, goal, q);
+        camera.position.copy(controls.target).add(offset);
+        controls.update();
+        scheduler.request();
+        if (t < 1) requestAnimationFrame(step); else scheduler.end();
+      };
+      requestAnimationFrame(step);
     },
     stats: () => ({ ready, size, frames, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio(),
       rebuilds, layoutUpdates, pieces: room?.pieces?.size ?? 0, selected: editor?.selected() ?? null, ghosts: editor?.ghosts() ?? 0,
+      hovered: editor?.hovered() ?? null, pins: editor?.pins() ?? 0, previewMaterials: painter.held().previewMaterials,
+      libraryModels: library?.loaded().length ?? 0,
       // GPU resources alive right now: should stay flat across repeated edits
       geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),
     dispose() {
       if (disposed) return;
       disposed = true; clearTimeout(standIn);
-      editor?.dispose();
+      editor?.dispose(); painter.dispose(); library?.dispose(); minimap?.dispose();
       scheduler.cancel(); resize.disconnect(); controls.dispose(); room?.dispose();
       env?.dispose();
       composer?.dispose(); ao?.dispose();
       renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();
     },
   };
+  return api;
 }
