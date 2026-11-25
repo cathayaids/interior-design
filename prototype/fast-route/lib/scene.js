@@ -11,7 +11,7 @@ import { ROOM as DEFAULT_ROOM, roomEntry, roomLayout } from './layout.js';
 // The room being built. buildScene sets these from the requested size before it places anything
 // (building is synchronous, so the helpers below can read them).
 let ROOM, WINDOW, CABINET, LAYOUT;
-const useRoom = (size) => { ({ room: ROOM, window: WINDOW, cabinet: CABINET, layout: LAYOUT } = roomLayout(size)); };
+const useRoom = (size, geometry = roomLayout(size)) => { ({ room: ROOM, window: WINDOW, cabinet: CABINET, layout: LAYOUT } = geometry); };
 useRoom(DEFAULT_ROOM);
 
 /* ---------------- deterministic noise + colour helpers ---------------- */
@@ -149,6 +149,24 @@ function artTexture(look, size = 512) {
   for (let i = 0; i < 9000; i++) { x.fillStyle = `rgba(${rand() < 0.5 ? '255,255,255' : '60,50,40'},${rand() * 0.06})`; x.fillRect(rand() * size, rand() * H, 1, 1); }
   return toTexture(c);
 }
+/** A small rounded tag ("屋主自備") floating over a piece. */
+function labelTexture(text, w = 448, h = 112) {
+  const c = canvas(w, h), x = c.getContext('2d');
+  x.fillStyle = 'rgba(41,37,31,.82)';
+  x.beginPath(); x.roundRect?.(4, 4, w - 8, h - 8, h / 2 - 4); x.fill();
+  x.fillStyle = '#fff8ec'; x.font = `500 ${Math.round(h * 0.46)}px "Noto Sans TC", system-ui, sans-serif`;
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, w / 2, h / 2 + 2);
+  const t = toTexture(c); t.wrapS = t.wrapT = T.ClampToEdgeWrapping;
+  return t;
+}
+/** Diagonal hatch (warm grey on paper), the drawings' mark for 屋主自備. */
+function hatchTexture(size = 128) {
+  const c = canvas(size), x = c.getContext('2d');
+  x.fillStyle = '#e9e3d8'; x.fillRect(0, 0, size, size);
+  x.strokeStyle = '#b8ad9c'; x.lineWidth = size * 0.07;
+  for (let i = -size; i <= size * 2; i += size / 4) { x.beginPath(); x.moveTo(i, size); x.lineTo(i + size, 0); x.stroke(); }
+  return toTexture(c);
+}
 /** Out-of-focus Taipei-ish view: sky, far towers, a tree line. */
 function viewTexture(w = 1024, h = 600) {
   const c = canvas(w, h), x = c.getContext('2d');
@@ -233,6 +251,50 @@ export async function loadAssets(look) {
   return { mean, models: Object.fromEntries(models.map((n, i) => [n, ms[i]])), tex: Object.fromEntries(tex.map((n, i) => [n, ts[i]])) };
 }
 
+/* ---------------- furniture keys ---------------- */
+// Every piece the homeowner can point at is one Group ("pivot") named by its key, centred on its footprint
+// and turned by its `turn`, so the live view can select, move, turn and hide it without rebuilding the room.
+const LOOSE = ['sofa', 'table', 'chair', 'rug', 'sideboard', 'lamp', 'sidetable', 'plant', 'pendant', 'bed', 'nightA', 'nightB'];
+// footprints for pieces the layout places by centre only (metres)
+const POINT_SIZE = { lamp: 0.44, sidetable: 0.46, plant: 0.5, pendant: 0.44 };
+const QUARTER = Math.PI / 2;
+const oddTurn = (turn) => Math.abs(Math.round((turn ?? 0) / QUARTER)) % 2 === 1;
+
+/** Keys for `layout.fixtures` when roomLayout has not tagged them: dining chairs `dchair:0…`, otherwise `t`, then `t:1`, `t:2`… */
+export function fixtureKeys(fixtures = []) {
+  const seen = {};
+  return fixtures.map((f) => {
+    if (!f) return null;
+    if (f.key) return f.key;
+    const n = seen[f.t] = (seen[f.t] ?? -1) + 1;
+    return f.t === 'dchair' || n ? `${f.t}:${n}` : f.t;
+  });
+}
+
+/**
+ * Every keyed piece of a roomLayout(...) result: key → {x, z, sx, sz, turn, …}. Shared by the scene (what to
+ * group) and the live view (what changed), so both agree on names and footprints. `sx`/`sz` are the footprint
+ * as it stands (already swapped by an odd quarter `turn`); `hanging` and `wall` pieces cannot be picked.
+ */
+export function pieceItems({ layout, room }) {
+  const out = {};
+  const take = (key, it, extra) => {
+    if (!it) return;
+    const k = it.key ?? key;
+    out[k] = { ...it, key: k, sx: it.sx ?? POINT_SIZE[key] ?? 0.5, sz: it.sz ?? POINT_SIZE[key] ?? 0.5, turn: it.turn ?? 0, ...extra };
+  };
+  for (const key of LOOSE) take(key, layout[key], key === 'pendant' ? { hanging: true } : undefined);
+  const keys = fixtureKeys(layout.fixtures);
+  (layout.fixtures ?? []).forEach((f, i) => take(keys[i], f, f?.t === 'upper' ? { hanging: true } : undefined));
+  for (const p of [...(layout.own ?? []), ...(layout.added ?? [])]) take(p.key, p);
+  const host = layout.sofa ?? layout.bed;
+  if (host && room) out.art = { key: 'art', x: -room.w / 2 + 0.04, z: host.z, sx: 0.06, sz: 0.98, turn: 0, wall: true };
+  return out;
+}
+
+/** The same piece before its turn: builders draw every piece in its base orientation. */
+const unturned = (it) => (it && oddTurn(it.turn) && it.sx != null ? { ...it, sx: it.sz, sz: it.sx } : it);
+
 /* ---------------- the room ---------------- */
 /**
  * @param {object} look one entry of STYLES (colours and material kinds)
@@ -241,12 +303,34 @@ export async function loadAssets(look) {
  *   closed: four walls + ceiling (camera inside, for stills); otherwise a cut-away for orbiting.
  *   pathtrace: lighting tuned for the path tracer (area lights instead of fill tricks).
  *   assets: result of loadAssets(look). Without it the room falls back to hand-built furniture and painted textures.
+ *   geometry: roomLayout(size) when the caller already has it (the live view does, to diff later edits).
+ * Returns `pieces`: key → pivot Group for every piece in pieceItems(geometry).
  */
-export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, softDaylight = false, quietOak = false } = {}) {
+export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, geometry, softDaylight = false, quietOak = false } = {}) {
   seed = 97;
-  useRoom(size);
+  useRoom(size, geometry);
+  const ITEMS = pieceItems({ layout: LAYOUT, room: ROOM });
+  LAYOUT = { ...LAYOUT, ...Object.fromEntries(LOOSE.map((k) => [k, unturned(LAYOUT[k])])),
+    fixtures: LAYOUT.fixtures?.map(unturned), own: LAYOUT.own?.map(unturned), added: LAYOUT.added?.map(unturned) };
+  const FIXTURE_KEYS = fixtureKeys(LAYOUT.fixtures);
   const scene = new T.Scene();
   const owned = new Set();
+  // Everything `build` adds to the scene becomes one pivot at the piece's footprint centre, turned by its `turn`.
+  const pieces = new Map();
+  const keyed = (key, build) => {
+    const it = ITEMS[key], from = scene.children.length;
+    const result = build();
+    if (!it || pieces.has(key)) return result;
+    const pivot = new T.Group();
+    pivot.name = key;
+    pivot.position.set(it.x, 0, it.z);
+    for (const child of scene.children.slice(from)) { child.position.sub(pivot.position); pivot.add(child); }
+    pivot.rotation.y = it.turn;
+    pivot.userData = { key, item: it };
+    scene.add(pivot);
+    pieces.set(key, pivot);
+    return result;
+  };
   const tex = (t) => { owned.add(t); return t; };
   const std = (o) => new T.MeshStandardMaterial({ roughness: 0.8, ...o });
   const put = (parent, geo, mat, [x, y, z] = [0, 0, 0], { rot, cast = true, receive = true, scale } = {}) => {
@@ -418,6 +502,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   }
 
   /* low sideboard under the window (left out when the window wall is too short) */
+  keyed('sideboard', () => {
   if (!LAYOUT.sideboard) { /* nothing */ } else if (!size.reference && has('modern_wooden_cabinet')) {
     const L = LAYOUT.sideboard, b = place('modern_wooden_cabinet', L.x, -d / 2 + 0.24, { scale: 0.68 });
     place('ceramic_vase_01', L.x - 0.55, -d / 2 + 0.24, { y: b.max.y, scale: 0.9 });
@@ -433,35 +518,41 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     for (let i = 0; i < 4; i++) put(sg, new T.CylinderGeometry(0.003, 0.004, 0.7, 5), stems, [-0.5 + (i - 1.5) * 0.02, 0.92, 0], { rot: [0, 0, (i - 1.5) * 0.18] });
     books(sg, (g, m, p, o) => put(sg, g, m, p, o), 0.35, 0.47, 0, 4, look, true);
   }
+  });
 
   /* rug */
-  if (look.rug && LAYOUT.rug) { const R = LAYOUT.rug; add(new T.BoxGeometry(R.sx, 0.012, R.sz), std({ map: tex(rugTexture(mix(look.rug, '#d9d0c2', 0.5), look.accent)), roughness: 1 }), [R.x, 0.006, R.z], { cast: false }); }
+  if (look.rug && LAYOUT.rug) keyed('rug', () => { const R = LAYOUT.rug; add(new T.BoxGeometry(R.sx, 0.012, R.sz), std({ map: tex(rugTexture(mix(look.rug, '#d9d0c2', 0.5), look.accent)), roughness: 1 }), [R.x, 0.006, R.z], { cast: false }); });
 
   /* sofa against the left wall, an armchair facing it (bedroom: a bed instead, the chair turns to the window) */
   const S = LAYOUT.sofa, C = LAYOUT.chair, B = LAYOUT.bed;
-  if (S && quietOak) modularSofa(group(S.x, 0, S.z, Math.PI / 2), put, S.sz, S.sx, sofaMat, pillowB);
-  else if (S) sofa(group(S.x, 0, S.z, Math.PI / 2), put, { L: S.sz, D: S.sx, seats: S.sz < 1.9 ? 2 : 3, mat: sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowA, pillowB], uv: has(look.sofaTex) ? 2.5 : 1 });
+  keyed('sofa', () => {
+    if (S && quietOak) modularSofa(group(S.x, 0, S.z, Math.PI / 2), put, S.sz, S.sx, sofaMat, pillowB);
+    else if (S) sofa(group(S.x, 0, S.z, Math.PI / 2), put, { L: S.sz, D: S.sx, seats: S.sz < 1.9 ? 2 : 3, mat: sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowA, pillowB], uv: has(look.sofaTex) ? 2.5 : 1 });
+    // throw on the sofa arm
+    if (S && !quietOak) add(soft(0.5, 0.05, 0.46, 0.02), pillowB, [S.x + 0.05, 0.665, S.z + S.sz / 2 - 0.12], { rot: [0, 0.1, 0.05] });
+  });
   const chairRy = B ? Math.PI - 0.5 : Math.PI / 2 + 0.35;
+  keyed('chair', () => {
   if (!C) { /* no room for an armchair */ } else if (!size.reference && has(look.chairModel)) place(look.chairModel, C.x, C.z, { ry: chairRy, scale: look.chairScale ?? 1 });
   else if (quietOak) {
     const textile = fabric(look.chairFabric === '#a64c42' ? '#a8482f' : look.chairFabric ?? look.sofa, 'linen');
     const upholstery = std({map:tex(textile.map),bumpMap:tex(textile.bump),bumpScale:0.06,roughness:0.98});
     loungeChair(group(C.x, 0, C.z, chairRy - Math.PI), put, C.sz, C.sx, upholstery, accentWood);
   } else sofa(group(C.x, 0, C.z, chairRy - Math.PI), put, { L: C.sz, D: C.sx, seats: 1, mat: look.chairFabric ? std({ map: tex(fabric(look.chairFabric).map), roughness: 0.95 }) : sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowB] });
-  // throw on the sofa arm
-  if (S && !quietOak) add(soft(0.5, 0.05, 0.46, 0.02), pillowB, [S.x + 0.05, 0.665, S.z + S.sz / 2 - 0.12], { rot: [0, 0.1, 0.05] });
+  });
   if (B) {
     const linen = std({ map: tex(fabric(mix(look.wall, '#ffffff', 0.55)).map), roughness: 1 });
-    bed(group(B.x - B.sx / 2, 0, B.z), put, { L: B.sx, W: B.sz, head: sofaMat, wood: accentWood, linen, duvet: pillowB, throwMat: pillowA, legs: look.legs, metal });
-    for (const n of [LAYOUT.nightA, LAYOUT.nightB]) {
-      if (!n) continue;
+    keyed('bed', () => bed(group(B.x - B.sx / 2, 0, B.z), put, { L: B.sx, W: B.sz, head: sofaMat, wood: accentWood, linen, duvet: pillowB, throwMat: pillowA, legs: look.legs, metal }));
+    for (const [name, n] of [['nightA', LAYOUT.nightA], ['nightB', LAYOUT.nightB]]) keyed(n?.key ?? name, () => {
+      if (!n) return;
       let top = 0.5;
       if (!size.reference && has('side_table_01')) top = place('side_table_01', n.x, n.z, { scale: 0.9 }).max.y;
       else { add(soft(n.sx, 0.36, n.sz, 0.015), accentWood, [n.x, 0.32, n.z]); for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add(new T.CylinderGeometry(0.014, 0.01, 0.14, 8), accentWood, [n.x + dx * 0.16, 0.07, n.z + dz * 0.16]); }
       // bedside lamp
       add(new T.CylinderGeometry(0.055, 0.07, 0.16, 20), std({ color: look.ceramic ?? '#e9e2d6', roughness: 0.35 }), [n.x, top + 0.08, n.z]);
       add(new T.CylinderGeometry(0.09, 0.12, 0.17, 32, 1, true), std({ color: '#f4ecdc', roughness: 1, side: T.DoubleSide, emissive: '#ffd59a', emissiveIntensity: pathtrace ? 0.6 : 0.4 }), [n.x, top + 0.26, n.z], { cast: false });
-    }
+      const glow = new T.PointLight('#ffcf8f', 0.5, 2.5, 2); glow.position.set(n.x + 0.05, 0.85, n.z); scene.add(glow);
+    });
   }
 
   /* dining, study, kitchen and bathroom pieces: simple built forms in the look's materials */
@@ -469,7 +560,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     const stone = std({ map: tex(marble()), roughness: 0.25 }), ceramic = std({ color: '#f4f2ee', roughness: 0.22 }), steel = std({ color: '#c9ccce', roughness: 0.32, metalness: 0.9 });
     const glass = std({ color: '#dfeaec', roughness: 0.05, transparent: true, opacity: 0.22 });
     const legs = (g, sx, sz, top, mat = accentWood) => { for (const lx of [-sx / 2 + 0.06, sx / 2 - 0.06]) for (const lz of [-sz / 2 + 0.06, sz / 2 - 0.06]) put(g, new T.CylinderGeometry(0.022, 0.016, top, 10), mat, [lx, top / 2, lz]); };
-    for (const f of LAYOUT.fixtures ?? []) {
+    (LAYOUT.fixtures ?? []).forEach((f, i) => keyed(FIXTURE_KEYS[i], () => {
       const g = group(f.x, 0, f.z, f.ry ?? 0);
       if (f.t === 'dtable') { put(g, soft(f.sx, 0.045, f.sz, 0.015), accentWood, [0, 0.74, 0]); legs(g, f.sx - 0.16, f.sz - 0.16, 0.72); vase((ge, m, p2, o) => put(g, ge, m, p2, o), std({ color: look.accent, roughness: 0.3 }), 0, 0.765, 0, 0.9); }
       else if (f.t === 'dchair') { put(g, soft(0.42, 0.05, 0.42, 0.02), sofaMat, [0, 0.46, 0]); legs(g, 0.4, 0.4, 0.44); put(g, soft(0.42, 0.42, 0.04, 0.02), accentWood, [0, 0.7, -0.2], { rot: [-0.1, 0, 0] }); }
@@ -496,10 +587,11 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         put(g, new T.BoxGeometry(0.012, 1.95, f.sz), glass, [-f.sx / 2, 1.0, 0], { cast: false }); put(g, new T.BoxGeometry(f.sx, 1.95, 0.012), glass, [0, 1.0, f.sz / 2], { cast: false });
         put(g, new T.CylinderGeometry(0.01, 0.01, 1.1, 8), steel, [f.sx / 2 - 0.08, 1.5, -f.sz / 2 + 0.08]); put(g, new T.CylinderGeometry(0.09, 0.09, 0.02, 20), steel, [f.sx / 2 - 0.2, 2.02, -f.sz / 2 + 0.2]);
       }
-    }
+    }));
   }
 
   /* coffee table */
+  keyed('table', () => {
   if (!LAYOUT.table) { /* too narrow for a coffee table */ } else if (size.reference) {
     const {x, z, sx, sz} = LAYOUT.table;
     add(new T.CylinderGeometry(0.5, 0.5, 0.04, 48), accentWood, [x, 0.4, z], {scale:[sx, 1, sz]});
@@ -510,11 +602,11 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     add(new T.BoxGeometry(0.2, 0.025, 0.26), std({ color: look.accent, roughness: 0.8 }), [T0.x - 0.04, b.max.y + 0.042, T0.z - 0.18], { rot: [0, 0.18, 0] });
     vase(add, std({ color: look.ceramic ?? '#e9e2d6', roughness: 0.3 }), T0.x + 0.06, b.max.y, T0.z + 0.2, 0.55);
   } else coffeeTable(look, add, { metal, wood: accentWood, white, marbleMat: () => std({ map: tex(marble()), roughness: 0.18 }), std });
+  });
 
-  /* side table + floor lamp + pendant */
-  {
-    const st = LAYOUT.sidetable;
-    if (!st) { /* nothing */ } else if (has('side_table_01')) {
+  /* side table + floor lamp + pendant: builders, so a piece the homeowner adds is drawn the same way */
+  const sideTable = (st) => {
+    if (has('side_table_01')) {
       const b = place('side_table_01', st.x, st.z, { scale: 0.85 });
       add(new T.CylinderGeometry(0.04, 0.035, 0.09, 20), std({ color: look.ceramic ?? '#e9e2d6', roughness: 0.3 }), [st.x + 0.06, b.max.y + 0.045, st.z + 0.05]);
     } else {
@@ -523,33 +615,39 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
       add(new T.CylinderGeometry(0.15, 0.17, 0.015, 28), metal, [st.x, 0.008, st.z]);
       add(new T.CylinderGeometry(0.04, 0.035, 0.09, 20), std({ color: look.ceramic ?? '#e9e2d6', roughness: 0.3 }), [st.x + 0.06, 0.61, st.z + 0.05]);
     }
-    const lp = LAYOUT.lamp;
-    if (lp) {
+  };
+  const floorLamp = (lp) => {
     add(new T.CylinderGeometry(0.16, 0.17, 0.02, 32), metal, [lp.x, 0.01, lp.z]);
     add(new T.CylinderGeometry(0.01, 0.01, 1.5, 10), metal, [lp.x, 0.76, lp.z]);
     const shade = std({ color: '#f4ecdc', roughness: 1, side: T.DoubleSide, emissive: '#ffd59a', emissiveIntensity: pathtrace ? 0.6 : 0.35 });
     add(new T.CylinderGeometry(0.19, 0.22, 0.3, 40, 1, true), shade, [lp.x, 1.56, lp.z], { cast: false });
     add(new T.SphereGeometry(0.035, 12, 10), std({ color: '#000', emissive: '#ffe2b0', emissiveIntensity: 4 }), [lp.x, 1.5, lp.z], { cast: false, receive: false });
-    }
+    const lamp = new T.PointLight('#ffcf8f', 0.8, 3, 2); lamp.position.set(lp.x + 0.1, 1.45, lp.z); scene.add(lamp);
+  };
+  if (LAYOUT.sidetable) keyed('sidetable', () => sideTable(LAYOUT.sidetable));
+  if (LAYOUT.lamp) keyed('lamp', () => floorLamp(LAYOUT.lamp));
+  keyed('pendant', () => {
     if (has(look.pendantModel)) {
       const { x, z } = LAYOUT.pendant, top = place(look.pendantModel, x, z, { y: h, hang: true }).max.y;
       // 吊線與天花板上的吸頂座：看得出燈是從天花板垂下來的，不是飄在半空
       if (h - top > 0.02) add(new T.CylinderGeometry(0.004, 0.004, h - top, 6), metal, [x, (h + top) / 2, z], { cast: false });
       add(new T.CylinderGeometry(0.06, 0.06, 0.025, 24), metal, [x, h - 0.0125, z], { cast: false });
     } else pendant(look, add, { metal, brass, std, pathtrace, white });
-  }
+    const warm = new T.PointLight('#ffcf8f', 1.1, 5, 2); warm.position.set(LAYOUT.pendant.x, h - 1.0, LAYOUT.pendant.z); scene.add(warm);
+  });
 
   /* art above the sofa or the bed */
-  if (S ?? B) {
+  if (S ?? B) keyed('art', () => {
     const ax = -w / 2 + 0.02, ay = 1.62;
     add(new T.BoxGeometry(0.035, 0.72, 0.98), std({ color: look.frameArt ?? '#2a2622', roughness: 0.5 }), [ax + 0.0175, ay, (S ?? B).z]);
     add(new T.PlaneGeometry(0.9, 0.64), std({ map: tex(artTexture(look)), roughness: 0.95 }), [ax + 0.037, ay, (S ?? B).z], { rot: [0, Math.PI / 2, 0], cast: false });
-  }
+  });
 
   /* plant */
-  if (!LAYOUT.plant) { /* nothing */ } else if (has('potted_plant_02')) place('potted_plant_02', LAYOUT.plant.x, LAYOUT.plant.z, { scale: 1.55, ry: 0.6 });
+  const pottedPlant = (P) => {
+  if (has('potted_plant_02')) place('potted_plant_02', P.x, P.z, { scale: 1.55, ry: 0.6 });
   else {
-    const P = LAYOUT.plant, potMat = std({ color: look.pot ?? '#d8cfc1', roughness: 0.55 });
+    const potMat = std({ color: look.pot ?? '#d8cfc1', roughness: 0.55 });
     const pts = [[0, 0], [0.15, 0], [0.17, 0.02], [0.19, 0.34], [0.2, 0.36], [0.18, 0.36], [0.165, 0.05], [0, 0.05]].map(([x, y]) => new T.Vector2(x, y));
     add(new T.LatheGeometry(pts, 40), potMat, [P.x, 0, P.z]);
     add(new T.CircleGeometry(0.175, 24), std({ color: '#3b2f24', roughness: 1 }), [P.x, 0.32, P.z], { rot: [-Math.PI / 2, 0, 0], cast: false });
@@ -567,6 +665,38 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
       }
     }
   }
+  };
+  if (LAYOUT.plant) keyed('plant', () => pottedPlant(LAYOUT.plant));
+
+  /* pieces the homeowner brings (屋主自備) or adds: known kinds use their builder, anything else a plain block */
+  for (const p of [...(LAYOUT.own ?? []), ...(LAYOUT.added ?? [])]) keyed(p.key, () => {
+    if (p.t === 'lamp') return floorLamp(p);
+    if (p.t === 'plant') return pottedPlant(p);
+    if (p.t === 'sidetable') return sideTable(p);
+    if (p.t === 'armchair') return sofa(group(p.x, 0, p.z), put, { L: p.sx, D: p.sz, seats: 1, mat: sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowB] });
+    if (p.t === 'bookshelf') {
+      // open shelving, back to the wall behind it (-z in its base orientation), a few books per shelf
+      const g = group(p.x, 0, p.z), H = p.h ?? 2.0, n = Math.max(3, Math.round(H / 0.38));
+      for (const sx of [-1, 1]) put(g, new T.BoxGeometry(0.025, H, p.sz), accentWood, [sx * (p.sx / 2 - 0.0125), H / 2, 0]);
+      put(g, new T.BoxGeometry(p.sx, H, 0.012), accentWood, [0, H / 2, -p.sz / 2 + 0.006]);
+      for (let i = 0; i <= n; i++) {
+        const y = 0.06 + i * (H - 0.08) / n;
+        put(g, new T.BoxGeometry(p.sx - 0.05, 0.022, p.sz - 0.015), accentWood, [0, y, 0.004]);
+        if (i < n && i % 2 === 0) books(g, (ge, m, p2, o) => put(g, ge, m, p2, o), -p.sx / 2 + 0.06, y + 0.011, 0, Math.max(3, Math.round(p.sx * 8)), look);
+      }
+      return;
+    }
+    const ph = Math.max(0.05, p.h ?? 0.75);
+    // the homeowner's own piece is hatched like on the drawings, so it never reads as part of the design
+    const map = p.own ? tex(hatchTexture()) : null;
+    if (map) map.repeat.set(Math.max(1, p.sx / 0.3), Math.max(1, ph / 0.3));
+    add(soft(p.sx, ph, p.sz, Math.min(0.03, ph / 3)), std({ color: p.own ? '#ffffff' : '#cbbfae', map, roughness: 0.9 }), [p.x, ph / 2, p.z]);
+    if (p.own || p.label) {
+      const label = new T.Sprite(new T.SpriteMaterial({ map: tex(labelTexture(p.own ? '屋主自備' : p.label)), depthWrite: false, depthTest: false, transparent: true, toneMapped: false }));
+      label.position.set(p.x, ph + 0.2, p.z); label.scale.set(0.72, 0.18, 1); label.renderOrder = 3;   // always readable, even behind a shelf
+      scene.add(label);
+    }
+  });
 
   /* lights */
   const sun = new T.DirectionalLight('#fff0d6', pathtrace ? 4.2 : 3.2);
@@ -592,16 +722,13 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   }
   {
     if (!pathtrace) scene.add(new T.HemisphereLight('#fbf6ee', '#b9a58c', 0.5));
-    const warm = new T.PointLight('#ffcf8f', 1.1, 5, 2); warm.position.set(LAYOUT.pendant.x, h - 1.0, LAYOUT.pendant.z); scene.add(warm);
-    for (const n of [LAYOUT.nightA, LAYOUT.nightB]) if (n) { const l = new T.PointLight('#ffcf8f', 0.5, 2.5, 2); l.position.set(n.x + 0.05, 0.85, n.z); scene.add(l); }
-    if (LAYOUT.lamp) { const lamp = new T.PointLight('#ffcf8f', 0.8, 3, 2); lamp.position.set(LAYOUT.lamp.x + 0.1, 1.45, LAYOUT.lamp.z); scene.add(lamp); }
   }
 
   const dispose = () => {
     scene.traverse((o) => { if (o.isMesh && !o.userData.shared) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); } });
     owned.forEach((t) => t.dispose());
   };
-  return { scene, dispose, sun, windowGlow, windowNight };
+  return { scene, dispose, sun, windowGlow, windowNight, pieces };
 }
 
 /* ---------------- furniture ---------------- */

@@ -19,3 +19,15 @@
 ![由上到下的部署元件圖，實線表示現行，虛線表示提案](docs/visual/deployment/component-stack.png)
 
 [部署架構與操作文件](docs/engineering/deployment.zh-TW.md)
+
+## AI 改房間（預設關閉）
+
+「編輯你的家」可以用一句話改房間。預設由本機規則（mock）把這句話變成編輯指令，畫面標「AI 示意模式」，不會呼叫付費 API。三項都成立時才會用真實模型：
+
+1. 伺服器有 `OPENAI_API_KEY`（可用 `OPENAI_MODEL` 換模型）或 `ANTHROPIC_API_KEY`，和 `api/read-plan.js` 相同；
+2. 伺服器設定 `EDIT_AI_LIVE=1`；
+3. 頁面網址加 `?ai=live`。
+
+少任何一項，`api/edit-room.js` 回 503，頁面退回 mock。模型的回答只是提議：每一條指令仍要經過 `validate()`，屋主看過預覽按「套用」才寫入。
+
+**費用提醒：** 開啟後，每按一次「套用這句話」就呼叫一次付費模型。正式開放前請先設定供應商的用量上限與帳單警示；測試與預覽環境不要設定 `EDIT_AI_LIVE`。細節見 [`prototype/fast-route/README.md`](prototype/fast-route/README.md)。

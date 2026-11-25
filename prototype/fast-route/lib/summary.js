@@ -35,3 +35,17 @@ export function summaryText({ cond, look, edits, size, est, findings, reasons, s
   ];
   return lines.filter((l) => l !== null).join('\n') + '\n';
 }
+
+/**
+ * One sentence after each edit: how the estimated price changed.
+ * @param {{before:number[], after:number[]}} p
+ *   before/after are [low, high] in 萬
+ */
+export function changeNote({ before, after }) {
+  const fmt = (v) => String(Math.round(Math.abs(v) * 10) / 10);
+  const dl = after[0] - before[0], dh = after[1] - before[1];
+  const total = `${fmt(after[0])}–${fmt(after[1])} 萬`;
+  const money = Math.abs(dl) < 0.05 && Math.abs(dh) < 0.05 ? `報價不變（${total}）`
+    : `報價 ${dl + dh >= 0 ? '＋' : '－'}${fmt(Math.min(Math.abs(dl), Math.abs(dh)))}${Math.abs(Math.abs(dl) - Math.abs(dh)) >= 0.05 ? '–' + fmt(Math.max(Math.abs(dl), Math.abs(dh))) : ''} 萬（${total}）`;
+  return money + '。';
+}

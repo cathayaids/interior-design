@@ -333,6 +333,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('編輯辦公室');
     await picker.selectOption(bedroom);
     await title('編輯房間');
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
     const bed = button('移動床');
     const originalX = await bed.getAttribute('data-x');
     const originalZ = Number(await bed.getAttribute('data-z'));
@@ -386,6 +387,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('‹ 平面配置').click();
     await main.getByRole('group',{name:'本案平面'}).getByRole('button',{name:/辦公室/}).click();
     await link('編輯空間').click();
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
     const desk = button('移動書桌');
     const originalDesk = Number(await desk.getAttribute('data-x'));
     await desk.press('ArrowRight');
@@ -512,6 +514,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText(/示意施工圖 .* 張，還鎖著/).waitFor();
     await link('看方案').click();
     await button('試玩進階').click();
+    await link('開始編輯').waitFor();   // count() does not wait for the hash-change render
     assert.equal(await main.locator('.feature-list li').count(), 3);
     await link('開始編輯').click();
     if (mobile) await firstScreen('改好了，出施工圖');
@@ -786,6 +789,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const slider = main.getByRole('slider', {name:'毛胚與完成比較拉桿'});
       const frame = main.locator('.compare-stage');
       const stageButtons = main.getByRole('group', {name:'施工階段'}).getByRole('button');
+      await slider.waitFor();   // .all() does not wait for the hash-change render
       const roomImages = new Set();
       for (const [index, stageButton] of (await stageButtons.all()).entries()) {
         await stageButton.click();
@@ -909,9 +913,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link(/^繼續編輯/).click();
     await title('單椅');
     assert.equal(await route(), 'edit');
-    assert.equal(await main.locator('.edit-spot').count(), 4, '編輯頁須有 4 個熱點');
-    await button('點看茶几與地毯').click({timeout:2000});
-    await main.getByText(/茶几與地毯於示意版固定/).waitFor();
+    assert.doesNotMatch(await main.innerText(), /示意圖不會更新|於示意版固定/);
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'照片', exact:true}).click();
+    assert.equal(await main.locator('.edit-spot').count(), 4, '參考照片須有 4 個熱點');
+    await button('選茶几').click({timeout:2000});
+    await title('茶几');
+    await main.getByRole('group', {name:'家具'}).getByRole('button', {name:'單椅', exact:true}).click();
+    await title('單椅');
     const quote = main.getByRole('status', {name:'改完的報價'});
     const before = await quote.textContent();
     assert.equal(await rowsChanged(), 0);
@@ -936,10 +944,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('復原：沙發').click();
     await main.getByLabel('或說一句話').fill('單椅換磚紅');
     await button('套用這句話').click();
+    await main.getByText('AI 示意模式（本機規則，不呼叫付費模型）').waitFor();
+    await button('套用選取的修改').click();
     assert.equal(await rowsChanged(), 0);
     await main.locator('.add-menu summary').click();
-    await button('＋ 落地燈').click();
+    await button('＋ 立燈').click();
     assert.equal(await rowsChanged(), 1);
+    await main.getByText(/加一個立燈。.*報價 ＋/).waitFor();
+    await button('復原上一步').click();
+    assert.equal(await rowsChanged(), 0);
+    await button('重做').click();
+    assert.equal(await rowsChanged(), 1);
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
   });
 
   await step('10b 放你自己的家具（寬深高檢查）', async () => {
@@ -1063,7 +1079,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     if (!(await main.locator('.add-drawer').evaluate(node => node.open))) {
       await (mobile ? main.locator('.add-drawer summary') : main.locator('.edit-stage-add')).click();
     }
-    await button('＋ 地毯').click();
+    await button('＋ 邊几').click();
     await page.goto(base + '#sent?project=' + id);
     assert.equal(await main.locator('.stage-quote').textContent(), sentQuote);
     await main.getByText('你之後已編輯到第', {exact:false}).waitFor();
@@ -1089,18 +1105,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base + '#drawings?project=' + id);
     const beforeSheet = await main.locator('.cad-stage img').first().getAttribute('src');
     await page.goto(base + '#edit?project=' + id);
-    await button('移動').click();
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
+    // 前面步驟加的立燈、邊几會擋住沙發；先回到系統配置再測拖曳
+    await button('全部重設').click();
+    await button('確定全部重設').click();
     const piece = main.locator('[data-piece="sofa"]');
     const original = Number(await piece.getAttribute('data-z'));
     await piece.scrollIntoViewIfNeeded();
     const rect = await piece.boundingBox();
     await drag(rect.x + rect.width / 2, rect.y + rect.height / 2, 0, 22);
-    await main.getByText('沙發已移動。').first().waitFor();
+    await main.locator('.edit-message').filter({hasText:'沙發已移動。'}).waitFor();
     assert.ok(Number(await piece.getAttribute('data-z')) > original);
     await piece.press('ArrowDown');
     const afterKeyboard = Number(await piece.getAttribute('data-z'));
     await main.getByLabel('或說一句話').fill('沙發往窗邊移 15 公分');
     await button('套用這句話').click();
+    await button('套用選取的修改').click();
     assert.ok(Math.abs(Number(await piece.getAttribute('data-z')) - afterKeyboard + .15) < .001);
     await main.getByText('已移動配置').waitFor();
     await page.goto(base + '#project?project=' + id);
@@ -1111,6 +1131,133 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await plan.getAttribute('src'), moved);
     await page.goto(base + '#drawings?project=' + id);
     assert.notEqual(await main.locator('.cad-stage img').first().getAttribute('src'), beforeSheet);
+  });
+
+
+  await step('臥室完整編輯：旋轉、走道、換款、材質、拿掉、加、自備家具，連動施工圖', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('房間與辦公室');
+    await button('先畫一版').click();
+    await link('放進我家的真實空間').click();
+    await button('畫出空間配置').click();
+    await link('看完整設計方案').click();
+    await link('看方案').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    await title('編輯房間');
+    assert.doesNotMatch(await main.innerText(), /客廳示意|示意圖不會更新/);
+    // 3D 是預設的編輯畫面：在 3D 裡拖床，放開後平面、報價一起更新；只移動群組，不重建場景
+    await main.locator('.edit-3d canvas').waitFor({timeout:30000});
+    await page.waitForFunction(() => window.roomEditor3D?.locate('bed'), null, {timeout:30000});
+    const before3D = await page.evaluate(() => window.roomEditor3D.stats());
+    const at = await page.evaluate(() => window.roomEditor3D.locate('bed'));
+    if (mobile) {   // 手機：先點一下選取，再單指拖曳
+      await page.touchscreen.tap(at.x, at.y);
+      await page.waitForFunction(() => window.roomEditor3D.selected() === 'bed');
+    }
+    await drag(at.x, at.y, mobile ? 30 : 60, 0);
+    await main.locator('.edit-message').filter({hasText:/床已移動|放不下|重疊|門口|邊界/}).waitFor();
+    const after3D = await page.evaluate(() => window.roomEditor3D.stats());
+    assert.equal(after3D.rebuilds, before3D.rebuilds, '在 3D 裡移動不重建場景');
+    if (await main.locator('.edit-message').filter({hasText:/床已移動/}).count()) {
+      assert.ok(after3D.layoutUpdates > before3D.layoutUpdates, '移動後 3D 用 setLayout 更新');
+      await button('復原上一步').click();
+    }
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
+    const furniture = main.getByRole('group', {name:'家具'});
+    const pickPiece = name => furniture.getByRole('button', {name, exact:true}).click();
+    const finishes = main.getByRole('group', {name:'裝潢'});
+    for (const name of ['牆面', '地板', '櫃體']) await finishes.getByRole('button', {name, exact:true}).waitFor();
+    await pickPiece('床');
+    const bed = main.locator('[data-piece="bed"]');
+    await button('位置').click();
+    await button('旋轉 90°').click();
+    await main.locator('.edit-message').filter({hasText:/床轉到 90°/}).waitFor();
+    assert.ok(Math.abs(Number(await bed.getAttribute('data-turn')) - Math.PI / 2) < 1e-6, '床轉了 90°');
+    await bed.focus();
+    await page.keyboard.press('r');
+    // 轉 180° 時床頭櫃會轉到走道上：可能轉成，也可能因走道不足被擋下並說明
+    await main.locator('.edit-message').filter({hasText:/床轉到 180°|放不下：走道不足/}).waitFor();
+    while (await button('復原上一步').isEnabled()) await button('復原上一步').click();
+    // AI 提議的修改也要過走道與重疊檢查；不通過的列出原因
+    await main.getByLabel('或說一句話').fill('床放中間，然後幫我變魔術');
+    await button('套用這句話').click();
+    await main.locator('.ai-blocked').filter({hasText:/不能套用：(放不下：走道不足|這個位置會和)/}).waitFor();
+    await main.locator('.ai-unknown').getByText(/幫我變魔術/).waitFor();
+    await button('取消').click();
+    const quote = main.getByRole('status', {name:'改完的報價'});
+    const before = await quote.textContent();
+    await button('換一款').click();
+    await button(/^加大雙人床 180×200/).click();
+    assert.notEqual(await quote.textContent(), before, '換款後報價要變');
+    await main.locator('.edited-rows').getByText('換成加大雙人床 180×200').waitFor();
+    await finishes.getByRole('button', {name:'牆面', exact:true}).click();
+    await button(/^灰綠乳膠漆/).click();
+    await main.locator('.edited-rows').getByText('換成灰綠乳膠漆').waitFor();
+    const project = new URL(page.url()).hash.split('project=')[1];
+    await pickPiece('地毯');
+    await button('拿掉').click();
+    await button('拿掉地毯').click();
+    await main.locator('.add-menu summary').click();
+    await button('＋ 高書櫃').click();
+    // 自備家具進幾何：平面看得到、施工圖標「屋主自備」、報價不計
+    await page.goto(base + '#edit?project=' + project);
+    const quoteBeforeOwn = await quote.textContent();
+    if (!(await main.locator('.add-menu').evaluate(node => node.open))) await main.locator('.add-menu summary').click();
+    await link('帶入自備家具（屋主自備）').click();
+    await title('放你自己的家具');
+    await button('放進我家').click();
+    await title('編輯房間');
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
+    await main.locator('[data-piece^="own:"]').waitFor();
+    assert.equal(await quote.textContent(), quoteBeforeOwn, '自備家具不計入報價');
+    await link('改好了，出施工圖').click();
+    await title('房間示意施工圖');
+    const sheet = decodeURIComponent((await main.locator('.cad-stage img').first().getAttribute('src')).split(',')[1]);
+    assert.match(sheet, /屋主自備 68×72（不計入報價）/);
+    assert.match(sheet, /高書櫃（加的・示意）/);
+    assert.match(await main.locator('.drawing-controls').innerText(), /屋主自備家具\s*1 件・不計入報價/);
+    // 換風格時先問：保留修改，或全部換成新風格
+    await page.goto(base + '#edit?project=' + project);
+    const rowsBeforeStyle = await rowsChanged();
+    await page.goto(base + '#impression?project=' + project);
+    await main.getByRole('group', {name:'調整風格'}).locator('button[aria-pressed="false"]').first().click();
+    await main.getByRole('alertdialog', {name:'換風格'}).waitFor();
+    await button('保留我的修改').click();
+    await page.goto(base + '#edit?project=' + project);
+    assert.equal(await rowsChanged(), rowsBeforeStyle, '保留修改後，改過的都還在');
+    await main.locator('[data-piece^="own:"]').waitFor();
+    // 全部重設要二次確認，也能復原
+    await button('全部重設').click();
+    await button('確定全部重設').click();
+    assert.equal(await rowsChanged(), 0);
+    await button('復原上一步').click();
+    assert.equal(await rowsChanged(), rows);
+  });
+
+  await step('廚衛固定設備不能移動，可以換款與材質', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計廚房');
+    await button('先畫一版').click();
+    await link('放進我家的真實空間').click();
+    await button('畫出空間配置').click();
+    await link('看完整設計方案').click();
+    await link('看方案').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    await title(/^編輯/);
+    await main.getByRole('group', {name:'家具'}).getByRole('button', {name:'流理台', exact:true}).click();
+    await button('位置').click();
+    await main.getByText(/移動涉及給排水，需專業評估/).waitFor();
+    await main.getByLabel('或說一句話').fill('流理台往右移 30 公分');
+    await button('套用這句話').click();
+    await main.locator('.ai-blocked').filter({hasText:/給排水/}).waitFor();
+    await button('取消').click();
+    await button('換材質').click();
+    await button(/^木皮門片/).click();
+    await main.locator('.edited-rows').getByText('換成木皮門片').waitFor();
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'3D', exact:true}).click();
+    await main.locator('.edit-3d canvas').waitFor({timeout:30000});
   });
 
   await step('03b 空間條件（掃描檔）', async () => {
