@@ -18,6 +18,7 @@ import { snapSize } from './edit-commands.js';
 import { createPainter, isSurface } from './materials3d.js';
 import { createModelLibrary } from './model-library.js';
 import { createMinimap } from './minimap.js';
+import { usesShape, frameShape, shapeRoomId, shapeExtent, snapToShape, cutAway, pointIn } from './home-shell.js';
 
 import { roomEntry, roomLayout, quarter, turnAbout, ROOM as DEFAULT_ROOM } from './layout.js';
 
@@ -135,7 +136,7 @@ export function ghostPoses(cmd, items, at = null, room = null) {
 }
 
 // What has to be rebuilt rather than moved: the shell, and each piece's base size / kind.
-const shellOf = (g) => JSON.stringify([g.room, g.window, g.cabinet, g.space ?? null, Boolean(g.layout.noCabinet), Boolean(g.layout.noCurtain)]);
+const shellOf = (g) => JSON.stringify([g.room, g.window, g.cabinet, g.space ?? null, Boolean(g.layout.noCabinet), Boolean(g.layout.noCurtain), g.shape && !g.shape.legacy ? g.shape : null]);
 const shapeOf = (it) => {
   const { bx, bz } = baseSize(it);
   return [bx, bz, it.h, it.t, it.label, it.ry, it.own, it.model]
@@ -268,7 +269,7 @@ function createEditor(ctx) {
     }
     return surfaceCache;
   };
-  const surfaceMeshes = (target) => surfaces().all.filter((m) => m.userData.surface === target && visibleInRoom(m));
+  const surfaceMeshes = (target) => surfaces().all.filter((m) => (m.userData.surface === target || m.userData.faceSurfaces?.includes(target) || m.userData.aliases?.includes(target)) && visibleInRoom(m));
   const visibleInRoom = (o) => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
   const pickable = (k) => {
     if (isSurface(k)) return true;   // also the ones the cut-away hides (wall:south): the page can select them from its list
@@ -321,7 +322,8 @@ function createEditor(ctx) {
     let pivot = null;
     for (let q = hit.object; q && q !== scene; q = q.parent) if (q.userData?.key && q.parent === scene) pivot = q;
     const key = pivot ? ownerOf(pivot.userData.key, geo().layout) : null, surface = hit.object.userData.surface ?? null;
-    return { key, surface, target: key ?? surface, menuTarget: surface ?? key, point: hit.point };
+    const face = hit.object.userData.faceSurfaces?.[hit.face?.materialIndex] ?? surface;   // HomeModel walls: the face under the pointer
+    return { key, surface, target: key ?? surface, menuTarget: face ?? key, point: hit.point };
   };
   const floorAt = (event, y) => { aim(event); return ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -y), new T.Vector3()); };
 
@@ -549,7 +551,7 @@ function createEditor(ctx) {
   const evaluate = (d) => {
     const it = items()[d.key];
     if (!it || !d.want) return null;
-    const at = snapToWalls(d.want, it, geo().room);
+    const at = ctx.shape?.() ? snapToShape(d.want, it, ctx.shape()) : snapToWalls(d.want, it, geo().room);
     const cmd = { op: 'move', target: d.key, x: at.x, z: at.z };
     return { cmd, result: check(cmd), at };
   };
@@ -1011,14 +1013,16 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const reference = Boolean(size.reference);
   const walking = experience?.mode === 'walk';
   const editable = Boolean(experience?.editable) && !walking;
-  let geometryNow = roomLayout(size);   // what the scene shows; setLayout replaces it
+  let geometryNow = { ...roomLayout(size), ...(size.shape ? { shape: size.shape } : {}) };   // what the scene shows; setLayout replaces it
   let builtItems = {};                  // key → item for every pivot in the scene (hidden:true when taken out)
   let rebuilds = 0, layoutUpdates = 0;
   let lightTime = experience?.time ?? 'noon';
   let lightsOn = experience?.lightsOn ?? false;
-  const scaleOf = (sz) => Math.max(sz.w / DEFAULT_ROOM.w, sz.d / DEFAULT_ROOM.d, sz.h / DEFAULT_ROOM.h, 0.7);
+  const scaleOf = (sz) => { const e = shapeExtent(sz) ?? sz; return Math.max(e.w / DEFAULT_ROOM.w, e.d / DEFAULT_ROOM.d, sz.h / DEFAULT_ROOM.h, 0.7); };
+  // a shaped room is framed around its whole shell; legacy rooms are centred on the frame as before
+  const centreOf = (sz) => { const e = shapeExtent(sz); return e ? new T.Vector3(e.cx, 0, e.cz) : new T.Vector3(); };
   let f = scaleOf(size), gen = 0;
-  const viewPos = (v) => new T.Vector3(...VIEWS[v]).multiplyScalar(f * (experience ? 1.1 : 1));
+  const viewPos = (v) => new T.Vector3(...VIEWS[v]).multiplyScalar(f * (experience ? 1.1 : 1)).add(centreOf(size));
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   const gl = renderer.getContext();
   const adapter = reference && gl.getExtension('WEBGL_debug_renderer_info');
@@ -1046,7 +1050,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   camera.updateProjectionMatrix();
   camera.position.copy(viewPos(view));
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.set(...TARGET).multiplyScalar(f);
+  controls.target.set(...TARGET).multiplyScalar(f).add(centreOf(size));
   Object.assign(controls, { enableDamping: false, enablePan: false, enableZoom: false, rotateSpeed: 0.6,
     minAzimuthAngle: 0.06, maxAzimuthAngle: 1.42, minPolarAngle: 0.8, maxPolarAngle: 1.45 });
   controls.update();
@@ -1074,7 +1078,11 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       sx:geometry.cabinet.x1 - geometry.cabinet.x0, sz:geometry.cabinet.depth,
     }] : []),
   ].filter(Boolean) : [];
-  const clear = (x, z) => Math.abs(x) <= size.w / 2 - 0.18 && Math.abs(z) <= size.d / 2 - 0.18
+  const walkShape = walking && usesShape(size) ? frameShape(size.shape, shapeRoomId(size)) : null;
+  const clearOfShell = (x, z) => pointIn([x, z], walkShape.polygon)
+    && walkShape.walls.every((w) => { const t = Math.max(0, Math.min(w.len, (x - w.a[0]) * w.ux + (z - w.a[1]) * w.uz)); return Math.hypot(x - (w.a[0] + w.ux * t), z - (w.a[1] + w.uz * t)) > w.thickness / 2 + 0.18; })
+    && walkShape.columns.every((c) => !pointIn([x, z], c.polygon));
+  const clear = (x, z) => (walkShape ? clearOfShell(x, z) : Math.abs(x) <= size.w / 2 - 0.18 && Math.abs(z) <= size.d / 2 - 0.18)
     && !footprints.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + 0.08 && Math.abs(z - piece.z) < piece.sz / 2 + 0.08);
   if (walking) {
     const {start:entryStart, end:entryEnd} = roomEntry(size.d, size.openKitchen);
@@ -1132,11 +1140,12 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     if (camera.aspect < 1) {
       camera.updateMatrixWorld();
       const vertical = Math.tan(T.MathUtils.degToRad(camera.fov / 2));
-      const halfWidth = size.w / 2 + 0.18;
-      const halfDepth = size.d / 2 + 0.18;
-      for (const x of [-halfWidth, halfWidth]) {
+      const ext = shapeExtent(size) ?? { w: size.w, d: size.d, cx: 0, cz: 0 };
+      const halfWidth = ext.w / 2 + 0.18;
+      const halfDepth = ext.d / 2 + 0.18;
+      for (const x of [ext.cx - halfWidth, ext.cx + halfWidth]) {
         for (const y of [-0.18, size.h + 0.18]) {
-          for (const z of [-halfDepth, halfDepth]) {
+          for (const z of [ext.cz - halfDepth, ext.cz + halfDepth]) {
             roomCorner.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
             const halfHeight = -roomCorner.z * vertical;
             const extent = Math.max(Math.abs(roomCorner.x) / camera.aspect, Math.abs(roomCorner.y));
@@ -1158,6 +1167,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     draw: () => {
       if (disposed || gl.isContextLost()) return;
       fitOrbit();
+      if (room?.shell && !walking) cutAway(room.shell.walls, camera, controls.target);
       renderer.info.reset();
       if (moving || !room || !composer) renderer.render(room?.scene ?? stage, camera); else composer.render();
       editor?.draw();
@@ -1297,7 +1307,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     }
   };
   const minimapCamera = () => ({ x: camera.position.x, z: camera.position.z, tx: controls.target.x, tz: controls.target.z });
-  const syncMinimap = () => minimap?.update({ geometry: geometryNow, camera: minimapCamera(), selected: editor?.selected() ?? null });
+  const syncMinimap = () => minimap?.update({ geometry: geometryNow, shape: room?.shape ?? null, camera: minimapCamera(), selected: editor?.selected() ?? null });
   let shownAssets = null;
   const show = (assets, final = true, basic = false) => {
     if (disposed) return;
@@ -1342,7 +1352,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       if (!disposed && gen === generation) load();
     }));
   };
-  if (experience?.quickStart && !walking) showBasicFirst();
+  if (experience?.quickStart && !walking && !usesShape(size)) showBasicFirst();   // the stand-in only knows rectangles
   else load();
   if (!software) loadHDRI().then((t) => {
     if (disposed || gl.isContextLost()) return;
@@ -1377,13 +1387,19 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   if (editable) {
     editor = createEditor({ canvas, camera, controls, scheduler, renderer, options: experience, container, locate: (t) => locateOnScreen(t),
       clearMaterialPreview: () => { if (Object.keys(painter.previewing()).length) painter.clearPreview(room); },
+      shape: () => room?.shape ?? null,
       room: () => room, geometry: () => geometryNow, builtItems: () => builtItems,
       items: () => Object.fromEntries(Object.entries(builtItems).filter(([, it]) => !it.hidden)) });   // taken out or hidden
   }
   /** Bring the scene to `next` (a roomLayout result, or a roomLayout argument) without rebuilding when it can. */
   const setLayout = (next) => {
     if (disposed || !next) return { rebuilt: false };
+    const incoming = next.shape;
     if (!next.layout) next = roomLayout(next);
+    if (incoming !== undefined) {
+      if (JSON.stringify(incoming ?? null) !== JSON.stringify(size.shape ?? null)) size = { ...size, shape: incoming };
+      next = { ...next, shape: incoming };
+    } else if (size.shape) next = { ...next, shape: size.shape };
     const was = geometryNow;
     geometryNow = next;
     layoutUpdates += 1;
@@ -1473,16 +1489,16 @@ function locateOnScreen(target) {
     setView(v) { current = v; flyTo(viewPos(v), 520); },
     update(nextLook, nextSize, onFrame) {
       afterRoomFrame = undefined;
-      const resized = nextSize.w !== size.w || nextSize.d !== size.d || nextSize.h !== size.h;
+      const resized = nextSize.w !== size.w || nextSize.d !== size.d || nextSize.h !== size.h || JSON.stringify(shapeExtent(nextSize)) !== JSON.stringify(shapeExtent(size));
       look = nextLook; size = nextSize;
-      geometryNow = roomLayout(size);
+      geometryNow = { ...roomLayout(size), ...(size.shape ? { shape: size.shape } : {}) };
       if (resized) {                      // 房間變大變小：鏡頭跟著拉遠或拉近，讓整個房間留在畫面裡
         f = scaleOf(size);
         camera.far = 60 * f; camera.updateProjectionMatrix();
-        controls.target.set(...TARGET).multiplyScalar(f);
+        controls.target.set(...TARGET).multiplyScalar(f).add(centreOf(size));
         flyTo(viewPos(current), 600);
       }
-      if (onFrame && !walking) showBasicFirst(onFrame);
+      if (onFrame && !walking && !usesShape(size)) showBasicFirst(onFrame);
       else load();
     },
     setLayout,
@@ -1498,7 +1514,7 @@ function locateOnScreen(target) {
       const ray = new T.Raycaster();
       ray.setFromCamera(new T.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2), camera);
       const p = ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), new T.Vector3());
-      if (!p || Math.abs(p.x) > size.w / 2 || Math.abs(p.z) > size.d / 2) return null;
+      if (!p || (room?.shape ? !pointIn([p.x, p.z], room.shape.polygon) : Math.abs(p.x) > size.w / 2 || Math.abs(p.z) > size.d / 2)) return null;
       return { x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 };
     },
     previewMaterial(target, spec) { painter.preview(room, target && spec ? { [target]: spec } : {}); },

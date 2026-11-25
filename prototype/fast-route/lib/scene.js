@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 import { ROOM as DEFAULT_ROOM, roomEntry, roomLayout } from './layout.js';
+import { usesShape, frameShape, buildShell, shapeRoomId } from './home-shell.js';
 
 // The room being built. buildScene sets these from the requested size before it places anything
 // (building is synchronous, so the helpers below can read them).
@@ -396,10 +397,38 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   const doorMat = cabinetMat.clone(), handleMat = brass.clone();
   const ceilingMat = role(std({ color: '#f4f2ee', roughness: 0.95, ...(softDaylight ? { emissive: '#e4dece', emissiveIntensity: 0.25 } : {}) }), 'paint');
 
+  // HomeModel rooms (size.shape, not legacy) get their real walls and openings; everything else keeps this exact code
+  const SHAPE = usesShape(size) ? frameShape(size.shape, shapeRoomId(size)) : null;
+  let shell = null, windowGlow, windowNight;
+  const { x0, x1, y0, y1 } = WINDOW;
+  if (SHAPE) {
+    const frameMat = std({ color: look.frame ?? '#34312d', roughness: 0.4, metalness: 0.6 });
+    const wallClone = () => { const m = wallMat.clone(); m.userData = { ...wallMat.userData, role: 'wall' }; return m; };
+    shell = buildShell(scene, SHAPE, { h, closed, floorTile: A ? 2.4 : 1.2, mats: {
+      wall: wallClone, floor: role(floorMat, 'floor'), ceiling: ceilingMat,
+      skirt: std({ color: look.skirting ?? '#f1ede6', roughness: 0.6 }), frame: frameMat,
+      sill: std({ color: look.sill ?? '#e9e5dd', roughness: 0.35 }),
+      glass: pathtrace ? null : new T.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.02, transparent: true, opacity: 0.12, metalness: 0, envMapIntensity: 1.4 }),
+      view: std({ color: '#000', emissive: '#ffffff', emissiveMap: tex(viewTexture()), emissiveIntensity: pathtrace ? 2.2 : 1 }),
+      door: accentWood, column: wallClone,
+    } });
+    const mw = shell.mainWindow;
+    if (mw && !LAYOUT.noCurtain) {
+      // sheer curtains bunched at both sides of the main window, on a track (as on the legacy back wall)
+      const sheer = std({ color: '#fbfaf6', roughness: 1, transparent: true, opacity: 0.62, side: T.DoubleSide });
+      // they hang in the window wall's group, so the cut-away hides them with their wall
+      const wallGroup = shell.walls.find((x) => x.id === mw.wall).group;
+      const cg = new T.Group(), ch = mw.head - 0.02 + 0.2, off = mw.thickness / 2 + 0.11, side = mw.roomFace === 'left' ? -1 : 1;
+      cg.position.set(mw.offset, 0, side * off);
+      put(cg, folds(0.75, ch, 0.035, 7), sheer, [-mw.width / 2 + 0.18, ch / 2 + 0.02, 0], { cast: false });
+      put(cg, folds(0.6, ch, 0.035, 6), sheer, [mw.width / 2 - 0.12, ch / 2 + 0.02, 0], { cast: false });
+      put(cg, new T.BoxGeometry(mw.width + 0.6, 0.025, 0.04), white, [0, ch + 0.035, 0], { cast: false });
+      wallGroup.add(cg);
+    }
+  } else {
   /* shell: floor, walls (window opening is real so sunlight falls through it), skirting */
   tag(add(scaleUV(new T.BoxGeometry(w, 0.1, d), w / (A ? 2.4 : 1.2), d / (A ? 2.4 : 1.2)), role(floorMat, 'floor'), [0, -0.05, 0], { cast: false }), 'floor');
   const T_W = 0.12, bz = -d / 2 - T_W / 2;
-  const { x0, x1, y0, y1 } = WINDOW;
   const wallPiece = (pw, ph, px, py) => tag(add(worldBox(pw, ph, T_W, 1.6), wallFor.north, [px, py, bz]), 'wall:north');
   wallPiece(x0 + w / 2, h, (-w / 2 + x0) / 2, h / 2);
   wallPiece(w / 2 - x1, h, (x1 + w / 2) / 2, h / 2);
@@ -462,7 +491,6 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   }
   // the view outside: in the cut-away it sits right behind the opening so it can never show past the wall
   const vw = closed ? 9 : x1 - x0, vh = closed ? 5.5 : y1 - y0;
-  let windowGlow, windowNight;
   if (!WINDOW.passage && !WINDOW.none) {
     if (softDaylight) {
       const material = fabric('#eee9df', 'linen', 256);
@@ -492,6 +520,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   add(folds(0.6, ch, 0.035, 6), sheer, [x1 - 0.12, ch / 2 + 0.02, -d / 2 + 0.11], { cast: false });
   add(new T.BoxGeometry(x1 - x0 + 0.6, 0.025, 0.04), white, [(x0 + x1) / 2, ch + 0.035, -d / 2 + 0.1], { cast: false });
   }
+  }   // end of the legacy shell
 
   /* built-in storage wall: two full-height bays + a lit open niche */
   if (!LAYOUT.noCabinet) {
@@ -724,9 +753,18 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   const aim = new T.Vector3((x0 + x1) / 2 - 1.45, 0, -d / 2 + 2.7), far = 1 + Math.max(w, d) / 8;
   sun.target.position.copy(aim);
   sun.position.set(aim.x + 3.2 * far, 4.4 * far, aim.z - 8.1 * far);
+  if (shell) {
+    // the same angle relative to the main window (or the room's back if it has none): 2.7 m in, 1.45 m to its left
+    const b = SHAPE.bounds, mw = shell.mainWindow ?? { x: (b.x0 + b.x1) / 2, z: b.z0, ux: 1, uz: 0, inward: [0, 1] };
+    const [ix, iz] = mw.inward, [lx, lz] = [-iz, ix];   // lx/lz: along the wall, the legacy "-x" side
+    const ext = Math.max(b.x1 - b.x0, b.z1 - b.z0), farS = 1 + ext / 8;
+    aim.set(mw.x + ix * 2.7 - lx * 1.45, 0, mw.z + iz * 2.7 - lz * 1.45);
+    sun.target.position.copy(aim);
+    sun.position.set(aim.x - ix * 8.1 * farS + lx * 3.2 * farS, 4.4 * farS, aim.z - iz * 8.1 * farS + lz * 3.2 * farS);
+  }
   sun.castShadow = !pathtrace;
   sun.shadow.mapSize.set(2048, 2048);
-  const reach = Math.max(ROOM.w, ROOM.d) * 0.9;
+  const reach = shell ? Math.max(SHAPE.bounds.x1 - SHAPE.bounds.x0, SHAPE.bounds.z1 - SHAPE.bounds.z0) * 0.9 + 1 : Math.max(ROOM.w, ROOM.d) * 0.9;
   Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 16 * far + 12 });
   sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.025; sun.shadow.radius = 4;
   scene.add(sun, sun.target);
@@ -753,7 +791,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     });
     owned.forEach((t) => t.dispose());
   };
-  return { scene, dispose, sun, windowGlow, windowNight, pieces };
+  return { scene, dispose, sun, windowGlow, windowNight, pieces, ...(shell ? { shell, shape: SHAPE } : {}) };
 }
 
 /* ---------------- furniture ---------------- */
@@ -895,4 +933,31 @@ function pendant(look, add, { metal, brass, std, pathtrace, white }) {
     add(new T.SphereGeometry(0.045, 12, 10), glow, [x, y + 0.02, z], { cast: false, receive: false });
   }
   void white;
+}
+
+/**
+ * What the scene for `size` contains, as plain data, for golden tests (import-design.md §5.2a): every mesh in build
+ * order with its piece key or surface key, geometry type, world-space box (mm), material colour(s), role and
+ * surfaces. Two sizes that must look the same (a legacy room and the same room through HomeModel with
+ * shape.legacy) give deep-equal specs. Needs a 2D canvas (node tests: test/three-env.mjs).
+ */
+export function sceneSpec(size, look, opts = {}) {
+  const room = buildScene(look, { size, ...opts });
+  const out = [], box = new T.Box3(), mm = (v) => Math.round(v * 1000);
+  room.scene.updateMatrixWorld(true);
+  room.scene.traverse((o) => {
+    if (!o.isMesh && !o.isSprite && !o.isLight) return;
+    let piece = null;
+    for (let q = o.parent; q && q !== room.scene; q = q.parent) if (q.userData?.key && q.parent === room.scene) piece = q.userData.key;
+    if (o.isLight) { out.push({ light: o.type, piece, position: o.getWorldPosition(new T.Vector3()).toArray().map(mm), intensity: Math.round(o.intensity * 1000) / 1000 }); return; }
+    box.setFromObject(o);
+    const mats = [o.material].flat();
+    out.push({
+      piece, surface: o.userData.surface ?? null, faces: o.userData.faceSurfaces ?? null, geometry: o.geometry?.type ?? o.type,
+      min: box.min.toArray().map(mm), max: box.max.toArray().map(mm),
+      materials: mats.map((m) => ({ type: m.type, color: m.color ? '#' + m.color.getHexString() : null, role: m.userData?.role ?? null, map: Boolean(m.map), opacity: m.opacity })),
+    });
+  });
+  room.dispose();
+  return out;
 }
