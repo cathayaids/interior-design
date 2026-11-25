@@ -21,6 +21,17 @@ export function planFrame(room, width, height, pad = 10) {
   };
 }
 
+/** The wall a tap lands on (within `band` pixels of its line), e.g. 'wall:south', or null. */
+export function wallAt(frame, room, px, py, band = 9) {
+  const [l, t] = frame.toPx(-room.w / 2, -room.d / 2), [r, b] = frame.toPx(room.w / 2, room.d / 2);
+  const within = (v, lo, hi) => v >= lo - band && v <= hi + band;
+  const hits = [
+    ['wall:north', Math.abs(py - t), within(px, l, r)], ['wall:south', Math.abs(py - b), within(px, l, r)],
+    ['wall:west', Math.abs(px - l), within(py, t, b)], ['wall:east', Math.abs(px - r), within(py, t, b)],
+  ].filter(([, d, ok]) => ok && d <= band).sort((a, c) => a[1] - c[1]);
+  return hits[0]?.[0] ?? null;
+}
+
 /** Corners of a footprint turned by `turn` (three.js rotation.y convention), in room metres. */
 export function footprintCorners({ x, z, sx, sz, turn = 0 }) {
   // sx/sz are the footprint as it stands for quarter turns; draw the base rectangle turned by the remainder
@@ -84,10 +95,11 @@ export function createMinimap(canvas, { onPick } = {}) {
   };
   const request = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
   const click = (event) => {
-    if (!frame) return;
+    if (!frame || !state) return;
     const rect = canvas.getBoundingClientRect(), px = event.clientX - rect.left, py = event.clientY - rect.top;
-    if (!frame.inside(px, py)) return;
-    onPick?.(frame.toRoom(px, py));
+    const wall = wallAt(frame, state.geometry.room, px, py);
+    if (!wall && !frame.inside(px, py)) return;
+    onPick?.({ ...frame.toRoom(px, py), ...(wall ? { wall } : {}), clientX: event.clientX, clientY: event.clientY });
   };
   canvas.addEventListener('click', click);
   const resize = new ResizeObserver(request);

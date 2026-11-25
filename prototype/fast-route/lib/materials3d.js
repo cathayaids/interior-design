@@ -55,8 +55,10 @@ export function createPainter({ textures = `${STUDIO_BASE}textures/`, request = 
 
   const scanned = (id) => {
     if (!texCache.has(id)) {
+      // an id ('plank_flooring_04') under the textures folder, or a full folder URL from the page
+      const folder = id.includes('/') ? id.replace(/\/?$/, '/') : `${textures}${id}/`;
       const load = (kind, srgb) => {
-        const t = texLoader.load(`${textures}${id}/${kind}.webp`, () => request(), undefined, () => {});
+        const t = texLoader.load(`${folder}${kind}.webp`, () => request(), undefined, () => {});
         t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 4;
         if (srgb) t.colorSpace = T.SRGBColorSpace;
         return t;
