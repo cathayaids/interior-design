@@ -2,7 +2,9 @@
 // 預設用本機的規則解析（mock）。真實模型走 /api/edit-room，回傳同一種格式；沒有金鑰或沒開啟時退回 mock。
 
 import { roomLayout, quarter } from './layout.js';
-import { editableItems, findPiece } from './edit-commands.js';
+import { catalog, doorZone, editableItems, findPiece, solidPieces } from './edit-commands.js';
+import { effectiveMaterials, styleNames, surfaceOptions } from './style-library.js';
+import { tune } from './style-advisor.js';
 import { ADDABLE, FINISHES } from './furniture-catalog.js';
 import { roomEntry } from './layout.js';
 
@@ -93,8 +95,8 @@ function parseClause(text, room, items, geometry) {
   // 旋轉：「床轉 90 度」「單椅轉個方向」
   if (/轉|旋轉|轉向/.test(text)) {
     if (!target) return { error: '要轉哪一件？' };
-    const deg = Number(text.match(/(90|180|270)\s*度?/)?.[1] ?? 90) * (/逆時針|往左轉/.test(text) ? -1 : 1);
-    return { op: 'rotate', target, ry: (quarter(piece?.turn ?? 0) * 90 + deg) * Math.PI / 180 };
+    const deg = Number(text.match(/(\d{1,3})\s*度/)?.[1] ?? text.match(/(90|180|270)/)?.[1] ?? 90) * (/逆時針|往左轉/.test(text) ? -1 : 1);
+    return { op: 'rotate', target, ry: (piece?.turn ?? 0) + deg * Math.PI / 180 };
   }
 
   // 移動：相對（往窗邊移 50 公分）或位置詞（放到右邊角落、靠牆、中間、對面、門口旁）
@@ -132,13 +134,92 @@ function parseClause(text, room, items, geometry) {
  * Local rule-based planner. Never calls the network.
  * @returns {{commands:object[], explanation:string, unknown:{text:string, reason:string}[], provider:'mock'}}
  */
+/* ---------- the style library (phase 2): surfaces, styles, mood words, library pieces ---------- */
+const STYLE_ALIAS = { 日式: '無印日式', 無印: '無印日式', 北歐: '日光北歐', 復古: '暖調復古', 工業: '工業風', 簡約: '現代簡約', 法式: '法式古典', 奶油: '韓系奶油',
+  中古: '中古世紀', 老宅: '台式老宅', 波希: '波希米亞', 酒店: '沉穩酒店', 美式: '美式經典', 中式: '新中式', 峇里: '南洋峇里', 鄉村: '鄉村農舍' };
+const SURFACE_WORDS = [[/左牆/, 'wall:west'], [/右牆/, 'wall:east'], [/窗牆|後牆|有窗的牆/, 'wall:north'], [/前牆/, 'wall:south'], [/門片/, 'cabinet:door'],
+  [/檯面|台面/, 'cabinet:top'], [/把手/, 'cabinet:handle'], [/天花/, 'ceiling'], [/地板|地面|地坪/, 'floor'], [/牆|壁紙|塗料/, 'wall:all']];
+const MOODS = [[/(再|更)?(溫暖|暖)(一點|一些)/, { warmth: 1 }], [/(冷|清爽|冷調)(一點|一些)/, { warmth: -1 }], [/(深|暗|沉穩)(一點|一些)/, { depth: 1 }],
+  [/(淺|亮|明亮)(一點|一些)/, { depth: -1 }], [/復古(一點|一些)|老派一點/, { era: 'retro' }], [/現代(一點|一些)|俐落(一點|一些)/, { era: 'modern' }],
+  [/自然(一點|一些)/, { era: 'nature' }], [/圓(潤|弧)?(一點|一些)/, { shape: 'curve' }], [/直線(一點|一些)/, { shape: 'straight' }]];
+/** A clear spot matching a place word (窗邊, 左邊, 右邊, 角落), searched outward from the wall; {} when none is clear. */
+const PLACE = (text, geometry, sx, sz) => {
+  const { room: { w, d }, window } = geometry;
+  const L = -w / 2 + sx / 2, R = w / 2 - sx / 2, B = -d / 2 + sz / 2, F = d / 2 - sz / 2;
+  let xs, zs;
+  const span = (a, b) => { const out = []; for (let v = a; a <= b ? v <= b + 1e-9 : v >= b - 1e-9; v += a <= b ? 0.1 : -0.1) out.push(v); return out; };
+  if (/窗邊|窗前|靠窗/.test(text) && !window.none) {
+    const mid = (window.x0 + window.x1) / 2;
+    xs = span(mid, Math.min(R, window.x1)).flatMap((x, i) => [x, mid - (x - mid)]).filter((x, i, a) => x >= L && x <= R && a.indexOf(x) === i);
+    zs = span(B + 0.02, Math.min(F, -d / 2 + 1.6));
+  } else if (/左邊|左牆/.test(text)) { xs = [L, L + 0.1, L + 0.2]; zs = span(0, F).flatMap((z) => [z, -z]).filter((z) => z >= B); }
+  else if (/右邊|右牆/.test(text)) { xs = [R, R - 0.1, R - 0.2]; zs = span(-d / 4, B).concat(span(-d / 4, F)); }
+  else if (/角落/.test(text)) { xs = span(R, R - 0.6).concat(span(L, L + 0.6)); zs = span(B, B + 0.6); }
+  else return {};
+  const solids = solidPieces(geometry), door = doorZone(geometry);
+  const hit = (a, b) => b && Math.abs(a.x - b.x) < (a.sx + b.sx) / 2 && Math.abs(a.z - b.z) < (a.sz + b.sz) / 2;
+  for (const z of zs) for (const x of xs) {
+    const p = { x, z, sx, sz };
+    if (!solids.some((s) => hit(p, s)) && !hit(p, door)) return { x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 };
+  }
+  return {};
+};
+/** Library-aware reading of one clause; null when it is not about the library (the phase-1 parser takes over). */
+function libraryClause(text, room, geometry, items) {
+  const cat = catalog();
+  if (!cat) return null;
+  const style = room.edits?.style?.name ?? room.baseStyle ?? '無印日式';
+  // Style: 「換成侘寂風」「改成日式但保留沙發」「套用灰泥茶席」
+  const look = cat.LOOKS.find((lk) => text.includes(lk.name));
+  const named = styleNames(cat).find((n) => text.includes(n.replace(/風$/, ''))) ?? Object.entries(STYLE_ALIAS).find(([k]) => text.includes(k + '風') || text.includes('改成' + k) || text.includes('換成' + k))?.[1];
+  if ((look || named) && /風|換成|改成|套用|整間/.test(text) && !SURFACE_WORDS.slice(0, 9).some(([re]) => re.test(text))) {
+    const keep = /保留|只換沒改|不要動/.test(text);
+    const cmds = [{ op: 'style', style: look?.style ?? named, ...(look ? { look: look.name } : {}), mode: keep ? 'untouched' : 'all' }];
+    const kept = keep ? items.filter((i) => !i.finish && text.includes(i.label)).map((i) => i.key) : [];
+    const now = effectiveMaterials(cat, { ...room.edits, style: room.edits?.style ?? { name: style } });
+    for (const k of kept) if (now[k]) cmds.unshift({ op: 'material', target: k, material: now[k] });
+    return cmds;
+  }
+  // Mood: 「再溫暖一點」「深一點」 → the tuning sliders
+  const mood = MOODS.filter(([re]) => re.test(text)).reduce((a, [, v]) => ({ ...a, ...v }), null);
+  if (mood) {
+    const cmds = tune(cat, room.edits, style, mood);
+    return cmds.length ? cmds : { error: '目前的配置已經最接近這個方向了。' };
+  }
+  // Surfaces: 「客廳牆換灰綠壁紙」「系統櫃門片換胡桃木」「左牆換清水模」
+  const surface = SURFACE_WORDS.find(([re]) => re.test(text))?.[1];
+  if (surface && /換|改|用|刷/.test(text)) {
+    const options = surfaceOptions(cat, surface === 'wall:all' ? 'wall:north' : surface);
+    const short = (n) => [n, n.replace(/(木皮|烤漆|平頂|把手|檯面|人造石)$/, ''), ...(n.length >= 4 && !/(木皮|烤漆|平頂|把手|檯面)$/.test(n) ? [n.slice(-2), n.slice(0, -1)] : [])].filter((x) => x.length >= 2);
+    const matchLen = (o) => Math.max(0, ...short(o.name).filter((x) => text.includes(x)).map((x) => x.length));
+    const hit = [...options].sort((a, b) => matchLen(b) - matchLen(a))[0];
+    if (hit && !matchLen(hit)) return null;
+    const specific = !['floor', 'wall:all'].includes(surface) || /清水模|灰泥|大理石|水磨石|人字拼|拼花|水泥|胡桃|壁紙/.test(text);
+    if (hit && specific) return { op: 'material', target: surface, material: hit.id };
+    const hex = text.match(/#[0-9a-f]{6}/i)?.[0];
+    if (hex) return { op: 'material', target: surface, color: hex };
+  }
+  // Library pieces: 「窗邊加一張中古躺椅」
+  if (/加|放/.test(text)) {
+    const piece = Object.values(cat.FURN).sort((a, b) => b.n.length - a.n.length).find((f) => text.includes(f.n));
+    if (piece) return { op: 'add', item: `lib:${piece.k}`, ...PLACE(text, geometry, 0.8, 0.8) };
+  }
+  return null;
+}
+
 export function mockPlan(text, room) {
   const geometry = roomLayout(room);
   const items = editableItems(room);
   const commands = [], unknown = [];
   for (const clause of clauses(text)) {
-    const out = parseClause(clause, room, items, geometry);
-    if (out.error) unknown.push({ text: clause, reason: out.error });
+    const lib = libraryClause(clause, room, geometry, items);
+    let out = lib ?? parseClause(clause, room, items, geometry);
+    if (out && !Array.isArray(out) && out.op === 'add' && ADDABLE[out.item]) {
+      const a = ADDABLE[out.item];
+      out = { ...out, ...PLACE(clause, geometry, a.size[0], a.size[1]) };
+    }
+    if (Array.isArray(out)) commands.push(...out.map((c) => ({ ...c, said: clause })));
+    else if (out.error) unknown.push({ text: clause, reason: out.error });
     else commands.push({ ...out, said: clause });
   }
   const explanation = commands.length
