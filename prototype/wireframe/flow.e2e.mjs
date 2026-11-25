@@ -1746,6 +1746,27 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap('ai-living-applied');
   });
 
+  await step('重新載入後保留專案和家具修改', async () => {
+    await page.goto(base);
+    await main.getByRole('textbox', {name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
+    await button('先畫一版').click();
+    await link('放進我家的真實空間').click();
+    await button('畫出空間配置').click();
+    await link('看 3D').click();
+    await link('解鎖完整設計').click();
+    await link('看方案').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    await openAdd();
+    await button('＋ 立燈').click();
+    const lamp = main.locator('.edited-rows').getByText('立燈', {exact:true});
+    await lamp.waitFor();
+    const project = new URL(page.url()).hash;
+    await page.reload();
+    await lamp.waitFor();
+    assert.equal(new URL(page.url()).hash, project);
+  });
+
   await step('沒有程式錯誤', async () => {
     assert.equal(errors.length, 0, errors.join(' | '));
   });

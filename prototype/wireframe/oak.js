@@ -254,6 +254,67 @@ const go = (page, id = projectId) => {
   if (location.hash === target) render();
   else location.hash = target;
 };
+/* ---------- saving: the homeowner's own projects survive a reload (built-in examples always start fresh) ---------- */
+const STORE_KEY = 'interior-design.projects.v1';
+const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', 'aiLastTarget', 'aiText', 'focusFinding', 'menu', 'toast', 'confirmReset', 'pendingStyle', 'historyOpen', 'moreOpen', 'hintOpen', 'pieceActive'];
+function encodeDraft(state) {
+  roomEdits(null, state);   // fold legacy fields into the per-space edit state before saving
+  for (const space of state.spaces ?? []) if (space?.name && !livingTarget(space)) roomEdits(space, state);
+  return JSON.stringify(state, function (key, value) {
+    if (value instanceof Set) return {$set:[...value]};
+    if (value instanceof Map) return {$map:[...value]};
+    if (typeof value === 'function' || (typeof Blob !== 'undefined' && value instanceof Blob)) return undefined;
+    if (typeof value === 'string' && value.length > 300000) return '';   // large photos do not fit the browser's storage
+    if (key === 'space' && value && typeof value === 'object') return undefined;
+    // Pending AI previews, menus and toasts are moments, not part of the design: never saved.
+    if (this === state && TRANSIENT.includes(key)) return undefined;
+    return value;
+  });
+}
+const decodeDraft = text => JSON.parse(text, (key, value) =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? Array.isArray(value.$set) ? new Set(value.$set) : Array.isArray(value.$map) ? new Map(value.$map) : value
+    : value);
+/** History snapshots copy the room's edits; keep the last steps and leave sketch images out of them (they stay on the piece). */
+const lightHistory = (entries = [], keep = 20) => entries.slice(-keep).map(entry => {
+  const strip = snap => snap && {...snap, edits:{...snap.edits, own:(snap.edits?.own ?? []).map(({sketch, ...piece}) => piece)}};
+  return {...entry, before:strip(entry.before), after:strip(entry.after)};
+});
+function saveProjects() {
+  const write = keep => {
+    const own = [...projects].filter(([, project]) => project.isNew)
+      .map(([id, project]) => {
+        const saved = JSON.parse(encodeDraft(project.draft));
+        return {id, name:project.name, page:project.page, draft:{...saved, history:lightHistory(saved.history, keep), future:lightHistory(saved.future, keep)}};
+      });
+    localStorage.setItem(STORE_KEY, JSON.stringify({v:1, count:projectCount, projects:own}));
+  };
+  try { write(20); }
+  catch {
+    try { write(0); }   // over the browser's storage quota: keep every project's edits, drop the undo history
+    catch (error) { console.warn('project not saved', error?.name); }
+  }
+}
+function loadProjects() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null'); } catch { saved = null; }
+  if (!saved || !Array.isArray(saved.projects)) return;
+  for (const project of saved.projects) {
+    if (!project?.id || projects.has(project.id) && !projects.get(project.id).isNew) continue;
+    try {
+      // Missing fields come from a fresh draft, so drafts saved by older versions open with today's defaults.
+      const restored = {...newDraft(), ...decodeDraft(JSON.stringify(project.draft ?? {}))};
+      for (const key of ['roomSizes', 'referenceVotes']) if (!(restored[key] instanceof Map)) restored[key] = new Map();
+      for (const key of ['changedRooms', 'removed', 'referenceSeen', 'dismissed', 'teams']) if (!(restored[key] instanceof Set)) restored[key] = new Set(restored[key] ?? []);
+      Object.assign(restored, {menu:null, toast:null, aiPlan:null, aiOpen:false, confirmReset:false});
+      projects.set(project.id, {name:project.name, page:project.page ?? 'project', draft:restored, isNew:true});
+    } catch (error) {
+      console.warn('saved project skipped', error?.name);
+    }
+  }
+  projectCount = Math.max(projectCount, Number(saved.count) || 0);
+}
+
 function createProject(page) {
   const id = 'demo-' + ++projectCount;
   projects.set(id, {name:'新家 ' + projectCount, page, draft:newDraft(), isNew:true});
@@ -4985,6 +5046,7 @@ function render(focus = true) {
   } else {
     screen.replaceChildren(layout);
   }
+  saveProjects();
   const section = page === 'homes' ? new URLSearchParams(query).get('section') : null;
   const dashTarget = ['favorites', 'help'].includes(section) ? screen.querySelector('#dash-' + section) : null;
   if (dashTarget) {
@@ -5000,6 +5062,7 @@ function render(focus = true) {
 if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
   location.replace('./fast-route/' + location.hash);
 } else {
+  loadProjects();
   window.addEventListener('hashchange', () => render());
   render(false);
 }
