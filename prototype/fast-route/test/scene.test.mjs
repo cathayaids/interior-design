@@ -126,3 +126,46 @@ test('dispose 會清掉巢狀群組裡的幾何與材質', () => {
   room.dispose();
   assert.ok(disposed > 5);
 });
+
+const surfaces = (room) => {
+  const out = {};
+  room.scene.traverse((o) => { if (o.isMesh && o.userData.surface) (out[o.userData.surface] ??= []).push(o); });
+  return out;
+};
+
+test('牆、地板、天花板（切面時是天花板邊）、系統櫃門片都能被點到，各面牆有自己的材質', () => {
+  const room = build({ ...ROOM, space: '客廳' });
+  const s = surfaces(room);
+  for (const key of ['wall:north', 'wall:west', 'floor', 'ceiling', 'cabinet:door', 'cabinet:top']) assert.ok(s[key]?.length, key);
+  const mats = new Set(['wall:north', 'wall:west'].map((k) => s[k][0].material));
+  assert.equal(mats.size, 2, 'each wall has its own material');
+  assert.equal(new Set(s['wall:north'].map((m) => m.material)).size, 1, 'the pieces of one wall share one material');
+  assert.equal(s.floor[0].material.userData.role, 'floor');
+  room.dispose();
+});
+
+test('廚房：流理台門片、檯面、把手分開可點；四面牆在封閉房間（走進去）都有', () => {
+  const kitchen = build({ w: 3.2, d: 3, h: 2.8, space: '廚房' });
+  const s = surfaces(kitchen);
+  for (const key of ['cabinet:door', 'cabinet:top', 'cabinet:handle']) assert.ok(s[key]?.length, key);
+  // the counter is still one keyed piece for moving rules; its parts are surfaces for materials
+  let inCounter = 0; kitchen.pieces.get('counter').traverse((o) => { if (o.userData.surface) inCounter++; });
+  assert.ok(inCounter >= 3);
+  kitchen.dispose();
+  const closed = buildScene(LOOK, { size: { ...ROOM, space: '客廳' }, closed: true });
+  const c = surfaces(closed);
+  for (const key of ['wall:north', 'wall:west', 'wall:east', 'wall:south', 'ceiling']) assert.ok(c[key]?.length, key);
+  closed.dispose();
+});
+
+test('換過材質的掃描模型：共用的幾何不釋放，但這件自己的材質會釋放', () => {
+  const room = build({ ...ROOM, space: '客廳' });
+  const mesh = room.pieces.get('sofa').children[0].children[0];
+  mesh.userData.shared = true; mesh.userData.ownMaterial = true;
+  let geometry = 0, material = 0;
+  mesh.geometry.addEventListener('dispose', () => { geometry++; });
+  mesh.material.addEventListener('dispose', () => { material++; });
+  room.dispose();
+  assert.equal(geometry, 0);
+  assert.ok(material >= 1);
+});

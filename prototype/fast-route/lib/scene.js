@@ -386,43 +386,59 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   const pillowA = std({ map: tex(fabric(mix(look.accent, '#ffffff', 0.15)).map), roughness: 1 });
   const pillowB = std({ map: tex(fabric(mix(look.rug ?? '#e8e0d2', '#ffffff', 0.1)).map), roughness: 1 });
 
+  /* what a recolour acts on: a piece's fabric before its wood, metal or stone (see room3d.js materialTargets) */
+  const role = (m, r) => { m.userData.role ??= r; return m; };
+  role(sofaMat, 'fabric'); role(pillowA, 'pillow'); role(pillowB, 'pillow'); role(accentWood, 'wood'); role(cabinetMat, 'cabinet');
+  role(metal, 'metal'); role(brass, 'metal'); role(white, 'paint');
+  // Surfaces the homeowner can point at carry userData.surface; each has its own material, so one wall can change alone.
+  const tag = (mesh, target) => { mesh.userData.surface = target; return mesh; };
+  const wallFor = { north: role(wallMat, 'wall'), west: wallMat.clone(), east: wallMat.clone(), south: wallMat.clone() };
+  const doorMat = cabinetMat.clone(), handleMat = brass.clone();
+  const ceilingMat = role(std({ color: '#f4f2ee', roughness: 0.95, ...(softDaylight ? { emissive: '#e4dece', emissiveIntensity: 0.25 } : {}) }), 'paint');
+
   /* shell: floor, walls (window opening is real so sunlight falls through it), skirting */
-  add(scaleUV(new T.BoxGeometry(w, 0.1, d), w / (A ? 2.4 : 1.2), d / (A ? 2.4 : 1.2)), floorMat, [0, -0.05, 0], { cast: false });
+  tag(add(scaleUV(new T.BoxGeometry(w, 0.1, d), w / (A ? 2.4 : 1.2), d / (A ? 2.4 : 1.2)), role(floorMat, 'floor'), [0, -0.05, 0], { cast: false }), 'floor');
   const T_W = 0.12, bz = -d / 2 - T_W / 2;
   const { x0, x1, y0, y1 } = WINDOW;
-  const wallPiece = (pw, ph, px, py) => add(worldBox(pw, ph, T_W, 1.6), wallMat, [px, py, bz]);
+  const wallPiece = (pw, ph, px, py) => tag(add(worldBox(pw, ph, T_W, 1.6), wallFor.north, [px, py, bz]), 'wall:north');
   wallPiece(x0 + w / 2, h, (-w / 2 + x0) / 2, h / 2);
   wallPiece(w / 2 - x1, h, (x1 + w / 2) / 2, h / 2);
   if (y0 > 0) wallPiece(x1 - x0, y0, (x0 + x1) / 2, y0 / 2);
   if (!WINDOW.none) wallPiece(x1 - x0, h - y1, (x0 + x1) / 2, (h + y1) / 2);
-  add(worldBox(T_W, h, d + T_W, 1.6), wallMat, [-w / 2 - T_W / 2, h / 2, -T_W / 2]);
+  tag(add(worldBox(T_W, h, d + T_W, 1.6), wallFor.west, [-w / 2 - T_W / 2, h / 2, -T_W / 2]), 'wall:west');
   if (size.reference && !closed) {
     const {start, end} = roomEntry(d, size.openKitchen);
     // Keep the cutaway open for viewing, with low wall sections showing the actual entry location.
     for (const [a, b] of [[-d / 2, start], [end, d / 2]]) {
-      add(new T.BoxGeometry(T_W, 0.12, b - a), wallMat, [w / 2 + T_W / 2, 0.06, (a + b) / 2]);
+      tag(add(new T.BoxGeometry(T_W, 0.12, b - a), wallFor.east, [w / 2 + T_W / 2, 0.06, (a + b) / 2]), 'wall:east');
     }
-    add(new T.BoxGeometry(w + T_W, 0.12, T_W), wallMat, [T_W / 2, 0.06, d / 2 + T_W / 2]);
+    tag(add(new T.BoxGeometry(w + T_W, 0.12, T_W), wallFor.south, [T_W / 2, 0.06, d / 2 + T_W / 2]), 'wall:south');
   }
   if (closed) {
     if (size.reference) {
       const {start, end} = roomEntry(d, size.openKitchen);
       for (const [a, b] of [[-d / 2, start], [end, d / 2]]) {
-        add(worldBox(T_W, h, b - a, 1.6), wallMat, [w / 2 + T_W / 2, h / 2, (a + b) / 2]);
+        tag(add(worldBox(T_W, h, b - a, 1.6), wallFor.east, [w / 2 + T_W / 2, h / 2, (a + b) / 2]), 'wall:east');
       }
       const header = Math.min(0.35, h - 1.7);
-      add(worldBox(T_W, header, end - start, 1.6), wallMat, [w / 2 + T_W / 2, h - header / 2, (start + end) / 2]);
+      tag(add(worldBox(T_W, header, end - start, 1.6), wallFor.east, [w / 2 + T_W / 2, h - header / 2, (start + end) / 2]), 'wall:east');
     } else {
-      add(worldBox(T_W, h, d + T_W * 2, 1.6), wallMat, [w / 2 + T_W / 2, h / 2, 0]);
+      tag(add(worldBox(T_W, h, d + T_W * 2, 1.6), wallFor.east, [w / 2 + T_W / 2, h / 2, 0]), 'wall:east');
     }
-    add(worldBox(w, h, T_W, 1.6), wallMat, [0, h / 2, d / 2 + T_W / 2]);
-    add(new T.BoxGeometry(w + 0.3, 0.1, d + 0.3), std({ color: '#f4f2ee', roughness: 0.95, ...(softDaylight ? {emissive:'#e4dece',emissiveIntensity:0.25} : {}) }), [0, h + 0.05, 0], { cast: true });
+    tag(add(worldBox(w, h, T_W, 1.6), wallFor.south, [0, h / 2, d / 2 + T_W / 2]), 'wall:south');
+    tag(add(new T.BoxGeometry(w + 0.3, 0.1, d + 0.3), ceilingMat, [0, h + 0.05, 0], { cast: true }), 'ceiling');
     // recessed downlights
     for (const [lx, lz] of [[-1.3, -0.7], [-1.3, 1.2], [0.6, -0.7], [0.6, 1.2], [1.9, 0.3]]) {
       if (Math.abs(lx) >= w / 2 || Math.abs(lz) >= d / 2) continue;
       add(new T.CylinderGeometry(0.06, 0.06, 0.01, 24), white, [lx, h - 0.004, lz], { cast: false });
       add(new T.CircleGeometry(0.045, 24), std({ color: '#000', emissive: '#fff1d8', emissiveIntensity: pathtrace ? 3 : 2 }), [lx, h - 0.011, lz], { rot: [Math.PI / 2, 0, 0], cast: false });
     }
+  }
+  if (!closed && !pathtrace) {
+    // the cut ceiling, shown as a thin edge along the two standing walls: what you point at to change the ceiling
+    const lip = Math.min(0.32, w / 6, d / 6), thick = 0.06;
+    tag(add(new T.BoxGeometry(w + T_W, thick, lip + T_W), ceilingMat, [T_W / 2 - T_W / 2, h + thick / 2, -d / 2 - T_W + (lip + T_W) / 2], { cast: false }), 'ceiling');
+    tag(add(new T.BoxGeometry(lip + T_W, thick, d - lip), ceilingMat, [-w / 2 - T_W + (lip + T_W) / 2, h + thick / 2, lip / 2], { cast: false }), 'ceiling');
   }
   const skirt = std({ color: look.skirting ?? '#f1ede6', roughness: 0.6 });
   add(new T.BoxGeometry(x0 + w / 2, 0.08, 0.015), skirt, [(-w / 2 + x0) / 2, 0.04, -d / 2 + 0.0075], { cast: false });
@@ -482,10 +498,11 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     const { x0: cx0, x1: cx1, depth } = CABINET;
     const cw = cx1 - cx0, cz = -d / 2 + depth / 2, top = h;
     const bay = cw / 3, g = 0.004, front = -d / 2 + depth + 0.01, carcass = std({ color: quietOak ? '#cbb292' : mix(look.cabinet, '#000', 0.08), roughness: 0.7 });
-    for (const i of [0, 2]) add(new T.BoxGeometry(bay, top, depth - 0.02), carcass, [cx0 + bay * (i + 0.5), top / 2, cz - 0.01]);
-    add(new T.BoxGeometry(bay, 0.88, depth - 0.02), carcass, [cx0 + bay * 1.5, 0.44, cz - 0.01]);
-    add(new T.BoxGeometry(bay, top - 1.8, depth - 0.02), carcass, [cx0 + bay * 1.5, (top + 1.8) / 2, cz - 0.01]);
-    const door = (bx, by, bw, bh) => add(has(look.cabinetTex) ? worldBox(bw - g * 2, bh - g * 2, 0.02, 1.3) : soft(bw - g * 2, bh - g * 2, 0.02, 0.004, 1), cabinetMat, [bx, by, front]);
+    role(carcass, 'carcass');   // follows the doors' finish, a shade darker
+    for (const i of [0, 2]) tag(add(new T.BoxGeometry(bay, top, depth - 0.02), carcass, [cx0 + bay * (i + 0.5), top / 2, cz - 0.01]), 'cabinet:door');
+    tag(add(new T.BoxGeometry(bay, 0.88, depth - 0.02), carcass, [cx0 + bay * 1.5, 0.44, cz - 0.01]), 'cabinet:door');
+    tag(add(new T.BoxGeometry(bay, top - 1.8, depth - 0.02), carcass, [cx0 + bay * 1.5, (top + 1.8) / 2, cz - 0.01]), 'cabinet:door');
+    const door = (bx, by, bw, bh) => tag(add(has(look.cabinetTex) ? worldBox(bw - g * 2, bh - g * 2, 0.02, 1.3) : soft(bw - g * 2, bh - g * 2, 0.02, 0.004, 1), doorMat, [bx, by, front]), 'cabinet:door');
     for (const i of [0, 2]) { const bx = cx0 + bay * (i + 0.5); door(bx, 0.09 + (top - 0.18) / 2, bay, top - 0.18); }
     const mx = cx0 + bay * 1.5;
     door(mx, 0.08 + 0.4, bay, 0.8);
@@ -493,12 +510,12 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     add(new T.BoxGeometry(cw, 0.08, 0.02), std({ color: '#2a2622', roughness: 0.9 }), [cx0 + cw / 2, 0.04, front - 0.03], { cast: false });
     // niche (0.88..1.8): back panel in accent wood, shelf, LED strip, books, vase
     add(new T.BoxGeometry(bay - 0.02, 0.92, 0.01), accentWood, [mx, 1.34, -d / 2 + 0.02]);
-    add(new T.BoxGeometry(bay - 0.02, 0.025, depth - 0.04), cabinetMat, [mx, 1.33, cz]);
+    tag(add(new T.BoxGeometry(bay - 0.02, 0.025, depth - 0.04), role(cabinetMat.clone(), 'cabinet'), [mx, 1.33, cz]), 'cabinet:top');
     add(new T.BoxGeometry(bay - 0.06, 0.008, 0.012), std({ color: '#000', emissive: '#ffd9a0', emissiveIntensity: 3 }), [mx, 1.785, front - 0.05], { cast: false });
     books(scene, add, mx - 0.12, 0.88, cz, 7, look);
     vase(add, std({ color: look.ceramic ?? '#e9e2d6', roughness: 0.35 }), mx + 0.12, 1.345, cz, 0.7);
     books(scene, add, mx - 0.05, 1.345, cz, 5, look);
-    if (look.handles) for (const bx of [cx0 + bay - 0.03, cx0 + bay * 2 + 0.03]) add(new T.BoxGeometry(0.012, 0.32, 0.02), brass, [bx, 1.05, front + 0.02]);
+    if (look.handles) for (const bx of [cx0 + bay - 0.03, cx0 + bay * 2 + 0.03]) tag(add(new T.BoxGeometry(0.012, 0.32, 0.02), handleMat, [bx, 1.05, front + 0.02]), 'cabinet:handle');
   }
 
   /* low sideboard under the window (left out when the window wall is too short) */
@@ -557,7 +574,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
 
   /* dining, study, kitchen and bathroom pieces: simple built forms in the look's materials */
   {
-    const stone = std({ map: tex(marble()), roughness: 0.25 }), ceramic = std({ color: '#f4f2ee', roughness: 0.22 }), steel = std({ color: '#c9ccce', roughness: 0.32, metalness: 0.9 });
+    const stone = role(std({ map: tex(marble()), roughness: 0.25 }), 'stone'), ceramic = std({ color: '#f4f2ee', roughness: 0.22 }), steel = std({ color: '#c9ccce', roughness: 0.32, metalness: 0.9 });
     const glass = std({ color: '#dfeaec', roughness: 0.05, transparent: true, opacity: 0.22 });
     const legs = (g, sx, sz, top, mat = accentWood) => { for (const lx of [-sx / 2 + 0.06, sx / 2 - 0.06]) for (const lz of [-sz / 2 + 0.06, sz / 2 - 0.06]) put(g, new T.CylinderGeometry(0.022, 0.016, top, 10), mat, [lx, top / 2, lz]); };
     (LAYOUT.fixtures ?? []).forEach((f, i) => keyed(FIXTURE_KEYS[i], () => {
@@ -566,19 +583,22 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
       else if (f.t === 'dchair') { put(g, soft(0.42, 0.05, 0.42, 0.02), sofaMat, [0, 0.46, 0]); legs(g, 0.4, 0.4, 0.44); put(g, soft(0.42, 0.42, 0.04, 0.02), accentWood, [0, 0.7, -0.2], { rot: [-0.1, 0, 0] }); }
       else if (f.t === 'desk') { const [sx, sz] = f.ry ? [f.sz, f.sx] : [f.sx, f.sz]; put(g, soft(sx, 0.04, sz, 0.012), accentWood, [0, 0.74, 0]); legs(g, sx - 0.1, sz - 0.1, 0.72, metal); put(g, new T.BoxGeometry(0.03, 0.36, 0.56), std({ color: '#1c1c1e', roughness: 0.4 }), [-0.16, 1.02, 0]); put(g, new T.BoxGeometry(0.2, 0.02, 0.2), metal, [-0.16, 0.77, 0]); books(g, (ge, m, p2, o) => put(g, ge, m, p2, o), -0.1, 0.76, sz / 2 - 0.3, 4, look, true); }
       else if (f.t === 'counter') {
-        put(g, new T.BoxGeometry(f.sx - 0.04, 0.78, f.sz), cabinetMat, [-0.02, 0.49, 0]); put(g, new T.BoxGeometry(f.sx - 0.1, 0.1, f.sz), std({ color: '#2a2622', roughness: 0.9 }), [-0.05, 0.05, 0]);
-        put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), stone, [0, 0.9, 0]);
+        tag(put(g, new T.BoxGeometry(f.sx - 0.04, 0.78, f.sz), doorMat, [-0.02, 0.49, 0]), 'cabinet:door'); put(g, new T.BoxGeometry(f.sx - 0.1, 0.1, f.sz), std({ color: '#2a2622', roughness: 0.9 }), [-0.05, 0.05, 0]);
+        tag(put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), stone, [0, 0.9, 0]), 'cabinet:top');
+        for (let z = -f.sz / 2 + 0.3; z < f.sz / 2 - 0.1; z += 0.6) tag(put(g, new T.BoxGeometry(0.02, 0.014, 0.16), handleMat, [f.sx / 2 - 0.012, 0.8, z]), 'cabinet:handle');
         put(g, new T.BoxGeometry(0.4, 0.012, 0.56), steel, [0, 0.922, -f.sz / 2 + 0.55]); put(g, new T.CylinderGeometry(0.012, 0.012, 0.24, 10), steel, [-0.2, 1.04, -f.sz / 2 + 0.55]);   // 水槽與龍頭
         put(g, new T.BoxGeometry(0.5, 0.012, 0.56), std({ color: '#141414', roughness: 0.15 }), [0, 0.922, f.sz / 2 - 0.55]);                                                    // 爐具
         for (let z = -f.sz / 2 + 0.6; z < f.sz / 2 - 0.05; z += 0.6) put(g, new T.BoxGeometry(0.006, 0.76, 0.006), std({ color: '#000', transparent: true, opacity: 0.35 }), [f.sx / 2 - 0.018, 0.49, z], { cast: false });
-      } else if (f.t === 'upper') { put(g, new T.BoxGeometry(f.sx, 0.7, f.sz), cabinetMat, [0, 1.85, 0]); put(g, new T.BoxGeometry(f.sx - 0.06, 0.008, f.sz - 0.1), std({ color: '#000', emissive: '#ffe1b0', emissiveIntensity: 2.5 }), [0.02, 1.495, 0], { cast: false }); }
+      } else if (f.t === 'upper') {
+        tag(put(g, new T.BoxGeometry(f.sx, 0.7, f.sz), doorMat, [0, 1.85, 0]), 'cabinet:door');
+        for (let z = -f.sz / 2 + 0.3; z < f.sz / 2 - 0.1; z += 0.6) tag(put(g, new T.BoxGeometry(0.02, 0.014, 0.16), handleMat, [f.sx / 2 + 0.008, 1.55, z]), 'cabinet:handle'); put(g, new T.BoxGeometry(f.sx - 0.06, 0.008, f.sz - 0.1), std({ color: '#000', emissive: '#ffe1b0', emissiveIntensity: 2.5 }), [0.02, 1.495, 0], { cast: false }); }
       else if (f.t === 'island') {
-        put(g, new T.BoxGeometry(f.sx - 0.05, 0.86, f.sz - 0.05), cabinetMat, [0, 0.43, 0]);
-        put(g, soft(f.sx, 0.05, f.sz, 0.013), stone, [0, 0.885, 0]);
+        tag(put(g, new T.BoxGeometry(f.sx - 0.05, 0.86, f.sz - 0.05), doorMat, [0, 0.43, 0]), 'cabinet:door');
+        tag(put(g, soft(f.sx, 0.05, f.sz, 0.013), stone, [0, 0.885, 0]), 'cabinet:top');
       }
       else if (f.t === 'fridge') { put(g, soft(f.sx, 1.82, f.sz, 0.02), steel, [0, 0.91, 0]); put(g, new T.BoxGeometry(0.01, 0.5, 0.02), metal, [f.sx / 2 + 0.006, 1.2, f.sz / 2 - 0.08]); }
       else if (f.t === 'vanity') {
-        put(g, new T.BoxGeometry(f.sx - 0.03, 0.5, f.sz), cabinetMat, [-0.015, 0.55, 0]); put(g, new T.BoxGeometry(f.sx, 0.03, f.sz), stone, [0, 0.815, 0]);
+        tag(put(g, new T.BoxGeometry(f.sx - 0.03, 0.5, f.sz), doorMat, [-0.015, 0.55, 0]), 'cabinet:door'); tag(put(g, new T.BoxGeometry(f.sx, 0.03, f.sz), stone, [0, 0.815, 0]), 'cabinet:top');
         put(g, new T.CylinderGeometry(0.2, 0.16, 0.12, 28), ceramic, [0.02, 0.89, 0]); put(g, new T.CylinderGeometry(0.012, 0.012, 0.2, 10), steel, [-0.19, 0.93, 0]);
         put(g, new T.BoxGeometry(0.02, 0.8, f.sz - 0.1), std({ color: '#cfd9dc', roughness: 0.05, metalness: 0.9 }), [-f.sx / 2 + 0.012, 1.55, 0], { cast: false });   // 鏡子
       } else if (f.t === 'toilet') { put(g, soft(0.5, 0.38, 0.36, 0.1), ceramic, [0.08, 0.21, 0]); put(g, soft(0.18, 0.4, 0.38, 0.04), ceramic, [-0.25, 0.6, 0]); put(g, soft(0.44, 0.03, 0.36, 0.014), ceramic, [0.1, 0.41, 0]); }
@@ -725,7 +745,12 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   }
 
   const dispose = () => {
-    scene.traverse((o) => { if (o.isMesh && !o.userData.shared) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); } });
+    // shared meshes (cached scanned models) keep their geometry; a material cloned for one piece (recolour) is still freed
+    scene.traverse((o) => {
+      if (!o.isMesh) return;
+      if (!o.userData.shared) o.geometry.dispose();
+      if (!o.userData.shared || o.userData.ownMaterial) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose());
+    });
     owned.forEach((t) => t.dispose());
   };
   return { scene, dispose, sun, windowGlow, windowNight, pieces };
