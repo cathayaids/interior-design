@@ -11,14 +11,14 @@
 // The daily AI quota is counted in memory here (same limits as production); on Vercel it is the shared Redis counter.
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setQuotaBackend } from '../server/design-quota.js';
 
 // Local daily quota: the same limits as the shared Redis counter (server/design-quota.js), kept in this process only.
 const used = new Map();
-setQuotaBackend((key, limit) => {
-  const day = new Date().toISOString().slice(0, 10), k = `${day}:${key}`;
+setQuotaBackend((key, limit, windowSeconds = 86400) => {
+  const k = `${Math.floor(Date.now() / 1000 / windowSeconds)}:${key}`;
   if ((used.get(k) ?? 0) >= limit) return 'limited';
   used.set(k, (used.get(k) ?? 0) + 1);
   return 'allowed';
@@ -49,7 +49,7 @@ createServer(async (req, res) => {
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url.pathname.slice(5));
     let file = normalize(join(root, decodeURIComponent(url.pathname)));
-    if (!file.startsWith(root)) { res.statusCode = 403; return res.end(); }
+    if (file !== root && !file.startsWith(root + sep)) { res.statusCode = 403; return res.end(); }
     if ((await stat(file).catch(() => null))?.isDirectory()) file = join(file, 'index.html');
     const body = await readFile(file);
     res.setHeader('content-type', TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream');

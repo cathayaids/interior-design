@@ -2,7 +2,7 @@
 // the quota and rate limits that must pass before any paid call, and the page falling back to the rules. No network.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import handler, { EDIT_SCHEMA, EDIT_SCHEMA_STRICT, OPENROUTER_URL, resetRateWindow } from '../../../api/edit-room.js';
+import handler, { EDIT_SCHEMA, EDIT_SCHEMA_STRICT, OPENROUTER_URL, ROOM_MAX_BYTES, clientKey, resetRateWindow } from '../../../api/edit-room.js';
 import { setQuotaBackend } from '../../../server/design-quota.js';
 import { loadCatalog } from './catalog-env.mjs';
 import { emptyRoomState, setCatalog } from '../lib/edit-commands.js';
@@ -17,22 +17,24 @@ const reply = (status, body) => async () => ({ ok: status >= 200 && status < 300
 
 let quota = [];
 before(() => { const { cat } = loadCatalog(); setCatalog(cat); });
-beforeEach(() => { quota = []; resetRateWindow(); setQuotaBackend((key, limit) => { quota.push([key, limit]); return 'allowed'; }); });
+beforeEach(() => { quota = []; resetRateWindow(); setQuotaBackend((key, limit, windowSeconds) => { quota.push([key, limit, windowSeconds]); return 'allowed'; }); });
+const IP_KEY = `interior-design:ai-edit:ip:${clientKey({ headers: {} })}`;
 after(() => setQuotaBackend(null));
 
 /** Call the handler with env and a fake fetch; restores both. */
-async function call(env, fake, body = { text: '拿掉地毯', room: { space: '客廳' } }) {
+async function call(env, fake, body = { text: '拿掉地毯', room: { space: '客廳' } }, headers = {}) {
   const saved = { ...process.env }, savedFetch = globalThis.fetch;
   for (const k of ['EDIT_AI_PROVIDER', 'EDIT_AI_MODEL', 'EDIT_AI_MAX_TOKENS', 'EDIT_AI_TIMEOUT_MS', 'EDIT_AI_DAILY_LIMIT', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'EDIT_AI_LIVE']) delete process.env[k];
   Object.assign(process.env, env);
   const seen = [];
   globalThis.fetch = async (url, init) => { seen.push({ url, init, body: JSON.parse(init.body) }); return fake(); };
-  const logged = [], savedError = console.error;
+  const logged = [], lines = [], savedError = console.error, savedLog = console.log;
   console.error = (...a) => logged.push(a.join(' '));
+  console.log = (...a) => lines.push(a.join(' '));
   const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(t) { this.raw = t; this.body = JSON.parse(t); } };
-  try { await handler({ method: 'POST', headers: { host: 'x' }, body }, res); }
-  finally { process.env = saved; globalThis.fetch = savedFetch; console.error = savedError; }
-  return { res, seen, logged };
+  try { await handler({ method: 'POST', headers: { host: 'x', origin: 'http://x', ...headers }, body }, res); }
+  finally { process.env = saved; globalThis.fetch = savedFetch; console.error = savedError; console.log = savedLog; }
+  return { res, seen, logged, lines };
 }
 
 test('request: chat completions URL, bearer key, strict JSON schema, output cap, low reasoning, no attribution headers', async () => {
@@ -59,14 +61,14 @@ test('request: chat completions URL, bearer key, strict JSON schema, output cap,
   assert.equal(res.body.provider, 'openrouter:openai/gpt-6.1-terra');
   assert.deepEqual(res.body.usage, { promptTokens: 1200, completionTokens: 80, reasoningTokens: 30, cachedTokens: 1000, cost: 0.0016 });
   assert.ok(!res.raw.includes(KEY), 'the key never appears in the response');
-  assert.deepEqual(quota, [['interior-design:ai-edit:v1', 200]], 'one reservation on the edit counter');
+  assert.deepEqual(quota, [[IP_KEY, 20, 3600], ['interior-design:ai-edit:v1', 200, 86400]], 'the client IP an hour, then the shared daily edit counter');
 });
 
 test('EDIT_AI_MODEL, EDIT_AI_MAX_TOKENS and EDIT_AI_DAILY_LIMIT are read', async () => {
   const { seen } = await call({ ...ENV, EDIT_AI_MODEL: '~openai/gpt-terra-latest', EDIT_AI_MAX_TOKENS: '600', EDIT_AI_DAILY_LIMIT: '50' }, reply(200, completion(JSON.stringify(answer))));
   assert.equal(seen[0].body.model, '~openai/gpt-terra-latest');
   assert.equal(seen[0].body.max_completion_tokens, 600);
-  assert.deepEqual(quota, [['interior-design:ai-edit:v1', 50]]);
+  assert.deepEqual(quota.map(([k, l]) => [k, l]), [[IP_KEY, 20], ['interior-design:ai-edit:v1', 50]]);
 });
 
 test('the strict schema keeps the shape: every property required, optional ones nullable', () => {
@@ -133,4 +135,47 @@ test('the page: a failed OpenRouter call falls back to the rules and says why; u
   assert.deepEqual(good.commands.map((c) => [c.target, c.material]), [['wall:west', 'wall/灰綠']]);
   assert.equal(good.usage.cost, 0.0016);
   assert.equal(good.model, 'openrouter:openai/gpt-6.1-terra');
+});
+
+test('hardening: Origin required, cross-site refused, oversized room and long hints refused before any paid call', async () => {
+  const ok = reply(200, completion(JSON.stringify(answer)));
+  const noOrigin = await call(ENV, ok, undefined, { origin: undefined });
+  assert.deepEqual([noOrigin.res.statusCode, noOrigin.seen.length, quota.length], [403, 0, 0], 'no Origin (a script) is refused');
+  const other = await call(ENV, ok, undefined, { origin: 'https://evil.example' });
+  assert.deepEqual([other.res.statusCode, other.seen.length], [403, 0]);
+  const crossSite = await call(ENV, ok, undefined, { 'sec-fetch-site': 'cross-site' });
+  assert.deepEqual([crossSite.res.statusCode, crossSite.seen.length], [403, 0]);
+  const big = await call(ENV, ok, { text: '拿掉地毯', room: { space: '客廳', pad: 'x'.repeat(ROOM_MAX_BYTES) } });
+  assert.deepEqual([big.res.statusCode, big.seen.length, quota.length], [413, 0, 0], 'an oversized room costs nothing and uses no quota');
+  const notObject = await call(ENV, ok, { text: '拿掉地毯', room: [] });
+  assert.equal(notObject.res.statusCode, 400);
+  const hints = await call(ENV, ok, { text: '拿掉地毯', room: { space: '客廳' }, handled: ['拿掉地毯', 'y'.repeat(500)] });
+  assert.equal(hints.res.statusCode, 200);
+  assert.ok(!hints.seen[0].body.messages[1].content.includes('yyyy'), 'an overlong hint is dropped');
+});
+
+test('per-IP hourly limit runs before the shared daily counter; the IP is stored hashed', async () => {
+  setQuotaBackend((key, limit, windowSeconds) => { quota.push([key, limit, windowSeconds]); return key.includes(':ip:') ? 'limited' : 'allowed'; });
+  const { res, seen } = await call({ ...ENV, EDIT_AI_IP_HOURLY_LIMIT: '5' }, reply(200, completion(JSON.stringify(answer))), undefined, { 'x-forwarded-for': '203.0.113.7' });
+  assert.deepEqual([res.statusCode, res.body.error, seen.length], [429, 'busy', 0]);
+  assert.equal(quota.length, 1, 'the daily counter is not touched when the client is over its limit');
+  const [key, limit, windowSeconds] = quota[0];
+  assert.deepEqual([limit, windowSeconds], [5, 3600]);
+  assert.ok(!key.includes('203.0.113.7') && /^interior-design:ai-edit:ip:[0-9a-f]{16}$/.test(key));
+  assert.notEqual(clientKey({ headers: { 'x-forwarded-for': '203.0.113.7' } }), clientKey({ headers: { 'x-forwarded-for': '203.0.113.8' } }));
+  assert.equal(clientKey({ headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } }), clientKey({ headers: { 'x-forwarded-for': '203.0.113.7' } }));
+});
+
+test('one JSON log line per model call: provider, outcome, latency, tokens, cost; never the sentence or the key', async () => {
+  const done = await call(ENV, reply(200, completion(JSON.stringify(answer))));
+  assert.equal(done.lines.length, 1);
+  const line = JSON.parse(done.lines[0]);
+  assert.deepEqual([line.event, line.provider, line.status, line.outcome, line.promptTokens, line.completionTokens, line.cost],
+    ['edit-room', 'openrouter:openai/gpt-6.1-terra', 200, 'ok', 1200, 80, 0.0016]);
+  assert.equal(typeof line.ms, 'number');
+  assert.ok(!done.lines[0].includes('地毯') && !done.lines[0].includes(KEY));
+  const failed = await call(ENV, reply(402, { error: { code: 402, message: 'Insufficient credits' } }));
+  assert.equal(JSON.parse(failed.lines[0]).outcome, 'credits');
+  const refused = await call(ENV, reply(200, completion(JSON.stringify(answer))), undefined, { origin: undefined });
+  assert.equal(refused.lines.length, 0, 'no model call, no line');
 });

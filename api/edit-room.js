@@ -9,12 +9,15 @@
 //      - openai／anthropic 直連：OPENAI_API_KEY（OPENAI_MODEL）或 ANTHROPIC_API_KEY（ANTHROPIC_MODEL）。
 //   2. EDIT_AI_LIVE=1；
 //   3. 付費供應商還要有用量管控：PR #44 的共用額度（UPSTASH_REDIS_REST_URL／TOKEN，每日 EDIT_AI_DAILY_LIMIT 次，預設 200），
-//      加上每台每分鐘 12 次；每次輸出上限 EDIT_AI_MAX_TOKENS（預設 1000，含推理）、逾時 EDIT_AI_TIMEOUT_MS（預設 20000）。
+//      加上每台每分鐘 12 次、每個 IP 每小時 EDIT_AI_IP_HOURLY_LIMIT 次（預設 20，同一個 Redis）；
+//      每次輸出上限 EDIT_AI_MAX_TOKENS（預設 1000，含推理）、逾時 EDIT_AI_TIMEOUT_MS（預設 20000），每個供應商都一樣、不重試。
 //      額度拿不到就不呼叫模型（503 unavailable／429 busy）。
 //   4. 前端以 ?ai=live 開啟編輯頁（否則一律用本機規則）。
-// 失敗時前端退回本機規則並說明原因。金鑰只在伺服器，不寫進回應或 log。
+// 請求必須同源（一定要帶 Origin）；房間摘要最多 ROOM_MAX_BYTES，避免灌大內容放大每次的輸入費用。
+// 失敗時前端退回本機規則並說明原因。金鑰只在伺服器，不寫進回應或 log。每次呼叫模型記一行 JSON log（不含使用者的句子）。
 // The SDKs (openai, @anthropic-ai/sdk) load only when those providers are called; OpenRouter and Ollama use fetch.
 
+import { createHash } from 'node:crypto';
 import { reserveAiRequest } from '../server/design-quota.js';
 
 export const config = { maxDuration: 30 };
@@ -166,22 +169,45 @@ function pickProvider() {
   return null;
 }
 
-/** Paid calls: at most 12 a minute per instance (like api/design-proposal.js) and the shared daily counter (PR #44). */
+/** The largest room brief accepted (bytes of JSON). Real briefs are about 3.5 KB; the prompt pays for every byte. */
+export const ROOM_MAX_BYTES = 16 * 1024;
+const HANDLED_MAX_CHARS = 120;
+
+/**
+ * The caller, for the per-IP counter: a short hash of the client IP, so Redis never holds a raw address. On Vercel the
+ * x-forwarded-for header is set by the platform and cannot be spoofed (vercel.com/docs/headers/request-headers);
+ * locally (scripts/dev-server.mjs) it falls back to the socket address.
+ */
+export function clientKey(req) {
+  const ip = String(req.headers?.['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
+  return createHash('sha256').update(ip).digest('hex').slice(0, 16);
+}
+
+/**
+ * Paid calls: at most 12 a minute per instance (like api/design-proposal.js), EDIT_AI_IP_HOURLY_LIMIT an hour per client
+ * IP, and the shared daily counter (PR #44). The IP check runs first, so one client cannot use up everyone's daily count.
+ */
 const recent = [];
-async function admitPaid() {
+async function admitPaid(req) {
   const now = Date.now();
   while (recent.length && now - recent[0] >= 60000) recent.shift();
   if (recent.length >= 12) return 'limited';
   recent.push(now);
+  const perIp = await reserveAiRequest(`interior-design:ai-edit:ip:${clientKey(req)}`, num(process.env.EDIT_AI_IP_HOURLY_LIMIT, 20), 3600);
+  if (perIp !== 'allowed') return perIp;
   return reserveAiRequest('interior-design:ai-edit:v1', num(process.env.EDIT_AI_DAILY_LIMIT, 200));
 }
+
+/** One JSON line per model call for logs and alerts: provider, outcome, latency, tokens and cost. Never the sentence or a key. */
+const logCall = (fields) => console.log(JSON.stringify({ event: 'edit-room', ...fields }));
 /** Tests only: forget the per-minute window. */
 export const resetRateWindow = () => { recent.length = 0; };
 
 async function viaOpenAI(text, room, handled = []) {
   const { default: OpenAI } = await import('openai');
-  const response = await new OpenAI().responses.create({
-    model: process.env.OPENAI_MODEL || 'gpt-5.5', store: false,
+  const client = new OpenAI({ timeout: num(process.env.EDIT_AI_TIMEOUT_MS, 20000), maxRetries: 0 });
+  const response = await client.responses.create({
+    model: process.env.OPENAI_MODEL || 'gpt-5.5', store: false, max_output_tokens: num(process.env.EDIT_AI_MAX_TOKENS, 1000),
     input: [{ role: 'user', content: [{ type: 'input_text', text: asOneText(text, room, handled) }] }],
     text: { format: { type: 'json_schema', name: 'room_edits', strict: true, schema: EDIT_SCHEMA } },
   });
@@ -190,8 +216,9 @@ async function viaOpenAI(text, room, handled = []) {
 
 async function viaClaude(text, room, handled = []) {
   const { default: Anthropic } = await import('@anthropic-ai/sdk');
-  const message = await new Anthropic().messages.create({
-    model: process.env.ANTHROPIC_MODEL || 'claude-opus-5-5', max_tokens: 4000,
+  const client = new Anthropic({ timeout: num(process.env.EDIT_AI_TIMEOUT_MS, 20000), maxRetries: 0 });
+  const message = await client.messages.create({
+    model: process.env.ANTHROPIC_MODEL || 'claude-opus-5-5', max_tokens: num(process.env.EDIT_AI_MAX_TOKENS, 1000),
     output_config: { format: { type: 'json_schema', schema: EDIT_SCHEMA } },
     messages: [{ role: 'user', content: asOneText(text, room, handled) }],
   });
@@ -201,37 +228,49 @@ async function viaClaude(text, room, handled = []) {
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return send(res, 405, { error: 'failed' });
-  const origin = req.headers.origin;
-  if (origin) { let host = ''; try { host = new URL(origin).host; } catch { /* 壞掉的 Origin 當成外站 */ } if (host !== req.headers.host) return send(res, 403, { error: 'failed' }); }
+  // Same origin only, and the Origin header is required (browsers always send it on a POST), like api/design-proposal.js.
+  let sameOrigin = false;
+  try { sameOrigin = new URL(req.headers.origin).host === req.headers.host; } catch { /* 沒有或壞掉的 Origin 當成外站 */ }
+  const fetchSite = req.headers['sec-fetch-site'];
+  if (!sameOrigin || (fetchSite && fetchSite !== 'same-origin')) return send(res, 403, { error: 'failed' });
   const provider = pickProvider();
   if (!provider) return send(res, 503, { error: 'nokey' });
   if (process.env.EDIT_AI_LIVE !== '1') return send(res, 503, { error: 'off' });
   const { text, room, fast } = req.body ?? {};
-  const handled = Array.isArray(req.body?.handled) ? req.body.handled.filter((h) => typeof h === 'string').slice(0, 8) : [];
-  if (typeof text !== 'string' || !text.trim() || text.length > 500 || !room || typeof room !== 'object') return send(res, 400, { error: 'failed' });
+  const handled = Array.isArray(req.body?.handled) ? req.body.handled.filter((h) => typeof h === 'string' && h.length <= HANDLED_MAX_CHARS).slice(0, 8) : [];
+  if (typeof text !== 'string' || !text.trim() || text.length > 500 || !room || typeof room !== 'object' || Array.isArray(room)) return send(res, 400, { error: 'failed' });
+  if (Buffer.byteLength(JSON.stringify(room)) > ROOM_MAX_BYTES) return send(res, 413, { error: 'failed' });
   if (provider !== viaOllama) {
-    const quota = await admitPaid();
+    const quota = await admitPaid(req);
     if (quota === 'limited') return send(res, 429, { error: 'busy' });
     if (quota !== 'allowed') return send(res, 503, { error: 'unavailable' });
   }
+  const name = provider === viaOllama ? `ollama:${ollamaModel(fast === true)}` : provider === viaOpenRouter ? `openrouter:${openrouterModel()}`
+    : provider === viaOpenAI ? `openai:${process.env.OPENAI_MODEL || 'gpt-5.5'}` : `anthropic:${process.env.ANTHROPIC_MODEL || 'claude-opus-5-5'}`;
+  const started = Date.now();
+  let usage = null;
+  const reply = (status, body) => {
+    logCall({ provider: name, status, outcome: body.error ?? 'ok', ms: Date.now() - started,
+      ...(usage ? { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, cost: usage.cost } : {}) });
+    return send(res, status, body);
+  };
   try {
-    let raw, usage = null;
+    let raw;
     if (provider === viaOllama) raw = await viaOllama(text.trim(), room, { handled, fast: fast === true });
     else if (provider === viaOpenRouter) ({ raw, usage } = await viaOpenRouter(text.trim(), room, { handled }));
     else raw = await provider(text.trim(), room, handled);
     let body = null; try { body = JSON.parse(raw); } catch { /* 下面當成格式不對 */ }
     const out = clean(body);
-    if (!out) return send(res, 502, { error: 'badformat', ...(usage ? { usage } : {}) });
-    const name = provider === viaOllama ? `ollama:${ollamaModel(fast === true)}` : provider === viaOpenRouter ? `openrouter:${openrouterModel()}`
-      : provider === viaOpenAI ? `openai:${process.env.OPENAI_MODEL || 'gpt-5.5'}` : `anthropic:${process.env.ANTHROPIC_MODEL || 'claude-opus-5-5'}`;
-    return send(res, 200, { ...out, provider: name, ...(usage ? { usage } : {}) });
+    if (!out) return reply(502, { error: 'badformat', ...(usage ? { usage } : {}) });
+    return reply(200, { ...out, provider: name, ...(usage ? { usage } : {}) });
   } catch (error) {
-    if (error?.name === 'TimeoutError' || error?.name === 'AbortError' || error?.status === 408) return send(res, 504, { error: 'timeout' });
-    if (error?.cause?.code === 'ECONNREFUSED') return send(res, 503, { error: 'unreachable' });
-    if (error?.status === 402 || error?.kind === 'credits') return send(res, 503, { error: 'credits' });
-    if (error?.status === 401 || error?.status === 403) return send(res, 503, { error: 'nokey' });
-    if (error?.status === 429) return send(res, 429, { error: 'busy' });
+    // fetch aborts with TimeoutError/AbortError; the SDKs throw APIConnectionTimeoutError.
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError' || /Timeout/.test(error?.constructor?.name ?? '') || error?.status === 408) return reply(504, { error: 'timeout' });
+    if (error?.cause?.code === 'ECONNREFUSED') return reply(503, { error: 'unreachable' });
+    if (error?.status === 402 || error?.kind === 'credits') return reply(503, { error: 'credits' });
+    if (error?.status === 401 || error?.status === 403) return reply(503, { error: 'nokey' });
+    if (error?.status === 429) return reply(429, { error: 'busy' });
     console.error('edit-room', error?.name, error?.status ?? '');
-    return send(res, 502, { error: 'failed' });
+    return reply(502, { error: 'failed' });
   }
 }

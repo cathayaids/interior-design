@@ -69,7 +69,7 @@ test('proposal API checks the shared quota and fails closed before calling OpenA
   redisResponse = new Response('{"result":0}');
   assert.equal(await sendProposal(),429);
   assert.equal(calls.length,1);
-  assert.deepEqual(calls[0].body.slice(2),[1,'interior-design:ai-proposal:v1',200]);
+  assert.deepEqual(calls[0].body.slice(2),[1,'interior-design:ai-proposal:v1',200,86400]);
   redisResponse = new Response('service unavailable',{status:503});
   assert.equal(await sendProposal(),503);
   redisResponse = new Response('{"result":null}');
