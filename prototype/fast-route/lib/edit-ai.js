@@ -2,7 +2,7 @@
 // 預設用本機的規則解析（mock）。真實模型走 /api/edit-room，回傳同一種格式；沒有金鑰或沒開啟時退回 mock。
 
 import { roomLayout, quarter } from './layout.js';
-import { catalog, doorZone, editableItems, findPiece, solidPieces } from './edit-commands.js';
+import { catalog, describe, doorZone, editableItems, findPiece, solidPieces } from './edit-commands.js';
 import { effectiveMaterials, styleNames, surfaceOptions } from './style-library.js';
 import { tune } from './style-advisor.js';
 import { ADDABLE, FINISHES } from './furniture-catalog.js';
@@ -228,29 +228,34 @@ export function mockPlan(text, room) {
   return { commands, explanation, unknown, provider: 'mock' };
 }
 
-/** A compact description of the room for a real model (keys, labels, sizes, what each piece allows). */
-export function roomBrief(room) {
+/**
+ * A compact description of the room for a model. Lists only what the sentence can need (surface options when it
+ * changes something, library pieces when it adds, styles when it talks about style), so small models stay fast.
+ */
+export function roomBrief(room, text = '') {
   const geometry = roomLayout(room);
+  const r2 = (v) => Math.round(v * 100) / 100;
   return {
-    space: room.space, size: { w: geometry.room.w, d: geometry.room.d, h: geometry.room.h },
-    window: 'back wall (z = -d/2)', door: 'right wall, front end',
-    items: editableItems(room).map((i) => ({ key: i.key, label: i.label, at: i.piece ? { x: i.piece.x, z: i.piece.z, sx: i.piece.sx, sz: i.piece.sz } : null,
-      movable: i.movable, removable: i.removable, removed: i.removed, fixed: i.fixed,
-      variants: i.variants.map((v) => v.name), materials: i.materials.map((m) => m.id) })),
-    addable: Object.keys(ADDABLE),
-    ...libraryBrief(room),
+    space: room.space, size: { w: geometry.room.w, d: geometry.room.d },
+    items: editableItems(room).filter((i) => !i.finish).map((i) => ({ key: i.key, label: i.label,
+      ...(i.piece ? { x: r2(i.piece.x), z: r2(i.piece.z), turnDeg: Math.round((i.piece.turn ?? 0) * 180 / Math.PI) } : {}),
+      ...(i.movable ? { movable: true } : {}), ...(i.fixed ? { fixed: true } : {}), ...(i.removed ? { removed: true } : {}),
+      ...(i.variants.length > 1 ? { variants: i.variants.map((v) => v.name) } : {}), ...(i.materials.length ? { materials: i.materials.map((m) => m.name) } : {}) })),
+    addable: Object.fromEntries(Object.entries(ADDABLE).map(([k, a]) => [k, a.label])),
+    ...libraryBrief(room, text),
   };
 }
-/** What the style library adds to the summary: surface options, styles, library pieces, locked keys. */
-function libraryBrief(room) {
+function libraryBrief(room, text) {
   const cat = catalog();
   if (!cat) return {};
-  const ids = (target) => surfaceOptions(cat, target).map((o) => o.id);
+  const all = !text;
+  const names = (target) => surfaceOptions(cat, target).map((o) => o.name);
   return {
-    surfaces: { 'wall:north|wall:west|wall:east|wall:south|wall:all': ids('wall:north'), floor: ids('floor'), ceiling: ids('ceiling'),
-      'cabinet:door': ids('cabinet:door'), 'cabinet:top': ids('cabinet:top'), 'cabinet:handle': ids('cabinet:handle'), sofa: ids('sofa') },
-    styles: styleNames(cat), currentStyle: room.edits?.style?.name ?? room.baseStyle ?? null,
-    library: Object.values(cat.FURN).map((f) => ({ item: `lib:${f.k}`, name: f.n })),
+    ...(all || /換|改|刷|弄|材|色|貼|鋪/.test(text) ? { surfaces: { 'wall:north/west/east/south/all': names('wall:north'), floor: names('floor'), ceiling: names('ceiling'),
+      'cabinet:door': names('cabinet:door'), 'cabinet:top': names('cabinet:top'), 'cabinet:handle': names('cabinet:handle'), sofa: names('sofa') } } : {}),
+    ...(all || /風|格|感覺|式|改成|換成/.test(text) ? { styles: styleNames(cat) } : {}),
+    ...(all || /加|放|擺|多一/.test(text) ? { library: Object.values(cat.FURN).map((f) => f.n) } : {}),
+    currentStyle: room.edits?.style?.name ?? room.baseStyle ?? null,
     locked: room.edits?.locked ?? [],
   };
 }
@@ -258,19 +263,159 @@ function libraryBrief(room) {
 export const FALLBACK_REASONS = { nokey: '模型沒有開啟', off: '模型沒有開啟', network: '連不到模型服務', unreachable: '連不到本機 Ollama',
   timeout: '本機模型回應逾時', badformat: '模型回傳的格式不對', failed: '模型暫時無法使用', busy: '模型忙碌中' };
 
+/* ---------- turning a model's answer into valid commands ---------- */
+
+// Common colour words → paint colours, for colours the library does not have (they become custom colours).
+const COLOR_WORDS = { 暖白: '#f5ede0', 米白: '#efe6d6', 奶油白: '#f3e9d6', 白: '#f5f3ee', 米色: '#e2d6c2', 米: '#e2d6c2', 奶茶: '#e6d3bd', 淺灰: '#dcdcd8', 深灰: '#5d6168', 灰: '#9e9e9a',
+  炭黑: '#3b3b3e', 黑: '#2b2b2b', 灰綠: '#c9d3c3', 墨綠: '#4f6b58', 橄欖綠: '#8d9068', 淺綠: '#cfe0c8', 綠: '#7f9a7a', 霧藍: '#c7d3db', 淺藍: '#c7dbe8', 天藍: '#a9cbe3',
+  靛藍: '#39547a', 深藍: '#2f4a6b', 藍: '#5b7fa6', 磚紅: '#a64c42', 紅: '#b0463c', 粉紅: '#e8b4b8', 粉: '#e8c4c4', 橘: '#d98b4a', 芥末黃: '#c9a24a', 黃: '#e8cf7a',
+  咖啡: '#6b4a33', 棕: '#7a5a40', 木色: '#c9a77c', 紫: '#8e7aa8', 陶土: '#d9a687' };
+const NOISE = /(的|色|顏色|系|那種|一點|壁紙|塗料|油漆|乳膠漆|木皮|烤漆|平頂|檯面|把手|木地板|地板|門片|\s)/g;
+const norm = (s) => String(s ?? '').replace(/^[a-z]+\//, '').replace(NOISE, '');
+const WALL_ALIAS = { left: 'west', right: 'east', back: 'north', window: 'north', front: 'south', all: 'all', 左: 'west', 右: 'east', 後: 'north', 窗: 'north', 前: 'south' };
+const isTraditional = (s) => /[一-鿿]/.test(s) && !/[这个们为说没对应发换转让设样还么吗进运]/.test(s) && (s.match(/[一-鿿]/g).length >= (s.match(/[A-Za-z]/g) ?? []).length);
+
+/** Best option(s) for a name: exact, then normalised equal, then contains. Several equally good ones become a choice. */
+function bestOptions(query, options) {
+  const q = norm(query);
+  if (!q) return [];
+  const exact = options.filter((o) => o.id === query || o.name === query);
+  if (exact.length) return exact;
+  const eq = options.filter((o) => norm(o.name) === q);
+  if (eq.length) return eq;
+  return options.filter((o) => norm(o.name).includes(q) || (q.length >= 2 && q.includes(norm(o.name)) && norm(o.name).length >= 2));
+}
+
+/** Resolve a target the model wrote ('左牆', 'wall:left', '沙發', 'sofa') to a key of this room. */
+function resolveTarget(raw, items) {
+  if (!raw) return null;
+  const t = String(raw).trim();
+  if (items.some((i) => i.key === t)) return t;
+  const wall = t.match(/^wall(?::|_|\s)?(\w+)?$/i);
+  if (wall) return wall[1] ? `wall:${WALL_ALIAS[wall[1].toLowerCase()] ?? wall[1].toLowerCase()}` : 'wall:all';
+  const surface = /左.*牆/.test(t) ? 'wall:west' : /右.*牆/.test(t) ? 'wall:east' : /(窗|後).*牆/.test(t) ? 'wall:north' : /前.*牆/.test(t) ? 'wall:south'
+    : SURFACE_WORDS.find(([re]) => re.test(t))?.[1] ?? null;
+  if (surface) return surface;
+  if (/^(floor|ceiling)$/i.test(t)) return t.toLowerCase();
+  if (/^cabinet:(door|top|handle)$/.test(t)) return t;
+  return targetOf(t, items) ?? items.find((i) => i.label === t)?.key ?? null;
+}
+
 /**
- * Plan edits with the chosen provider. 'mock' (default) stays local. 'live' asks /api/edit-room and falls back
- * to the mock when the server has no key, is switched off, or fails; `fallback` says so.
+ * Normalise a model's plan: relative moves (dx/dz in cm) and place words become positions, degrees become angles,
+ * names are matched to the room's options (several matches become a choice), colours missing from the library become
+ * custom colours, and an explanation that is not in Traditional Chinese is rewritten. Everything still goes through validate().
+ * @returns {{commands:object[], unknown:{text,reason}[], choices:{text,reason,options:{label,cmd}[]}[], explanation:string}}
+ */
+export function normalizeModelPlan(body, room, text = '') {
+  const geometry = roomLayout(room);
+  const items = editableItems(room);
+  const cat = catalog();
+  const commands = [], unknown = [...(Array.isArray(body?.unknown) ? body.unknown.filter((u) => u?.text) : [])], choices = [];
+  const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  const cm = (v) => { const n = num(v); return n === null ? null : Math.abs(n) > 0 && Math.abs(n) < 5 ? n : n / 100; };   // < 5 means the model already wrote metres
+  for (const c of Array.isArray(body?.commands) ? body.commands : []) {
+    if (!c || !OPS_FOR_MODEL.includes(c.op)) continue;
+    const said = c.said ?? text;
+    const target = resolveTarget(c.target, items);
+    const piece = target ? findPiece(geometry.layout, target) : null;
+    const item = items.find((i) => i.key === target);
+    const miss = (reason) => unknown.push({ text: said, reason });
+    if (c.op === 'move') {
+      if (!piece) { miss(`找不到要移動的家具（${c.target ?? '沒有指定'}）。`); continue; }
+      if (c.place) {
+        const placed = parseClause(`${item?.label ?? target}放到${c.place}`, room, items, geometry);
+        if (placed.op === 'move') { commands.push({ ...placed, target }); continue; }
+      }
+      const dx = cm(c.dx), dz = cm(c.dz), x = num(c.x), z = num(c.z);
+      if (dx !== null || dz !== null) commands.push({ op: 'move', target, x: Math.round((piece.x + (dx ?? 0)) * 1000) / 1000, z: Math.round((piece.z + (dz ?? 0)) * 1000) / 1000 });
+      else if (x !== null || z !== null) commands.push({ op: 'move', target, x: x ?? piece.x, z: z ?? piece.z });
+      else miss('聽不出要移到哪裡。');
+    } else if (c.op === 'rotate') {
+      if (!piece) { miss(`找不到要轉的家具（${c.target ?? '沒有指定'}）。`); continue; }
+      const deg = num(c.deg), ry = num(c.ry);
+      if (deg !== null) commands.push({ op: 'rotate', target, ry: (piece.turn ?? 0) + deg * Math.PI / 180 });
+      else if (ry !== null) commands.push({ op: 'rotate', target, ry: ry > 2 * Math.PI + 0.1 ? ry * Math.PI / 180 : ry });
+      else miss('聽不出要轉幾度。');
+    } else if (c.op === 'remove' || c.op === 'restore') {
+      if (!target) { miss(`找不到「${c.target ?? ''}」。`); continue; }
+      commands.push({ op: c.op, target });
+    } else if (c.op === 'add') {
+      const name = String(c.item ?? c.target ?? '');
+      const key = ADDABLE[name] ? name : Object.entries(ADDABLE).find(([, a]) => a.label === name || name.includes(a.label))?.[0]
+        ?? Object.entries(ADD_WORDS).find(([, words]) => words.some((w) => name.includes(w)))?.[0];
+      const lib = !key && cat ? (cat.FURN[name.replace(/^lib:/, '')] ? name.replace(/^lib:/, '') : Object.values(cat.FURN).find((f) => f.n === name || name.includes(f.n) || f.n.includes(name))?.k) : null;
+      if (!key && !lib) { miss(`物件庫沒有「${name}」。`); continue; }
+      const size = key ? ADDABLE[key].size : [0.8, 0.8];
+      commands.push({ op: 'add', item: key ?? `lib:${lib}`, ...(c.place ? PLACE(String(c.place), geometry, size[0], size[1]) : {}) });
+    } else if (c.op === 'swap') {
+      if (!item) { miss(`找不到「${c.target ?? ''}」。`); continue; }
+      const v = num(c.variant);
+      const byName = typeof c.variant === 'string' ? item.variants.findIndex((x) => x.name.includes(c.variant) || c.variant.includes(x.name.split(' ')[0])) : -1;
+      const index = v !== null && item.variants[v] ? v : byName;
+      if (index >= 0) commands.push({ op: 'swap', target, variant: index });
+      else miss(`${item.label}沒有這一款。`);
+    } else if (c.op === 'material') {
+      if (!target) { miss(`找不到要換材質的地方（${c.target ?? ''}）。`); continue; }
+      const surfaceTarget = target === 'wall:all' ? 'wall:north' : target;
+      const options = [...(cat && /^(wall|floor|ceiling|cabinet:|sofa|rug)/.test(surfaceTarget) ? surfaceOptions(cat, surfaceTarget) : []), ...(item?.materials ?? [])];
+      const wanted = c.material ?? c.color ?? '';
+      const hit = bestOptions(wanted, options);
+      if (hit.length === 1) commands.push({ op: 'material', target, material: hit[0].id });
+      else if (hit.length > 1) choices.push({ text: said, reason: `「${wanted}」有 ${hit.length} 個接近的選項，請選一個。`, options: hit.slice(0, 4).map((o) => ({ label: o.name, cmd: { op: 'material', target, material: o.id } })) });
+      else {
+        const hex = /^#[0-9a-f]{6}$/i.test(String(c.color ?? '')) ? c.color : COLOR_WORDS[norm(wanted)] ?? Object.entries(COLOR_WORDS).sort((a, b) => b[0].length - a[0].length).find(([k]) => norm(wanted).includes(k))?.[1];
+        if (hex && /^(wall|floor|ceiling|cabinet:)/.test(surfaceTarget)) commands.push({ op: 'material', target, color: hex.toLowerCase() });
+        else miss(`材質庫沒有「${wanted}」。`);
+      }
+    } else if (c.op === 'style') {
+      if (!cat) { miss('風格庫還沒載入。'); continue; }
+      const names = styleNames(cat), q = String(c.style ?? '').replace(/風$/, '').trim();
+      const exact = names.filter((n) => n === c.style || n === q);
+      const near = exact.length ? exact : names.filter((n) => n.includes(q) || (STYLE_ALIAS[q] && n === STYLE_ALIAS[q]));
+      const mode = /untouched|keep|保留/.test(String(c.mode ?? '')) ? 'untouched' : 'all';
+      const look = c.look && cat.LOOKS.some((lk) => lk.name === c.look) ? { look: c.look } : {};
+      if (near.length === 1) commands.push({ op: 'style', style: near[0], ...look, mode });
+      else if (near.length > 1) choices.push({ text: said, reason: `「${c.style}」可以是 ${near.join('、')}，請選一個。`, options: near.map((n) => ({ label: n, cmd: { op: 'style', style: n, mode } })) });
+      else miss(`風格庫沒有「${c.style ?? ''}」。`);
+    }
+  }
+  if (!commands.length && !choices.length && !unknown.length) unknown.push({ text, reason: '模型沒有給出可以用的修改。' });
+  const explanation = isTraditional(String(body?.explanation ?? '')) ? String(body.explanation)
+    : commands.length ? `我理解成：${commands.map((c) => describe(c, room)).join('、')}。` : '這句話我沒辦法轉成修改。';
+  return { commands, unknown, choices, explanation };
+}
+const OPS_FOR_MODEL = ['move', 'rotate', 'remove', 'restore', 'add', 'swap', 'material', 'style'];
+
+async function askModel(text, room, fetchImpl, endpoint) {
+  const res = await fetchImpl(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, room: roomBrief(room, text) }) });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !Array.isArray(body.commands)) return { error: body.error ?? `http ${res.status}` };
+  return { body, model: typeof body.provider === 'string' ? body.provider : null };
+}
+
+/**
+ * Plan edits with the chosen provider:
+ *   'mock'   local rules only (default; never calls the network)
+ *   'live'   the model only (/api/edit-room), its answer normalised
+ *   'hybrid' rules first; only the parts the rules do not understand go to the model. Each command says `via`.
+ * Model failures fall back to the rules and `fallback` says why.
  */
 export async function planEdits(text, room, { provider = 'mock', fetchImpl = globalThis.fetch, endpoint = '/api/edit-room' } = {}) {
-  if (provider !== 'live' || !fetchImpl) return mockPlan(text, room);
+  const rules = mockPlan(text, room);
+  const tag = (list, via) => list.map((c) => ({ ...c, via }));
+  if (provider === 'mock' || !fetchImpl) return { ...rules, commands: tag(rules.commands, 'rule'), choices: [] };
+  const hybrid = provider === 'hybrid';
+  if (hybrid && !rules.unknown.length) return { ...rules, commands: tag(rules.commands, 'rule'), choices: [], provider: 'hybrid' };
+  const ask = hybrid ? rules.unknown.map((u) => u.text).join('，') : text;
   try {
-    const res = await fetchImpl(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, room: roomBrief(room) }) });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok || !Array.isArray(body.commands)) return { ...mockPlan(text, room), fallback: body.error ?? `http ${res.status}` };
-    return { commands: body.commands, explanation: String(body.explanation ?? ''), unknown: Array.isArray(body.unknown) ? body.unknown : [], provider: 'live',
-      model: typeof body.provider === 'string' ? body.provider : null };
+    const got = await askModel(ask, room, fetchImpl, endpoint);
+    if (got.error) return { ...rules, commands: tag(rules.commands, 'rule'), choices: [], fallback: got.error };
+    const n = normalizeModelPlan(got.body, room, ask);
+    const commands = [...(hybrid ? tag(rules.commands, 'rule') : []), ...tag(n.commands, 'model')];
+    const explanation = hybrid ? `規則處理 ${rules.commands.length} 項，模型處理 ${n.commands.length} 項。${n.explanation}` : n.explanation;
+    return { commands, unknown: n.unknown, choices: n.choices, explanation, provider: hybrid ? 'hybrid' : 'live', model: got.model };
   } catch {
-    return { ...mockPlan(text, room), fallback: 'network' };
+    return { ...rules, commands: tag(rules.commands, 'rule'), choices: [], fallback: 'network' };
   }
 }

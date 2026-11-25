@@ -1578,13 +1578,23 @@ function editModelStage(room, look) {
   return container;
 }
 
-let aiProvider = new URLSearchParams(location.search).get('ai') === 'live' ? 'live' : 'mock';
+// ?ai=live: rules first, the local/live model only for what the rules do not understand (the demo default);
+// ?ai=model: the model for everything; no parameter: rules only.
+const aiParam = new URLSearchParams(location.search).get('ai');
+let aiProvider = aiParam === 'live' ? 'hybrid' : aiParam === 'model' ? 'live' : 'mock';
 async function askAi(text, space = activeSpace()) {
   const room = editRoom(space);
   const plan = await planEdits(text, room, {provider:aiProvider});
-  const checked = plan.commands.map(cmd => ({cmd, verdict:validateEdit(room, cmd)}));
+  const strip = ({via, said, ...cmd}) => cmd;
+  const item = (raw, extra = {}) => {
+    const cmd = strip(raw), verdict = validateEdit(room, cmd);
+    return {cmd, via:raw.via ?? extra.via, label:(extra.prefix ?? '') + describeEdit(cmd, room), ok:verdict.ok, reason:verdict.reason, warnings:verdict.warnings,
+      pick:verdict.ok && !extra.prefix};
+  };
+  // Ambiguous names come back as candidates: listed unticked so the homeowner picks one.
+  const candidates = (plan.choices ?? []).flatMap(choice => choice.options.map(option => item(option.cmd, {via:'model', prefix:'候選：'})));
   draft.aiPlan = {text, explanation:plan.explanation, unknown:plan.unknown, provider:plan.provider, fallback:plan.fallback, model:plan.model,
-    items:checked.map(({cmd, verdict}) => ({cmd, label:describeEdit(cmd, room), ok:verdict.ok, reason:verdict.reason, warnings:verdict.warnings, pick:verdict.ok}))};
+    choiceNotes:(plan.choices ?? []).map(choice => choice.reason), items:[...plan.commands.map(cmd => item(cmd)), ...candidates]};
 }
 function applyAiPlan() {
   const plan = draft.aiPlan;
@@ -1610,8 +1620,9 @@ function aiPanel() {
   el('input', {type:'text', 'aria-label':'或說一句話', required:'', placeholder:'例如：沙發往窗邊移 50 公分，牆換暖白'}),
   el('button', {type:'submit', class:'primary', 'aria-label':'套用這句話'}, '套用'));
   const plan = draft.aiPlan;
-  const mode = el('small', {class:'ai-mode'}, aiProvider === 'live' && plan?.provider === 'live'
-    ? 'AI 模型' + (plan.model ? '：' + plan.model : '') + '（提議仍要經過檢查）'
+  const mode = el('small', {class:'ai-mode'}, aiProvider === 'hybrid'
+    ? 'AI 混合模式：先用本機規則，聽不懂的才交給模型' + (plan?.model ? '（' + plan.model + '）' : '') + '；提議仍要經過檢查'
+    : aiProvider === 'live' && plan?.provider === 'live' ? 'AI 模型' + (plan.model ? '：' + plan.model : '') + '（提議仍要經過檢查）'
     : 'AI 示意模式（本機規則，不呼叫付費模型）');
   if (!plan) return stack(form, mode);
   const preview = el('div', {class:'ai-preview', role:'group', 'aria-label':'AI 提議的修改'},
@@ -1624,8 +1635,10 @@ function aiPanel() {
             draft.aiPlan.items[index].pick = event.target.checked;
             if (editScene?.api) syncEditScene(editScene.room);
           }}),
-        el('span', {}, item.label, !item.ok && el('small', {class:'ai-blocked'}, '不能套用：' + item.reason),
+        el('span', {}, el('span', {}, item.via && el('small', {class:'via-tag via-' + item.via}, item.via === 'model' ? '模型' : '規則'), ' ', item.label),
+          !item.ok && el('small', {class:'ai-blocked'}, '不能套用：' + item.reason),
           item.ok && item.warnings.length > 0 && el('small', {}, item.warnings.join(' '))))))),
+    plan.choiceNotes?.length > 0 && el('div', {class:'ai-choices'}, plan.choiceNotes.map(note => el('small', {}, note))),
     plan.unknown.length > 0 && el('div', {class:'ai-unknown'}, el('small', {}, '聽不懂的部分：'),
       el('ul', {}, plan.unknown.map(part => el('li', {}, '「' + part.text + '」' + part.reason)))),
     actions(

@@ -4,7 +4,7 @@
 // 預設關閉，不會呼叫付費 API。要開啟，必須同時：
 //   1. 選一個供應商：
 //      - 本機 Ollama（免費，只在本機）：EDIT_AI_PROVIDER=ollama，可選 OLLAMA_URL（預設 http://127.0.0.1:11434）、
-//        OLLAMA_MODEL（預設 qwen2.5-coder:7b）、OLLAMA_TIMEOUT_MS（預設 30000）；
+//        OLLAMA_MODEL（預設 qwen2.5-coder:7b）、OLLAMA_TIMEOUT_MS（預設 30000）、OLLAMA_NUM_PREDICT（輸出上限，預設 320 tokens）；
 //      - 或付費模型：OPENAI_API_KEY（模型可用 OPENAI_MODEL 換）或 ANTHROPIC_API_KEY（金鑰只在伺服器，同 api/read-plan.js）；
 //   2. 設定 EDIT_AI_LIVE=1；
 //   3. 前端以 ?ai=live 開啟編輯頁（否則一律用本機 mock）。
@@ -15,38 +15,56 @@ export const config = { maxDuration: 30 };
 
 const send = (res, status, body) => { res.statusCode = status; res.setHeader('content-type', 'application/json; charset=utf-8'); res.setHeader('cache-control', 'no-store'); res.end(JSON.stringify(body)); };
 
-/** The fixed tool: a list of EditCommands, the same contract as prototype/fast-route/lib/edit-commands.js. */
+/**
+ * The fixed tool: a list of edit commands. Each op only has the fields it needs (anyOf), so small models do not fill
+ * unused fields. Positions are relative (dx/dz in cm) or a place word, turns are degrees: the page computes absolute
+ * values from the current room (prototype/fast-route/lib/edit-ai.js normalizeModelPlan) and validates every command.
+ */
+const S = { type: 'string' }, N = { type: 'number' }, I = { type: 'integer' };
+const PLACES = ['窗邊', '左邊', '右邊', '角落', '中間', '靠牆', '門口', '對面'];
+const cmd = (op, props, required = []) => ({ type: 'object', additionalProperties: false, required: ['op', ...required],
+  properties: { op: { type: 'string', enum: [op] }, ...props } });
 export const EDIT_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['commands', 'explanation', 'unknown'],
   properties: {
-    commands: { type: 'array', items: { type: 'object', additionalProperties: false,
-      required: ['op', 'target', 'item', 'x', 'z', 'ry', 'variant', 'material', 'color', 'style', 'look', 'mode', 'said'],
-      properties: {
-        op: { type: 'string', enum: ['move', 'rotate', 'remove', 'restore', 'add', 'swap', 'material', 'style'] },
-        target: { type: ['string', 'null'] }, item: { type: ['string', 'null'] },
-        x: { type: ['number', 'null'] }, z: { type: ['number', 'null'] }, ry: { type: ['number', 'null'] },
-        variant: { type: ['integer', 'null'] }, material: { type: ['string', 'null'] }, color: { type: ['string', 'null'] },
-        style: { type: ['string', 'null'] }, look: { type: ['string', 'null'] }, mode: { type: ['string', 'null'], enum: ['all', 'untouched', null] },
-        said: { type: 'string' },
-      } } },
+    commands: { type: 'array', maxItems: 4, items: { anyOf: [
+      cmd('move', { target: S, dx: N, dz: N, place: { type: 'string', enum: PLACES } }, ['target']),
+      cmd('rotate', { target: S, deg: N }, ['target', 'deg']),
+      cmd('remove', { target: S }, ['target']),
+      cmd('restore', { target: S }, ['target']),
+      cmd('add', { item: S, place: { type: 'string', enum: PLACES } }, ['item']),
+      cmd('swap', { target: S, variant: I }, ['target', 'variant']),
+      cmd('material', { target: S, material: S, color: S }, ['target']),
+      cmd('style', { style: S, mode: { type: 'string', enum: ['all', 'untouched'] } }, ['style']),
+    ] } },
     explanation: { type: 'string' },
-    unknown: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text', 'reason'], properties: { text: { type: 'string' }, reason: { type: 'string' } } } },
+    unknown: { type: 'array', maxItems: 4, items: { type: 'object', additionalProperties: false, required: ['text', 'reason'], properties: { text: S, reason: S } } },
   },
 };
-export const EDIT_PROMPT = `你是室內設計編輯助理。屋主用一句話描述要怎麼改房間。只能用 commands 回答；一句話裡有幾件事就給幾個指令。
-座標：公尺，房間中心是 (0,0)。x 往右變大、往左變小；z 往前（門口方向）變大、往後（窗邊）變小。窗在後牆（z = -d/2），門在右牆前端。
-指令（用不到的欄位一律填 null）：
-- move：target、x、z 是「移動後的絕對位置」。相對移動要用目前位置計算，例如「沙發往窗邊移 50 公分」→ z = 沙發目前 z - 0.5，x 不變。
-- rotate：target、ry 是「轉完後的絕對角度（弧度）」= 目前 turn + 要轉的角度，例如轉 90 度加 1.5708、轉 45 度加 0.7854。
-- remove／restore：target。
-- add：item 是 addable 的 key（例如 lamp）或物件庫的 'lib:<key>'；有說位置就給 x、z，否則填 null。
-- swap：target、variant 是 variants 陣列的索引。
-- material：target 是家具 key，或表面 wall:north／wall:west（左牆）／wall:east（右牆）／wall:south／wall:all（所有牆）／floor／ceiling／cabinet:door（門片）／cabinet:top（檯面）／cabinet:handle（把手）；
-  material 必須是房間摘要裡列出的 id（家具用它自己的 materials，表面用 surfaces 的清單），或改用 color（'#rrggbb'）。
-- style：style 是 styles 之一，可給 look；mode 為 all（整間）或 untouched（只換沒改過的，例如「但保留沙發」）。
-target 只能用房間摘要裡的 key；fixed 的不能 move／rotate／remove；locked 的不要改。不確定或做不到的片段放進 unknown 並說明原因，不要猜。`;
+export const EDIT_PROMPT = `你是室內設計編輯助理，把屋主的一句話轉成 commands。一句話有幾件事就給幾個指令；做不到或聽不懂的放進 unknown，不要硬編。
+explanation 用繁體中文寫一句話，不要用英文或簡體字。
+方向：往窗邊／往後 = dz 為負；往門口／往前 = dz 為正；往右 = dx 為正；往左 = dx 為負。單位公分（半公尺 = 50）。
+指令：
+- move：target、dx、dz（相對移動，公分）；或 place（窗邊、左邊、右邊、角落、中間、靠牆、門口、對面）。
+- rotate：target、deg（要再轉幾度，例如 90、45）。
+- remove／restore：target。add：item（addable 的 key，或物件庫名稱），可加 place。
+- swap：target、variant（variants 的索引，從 0 開始）。
+- material：target 為家具 key，或 wall:west（左牆）、wall:east（右牆）、wall:north（窗牆）、wall:south（前牆）、wall:all（所有牆）、floor、ceiling、cabinet:door（櫃子門片）、cabinet:top（檯面）、cabinet:handle（把手）；
+  material 寫選項名稱（例如 灰綠、胡桃木皮），清單沒有的顏色寫 color（例如 淺藍）。
+- style：style 是 styles 之一；「但保留／先別動某樣」用 mode untouched，否則 all。
+例子：
+「沙發往窗邊移 50 公分」→ {"op":"move","target":"sofa","dz":-50}
+「單椅往右 30 公分」→ {"op":"move","target":"chair","dx":30}
+「茶几放中間」→ {"op":"move","target":"table","place":"中間"}
+「床轉 90 度」→ {"op":"rotate","target":"bed","deg":90}
+「拿掉地毯」→ {"op":"remove","target":"rug"}
+「窗邊加一盞立燈」→ {"op":"add","item":"lamp","place":"窗邊"}
+「左邊的牆換灰綠」→ {"op":"material","target":"wall:west","material":"灰綠"}
+「櫃子門片換胡桃木」→ {"op":"material","target":"cabinet:door","material":"胡桃木皮"}
+「換成侘寂風，但沙發不要動」→ {"op":"style","style":"侘寂","mode":"untouched"}
+「幫我訂機票」→ commands 空陣列，unknown 寫原因。`;
 
-const OPS = EDIT_SCHEMA.properties.commands.items.properties.op.enum;
+const OPS = EDIT_SCHEMA.properties.commands.items.anyOf.map((o) => o.properties.op.enum[0]);
 /** Drop null fields; null when the answer is not the agreed shape (the page then falls back to the mock and says so). */
 export const clean = (body) => {
   if (!body || !Array.isArray(body.commands) || !body.commands.every((c) => c && OPS.includes(c.op))) return null;
@@ -67,7 +85,7 @@ export async function viaOllama(text, room, { fetchImpl = globalThis.fetch } = {
     signal: AbortSignal.timeout(Number(process.env.OLLAMA_TIMEOUT_MS) || 30000),
     // think:false keeps thinking models (qwen3) from writing their reasoning first; other models ignore it.
     body: JSON.stringify({ model, messages: [{ role: 'user', content: ask(text, room) }], stream: false, format: EDIT_SCHEMA,
-      options: { temperature: 0 }, think: process.env.OLLAMA_THINK === '1' }),
+      options: { temperature: 0, num_predict: Number(process.env.OLLAMA_NUM_PREDICT) || 320 }, think: process.env.OLLAMA_THINK === '1' }),
   });
   if (!response.ok) { const e = new Error('ollama'); e.status = response.status; throw e; }
   const data = await response.json();

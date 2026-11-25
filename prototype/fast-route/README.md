@@ -182,6 +182,8 @@ EDIT_AI_LIVE=1 EDIT_AI_PROVIDER=ollama OLLAMA_MODEL=qwen2.5-coder:7b node script
 ```
 - `scripts/dev-server.mjs` 同時提供 `dist/` 和 `api/*.js`（靜態伺服器跑不了 `/api`），預設 127.0.0.1:5182，可用 `PORT` 改。
 - `OLLAMA_URL`（預設 http://127.0.0.1:11434）、`OLLAMA_MODEL`、`OLLAMA_TIMEOUT_MS`（預設 30000）。請求用 Ollama `/api/chat` 的結構化輸出（`format` 帶 `EDIT_SCHEMA`），temperature 0，`think:false`（qwen3 這類思考型模型才不會先寫推理）。
+- `?ai=live` 是**混合模式**（本機示範的預設）：先用本機規則，規則聽不懂的片段才交給模型；預覽的每一項標「規則」或「模型」。`?ai=model` 則每句都交給模型。
+- 模型只回相對的移動（dx／dz，公分）、位置詞（窗邊、中間…）、轉幾度，以及選項的名稱；頁面依目前的房間換算成絕對座標，名稱做模糊比對（「灰綠色」→灰綠），有多個接近的就列出候選讓屋主選，材質庫沒有的顏色改成自訂顏色，說明不是繁體中文就改寫（`normalizeModelPlan`）。每一條仍要經過 `validate()`。
 - 模型逾時、連不上或格式不對時退回 mock，預覽上寫原因（例如「本機模型回應逾時，改用示意模式」）。畫面上會顯示用的是哪個模型。
 - 評測腳本與結果：`Shared/interior-design/ollama-eval/`（不在 repo 裡）。
 

@@ -2443,3 +2443,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
   .edit-toast{top:72px;bottom:auto;left:auto;right:8px;transform:none}
   .edit-3d .model-controls{top:8px;right:8px}
 }
+
+.via-tag{display:inline-block;padding:1px 6px;border-radius:6px;font-size:11px;font-weight:700;background:var(--paper)}
+.via-tag.via-model{background:#e7eef6;color:#1d4f91}
+.ai-choices small{display:block;color:#1d4f91}
