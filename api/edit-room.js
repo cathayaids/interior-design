@@ -226,6 +226,13 @@ async function viaClaude(text, room, handled = []) {
   return message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
 
+/** fetch's TypeError for a server that cannot be reached: refused, unknown host, unreachable, reset (also inside an AggregateError). */
+const NETWORK_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNRESET', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
+export const networkFailure = (error) => {
+  const cause = error?.cause;
+  return [cause?.code, ...(cause?.errors ?? []).map((e) => e?.code)].some((code) => NETWORK_CODES.has(code));
+};
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return send(res, 405, { error: 'failed' });
   // Same origin only, and the Origin header is required (browsers always send it on a POST), like api/design-proposal.js.
@@ -266,7 +273,7 @@ export default async function handler(req, res) {
   } catch (error) {
     // fetch aborts with TimeoutError/AbortError; the SDKs throw APIConnectionTimeoutError.
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError' || /Timeout/.test(error?.constructor?.name ?? '') || error?.status === 408) return reply(504, { error: 'timeout' });
-    if (error?.cause?.code === 'ECONNREFUSED') return reply(503, { error: 'unreachable' });
+    if (networkFailure(error)) return reply(503, { error: 'unreachable' });
     if (error?.status === 402 || error?.kind === 'credits') return reply(503, { error: 'credits' });
     if (error?.status === 401 || error?.status === 403) return reply(503, { error: 'nokey' });
     if (error?.status === 429) return reply(429, { error: 'busy' });

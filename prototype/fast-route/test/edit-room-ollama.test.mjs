@@ -79,3 +79,14 @@ test('provider choice: OpenRouter by default; a paid provider without its key an
   } finally { process.env = saved; globalThis.fetch = savedFetch; }
   assert.equal(called, 0);
 });
+
+test('an Ollama server that cannot be reached answers 503 unreachable: refused, unknown host, or several addresses refused', async () => {
+  const { networkFailure } = await import('../../../api/edit-room.js');
+  const fail = (cause) => Object.assign(new TypeError('fetch failed'), { cause });
+  assert.ok(networkFailure(fail({ code: 'ECONNREFUSED' })));
+  assert.ok(networkFailure(fail({ code: 'ENOTFOUND' })), 'unknown host (was 502 failed)');
+  assert.ok(networkFailure(fail({ name: 'AggregateError', errors: [{ code: 'ECONNREFUSED' }, { code: 'ECONNREFUSED' }] })));
+  assert.ok(!networkFailure(new Error('something else')));
+  const down = await call(live, () => { throw fail({ code: 'ENOTFOUND' }); });
+  assert.deepEqual([down.res.statusCode, down.res.body.error], [503, 'unreachable']);
+});
