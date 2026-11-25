@@ -16,7 +16,7 @@ import { planEdits } from './fast-route/lib/edit-ai.js';
 import { setCatalog } from './fast-route/lib/edit-commands.js';
 import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libraryItems, libraryLook, material, materialCost, materialSpecs,
   searchLibrary, styleNames, surfaceOptions } from './fast-route/lib/style-library.js';
-import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, recommendLooks, styleFit, tune } from './fast-route/lib/style-advisor.js';
+import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, preferenceFit, recommendLooks, tune } from './fast-route/lib/style-advisor.js';
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 
@@ -1778,11 +1778,13 @@ function editPage() {
   const fengList = fengFindings();
   const compLabel = findingBadgeLabel('法規', compList, 'c:');
   const fengLabel = draft.fengOn ? findingBadgeLabel('風水', fengList, 'f:') : '風水 未納入';
-  const fit = lib() ? styleFit(lib(), edits, style) : null;
+  // Fit to what the homeowner liked (reco.js); no number until there is something to go on.
+  const prefFit = lib() && window.HB_RECO ? preferenceFit(lib(), window.HB_RECO, draft.prefs, edits, style) : null;
+  const fitText = prefFit == null ? '多按幾次喜歡，推薦會更準' : '和你的偏好符合 ' + prefFit + '%';
   const topBar = el('div', {class:'edit-topbar'},
     el('div', {class:'segmented edit-views', role:'group', 'aria-label':'編輯畫面'},
       views.map(([key, name]) => button(name, refresh(() => { draft.editMode = key; }), draft.editMode === key, 'seg-btn'))),
-    lib() && el('span', {class:'style-badge'}, el('small', {}, '風格'), el('strong', {}, style), fit != null && el('small', {}, '符合 ' + fit + '%')),
+    lib() && el('span', {class:'style-badge'}, el('small', {}, '風格'), el('strong', {}, style), el('small', {}, fitText)),
     undoBar,
     el('div', {class:'check-links'},
       el('a', {href:href('compliance'), class:'check-pill-link', 'aria-label':compLabel},
@@ -1898,7 +1900,7 @@ function editPage() {
     const altTargets = [['wall:north', '牆面'], ['floor', '地板'], ['sofa', '沙發'], ['cabinet:door', '系統櫃門片']];
     const now = effectiveMaterials(lib(), {...edits, style:{name:style, ...(edits.style?.look ? {look:edits.style.look} : {})}});
     return stack(
-      el('div', {class:'style-head'}, el('strong', {}, style + (edits.style?.look ? '・' + edits.style.look : '')), el('small', {}, '符合度 ' + fit + '%（家具庫的適用風格）')),
+      el('div', {class:'style-head'}, el('strong', {}, style + (edits.style?.look ? '・' + edits.style.look : '')), el('small', {}, fitText)),
       el('div', {class:'segmented style-mode', role:'group', 'aria-label':'套用方式'},
         [['untouched','只換沒改過的'], ['all','整間套用']].map(([key, name]) => button(name, () => { draft.styleMode = key; rerender('.style-mode button'); }, mode === key, 'seg-btn'))),
       el('h3', {class:'tab-h'}, '推薦造型'),
@@ -1907,7 +1909,7 @@ function editPage() {
           onmouseenter:() => previewLook(card), onfocus:() => previewLook(card), onmouseleave:() => editScene?.api?.clearPreview('material'),
           onclick:() => applyLook(card)},
           el('span', {class:'style-swatches', 'aria-hidden':'true'}, card.colors.map(c => el('i', {style:'background:' + c}))),
-          el('strong', {}, card.style + '・' + card.look), el('small', {}, '符合 ' + card.fit + '%・' + card.why)),
+          el('strong', {}, card.style + '・' + card.look), el('small', {}, (card.fit != null ? '和你的偏好符合 ' + card.fit + '%・' : '') + card.why)),
         el('span', {class:'style-feedback'},
           button('喜歡', () => { draft.prefs = learn(window.HB_RECO, draft.prefs, lookItemsOf(card), true); draft.editMessage = '記下了：多推薦像「' + card.look + '」的。'; rerender('.style-cards button'); }, null, 'pill-btn'),
           button('不要這個', () => { draft.prefs = learn(window.HB_RECO, draft.prefs, lookItemsOf(card), false); draft.editMessage = '記下了：少推薦像「' + card.look + '」的。'; rerender('.style-cards button'); }, null, 'pill-btn'))))),
@@ -2008,7 +2010,7 @@ function editPage() {
     if (item.surface) {
       const options = surfaceOptions(lib(), item.key);
       const now = effectiveMaterials(lib(), {...edits, style:{name:style}})[item.key];
-      return stack(el('h3', {class:'tab-h'}, item.label + (locked ? '（已鎖定）' : '')),
+      return stack(picks, el('h3', {class:'tab-h'}, item.label + (locked ? '（已鎖定）' : '')),
         locked ? actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary'))
           : el('div', {class:'swatch-grid', role:'group', 'aria-label':item.label + '的材質'}, options.map(option => el('button', {
               type:'button', class:'swatch-btn', 'aria-pressed':String(now === option.id),
@@ -2085,6 +2087,7 @@ function editPage() {
           actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary')))
       : {換一款:variantCards, 換材質:swatches, 位置:positionTab, 拿掉:removeTab}[draft.editTab];
     return stack(
+      picks,
       el('h3', {class:'tab-h'}, item.label + (hidden ? '（隱藏中）' : '')),
       !locked && el('div', {class:'segmented edit-tabs', role:'group', 'aria-label':'怎麼改'},
         tabs.map(tab => button(tab, refresh(() => { draft.editTab = tab; }), draft.editTab === tab, 'seg-btn'))),
@@ -2130,12 +2133,12 @@ function editPage() {
       el('small', {}, '預算為示意估價；法規是提醒、不是合格判定；風水為規則示例，不代表專業判斷。'));
   }
 
+  // Tabs first (風格 by default); the piece chips live in 「選中」.
   const body = [
-    phone() && aiDock(style, true),
-    picks,
     tabBar,
     el('div', {class:'panel-tab-body', role:'tabpanel', 'aria-label':draft.panelTab}, content),
     draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
+    phone() && aiDock(style, true),
     historyPanel(),
   ];
   if (!space) return workspaceGrid(stage, workPanel({
@@ -2145,7 +2148,6 @@ function editPage() {
   stage.classList.add('focus-flow-visual','focus-room-edit-visual');
   return focusedFlow('focus-room-edit edit-panel', 3, stage, [
     el('div', {class:'room-edit-heading'}, el('h1', {}, '編輯' + space.name), projectSpacePicker()),
-    el('h2', {class:'edit-item-title'}, item.label),
     ...body, link('修改空間條件', 'space', 'text-link'),
   ], [
     el('div', {class:'focus-footer-links'}, link('查看平面', 'layout-preview', 'text-link'),

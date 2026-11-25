@@ -30,6 +30,18 @@ export function styleFit(cat, edits, styleName) {
   return all.length ? Math.round(100 * all.filter((o) => o.s.includes(name)).length / all.length) : 0;
 }
 
+/**
+ * How well the room matches what the homeowner liked, 0–100, from the reco.js preference model. null while there is
+ * nothing learned yet (the page then asks for a few more likes instead of showing a number).
+ */
+export function preferenceFit(cat, reco, prefs, edits, styleName) {
+  if (!(prefs?.n > 0) || !Array.isArray(prefs.mu)) return null;
+  const items = roomItems(cat, edits, styleName);
+  if (!items.length) return null;
+  const score = items.reduce((a, it) => a + reco.meanOf(prefs, it), 0) / items.length;
+  return Math.round(100 / (1 + Math.exp(-2 * score)));
+}
+
 /** Pairs from the catalogue's CLASH list that are both in the room (a warning, never a block). */
 export function clashes(cat, edits, styleName) {
   const m = effectiveMaterials(cat, { ...edits, style: edits?.style ?? (styleName ? { name: styleName } : null) });
@@ -71,7 +83,7 @@ export function recommendLooks(cat, reco, prefs, edits, styleName, n = 4) {
   return picked.map(({ lk, items, overlap }) => {
     const liked = learned ? [...new Set(items.flatMap((it) => it.tags))].map((t) => [t, reco.weight(prefs, t).mu]).filter(([, mu]) => mu > 0.05).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([t]) => t) : [];
     const why = liked.length ? `你偏好「${liked.join('」「')}」` : overlap > 0.5 ? `和目前的「${edits?.style?.name ?? styleName}」相近` : `換個方向：${cat.STYLES[lk.style].note?.split('，')[0] ?? lk.style}`;
-    const fit = Math.round(60 + 35 * (top === low ? 1 : (picked.find((p) => p.lk === lk).score - low) / (top - low)));
+    const fit = learned ? Math.round(100 / (1 + Math.exp(-2 * picked.find((p) => p.lk === lk).pref))) : null;
     return { id: `${lk.style}·${lk.name}`, style: lk.style, look: lk.name, fit, why, items: items.map((it) => it.n),
       colors: ['floor', 'wall', 'sofa', 'rug'].map((p) => cat[STYLE_PARTS[p]][lk[p]].c), commands: commandsForLook(lk) };
   });
