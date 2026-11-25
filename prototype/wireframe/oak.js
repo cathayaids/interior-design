@@ -7,6 +7,7 @@ import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { furnitureBounds, LIMITS, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
+import { bedroomFindings } from './fast-route/lib/fengshui.js';
 
 const screen = document.querySelector('#screen');
 const railLinks = document.querySelectorAll('[data-rail]');
@@ -824,11 +825,16 @@ function complianceFindings() {
 }
 function fengFindings() {
   const space = activeSpace();
+  if (space?.kind === '臥室') {
+    return bedroomFindings(roomLayout(referenceRoom())).map(({move, ...finding}) => ({...finding, where:space.name,
+      adopt:move && (() => {
+        const {moved, message} = moveFurniture(move.key, move.x, move.z);
+        return moved ? null : message;
+      })}));
+  }
   if (space) return [
     {id:'door', name:'門與動線', where:space.name, source:'風水規則示例',
       detail:'請核對門向和動線後再評估。', status:'待補資料'},
-    ...(space.kind === '臥室' && space.window !== '無窗' ? [{id:'bed', name:'床頭與窗戶', where:space.name,
-      source:'風水規則示例', detail:'請核對實際窗戶與床頭位置。', status:'待覆核'}] : []),
   ];
   const stove = !draft.changes.includes('screen');
   const bed = !draft.changes.includes('bed');
@@ -898,7 +904,7 @@ function findingList(findings, prefix, filter = 'all') {
         open && actions(
           item.adopt && el('button', {type:'button', class:'primary', style:'min-height:44px;border-radius:14px;font-size:13px',
             'aria-label':'採納，回編輯套用：' + item.advice,
-            onclick:() => { item.adopt(); draft.editMessage = '已採納「' + item.advice + '」。'; go('edit'); }}, '採納，回編輯套用'),
+            onclick:() => { draft.editMessage = item.adopt() || '已採納「' + item.advice + '」。'; go('edit'); }}, '採納，回編輯套用'),
           el('button', {type:'button', 'aria-label':'不處理：' + item.name, onclick:refresh(() => draft.dismissed.add(key))}, '不處理')),
         dismissed && actions(el('button', {type:'button', 'aria-label':'改回要處理：' + item.name,
           onclick:refresh(() => draft.dismissed.delete(key))}, '改回要處理'))),
@@ -1192,6 +1198,17 @@ function arrangementStage() {
   return el('div', {class:'arrangement-stage'}, plan, status);
 }
 
+// Compliance and feng shui status for the current design, linking to each check.
+function checkLinks() {
+  const compLabel = findingBadgeLabel('法規', complianceFindings(), 'c:');
+  const fengLabel = draft.fengOn ? findingBadgeLabel('風水', fengFindings(), 'f:') : '風水 未納入';
+  return el('div', {class:'check-links'},
+    el('a', {href:href('compliance'), class:'check-pill-link', 'aria-label':compLabel},
+      IC.shield(), el('span', {}, '法規'), el('span', {class:'chk-val'}, compLabel.replace(/^法規\s*/, ''))),
+    el('a', {href:href('feng'), class:'check-pill-link', 'aria-label':fengLabel},
+      IC.compass(), el('span', {}, '風水'), el('span', {class:'chk-val'}, fengLabel.replace(/^風水\s*/, ''))));
+}
+
 function focusedRoomEdit(space) {
   const size = referenceRoom();
   const canMove = movableRoomFurniture(roomLayout(size).layout).length > 0;
@@ -1207,6 +1224,7 @@ function focusedRoomEdit(space) {
       draft.layoutVersion++;
       draft.editMessage = '已還原家具位置。';
     }), null, 'secondary'),
+    checkLinks(),
   ], [
     el('div', {class:'focus-footer-links'}, link('查看平面', 'layout-preview', 'text-link'),
       room3DLink('看更新後的 3D', 'text-link')),
@@ -1371,11 +1389,6 @@ function editPage() {
   const changed = editedRows();
   const suggested = prefSuggestions();
   const more = [...addable, 'bed'].filter(key => !draft.changes.includes(key) && (key !== 'bed' || suggested.includes('bed')));
-  const compList = complianceFindings();
-  const fengList = fengFindings();
-  const compLabel = findingBadgeLabel('法規', compList, 'c:');
-  const fengLabel = draft.fengOn ? findingBadgeLabel('風水', fengList, 'f:') : '風水 未納入';
-
   const editor = {
     page:'edit', extraClass:'edit-panel', eyebrowText:'03 編輯你的家・客廳示意', titleText:item.label,
     body:[
@@ -1412,11 +1425,7 @@ function editPage() {
                 rerender('.edit-form input');
               }}, '復原'))))
           : el('small', {}, '還沒改過。點照片上的圓點，或從上面選。')),
-      el('div', {class:'check-links'},
-        el('a', {href:href('compliance'), class:'check-pill-link', 'aria-label':compLabel},
-          IC.shield(), el('span', {}, '法規'), el('span', {class:'chk-val'}, compLabel.replace(/^法規\s*/, ''))),
-        el('a', {href:href('feng'), class:'check-pill-link', 'aria-label':fengLabel},
-          IC.compass(), el('span', {}, '風水'), el('span', {class:'chk-val'}, fengLabel.replace(/^風水\s*/, '')))),
+      checkLinks(),
     ],
     footer:[
       link('回這個家', 'project', 'button secondary'),
@@ -2965,9 +2974,9 @@ const planOrigins = ['entry','idea','refine','impression','space','result','proj
 const planOrigin = () => planOrigins.includes(draft.planReturn) ? draft.planReturn : 'result';
 
 const unlockedFeatures = [
-  ['自己動手改', '拖拉家具，或調整空間尺寸', IC.pen],
-  ['詳細風水規劃', '查看本案空間的示意建議', IC.compass],
-  ['示意施工圖', '平面、立面與水電圖面，交付前須覆核', IC.folder],
+  ['自己動手改', '拖拉家具，或調整空間尺寸', IC.pen, 'edit'],
+  ['詳細風水規劃', '查看本案空間的示意建議', IC.compass, 'feng'],
+  ['示意施工圖', '平面、立面與水電圖面，交付前須覆核', IC.folder, 'drawings'],
 ];
 
 function focusedUnlockPage(unlocked) {
@@ -2981,9 +2990,12 @@ function focusedUnlockPage(unlocked) {
   const features = unlocked
     ? unlockedFeatures
     : [unlockedFeatures[0], unlockedFeatures[2]];
-  const list = el('ul', {class:'feature-list'}, features.map(([title, detail, icon]) =>
+  const list = el('ul', {class:'feature-list'}, features.map(([title, detail, icon, page]) =>
     el('li', {}, el('span', {class:'feature-ic' + (unlocked ? ' ink' : '')}, icon()),
-      el('span', {}, el('b', {}, title), el('small', {}, detail)), unlocked && pill('已開啟', 'red'))));
+      unlocked
+        ? el('a', {href:href(page), class:'feature-link'}, el('b', {}, title), el('small', {}, detail))
+        : el('span', {}, el('b', {}, title), el('small', {}, detail)),
+      unlocked && pill('已開啟', 'red'))));
   const close = planOrigin();
   return focusedFlow('focus-entitlements', 3, visual, [
     el('h1', {}, unlocked ? '打開了。現在可以把它變成你的。' : '喜歡的話，把它變成你的'),
