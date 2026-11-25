@@ -10,7 +10,7 @@ const call = async (env, reply) => {
   const seen = [];
   globalThis.fetch = async (url, init) => { seen.push({ url, body: JSON.parse(init.body) }); return reply(); };
   const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(text) { this.body = JSON.parse(text); } };
-  try { await handler({ method: 'POST', headers: { host: 'x' }, body: { text: '牆換暖白', room: { space: '客廳' } } }, res); }
+  try { await handler({ method: 'POST', headers: { host: 'x', origin: 'http://x' }, body: { text: '牆換暖白', room: { space: '客廳' } } }, res); }
   finally { process.env = saved; globalThis.fetch = savedFetch; }
   return { res, seen };
 };
@@ -45,7 +45,7 @@ test('messages: instructions and room brief first (the same for every sentence),
   Object.assign(process.env, { EDIT_AI_LIVE: '1', EDIT_AI_PROVIDER: 'ollama', OLLAMA_MODEL: 'qwen2.5-coder:7b', OLLAMA_FAST_MODEL: 'qwen3:1.7b' });
   const seen = [];
   globalThis.fetch = async (url, init) => { seen.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ message: { content: '{"commands":[],"explanation":"好","unknown":[]}' } }) }; };
-  const ask = async (text, extra = {}) => handler({ method: 'POST', headers: { host: 'x' }, body: { text, room: { space: '客廳', walls: { 'wall:west': '左邊' } }, ...extra } }, { setHeader() {}, end() {} });
+  const ask = async (text, extra = {}) => handler({ method: 'POST', headers: { host: 'x', origin: 'http://x' }, body: { text, room: { space: '客廳', walls: { 'wall:west': '左邊' } }, ...extra } }, { setHeader() {}, end() {} });
   try {
     await ask('左邊的牆換成灰綠色', { handled: ['左牆換成灰綠'], fast: true });
     await ask('拿掉地毯');
@@ -70,7 +70,7 @@ test('provider choice: OpenRouter by default; a paid provider without its key an
       for (const k of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'EDIT_AI_PROVIDER']) delete process.env[k];
       Object.assign(process.env, { EDIT_AI_LIVE: '1', ...(p ? { EDIT_AI_PROVIDER: p } : {}) });
       const r = res();
-      await handler({ method: 'POST', headers: { host: 'x' }, body: { text: '拿掉地毯', room: {} } }, r);
+      await handler({ method: 'POST', headers: { host: 'x', origin: 'http://x' }, body: { text: '拿掉地毯', room: {} } }, r);
       assert.deepEqual([r.statusCode, r.body.error], [503, 'nokey'], String(p));
     }
     const get = res();

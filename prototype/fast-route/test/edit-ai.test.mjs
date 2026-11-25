@@ -85,7 +85,7 @@ test('api/edit-room answers nokey without keys and never calls a model unless sw
     for (const k of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'EDIT_AI_PROVIDER', 'EDIT_AI_LIVE']) delete process.env[k];
     Object.assign(process.env, env);
     const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(text) { this.body = JSON.parse(text); } };
-    try { await handler({ method: 'POST', headers: { host: 'x' }, body }, res); } finally { process.env = saved; }
+    try { await handler({ method: 'POST', headers: { host: 'x', origin: 'http://x' }, body }, res); } finally { process.env = saved; }
     return res;
   };
   assert.deepEqual([(await call({})).statusCode, (await call({})).body.error], [503, 'nokey']);
