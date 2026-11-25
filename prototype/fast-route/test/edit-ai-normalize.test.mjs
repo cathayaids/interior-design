@@ -69,6 +69,14 @@ test('hybrid: whole sentence to the model with the rules\' reading; the model wi
   assert.equal(rulesOnly.commands[0].via, 'rule');
   await planEdits('把手換黃銅', living, { provider: 'hybrid', fast: true, fetchImpl: model({ commands: [{ op: 'material', target: 'cabinet:handle', material: '黃銅把手' }], unknown: [] }) });
   assert.equal(asked.at(-1).fast, true);
+  // A silent model (nothing, no reason) does not override the rules; an explicit refusal does.
+  const silent = await planEdits('改成日式但保留沙發', living, { provider: 'hybrid', fetchImpl: model({ commands: [], explanation: '', unknown: [] }) });
+  assert.ok(silent.commands.some((c) => c.op === 'style' && c.via === 'rule'));
+  const refuse = await planEdits('改成日式但保留沙發', living, { provider: 'hybrid', fetchImpl: model({ commands: [], explanation: '', unknown: [{ text: '改成日式但保留沙發', reason: '不確定是哪一種日式' }] }) });
+  assert.equal(refuse.commands.length, 0);
+  // Two moves of the same piece: keep the one that agrees with the rules.
+  const twice = await planEdits('單椅放到右邊角落', living, { provider: 'hybrid', fetchImpl: model({ commands: [{ op: 'move', target: 'chair', place: '右邊' }, { op: 'move', target: 'chair', dz: 50 }], unknown: [] }) });
+  assert.equal(twice.commands.filter((c) => c.target === 'chair').length, 1);
   const down = await planEdits('左邊的牆換成灰綠色', living, { provider: 'hybrid', fetchImpl: async () => ({ ok: false, status: 504, json: async () => ({ error: 'timeout' }) }) });
   assert.equal(down.fallback, 'timeout');
   assert.equal(down.commands[0].via, 'rule', 'the rules answer when the model cannot');

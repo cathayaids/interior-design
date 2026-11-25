@@ -429,6 +429,9 @@ export async function planEdits(text, room, { provider = 'mock', fetchImpl = glo
     const got = await askModel(text, room, fetchImpl, endpoint, { ...(handled.length ? { handled } : {}), ...(fast ? { fast: true } : {}) });
     if (got.error) return ruleOnly({ fallback: got.error });
     const n = normalizeModelPlan(got.body, room, text);
+    // No edits, no candidates and no reason of its own: the model did not answer, it did not disagree. Keep the rules.
+    const silent = !n.commands.length && !n.choices.length && !(Array.isArray(got.body.unknown) && got.body.unknown.some((u) => u?.text));
+    if (hybrid && silent && rules.commands.length) return ruleOnly({ provider: 'hybrid', model: got.model, explanation: '模型沒有給出修改，沿用規則的理解。' + rules.explanation });
     if (!hybrid) return { commands: tag(n.commands, 'model'), unknown: n.unknown, choices: n.choices, conflicts: [], explanation: n.explanation, provider: 'live', model: got.model };
     // The model is unsure between candidates and the rules chose one of them: take the rules' choice.
     const choices = [], picked = [];
@@ -437,8 +440,17 @@ export async function planEdits(text, room, { provider = 'mock', fetchImpl = glo
       if (hit) picked.push(hit); else choices.push(choice);
     }
     const fromRules = [...picked, ...(picked.length ? rules.commands.filter((r) => !picked.includes(r) && r.op === 'material' && r.target === 'sofa' && picked.some((p) => p.op === 'style')) : [])];
-    const commands = [...tag(fromRules.map(strip), 'rule'),
+    const merged = [...tag(fromRules.map(strip), 'rule'),
       ...n.commands.map((c) => ({ ...c, via: rules.commands.some((r) => sameEdit(strip(r), c)) ? 'both' : 'model' }))];
+    // One move / turn / material per piece: when the model repeats a piece, keep the version that agrees with the rules.
+    const exact = (c) => rules.commands.some((r) => JSON.stringify(strip(r)) === JSON.stringify((({ via, ...x }) => x)(c)));
+    const commands = merged.filter((c, i) => {
+      if (!['move', 'rotate', 'material', 'swap'].includes(c.op)) return true;
+      const same = merged.filter((d) => d.op === c.op && d.target === c.target);
+      if (same.length < 2) return true;
+      const keep = same.find(exact) ?? same[0];
+      return keep === c;
+    });
     const conflicts = rules.commands.filter((r) => !commands.some((c) => sameEdit(strip(r), c))).map((r) => describe(strip(r), room));
     const why = deferred ? '這句有規則不擅長的說法，整句交給模型。' : '有規則聽不懂的部分，整句交給模型。';
     return { commands, unknown: n.unknown, choices, conflicts, explanation: why + n.explanation, provider: 'hybrid', model: got.model };
