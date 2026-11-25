@@ -7,10 +7,10 @@ name: site
 #   deploy     Vercel's Git integration builds main (production) and every pull request (preview); see vercel.json
 on:
   pull_request:
-    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "package*.json", "vercel.json", ".github/workflows/site.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
   push:
     branches: [main]
-    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "package*.json", "vercel.json", ".github/workflows/site.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
   workflow_dispatch:
 
 permissions:
@@ -38,6 +38,30 @@ jobs:
           sleep 1
           node prototype/fast-route/e2e/flow.e2e.mjs http://127.0.0.1:5173/fast-route/
           node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/
+
+  server:
+    # Backend integration tests against a throwaway Postgres 17 (same image as docker-compose.yml).
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: interior
+          POSTGRES_PASSWORD: interior-local-only
+          POSTGRES_DB: interior_dev
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U interior -d interior_dev" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Server tests (migrations, room SQL); fails if they were skipped for lack of a database
+        run: |
+          npm run -s test:server 2>&1 | tee server-tests.log
+          grep -Eq '^ℹ pass [1-9]' server-tests.log && grep -Eq '^ℹ fail 0$' server-tests.log
 
   automerge:
     # Only branches in this repository named claude/* (never forks), and only after the tests above pass.

@@ -1,0 +1,22 @@
+# Local Postgres for the backend (development and tests only; production uses Neon).
+#   docker compose up -d db
+#   node scripts/db-test-reset.mjs        # fresh test database with every migration applied
+# Listens on 127.0.0.1:55432 so it never collides with a Postgres already on 5432.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: interior
+      POSTGRES_PASSWORD: interior-local-only
+      POSTGRES_DB: interior_dev
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - interior-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U interior -d interior_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  interior-db:

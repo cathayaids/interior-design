@@ -4,9 +4,17 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
-    "openai": "^7.56.0"
+    "@vercel/functions": "^3.11.3",
+    "openai": "^7.56.0",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "esbuild": "0.25.12"
+  },
+  "scripts": {
+    "db:up": "docker compose up -d db",
+    "db:migrate": "node scripts/db-migrate.mjs",
+    "db:test-reset": "node scripts/db-test-reset.mjs",
+    "test:server": "node --test test/server/*.test.mjs"
   }
 }
