@@ -71,3 +71,11 @@ test('沒有標角色的掃描模型：換色的是三角形最多的那個材�
   const big = new T.Mesh(new T.SphereGeometry(1, 32, 16), a), small = new T.Mesh(new T.BoxGeometry(), b);
   assert.deepEqual(paintableMeshes([small, big]), [big]);
 });
+
+test('材質路徑：可以給材質 id，也可以給完整的資料夾網址', () => {
+  const room = living(), painter = createPainter({ textures: '/studio/textures/', loader: fakeLoader });
+  painter.set(room, { floor: { n: 'a', tex: 'oak_wood_planks' }, 'wall:north': { n: 'b', tex: 'https://site.example/library/textures/clay_plaster' } });
+  assert.equal(painter.meshesFor(room, 'floor')[0].material.map.userData.url, '/studio/textures/oak_wood_planks/diff.webp');
+  assert.equal(painter.meshesFor(room, 'wall:north')[0].material.normalMap.userData.url, 'https://site.example/library/textures/clay_plaster/nor.webp');
+  room.dispose(); painter.dispose();
+});

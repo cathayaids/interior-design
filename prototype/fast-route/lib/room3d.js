@@ -135,7 +135,8 @@ const samePose = (a, b) => Math.abs(a.x - b.x) < 1e-4 && Math.abs(a.z - b.z) < 1
 export function diffPieces(builtGeometry, built, next) {
   const out = { rebuild: false, moved: [], hidden: [], shown: [] };
   if (shellOf(builtGeometry) !== shellOf(next)) return { ...out, rebuild: true };
-  const after = pieceItems(next);
+  // a piece the homeowner hid (room list) is treated like one taken out: still built, just not shown
+  const after = Object.fromEntries(Object.entries(pieceItems(next)).filter(([, it]) => !it.hidden));
   for (const [key, it] of Object.entries(after)) {
     const was = built[key];
     if (!was || shapeOf(was) !== shapeOf(it)) return { ...out, rebuild: true };
@@ -252,12 +253,13 @@ function createEditor(ctx) {
   const surfaceMeshes = (target) => surfaces().all.filter((m) => m.userData.surface === target && visibleInRoom(m));
   const visibleInRoom = (o) => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
   const pickable = (k) => {
-    if (isSurface(k)) return surfaceMeshes(k).length > 0;
+    if (isSurface(k)) return true;   // also the ones the cut-away hides (wall:south): the page can select them from its list
     const it = items()[k], p = pivotOf(k); return Boolean(it && p?.visible && !it.hanging && !it.wall);
   };
   const isPiece = (k) => Boolean(k && !isSurface(k) && items()[k]);
   const infoOf = (k) => piecesFor(geo().space ?? '客廳')[String(k).split(':')[0]] ?? pieceInfo(k);
-  const movable = (k) => { const i = infoOf(k); return Boolean(i?.movable && !i.fixed); };
+  // locked pieces keep still: no drag, no ring, no 90° button (the validator refuses their commands too)
+  const movable = (k) => { const i = infoOf(k); return Boolean(i?.movable && !i.fixed && !items()[k]?.locked); };
   const check = (cmd) => {
     if (!validate) return { ok: true, reason: '', warnings: [] };
     try { return validate(cmd) ?? { ok: false, reason: '', warnings: [] }; } catch (error) { return { ok: false, reason: String(error?.message ?? error), warnings: [] }; }
@@ -600,6 +602,7 @@ function createEditor(ctx) {
   };
   const onContext = (event) => {
     event.preventDefault();
+    ctx.clearMaterialPreview?.();
     if (drag || rot) return;
     const hit = pick(event);
     if (hit?.menuTarget) openMenu(hit.menuTarget, { x: event.clientX, y: event.clientY });
@@ -612,6 +615,7 @@ function createEditor(ctx) {
     if (!event.isPrimary) { if (drag) endDrag(false); if (rot) endRing(false); cancelPress(); return; }   // a second finger turns the view
     if (event.pointerType === 'mouse' && event.button !== 0) return;   // the right button opens the menu (contextmenu)
     canvas.focus({ preventScroll: true });
+    ctx.clearMaterialPreview?.();      // a click outside an open menu never leaves its preview behind
     const hit = pick(event);
     if (hit?.pin) { stop(event); tell(onPinClick, hit.pin); return; }
     if (hit?.handle) { stop(event); rotateSelected(); return; }
@@ -690,6 +694,7 @@ function createEditor(ctx) {
     }
     if (event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key === 'Escape') {
+      ctx.clearMaterialPreview?.();
       if (rot) endRing(false); else if (drag) endDrag(false); else if (selected) setSelected(null, true); else return;
       event.preventDefault();
       return;
@@ -811,6 +816,7 @@ function createEditor(ctx) {
 
   return {
     select(k) { setSelected(k, false); return selected; },
+    openMenu,
     selected: () => selected,
     hovered: () => hovered,
     preview,
@@ -1236,6 +1242,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
           });
           child.removeFromParent();
         }
+        if (it.tint) for (const m of copy.userData.tint) m.color.set(it.tint);   // the colour picked in the library
         pivot.add(copy);
         pivot.userData.libraryModel = it.model;
         painter.set(room, painter.applied());
@@ -1255,6 +1262,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     room = basic ? basicRoom(look,size) : buildScene(look, { assets, size, geometry: geometryNow, closed:walking, softDaylight:walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
       quietOak:Boolean(experience && look.name === '靜謐橡木' && size.space === '客廳') });
     builtItems = pieceItems(geometryNow);
+    for (const it of Object.values(builtItems)) if (it.hidden) { const p = room.pieces?.get(it.key); if (p) p.visible = false; }
     rebuilds += 1;
     editor?.rebuilt();
     if (room.pieces) { painter.rebuilt(room); hydrate(); }
@@ -1324,8 +1332,9 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
 
   if (editable) {
     editor = createEditor({ canvas, camera, controls, scheduler, renderer, options: experience, container, locate: (t) => locateOnScreen(t),
+      clearMaterialPreview: () => { if (Object.keys(painter.previewing()).length) painter.clearPreview(room); },
       room: () => room, geometry: () => geometryNow, builtItems: () => builtItems,
-      items: () => Object.fromEntries(Object.entries(builtItems).filter(([, it]) => !it.hidden)) });
+      items: () => Object.fromEntries(Object.entries(builtItems).filter(([, it]) => !it.hidden)) });   // taken out or hidden
   }
   /** Bring the scene to `next` (a roomLayout result, or a roomLayout argument) without rebuilding when it can. */
   const setLayout = (next) => {
@@ -1349,12 +1358,20 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       room.pieces.get(key).visible = false;
       builtItems[key] = { ...builtItems[key], hidden: true };
     }
+    // flags that change nothing on screen by themselves (locked) still change what the pointer may do
+    let flags = false;
+    for (const [key, it] of Object.entries(after)) {
+      const was = builtItems[key];
+      if (!was || was.hidden || Boolean(was.locked) === Boolean(it.locked)) continue;
+      builtItems[key] = { ...was, locked: it.locked };
+      flags = true;
+    }
     if (change.moved.length || change.shown.length || change.hidden.length) {
       renderer.shadowMap.needsUpdate = true;
       editor?.moved();
       syncMinimap();
       scheduler.request();
-    }
+    } else if (flags) { editor?.moved(); scheduler.request(); }
     return { rebuilt: false, ...change };
   };
 
@@ -1446,10 +1463,13 @@ function locateOnScreen(target) {
     /** The finishes the room keeps: {target: spec}; targets left out go back to how the look builds them. */
     setMaterials(map) { painter.set(room, map); },
     setPins(findings) { editor?.setPins(findings); },
+    /** Select a piece or surface and open its menu at client point `at` (e.g. from the room list); fires onContextMenu. */
+    openMenu(target, at) { editor?.openMenu(target, at ?? locateOnScreen(target) ?? { x: 0, y: 0 }); },
     /** Draw the room's plan into `canvas` (the page places it); a tap looks at that spot, or calls onPick({x, z}). */
     attachMinimap(canvasEl, { onPick } = {}) {
       minimap?.dispose();
-      minimap = createMinimap(canvasEl, { onPick: onPick ?? ((at) => api.lookAt(at.x, at.z)) });
+      // a tap next to a wall opens that wall's menu (wall:south is cut away in 3D); elsewhere the view swings over
+      minimap = createMinimap(canvasEl, { onPick: onPick ?? ((at) => (at.wall ? api.openMenu(at.wall, { x: at.clientX, y: at.clientY }) : api.lookAt(at.x, at.z))) });
       syncMinimap();
       return minimap;
     },

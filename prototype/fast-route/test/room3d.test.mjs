@@ -135,3 +135,11 @@ test('setLayout 比對：只轉 15° 也算「移動」，就地轉，不重建'
   assert.deepEqual(change.moved, ['chair']);
   assert.equal(diffPieces(geometry, turned, geometry).moved.length, 0);
 });
+
+test('setLayout 比對：「隱藏」的家具（房間清單）當成拿掉，不重建；取消隱藏就顯示', () => {
+  const before = living();
+  const hiddenGeo = { ...before, layout: { ...before.layout, plant: { ...before.layout.plant, hidden: true } } };
+  assert.deepEqual(diffPieces(before, built(before), hiddenGeo), { rebuild: false, moved: [], hidden: ['plant'], shown: [] });
+  const builtHidden = { ...built(before), plant: { ...built(before).plant, hidden: true } };
+  assert.deepEqual(diffPieces(hiddenGeo, builtHidden, before).shown, ['plant']);
+});

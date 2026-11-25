@@ -20,3 +20,13 @@ test('小地圖：90° 的家具畫成對調後的外框；45° 畫成斜的', (
   const tilted = footprintCorners({ x: 0, z: 0, sx: 1, sz: 1, turn: Math.PI / 4 });
   assert.ok(tilted.some(([x, z]) => Math.abs(x) < 1e-9 && Math.abs(Math.abs(z) - Math.SQRT1_2) < 1e-9));
 });
+
+test('小地圖：點在牆線旁邊就是那面牆（切面看不到的 wall:south 也點得到），房間中間不是牆', async () => {
+  const { wallAt } = await import('../lib/minimap.js');
+  const room = { w: 5, d: 4 }, f = planFrame(room, 220, 180, 10);
+  assert.equal(wallAt(f, room, 110, 170), 'wall:south');
+  assert.equal(wallAt(f, room, 110, 12), 'wall:north');
+  assert.equal(wallAt(f, room, 12, 90), 'wall:west');
+  assert.equal(wallAt(f, room, 208, 90), 'wall:east');
+  assert.equal(wallAt(f, room, 110, 90), null);
+});
