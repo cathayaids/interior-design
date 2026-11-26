@@ -412,9 +412,11 @@ export function findFreeSpot(room, sx, sz) {
 
 /**
  * Check one command against the room. Never throws for bad input; explains instead.
+ * `pre` is internal (dragValidator): an optional {aisle(geometry)} that stands in for aisleWidth with the
+ * same openKitchen; everything else runs unchanged.
  * @returns {{ok:boolean, reason:string, warnings:string[], aisle?:number, clamped?:{x:number,z:number}}}
  */
-export function validate(room, cmd) {
+export function validate(room, cmd, pre = null) {
   const no = (reason) => ({ ok: false, reason, warnings: [] });
   if (!cmd || !OPS.includes(cmd.op)) return no('看不懂這個修改。');
   const space = room.space ?? '客廳';
@@ -465,7 +467,7 @@ export function validate(room, cmd) {
     if (bed) {
       const now = bedWidth(room, st);
       if (now != null && Math.abs(now - bed.width) < 0.01) return no(`床已經是 ${cm(bed.width)} 公分寬。`);
-      const verdict = validate(room, { op: 'swap', target: 'bed', variant: bed.variant });
+      const verdict = validate(room, { op: 'swap', target: 'bed', variant: bed.variant }, pre);
       return verdict.ok ? verdict : { ...verdict, reason: verdict.reason.replace(/^這個位置/, `${cm(bed.width)} 公分寬的床`) };
     }
     const lo = spec.min - 1e-6, hi = spec.max + 1e-6;
@@ -528,12 +530,39 @@ export function validate(room, cmd) {
     const blocking = (g) => group(g).reduce((sum, m) => sum + overlap(m, door), 0);
     if (blocking(after) > blocking(before) + 1e-4) return no('這個位置會擋到門口。');
   }
-  const aisleBefore = aisleWidth(before, room.openKitchen), aisleAfter = aisleWidth(after, room.openKitchen);
+  const aisleOf = pre?.aisle ?? ((g) => aisleWidth(g, room.openKitchen));
+  const aisleBefore = aisleOf(before), aisleAfter = aisleOf(after);
   if (aisleAfter < AISLE.min && aisleAfter < aisleBefore) {
     return { ok: false, reason: `放不下：走道不足（只剩 ${cm(aisleAfter)} 公分，至少需要 60 公分才能通行）。`, warnings, aisle: aisleAfter };
   }
   if (aisleAfter < AISLE.comfy && aisleAfter < aisleBefore) warnings.push(`走道只剩 ${cm(aisleAfter)} 公分，會有點擠。`);
   return { ok: true, reason: '', warnings, aisle: aisleAfter, ...(clamped ? { clamped } : {}) };
+}
+
+/**
+ * Validator for drag previews. Same verdicts as validate(), but it remembers the walkway width of every layout it
+ * has already measured — the unchanged starting room, and each distinct snapped candidate — and the verdict of each
+ * candidate command, so hovering the same spots again skips the grid walk. The widths are keyed by everything
+ * aisleWidth reads (room size, openKitchen, every solid piece), so a hit is exact, never approximate.
+ * Only sound while `room` and its edits stay as they were: make one per drag and replace it whenever the room, its
+ * pieces or the layout change. Releasing the piece must go through plain validate(), not through this.
+ */
+export function dragValidator(room) {
+  const aisles = new Map(), verdicts = new Map();
+  const sig = (g) => JSON.stringify([g.room.w, g.room.d, room.openKitchen === true,
+    solidPieces(g).map((s) => [s.key, s.group, s.x, s.z, s.sx, s.sz, s.turn ?? 0])]);
+  const aisle = (g) => {
+    const k = sig(g);
+    let width = aisles.get(k);
+    if (width === undefined) { width = aisleWidth(g, room.openKitchen); aisles.set(k, width); }
+    return width;
+  };
+  return (cmd) => {
+    const k = JSON.stringify(cmd);
+    let verdict = verdicts.get(k);
+    if (verdict === undefined) { verdict = validate(room, cmd, { aisle }); verdicts.set(k, verdict); }
+    return verdict;
+  };
 }
 
 const PART_NAMES = { sofa: '沙發', rug: '地毯', curtain: '窗簾', lamp: '燈具', wall: '牆面', floor: '地板', ceiling: '天花板', cabinet: '系統櫃' };

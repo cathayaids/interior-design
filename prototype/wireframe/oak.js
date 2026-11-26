@@ -7,8 +7,8 @@ import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { LIMITS, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
-import { aisleWidth, apply as applyEdit, describe as describeEdit, editableItems, emptyRoomState, findFreeSpot, findPiece,
-  nameOf, normalizeRoomState, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
+import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState, findFreeSpot,
+  findPiece, nameOf, normalizeRoomState, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
 import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/furniture-catalog.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
@@ -1561,6 +1561,7 @@ function editModelStage(room, look) {
       own.api = mountRoom3D(container, look, 'A', room, fallBack, draft.zoomIndex, {
         mode:'orbit', editable:true,
         validate:cmd => validateEdit(editScene?.room ?? room, cmd),
+        dragValidate:() => dragValidator(editScene?.room ?? room),
         onCommand:cmd => {
           seen();
           const result = runCommand(cmd);

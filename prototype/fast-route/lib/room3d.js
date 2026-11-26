@@ -228,7 +228,7 @@ function handleTexture() {
  */
 function createEditor(ctx) {
   const { canvas, camera, controls, scheduler, renderer } = ctx;
-  const { onCommand, validate, onSelect, onReject, onContextMenu, onPinClick } = ctx.options;
+  const { onCommand, validate, dragValidate, onSelect, onReject, onContextMenu, onPinClick } = ctx.options;
   const ghosts = new T.Scene(), marks = new T.Scene();
   const ghostRoot = new T.Group(), markRoot = new T.Group();
   ghosts.add(new T.HemisphereLight('#ffffff', '#8c8378', 2.2), ghostRoot);
@@ -299,9 +299,9 @@ function createEditor(ctx) {
   const infoOf = (k) => piecesFor(geo().space ?? '客廳')[String(k).split(':')[0]] ?? pieceInfo(k);
   // locked pieces keep still: no drag, no ring, no 90° button (the validator refuses their commands too)
   const movable = (k) => { const i = infoOf(k); return Boolean(i?.movable && !i.fixed && !items()[k]?.locked); };
-  const check = (cmd) => {
-    if (!validate) return { ok: true, reason: '', warnings: [] };
-    try { return validate(cmd) ?? { ok: false, reason: '', warnings: [] }; } catch (error) { return { ok: false, reason: String(error?.message ?? error), warnings: [] }; }
+  const check = (cmd, via = validate) => {
+    if (!via) return { ok: true, reason: '', warnings: [] };
+    try { return via(cmd) ?? { ok: false, reason: '', warnings: [] }; } catch (error) { return { ok: false, reason: String(error?.message ?? error), warnings: [] }; }
   };
   const stop = (event) => { event.stopImmediatePropagation(); event.preventDefault(); };
   // The page usually re-renders inside these callbacks and may detach and re-attach the stage, which drops keyboard
@@ -573,15 +573,16 @@ function createEditor(ctx) {
     const it = items()[k];
     const y = T.MathUtils.clamp(point?.y ?? 0.4, 0, 1.2);
     const p = point ?? floorAt(event, y) ?? new T.Vector3(it.x, y, it.z);
-    drag = { key: k, pointerId: event.pointerId, x0: event.clientX, y0: event.clientY, active: false, y, offset: { x: p.x - it.x, z: p.z - it.z }, want: null, queued: false };
+    drag = { key: k, pointerId: event.pointerId, x0: event.clientX, y0: event.clientY, active: false, y, offset: { x: p.x - it.x, z: p.z - it.z }, want: null, queued: false,
+      preview: dragValidate?.() ?? null };   // caching validator for this drag's previews; the drop re-validates in full
     try { canvas.setPointerCapture(event.pointerId); } catch { /* already captured by the view controls */ }
   };
-  const evaluate = (d) => {
+  const evaluate = (d, fresh = false) => {
     const it = items()[d.key];
     if (!it || !d.want) return null;
     const at = ctx.shape?.() ? snapToShape(d.want, it, ctx.shape()) : snapToWalls(d.want, it, geo().room);
     const cmd = { op: 'move', target: d.key, x: at.x, z: at.z };
-    return { cmd, result: check(cmd), at };
+    return { cmd, result: check(cmd, fresh ? validate : d.preview ?? validate), at };
   };
   const paintDrag = () => {
     drag.queued = false;
@@ -613,7 +614,7 @@ function createEditor(ctx) {
     clearSlot('drag');
     if (d.active) {
       scheduler.end();
-      const e = commit && evaluate(d);
+      const e = commit && evaluate(d, true);   // the drop always runs the full validation, never the preview cache
       const it = items()[d.key];
       if (e && it && Math.hypot(e.at.x - it.x, e.at.z - it.z) >= 0.005) send(e.cmd);
     }
@@ -969,6 +970,7 @@ function createEditor(ctx) {
     /** Pieces moved or were taken out: follow them. */
     moved() {
       if (drag && !pickable(drag.key)) endDrag(false);
+      if (drag) drag.preview = dragValidate?.() ?? null;   // the layout changed under the drag: start a fresh cache
       if (rot && !pickable(rot.key)) endRing(false);
       const before = selected;
       refreshSelection();
@@ -1037,7 +1039,8 @@ const loadHDRI = () => (hdri ??= new EXRLoader().loadAsync(new URL('../assets/en
  * @param {{w:number, d:number, h:number}} size room size in metres
  * @param {object|null} experience focus-view options: {mode:'orbit'|'walk', time, lightsOn, onPose}. In orbit mode the
  *   furniture can be edited with {editable:true, onCommand(cmd, result), validate(cmd) → {ok, reason, warnings, clamped?},
- *   onSelect?(key|null), onReject?(cmd, result)}. The view never changes the room itself: it sends EditCommands and
+ *   dragValidate?() → (cmd) → verdict (a caching validator made at drag start and used only for drag previews; the
+ *   drop still goes through validate), onSelect?(key|null), onReject?(cmd, result)}. The view never changes the room itself: it sends EditCommands and
  *   waits for setLayout(geometry) with the result.
  * @returns {{setView:(v:'A'|'B'|'C')=>void, update:(look:object, size:object)=>void, dispose:()=>void, stats:()=>object}}
  *   update 換一個設計或尺寸：同一個 canvas、同一個 renderer，只重建場景並把鏡頭移到新的大小（舞台全程不重掛）
