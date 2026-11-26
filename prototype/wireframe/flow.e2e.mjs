@@ -1396,7 +1396,6 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await menu.getByRole('menuitemradio', {name:'清水模'}).click();
     }
     await main.locator('.edit-message').filter({hasText:/牆換成清水模|左牆換成清水模/}).waitFor();
-    // 修改後的提示在 3D 底部，不蓋住上方工具列：提示出現時，復原按鈕可以點
     if (!mobile) {
       await main.locator('.edit-toast').waitFor();
       await main.getByRole('button', {name:'復原上一步', exact:true}).click({trial:true});
@@ -1475,8 +1474,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const at = await page.evaluate(() => window.roomEditor3D.locate('chair'));
       await tap(at.x, at.y);
     };
-    // The undo toast of the previous edit sits over the 3D view for up to 6 s; on a phone it covers the pieces.
-    await main.locator('.edit-toast').waitFor({state:'detached'});
+    // AD-043: the toast is click-through now, so no waiting for it to go away.
     // Start from nothing selected: the editor may open with a piece already picked.
     await empty();
     await page.waitForFunction(() => window.roomEditor3D.selected() === null);
@@ -1484,12 +1482,35 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await chair();
     await tools.waitFor();
     assert.equal(await tools.getAttribute('aria-label'), '選中物件的工具：單椅');
+    // AD-043: spawn a fresh toast (轉 90°), then deselect and pick the chair again while it is still up.
+    await tools.getByRole('button', {name:'轉 90°', exact:true}).click();
+    const toast = main.locator('.edit-toast');
+    const message = toast.locator('span');
+    await message.waitFor();
+    await message.scrollIntoViewIfNeeded();
+    const through = await message.evaluate(node => {
+      const {x, y, width, height} = node.getBoundingClientRect();
+      const target = document.elementFromPoint(x + width / 2, y + height / 2);
+      return target !== null && target.closest('.edit-toast') === null;
+    });
+    assert.ok(through, 'The toast text must let pointer events reach the surface below');
     await empty();
     await page.waitForFunction(() => window.roomEditor3D.selected() === null);
     await tools.waitFor({state:'hidden'});
     await chair();
     await tools.waitFor();
-    assert.equal(await tools.getAttribute('aria-label'), '選中物件的工具：單椅', '取消選取後再點同一件，工具列要回來');
+    assert.equal(await tools.getAttribute('aria-label'), '選中物件的工具：單椅', '提示還在時取消選取、再點同一件，工具列要回來');
+    assert.ok(await message.isVisible(), 'The toast must still be visible after reselecting');
+
+    await askBox();
+    const toastBox = await toast.boundingBox();
+    const aiBox = await main.locator('.ai-dock-panel').boundingBox();
+    assert.ok(toastBox && aiBox && toastBox.y + toastBox.height <= aiBox.y,
+      'The edit toast must stay above the AI panel');
+    if (shots) await snap('AD-043 AI 面板與修改提示同時出現');
+    await toast.getByRole('button', {name:'復原這一步', exact:true}).click();
+    await main.locator('.edit-message').filter({hasText:/已復原/}).waitFor();
+    await button('重做').click();
   });
 
   await step('AI 面板：取消和配置變更都會丟棄舊提議', async () => {
