@@ -1693,8 +1693,20 @@ async function askAi(text, space = activeSpace()) {
   } catch {
     const after = outcome();
     if (after !== 'ok') return after;
+    // The model path failed: parse with the local rules so "basic understanding" is real, not just a label.
+    let fallbackItems = [], fallbackUnknown = [];
+    try {
+      const basic = await planEdits(text, room, {provider:'mock'});
+      const toItem = ({via, said, ...cmd}) => {
+        const verdict = validateEdit(room, cmd);
+        return {cmd, via:'rule', label:describeEdit(cmd, room), ok:verdict.ok, reason:verdict.reason, warnings:verdict.warnings, pick:verdict.ok};
+      };
+      fallbackItems = basic.commands.map(toItem);
+      fallbackUnknown = basic.unknown ?? [];
+    } catch { /* rules unavailable too: keep the empty plan */ }
+    if (outcome() !== 'ok') return 'superseded';
     state.aiPlan = {text, project, space:spaceIndex, version, explanation:'AI 暫時沒回應，只用基本方式理解你的話',
-      unknown:[], provider:'mock', fallback:'service-unavailable', model:null, conflicts:[], choiceNotes:[], items:[]};
+      unknown:fallbackUnknown, provider:'mock', fallback:'service-unavailable', model:null, conflicts:[], choiceNotes:[], items:fallbackItems};
     return 'ok';
   } finally {
     if (activeAiRequest === request) cancelAiRequest();
@@ -1798,7 +1810,7 @@ function aiPanel() {
   const cmdPriceDelta = cmd => {
     if (!cmd || cmd.op === 'move' || cmd.op === 'rotate') return null;
     if (cmd.op === 'remove') { const cut = pieces[cmd.target]?.cut; return cut ? '－' + price([Math.min(...cut), Math.max(...cut)]) : null; }
-    if (cmd.op === 'add') { const a = ADDABLE[cmd.item]; return a ? '＋' + price([a.cost, a.cost + (a.delta ?? 0)]) : '＋示意'; }
+    if (cmd.op === 'add') { const a = ADDABLE[cmd.item]; return a?.delta ? '＋' + price(a.delta) : '＋示意'; }
     if (cmd.op === 'swap') { const v = pieces[cmd.target]?.variants?.[cmd.variant]; return v?.delta ? (v.delta[0] >= 0 ? '＋' : '') + price(v.delta.map(Math.abs)) : null; }
     if (cmd.op === 'style' || cmd.op === 'material' || cmd.op === 'finish') return '依材質重算';
     return null;
@@ -1878,6 +1890,23 @@ function aiPanel() {
         }, null, 'pill-btn ai-shortcut'));
     })),
     el('small', {class:'ai-can-do'}, '目前聽得懂：移動、旋轉、換款、換材質或顏色、拿掉、加一樣東西、換風格。'));
+  // U4: projected quote range for the picked items (numeric deltas only; material swaps are re-estimated on apply)
+  const numericDelta = cmd => {
+    if (!cmd) return null;
+    if (cmd.op === 'move' || cmd.op === 'rotate') return [0, 0];
+    if (cmd.op === 'add') return ADDABLE[cmd.item]?.delta ?? [0, 0];
+    if (cmd.op === 'remove') { const cut = pieces[cmd.target]?.cut; return cut ? [-Math.max(...cut), -Math.min(...cut)] : [0, 0]; }
+    if (cmd.op === 'swap') return pieces[cmd.target]?.variants?.[cmd.variant]?.delta ?? [0, 0];
+    return null;   // style / material: not summable here
+  };
+  const pickedItems = plan.items.filter(entry => entry.pick && entry.ok);
+  const pickedDeltas = pickedItems.map(entry => numericDelta(entry.cmd));
+  const baseQuote = sumCosts(currentCosts());
+  const projected = pickedDeltas.reduce((total, delta) => delta ? [total[0] + delta[0], total[1] + delta[1]] : total, [...baseQuote]);
+  const hasMaterialChange = pickedItems.some(entry => ['style', 'material', 'finish'].includes(entry.cmd?.op));
+  const round1 = value => Math.round(value * 10) / 10;
+  const quoteLine = pickCount > 0 && el('small', {class:'ai-quote-line'},
+    '勾選後報價約 ' + price([round1(projected[0]), round1(projected[1])]) + '・示意' + (hasMaterialChange ? '（材質改變另計）' : ''));
   // U2: apply button shows dynamic count; with nothing to apply there is no apply button at all (AD-032)
   const applyLabel = `套用 ${pickCount} 項`;
   const preview = el('div', {class:'ai-preview', role:'group', 'aria-label':'AI 提議的修改'},
@@ -1890,6 +1919,7 @@ function aiPanel() {
     plan.conflicts?.length > 0 && el('div', {class:'ai-conflicts', role:'note'}, el('small', {}, '規則原本理解為：' + plan.conflicts.join('、') + '；和模型不同，已改用模型的理解。')),
     plan.choiceNotes?.length > 0 && el('div', {class:'ai-choices'}, plan.choiceNotes.map(note => el('small', {}, note))),
     unknownSection,
+    quoteLine,
     actions(
       button('不要了', () => { draft.aiPlan = null; draft.aiText = ''; render(false); screen.querySelector('.edit-form input')?.focus({preventScroll:true}); }, null, 'secondary'),
       okCount > 0 && el('button', {type:'button', class:'primary', ...(pickCount === 0 ? {disabled:''} : {}), onclick:() => {
@@ -2748,7 +2778,7 @@ function aiDock(style, inline = false) {
   return el('div', {class:'ai-dock open' + (inline ? ' inline' : '')}, toggle,
     el('div', {class:'ai-dock-panel'}, aiPanel(),
       !draft.aiPlan && !draft.aiLoading && el('div', {class:'ai-hints'},
-        el('small', {}, selectedItem ? `選中「${selectedItem}」，可以這樣說：` : `可以這樣說（目前風格：${style}）`),
+        el('small', {}, itemHints.length > 0 ? `選中「${selectedItem}」，可以這樣說：` : `可以這樣說（目前風格：${style}）`),
         hints.map(text => button(text, async () => {
           const outcome = await askAi(text);
           if (outcome === 'superseded') return;

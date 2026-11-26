@@ -2349,6 +2349,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .ai-unknown-item{margin-bottom:8px}
 .ai-unknown-suggestions{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;align-items:center}
 .ai-unknown-suggestions small{color:var(--muted)}
+.ai-quote-line{display:block;padding:6px 0 0;border-top:1px dashed var(--line);color:var(--ink);font-weight:600}
 .ai-unknown ul{padding-left:18px;list-style:disc}
 .edit-history{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .edit-history button{min-height:44px}
