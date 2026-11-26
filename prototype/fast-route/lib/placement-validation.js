@@ -128,18 +128,37 @@ function checkRoom(piece, geometry, { assess, add }) {
   });
 }
 
-function clearanceAreas(piece) {
+function clearanceRules(piece, direction) {
   const category = piece.category?.publication === 'frozen' ? piece.category : null;
-  return Object.entries(DIRECTIONS).flatMap(([direction, [index, sign]]) => {
-    const rule = resolvePlacementClearance(piece.item, piece.variant, category, direction);
-    if (!rule || !piece.box || !piece.band) return [];
-    const depth = rule.addDepth ? piece.mechanism?.[rule.addDepth] : 0;
-    if (!Number.isSafeInteger(depth) || depth < 0) return [];
-    const total = (rule.cm + depth) / 100;
-    const data = combineData(piece.data, dataOf(rule.source));
-    const box = total > EPSILON ? translatedBox(piece.box, index, sign, total) : null;
-    return [{ direction, index, sign, box, piece, rule, total, data }];
-  });
+  const rule = resolvePlacementClearance(piece.item, piece.variant, category, direction);
+  if (!rule) return [];
+  return rule.comfortCm === undefined ? [rule] : [
+    rule, { ...rule, cm: rule.comfortCm, kind: 'comfort', shareable: true },
+  ];
+}
+
+function clearanceAreas(piece, assess) {
+  const areas = [];
+  let hasRules = false;
+  for (const [direction, [index, sign]] of Object.entries(DIRECTIONS)) {
+    for (const rule of clearanceRules(piece, direction)) {
+      hasRules = true;
+      const ruleId = `placement.${rule.kind}`;
+      if (!piece.box || !piece.band) {
+        assess(ruleId, [piece.id], 'unverified', direction);
+        continue;
+      }
+      const total = rule.cm / 100;
+      const data = combineData(piece.data, dataOf(rule.source));
+      assess(ruleId, [piece.id], data, direction);
+      if (total > EPSILON) areas.push({ direction, index, sign, piece, rule, total, data,
+        box: translatedBox(piece.box, index, sign, total) });
+    }
+  }
+  if (!hasRules) {
+    assess('placement.access', [piece.id], 'unverified');
+  }
+  return areas;
 }
 
 function addClearanceFinding(area, id, data, deficit, add, penetration = deficit) {
@@ -150,24 +169,10 @@ function addClearanceFinding(area, id, data, deficit, add, penetration = deficit
 }
 
 function checkClearances(pieces, geometry, { add, assess }) {
-  const allAreas = pieces.flatMap((piece) => {
-    const areas = clearanceAreas(piece);
-    if (!areas.length) assess('placement.access', [piece.id], 'unverified');
-    // If published data needs an unknown door/drawer dimension, expose the missing direction.
-    for (const direction of Object.keys(DIRECTIONS)) {
-      const rule = resolvePlacementClearance(piece.item, piece.variant,
-        piece.category?.publication === 'frozen' ? piece.category : null, direction);
-      if (rule && !areas.some((area) => area.direction === direction)) {
-        assess(`placement.${rule.kind}`, [piece.id], 'unverified', direction);
-      }
-    }
-    return areas;
-  });
+  const allAreas = pieces.flatMap((piece) => clearanceAreas(piece, assess));
   for (const [index, area] of allAreas.entries()) {
     const { piece, box, rule, data, direction } = area;
     const ruleId = `placement.${rule.kind}`;
-    assess(ruleId, [piece.id], data, direction);
-    if (!box) continue;
     const bounds = geometry.bounds;
     if (bounds && !rule.against) {
       const deficit = outsideBoundary(box, bounds);
@@ -175,6 +180,7 @@ function checkClearances(pieces, geometry, { add, assess }) {
     }
     for (const other of pieces) {
       if (piece === other || (rule.against && rule.against !== other.categoryId)) continue;
+      if (rule.seating && other.hostId === piece.id && other.category?.overlap === 'tuck-under') continue;
       if (!other.box || !other.band) {
         assess(ruleId, [piece.id, other.id], 'unverified', direction);
         continue;
@@ -203,9 +209,42 @@ function checkClearances(pieces, geometry, { add, assess }) {
       if (!other.box || piece === other.piece || other.rule.against || (rule.shareable && other.rule.shareable)) continue;
       const deficit = planarOverlap(box, other.box);
       if (deficit <= EPSILON || heightOverlap(piece.band, other.piece.band) <= EPSILON) continue;
-      const target = rule.kind === 'access' ? area : other;
+      const target = rule.kind === 'access' && other.rule.kind === 'comfort' ? other : area;
       const partner = target === area ? other : area;
       addClearanceFinding(target, partner.piece.id, combineData(data, other.data), deficit, add);
+    }
+  }
+}
+
+function checkRoomMeasurements(pieces, measurements, thresholds, { assess, add }) {
+  const { aisleWidths, doorBedGaps } = measurements ?? {};
+  const { aisle, doorBed } = thresholds ?? {};
+  const validMeasurement = (n) => Number.isFinite(n) && n >= 0;
+  if (aisle && !aisleWidths?.length) assess('placement.aisle-width', ['room'], 'unverified');
+  for (const { aisleId, blockerId, widthCm, source } of aisle ? aisleWidths ?? [] : []) {
+    const objects = [aisleId, blockerId ?? 'room'];
+    const data = validMeasurement(widthCm) ? dataOf(source) : 'unverified';
+    assess('placement.aisle-width', objects, data);
+    assess('placement.aisle-comfort', objects, data);
+    if (data === 'unverified' || widthCm + EPSILON * 100 >= aisle.recommendedCm) continue;
+    const hard = aisle.minCm - widthCm > EPSILON * 100;
+    const target = hard ? aisle.minCm : aisle.recommendedCm;
+    add(hard ? 'placement.aisle-width' : 'placement.aisle-comfort', objects, data, {
+      hard, deficit: (target - widthCm) / 100, suggestion: `將走道淨寬增加至 ${target} 公分。`,
+    });
+  }
+  if (!doorBed) return;
+  for (const bed of pieces.filter(({ categoryId }) => categoryId === 'bed')) {
+    const gaps = doorBedGaps?.filter(({ bedId }) => bedId === bed.id);
+    if (!gaps?.length) assess('placement.door-bed', [bed.id, 'room'], 'unverified');
+    for (const { doorId, gapCm, source } of gaps ?? []) {
+      const objects = [doorId, bed.id];
+      const data = validMeasurement(gapCm) ? dataOf(source) : 'unverified';
+      assess('placement.door-bed', objects, data);
+      const deficit = (doorBed.recommendedCm - gapCm) / 100;
+      if (data !== 'unverified' && deficit > EPSILON) add('placement.door-bed', objects, data, {
+        deficit, suggestion: `將床和門的距離增加至 ${doorBed.recommendedCm} 公分。`,
+      });
     }
   }
 }
@@ -264,6 +303,7 @@ export function evaluatePlacements({ placements, geometry = {}, profile = PLACEM
   for (const piece of pieces) checkRoom(piece, room, record);
   checkSolidPairs(pieces, record);
   checkClearances(pieces, room, record);
+  checkRoomMeasurements(pieces, room.measurements, profile.room, record);
   record.finish();
   report.applicable = !report.findings.some(({ severity }) => severity === 'conflict');
   if (report.rulesUpdated) report.rulesUpdateMessage = '依新版擺位規則有新提示。';

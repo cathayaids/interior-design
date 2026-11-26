@@ -47,8 +47,8 @@ test('acceptance 3: rug, table support and disjoint vertical bands permit overla
   assert.equal(finding(evaluatePlacements({ placements: [raisedChair, table] }), 'placement.collision').severity, 'conflict');
 });
 
-test('acceptance 4: missing clearance and unapproved numbers are explicitly unverified and do not block', () => {
-  const fixtures = [placement('chest', 'unknown', 0, 0), placement('wardrobe', 'hinged-wardrobe', 0, 1.1)];
+test('acceptance 4: missing clearance is explicitly unverified and does not block', () => {
+  const fixtures = [placement('chest', 'unknown', 0, 0), placement('wardrobe', 'cabinet', 0, 1.1)];
   const report = evaluatePlacements({ placements: fixtures });
   assert.equal(report.applicable, true);
   for (const id of ['chest', 'wardrobe']) {
@@ -70,7 +70,7 @@ test('acceptance 6: compare frozen rooms when thresholds change, with old and ne
   revised.version = 'fixture-r2';
   revised.categories['hinged-wardrobe'].clearance.front.cm = 52;
   const report = comparePlacementRules(baseline, revised);
-  assert.equal(report.roomsChecked, 5);
+  assert.equal(report.roomsChecked, 7);
   assert.deepEqual(report.differences.map(({ room }) => room), ['wardrobe-gap-50', 'wardrobe-gap-58']);
   assert.equal(report.differences[0].before.applicable, false);
   assert.equal(report.differences[0].after.applicable, true);
@@ -101,21 +101,20 @@ test('source and precedence: variant then item then category, one direction at a
   assert.deepEqual(validatePlacementFields(item), []);
   assert.notEqual(validatePlacementFields({ clearance: item.clearance }).length, 0);
   assert.deepEqual(validatePlacementRules(PLACEMENT_RULES), []);
-  assert.notEqual(validatePlacementRules({ ...baseline, categories: { bed: { ...baseline.categories.bed, source: null } } }).length, 0);
+  assert.notEqual(validatePlacementRules({ ...PLACEMENT_RULES, categories: { bed: { ...PLACEMENT_RULES.categories.bed, source: null } } }).length, 0);
 });
 
-test('hardware depth missing is unknown; a known door depth adds to the standing clearance', () => {
-  const revised = {
-    ...baseline, categories: {
-      ...baseline.categories,
-      'hinged-wardrobe': { ...PLACEMENT_RULES.categories['hinged-wardrobe'], publication: 'frozen' },
-    },
-  };
-  const original = room('wardrobe-gap-50').placements;
-  assert.equal(evaluate('wardrobe-gap-50', { profile: revised }).applicable, true);
-  const [wardrobe, bed] = original;
-  const result = evaluate('wardrobe-gap-50', { profile: revised, placements: [{ ...wardrobe, mechanism: { doorDepthCm: 40 } }, bed] });
-  assert.equal(finding(result, 'placement.access').deficitCm, 50);
+test('v1 cabinet defaults are fixed at 76 cm and retain sources', () => {
+  for (const category of ['hinged-wardrobe', 'drawer-cabinet']) {
+    const cabinet = placement('cabinet', category, 0, 0, { mechanism: { doorDepthCm: 45, drawerDepthCm: 50 } });
+    const blocker = placement('blocker', 'cabinet', 0, 1.3);
+    const report = evaluatePlacements({ placements: [cabinet, blocker] });
+    assert.equal(report.rulesVersion, 'placement-v1');
+    assert.equal(finding(report, 'placement.access').deficitCm, 6);
+    assert.equal(finding(report, 'placement.access').severity, 'conflict');
+    assert.equal(finding(report, 'placement.access').data, 'derived');
+    assert.ok(PLACEMENT_RULES.categories[category].source.links.length);
+  }
 });
 
 test('reopening promotes no new current-version conflicts to red, while applying still enforces them', () => {
@@ -193,11 +192,92 @@ test('empty candidate sets report why no option is applicable', () => {
   assert.equal(report.blockers[0].data, 'unverified');
 });
 
-test('zero or reduced item access is a valid sliding wardrobe override', () => {
-  for (const cm of [0, 10]) {
+test('zero or the v1 60 cm item access overrides the cabinet default', () => {
+  for (const cm of [0, 60]) {
     const item = { clearanceSource: 'written', clearance: { front: access(cm) } };
     assert.deepEqual(validatePlacementFields(item), []);
     const wardrobe = placement('wardrobe', 'hinged-wardrobe', 0, 0, { item });
-    assert.equal(evaluate('wardrobe-gap-50', { placements: [wardrobe, room('wardrobe-gap-50').placements[1]] }).applicable, true);
+    const obstacle = placement('blocker', 'cabinet', 0, 1.22);
+    assert.equal(evaluatePlacements({ placements: [wardrobe, obstacle] }).applicable, true);
   }
+});
+
+test('v1 bedside access and comfort use both sides, and an item override replaces both defaults on that side', () => {
+  const bed = placement('bed', 'bed', 0, 0);
+  const left = placement('left', 'cabinet', -1.7, 0);
+  const right = placement('right', 'cabinet', 1.54, 0);
+  const report = evaluatePlacements({ placements: [bed, left, right] });
+  assert.deepEqual(report.findings.map(({ ruleId, direction, severity }) => [ruleId, direction, severity]), [
+    ['placement.comfort', 'left', 'warning'],
+    ['placement.access', 'right', 'conflict'],
+    ['placement.comfort', 'right', 'warning'],
+  ]);
+  const custom = { ...bed, item: { ...bed.item, clearance: { right: access(50) }, clearanceSource: 'measured' } };
+  const revised = evaluatePlacements({ placements: [custom, left, right] });
+  assert.equal(revised.applicable, true);
+  assert.deepEqual(revised.findings.map(({ direction }) => direction), ['left']);
+});
+
+test('v1 table, desk and sofa clearances preserve the published distances and scope', () => {
+  const seat = placement('seat', 'dchair', 0, 0.7, { d: 0.35 });
+  const table = placement('table', 'dtable', 0, 0);
+  const aisle = { id: 'aisle', kind: 'aisle', x: 0, z: 1.02, w: 1, d: 0.18, y: 0, h: 2 };
+  assert.equal(evaluatePlacements({ placements: [table, { ...seat, hostId: table.id }], geometry: { zones: [aisle] } }).applicable, true);
+  const tableResult = evaluatePlacements({ placements: [table, seat] });
+  assert.match(finding(tableResult, 'placement.access').suggestion, /75 公分/);
+  const desk = placement('desk', 'desk', 0, 0);
+  const deskResult = evaluatePlacements({ placements: [desk, seat, { ...seat, id: 'rear', z: -1.25 }] });
+  assert.match(finding(deskResult, 'placement.access').suggestion, /75 公分/);
+  assert.match(finding(deskResult, 'placement.comfort').suggestion, /107 公分/);
+  const sofa = placement('sofa', 'sofa', 0, 0);
+  const coffeeTable = placement('coffee-table', 'table', 0, 0.88);
+  const sofaResult = evaluatePlacements({ placements: [sofa, coffeeTable] });
+  assert.equal(finding(sofaResult, 'placement.comfort').severity, 'warning');
+  assert.match(finding(sofaResult, 'placement.comfort').suggestion, /40 公分/);
+  assert.equal(finding(evaluatePlacements({ placements: [sofa, { ...coffeeTable, item: { category: 'cabinet' },
+    size: { w: 1, d: 0.6, h: 1 } }] }), 'placement.comfort'), undefined);
+});
+
+test('v1 aisle width distinguishes recommendation, minimum, tolerance and missing measurements', () => {
+  for (const [widthCm, ruleId, severity] of [
+    [76, undefined, undefined],
+    [60, 'placement.aisle-comfort', 'warning'],
+    [58, 'placement.aisle-width', 'warning'],
+    [57.9, 'placement.aisle-width', 'conflict'],
+    [undefined, undefined, undefined],
+  ]) {
+    const report = evaluatePlacements({ placements: [], geometry: {
+      measurements: { aisleWidths: [{ aisleId: 'aisle-1', blockerId: 'chair-1', widthCm, source: 'measured' }] },
+    } });
+    assert.equal(report.findings[0]?.ruleId, ruleId);
+    assert.equal(report.findings[0]?.severity, severity);
+    if (widthCm === undefined) assert.equal(report.checks[0].data, 'unverified');
+    if (ruleId) assert.deepEqual(report.findings[0].objects, ['aisle-1', 'chair-1']);
+    if (widthCm === 58) assert.equal(report.findings[0].deficitCm, 2);
+  }
+});
+
+test('v1 door-to-bed distance is a 91 cm recommendation independent of door swing', () => {
+  const bed = placement('bed', 'bed', 0, 0);
+  const door = { id: 'door-1', kind: 'door', x: 0, z: 0, w: 1, d: 0.6, y: 0, h: 2 };
+  const gap = (gapCm) => ({ measurements: { doorBedGaps: [{ doorId: 'door-1', bedId: bed.id, gapCm, source: 'measured' }] } });
+  const report = evaluatePlacements({ placements: [bed], geometry: gap(90) });
+  assert.equal(finding(report, 'placement.door-bed').severity, 'warning');
+  assert.deepEqual(finding(report, 'placement.door-bed').objects, ['door-1', 'bed']);
+  assert.equal(evaluatePlacements({ placements: [bed], geometry: gap(91) }).findings.length, 0);
+  const swing = evaluatePlacements({ placements: [bed], geometry: { ...gap(90), zones: [door] } });
+  assert.equal(finding(swing, 'placement.door').severity, 'conflict');
+});
+
+test('candidate validation uses candidate measurements and never reuses a prior layout measurement', () => {
+  const geometry = { measurements: { aisleWidths: [{ aisleId: 'aisle', widthCm: 52 }] } };
+  const context = { current: [], geometry };
+  assert.equal(validateRoomDesign('evaluate', context).applicable, false);
+  const result = validateRoomDesign('assemble', { ...context, candidates: [
+    { id: 'unchecked', placements: [] },
+    { id: 'blocked', placements: [], measurements: { aisleWidths: [{ aisleId: 'aisle', widthCm: 52 }] } },
+    { id: 'ready', placements: [], measurements: { aisleWidths: [{ aisleId: 'aisle', widthCm: 80 }] } },
+  ] });
+  assert.deepEqual(result.options.map(({ validation }) => validation.applicable), [true, false, true]);
+  assert.equal(result.options[0].validation.checks[0].data, 'unverified');
 });

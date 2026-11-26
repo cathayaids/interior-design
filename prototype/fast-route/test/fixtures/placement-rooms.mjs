@@ -1,5 +1,3 @@
-import { PLACEMENT_RULES } from '../../lib/placement-rules.js';
-
 const deepFreeze = (value) => {
   for (const child of Object.values(value)) if (child && typeof child === 'object') deepFreeze(child);
   return Object.freeze(value);
@@ -12,14 +10,16 @@ export const placement = (id, category, x, z, { w = 1, d = 0.6, h = 1, y, turn, 
 });
 
 export const baseline = deepFreeze({
-  ...PLACEMENT_RULES,
+  bufferCm: 2,
   version: 'fixture-r1',
   categories: {
-    ...structuredClone(PLACEMENT_RULES.categories),
-    'hinged-wardrobe': { ...PLACEMENT_RULES.categories['hinged-wardrobe'], publication: 'frozen',
+    rug: { overlap: 'underlay' },
+    chair: { overlap: 'tuck-under' },
+    dtable: { supportsTuckUnder: true },
+    'hinged-wardrobe': { publication: 'frozen',
       clearance: { front: access(60) }, clearanceSource: 'written',
       source: { kind: 'internal', reference: 'Synthetic acceptance case only' } },
-    dchair: { ...PLACEMENT_RULES.categories.dchair, publication: 'frozen',
+    dchair: { publication: 'frozen', overlap: 'tuck-under', clearance: { front: access(75, true) }, clearanceSource: 'written',
       source: { kind: 'internal', reference: 'Synthetic acceptance case only' } },
   },
 });
@@ -41,6 +41,12 @@ export const fixtureRooms = deepFreeze([
   { id: 'unavailable-wall-span', requiredIds: ['cabinet'], geometry: {
     ...room, walls: [{ id: 'wall-a', segment: [[-0.3, -0.3], [0.3, -0.3]], y: 0, h: 3 }],
   }, placements: [placement('cabinet', 'cabinet', 0, 0, { h: 2, item: { wall: 'require' } })] },
+  { id: 'aisle-width-58', geometry: { ...room, measurements: {
+    aisleWidths: [{ aisleId: 'main-walkway', widthCm: 58, source: 'measured' }],
+  } }, placements: [] },
+  { id: 'door-bed-gap-90', geometry: { ...room, measurements: {
+    doorBedGaps: [{ doorId: 'bedroom-door', bedId: 'bed', gapCm: 90, source: 'measured' }],
+  } }, placements: [placement('bed', 'bed', 0, 0)] },
   { id: 'layers', geometry: room, requiredIds: ['sofa', 'table'], placements: [
     placement('rug', 'rug', -1.4, -1.6, { h: 0.03 }),
     placement('sofa', 'sofa', -1.4, -1.6),

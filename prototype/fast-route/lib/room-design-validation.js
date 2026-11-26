@@ -15,11 +15,13 @@ export function validateRoomDesign(action, { current, candidates, targetId, requ
   if (action === 'evaluate') return evaluatePlacements({ ...context, placements: current, requiredIds });
   if (action !== 'assemble' && action !== 'alternatives') throw new RangeError('Unknown design action');
 
-  const options = candidates.map(({ id, placements, replacement }) => {
+  const options = candidates.map(({ id, placements, replacement, measurements }) => {
     const pieces = action === 'assemble' ? placements : replace(current, targetId, replacement);
     return {
       optionId: id,
-      validation: evaluatePlacements({ ...context, placements: pieces, requiredIds, lockedIds, current }),
+      validation: evaluatePlacements({
+        ...context, geometry: { ...context.geometry, measurements }, placements: pieces, requiredIds, lockedIds, current,
+      }),
     };
   });
   const outcome = options.some(({ validation }) => validation.applicable) ? 'ok' : 'no_fit';
