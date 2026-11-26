@@ -3,8 +3,8 @@
 // model is reached through /api/edit-room with the same answer shape, and without a key or switch the mock answers.
 
 import { roomLayout, quarter } from './layout.js';
-import { catalog, describe, doorZone, editableItems, findPiece, solidPieces } from './edit-commands.js';
-import { effectiveMaterials, styleNames, surfaceOptions } from './style-library.js';
+import { catalog, corners, describe, doorZone, editableItems, findPiece, solidPieces } from './edit-commands.js';
+import { SURFACES, effectiveMaterials, material as libMaterial, styleNames, surfaceOptions } from './style-library.js';
 import { tune } from './style-advisor.js';
 import { ADDABLE, FINISHES } from './furniture-catalog.js';
 import { roomEntry } from './layout.js';
@@ -30,6 +30,8 @@ const NOUNS = { 電視櫃: { keys: [], near: 'sideboard' }, 電視牆: { keys: [
   餐桌: { keys: ['dtable'], near: 'table' }, 餐椅: { keys: ['dchair:0'] }, 書桌: { keys: ['desk'], near: 'table' }, 床頭櫃: { keys: ['nightA', 'nightB'], near: 'sidetable' },
   床: { keys: ['bed'] }, 冰箱: { keys: ['fridge'] }, 中島: { keys: ['island'] }, 洗手台: { keys: ['vanity'] }, 馬桶: { keys: ['toilet'] }, 淋浴間: { keys: ['shower'] },
   浴缸: { keys: [] }, 鞋櫃: { keys: [] }, 鋼琴: { keys: [] }, 衣櫃: { keys: [], wardrobe: true }, 吊燈: { keys: [], pendant: true } };
+/** Names of things (pieces, things a room may lack, the pendant): a typo match never lands on one of these. */
+const KNOWN_WORDS = new Set([...Object.values(SYNONYMS).flat(), ...Object.values(ADD_WORDS).flat(), ...Object.keys(NOUNS), '吊燈', '餐椅', '天花']);
 /** What the sentence names that this room does not have. 吊燈 exists (the pendant) but cannot be added. */
 function missingThings(text, room, layout) {
   const out = [];
@@ -68,7 +70,7 @@ function explicitWalls(text) {
   return [...out];
 }
 /** A wall described by what is near it (「沙發後面那面牆」); the rules leave those to the model, which reads roomBrief.walls. */
-const QUALIFIED_WALL = /(那|這)一?面牆|(後面|背後|後方|旁邊|對面|上面)的?那?一?面?牆|靠的?牆|有[^，,]{1,4}的牆/;
+const QUALIFIED_WALL = /(那|這)一?[面邊側]的?牆|(後面|背後|後方|旁邊|對面|上面)的?那?一?面?牆|靠的?牆|有[^，,]{1,4}的牆/;
 /** Edit distance (for one-character typos such as 灰錄 → 灰綠). */
 function editDistance(a, b) {
   const m = a.length, n = b.length, dp = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
@@ -76,6 +78,32 @@ function editDistance(a, b) {
   for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
   return dp[m][n];
 }
+/** Text compared by name: full-width forms folded (NFKC), spaces and punctuation dropped. */
+const fold = (s) => String(s ?? '').normalize('NFKC').replace(/[\s\p{P}]/gu, '');
+/**
+ * Whether the text names a word: as written, or with one character wrong (沙法 → 沙發) for words of two or more
+ * characters. Only a same-length window counts, so 床 is never matched loosely, and a window that is itself a known
+ * name (吊燈 against 立燈, 餐椅 against 單椅) is that thing, not a typo.
+ */
+function namesWord(text, word, known = KNOWN_WORDS) {
+  const t = fold(text), w = fold(word);
+  if (!w) return false;
+  if (t.includes(w)) return true;
+  if (w.length < 2) return false;
+  for (let i = 0; i + w.length <= t.length; i++) {
+    const window = t.slice(i, i + w.length);
+    if (!known.has(window) && editDistance(window, w) === 1) return true;
+  }
+  return false;
+}
+/** A piece's footprint as the room checks it (round pieces such as the lamp and the plant have no sx/sz of their own). */
+function footprint(geometry, key, piece) {
+  const solid = solidPieces(geometry).find((s) => s.key === key);
+  return { sx: piece?.sx ?? solid?.sx ?? 0.4, sz: piece?.sz ?? solid?.sz ?? 0.4 };
+}
+/** A move that goes somewhere: both coordinates finite and at least 1 cm away from where the piece stands. */
+const realMove = (c, piece) => Number.isFinite(c.x) && Number.isFinite(c.z) && (!piece || Math.hypot(c.x - piece.x, c.z - piece.z) >= 0.01);
+
 /** Split a sentence into separate requests: 「沙發往窗邊移 50 公分，牆換暖白」. */
 const clauses = (text) => String(text ?? '').split(/[，,。；;、\n]|然後|並且|再來|接著|另外|還有/).map((s) => s.trim()).filter(Boolean);
 
@@ -166,7 +194,7 @@ function parseClause(text, room, items, geometry) {
       const [ux, uz] = DIRS[dirWord];
       return { op: 'move', target, x: piece.x + ux * dist, z: piece.z + uz * dist };
     }
-    const hx = piece.sx / 2, hz = piece.sz / 2;
+    const size = footprint(geometry, target, piece), hx = size.sx / 2, hz = size.sz / 2;
     let x = piece.x, z = piece.z, matched = false;
     if (/中間|正中|中央/.test(text)) { x = 0; z = 0; matched = true; }
     if (/對面/.test(text)) { x = -piece.x; matched = true; }
@@ -195,7 +223,8 @@ function parseClause(text, room, items, geometry) {
 const STYLE_ALIAS = { 日式: '無印日式', 無印: '無印日式', 北歐: '日光北歐', 復古: '暖調復古', 工業: '工業風', 簡約: '現代簡約', 法式: '法式古典', 奶油: '韓系奶油',
   中古: '中古世紀', 老宅: '台式老宅', 波希: '波希米亞', 酒店: '沉穩酒店', 美式: '美式經典', 中式: '新中式', 峇里: '南洋峇里', 鄉村: '鄉村農舍' };
 const SURFACE_WORDS = [[/左牆/, 'wall:west'], [/右牆/, 'wall:east'], [/窗牆|後牆|有窗的牆/, 'wall:north'], [/前牆/, 'wall:south'], [/門片/, 'cabinet:door'],
-  [/檯面|台面/, 'cabinet:top'], [/把手/, 'cabinet:handle'], [/天花/, 'ceiling'], [/地板|地面|地坪/, 'floor'], [/牆|壁紙|塗料/, 'wall:all']];
+  [/檯面|台面/, 'cabinet:top'], [/把手/, 'cabinet:handle'], [/天花/, 'ceiling'], [/地板|地面|地坪/, 'floor'], [/牆|壁紙|塗料/, 'wall:all'],
+  [/吊燈/, 'lamp']];   // the pendant's look is the catalogue's LAMPS list, material target 'lamp' (the floor lamp has no materials)
 const MOODS = [[/(再|更)?(溫暖|暖)(一點|一些)/, { warmth: 1 }], [/(冷|清爽|冷調)(一點|一些)/, { warmth: -1 }], [/(深|暗|沉穩)(一點|一些)/, { depth: 1 }],
   [/(淺|亮|明亮)(一點|一些)/, { depth: -1 }], [/復古(一點|一些)|老派一點/, { era: 'retro' }], [/現代(一點|一些)|俐落(一點|一些)/, { era: 'modern' }],
   [/自然(一點|一些)/, { era: 'nature' }], [/圓(潤|弧)?(一點|一些)/, { shape: 'curve' }], [/直線(一點|一些)/, { shape: 'straight' }]];
@@ -222,6 +251,40 @@ const PLACE = (text, geometry, sx, sz) => {
   return {};
 };
 /**
+ * A clear spot of sx × sz right next to a piece (「單椅旁邊加一盞立燈」): beside it first (right, left), then in front and
+ * behind, sliding along that side in 10 cm steps, inside the room, off the other pieces and the door's swing. null when
+ * the piece is not in the room or nothing next to it is clear. validate() still checks the walkway.
+ */
+export function nearSpot(geometry, key, sx, sz) {
+  const anchor = solidPieces(geometry).find((s) => s.key === key);
+  if (!anchor) return null;
+  const box = (p) => { const c = corners(p); const xs = c.map(([x]) => x), zs = c.map(([, z]) => z); return { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) }; };
+  const a = box(anchor), gap = 0.05, { w, d } = geometry.room;
+  const others = solidPieces(geometry).filter((s) => s.key !== key).map(box);
+  const door = doorZone(geometry);
+  if (door) others.push(box(door));
+  const clear = (x, z) => x - sx / 2 >= -w / 2 && x + sx / 2 <= w / 2 && z - sz / 2 >= -d / 2 && z + sz / 2 <= d / 2
+    && !others.some((o) => x + sx / 2 > o.x0 && x - sx / 2 < o.x1 && z + sz / 2 > o.z0 && z - sz / 2 < o.z1);
+  const cx = (a.x0 + a.x1) / 2, cz = (a.z0 + a.z1) / 2;
+  const sides = [(t) => [a.x1 + gap + sx / 2, cz + t], (t) => [a.x0 - gap - sx / 2, cz + t], (t) => [cx + t, a.z1 + gap + sz / 2], (t) => [cx + t, a.z0 - gap - sz / 2]];
+  const reach = Math.max(a.x1 - a.x0, a.z1 - a.z0) / 2;
+  for (let step = 0; step * 0.1 <= reach + 1e-9; step++) {
+    for (const t of step ? [step * 0.1, -step * 0.1] : [0]) {
+      for (const side of sides) {
+        const [x, z] = side(t);
+        if (clear(x, z)) return { x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 };
+      }
+    }
+  }
+  return null;
+}
+/** The piece a clause puts something next to (「單椅旁邊」「沙發附近」): the words before the nearness word, or null. */
+const NEAR_WORDS = /旁邊|旁|附近|邊上|隔壁/;
+function nearTarget(text, items) {
+  const at = text.search(NEAR_WORDS);
+  return at > 0 ? targetOf(text.slice(0, at), items) : null;
+}
+/**
  * The material a phrase names on one target: an option name (longest match), a one-character typo of a whole name
  * (灰錄 → 灰綠, only when there is a single candidate), a #hex, or a colour name outside the library (a custom colour).
  * null when the text names no material.
@@ -231,7 +294,7 @@ export function materialFromText(text, target) {
   if (!cat) return null;
   const options = surfaceOptions(cat, target === 'wall:all' ? 'wall:north' : target);
   if (!options.length) return null;
-  const GENERIC = /^(地板|木地板|木皮|烤漆|平頂|把手|檯面|人造石|乳膠漆|壁紙|磁磚)$/;   // surface words, never a material by themselves
+  const GENERIC = /^(地板|木地板|木皮|烤漆|平頂|把手|檯面|人造石|乳膠漆|壁紙|磁磚|吊燈)$/;   // surface words, never a material by themselves
   const short = (n) => [n, n.replace(/(木皮|烤漆|平頂|把手|檯面|人造石|木地板|地板)$/, ''), ...(n.length >= 4 && !/(木皮|烤漆|平頂|把手|檯面)$/.test(n) ? [n.slice(-2), n.slice(0, -1)] : [])].filter((x) => x.length >= 2 && !GENERIC.test(x));
   const matchLen = (o) => Math.max(0, ...short(o.name).filter((x) => text.includes(x)).map((x) => x.length));
   const best = [...options].sort((x, y) => matchLen(y) - matchLen(x))[0];
@@ -318,9 +381,20 @@ export function mockPlan(text, room) {
     // 「A 轉過來對著 B」: the rules do not guess which piece turns.
     if (/對著|面向|朝向|面對/.test(clause)) { unknown.push({ text: clause, reason: '聽不出要怎麼轉（可以說「單椅轉 45 度」）。' }); continue; }
     let out = libraryClause(clause, room, geometry, items, { protect }) ?? parseClause(clause, room, items, geometry);
-    if (out && !Array.isArray(out) && out.op === 'add' && ADDABLE[out.item]) {
-      const a = ADDABLE[out.item];
-      out = { ...out, ...PLACE(clause, geometry, a.size[0], a.size[1]) };
+    if (out && !Array.isArray(out) && out.op === 'add') {
+      const [sx, sz] = ADDABLE[out.item]?.size ?? [0.8, 0.8];
+      if (ADDABLE[out.item]) out = { ...out, ...PLACE(clause, geometry, sx, sz) };
+      // 「單椅旁邊加一盞立燈」: next to that piece, not anywhere free
+      const near = nearTarget(clause, items);
+      if (near) {
+        const spot = nearSpot(geometry, near, sx, sz);
+        const label = items.find((i) => i.key === near)?.label ?? near;
+        out = spot ? { ...out, ...spot } : { error: findPiece(geometry.layout, near) ? `${label}旁邊沒有放得下的空位。` : `目前配置沒有${label}。` };
+      }
+    }
+    // A move must go somewhere (a position that cannot be computed is not 「stay where it is」).
+    if (out && !Array.isArray(out) && out.op === 'move' && !realMove(out, findPiece(geometry.layout, out.target))) {
+      out = { error: Number.isFinite(out.x) && Number.isFinite(out.z) ? `${items.find((i) => i.key === out.target)?.label ?? '它'}已經在那裡了。` : '聽不出要移到哪裡（可以說「往窗邊移 50 公分」或「放到右邊角落」）。' };
     }
     if (Array.isArray(out)) commands.push(...out.map((c) => ({ ...c, said: clause })));
     else if (out.error) unknown.push({ text: clause, reason: out.error });
@@ -350,23 +424,50 @@ export function sentenceGuard(text, room) {
 }
 
 /**
- * A description of the room for a model. It does not depend on the sentence, so for the same room the prompt starts with
- * the same text every time and the model server can reuse it (Ollama's and OpenRouter's prompt caching); the sentence
- * goes last.
+ * A description of the room for a model: every piece and light (the pendant too) and what each surface is now. It depends
+ * only on the room, never on the sentence, so for the same room the prompt starts with the same text every time and the
+ * model server can reuse it (Ollama's and OpenRouter's prompt caching); the sentence goes last.
  */
 export function roomBrief(room) {
   const geometry = roomLayout(room);
   const r2 = (v) => Math.round(v * 100) / 100;
+  const chosen = room.edits?.materials ?? {}, variantNow = room.edits?.variants ?? {};
   return {
     space: room.space, size: { w: geometry.room.w, d: geometry.room.d },
     items: editableItems(room).filter((i) => !i.finish).map((i) => ({ key: i.key, label: i.label,
       ...(i.piece ? { x: r2(i.piece.x), z: r2(i.piece.z), turnDeg: Math.round((i.piece.turn ?? 0) * 180 / Math.PI) } : {}),
       ...(i.movable ? { movable: true } : {}), ...(i.fixed ? { fixed: true } : {}), ...(i.removed ? { removed: true } : {}),
-      ...(i.variants.length > 1 ? { variants: i.variants.map((v) => v.name) } : {}), ...(i.materials.length ? { materials: i.materials.map((m) => m.name) } : {}) })),
+      ...(i.variants.length > 1 ? { variants: i.variants.map((v) => v.name), variant: variantNow[i.key] ?? 0 } : {}),
+      ...(i.materials.length ? { materials: i.materials.map((m) => m.name) } : {}),
+      ...(i.materials.some((m) => m.id === chosen[i.key]) ? { material: i.materials.find((m) => m.id === chosen[i.key]).name } : {}) })),
+    lights: lightFacts(geometry),
     walls: wallFacts(room, geometry),
     addable: Object.fromEntries(Object.entries(ADDABLE).map(([k, a]) => [k, a.label])),
     ...libraryBrief(room),
   };
+}
+/** Lights that are not pieces: the ceiling pendant (its look is a material, target pendant). The floor lamp is an item. */
+function lightFacts(geometry) {
+  const p = geometry.layout.pendant;
+  return p ? [{ key: 'pendant', label: '吊燈', x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 }] : [];
+}
+/**
+ * What each surface (and the sofa, rug and pendant) is now, by name: the style's choice, or what the homeowner picked
+ * (a library material, a custom colour, or a phase-1 finish such as 暖白乳膠漆).
+ */
+function currentFinishes(cat, room) {
+  const edits = room.edits ?? {};
+  const now = effectiveMaterials(cat, { ...edits, style: edits.style ?? (room.baseStyle ? { name: room.baseStyle } : null) });
+  const out = {};
+  for (const t of [...SURFACES, 'sofa', 'rug', 'lamp']) {
+    let name = libMaterial(cat, now[t])?.name ?? null;
+    const phase1 = t.startsWith('wall:') ? 'wall' : t === 'floor' ? 'floor' : t === 'cabinet:door' ? 'cabinet' : null;
+    const own = edits.materials?.[t];
+    const finish = phase1 && !(own && libMaterial(cat, own)) ? FINISHES[phase1]?.options.find((o) => o.id === edits.materials?.[phase1] && o.id !== 'style') : null;
+    if (finish) name = finish.name;
+    if (name) out[t === 'lamp' ? 'pendant' : t] = name;
+  }
+  return out;
 }
 /**
  * Each wall's position and what is on it or against it, so a model can resolve 「沙發後面那面牆」「窗戶那面牆」「門那面牆」
@@ -393,7 +494,9 @@ function libraryBrief(room) {
   const names = (target) => surfaceOptions(cat, target).map((o) => o.name);
   return {
     surfaces: { wall: names('wall:north'), floor: names('floor'), ceiling: names('ceiling'),
-      'cabinet:door': names('cabinet:door'), 'cabinet:top': names('cabinet:top'), 'cabinet:handle': names('cabinet:handle'), sofa: names('sofa') },
+      'cabinet:door': names('cabinet:door'), 'cabinet:top': names('cabinet:top'), 'cabinet:handle': names('cabinet:handle'), sofa: names('sofa'),
+      rug: names('rug'), pendant: names('lamp') },
+    current: currentFinishes(cat, room),
     styles: styleNames(cat),
     library: Object.values(cat.FURN).map((f) => f.n),
     currentStyle: room.edits?.style?.name ?? room.baseStyle ?? null,
@@ -435,6 +538,7 @@ function bestOptions(query, options) {
 function resolveTarget(raw, items) {
   if (!raw) return null;
   const t = String(raw).trim();
+  if (/^pendant$/i.test(t)) return 'lamp';   // the brief's pendant: its look is the material target 'lamp'
   if (items.some((i) => i.key === t)) return t;
   if (/^wall:\w+(\/\w+)+$/i.test(t)) return 'wall:all';   // a list of sides copied from the brief means every wall
   const wall = t.match(/^wall(?::|_|\s)?(\w+)?$/i);
@@ -448,8 +552,9 @@ function resolveTarget(raw, items) {
 }
 
 /**
- * Normalise a model's plan: relative moves (dx/dz in cm) and place words become positions, degrees become angles,
- * names are matched to the room's options (several matches become a choice), colours missing from the library become
+ * Normalise a model's plan: relative moves (dx/dz in cm) and place words become positions (a move that gives none is
+ * reported), add's near: <piece> becomes the clear spot beside that piece, degrees become angles, the brief's pendant is
+ * the material target 'lamp', names are matched to the room's options (several matches become a choice), colours missing from the library become
  * custom colours, and an explanation that is not in Traditional Chinese is rewritten. Everything still goes through validate().
  * @returns {{commands:object[], unknown:{text,reason}[], choices:{text,reason,options:{label,cmd}[]}[], explanation:string}}
  */
@@ -469,13 +574,14 @@ export function normalizeModelPlan(body, room, text = '') {
     const miss = (reason) => unknown.push({ text: said, reason });
     if (c.op === 'move') {
       if (!piece) { miss(`找不到要移動的家具（${c.target ?? '沒有指定'}）。`); continue; }
-      if (c.place) {
-        const placed = parseClause(`${item?.label ?? target}放到${c.place}`, room, items, geometry);
-        if (placed.op === 'move') { commands.push({ ...placed, target }); continue; }
-      }
+      // Only a move that goes somewhere counts: a place word that gives no position, or no dx/dz/x/z at all (nulls), is
+      // reported, never turned into 「stay where it is」.
+      const placed = c.place ? parseClause(`${item?.label ?? target}放到${c.place}`, room, items, geometry) : null;
       const dx = cm(c.dx), dz = cm(c.dz), x = num(c.x), z = num(c.z);
-      if (dx !== null || dz !== null) commands.push({ op: 'move', target, x: Math.round((piece.x + (dx ?? 0)) * 1000) / 1000, z: Math.round((piece.z + (dz ?? 0)) * 1000) / 1000 });
-      else if (x !== null || z !== null) commands.push({ op: 'move', target, x: x ?? piece.x, z: z ?? piece.z });
+      const move = placed?.op === 'move' && realMove(placed, piece) ? { ...placed, target }
+        : dx !== null || dz !== null ? { op: 'move', target, x: Math.round((piece.x + (dx ?? 0)) * 1000) / 1000, z: Math.round((piece.z + (dz ?? 0)) * 1000) / 1000 }
+        : x !== null || z !== null ? { op: 'move', target, x: x ?? piece.x, z: z ?? piece.z } : null;
+      if (move && realMove(move, piece)) commands.push(move);
       else miss('聽不出要移到哪裡。');
     } else if (c.op === 'rotate') {
       if (!piece) { miss(`找不到要轉的家具（${c.target ?? '沒有指定'}）。`); continue; }
@@ -493,7 +599,16 @@ export function normalizeModelPlan(body, room, text = '') {
       const lib = !key && cat ? (cat.FURN[name.replace(/^lib:/, '')] ? name.replace(/^lib:/, '') : Object.values(cat.FURN).find((f) => f.n === name || name.includes(f.n) || f.n.includes(name))?.k) : null;
       if (!key && !lib) { miss(`物件庫沒有「${name}」。`); continue; }
       const size = key ? ADDABLE[key].size : [0.8, 0.8];
-      const where = c.place ? PLACE(String(c.place), geometry, size[0], size[1]) : {};
+      let where = c.place ? PLACE(String(c.place), geometry, size[0], size[1]) : {};
+      // near: a piece of the room; the spot beside it is computed here, not guessed by the model
+      if (c.near) {
+        const anchor = resolveTarget(c.near, items);
+        const label = items.find((i) => i.key === anchor)?.label ?? String(c.near);
+        if (!anchor || !findPiece(geometry.layout, anchor)) { miss(`找不到「${c.near}」，不知道要放在哪件家具旁邊。`); continue; }
+        const spot = nearSpot(geometry, anchor, size[0], size[1]);
+        if (!spot) { miss(`${label}旁邊沒有放得下的空位。`); continue; }
+        where = spot;
+      }
       commands.push({ op: 'add', item: key ?? `lib:${lib}`, ...where });
     } else if (c.op === 'swap') {
       if (!item) { miss(`找不到「${c.target ?? ''}」。`); continue; }
@@ -505,7 +620,7 @@ export function normalizeModelPlan(body, room, text = '') {
     } else if (c.op === 'material') {
       if (!target) { miss(`找不到要換材質的地方（${c.target ?? ''}）。`); continue; }
       const surfaceTarget = target === 'wall:all' ? 'wall:north' : target;
-      const options = [...(cat && /^(wall|floor|ceiling|cabinet:|sofa|rug)/.test(surfaceTarget) ? surfaceOptions(cat, surfaceTarget) : []), ...(item?.materials ?? [])];
+      const options = [...(cat && /^(wall|floor|ceiling|cabinet:|sofa|rug|lamp)/.test(surfaceTarget) ? surfaceOptions(cat, surfaceTarget) : []), ...(item?.materials ?? [])];
       const wanted = c.material ?? c.color ?? '';
       let hit = bestOptions(wanted, options);
       // the same name twice (library 灰綠 and the phase-1 灰綠乳膠漆) is one option: the library one, listed first
@@ -556,10 +671,12 @@ const OP_WORDS = { move: /移|搬|挪|推|拉|放到|放在|靠|往|擺到|擺�
 function fitToSentence(commands, text, room, items, geometry) {
   const cat = catalog();
   const names = (i) => [i.label, ...(SYNONYMS[i.key.split(':')[0]] ?? [])].filter(Boolean);
-  const mentioned = new Set(items.filter((i) => names(i).some((w) => text.includes(w))).map((i) => i.key));
+  // by normalised name, one wrong character allowed (「沙法換成淺灰布」 is about the sofa)
+  const known = new Set([...KNOWN_WORDS, ...items.map((i) => fold(i.label))]);
+  const mentioned = new Set(items.filter((i) => names(i).some((w) => namesWord(text, w, known))).map((i) => i.key));
   const mood = MOODS.some(([re]) => re.test(text)) && !/換|改|刷|漆/.test(text);
   const named = (t) => t.startsWith('wall') ? /牆/.test(text) : t === 'floor' ? /地板|地面|地坪|地磚|地版/.test(text) : t === 'ceiling' ? /天花/.test(text)
-    : t.startsWith('cabinet:') ? /櫃|門板|門片|把手|檯面/.test(text) : mentioned.has(t);
+    : t.startsWith('cabinet:') ? /櫃|門板|門片|把手|檯面/.test(text) : t === 'lamp' ? /燈/.test(text) : mentioned.has(t);
   const hasStyle = /風|套用|整間/.test(text) || (cat && styleNames(cat).some((n) => text.includes(n.replace(/風$/, '')))) || Object.keys(STYLE_ALIAS).some((k) => text.includes(k));
   let out = commands.filter((c) => {
     if (!OP_WORDS[c.op]?.test(text)) return false;
@@ -593,10 +710,11 @@ async function askModel(text, room, fetchImpl, endpoint, extra = {}) {
 }
 
 /**
- * Words the rules do not really read (sides, nearness, cabinet parts, degree words, “but / don't / just now”). A sentence
- * with any of them goes to the model whole, with the rules' reading as context (not after negation words).
+ * Words the rules do not really read: sides, and anything placed by reference to something else (「門那一面」「窗那邊」
+ * 「單椅旁邊」「沙發另一頭」「往沙發靠近」), cabinet parts, degree words, “but / don't / just now”. A sentence with any of them
+ * goes to the model whole, with the rules' reading as context (not after negation words).
  */
-export const DEFER_WORDS = /[左右前後]|旁邊|對面|門板|把手|一點點|不過|可是|但|不要|先別|剛剛|剛才/;
+export const DEFER_WORDS = /[左右前後]|旁|對面|附近|靠近|隔壁|之間|另一[頭邊側端]|[那這]一?[面邊側頭]|門板|把手|一點點|不過|可是|但|不要|先別|剛剛|剛才/;
 const sameEdit = (a, b) => a.op === b.op && (a.target ?? a.item) === (b.target ?? b.item)
   && (a.op !== 'material' || (a.material ?? a.color) === (b.material ?? b.color)) && (a.op !== 'style' || a.style === b.style);
 

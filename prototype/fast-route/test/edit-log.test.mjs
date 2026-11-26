@@ -16,7 +16,8 @@ import { planEdits } from '../lib/edit-ai.js';
 import { emptyRoomState, setCatalog } from '../lib/edit-commands.js';
 import { loadCatalog } from './catalog-env.mjs';
 
-const living = () => emptyRoomState('客廳');
+// a real room (size and space), not just its edit state: moves need positions to move from
+const living = () => ({ w: 5, d: 4.2, h: 2.8, space: '客廳', edits: emptyRoomState(), baseStyle: '無印日式' });
 const res = () => ({ headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(t) { this.raw = t; this.body = t ? JSON.parse(t) : undefined; } });
 const ENV_KEYS = ['EDIT_AI_PROVIDER', 'OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'EDIT_AI_LIVE', 'EDIT_AI_DAILY_LIMIT'];
 async function withEnv(env, fn) {

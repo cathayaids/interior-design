@@ -55,11 +55,12 @@ test('request: chat completions URL, bearer key, strict JSON schema, output cap,
   assert.deepEqual(body.provider, { require_parameters: true });
   assert.deepEqual(body.messages.map((m) => m.role), ['system', 'user']);
   assert.equal(body.messages[1].content, '屋主說：拿掉地毯');
-  // parsed, nulls dropped, usage passed on for cost tracking
+  // parsed, nulls dropped, token counts passed on; the cost stays on the server (AD-006)
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.body.commands, [{ op: 'remove', target: 'rug' }]);
   assert.equal(res.body.provider, 'openrouter:openai/gpt-6.1-terra');
-  assert.deepEqual(res.body.usage, { promptTokens: 1200, completionTokens: 80, reasoningTokens: 30, cachedTokens: 1000, cost: 0.0016 });
+  assert.deepEqual(res.body.usage, { promptTokens: 1200, completionTokens: 80, reasoningTokens: 30, cachedTokens: 1000 });
+  assert.ok(!('cost' in res.body.usage) && !res.raw.includes('0.0016'), 'the browser never receives usage.cost');
   assert.ok(!res.raw.includes(KEY), 'the key never appears in the response');
   assert.deepEqual(quota, [[IP_KEY, 20, 3600], ['interior-design:ai-edit:v1', 200, 86400]], 'the client IP an hour, then the shared daily edit counter');
 });
@@ -122,7 +123,7 @@ test('no paid call without the quota: limited → 429, unavailable → 503; 12 a
   assert.deepEqual([nokey.res.statusCode, nokey.res.body.error, nokey.seen.length], [503, 'nokey', 0]);
 });
 
-test('the page: a failed OpenRouter call falls back to the rules and says why; usage reaches the plan', async () => {
+test('the page: a failed OpenRouter call falls back to the rules and says why; token usage reaches the plan, the cost does not', async () => {
   const living = { w: 5, d: 4.2, h: 2.8, space: '客廳', edits: emptyRoomState(), baseStyle: '無印日式' };
   const viaHandler = (fake, env = ENV) => async (_url, init) => {
     const { res } = await call(env, fake, JSON.parse(init.body));
@@ -133,7 +134,10 @@ test('the page: a failed OpenRouter call falls back to the rules and says why; u
   assert.ok(credits.commands.length > 0 && credits.commands.every((c) => c.via === 'rule'), 'the rules answer');
   const good = await planEdits('左邊的牆換成灰綠色', living, { provider: 'live', fetchImpl: viaHandler(reply(200, completion(JSON.stringify({ commands: [{ op: 'material', target: 'wall:west', material: '灰綠' }], explanation: '左牆換灰綠', unknown: [] })))) });
   assert.deepEqual(good.commands.map((c) => [c.target, c.material]), [['wall:west', 'wall/灰綠']]);
-  assert.equal(good.usage.cost, 0.0016);
+  assert.equal(good.usage.promptTokens, 1200);
+  assert.equal(good.usage.cost, undefined, 'no usage.cost in the browser (AD-006)');
+  const bad = await call(ENV, reply(200, completion('not json')));
+  assert.deepEqual([bad.res.statusCode, 'cost' in (bad.res.body.usage ?? {})], [502, false], 'a bad answer does not send the cost either');
   assert.equal(good.model, 'openrouter:openai/gpt-6.1-terra');
 });
 

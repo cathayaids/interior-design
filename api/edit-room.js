@@ -22,7 +22,8 @@
 //      parameter says otherwise, so e2e runs against a keyed preview neither pay nor change their answers.
 // Requests must be same-origin (the Origin header is required); the room brief is at most ROOM_MAX_BYTES, so a request
 // cannot inflate the prompt cost. On failure the page falls back to the local rules and says why. Keys stay on the
-// server and never reach a response or a log. Each model call writes one JSON log line (never the sentence).
+// server and never reach a response or a log. Each model call writes one JSON log line (never the sentence); the call's
+// cost is only in that line, the response carries token counts but no cost.
 // The SDKs (openai, @anthropic-ai/sdk) load only when those providers are called; OpenRouter and Ollama use fetch.
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -51,7 +52,7 @@ export const EDIT_SCHEMA = {
       cmd('rotate', { target: S, deg: N }, ['target', 'deg']),
       cmd('remove', { target: S }, ['target']),
       cmd('restore', { target: S }, ['target']),
-      cmd('add', { item: S, place: { type: 'string', enum: PLACES } }, ['item']),
+      cmd('add', { item: S, place: { type: 'string', enum: PLACES }, near: S }, ['item']),
       cmd('swap', { target: S, variant: I }, ['target', 'variant']),
       cmd('material', { target: S, material: S, color: S }, ['target']),
       cmd('style', { style: S, mode: { type: 'string', enum: ['all', 'untouched'] } }, ['style']),
@@ -66,7 +67,8 @@ export const EDIT_PROMPT = `你是室內設計編輯助理，把屋主的一句�
 座標：x 往右為正；z 往前（門口）為正、往後（窗戶）為負。dx、dz 單位公分；rotate 的 deg 是要再轉幾度。
 target 用房間摘要 items 的 key，或 wall:north／west／east／south／all（每面牆在哪裡、上面有什麼、誰靠著它，見 walls）、floor、ceiling、cabinet:door、cabinet:top、cabinet:handle。
 material 用 surfaces 或該家具 materials 裡的名稱，清單沒有的顏色寫在 color。style 用 styles 之一；mode：all＝全部換，untouched＝只換沒改過的。
-add 的 item 用 addable 的 key 或物件庫名稱；swap 的 variant 是 variants 的索引（從 0 開始）。`;
+add 的 item 用 addable 的 key 或物件庫名稱；放在某件家具旁邊時寫 near（items 的 key），位置由程式算。swap 的 variant 是 variants 的索引（從 0 開始）。
+吊燈是 lights 的 pendant，換款式用 material（target pendant，名稱見 surfaces.pendant）。各表面目前的材質見 current。`;
 
 /**
  * The same schema in the form strict structured outputs accept (OpenAI-style strict mode: every property listed in
@@ -215,6 +217,8 @@ async function admitPaid(req) {
 
 /** One JSON line per model call for logs and alerts: provider, outcome, latency, tokens and cost. Never the sentence or a key. */
 const logCall = (fields) => console.log(JSON.stringify({ event: 'edit-room', ...fields }));
+/** Token counts for the browser; the cost stays on the server (it is in the log line above, not in the response). */
+const forBrowser = (usage) => { if (!usage) return {}; const { cost, ...tokens } = usage; return { usage: tokens }; };
 /** Tests only: forget the per-minute window. */
 export const resetRateWindow = () => { recent.length = 0; };
 
@@ -290,8 +294,8 @@ export default async function handler(req, res) {
     else raw = await provider(text.trim(), room, handled);
     let body = null; try { body = JSON.parse(raw); } catch { /* handled below as a bad format */ }
     const out = clean(body);
-    if (!out) return reply(502, { error: 'badformat', ...(usage ? { usage } : {}) });
-    return reply(200, { ...out, provider: name, ...(usage ? { usage } : {}) });
+    if (!out) return reply(502, { error: 'badformat', ...forBrowser(usage) });
+    return reply(200, { ...out, provider: name, ...forBrowser(usage) });
   } catch (error) {
     // fetch aborts with TimeoutError/AbortError; the SDKs throw APIConnectionTimeoutError.
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError' || /Timeout/.test(error?.constructor?.name ?? '') || error?.status === 408) return reply(504, { error: 'timeout' });
