@@ -1844,10 +1844,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
 for (const viewport of [{width:320,height:720}, {width:375,height:812}, {width:768,height:1024}, {width:1024,height:768}, {width:1920,height:1080}]) {
   const page = await browser.newPage({viewport, reducedMotion:'reduce'});
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') pageErrors.push('console: ' + message.text()); });
   try {
     for (const route of ['entry', 'idea', 'refine', 'space', 'result', 'pricing', 'whole']) {
+      // A fresh document for every route (AD-025): this step checks layout, not navigation. Changing only the hash kept
+      // the previous page's timers and pending work alive, and on CI the target page sometimes never appeared.
+      await page.goto('about:blank');
       await page.goto(base + '#' + route + '?project=oak');
-      await page.locator('body[data-page="' + route + '"]').waitFor();
+      try {
+        await page.locator('body[data-page="' + route + '"]').waitFor({timeout:10000});
+      } catch (error) {
+        const at = await page.evaluate(() => ({hash:location.hash, page:document.body?.dataset.page})).catch(() => ({}));
+        throw new Error(route + ' 沒有出現：停在 ' + at.hash + '（data-page=' + at.page + '）'
+          + (pageErrors.length ? '；頁面錯誤：' + pageErrors.join(' | ') : '；沒有頁面錯誤') + '；' + error.message.split('\n')[0]);
+      }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       assert.ok(overflow <= 1, route + ' 有水平捲動 ' + overflow + 'px');
     }
