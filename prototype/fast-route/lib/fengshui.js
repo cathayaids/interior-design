@@ -22,15 +22,22 @@ const BACK_GAP = 0.15;
 /**
  * Slide a piece (with the items that move with it) toward the back wall until `clear` (the part that
  * must leave the line, by default the whole group) stops short of the door's centre line. Stops at the
- * wall, or at the wardrobe when it is behind the group.
+ * wall, at the wardrobe when it is behind the group, and gives no move when the slid group would land
+ * on other furniture (the edit page refuses that move, so it must not be offered).
  * @returns {{shift:number, move:{key:string,x:number,z:number}|null}}
  */
 function slideClearOfDoor({room, cabinet, layout}, key, piece, group, doorLine, clear = group) {
-  const bounds = furnitureBounds(group);
+  const members = group.filter(Boolean);
+  const bounds = furnitureBounds(members);
   const shift = furnitureBounds(clear).maxZ - (doorLine - DOOR_MARGIN);
   const behind = cabinet && !layout.noCabinet && overlaps(bounds.minX, bounds.maxX, cabinet.x0, cabinet.x1);
   const stop = -room.d / 2 + (behind ? cabinet.depth : 0);
-  const move = bounds.minZ - shift >= stop ? {key, x:piece.x, z:Math.round((piece.z - shift) * 100) / 100} : null;
+  // Same pieces the edit page checks when moving furniture.
+  const others = [layout.sofa, layout.chair, layout.table, layout.sideboard, layout.bed, layout.nightA, layout.nightB,
+    ...(layout.fixtures ?? [])].filter(item => item && !members.includes(item));
+  const lands = members.some(member => others.some(item =>
+    Math.abs(member.x - item.x) < (member.sx + item.sx) / 2 && Math.abs(member.z - shift - item.z) < (member.sz + item.sz) / 2));
+  const move = bounds.minZ - shift >= stop && !lands ? {key, x:piece.x, z:Math.round((piece.z - shift) * 100) / 100} : null;
   return {shift, move};
 }
 
@@ -46,8 +53,8 @@ export function bedFootDoor({room, cabinet, layout}, {openKitchen = false} = {})
   if (!bed) return null;
   const doorLine = doorCentre(room.d, openKitchen);
   const facing = doorLine > bed.z - bed.sz / 2 && doorLine < bed.z + bed.sz / 2;
-  const foot = {x:bed.x + bed.sx / 2, z:facing ? doorLine : bed.z};
-  const mark = {...foot, from:{x:room.w / 2, z:doorLine}};
+  // The dashed door line is drawn only when it actually reaches the piece.
+  const mark = {x:bed.x + bed.sx / 2, z:facing ? doorLine : bed.z, ...(facing && {from:{x:room.w / 2, z:doorLine}})};
   if (!facing) return {id:'bed-foot', name:'床尾對門', status:'沒問題', detail:'依平面圖上的門（示意位置），床尾沒有正對房門。', mark};
 
   const {shift, move} = slideClearOfDoor({room, cabinet, layout}, 'bed', bed, [bed, layout.nightA, layout.nightB], doorLine);
@@ -93,7 +100,7 @@ export function toiletFacingDoor({room, layout}) {
   const doorLine = doorCentre(room.d);
   const facing = doorLine > toilet.z - toilet.sz / 2 && doorLine < toilet.z + toilet.sz / 2;
   const base = {id:'toilet-door', name:'開門見馬桶',
-    mark:{x:toilet.x, z:facing ? doorLine : toilet.z, from:{x:room.w / 2, z:doorLine}}};
+    mark:{x:toilet.x, z:facing ? doorLine : toilet.z, ...(facing && {from:{x:room.w / 2, z:doorLine}})}};
   if (!facing) return {...base, status:'沒問題', detail:'依平面圖上的門（示意位置），一開門不會正對馬桶。'};
   return {...base, status:'要處理',
     detail:'依平面圖上的門（示意位置），一開門就正對馬桶。傳統說穢氣直衝出門。實際上門沒關好時，從外面一眼看到馬桶，隱私差。',
@@ -103,7 +110,9 @@ export function toiletFacingDoor({room, layout}) {
 /**
  * 明財位: the corner diagonal from the door. The door is near the front of the right wall, so the
  * corner is the back-left one. It needs a solid wall behind it ("靠山"); a window or opening there
- * fails. Clutter is not in the geometry, so the text reminds instead.
+ * fails. Clutter is not in the geometry, so the text reminds instead. Note: roomLayout always keeps the
+ * window more than WALL_BACKING away from that corner today, so the 要處理 branch only fires once
+ * window placement becomes editable.
  * @param {{room:{w:number,d:number}, window:object}} geometry roomLayout() output
  */
 export function wealthCorner({room, window}) {
@@ -126,7 +135,7 @@ export function sofaFacingDoor({room, cabinet, layout}) {
   const doorLine = doorCentre(room.d);
   const facing = doorLine > sofa.z - sofa.sz / 2 && doorLine < sofa.z + sofa.sz / 2;
   const base = {id:'sofa-door', name:'沙發正對門',
-    mark:{x:sofa.x + sofa.sx / 2, z:facing ? doorLine : sofa.z, from:{x:room.w / 2, z:doorLine}}};
+    mark:{x:sofa.x + sofa.sx / 2, z:facing ? doorLine : sofa.z, ...(facing && {from:{x:room.w / 2, z:doorLine}})}};
   if (!facing) return {...base, status:'沒問題', detail:'依平面圖上的門（示意位置），沙發沒有正對門口。'};
   const {shift, move} = slideClearOfDoor({room, cabinet, layout}, 'sofa', sofa, [sofa], doorLine);
   return {...base, status:'要處理',
@@ -159,11 +168,12 @@ export function sofaBacking({room, layout}) {
 export function seatBackToDoor({room, cabinet, layout}) {
   const desk = layout.fixtures?.find(item => item.t === 'desk');
   const seat = layout.fixtures?.find(item => item.t === 'dchair');
-  if (!desk || !seat) return null;
+  // Under the window (deskByWindow) the desk turns to face the back wall, so the door is to the side.
+  if (!desk || !seat || desk.ry) return null;
   const doorLine = doorCentre(room.d);
   const hit = doorLine > seat.z - seat.sz / 2 && doorLine < seat.z + seat.sz / 2;
   const base = {id:'seat-door', name:'座位背門',
-    mark:{x:seat.x, z:hit ? doorLine : seat.z, from:{x:room.w / 2, z:doorLine}}};
+    mark:{x:seat.x, z:hit ? doorLine : seat.z, ...(hit && {from:{x:room.w / 2, z:doorLine}})}};
   if (!hit) return {...base, status:'沒問題', detail:'依平面圖上的門（示意位置），坐在書桌前時門在側後方，不是正後方。'};
   const {shift, move} = slideClearOfDoor({room, cabinet, layout}, 'desk', desk, [desk, seat], doorLine, [seat]);
   return {...base, status:'要處理',

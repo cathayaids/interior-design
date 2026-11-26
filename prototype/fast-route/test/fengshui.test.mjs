@@ -190,3 +190,25 @@ test('座位背門: moving the desk onto the door line flags it; the suggested s
   assert.ok(0.6 - finding.move.z < 0.3, 'only the seat has to clear the line, not the whole 1.5 m desk');
   assert.equal(seatBackToDoor(space('書房', 3, 2.8, {positions:{desk:finding.move}})).status, '沒問題');
 });
+
+test('a suggested move is withheld when the slid bed or desk would land on other furniture', () => {
+  // Found in review: the editor allows this bed position, but sliding back hits the armchair.
+  const bed = bedFootDoor(bedroom(4, 3.68, {positions:{bed:{x:-0.15, z:0.44}}}));
+  assert.equal(bed.status, '要處理');
+  assert.equal(bed.move, null);
+  assert.match(bed.advice, /屏風/);
+  // Same for the study: sliding the desk back would hit the reading chair.
+  const desk = seatBackToDoor(space('書房', 4, 3.25, {positions:{desk:{x:0.5, z:0.75}}}));
+  assert.equal(desk.status, '要處理');
+  assert.equal(desk.move, null);
+});
+
+test('座位背門 is skipped when the desk faces the window and the door is to the side', () => {
+  assert.equal(seatBackToDoor(space('書房', 3, 2, {deskByWindow:true, windowType:'全窗'})), null);
+});
+
+test('a passing door rule draws no dashed line to the piece', () => {
+  assert.equal(sofaFacingDoor(space('客廳', 5.6, 4.7)).mark.from, undefined);
+  assert.equal(bedFootDoor(bedroom(4, 3.7)).mark.from, undefined);
+  assert.ok(sofaFacingDoor(space('客廳', 4, 3.7)).mark.from);
+});

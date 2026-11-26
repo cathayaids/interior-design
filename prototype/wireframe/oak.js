@@ -832,7 +832,9 @@ function complianceFindings() {
 function fengFindings() {
   const space = activeSpace();
   if (space && hasSpaceRules(space.kind)) {
-    return spaceFindings(space.kind, roomLayout(referenceRoom())).map(({move, ...finding}) => ({...finding, where:space.name,
+    // Ids carry the space so 不處理 in one room does not dismiss the same rule in another.
+    return spaceFindings(space.kind, roomLayout(referenceRoom())).map(({move, ...finding}) => ({...finding,
+      id:space.name + ':' + finding.id, where:space.name,
       adopt:move && (() => {
         const {moved, message} = moveFurniture(move.key, move.x, move.z);
         return moved ? null : message;
@@ -3719,7 +3721,8 @@ const pages = {
   feng: () => {
     const findings = fengFindings();
     const pins = draft.fengOn
-      ? findings.filter(item => item.pin).slice(0, 3).map((item, idx) => [item.pin[0], item.pin[1], String(idx + 1), item.status === '沒問題' ? 'green' : 'red'])
+      ? findings.filter(item => item.pin).slice(0, 3).map((item, idx) => [item.pin[0], item.pin[1], String(idx + 1),
+        item.status === '沒問題' ? 'green' : item.status === '要處理' && !draft.dismissed.has('f:' + item.id) ? 'red' : 'linen'])
       : [];
     const openN = openFindings(findings, 'f:');
     const okN = findings.filter(i => i.status === '沒問題').length;
