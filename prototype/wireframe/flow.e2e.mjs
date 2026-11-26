@@ -1338,6 +1338,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.waitForFunction(() => window.roomEditor3D?.locate('sofa'), null, {timeout:30000});
     assert.equal(await main.getByRole('tab', {name:'風格', exact:true}).getAttribute('aria-selected'), 'true', '預設打開「風格」');
     assert.equal(await editing().count(), 0, '「正在編輯」清單收在「選中」分頁');
+    // AD-042: The editor opens with no selection. The first chair click or tap shows its tools and selects its tab.
+    assert.equal(await page.evaluate(() => window.roomEditor3D.selected()), null, '開啟時 3D 沒有選取');
+    assert.equal(await main.locator('.float-tools').count(), 0, '開啟時沒有浮動工具列');
+    {
+      const at = await page.evaluate(() => window.roomEditor3D.locate('chair'));
+      if (mobile) await page.touchscreen.tap(at.x, at.y); else await page.mouse.click(at.x, at.y);
+      await page.waitForFunction(() => window.roomEditor3D.selected() === 'chair');
+      await main.getByRole('toolbar', {name:'選中物件的工具：單椅', exact:true}).waitFor();
+      assert.equal(await main.getByRole('tab', {name:'選中', exact:true}).getAttribute('aria-selected'), 'true', '第一次點單椅就切到「選中」');
+      await main.getByRole('tab', {name:'風格', exact:true}).click();
+    }
     await main.locator('.style-head').getByText('多按幾次喜歡，推薦會更準').waitFor();
     await main.locator('.style-feedback').first().getByRole('button', {name:'喜歡', exact:true}).click();
     await main.locator('.style-head').getByText(/^和你的偏好符合 \d+%$/).waitFor();

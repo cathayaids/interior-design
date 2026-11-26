@@ -1504,8 +1504,10 @@ function syncEditScene(room) {
   const api = editScene?.api;
   if (!api) return;
   api.setLayout(roomLayout(room));
-  // Esc or a click on empty floor clears the 3D selection; keep it cleared until the panel picks another piece.
-  if (editScene.deselected !== draft.editItem) api.select(draft.editItem);
+  // The 3D view shows a selection only for a piece the homeowner picked (in 3D, the plan, a chip or the menu). On opening,
+  // draft.editItem is just the panel's default piece: selecting it silently made the first click on it do nothing (AD-042).
+  // Esc or a click on empty floor clears the selection; keep it cleared until another piece is picked.
+  api.select(draft.pieceActive && editScene.deselected !== draft.editItem ? draft.editItem : null);
   api.setMaterials?.(libraryMaterials());
   api.setPins?.(pinsOf(findingsFor()));
   if (draft.aiPlan) api.preview(draft.aiPlan.items.filter(item => item.pick).map(item => item.cmd), aiPreviewGeometry(room));
