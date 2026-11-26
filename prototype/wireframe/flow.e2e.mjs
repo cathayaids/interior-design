@@ -1452,8 +1452,36 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(await main.locator('.finding-card').filter({hasText:'風水'}).count() >= 1);
   });
 
+  // AD-021 point 4: after a deselect, picking the same piece again must bring the floating tools back.
+  await step('3D 取消選取後再選同一件，浮動工具列會回來', async () => {
+    await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'3D', exact:true}).click();
+    await page.waitForFunction(() => window.roomEditor3D?.locate('chair'), null, {timeout:30000});
+    const tools = main.locator('.float-tools');
+    const canvas = await main.locator('.edit-3d canvas').boundingBox();
+    const tap = async (x, y) => mobile ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+    const empty = () => tap(canvas.x + 8, canvas.y + 8);   // background corner: no piece there
+    const chair = async () => {
+      const at = await page.evaluate(() => window.roomEditor3D.locate('chair'));
+      await tap(at.x, at.y);
+    };
+    // The undo toast of the previous edit sits over the 3D view for up to 6 s; on a phone it covers the pieces.
+    await main.locator('.edit-toast').waitFor({state:'detached'});
+    // Start from nothing selected: the editor may open with a piece already picked.
+    await empty();
+    await page.waitForFunction(() => window.roomEditor3D.selected() === null);
+    await tools.waitFor({state:'hidden'});
+    await chair();
+    await tools.waitFor();
+    assert.equal(await tools.getAttribute('aria-label'), '選中物件的工具：單椅');
+    await empty();
+    await page.waitForFunction(() => window.roomEditor3D.selected() === null);
+    await tools.waitFor({state:'hidden'});
+    await chair();
+    await tools.waitFor();
+    assert.equal(await tools.getAttribute('aria-label'), '選中物件的工具：單椅', '取消選取後再點同一件，工具列要回來');
+  });
+
   await step('AI 面板：取消和配置變更都會丟棄舊提議', async () => {
-    if (mobile) return;
     const preview = main.locator('.ai-preview');
     const submit = async text => {
       await (await askBox()).fill(text);
