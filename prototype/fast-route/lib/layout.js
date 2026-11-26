@@ -360,3 +360,24 @@ export function roomEntry(d, openKitchen = false) {
   const end = d / 2 - 0.24;
   return openKitchen ? {start:-d * 0.22, end:d * 0.38} : {start:end - 0.9, end};
 }
+
+/* ---------- the frame of a HomeModel room (import-design.md §5.2a; shared with the 3D view) ---------- */
+// A shaped room is laid out in its frame: a rectangle inside the room polygon, centred at `origin` (HomeModel global
+// [x, z]), turned by `rotation` (radians, the same sense as three.js rotation.y and turnBy: x' = x·cos a + z·sin a,
+// z' = −x·sin a + z·cos a) and, with `mirror`, reflected in the frame (x → −x). Furniture positions and angles in a
+// RoomState are frame values, so the edit commands do not change.
+
+/** HomeModel global [x, z] → frame [x, z]: subtract origin, turn by −rotation, then mirror. */
+export function toFrame([x, z], { origin = [0, 0], rotation = 0, mirror = false } = {}) {
+  const dx = x - origin[0], dz = z - origin[1], c = Math.cos(-rotation), s = Math.sin(-rotation);
+  const fx = dx * c + dz * s, fz = -dx * s + dz * c;
+  return [mirror ? -fx : fx, fz];
+}
+/** Frame [x, z] → HomeModel global [x, z]: mirror, turn by +rotation, then add origin. */
+export function fromFrame([x, z], { origin = [0, 0], rotation = 0, mirror = false } = {}) {
+  const fx = mirror ? -x : x, c = Math.cos(rotation), s = Math.sin(rotation);
+  return [fx * c + z * s + origin[0], -fx * s + z * c + origin[1]];
+}
+/** A piece's angle: global ry → frame ry, and back (mirroring reverses the turn). */
+export const ryToFrame = (ry, { rotation = 0, mirror = false } = {}) => (mirror ? -(ry - rotation) : ry - rotation);
+export const ryFromFrame = (ry, { rotation = 0, mirror = false } = {}) => (mirror ? -ry : ry) + rotation;
