@@ -16,14 +16,18 @@
 //      and 12 calls a minute per instance. Each call has an output cap EDIT_AI_MAX_TOKENS (default 1000, reasoning
 //      included) and a timeout EDIT_AI_TIMEOUT_MS (default 20000), the same for every provider, with no retries.
 //      Without a reservation no model is called (503 unavailable / 429 busy).
-//   4. The page opens the editor with ?ai=live (otherwise it always uses the local rules).
+//   4. The page asks GET /api/ai-status first: { live: true } when 1–3 hold, and then uses the hybrid mode (rules first,
+//      the model for what they do not understand) without any URL parameter (AD-031). ?ai=rules forces the rules,
+//      ?ai=live / ?ai=model force hybrid / model-only. Automated browsers (navigator.webdriver) stay on the rules unless a
+//      parameter says otherwise, so e2e runs against a keyed preview neither pay nor change their answers.
 // Requests must be same-origin (the Origin header is required); the room brief is at most ROOM_MAX_BYTES, so a request
 // cannot inflate the prompt cost. On failure the page falls back to the local rules and says why. Keys stay on the
 // server and never reach a response or a log. Each model call writes one JSON log line (never the sentence).
 // The SDKs (openai, @anthropic-ai/sdk) load only when those providers are called; OpenRouter and Ollama use fetch.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { reserveAiRequest } from '../server/design-quota.js';
+import { rememberCall } from '../server/ai-log.js';
 
 export const config = { maxDuration: 30 };
 
@@ -242,6 +246,9 @@ export const networkFailure = (error) => {
   return [cause?.code, ...(cause?.errors ?? []).map((e) => e?.code)].some((code) => NETWORK_CODES.has(code));
 };
 
+/** Whether a sentence can reach a model at all (key and switch); the quota is checked per call, not here. */
+export const modelReady = () => Boolean(pickProvider()) && process.env.EDIT_AI_LIVE === '1';
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return send(res, 405, { error: 'failed' });
   // Same origin only, and the Origin header is required (browsers always send it on a POST), like api/design-proposal.js.
@@ -264,11 +271,15 @@ export default async function handler(req, res) {
   const name = provider === viaOllama ? `ollama:${ollamaModel(fast === true)}` : provider === viaOpenRouter ? `openrouter:${openrouterModel()}`
     : provider === viaOpenAI ? `openai:${process.env.OPENAI_MODEL || 'gpt-5.5'}` : `anthropic:${process.env.ANTHROPIC_MODEL || 'claude-opus-5-5'}`;
   const started = Date.now();
+  // The id the page sends back with its outcome report (api/edit-log.js), so latency and cost come from here.
+  const requestId = randomUUID();
   let usage = null;
   const reply = (status, body) => {
-    logCall({ provider: name, status, outcome: body.error ?? 'ok', ms: Date.now() - started,
+    const ms = Date.now() - started, outcome = body.error ?? 'ok';
+    logCall({ provider: name, status, outcome, ms,
       ...(usage ? { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, cost: usage.cost } : {}) });
-    return send(res, status, body);
+    rememberCall(requestId, { provider: name, status, outcome, ms, usage });
+    return send(res, status, { ...body, requestId });
   };
   try {
     let raw;

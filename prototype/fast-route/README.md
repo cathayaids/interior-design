@@ -161,14 +161,16 @@ RWD：820px 以下單欄、主要按鈕貼底。
 
 主站（`prototype/wireframe`）付費解鎖後的「編輯你的家」：屋主在 3D、平面或面板上調整家具與裝潢，也可以說一句話讓 AI 提議修改。所有入口產生同一種 `EditCommand`（`lib/edit-commands.js`），經過同一個 `validate()`（牆內、不重疊、門口淨空、主要走道 <60 公分擋下、60–75 公分提醒、廚衛固定設備不能移動）才由 `apply()` 寫入。款式、材質與金額見 `lib/furniture-catalog.js`，全部是示意資料。
 
-### AI 一句話：預設不呼叫付費模型
+### AI 一句話：伺服器有模型才呼叫（AD-031）
 
-- 預設：`lib/edit-ai.js` 的本機規則（mock）把一句話變成指令清單，畫面標「AI 示意模式（本機規則，不呼叫付費模型）」。不需要任何金鑰，也沒有費用。
+- 預設模式由伺服器決定（`lib/edit-log.js` 的 `chooseProvider`）：頁面先問 `GET /api/ai-status`，回 `{live:true}`（下面 1、2 成立）就用混合模式（先用本機規則，聽不懂的整句交給模型）；否則、或在靜態預覽／離線時，只用 `lib/edit-ai.js` 的本機規則（mock），不需要金鑰也沒有費用。
+- 網址參數優先：`?ai=rules` 只用規則、`?ai=live` 混合、`?ai=model` 全交給模型。自動化瀏覽器（`navigator.webdriver`，Playwright e2e）沒帶參數時一律用規則，在有金鑰的預覽站跑 e2e 也不花錢、結果不變。
+- 紀錄（B5 精簡版）：會用到模型時，每一句的結果送到 `POST /api/edit-log`（`server/ai-log.js`）：原句（保存 30 天）、句型分類、結果（ok／partial／unknown／blocked／choice）、原因（`out_of_scope` 超出動作、`invalid` 驗證沒過、`mismatch` 對不上原句）、延遲；模型名稱、tokens、費用由伺服器依 `requestId` 補上，不信任頁面。本機 dev-server 寫到 `EDIT_AI_LOG_DIR`（預設 `.data/ai-log/ai-YYYY-MM-DD.jsonl`，超過 30 天自動刪），`node scripts/ai-log-report.mjs [天數]` 彙總；其他環境只印一行不含原句的 JSON。不存金鑰、IP、專案 id。
 - 真實模型：`api/edit-room.js`。供應商 `EDIT_AI_PROVIDER`：`openrouter`（預設，專案正式；`OPENROUTER_API_KEY`、模型 `EDIT_AI_MODEL`，預設 `openai/gpt-6.1-terra`）、`ollama`（本機）、`openai`／`anthropic`（直連）。**以下都成立才會呼叫：**
   1. 伺服器有該供應商的金鑰；金鑰只在伺服器，不會送到瀏覽器，也不寫進回應或 log。
   2. 伺服器環境變數 `EDIT_AI_LIVE=1`。只有金鑰、沒有這一項時回 `503 {error:'off'}`。
   3. 付費供應商：先通過每台每分鐘 12 次，以及 PR #44 的共用每日額度（`server/design-quota.js`，key `interior-design:ai-edit:v1`，每天 `EDIT_AI_DAILY_LIMIT` 次，預設 200）。額度拿不到回 `429 busy`，額度存放處沒設好回 `503 unavailable`，都不呼叫模型。
-  4. 編輯頁網址加 `?ai=live`（例如 `https://<網域>/?ai=live#edit?project=…`）。沒有加就一律用 mock，不會發出請求。
+  4. 頁面不是 `?ai=rules`，也不是沒帶參數的自動化瀏覽器。
 - OpenRouter 請求：`POST https://openrouter.ai/api/v1/chat/completions`，`response_format` 帶 `EDIT_SCHEMA` 的嚴格版（每個欄位都列為必填、選填的可為 null；`clean()` 會丟掉 null），`max_completion_tokens`＝`EDIT_AI_MAX_TOKENS`（預設 1000，含推理），`reasoning: {effort:'low', exclude:true}`，`provider.require_parameters`，逾時 `EDIT_AI_TIMEOUT_MS`（預設 20000）。不送署名 header。回應的 `usage`（tokens、cost）會一起回給頁面與評測。
 - 送給模型的內容：固定的指示＋房間摘要在前（同一個房間每句都一樣，模型服務可以重用：提示快取），句子在最後。房間摘要（`roomBrief`）不隨句子變動，含每面牆的位置、窗、門與靠牆家具（`walls`）。
 - 沒開、沒有金鑰、額度不足、模型失敗或網路錯誤時，前端退回 mock，預覽上註明原因（例如「模型服務的額度不足，改用示意模式」）。

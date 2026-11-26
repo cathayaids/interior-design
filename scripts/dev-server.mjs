@@ -1,11 +1,14 @@
 // Local development server: serves the built site (dist/) and the serverless functions in api/ on one origin,
-// so the editor's ?ai=live path can reach /api/edit-room. Not used in production (Vercel serves both there).
+// so the editor can reach /api/edit-room. Not used in production (Vercel serves both there).
 //
 //   sh scripts/build-site.sh
 //   node --env-file=.env.local scripts/dev-server.mjs                       (variables in a KEY=VALUE file, see .env.example)
 //   OPENROUTER_API_KEY="$(cat '<key file>')" EDIT_AI_LIVE=1 node scripts/dev-server.mjs   (a file that holds only the key)
 //   EDIT_AI_LIVE=1 EDIT_AI_PROVIDER=ollama node scripts/dev-server.mjs      (local Ollama, free)
-//   open http://127.0.0.1:5182/?ai=live
+//   open http://127.0.0.1:5182/      (with a model set up, the editor uses it by default; ?ai=rules for the rules only)
+//
+// Each 「用說的改」 sentence is logged to EDIT_AI_LOG_DIR (default .data/ai-log, git-ignored): daily JSONL files with the
+// sentence, its kind, outcome, reasons, latency and cost, deleted after 30 days. `node scripts/ai-log-report.mjs` sums it up.
 //
 // PORT (default 5182) and HOST (default 127.0.0.1) can be changed. Nothing paid is called unless you set a key yourself.
 // The daily AI quota is counted in memory here (same limits as production); on Vercel it is the shared Redis counter.
@@ -14,6 +17,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setQuotaBackend } from '../server/design-quota.js';
+import { fileBackend, setAiLogBackend } from '../server/ai-log.js';
 
 // Local daily quota: the same limits as the shared Redis counter (server/design-quota.js), kept in this process only.
 const used = new Map();
@@ -23,6 +27,9 @@ setQuotaBackend((key, limit, windowSeconds = 86400) => {
   used.set(k, (used.get(k) ?? 0) + 1);
   return 'allowed';
 });
+
+const aiLogDir = resolve(process.env.EDIT_AI_LOG_DIR || '.data/ai-log');
+setAiLogBackend(fileBackend(aiLogDir));
 
 const root = resolve('dist');
 const apiDir = resolve('api');
@@ -65,5 +72,6 @@ createServer(async (req, res) => {
   const provider = p === 'ollama' ? `ollama ${process.env.OLLAMA_MODEL || 'qwen2.5-coder:7b'}${process.env.OLLAMA_FAST_MODEL ? ` (fast: ${process.env.OLLAMA_FAST_MODEL})` : ''}`
     : p === 'openrouter' ? `openrouter ${process.env.EDIT_AI_MODEL || 'openai/gpt-6.1-terra'} (${keyed('OPENROUTER_API_KEY')}, daily limit ${process.env.EDIT_AI_DAILY_LIMIT || 200}, local count)`
     : p === 'openai' ? `openai (${keyed('OPENAI_API_KEY')})` : p === 'anthropic' ? `anthropic (${keyed('ANTHROPIC_API_KEY')})` : `unknown provider ${p}`;
-  console.log(`dev server http://${host}:${port}/  AI: ${provider}, EDIT_AI_LIVE=${process.env.EDIT_AI_LIVE === '1' ? 'on' : 'off'}  (add ?ai=live to the page URL)`);
+  const live = process.env.EDIT_AI_LIVE === '1';
+  console.log(`dev server http://${host}:${port}/  AI: ${provider}, EDIT_AI_LIVE=${live ? 'on (editor default: rules first, then the model)' : 'off (editor: rules only)'}, log: ${aiLogDir}`);
 });

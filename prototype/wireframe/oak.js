@@ -13,6 +13,7 @@ import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/l
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
+import { buildEditReport, chooseProvider, providerFromParam, sendEditReport } from './fast-route/lib/edit-log.js';
 import { setCatalog } from './fast-route/lib/edit-commands.js';
 import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libraryItems, libraryLook, material, materialCost, materialSpecs,
   searchLibrary, styleNames, surfaceOptions } from './fast-route/lib/style-library.js';
@@ -1619,10 +1620,14 @@ function editModelStage(room, look) {
   return container;
 }
 
-// ?ai=live: rules first, the local/live model only for what the rules do not understand (the demo default);
-// ?ai=model: the model for everything; no parameter: rules only.
+// AD-031: without a parameter, hybrid (rules first, the model for what they do not understand) when the server has a
+// model, else rules only; e2e browsers stay on the rules. ?ai=live: hybrid; ?ai=model: the model for everything;
+// ?ai=rules: rules only. Each sentence's outcome is reported to /api/edit-log when a model can be involved.
 const aiParam = new URLSearchParams(location.search).get('ai');
-let aiProvider = aiParam === 'live' ? 'hybrid' : aiParam === 'model' ? 'live' : 'mock';
+let aiProvider = providerFromParam(aiParam) ?? 'mock';
+let aiLog = false;
+const aiModeReady = chooseProvider({param:aiParam, webdriver:navigator.webdriver === true})
+  .then(mode => { aiProvider = mode.provider; aiLog = mode.log; });
 const aiDelay = Number(new URLSearchParams(location.search).get('delay')) || 0;
 const aiFail = new URLSearchParams(location.search).get('aifail');
 const AI_DROPPED = {moved:'你換了房間，剛剛那句的提議沒有套用。', changed:'房間有變動，剛剛那句的提議沒有套用，請再說一次。'};
@@ -1665,7 +1670,10 @@ async function askAi(text, space = activeSpace()) {
     const before = outcome();
     if (before !== 'ok') return before;
     if (aiFail === '503') throw new Error('Simulated AI service failure');
+    await aiModeReady;
+    const started = performance.now();
     const plan = await planEdits(text, room, {provider:aiProvider, fast:Boolean(state.aiFast)});
+    const latencyMs = performance.now() - started;
     const after = outcome();
     if (after !== 'ok') return after;
 
@@ -1678,6 +1686,8 @@ async function askAi(text, space = activeSpace()) {
     state.aiPlan = {text, project, space:spaceIndex, version, explanation:plan.explanation, unknown:plan.unknown,
       provider:plan.provider, fallback:plan.fallback, model:plan.model, conflicts:plan.conflicts ?? [],
       choiceNotes:(plan.choices ?? []).map(choice => choice.reason), items:[...plan.commands.map(cmd => item(cmd)), ...candidates]};
+    if (aiLog) sendEditReport(buildEditReport({text, plan, mode:aiProvider, latencyMs,
+      items:state.aiPlan.items.slice(0, plan.commands.length)}));
     return 'ok';
   } catch {
     const after = outcome();
@@ -1740,7 +1750,7 @@ function aiPanel() {
     : aiProvider === 'live' && plan?.provider === 'live' ? 'AI 模型' + (plan.model ? '：' + plan.model : '') + '（提議仍要經過檢查）'
     : 'AI 示意模式（本機規則，不呼叫付費模型）');
   // Accurate (default model) or fast (the server's fast model), for the hybrid and model-only modes.
-  const speed = aiProvider !== 'mock' && el('div', {class:'segmented ai-speed', role:'group', 'aria-label':'模型'},
+  const speed = Boolean(aiParam) && aiProvider !== 'mock' && el('div', {class:'segmented ai-speed', role:'group', 'aria-label':'模型'},
     [[false, '準確'], [true, '快速']].map(([fast, name]) => button(name, () => { draft.aiFast = fast; render(false); }, Boolean(draft.aiFast) === fast, 'seg-btn')));
   // U6: loading state
   if (draft.aiLoading && !plan) {

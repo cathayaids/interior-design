@@ -540,7 +540,7 @@ export function normalizeModelPlan(body, room, text = '') {
   if (!commands.length && !choices.length && !unknown.length) unknown.push({ text, reason: dropped ? '模型給的修改和這句話對不上，沒有採用。' : '模型沒有給出可以用的修改。' });
   const explanation = isTraditional(String(body?.explanation ?? '')) ? firstSentence(String(body.explanation))
     : commands.length ? `我理解成：${commands.map((c) => describe(c, room)).join('、')}。` : '這句話我沒辦法轉成修改。';
-  return { commands, unknown, choices, explanation };
+  return { commands, unknown, choices, explanation, dropped };
 }
 const OPS_FOR_MODEL = ['move', 'rotate', 'remove', 'restore', 'add', 'swap', 'material', 'style'];
 
@@ -587,8 +587,9 @@ function fitToSentence(commands, text, room, items, geometry) {
 async function askModel(text, room, fetchImpl, endpoint, extra = {}) {
   const res = await fetchImpl(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, room: roomBrief(room), ...extra }) });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok || !Array.isArray(body.commands)) return { error: body.error ?? `http ${res.status}` };
-  return { body, model: typeof body.provider === 'string' ? body.provider : null };
+  const requestId = typeof body.requestId === 'string' ? body.requestId : null;   // for the outcome report (api/edit-log.js)
+  if (!res.ok || !Array.isArray(body.commands)) return { error: body.error ?? `http ${res.status}`, requestId };
+  return { body, model: typeof body.provider === 'string' ? body.provider : null, requestId };
 }
 
 /**
@@ -625,16 +626,17 @@ export async function planEdits(text, room, { provider = 'mock', fetchImpl = glo
   const handled = hybrid && !NEGATION.test(text) ? rules.commands.map((c) => describe(strip(c), room)) : [];
   try {
     const got = await askModel(text, room, fetchImpl, endpoint, { ...(handled.length ? { handled } : {}), ...(fast ? { fast: true } : {}) });
-    if (got.error) return ruleOnly({ fallback: got.error });
+    if (got.error) return ruleOnly({ fallback: got.error, requestId: got.requestId });
     const n = normalizeModelPlan(got.body, room, text);
     const usage = got.body.usage ?? null;
-    if (!hybrid) return { commands: tag(n.commands, 'model'), unknown: n.unknown, choices: n.choices, conflicts: [], explanation: n.explanation, provider: 'live', model: got.model, usage };
+    const { requestId } = got, dropped = n.dropped;
+    if (!hybrid) return { commands: tag(n.commands, 'model'), unknown: n.unknown, choices: n.choices, conflicts: [], explanation: n.explanation, provider: 'live', model: got.model, usage, requestId, dropped };
     const why = deferred ? '這句有規則不擅長的說法，整句交給模型。' : '有規則聽不懂的部分，整句交給模型。';
     // The model's reading is used as it is; only an exact repeat (same op on the same thing) is dropped.
     const commands = n.commands.filter((c, i) => c.op === 'add' || !n.commands.slice(0, i).some((d) => d.op === c.op && (d.target ?? d.style) === (c.target ?? c.style)))
       .map((c) => ({ ...c, via: rules.commands.some((r) => sameEdit(strip(r), c)) ? 'both' : 'model' }));
     const conflicts = rules.commands.filter((r) => !commands.some((c) => sameEdit(strip(r), c))).map((r) => describe(strip(r), room));
-    return { commands, unknown: n.unknown, choices: n.choices, conflicts, explanation: why + n.explanation, provider: 'hybrid', model: got.model, usage };
+    return { commands, unknown: n.unknown, choices: n.choices, conflicts, explanation: why + n.explanation, provider: 'hybrid', model: got.model, usage, requestId, dropped };
   } catch {
     return ruleOnly({ fallback: 'network' });
   }
