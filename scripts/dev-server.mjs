@@ -25,7 +25,7 @@ setQuotaBackend((key, limit, windowSeconds = 86400) => {
   const k = `${Math.floor(Date.now() / 1000 / windowSeconds)}:${key}`;
   if ((used.get(k) ?? 0) >= limit) return 'limited';
   used.set(k, (used.get(k) ?? 0) + 1);
-  return 'allowed';
+  return { state: 'allowed', used: used.get(k) };   // the count lets server/ai-alerts.js alert at 80 % locally too
 });
 
 const aiLogDir = resolve(process.env.EDIT_AI_LOG_DIR || '.data/ai-log');

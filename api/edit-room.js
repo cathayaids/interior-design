@@ -26,8 +26,9 @@
 // The SDKs (openai, @anthropic-ai/sdk) load only when those providers are called; OpenRouter and Ollama use fetch.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { reserveAiRequest } from '../server/design-quota.js';
+import { reserveAiRequest, reserveWithCount } from '../server/design-quota.js';
 import { rememberCall } from '../server/ai-log.js';
+import { aiAlert, quotaAlert } from '../server/ai-alerts.js';
 
 export const config = { maxDuration: 30 };
 
@@ -206,8 +207,9 @@ async function admitPaid(req) {
   if (recent.length >= 12) return 'limited';
   const perIp = await reserveAiRequest(`interior-design:ai-edit:ip:${clientKey(req)}`, num(process.env.EDIT_AI_IP_HOURLY_LIMIT, 20), 3600);
   if (perIp !== 'allowed') return perIp;
-  const daily = await reserveAiRequest('interior-design:ai-edit:v1', num(process.env.EDIT_AI_DAILY_LIMIT, 200));
-  if (daily === 'allowed') recent.push(Date.now());
+  const dailyLimit = num(process.env.EDIT_AI_DAILY_LIMIT, 200);
+  const { state: daily, used } = await reserveWithCount('interior-design:ai-edit:v1', dailyLimit);
+  if (daily === 'allowed') { recent.push(Date.now()); await quotaAlert('edit-room', used, dailyLimit); }
   return daily;
 }
 
@@ -294,7 +296,10 @@ export default async function handler(req, res) {
     // fetch aborts with TimeoutError/AbortError; the SDKs throw APIConnectionTimeoutError.
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError' || /Timeout/.test(error?.constructor?.name ?? '') || error?.status === 408) return reply(504, { error: 'timeout' });
     if (networkFailure(error)) return reply(503, { error: 'unreachable' });
-    if (error?.status === 402 || error?.kind === 'credits') return reply(503, { error: 'credits' });
+    if (error?.status === 402 || error?.kind === 'credits') {
+      await aiAlert('credits', { feature: 'edit-room', provider: name, status: error?.status ?? null });
+      return reply(503, { error: 'credits' });
+    }
     if (error?.status === 401 || error?.status === 403) return reply(503, { error: 'nokey' });
     if (error?.status === 429) return reply(429, { error: 'busy' });
     console.error('edit-room', error?.name, error?.status ?? '');
