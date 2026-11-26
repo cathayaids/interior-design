@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { furnitureBounds, roomEntry, roomLayout } from '../lib/layout.js';
-import { bedFootDoor, bedHeadWindow, bedroomFindings, FORM_SOURCE } from '../lib/fengshui.js';
+import { bedFootDoor, bedHeadWindow, bedroomFindings, FORM_SOURCE, hasSpaceRules, HOME_RULES, homeFindings, spaceFindings, toiletFacingDoor, wealthCorner } from '../lib/fengshui.js';
 
 const bedroom = (w, d, extra = {}) => roomLayout({w, d, h:2.8, space:'臥室', ...extra});
 const doorLine = d => { const {start, end} = roomEntry(d); return (start + end) / 2; };
@@ -83,4 +83,80 @@ test('床頭靠窗 follows the window type: no window passes, an open passage is
 
 test('rooms without a bed give no bed findings', () => {
   assert.deepEqual(bedroomFindings(roomLayout({w:4, d:3.7, h:2.8, space:'客廳'})), []);
+});
+
+const byId = findings => Object.fromEntries(findings.map(f => [f.id, f]));
+
+test('whole-home rules wait for answers before judging', () => {
+  const findings = homeFindings();
+  assert.deepEqual(findings.map(f => f.id), ['stove', 'hall', 'toilet', 'center', 'facing', 'toilet-stove', 'wealth']);
+  assert.ok(findings.every(f => f.status === '待補資料' && f.source === FORM_SOURCE && !f.advice));
+});
+
+test('a bad answer flags the rule with advice; good answers to every question pass it', () => {
+  const findings = byId(homeFindings({stove:true, hall:false, wealthWall:true}));
+  assert.equal(findings.stove.status, '要處理');
+  assert.equal(findings.stove.advice, '玄關加屏風櫃');
+  assert.equal(findings.hall.status, '沒問題');
+  assert.equal(findings.wealth.status, '待補資料', 'one of two questions still open');
+  assert.equal(byId(homeFindings({wealthWall:true, wealthClutter:false})).wealth.status, '沒問題');
+});
+
+test('any one bad answer is enough, including a "no" where "no" is the bad answer', () => {
+  assert.equal(byId(homeFindings({wealthWall:false})).wealth.status, '要處理');
+  assert.equal(byId(homeFindings({toiletDoorStove:false, toiletBehindStove:true}))['toilet-stove'].status, '要處理');
+});
+
+test('the matching edit clears a rule; rules without a remedy stay flagged', () => {
+  const answers = {stove:true, hall:true, toilet:true, center:true, facing:true, toiletBehindStove:true, wealthClutter:true};
+  const findings = byId(homeFindings(answers, ['screen', 'curtain', 'wealth']));
+  for (const id of ['stove', 'hall', 'toilet', 'facing', 'wealth']) assert.equal(findings[id].status, '沒問題', id);
+  assert.equal(findings.center.status, '要處理');
+  assert.equal(findings['toilet-stove'].status, '要處理');
+  assert.equal(byId(homeFindings(answers, ['curtain'])).stove.status, '要處理', 'an unrelated edit does not clear it');
+});
+
+test('every whole-home rule has distinct advice text and unique question keys', () => {
+  const keys = HOME_RULES.flatMap(r => r.questions.map(q => q.key));
+  assert.equal(new Set(keys).size, keys.length);
+  const advice = HOME_RULES.map(r => r.advice);
+  assert.equal(new Set(advice).size, advice.length, 'adopt buttons are labelled by advice');
+});
+
+const space = (kind, w, d, extra = {}) => roomLayout({w, d, h:2.8, space:kind, ...extra});
+
+test('開門見馬桶: the default small bathrooms put the toilet on the door line; a deeper room clears it', () => {
+  for (const [w, d] of [[2.4, 2], [2.2, 2]]) {
+    const finding = toiletFacingDoor(space('衛浴', w, d));
+    assert.equal(finding.status, '要處理', `${w}×${d}`);
+    assert.match(finding.advice, /門簾/);
+    assert.equal(finding.move, undefined, 'fixtures cannot be moved, so no automatic fix');
+  }
+  assert.equal(toiletFacingDoor(space('衛浴', 3, 2.6)).status, '沒問題');
+});
+
+test('明財位 sits in the back-left corner and needs solid wall there', () => {
+  const geometry = space('客廳', 4, 3.7);
+  const finding = wealthCorner(geometry);
+  assert.equal(finding.status, '沒問題');
+  assert.ok(finding.mark.x < 0 && finding.mark.z < 0, 'marked in the back-left corner');
+  const windowInCorner = {...geometry, window:{...geometry.window, x0:-2}};
+  assert.equal(wealthCorner(windowInCorner).status, '要處理');
+  assert.equal(wealthCorner({...windowInCorner, window:{none:true, x0:0, x1:0}}).status, '沒問題');
+});
+
+test('space findings: every finding carries a plan mark; kinds without rules give none', () => {
+  for (const [kind, w, d] of [['臥室', 4, 3.7], ['衛浴', 2.4, 2], ['客廳', 5.6, 4.7]]) {
+    assert.ok(hasSpaceRules(kind));
+    const findings = spaceFindings(kind, space(kind, w, d));
+    assert.ok(findings.length && findings.every(f => f.mark && f.source === FORM_SOURCE), kind);
+  }
+  assert.equal(hasSpaceRules('廚房'), false);
+  assert.deepEqual(spaceFindings('廚房', space('廚房', 3.4, 2.4)), []);
+});
+
+test('the door-line marks start at the door on the right wall', () => {
+  const foot = bedFootDoor(bedroom(4, 3.7, {positions:{bed:{x:-1, z:1}}}));
+  assert.equal(foot.mark.from.x, 2);
+  assert.equal(foot.mark.z, doorLine(3.7), 'pin sits where the door line hits the bed');
 });

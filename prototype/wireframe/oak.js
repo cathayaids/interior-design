@@ -7,7 +7,7 @@ import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { furnitureBounds, LIMITS, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
-import { bedroomFindings } from './fast-route/lib/fengshui.js';
+import { hasSpaceRules, homeFindings, spaceFindings } from './fast-route/lib/fengshui.js';
 
 const screen = document.querySelector('#screen');
 const railLinks = document.querySelectorAll('[data-rail]');
@@ -95,9 +95,11 @@ const edits = {
   lamp: {name:'落地燈', detail:'加一樣東西', room:0, item:'furniture', extra:[1,1]},
   rug: {name:'地毯', detail:'加一樣東西', room:0, item:'furniture', extra:[1,2]},
   entry: {name:'玄關收納櫃', detail:'加一樣東西', room:0, item:'cabinet', extra:[3,5]},
+  curtain: {name:'加門簾', detail:'風水建議', room:3, item:'fixture', extra:[0,1]},
+  wealth: {name:'財位收納矮櫃', detail:'風水建議', room:0, item:'cabinet', extra:[1,2]},
 };
 const addable = ['lamp', 'rug', 'entry'];
-const planMarks = {entry:[0, '玄關收納'], screen:[0, '屏風櫃'], bed:[4, '床轉向']};
+const planMarks = {entry:[0, '玄關收納'], screen:[0, '屏風櫃'], bed:[4, '床轉向'], curtain:[3, '門簾'], wealth:[0, '財位矮櫃']};
 const uploadTypes = 'image/*,.pdf,application/pdf,.usdz,.ply,.obj,.e57,.las,.glb';
 const teams = [
   ['示意團隊 A', '擅長：木作收邊、新成屋'],
@@ -129,7 +131,7 @@ const newDraft = () => ({
   appliedLayout: false, changes: [], layoutVersion: 1, removed: new Set(), positions:{}, editMode:'photo', own: [],
   ownDraft: {w:68, d:72, h:76, link:'', photo:''},
   editItem: 'chair', editTab: '換一款', editMessage: '', addOpen: false,
-  dismissed: new Set(), fengOn: true, quizStep: 0, quizAnswers: [], prefsShared: false, shareMessage: '',
+  dismissed: new Set(), fengOn: true, fengAnswers: {stove:true, hall:false}, quizStep: 0, quizAnswers: [], prefsShared: false, shareMessage: '',
   unlocked: false, drawing: 'A-01', drawingTab: '平面', comparisonStage: 4, compareSplit: 46,
   floor: '', floorInput: '', note: '', refs: '', tags: briefTags.slice(0, 4),
   teamType: '設計師＋工班', teams: new Set(), sentTeams: [], sentSnapshot: null, sent: false, slotPicked: '',
@@ -555,18 +557,21 @@ function planDiagram(projectDraft, openKitchen, selectRoom, marks = []) {
         type:'button', 'aria-label': name + ' ' + area,
         'aria-pressed': String(projectDraft.room === index), onclick: selectRoom(index),
       });
+      const roomMarks = marks.filter(key => planMarks[key]?.[0] === index);
+      // The bathroom tiles are too short for name, area and a mark; the mark wins there.
+      const tight = roomMarks.length && ['客衛', '主衛'].includes(name);
       return el(selectRoom ? 'button' : 'div', attrs,
-        el('span', {}, name), el('small', {}, area),
+        el('span', {}, name), !tight && el('small', {}, area),
         index === 2 && openKitchen && el('small', {class:'plan-island'}, '中島'),
-        marks.filter(key => planMarks[key]?.[0] === index).map(key => el('small', {class:'plan-mark'}, planMarks[key][1])));
+        roomMarks.map(key => el('small', {class:'plan-mark'}, planMarks[key][1])));
     }),
     el('span', {class:'plan-hall'}, '走道'));
 }
 
 // Floating pins over plan (left%, top%, text, tone)
-function projectPlanPreview(space = activeSpace()) {
+function projectPlanPreview(space = activeSpace(), notes = []) {
   return el('div', {class:'project-plan-preview'}, el('img', {
-    src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(focusedRoomGeometry(space), roomLook(), false, true)),
+    src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(focusedRoomGeometry(space), roomLook(), false, true, notes)),
     alt:space.name + '平面配置',
   }));
 }
@@ -583,7 +588,8 @@ function openHandoverPreview(title, content) {
 
 function projectReviewPlan(options) {
   return activeSpace()
-    ? el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill), projectPlanPreview())
+    ? el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
+      projectPlanPreview(activeSpace(), options.notes))
     : planStage(options);
 }
 
@@ -825,8 +831,8 @@ function complianceFindings() {
 }
 function fengFindings() {
   const space = activeSpace();
-  if (space?.kind === '臥室') {
-    return bedroomFindings(roomLayout(referenceRoom())).map(({move, ...finding}) => ({...finding, where:space.name,
+  if (space && hasSpaceRules(space.kind)) {
+    return spaceFindings(space.kind, roomLayout(referenceRoom())).map(({move, ...finding}) => ({...finding, where:space.name,
       adopt:move && (() => {
         const {moved, message} = moveFurniture(move.key, move.x, move.z);
         return moved ? null : message;
@@ -836,19 +842,17 @@ function fengFindings() {
     {id:'door', name:'門與動線', where:space.name, source:'風水規則示例',
       detail:'請核對門向和動線後再評估。', status:'待補資料'},
   ];
-  const stove = !draft.changes.includes('screen');
+  const pins = {stove:[80, 22], hall:[25, 12]};
+  const [stove, ...layout] = homeFindings(draft.fengAnswers, draft.changes).map(({remedy, ...finding}) => ({...finding,
+    pin:pins[finding.id], adopt:finding.status === '要處理' && remedy && (() => setChange(remedy, true))}));
   const bed = !draft.changes.includes('bed');
   return [
-    {id:'stove', name:'開門見灶', where:'大門 → 廚房', pin:[80, 22], source:'風水規則示例',
-      detail:stove ? '從大門看得到爐火。' : '已加屏風櫃擋住視線。',
-      status:stove ? '要處理' : '沒問題', advice:stove && '玄關加屏風櫃',
-      adopt:stove && (() => setChange('screen', true))},
+    stove,
     {id:'bed', name:'床頭靠窗', where:'主臥', pin:[14, 74], source:'風水規則示例',
       detail:bed ? '床頭貼著窗。' : '床頭已改靠實牆。',
       status:bed ? '要處理' : '沒問題', advice:bed && '床轉 90 度靠牆',
       adopt:bed && (() => setChange('bed', true))},
-    {id:'hall', name:'穿堂', where:'大門 → 落地窗', pin:[25, 12], source:'風水規則示例',
-      detail:'有玄關櫃擋住。', status:'沒問題'},
+    ...layout,
     {id:'door', name:'大門方位', where:'大門', pin:[52, 10], source:'風水規則示例',
       detail:'需要大門朝向才能判斷。', status:'待補資料'},
   ];
@@ -892,6 +896,16 @@ function findingList(findings, prefix, filter = 'all') {
         el('p', {}, item.detail),
         open && item.advice && el('p', {}, el('strong', {}, '建議：'), item.advice, el('small', {}, ' ' + adviceNote)),
         el('small', {}, '來源：' + item.source + (prefix === 'c:' ? '・條號待專業確認' : '')),
+        item.questions && el('div', {class:'feng-questions'}, item.questions.map(q =>
+          el('div', {class:'feng-question', role:'group', 'aria-label':q.text},
+            el('span', {}, q.text),
+            ...[[true, '是'], [false, '否']].map(([value, label]) => el('button', {type:'button',
+              'aria-pressed':String(q.answer === value), 'aria-label':label + '：' + q.text,
+              onclick:refresh(() => {
+                // Pressing the chosen answer again takes it back to "not answered".
+                const {[q.key]:previous, ...rest} = draft.fengAnswers;
+                draft.fengAnswers = previous === value ? rest : {...rest, [q.key]:value};
+              })}, label))))),
         item.id === 'flame' && el('form', {class:'inline-floor', onsubmit:event => {
           event.preventDefault();
           draft.floor = draft.floorInput;
@@ -3711,7 +3725,10 @@ const pages = {
     const okN = findings.filter(i => i.status === '沒問題').length;
     const missN = findings.filter(i => i.status === '待補資料').length;
     return workspaceGrid(
-      projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes}),
+      projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes,
+        // Single spaces: number each finding on the room plan, red while it still needs handling.
+        notes:draft.fengOn ? findings.map((item, index) => item.mark && {...item.mark, n:index + 1,
+          ok:item.status !== '要處理' || draft.dismissed.has('f:' + item.id)}).filter(Boolean) : []}),
       workPanel({
         page:'feng', addon:true, eyebrowText:'03 風水模組評估', titleText:'逐項檢查與建議',
         headerRight: el('label', {class:'feng-toggle-label'},

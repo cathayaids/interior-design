@@ -1013,6 +1013,10 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .check-body .actions button{min-height:44px;padding:0 14px;border-radius:14px;font-size:13px}
 .inline-floor{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
 .inline-floor input{width:110px;min-height:44px}
+.feng-questions{display:grid;gap:8px;margin-top:6px}
+.feng-question{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
+.feng-question span{flex:1 1 220px}
+.feng-question button{min-height:44px;min-width:56px;padding:0 14px;border-radius:14px;font-size:13px}
 .feng-toggle-label{
   display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600;cursor:pointer;min-height:44px;
 }

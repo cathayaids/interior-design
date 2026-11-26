@@ -102,8 +102,19 @@ ${plant ? `<circle cx="${px(plant.x)}" cy="${pz(plant.z)}" r="${pr}"/><path d="M
 const roomDimsSVG = (dm) => dimH(px(-ROOM.w / 2), px(ROOM.w / 2), pz(-ROOM.d / 2) - 34, String(dm.w)) + dimV(pz(-ROOM.d / 2), pz(ROOM.d / 2), px(-ROOM.w / 2) - 34, String(dm.d));
 const legend = (rows, x = W - 234, y = 40) => `<g><rect x="${x}" y="${y}" width="220" height="${rows.length * 22 + 30}" style="fill:#fdfdfb"/>${text(x + 10, y + 18, '圖例', 'style="font-weight:700"')}${rows.map(([sym, label], i) => `<g transform="translate(${x + 22} ${y + 40 + i * 22})">${sym}</g>${text(x + 44, y + 44 + i * 22, label)}`).join('')}</g>`;
 
+/**
+ * Numbered review pins (e.g. feng shui findings) drawn over the plan, in metres.
+ * @param {{x:number, z:number, n:number, ok:boolean, from?:{x:number,z:number}}[]} notes
+ */
+const reviewNotes = (notes) => notes.map(({x, z, n, ok, from}) => {
+  const color = ok ? '#6f7f68' : '#a04937';
+  const line = from ? `<path d="M${px(from.x)} ${pz(from.z)}L${px(x)} ${pz(z)}" style="stroke:${color};stroke-width:2;stroke-dasharray:6 4"/>` : '';
+  return `<g class="review-note">${line}<circle cx="${px(x)}" cy="${pz(z)}" r="10" style="fill:${color};stroke:#fff;stroke-width:2"/>`
+    + text(px(x), pz(z) + 4, String(n), 'text-anchor="middle" style="fill:#fff;font-weight:700;font-size:11px"') + '</g>';
+}).join('');
+
 /** Compact room plan for comparing placement with the matching 3D geometry. */
-export function roomReferencePlan(size, look, edit = false, labelFurniture = false) {
+export function roomReferencePlan(size, look, edit = false, labelFurniture = false, notes = []) {
   useRoom(size);
   RUG = Boolean(look.rug);
   const w = ROOM.w * S, d = ROOM.d * S;
@@ -137,7 +148,7 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
       .room-reference-plan .move-piece:focus rect{stroke:#a04937;stroke-width:3}
       .room-reference-plan .plan-furniture-label{font-size:10px;paint-order:stroke;stroke:#f2e8d9;stroke-width:3px}
     </style>
-    ${shell()}${furniture()}${roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}
+    ${shell()}${furniture()}${roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}${reviewNotes(notes)}
   </svg>`;
 }
 

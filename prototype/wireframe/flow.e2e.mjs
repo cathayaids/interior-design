@@ -990,6 +990,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.check-links a').nth(1).click();
     await button('不處理：床頭靠窗').click();
     await button('改回要處理：床頭靠窗').click();
+    await button('是：站在大門口，看得到廁所門嗎？').click();
+    await button('採納，回編輯套用：廁所門加門簾，平時關門').click();
+    assert.equal(await route(), 'edit');
+    await main.locator('.check-links a').nth(1).click();
+    await main.getByText('已加門簾擋住廁所門。').waitFor();
     await main.getByLabel('納入風水').click();
     await main.getByText('已略過風水，這一版不檢查。').waitFor();
     await main.getByLabel('納入風水').click();
