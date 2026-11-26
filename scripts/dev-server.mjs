@@ -16,13 +16,15 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { setQuotaBackend } from '../server/design-quota.js';
+import { dailyBucket, setQuotaBackend } from '../server/design-quota.js';
 import { fileBackend, setAiLogBackend } from '../server/ai-log.js';
 
-// Local daily quota: the same limits as the shared Redis counter (server/design-quota.js), kept in this process only.
+// Local daily quota: the same limits as the shared Redis counter (server/design-quota.js), kept in this process only
+// (a restart starts at zero). Calendar-day counters (the AI edit one) are filed by Taiwan date like their Redis keys, so
+// they reset at 00:00 Taiwan.
 const used = new Map();
-setQuotaBackend((key, limit, windowSeconds = 86400) => {
-  const k = `${Math.floor(Date.now() / 1000 / windowSeconds)}:${key}`;
+setQuotaBackend((key, limit, windowSeconds = 86400, options = {}) => {
+  const k = `${dailyBucket(options) ?? Math.floor(Date.now() / 1000 / windowSeconds)}:${key}`;
   if ((used.get(k) ?? 0) >= limit) return 'limited';
   used.set(k, (used.get(k) ?? 0) + 1);
   return { state: 'allowed', used: used.get(k) };   // the count lets server/ai-alerts.js alert at 80 % locally too

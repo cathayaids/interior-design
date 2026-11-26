@@ -10,11 +10,14 @@
 // Postgres (the ai_requests table in db/migrations/0001_init.sql) is AD-004's job; this module's record shape maps onto it.
 import { appendFile, mkdir, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { taipeiDate, taipeiDateBefore } from './taipei-day.js';
 
 export const RETENTION_DAYS = 30;
 export const SENTENCE_MAX = 500;
 export const REASON_KINDS = ['out_of_scope', 'invalid', 'mismatch'];
 export const OUTCOMES = ['ok', 'partial', 'unknown', 'blocked', 'choice'];
+/** Which limit sent a sentence back to the rules: the per-minute, per-hour (client) or daily quota, or the model service. */
+export const LIMITS = ['minute', 'hour', 'day', 'provider'];
 
 /**
  * What kind of edit a sentence asks for, by keywords: several kinds can apply. Used only to group the log, never to
@@ -22,7 +25,7 @@ export const OUTCOMES = ['ok', 'partial', 'unknown', 'blocked', 'choice'];
  */
 const KINDS = [
   ['undo', /復原|上一步|剛剛|剛才|還原/],
-  ['relative', /對著|面向|朝向|面對|旁邊|隔壁|前面|後面|床尾|床頭|中間|之間|離.{0,6}(公分|cm|米)|靠近/],
+  ['relative', /對著|面向|朝向|面對|旁邊|隔壁|前面|後面|床尾|床頭|中間|之間|離.{0,6}(公分|cm|米)|離.{1,8}[近遠]|靠近/],
   ['abstract', /寬敞|擠|溫馨|舒服|好看|質感|明亮|放鬆|動線|空間感|大一點的感覺|協調|整齊|高級|溫暖|冷/],
   ['resize', /尺寸|寬度|長度|高度|公分寬|cm寬|大一點|小一點|加大|縮小|改成\s*\d+|\d+\s*(公分|cm)\s*(寬|長|高)/],
   ['style', /風格|風$|風，|北歐|日式|工業|現代|極簡|鄉村|復古|侘寂|無印|套用/],
@@ -87,6 +90,7 @@ export function buildRecord(body, { call = null, now = new Date() } = {}) {
     model: call?.provider ?? null,
     modelStatus: call ? call.outcome : null,
     fallback: str(body.fallback, 32),
+    limit: LIMITS.includes(body.limit) ? body.limit : null,
     outcome,
     reasons,
     counts: { commands: int(body.counts?.commands, 50) ?? 0, invalid: int(body.counts?.invalid, 50) ?? 0,
@@ -107,21 +111,21 @@ export const consoleBackend = (record) => {
   console.log(JSON.stringify({ event: 'edit-outcome', ...rest, reasons: reasons.map((r) => r.kind) }));
 };
 
-/** Daily JSONL files in `dir`; files older than `days` are deleted (checked at most once an hour). */
+/** Daily JSONL files in `dir`, named by the Taiwan date (`at` stays UTC); files older than `days` are deleted (checked at most once an hour). */
 export function fileBackend(dir, { days = RETENTION_DAYS } = {}) {
   let lastPurge = 0;
   const backend = async (record) => {
     await mkdir(dir, { recursive: true });
-    await appendFile(join(dir, `ai-${record.at.slice(0, 10)}.jsonl`), JSON.stringify(record) + '\n', 'utf8');
+    await appendFile(join(dir, `ai-${taipeiDate(record.at)}.jsonl`), JSON.stringify(record) + '\n', 'utf8');
     if (Date.now() - lastPurge > 3600 * 1000) { lastPurge = Date.now(); await purgeOld(dir, { days }); }
   };
   backend.dir = dir;
   return backend;
 }
 
-/** Delete ai-YYYY-MM-DD.jsonl files whose day is more than `days` days before `now`. Returns the deleted names. */
+/** Delete ai-YYYY-MM-DD.jsonl files whose (Taiwan) day is more than `days` days before today in Taiwan. Returns the deleted names. */
 export async function purgeOld(dir, { days = RETENTION_DAYS, now = new Date() } = {}) {
-  const cutoff = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - days * 86400 * 1000).toISOString().slice(0, 10);
+  const cutoff = taipeiDateBefore(days, now);
   const names = await readdir(dir).catch(() => []);
   const old = names.filter((n) => /^ai-\d{4}-\d{2}-\d{2}\.jsonl$/.test(n) && n.slice(3, 13) < cutoff);
   await Promise.all(old.map((n) => unlink(join(dir, n)).catch(() => {})));

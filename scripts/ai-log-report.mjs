@@ -3,6 +3,7 @@
 // "Not understood" = outcome unknown, blocked or partial (some part of the sentence was not done); choice counts as understood.
 import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { taipeiDateBefore } from '../server/taipei-day.js';
 
 export function summarize(records) {
   const count = (fn) => records.reduce((m, r) => { for (const k of [].concat(fn(r))) m[k] = (m[k] ?? 0) + 1; return m; }, {});
@@ -16,7 +17,8 @@ export function summarize(records) {
     outcomes: count((r) => r.outcome),
     answeredBy: count((r) => r.answeredBy),
     modelCalls: records.filter((r) => r.model).length,
-    fallbacks: count((r) => r.fallback ?? []),
+    // which limit sent sentences back to the rules: busy:minute / busy:hour / busy:day / busy:provider (AD-038)
+    fallbacks: count((r) => (r.fallback ? (r.limit ? `${r.fallback}:${r.limit}` : r.fallback) : [])),
     missedByKind: count((r) => (missed.includes(r) ? r.kinds : [])),
     reasons: count((r) => r.reasons.map((x) => x.kind)),
     latencyMs: { p50: pct(0.5), p90: pct(0.9) },
@@ -28,7 +30,7 @@ async function main() {
   const args = process.argv.slice(2).filter((a) => a !== '--json');
   const days = Number(args[0]) || 7;
   const dir = resolve(args[1] || process.env.EDIT_AI_LOG_DIR || '.data/ai-log');
-  const since = new Date(Date.now() - days * 86400 * 1000).toISOString().slice(0, 10);
+  const since = taipeiDateBefore(days);   // files are named by Taiwan date
   const names = (await readdir(dir).catch(() => [])).filter((n) => /^ai-\d{4}-\d{2}-\d{2}\.jsonl$/.test(n) && n.slice(3, 13) >= since).sort();
   const records = [];
   for (const n of names) for (const line of (await readFile(join(dir, n), 'utf8')).split('\n')) if (line.trim()) { try { records.push(JSON.parse(line)); } catch { /* a cut-off line */ } }

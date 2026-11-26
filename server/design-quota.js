@@ -4,6 +4,10 @@
 // 'unavailable' and the caller does not call a model (fail closed).
 // The script answers 0 when the counter is full, otherwise the new count (1 or more), so callers can alert at 80 %
 // (server/ai-alerts.js).
+// A counter can be a calendar day in Taiwan ({ calendarDay: true }, the AI edit counter since AD-038): its Redis key
+// carries the Taiwan date and expires an hour after that day ends, so it resets at 00:00 Taiwan time. Other counters
+// (the AI proposal's day, the per-IP hour) run from their first request, as before.
+import { secondsToTaipeiMidnight, taipeiDate } from './taipei-day.js';
 const reserve = `
   local used = tonumber(redis.call('GET', KEYS[1]) or '0')
   if used >= tonumber(ARGV[1]) then return 0 end
@@ -16,22 +20,27 @@ const reserve = `
 const dailyLimit = 200;
 
 // Local development only (scripts/dev-server.mjs): an in-memory counter instead of Redis. Never set on Vercel.
-// It answers a state string, or {state, used} when it knows the count.
+// It answers a state string, or {state, used} when it knows the count. It is in memory only: a restart starts every
+// counter at zero. It gets the same options as reserveWithCount (the dev server files calendar-day counters by Taiwan date).
 let localBackend = null;
 export function setQuotaBackend(fn) { localBackend = typeof fn === 'function' ? fn : null; }
 
+/** The window a counter is in: the Taiwan date for calendar-day counters, otherwise null (it runs from its first request). */
+export const dailyBucket = (options, at = Date.now()) => (options?.calendarDay ? taipeiDate(at) : null);
+
 /**
  * Reserve one request on the counter `key`: at most `limit` per window of `windowSeconds` (default 24 h), counted from
- * the counter's first request. Answers 'allowed', 'limited' or 'unavailable'.
+ * the counter's first request, or per calendar day in Taiwan with { calendarDay: true }. Answers 'allowed', 'limited'
+ * or 'unavailable'.
  */
-export async function reserveAiRequest(key, limit, windowSeconds = 86400) {
-  return (await reserveWithCount(key, limit, windowSeconds)).state;
+export async function reserveAiRequest(key, limit, windowSeconds = 86400, options = {}) {
+  return (await reserveWithCount(key, limit, windowSeconds, options)).state;
 }
 
 /** Like reserveAiRequest, plus the count after this request when allowed: {state, used} (used may be undefined locally). */
-export async function reserveWithCount(key, limit, windowSeconds = 86400) {
+export async function reserveWithCount(key, limit, windowSeconds = 86400, options = {}) {
   if (localBackend) {
-    const answer = await localBackend(key, limit, windowSeconds);
+    const answer = await localBackend(key, limit, windowSeconds, options);
     return typeof answer === 'string' ? {state:answer} : {state:answer?.state ?? 'unavailable', used:answer?.used};
   }
   const {UPSTASH_REDIS_REST_URL:url, UPSTASH_REDIS_REST_TOKEN:token} = process.env;
@@ -43,7 +52,7 @@ export async function reserveWithCount(key, limit, windowSeconds = 86400) {
     const response = await fetch(endpoint, {
       method:'POST',
       headers:{'authorization':'Bearer ' + token,'content-type':'application/json'},
-      body:JSON.stringify(['EVAL',reserve,1,key,limit,windowSeconds]),
+      body:JSON.stringify(redisCall(key, limit, windowSeconds, options)),
       signal:AbortSignal.timeout(800),
       redirect:'error',
     });
@@ -53,6 +62,12 @@ export async function reserveWithCount(key, limit, windowSeconds = 86400) {
     if (result === 0) return {state:'limited'};
   } catch {}
   return {state:'unavailable'};
+}
+
+/** The EVAL for one reservation: a calendar-day counter's key carries the Taiwan date and lives until an hour after that day. */
+export function redisCall(key, limit, windowSeconds, options = {}, at = Date.now()) {
+  const day = dailyBucket(options, at);
+  return day ? ['EVAL', reserve, 1, `${key}:${day}`, limit, secondsToTaipeiMidnight(at) + 3600] : ['EVAL', reserve, 1, key, limit, windowSeconds];
 }
 
 /** The AI proposal feature's counter (unchanged: 200 a day). */

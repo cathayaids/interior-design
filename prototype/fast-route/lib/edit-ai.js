@@ -705,7 +705,9 @@ async function askModel(text, room, fetchImpl, endpoint, extra = {}) {
   const res = await fetchImpl(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, room: roomBrief(room), ...extra }) });
   const body = await res.json().catch(() => ({}));
   const requestId = typeof body.requestId === 'string' ? body.requestId : null;   // for the outcome report (api/edit-log.js)
-  if (!res.ok || !Array.isArray(body.commands)) return { error: body.error ?? `http ${res.status}`, requestId };
+  // a 429 names the limit that refused it (minute / hour / day / provider), for the AI log
+  const limit = ['minute', 'hour', 'day', 'provider'].includes(body.limit) ? body.limit : null;
+  if (!res.ok || !Array.isArray(body.commands)) return { error: body.error ?? `http ${res.status}`, requestId, ...(limit ? { limit } : {}) };
   return { body, model: typeof body.provider === 'string' ? body.provider : null, requestId };
 }
 
@@ -744,7 +746,7 @@ export async function planEdits(text, room, { provider = 'mock', fetchImpl = glo
   const handled = hybrid && !NEGATION.test(text) ? rules.commands.map((c) => describe(strip(c), room)) : [];
   try {
     const got = await askModel(text, room, fetchImpl, endpoint, { ...(handled.length ? { handled } : {}), ...(fast ? { fast: true } : {}) });
-    if (got.error) return ruleOnly({ fallback: got.error, requestId: got.requestId });
+    if (got.error) return ruleOnly({ fallback: got.error, requestId: got.requestId, ...(got.limit ? { fallbackLimit: got.limit } : {}) });
     const n = normalizeModelPlan(got.body, room, text);
     const usage = got.body.usage ?? null;
     const { requestId } = got, dropped = n.dropped;

@@ -62,6 +62,7 @@ export function buildEditReport({ text, plan, items = [], mode = 'mock', latency
     answeredBy: plan?.model ? 'model' : 'rules',
     requestId: plan?.requestId ?? null,
     fallback: plan?.fallback ?? null,
+    limit: plan?.fallbackLimit ?? null,   // which limit refused the model: minute / hour / day / provider (AD-038)
     counts: { commands: items.length, invalid: invalid.length, unknown: unknown.length, choices, dropped },
     latencyMs: Number.isFinite(latencyMs) ? Math.round(latencyMs) : null,
   };

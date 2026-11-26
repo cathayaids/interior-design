@@ -12,10 +12,12 @@
 //      - openai / anthropic direct: OPENAI_API_KEY (OPENAI_MODEL) or ANTHROPIC_API_KEY (ANTHROPIC_MODEL).
 //   2. EDIT_AI_LIVE=1.
 //   3. For paid providers, every limit must admit the call: EDIT_AI_IP_HOURLY_LIMIT per client IP an hour (default 20),
-//      the shared daily counter from PR #44 (UPSTASH_REDIS_REST_URL / TOKEN, EDIT_AI_DAILY_LIMIT a day, default 200),
+//      the shared daily counter from PR #44 (UPSTASH_REDIS_REST_URL / TOKEN, EDIT_AI_DAILY_LIMIT a day, default 200;
+//      the day is Taiwan's: it resets at 00:00 Taiwan time),
 //      and 12 calls a minute per instance. Each call has an output cap EDIT_AI_MAX_TOKENS (default 1000, reasoning
 //      included) and a timeout EDIT_AI_TIMEOUT_MS (default 20000), the same for every provider, with no retries.
-//      Without a reservation no model is called (503 unavailable / 429 busy).
+//      Without a reservation no model is called (503 unavailable / 429 busy). A 429 says which limit refused it
+//      (limit: minute | hour | day, or provider when the model service itself is busy), for the AI log (AD-038).
 //   4. The page asks GET /api/ai-status first: { live: true } when 1–3 hold, and then uses the hybrid mode (rules first,
 //      the model for what they do not understand) without any URL parameter (AD-031). ?ai=rules forces the rules,
 //      ?ai=live / ?ai=model force hybrid / model-only. Automated browsers (navigator.webdriver) stay on the rules unless a
@@ -203,16 +205,18 @@ export function clientKey(req) {
  * and lock out other clients on the same instance.
  */
 const recent = [];
+/** { state: 'allowed' | 'limited' | 'unavailable', limit }: limit names the counter that refused ('minute', 'hour', 'day'). */
 async function admitPaid(req) {
   const now = Date.now();
   while (recent.length && now - recent[0] >= 60000) recent.shift();
-  if (recent.length >= 12) return 'limited';
+  if (recent.length >= 12) return { state: 'limited', limit: 'minute' };
   const perIp = await reserveAiRequest(`interior-design:ai-edit:ip:${clientKey(req)}`, num(process.env.EDIT_AI_IP_HOURLY_LIMIT, 20), 3600);
-  if (perIp !== 'allowed') return perIp;
+  if (perIp !== 'allowed') return { state: perIp, limit: 'hour' };
   const dailyLimit = num(process.env.EDIT_AI_DAILY_LIMIT, 200);
-  const { state: daily, used } = await reserveWithCount('interior-design:ai-edit:v1', dailyLimit);
+  // a calendar day in Taiwan: resets at 00:00 Taiwan time (AD-038)
+  const { state: daily, used } = await reserveWithCount('interior-design:ai-edit:v1', dailyLimit, 86400, { calendarDay: true });
   if (daily === 'allowed') { recent.push(Date.now()); await quotaAlert('edit-room', used, dailyLimit); }
-  return daily;
+  return { state: daily, limit: 'day' };
 }
 
 /** One JSON line per model call for logs and alerts: provider, outcome, latency, tokens and cost. Never the sentence or a key. */
@@ -271,8 +275,8 @@ export default async function handler(req, res) {
   if (Buffer.byteLength(JSON.stringify(room)) > ROOM_MAX_BYTES) return send(res, 413, { error: 'failed' });
   if (provider !== viaOllama) {
     const quota = await admitPaid(req);
-    if (quota === 'limited') return send(res, 429, { error: 'busy' });
-    if (quota !== 'allowed') return send(res, 503, { error: 'unavailable' });
+    if (quota.state === 'limited') return send(res, 429, { error: 'busy', limit: quota.limit });
+    if (quota.state !== 'allowed') return send(res, 503, { error: 'unavailable' });
   }
   const name = provider === viaOllama ? `ollama:${ollamaModel(fast === true)}` : provider === viaOpenRouter ? `openrouter:${openrouterModel()}`
     : provider === viaOpenAI ? `openai:${process.env.OPENAI_MODEL || 'gpt-5.5'}` : `anthropic:${process.env.ANTHROPIC_MODEL || 'claude-opus-5-5'}`;
@@ -305,7 +309,7 @@ export default async function handler(req, res) {
       return reply(503, { error: 'credits' });
     }
     if (error?.status === 401 || error?.status === 403) return reply(503, { error: 'nokey' });
-    if (error?.status === 429) return reply(429, { error: 'busy' });
+    if (error?.status === 429) return reply(429, { error: 'busy', limit: 'provider' });
     console.error('edit-room', error?.name, error?.status ?? '');
     return reply(502, { error: 'failed' });
   }
