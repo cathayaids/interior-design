@@ -536,13 +536,17 @@ export function validate(room, cmd) {
   return { ok: true, reason: '', warnings, aisle: aisleAfter, ...(clamped ? { clamped } : {}) };
 }
 
+const PART_NAMES = { sofa: '沙發', rug: '地毯', curtain: '窗簾', lamp: '燈具', wall: '牆面', floor: '地板', ceiling: '天花板', cabinet: '系統櫃' };
+
 /** Chinese name for a layout key, for messages. */
 export function nameOf(key, space = '客廳') {
   if (key === 'cabinet') return { 臥室: '衣櫃', 餐廳: '餐櫃', 書房: '書櫃' }[space] ?? '收納櫃';
   if (key === 'nightA' || key === 'nightB') return piecesFor(space)[key].label;
   if (key?.startsWith('dchair')) return space === '書房' ? '工作椅' : '餐椅';
   const base = key?.split(':')[0];
-  return piecesFor(space)[base]?.label ?? pieceInfo(key)?.label ?? key;
+  // Style parts that are not layout pieces in every room (a bedroom has no sofa, a living room no curtain piece) still
+  // get a Chinese name, so no message shows a raw key such as 「curtain→亞麻」.
+  return piecesFor(space)[base]?.label ?? pieceInfo(key)?.label ?? SURFACE_NAMES[key] ?? PART_NAMES[base] ?? key;
 }
 
 /** One line describing a command, for history rows and the AI preview list. */

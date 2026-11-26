@@ -20,6 +20,7 @@ import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libr
 import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, preferenceFit, recommendLooks, tune } from './fast-route/lib/style-advisor.js';
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
+import { mockPlan } from './fast-route/lib/edit-ai.js';
 
 const screen = document.querySelector('#screen');
 const railLinks = document.querySelectorAll('[data-rail]');
@@ -1785,19 +1786,13 @@ function aiPanel() {
   // P5 / U2b: show ok count + blocked count; pickCount = currently-picked ok items (syncs with checkboxes)
   const okCount = plan.items.filter(i => i.ok).length;
   const blockedCount = plan.items.filter(i => !i.ok).length;
-  const totalCount = plan.items.length;
   const pickCount = plan.items.filter(i => i.pick && i.ok).length;
-  const countLine = plan.provider === 'mock'
-    ? (blockedCount > 0
-      ? `聽懂 ${totalCount} 項，可以套用 ${okCount} 項`
-      : `聽懂 ${totalCount} 項`)
-    : plan.explanation;
+  // AD-032: one summary, the same words on screen and for screen readers, so the numbers never disagree.
+  const countLine = aiSummary(okCount, blockedCount, plan.unknown.length);
+  const explanation = plan.provider !== 'mock' && plan.explanation && el('small', {class:'ai-explanation'}, plan.explanation);
   const fallbackNote = plan.fallback ? `（${FALLBACK_REASONS[plan.fallback] ?? '模型暫時無法使用'}，改用基本方式理解你的話）` : '';
   // U9: aria-live announcement
-  const liveAnnounce = el('div', {'aria-live':'polite', 'aria-atomic':'true', class:'sr-only'},
-    plan.unknown.length > 0
-      ? `找到 ${okCount} 項${blockedCount > 0 ? '，' + blockedCount + ' 項放不下' : ''}，${plan.unknown.length} 項聽不懂`
-      : blockedCount > 0 ? `找到 ${okCount} 項，${blockedCount} 項放不下` : `找到 ${okCount} 項`);
+  const liveAnnounce = el('div', {'aria-live':'polite', 'aria-atomic':'true', class:'sr-only'}, countLine);
   // U4: estimate price delta per command type (UI layer only, no model calls)
   const pieces = piecesFor(room.space);
   const cmdPriceDelta = cmd => {
@@ -1856,32 +1851,40 @@ function aiPanel() {
             item.warnings.length > 0 && el('small', {}, item.warnings.join(' ')))));
     }));
   // U10: for unrecognized parts, show rewrite suggestions instead of just the error
+  // AD-032: for each part it did not understand, teach a way to say it (only sentences the rules really understand)
+  // and, when the part is about colour or material, a shortcut to the same choice in the panel.
   const unknownSection = plan.unknown.length > 0 && el('div', {class:'ai-unknown'},
     el('small', {}, '沒聽懂的部分：'),
     el('ul', {}, plan.unknown.map(part => {
-      const knownKeys = Object.keys(pieces).filter(k => part.text.includes(nameOf(k, room.space)));
-      const suggestions = knownKeys.length > 0
-        ? knownKeys.flatMap(k => {
-            const n = nameOf(k, room.space);
-            return [`${n}往左移 30 公分`, `${n}轉 90 度`, `換掉${n}`];
-          }).slice(0, 3)
-        : null;
+      const teach = aiTeach(part.text, room);
       return el('li', {class:'ai-unknown-item'},
         el('span', {}, '「' + part.text + '」'),
         el('small', {class:'ai-blocked'}, part.reason),
-        suggestions && el('div', {class:'ai-unknown-suggestions'},
-          el('small', {}, '試試：'),
-          suggestions.map(sug => button(sug, () => {
+        teach.suggestions.length > 0 && el('div', {class:'ai-unknown-suggestions'},
+          el('small', {}, '可以這樣說：'),
+          teach.suggestions.map(sug => button(sug, () => {
             const input = screen.querySelector('.edit-form input');
             if (input) { input.value = sug; draft.aiText = sug; input.focus(); }
-          }, null, 'pill-btn secondary'))));
-    })));
-  // U2: apply button shows dynamic count
+          }, null, 'pill-btn secondary'))),
+        teach.shortcut && button('到「選中 → 換材質」挑' + teach.shortcut.label + '的材質', () => {
+          draft.editItem = teach.shortcut.key;
+          draft.panelTab = '選中';
+          draft.editTab = '換材質';
+          draft.pieceActive = true;
+          draft.aiPlan = null;
+          editScrolled = '';
+          render(false);
+          screen.querySelector('.swatch-grid button, .material-section button')?.focus({preventScroll:false});
+        }, null, 'pill-btn ai-shortcut'));
+    })),
+    el('small', {class:'ai-can-do'}, '目前聽得懂：移動、旋轉、換款、換材質或顏色、拿掉、加一樣東西、換風格。'));
+  // U2: apply button shows dynamic count; with nothing to apply there is no apply button at all (AD-032)
   const applyLabel = `套用 ${pickCount} 項`;
   const preview = el('div', {class:'ai-preview', role:'group', 'aria-label':'AI 提議的修改'},
     liveAnnounce,
     el('strong', {}, '「' + plan.text + '」'),
-    el('small', {}, countLine + fallbackNote),
+    el('small', {class:'ai-summary'}, countLine + fallbackNote),
+    explanation,
     lastTargetBadge,
     itemsList,
     plan.conflicts?.length > 0 && el('div', {class:'ai-conflicts', role:'note'}, el('small', {}, '規則原本理解為：' + plan.conflicts.join('、') + '；和模型不同，已改用模型的理解。')),
@@ -1889,16 +1892,50 @@ function aiPanel() {
     unknownSection,
     actions(
       button('不要了', () => { draft.aiPlan = null; draft.aiText = ''; render(false); screen.querySelector('.edit-form input')?.focus({preventScroll:true}); }, null, 'secondary'),
-      button(applyLabel, () => {
+      okCount > 0 && el('button', {type:'button', class:'primary', ...(pickCount === 0 ? {disabled:''} : {}), onclick:() => {
         draft.editMessage = applyAiPlan();
         render(false);
         screen.querySelector('.edit-message')?.focus({preventScroll:true});
-      }, pickCount === 0, 'primary')));
+      }}, applyLabel)));
   return stack(form, mode, speed, preview);
+}
+/** The AI preview summary: what can be applied, what is blocked, what was not understood. Never 0 next to N. */
+function aiSummary(ok, blocked, unknown) {
+  const parts = [ok > 0 ? `可以套用 ${ok} 項` : '這句還沒有可以直接套用的修改',
+    blocked > 0 && `${blocked} 項放不下`, unknown > 0 && `${unknown} 段聽不懂`].filter(Boolean);
+  return parts.join('，') + '。';
+}
+const MATERIAL_WORDS = /色|灰|白|黑|綠|藍|紅|黃|棕|咖啡|木|布|皮|絨|漆|石|材質|顏色|深一點|淺一點|暖|冷/;
+/**
+ * Ways to say a part the AI did not understand, about the pieces it names (or the room's first pieces when it names
+ * none). Every suggestion is checked against the local rules, so a suggestion is always understood. When the part is
+ * about colour or material and the piece has materials, the shortcut opens 選中 → 換材質 for it.
+ */
+function aiTeach(text, room) {
+  const items = editableItems(room).filter(i => !i.removed);
+  const named = items.filter(i => text.includes(i.label) || (i.key === 'wall' && text.includes('牆')) || (i.key === 'cabinet' && text.includes('櫃')));
+  const aboutMaterial = MATERIAL_WORDS.test(text);
+  const pool = named.length ? named : items.filter(i => i.piece && i.movable !== false).slice(0, 1).concat(items.filter(i => i.key === 'wall'));
+  const guesses = [];
+  for (const i of pool) {
+    const options = i.materials.filter(m => m.id !== 'style');
+    // a material whose name shares a colour/material character with the sentence, else the first one
+    const near = options.find(m => [...m.name].some(ch => MATERIAL_WORDS.test(ch) && text.includes(ch))) ?? options[0];
+    const material = near && `${i.label}換${near.name}`;
+    const moves = i.piece ? [`${i.label}往窗邊移 50 公分`, `${i.label}轉 90 度`] : [];
+    guesses.push(...(aboutMaterial ? [material, ...moves] : [...moves, material]));
+  }
+  if (!named.length) guesses.push('加一盞立燈');
+  const suggestions = [...new Set(guesses.filter(Boolean))].filter(s => {
+    try { const p = mockPlan(s, room); return p.commands.length > 0 && !p.unknown.length; } catch { return false; }
+  }).slice(0, 3);
+  const target = aboutMaterial && (named.find(i => i.materials.length > 0));
+  return {suggestions, shortcut:target ? {key:target.key, label:target.label} : null};
 }
 
 // ===== EDIT PAGE (phase 2): style-first panel, direct manipulation in 3D, same commands =====
 const PANEL_TABS = ['風格', '物件', '選中', '檢查'];
+let editScrolled = '';   // the 「選中」 section last scrolled to (piece|section), so a re-render does not jump again
 const roomStyleName = (space = activeSpace()) => roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式';
 const lib = () => catalogue ?? null;
 let libraryData = null;
@@ -1985,7 +2022,8 @@ function followPiece(node, key) {
       const r = stage.getBoundingClientRect(), bar = stage.querySelector('.edit-topbar')?.getBoundingClientRect();
       const w = node.offsetWidth, h = node.offsetHeight;
       const left = at.x - r.left, top = at.y - r.top - h - 28;
-      const fits = left - w / 2 > 8 && left + w / 2 < r.width - 8 && top > (bar ? bar.bottom - r.top + 8 : 8) && top + h < r.height - 72;
+      // On a narrow stage (phones) the tools always dock along the bottom, full width, so no button is cut off (AD-001).
+      const fits = r.width >= 600 && left - w / 2 > 8 && left + w / 2 < r.width - 8 && top > (bar ? bar.bottom - r.top + 8 : 8) && top + h < r.height - 72;
       node.classList.toggle('docked', !fits);
       node.style.left = fits ? left + 'px' : '';
       node.style.top = fits ? top + 'px' : '';
@@ -2079,7 +2117,7 @@ function editPage() {
     rerender(selector);
     return result;
   };
-  const pick = (key, tab = '選中') => { draft.editItem = key; draft.panelTab = tab; draft.editTab = ''; draft.menu = null; draft.editMessage = ''; draft.pieceActive = true; };
+  const pick = (key, tab = '選中') => { draft.editItem = key; draft.panelTab = tab; draft.editTab = ''; draft.menu = null; draft.editMessage = ''; draft.pieceActive = true; editScrolled = ''; };
   const baseVariant = key => (key === 'sofa' && draft.style === 1) || (key === 'chair' && draft.style === 2) ? 1 : 0;
   const variantPhoto = (key, variant) => {
     const sofa = key === 'sofa' ? Boolean(variant) : itemChanged('sofa');
@@ -2302,12 +2340,18 @@ function editPage() {
   }
 
   /* ---------------- panel tabs ---------------- */
-  const chip = entry => el('button', {type:'button', class:'pick-chip', 'aria-pressed':String(entry.key === item.key),
-    onclick:() => { pick(entry.key); draft.editTab = entry.finish ? '換材質' : '換一款'; rerender('.pick-chip[aria-pressed="true"]'); }},
-    entry.label + (entry.removed ? '（已拿掉）' : '') + (edits.locked.includes(entry.key) ? ' 🔒' : '') + (edits.hidden.includes(entry.key) ? '（隱藏）' : ''));
-  const picks = el('div', {class:'edit-picks'},
-    el('div', {class:'pick-row', role:'group', 'aria-label':'家具'}, items.filter(entry => !entry.finish).map(chip)),
-    el('div', {class:'pick-row', role:'group', 'aria-label':'裝潢'}, items.filter(entry => entry.finish).map(chip)));
+  // AD-001: one 「正在編輯：床 ▾」 picker instead of two rows of chips; the full list stays in 「物件」 → 房間裡有什麼.
+  const pickLabel = entry => entry.label + (entry.removed ? '（已拿掉）' : '') + (edits.locked.includes(entry.key) ? '（已鎖定）' : '') + (edits.hidden.includes(entry.key) ? '（隱藏）' : '');
+  const pickOption = entry => el('option', {value:entry.key, ...(entry.key === item.key ? {selected:''} : {})}, pickLabel(entry));
+  const picks = el('label', {class:'editing-pick'}, el('span', {}, '正在編輯'),
+    el('select', {class:'editing-select', 'aria-label':'正在編輯', onchange:event => {
+      const entry = items.find(e => e.key === event.target.value);
+      pick(event.target.value);
+      if (entry?.finish) draft.editTab = '換材質';
+      rerender('.editing-select');
+    }},
+      el('optgroup', {label:'家具'}, items.filter(entry => !entry.finish).map(pickOption)),
+      el('optgroup', {label:'裝潢'}, items.filter(entry => entry.finish).map(pickOption))));
   const tabBar = el('div', {class:'segmented panel-tabs', role:'tablist', 'aria-label':'編輯面板'},
     PANEL_TABS.map(name => el('button', {type:'button', role:'tab', class:'seg-btn', 'aria-selected':String(draft.panelTab === name),
       onclick:refresh(() => { draft.panelTab = name; })}, name)));
@@ -2406,31 +2450,33 @@ function editPage() {
       ? run({op:'add', item:it.id}, '.library-grid button')
       : run({op:'material', target:it.target === 'wall:north' ? 'wall:all' : it.target, material:it.id}, '.library-grid button');
     const roomList = [...items.filter(entry => !entry.finish), ...surfaces];
+    const quickAdd = () => el('details', {class:'add-drawer add-menu', ...(draft.addOpen ? {open:''} : {}),
+      ontoggle:event => { if (event.currentTarget.isConnected) draft.addOpen = event.currentTarget.open; }},
+      el('summary', {}, '＋ 常用的：邊几、立燈…（自動找位置）'),
+      stack(
+        el('div', {class:'actions', style:'padding-top:6px'},
+          ...Object.entries(ADDABLE).map(([key, entry]) => button('＋ ' + entry.label, () => run({op:'add', item:key}, '.add-drawer summary'), null, 'pill-btn')),
+          ...items.filter(entry => entry.removed).map(entry => button('放回' + entry.label, () => run({op:'restore', target:entry.key}, '.add-drawer summary'), null, 'pill-btn')),
+          ...(!space ? ['entry', ...(prefSuggestions().includes('bed') ? ['bed'] : [])].filter(key => !draft.changes.includes(key))
+            .map(key => button('＋ ' + extraChanges[key].name + (key === 'bed' ? '（生活測驗）' : '') + '（' + extraChanges[key].detail + '・不在這個平面）', () => {
+              setChange(key, true);
+              draft.editMessage = '已加入' + extraChanges[key].name + '，報價與施工清單已更新。';
+              rerender('.edit-form input');
+            }, null, 'pill-btn')) : [])),
+        el('a', {href:href('own'), class:'text-link'}, '帶入自備家具（屋主自備）'),
+        el('small', {}, '加的東西會自動找放得下的位置（留 60 公分走道），平面、3D、施工圖和報價一起更新；款式與金額為示意。')));
+    // AD-001: search first, then categories, the style filter on one line, quick adds, and the cards.
     return stack(
-      el('details', {class:'add-drawer add-menu', ...(draft.addOpen ? {open:''} : {}),
-        ontoggle:event => { if (event.currentTarget.isConnected) draft.addOpen = event.currentTarget.open; }},
-        el('summary', {}, '＋ 加一樣東西'),
-        stack(
-          el('div', {class:'actions', style:'padding-top:6px'},
-            ...Object.entries(ADDABLE).map(([key, entry]) => button('＋ ' + entry.label, () => run({op:'add', item:key}, '.add-drawer summary'), null, 'pill-btn')),
-            ...items.filter(entry => entry.removed).map(entry => button('放回' + entry.label, () => run({op:'restore', target:entry.key}, '.add-drawer summary'), null, 'pill-btn')),
-            ...(!space ? ['entry', ...(prefSuggestions().includes('bed') ? ['bed'] : [])].filter(key => !draft.changes.includes(key))
-              .map(key => button('＋ ' + extraChanges[key].name + (key === 'bed' ? '（生活測驗）' : '') + '（' + extraChanges[key].detail + '・不在這個平面）', () => {
-                setChange(key, true);
-                draft.editMessage = '已加入' + extraChanges[key].name + '，報價與施工清單已更新。';
-                rerender('.edit-form input');
-              }, null, 'pill-btn')) : [])),
-          el('a', {href:href('own'), class:'text-link'}, '帶入自備家具（屋主自備）'),
-          el('small', {}, '加的東西會自動找放得下的位置（留 60 公分走道），平面、3D、施工圖和報價一起更新；款式與金額為示意。'))),
+      !lib() && quickAdd(),
       lib() && el('section', {class:'library', 'aria-label':'物件庫'},
-        el('h3', {class:'tab-h'}, '物件庫'),
         el('input', {type:'search', 'aria-label':'搜尋物件庫', placeholder:'搜尋名稱或標籤，例如 黃銅', value:filter.text,
           onchange:event => { draft.libFilter = {...filter, text:event.target.value}; rerender('.library input[type=search]'); }}),
         el('div', {class:'pick-row', role:'group', 'aria-label':'物件分類'}, CATEGORIES.map(([key, name]) =>
           button(name, () => { draft.libFilter = {...filter, category:key}; rerender('.library .pick-row button'); }, filter.category === key, 'pick-chip'))),
-        el('label', {class:'lib-style'}, '適用風格',
+        el('label', {class:'lib-style'}, '風格',
           el('select', {'aria-label':'依風格篩選', onchange:event => { draft.libFilter = {...filter, style:event.target.value || null}; rerender('.lib-style select'); }},
             el('option', {value:''}, '全部'), styleNames(lib()).map(name => el('option', {value:name, selected:filter.style === name}, name)))),
+        quickAdd(),
         el('div', {class:'library-grid'}, shown.length ? shown.map(it => el('button', {type:'button', class:'lib-item', draggable:it.kind === 'furniture' ? 'true' : 'false',
           'aria-label':(it.kind === 'furniture' ? '加入' : '套用') + it.name,
           ondragstart:event => { event.dataTransfer.setData('text/x-library', it.id); draft.dragItem = it.id; },
@@ -2581,16 +2627,33 @@ function editPage() {
       el('p', {class:'muted'}, removed ? item.label + '已拿掉，平面、3D、施工圖和報價都已扣掉這一件。' : '拿掉後平面、3D、施工圖和報價會一起更新。'),
       actions(button(removed ? '放回' + item.label : '拿掉' + item.label,
         () => run({op:removed ? 'restore' : 'remove', target:item.key}, '.tab-body button'))));
-    const body = locked
-      ? stack(el('p', {class:'muted'}, item.label + '已鎖定：不能拖動、改材質或拿掉，AI 也不能改。'),
-          actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary')))
-      : {換一款:variantCards, 尺寸:sizeTab(), 換材質:swatches, 位置:positionTab, 拿掉:removeTab}[draft.editTab];
+    if (locked) return stack(picks, el('h3', {class:'tab-h'}, item.label + (hidden ? '（隱藏中）' : '')),
+      el('div', {class:'tab-body'}, el('p', {class:'muted'}, item.label + '已鎖定：不能拖動、改材質或拿掉，AI 也不能改。'),
+        actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary'))));
+    // AD-001: no tabs inside the tab. Every way to change the piece is on one page, top to bottom (款式、尺寸、材質、
+    // 位置), 拿掉 last; the small row on top only jumps to a section (same names as the headings).
+    const sectionTitle = {換一款:'換一款', 尺寸:'尺寸', 換材質:'換材質', 位置:'位置與角度', 拿掉:removed ? '放回' : '拿掉'};
+    const sectionBody = {換一款:() => variantCards, 尺寸:sizeTab, 換材質:() => swatches, 位置:() => positionTab, 拿掉:() => removeTab};
+    const jump = name => {
+      draft.editTab = name;
+      editScrolled = item.key + '|' + name;
+      const section = screen.querySelector('#edit-sec-' + tabs.indexOf(name));
+      section?.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+      section?.querySelector('button:not([disabled]), a')?.focus({preventScroll:true});
+    };
+    // Opened at a section (right-click menu 「顏色與材質…」, the AI's 「選中 → 換材質」): scroll there once, not on every render.
+    if (draft.editTab !== tabs[0] && editScrolled !== item.key + '|' + draft.editTab) {
+      editScrolled = item.key + '|' + draft.editTab;
+      requestAnimationFrame(() => screen.querySelector('#edit-sec-' + tabs.indexOf(draft.editTab))?.scrollIntoView({block:'start'}));
+    }
     return stack(
       picks,
       el('h3', {class:'tab-h'}, item.label + (hidden ? '（隱藏中）' : '')),
-      !locked && el('div', {class:'segmented edit-tabs', role:'group', 'aria-label':'怎麼改'},
-        tabs.map(tab => button(tab, refresh(() => { draft.editTab = tab; }), draft.editTab === tab, 'seg-btn'))),
-      el('div', {class:'tab-body'}, body));
+      tabs.length > 1 && el('div', {class:'section-jump', role:'group', 'aria-label':'跳到'},
+        tabs.map(tab => button(tab, () => jump(tab), null, 'jump-btn'))),
+      el('div', {class:'tab-body edit-sections'}, tabs.map((tab, index) => el('section', {
+        id:'edit-sec-' + index, class:'edit-section' + (tab === '拿掉' ? ' edit-section-danger' : ''), 'aria-labelledby':'edit-sec-h-' + index},
+        el('h4', {id:'edit-sec-h-' + index}, sectionTitle[tab]), sectionBody[tab]()))));
   }
 
   function historyPanel() {
@@ -2645,16 +2708,25 @@ function editPage() {
     footer:[quoteFold(), link('回這個家', 'project', 'button secondary'), link('改好了，出施工圖', 'drawings', 'button primary')],
   }));
   stage.classList.add('focus-flow-visual','focus-room-edit-visual');
-  return focusedFlow('focus-room-edit edit-panel', 3, stage, [
-    el('div', {class:'room-edit-heading'}, el('h1', {}, '編輯' + space.name), projectSpacePicker()),
-    ...body, link('修改空間條件', 'space', 'text-link'),
+  // AD-001: on a desktop the title and room picker share the step bar's row, and the footer keeps only 看報價 and the
+  // main button; the other links move to the end of the panel (查看平面、成品頁、空間條件).
+  const heading = el('div', {class:'room-edit-heading'}, el('h1', {}, '編輯' + space.name), projectSpacePicker());
+  const flow = focusedFlow('focus-room-edit edit-panel', 3, stage, [
+    ...(wideEdit() ? [] : [heading]),
+    ...body,
+    el('nav', {class:'edit-more-links', 'aria-label':'其他'},
+      link('查看平面', 'layout-preview', 'text-link'), room3DLink('看成品頁（3D 與報價）', 'text-link'), link('修改空間條件', 'space', 'text-link')),
   ], [
-    el('div', {class:'focus-footer-links'}, link('查看平面', 'layout-preview', 'text-link'),
-      room3DLink('看更新後的 3D', 'text-link')),
     quoteFold(),
     link('改好了，出施工圖', 'drawings', 'button primary'),
   ]);
+  if (wideEdit()) flow.querySelector('.focus-flow-header').append(heading);
+  return flow;
 }
+const wideEditQuery = matchMedia('(min-width: 1024px)');
+const wideEdit = () => wideEditQuery.matches;
+// The heading moves between the header row (desktop) and the panel (narrow): render again when the width class changes.
+wideEditQuery.addEventListener?.('change', () => { if (document.body.dataset.page === 'edit') render(false); });
 
 const phone = () => matchMedia('(max-width: 720px)').matches;
 /** The AI, docked bottom-right of the stage (inline above the panel on phones): a button that opens the one-sentence box and its preview. */
@@ -3829,7 +3901,8 @@ function focusedSpacePage() {
         fields[1].querySelector('input').placeholder = selected.defaults[1];
       }})),
     tabs, attachment ?? el('small', {}, '給你手上有的就好。留白的尺寸會用預設值。'),
-    el('div', {class:'space-dimensions'}, fields), windowField, suggestion);
+    // DOM append() writes undefined as text (「undefined」 under the window field): only real nodes go in.
+    ...[el('div', {class:'space-dimensions'}, fields), windowField, suggestion].filter(Boolean));
   const visual = el('div', {class:'focused-idea-photo focus-flow-visual focus-space-photo', 'data-source':selected.source},
     selected.photo || selected.room !== null ? el('img', {src:selected.photo || roomScene(selected.room, 0),alt:''}) : null,
     el('span', {}, selected.photo ? '你選的照片或圖面' : selected.room !== null ? '空間示意・請填實際尺寸' : '可提供照片、平面圖或尺寸'));

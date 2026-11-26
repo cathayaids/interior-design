@@ -2582,3 +2582,70 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .size-row > span{min-width:5.5em;font-size:13px;color:var(--muted, #6b645a)}
 .size-row > strong{min-width:7.5em;text-align:center;font-variant-numeric:tabular-nums}
 .size-row .size-btn[disabled]{opacity:.4;cursor:not-allowed}
+
+/* AD-001 mobile P0: every toolbar control on screen (two rows instead of a hidden side scroll); the selected piece's
+   tools dock full width at the bottom of the 3D view and wrap, so 轉 90°／換款／更多／拿掉 are never cut off. */
+@media (max-width:720px){
+  /* a grid row sizes a wrapping toolbar as one line (its max-content), so the stage stacks in a column instead;
+     the selected piece's tools sit under the 3D view, so they never cover a piece or a photo hotspot */
+  .focus-room-edit .focus-flow-visual.edit-stage,.edit-stage.media{display:flex;flex-direction:column;height:auto}
+  .focus-room-edit .edit-stage{container-type:inline-size}
+  .edit-stage>.edit-topbar{flex:none}
+  .edit-stage>.edit-3d,.edit-stage>.arrangement-stage,.edit-stage>.edit-photo-layer{flex:none}
+  .edit-stage>.edit-photo-layer{position:relative;inset:auto;width:100%;height:auto;max-height:none;aspect-ratio:3 / 2}
+  .edit-stage .edit-topbar{flex-wrap:wrap;overflow:visible;row-gap:4px}
+  .edit-stage .edit-topbar>*{flex:none}
+  .edit-stage .edit-topbar .topbar-spacer{display:none}
+  .edit-stage .edit-topbar .style-badge{order:5;padding-left:4px}
+  .edit-stage .edit-topbar .check-light{order:6;margin-left:auto}
+  .edit-stage .edit-topbar .more-wrap{order:7}
+  .edit-stage .edit-topbar .edit-views .seg-btn{min-width:44px;padding:0 10px}
+  .edit-stage .float-tools,.edit-stage .float-tools.docked{position:static;order:3;margin:8px 8px 0;transform:none;max-width:none;overflow:visible;
+    flex-wrap:wrap;justify-content:center;border-radius:22px;box-shadow:none;border:1px solid var(--line)}
+  .edit-stage .edit-toast{top:auto;bottom:72px;left:8px;right:8px;transform:none;max-width:none}
+}
+
+/* AD-001 desktop: the 3D view takes the width, the panel is 420px; title, room picker and the step bar share one row;
+   the footer is 看報價 + the main button on one row, so the panel scrolls ≥750px at 1440×900. */
+@media (min-width:1024px){
+  .focus-flow.focus-room-edit{width:100%;max-width:none;grid-template-columns:minmax(0,1fr) 420px;grid-template-rows:56px minmax(0,1fr);
+    column-gap:12px;padding:10px}
+  .focus-room-edit .focus-flow-header{gap:10px;padding:8px 16px 0 20px}
+  .focus-room-edit .focus-flow-header .room-edit-heading{order:2;flex:1;min-width:0;display:flex;align-items:center;gap:8px}
+  .focus-room-edit .focus-flow-header h1{margin:0;font-size:20px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .focus-room-edit .focus-flow-header .project-space-picker{min-height:40px;max-width:45%}
+  .focus-room-edit .focus-flow-header .focused-phases{order:3;flex:none;display:flex;gap:4px;width:auto}
+  .focus-room-edit .focus-flow-header .focused-phases li{width:18px;height:3px;overflow:hidden;white-space:nowrap;padding:0;
+    border-top-width:3px;border-radius:2px;text-indent:40px}
+  .focus-room-edit .focus-flow-content{padding:10px 20px 20px;gap:12px}
+  .focus-room-edit .focus-flow-footer{padding:8px 20px 10px}
+}
+/* every width: 看報價 and the main button on one row (the quote opens across the row) */
+.focus-room-edit .focus-flow-footer{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px}
+.focus-room-edit .focus-flow-footer>.quote-fold[open]{grid-column:1 / -1}
+.focus-room-edit .focus-flow-footer>.button{width:auto;min-height:48px;padding-inline:20px;white-space:nowrap}
+/* 「選中」: one picker, a jump row, then every section stacked (拿掉 last, in the danger colour). */
+.editing-pick{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.editing-pick select{flex:1;min-width:0;min-height:44px;font-size:15px;font-weight:600;color:var(--ink)}
+.section-jump{position:sticky;top:-10px;z-index:2;display:flex;flex-wrap:wrap;gap:6px;padding:6px 0;background:#fff}
+.jump-btn{min-height:36px;padding:0 12px;border-radius:999px;background:var(--paper);font-size:13px;color:var(--ink)}
+.jump-btn:hover,.jump-btn:focus-visible{background:#ebe5da}
+@media (max-width:720px),(pointer:coarse){.jump-btn{min-height:44px}}
+.edit-sections{display:grid;gap:18px}
+.edit-section{display:grid;gap:8px;scroll-margin-top:52px}
+.edit-section>h4{margin:0;font-size:13px;color:var(--muted)}
+.edit-section-danger{padding-top:12px;border-top:1px solid var(--line)}
+.edit-section-danger .actions button:not(.secondary){background:transparent;color:#b3402e;border:1px solid #b3402e66}
+/* 「物件」: the style filter stays on one line */
+.lib-style{white-space:nowrap}
+.lib-style select{flex:1;min-width:0}
+.edit-more-links{display:flex;flex-wrap:wrap;gap:4px 16px;padding-top:8px;border-top:1px solid var(--line)}
+.edit-more-links .text-link{min-height:44px;display:inline-flex;align-items:center}
+/* AD-032: how to say it, and the shortcut to the same choice in the panel */
+.ai-summary{font-weight:600;color:var(--ink)}
+.ai-unknown-suggestions small{color:var(--ink)}
+.ai-shortcut{margin-top:6px;background:var(--ink);color:#fff}
+.ai-shortcut:hover,.ai-shortcut:focus-visible{background:#3a3631;color:#fff}
+.ai-can-do{display:block;margin-top:6px;color:var(--muted)}
+/* AD-001 C: grey help text in the editor reaches 4.5:1 on white and on the paper background */
+.focus-room-edit{--muted:#66615A}

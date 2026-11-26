@@ -81,6 +81,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const rowsChanged = () => main.locator('.edited-rows li').count();
   // Phase 2 layout: the panel has tabs, 加一樣 lives in 「物件」, the AI sits behind a corner button.
   const panelTab = name => main.getByRole('tab', {name, exact:true}).click();
+  // AD-001: 「選中」 picks the piece from one 「正在編輯」 list (家具 and 裝潢 groups) instead of two rows of chips.
+  const editing = () => main.getByRole('combobox', {name:'正在編輯', exact:true});
+  const pickPiece = async name => { await panelTab('選中'); await editing().selectOption({label:name}); };
   const openAdd = async () => {
     await panelTab('物件');
     if (!(await main.locator('.add-menu').evaluate(node => node.open))) await main.locator('.add-menu summary').click();
@@ -399,7 +402,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goBack();
     await link('回編輯').click();
     assert.notEqual(await bed.getAttribute('data-x'), originalX);
-    await link('看更新後的 3D').click();
+    await link('看成品頁（3D 與報價）').click();
     await title('房間・靜謐橡木');
     assert.equal(await route(), 'result');
     assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
@@ -508,7 +511,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.whole-total-box strong').textContent(), expected);
     assert.doesNotMatch(await main.locator('.cad-sheet-wrap').innerText(), /整戶|餐廳|廚房|衛浴/);
     await link('回編輯').click();
-    await link('看更新後的 3D').click();
+    await link('看成品頁（3D 與報價）').click();
     assert.equal(await quote.textContent(), expected);
   });
 
@@ -547,14 +550,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await editQuote.textContent(), original);
     await panelTab('選中');
     await button('換材質').click();
-    await button(/^墨綠絨布/).click();
+    await main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).click();   // 款式 and 材質 are on one page now
     const updated = await editQuote.textContent();
     assert.equal(updated, mobile ? '27–47 萬' : '25–45 萬');
     await link('改好了，出施工圖').click();
     const row = main.locator('.drawing-controls li').filter({hasText:'客廳初步報價'});
     assert.equal(await row.locator('strong').textContent(), updated);
     await link('回編輯').click();
-    await link('看更新後的 3D').click();
+    await link('看成品頁（3D 與報價）').click();
     assert.equal(await resultQuote.textContent(), updated);
   });
 
@@ -944,18 +947,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.edit-spot').count(), 4, '參考照片須有 4 個熱點');
     await button('選茶几').click({timeout:2000});
     await title('茶几');
-    await panelTab('選中');
-    await main.getByRole('group', {name:'家具'}).getByRole('button', {name:'單椅', exact:true}).click();
+    await pickPiece('單椅');
     await title('單椅');
     const quote = main.locator('.quote-fold .stage-quote');
     const before = await quote.textContent();
     assert.equal(await rowsChanged(), 0);
-    await button(/^墨綠絨布/).click();
+    await main.getByRole('group', {name:'單椅的款式'}).getByRole('button', {name:/^墨綠絨布/}).click();
     assert.equal(await rowsChanged(), 1);
     assert.notEqual(await quote.textContent(), before, '換款後報價要變');
     await button('選沙發').click();
     await title('沙發');
-    await button(/^霧灰布/).click();
+    await main.getByRole('group', {name:'沙發的款式'}).getByRole('button', {name:/^霧灰布/}).click();
     assert.equal(await rowsChanged(), 2);
     await button('復原：沙發').click();
     assert.equal(await rowsChanged(), 1);
@@ -1191,11 +1193,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await button('復原上一步').click();
     }
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
-    const furniture = main.getByRole('group', {name:'家具'});
-    const pickPiece = async name => { await panelTab('選中'); await furniture.getByRole('button', {name, exact:true}).click(); };
-    const finishes = main.getByRole('group', {name:'裝潢'});
+    const finishes = () => editing().locator('optgroup[label="裝潢"] > option');
     await panelTab('選中');
-    for (const name of ['牆面', '地板', '櫃體']) await finishes.getByRole('button', {name, exact:true}).waitFor();
+    for (const name of ['牆面', '地板', '櫃體']) await finishes().filter({hasText:new RegExp('^' + name + '$')}).waitFor({state:'attached'});
     await pickPiece('床');
     const bed = main.locator('[data-piece="bed"]');
     await button('位置').click();
@@ -1219,8 +1219,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button(/^加大雙人床 180×200/).click();
     assert.notEqual(await quote.textContent(), before, '換款後報價要變');
     await main.locator('.edited-rows').getByText('換成加大雙人床 180×200').waitFor();
-    await panelTab('選中');
-    await finishes.getByRole('button', {name:'牆面', exact:true}).click();
+    await pickPiece('牆面');
     await button(/^灰綠乳膠漆/).click();
     await main.locator('.edited-rows').getByText('換成灰綠乳膠漆').waitFor();
     // 法規跟著家具：拿掉地毯，防焰地毯那一項消失；加高書櫃，出現撒水頭淨空提醒
@@ -1310,8 +1309,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('試玩進階').click();
     await link('開始編輯').click();
     await title(/^編輯/);
-    await panelTab('選中');
-    await main.getByRole('group', {name:'家具'}).getByRole('button', {name:'流理台', exact:true}).click();
+    await pickPiece('流理台');
     await button('位置').click();
     await main.getByText(/移動涉及給排水，需專業評估/).waitFor();
     await (await askBox()).fill('流理台往右移 30 公分');
@@ -1339,11 +1337,37 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('開始編輯').click();
     await page.waitForFunction(() => window.roomEditor3D?.locate('sofa'), null, {timeout:30000});
     assert.equal(await main.getByRole('tab', {name:'風格', exact:true}).getAttribute('aria-selected'), 'true', '預設打開「風格」');
-    assert.equal(await main.getByRole('group', {name:'家具'}).count(), 0, '家具晶片收在「選中」分頁');
+    assert.equal(await editing().count(), 0, '「正在編輯」清單收在「選中」分頁');
     await main.locator('.style-head').getByText('多按幾次喜歡，推薦會更準').waitFor();
     await main.locator('.style-feedback').first().getByRole('button', {name:'喜歡', exact:true}).click();
     await main.locator('.style-head').getByText(/^和你的偏好符合 \d+%$/).waitFor();
     await main.locator('.style-card-main').first().waitFor();
+    // AD-001：桌機 3D 至少 900px 寬、面板可捲至少 750px 高；每種寬度下工具列的按鈕都在畫面內
+    const geo = await page.evaluate(() => {
+      const canvas = document.querySelector('.edit-3d canvas')?.getBoundingClientRect();
+      const out = [...document.querySelectorAll('.edit-topbar button, .edit-topbar select')].filter(node => node.getClientRects().length)
+        .filter(node => { const r = node.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).map(node => node.getAttribute('aria-label') || node.textContent.trim());
+      return {width:canvas?.width ?? 0, scroll:document.querySelector('.focus-flow-content')?.clientHeight ?? 0, out};
+    });
+    assert.deepEqual(geo.out, [], '工具列的按鈕都在畫面內');
+    if (!mobile) {
+      assert.ok(geo.width >= 900, '1440 寬時 3D 至少 900px（實際 ' + geo.width + '）');
+      assert.ok(geo.scroll >= 750, '1440×900 時面板可捲至少 750px（實際 ' + geo.scroll + '）');
+    }
+    // AD-032：聽不懂時沒有「套用」、摘要只有一種數字、教怎麼說（每句都聽得懂），並能直接到「選中 → 換材質」
+    await (await askBox()).fill('沙發換成灰色');
+    await button('讓 AI 試試').click();
+    const aiPreview = main.locator('.ai-preview');
+    await aiPreview.locator('.ai-unknown').getByText(/沙發換成灰色/).waitFor();
+    assert.equal(await aiPreview.locator('button.primary').count(), 0, '0 項時不出現套用');
+    assert.match(await aiPreview.locator('.ai-summary').textContent(), /^這句還沒有可以直接套用的修改，1 段聽不懂。$/);
+    await aiPreview.locator('.ai-unknown-suggestions').getByRole('button', {name:'沙發換霧灰布', exact:true}).waitFor();
+    await aiPreview.getByRole('button', {name:/^到「選中 → 換材質」/}).click();
+    assert.equal(await main.getByRole('tab', {name:'選中', exact:true}).getAttribute('aria-selected'), 'true');
+    assert.equal(await editing().inputValue(), 'sofa');
+    await main.getByRole('group', {name:'沙發的材質'}).getByRole('button', {name:/^霧灰布/}).waitFor();
+    assert.doesNotMatch(await main.innerText(), /undefined|curtain|→[a-z]/);
+    await panelTab('風格');
     // 右鍵（手機長按）牆面 → 選單換材質，滑過先預覽，點了才算一次修改
     const sofa = await page.evaluate(() => window.roomEditor3D.locate('sofa'));
     let menu = main.locator('.ctx-menu');
