@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { furnitureBounds, roomEntry, roomLayout } from '../lib/layout.js';
-import { bedFootDoor, bedHeadWindow, bedroomFindings, FORM_SOURCE, hasSpaceRules, HOME_RULES, homeFindings, spaceFindings, toiletFacingDoor, wealthCorner } from '../lib/fengshui.js';
+import { bedFootDoor, bedHeadWindow, bedroomFindings, FORM_SOURCE, hasSpaceRules, HOME_RULES, homeFindings, seatBackToDoor, sofaBacking, sofaFacingDoor, spaceFindings, toiletFacingDoor, wealthCorner } from '../lib/fengshui.js';
 
 const bedroom = (w, d, extra = {}) => roomLayout({w, d, h:2.8, space:'臥室', ...extra});
 const doorLine = d => { const {start, end} = roomEntry(d); return (start + end) / 2; };
@@ -159,4 +159,34 @@ test('the door-line marks start at the door on the right wall', () => {
   const foot = bedFootDoor(bedroom(4, 3.7, {positions:{bed:{x:-1, z:1}}}));
   assert.equal(foot.mark.from.x, 2);
   assert.equal(foot.mark.z, doorLine(3.7), 'pin sits where the door line hits the bed');
+});
+
+test('沙發正對門: flagged in the default 4 × 3.7 m living room; the suggested slide clears it', () => {
+  assert.equal(sofaFacingDoor(space('客廳', 5.6, 4.7)).status, '沒問題');
+  const finding = sofaFacingDoor(space('客廳', 4, 3.7));
+  assert.equal(finding.status, '要處理');
+  assert.match(finding.advice, /沙發往後牆移 \d+ 公分/);
+  const moved = space('客廳', 4, 3.7, {positions:{sofa:{x:finding.move.x, z:finding.move.z}}});
+  assert.equal(sofaFacingDoor(moved).status, '沒問題');
+  assert.ok(moved.layout.sofa.z - moved.layout.sofa.sz / 2 >= -3.7 / 2, 'the sofa stays inside the room');
+});
+
+test('沙發背後無靠: pulling the sofa off the wall flags it; the fix pushes it back', () => {
+  assert.equal(sofaBacking(space('客廳', 5.6, 4.7)).status, '沒問題');
+  const pulled = space('客廳', 5.6, 4.7, {positions:{sofa:{x:-1.6, z:0.28}}});
+  const finding = sofaBacking(pulled);
+  assert.equal(finding.status, '要處理');
+  assert.match(finding.detail, /離牆 \d+ 公分/);
+  const back = space('客廳', 5.6, 4.7, {positions:{sofa:finding.move}});
+  assert.equal(sofaBacking(back).status, '沒問題');
+});
+
+test('座位背門: moving the desk onto the door line flags it; the suggested slide clears it', () => {
+  assert.equal(seatBackToDoor(space('書房', 3, 2.8)).status, '沒問題');
+  const geometry = space('書房', 3, 2.8, {positions:{desk:{x:-1.16, z:0.6}}});
+  const finding = seatBackToDoor(geometry);
+  assert.equal(finding.status, '要處理');
+  assert.equal(finding.move.key, 'desk');
+  assert.ok(0.6 - finding.move.z < 0.3, 'only the seat has to clear the line, not the whole 1.5 m desk');
+  assert.equal(seatBackToDoor(space('書房', 3, 2.8, {positions:{desk:finding.move}})).status, '沒問題');
 });

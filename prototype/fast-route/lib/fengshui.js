@@ -15,6 +15,24 @@ const DOOR_MARGIN = 0.1;
 const WALL_BACKING = 0.6;
 
 const overlaps = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0) > 0;
+const doorCentre = (d, openKitchen = false) => { const {start, end} = roomEntry(d, openKitchen); return (start + end) / 2; };
+/** How far a sofa's back may stand off the left wall before it counts as having nothing behind it. */
+const BACK_GAP = 0.15;
+
+/**
+ * Slide a piece (with the items that move with it) toward the back wall until `clear` (the part that
+ * must leave the line, by default the whole group) stops short of the door's centre line. Stops at the
+ * wall, or at the wardrobe when it is behind the group.
+ * @returns {{shift:number, move:{key:string,x:number,z:number}|null}}
+ */
+function slideClearOfDoor({room, cabinet, layout}, key, piece, group, doorLine, clear = group) {
+  const bounds = furnitureBounds(group);
+  const shift = furnitureBounds(clear).maxZ - (doorLine - DOOR_MARGIN);
+  const behind = cabinet && !layout.noCabinet && overlaps(bounds.minX, bounds.maxX, cabinet.x0, cabinet.x1);
+  const stop = -room.d / 2 + (behind ? cabinet.depth : 0);
+  const move = bounds.minZ - shift >= stop ? {key, x:piece.x, z:Math.round((piece.z - shift) * 100) / 100} : null;
+  return {shift, move};
+}
 
 /**
  * 床尾對門: in the bedroom layout the headboard is on the left wall, so the foot of the bed faces the
@@ -26,19 +44,13 @@ const overlaps = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0) > 0;
 export function bedFootDoor({room, cabinet, layout}, {openKitchen = false} = {}) {
   const bed = layout.bed;
   if (!bed) return null;
-  const {start, end} = roomEntry(room.d, openKitchen);
-  const doorLine = (start + end) / 2;
+  const doorLine = doorCentre(room.d, openKitchen);
   const facing = doorLine > bed.z - bed.sz / 2 && doorLine < bed.z + bed.sz / 2;
   const foot = {x:bed.x + bed.sx / 2, z:facing ? doorLine : bed.z};
   const mark = {...foot, from:{x:room.w / 2, z:doorLine}};
   if (!facing) return {id:'bed-foot', name:'床尾對門', status:'沒問題', detail:'依平面圖上的門（示意位置），床尾沒有正對房門。', mark};
 
-  // Slide toward the back wall (smaller z); stop at the wall, or at the wardrobe if it is behind the bed.
-  const group = furnitureBounds([bed, layout.nightA, layout.nightB]);
-  const shift = group.maxZ - (doorLine - DOOR_MARGIN);
-  const behindBed = cabinet && !layout.noCabinet && overlaps(group.minX, group.maxX, cabinet.x0, cabinet.x1);
-  const stop = -room.d / 2 + (behindBed ? cabinet.depth : 0);
-  const move = group.minZ - shift >= stop ? {key:'bed', x:bed.x, z:Math.round((bed.z - shift) * 100) / 100} : null;
+  const {shift, move} = slideClearOfDoor({room, cabinet, layout}, 'bed', bed, [bed, layout.nightA, layout.nightB], doorLine);
   return {id:'bed-foot', name:'床尾對門', status:'要處理',
     detail:'依平面圖上的門（示意位置），從房門走進來會直接對到床尾（俗稱沖床）。實際上開門的動靜和光線也會直接落在床上。',
     advice:move ? '床往後牆移 ' + Math.round(shift * 100) + ' 公分，讓床尾避開門' : '床移出門的直線，或在門和床之間加屏風',
@@ -78,8 +90,7 @@ export function bedHeadWindow({room, window, layout}) {
 export function toiletFacingDoor({room, layout}) {
   const toilet = layout.fixtures?.find(item => item.t === 'toilet');
   if (!toilet) return null;
-  const {start, end} = roomEntry(room.d);
-  const doorLine = (start + end) / 2;
+  const doorLine = doorCentre(room.d);
   const facing = doorLine > toilet.z - toilet.sz / 2 && doorLine < toilet.z + toilet.sz / 2;
   const base = {id:'toilet-door', name:'開門見馬桶',
     mark:{x:toilet.x, z:facing ? doorLine : toilet.z, from:{x:room.w / 2, z:doorLine}}};
@@ -105,10 +116,67 @@ export function wealthCorner({room, window}) {
   return {...base, status:'沒問題',
     detail:'財位在進門斜對角（左後角，圖上標示處），背後是實牆。保持整潔、不堆雜物即可。'};
 }
+/**
+ * 沙發正對門: the sofa backs onto the left wall and faces the right wall, where the door is. It is hit
+ * when the door's centre line runs into it. Suggests sliding it toward the back wall, like the bed.
+ */
+export function sofaFacingDoor({room, cabinet, layout}) {
+  const sofa = layout.sofa;
+  if (!sofa) return null;
+  const doorLine = doorCentre(room.d);
+  const facing = doorLine > sofa.z - sofa.sz / 2 && doorLine < sofa.z + sofa.sz / 2;
+  const base = {id:'sofa-door', name:'沙發正對門',
+    mark:{x:sofa.x + sofa.sx / 2, z:facing ? doorLine : sofa.z, from:{x:room.w / 2, z:doorLine}}};
+  if (!facing) return {...base, status:'沒問題', detail:'依平面圖上的門（示意位置），沙發沒有正對門口。'};
+  const {shift, move} = slideClearOfDoor({room, cabinet, layout}, 'sofa', sofa, [sofa], doorLine);
+  return {...base, status:'要處理',
+    detail:'依平面圖上的門（示意位置），門的直線正對沙發（俗稱門沖）。實際上坐著時正對進出的人，比較難放鬆。',
+    advice:move ? '沙發往後牆移 ' + Math.round(shift * 100) + ' 公分，避開門的直線' : '沙發移出門的直線，或在門口加屏風',
+    move};
+}
+
+/**
+ * 沙發背後無靠: the sofa should back onto solid wall (the left wall here). Pulled into the room, the
+ * back is open. Suggests pushing it back against the wall.
+ */
+export function sofaBacking({room, layout}) {
+  const sofa = layout.sofa;
+  if (!sofa) return null;
+  const wall = -room.w / 2;
+  const gap = sofa.x - sofa.sx / 2 - wall;
+  const base = {id:'sofa-back', name:'沙發背後無靠', mark:{x:sofa.x - sofa.sx / 2, z:sofa.z}};
+  if (gap <= BACK_GAP) return {...base, status:'沒問題', detail:'沙發背後貼著實牆。'};
+  return {...base, status:'要處理',
+    detail:'沙發離牆 ' + Math.round(gap * 100) + ' 公分，背後是空的。傳統說沙發要有「靠山」。實際上背後有人走動，坐著也比較沒安全感。',
+    advice:'沙發推回貼牆', move:{key:'sofa', x:Math.round((wall + sofa.sx / 2) * 100) / 100, z:sofa.z}};
+}
+
+/**
+ * 座位背門 (書房): the desk is on the left wall and the person faces it, so their back is to the right
+ * wall, where the door is. It is flagged when the door's centre line runs into the seat. Suggests
+ * sliding the desk and chair toward the back wall.
+ */
+export function seatBackToDoor({room, cabinet, layout}) {
+  const desk = layout.fixtures?.find(item => item.t === 'desk');
+  const seat = layout.fixtures?.find(item => item.t === 'dchair');
+  if (!desk || !seat) return null;
+  const doorLine = doorCentre(room.d);
+  const hit = doorLine > seat.z - seat.sz / 2 && doorLine < seat.z + seat.sz / 2;
+  const base = {id:'seat-door', name:'座位背門',
+    mark:{x:seat.x, z:hit ? doorLine : seat.z, from:{x:room.w / 2, z:doorLine}}};
+  if (!hit) return {...base, status:'沒問題', detail:'依平面圖上的門（示意位置），坐在書桌前時門在側後方，不是正後方。'};
+  const {shift, move} = slideClearOfDoor({room, cabinet, layout}, 'desk', desk, [desk, seat], doorLine, [seat]);
+  return {...base, status:'要處理',
+    detail:'依平面圖上的門（示意位置），坐在書桌前背對房門。傳統說座位背後要有實牆當「靠山」。實際上有人進門時看不到，專心時容易被嚇到。',
+    advice:move ? '書桌往後牆移 ' + Math.round(shift * 100) + ' 公分，讓門不在正後方' : '書桌移出門的直線，或在門和座位之間加屏風',
+    move};
+}
+
 const SPACE_RULES = {
   臥室:(geometry, options) => [bedHeadWindow(geometry), bedFootDoor(geometry, options)],
   衛浴:geometry => [toiletFacingDoor(geometry)],
-  客廳:geometry => [wealthCorner(geometry)],
+  客廳:geometry => [sofaFacingDoor(geometry), sofaBacking(geometry), wealthCorner(geometry)],
+  書房:geometry => [seatBackToDoor(geometry)],
 };
 /** Whether one kind of space has geometry rules (others fall back to asking). */
 export const hasSpaceRules = kind => kind in SPACE_RULES;
