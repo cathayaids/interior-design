@@ -22,7 +22,7 @@ describe('rooms-sql against Postgres', { skip: !url }, () => {
 
   test('migrations are recorded and a second run applies nothing', async () => {
     const rows = await query('select name from schema_migrations order by name');
-    assert.deepEqual(rows.map((r) => r.name), ['0001_init.sql']);
+    assert.deepEqual(rows.map((r) => r.name), ['0001_init.sql', '0002_room_state_shape.sql']);
     assert.deepEqual(await migrate(url, { log() {} }), []);
   });
 
@@ -94,6 +94,27 @@ describe('rooms-sql against Postgres', { skip: !url }, () => {
     assert.equal(await sql.purgeExpiredSentences(), 1);
     const rows = await query('select sentence, cost_usd::text as cost from ai_requests order by latency_ms desc');
     assert.deepEqual(rows, [{ sentence: null, cost: '0.001200' }, { sentence: '牆換暖白', cost: '0.001000' }]);
+  });
+
+  test('RoomState validation rejects invalid JSONB and keeps position maps optional', async () => {
+    const { id } = await sql.createProject({ name: 'p', ownerKey: key, catalogVersion: 'c1', rooms: [room('living')] });
+    const save = (state) => sql.writeRoomState({ projectId: id, roomKey: 'living', baseVersion: 1, state,
+      kind: 'apply', actor: 'owner' });
+
+    await assert.rejects(query('update rooms set state = $2::jsonb where project_id = $1', [id, '[]']),
+      { code: '23514', constraint: 'room_state_v1_shape' });
+
+    for (const state of [
+      {}, { v: '1' }, { v: 2 }, { v: 1, positions: null }, { v: 1, positions: [] },
+      { v: 1, positions: { sofa: null } }, { v: 1, positions: { sofa: { x: '1', z: 0 } } },
+      { v: 1, positions: { sofa: { x: 1 } } },
+    ]) {
+      await assert.rejects(save(state), { code: '23514', constraint: 'room_state_v1_shape' });
+    }
+
+    assert.equal((await save({ v: 1 })).version, 2);
+    const events = await query('select version from layout_events where project_id = $1 order by version', [id]);
+    assert.deepEqual(events.map(({ version }) => version), [1, 2]);
   });
 
   test('schema rejects bad data instead of storing it', async () => {

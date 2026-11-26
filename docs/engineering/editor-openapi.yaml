@@ -8,7 +8,11 @@ info:
     - Routes are flat `/api/<name>` (scripts/dev-server.mjs and Vercel both map one file per name); ids go in the query or body.
     - Endpoints marked `x-status: existing` run today and keep their legacy error shape `{ "error": "<code>" }` until the page
       moves to the v1 shape. Endpoints marked `x-status: planned` are not implemented yet (backend-design.md §3, §8).
-    - Planned endpoints send `X-Api-Version: 1` on every documented response. Existing endpoints add it during migration.
+    - Planned API functions send `X-Api-Version: 1` on every documented response. Existing functions add it during
+      migration. Static catalog files are versioned by URL.
+    - Scene attributes are properties on named schemas such as FurniturePlacement and CatalogFurnitureVariant.
+      Catalog asset references, planned room snapshots and finish selections are typed here. USD composition,
+      room layout alternatives and browser asset-loading policy are separate from the HTTP write contract.
     - Only successful catalogue responses (200 or 304) are cacheable. All other responses specify `Cache-Control: no-store`.
     - Until replaced by health, existing GET /api/ai-status returns 200 with { live: boolean }; other methods return
       405 with { error: failed }. Both send no-store. The standalone route is outside the 12-function target.
@@ -107,6 +111,8 @@ paths:
         - `id=` → one item or finish (`CatalogEntry`), including discontinued ones (old projects must still render them);
         - any filter → a page of active items (`CatalogPage`), cursor-paginated.
         Responses are public and cacheable; the ETag is the catalogue version plus the query.
+        Load the project's pinned release for existing layouts. Typed variants provide dimensions, shared
+        asset references and curated finish options. Resolve the asset and referenced finishes in that release.
       parameters:
         - { name: id, in: query, schema: { type: string, maxLength: 80 }, description: 'item or finish id, e.g. lib:rockChair, wall/灰綠' }
         - { name: version, in: query, schema: { type: string, pattern: '^[0-9a-f]{12}$' }, description: 'an older release (default: current)' }
@@ -146,6 +152,27 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
+
+  /catalog/{version}.json:
+    get:
+      tags: [catalog]
+      operationId: getCatalogDocument
+      x-status: planned
+      summary: Download an immutable catalog release with its item, asset and finish definitions
+      description: Published static file; does not require a separate API function.
+      parameters:
+        - name: version
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[0-9a-f]{12}$' }
+      responses:
+        '200':
+          description: The catalog document for this version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CatalogDocument' }
+        '404':
+          description: Catalog release not found
 
   /api/projects:
     post:
@@ -343,6 +370,9 @@ paths:
         different payload returns 409 operation_id_reused. A new operation with a stale baseVersion returns
         409 version_conflict with currentVersion. Room changes, the history event and the receipt commit
         atomically. Receipts have no independent expiry and are deleted with the project.
+        The catalog placement commands apply to RoomState v2. The server resolves items, variants,
+        assets and finishes in the pinned release, verifies option membership, and checks fit against
+        catalog dimensions. A finish-only change preserves the model and geometry.
       security:
         - ownerKey: []
       requestBody:
@@ -841,12 +871,20 @@ components:
         deskByWindow: { type: boolean }
         proposalDesk: { type: [string, 'null'] }
     RoomState:
+      description: One JSONB document per room. V2 writes require a reader and database migration that support v2.
+      oneOf:
+        - $ref: '#/components/schemas/RoomStateV1'
+        - $ref: '#/components/schemas/RoomStateV2'
+    RoomStateV1:
       type: object
       description: edit-commands.js RoomState (v1); normalised by normalizeRoomState on every write. At most 64 KB without sketches.
       required: [v]
       properties:
         v: { const: 1 }
-        positions: { type: object, additionalProperties: { type: object, properties: { x: { type: number }, z: { type: number } } } }
+        positions:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/RoomPosition'
         rotations: { type: object, additionalProperties: { type: number } }
         removed: { type: array, items: { type: string } }
         variants: { type: object, additionalProperties: { type: integer, minimum: 0 } }
@@ -858,9 +896,111 @@ components:
         hidden: { type: array, items: { type: string } }
         sizes: { type: object }
         nextId: { type: integer, minimum: 1 }
-    EditCommand:
+    RoomPosition:
       type: object
-      description: One edit-commands.js command; the full per-op schema is the existing EDIT_SCHEMA family in api/edit-room.js
+      required: [x, z]
+      properties:
+        x: { type: number, description: 'Room-local X coordinate in metres' }
+        z: { type: number, description: 'Room-local Z coordinate in metres' }
+    RoomStateV2:
+      type: object
+      additionalProperties: false
+      description: Planned catalog-backed snapshot. Instance IDs must be unique within the room. Maximum serialized size is 64 KiB.
+      required: [v, placements]
+      properties:
+        v: { type: integer, const: 2 }
+        placements:
+          type: array
+          items: { $ref: '#/components/schemas/FurniturePlacement' }
+        surfaceFinishes:
+          type: object
+          description: 'Room finish IDs keyed by surface, e.g. floor, ceiling or wall:w1.'
+          additionalProperties: { $ref: '#/components/schemas/CatalogRef' }
+    CatalogRef:
+      type: string
+      minLength: 1
+      maxLength: 80
+    FurnitureInstanceId:
+      type: string
+      pattern: '^[A-Za-z0-9][A-Za-z0-9:_-]{0,79}$'
+      description: Stable identifier of one placed copy in a room.
+    FurnitureSelection:
+      type: object
+      additionalProperties: false
+      required: [itemId, variantIndex]
+      properties:
+        itemId: { $ref: '#/components/schemas/CatalogRef' }
+        variantIndex: { type: integer, minimum: 0, description: 'Stable index within the item; use 0 for a single variant.' }
+        finishOptionId:
+          $ref: '#/components/schemas/CatalogRef'
+          description: Omit to use the variant default or the original asset materials.
+    FurniturePlacement:
+      type: object
+      additionalProperties: false
+      required: [instanceId, selection, position, rotationY]
+      properties:
+        instanceId: { $ref: '#/components/schemas/FurnitureInstanceId' }
+        selection: { $ref: '#/components/schemas/FurnitureSelection' }
+        position:
+          $ref: '#/components/schemas/RoomPosition'
+          unevaluatedProperties: false
+        rotationY: { type: number, description: 'Room-local radians about Y; zero faces local +Z.' }
+        locked: { type: boolean, default: false }
+        hidden: { type: boolean, default: false }
+    EditCommand:
+      oneOf:
+        - $ref: '#/components/schemas/MoveCommand'
+        - $ref: '#/components/schemas/AddCatalogFurnitureCommand'
+        - $ref: '#/components/schemas/SetFurnitureFinishCommand'
+        - $ref: '#/components/schemas/ReplaceCatalogFurnitureCommand'
+        - $ref: '#/components/schemas/OtherEditCommand'
+    MoveCommand:
+      type: object
+      required: [op, target, x, z]
+      properties:
+        op: { type: string, const: move }
+        target: { type: string, minLength: 1 }
+        x: { type: number, description: 'Absolute room-local X coordinate in metres' }
+        z: { type: number, description: 'Absolute room-local Z coordinate in metres' }
+    AddCatalogFurnitureCommand:
+      type: object
+      additionalProperties: false
+      required: [op, placement]
+      properties:
+        op: { type: string, const: addCatalogFurniture }
+        placement: { $ref: '#/components/schemas/FurniturePlacement' }
+    SetFurnitureFinishCommand:
+      type: object
+      additionalProperties: false
+      required: [op, target, finishOptionId]
+      properties:
+        op: { type: string, const: setFurnitureFinish }
+        target: { $ref: '#/components/schemas/FurnitureInstanceId' }
+        finishOptionId:
+          description: An allowed option for the current variant, or null to reset to the default.
+          oneOf:
+            - $ref: '#/components/schemas/CatalogRef'
+            - type: 'null'
+    ReplaceCatalogFurnitureCommand:
+      type: object
+      additionalProperties: false
+      description: Keep the instance ID and position and orientation. Check placement against the new dimensions.
+      required: [op, target, selection]
+      properties:
+        op: { type: string, const: replaceCatalogFurniture }
+        target: { $ref: '#/components/schemas/FurnitureInstanceId' }
+        selection: { $ref: '#/components/schemas/FurnitureSelection' }
+    OtherEditCommand:
+      type: object
+      description: Non-move operations retain their draft shape pending per-operation definitions.
+      required: [op]
+      properties:
+        op: { type: string, enum: [rotate, remove, restore, add, own, swap, material, style, lock, resize, reset, hide] }
+        target: { type: string }
+      additionalProperties: true
+    LegacyEditCommand:
+      type: object
+      description: Legacy model output from api/edit-room.js. A move can use relative offsets or a place word.
       required: [op]
       properties:
         op: { type: string, enum: [move, rotate, remove, restore, add, own, swap, material, style, lock, resize, reset, hide] }
@@ -884,6 +1024,10 @@ components:
         action: { const: create }
         ownerKey: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
         importId: { type: string, format: uuid }
+        catalogVersion:
+          type: string
+          pattern: '^[0-9a-f]{12}$'
+          description: Published catalog release. Required when any room uses RoomState v2.
         name: { $ref: '#/components/schemas/ProjectName' }
         meta: { $ref: '#/components/schemas/ProjectMeta' }
         rooms:
@@ -901,6 +1045,22 @@ components:
               sketches: { type: object, additionalProperties: { type: string, maxLength: 204800 } }
         home: { $ref: '#/components/schemas/HomeModel' }
         clientBuild: { type: string, maxLength: 40 }
+      if:
+        properties:
+          rooms:
+            contains:
+              type: object
+              required: [state]
+              properties:
+                state:
+                  type: object
+                  required: [v]
+                  properties:
+                    v: { const: 2 }
+      then:
+        properties:
+          catalogVersion: { type: string }
+        required: [catalogVersion]
     ProjectCreated:
       type: object
       required: [project, rooms]
@@ -1157,7 +1317,7 @@ components:
       type: object
       required: [commands, explanation, unknown, provider, requestId]
       properties:
-        commands: { type: array, maxItems: 4, items: { $ref: '#/components/schemas/EditCommand' } }
+        commands: { type: array, maxItems: 4, items: { $ref: '#/components/schemas/LegacyEditCommand' } }
         explanation: { type: string }
         unknown: { type: array, items: { type: object, properties: { text: { type: string }, reason: { type: string } } } }
         provider: { type: string, description: 'e.g. openrouter:openai/gpt-6.1-terra' }
@@ -1197,7 +1357,9 @@ components:
         counts: { type: object, additionalProperties: { type: integer } }
     CatalogEntry:
       type: object
-      description: One AD-045 record (item or finish); the full shape is AD-045-furniture-schema.md §3–4
+      description: >
+        An AD-045 item or finish. Catalog-backed items selectable in v2 publish typed variants.
+        Legacy entries may retain their original shape.
       required: [id, name, status]
       properties:
         id: { type: string }
@@ -1213,6 +1375,102 @@ components:
         price: { type: [object, 'null'] }
         status: { type: string, enum: [active, hidden, discontinued] }
         replacedBy: { type: [string, 'null'] }
+        variants:
+          type: array
+          items: { $ref: '#/components/schemas/CatalogFurnitureVariant' }
+        appearance: { $ref: '#/components/schemas/CatalogMaterialAppearance' }
+    CatalogDocument:
+      type: object
+      required: [version, items, assets, finishes]
+      properties:
+        version: { type: string, pattern: '^[0-9a-f]{12}$' }
+        items: { type: array, items: { $ref: '#/components/schemas/CatalogEntry' } }
+        assets: { type: array, items: { $ref: '#/components/schemas/CatalogAsset' } }
+        finishes: { type: array, items: { $ref: '#/components/schemas/CatalogEntry' } }
+    CatalogAsset:
+      type: object
+      required: [id, kind]
+      properties:
+        id: { $ref: '#/components/schemas/CatalogRef' }
+        kind: { type: string, enum: [model, procedural] }
+        file:
+          type: string
+          format: uri-reference
+          description: GLB asset URI, resolved against the catalog document URL when relative.
+        transform:
+          type: object
+          properties:
+            rotY: { type: number, description: 'Asset import correction in degrees; normalizes front to +Z.' }
+            scale: { type: number, exclusiveMinimum: 0 }
+        licence: { type: string }
+      if:
+        properties:
+          kind: { const: model }
+      then:
+        properties:
+          file: { type: string }
+        required: [file]
+    CatalogFurnitureVariant:
+      type: object
+      description: Resolve by catalog release, item ID and variant index. Asset and finish IDs refer to that release.
+      required: [index, dimensionsM, assetId]
+      properties:
+        index: { type: integer, minimum: 0 }
+        name: { type: string }
+        dimensionsM:
+          type: object
+          additionalProperties: false
+          required: [w, d, h]
+          properties:
+            w: { type: number, exclusiveMinimum: 0 }
+            d: { type: number, exclusiveMinimum: 0 }
+            h: { type: number, exclusiveMinimum: 0 }
+        assetId: { $ref: '#/components/schemas/CatalogRef' }
+        materialSlots:
+          type: object
+          description: 'Stable slot IDs such as upholstery or legs, mapped to model material names.'
+          additionalProperties: { $ref: '#/components/schemas/CatalogMaterialSlot' }
+        finishOptions:
+          type: array
+          items: { $ref: '#/components/schemas/CatalogFinishOption' }
+        defaultFinishOptionId:
+          $ref: '#/components/schemas/CatalogRef'
+          description: Must resolve to a listed option. If absent, the default is the original asset material.
+      dependentRequired:
+        defaultFinishOptionId: [finishOptions]
+        finishOptions: [materialSlots]
+    CatalogMaterialSlot:
+      type: object
+      additionalProperties: false
+      required: [materialNames]
+      properties:
+        materialNames:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+    CatalogFinishOption:
+      type: object
+      additionalProperties: false
+      required: [id, name, slotMaterials]
+      properties:
+        id: { $ref: '#/components/schemas/CatalogRef' }
+        name: { type: string, minLength: 1 }
+        slotMaterials:
+          type: object
+          minProperties: 1
+          description: Declared slot ID to catalog finish ID. Unspecified slots keep their asset material.
+          additionalProperties: { $ref: '#/components/schemas/CatalogRef' }
+    CatalogMaterialAppearance:
+      type: object
+      description: Shared rendering parameters for a finish in the pinned release.
+      properties:
+        baseColor: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        baseColorTexture: { type: string, format: uri-reference }
+        normalTexture: { type: string, format: uri-reference }
+        roughnessTexture: { type: string, format: uri-reference }
+        roughness: { type: number, minimum: 0, maximum: 1 }
+        metalness: { type: number, minimum: 0, maximum: 1 }
     CatalogPage:
       type: object
       required: [version, items, nextCursor]
