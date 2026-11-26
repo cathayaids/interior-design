@@ -121,3 +121,35 @@ test('洞與轉角的小工具', () => {
   assert.equal(holesFor([{ offset: 1, width: 1, height: 2, sill: 0 }, { offset: 1.6, width: 0.6, height: 1, sill: 0.5 }], 4, 2.8).length, 1);
   assert.deepEqual(cornerExtensions(fixture('l-shape').walls).get('w1'), [0.06, 0.06]);
 });
+
+test('快速起始畫面：多邊形房間也畫真實的牆、洞和柱子，並交出切面用的牆', async () => {
+  const { basicRoom } = await import('../lib/room3d.js');
+  const home = fixture('l-shape'), size = shapeSize(home, 'living');
+  const room = basicRoom(LOOK, size);
+  assert.equal(room.shell.walls.length, 6);
+  assert.equal(room.shape.roomId, 'living');
+  const cam = new T.PerspectiveCamera(); cam.position.set(0, 6, 12);
+  assert.ok(cutAway(room.shell.walls, cam, new T.Vector3()) > 0, 'walls facing the camera hide in the stand-in too');
+  room.dispose();
+  const plain = basicRoom(LOOK, { ...ROOM, space: '客廳' });
+  assert.equal(plain.shell, undefined, 'rectangles keep the old stand-in');
+  plain.dispose();
+});
+
+test('選取外框：只框選到的那一面牆，wall:<id> 才框整面', async () => {
+  const { faceGroupsFor, groupSubset } = await import('../lib/room3d.js');
+  const home = fixture('l-shape'), size = shapeSize(home, 'living');
+  const room = buildScene(LOOK, { size, geometry: roomLayout(size) });
+  const w7 = room.scene.getObjectByName('wall:w7').children[0];
+  assert.deepEqual(faceGroupsFor(w7, 'wall:w7:left'), [0]);
+  assert.deepEqual(faceGroupsFor(w7, 'wall:w7:right'), [1]);
+  assert.equal(faceGroupsFor(w7, 'wall:w7'), null, 'the whole wall');
+  assert.deepEqual(faceGroupsFor(w7, w7.userData.faceAliases[0][0]), [0], 'the direction group outlines the room face');
+  const face = groupSubset(w7.geometry, [0]);
+  assert.equal(face.attributes.position.count, w7.geometry.groups.find((g) => g.materialIndex === 0).count);
+  const box = new T.BoxGeometry(1, 1, 1);   // indexed, six groups of 6 indices
+  assert.equal(groupSubset(box, [0, 1]).attributes.position.count, 12, 'an indexed source is expanded first');
+  const edges = new T.EdgesGeometry(face, 30), all = new T.EdgesGeometry(w7.geometry, 30);
+  assert.ok(edges.attributes.position.count < all.attributes.position.count, 'one face has fewer edges than the solid');
+  room.dispose();
+});

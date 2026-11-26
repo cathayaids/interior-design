@@ -18,11 +18,30 @@ import { snapSize } from './edit-commands.js';
 import { createPainter, isSurface } from './materials3d.js';
 import { createModelLibrary } from './model-library.js';
 import { createMinimap } from './minimap.js';
-import { usesShape, frameShape, shapeRoomId, shapeExtent, snapToShape, cutAway, pointIn } from './home-shell.js';
+import { usesShape, frameShape, shapeRoomId, shapeExtent, snapToShape, cutAway, pointIn, slabGeometry, wallGeometry, cornerExtensions } from './home-shell.js';
 
 import { roomEntry, roomLayout, quarter, turnAbout, ROOM as DEFAULT_ROOM } from './layout.js';
 
 /* ---------------- editing in 3D: pure helpers (exported for tests) ---------------- */
+/**
+ * Which material groups of a multi-face surface mesh (a HomeModel wall: [left, right, edges]) a target names, or null
+ * when the whole mesh is meant (plain surfaces, or a target such as wall:<id> that covers every face).
+ */
+export function faceGroupsFor(mesh, target) {
+  const ud = mesh.userData;
+  if (!target || !ud.faceSurfaces) return null;
+  const hit = ud.faceSurfaces.map((k, i) => (k === target || ud.faceAliases?.[i]?.includes(target) ? i : -1)).filter((i) => i >= 0);
+  return hit.length && hit.length < ud.faceSurfaces.length ? hit : null;
+}
+/** A geometry holding only the triangles of the given groups (an indexed source is expanded first). */
+export function groupSubset(geo, groups) {
+  const flat = geo.index ? geo.toNonIndexed() : geo, pos = flat.attributes.position, parts = [];
+  for (const i of groups) { const gr = flat.groups.find((x) => x.materialIndex === i); if (gr) parts.push(pos.array.subarray(gr.start * 3, (gr.start + gr.count) * 3)); }
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  if (flat !== geo) flat.dispose();
+  return new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(out, 3));
+}
 const QUARTER = Math.PI / 2;
 const cm = (v) => Math.round(v * 100) / 100;
 /** Arrow keys move the selected piece this far (metres). */
@@ -270,7 +289,7 @@ function createEditor(ctx) {
     }
     return surfaceCache;
   };
-  const surfaceMeshes = (target) => surfaces().all.filter((m) => (m.userData.surface === target || m.userData.faceSurfaces?.includes(target) || m.userData.aliases?.includes(target)) && visibleInRoom(m));
+  const surfaceMeshes = (target) => surfaces().all.filter((m) => (m.userData.surface === target || m.userData.faceSurfaces?.includes(target) || m.userData.aliases?.includes(target) || m.userData.faceAliases?.some((list) => list?.includes(target))) && visibleInRoom(m));
   const visibleInRoom = (o) => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
   const pickable = (k) => {
     if (isSurface(k)) return true;   // also the ones the cut-away hides (wall:south): the page can select them from its list
@@ -333,11 +352,17 @@ function createEditor(ctx) {
   /* ----- marks: selection frame, box and rotate handle ----- */
   const clearSelectionMarks = () => { if (selection) { forget(selection); selection.removeFromParent(); selection = null; } handle.visible = false; ring = null; grips = []; };
   /** Outline of a surface: the edges of each of its meshes, drawn through everything. */
-  const outline = (meshes, material) => {
+  const outline = (meshes, material, target = null) => {
     const g = new T.Group();
     for (const m of meshes) {
-      let e = edgeCache.get(m);
-      if (!e) { e = new T.EdgesGeometry(m.geometry, 30); edgeCache.set(m, e); }
+      // a HomeModel wall is one solid with a material group per face: outline only the face(s) the target names
+      const faces = faceGroupsFor(m, target), key = faces ? `${m.uuid}:${faces.join(',')}` : m;
+      let e = edgeCache.get(key);
+      if (!e) {
+        const src = faces ? groupSubset(m.geometry, faces) : m.geometry;
+        e = new T.EdgesGeometry(src, 30); edgeCache.set(key, e);
+        if (faces) src.dispose();
+      }
       m.updateWorldMatrix(true, false);
       const line = new T.LineSegments(e, material);
       line.matrixAutoUpdate = false; line.matrix.copy(m.matrixWorld); line.renderOrder = 6;
@@ -415,7 +440,7 @@ function createEditor(ctx) {
     if (!selected) return;
     const group = new T.Group();
     if (isSurface(selected)) {
-      group.add(outline(surfaceMeshes(selected), accentLine));
+      group.add(outline(surfaceMeshes(selected), accentLine, selected));
     } else {
       const it = items()[selected], pivot = pivotOf(selected);
       group.add(footFrame(it, 0.05, 0.05, inkMat), footFrame(it, 0.026, 0.038, paperMat));
@@ -450,7 +475,7 @@ function createEditor(ctx) {
     hovered = t;
     if (hoverMarks) { forget(hoverMarks); hoverMarks.removeFromParent(); hoverMarks = null; }
     if (t && t !== selected && pickable(t)) {
-      hoverMarks = isSurface(t) ? outline(surfaceMeshes(t), hoverLine) : footFrame(items()[t], 0.018, 0.03, hoverMat, 0.006);
+      hoverMarks = isSurface(t) ? outline(surfaceMeshes(t), hoverLine, t) : footFrame(items()[t], 0.018, 0.03, hoverMat, 0.006);
       markRoot.add(hoverMarks);
     }
     scheduler.request();
@@ -1031,7 +1056,8 @@ const DAYLIGHT = {
   night: {color:'#9eb8ee', sun:0.13, sky:0.24, env:0.13, x:0.55, y:0.9},
 };
 
-function basicRoom(look, size) {
+/** The flat-colour stand-in shown while the real assets load (exported for tests). */
+export function basicRoom(look, size) {
   const scene = new T.Scene();
   const sun = new T.DirectionalLight('#fff2df',2.2);
   scene.add(sun, new T.HemisphereLight('#ffffff','#d3c8b2',1.6));
@@ -1046,6 +1072,33 @@ function basicRoom(look, size) {
     scene.add(piece);
     pieces.push(piece);
   };
+  const furniture = () => {
+    if (!layout.noCabinet) box(cabinet.x1-cabinet.x0,2,cabinet.depth,(cabinet.x0+cabinet.x1)/2,1,-d/2+cabinet.depth/2,look.cabinet);
+    for (const [item,height,color] of [[layout.sofa,.79,look.sofa],[layout.chair,.74,look.chairFabric],
+      [layout.table,.36,look.woodAccent],[layout.sideboard,.65,look.cabinet],
+      ...(layout.fixtures ?? []).map(piece => [piece,.76,look.woodAccent])]) {
+      if (item) box(item.sx,height,item.sz,item.x,height/2,item.z,color);
+    }
+  };
+  const dispose = () => { for (const piece of pieces) {piece.geometry.dispose();piece.material.dispose();} };
+  if (usesShape(size)) {
+    // a HomeModel room: the same polygon floor, holed walls and columns as the full scene, in flat colours
+    const fs = frameShape(size.shape, shapeRoomId(size));
+    const mesh = (geo, color, parent = scene) => { const m = new T.Mesh(geo, new T.MeshStandardMaterial({ color })); parent.add(m); pieces.push(m); return m; };
+    mesh(slabGeometry(fs.polygon, { y: 0, depth: 0.1 }), look.floor);
+    const ext = cornerExtensions(fs.walls), walls = [];
+    for (const wl of fs.walls) {
+      const g = new T.Group(); g.position.set(wl.a[0], 0, wl.a[1]); g.rotation.y = Math.atan2(-wl.uz, wl.ux);
+      const geo = wallGeometry(wl, fs.openings.filter((o) => o.wall === wl.id), wl.height ?? h, ext.get(wl.id));
+      geo.clearGroups();
+      mesh(geo, look.wall, g); scene.add(g);
+      walls.push({ id: wl.id, group: g, inward: wl.inward, outward: [-wl.inward[0], -wl.inward[1]] });
+    }
+    for (const c of fs.columns) mesh(new T.ExtrudeGeometry(new T.Shape(c.polygon.map(([x, z]) => new T.Vector2(x, -z))), { depth: h, bevelEnabled: false }).rotateX(-Math.PI / 2), look.wall);
+    furniture();
+    const b = fs.bounds; sun.position.set((b.x0 + b.x1) / 2 + 2, 5, b.z0 - 4);
+    return { scene, sun, shell: { walls }, shape: fs, dispose };
+  }
   box(w,.1,d,0,-.05,0,look.floor);
   box(.1,h,d,-w/2,h/2,0,look.wall);
   const back = (left,right,height,y) => box(right-left,height,.1,(left+right)/2,y,-d/2,look.wall);
@@ -1056,13 +1109,8 @@ function basicRoom(look, size) {
     back(window.x0,window.x1,window.y0,window.y0/2);
     back(window.x0,window.x1,h-window.y1,(h+window.y1)/2);
   }
-  if (!layout.noCabinet) box(cabinet.x1-cabinet.x0,2,cabinet.depth,(cabinet.x0+cabinet.x1)/2,1,-d/2+cabinet.depth/2,look.cabinet);
-  for (const [item,height,color] of [[layout.sofa,.79,look.sofa],[layout.chair,.74,look.chairFabric],
-    [layout.table,.36,look.woodAccent],[layout.sideboard,.65,look.cabinet],
-    ...(layout.fixtures ?? []).map(piece => [piece,.76,look.woodAccent])]) {
-    if (item) box(item.sx,height,item.sz,item.x,height/2,item.z,color);
-  }
-  return {scene,sun,dispose() { for (const piece of pieces) {piece.geometry.dispose();piece.material.dispose();} }};
+  furniture();
+  return {scene,sun,dispose};
 }
 
 export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, onContextLost, initialZoomIndex = DEFAULT_ZOOM_INDEX, experience = null) {
@@ -1408,7 +1456,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       if (!disposed && gen === generation) load();
     }));
   };
-  if (experience?.quickStart && !walking && !usesShape(size)) showBasicFirst();   // the stand-in only knows rectangles
+  if (experience?.quickStart && !walking) showBasicFirst();
   else load();
   if (!software) loadHDRI().then((t) => {
     if (disposed || gl.isContextLost()) return;
@@ -1554,7 +1602,7 @@ function locateOnScreen(target) {
         controls.target.set(...TARGET).multiplyScalar(f).add(centreOf(size));
         flyTo(viewPos(current), 600);
       }
-      if (onFrame && !walking && !usesShape(size)) showBasicFirst(onFrame);
+      if (onFrame && !walking) showBasicFirst(onFrame);
       else load();
     },
     setLayout,
