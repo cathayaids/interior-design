@@ -1737,7 +1737,6 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   .hero-start {padding-top:44px;justify-items:stretch;margin-top:auto}
   .hero-start .idea-composer {width:100%}
   .hero-start .hero-example {justify-content:center}
-  .hero-example-more {display:none}
   .refine-heading {display:grid;grid-template-columns:minmax(0,1fr) auto}
   .refine-heading h1 {grid-column:1;grid-row:1}
   .refine-heading .muted {grid-column:1;grid-row:2}
@@ -2187,9 +2186,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 @media(min-width:1024px) {
   .hero {padding-block:72px 104px}
   .hero-start {margin-top:36px}
-  /* One left line under the input: its text, the upload control and the link all start 20px in. */
-  .hero-start :is(.entry-image-upload,.hero-example) {margin-inline-start:20px}
-  .hero-start .hero-example {text-decoration:underline}
+  .hero-start .hero-example {margin-inline-start:20px;text-decoration:underline}
   .refine-shell .reference-grid .reference-card img {aspect-ratio:1 / 1.16}
   .refine-shell .reference-summary {display:flex;flex-direction:column}
   .refine-shell .reference-summary>.primary {margin-top:auto}

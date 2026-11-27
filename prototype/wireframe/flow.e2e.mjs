@@ -101,22 +101,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('navigation', {name:'首頁導覽'}).getByRole('link', {name:'我的家'}).waitFor();
     await main.getByRole('textbox', {name:'描述想設計的空間'}).waitFor();
     await main.getByLabel('上傳平面圖或現場照片').waitFor({state:'attached'});
-    // Design NE_Entry: what sits under the input starts on the same left line as the text typed into it.
-    const lefts = await main.locator('.hero-start').evaluate(start => {
-      const left = selector => Math.round(start.querySelector(selector).getBoundingClientRect().left);
-      const input = start.querySelector('.idea-composer input'), style = getComputedStyle(input);
-      return {
-        text:Math.round(input.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft)),
-        box:left('.idea-input-box'), upload:left('.start-upload'), note:left('#entry-image-privacy'), link:left('.hero-example'),
-      };
-    });
-    if (mobile) assert.deepEqual([lefts.upload, lefts.note, lefts.link], [lefts.box, lefts.box, lefts.box], '手機版上傳與連結須與輸入框同寬');
-    else assert.deepEqual([lefts.upload, lefts.note, lefts.link], [lefts.text, lefts.text, lefts.text], '上傳、說明與連結須對齊輸入文字的左緣');
-    await button(mobile ? '還沒想法？先看幾張圖' : '還沒想法？先看幾張圖找感覺').waitFor();
   });
 
   await step('01b 看設計範例', async () => {
-    await button(/^還沒想法？先看幾張圖/).click();
+    await button('還沒想法？先看幾張圖').click();
     await link('看設計範例').click();
     await title(/先逛幾個家/);
     await snap('page-browse');
@@ -570,7 +558,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('依整戶上傳結果列房間，失敗保留原案', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.goto(base);
-    await button(/^還沒想法？先看幾張圖/).click();
+    await button('還沒想法？先看幾張圖').click();
     await title(mobile ? '喜歡這個嗎？' : '喜歡哪幾張？');
     const box = await main.locator('.reference-summary .idea-input-box').boundingBox();
     const mic = await button('用語音輸入').boundingBox();

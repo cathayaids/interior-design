@@ -3160,8 +3160,7 @@ const pages = {
       ideaInput('描述想設計的空間', matchMedia('(max-width: 720px)').matches ? '想設計什麼空間？' : '想設計什麼空間？說說看，或打字', () => {},
         idea => beginIdea('sketching', idea), entryBrief),
       entryImageUpload(),
-      button(el('span', {}, '還沒想法？先看幾張圖', el('span', {class:'hero-example-more'}, '找感覺')),
-        () => beginIdea('refine'), null, 'hero-example text-link'))),
+      button('還沒想法？先看幾張圖', () => beginIdea('refine'), null, 'hero-example text-link'))),
 
   idea: ideaPage,
   refine: refinePage,

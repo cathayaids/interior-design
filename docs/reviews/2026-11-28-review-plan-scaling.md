@@ -1,12 +1,6 @@
-# 首頁入口對齊與檢核平面圖縮放
+# 檢核平面圖隨畫布縮放
 
-基準 `002ccd043dcc7903385847548614ca08a67d924c`。來源為使用者回報的兩張正式站截圖。設計稿為 `NE_Entry`、`NM01_Entry`、`N7_Fengshui`、`NM10_Feng`（1440 × 900 畫板）。
-
-## 首頁入口
-
-- 桌機的上傳按鈕和說明原本貼齊輸入框外緣（x=112），連結貼齊輸入文字（x=132）。三者改為同一條左邊線 x=132。
-- 連結在桌機改回設計稿的「還沒想法？先看幾張圖找感覺」。手機依 `NM01_Entry` 維持「還沒想法？先看幾張圖」，上傳按鈕與輸入框同寬，連結置中。
-- 上傳保留。它由 PR #43 依使用者要求加入（見 [首傳照片解析](2026-11-24-first-image-analysis.md)），晚於 11/22 的設計稿。
+基準 `002ccd043dcc7903385847548614ca08a67d924c`。來源為使用者回報的正式站風水頁截圖。設計稿為 `N7_Fengshui`、`NM10_Feng`（1440 × 900 畫板）。首頁入口另案處理。
 
 ## 檢核平面圖（風水、法規、生活測驗、人格結果）
 
@@ -20,7 +14,6 @@ Chromium，`sh scripts/build-site.sh` 後由 `dist/` 提供。單一空間為「
 
 | 項目 | 視窗 | 修改前 | 修改後 |
 | --- | --- | --- | --- |
-| 首頁：輸入文字／上傳／說明／連結的左緣 | 1440、1920 | 132／112／112／132 | 132／132／132／132 |
 | 單一空間：牆到牆寬度佔畫布 | 1440 × 900 | 226 px，25% | 680 px，74% |
 | 單一空間：牆到牆寬度佔畫布 | 1920 × 1080 | 226 px，16% | 944 px，68% |
 | 單一空間：牆到牆寬度佔畫布 | 390 × 844 | 226 px，62% | 240 px，66% |
@@ -30,18 +23,15 @@ Chromium，`sh scripts/build-site.sh` 後由 `dist/` 提供。單一空間為「
 - 設計稿 `N7_Fengshui` 的平面圖為 678 px，佔 916 px 畫布的 74%。
 - 單一空間的兩個標記在三種視窗都落在 SVG 座標換算後的螢幕位置（取該點像素顏色比對）。整戶在三種視窗逐一點擊 8 個房間的中心，選到的都是該房間；三個標記分別落在廚房、主臥、客廳。
 - 另以 1920 × 700、1280 × 720、1024 × 768、768 × 1024 檢查風水、法規、生活測驗、人格結果四頁，圖面都在畫布內，沒有水平捲動。
-- 單元測試 143 項通過。`prototype/fast-route/e2e/flow.e2e.mjs` 和 `prototype/wireframe/flow.e2e.mjs` 通過。新增的三項檢查在修改前的版本會失敗。
+- 單元測試 143 項通過。`prototype/fast-route/e2e/flow.e2e.mjs` 和 `prototype/wireframe/flow.e2e.mjs` 通過。新增的兩項檢查在修改前的版本會失敗。
 - 未驗：實機手機、Safari。
 
 ## 對照圖
 
 左為設計稿，中為修改前，右為修改後。
 
-![首頁 1440](2026-11-28-home-entry-review-plan/home-1440x900.jpg)
-![首頁 1920](2026-11-28-home-entry-review-plan/home-1920x1080.jpg)
-![首頁 390](2026-11-28-home-entry-review-plan/home-390x844.jpg)
-![風水 單一空間 1440](2026-11-28-home-entry-review-plan/feng-1440x900.jpg)
-![風水 單一空間 1920](2026-11-28-home-entry-review-plan/feng-1920x1080.jpg)
-![風水 單一空間 390](2026-11-28-home-entry-review-plan/feng-390x844.jpg)
-![風水 整戶 1440](2026-11-28-home-entry-review-plan/feng-whole-1440x900.jpg)
-![風水 整戶 1920](2026-11-28-home-entry-review-plan/feng-whole-1920x1080.jpg)
+![風水 單一空間 1440](2026-11-28-review-plan-scaling/feng-1440x900.jpg)
+![風水 單一空間 1920](2026-11-28-review-plan-scaling/feng-1920x1080.jpg)
+![風水 單一空間 390](2026-11-28-review-plan-scaling/feng-390x844.jpg)
+![風水 整戶 1440](2026-11-28-review-plan-scaling/feng-whole-1440x900.jpg)
+![風水 整戶 1920](2026-11-28-review-plan-scaling/feng-whole-1920x1080.jpg)
