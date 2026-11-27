@@ -40,6 +40,7 @@ export function tighten(est, score) {
   const narrowed = Math.max(0, Math.min(1, score)) * 0.5;
   const r1 = (v) => Math.round(v * 10) / 10;
   const items = est.items.map((i) => {
+    if (i.low === i.high) return i;
     const mid = (i.low + i.high) / 2, half = ((i.high - i.low) / 2) * (1 - narrowed);
     return { ...i, low: r1(mid - half), high: r1(mid + half) };
   });

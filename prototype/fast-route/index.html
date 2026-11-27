@@ -15,6 +15,9 @@
 <link rel="preload" as="image" href="assets/preview-living.jpg">
 <!-- 第一張卡片（lib/pins.js 的第一筆）提前載入，不必等程式跑完；test/assets.test.mjs 會檢查兩邊一致 -->
 <link rel="preload" as="image" href="https://i.pinimg.com/474x/92/0f/bd/920fbde632d7565361feb9f94d962291.jpg" imagesrcset="https://i.pinimg.com/474x/92/0f/bd/920fbde632d7565361feb9f94d962291.jpg 474w, https://i.pinimg.com/736x/92/0f/bd/920fbde632d7565361feb9f94d962291.jpg 736w" imagesizes="(max-width: 520px) 92vw, 480px" fetchpriority="high" referrerpolicy="no-referrer">
+  <link rel="modulepreload" href="./lib/curation.js">
+<link rel="modulepreload" href="./lib/furniture-catalog.js">
+  <link rel="modulepreload" href="./lib/curation-panel.js" />
 <link rel="modulepreload" href="./app.js"><link rel="modulepreload" href="./lib/taste.js"><link rel="modulepreload" href="./lib/estimate.js"><link rel="modulepreload" href="./lib/rules.js"><link rel="modulepreload" href="./lib/intake.js"><link rel="modulepreload" href="./lib/drawings.js"><link rel="modulepreload" href="./lib/layout.js"><link rel="modulepreload" href="./lib/art.js"><link rel="modulepreload" href="./lib/pins.js"><link rel="modulepreload" href="./lib/context.js"><link rel="modulepreload" href="./lib/persist.js"><link rel="modulepreload" href="./lib/voice.js"><link rel="modulepreload" href="./lib/home.js"><link rel="modulepreload" href="./lib/plan.js"><link rel="modulepreload" href="./lib/plan-client.js"><link rel="modulepreload" href="./lib/summary.js"><link rel="modulepreload" href="./lib/docs.js">
 <style>
 /* 視覺依設計稿「實作優化＋整戶平面圖」：暖色紙面、襯線標題與金額、膠囊按鈕。
@@ -339,6 +342,35 @@ main h1:focus{outline:none}
   .pricecard,.sizecard{bottom:10px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  .catalog-popover { position: absolute; z-index: 3; top: 76px; left: 16px; width: min(390px, calc(100% - 32px)); max-height: calc(100% - 92px);
+    display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--line);
+    border-radius: 16px; padding: 12px; box-shadow: 0 8px 22px #29251f26; }
+  .catalog-popover[data-side="right"] { left: auto; right: 16px; }
+  .catalog-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .catalog-top h2 { margin: 0; font-size: 18px; }
+  .catalog-top button { min-width: 44px; min-height: 44px; padding: 0 8px; border-radius: 10px; background: var(--card); }
+  .catalog-caption, #furniture-feedback { margin: 0 0 .35rem; }
+  #furniture-feedback:empty { display: none; }
+  .catalog-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+  .catalog-options { list-style: none; margin: .45rem 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+  .catalog-options li { display: flex; min-width: 0; }
+  .catalog-item { width: 100%; display: grid; align-content: start; gap: .2rem; padding: 6px 8px 8px; text-align: left; white-space: normal; min-width: 0; }
+  .catalog-thumb { display: block; width: 100%; aspect-ratio: 1.32; border-radius: 6px; background-color: #f4f0ec;
+    background-image: url('./assets/catalog/test-furniture-atlas.png'); background-repeat: no-repeat;
+    background-size: 400% var(--atlas-h); background-position: var(--tile-x) var(--tile-y); }
+  .catalog-missing { display: grid; place-items: center; background-image: none; color: #51473c; }
+  @media (max-width: 959px) {
+    .catalog-popover { top: 6px; left: 8px; width: min(416px, calc(100% - 16px)); max-height: calc(100% - 36px); padding: 8px; }
+    .catalog-popover[data-side="right"] { left: 8px; right: auto; }
+    .catalog-thumb { aspect-ratio: 1.8; }
+  }
+  .curation-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-top: .65rem; }
+  .curation-fields label { display: grid; gap: .25rem; }
+  .curation-fields input, .curation-fields select { min-height: 44px; max-width: 100%; font: inherit; }
+  .curation-fields input { width: 9rem; }
+  .curation-summary > .items { margin-top: .65rem; }
+  .curation-plan { position: relative; width: min(100%, 18rem); margin-top: .8rem; border: 1px solid currentColor; background: #f5f0e9; }
+  .curation-plan span { position: absolute; display: grid; place-items: center; background: #ddd0bb; color: #302b22; font-size: .75rem; border: 1px solid #736657; }
 </style>
 </head>
 <body>
@@ -361,6 +393,7 @@ main h1:focus{outline:none}
       <div class="float seg" id="zoom" role="group" aria-label="3D 縮放" hidden><button id="zoomout">縮小</button><button id="zoomin">放大</button></div>
       <span class="float where" id="where2" hidden></span>
       <div class="minimap" id="minimap" hidden></div>
+      <section class="catalog-popover" id="catalog-popover" aria-labelledby="catalog-title" hidden></section>
       <div class="sizecard" id="dims"></div>
       <div class="pricecard"><small id="pricekind">範例估算</small><b id="teaser"></b></div>
     </div>

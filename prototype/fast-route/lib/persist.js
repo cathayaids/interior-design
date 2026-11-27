@@ -1,3 +1,5 @@
+import { readCatalogChoices } from './furniture-catalog.js';
+
 // 進度存檔：重整頁面不會從頭來。純函式；實際讀寫 localStorage 在 app.js。
 // 上傳的檔案不存（瀏覽器的預覽網址重整後就失效），還原後請使用者重新附上。
 
@@ -6,8 +8,8 @@ const STEPS = 4;
 
 /** @returns {string} JSON：只留可還原的欄位 */
 export function serialize(S) {
-  const { step, reached, scores, swiped, liked, cond, said, versions, v, view, unlocked, history, reasons, started, home, room } = S;
-  return JSON.stringify({ step, reached, scores, swiped, liked, cond, said, versions, v, view, unlocked, history, reasons, started, home, room, hadDocs: S.docs.length });
+  const { step, reached, scores, swiped, liked, cond, said, versions, v, view, unlocked, history, reasons, started, home, room, curation, catalogChoices, objectPositions } = S;
+  return JSON.stringify({ step, reached, scores, swiped, liked, cond, said, versions, v, view, unlocked, history, reasons, started, home, room, curation, catalogChoices, objectPositions, hadDocs: S.docs.length });
 }
 
 /**
@@ -27,6 +29,21 @@ function homeOf(d) {
 }
 /** 後來才加的條件欄位：舊存檔沒有也收，補預設值。 */
 const LATER = ['noFurniture', 'unitFloor', 'sprinkler', 'housing'];
+function readObjectPositions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const records = {};
+  for (const [room, record] of Object.entries(value)) {
+    if (!/^(single|r\d{1,3})$/.test(room) || typeof record?.context !== 'string' ||
+        record.context.length > 80 || !record.positions || typeof record.positions !== 'object') continue;
+    const positions = Object.fromEntries(Object.entries(record.positions).filter(([key, point]) =>
+      /^(sofa|table|chair|bed|nightA|nightB|rug|lamp|sidetable|plant|fixture:[0-9])$/.test(key) &&
+      [point?.x, point?.z].every(n => Number.isFinite(n) && Math.abs(n) <= 30))
+      .map(([key, { x, z }]) => [key, { x, z }]));
+    records[room] = { context: record.context, positions };
+  }
+  return records;
+}
+
 export function restore(json, blank) {
   try {
     const d = JSON.parse(json);
@@ -40,6 +57,9 @@ export function restore(json, blank) {
       history: Array.isArray(d.history) ? d.history.filter((x) => Array.isArray(x) && x[0] in blank.scores && typeof x[1] === 'boolean').slice(-d.swiped) : [],
       reasons: Array.isArray(d.reasons) ? d.reasons.filter((x) => typeof x === 'string').slice(0, 20) : [],
       said: String(d.said ?? ''), versions: d.versions, v: d.versions.length ? d.v : 0, view: d.view, unlocked: d.unlocked === true, lostDocs: d.hadDocs > 0,
+      catalogChoices: readCatalogChoices(d.catalogChoices),
+      objectPositions: readObjectPositions(d.objectPositions),
+      curation: typeof d.curation?.context === 'string' && Array.isArray(d.curation?.result?.furnitureQuote?.items) ? d.curation : null,
       started: d.started === true || d.swiped > 0 || d.reached > 1, ...homeOf(d) };   // 舊存檔沒有 started：滑過或走過第一步就算開始了
   } catch {
     return blank;

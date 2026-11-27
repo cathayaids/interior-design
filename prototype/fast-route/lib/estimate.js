@@ -81,7 +81,10 @@ export function designEstimate(cond, look) {
   const rug = look.rug && !wet ? [0.6, 1.8] : [0, 0], rugText = look.rug && !wet ? '、地毯' : '';
   const sets = { 客廳: [FURNITURE, `${fabricName}沙發、單椅、茶几`], 臥室: [BEDROOM_FURNITURE, `${fabricName}床頭雙人床架、床墊、床頭櫃、單椅`],
     餐廳: [{ linen: [4, 8], velvet: [4.5, 9], leather: [5.5, 11] }, `實木餐桌、${fabricName}餐椅四張`], 書房: [{ linen: [3, 6.5], velvet: [3.5, 7], leather: [4.5, 9] }, `書桌、${fabricName}工作椅`] };
-  if (!cond.noFurniture && sets[space]) { const [tbl, text] = sets[space], [ul, uh] = tbl[look.fabric] ?? tbl.linen; add('furniture', '家具軟裝', text + rugText, ul + rug[0], uh + rug[1]); }
+  if (!cond.noFurniture && space === '客廳' && Number.isSafeInteger(cond.styleSetPrice)) {
+    const amount = cond.styleSetPrice / 10000;
+    items.push({ key: 'furniture', name: '套組家具測試價', basis: cond.styleSetName, low: amount, high: amount });
+  } else if (!cond.noFurniture && sets[space]) { const [tbl, text] = sets[space], [ul, uh] = tbl[look.fabric] ?? tbl.linen; add('furniture', '家具軟裝', text + rugText, ul + rug[0], uh + rug[1]); }
 
   const extra = AGE_EXTRA[cond.age];
   if (extra) add('base', `${cond.age}基礎工程`, `假設這個空間的舊裝潢全拆、水電管線重拉（每坪 ${extra[0]}–${extra[1]} 萬）× ${ping} 坪；管線近年換過可以少很多`, extra[0] * ping, extra[1] * ping);

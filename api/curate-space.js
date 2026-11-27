@@ -1,0 +1,70 @@
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { furnitureCategories } from '../prototype/fast-route/lib/furniture-catalog.js';
+import { curateSpace } from '../catalog/space-curator.mjs';
+import { curationRequest } from '../prototype/fast-route/lib/curation.js';
+import { STYLES } from '../prototype/fast-route/lib/taste.js';
+
+const dbPath = fileURLToPath(new URL('../catalog/asset-catalog.sqlite', import.meta.url));
+const send = (res, status, body) => {
+  res.statusCode = status;
+  res.setHeader('content-type', 'application/json; charset=utf-8');
+  res.setHeader('cache-control', 'no-store');
+  res.end(JSON.stringify(body));
+};
+
+export function parseCurationInput(body) {
+  const { w, d, h, style, budgetTwd, wall, reasons } = body ?? {};
+  if (![w, d].every(n => Number.isFinite(n) && n >= 2 && n <= 20) ||
+      !Number.isFinite(h) || h < 2 || h > 6 ||
+      !Object.hasOwn(STYLES, style) || !['自然搭配', '暖白', '灰色'].includes(wall) ||
+      !Number.isSafeInteger(budgetTwd) || budgetTwd < 1 || budgetTwd > 1_000_000 ||
+      !Array.isArray(reasons) || reasons.length > 20 ||
+      reasons.some(reason => typeof reason !== 'string' || reason.length > 50)) return null;
+  return curationRequest({ w, d, h, style, budgetTwd, wall, reasons });
+}
+
+export function listFurniture(dbPath, slotId) {
+  if (!Object.hasOwn(furnitureCategories, slotId)) return null;
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    return db.prepare(`
+      SELECT id, category, name, variant, width_mm, depth_mm, height_mm, price_twd
+      FROM mock_quote_product
+      WHERE category = ? AND available = 1
+      ORDER BY price_twd, id
+      LIMIT 50
+    `).all(furnitureCategories[slotId]).map(row => ({
+      id: row.id, category: row.category, name: row.name, variant: row.variant, priceTwd: row.price_twd,
+      dimensionsMm: { width: row.width_mm, depth: row.depth_mm, height: row.height_mm },
+    }));
+  } finally {
+    db.close();
+  }
+}
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    res.setHeader('allow', 'POST');
+    return send(res, 405, { error: 'method' });
+  }
+  if (process.env.SPACE_CURATION_ENABLED !== '1') {
+    return send(res, 503, { error: 'unavailable' });
+  }
+  if (req.body?.action === 'list-furniture') {
+    try {
+      const products = listFurniture(dbPath, req.body.slotId);
+      return products ? send(res, 200, { products }) : send(res, 400, { error: 'invalid-category' });
+    } catch {
+      return send(res, 500, { error: 'catalog-unavailable' });
+    }
+  }
+  const request = parseCurationInput(req.body);
+  if (!request) return send(res, 400, { error: 'invalid-input' });
+  try {
+    const result = curateSpace({ dbPath, request });
+    return send(res, 200, result);
+  } catch {
+    return send(res, 500, { error: 'selection-failed' });
+  }
+}
