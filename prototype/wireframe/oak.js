@@ -3809,12 +3809,10 @@ function editPage() {
         onchange:event => { draft.sliders = {...sliders, [key]:Number(event.target.value)}; rerender('.tune-range input[aria-label="' + label + '"]'); }}), el('small', {}, right));
     const choice = (label, key, opts) => el('div', {class:'segmented tune-choice', role:'group', 'aria-label':label},
       opts.map(([value, name]) => button(name, () => { draft.sliders = {...sliders, [key]:sliders[key] === value ? null : value}; rerender('.tune-choice button'); }, sliders[key] === value, 'seg-btn')));
-    const altTargets = [['wall:north', '牆面'], ['floor', '地板'], ['sofa', '沙發'], ['cabinet:door', '系統櫃門片']];
-    const now = effectiveMaterials(lib(), {...edits, style:{name:style, ...(edits.style?.look ? {look:edits.style.look} : {})}});
+    // AD-050: whole-room operations only — cards, the style select right next to them, then the sliders.
+    // The apply-mode toggle sits with the apply entries, and per-item suggestions live in the 選中 tab.
     return stack(
       el('div', {class:'style-head'}, el('strong', {}, roomStyleLabel(space) + (edits.style?.look ? '・' + edits.style.look : '')), el('small', {}, fitText)),
-      el('div', {class:'segmented style-mode', role:'group', 'aria-label':'套用方式'},
-        [['untouched','只換沒改過的'], ['all','整間套用']].map(([key, name]) => button(name, () => { draft.styleMode = key; rerender('.style-mode button'); }, mode === key, 'seg-btn'))),
       el('div', {class:'tab-h-row'}, el('h3', {class:'tab-h'}, '推薦造型'), el('small', {}, phone() ? '點卡片套用' : '滑過先預覽，點卡片套用')),
       el('div', {class:'style-cards'}, cards.map(card => {
         const liked = draft.lookVotes?.[card.id];
@@ -3839,6 +3837,14 @@ function editPage() {
             el('button', {type:'button', class:'vote-btn', 'aria-label':'喜歡', title:'喜歡，多推薦這種', 'aria-pressed':String(liked === 'up'), onclick:vote(true)}, IC.heart()),
             el('button', {type:'button', class:'vote-btn', 'aria-label':'不要這個', title:'不要，少推薦這種', 'aria-pressed':String(liked === 'down'), onclick:vote(false)}, IC.close())));
       })),
+      el('label', {class:'style-select'}, '換整個風格',
+        el('select', {'aria-label':'換整個風格', onchange:event => run({op:'style', style:event.target.value, mode}, '.style-select select')},
+          // Until a library style is applied the room keeps the look it was designed in; that is the current choice.
+          !edits.style && el('option', {value:'', selected:'', disabled:''}, roomStyleLabel(space) + '（目前）'),
+          looks.map(name => el('option', {value:name, selected:Boolean(edits.style) && name === style}, name)))),
+      el('div', {class:'segmented style-mode', role:'group', 'aria-label':'套用方式'},
+        [['untouched','只換沒改過的'], ['all','整間套用']].map(([key, name]) => button(name, () => { draft.styleMode = key; rerender('.style-mode button'); }, mode === key, 'seg-btn'))),
+      el('small', {class:'style-mode-hint'}, '點造型卡、換整個風格或套用微調時，依這裡決定要不要保留你手動改過的。'),
       el('h3', {class:'tab-h'}, '微調風格'),
       range('色溫', 'warmth', '冷', '暖'), range('深淺', 'depth', '淺', '深'),
       choice('年代', 'era', [['modern','現代'], ['retro','復古'], ['nature','自然']]),
@@ -3855,17 +3861,9 @@ function editPage() {
               }, null, 'primary')))
         : el('small', {}, '目前的配置已經最接近這個方向。'),
       clash.length > 0 && el('div', {class:'clash-note', role:'note'}, clash.map(c => el('p', {}, c.message))),
-      el('h3', {class:'tab-h'}, '逐項建議'),
-      el('ul', {class:'rows alt-rows'}, altTargets.filter(([t]) => now[t]).map(([t, name]) => el('li', {},
-        el('span', {}, el('strong', {}, name), el('small', {}, material(lib(), now[t])?.name ?? '')),
-        el('span', {class:'alt-options'}, alternatives(lib(), edits, style, t, 3).map(alt =>
-          button(alt.name, () => run(t.startsWith('wall:') ? {...alt.command, target:'wall:all'} : alt.command, '.alt-rows button'), null, 'pill-btn alt-btn')))))),
-      el('label', {class:'style-select'}, '換整個風格',
-        el('select', {'aria-label':'換整個風格', onchange:event => run({op:'style', style:event.target.value, mode}, '.style-select select')},
-          // Until a library style is applied the room keeps the look it was designed in; that is the current choice.
-          !edits.style && el('option', {value:'', selected:'', disabled:''}, roomStyleLabel(space) + '（目前）'),
-          looks.map(name => el('option', {value:name, selected:Boolean(edits.style) && name === style}, name)))),
-      el('small', {}, '造型、材質與價格等級都是示意資料；手動改過的項目會被「只換沒改過的」保留。'));
+      el('button', {type:'button', class:'text-link alt-jump', onclick:() => { draft.panelTab = '選中'; rerender('.panel-tab-body .alt-rows button'); }},
+        '逐項調整 →'),
+      el('small', {}, '牆面、地板、沙發等單件修改都在「選中」分頁。造型、材質與價格等級都是示意資料。'));
   }
   function lookItemsOf(card) {
     const lk = lib().LOOKS.find(entry => entry.style === card.style && entry.name === card.look);
@@ -3964,6 +3962,20 @@ function editPage() {
   }
 
   function selectedTab() {
+    // AD-050: the per-item suggestion rows moved here from the style tab (they edit single items, like this tab).
+    const altSuggestions = () => {
+      if (!lib()) return null;
+      const altTargets = [['wall:north', '牆面'], ['floor', '地板'], ['sofa', '沙發'], ['cabinet:door', '系統櫃門片']];
+      const nowMats = effectiveMaterials(lib(), {...edits, style:{name:style, ...(edits.style?.look ? {look:edits.style.look} : {})}});
+      const rows = altTargets.filter(([t]) => nowMats[t]);
+      return rows.length > 0 && el('section', {class:'alt-fix', 'aria-label':'逐項建議'},
+        el('h3', {class:'tab-h'}, '逐項建議'),
+        el('ul', {class:'rows alt-rows'}, rows.map(([t, name]) => el('li', {},
+          el('span', {}, el('strong', {}, name), el('small', {}, material(lib(), nowMats[t])?.name ?? '')),
+          el('span', {class:'alt-options'}, alternatives(lib(), edits, style, t, 3).map(alt =>
+            button(alt.name, () => run(t.startsWith('wall:') ? {...alt.command, target:'wall:all'} : alt.command, '.alt-rows button'), null, 'pill-btn alt-btn')))))),
+        el('small', {}, '符合「' + style + '」的快速替換；上面選到該項目還有更多材質與款式。'));
+    };
     if (item.surface) {
       const options = surfaceOptions(lib(), item.key);
       const now = effectiveMaterials(lib(), {...edits, style:{name:style}})[item.key];
@@ -3977,7 +3989,8 @@ function editPage() {
             }, el('span', {class:'swatch-dot', style:'background:' + option.color}),
             el('span', {style:'display:flex;flex-direction:column;line-height:1.3'}, el('strong', {}, option.name), el('small', {}, '$'.repeat(option.tier) + '・示意'))))),
         item.key.startsWith('wall:') && !locked && actions(button('這面材質套到每一面牆', () => run({op:'material', target:'wall:all', material:now}, '.tab-body button'), null, 'secondary')),
-        lib() && alternatives(lib(), edits, style, item.key, 3).length > 0 && el('small', {}, '符合「' + style + '」的建議：' + alternatives(lib(), edits, style, item.key, 3).map(a => a.name).join('、')));
+        lib() && alternatives(lib(), edits, style, item.key, 3).length > 0 && el('small', {}, '符合「' + style + '」的建議：' + alternatives(lib(), edits, style, item.key, 3).map(a => a.name).join('、')),
+        altSuggestions());
     }
     const canSwapCatalog = ['sofa','table','chair'].includes(item.key) && living && Boolean(item.piece) && !removed;
     // Loaded once per piece; after a failure only 「重新載入商品」 asks again (a redraw must not start a request loop).
@@ -4094,7 +4107,8 @@ function editPage() {
         () => run({op:removed ? 'restore' : 'remove', target:item.key}, '.tab-body button'))));
     if (locked) return stack(picks, el('h3', {class:'tab-h'}, item.label + (hidden ? '（隱藏中）' : '')),
       el('div', {class:'tab-body'}, el('p', {class:'muted'}, item.label + '已鎖定：不能拖動、改材質或拿掉，AI 也不能改。'),
-        actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary'))));
+        actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary'))),
+      altSuggestions());
     // AD-001: no tabs inside the tab. Every way to change the piece is on one page, top to bottom (款式、尺寸、材質、
     // 位置), 拿掉 last; the small row on top only jumps to a section (same names as the headings).
     const catalogCards = () => {
@@ -4183,6 +4197,7 @@ function editPage() {
         id:'edit-sec-' + index, 'data-section':tab, class:'edit-section' + (tab === '拿掉' ? ' edit-section-danger' : ''), 'aria-labelledby':'edit-sec-h-' + index},
         el('h4', {id:'edit-sec-h-' + index}, sectionTitle[tab]), sectionBody[tab]()))),
       sizeLine && el('p', {class:'piece-size'}, sizeLine + '・換了之後報價會跟著更新'),
+      altSuggestions(),
       // C3a: done with this piece. Back to the panel as it is with nothing selected.
       actions(button('好了', done, null, 'button secondary piece-done')));
   }
