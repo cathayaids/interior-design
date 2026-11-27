@@ -2309,3 +2309,10 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 }
 .focus-ai-review .actions {flex-wrap:nowrap;gap:4px}
 .focus-ai-review .button {min-height:44px;padding-inline:9px;font-size:13px}
+.feng-orientation label{display:flex;flex-direction:column;gap:4px;margin:0;font-size:13px}
+.feng-orientation button{min-height:44px;border-radius:12px}
+.feng-stars{border-collapse:collapse;margin-top:8px;width:100%;max-width:320px;font-size:13px}
+.feng-stars td{border:1px solid var(--line);padding:6px;text-align:center;vertical-align:top}
+.feng-stars td span{display:block;font-weight:600}
+.feng-stars td small{display:block}
+.feng-stars td.facing{background:var(--linen)}

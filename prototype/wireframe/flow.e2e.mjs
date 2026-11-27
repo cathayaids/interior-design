@@ -995,6 +995,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await route(), 'edit');
     await main.locator('.check-links a').nth(1).click();
     await main.getByText('已加門簾擋住廁所門。').waitFor();
+    await main.getByLabel('大門朝向（度）').fill('180');
+    await main.getByLabel('入住或大修年份').fill('2018');
+    await button('儲存並重算').click();
+    await main.getByText('坐子向午', {exact:false}).first().waitFor();
+    await main.getByRole('table', {name:'8運飛星盤，上南下北'}).waitFor();
     await main.getByLabel('納入風水').click();
     await main.getByText('已略過風水，這一版不檢查。').waitFor();
     await main.getByLabel('納入風水').click();

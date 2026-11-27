@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { furnitureBounds, roomEntry, roomLayout } from '../lib/layout.js';
-import { bedFootDoor, bedHeadWindow, bedroomFindings, FORM_SOURCE, hasSpaceRules, HOME_RULES, homeFindings, seatBackToDoor, sofaBacking, sofaFacingDoor, spaceFindings, toiletFacingDoor, wealthCorner } from '../lib/fengshui.js';
+import { bedFootDoor, bedHeadWindow, bedroomFindings, FORM_SOURCE, hasSpaceRules, HOME_RULES, homeFindings, orientationFindings, seatBackToDoor, sofaBacking, sofaFacingDoor, spaceFindings, toiletFacingDoor, wealthCorner } from '../lib/fengshui.js';
 
 const bedroom = (w, d, extra = {}) => roomLayout({w, d, h:2.8, space:'臥室', ...extra});
 const doorLine = d => { const {start, end} = roomEntry(d); return (start + end) / 2; };
@@ -211,4 +211,25 @@ test('a passing door rule draws no dashed line to the piece', () => {
   assert.equal(sofaFacingDoor(space('客廳', 5.6, 4.7)).mark.from, undefined);
   assert.equal(bedFootDoor(bedroom(4, 3.7)).mark.from, undefined);
   assert.ok(sofaFacingDoor(space('客廳', 4, 3.7)).mark.from);
+});
+
+test('理氣項目：沒填朝向和年份時待補資料，填了只標待覆核', () => {
+  assert.deepEqual(orientationFindings(null, null).map(f => [f.id, f.status]), [['door', '待補資料'], ['stars', '待補資料']]);
+  const [door, stars] = orientationFindings(180, null);
+  assert.equal(door.status, '待覆核');
+  assert.match(door.detail, /坐子向午.*坎宅，屬東四宅/);
+  assert.equal(stars.status, '待補資料');
+  const [, chart] = orientationFindings(180, 2018);
+  assert.equal(chart.status, '待覆核');
+  assert.match(chart.detail, /^8運（2004–2023），坐子向午，雙星到向。當令向星（傳統上管財）飛到南/);
+  assert.equal(chart.chart.period, 8);
+});
+
+test('理氣項目：空亡寫在大門方位，兼向寫在飛星', () => {
+  const [door, stars] = orientationFindings(187, 2025);
+  assert.match(door.detail, /小空亡/);
+  assert.doesNotMatch(door.detail, /兼向/);
+  assert.match(stars.detail, /兼向/);
+  assert.doesNotMatch(stars.detail, /空亡/);
+  assert.deepEqual(orientationFindings(183, 2025).map(f => /兼向|空亡/.test(f.detail)), [false, false]);
 });

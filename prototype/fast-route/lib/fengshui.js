@@ -1,6 +1,7 @@
 // Feng shui form rules (形勢) judged from the shared room geometry.
 // Traditional/folk references only: never a safety or code finding. Pure functions, metres.
 import { furnitureBounds, roomEntry } from './layout.js';
+import { eightMansions, flyingStars } from './fengshui/liqi.js';
 
 /** Basis shown with every finding: these rules are folk consensus, not checked classical text. */
 export const FORM_SOURCE = '風水形勢・民間通說（待覆核）';
@@ -262,4 +263,43 @@ export function homeFindings(answers = {}, applied = []) {
     if (done) return {...base, status:'沒問題', detail:ok};
     return {...base, status:'待補資料', detail:'回答下面的問題後判斷。'};
   });
+}
+
+// 理氣（大門朝向、入住年份）→ 清單項目。計算在 fengshui/liqi.js；這裡只排成清單的格式。
+// 結論各派不一，一律標「待覆核」，不判要處理。
+
+// 空亡是朝向要複測，放在大門方位；兼向關係到替卦，放在飛星。
+const warningText = (o, code) => o.warnings.filter(w => w.code === code).map(w => w.text).join('');
+const starList = list => list.map(d => d.direction + d.star).join('、');
+
+/**
+ * facing：大門朝向度數（站在門內往外看，北 0、順時針），null 表示還沒填。
+ * year：入住或大修完工那年（以立春計年），null 表示還沒填。
+ */
+export function orientationFindings(facing, year) {
+  if (facing == null) return [
+    {id:'door', name:'大門方位（八宅）', where:'大門', source:'八宅派（待覆核）', status:'待補資料',
+      detail:'填大門朝向後，算出宅卦和八個方位的吉凶。'},
+    {id:'stars', name:'玄空飛星', where:'全室', source:'玄空飛星・沈氏玄空（待覆核）', status:'待補資料',
+      detail:'填大門朝向和入住（或大修完工）年份後，排出飛星盤。'},
+  ];
+  const house = eightMansions(facing);
+  const o = house.orientation;
+  const good = house.directions.filter(d => d.good), bad = house.directions.filter(d => !d.good);
+  const door = {id:'door', name:'大門方位（八宅）', where:'大門', source:'八宅派（待覆核）', status:'待覆核',
+    detail:`坐${o.sitting.name}向${o.facing.name}（大門朝${o.facing.direction}，${+o.degrees.toFixed(1)}°），` +
+      `${house.name}，屬${house.group}。吉方：${starList(good)}；凶方：${starList(bad)}。${warningText(o, 'kongwang')}`,
+    house};
+  if (year == null) return [door,
+    {id:'stars', name:'玄空飛星', where:'全室', source:'玄空飛星・沈氏玄空（待覆核）', status:'待補資料',
+      detail:'再填入住（或大修完工）年份，就能排出飛星盤。'}];
+  const chart = flyingStars(facing, {year});
+  const at = list => list.length ? list.join('、') : '中宮';
+  return [door,
+    {id:'stars', name:'玄空飛星', where:'全室', source:'玄空飛星・沈氏玄空（待覆核）', status:'待覆核',
+      detail:`${chart.periodName}（${chart.years.from}–${chart.years.to}），坐${o.sitting.name}向${o.facing.name}` +
+        `${chart.pattern ? '，' + chart.pattern : ''}。當令向星（傳統上管財）飛到${at(chart.prosperousFacing)}，` +
+        `宜有門或開闊處；當令山星（管人丁）飛到${at(chart.prosperousMountain)}，宜有實牆或高櫃。` +
+        `未計替卦。${warningText(o, 'jianxiang')}`,
+      chart}];
 }

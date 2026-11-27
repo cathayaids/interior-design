@@ -7,7 +7,7 @@ import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { furnitureBounds, LIMITS, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
-import { hasSpaceRules, homeFindings, spaceFindings } from './fast-route/lib/fengshui.js';
+import { hasSpaceRules, homeFindings, orientationFindings, spaceFindings } from './fast-route/lib/fengshui.js';
 
 const screen = document.querySelector('#screen');
 const railLinks = document.querySelectorAll('[data-rail]');
@@ -131,7 +131,7 @@ const newDraft = () => ({
   appliedLayout: false, changes: [], layoutVersion: 1, removed: new Set(), positions:{}, editMode:'photo', own: [],
   ownDraft: {w:68, d:72, h:76, link:'', photo:''},
   editItem: 'chair', editTab: '換一款', editMessage: '', addOpen: false,
-  dismissed: new Set(), fengOn: true, fengAnswers: {stove:true, hall:false}, quizStep: 0, quizAnswers: [], prefsShared: false, shareMessage: '',
+  dismissed: new Set(), fengOn: true, fengAnswers: {stove:true, hall:false}, facing: null, moveInYear: null, quizStep: 0, quizAnswers: [], prefsShared: false, shareMessage: '',
   unlocked: false, drawing: 'A-01', drawingTab: '平面', comparisonStage: 4, compareSplit: 46,
   floor: '', floorInput: '', note: '', refs: '', tags: briefTags.slice(0, 4),
   teamType: '設計師＋工班', teams: new Set(), sentTeams: [], sentSnapshot: null, sent: false, slotPicked: '',
@@ -855,8 +855,8 @@ function fengFindings() {
       status:bed ? '要處理' : '沒問題', advice:bed && '床轉 90 度靠牆',
       adopt:bed && (() => setChange('bed', true))},
     ...layout,
-    {id:'door', name:'大門方位', where:'大門', pin:[52, 10], source:'風水規則示例',
-      detail:'需要大門朝向才能判斷。', status:'待補資料'},
+    ...orientationFindings(draft.facing, draft.moveInYear).map(finding =>
+      finding.id === 'door' ? {...finding, pin:[52, 10], orientationForm:true} : finding),
   ];
 }
 const openFindings = (findings, prefix) =>
@@ -908,6 +908,8 @@ function findingList(findings, prefix, filter = 'all') {
                 const {[q.key]:previous, ...rest} = draft.fengAnswers;
                 draft.fengAnswers = previous === value ? rest : {...rest, [q.key]:value};
               })}, label))))),
+        item.chart && flyingStarGrid(item.chart),
+        item.orientationForm && orientationForm(),
         item.id === 'flame' && el('form', {class:'inline-floor', onsubmit:event => {
           event.preventDefault();
           draft.floor = draft.floorInput;
@@ -926,6 +928,36 @@ function findingList(findings, prefix, filter = 'all') {
           onclick:refresh(() => draft.dismissed.delete(key))}, '改回要處理'))),
       pill(displayStatus, tone));
   }).filter(Boolean);
+}
+
+// 大門朝向與入住年份：理氣（八宅、飛星）唯一需要的輸入，不收生日等個資。
+function orientationForm() {
+  const field = (label, name, value, attrs) => el('label', {},
+    label, el('input', {type:'number', name, inputmode:'decimal', value:value ?? '', ...attrs}));
+  return el('form', {class:'inline-floor feng-orientation', onsubmit:event => {
+    event.preventDefault();
+    const data = new FormData(event.target);
+    const number = key => data.get(key) === '' ? null : Number(data.get(key));
+    draft.facing = number('facing');
+    draft.moveInYear = number('year');
+    render(false);
+  }},
+  field('大門朝向（度）', 'facing', draft.facing, {min:'0', max:'359.9', step:'0.1', placeholder:'例 180'}),
+  field('入住或大修年份', 'year', draft.moveInYear, {min:'1900', max:'2100', step:'1', placeholder:'例 2025'}),
+  el('small', {}, '站在大門內往外看，用手機指南針量：北 0、東 90、南 180、西 270。年份以立春（約 2 月 4 日）換年。'),
+  el('button', {type:'submit'}, '儲存並重算'));
+}
+// 九宮飛星盤，上南下北，同書上的畫法。
+function flyingStarGrid(chart) {
+  const palace = n => chart.palaces.find(p => p.palace === n);
+  return el('table', {class:'feng-stars', 'aria-label':chart.periodName + '飛星盤，上南下北'},
+    el('tbody', {}, chart.grid.map(row => el('tr', {}, row.map(n => {
+      const p = palace(n);
+      return el('td', {class:n === chart.facingPalace ? 'facing' : n === chart.sittingPalace ? 'sitting' : ''},
+        el('small', {}, p.direction + (n === chart.facingPalace ? '（向）' : n === chart.sittingPalace ? '（坐）' : '')),
+        el('span', {}, '山' + p.mountain + ' 向' + p.facing),
+        el('small', {}, '運' + p.base));
+    })))));
 }
 
 // Compare widget (shared by N46_Compare & NT1_Tool)
