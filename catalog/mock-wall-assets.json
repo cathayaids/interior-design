@@ -1,0 +1,284 @@
+[
+  {
+    "id": "ambientcg:Plaster001",
+    "name": "Plaster 001",
+    "category": "Plaster",
+    "source_url": "https://ambientcg.com/a/Plaster001",
+    "preview_url": "https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256-WEBP/Plaster001.webp",
+    "file_index_url": "https://ambientcg.com/a/Plaster001",
+    "license": "CC0-1.0",
+    "version_ref": null,
+    "repeat_x_mm": null,
+    "repeat_y_mm": null,
+    "tags": [
+      "現代",
+      "白色",
+      "石膏",
+      "霧面"
+    ]
+  },
+  {
+    "id": "polyhaven:beige_wall_001",
+    "name": "Beige Wall 001",
+    "category": "Concrete/Plaster & Stucco/Painted Plaster",
+    "source_url": "https://polyhaven.com/a/beige_wall_001",
+    "preview_url": "https://cdn.polyhaven.com/asset_img/thumbs/beige_wall_001.png?width=256&height=256&format=webp&v=3c72ed3c",
+    "file_index_url": "https://api.polyhaven.com/files/beige_wall_001",
+    "license": "CC0-1.0",
+    "version_ref": "66328da3fac4865f84ac4bb6f296fe282e734ea5",
+    "repeat_x_mm": 3000.0,
+    "repeat_y_mm": 3000.000238418579,
+    "tags": [
+      "混凝土",
+      "石膏",
+      "米色",
+      "霧面"
+    ]
+  },
+  {
+    "id": "polyhaven:beige_wall_002",
+    "name": "Beige Wall 002",
+    "category": "Concrete/Plaster & Stucco/Painted Plaster",
+    "source_url": "https://polyhaven.com/a/beige_wall_002",
+    "preview_url": "https://cdn.polyhaven.com/asset_img/thumbs/beige_wall_002.png?width=256&height=256&format=webp&v=d77fe530",
+    "file_index_url": "https://api.polyhaven.com/files/beige_wall_002",
+    "license": "CC0-1.0",
+    "version_ref": "d904663c1d86c6cb623e77391ca04fba433a0923",
+    "repeat_x_mm": 3000.0,
+    "repeat_y_mm": 3000.000238418579,
+    "tags": [
+      "混凝土",
+      "石膏",
+      "米色",
+      "霧面"
+    ]
+  },
+  {
+    "id": "polyhaven:grey_plaster",
+    "name": "Grey Plaster",
+    "category": "Concrete/Plaster & Stucco/Bare Plaster",
+    "source_url": "https://polyhaven.com/a/grey_plaster",
+    "preview_url": "https://cdn.polyhaven.com/asset_img/thumbs/grey_plaster.png?width=256&height=256&format=webp&v=367870e9",
+    "file_index_url": "https://api.polyhaven.com/files/grey_plaster",
+    "license": "CC0-1.0",
+    "version_ref": "a50b917a248abd0044b4c81bd68baa02d6584b66",
+    "repeat_x_mm": 1000.0,
+    "repeat_y_mm": 1000.0,
+    "tags": [
+      "混凝土",
+      "灰色",
+      "石膏",
+      "霧面"
+    ]
+  },
+  {
+    "id": "polyhaven:grey_plaster_03",
+    "name": "Grey Plaster 03",
+    "category": "Concrete/Plaster & Stucco/Bare Plaster",
+    "source_url": "https://polyhaven.com/a/grey_plaster_03",
+    "preview_url": "https://cdn.polyhaven.com/asset_img/thumbs/grey_plaster_03.png?width=256&height=256&format=webp&v=cc8aaa60",
+    "file_index_url": "https://api.polyhaven.com/files/grey_plaster_03",
+    "license": "CC0-1.0",
+    "version_ref": "20506e1b1e1659b487f4790b0cb76522683c40a4",
+    "repeat_x_mm": 1000.0,
+    "repeat_y_mm": 1000.0,
+    "tags": [
+      "混凝土",
+      "灰色",
+      "石膏",
+      "霧面"
+    ]
+  },
+  {
+    "id": "polyhaven:plastered_wall_04",
+    "name": "Plastered Wall 04",
+    "category": "Concrete/Plaster & Stucco/Bare Plaster",
+    "source_url": "https://polyhaven.com/a/plastered_wall_04",
+    "preview_url": "https://cdn.polyhaven.com/asset_img/thumbs/plastered_wall_04.png?width=256&height=256&format=webp&v=e59dd13a",
+    "file_index_url": "https://api.polyhaven.com/files/plastered_wall_04",
+    "license": "CC0-1.0",
+    "version_ref": "6d3a95313563598622a45bdfe02137a3e590cc30",
+    "repeat_x_mm": 3199.9998092651367,
+    "repeat_y_mm": 3199.9998092651367,
+    "tags": [
+      "混凝土",
+      "灰色",
+      "石膏",
+      "霧面"
+    ]
+  },
+  {
+    "id": "polyhaven:rough_concrete",
+    "name": "Rough Concrete",
+    "category": "Concrete/Cast Walls & Floors/Bare Cast",
+    "source_url": "https://polyhaven.com/a/rough_concrete",
+    "preview_url": "https://cdn.polyhaven.com/asset_img/thumbs/rough_concrete.png?width=256&height=256&format=webp&v=65cd378c",
+    "file_index_url": "https://api.polyhaven.com/files/rough_concrete",
+    "license": "CC0-1.0",
+    "version_ref": "38d884db7ce867ff2e6445a31abfe70aa5adc7b5",
+    "repeat_x_mm": 1230.0000190734863,
+    "repeat_y_mm": 1230.0000190734863,
+    "tags": [
+      "混凝土",
+      "灰色",
+      "白色",
+      "石膏",
+      "霧面"
+    ]
+  },
+  {
+    "id": "polyhaven:white_plaster_02",
+    "name": "White Plaster 02",
+    "category": "Concrete/Plaster & Stucco/Bare Plaster",
+    "source_url": "https://polyhaven.com/a/white_plaster_02",
+    "preview_url": "https://cdn.polyhaven.com/asset_img/thumbs/white_plaster_02.png?width=256&height=256&format=webp&v=fa5c48d2",
+    "file_index_url": "https://api.polyhaven.com/files/white_plaster_02",
+    "license": "CC0-1.0",
+    "version_ref": "508068441dd24eb06ef6d269a43f6ea7c8bade6b",
+    "repeat_x_mm": 1000.0,
+    "repeat_y_mm": 1000.0,
+    "tags": [
+      "混凝土",
+      "白色",
+      "石膏",
+      "霧面"
+    ]
+  },
+  {
+    "id": "polyhaven:medieval_wall_01",
+    "name": "Medieval Wall 01",
+    "category": "Concrete/Plaster & Stucco/Bare Plaster",
+    "source_url": "https://polyhaven.com/a/medieval_wall_01",
+    "preview_url": "https://cdn.polyhaven.com/asset_img/thumbs/medieval_wall_01.png?width=256&height=256&format=webp&v=0fd8f013",
+    "file_index_url": "https://api.polyhaven.com/files/medieval_wall_01",
+    "license": "CC0-1.0",
+    "version_ref": "08c1f2f29ee8aaf1d09d0b785eb66c6f5292393b",
+    "repeat_x_mm": 2000.0,
+    "repeat_y_mm": 2000.0,
+    "tags": [
+      "暖白",
+      "混凝土",
+      "石膏"
+    ]
+  },
+  {
+    "id": "ambientcg:Tiles139",
+    "name": "Tiles 139",
+    "category": "Tiles",
+    "source_url": "https://ambientcg.com/a/Tiles139",
+    "preview_url": "https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256-WEBP/Tiles139.webp",
+    "file_index_url": "https://ambientcg.com/a/Tiles139",
+    "license": "CC0-1.0",
+    "version_ref": null,
+    "repeat_x_mm": null,
+    "repeat_y_mm": null,
+    "tags": [
+      "暖白",
+      "磁磚",
+      "米色"
+    ]
+  },
+  {
+    "id": "ambientcg:Tiles142",
+    "name": "Tiles 142",
+    "category": "Tiles",
+    "source_url": "https://ambientcg.com/a/Tiles142",
+    "preview_url": "https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256-WEBP/Tiles142.webp",
+    "file_index_url": "https://ambientcg.com/a/Tiles142",
+    "license": "CC0-1.0",
+    "version_ref": null,
+    "repeat_x_mm": null,
+    "repeat_y_mm": null,
+    "tags": [
+      "暖白",
+      "磁磚",
+      "米色"
+    ]
+  },
+  {
+    "id": "polyhaven:marble_01",
+    "name": "Marble 01",
+    "category": "Stone/Slabs & Tiles/Marble",
+    "source_url": "https://polyhaven.com/a/marble_01",
+    "preview_url": "https://cdn.polyhaven.com/asset_img/thumbs/marble_01.png?width=256&height=256&format=webp&v=57534022",
+    "file_index_url": "https://api.polyhaven.com/files/marble_01",
+    "license": "CC0-1.0",
+    "version_ref": "11a4d204569907b76e1c4f7ef06a8b3fa90b5930",
+    "repeat_x_mm": 1500.0,
+    "repeat_y_mm": 1500.0,
+    "tags": [
+      "大理石",
+      "暖白",
+      "磁磚",
+      "米色"
+    ]
+  },
+  {
+    "id": "ambientcg:Concrete034",
+    "name": "Concrete 034",
+    "category": "Concrete",
+    "source_url": "https://ambientcg.com/a/Concrete034",
+    "preview_url": "https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256-WEBP/Concrete034.webp",
+    "file_index_url": "https://ambientcg.com/a/Concrete034",
+    "license": "CC0-1.0",
+    "version_ref": null,
+    "repeat_x_mm": null,
+    "repeat_y_mm": null,
+    "tags": [
+      "混凝土",
+      "灰色",
+      "石膏"
+    ]
+  },
+  {
+    "id": "ambientcg:Concrete035",
+    "name": "Concrete 035",
+    "category": "Concrete",
+    "source_url": "https://ambientcg.com/a/Concrete035",
+    "preview_url": "https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256-WEBP/Concrete035.webp",
+    "file_index_url": "https://ambientcg.com/a/Concrete035",
+    "license": "CC0-1.0",
+    "version_ref": null,
+    "repeat_x_mm": null,
+    "repeat_y_mm": null,
+    "tags": [
+      "混凝土",
+      "灰色",
+      "石膏"
+    ]
+  },
+  {
+    "id": "ambientcg:Concrete036",
+    "name": "Concrete 036",
+    "category": "Concrete",
+    "source_url": "https://ambientcg.com/a/Concrete036",
+    "preview_url": "https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256-WEBP/Concrete036.webp",
+    "file_index_url": "https://ambientcg.com/a/Concrete036",
+    "license": "CC0-1.0",
+    "version_ref": null,
+    "repeat_x_mm": null,
+    "repeat_y_mm": null,
+    "tags": [
+      "混凝土",
+      "灰色",
+      "石膏"
+    ]
+  },
+  {
+    "id": "polyhaven:concrete_layers_02",
+    "name": "Concrete Layers 02",
+    "category": "Concrete/Plaster & Stucco/Bare Plaster",
+    "source_url": "https://polyhaven.com/a/concrete_layers_02",
+    "preview_url": "https://cdn.polyhaven.com/asset_img/thumbs/concrete_layers_02.png?width=256&height=256&format=webp&v=f6393652",
+    "file_index_url": "https://api.polyhaven.com/files/concrete_layers_02",
+    "license": "CC0-1.0",
+    "version_ref": "bc64b57462d7f4ada82bcda31d30209ea56af2e2",
+    "repeat_x_mm": 2000.0,
+    "repeat_y_mm": 2000.0,
+    "tags": [
+      "混凝土",
+      "灰色",
+      "石膏"
+    ]
+  }
+]

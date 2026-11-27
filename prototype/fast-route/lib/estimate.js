@@ -1,3 +1,5 @@
+import { roomRegistry } from './room-registry.js';
+import { shellArea } from './room-shell.js';
 // 預估花費：依「這個設計用了什麼」逐項估算，回傳區間與每一項的依據，不問屋主預算。
 // 單價為台灣參考行情量級（萬元），尚未以實際單價表校正；只用來看量級，不是報價。
 
@@ -24,6 +26,8 @@ const isDark = (hex) => {
 
 /** @returns {number} 坪數；沒填或不合理時用空間預設值 */
 export function resolvePing(cond) {
+  const shell = cond.space === '客廳' && Object.hasOwn(roomRegistry, cond.roomRef) && roomRegistry[cond.roomRef].layout;
+  if (shell) return Math.round(shellArea(shell) / 3.3058 * 10) / 10;
   const ping = Number.parseFloat(cond.ping);
   return Number.isFinite(ping) && ping > 0 ? ping : (DEFAULT_PING[cond.space] ?? 8);
 }
@@ -37,7 +41,7 @@ export function resolvePing(cond) {
 export function designEstimate(cond, look) {
   if (!(cond.age in AGE_EXTRA)) throw new Error(`unknown 屋況 ${cond.age}`);
   const ping = resolvePing(cond);
-  const assumedPing = ping !== Number.parseFloat(cond.ping);
+  const assumedPing = !Object.hasOwn(roomRegistry, cond.roomRef) && ping !== Number.parseFloat(cond.ping);
   const items = [];
   const add = (key, name, basis, low, high) => items.push({ key, name, basis, low: round1(low), high: round1(high) });
 
@@ -60,7 +64,7 @@ export function designEstimate(cond, look) {
       5.8 * (wood ? 1.5 : 1.3) + (hasSideboard ? 5.3 * 0.7 : 0));
   } else if (space === '廚房') add('cabinet', '廚具', `一字型廚具約 240 公分：${finish}門片、人造石檯面、吊櫃（不含家電）`, 9, 16);
   else if (space === '衛浴') add('cabinet', '浴櫃與鏡櫃', '防水發泡板浴櫃 80 公分＋鏡櫃', 1.8, 3.6);
-  else {
+  else if (!Object.hasOwn(roomRegistry, cond.roomRef)) {
     const cabinetName = space === '書房' ? (hasSideboard ? '書櫃與低櫃' : '書櫃')
       : space === '餐廳' ? (hasSideboard ? '餐櫃與備餐櫃' : '餐櫃') : '收納櫃';
     add('cabinet', cabinetName, `${finish}系統高櫃 5.8 尺${hasSideboard ? '＋窗下低櫃 5.3 尺' : ''}`,
@@ -74,14 +78,17 @@ export function designEstimate(cond, look) {
   } else {
     if (space === '廚房') add('water', '給排水與瓦斯', '水槽給排水、瓦斯管與排油煙風管', 1.5, 3.5);
     add('light', '燈具與電工', `嵌燈、${space === '廚房' ? '吊櫃下燈條、家電專用' : space === '臥室' ? '吊燈、床頭燈與' : space === '餐廳' ? '餐桌吊燈與' : space === '書房' ? '吊燈、書桌燈與' : '吊燈、立燈與'}迴路 × ${ping} 坪`, 0.3 * ping + 1 + (space === '廚房' ? 1 : 0), 0.55 * ping + 2.5 + (space === '廚房' ? 2 : 0));
-    if (space !== '廚房' && cond.hasCurtains !== false) add('curtain', '窗簾', space === '臥室' ? '遮光簾＋紗簾＋軌道' : '落地窗紗簾＋軌道', space === '臥室' ? 1.8 : 1.2, space === '臥室' ? 3.6 : 2.8);
+    if (space !== '廚房' && cond.hasCurtains !== false && !Object.hasOwn(roomRegistry, cond.roomRef)) add('curtain', '窗簾', space === '臥室' ? '遮光簾＋紗簾＋軌道' : '落地窗紗簾＋軌道', space === '臥室' ? 1.8 : 1.2, space === '臥室' ? 3.6 : 2.8);
   }
 
   // 家具軟裝：廚房與衛浴沒有這一項
   const rug = look.rug && !wet ? [0.6, 1.8] : [0, 0], rugText = look.rug && !wet ? '、地毯' : '';
   const sets = { 客廳: [FURNITURE, `${fabricName}沙發、單椅、茶几`], 臥室: [BEDROOM_FURNITURE, `${fabricName}床頭雙人床架、床墊、床頭櫃、單椅`],
     餐廳: [{ linen: [4, 8], velvet: [4.5, 9], leather: [5.5, 11] }, `實木餐桌、${fabricName}餐椅四張`], 書房: [{ linen: [3, 6.5], velvet: [3.5, 7], leather: [4.5, 9] }, `書桌、${fabricName}工作椅`] };
-  if (!cond.noFurniture && sets[space]) { const [tbl, text] = sets[space], [ul, uh] = tbl[look.fabric] ?? tbl.linen; add('furniture', '家具軟裝', text + rugText, ul + rug[0], uh + rug[1]); }
+  if (!cond.noFurniture && space === '客廳' && Number.isSafeInteger(cond.styleSetPrice)) {
+    const amount = cond.styleSetPrice / 10000;
+    items.push({ key: 'furniture', name: '套組家具測試價', basis: cond.styleSetName, low: amount, high: amount });
+  } else if (!cond.noFurniture && sets[space]) { const [tbl, text] = sets[space], [ul, uh] = tbl[look.fabric] ?? tbl.linen; add('furniture', '家具軟裝', text + rugText, ul + rug[0], uh + rug[1]); }
 
   const extra = AGE_EXTRA[cond.age];
   if (extra) add('base', `${cond.age}基礎工程`, `假設這個空間的舊裝潢全拆、水電管線重拉（每坪 ${extra[0]}–${extra[1]} 萬）× ${ping} 坪；管線近年換過可以少很多`, extra[0] * ping, extra[1] * ping);

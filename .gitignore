@@ -1,4 +1,6 @@
 dist/
+/catalog/*.sqlite*
+/catalog/.demo-*/
 node_modules/
 .vercel/
 .DS_Store

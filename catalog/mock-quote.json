@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "mode": "mock_quote",
+  "currency": "TWD",
+  "products": [
+    {"id":"mock-sofa-01","category":"sofa","name":"小宅雙人沙發","variant":"米白布","dimensionsMm":{"width":1500,"depth":800,"height":800},"priceTwd":14800,"styleTags":["暖白","小宅","北歐"]},
+    {"id":"mock-sofa-02","category":"sofa","name":"橡木雙人沙發","variant":"燕麥布","dimensionsMm":{"width":1780,"depth":860,"height":810},"priceTwd":20800,"styleTags":["淺木","暖白","日式"]},
+    {"id":"mock-sofa-03","category":"sofa","name":"布面三人沙發","variant":"深灰布","dimensionsMm":{"width":2150,"depth":930,"height":850},"priceTwd":26800,"styleTags":["灰色","現代"]},
+    {"id":"mock-sofa-04","category":"sofa","name":"寬扶手三人沙發","variant":"墨綠布","dimensionsMm":{"width":2520,"depth":1010,"height":880},"priceTwd":33000,"styleTags":["墨綠","復古"]},
+    {"id":"mock-table-01","category":"coffee_table","name":"矮方茶几","variant":"淺橡木","dimensionsMm":{"width":680,"depth":450,"height":380},"priceTwd":3200,"styleTags":["淺木","小宅","日式"]},
+    {"id":"mock-table-02","category":"coffee_table","name":"橢圓茶几","variant":"胡桃木","dimensionsMm":{"width":950,"depth":510,"height":410},"priceTwd":5200,"styleTags":["深木","復古"]},
+    {"id":"mock-table-03","category":"coffee_table","name":"圓茶几","variant":"米白霧面","dimensionsMm":{"width":560,"depth":560,"height":400},"priceTwd":4100,"styleTags":["暖白","北歐"]},
+    {"id":"mock-table-04","category":"coffee_table","name":"大方茶几","variant":"黑石紋","dimensionsMm":{"width":1150,"depth":800,"height":420},"priceTwd":8900,"styleTags":["黑色","現代"]},
+    {"id":"mock-chair-01","category":"armchair","name":"窄版休閒椅","variant":"灰綠布","dimensionsMm":{"width":600,"depth":650,"height":830},"priceTwd":4800,"styleTags":["灰綠","小宅","北歐"]},
+    {"id":"mock-chair-02","category":"armchair","name":"木框扶手椅","variant":"米白布","dimensionsMm":{"width":730,"depth":790,"height":850},"priceTwd":7600,"styleTags":["淺木","暖白","日式"]},
+    {"id":"mock-chair-03","category":"armchair","name":"軟墊單椅","variant":"焦糖色","dimensionsMm":{"width":760,"depth":820,"height":860},"priceTwd":8200,"styleTags":["焦糖","復古"]},
+    {"id":"mock-chair-04","category":"armchair","name":"寬座扶手椅","variant":"黑色軟墊","dimensionsMm":{"width":820,"depth":987,"height":1023},"priceTwd":9900,"styleTags":["黑色","深木","現代"]}
+  ]
+}

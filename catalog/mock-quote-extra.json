@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "mode": "mock_quote",
+  "currency": "TWD",
+  "region": "臺灣",
+  "asOf": "2026-11-24",
+  "products": [
+    {"id":"mock-sofa-05","category":"sofa","name":"無扶手雙人沙發","variant":"暖灰布","dimensionsMm":{"width":1260,"depth":710,"height":740},"priceTwd":11900,"styleTags":["灰色","小宅","極簡"]},
+    {"id":"mock-sofa-06","category":"sofa","name":"低背橡木沙發","variant":"米白布","dimensionsMm":{"width":1620,"depth":780,"height":690},"priceTwd":18900,"styleTags":["暖白","淺木","日式"]},
+    {"id":"mock-sofa-07","category":"sofa","name":"窄深度三人沙發","variant":"深藍布","dimensionsMm":{"width":1960,"depth":790,"height":840},"priceTwd":23500,"styleTags":["深藍","現代"]},
+    {"id":"mock-sofa-08","category":"sofa","name":"模組轉角沙發","variant":"焦糖布","dimensionsMm":{"width":2400,"depth":1550,"height":790},"priceTwd":36900,"styleTags":["焦糖","復古"]},
+    {"id":"mock-table-05","category":"coffee_table","name":"窄版長形茶几","variant":"黑胡桃木","dimensionsMm":{"width":850,"depth":340,"height":390},"priceTwd":4400,"styleTags":["深木","復古","小宅"]},
+    {"id":"mock-table-06","category":"coffee_table","name":"矮圓實木茶几","variant":"白橡木","dimensionsMm":{"width":540,"depth":540,"height":320},"priceTwd":4600,"styleTags":["淺木","日式","小宅"]},
+    {"id":"mock-table-07","category":"coffee_table","name":"細腳方茶几","variant":"黑鋼","dimensionsMm":{"width":780,"depth":500,"height":430},"priceTwd":5900,"styleTags":["黑色","現代"]},
+    {"id":"mock-table-08","category":"coffee_table","name":"寬面橢圓茶几","variant":"奶油白","dimensionsMm":{"width":1080,"depth":650,"height":360},"priceTwd":7100,"styleTags":["暖白","北歐"]},
+    {"id":"mock-chair-05","category":"armchair","name":"無扶手休閒椅","variant":"米白細織布","dimensionsMm":{"width":520,"depth":590,"height":740},"priceTwd":3900,"styleTags":["暖白","小宅","北歐"]},
+    {"id":"mock-chair-06","category":"armchair","name":"藤編休閒椅","variant":"原色橡木","dimensionsMm":{"width":630,"depth":700,"height":810},"priceTwd":6900,"styleTags":["淺木","日式","自然"]},
+    {"id":"mock-chair-07","category":"armchair","name":"低背單椅","variant":"深灰布","dimensionsMm":{"width":720,"depth":730,"height":680},"priceTwd":7200,"styleTags":["灰色","現代"]},
+    {"id":"mock-chair-08","category":"armchair","name":"高背閱讀椅","variant":"棕皮紋","dimensionsMm":{"width":790,"depth":840,"height":1120},"priceTwd":11500,"styleTags":["深木","復古"]}
+  ]
+}

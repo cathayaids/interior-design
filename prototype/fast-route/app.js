@@ -4,14 +4,18 @@ import { STYLES, SWIPE_ORDER, REASONS, emptyScores, applySwipe, undoSwipe, pickS
 import { designEstimate, resolvePing } from './lib/estimate.js';
 import { STATES, CERTAINTY, CHECKED, LAWS, lawUrl, ruleFindings, regSummary } from './lib/rules.js';
 import { AGES, parseHome } from './lib/intake.js';
-import { drawingSet } from './lib/drawings.js';
-import { roomSize, roomLayout } from './lib/layout.js';
+import { drawingSet, roomReferencePlan } from './lib/drawings.js';
+import { roomRegistry } from './lib/room-registry.js';
+import { canDropObject, movableObjects, roomSize, roomLayout } from './lib/layout.js';
 import { MASCOT, roomSVG } from './lib/art.js';
 import { PINS } from './lib/pins.js';
 import { contextScore, pingFromDims, tighten, aboutThisHome, missingForHome, fieldError } from './lib/context.js';
 import { GREETING, swipeReply, nextQuestion, designNotes, editReply, parseEdit } from './lib/voice.js';
 import { summaryText } from './lib/summary.js';
 import { PLAN_ERRORS } from './lib/plan.js';
+import { curationRequest, moveCuration, readCuration } from './lib/curation.js';
+import { catalogPlacement, isCatalogProduct } from './lib/furniture-catalog.js';
+import { curationPanel, curationSummary } from './lib/curation-panel.js';
 import { readPlan } from './lib/plan-client.js';
 import { templateRooms, KINDS as ROOM_KINDS, kindOf, roomPing, homeTitle, planSVG, homeEstimate } from './lib/home.js';
 import { KEY, serialize, restore, toShare, fromShare } from './lib/persist.js';
@@ -36,6 +40,14 @@ const EDITS = [
   ['牆換暖白', (l) => ({ ...l, wall: '#f3ece0', wallType: undefined, wallTex: 'plastered_wall' })],
   ['地毯拿掉', (l) => ({ ...l, rug: null })],
   ['地板換深色', (l) => ({ ...l, floor: '#6b4a32', floorType: 'wood', floorTex: 'wood_floor' })],
+  ['低背模組沙發', (l) => ({ ...l, modularSofa: true })],
+  ['低矮實木茶几', (l) => ({ ...l, tableModel: null, tableType: 'low-wood' })],
+  ['白色橢圓茶几', (l) => ({ ...l, tableModel: null, tableType: 'oval-white' })],
+  ['木框休閒椅', (l) => ({ ...l, chairVariant: 'wood' })],
+  ['布面休閒椅', (l) => ({ ...l, chairVariant: 'upholstered' })],
+];
+const FURNITURE = [
+  ['sofa', '沙發'], ['table', '茶几'], ['chair', '單椅'],
 ];
 const VIEW_NAMES = { A: '斜角', B: '正面', C: '側面' };
 // 紅筆只給「需辦理」；其餘狀態用墨線與鉛筆色
@@ -47,7 +59,7 @@ const fresh = () => ({
   cond: { space: '客廳', style: null, ping: '', len: '', wid: '', height: '', age: '新成屋', ageSet: false, floors: '', partition: '', unitFloor: '', sprinkler: '', housing: '', noFurniture: false },
   docs: [], docError: '', said: '', heard: null, history: [], reasons: [],
   versions: [], v: 0, view: 'A', generated: false, unlocked: false, regsOpen: false, started: false, note: '',
-  home: null, room: null, tab: 'room', costTab: 'room', editing: null,   // 整戶：home = { rooms }；room = 目前在看的房間 formOpen: false, docsOpen: false, whyOpen: false, regsMore: false,
+  catalogChoices: {}, objectPositions: {}, home: null, room: null, tab: 'room', costTab: 'room', editing: null,   // 整戶：home = { rooms }；room = 目前在看的房間 formOpen: false, docsOpen: false, whyOpen: false, regsMore: false,
   bad: {},   // 填錯的欄位：{ 欄位: { value, msg } }，不存檔
 });
 // 進度存在這台瀏覽器：重整頁面不會從頭來（上傳的檔案除外）
@@ -75,10 +87,208 @@ const cta = (label, onclick, cls = '', attrs = {}) => h('button', { class: 'cta 
 const dock = (...nodes) => $('#actions').append(...nodes.filter(Boolean));
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+// Preview rollout is opt-in. Saved recommendations belong to this room and style.
+const showCuration = new URLSearchParams(location.search).get('space-selection') === '1';
+const curationContext = () => {
+  if (!showCuration || S.home || S.cond.space !== '客廳') return null;
+  const { w, d, h, roomRef } = roomSize(S.cond, resolvePing(S.cond));
+  return { w, d, h, ...(roomRef ? { roomRef } : {}), style: S.cond.style, reasons: [...S.reasons] };
+};
+const savedCuration = context => {
+  const saved = S.curation?.result;
+  if (!context || !saved) return null;
+  if (!saved.styleSet) return S.curation.context === JSON.stringify(context) ? saved : null;
+  const request = curationRequest({ ...context, budgetTwd: saved.furnitureQuote.budgetTwd, wall: '自然搭配' });
+  return readCuration(saved, request);
+};
+const adoptedSet = () => {
+  const selection = savedCuration(curationContext());
+  return selection?.styleSet ? selection : null;
+};
+const catalogRoomId = () => S.room ?? 'single';
+const sizeKey = ({ w, d, h, roomRef }) => JSON.stringify(roomRef ? [w, d, h, roomRef] : [w, d, h]);
+const positionsKey = size => JSON.stringify(size.roomRef ? [S.cond.space, size.w, size.d, size.h, size.roomRef] : [S.cond.space, size.w, size.d, size.h]);
+const roomPositions = (size, id = catalogRoomId()) => {
+  const record = S.objectPositions[id];
+  return record?.context === positionsKey(size) ? record.positions : undefined;
+};
+const roomCatalogRows = (size, id = catalogRoomId()) => {
+  const saved = S.catalogChoices[id];
+  return saved?.sizeKey === sizeKey(size) ? saved.rows : [];
+};
+const priceLabel = price => `NT$ ${price.toLocaleString('zh-TW')}`;
+const catalogRequest = (size, budgetTwd = 1_000_000) =>
+  curationRequest({ ...size, style: S.cond.style, budgetTwd, wall: '自然搭配' });
+const otherFurniture = (layout, key) =>
+  [...movableObjects(layout)].filter(([id]) => id !== key && id !== 'rug').map(([, object]) => object.item);
+function roomCatalogItems(size, id = catalogRoomId()) {
+  const items = [];
+  const request = catalogRequest(size);
+  for (const { slotId, product } of roomCatalogRows(size, id)) {
+    const dragPositions = roomPositions(size, id);
+    const { layout } = roomLayout({ ...size, curatedItems: items, dragPositions });
+    const others = FURNITURE.filter(([key]) => key !== slotId).map(([key]) => layout[key]).filter(Boolean);
+    const item = catalogPlacement(product, slotId, layout[slotId], others, request);
+    if (item) items.push({ ...item, individual: true });
+  }
+  return items;
+}
+const appliedRoom = () => {
+  const size = roomSize(S.cond, resolvePing(S.cond));
+  const suite = adoptedSet();
+  const picks = showCuration && S.cond.space === '客廳' && !suite ? roomCatalogItems(size) : [];
+  const saved = roomPositions(size);
+  const dragPositions = saved && suite
+    ? Object.fromEntries(Object.entries(saved).filter(([key]) => !suite.furnitureQuote.items.some(item => item.slotId === key)))
+    : saved;
+  return { ...S.cond, dragPositions, curatedItems: suite?.furnitureQuote.items ?? (picks.length ? picks : undefined) };
+};
+const sceneSize = ping => {
+  const { space, curatedItems, dragPositions } = appliedRoom();
+  return { ...roomSize(S.cond, ping), space,
+    ...(curatedItems ? { curatedItems } : {}), ...(dragPositions ? { dragPositions } : {}) };
+};
+
+const catalogLoads = new Map();
+function loadCatalog(slotId) {
+  if (!catalogLoads.has(slotId)) {
+    const response = fetch('/api/curate-space', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'list-furniture', slotId }), signal: AbortSignal.timeout(10000),
+    }).then(async result => {
+      if (!result.ok) throw new Error('Catalog unavailable');
+      const { products } = await result.json();
+      if (!Array.isArray(products) || !products.every(isCatalogProduct)) throw new Error('Invalid catalog');
+      return products;
+    }).catch(error => {
+      catalogLoads.delete(slotId);
+      throw error;
+    });
+    catalogLoads.set(slotId, response);
+  }
+  return catalogLoads.get(slotId);
+}
+
+const appliedLook = (base) => {
+  const wall = adoptedSet()?.wallMaterial?.tags;
+  if (wall?.includes('暖白')) return { ...base, wall: '#efe9dd', wallTex: 'plastered_wall' };
+  if (wall?.includes('灰色')) return { ...base, wall: '#a8a39b', wallTex: 'plastered_wall' };
+  return base;
+};
+const renderCuration = () => {
+  const input = curationContext();
+  if (!input) return null;
+  const context = JSON.stringify(input);
+  return curationPanel({ h, input, saved: savedCuration(input),
+    onSave: result => { S.curation = { context, result }; render(); },
+    onRemove: () => { S.curation = null; render(); },
+  });
+};
+
 /* ================= 舞台：房間一直在場 =================
    同一個 canvas 從開場到最後一步都不卸載；屋主做的事（選空間、滑卡、填尺寸、改設計）只更新它。
    右下角是常駐的預估金額，左下角是房間的尺寸線。 */
 const sceneEl = $('#scene');
+const catalogPopover = $('#catalog-popover');
+let furniturePress;
+function openFurniture(key, side = 'left') {
+  if (!document.getElementById(`furniture-${key}`)) return;
+  S.furnitureSlot = key;
+  catalogPopover.dataset.side = side;
+  S.catalogFeedback = '';
+  S.catalogFocus = null;
+  render();
+  $('#catalog-close')?.focus({ preventScroll: true });
+}
+function closeFurniture() {
+  const key = S.furnitureSlot;
+  S.furnitureSlot = null;
+  S.catalogFeedback = '';
+  S.catalogFocus = null;
+  render();
+  document.getElementById(`furniture-${key}`)?.focus({ preventScroll: true });
+}
+catalogPopover.addEventListener('keydown', event => {
+  if (event.key === 'Escape') { event.preventDefault(); closeFurniture(); }
+});
+function catalogThumbnail(productId) {
+  const match = /^mock-(sofa|table|chair)-0([1-8])$/.exec(productId);
+  if (!match) return h('span', { class: 'catalog-thumb catalog-missing' }, '暫無圖片');
+  const category = { sofa: 0, table: 1, chair: 2 }[match[1]];
+  const index = Number(match[2]) - 1;
+  const row = category * 2 + Math.floor(index / 4);
+  const edges = [58, 270, 528, 790, 1045, 1310, 1536];
+  const tileHeight = edges[row + 1] - edges[row];
+  return h('span', { class: 'catalog-thumb', 'aria-hidden': 'true',
+    style: `--tile-x:${index % 4 * 100 / 3}%;--tile-y:${edges[row] / (1536 - tileHeight) * 100}%;--atlas-h:${153600 / tileHeight}%`,
+  });
+}
+function cancelFurniturePress() {
+  furniturePress = null;
+  live?.finishDrag?.();
+}
+function commitFurnitureDrop(key, position, size) {
+  const geometry = roomLayout(size);
+  const object = movableObjects(geometry.layout).get(key);
+  if (!position || !object || !canDropObject(geometry, key, position)) return null;
+  const suite = adoptedSet();
+  if (suite?.furnitureQuote.items.some(item => item.slotId === key)) {
+    const moved = moveCuration(suite, { ...size, style: S.cond.style }, key,
+      position.x - object.item.x, position.z - object.item.z);
+    if (!moved) return null;
+    S.curation = { ...S.curation, result: { ...moved, customized: true } };
+  } else {
+    S.objectPositions[catalogRoomId()] = { context: positionsKey(size),
+      positions: { ...roomPositions(size), [key]: position } };
+  }
+  return object.label;
+}
+sceneEl.addEventListener('pointerdown', event => {
+  if (event.target.tagName !== 'CANVAS' || !event.isPrimary || event.button !== 0 || S.step !== 3) return;
+  const key = event.pointerType === 'mouse' ? live?.beginDrag?.(event.clientX, event.clientY) : null;
+  furniturePress = { id: event.pointerId, x: event.clientX, y: event.clientY, key, moved: false, room: stageRoom() };
+  if (!key) return;
+  event.target.setPointerCapture(event.pointerId);
+  event.preventDefault();
+  event.stopPropagation();
+}, true);
+sceneEl.addEventListener('pointermove', event => {
+  const start = furniturePress;
+  if (start?.id !== event.pointerId) return;
+  if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) start.moved = true;
+  if (start.key && start.moved) live?.previewDrag?.(event.clientX, event.clientY);
+});
+sceneEl.addEventListener('pointercancel', cancelFurniturePress);
+sceneEl.addEventListener('lostpointercapture', event => {
+  if (furniturePress?.id === event.pointerId) cancelFurniturePress();
+});
+sceneEl.addEventListener('pointerup', event => {
+  const start = furniturePress;
+  if (start?.id !== event.pointerId) return;
+  furniturePress = null;
+  const moved = start.moved || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6;
+  if (start.key && moved && sameStageRoom(start.room, stageRoom())) {
+    const point = live?.previewDrag?.(event.clientX, event.clientY);
+    const label = commitFurnitureDrop(start.key, point, stageNow().size);
+    live?.finishDrag?.(Boolean(label));
+    if (label) render();
+    const status = $('#scene-status');
+    const message = label ? `已移動${label}。` : '無法放在這裡，物件已回到原位。';
+    status.textContent = message;
+    clearTimeout(dropNotice);
+    dropNotice = setTimeout(() => { if (status.textContent === message) status.textContent = ''; }, 2200);
+    return;
+  }
+  live?.finishDrag?.();
+  if (moved || !$('#furniture-picker')) return;
+  const key = start.key ?? live?.pickFurniture(event.clientX, event.clientY);
+  if (key) {
+    const { left, width } = sceneEl.getBoundingClientRect();
+    openFurniture(key, event.clientX < left + width / 2 ? 'right' : 'left');
+  }
+});
+let dropNotice;
+
 let stageLoading = false, costsOpen = true;
 let stageKey = '', stageFailed = false, shownPrice = null, rollTimer = 0;
 let liveRoom = null, zoomRecovery = null;
@@ -95,7 +305,7 @@ const keepEdits = () => { const r = curRoom(); if (r && S.versions.length) r.edi
 function enterRoom(id) {
   const r = S.home.rooms.find((x) => x.id === id);
   if (!r) return;
-  keepEdits(); S.room = id; S.tab = 'room'; S.note = '';
+  keepEdits(); S.furnitureSlot = null; S.catalogFeedback = ''; S.catalogFocus = null; S.room = id; S.tab = 'room'; S.note = '';
   const kind = kindOf(r.name);
   if (kind) Object.assign(S.cond, { space: kind, len: r.len, wid: r.wid, ping: String(roomPing(r) ?? '') });
   if (S.cond.style) { S.cond.style = styleOf(r); S.versions = [{ look: lookWith(r.edits, S.cond.style), edits: [...(r.edits ?? [])] }]; S.v = 0; }
@@ -108,7 +318,7 @@ const stageLook = () => (S.cond.style && S.versions.length ? look() : STYLES[pic
 function syncStage() {
   const room = stageRoom();
   if (zoomRecovery && !sameStageRoom(zoomRecovery.room, room)) zoomRecovery = null;
-  const c = S.cond, cur = stageLook(), est = tighten(designEstimate(c, cur), knowledge().score), size = { ...roomSize(c, est.ping), space: c.space };
+  const c = S.cond, cur = appliedLook(stageLook()), est = estimateNow(cur), size = sceneSize(est.ping);
   // 整戶時，舞台在「看整個家」的畫面改放示意平面圖；3D 留在底下不卸載
   const introMode = !S.started;
   const planMode = introMode || (multi() && (S.step !== 3 || S.tab === 'all'));
@@ -148,7 +358,7 @@ function syncStage() {
   const key = JSON.stringify([cur, size]);
   if (key === stageKey) return;
   stageKey = key;
-  if (stageFailed) return flatStage(cur);
+  if (stageFailed) return flatStage({ look: cur, size });
   if (live) return live.update(cur, size);
   mountStage();
 }
@@ -158,7 +368,8 @@ function updateSceneControls() {
   $('#views').hidden = $('#zoom').hidden = S.step !== 3 || planMode || !live;
   $('#retry3d').hidden = planMode || !stageFailed;
   $('#scene-status').hidden = planMode;
-  $('#hint').hidden = planMode || (S.step === 3 && !!live);
+  $('#hint').hidden = planMode;
+  if (live) $('#hint').textContent = S.step === 3 ? '拖曳家具移動，拖曳空白處旋轉' : '拖曳旋轉';
 }
 
 function showStageFallback() {
@@ -171,7 +382,7 @@ function showStageFallback() {
   liveRoom = null;
   delete sceneEl.dataset.ready;
   stageFailed = true;
-  flatStage(stageLook());
+  flatStage(stageNow());
   $('#scene-status').textContent = '3D 無法顯示，目前使用 2D 示意圖。';
   updateSceneControls();
   if (restoreFocus && !$('#retry3d').hidden) $('#retry3d').focus({ preventScroll: true });
@@ -221,11 +432,14 @@ function updateZoom(delta = 0) {
 $('#retry3d').addEventListener('click', mountStage);
 $('#zoomout').addEventListener('click', () => updateZoom(-1));
 $('#zoomin').addEventListener('click', () => updateZoom(1));
-const stageNow = () => { const cur = stageLook(), est = tighten(designEstimate(S.cond, cur), knowledge().score); return { look: cur, size: { ...roomSize(S.cond, est.ping), space: S.cond.space } }; };
+const stageNow = () => { const cur = appliedLook(stageLook()), est = estimateNow(cur); return { look: cur, size: sceneSize(est.ping) }; };
 // 這台裝置或瀏覽器開不了 3D：同一個位置改放 2D 示意圖，收起沒有作用的視角與拖曳提示
-function flatStage(cur) {
+function flatStage({ look, size }) {
   sceneEl.querySelector('svg')?.remove(); $('#poster').hidden = true;
-  sceneEl.append(fromHTML(roomSVG(cur, { label: '2D 示意圖' })));
+  const plan = size.curatedItems || size.dragPositions || size.roomRef
+    ? roomReferencePlan(size, look, false, true)
+    : roomSVG(look, { label: '2D 示意圖' });
+  sceneEl.append(fromHTML(plan));
   sceneEl.classList.add('flat'); sceneEl.setAttribute('aria-label', '2D 示意圖');
   $('#hint').textContent = '2D 示意圖（這台裝置無法顯示 3D）';
 }
@@ -257,6 +471,7 @@ function cancelPlanSelection() {
 function go(step) {
   cancelPlanSelection();
   S.note = '';
+  if (step !== 3) S.furnitureSlot = null;
   S.step = step; S.reached = Math.max(S.reached, step);
   render();
   window.scrollTo({ top: 0 }); app.scrollTop = 0;
@@ -297,6 +512,8 @@ function render() {
   pending = false;
   costsOpen = app.querySelector('#cost-details')?.open ?? costsOpen;
   app.replaceChildren(); $('#actions').replaceChildren();
+  catalogPopover.hidden = true;
+  catalogPopover.replaceChildren();
   $('#shareslot').replaceChildren(...(S.step >= 3 && !multi() ? [shareBtn()] : []));
   app.dataset.step = S.step;
   SCREENS[S.step]();
@@ -327,7 +544,11 @@ const setStyle = (key) => { S.cond.style = key; const edits = multi() ? [...(cur
 const look = () => S.versions[S.v].look;
 // 估價：依設計逐項估，再依掌握度收窄區間
 const knowledge = () => contextScore(S.cond, summarize(S.docs));
-const estimateNow = () => tighten(designEstimate(S.cond, look()), knowledge().score);
+const estimateNow = (current = look()) => {
+  const set = adoptedSet();
+  const cond = set ? { ...S.cond, styleSetName: set.styleSet.name, styleSetPrice: set.furnitureQuote.totalTwd } : S.cond;
+  return tighten(designEstimate(cond, current), knowledge().score);
+};
 // 分享：把目前的風格、修改與條件編進網址，對方打開就看到同一個結果（不含上傳的檔案與解鎖）
 const shareBtn = () => {
   const btn = h('button', { class: 'ghostbtn out', id: 'share', onclick: async () => {
@@ -453,7 +674,7 @@ function roomsScreen() {
         Object.assign(r, { name: name.value.trim(), len: len.value.trim(), wid: wid.value.trim() }); delete r.unsure; S.editing = null; render();
       };
       li.append(h('div', { class: 'edit' }, name, len, h('span', { class: 'note' }, '×'), wid, h('span', { class: 'note' }, '公尺'),
-        h('button', { class: 'mini', onclick: done }, '完成'), h('button', { class: 'mini', onclick: () => { S.home.rooms = rooms.filter((x) => x !== r); S.editing = null; render(); } }, '刪除'), err));
+        h('button', { class: 'mini', onclick: done }, '完成'), h('button', { class: 'mini', onclick: () => { S.home.rooms = rooms.filter((x) => x !== r); delete S.objectPositions[r.id]; S.editing = null; render(); } }, '刪除'), err));
     }
     return li;
   };
@@ -731,7 +952,7 @@ SCREENS[3] = () => {
   const done = S.versions[S.v].edits ?? [];
   const editLabel = (i) => EDITS[i][0].replace('沙發', { 臥室: '床頭', 餐廳: '餐椅', 書房: '工作椅' }[c.space] ?? '沙發');
   // 廚房與衛浴沒有沙發和地毯，那兩項就不出現
-  const editable = (i) => !(['廚房', '衛浴'].includes(c.space) && (i === 0 || i === 2));
+  const editable = (i) => i < 4 && !(['廚房', '衛浴'].includes(c.space) && (i === 0 || i === 2));
   const actions = (fs) => fs.filter((f) => f.law && f.state === 'action').map((f) => f.title);
   const edit = (i) => {
     const on = !done.includes(i), edits = on ? [...done, i] : done.filter((x) => x !== i);
@@ -744,7 +965,7 @@ SCREENS[3] = () => {
   // 用說的改：聽得懂的就是上面那幾個修改和六種風格；聽不懂就照實說
   const told = (text) => {
     if (!text.trim()) return;
-    const got = parseEdit(text, EDITS.map((_, i) => editLabel(i)));
+    const got = parseEdit(text, EDITS.slice(0, 4).map((_, i) => editLabel(i)));
     const todo = got.edits.filter((e) => done.includes(e.edit) !== e.on), said = [];
     if (got.style && got.style !== c.style) { setStyle(got.style); said.push(`好，換成${STYLES[got.style].name}。`); }
     else if (todo.length) {
@@ -759,7 +980,96 @@ SCREENS[3] = () => {
   };
   const tell = h('input', { type: 'text', id: 'tell', class: 'tell', placeholder: editable(2) ? '或直接說：我不要地毯' : '或直接說：牆換成暖白', 'aria-label': '用說的改設計', enterkeyhint: 'send',
     onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) told(e.target.value); } });
-  const notes = designNotes(c, current, roomLayout({ ...size, space: c.space }), S.reasons);
+  const adopted = adoptedSet();
+  const applied = appliedRoom().curatedItems ?? [];
+  const layout = roomLayout(sceneSize(est.ping)).layout;
+  const furniture = showCuration && c.space === '客廳'
+    ? FURNITURE.filter(([key]) => layout[key]) : [];
+  const picked = furniture.find(([key]) => key === S.furnitureSlot);
+  const feedback = h('p', { class: 'note', id: 'furniture-feedback', role: 'status' }, S.catalogFeedback ?? '');
+  const options = picked ? h('div', { id: 'furniture-options', class: 'catalog-content', role: 'group',
+    'aria-label': `挑選${picked[1]}` }, h('p', { role: 'status' }, '正在查詢單品庫…')) : null;
+  if (picked) {
+    const [key, label] = picked;
+    catalogPopover.append(
+      h('div', { class: 'catalog-top' }, h('h2', { id: 'catalog-title' }, `更換${label}`),
+        h('button', { id: 'catalog-close', type: 'button', onclick: closeFurniture }, '關閉')),
+      h('p', { class: 'note catalog-caption' }, '商品圖片為 AI 示意，3D 為尺寸與造型示意。'),
+      feedback, options);
+    catalogPopover.hidden = false;
+    const selected = applied.find(row => row.slotId === key);
+    const budget = adopted?.furnitureQuote.budgetTwd;
+    const remaining = budget == null ? undefined : budget - adopted.furnitureQuote.totalTwd + (selected?.subtotalTwd ?? 0);
+    const request = catalogRequest(size, budget);
+    const rowFor = product => catalogPlacement(product, key, layout[key], otherFurniture(layout, key), request);
+    const changeFurniture = (product, row) => {
+      if (selected?.productId === product.id) {
+        feedback.textContent = `${label}目前已選「${product.name}」。`;
+        return;
+      }
+      if (adopted) {
+        const items = adopted.furnitureQuote.items.map(item => item.slotId === key ? row : item);
+        const totalTwd = items.reduce((sum, item) => sum + item.subtotalTwd, 0);
+        const replacement = readCuration({ ...adopted, customized: true,
+          furnitureQuote: { ...adopted.furnitureQuote, items, totalTwd },
+        }, request);
+        if (!replacement) {
+          feedback.textContent = '這件商品不符合擺位或套組預算。';
+          return;
+        }
+        S.curation = { ...S.curation, result: replacement };
+      } else {
+        S.catalogChoices[catalogRoomId()] = { sizeKey: sizeKey(size),
+          rows: [...roomCatalogRows(size).filter(row => row.slotId !== key), { slotId: key, product }],
+        };
+      }
+      S.catalogFocus = `catalog-${product.id}`;
+      S.catalogFeedback = `已換成「${product.name}」。`;
+      render();
+    };
+    loadCatalog(key).then(products => {
+      if (!options.isConnected) return;
+      const available = products.map(product => ({ product, row: rowFor(product) }))
+        .filter(({ product, row }) => row && (remaining == null || product.priceTwd <= remaining));
+      options.replaceChildren(...[
+        h('p', {}, h('b', {}, `${label}目前款式`), `　${selected?.name ?? '原本款式'}`),
+        available.length ? h('ul', { class: 'catalog-options' }, ...available.map(({ product, row }) => {
+          const { width, depth, height } = product.dimensionsMm;
+          return h('li', {}, h('button', { class: 'chip catalog-item', type: 'button',
+            id: `catalog-${product.id}`, 'aria-pressed': String(product.id === selected?.productId),
+            onclick: () => changeFurniture(product, row) },
+          catalogThumbnail(product.id), h('strong', {}, product.name), h('small', {}, `${product.variant}・${width / 10} × ${depth / 10} × ${height / 10} cm`),
+          h('small', {}, `${priceLabel(product.priceTwd)} 測試價`)));
+        })) : h('p', { class: 'note' }, budget == null
+          ? '單品庫目前沒有適合這個擺位的商品。' : '單品庫目前沒有符合擺位和套組預算的商品。'),
+        !adopted && selected ? h('button', { class: 'chip', type: 'button', onclick: () => {
+          S.catalogChoices[catalogRoomId()] = { sizeKey: sizeKey(size),
+            rows: roomCatalogRows(size).filter(row => row.slotId !== key) };
+          S.catalogFeedback = `已還原${label}。`;
+          render();
+        } }, '還原原本款式') : null,
+      ].filter(Boolean));
+      if (S.catalogFocus) {
+        const current = document.getElementById(S.catalogFocus);
+        current?.focus({ preventScroll: true });
+        current?.scrollIntoView({ block: 'nearest' });
+        S.catalogFocus = null;
+      }
+    }).catch(() => {
+      if (options.isConnected) options.replaceChildren(h('p', { role: 'status' }, '暫時無法載入單品庫。'),
+        h('button', { class: 'chip', type: 'button', onclick: render }, '重新載入'));
+    });
+  }
+  const furniturePicker = furniture.length ? h('section', { class: 'tweak', id: 'furniture-picker',
+    'aria-labelledby': 'furniture-heading' }, h('b', { id: 'furniture-heading' }, '更換單品'),
+    h('p', { class: 'note' }, '點房間裡的家具，或在這裡選擇。3D 以商品尺寸外框示意。'),
+    h('div', { class: 'chips', role: 'group', 'aria-label': '選家具' }, ...furniture.map(([key, label]) =>
+      h('button', { class: 'chip', id: `furniture-${key}`, type: 'button',
+        'aria-expanded': String(key === S.furnitureSlot), 'aria-controls': 'catalog-popover',
+        onclick: () => openFurniture(key),
+      }, label)))) : null;
+  const notes = size.roomRef ? ['試擺與拖放使用房間 GLB 附帶的地板輪廓、柱位和門扇避讓區。']
+    : designNotes(c, current, roomLayout(sceneSize(est.ping)), S.reasons);
   app.append(
     h('div', { class: 'panel' },
       h('div', { class: 'shead' }, backBtn(2), h('h1', {}, `${roomLabel()}・${STYLES[c.style].name}`)),
@@ -774,12 +1084,26 @@ SCREENS[3] = () => {
             setStyle(k); S.note = `好，${all ? '整個家' : multi() ? `只有${roomLabel()}` : ''}換成${STYLES[k].name}。`; render();
           } },
           h('span', { 'aria-hidden': 'true' }, h('i', { style: `background:${STYLES[k].wall}` }), h('i', { style: `background:${STYLES[k].floor}` }), h('i', { style: `background:${STYLES[k].sofa}` })), STYLES[k].name)))),
+      showCuration && !S.home && c.space === '客廳'
+        ? h('label', { class: 'tweak' }, '房間格局',
+          h('select', { 'aria-label': '房間格局', onchange: event => {
+            if (event.target.value) c.roomRef = event.target.value;
+            else delete c.roomRef;
+            S.furnitureSlot = null;
+            S.note = '';
+            render();
+          } }, h('option', { value: '', selected: !size.roomRef }, '長寬高範本'),
+          ...Object.entries(roomRegistry).map(([key, record]) =>
+            h('option', { value:key, selected:key === size.roomRef }, record.layout.label))))
+        : null,
+      furniturePicker,
+      renderCuration(),
       h('div', { class: 'tweak' }, h('b', {}, '改細節'),
         h('div', { class: 'chips' }, ...EDITS.map((_, i) => (editable(i) ? h('button', { class: 'chip', 'aria-pressed': String(done.includes(i)), onclick: () => edit(i) }, editLabel(i)) : null))),
         S.v > 0 ? h('p', { class: 'note', id: 'edits' }, done.length ? `已改 ${done.length} 項，再按一次可取消。` : '已回到原本的設計。', ' ',
-          h('button', { class: 'link', id: 'undoedit', onclick: () => { S.versions = S.versions.slice(0, S.v); S.v -= 1; S.note = '好，復原了上一步。'; render(); } }, '↩ 復原上一步')) : null,
+          h('button', { class: 'link', id: 'undoedit', onclick: () => { S.versions = S.versions.slice(0, S.v); S.v -= 1; keepEdits(); S.note = '好，復原了上一步。'; render(); } }, '↩ 復原上一步')) : null,
         h('div', { class: 'tellrow' }, tell, h('button', { class: 'send', 'aria-label': '送出修改', onclick: () => told(tell.value) }, '→'))),
-      multi() ? null : h('p', { class: 'note', id: 'ctx' }, `這個房間：${size.w} × ${size.d} 公尺、高 ${size.h} 公尺（${est.ping} 坪${est.assumedPing ? '，預設' : ''}）。門窗、柱位待現場確認。`,
+      multi() ? null : h('p', { class: 'note', id: 'ctx' }, `這個房間：${size.w} × ${size.d} 公尺、高 ${size.h} 公尺（${est.ping} 坪${est.assumedPing ? '，預設' : ''}）。${size.roomRef ? '門窗及柱位來自驗收範例模型。' : '門窗、柱位待現場確認。'}`,
         size.clamped ? '這個尺寸放不下一張沙發或超過 60 公尺，3D 取了最接近的大小。' : '', ' ', h('button', { class: 'link', onclick: () => go(1) }, c.len && c.wid ? '修改尺寸' : '填你家的尺寸')),
       multi() ? null : h('p', { class: 'note', id: 'assume' }, `以 ${est.ping} 坪${est.assumedPing ? '（預設）' : ''}、${c.age}${c.ageSet ? '' : '（預設）'}估算。`,
         est.assumedPing || !c.ageSet ? '坪數和屋況會讓金額差很多，' : '', h('button', { class: 'link', onclick: () => go(1) }, est.assumedPing || !c.ageSet ? '填我家的' : '修改')),
@@ -815,14 +1139,18 @@ SCREENS[4] = () => {
       ...AGES.map((a) => h('button', { class: 'chip', 'aria-pressed': String(c.age === a), onclick: () => { c.age = a; c.ageSet = true; render(); } }, a))),
     h('label', { class: 'check', id: 'withfurniture' }, h('input', { type: 'checkbox', checked: !c.noFurniture, onchange: (e) => { c.noFurniture = !e.target.checked; renderSoon(); } }),
       c.noFurniture ? '把家具軟裝算進來（目前不含：沿用舊家具或自己買）' : '把家具軟裝算進來（沿用舊家具或自己買，可以取消）'),
-    costDetails(h('ul', { class: 'items' }, ...est.items.map((i) => h('li', {}, h('b', {}, i.name), h('span', { class: 'amt' }, `${i.low}–${i.high} 萬`),
+    costDetails(h('ul', { class: 'items' }, ...est.items.map((i) => h('li', {}, h('b', {}, i.name), h('span', { class: 'amt' }, i.low === i.high ? `${i.low} 萬` : `${i.low}–${i.high} 萬`),
       h('small', {}, i.basis), h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${(i.high / max) * 100}%` })))))),
     h('p', { class: 'note' }, '參考行情量級（尚未以實際單價表校正），中等建材、不動格局；不含家電與設計監工費。'));
 
-  const sheets = drawingSet(c, current, est, new Date().toISOString().slice(0, 10));
+  const selection = savedCuration(curationContext());
+  if (selection) money.append(h('h2', {}, selection.customized ? '已調整單品的風格套組' : '已儲存的空間選物'), curationSummary(h, selection));
+
+  const sheets = drawingSet(appliedRoom(), appliedLook(current), est, new Date().toISOString().slice(0, 10));
   const docs = summarize(S.docs);
   const findings = ruleFindings({ ...c, ping: est.ping }, current, docs);
-  const mine = aboutThisHome(c) || S.unlocked;   // 沒有手動填的長寬，畫的只是範例空間：不賣。已解鎖的不收回。
+  const registeredShell = roomSize(c, est.ping).roomRef;
+  const mine = !registeredShell && (aboutThisHome(c) || S.unlocked);   // 沒有手動填的長寬，畫的只是範例空間：不賣。已解鎖的不收回。
   const missing = missingForHome(c);
   const view = (s) => {
     $('#viewerBody').replaceChildren(fromHTML(s.svg));
@@ -830,7 +1158,7 @@ SCREENS[4] = () => {
     if (a.href.startsWith('blob:')) URL.revokeObjectURL(a.href);
     a.hidden = !S.unlocked;                     // 範例只能看，不提供下載
     if (S.unlocked) { a.href = URL.createObjectURL(new Blob([s.svg], { type: 'image/svg+xml' })); a.download = s.file; } else a.removeAttribute('href');
-    $('#viewerNote').textContent = mine ? '' : '這是範例空間（預設 8 坪）的 AI 初稿，不是你家的。';
+    $('#viewerNote').textContent = registeredShell ? '由房間 GLB 的格局資料繪製。' : mine ? '' : '這是範例空間（預設 8 坪）的 AI 初稿，不是你家的。';
     $('#viewerPrint').hidden = !S.unlocked;
     $('#viewerPrint').onclick = () => printSheet(s);
     $('#viewer').showModal();
@@ -851,14 +1179,14 @@ SCREENS[4] = () => {
     h('li', {}, h('b', {}, '2　專業團隊確認'), h('span', { class: 'pill tbd' }, '流程確認中'), h('p', {}, '由設計與施工團隊現場丈量、核對既有條件與法規。怎麼預約、由誰負責、費用與時程，還在確認，目前不包含在這個原型裡。')),
     h('li', {}, h('b', {}, '3　施工圖定稿'), h('span', { class: 'pill tbd' }, '標準確認中'), h('p', {}, '通過專業確認後才稱為可施工的圖。出圖標準還在確認。')));
   const drawings = h('div', { class: 'cardbox' + (mine && !S.unlocked ? ' locked' : ''), id: 'drawings' },
-    h('div', { class: 'unlockrow' }, h('h2', {}, multi() ? `${roomLabel()}的施工圖初稿${S.unlocked ? '（已解鎖）' : ''}` : !mine ? '施工圖初稿（範例）' : S.unlocked ? '你家尺寸的施工圖初稿（已解鎖）' : '你家尺寸的施工圖初稿'),
-      !mine ? h('span', { class: 'note' }, '6 張・點任一張放大看') : S.unlocked ? null : h('span', { class: 'note' }, '6 張・付費後清晰可放大、可下載')),
-    h('p', { class: 'note', id: 'docsnote' }, !mine ? `這是範例空間的圖，讓你先看會拿到什麼。要產生你家的，還缺：${missing.join('、')}。請手動補齊，或返回需求頁確認讀圖取得的資料。`
+    h('div', { class: 'unlockrow' }, h('h2', {}, registeredShell ? '格局配置圖（驗收範例）' : multi() ? `${roomLabel()}的施工圖初稿${S.unlocked ? '（已解鎖）' : ''}` : !mine ? '施工圖初稿（範例）' : S.unlocked ? '你家尺寸的施工圖初稿（已解鎖）' : '你家尺寸的施工圖初稿'),
+      !mine ? h('span', { class: 'note' }, `${sheets.length} 張・點擊放大`) : S.unlocked ? null : h('span', { class: 'note' }, '6 張・付費後清晰可放大、可下載')),
+    h('p', { class: 'note', id: 'docsnote' }, registeredShell ? '依房間模型的地板輪廓、門窗及柱位繪製，供家具配置驗收。' : !mine ? `這是範例空間的圖，讓你先看會拿到什麼。要產生你家的，還缺：${missing.join('、')}。請手動補齊，或返回需求頁確認讀圖取得的資料。`
       : `依你填的 ${c.len || '—'} × ${c.wid || '—'} 公尺配置。${docs.total ? `已附 ${docs.text}，留給專業團隊確認時參考。` : ''}`),
     h('div', { class: 'sheets' }, ...sheets.map((s) => h('button', { class: 'sheetbtn', 'aria-label': `${s.title}${!mine ? '（範例），點擊放大' : S.unlocked ? '，點擊放大' : '（未解鎖）'}`, onclick: () => open(s) },
       fromHTML(s.svg), h('span', { class: 'tag' }, !mine ? `${s.title}・範例` : s.title), mine && !S.unlocked ? h('span', { class: 'lock', 'aria-hidden': 'true' }, '🔒') : null))),
-    !mine ? h('button', { class: 'chip', id: 'makemine', onclick: () => go(1) }, `產生我家的初稿（還缺${missing.join('、')}）`) : null,
-    h('b', {}, '從初稿到可以施工'), stages);
+    !mine && !registeredShell ? h('button', { class: 'chip', id: 'makemine', onclick: () => go(1) }, `產生我家的初稿（還缺${missing.join('、')}）`) : null,
+    registeredShell ? null : h('b', {}, '從初稿到可以施工'), registeredShell ? null : stages);
   // 法規與施工條件評估：和 3D 頁同一份清單，這裡完整列出
   const regs = h('div', { class: 'cardbox', id: 'regs' },
     h('h2', {}, '法規與施工條件'),
@@ -886,7 +1214,7 @@ SCREENS[4] = () => {
       h('input', { type: 'checkbox', checked: true, 'aria-label': `做${x.name}`, onchange: () => { rooms.find((r) => r.id === x.id).on = false; renderSoon(); } }),
       h('b', {}, x.name), h('small', { class: 'note' }, x.ping ? `${x.ping} 坪` : ''), h('span', { class: 'amt' }, `${x.est.low}–${x.est.high} 萬`))),
       ...rooms.filter((r) => !r.on).map((r) => h('li', {}, h('input', { type: 'checkbox', checked: false, 'aria-label': `做${r.name}`, onchange: () => { r.on = true; renderSoon(); } }), h('b', { style: 'color:var(--muted)' }, r.name), h('span', { class: 'dim' }, '先不做'))));
-    const byItem = h('ul', { class: 'items', id: 'byitem' }, ...home.items.map((i) => h('li', {}, h('b', {}, i.name), h('span', { class: 'amt' }, `${i.low}–${i.high} 萬`))));
+    const byItem = h('ul', { class: 'items', id: 'byitem' }, ...home.items.map((i) => h('li', {}, h('b', {}, i.name), h('span', { class: 'amt' }, i.low === i.high ? `${i.low} 萬` : `${i.low}–${i.high} 萬`))));
     app.append(h('div', { class: 'shead' }, backBtn(3, '回到設計'), h('p', { class: 'note' }, '整個家照這個設計做，大約要花'),
       h('div', { class: 'total' }, h('h1', { class: 'big', id: 'total' }, `${home.low}–${home.high}`, h('small', {}, '萬')), h('span', { class: 'badge', id: 'estkind' }, '範例估算，非正式報價')),
       h('p', { class: 'note', id: 'assume4' }, `${homeTitle(rooms)}・${c.age}${c.ageSet ? '' : '（預設）'}。`)),
@@ -915,6 +1243,6 @@ if (shared) {
   shared.edits.forEach((i, n) => { cur = EDITS[i][1]({ ...cur }); S.versions.push({ look: cur, edits: shared.edits.slice(0, n + 1) }); });
   S.v = S.versions.length - 1;
   S.step = 3; S.reached = 4; S.swiped = 0; S.started = true;
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', location.pathname + location.search);
 }
 render();
