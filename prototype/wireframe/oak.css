@@ -2294,42 +2294,67 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .feng-orientation .compass-status:empty{display:none}
 .feng-orientation .compass-row label{flex-direction:row;align-items:center;gap:8px;white-space:nowrap}
 
-/* ===== Opening: describe, pick a look and attach a file on one screen (NE_Entry / NM01_Entry) =====
+/* ===== Opening (NE_Entry / NM01_Entry): pick a look, optionally add one sentence =====
    Everything under the subtitle starts on the title's left line. Voice is offered here only. */
 .entry-form {gap:10px}
 .entry-form>.idea-composer {width:100%}
 .entry-label {margin:4px 0 -4px;font-size:13px;font-weight:700;color:#62594e}
+.entry-form>.entry-styles {margin-top:4px}
 .entry-styles {width:100%}
 .entry-styles .entry-style {gap:0;overflow:hidden;border:1px solid #eeeae3;border-radius:16px;background:#fff;box-shadow:0 6px 20px #31261b15}
 .entry-styles .impression-thumb-frame {border-radius:0}
 /* The three looks differ in the sofa and the chair, so the card zooms in on them. */
-.entry-styles .impression-thumb {height:auto;aspect-ratio:2.5;transform:scale(2.3);transform-origin:72% 80%}
+.entry-styles .impression-thumb {height:auto;aspect-ratio:1.9;transform:scale(2.3);transform-origin:72% 80%}
 .entry-styles .impression-option-label {padding:8px 12px;font-size:14px;font-weight:600;line-height:1.3}
 .entry-styles .entry-style[aria-pressed=true] {border-color:var(--ink);box-shadow:0 0 0 1px var(--ink),0 6px 20px #31261b15}
 .entry-styles .entry-style[aria-pressed=true] .impression-thumb-frame {box-shadow:none}
-.entry-image-upload {display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;width:100%}
-.entry-image-upload .start-upload {min-height:54px;padding-inline:20px;border:1px solid #d9d2c6;border-radius:999px;background:#fff;color:var(--ink);font-size:15px;font-weight:600}
-.entry-image-upload .start-upload:hover {background:var(--paper)}
-.entry-image-upload .upload-filename {max-width:min(60vw,260px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-weight:600}
-.entry-image-upload .text-link {min-height:44px;padding:0;background:transparent;border-radius:0;font-size:13px}
-.entry-image-upload #entry-image-privacy {flex:1 1 280px}
 .entry-actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .entry-actions .entry-start {min-height:54px;padding-inline:28px;border-radius:999px;font-size:16px}
-.entry-actions .secondary {min-height:54px;border-radius:999px}
-.entry-form[data-upload-state="reading"] .start-upload {cursor:wait;opacity:.6}
-.entry-form[data-upload-state="reading"] .entry-start>svg {display:none}
-.entry-form :is(.entry-status,.upload-error) {margin:0;max-width:100%}
+.entry-form .entry-status {margin:0;max-width:100%;color:var(--red);font-weight:600}
 .entry-form .entry-status:empty {display:none}
 .focused-idea-copy .entry-styles {max-width:520px}
+.focused-idea-copy .entry-styles .impression-thumb {aspect-ratio:2.5}
+.focused-idea-copy>.button.primary {justify-self:start;align-self:start}
+.impression-look {display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;margin:0}
+
+/* ===== Step 2: what do you have for the real space? ===== */
 .opening-summary {display:grid;gap:4px;margin:0;padding:10px 14px;border-radius:14px;background:var(--paper);font-size:13px}
 .opening-summary>div {display:grid;grid-template-columns:3em minmax(0,1fr);gap:8px}
 .opening-summary dt {color:var(--muted)}
 .opening-summary dd {margin:0;overflow-wrap:anywhere}
+.space-info-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.space-info-tabs button {flex-direction:column;gap:2px;min-height:64px;padding:8px 12px;border-radius:12px;line-height:1.35;text-align:center}
+.space-info-tabs button strong {font-size:16px}
+.space-info-tabs button small {color:inherit;opacity:.8;font-weight:400}
+.space-upload {display:grid;grid-template-columns:repeat(2,max-content);justify-items:start;align-items:center;gap:8px}
+.space-upload :is(.start-upload,small,.upload-error) {grid-column:1/-1;min-width:0}
+.space-upload .start-upload {min-height:54px;padding-inline:20px;border-radius:12px;font-size:15px}
+.space-upload .upload-filename {overflow-wrap:anywhere;max-width:100%}
+.space-upload [role=status]:empty {display:none}
+.space-upload .upload-error {margin:0}
+.space-upload[data-upload-state="reading"] .start-upload {cursor:wait;opacity:.85}
+.space-upload[data-upload-state="reading"] .start-upload>svg {display:none}
+/* A button that reads as a text link (it changes this page instead of going to another). */
+.text-link.link-button {padding:0;border-radius:0;background:transparent}
+.space-ask-or {display:flex;align-items:center;gap:12px;color:var(--muted);font-size:13px}
+.space-pick {display:grid;gap:12px;min-width:0}
+.space-pick h2 {font-size:15px}
+.space-chips {display:flex;flex-wrap:wrap;gap:8px}
+.space-chip {min-height:44px;padding:0 14px;border:1px solid #d4cbc0;border-radius:22px;background:#fff;gap:8px}
+.space-chip small {color:inherit;opacity:.75;font-weight:400}
+.space-chip[aria-pressed=true] {border-color:var(--ink)}
+.space-custom {display:flex;gap:8px}
+.space-custom input {flex:1;min-width:0;min-height:44px;padding:6px 12px;border:1px solid #cec5b9;border-radius:12px;background:#fff;font:inherit;color:var(--ink)}
+.space-custom .secondary {min-height:44px}
+.rough-list {display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.rough-list li {display:grid;grid-template-columns:4.5em auto auto;align-items:center;justify-content:start;gap:6px 12px;padding:10px 12px;border:1px solid #e3dbcf;border-radius:12px;background:#fff}
+.rough-list li small {grid-column:1/-1}
+.rough-list .segmented {width:fit-content}
 @media(max-width:720px) {
   .entry-styles {gap:8px}
   .entry-styles .impression-option-label {padding:6px 8px;font-size:13px}
-  .entry-image-upload .start-upload {width:100%}
-  .entry-image-upload #entry-image-privacy {flex-basis:100%}
   .entry-actions .entry-start {flex:1 1 100%}
-  .entry-actions .secondary {flex:1 1 0}
+  .space-upload {grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  .space-upload .start-upload {width:100%}
+  .rough-list li {grid-template-columns:minmax(0,1fr)}
 }
