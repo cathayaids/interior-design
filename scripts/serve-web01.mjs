@@ -5,6 +5,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import curate from '../api/curate-space.js';
 import readPlan from '../api/read-plan.js';
+import { createModelApi } from './product-model-api.mjs';
 
 const app = resolve(import.meta.dirname, '..');
 const root = resolve(app, 'dist');
@@ -14,6 +15,8 @@ const passwordFile = process.env.TRIAL_PASSWORD_FILE;
 const local = process.env.LOCAL_SMOKE === '1';
 if (local && (process.env.OPENAI_API_KEY || process.env.OPENAI_KEY_FILE || process.env.ANTHROPIC_API_KEY)) throw new Error('Local smoke requires an unconfigured model');
 const routes = new Map([['/api/curate-space', [curate, 16384]], ['/api/read-plan', [readPlan, 16 * 1024 ** 2]]]);
+const port = Number(process.env.PORT ?? 18860);
+const modelApi = await createModelApi({ app, local, port });
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
   '.svg': 'image/svg+xml', '.glb': 'model/gltf-binary', '.woff2': 'font/woff2', '.pdf': 'application/pdf' };
@@ -89,8 +92,11 @@ const active = new Set();
 async function handle(req, res) {
   res.setHeader('x-content-type-options', 'nosniff');
   res.setHeader('referrer-policy', 'same-origin');
-  const path = new URL(req.url, 'http://localhost').pathname;
+  const url = new URL(req.url, 'http://localhost');
+  const path = url.pathname;
   if (path === '/healthz' && req.method === 'GET') return send(res, 200, { ok: true });
+  if (path.startsWith('/api/v1/products/')) return modelApi.lookup(req, res, path, identity);
+  if (path.startsWith('/api/v1/model-files/')) return modelApi.download(req, res, path, url);
   const subject = await identity(req);
   if (!subject && password) {
     res.setHeader('www-authenticate', 'Basic realm="Space Selection Trial", charset="UTF-8"');
@@ -146,4 +152,4 @@ createServer({ requestTimeout: 30000 }, (req, res) => {
     if (!res.headersSent) send(res, 500, { error: 'failed' });
     else res.destroy();
   });
-}).listen(Number(process.env.PORT ?? 18860), '127.0.0.1');
+}).listen(port, '127.0.0.1');
