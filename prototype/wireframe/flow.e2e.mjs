@@ -121,6 +121,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     if (!(await box.isVisible())) await button('用說的改').click();
     return box;
   };
+  // How a review plan sits in its dotted canvas: the drawn size against the stage and its padded area.
+  const planFit = () => main.locator('.workspace-grid>.plan-stage').evaluate(stage => {
+    const style = getComputedStyle(stage), box = stage.getBoundingClientRect();
+    const node = stage.querySelector('.project-plan-preview img, .plan-wrap');
+    const rect = node.getBoundingClientRect();
+    // An image is drawn with object-fit:contain, so its box is larger than the drawing.
+    const scale = node.naturalWidth ? Math.min(rect.width / node.naturalWidth, rect.height / node.naturalHeight) : 0;
+    const [width, height] = scale ? [node.naturalWidth * scale, node.naturalHeight * scale] : [rect.width, rect.height];
+    return {
+      canvas:width / box.width,
+      across:width / (box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)),
+      down:height / (box.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)),
+      inside:rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom,
+    };
+  });
 
   await step('01 入口', async () => {
     await page.goto(base);
@@ -435,6 +450,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await desk.press('ArrowRight');
     await desk.press('ArrowRight');
     assert.ok(Number(await desk.getAttribute('data-x')) - originalDesk > 0.09);
+  });
+
+  await step('單一空間的風水平面圖隨畫布縮放', async () => {
+    await main.locator('.check-links a').nth(1).click();
+    await title('逐項檢查與建議');
+    await main.getByRole('img', {name:'辦公室平面配置', exact:true}).waitFor();
+    const fit = await planFit();
+    assert.ok(fit.inside, '平面圖須留在畫布內');
+    assert.ok(Math.max(fit.across, fit.down) > .98, '平面圖須縮放到畫布可用範圍的寬或高，實際 ' + JSON.stringify(fit));
+    if (!mobile) assert.ok(fit.canvas >= .6, '桌機平面圖須至少佔畫布寬度 60%，實際 ' + fit.canvas.toFixed(2));
+    await link('回編輯').click();
   });
 
   await step('自建案的加值、空間清單和通知保留原案房間', async () => {
@@ -1047,6 +1073,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('加值 風水評估', async () => {
     await checkLink(1);
     await title('逐項檢查與建議');
+    const fit = await planFit();
+    assert.ok(fit.inside, '整戶平面圖須留在畫布內');
+    assert.ok(fit.canvas >= .6, '整戶平面圖須至少佔畫布寬度 60%，實際 ' + fit.canvas.toFixed(2));
     assert.equal(await main.getByText('是否需要申請', {exact:false}).count(), 0);
     await button('採納，回編輯套用：玄關加屏風櫃').click();
     assert.equal(await route(), 'edit');
@@ -2077,6 +2106,24 @@ for (const viewport of [{width:320,height:720}, {width:375,height:812}, {width:7
       }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       assert.ok(overflow <= 1, route + ' 有水平捲動 ' + overflow + 'px');
+    }
+    if (viewport.width === 1920) {
+      // Wide canvas: the whole-home plan grows past its 700px design size and its rooms stay clickable where drawn.
+      await page.goto(base + '#pricing?project=oak');
+      await page.getByRole('button', {name:'試玩進階', exact:true}).click();
+      await page.goto(base + '#feng?project=oak');
+      const plan = page.locator('.workspace-grid>.plan-stage .plan');
+      await plan.waitFor();
+      const [planBox, stageBox] = [await plan.boundingBox(), await page.locator('.workspace-grid>.plan-stage').boundingBox()];
+      assert.ok(planBox.width / stageBox.width >= .6, '1920 寬整戶平面圖只佔畫布 ' + Math.round(planBox.width / stageBox.width * 100) + '%');
+      assert.ok(planBox.y >= stageBox.y && planBox.y + planBox.height <= stageBox.y + stageBox.height, '整戶平面圖超出畫布');
+      const kitchen = await plan.getByRole('button', {name:/^廚房/}).boundingBox();
+      await page.mouse.click(kitchen.x + kitchen.width / 2, kitchen.y + kitchen.height / 2);
+      assert.equal(await plan.getByRole('button', {name:/^廚房/}).getAttribute('aria-pressed'), 'true');
+      const pin = await page.locator('.plan-float-pin').first().boundingBox();
+      const pinX = pin.x + pin.width / 2, pinY = pin.y + pin.height / 2;
+      assert.ok(pinX > kitchen.x && pinX < kitchen.x + kitchen.width && pinY > kitchen.y && pinY < kitchen.y + kitchen.height,
+        '「開門見灶」的編號須落在廚房內');
     }
     console.log(viewport.width + ' px：主要頁面沒有水平溢位 通過');
   } catch (error) {
