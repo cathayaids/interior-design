@@ -477,7 +477,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看完整設計方案').click();
     await link('看方案').click();
     await button('試玩進階').click();
-    await link('查看示意施工圖').click();
+    assert.equal(await link('查看示意施工圖').count(), 0, '試玩完成頁只留開始編輯這條路');
+    assert.equal(await main.locator('.feature-list a').count(), 0, '已開啟的項目是說明，不是第二組入口');
+    await link('開始編輯').click();
+    await main.getByRole('navigation', {name:'加值功能'}).getByRole('link', {name:/^施工圖 \d+ 張$/}).click();
     await main.getByLabel('換房間').selectOption({label:'辦公室'});
     await link(/消防與裝修法規/).click();
     await link('回這個家').click();
@@ -547,7 +550,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看完整設計方案').click();
     await link('看方案').click();
     await button('試玩進階').click();
-    await link('查看示意施工圖').click();
+    assert.equal(await link('查看示意施工圖').count(), 0, '試玩完成頁只留開始編輯這條路');
+    assert.equal(await main.locator('.feature-list a').count(), 0, '已開啟的項目是說明，不是第二組入口');
+    await link('開始編輯').click();
+    await main.getByRole('navigation', {name:'加值功能'}).getByRole('link', {name:/^施工圖 \d+ 張$/}).click();
     await title('主臥示意施工圖');
     const billedRoom = main.locator('.drawing-controls li').filter({hasText:'主臥初步報價'});
     assert.equal(await billedRoom.locator('strong').textContent(), expected);
@@ -1290,7 +1296,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const upload = main.getByLabel('上傳平面圖或現場照片');
     const uploadControl = main.locator('.space-upload .start-upload');
     await uploadControl.waitFor();
-    assert.ok((await uploadControl.boundingBox()).height >= 54);
+    assert.equal((await uploadControl.boundingBox()).height, 52, '上傳與其他主要動作同高');
     await snap('p0-entry');
     const photo = {name:'客廳.jpg', mimeType:'image/jpeg',
       buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))};
@@ -1563,6 +1569,137 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await main.getByRole('group', {name:'本案空間'}).getByRole('button').allTextContents(), ['＋ 加一個空間']);
     await button('上一步').click();
     await askTitle();
+  });
+
+  await step('全站按鈕與元件規格、免費與加值說明', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    const INK = 'rgb(31, 29, 26)', WHITE = 'rgb(255, 255, 255)', OFF = 'rgb(231, 227, 219)';
+    // One spec on every page: black primary, outlined secondary, flat grey only when disabled, black selection,
+    // no browser-native file control in sight, and a footer's actions on one line at one height.
+    const spec = async where => {
+      await page.mouse.move(0, 0);
+      const found = await main.evaluate(root => {
+        const shown = node => { const box = node.getBoundingClientRect(); return box.width > 0 && box.height > 0; };
+        const look = node => { const style = getComputedStyle(node), box = node.getBoundingClientRect(); return {
+          text:(node.getAttribute('aria-label') || node.textContent).trim().slice(0, 16), bg:style.backgroundColor, color:style.color,
+          border:style.borderTopColor, radius:style.borderTopLeftRadius, weight:style.fontWeight, height:Math.round(box.height), top:Math.round(box.top),
+          disabled:node.disabled === true || node.getAttribute('aria-disabled') === 'true'}; };
+        const compact = '.idea-composer, .reference-votes, .edit-form, .room-edit-tools, .space-custom, .focused-space-actions, .space-tabs';
+        const actions = [...root.querySelectorAll('.primary, .premium-action, .secondary, .start-upload')].filter(shown);
+        return {
+          primary:actions.filter(node => node.matches('.primary, .premium-action, .start-upload') && !node.closest(compact)).map(look),
+          secondary:actions.filter(node => node.matches('.secondary:not([aria-pressed="true"])') && !node.closest(compact)).map(look),
+          selected:[...root.querySelectorAll(':is(.seg-btn, .pill-btn, .space-chip, .space-tabs button, .view-modes button, .focus-modes button)[aria-pressed="true"]')].filter(shown).map(look),
+          nativeFiles:[...root.querySelectorAll('input[type=file]')].filter(node => shown(node) && getComputedStyle(node).opacity !== '0').length,
+          footers:[...root.querySelectorAll('.panel-footer, .focus-flow-footer, .unlock-actions')].filter(shown).map(footer =>
+            [...footer.querySelectorAll(':scope > .button, :scope > button, :scope > .unlock-actions > .button')].filter(shown).map(look)),
+        };
+      });
+      for (const item of found.primary) {
+        const want = item.disabled ? [OFF, '16px', '700'] : [INK, '16px', '700'];
+        assert.deepEqual([item.bg, item.radius, item.weight], want, where + ' 主要動作「' + item.text + '」');
+        assert.ok(item.height >= 52, where + ' 主要動作「' + item.text + '」高度 ' + item.height);
+      }
+      for (const item of found.secondary) {
+        const want = item.disabled ? [OFF, OFF, '16px'] : [WHITE, INK, '16px'];
+        assert.deepEqual([item.bg, item.border, item.radius], want, where + ' 次要動作「' + item.text + '」');
+        assert.ok(item.height >= 52, where + ' 次要動作「' + item.text + '」高度 ' + item.height);
+      }
+      for (const item of found.selected) assert.deepEqual([item.bg, item.color], [INK, WHITE], where + ' 選取中的「' + item.text + '」');
+      assert.equal(found.nativeFiles, 0, where + ' 不應露出瀏覽器原生選檔鈕');
+      for (const row of found.footers) {
+        const tops = new Set(row.map(item => item.top));
+        if (row.length > 1 && tops.size === 1) assert.equal(new Set(row.map(item => item.height)).size, 1, where + ' 頁腳按鈕須同高');
+      }
+      return found;
+    };
+    await page.goto(base);
+    await page.locator('#entry-title').waitFor();
+    await main.getByRole('textbox', {name:'描述想設計的空間'}).fill('客廳要安靜');
+    await pickLook();
+    await spec('首頁');
+    await begin();
+    await title('照你說的，先畫一版感覺', 12000);
+    await spec('風格草案');
+    await toSpaceStep();
+    await askTitle();
+    await button('有，平面圖、照片或尺寸').click();
+    await spec('空間資料');
+    await button('直接填尺寸').click();
+    await title('客廳有多大？');
+    await spec('尺寸確認');
+    // The left side draws the room as it stands and follows the fields.
+    const preview = main.getByRole('img', {name:'客廳目前的平面配置'});
+    const drawn = await preview.getAttribute('src');
+    await main.getByLabel('長（公尺）', {exact:true}).fill('6.4');
+    assert.notEqual(await preview.getAttribute('src'), drawn, '預覽須跟著尺寸更新');
+    await main.getByText('目前的空間配置・6.4 × 4.7 公尺', {exact:false}).waitFor();
+    await button('畫出空間配置').click();
+    await title('客廳的平面配置');
+    await spec('平面配置');
+    await link('看 3D').click();
+    await title('客廳・靜謐橡木', 12000);
+    await main.locator('.focus-scene-stage[data-ready] canvas').waitFor({timeout:30000});
+    await spec('成品');
+    // What is free is said next to the action.
+    if (mobile) await main.locator('.focus-result-actions .action-sub').getByText('免費試玩：改家具、出初稿').waitFor();
+    else await main.locator('.focus-header-action').getByText('免費：成品、平面、3D、示意報價').waitFor();
+    await main.getByText('免費・初步報價').waitFor();
+    await link('解鎖完整設計').first().click();
+    await title('喜歡的話，把它變成你的');
+    await main.getByText('免費就有：').waitFor();
+    await main.getByText('進階另外開啟：').waitFor();
+    const unlockSpec = await spec('解鎖說明');
+    assert.deepEqual([...new Set(unlockSpec.footers.flat().map(item => item.text))], ['先不要', '看方案']);
+    await link('看方案').click();
+    await title('選一個方案');
+    await spec('方案');
+    // Each card keeps its button on the same row, with the trial note right under it.
+    if (!mobile) {
+      const tops = await main.locator('.pricing-card > button').evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
+      assert.equal(new Set(tops).size, 1, '三張方案卡的按鈕須同一列：' + tops);
+    }
+    if (mobile) {
+      const tiers = main.getByRole('group', {name:'查看方案'}).getByRole('button', {pressed:true});
+      assert.deepEqual(await tiers.allTextContents(), ['進階']);
+      assert.equal(await tiers.evaluate(node => getComputedStyle(node).backgroundColor), INK, '選取中的方案分頁須是黑色');
+    }
+    const featured = main.locator('.pricing-card.featured');
+    assert.equal(await featured.locator('button + small').textContent(), '免費試玩，不建立訂閱');
+    await button('試玩進階').click();
+    await title('打開了。現在可以把它變成你的。');
+    const openedSpec = await spec('試玩完成');
+    assert.deepEqual(openedSpec.primary.map(item => item.text), ['開始編輯'], '試玩完成頁只有一個主要動作');
+    assert.equal(await main.locator('.feature-list a').count(), 0);
+    await link('開始編輯').click();
+    await title('編輯客廳');
+    await spec('編輯');
+    // The paid entries are fixed at the top of the edit panel under one label.
+    const paid = main.getByRole('navigation', {name:'加值功能'});
+    assert.deepEqual(await paid.getByRole('link').evaluateAll(nodes => nodes.map(node => node.querySelector('span').textContent)), ['法規', '風水', '施工圖']);
+    await paid.getByText('加值', {exact:true}).waitFor();
+    const paidBox = await paid.boundingBox(), field = await main.locator('.edit-form').boundingBox();
+    assert.ok(paidBox.y < field.y, '加值入口須在編輯欄位之前');
+    if (mobile) assert.ok(paidBox.y + paidBox.height <= viewport.height, '手機第一屏須看得到加值入口');
+    await paid.getByRole('link', {name:/^風水/}).click();
+    await title('逐項檢查與建議');
+    await spec('風水');
+    await link('回編輯').click();
+    await main.getByRole('navigation', {name:'加值功能'}).getByRole('link', {name:/^施工圖/}).click();
+    await title('客廳示意施工圖');
+    await spec('施工圖');
+    await link('交給團隊做出來').click();
+    const handover = await spec('交接');
+    const send = handover.primary.find(item => item.text.startsWith('送出交接包'));
+    assert.ok(send?.disabled, '未選團隊時送出是停用樣式');
+    // Sample homes say what they are.
+    await page.goto(base + '#browse');
+    await title(/先逛幾個家/);
+    assert.equal(await main.locator('.browse-card .sample-tag').count(), 5);
+    await main.locator('.browse-card').first().click();
+    await main.getByText('固定的八個空間，不是你的專案。').waitFor();
+    await link('用我的空間開始').waitFor();
+    await spec('範例成品');
   });
 
   await step('範例讀圖更換附件保留原房間手改', async () => {
