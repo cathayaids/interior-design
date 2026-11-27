@@ -2140,6 +2140,23 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await panelTab('物件');
     await main.locator('.room-items').getByRole('button', {name:'左牆', exact:true}).click();
     assert.equal(await main.locator('.swatch-grid [aria-pressed="true"]').innerText().then(t => t.split('\n')[0]), '清水模', '手動改過的牆被保留');
+    // AD-050：風格分頁只留整間操作（捲動 ≤ 2 屏）；逐項建議移到選中分頁，風格分頁用「逐項調整 →」跳過去
+    await panelTab('風格');
+    assert.equal(await main.locator('.panel-tab-body .alt-rows').count(), 0, '風格分頁沒有逐項建議');
+    assert.equal(await main.locator('.panel-tab-body .style-select').count(), 1, '換整個風格留在風格分頁');
+    if (!mobile) {
+      // How far down the panel the style tab ends; the history and links below it grow with every edit, so they do not count.
+      const depth = await main.locator('.focus-room-edit .focus-flow-content').evaluate(el => {
+        const end = el.querySelector('.panel-tab-body').getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
+        return end / el.clientHeight;
+      });
+      assert.ok(depth <= 1.7, '風格分頁在 1.7 屏內結束（舊版 1.81），現在是 ' + depth.toFixed(2) + ' 屏');
+    }
+    await main.getByRole('button', {name:'逐項調整 →', exact:true}).click();
+    assert.equal(await main.getByRole('tab', {name:'選中', exact:true}).getAttribute('aria-selected'), 'true', '「逐項調整 →」跳到選中分頁');
+    await main.locator('.alt-rows').waitFor();
+    await main.locator('.alt-rows li').filter({hasText:'牆面'}).getByRole('button').first().click();
+    await main.locator('.edit-message').filter({hasText:/牆換成/}).waitFor();
     // 物件庫拖進 3D（桌機）／點一下放到系統找的空位（手機）
     await panelTab('物件');
     await main.getByRole('group', {name:'物件分類'}).getByRole('button', {name:'椅子', exact:true}).click();
