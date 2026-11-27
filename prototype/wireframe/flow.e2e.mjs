@@ -5,6 +5,8 @@
 import { strict as assert } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { listFurniture } from '../../api/curate-space.js';
+import { fileURLToPath } from 'node:url';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
 const shots = process.env.WIREFRAME_SCREENSHOTS;
@@ -1448,8 +1450,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base + '#impression?project=' + project);
     await link('換風格或改描述').click();
     await title('換個風格，或改一下描述');
-    await button('墨綠').click();
-    await begin();
+    await main.getByRole('group', {name:'選一個喜歡的風格'}).locator('button[aria-pressed="false"]').first().click();
     await main.getByRole('alertdialog', {name:'換風格'}).waitFor();
     await button('保留我的修改').click();
     await page.goto(base + '#edit?project=' + project);
@@ -2196,8 +2197,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const paid = main.getByRole('navigation', {name:'加值功能'});
     assert.deepEqual(await paid.getByRole('link').evaluateAll(nodes => nodes.map(node => node.querySelector('span').textContent)), ['法規', '風水', '施工圖']);
     await paid.getByText('加值', {exact:true}).waitFor();
-    const paidBox = await paid.boundingBox(), field = await main.locator('.edit-form').boundingBox();
-    assert.ok(paidBox.y < field.y, '加值入口須在編輯欄位之前');
+    const paidBox = await paid.boundingBox(), panel = await main.locator('.panel-tab-body').boundingBox();
+    assert.ok(paidBox.y < panel.y, '加值入口須在編輯面板之前');
     if (mobile) assert.ok(paidBox.y + paidBox.height <= viewport.height, '手機第一屏須看得到加值入口');
     await paid.getByRole('link', {name:/^風水/}).click();
     await title('逐項檢查與建議');
@@ -2335,11 +2336,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('用商品資料庫換實體沙發：平面、3D、報價一致，擺不下會提示', async () => {
     await page.route('**/api/curate-space', async route => {
       const request = route.request().postDataJSON();
-      const response = await route.fetch();
-      const body = await response.json();
-      if (request.slotId === 'sofa') body.products.push({id:'mock-sofa-oversize',category:'sofa',name:'測試用超大沙發',variant:'合成尺寸',priceTwd:999999,
+      const products = listFurniture(fileURLToPath(new URL('../../catalog/asset-catalog.sqlite', import.meta.url)), request.slotId);
+      if (!products) return route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({error:'invalid-category'})});
+      if (request.slotId === 'sofa') products.push({id:'mock-sofa-oversize',category:'sofa',name:'測試用超大沙發',variant:'合成尺寸',priceTwd:999999,
         dimensionsMm:{width:12000,depth:1000,height:900}});
-      await route.fulfill({response,body:JSON.stringify(body)});
+      await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({products})});
     });
     await page.goto(base);
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');

@@ -700,7 +700,7 @@ function styleConfirm() {
     setStyle(style);
   });
   return el('div', {class:'style-confirm', role:'alertdialog', 'aria-label':'換風格'},
-    el('strong', {}, '換成「' + looks[draft.pendingStyle] + '」：你改過的家具與裝潢要保留嗎？'),
+    el('strong', {}, '換成「' + looks[draft.pendingStyle] + '」：目前的家具與裝潢要保留嗎？'),
     el('small', {}, '保留：位置、加減的東西、自備家具和你選的材質都留著，其他換成新風格。全部換：回到新風格的系統配置。'),
     actions(button('保留我的修改', finish(true), null, 'primary'), button('全部換成新風格', finish(false), null, 'secondary'),
       button('取消', refresh(() => { draft.pendingStyle = null; }), null, 'secondary')));
@@ -4071,7 +4071,14 @@ function focusedIdeaPage() {
       el('h1', {}, '換個風格，或改一下描述'),
       el('p', {}, '改好後重新畫一版給你看。'),
       el('p', {class:'entry-label'}, '風格'),
-      styleCards(() => draft.impressionStyle ?? (draft.seenSketch ? draft.style : null), style => { draft.impressionStyle = style; }),
+      styleCards(() => draft.seenSketch ? draft.style : (draft.impressionStyle ?? null), style => {
+        if (style == null) return;
+        draft.impressionStyle = style;
+        draft.pendingStyle = style !== draft.style && draft.seenSketch ? style : null;
+        if (draft.pendingStyle == null) setStyle(style);
+        render(false);
+      }),
+      styleConfirm(),
       ideaInput('描述想設計的空間', '例如：安靜的辦公室，靠窗放長桌。'),
       button(['先畫一版', IC.arrow()], () => go('sketching'), null, 'button primary')));
 }
@@ -5482,6 +5489,7 @@ const pages = {
             : actions(button('換一款：' + roomOptions[draft.room][changedRoom() ? 0 : 1], refresh(() => {
                 if (changedRoom()) draft.changedRooms.delete(draft.room);
                 else draft.changedRooms.add(draft.room);
+                draft.layoutVersion++;
               }), changedRoom())),
           el('b', {style:'font-size:13px'}, name + '・家具與材料示例'),
           el('div', {class:'spec-table'}, specRows.map(([n, qty, spec]) =>
