@@ -49,36 +49,6 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= viewport.height, '下一步須在第一屏');
   };
 
-  const snap = async name => {
-    if (shots) await page.screenshot({path:shots + '/' + name + '-' + width + '.png', fullPage:true});
-  };
-  const settle = async name => {
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    assert.ok(overflow <= 1, name + ' 有水平捲動 ' + overflow + 'px');
-    if (mobile) {
-      const small = await main.locator('button, a.button, a.addon-card, a.back-link').evaluateAll(nodes => nodes
-        .filter(node => node.getClientRects().length)
-        .map(node => ({text:node.textContent.trim().slice(0, 12), height:Math.round(node.getBoundingClientRect().height)}))
-        .filter(node => node.height < 44));
-      assert.equal(JSON.stringify(small), '[]', name + ' 有小於 44px 的觸控目標');
-    }
-    await snap(name);
-  };
-  const step = async (name, run) => {
-    try {
-      await run();
-      await settle(name);
-      console.log(width + ' px：' + name + ' 通過');
-    } catch (error) {
-      failures.push(width + ' px：' + name + '　' + error.message.split('\n').slice(0, 4).join(' | '));
-      if (shots) await page.screenshot({path:shots + '/FAIL-' + name + '-' + width + '.png', fullPage:true}).catch(() => {});
-    }
-  };
-
-  const upload = name => main.locator('.start-upload input[type=file]').setInputFiles({
-    name, mimeType:name.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream', buffer:Buffer.from('demo'),
-  });
-  const rowsChanged = () => main.locator('.edited-rows li').count();
   // The opening needs a look before it starts. The choice stays selected while this page stays open.
   const pickLook = async (name = '靜謐橡木') => {
     if (await button(name).getAttribute('aria-pressed') !== 'true') await button(name).click();
@@ -110,6 +80,36 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.doesNotMatch(await main.innerText(), /喜歡哪種|undefined/, where);
   };
 
+  const snap = async name => {
+    if (shots) await page.screenshot({path:shots + '/' + name + '-' + width + '.png', fullPage:true});
+  };
+  const settle = async name => {
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflow <= 1, name + ' 有水平捲動 ' + overflow + 'px');
+    if (mobile) {
+      const small = await main.locator('button, a.button, a.addon-card, a.back-link').evaluateAll(nodes => nodes
+        .filter(node => node.getClientRects().length)
+        .map(node => ({text:node.textContent.trim().slice(0, 12), height:Math.round(node.getBoundingClientRect().height)}))
+        .filter(node => node.height < 44));
+      assert.equal(JSON.stringify(small), '[]', name + ' 有小於 44px 的觸控目標');
+    }
+    await snap(name);
+  };
+  const step = async (name, run) => {
+    try {
+      await run();
+      await settle(name);
+      console.log(width + ' px：' + name + ' 通過');
+    } catch (error) {
+      failures.push(width + ' px：' + name + '　' + error.message.split('\n').slice(0, 4).join(' | '));
+      if (shots) await page.screenshot({path:shots + '/FAIL-' + name + '-' + width + '.png', fullPage:true}).catch(() => {});
+    }
+  };
+
+  const upload = name => main.locator('.start-upload input[type=file]').setInputFiles({
+    name, mimeType:name.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream', buffer:Buffer.from('demo'),
+  });
+  const rowsChanged = () => main.locator('.edited-rows li').count();
   await step('01 入口', async () => {
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
