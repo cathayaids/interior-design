@@ -36,6 +36,7 @@ jobs:
         run: |
           npm install --no-save playwright@1.49.1
           npx playwright install --with-deps chromium
+          node scripts/seed-demo-catalog.mjs
           SPACE_CURATION_ENABLED=1 PORT=5173 node scripts/dev-server.mjs &
           until curl -fsS -o /dev/null http://127.0.0.1:5173/; do sleep 1; done
           node prototype/fast-route/e2e/flow.e2e.mjs http://127.0.0.1:5173/fast-route/
