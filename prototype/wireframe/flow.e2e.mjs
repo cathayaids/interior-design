@@ -990,6 +990,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.check-links a').nth(1).click();
     await button('不處理：床頭靠窗').click();
     await button('改回要處理：床頭靠窗').click();
+    await button('是：站在大門口，看得到廁所門嗎？').click();
+    await button('採納，回編輯套用：廁所門加門簾，平時關門').click();
+    assert.equal(await route(), 'edit');
+    await main.locator('.check-links a').nth(1).click();
+    await main.getByText('已加門簾擋住廁所門。').waitFor();
+    await main.getByLabel('大門朝向（度）').fill('180');
+    await main.getByLabel('入住或大修年份').fill('2018');
+    await button('儲存並重算').click();
+    await main.getByText('坐子向午', {exact:false}).first().waitFor();
+    await main.getByRole('table', {name:'8運飛星盤，上南下北'}).waitFor();
+    await main.getByLabel('或選大約方位').selectOption({label:'東'});
+    await main.getByText('依大約方位（大門朝東）估算', {exact:false}).waitFor();
+    await main.getByText('大約方位只能確定宅卦', {exact:false}).waitFor();
+    // 模擬手機指南針：拿穩朝 187°（Android 的 alpha 逆時針）。
+    await button('用手機量').click();
+    await page.evaluate(async () => {
+      for (let i = 0; i < 25; i++) {
+        window.dispatchEvent(new DeviceOrientationEvent('deviceorientationabsolute', {alpha:173, beta:0, gamma:0, absolute:true}));
+        await new Promise(done => setTimeout(done, 100));
+      }
+    });
+    await main.getByText('已量到 187°（磁北，同羅盤）。').waitFor();
+    await main.getByRole('table', {name:'8運飛星盤，上南下北'}).waitFor();
     await main.getByLabel('納入風水').click();
     await main.getByText('已略過風水，這一版不檢查。').waitFor();
     await main.getByLabel('納入風水').click();

@@ -9,10 +9,10 @@ const PLAN = { x: 70, y: 84, w: 500, h: 370 };   // where the plan may sit on th
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // The room being drawn. drawingSet sets these before any sheet is built (building is synchronous).
-let ROOM, WINDOW, CABINET, LAYOUT, S, N, OX, OZ, OPEN_KITCHEN, RUG = true;
+let ROOM, WINDOW, CABINET, LAYOUT, S, N, OX, OZ, OPEN_KITCHEN, SHELL, RUG = true;
 /** Pick the largest standard drawing scale (1 : N) at which the plan fits, and centre the plan. */
 function useRoom(size) {
-  ({ room: ROOM, window: WINDOW, cabinet: CABINET, layout: LAYOUT } = roomLayout(size));
+  ({ room: ROOM, window: WINDOW, cabinet: CABINET, layout: LAYOUT, shell: SHELL } = roomLayout(size));
   OPEN_KITCHEN = Boolean(size.openKitchen);
   N = SCALES.find((n) => (ROOM.w * 2000) / n <= PLAN.w && (ROOM.d * 2000) / n <= PLAN.h) ?? SCALES.at(-1);
   S = 2000 / N;                             // px per metre at 1 : N
@@ -51,6 +51,26 @@ ${text(24, H - 22, demo ? '示意圖面・待丈量與專業覆核' : 'AI 初稿
 
 /* ---------- shared plan pieces ---------- */
 function shell(openKitchen = OPEN_KITCHEN) {
+  if (SHELL) {
+    const points = polygon => polygon.map(([x,z]) => `${px(x)},${pz(z)}`).join(' ');
+    const walls = SHELL.walls.map((wall,i) => {
+      const [x,z] = SHELL.floor[i], [a,b] = SHELL.floor[(i+1)%SHELL.floor.length];
+      const at = t => [px(x + (a-x)*t), pz(z + (b-z)*t)].join(' ');
+      let previous = 0;
+      const strokes = [];
+      for (const o of [...wall.openings].sort((l,r) => l.from-r.from)) {
+        strokes.push(`<path d="M${at(previous)}L${at(o.from)}"/>`);
+        if (o.kind === 'window') strokes.push(`<path class="dash" d="M${at(o.from)}L${at(o.to)}"/>`);
+        previous = o.to;
+      }
+      strokes.push(`<path d="M${at(previous)}L${at(1)}"/>`);
+      return `<g data-wall="${esc(wall.id)}">${strokes.join('')}</g>`;
+    }).join('');
+    const blocks = SHELL.obstacles.map(item =>
+      `<polygon data-room-feature="${esc(item.id)}" class="${item.kind === 'door-swing' ? 'dash' : ''}" points="${points(item.polygon)}" style="stroke:#29251f;fill:${item.kind === 'column' ? '#b7ada0' : 'none'}"/>`).join('');
+    return `<g data-room-shell="${esc(SHELL.roomId)}"><polygon points="${points(SHELL.floor)}" fill="#f4eee5"/>${walls}${blocks}</g>`;
+  }
+
   const t = 0.12 * S, x0 = px(-ROOM.w / 2), x1 = px(ROOM.w / 2), z0 = pz(-ROOM.d / 2), z1 = pz(ROOM.d / 2);
   const wx0 = px(WINDOW.x0), wx1 = px(WINDOW.x1), door = 0.9 * S;
   const entry = roomEntry(ROOM.d, openKitchen);
@@ -92,9 +112,9 @@ function furniture() {
       : f.t === 'vanity' ? `<circle cx="${px(f.x)}" cy="${pz(f.z)}" r="${0.17 * S}"/>` : f.t === 'shower' ? `<path d="M${px(f.x - f.sx / 2)} ${pz(f.z - f.sz / 2)}L${px(f.x + f.sx / 2)} ${pz(f.z + f.sz / 2)}"/>` : ''))).join('');
   return `<g class="thin">${RUG && rug ? `<g class="dash">${r(rug, 0)}</g>` : ''}${fixSVG}
 ${LAYOUT.noCabinet ? '' : `${r(cab, 0)}<path d="M${px(CABINET.x0)} ${pz(-ROOM.d / 2)}L${px(CABINET.x1)} ${pz(-ROOM.d / 2 + CABINET.depth)}M${px(CABINET.x0 + cab.sx / 3)} ${pz(-ROOM.d / 2)}v${CABINET.depth * S}M${px(CABINET.x0 + (cab.sx * 2) / 3)} ${pz(-ROOM.d / 2)}v${CABINET.depth * S}"/>
-`}${sideboard ? r(sideboard, 1) : ''}${sofa ? sofaSVG() : ''}${bed ? bedSVG() : ''}
-${table ? `<ellipse cx="${px(table.x)}" cy="${pz(table.z)}" rx="${(table.sx / 2) * S}" ry="${(table.sz / 2) * S}"/>` : ''}
-${chair ? `<g transform="rotate(-20 ${px(chair.x)} ${pz(chair.z)})">${r(chair, 8)}<path d="M${px(chair.x + chair.sx / 2 - 0.2)} ${pz(chair.z - chair.sz / 2 + 0.1)}v${(chair.sz - 0.2) * S}"/></g>` : ''}
+`}${sideboard ? r(sideboard, 1) : ''}${sofa?.curated ? r(sofa, 8) : sofa ? sofaSVG() : ''}${bed ? bedSVG() : ''}
+${table?.curated ? r(table) : table ? `<ellipse cx="${px(table.x)}" cy="${pz(table.z)}" rx="${(table.sx / 2) * S}" ry="${(table.sz / 2) * S}"/>` : ''}
+${chair?.curated ? r(chair, 8) : chair ? `<g transform="rotate(-20 ${px(chair.x)} ${pz(chair.z)})">${r(chair, 8)}<path d="M${px(chair.x + chair.sx / 2 - 0.2)} ${pz(chair.z - chair.sz / 2 + 0.1)}v${(chair.sz - 0.2) * S}"/></g>` : ''}
 ${lamp ? `<circle cx="${px(lamp.x)}" cy="${pz(lamp.z)}" r="${0.2 * S}"/>` : ''}
 ${sidetable ? `<circle cx="${px(sidetable.x)}" cy="${pz(sidetable.z)}" r="${0.22 * S}"/>` : ''}
 ${plant ? `<circle cx="${px(plant.x)}" cy="${pz(plant.z)}" r="${pr}"/><path d="M${px(plant.x) - pr * 0.7} ${pz(plant.z) - pr * 0.7}l${pr * 1.4} ${pr * 1.4}M${px(plant.x) - pr * 0.7} ${pz(plant.z) + pr * 0.7}l${pr * 1.4} ${-pr * 1.4}"/>` : ''}</g>`;
@@ -102,8 +122,19 @@ ${plant ? `<circle cx="${px(plant.x)}" cy="${pz(plant.z)}" r="${pr}"/><path d="M
 const roomDimsSVG = (dm) => dimH(px(-ROOM.w / 2), px(ROOM.w / 2), pz(-ROOM.d / 2) - 34, String(dm.w)) + dimV(pz(-ROOM.d / 2), pz(ROOM.d / 2), px(-ROOM.w / 2) - 34, String(dm.d));
 const legend = (rows, x = W - 234, y = 40) => `<g><rect x="${x}" y="${y}" width="220" height="${rows.length * 22 + 30}" style="fill:#fdfdfb"/>${text(x + 10, y + 18, '圖例', 'style="font-weight:700"')}${rows.map(([sym, label], i) => `<g transform="translate(${x + 22} ${y + 40 + i * 22})">${sym}</g>${text(x + 44, y + 44 + i * 22, label)}`).join('')}</g>`;
 
+/**
+ * Numbered review pins (e.g. feng shui findings) drawn over the plan, in metres.
+ * @param {{x:number, z:number, n:number, ok:boolean, from?:{x:number,z:number}}[]} notes
+ */
+const reviewNotes = (notes) => notes.map(({x, z, n, ok, from}) => {
+  const color = ok ? '#6f7f68' : '#a04937';
+  const line = from ? `<path d="M${px(from.x)} ${pz(from.z)}L${px(x)} ${pz(z)}" style="stroke:${color};stroke-width:2;stroke-dasharray:6 4"/>` : '';
+  return `<g class="review-note">${line}<circle cx="${px(x)}" cy="${pz(z)}" r="10" style="fill:${color};stroke:#fff;stroke-width:2"/>`
+    + text(px(x), pz(z) + 4, String(n), 'text-anchor="middle" style="fill:#fff;font-weight:700;font-size:11px"') + '</g>';
+}).join('');
+
 /** Compact room plan for comparing placement with the matching 3D geometry. */
-export function roomReferencePlan(size, look, edit = false, labelFurniture = false) {
+export function roomReferencePlan(size, look, edit = false, labelFurniture = false, notes = []) {
   useRoom(size);
   RUG = Boolean(look.rug);
   const w = ROOM.w * S, d = ROOM.d * S;
@@ -137,7 +168,7 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
       .room-reference-plan .move-piece:focus rect{stroke:#a04937;stroke-width:3}
       .room-reference-plan .plan-furniture-label{font-size:10px;paint-order:stroke;stroke:#f2e8d9;stroke-width:3px}
     </style>
-    ${shell()}${furniture()}${roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}
+    ${shell()}${furniture()}${roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}${reviewNotes(notes)}
   </svg>`;
 }
 
@@ -209,6 +240,7 @@ function planSheet(meta, dm, openKitchen = OPEN_KITCHEN) {
     ...(bed ? [[bed.sz >= 1.3 ? '雙人床 150×200' : '單人床 105×200', bed.x + 0.35, bed.z]] : sofa ? [[sofa.sz < 1.9 ? '雙人沙發' : '三人沙發', sofa.x + 0.12, sofa.z - sofa.sz / 2 + 0.3]] : anchor ? [[MAIN[anchor.t], anchor.x, anchor.z]] : []),
     ...Object.keys(OTHER).filter((t) => fx.some((f) => f.t === t)).map((t) => { const f = fx.find((x) => x.t === t); return [OTHER[t], f.x, f.t === 'upper' ? f.z + f.sz / 2 - 0.2 : f.z]; }),
     ...(fx.some((f) => f.t === 'dchair') ? [[k === '餐廳' ? `餐椅 ×${fx.filter((f) => f.t === 'dchair').length}` : '工作椅', fx.find((f) => f.t === 'dchair').x, fx.find((f) => f.t === 'dchair').z]] : []),
+    ...(table?.curated ? [['茶几', table.x, table.z]] : []),
     ...(chair ? [[k === '書房' ? '閱讀椅' : '單椅', chair.x, chair.z]] : [])];
   const tags = named.map(([label, x, z], i) => [String(i + 1), label, x, z]);
   const main = sofa ?? bed ?? anchor;
@@ -216,7 +248,7 @@ function planSheet(meta, dm, openKitchen = OPEN_KITCHEN) {
     + (meta.demo ? text(24, H - 42, '空間尺寸 ' + dm.w + ' × ' + dm.d + ' mm') : '')
     + (LAYOUT.noCabinet ? '' : dimH(px(CABINET.x0), px(CABINET.x1), back - 14, String(dm.mm(CABINET.x1 - CABINET.x0))))
     + (WINDOW.none ? '' : dimH(px(WINDOW.x0), px(WINDOW.x1), back - 14, String(dm.mm(WINDOW.x1 - WINDOW.x0))))
-    + (table && sofa ? dimH(px(sofa.x + sofa.sx / 2), px(table.x - table.sx / 2), pz(sofa.z + table.sz / 2) + 14, String(dm.mm(table.x - table.sx / 2 - (sofa.x + sofa.sx / 2)))) : '')
+    + (table && sofa && (!table.curated || table.x - table.sx / 2 >= sofa.x + sofa.sx / 2) ? dimH(px(sofa.x + sofa.sx / 2), px(table.x - table.sx / 2), pz(sofa.z + table.sz / 2) + 14, String(dm.mm(table.x - table.sx / 2 - (sofa.x + sofa.sx / 2)))) : '')
     + (sofa ? dimV(pz(sofa.z - sofa.sz / 2), pz(sofa.z + sofa.sz / 2), px(sofa.x - sofa.sx / 2) + 16, String(dm.mm(sofa.sz)))
       : main ? dimV(pz(main.z - main.sz / 2), pz(main.z + main.sz / 2), px(main.x + main.sx / 2) + (bed ? -14 : 16), String(dm.mm(main.sz))) + (bed || main.sx >= 0.9 ? dimH(px(main.x - main.sx / 2), px(main.x + main.sx / 2), pz(main.z + main.sz / 2) + 16, String(dm.mm(main.sx))) : '') : '')
     + tags.map(([n, , x, z]) => tag(n, x, z)).join('')
@@ -341,11 +373,14 @@ const FILE = { 'A-01': 'floor-plan', 'E-01': 'lighting', 'E-02': 'power', 'A-02'
  */
 export function drawingSet(cond, look, est, date) {
   const size = roomSize(cond, est.ping);
-  useRoom({ ...size, space: cond.space });
+  useRoom({ ...size, space: cond.space, curatedItems: cond.curatedItems, dragPositions: cond.dragPositions, roomRef: size.roomRef });
   RUG = Boolean(look.rug);
   const dm = roomDims(size);
   const meta = { kind: cond.space, bedroom: cond.space === '臥室', sprinkler: cond.sprinkler ?? '', project: `${cond.space}・${look.name}`, date, age: cond.age, ping: est.ping, floorType: look.floorType ?? 'wood',
     floorName: look.floorType === 'concrete' ? '礦物塗料地坪' : '超耐磨木地板', cabinet: look.cabinetWood ? '木皮板' : '烤漆板' };
+  if (SHELL) {
+    return [{ no:'A-01', title:'格局配置圖', svg:planSheet(meta, dm), file:'A-01-plan.svg' }];
+  }
   return [
     ['A-01', '平面配置圖', planSheet(meta, dm)],
     ['E-01', '天花板燈具配置圖', lightingSheet(meta, dm)],

@@ -12,9 +12,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createRenderScheduler } from './render-scheduler.js';
-import { buildScene, loadAssets } from './scene.js';
+import { buildScene, loadAssets, loadCatalogModels, loadRoomShell } from './scene.js';
 
-import { roomEntry, roomLayout, ROOM as DEFAULT_ROOM } from './layout.js';
+import { movableObjects, roomEntry, roomLayout, ROOM as DEFAULT_ROOM } from './layout.js';
 // Camera set-ups for the default room; scaled with the room so a bigger room still fits the frame.
 const TARGET = [-0.35, 0.85, -0.2];
 export const VIEWS = { A: [5.9, 3.6, 6.2], B: [1.2, 2.2, 8.2], C: [7.8, 4.8, 2.4] };
@@ -103,7 +103,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   container.prepend(renderer.domElement);
 
   // the room appears as soon as its furniture models and materials are in (cached after the first time)
-  let room = null, env = null, ready = false;
+  let room = null, env = null, ready = false, drag = null;
   const stage = new T.Scene();
   const camera = new T.PerspectiveCamera(32, 1, 0.1, 60 * f);
   const zoomSteps = [0.8, 1, 1.25, 1.5];
@@ -220,6 +220,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     draw: () => {
       if (disposed || gl.isContextLost()) return;
       fitOrbit();
+      room?.cutaway?.(camera.position);
       if (moving || !room || !composer) renderer.render(room?.scene ?? stage, camera); else composer.render();
       frames += 1;
       const onFrame = afterRoomFrame;
@@ -327,6 +328,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   // (usually already cached, because the swipe screen preloads it).
   const show = (assets, final = true, basic = false) => {
     if (disposed) return;
+    cancelDrag();
     room?.dispose();
     room = basic ? basicRoom(look,size) : buildScene(look, { assets, size, closed:walking, softDaylight:walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
       quietOak:Boolean(experience && look.name === '靜謐橡木' && size.space === '客廳') });
@@ -343,15 +345,29 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     scheduler.request();
   };
   // Only pay for the stand-in when the real assets are not already cached.
-  const standIn = reference ? undefined : setTimeout(() => { if (!room) show(null, false); }, 120);
+  const standIn = reference ? undefined : setTimeout(() => { if (!room && !size.roomRef) show(null, false); }, 120);
   const load = () => {
     const mine = ++gen;
-    if (software) {
+    const catalogItems = size.curatedItems;
+    if (software && !size.roomRef) {
       show(null);
-      return;
+      if (!catalogItems?.length) return;
     }
-    loadAssets(look).then((a) => { clearTimeout(standIn); if (!disposed && mine === gen) show(a); },
-      () => { clearTimeout(standIn); if (disposed || mine !== gen) return; show(null, false); ready = true; container.dataset.ready = 'true'; }); // offline or blocked: the hand-built room
+    const baseAssets = software ? null : loadAssets(look).catch(() => null);
+    const roomShell = size.roomRef ? loadRoomShell(size.roomRef) : null;
+    Promise.all([baseAssets, loadCatalogModels(catalogItems), roomShell]).then(([base, products, loadedRoom]) => {
+      clearTimeout(standIn);
+      if (disposed || mine !== gen) return;
+      const assets = {
+        mean: base?.mean ?? {},
+        tex: base?.tex ?? {},
+        models: { ...base?.models, ...products },
+        roomShell: loadedRoom,
+      };
+      show(assets);
+    }).catch(() => {
+      if (!disposed && mine === gen) onContextLost?.();
+    });
   };
   const showBasicFirst = onFrame => {
     const generation = ++gen;
@@ -361,7 +377,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       if (!disposed && gen === generation) load();
     }));
   };
-  if (experience?.quickStart && !walking) showBasicFirst();
+  if (experience?.quickStart && !walking && !size.roomRef) showBasicFirst();
   else load();
   if (!software) loadHDRI().then((t) => {
     if (disposed || gl.isContextLost()) return;
@@ -415,7 +431,73 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     camera.updateProjectionMatrix();
     scheduler.request();
   }
+  function pointerRay(clientX, clientY) {
+    const { left, top, width, height } = renderer.domElement.getBoundingClientRect();
+    if (!width || !height) return null;
+    camera.updateMatrixWorld();
+    const ray = new T.Raycaster();
+    ray.setFromCamera(new T.Vector2(2 * (clientX - left) / width - 1,
+      1 - 2 * (clientY - top) / height), camera);
+    return ray;
+  }
+  function furnitureHit(x, y) {
+    if (!ready || !room?.furnitureParts.size) return null;
+    const ray = pointerRay(x, y);
+    if (!ray) return null;
+    room.scene.updateMatrixWorld(true);
+    for (const hit of ray.intersectObjects(room.scene.children, true)) {
+      if (!hit.object.isMesh) continue;
+      let root = hit.object;
+      let visible = root.visible;
+      while (root.parent && root.parent !== room.scene) {
+        root = root.parent;
+        visible &&= root.visible;
+      }
+      if (visible) return { key: room.furnitureParts.get(root), point: hit.point };
+    }
+    return null;
+  }
+  function cancelDrag(keep = false) {
+    if (!drag) return;
+    if (!keep) for (const { part, origin } of drag.nodes) part.position.copy(origin);
+    drag = null;
+    controls.enabled = !walking;
+    renderer.shadowMap.needsUpdate = true;
+    scheduler.end();
+    scheduler.request();
+  }
   return {
+    pickFurniture(x, y) {
+      return furnitureHit(x, y)?.key ?? null;
+    },
+    beginDrag(x, y) {
+      if (walking || drag) return null;
+      const hit = furnitureHit(x, y);
+      const object = movableObjects(roomLayout(size).layout).get(hit?.key);
+      if (!object) return null;
+      const nodes = [...room.furnitureParts].filter(([, key]) => key === hit.key)
+        .map(([part]) => ({ part, origin: part.position.clone() }));
+      drag = { hit, nodes, item: object.item,
+        plane: new T.Plane(new T.Vector3(0, 1, 0), -hit.point.y) };
+      controls.enabled = false;
+      tween = null;
+      scheduler.start();
+      return hit.key;
+    },
+    previewDrag(x, y) {
+      if (!drag) return null;
+      const point = pointerRay(x, y)?.ray.intersectPlane(drag.plane, new T.Vector3());
+      if (!point) return null;
+      const dx = point.x - drag.hit.point.x, dz = point.z - drag.hit.point.z;
+      if (Math.abs(dx) > 100 || Math.abs(dz) > 100) return null;
+      for (const { part, origin } of drag.nodes) {
+        part.position.set(origin.x + dx, origin.y, origin.z + dz);
+      }
+      renderer.shadowMap.needsUpdate = true;
+      scheduler.request();
+      return { x: drag.item.x + dx, z: drag.item.z + dz };
+    },
+    finishDrag: cancelDrag,
     walk,
     steer(side, front, distance) {
       if (!walking || Math.hypot(side, front) < 0.12 || distance <= 0) return;
@@ -431,6 +513,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     setView(v) { current = v; flyTo(viewPos(v), 520); },
     update(nextLook, nextSize, onFrame) {
       afterRoomFrame = undefined;
+      cancelDrag();
+      ready = false;
       const resized = nextSize.w !== size.w || nextSize.d !== size.d || nextSize.h !== size.h;
       look = nextLook; size = nextSize;
       if (resized) {                      // 房間變大變小：鏡頭跟著拉遠或拉近，讓整個房間留在畫面裡
@@ -439,8 +523,11 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
         controls.target.set(...TARGET).multiplyScalar(f);
         flyTo(viewPos(current), 600);
       }
-      if (onFrame && !walking) showBasicFirst(onFrame);
-      else load();
+      if (onFrame && !walking && !size.roomRef) showBasicFirst(onFrame);
+      else {
+        if (!walking) afterRoomFrame = onFrame;
+        load();
+      }
     },
     stats: () => ({ ready, size, frames, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio() }),
     dispose() {

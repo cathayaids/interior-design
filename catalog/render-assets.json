@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 1,
+  "furniture": [
+    {
+      "id": "mock-chair-01",
+      "category": "armchair",
+      "name": "窄版休閒椅",
+      "width_mm": 600,
+      "height_mm": 830,
+      "depth_mm": 650,
+      "model": "models/mock-chair-01.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-chair-02",
+      "category": "armchair",
+      "name": "木框扶手椅",
+      "width_mm": 730,
+      "height_mm": 850,
+      "depth_mm": 790,
+      "model": "models/mock-chair-02.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-chair-03",
+      "category": "armchair",
+      "name": "軟墊單椅",
+      "width_mm": 760,
+      "height_mm": 860,
+      "depth_mm": 820,
+      "model": "models/mock-chair-03.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-chair-04",
+      "category": "armchair",
+      "name": "寬座扶手椅",
+      "width_mm": 820,
+      "height_mm": 1023,
+      "depth_mm": 987,
+      "model": "models/mock-chair-04.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-chair-05",
+      "category": "armchair",
+      "name": "無扶手休閒椅",
+      "width_mm": 520,
+      "height_mm": 740,
+      "depth_mm": 590,
+      "model": "models/mock-chair-05.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-chair-06",
+      "category": "armchair",
+      "name": "藤編休閒椅",
+      "width_mm": 630,
+      "height_mm": 810,
+      "depth_mm": 700,
+      "model": "models/mock-chair-06.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-chair-07",
+      "category": "armchair",
+      "name": "低背單椅",
+      "width_mm": 720,
+      "height_mm": 680,
+      "depth_mm": 730,
+      "model": "models/mock-chair-07.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-chair-08",
+      "category": "armchair",
+      "name": "高背閱讀椅",
+      "width_mm": 790,
+      "height_mm": 1120,
+      "depth_mm": 840,
+      "model": "models/mock-chair-08.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-sofa-01",
+      "category": "sofa",
+      "name": "小宅雙人沙發",
+      "width_mm": 1500,
+      "height_mm": 800,
+      "depth_mm": 800,
+      "model": "models/mock-sofa-01.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-sofa-02",
+      "category": "sofa",
+      "name": "橡木雙人沙發",
+      "width_mm": 1780,
+      "height_mm": 810,
+      "depth_mm": 860,
+      "model": "models/mock-sofa-02.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-sofa-03",
+      "category": "sofa",
+      "name": "布面三人沙發",
+      "width_mm": 2150,
+      "height_mm": 850,
+      "depth_mm": 930,
+      "model": "models/mock-sofa-03.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-sofa-04",
+      "category": "sofa",
+      "name": "寬扶手三人沙發",
+      "width_mm": 2520,
+      "height_mm": 880,
+      "depth_mm": 1010,
+      "model": "models/mock-sofa-04.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-sofa-05",
+      "category": "sofa",
+      "name": "無扶手雙人沙發",
+      "width_mm": 1260,
+      "height_mm": 740,
+      "depth_mm": 710,
+      "model": "models/mock-sofa-05.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-sofa-06",
+      "category": "sofa",
+      "name": "低背橡木沙發",
+      "width_mm": 1620,
+      "height_mm": 690,
+      "depth_mm": 780,
+      "model": "models/mock-sofa-06.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-sofa-07",
+      "category": "sofa",
+      "name": "窄深度三人沙發",
+      "width_mm": 1960,
+      "height_mm": 840,
+      "depth_mm": 790,
+      "model": "models/mock-sofa-07.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-sofa-08",
+      "category": "sofa",
+      "name": "模組轉角沙發",
+      "width_mm": 2400,
+      "height_mm": 790,
+      "depth_mm": 1550,
+      "model": "models/mock-sofa-08.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-table-01",
+      "category": "coffee_table",
+      "name": "矮方茶几",
+      "width_mm": 680,
+      "height_mm": 380,
+      "depth_mm": 450,
+      "model": "models/mock-table-01.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-table-02",
+      "category": "coffee_table",
+      "name": "橢圓茶几",
+      "width_mm": 950,
+      "height_mm": 410,
+      "depth_mm": 510,
+      "model": "models/mock-table-02.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-table-03",
+      "category": "coffee_table",
+      "name": "圓茶几",
+      "width_mm": 560,
+      "height_mm": 400,
+      "depth_mm": 560,
+      "model": "models/mock-table-03.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-table-04",
+      "category": "coffee_table",
+      "name": "大方茶几",
+      "width_mm": 1150,
+      "height_mm": 420,
+      "depth_mm": 800,
+      "model": "models/mock-table-04.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-table-05",
+      "category": "coffee_table",
+      "name": "窄版長形茶几",
+      "width_mm": 850,
+      "height_mm": 390,
+      "depth_mm": 340,
+      "model": "models/mock-table-05.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-table-06",
+      "category": "coffee_table",
+      "name": "矮圓實木茶几",
+      "width_mm": 540,
+      "height_mm": 320,
+      "depth_mm": 540,
+      "model": "models/mock-table-06.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-table-07",
+      "category": "coffee_table",
+      "name": "細腳方茶几",
+      "width_mm": 780,
+      "height_mm": 430,
+      "depth_mm": 500,
+      "model": "models/mock-table-07.glb",
+      "preview": "illustrative"
+    },
+    {
+      "id": "mock-table-08",
+      "category": "coffee_table",
+      "name": "寬面橢圓茶几",
+      "width_mm": 1080,
+      "height_mm": 360,
+      "depth_mm": 650,
+      "model": "models/mock-table-08.glb",
+      "preview": "illustrative"
+    }
+  ]
+}
