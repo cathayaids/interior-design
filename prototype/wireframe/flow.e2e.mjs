@@ -110,6 +110,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     name, mimeType:name.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream', buffer:Buffer.from('demo'),
   });
   const rowsChanged = () => main.locator('.edited-rows li').count();
+
   await step('01 入口', async () => {
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
