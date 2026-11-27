@@ -1710,6 +1710,21 @@ function arrangementStage(selected = draft.editItem) {
   return el('div', {class:'arrangement-stage'}, viewport, controls, status);
 }
 
+// Keep compliance, feng shui and drawings reachable from the editor without leaving its workspace.
+function checkLinks() {
+  const compLabel = findingBadgeLabel('法規', complianceFindings(), 'c:');
+  const fengLabel = draft.fengOn ? findingBadgeLabel('風水', fengFindings(), 'f:') : '風水 未納入';
+  const sheets = drawingSheets().length;
+  return el('nav', {class:'check-links', 'aria-label':'加值功能'},
+    el('span', {class:'check-links-title'}, pill('加值', 'red'), '已開啟'),
+    el('a', {href:href('compliance'), class:'check-pill-link', 'aria-label':compLabel},
+      IC.shield(), el('span', {}, '法規'), el('span', {class:'chk-val'}, compLabel.replace(/^法規\s*/, ''))),
+    el('a', {href:href('feng'), class:'check-pill-link', 'aria-label':fengLabel},
+      IC.compass(), el('span', {}, '風水'), el('span', {class:'chk-val'}, fengLabel.replace(/^風水\s*/, ''))),
+    el('a', {href:href('drawings'), class:'check-pill-link', 'aria-label':'施工圖 ' + sheets + ' 張'},
+      IC.folder(), el('span', {}, '施工圖'), el('span', {class:'chk-val'}, sheets + ' 張')));
+}
+
 /**
  * Editable 3D of the room being edited. The scene stays mounted while the panel re-renders: after each command the
  * page calls setLayout() (only moved pieces change); a different look or another room remounts it.
@@ -3021,6 +3036,7 @@ function editPage() {
   // Tabs first (風格 by default); the piece chips live in 「選中」.
   const body = [
     tabBar,
+    checkLinks(),
     el('div', {class:'panel-tab-body', role:'tabpanel', 'aria-label':draft.panelTab}, content),
     draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
     phone() && aiDock(style, true),
