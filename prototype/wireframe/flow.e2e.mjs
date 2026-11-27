@@ -1446,7 +1446,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base + '#edit?project=' + project);
     const rowsBeforeStyle = await rowsChanged();
     await page.goto(base + '#impression?project=' + project);
-    await main.getByRole('group', {name:'調整風格'}).locator('button[aria-pressed="false"]').first().click();
+    await link('換風格或改描述').click();
+    await title('換個風格，或改一下描述');
+    await button('墨綠').click();
+    await begin();
     await main.getByRole('alertdialog', {name:'換風格'}).waitFor();
     await button('保留我的修改').click();
     await page.goto(base + '#edit?project=' + project);
