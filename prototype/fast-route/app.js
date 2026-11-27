@@ -5,6 +5,7 @@ import { designEstimate, resolvePing } from './lib/estimate.js';
 import { STATES, CERTAINTY, CHECKED, LAWS, lawUrl, ruleFindings, regSummary } from './lib/rules.js';
 import { AGES, parseHome } from './lib/intake.js';
 import { drawingSet, roomReferencePlan } from './lib/drawings.js';
+import { roomRegistry } from './lib/room-registry.js';
 import { canDropObject, movableObjects, roomSize, roomLayout } from './lib/layout.js';
 import { MASCOT, roomSVG } from './lib/art.js';
 import { PINS } from './lib/pins.js';
@@ -90,8 +91,8 @@ const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').match
 const showCuration = new URLSearchParams(location.search).get('space-selection') === '1';
 const curationContext = () => {
   if (!showCuration || S.home || S.cond.space !== '客廳') return null;
-  const { w, d, h } = roomSize(S.cond, resolvePing(S.cond));
-  return { w, d, h, style: S.cond.style, reasons: [...S.reasons] };
+  const { w, d, h, roomRef } = roomSize(S.cond, resolvePing(S.cond));
+  return { w, d, h, ...(roomRef ? { roomRef } : {}), style: S.cond.style, reasons: [...S.reasons] };
 };
 const savedCuration = context => {
   const saved = S.curation?.result;
@@ -105,8 +106,8 @@ const adoptedSet = () => {
   return selection?.styleSet ? selection : null;
 };
 const catalogRoomId = () => S.room ?? 'single';
-const sizeKey = ({ w, d, h }) => JSON.stringify([w, d, h]);
-const positionsKey = size => JSON.stringify([S.cond.space, size.w, size.d, size.h]);
+const sizeKey = ({ w, d, h, roomRef }) => JSON.stringify(roomRef ? [w, d, h, roomRef] : [w, d, h]);
+const positionsKey = size => JSON.stringify(size.roomRef ? [S.cond.space, size.w, size.d, size.h, size.roomRef] : [S.cond.space, size.w, size.d, size.h]);
 const roomPositions = (size, id = catalogRoomId()) => {
   const record = S.objectPositions[id];
   return record?.context === positionsKey(size) ? record.positions : undefined;
@@ -435,7 +436,7 @@ const stageNow = () => { const cur = appliedLook(stageLook()), est = estimateNow
 // 這台裝置或瀏覽器開不了 3D：同一個位置改放 2D 示意圖，收起沒有作用的視角與拖曳提示
 function flatStage({ look, size }) {
   sceneEl.querySelector('svg')?.remove(); $('#poster').hidden = true;
-  const plan = size.curatedItems || size.dragPositions
+  const plan = size.curatedItems || size.dragPositions || size.roomRef
     ? roomReferencePlan(size, look, false, true)
     : roomSVG(look, { label: '2D 示意圖' });
   sceneEl.append(fromHTML(plan));
@@ -1067,7 +1068,8 @@ SCREENS[3] = () => {
         'aria-expanded': String(key === S.furnitureSlot), 'aria-controls': 'catalog-popover',
         onclick: () => openFurniture(key),
       }, label)))) : null;
-  const notes = designNotes(c, current, roomLayout(sceneSize(est.ping)), S.reasons);
+  const notes = size.roomRef ? ['試擺與拖放使用房間 GLB 附帶的地板輪廓、柱位和門扇避讓區。']
+    : designNotes(c, current, roomLayout(sceneSize(est.ping)), S.reasons);
   app.append(
     h('div', { class: 'panel' },
       h('div', { class: 'shead' }, backBtn(2), h('h1', {}, `${roomLabel()}・${STYLES[c.style].name}`)),
@@ -1082,6 +1084,18 @@ SCREENS[3] = () => {
             setStyle(k); S.note = `好，${all ? '整個家' : multi() ? `只有${roomLabel()}` : ''}換成${STYLES[k].name}。`; render();
           } },
           h('span', { 'aria-hidden': 'true' }, h('i', { style: `background:${STYLES[k].wall}` }), h('i', { style: `background:${STYLES[k].floor}` }), h('i', { style: `background:${STYLES[k].sofa}` })), STYLES[k].name)))),
+      showCuration && !S.home && c.space === '客廳'
+        ? h('label', { class: 'tweak' }, '房間格局',
+          h('select', { 'aria-label': '房間格局', onchange: event => {
+            if (event.target.value) c.roomRef = event.target.value;
+            else delete c.roomRef;
+            S.furnitureSlot = null;
+            S.note = '';
+            render();
+          } }, h('option', { value: '', selected: !size.roomRef }, '長寬高範本'),
+          ...Object.entries(roomRegistry).map(([key, record]) =>
+            h('option', { value:key, selected:key === size.roomRef }, record.layout.label))))
+        : null,
       furniturePicker,
       renderCuration(),
       h('div', { class: 'tweak' }, h('b', {}, '改細節'),
@@ -1089,7 +1103,7 @@ SCREENS[3] = () => {
         S.v > 0 ? h('p', { class: 'note', id: 'edits' }, done.length ? `已改 ${done.length} 項，再按一次可取消。` : '已回到原本的設計。', ' ',
           h('button', { class: 'link', id: 'undoedit', onclick: () => { S.versions = S.versions.slice(0, S.v); S.v -= 1; keepEdits(); S.note = '好，復原了上一步。'; render(); } }, '↩ 復原上一步')) : null,
         h('div', { class: 'tellrow' }, tell, h('button', { class: 'send', 'aria-label': '送出修改', onclick: () => told(tell.value) }, '→'))),
-      multi() ? null : h('p', { class: 'note', id: 'ctx' }, `這個房間：${size.w} × ${size.d} 公尺、高 ${size.h} 公尺（${est.ping} 坪${est.assumedPing ? '，預設' : ''}）。門窗、柱位待現場確認。`,
+      multi() ? null : h('p', { class: 'note', id: 'ctx' }, `這個房間：${size.w} × ${size.d} 公尺、高 ${size.h} 公尺（${est.ping} 坪${est.assumedPing ? '，預設' : ''}）。${size.roomRef ? '門窗及柱位來自驗收範例模型。' : '門窗、柱位待現場確認。'}`,
         size.clamped ? '這個尺寸放不下一張沙發或超過 60 公尺，3D 取了最接近的大小。' : '', ' ', h('button', { class: 'link', onclick: () => go(1) }, c.len && c.wid ? '修改尺寸' : '填你家的尺寸')),
       multi() ? null : h('p', { class: 'note', id: 'assume' }, `以 ${est.ping} 坪${est.assumedPing ? '（預設）' : ''}、${c.age}${c.ageSet ? '' : '（預設）'}估算。`,
         est.assumedPing || !c.ageSet ? '坪數和屋況會讓金額差很多，' : '', h('button', { class: 'link', onclick: () => go(1) }, est.assumedPing || !c.ageSet ? '填我家的' : '修改')),
@@ -1135,7 +1149,8 @@ SCREENS[4] = () => {
   const sheets = drawingSet(appliedRoom(), appliedLook(current), est, new Date().toISOString().slice(0, 10));
   const docs = summarize(S.docs);
   const findings = ruleFindings({ ...c, ping: est.ping }, current, docs);
-  const mine = aboutThisHome(c) || S.unlocked;   // 沒有手動填的長寬，畫的只是範例空間：不賣。已解鎖的不收回。
+  const registeredShell = roomSize(c, est.ping).roomRef;
+  const mine = !registeredShell && (aboutThisHome(c) || S.unlocked);   // 沒有手動填的長寬，畫的只是範例空間：不賣。已解鎖的不收回。
   const missing = missingForHome(c);
   const view = (s) => {
     $('#viewerBody').replaceChildren(fromHTML(s.svg));
@@ -1143,7 +1158,7 @@ SCREENS[4] = () => {
     if (a.href.startsWith('blob:')) URL.revokeObjectURL(a.href);
     a.hidden = !S.unlocked;                     // 範例只能看，不提供下載
     if (S.unlocked) { a.href = URL.createObjectURL(new Blob([s.svg], { type: 'image/svg+xml' })); a.download = s.file; } else a.removeAttribute('href');
-    $('#viewerNote').textContent = mine ? '' : '這是範例空間（預設 8 坪）的 AI 初稿，不是你家的。';
+    $('#viewerNote').textContent = registeredShell ? '由房間 GLB 的格局資料繪製。' : mine ? '' : '這是範例空間（預設 8 坪）的 AI 初稿，不是你家的。';
     $('#viewerPrint').hidden = !S.unlocked;
     $('#viewerPrint').onclick = () => printSheet(s);
     $('#viewer').showModal();
@@ -1164,14 +1179,14 @@ SCREENS[4] = () => {
     h('li', {}, h('b', {}, '2　專業團隊確認'), h('span', { class: 'pill tbd' }, '流程確認中'), h('p', {}, '由設計與施工團隊現場丈量、核對既有條件與法規。怎麼預約、由誰負責、費用與時程，還在確認，目前不包含在這個原型裡。')),
     h('li', {}, h('b', {}, '3　施工圖定稿'), h('span', { class: 'pill tbd' }, '標準確認中'), h('p', {}, '通過專業確認後才稱為可施工的圖。出圖標準還在確認。')));
   const drawings = h('div', { class: 'cardbox' + (mine && !S.unlocked ? ' locked' : ''), id: 'drawings' },
-    h('div', { class: 'unlockrow' }, h('h2', {}, multi() ? `${roomLabel()}的施工圖初稿${S.unlocked ? '（已解鎖）' : ''}` : !mine ? '施工圖初稿（範例）' : S.unlocked ? '你家尺寸的施工圖初稿（已解鎖）' : '你家尺寸的施工圖初稿'),
-      !mine ? h('span', { class: 'note' }, '6 張・點任一張放大看') : S.unlocked ? null : h('span', { class: 'note' }, '6 張・付費後清晰可放大、可下載')),
-    h('p', { class: 'note', id: 'docsnote' }, !mine ? `這是範例空間的圖，讓你先看會拿到什麼。要產生你家的，還缺：${missing.join('、')}。請手動補齊，或返回需求頁確認讀圖取得的資料。`
+    h('div', { class: 'unlockrow' }, h('h2', {}, registeredShell ? '格局配置圖（驗收範例）' : multi() ? `${roomLabel()}的施工圖初稿${S.unlocked ? '（已解鎖）' : ''}` : !mine ? '施工圖初稿（範例）' : S.unlocked ? '你家尺寸的施工圖初稿（已解鎖）' : '你家尺寸的施工圖初稿'),
+      !mine ? h('span', { class: 'note' }, `${sheets.length} 張・點擊放大`) : S.unlocked ? null : h('span', { class: 'note' }, '6 張・付費後清晰可放大、可下載')),
+    h('p', { class: 'note', id: 'docsnote' }, registeredShell ? '依房間模型的地板輪廓、門窗及柱位繪製，供家具配置驗收。' : !mine ? `這是範例空間的圖，讓你先看會拿到什麼。要產生你家的，還缺：${missing.join('、')}。請手動補齊，或返回需求頁確認讀圖取得的資料。`
       : `依你填的 ${c.len || '—'} × ${c.wid || '—'} 公尺配置。${docs.total ? `已附 ${docs.text}，留給專業團隊確認時參考。` : ''}`),
     h('div', { class: 'sheets' }, ...sheets.map((s) => h('button', { class: 'sheetbtn', 'aria-label': `${s.title}${!mine ? '（範例），點擊放大' : S.unlocked ? '，點擊放大' : '（未解鎖）'}`, onclick: () => open(s) },
       fromHTML(s.svg), h('span', { class: 'tag' }, !mine ? `${s.title}・範例` : s.title), mine && !S.unlocked ? h('span', { class: 'lock', 'aria-hidden': 'true' }, '🔒') : null))),
-    !mine ? h('button', { class: 'chip', id: 'makemine', onclick: () => go(1) }, `產生我家的初稿（還缺${missing.join('、')}）`) : null,
-    h('b', {}, '從初稿到可以施工'), stages);
+    !mine && !registeredShell ? h('button', { class: 'chip', id: 'makemine', onclick: () => go(1) }, `產生我家的初稿（還缺${missing.join('、')}）`) : null,
+    registeredShell ? null : h('b', {}, '從初稿到可以施工'), registeredShell ? null : stages);
   // 法規與施工條件評估：和 3D 頁同一份清單，這裡完整列出
   const regs = h('div', { class: 'cardbox', id: 'regs' },
     h('h2', {}, '法規與施工條件'),

@@ -9,10 +9,10 @@ const PLAN = { x: 70, y: 84, w: 500, h: 370 };   // where the plan may sit on th
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // The room being drawn. drawingSet sets these before any sheet is built (building is synchronous).
-let ROOM, WINDOW, CABINET, LAYOUT, S, N, OX, OZ, OPEN_KITCHEN, RUG = true;
+let ROOM, WINDOW, CABINET, LAYOUT, S, N, OX, OZ, OPEN_KITCHEN, SHELL, RUG = true;
 /** Pick the largest standard drawing scale (1 : N) at which the plan fits, and centre the plan. */
 function useRoom(size) {
-  ({ room: ROOM, window: WINDOW, cabinet: CABINET, layout: LAYOUT } = roomLayout(size));
+  ({ room: ROOM, window: WINDOW, cabinet: CABINET, layout: LAYOUT, shell: SHELL } = roomLayout(size));
   OPEN_KITCHEN = Boolean(size.openKitchen);
   N = SCALES.find((n) => (ROOM.w * 2000) / n <= PLAN.w && (ROOM.d * 2000) / n <= PLAN.h) ?? SCALES.at(-1);
   S = 2000 / N;                             // px per metre at 1 : N
@@ -51,6 +51,26 @@ ${text(24, H - 22, demo ? '示意圖面・待丈量與專業覆核' : 'AI 初稿
 
 /* ---------- shared plan pieces ---------- */
 function shell(openKitchen = OPEN_KITCHEN) {
+  if (SHELL) {
+    const points = polygon => polygon.map(([x,z]) => `${px(x)},${pz(z)}`).join(' ');
+    const walls = SHELL.walls.map((wall,i) => {
+      const [x,z] = SHELL.floor[i], [a,b] = SHELL.floor[(i+1)%SHELL.floor.length];
+      const at = t => [px(x + (a-x)*t), pz(z + (b-z)*t)].join(' ');
+      let previous = 0;
+      const strokes = [];
+      for (const o of [...wall.openings].sort((l,r) => l.from-r.from)) {
+        strokes.push(`<path d="M${at(previous)}L${at(o.from)}"/>`);
+        if (o.kind === 'window') strokes.push(`<path class="dash" d="M${at(o.from)}L${at(o.to)}"/>`);
+        previous = o.to;
+      }
+      strokes.push(`<path d="M${at(previous)}L${at(1)}"/>`);
+      return `<g data-wall="${esc(wall.id)}">${strokes.join('')}</g>`;
+    }).join('');
+    const blocks = SHELL.obstacles.map(item =>
+      `<polygon data-room-feature="${esc(item.id)}" class="${item.kind === 'door-swing' ? 'dash' : ''}" points="${points(item.polygon)}" style="stroke:#29251f;fill:${item.kind === 'column' ? '#b7ada0' : 'none'}"/>`).join('');
+    return `<g data-room-shell="${esc(SHELL.roomId)}"><polygon points="${points(SHELL.floor)}" fill="#f4eee5"/>${walls}${blocks}</g>`;
+  }
+
   const t = 0.12 * S, x0 = px(-ROOM.w / 2), x1 = px(ROOM.w / 2), z0 = pz(-ROOM.d / 2), z1 = pz(ROOM.d / 2);
   const wx0 = px(WINDOW.x0), wx1 = px(WINDOW.x1), door = 0.9 * S;
   const entry = roomEntry(ROOM.d, openKitchen);
@@ -342,11 +362,14 @@ const FILE = { 'A-01': 'floor-plan', 'E-01': 'lighting', 'E-02': 'power', 'A-02'
  */
 export function drawingSet(cond, look, est, date) {
   const size = roomSize(cond, est.ping);
-  useRoom({ ...size, space: cond.space, curatedItems: cond.curatedItems, dragPositions: cond.dragPositions });
+  useRoom({ ...size, space: cond.space, curatedItems: cond.curatedItems, dragPositions: cond.dragPositions, roomRef: size.roomRef });
   RUG = Boolean(look.rug);
   const dm = roomDims(size);
   const meta = { kind: cond.space, bedroom: cond.space === '臥室', sprinkler: cond.sprinkler ?? '', project: `${cond.space}・${look.name}`, date, age: cond.age, ping: est.ping, floorType: look.floorType ?? 'wood',
     floorName: look.floorType === 'concrete' ? '礦物塗料地坪' : '超耐磨木地板', cabinet: look.cabinetWood ? '木皮板' : '烤漆板' };
+  if (SHELL) {
+    return [{ no:'A-01', title:'格局配置圖', svg:planSheet(meta, dm), file:'A-01-plan.svg' }];
+  }
   return [
     ['A-01', '平面配置圖', planSheet(meta, dm)],
     ['E-01', '天花板燈具配置圖', lightingSheet(meta, dm)],

@@ -1,3 +1,4 @@
+import { roomRegistry } from './room-registry.js';
 import { curationRequest, readCuration, moveCuration, slotLabels } from './curation.js';
 
 const twd = new Intl.NumberFormat('zh-TW', { style: 'currency', currency: 'TWD', maximumFractionDigits: 0 });
@@ -17,8 +18,10 @@ export function curationSummary(h, result) {
   const wall = result.wallMaterial;
   const room = result.room;
   const thumbnail = wallThumbnail(wall?.previewUrl);
+  const floor = roomRegistry[room.roomRef]?.layout.floor;
+  const clip = floor ? `;clip-path:polygon(${floor.map(([x,z]) => `${50+100*x/room.width}% ${50+100*z/room.depth}%`).join(',')})` : '';
   const outline = h('div', { class: 'curation-plan', 'aria-hidden': 'true',
-    style: `aspect-ratio:${room.width}/${room.depth}` },
+    style: `aspect-ratio:${room.width}/${room.depth}${clip}` },
   ...quote.items.map(({ placement: p, slotId }) => h('span', {
     style: `left:${50 + 100 * (p.x - p.sx / 2) / room.width}%;top:${50 + 100 * (p.z - p.sz / 2) / room.depth}%;width:${100 * p.sx / room.width}%;height:${100 * p.sz / room.depth}%`,
   }, slotLabels[slotId])));
@@ -35,7 +38,7 @@ export function curationSummary(h, result) {
     thumbnail ? h('img', { src: thumbnail, alt: `${wall.name}材質縮圖`, width: 80, height: 80,
       loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
     h('p', { class: 'note' }, wall ? `牆面試搭・${wall.name}（價格待核）` : '本次未選牆材'),
-    h('p', { class: 'note' }, '擺位圖依範例門向與固定物繪製，現場尺寸與動線待核對。家具及牆材供試搭。'));
+    h('p', { class: 'note' }, result.room?.roomRef ? '依房間模型的牆線、柱位及門扇範圍檢查。家具及牆材供試搭。' : '擺位圖依範例門向與固定物繪製，現場尺寸與動線待核對。家具及牆材供試搭。'));
 }
 
 export function curationPanel({ h, input, saved, onSave, onRemove, fetchResult = fetch }) {

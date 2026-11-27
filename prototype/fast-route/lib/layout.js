@@ -1,3 +1,5 @@
+import { fitsRoomShell, shellSize } from './room-shell.js';
+import { roomRegistry } from './room-registry.js';
 // Room and furniture dimensions (metres, origin at the floor centre; x = left→right, z = back→front).
 // Pure data: the 3D scene and the construction drawings are both drawn from it.
 
@@ -37,6 +39,8 @@ export const LIMITS = { w: [2, 60], d: [2, 60], h: [2, 12] };
  * @returns {{w:number, d:number, h:number, clamped:boolean}} w = 長 (left-right), d = 寬 (back-front)
  */
 export function roomSize(cond, ping) {
+  const registered = cond.space === '客廳' && Object.hasOwn(roomRegistry, cond.roomRef) && roomRegistry[cond.roomRef];
+  if (registered) return { ...shellSize(registered.layout), roomRef: cond.roomRef, clamped: false };
   const k = Math.sqrt((ping * PING_M2) / (ROOM.w * ROOM.d));
   const want = { w: pos(cond.len) ?? ROOM.w * k, d: pos(cond.wid) ?? ROOM.d * k, h: pos(cond.height) ?? ROOM.h };
   const out = { w: clamp(want.w, ...LIMITS.w), d: clamp(want.d, ...LIMITS.d), h: clamp(want.h, ...LIMITS.h) };
@@ -222,6 +226,18 @@ export function movableObjects(layout) {
 
 export function roomLayout(size) {
   const geometry = baseRoomLayout(size);
+  const registered = Object.hasOwn(roomRegistry, size.roomRef) && roomRegistry[size.roomRef];
+  if (registered) {
+    geometry.shell = registered.layout;
+    const layout = geometry.layout;
+    layout.noCabinet = layout.noCurtain = true;
+    layout.sideboard = null;
+    for (const [key, { item }] of movableObjects(layout)) {
+      if (!item.curated && !fitsRoomShell(geometry.shell, item, key === 'rug') && !size.dragPositions?.[key]) {
+        layout[key] = null;
+      }
+    }
+  }
   if (!size.dragPositions) return geometry;
   const { layout } = geometry;
   for (const [key] of movableObjects(layout)) {
@@ -249,10 +265,11 @@ export function canDropObject(geometry, key, position) {
   const margin = 1e-8;
   if (Math.abs(target.x) + target.sx / 2 > room.w / 2 + margin ||
       Math.abs(target.z) + target.sz / 2 > room.d / 2 + margin) return false;
+  if (geometry.shell && !fitsRoomShell(geometry.shell, target, key === 'rug')) return false;
   if (key === 'rug') return true;
   const entry = roomEntry(room.d);
   const fixed = [
-    { x: room.w / 2 - 0.45, z: (entry.start + entry.end) / 2, sx: 0.9, sz: entry.end - entry.start },
+    geometry.shell ? null : { x: room.w / 2 - 0.45, z: (entry.start + entry.end) / 2, sx: 0.9, sz: entry.end - entry.start },
     layout.sideboard,
     ...(layout.fixtures ?? []).filter(item => item.t !== 'upper' && !Object.hasOwn(movableFixtures, item.t)),
   ];

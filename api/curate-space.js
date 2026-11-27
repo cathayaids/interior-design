@@ -3,6 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { furnitureCategories } from '../prototype/fast-route/lib/furniture-catalog.js';
 import { curateSpace } from '../catalog/space-curator.mjs';
 import { curationRequest } from '../prototype/fast-route/lib/curation.js';
+import { roomRegistry } from '../prototype/fast-route/lib/room-registry.js';
+import { shellSize } from '../prototype/fast-route/lib/room-shell.js';
 import { STYLES } from '../prototype/fast-route/lib/taste.js';
 
 const dbPath = fileURLToPath(new URL('../catalog/asset-catalog.sqlite', import.meta.url));
@@ -14,14 +16,19 @@ const send = (res, status, body) => {
 };
 
 export function parseCurationInput(body) {
-  const { w, d, h, style, budgetTwd, wall, reasons } = body ?? {};
+  const { w, d, h, style, budgetTwd, wall, reasons, roomRef } = body ?? {};
   if (![w, d].every(n => Number.isFinite(n) && n >= 2 && n <= 20) ||
       !Number.isFinite(h) || h < 2 || h > 6 ||
       !Object.hasOwn(STYLES, style) || !['自然搭配', '暖白', '灰色'].includes(wall) ||
       !Number.isSafeInteger(budgetTwd) || budgetTwd < 1 || budgetTwd > 1_000_000 ||
       !Array.isArray(reasons) || reasons.length > 20 ||
       reasons.some(reason => typeof reason !== 'string' || reason.length > 50)) return null;
-  return curationRequest({ w, d, h, style, budgetTwd, wall, reasons });
+  if (roomRef !== undefined) {
+    if (typeof roomRef !== 'string' || !Object.hasOwn(roomRegistry, roomRef)) return null;
+    const size = shellSize(roomRegistry[roomRef].layout);
+    if (size.w !== w || size.d !== d || size.h !== h) return null;
+  }
+  return curationRequest({ w, d, h, style, budgetTwd, wall, roomRef });
 }
 
 export function listFurniture(dbPath, slotId) {

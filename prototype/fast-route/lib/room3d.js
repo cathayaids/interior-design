@@ -12,7 +12,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createRenderScheduler } from './render-scheduler.js';
-import { buildScene, loadAssets, loadCatalogModels } from './scene.js';
+import { buildScene, loadAssets, loadCatalogModels, loadRoomShell } from './scene.js';
 
 import { movableObjects, roomEntry, roomLayout, ROOM as DEFAULT_ROOM } from './layout.js';
 // Camera set-ups for the default room; scaled with the room so a bigger room still fits the frame.
@@ -220,6 +220,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     draw: () => {
       if (disposed || gl.isContextLost()) return;
       fitOrbit();
+      room?.cutaway?.(camera.position);
       if (moving || !room || !composer) renderer.render(room?.scene ?? stage, camera); else composer.render();
       frames += 1;
       const onFrame = afterRoomFrame;
@@ -344,24 +345,28 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     scheduler.request();
   };
   // Only pay for the stand-in when the real assets are not already cached.
-  const standIn = reference ? undefined : setTimeout(() => { if (!room) show(null, false); }, 120);
+  const standIn = reference ? undefined : setTimeout(() => { if (!room && !size.roomRef) show(null, false); }, 120);
   const load = () => {
     const mine = ++gen;
     const catalogItems = size.curatedItems;
-    if (software) {
+    if (software && !size.roomRef) {
       show(null);
       if (!catalogItems?.length) return;
     }
     const baseAssets = software ? null : loadAssets(look).catch(() => null);
-    Promise.all([baseAssets, loadCatalogModels(catalogItems)]).then(([base, products]) => {
+    const roomShell = size.roomRef ? loadRoomShell(size.roomRef) : null;
+    Promise.all([baseAssets, loadCatalogModels(catalogItems), roomShell]).then(([base, products, loadedRoom]) => {
       clearTimeout(standIn);
       if (disposed || mine !== gen) return;
       const assets = {
         mean: base?.mean ?? {},
         tex: base?.tex ?? {},
         models: { ...base?.models, ...products },
+        roomShell: loadedRoom,
       };
       show(assets);
+    }).catch(() => {
+      if (!disposed && mine === gen) onContextLost?.();
     });
   };
   const showBasicFirst = onFrame => {
@@ -372,7 +377,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       if (!disposed && gen === generation) load();
     }));
   };
-  if (experience?.quickStart && !walking) showBasicFirst();
+  if (experience?.quickStart && !walking && !size.roomRef) showBasicFirst();
   else load();
   if (!software) loadHDRI().then((t) => {
     if (disposed || gl.isContextLost()) return;
@@ -518,8 +523,11 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
         controls.target.set(...TARGET).multiplyScalar(f);
         flyTo(viewPos(current), 600);
       }
-      if (onFrame && !walking) showBasicFirst(onFrame);
-      else load();
+      if (onFrame && !walking && !size.roomRef) showBasicFirst(onFrame);
+      else {
+        if (!walking) afterRoomFrame = onFrame;
+        load();
+      }
     },
     stats: () => ({ ready, size, frames, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio() }),
     dispose() {
