@@ -13,6 +13,9 @@ const FLOOR = {
   wood: ['超耐磨木地板', 0.45, 0.8],
   concrete: ['礦物塗料／優的鋼石地坪', 0.8, 1.4],
 };
+/** 地毯報價的基準面積（m²）：預設地毯 2.0 × 2.6 公尺。 */
+export const RUG_BASE_M2 = 5.2;
+
 /** 家具軟裝等級（沙發、單椅、茶几、邊几、地毯、燈飾）。 */
 const FURNITURE = { linen: [9, 16], velvet: [11, 19], leather: [14, 24] };
 /** 臥室：床架、床墊、床頭櫃、單椅、燈飾。 */
@@ -82,7 +85,11 @@ export function designEstimate(cond, look) {
   }
 
   // 家具軟裝：廚房與衛浴沒有這一項
-  const rug = look.rug && !wet ? [0.6, 1.8] : [0, 0], rugText = look.rug && !wet ? '、地毯' : '';
+  // 地毯：這個房間原本那張地毯算 0.6–1.8 萬；屋主改過尺寸就依面積等比例算：
+  // look.rugScale＝新面積／這個房間原本地毯的面積（沒有時用 look.rugArea／5.2 m²），look.rugArea 只用來寫進說明。
+  const rugK = look.rugScale > 0 ? look.rugScale : look.rugArea > 0 ? look.rugArea / RUG_BASE_M2 : 1;
+  const rug = look.rug && !wet ? [0.6 * rugK, 1.8 * rugK] : [0, 0];
+  const rugText = look.rug && !wet ? (look.rugArea > 0 ? `、地毯 ${Math.round(look.rugArea * 10) / 10} m²` : '、地毯') : '';
   const sets = { 客廳: [FURNITURE, `${fabricName}沙發、單椅、茶几`], 臥室: [BEDROOM_FURNITURE, `${fabricName}床頭雙人床架、床墊、床頭櫃、單椅`],
     餐廳: [{ linen: [4, 8], velvet: [4.5, 9], leather: [5.5, 11] }, `實木餐桌、${fabricName}餐椅四張`], 書房: [{ linen: [3, 6.5], velvet: [3.5, 7], leather: [4.5, 9] }, `書桌、${fabricName}工作椅`] };
   if (!cond.noFurniture && space === '客廳' && Number.isSafeInteger(cond.styleSetPrice)) {

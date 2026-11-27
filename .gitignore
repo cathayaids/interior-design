@@ -1,7 +1,12 @@
 dist/
-/catalog/*.sqlite*
-/catalog/.demo-*/
+.data/
 node_modules/
 .vercel/
 .DS_Store
 prototype/fast-route/tools/out/
+# local secrets: never commit keys
+.env
+.env.*
+!.env.example
+# local agent settings
+.claude/

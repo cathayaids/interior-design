@@ -163,3 +163,37 @@ export function regSummary(findings) {
 export function countByState(findings) {
   return findings.reduce((acc, f) => ({ ...acc, [f.state]: (acc[f.state] ?? 0) + 1 }), {});
 }
+
+/**
+ * Findings that follow the furniture: they change as soon as a piece is moved, swapped, removed or added.
+ * The sprinkler positions are not known, so the clearance check uses height: anything whose top is within
+ * 45 cm of the ceiling would stand in a sprinkler's clearance if there is one above it.
+ * @param {{room:{h:number}, layout:object}} geometry roomLayout() result
+ * @param {{space?:string, aisle:number, unitFloor?:string|number}} o aisle = narrowest walkway in metres
+ * @returns {{id:string, state:keyof STATES, title:string, detail:string}[]}
+ */
+export function layoutFindings(geometry, { space = '客廳', aisle, unitFloor } = {}) {
+  const { layout, room } = geometry;
+  const out = [];
+  const width = Number.isFinite(aisle) ? Math.round(aisle * 100) : null;
+  if (width !== null) {
+    out.push(width < 60
+      ? { id: 'aisle', state: 'conflict', title: '走道與逃生動線', detail: `目前最窄的走道只剩 ${width} 公分，不到 60 公分，從門口走不到每件家具。請移開擋路的家具。` }
+      : width < 75
+        ? { id: 'aisle', state: 'review', title: '走道與逃生動線', detail: `最窄的走道約 ${width} 公分：過得去，但會有點擠（建議 75 公分以上）。` }
+        : { id: 'aisle', state: 'ok', title: '走道與逃生動線', detail: `從門口到每件家具，走道至少 ${width >= 150 ? '150' : width} 公分。` });
+  }
+  const wet = space === '廚房' || space === '衛浴';
+  if (layout.rug && !wet) {
+    const floor = Number.parseInt(unitFloor, 10);
+    out.push(floor >= 11
+      ? { id: 'flame-rug', state: 'action', title: '防焰地毯', detail: '你家在十一層以上，建築物達十一層：地毯要選附有防焰標示的產品。' }
+      : { id: 'flame-rug', state: 'missing', title: '防焰地毯', detail: '設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。' });
+  }
+  const tall = [...(layout.own ?? []), ...(layout.added ?? [])].filter((p) => p.h && p.h >= room.h - 0.45);
+  if (tall.length) {
+    out.push({ id: 'sprinkler-tall', state: 'review', title: '撒水頭淨空（高家具）',
+      detail: `${tall.map((p) => `${p.label ?? '家具'}高 ${Math.round(p.h * 100)} 公分`).join('、')}，頂端離天花板不到 45 公分。若上方有撒水頭，迴水板下方 45 公分、水平 30 公分內要淨空，請換矮一點或移開。` });
+  }
+  return out;
+}
