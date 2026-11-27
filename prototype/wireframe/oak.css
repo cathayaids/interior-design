@@ -2316,3 +2316,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .feng-stars td span{display:block;font-weight:600}
 .feng-stars td small{display:block}
 .feng-stars td.facing{background:var(--linen)}
+.feng-orientation .compass-row{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;width:100%}
+.feng-orientation select{min-height:44px;border-radius:12px}
+.feng-orientation .compass-status:empty{display:none}
+.feng-orientation .compass-row label{flex-direction:row;align-items:center;gap:8px;white-space:nowrap}

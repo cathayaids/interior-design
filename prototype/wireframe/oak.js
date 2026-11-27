@@ -8,6 +8,7 @@ import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { furnitureBounds, LIMITS, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { hasSpaceRules, homeFindings, orientationFindings, spaceFindings } from './fast-route/lib/fengshui.js';
+import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fengshui/compass.js';
 
 const screen = document.querySelector('#screen');
 const railLinks = document.querySelectorAll('[data-rail]');
@@ -131,7 +132,7 @@ const newDraft = () => ({
   appliedLayout: false, changes: [], layoutVersion: 1, removed: new Set(), positions:{}, editMode:'photo', own: [],
   ownDraft: {w:68, d:72, h:76, link:'', photo:''},
   editItem: 'chair', editTab: '換一款', editMessage: '', addOpen: false,
-  dismissed: new Set(), fengOn: true, fengAnswers: {stove:true, hall:false}, facing: null, moveInYear: null, quizStep: 0, quizAnswers: [], prefsShared: false, shareMessage: '',
+  dismissed: new Set(), fengOn: true, fengAnswers: {stove:true, hall:false}, facing: null, facingApprox: false, facingMessage: '', moveInYear: null, quizStep: 0, quizAnswers: [], prefsShared: false, shareMessage: '',
   unlocked: false, drawing: 'A-01', drawingTab: '平面', comparisonStage: 4, compareSplit: 46,
   floor: '', floorInput: '', note: '', refs: '', tags: briefTags.slice(0, 4),
   teamType: '設計師＋工班', teams: new Set(), sentTeams: [], sentSnapshot: null, sent: false, slotPicked: '',
@@ -855,7 +856,7 @@ function fengFindings() {
       status:bed ? '要處理' : '沒問題', advice:bed && '床轉 90 度靠牆',
       adopt:bed && (() => setChange('bed', true))},
     ...layout,
-    ...orientationFindings(draft.facing, draft.moveInYear).map(finding =>
+    ...orientationFindings(draft.facing, draft.moveInYear, {approx:draft.facingApprox}).map(finding =>
       finding.id === 'door' ? {...finding, pin:[52, 10], orientationForm:true} : finding),
   ];
 }
@@ -931,20 +932,75 @@ function findingList(findings, prefix, filter = 'all') {
 }
 
 // 大門朝向與入住年份：理氣（八宅、飛星）唯一需要的輸入，不收生日等個資。
+// 朝向可以手動輸入、用手機指南針量，或選八個大約方位。
+let stopCompass = () => {};
+async function measureFacing(say) {
+  stopCompass();
+  const fallback = '請手動輸入度數，或選大約方位。';
+  const Orientation = window.DeviceOrientationEvent;
+  if (!Orientation) return say('這個瀏覽器讀不到指南針。' + fallback);
+  if (typeof Orientation.requestPermission === 'function') {
+    // iOS: must be asked from the tap itself.
+    const answer = await Orientation.requestPermission().catch(() => 'denied');
+    if (answer !== 'granted') return say('沒有取得指南針權限，可以到瀏覽器設定允許。' + fallback);
+  }
+  const type = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+  const push = steadyReader();
+  let heard = false;
+  const onReading = event => {
+    const heading = headingFrom(event, screen.orientation?.angle ?? 0);
+    if (heading === null) return;
+    heard = true;
+    const {current, value} = push(heading, event.timeStamp);
+    if (value === null) return say(`目前 ${Math.round(current)}°，手機平放、上緣朝門外，請拿穩…`);
+    stopCompass();
+    Object.assign(draft, {facing:value, facingApprox:false, facingMessage:`已量到 ${value}°（磁北，同羅盤）。`});
+    render(false);
+  };
+  const timer = setTimeout(() => {
+    if (!heard) { stopCompass(); say('這支手機讀不到指南針。' + fallback); }
+  }, 3000);
+  window.addEventListener(type, onReading);
+  stopCompass = () => { clearTimeout(timer); window.removeEventListener(type, onReading); stopCompass = () => {}; };
+  say('量測中：站在大門內往外看，手機平放、上緣朝門外。');
+}
 function orientationForm() {
   const field = (label, name, value, attrs) => el('label', {},
     label, el('input', {type:'number', name, inputmode:'decimal', value:value ?? '', ...attrs}));
+  const status = el('small', {class:'compass-status', 'aria-live':'polite'}, draft.facingMessage);
+  const say = text => { status.textContent = text; };
+  const year = form => {
+    const value = new FormData(form).get('year');
+    return value === '' ? null : Number(value);
+  };
+  const rough = draft.facingApprox ? ROUGH_DIRECTIONS.find(([, deg]) => deg === draft.facing)?.[0] : '';
   return el('form', {class:'inline-floor feng-orientation', onsubmit:event => {
     event.preventDefault();
-    const data = new FormData(event.target);
-    const number = key => data.get(key) === '' ? null : Number(data.get(key));
-    draft.facing = number('facing');
-    draft.moveInYear = number('year');
+    stopCompass();
+    const typed = new FormData(event.target).get('facing');
+    // A blank field keeps a rough direction chosen from the list.
+    if (typed !== '' || !draft.facingApprox) Object.assign(draft, {facing:typed === '' ? null : Number(typed), facingApprox:false});
+    Object.assign(draft, {moveInYear:year(event.target), facingMessage:''});
     render(false);
   }},
-  field('大門朝向（度）', 'facing', draft.facing, {min:'0', max:'359.9', step:'0.1', placeholder:'例 180'}),
+  field('大門朝向（度）', 'facing', draft.facingApprox ? null : draft.facing,
+    {min:'0', max:'359.9', step:'0.1', placeholder:rough ? '約朝' + rough : '例 180'}),
   field('入住或大修年份', 'year', draft.moveInYear, {min:'1900', max:'2100', step:'1', placeholder:'例 2025'}),
-  el('small', {}, '站在大門內往外看，用手機指南針量：北 0、東 90、南 180、西 270。年份以立春（約 2 月 4 日）換年。'),
+  el('div', {class:'compass-row'},
+    el('button', {type:'button', onclick:() => measureFacing(say)}, '用手機量'),
+    el('label', {}, '或選大約方位',
+      el('select', {name:'rough', onchange:event => {
+        if (!event.target.value) return;
+        stopCompass();
+        const [name, deg] = ROUGH_DIRECTIONS[Number(event.target.value)];
+        Object.assign(draft, {facing:deg, facingApprox:true, moveInYear:year(event.target.form),
+          facingMessage:`已選大約方位：${name}。飛星要量到度數。`});
+        render(false);
+      }},
+      el('option', {value:''}, '—'),
+      ...ROUGH_DIRECTIONS.map(([name], i) => el('option', {value:String(i), ...(rough === name ? {selected:''} : {})}, name))))),
+  status,
+  el('small', {}, '站在大門內往外看，用手機指南針量：北 0、東 90、南 180、西 270。用磁北，和傳統羅盤一樣。年份以立春（約 2 月 4 日）換年。'),
   el('button', {type:'submit'}, '儲存並重算'));
 }
 // 九宮飛星盤，上南下北，同書上的畫法。
