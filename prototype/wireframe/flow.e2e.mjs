@@ -1341,6 +1341,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('臥室完整編輯：旋轉、走道、換款、材質、拿掉、加、自備家具，連動施工圖與法規', async () => {
     await page.goto(base);
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('房間與辦公室');
+    await pickLook();
     await button('先畫一版').click();
     await link('放進我家的真實空間').click();
     await button('畫出空間配置').click();
@@ -1487,6 +1488,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('廚衛固定設備不能移動，可以換款與材質', async () => {
     await page.goto(base);
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計廚房');
+    await pickLook();
     await button('先畫一版').click();
     await link('放進我家的真實空間').click();
     await button('畫出空間配置').click();
@@ -1514,6 +1516,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('第二階段：右鍵換牆面、套風格只換沒改過的、物件庫拖進 3D、任意角度、鎖定、Ctrl+Z、紀錄跳回', async () => {
     await page.goto(base + '?delay=1200');
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
+    await pickLook();
     await button('先畫一版').click();
     await link('放進我家的真實空間').click();
     await button('畫出空間配置').click();
@@ -2294,6 +2297,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('改款後重新載入仍是第 2 版，保留專案、房間和家具修改', async () => {
     await page.goto(base);
     await main.getByRole('textbox', {name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
+    await pickLook();
     await button('先畫一版').click();
     await link('放進我家的真實空間').click();
     await button('畫出空間配置').click();
@@ -2336,6 +2340,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     });
     await page.goto(base);
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
+    await pickLook();
     await button('先畫一版').click();
     await link('放進我家的真實空間').click();
     await button('畫出空間配置').click();
