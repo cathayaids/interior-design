@@ -457,11 +457,11 @@ function selectItem(key, changed) {
   else draft.changedRooms.delete(0);
   draft.layoutVersion++;
 }
-function setStyle(style) {
-  draft.style = style;
-  if (style === 1) draft.changedRooms.add(0);
-  else draft.changedRooms.delete(0);
-  draft.chairChanged = style === 2;
+function setStyle(style, state = draft) {
+  state.style = style;
+  if (style === 1) state.changedRooms.add(0);
+  else state.changedRooms.delete(0);
+  state.chairChanged = style === 2;
 }
 const hqLivingVariants = {
   'sofa': './imagery/hq-living-fog.jpg',
@@ -1839,49 +1839,84 @@ const referenceGroups = [
 ].map((group, round) => group.map(([room, style, title, src], index) => ({id:round * group.length + index, room, style, title, src})));
 const allReferences = referenceGroups.flat();
 
-const entryBrief = {idea:''};
-function beginIdea(page, idea = '') {
+// What the opening screen collects before a project exists: one sentence, a look, and an optional file.
+const entryBrief = {idea:'', style:null, file:null};
+function beginIdea(page, idea = '', style = null) {
   const id = createProject(page);
-  Object.assign(projects.get(id).draft, {idea, spaces:[], activeSpace:0, sceneMode:'orbit', daylight:'noon', lightsOn:false});
+  Object.assign(projects.get(id).draft, {idea, spaces:[], activeSpace:0, sceneMode:'orbit', daylight:'noon', lightsOn:false,
+    ...(style == null ? {} : {impressionStyle:style})});
   go(page, id);
 }
 
+// Picture cards for the three looks. `selected` reads the current choice; `pick` receives a look index, or null to clear it.
+function styleCards(selected, pick) {
+  const cards = looks.map((name, index) => button(
+    [el('span', {class:'impression-thumb-frame'}, el('img', {class:'impression-thumb', src:image(index), alt:''})),
+      el('span', {class:'impression-option-label'}, name)],
+    () => {
+      pick(selected() === index ? null : index);
+      cards.forEach((card, look) => card.setAttribute('aria-pressed', String(selected() === look)));
+    }, selected() === index, 'impression-option entry-style'));
+  return el('div', {class:'impression-style entry-styles', role:'group', 'aria-label':'選一個喜歡的風格'}, cards);
+}
+
 let entryImageRequest;
-function entryImageUpload() {
-  const status = el('small', {role:'status'});
+// Opening screen: describe the space (typing or voice), pick a look, optionally attach a plan or photo, then start.
+// An attached file is read by the image service only after 先畫一版 is pressed.
+function entryForm(showStyle) {
+  const brief = entryBrief;
+  const status = el('small', {role:'status', class:'muted entry-status'});
   const error = el('p', {class:'upload-error', role:'alert'});
-  const name = el('small', {class:'upload-filename', hidden:''});
+  const field = el('input', {type:'text', maxlength:800, 'aria-label':'描述想設計的空間', value:brief.idea,
+    placeholder:matchMedia('(max-width: 720px)').matches ? '想設計什麼空間？' : '想設計什麼空間？說說看，或打字',
+    oninput:() => { brief.idea = field.value; },
+    onkeydown:event => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      begin();
+    }});
+  const mic = voiceButton(field, brief, status);
+  const cards = styleCards(() => brief.style, style => { brief.style = style; showStyle(style); });
+  const fileName = el('small', {class:'upload-filename'}, brief.file?.name);
+  const remove = button('移除檔案', () => { setFile(null); input.focus(); }, null, 'text-link');
   const spinner = el('span', {class:'upload-spinner', 'aria-hidden':'true', hidden:''});
-  let selectedFile;
-  const retry = button('重試解析', () => submit(selectedFile), null, 'button secondary');
-  retry.hidden = true;
-  const cancel = button('取消解析', () => {
-    entryImageRequest?.controller.abort();
-    entryImageRequest = undefined;
-    setReading(false);
-    name.hidden = true;
-    selectedFile = undefined;
-    input.focus();
-  }, null, 'button secondary');
-  cancel.hidden = true;
-  const setReading = reading => {
-    input.disabled = reading;
-    cancel.hidden = !reading;
-    spinner.hidden = !reading;
-    upload.dataset.uploadState = reading ? 'reading' : 'idle';
-    status.textContent = reading ? '正在解析檔案…' : '';
-  };
-  const submit = async file => {
-    if (!file || entryImageRequest) return;
+  const setFile = file => {
     error.textContent = '';
     retry.hidden = true;
-    selectedFile = file;
-    name.textContent = file.name;
-    name.hidden = false;
-    if (!MEDIA.includes(file.type) && !(!file.type && /\.pdf$/i.test(file.name))) {
+    form.dataset.uploadState = 'idle';
+    if (file && !MEDIA.includes(file.type) && !(!file.type && /\.pdf$/i.test(file.name))) {
       error.textContent = '請選擇 JPG、PNG、WebP、GIF 或 PDF。';
       return;
     }
+    brief.file = file;
+    fileName.textContent = file?.name ?? '';
+    fileName.hidden = remove.hidden = !file;
+  };
+  const input = el('input', {type:'file', accept:MEDIA.join(','), 'aria-label':'上傳平面圖或現場照片',
+    'aria-describedby':'entry-image-privacy', onchange:() => {
+      const file = input.files[0];
+      input.value = '';
+      if (file) setFile(file);
+    }});
+  const setReading = reading => {
+    for (const control of [input, field, mic, start, ...cards.children]) control.disabled = reading;
+    cancel.hidden = spinner.hidden = !reading;
+    remove.hidden = reading || !brief.file;
+    form.dataset.uploadState = reading ? 'reading' : 'idle';
+    status.textContent = reading ? '正在解析檔案…' : '';
+  };
+  const begin = async () => {
+    if (entryImageRequest) return;
+    error.textContent = '';
+    retry.hidden = true;
+    const idea = brief.idea.trim();
+    const {style, file} = brief;
+    if (!idea && style === null && !file) {
+      status.textContent = '先寫一句話、選一個風格，或附上圖面。';
+      field.focus();
+      return;
+    }
+    if (!file) return beginIdea('sketching', idea, style);
 
     const request = {controller:new AbortController(), hash:location.hash};
     entryImageRequest = request;
@@ -1891,10 +1926,10 @@ function entryImageUpload() {
     entryImageRequest = undefined;
     setReading(false);
     if (!result.rooms && !result.photo) {
-      upload.dataset.uploadState = 'failed';
+      form.dataset.uploadState = 'failed';
       retry.hidden = result.error === 'notplan' || result.error === 'toobig';
       error.textContent = (result.error === 'notplan' ? '這張圖讀不出室內空間。' : PLAN_ERRORS[result.error] ?? PLAN_ERRORS.failed)
-        + ' 可重選檔案，或用文字描述。';
+        + ' 可換一個檔案、移除檔案，或只用文字描述。';
       if (document.activeElement === document.body) (retry.hidden ? input : retry).focus();
       return;
     }
@@ -1906,23 +1941,39 @@ function entryImageUpload() {
       ...namedSpace(result.photo.room), source:'photo', photo:preview, file:file.name,
       observations:result.photo.observations, suggestedWindow:result.photo.windowType,
     }];
-    Object.assign(project.draft, {idea:entryBrief.idea, spaces, activeSpace:0, sceneMode:'orbit', daylight:'noon', lightsOn:false});
+    Object.assign(project.draft, {idea, spaces, activeSpace:0, sceneMode:'orbit', daylight:'noon', lightsOn:false});
+    if (style !== null) {
+      project.draft.impressionStyle = style;
+      setStyle(style, project.draft);
+    }
     if (result.rooms) project.draft.wholePlan = {name:file.name, photo:preview};
     project.name = spaces.map(space => space.name).join('、');
+    brief.file = null;
     go('space', id);
   };
-  const input = el('input', {type:'file', accept:MEDIA.join(','), 'aria-label':'上傳平面圖或現場照片',
-    'aria-describedby':'entry-image-privacy', onchange:() => {
-      const file = input.files[0];
-      if (!file) return;
-      input.value = '';
-      submit(file);
-    }});
-  const upload = el('div', {class:'entry-image-upload', 'data-upload-state':'idle'},
-    el('label', {class:'start-upload'}, input, IC.upload(), spinner, '上傳平面圖或現場照片'),
-    el('small', {id:'entry-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
-    name, status, error, cancel, retry);
-  return upload;
+  const start = button(['先畫一版', spinner, IC.arrow()], begin, null, 'button primary entry-start');
+  const retry = button('重試解析', begin, null, 'button secondary');
+  retry.hidden = true;
+  const cancel = button('取消解析', () => {
+    entryImageRequest?.controller.abort();
+    entryImageRequest = undefined;
+    setReading(false);
+    input.focus();
+  }, null, 'button secondary');
+  cancel.hidden = true;
+  fileName.hidden = remove.hidden = !brief.file;
+  const form = el('div', {class:'hero-start entry-form', 'data-upload-state':'idle'},
+    el('div', {class:'idea-input idea-composer'},
+      el('div', {class:'idea-input-box'}, field, el('div', {class:'idea-input-tools'}, mic))),
+    el('p', {class:'entry-label'}, '喜歡哪種風格？'),
+    cards,
+    el('div', {class:'entry-image-upload'},
+      el('label', {class:'start-upload'}, input, IC.upload(), '上傳平面圖或現場照片'),
+      fileName, remove,
+      el('small', {id:'entry-image-privacy', class:'muted'}, '可不附。開始後，檔案會送至 AI 讀圖服務。')),
+    el('div', {class:'entry-actions'}, start, cancel, retry),
+    status, error);
+  return form;
 }
 
 function styleRequest(brief) {
@@ -1936,14 +1987,9 @@ function recommendedStyles() {
   return scores.map((score, style) => ({style, score})).sort((a,b) => b.score - a.score || a.style - b.style);
 }
 
-function ideaInput(label, placeholder, onChange = () => {}, action = null, state = draft, compact = false) {
-  const attrs = {maxlength:800,'aria-label':label,placeholder,
-    oninput:() => { state.idea = field.value; onChange(); }};
-  const field = state === entryBrief || compact
-    ? el('input', {...attrs,type:'text',value:state.idea})
-    : el('textarea', {...attrs,rows:action ? 2 : 3}, state.idea);
+// Voice input belongs to the opening screen only; later steps take typed text.
+function voiceButton(field, state, status, onChange = () => {}) {
   const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-  const status = el('small', {role:'status', class:'muted'});
   const mic = el('button', {type:'button', 'aria-label':'用語音輸入', class:'idea-mic',
     title:'語音由瀏覽器辨識，可能透過網路處理',
     onclick:() => {
@@ -1964,11 +2010,21 @@ function ideaInput(label, placeholder, onChange = () => {}, action = null, state
       };
       try { speech.start(); } catch { speech.onerror(); speech.onend(); }
     }}, IC.mic());
+  return mic;
+}
+
+function ideaInput(label, placeholder, onChange = () => {}, action = null, state = draft, compact = false) {
+  const attrs = {maxlength:800,'aria-label':label,placeholder,
+    oninput:() => { state.idea = field.value; onChange(); }};
+  const field = compact
+    ? el('input', {...attrs,type:'text',value:state.idea})
+    : el('textarea', {...attrs,rows:action ? 2 : 3}, state.idea);
+  const status = el('small', {role:'status', class:'muted'});
   let submit;
   if (action) {
     const send = () => {
       if (!state.idea.trim()) {
-        status.textContent = '先說或寫一點你想設計的空間。';
+        status.textContent = '先寫一點你想設計的空間。';
         field.focus();
         return;
       }
@@ -1983,7 +2039,7 @@ function ideaInput(label, placeholder, onChange = () => {}, action = null, state
     submit = button([el('span',{class:'idea-send-label'},compact ? '送出補充想法' : '先畫一版'), IC.arrow()], send, null, 'button primary');
   }
   return el('div', {class:'idea-input' + (action ? ' idea-composer' : '') + (compact ? ' idea-composer-compact' : '')},
-    el('div', {class:'idea-input-box'}, field, el('div', {class:'idea-input-tools'}, mic, submit)),
+    el('div', {class:'idea-input-box'}, field, submit && el('div', {class:'idea-input-tools'}, submit)),
     status);
 }
 
@@ -2000,7 +2056,7 @@ function ideaPage() {
       el('div', {class:'idea-talk'}, el('h2', {}, '我有想法，直接說'),
         el('div', {class:'idea-examples'}, el('span', {}, '「白色和木頭，要很安靜。」'),
           el('span', {}, '「浴室要有浴缸，乾濕分離。」')),
-        ideaInput('說說你想要的家', '說說看，或打字…'),
+        ideaInput('說說你想要的家', '例如：白色和木頭，要很安靜'),
         link('下一步：你家的空間', 'space', 'button primary')),
       el('a', {href:href('refine'),class:'idea-reference'},
         el('div', {class:'idea-reference-tiles'}, [photo,'./imagery/reference-bath.jpg','./imagery/reference-kitchen.jpg'].map(src =>
@@ -2248,6 +2304,7 @@ function layoutPreviewPage() {
       el('h1', {}, whole ? '整戶的平面配置' : selected.name + '的平面配置'),
       whole ? el('p', {}, draft.spaces.length + ' 間・約 ' + (total / 3.3058).toFixed(1) + ' 坪。先核對各房間尺寸。')
         : el('p', {}, size.w + ' × ' + size.d + ' 公尺' + (selected.w && selected.d ? '' : '・含預設尺寸')),
+      openingSummary(),
       draft.spaces.length > 1 && el('div', {class:'whole-room-plans',role:'group','aria-label':'本案平面'}, draft.spaces.map((space,index) =>
         button([space.name, ' ' + spaceSize(space).w + ' × ' + spaceSize(space).d + ' m'], refresh(() => {
           draft.activeSpace = index;
@@ -2368,7 +2425,8 @@ function focusedIdeaPage() {
       el('h1', {}, '你想設計什麼空間？'),
       el('p', {}, '說說你想怎麼用、喜歡什麼感覺。先畫一版給你看。'),
       ideaInput('描述想設計的空間', '例如：安靜的辦公室，靠窗放長桌。', () => {}, () => go('sketching')),
-      link('還沒想法？看看參考圖', 'refine', 'text-link')));
+      el('p', {class:'entry-label'}, '喜歡哪種風格？'),
+      styleCards(() => draft.impressionStyle ?? null, style => { draft.impressionStyle = style; })));
 }
 
 const impressionColors = [
@@ -2532,6 +2590,14 @@ function impressionPage() {
     ]);
 }
 
+// What the opening handed over, shown where the space is confirmed so nothing has to be picked or typed again.
+function openingSummary() {
+  const files = [...new Set([draft.wholePlan?.name, ...draft.spaces.map(space => space.file)].filter(Boolean))];
+  const rows = [['風格', looks[draft.style]], ['需求', draft.idea.trim()], ['圖面', files.join('、')]].filter(([, value]) => value);
+  return el('dl', {class:'opening-summary', 'aria-label':'開頭帶來的資料'},
+    rows.map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value))));
+}
+
 const roomWindowTypes = ['', '落地窗', '半窗', '無窗', '開放通道'];
 function roomWindowSelect(label, value, change) {
   return el('label', {class:'stack'}, label,
@@ -2562,7 +2628,7 @@ function focusedSpacePage() {
     go('layout-preview');
   }});
   const tabs = el('div', {class:'space-tabs space-source-tabs','aria-label':'資料來源',role:'group'},
-    [['photo','拍照',IC.camera],['plan','平面圖',IC.grid],['manual','說尺寸',IC.mic]].map(([key,label,icon]) =>
+    [['photo','拍照',IC.camera],['plan','平面圖',IC.grid],['manual','填尺寸',IC.pen]].map(([key,label,icon]) =>
       button([icon(), label], refresh(() => {
         if (selected.source !== key) {
           if (selected.photo) URL.revokeObjectURL(selected.photo);
@@ -2628,12 +2694,13 @@ function focusedSpacePage() {
         fields[1].querySelector('input').placeholder = selected.defaults[1];
       }})),
     tabs, attachment ?? el('small', {}, '給你手上有的就好。留白的尺寸會用預設值。'),
-    el('div', {class:'space-dimensions'}, fields), windowField, suggestion);
+    el('div', {class:'space-dimensions'}, fields), windowField, suggestion || '');
   const visual = el('div', {class:'focused-idea-photo focus-flow-visual focus-space-photo', 'data-source':selected.source},
     selected.photo || selected.room !== null ? el('img', {src:selected.photo || roomScene(selected.room, 0),alt:''}) : null,
     el('span', {}, selected.photo ? '你選的照片或圖面' : selected.room !== null ? '空間示意・請填實際尺寸' : '可提供照片、平面圖或尺寸'));
   return focusedFlow('focused-space-review', 1, visual, [
     el('h1', {}, selected.name ? selected.name + '有多大？' : '這個空間有多大？'),
+    openingSummary(),
     selected.unsure && el('p', {role:'status'}, '這間的長寬由圖面估算，請核對。'),
     selected.observations?.length > 0 && el('section', {class:'stack', 'aria-label':'照片解析結果'},
       el('strong', {}, '照片可見條件・請核對'),
@@ -3147,20 +3214,23 @@ function pricingPage() {
 }
 
 const pages = {
-  entry: () => el('section', {class:'hero', 'aria-labelledby':'entry-title'},
-    el('img', {class:'hero-photo', src:photo, alt:'靜謐橡木客廳示意', width:1536, height:1024, fetchpriority:'high'}),
-    el('header', {class:'hero-header'},
-      el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
-      el('nav', {'aria-label':'首頁導覽'},
-        el('a', {href:'#homes', class:'entry-home-link'}, '我的家'))),
-    el('div', {class:'hero-copy'},
-      el('h1', {id:'entry-title'}, '把家的想像，', el('br'), '變成真的。'),
-      el('p', {id:'entry-description'}, '說說你想要的空間，馬上畫給你看。')),
-    el('div', {class:'hero-start'},
-      ideaInput('描述想設計的空間', matchMedia('(max-width: 720px)').matches ? '想設計什麼空間？' : '想設計什麼空間？說說看，或打字', () => {},
-        idea => beginIdea('sketching', idea), entryBrief),
-      entryImageUpload(),
-      button('還沒想法？先看幾張圖', () => beginIdea('refine'), null, 'hero-example text-link'))),
+  entry: () => {
+    const backdrop = el('img', {class:'hero-photo', src:image(entryBrief.style ?? 0),
+      alt:looks[entryBrief.style ?? 0] + '客廳示意', width:1536, height:1024, fetchpriority:'high'});
+    return el('section', {class:'hero', 'aria-labelledby':'entry-title'},
+      backdrop,
+      el('header', {class:'hero-header'},
+        el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
+        el('nav', {'aria-label':'首頁導覽'},
+          el('a', {href:'#homes', class:'entry-home-link'}, '我的家'))),
+      el('div', {class:'hero-copy'},
+        el('h1', {id:'entry-title'}, '把家的想像，', el('br'), '變成真的。'),
+        el('p', {id:'entry-description'}, '說說你想要的空間，馬上畫給你看。')),
+      entryForm(style => {
+        backdrop.src = image(style ?? 0);
+        backdrop.alt = looks[style ?? 0] + '客廳示意';
+      }));
+  },
 
   idea: ideaPage,
   refine: refinePage,
@@ -3406,8 +3476,7 @@ const pages = {
             picker('＋ 參考圖', {accept:'image/*', multiple:''}, event => {
               draft.refs = Array.from(event.target.files, f => f.name).join('、');
               render(false);
-            }),
-            el('span', {style:'width:44px;height:44px;border-radius:22px;background:var(--ink);color:#fff;display:grid;place-items:center'}, IC.mic()))),
+            }))),
         el('b', {style:'font-size:14px'}, '參考圖' + (draft.refs ? '（已選：' + draft.refs + '）' : ' 3 張（示意）')),
         el('div', {class:'ref-grid'},
           el('div', {class:'ref-thumb'}, el('img', {src:'./imagery/hq-living-green.jpg', alt:''})),
