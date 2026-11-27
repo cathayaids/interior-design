@@ -6,10 +6,14 @@ import { readPlan, readSpaceImage } from './fast-route/lib/plan-client.js';
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
-import { LIMITS, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
+import { LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
+import { catalogPlacement, isCatalogProduct } from './fast-route/lib/furniture-catalog.js';
+import { curationRequest } from './fast-route/lib/curation.js';
+import { homeFindings, orientationFindings } from './fast-route/lib/fengshui.js';
+import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fengshui/compass.js';
 import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState, findFreeSpot,
   findPiece, nameOf, normalizeRoomState, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
-import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/furniture-catalog.js';
+import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
@@ -23,6 +27,29 @@ import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.
 import { mockPlan } from './fast-route/lib/edit-ai.js';
 
 const screen = document.querySelector('#screen');
+const furnitureCatalogCache = new Map(), furnitureCatalogState = new Map(), furnitureCatalogPending = new Set();
+async function loadFurnitureCatalog(slotId, retry = false) {
+  if (furnitureCatalogPending.has(slotId)) return;
+  if (!retry && furnitureCatalogCache.has(slotId)) return;
+  furnitureCatalogPending.add(slotId);
+  furnitureCatalogState.set(slotId, '載入家具資料庫商品…');
+  try {
+    const response = await fetch('/api/curate-space', {method:'POST', headers:{'content-type':'application/json'},
+      body:JSON.stringify({action:'list-furniture', slotId}), signal:AbortSignal.timeout(12000)});
+    if (response.status === 503) throw new Error('選物服務未開啟（SPACE_CURATION_ENABLED=1）');
+    if (!response.ok) throw new Error('家具資料庫暫時無法使用');
+    const body = await response.json();
+    if (!Array.isArray(body.products)) throw new Error('商品清單格式不正確');
+    furnitureCatalogCache.set(slotId, body.products.filter(isCatalogProduct));
+    furnitureCatalogState.set(slotId, '');
+  } catch (error) {
+    furnitureCatalogState.set(slotId, error?.message || '家具資料庫暫時無法使用');
+  } finally {
+    furnitureCatalogPending.delete(slotId);
+    if (location.hash.startsWith('#edit') && draft.editItem === slotId
+      && draft.panelTab === '選中' && draft.editTab === '換一件') render(false);
+  }
+}
 const railLinks = document.querySelectorAll('[data-rail]');
 const rail = document.querySelector('.rail');
 const menu = document.querySelector('.project-menu');
@@ -108,9 +135,11 @@ const extraChanges = {
   lamp: {name:'落地燈', detail:'加一樣東西', room:0, item:'furniture', extra:[1,1]},
   rug: {name:'地毯', detail:'加一樣東西', room:0, item:'furniture', extra:[1,2]},
   entry: {name:'玄關收納櫃', detail:'加一樣東西', room:0, item:'cabinet', extra:[3,5]},
+  curtain: {name:'加門簾', detail:'風水建議', room:3, item:'fixture', extra:[0,1]},
+  wealth: {name:'財位收納矮櫃', detail:'風水建議', room:0, item:'cabinet', extra:[1,2]},
 };
 const addable = ['lamp', 'rug', 'entry'];
-const planMarks = {entry:[0, '玄關收納'], screen:[0, '屏風櫃'], bed:[4, '床轉向']};
+const planMarks = {entry:[0, '玄關收納'], screen:[0, '屏風櫃'], bed:[4, '床轉向'], curtain:[3, '門簾'], wealth:[0, '財位矮櫃']};
 const uploadTypes = 'image/*,.pdf,application/pdf,.usdz,.ply,.obj,.e57,.las,.glb';
 const teams = [
   ['示意團隊 A', '擅長：木作收邊、新成屋'],
@@ -133,7 +162,7 @@ const buildSteps = [
 ];
 
 const newDraft = () => ({
-  room: 0, style: 0, shot: 0, roomSizes: new Map(), zoomIndex: 1, editRoomSize: false,
+  room: 0, style: 0, shot: 0, roomSizes: new Map(), zoomIndex: 1, editZoomIndex: 1, editRoomSize: false,
   filter: '', regFilter: 'all', fengFilter: 'all', view: '實景', wholeView: '等角',
   changedRooms: new Set(), chairChanged: false, materialTier: 'base', libItem: 'chair',
   idea: '', referenceRound:0, referenceVotes:new Map(), referenceSeen:new Set(), planCycle:'month', planTier:1, planReturn:'result',
@@ -144,7 +173,7 @@ const newDraft = () => ({
   aiText: '', aiLoading: false, aiApplied: null, aiLastTarget: null, aiProgress: 0,
   ownDraft: {w:68, d:72, h:76, link:'', photo:''},
   editItem: 'chair', editTab: '換一款', editMessage: '', addOpen: false,
-  dismissed: new Set(), fengOn: true, quizStep: 0, quizAnswers: [], prefsShared: false, shareMessage: '',
+  dismissed: new Set(), fengOn: true, fengAnswers: {stove:true, hall:false}, facing: null, facingApprox: false, facingMessage: '', moveInYear: null, quizStep: 0, quizAnswers: [], prefsShared: false, shareMessage: '',
   unlocked: false, drawing: 'A-01', drawingTab: '平面', comparisonStage: 4, compareSplit: 46,
   floor: '', floorInput: '', note: '', refs: '', tags: briefTags.slice(0, 4),
   teamType: '設計師＋工班', teams: new Set(), sentTeams: [], sentSnapshot: null, sent: false, slotPicked: '',
@@ -178,7 +207,7 @@ const favoriteFurniture = new Map();
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices'];
-const standalone = ['entry', 'homes', 'browse', 'tool', 'camera', 'pricing', 'impression', 'sketching', 'layout-preview'];
+const standalone = ['entry', 'homes', 'browse', 'tool', 'camera', 'pricing', 'impression', 'sketching', 'layout-preview', 'draft-recovery'];
 
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -512,6 +541,20 @@ function roomCostAdjustments(index, changeKeys = draft.changes, projectDraft = d
     const edits = roomEdits(null, projectDraft);
     for (const item of livingFurniture) if (edits.removed.includes(item.key)) add('furniture', item.cut.map(value => -value));
     editAdjustments('客廳', edits, add, roomArea(0, projectDraft));
+    for (const selected of edits.curatedItems ?? []) {
+      const key = selected.slotId, info = piecesFor('客廳')[key];
+      if (!info || !Number.isSafeInteger(selected.unitPriceTwd)) continue;
+      // The illustrative allowance for this piece is replaced with the selected catalog price.
+      add('furniture', [selected.unitPriceTwd / 10000 - info.cut[1], selected.unitPriceTwd / 10000 - info.cut[0]]);
+      if (key === 'sofa' && projectDraft.changedRooms.has(0)) add('furniture', livingFurniture[1].extra.map(value => -value));
+      if (key === 'chair' && projectDraft.chairChanged) add('furniture', livingFurniture[0].extra.map(value => -value));
+      if (!info.legacy) {
+        const variantDelta = info.variants?.[edits.variants[key]]?.delta;
+        if (variantDelta) add('furniture', variantDelta.map(value => -value));
+        const materialDelta = info.materials?.find(option => option.id === edits.materials[key])?.delta;
+        if (materialDelta) add('furniture', materialDelta.map(value => -value));
+      }
+    }
   }
   return adjustments;
 }
@@ -761,18 +804,21 @@ function planDiagram(projectDraft, openKitchen, selectRoom, marks = []) {
         type:'button', 'aria-label': name + ' ' + area,
         'aria-pressed': String(projectDraft.room === index), onclick: selectRoom(index),
       });
+      const roomMarks = marks.filter(key => planMarks[key]?.[0] === index);
+      // The bathroom tiles are too short for name, area and a mark; the mark wins there.
+      const tight = roomMarks.length && ['客衛', '主衛'].includes(name);
       return el(selectRoom ? 'button' : 'div', attrs,
-        el('span', {}, name), el('small', {}, area),
+        el('span', {}, name), !tight && el('small', {}, area),
         index === 2 && openKitchen && el('small', {class:'plan-island'}, '中島'),
-        marks.filter(key => planMarks[key]?.[0] === index).map(key => el('small', {class:'plan-mark'}, planMarks[key][1])));
+        roomMarks.map(key => el('small', {class:'plan-mark'}, planMarks[key][1])));
     }),
     el('span', {class:'plan-hall'}, '走道'));
 }
 
 // Floating pins over plan (left%, top%, text, tone)
-function projectPlanPreview(space = activeSpace()) {
+function projectPlanPreview(space = activeSpace(), notes = []) {
   return el('div', {class:'project-plan-preview'}, el('img', {
-    src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(focusedRoomGeometry(space), roomLook(), false, true)),
+    src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(focusedRoomGeometry(space), roomLook(), false, true, notes)),
     alt:space.name + '平面配置',
   }));
 }
@@ -789,7 +835,8 @@ function openHandoverPreview(title, content) {
 
 function projectReviewPlan(options) {
   return activeSpace()
-    ? el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill), projectPlanPreview())
+    ? el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
+      projectPlanPreview(activeSpace(), options.notes))
     : planStage(options);
 }
 
@@ -1056,21 +1103,19 @@ function fengFindings() {
         adopt:() => { const result = runCommand(f.suggestions[0], {space}); draft.editMessage = result.message; }} : {}),
     }));
   }
-  const stove = !draft.changes.includes('screen');
+  const pins = {stove:[80, 22], hall:[25, 12]};
+  const [stove, ...layout] = homeFindings(draft.fengAnswers, draft.changes).map(({remedy, ...finding}) => ({...finding,
+    pin:pins[finding.id], adopt:finding.status === '要處理' && remedy && (() => setChange(remedy, true))}));
   const bed = !draft.changes.includes('bed');
   return [
-    {id:'stove', name:'開門見灶', where:'大門 → 廚房', pin:[80, 22], source:'風水規則示例',
-      detail:stove ? '從大門看得到爐火。' : '已加屏風櫃擋住視線。',
-      status:stove ? '要處理' : '沒問題', advice:stove && '玄關加屏風櫃',
-      adopt:stove && (() => setChange('screen', true))},
+    stove,
     {id:'bed', name:'床頭靠窗', where:'主臥', pin:[14, 74], source:'風水規則示例',
       detail:bed ? '床頭貼著窗。' : '床頭已改靠實牆。',
       status:bed ? '要處理' : '沒問題', advice:bed && '床轉 90 度靠牆',
       adopt:bed && (() => setChange('bed', true))},
-    {id:'hall', name:'穿堂', where:'大門 → 落地窗', pin:[25, 12], source:'風水規則示例',
-      detail:'有玄關櫃擋住。', status:'沒問題'},
-    {id:'door', name:'大門方位', where:'大門', pin:[52, 10], source:'風水規則示例',
-      detail:'需要大門朝向才能判斷。', status:'待補資料'},
+    ...layout,
+    ...orientationFindings(draft.facing, draft.moveInYear, {approx:draft.facingApprox}).map(finding =>
+      finding.id === 'door' ? {...finding, pin:[52, 10], orientationForm:true} : finding),
   ];
 }
 const openFindings = (findings, prefix) =>
@@ -1112,6 +1157,18 @@ function findingList(findings, prefix, filter = 'all') {
         el('p', {}, item.detail),
         open && item.advice && el('p', {}, el('strong', {}, '建議：'), item.advice, el('small', {}, ' ' + adviceNote)),
         el('small', {}, '來源：' + item.source + (prefix === 'c:' ? '・條號待專業確認' : '')),
+        item.questions && el('div', {class:'feng-questions'}, item.questions.map(q =>
+          el('div', {class:'feng-question', role:'group', 'aria-label':q.text},
+            el('span', {}, q.text),
+            ...[[true, '是'], [false, '否']].map(([value, label]) => el('button', {type:'button',
+              'aria-pressed':String(q.answer === value), 'aria-label':label + '：' + q.text,
+              onclick:refresh(() => {
+                // Pressing the chosen answer again takes it back to "not answered".
+                const {[q.key]:previous, ...rest} = draft.fengAnswers;
+                draft.fengAnswers = previous === value ? rest : {...rest, [q.key]:value};
+              })}, label))))),
+        item.chart && flyingStarGrid(item.chart),
+        item.orientationForm && orientationForm(),
         item.id === 'flame' && el('form', {class:'inline-floor', onsubmit:event => {
           event.preventDefault();
           draft.floor = draft.floorInput;
@@ -1124,12 +1181,97 @@ function findingList(findings, prefix, filter = 'all') {
         open && actions(
           item.adopt && el('button', {type:'button', class:'primary', style:'min-height:44px;border-radius:14px;font-size:13px',
             'aria-label':'採納，回編輯套用：' + item.advice,
-            onclick:() => { item.adopt(); draft.editMessage = '已採納「' + item.advice + '」。'; go('edit'); }}, '採納，回編輯套用'),
+            onclick:() => { draft.editMessage = item.adopt() || '已採納「' + item.advice + '」。'; go('edit'); }}, '採納，回編輯套用'),
           el('button', {type:'button', 'aria-label':'不處理：' + item.name, onclick:refresh(() => draft.dismissed.add(key))}, '不處理')),
         dismissed && actions(el('button', {type:'button', 'aria-label':'改回要處理：' + item.name,
           onclick:refresh(() => draft.dismissed.delete(key))}, '改回要處理'))),
       pill(displayStatus, tone));
   }).filter(Boolean);
+}
+
+// 大門朝向與入住年份：理氣（八宅、飛星）唯一需要的輸入，不收生日等個資。
+// 朝向可以手動輸入、用手機指南針量，或選八個大約方位。
+let stopCompass = () => {};
+async function measureFacing(say) {
+  stopCompass();
+  const fallback = '請手動輸入度數，或選大約方位。';
+  const Orientation = window.DeviceOrientationEvent;
+  if (!Orientation) return say('這個瀏覽器讀不到指南針。' + fallback);
+  if (typeof Orientation.requestPermission === 'function') {
+    // iOS: must be asked from the tap itself.
+    const answer = await Orientation.requestPermission().catch(() => 'denied');
+    if (answer !== 'granted') return say('沒有取得指南針權限，可以到瀏覽器設定允許。' + fallback);
+  }
+  const type = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+  const push = steadyReader();
+  let heard = false;
+  const onReading = event => {
+    const heading = headingFrom(event, screen.orientation?.angle ?? 0);
+    if (heading === null) return;
+    heard = true;
+    const {current, value} = push(heading, event.timeStamp);
+    if (value === null) return say(`目前 ${Math.round(current)}°，手機平放、上緣朝門外，請拿穩…`);
+    stopCompass();
+    Object.assign(draft, {facing:value, facingApprox:false, facingMessage:`已量到 ${value}°（磁北，同羅盤）。`});
+    render(false);
+  };
+  const timer = setTimeout(() => {
+    if (!heard) { stopCompass(); say('這支手機讀不到指南針。' + fallback); }
+  }, 3000);
+  window.addEventListener(type, onReading);
+  stopCompass = () => { clearTimeout(timer); window.removeEventListener(type, onReading); stopCompass = () => {}; };
+  say('量測中：站在大門內往外看，手機平放、上緣朝門外。');
+}
+function orientationForm() {
+  const field = (label, name, value, attrs) => el('label', {},
+    label, el('input', {type:'number', name, inputmode:'decimal', value:value ?? '', ...attrs}));
+  const status = el('small', {class:'compass-status', 'aria-live':'polite'}, draft.facingMessage);
+  const say = text => { status.textContent = text; };
+  const year = form => {
+    const value = new FormData(form).get('year');
+    return value === '' ? null : Number(value);
+  };
+  const rough = draft.facingApprox ? ROUGH_DIRECTIONS.find(([, deg]) => deg === draft.facing)?.[0] : '';
+  return el('form', {class:'inline-floor feng-orientation', onsubmit:event => {
+    event.preventDefault();
+    stopCompass();
+    const typed = new FormData(event.target).get('facing');
+    // A blank field keeps a rough direction chosen from the list.
+    if (typed !== '' || !draft.facingApprox) Object.assign(draft, {facing:typed === '' ? null : Number(typed), facingApprox:false});
+    Object.assign(draft, {moveInYear:year(event.target), facingMessage:''});
+    render(false);
+  }},
+  field('大門朝向（度）', 'facing', draft.facingApprox ? null : draft.facing,
+    {min:'0', max:'359.9', step:'0.1', placeholder:rough ? '約朝' + rough : '例 180'}),
+  field('入住或大修年份', 'year', draft.moveInYear, {min:'1900', max:'2100', step:'1', placeholder:'例 2025'}),
+  el('div', {class:'compass-row'},
+    el('button', {type:'button', onclick:() => measureFacing(say)}, '用手機量'),
+    el('label', {}, '或選大約方位',
+      el('select', {name:'rough', onchange:event => {
+        if (!event.target.value) return;
+        stopCompass();
+        const [name, deg] = ROUGH_DIRECTIONS[Number(event.target.value)];
+        Object.assign(draft, {facing:deg, facingApprox:true, moveInYear:year(event.target.form),
+          facingMessage:`已選大約方位：${name}。飛星要量到度數。`});
+        render(false);
+      }},
+      el('option', {value:''}, '—'),
+      ...ROUGH_DIRECTIONS.map(([name], i) => el('option', {value:String(i), ...(rough === name ? {selected:''} : {})}, name))))),
+  status,
+  el('small', {}, '站在大門內往外看，用手機指南針量：北 0、東 90、南 180、西 270。用磁北，和傳統羅盤一樣。年份以立春（約 2 月 4 日）換年。'),
+  el('button', {type:'submit'}, '儲存並重算'));
+}
+// 九宮飛星盤，上南下北，同書上的畫法。
+function flyingStarGrid(chart) {
+  const palace = n => chart.palaces.find(p => p.palace === n);
+  return el('table', {class:'feng-stars', 'aria-label':chart.periodName + '飛星盤，上南下北'},
+    el('tbody', {}, chart.grid.map(row => el('tr', {}, row.map(n => {
+      const p = palace(n);
+      return el('td', {class:n === chart.facingPalace ? 'facing' : n === chart.sittingPalace ? 'sitting' : ''},
+        el('small', {}, p.direction + (n === chart.facingPalace ? '（向）' : n === chart.sittingPalace ? '（坐）' : '')),
+        el('span', {}, '山' + p.mountain + ' 向' + p.facing),
+        el('small', {}, '運' + p.base));
+    })))));
 }
 
 // Compare widget (shared by N46_Compare & NT1_Tool)
@@ -1338,6 +1480,7 @@ function scanningPage() {
 
 /* ===== EDITING: every change is an EditCommand → validate → write → history ===== */
 const editRoom = (space = activeSpace()) => ({...(space ? focusedRoomGeometry(space) : referenceRoom()),
+  curatedItems:roomEdits(space).curatedItems ?? [],
   baseStyle:roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式'});
 const spaceIndexOf = space => space ? draft.spaces.indexOf(space) : null;
 const spaceAt = index => index == null ? null : draft.spaces?.[index] ?? null;
@@ -1423,6 +1566,84 @@ function arrangementStage(selected = draft.editItem) {
   const room = editRoom();
   const plan = svg(roomReferencePlan(room, roomLook(), true, false, selected));
   plan.setAttribute('aria-label', '可編輯的平面配置');
+  const rect = plan.viewBox.baseVal;
+  const initialBox = {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
+  const zoomSteps = [0.8, 1, 1.25, 1.5];
+  let zoomIndex = Math.max(0, Math.min(zoomSteps.length - 1, Number(draft.editZoomIndex ?? 1)));
+  const level = el('output', {'aria-label':'平面編輯縮放比例'});
+  const controls = el('div', {class:'model-controls plan-zoom-controls', role:'group', 'aria-label':'平面縮放'});
+  const zoomButtons = [];
+  const applyZoom = index => {
+    zoomIndex = Math.max(0, Math.min(zoomSteps.length - 1, index));
+    draft.editZoomIndex = zoomIndex;
+    const factor = zoomSteps[zoomIndex], width = initialBox.width / factor, height = initialBox.height / factor;
+    const selected = draft.editItem && plan.querySelector(`[data-piece="${CSS.escape(draft.editItem)}"]`);
+    const selectedRect = selected?.getBoundingClientRect();
+    const screenCenter = selectedRect && new DOMPoint(selectedRect.x + selectedRect.width / 2, selectedRect.y + selectedRect.height / 2);
+    const selectedCenter = screenCenter && new DOMPoint(screenCenter.x, screenCenter.y).matrixTransform(plan.getScreenCTM().inverse());
+    const cx = selectedCenter?.x ?? initialBox.x + initialBox.width / 2;
+    const cy = selectedCenter?.y ?? initialBox.y + initialBox.height / 2;
+    plan.setAttribute('viewBox', `${cx - width / 2} ${cy - height / 2} ${width} ${height}`);
+    level.textContent = Math.round(factor * 100) + '%';
+    zoomButtons[0].disabled = zoomIndex >= zoomSteps.length - 1;
+    zoomButtons[1].disabled = zoomIndex <= 0;
+  };
+  const buttonFor = (label, text, delta) => {
+    const button = el('button', {type:'button', 'aria-label':label, onclick:() => applyZoom(zoomIndex + delta)}, text);
+    zoomButtons.push(button);
+    return button;
+  };
+  const plus = buttonFor('放大平面', '+', 1), minus = buttonFor('縮小平面', '−', -1);
+  const fit = el('button', {type:'button', 'aria-label':'符合畫面', onclick:() => applyZoom(1)}, '符合畫面');
+  controls.append(plus, level, minus, fit);
+  applyZoom(zoomIndex);
+  const viewport = el('div', {class:'plan-viewport'}, plan);
+  viewport.addEventListener('wheel', event => {
+    event.preventDefault();
+    if (Math.abs(event.deltaY) >= 1) applyZoom(zoomIndex + (event.deltaY < 0 ? 1 : -1));
+  }, {passive:false});
+  const pointers = new Map();
+  let multiTouch = false, endedMultiTouch = false, pinchDistance = 0;
+  const pinchGap = () => {
+    const points = [...pointers.values()];
+    return points.length < 2 ? 0 : Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+  };
+  viewport.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'touch') return;
+    pointers.set(event.pointerId, {x:event.clientX, y:event.clientY});
+    if (pointers.size >= 2) {
+      multiTouch = true;
+      pinchDistance = pinchGap();
+      event.preventDefault();
+      event.stopPropagation();
+      plan.querySelectorAll('.move-piece').forEach(piece => piece.removeAttribute('style'));
+    }
+  }, {capture:true});
+  viewport.addEventListener('pointermove', event => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, {x:event.clientX, y:event.clientY});
+    if (!multiTouch || pointers.size < 2) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = pinchGap();
+    if (pinchDistance && Math.abs(next / pinchDistance - 1) > 0.18) {
+      applyZoom(zoomIndex + (next > pinchDistance ? 1 : -1));
+      pinchDistance = next;
+    }
+  }, {capture:true});
+  viewport.addEventListener('pointerup', event => {
+    if (event.pointerType !== 'touch') return;
+    if (multiTouch) { event.preventDefault(); event.stopPropagation(); }
+    pointers.delete(event.pointerId);
+    if (multiTouch && pointers.size === 0) {
+      endedMultiTouch = true;
+      setTimeout(() => { multiTouch = false; endedMultiTouch = false; pinchDistance = 0; }, 0);
+    }
+  }, {capture:true});
+  viewport.addEventListener('pointercancel', event => {
+    pointers.delete(event.pointerId);
+    if (pointers.size === 0) { multiTouch = false; endedMultiTouch = false; pinchDistance = 0; }
+  }, {capture:true});
   const scale = Number(plan.dataset.scale);
   const status = el('p', {role:'status', class:'muted'}, draft.editMessage || '點一件家具選取；拖動或用方向鍵每次移動 5 公分，R 旋轉。');
   const after = (key, result) => {
@@ -1443,20 +1664,22 @@ function arrangementStage(selected = draft.editItem) {
     const point = event => new DOMPoint(event.clientX,event.clientY).matrixTransform(plan.getScreenCTM().inverse());
     let origin;
     piece.addEventListener('pointerdown', event => {
+      if (multiTouch || endedMultiTouch) return;
       if (event.button !== 0) return;
-      origin = point(event);
+      origin = {point:point(event), clientX:event.clientX, clientY:event.clientY};
       piece.setPointerCapture(event.pointerId);
     });
     piece.addEventListener('pointermove', event => {
+      if (multiTouch || endedMultiTouch) { origin = null; piece.removeAttribute('style'); return; }
       if (!origin) return;
-      const current = point(event);
-      piece.style.translate = (current.x - origin.x) + 'px ' + (current.y - origin.y) + 'px';
+      piece.style.translate = (event.clientX - origin.clientX) + 'px ' + (event.clientY - origin.clientY) + 'px';
     });
     piece.addEventListener('pointercancel', () => { origin = null; piece.removeAttribute('style'); });
     piece.addEventListener('pointerup', event => {
+      if (multiTouch || endedMultiTouch) { origin = null; piece.removeAttribute('style'); return; }
       if (!origin) return;
       const current = point(event);
-      const dx = (current.x - origin.x) / scale, dz = (current.y - origin.y) / scale;
+      const dx = (current.x - origin.point.x) / scale, dz = (current.y - origin.point.y) / scale;
       origin = null;
       if (Math.abs(dx) + Math.abs(dz) > 0.02) {
         const result = runCommand({op:'move', target:key, x:x + dx, z:z + dz});
@@ -1482,7 +1705,7 @@ function arrangementStage(selected = draft.editItem) {
       after(key, result);
     });
   }
-  return el('div', {class:'arrangement-stage'}, plan, status);
+  return el('div', {class:'arrangement-stage'}, viewport, controls, status);
 }
 
 /**
@@ -1526,14 +1749,16 @@ function editModelStage(room, look) {
   const notice = el('small', {role:'status', class:'edit-3d-notice'}, '載入 3D');
   const zoomOut = el('button', {type:'button','aria-label':'縮小 3D'}, '−');
   const zoomIn = el('button', {type:'button','aria-label':'放大 3D'}, '＋');
+  const zoomLevel = el('output', {'aria-label':'3D 編輯縮放比例'}, '100%');
+  const fit = el('button', {type:'button','aria-label':'符合畫面', onclick:() => zoom(1 - (own.api?.zoomBy(0).index ?? 1))}, '符合畫面');
   // How to use the 3D view: shown once (until the first select or drag), then behind 「?」.
   const coarse = matchMedia('(pointer: coarse)').matches;
-  const hintText = coarse ? '點或長按選取、單指拖曳、雙指轉視角' : '點家具選取、拖曳移動；R 旋轉、Delete 拿掉；右鍵看更多';
+  const hintText = coarse ? '點或長按選取、單指拖曳家具、雙指縮放' : '點家具選取、拖曳移動；滾輪縮放；R 旋轉、Delete 拿掉；右鍵看更多';
   const hint = el('p', {class:'edit-3d-hint', role:'note', hidden:draft.hintSeen && !draft.hintOpen ? '' : null}, hintText);
   const help = el('button', {type:'button', class:'edit-3d-help', 'aria-label':'3D 操作說明', 'aria-expanded':String(!hint.hidden), title:'3D 操作說明',
     onclick:() => { draft.hintOpen = hint.hidden; hint.hidden = !hint.hidden; help.setAttribute('aria-expanded', String(!hint.hidden)); }}, '?');
   const seen = () => { if (draft.hintSeen && !draft.hintOpen) return; draft.hintSeen = true; draft.hintOpen = false; hint.hidden = true; help.setAttribute('aria-expanded', 'false'); };
-  container.append(el('div', {class:'model-controls'}, notice, help, zoomOut, zoomIn), hint);
+  container.append(el('div', {class:'model-controls'}, notice, help, zoomOut, zoomLevel, zoomIn, fit), hint);
   const own = editScene = {key, lookKey, container, room, api:null};
   // Drag from the object library onto the 3D floor: the drop point becomes the add position (still validated).
   container.addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('text/x-library')) event.preventDefault(); });
@@ -1560,6 +1785,12 @@ function editModelStage(room, look) {
       if (editScene !== own || !container.isConnected) return;
       own.api = mountRoom3D(container, look, 'A', room, fallBack, draft.zoomIndex, {
         mode:'orbit', editable:true,
+        onZoom:result => {
+          draft.zoomIndex = result.index;
+          zoomLevel.textContent = Math.round(result.factor * 100) + '%';
+          zoomOut.disabled = result.atMin;
+          zoomIn.disabled = result.atMax;
+        },
         validate:cmd => validateEdit(editScene?.room ?? room, cmd),
         dragValidate:() => dragValidator(editScene?.room ?? room),
         onCommand:cmd => {
@@ -1605,15 +1836,22 @@ function editModelStage(room, look) {
       const zoom = delta => {
         const {index, atMin, atMax} = own.api.zoomBy(delta);
         draft.zoomIndex = index;
+        zoomLevel.textContent = Math.round(own.api.zoomBy(0).factor * 100) + '%';
         zoomOut.disabled = atMin;
         zoomIn.disabled = atMax;
       };
       zoomOut.onclick = () => zoom(-1);
       zoomIn.onclick = () => zoom(1);
+      fit.onclick = () => { own.api.resetZoom(); zoom(0); };
       zoom(0);
+      container.addEventListener('wheel', event => {
+        event.preventDefault();
+        if (Math.abs(event.deltaY) >= 1) zoom(event.deltaY < 0 ? 1 : -1);
+      }, {passive:false});
       notice.textContent = '';
       // Read-only hook for the end-to-end test (where a piece is on screen, render counters).
       window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected(),
+        catalog:() => (own.room.curatedItems ?? []).map(({slotId,productId,dimensionsMm,unitPriceTwd}) => ({slotId,productId,dimensionsMm,unitPriceTwd})),
         locateGrip:i => own.api?.locateGrip(i),
         room:() => ({w:own.room.w, d:own.room.d, h:own.room.h})};
       syncEditScene(own.room);
@@ -2551,8 +2789,10 @@ function editPage() {
         item.key.startsWith('wall:') && !locked && actions(button('這面材質套到每一面牆', () => run({op:'material', target:'wall:all', material:now}, '.tab-body button'), null, 'secondary')),
         lib() && alternatives(lib(), edits, style, item.key, 3).length > 0 && el('small', {}, '符合「' + style + '」的建議：' + alternatives(lib(), edits, style, item.key, 3).map(a => a.name).join('、')));
     }
+    const canSwapCatalog = ['sofa','table','chair'].includes(item.key) && living && Boolean(item.piece) && !removed;
+    if (canSwapCatalog && !furnitureCatalogCache.has(item.key) && !furnitureCatalogPending.has(item.key)) loadFurnitureCatalog(item.key);
     const tabs = [
-      item.variants.length > 1 && '換一款', RESIZE[item.key] && item.piece && '尺寸', item.materials.length > 0 && '換材質', '位置', (item.removable || removed) && '拿掉',
+      item.variants.length > 1 && '換一款', canSwapCatalog && '換一件', RESIZE[item.key] && item.piece && '尺寸', item.materials.length > 0 && '換材質', '位置', (item.removable || removed) && '拿掉',
     ].filter(Boolean);
     if (!tabs.includes(draft.editTab)) draft.editTab = tabs[0];
     const verdictFor = cmd => validateEdit(room, cmd);
@@ -2566,8 +2806,8 @@ function editPage() {
         },
         legacy && el('span', {class:'furniture-thumb ' + item.key}, el('img', {src:variantPhoto(item.key, index), alt:''})),
         el('strong', {}, legacy ? item.materials[index].name : variant.name),
-        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
-          : verdict.ok ? deltaText(variant.delta, index === variantNow) : verdict.reason));
+        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的・示意' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra) + '・示意')
+          : verdict.ok ? deltaText(variant.delta, index === variantNow) + '・示意款，不是商品' : verdict.reason));
       }),
       !item.fixed && el('a', {href:href('own'), class:'own-card'},
         el('span', {class:'own-icon', 'aria-hidden':'true'}, IC.upload()),
@@ -2665,11 +2905,58 @@ function editPage() {
         actions(button('解除鎖定', () => run({op:'lock', target:item.key, locked:false}, '.tab-body button'), null, 'secondary'))));
     // AD-001: no tabs inside the tab. Every way to change the piece is on one page, top to bottom (款式、尺寸、材質、
     // 位置), 拿掉 last; the small row on top only jumps to a section (same names as the headings).
-    const sectionTitle = {換一款:'換一款', 尺寸:'尺寸', 換材質:'換材質', 位置:'位置與角度', 拿掉:removed ? '放回' : '拿掉'};
-    const sectionBody = {換一款:() => variantCards, 尺寸:sizeTab, 換材質:() => swatches, 位置:() => positionTab, 拿掉:() => removeTab};
+    const catalogCards = () => {
+      const products = furnitureCatalogCache.get(item.key) ?? [];
+      const status = furnitureCatalogState.get(item.key);
+      const geometry = roomLayout(room).layout;
+      const current = room.curatedItems?.find(row => row.slotId === item.key);
+      const request = curationRequest({...room, style, budgetTwd:Number.MAX_SAFE_INTEGER, wall:'自然搭配'});
+      const cardFor = product => {
+        const anchor = geometry[item.key] ?? item.piece;
+        const otherPieces = ['sofa','table','chair','sideboard'].filter(key => key !== item.key && geometry[key])
+          .map(key => geometry[key]);
+        const placement = catalogPlacement(product, item.key,
+          {...anchor, ...(anchor.turn == null ? {} : {rotationDegrees:Math.round(anchor.turn * 180 / Math.PI)})}, otherPieces, request);
+        const dimensions = product.dimensionsMm;
+        return el('button', {type:'button', class:'option-card catalog-product', 'aria-pressed':String(current?.productId === product.id), ...(placement ? {} : {disabled:''}),
+          title:placement ? '選用這件商品' : '尺寸、走道或門口空間不足，無法放入',
+          onclick:() => {
+            if (!placement) return;
+            const result = commit(space, '將' + item.label + '換成' + product.name, 'user', () => {
+              const edits = roomEdits(space), next = cloneEdits(edits);
+              next.curatedItems = [...(next.curatedItems ?? []).filter(row => row.slotId !== item.key),
+                {...placement, dimensionsMm:{...dimensions}}];
+              delete next.positions[item.key];
+              delete next.rotations[item.key];
+              (living ? draft : space).edits = normalizeRoomState(next);
+            });
+            draft.editMessage = '已換成' + product.name + '；尺寸 ' + dimensions.width + ' × ' + dimensions.depth + ' × ' + dimensions.height + ' mm，報價已更新。' + result;
+            draft.editItem = item.key; draft.editTab = '換一件';
+            showToast('已換成' + product.name);
+            rerender('.catalog-product[aria-pressed="true"]');
+          }},
+          el('strong', {}, product.name), el('small', {}, product.variant),
+          el('small', {}, dimensions.width + ' × ' + dimensions.depth + ' × ' + dimensions.height + ' mm'),
+          el('small', {}, 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW')),
+          !placement && el('small', {role:'note'}, '放不下：請檢查尺寸、門口與走道'));
+      };
+      return stack(status && el('p', {role:'status', class:'catalog-status'}, status,
+        status.includes('SPACE_CURATION_ENABLED') && el('small', {}, '請在預覽環境設定 SPACE_CURATION_ENABLED=1。')),
+        products.length ? el('div', {class:'option-cards', role:'group', 'aria-label':'商品資料庫'}, products.map(cardFor))
+          : !status && el('small', {}, '目前沒有可選商品。'),
+        button('重新載入商品', () => loadFurnitureCatalog(item.key, true), null, 'pill-btn'));
+    };
+    const sectionTitle = {換一款:'換一款（示意）', 換一件:'換一件・實體商品', 尺寸:'尺寸', 換材質:'換材質', 位置:'位置與角度', 拿掉:removed ? '放回' : '拿掉'};
+    const sectionBody = {換一款:() => stack(variantCards, el('small', {}, '這裡的款式與價格都是示意，不是可購買的實體商品。')),
+      換一件:catalogCards, 尺寸:sizeTab, 換材質:() => swatches, 位置:() => positionTab, 拿掉:() => removeTab};
     const jump = name => {
       draft.editTab = name;
       editScrolled = item.key + '|' + name;
+      if (name === '換一件') {
+        render(false);
+        requestAnimationFrame(() => screen.querySelector('#edit-sec-' + tabs.indexOf(name))?.scrollIntoView({block:'start'}));
+        return;
+      }
       const section = screen.querySelector('#edit-sec-' + tabs.indexOf(name));
       section?.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
       section?.querySelector('button:not([disabled]), a')?.focus({preventScroll:true});
@@ -2797,8 +3084,15 @@ function editedRows(space, room, edits, range) {
   const list = [];
   const write = change => () => {
     const next = cloneEdits(roomEdits(space));
-    change(next);
-    (living ? draft : space).edits = next;
+    const message = commit(space, '回復家具設定', 'user', () => {
+      change(next);
+      (living ? draft : space).edits = next;
+      if (living) {
+        draft.positions = {...next.positions};
+        draft.removed = new Set(next.removed);
+      }
+    });
+    draft.editMessage = '已回復家具設定。 ' + message;
   };
   const baseVariant = key => (key === 'sofa' && draft.style === 1) || (key === 'chair' && draft.style === 2) ? 1 : 0;
   const pieces = piecesFor(room.space);
@@ -3450,7 +3744,8 @@ function applySpaceBrief(space, brief) {
 }
 
 function spaceSize(space) {
-  return roomSize({len:space.w || space.defaults[0], wid:space.d || space.defaults[1], height:space.h || 2.8}, 5);
+  return {...roomSize({len:space.w || space.defaults[0], wid:space.d || space.defaults[1], height:space.h || 2.8}, 5),
+    ...(space.roomRef ? {roomRef:space.roomRef} : {})};
 }
 
 function useSelectedSpace() {
@@ -4385,9 +4680,9 @@ const planOrigins = ['entry','idea','refine','impression','space','result','proj
 const planOrigin = () => planOrigins.includes(draft.planReturn) ? draft.planReturn : 'result';
 
 const unlockedFeatures = [
-  ['自己動手改', '拖拉家具，或調整空間尺寸', IC.pen],
-  ['詳細風水規劃', '查看本案空間的示意建議', IC.compass],
-  ['示意施工圖', '平面、立面與水電圖面，交付前須覆核', IC.folder],
+  ['自己動手改', '拖拉家具，或調整空間尺寸', IC.pen, 'edit'],
+  ['詳細風水規劃', '查看本案空間的示意建議', IC.compass, 'feng'],
+  ['示意施工圖', '平面、立面與水電圖面，交付前須覆核', IC.folder, 'drawings'],
 ];
 
 function focusedUnlockPage(unlocked) {
@@ -4401,9 +4696,12 @@ function focusedUnlockPage(unlocked) {
   const features = unlocked
     ? unlockedFeatures
     : [unlockedFeatures[0], unlockedFeatures[2]];
-  const list = el('ul', {class:'feature-list'}, features.map(([title, detail, icon]) =>
+  const list = el('ul', {class:'feature-list'}, features.map(([title, detail, icon, page]) =>
     el('li', {}, el('span', {class:'feature-ic' + (unlocked ? ' ink' : '')}, icon()),
-      el('span', {}, el('b', {}, title), el('small', {}, detail)), unlocked && pill('已開啟', 'red'))));
+      unlocked
+        ? el('a', {href:href(page), class:'feature-link'}, el('b', {}, title), el('small', {}, detail))
+        : el('span', {}, el('b', {}, title), el('small', {}, detail)),
+      unlocked && pill('已開啟', 'red'))));
   const close = planOrigin();
   return focusedFlow('focus-entitlements', 3, visual, [
     el('h1', {}, unlocked ? '打開了。現在可以把它變成你的。' : '喜歡的話，把它變成你的'),
@@ -5114,13 +5412,17 @@ const pages = {
   feng: () => {
     const findings = fengFindings();
     const pins = draft.fengOn
-      ? findings.filter(item => item.pin).slice(0, 3).map((item, idx) => [item.pin[0], item.pin[1], String(idx + 1), item.status === '沒問題' ? 'green' : 'red'])
+      ? findings.filter(item => item.pin).slice(0, 3).map((item, idx) => [item.pin[0], item.pin[1], String(idx + 1),
+        item.status === '沒問題' ? 'green' : item.status === '要處理' && !draft.dismissed.has('f:' + item.id) ? 'red' : 'linen'])
       : [];
     const openN = openFindings(findings, 'f:');
     const okN = findings.filter(i => i.status === '沒問題').length;
     const missN = findings.filter(i => i.status === '待補資料').length;
     return workspaceGrid(
-      projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes}),
+      projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes,
+        // Single spaces: number each finding on the room plan, red while it still needs handling.
+        notes:draft.fengOn ? findings.map((item, index) => item.mark && {...item.mark, n:index + 1,
+          ok:item.status !== '要處理' || draft.dismissed.has('f:' + item.id)}).filter(Boolean) : []}),
       workPanel({
         page:'feng', addon:true, eyebrowText:'03 風水模組評估', titleText:'逐項檢查與建議',
         headerRight: el('label', {class:'feng-toggle-label'},
@@ -5417,6 +5719,21 @@ function render(focus = true) {
   if (route !== 'edit' || !editScene?.container.isConnected && editScene?.api) disposeEditScene();
   const params = new URLSearchParams(query);
   const id = params.get('project');
+  if (id && !projects.has(id)) {
+    updateNavigation('draft-recovery');
+    const retry = () => {
+      loadProjects();
+      if (projects.has(id)) { projectId = id; render(false); return; }
+      screen.querySelector('[role=alert]')?.focus();
+    };
+    screen.replaceChildren(el('section', {class:'draft-recovery', role:'alert', tabindex:'-1'},
+      el('h1', {}, '找不到這個草稿'),
+      el('p', {}, '這個案子沒有從本機草稿中載入，所以沒有改開範例。你可以重試載入，或到「我的家」選擇已保存的案子。'),
+      actions(button('重試載入草稿', retry, null, 'secondary'), link('查看我的家', 'homes', 'button primary'))));
+    screen.querySelector('[role=alert]')?.focus({preventScroll:true});
+    lastHash = location.hash;
+    return;
+  }
   if (projects.has(id)) projectId = id;
   const project = projects.get(projectId);
   draft = project.draft;

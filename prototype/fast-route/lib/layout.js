@@ -188,7 +188,13 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   }
   const rug = { x: L + 0.8 + Math.min(2.0, w - 0.9) / 2, z: sofa.z, sx: Math.min(2.0, w - 0.9), sz: Math.min(2.6, d - 0.5) };
   const fullCuratedSet = space === '客廳' && curatedItems.length > 0 && curatedItems.every(item => !item.individual);
-  const curated = space === '客廳' ? Object.fromEntries(curatedItems.map(({ slotId, productId, placement }) => [slotId, { ...placement, productId, curated: true }])) : {};
+  const curated = space === '客廳' ? Object.fromEntries(curatedItems.map(({ slotId, productId, placement, dimensionsMm }) => {
+    const item = { ...placement, turn: (placement.rotationDegrees ?? 0) * Math.PI / 180,
+      productId, ...(dimensionsMm ? { dimensionsMm } : {}), curated: true };
+    const placedItem = placed(slotId, item);
+    return [slotId, placedItem && { ...placedItem, rotationDegrees: Math.round(placedItem.turn * 180 / Math.PI) % 360,
+      productId, ...(dimensionsMm ? { dimensionsMm } : {}), curated: true }];
+  })) : {};
   // The floor lamp and the side table stand at the sofa's ends and move with it.
   const lampAt = d >= 3.2 ? { x: L + 0.35, z: Math.min(sofa.z + 1.5, F - 0.3), sx: 0.4, sz: 0.4 } : null;
   const sideAt = d >= 3.6 ? { x: L + 0.3, z: Math.max(sofa.z - 1.5, B + 0.8), sx: 0.44, sz: 0.44 } : null;

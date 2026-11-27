@@ -12,7 +12,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createRenderScheduler } from './render-scheduler.js';
-import { buildScene, loadAssets, pieceItems } from './scene.js';
+import { buildScene, loadAssets, loadCatalogModels, loadRoomShell, pieceItems } from './scene.js';
 import { pieceInfo, piecesFor, ADDABLE, RESIZE } from './edit-furniture-catalog.js';
 import { snapSize } from './edit-commands.js';
 import { createPainter, isSurface } from './materials3d.js';
@@ -20,7 +20,7 @@ import { createModelLibrary } from './model-library.js';
 import { createMinimap } from './minimap.js';
 import { usesShape, frameShape, shapeRoomId, shapeExtent, snapToShape, cutAway, pointIn, slabGeometry, wallGeometry, cornerExtensions } from './home-shell.js';
 
-import { roomEntry, roomLayout, quarter, turnAbout, ROOM as DEFAULT_ROOM } from './layout.js';
+import { movableObjects, roomEntry, roomLayout, quarter, turnAbout, ROOM as DEFAULT_ROOM } from './layout.js';
 
 /* ---------------- editing in 3D: pure helpers (exported for tests) ---------------- */
 /**
@@ -158,7 +158,7 @@ export function ghostPoses(cmd, items, at = null, room = null) {
 const shellOf = (g) => JSON.stringify([g.room, g.window, g.cabinet, g.space ?? null, Boolean(g.layout.noCabinet), Boolean(g.layout.noCurtain), g.shape && !g.shape.legacy ? g.shape : null]);
 const shapeOf = (it) => {
   const { bx, bz } = baseSize(it);
-  return [bx, bz, it.h, it.t, it.label, it.ry, it.own, it.model]
+  return [bx, bz, it.h, it.t, it.label, it.ry, it.own, it.model, it.productId]
     .map((v) => (typeof v === 'number' ? Math.round(v * 1000) : v ?? '')).join('|');
 };
 const sameAngle = (a, b) => { const d = Math.abs(normAngle(a ?? 0) - normAngle(b ?? 0)); return Math.min(d, TAU - d) < 1e-4; };
@@ -1148,7 +1148,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   container.prepend(renderer.domElement);
 
   // the room appears as soon as its furniture models and materials are in (cached after the first time)
-  let room = null, env = null, ready = false;
+  let room = null, env = null, ready = false, fastDrag = null;
   const stage = new T.Scene();
   const camera = new T.PerspectiveCamera(32, 1, 0.1, 60 * f);
   const zoomSteps = [0.8, 1, 1.25, 1.5];
@@ -1162,7 +1162,42 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     minAzimuthAngle: 0.06, maxAzimuthAngle: 1.42, minPolarAngle: 0.8, maxPolarAngle: 1.45 });
   controls.update();
   controls.enabled = !walking;
-  if (editable) controls.touches = { ONE: T.TOUCH.ROTATE, TWO: T.TOUCH.DOLLY_ROTATE };   // two fingers turn the view; zoom stays off
+  if (editable) {
+    controls.touches = { ONE: T.TOUCH.ROTATE, TWO: T.TOUCH.DOLLY_ROTATE };
+    const pointers = new Map();
+    let pinching = false, pinchDistance = 0;
+    const distance = () => {
+      const [a,b] = [...pointers.values()];
+      return a && b ? Math.hypot(a.x-b.x, a.y-b.y) : 0;
+    };
+    renderer.domElement.addEventListener('pointerdown', event => {
+      if (event.pointerType !== 'touch') return;
+      pointers.set(event.pointerId, {x:event.clientX,y:event.clientY});
+      if (pointers.size === 2) {
+        pinching = true; pinchDistance = distance(); controls.enabled = false;
+        event.preventDefault(); event.stopImmediatePropagation();
+      } else if (pinching) { event.preventDefault(); event.stopImmediatePropagation(); }
+    }, true);
+    renderer.domElement.addEventListener('pointermove', event => {
+      if (!pointers.has(event.pointerId)) return;
+      pointers.set(event.pointerId, {x:event.clientX,y:event.clientY});
+      if (pinching && pointers.size >= 2) {
+        const next = distance();
+        if (pinchDistance > 0 && Math.abs(next / pinchDistance - 1) > 0.12) {
+          setZoomIndex(zoomIndex + (next > pinchDistance ? 1 : -1));
+          pinchDistance = next;
+        }
+        event.preventDefault(); event.stopImmediatePropagation();
+      }
+    }, true);
+    const endPinch = event => {
+      pointers.delete(event.pointerId);
+      if (pointers.size === 0) { pinching = false; pinchDistance = 0; controls.enabled = !walking; }
+      else if (pinching) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    renderer.domElement.addEventListener('pointerup', endPinch, true);
+    renderer.domElement.addEventListener('pointercancel', endPinch, true);
+  }
   renderer.domElement.tabIndex = experience ? 0 : -1;
   renderer.domElement.setAttribute('aria-label', walking ? '第一人稱空間，使用 WASD 移動'
     : editable ? '3D 空間：點選家具後可拖曳，方向鍵移動 5 公分，R 旋轉 90 度，Delete 拿掉，Esc 取消選取' : '3D 空間');
@@ -1275,6 +1310,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       if (disposed || gl.isContextLost()) return;
       fitOrbit();
       if (room?.shell && !walking) cutAway(room.shell.walls, camera, controls.target);
+      room?.cutaway?.(camera.position);
       renderer.info.reset();
       if (moving || !room || !composer) renderer.render(room?.scene ?? stage, camera); else composer.render();
       editor?.draw();
@@ -1441,15 +1477,20 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     scheduler.request();
   };
   // Only pay for the stand-in when the real assets are not already cached.
-  const standIn = reference ? undefined : setTimeout(() => { if (!room) show(null, false); }, 120);
+  const standIn = reference || size.roomRef ? undefined : setTimeout(() => { if (!room) show(null, false); }, 120);
   const load = () => {
     const mine = ++gen;
-    if (software) {
-      show(null);
-      return;
-    }
-    loadAssets(look).then((a) => { clearTimeout(standIn); if (!disposed && mine === gen) show(a); },
-      () => { clearTimeout(standIn); if (disposed || mine !== gen) return; show(null, false); ready = true; container.dataset.ready = 'true'; }); // offline or blocked: the hand-built room
+    const base = software ? Promise.resolve(null) : loadAssets(look).catch(() => null);
+    Promise.all([base, loadCatalogModels(size.curatedItems), size.roomRef ? loadRoomShell(size.roomRef) : Promise.resolve(null)]).then(([assets, products, roomShell]) => {
+      clearTimeout(standIn);
+      if (disposed || mine !== gen) return;
+      show({mean:assets?.mean ?? {}, tex:assets?.tex ?? {}, models:{...assets?.models, ...products}, roomShell}, true);
+    }).catch(() => {
+      clearTimeout(standIn);
+      if (disposed || mine !== gen) return;
+      if (size.roomRef) { onContextLost?.(); return; }
+      show(null, false); ready = true; container.dataset.ready = 'true';
+    }); // offline or blocked: the hand-built room
   };
   const showBasicFirst = onFrame => {
     const generation = ++gen;
@@ -1459,7 +1500,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       if (!disposed && gen === generation) load();
     }));
   };
-  if (experience?.quickStart && !walking) showBasicFirst();
+  if (experience?.quickStart && !walking && !size.roomRef) showBasicFirst();
   else load();
   if (!software) loadHDRI().then((t) => {
     if (disposed || gl.isContextLost()) return;
@@ -1512,7 +1553,15 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     layoutUpdates += 1;
     if (!room?.pieces) return { rebuilt: false };  // the first build (or the real room after #44's quick-start stand-in) will use it
     const change = diffPieces(was, builtItems, next);
-    if (change.rebuild) { show(shownAssets, ready); return { rebuilt: true }; }
+    if (change.rebuild) {
+      const catalogItems = ['sofa','table','chair'].map(key => next.layout?.[key]).filter(item => item?.curated);
+      loadCatalogModels(catalogItems).then(products => {
+        if (disposed) return;
+        shownAssets = {...shownAssets, models:{...shownAssets?.models, ...products}};
+        show(shownAssets, ready);
+      }).catch(() => { if (!disposed) show(shownAssets, ready); });
+      return { rebuilt: true };
+    }
     const after = pieceItems(next);
     for (const key of [...change.moved, ...change.shown]) {
       const pivot = room.pieces.get(key), it = after[key];
@@ -1579,6 +1628,32 @@ function locateOnScreen(target) {
     camera.zoom = zoomSteps[zoomIndex];
     camera.updateProjectionMatrix();
     scheduler.request();
+    experience?.onZoom?.({index:zoomIndex, factor:zoomSteps[zoomIndex], atMin:zoomIndex === 0, atMax:zoomIndex === zoomSteps.length - 1});
+  }
+  function pointerRay(clientX, clientY) {
+    const {left, top, width, height} = renderer.domElement.getBoundingClientRect();
+    if (!width || !height) return null;
+    camera.updateMatrixWorld();
+    const ray = new T.Raycaster();
+    ray.setFromCamera(new T.Vector2(2 * (clientX-left) / width - 1, 1 - 2 * (clientY-top) / height), camera);
+    return ray;
+  }
+  function furnitureHit(x, y) {
+    if (!ready || !room?.furnitureParts?.size) return null;
+    const ray = pointerRay(x, y); if (!ray) return null;
+    room.scene.updateMatrixWorld(true);
+    for (const hit of ray.intersectObjects(room.scene.children, true)) {
+      if (!hit.object.isMesh) continue;
+      let root = hit.object, visible = root.visible;
+      while (root.parent && root.parent !== room.scene) { root = root.parent; visible &&= root.visible; }
+      if (visible && room.furnitureParts.has(root)) return {key:room.furnitureParts.get(root), point:hit.point};
+    }
+    return null;
+  }
+  function cancelFastDrag(keep = false) {
+    if (!fastDrag) return;
+    if (!keep) for (const {part, origin} of fastDrag.nodes) part.position.copy(origin);
+    fastDrag = null; controls.enabled = !walking; renderer.shadowMap.needsUpdate = true; scheduler.end(); scheduler.request();
   }
   const api = {
     walk,
@@ -1593,8 +1668,28 @@ function locateOnScreen(target) {
       return { index: zoomIndex, factor: zoomSteps[zoomIndex], atMin: zoomIndex === 0, atMax: zoomIndex === zoomSteps.length - 1 };
     },
     resetZoom() { setZoomIndex(DEFAULT_ZOOM_INDEX); },
+    pickFurniture(x, y) { return furnitureHit(x, y)?.key ?? null; },
+    beginDrag(x, y) {
+      if (walking || editable || fastDrag) return null;
+      const hit = furnitureHit(x, y), object = movableObjects(roomLayout(size).layout).get(hit?.key);
+      if (!object) return null;
+      const nodes = [...room.furnitureParts].filter(([, key]) => key === hit.key).map(([part]) => ({part, origin:part.position.clone()}));
+      fastDrag = {hit, nodes, item:object.item, plane:new T.Plane(new T.Vector3(0,1,0), -hit.point.y)};
+      controls.enabled = false; tween = null; scheduler.start(); return hit.key;
+    },
+    previewDrag(x, y) {
+      if (!fastDrag) return null;
+      const point = pointerRay(x,y)?.ray.intersectPlane(fastDrag.plane,new T.Vector3());
+      if (!point) return null;
+      const dx = point.x-fastDrag.hit.point.x, dz = point.z-fastDrag.hit.point.z;
+      if (Math.abs(dx)>100 || Math.abs(dz)>100) return null;
+      for (const {part,origin} of fastDrag.nodes) part.position.set(origin.x+dx,origin.y,origin.z+dz);
+      renderer.shadowMap.needsUpdate = true; scheduler.request(); return {x:fastDrag.item.x+dx,z:fastDrag.item.z+dz};
+    },
+    finishDrag:cancelFastDrag,
     setView(v) { current = v; flyTo(viewPos(v), 520); },
     update(nextLook, nextSize, onFrame) {
+      cancelFastDrag();
       afterRoomFrame = undefined;
       const resized = nextSize.w !== size.w || nextSize.d !== size.d || nextSize.h !== size.h || JSON.stringify(shapeExtent(nextSize)) !== JSON.stringify(shapeExtent(size));
       look = nextLook; size = nextSize;
@@ -1605,7 +1700,7 @@ function locateOnScreen(target) {
         controls.target.set(...TARGET).multiplyScalar(f).add(centreOf(size));
         flyTo(viewPos(current), 600);
       }
-      if (onFrame && !walking) showBasicFirst(onFrame);
+      if (onFrame && !walking && !size.roomRef) showBasicFirst(onFrame);
       else load();
     },
     setLayout,
@@ -1670,6 +1765,7 @@ function locateOnScreen(target) {
       geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0 }),
     dispose() {
       if (disposed) return;
+      cancelFastDrag();
       disposed = true; clearTimeout(standIn);
       editor?.dispose(); painter.dispose(); library?.dispose(); minimap?.dispose();
       scheduler.cancel(); resize.disconnect(); controls.dispose(); room?.dispose();

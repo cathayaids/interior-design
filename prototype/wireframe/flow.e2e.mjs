@@ -26,12 +26,26 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+      await page.waitForTimeout(40);
     } else {
       await page.mouse.move(x,y);
       await page.mouse.down();
       await page.mouse.move(x + dx,y + dy,{steps:5});
       await page.mouse.up();
     }
+  };
+  const pinch = async (box, spread = 54) => {
+    if (!touch) return;
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await touch.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[
+      {x:x - 24,y,id:1}, {x:x + 24,y,id:2},
+    ]});
+    await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[
+      {x:x - spread,y,id:1}, {x:x + spread,y,id:2},
+    ]});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    await page.waitForTimeout(40);   // let both pointer-up handlers release the pinch state before the next gesture
   };
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -549,7 +563,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const editQuote = main.locator('.quote-fold .stage-quote strong');   // folded under 「看報價」 until opened
     assert.equal(await editQuote.textContent(), original);
     await panelTab('選中');
-    await button('換材質').click();
+    const chairMaterials = main.getByRole('group', {name:'單椅的材質'});
+    await chairMaterials.scrollIntoViewIfNeeded();
     await main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).click();   // 款式 and 材質 are on one page now
     const updated = await editQuote.textContent();
     assert.equal(updated, mobile ? '27–47 萬' : '25–45 萬');
@@ -968,8 +983,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('復原：沙發').click();
     assert.equal(await rowsChanged(), 1);
     assert.notEqual(await main.locator('.history-count').textContent(), stepsBeforeUndo, '復原拿掉要進新的一步');
-    await button('換材質').click();
-    await main.locator('.swatch-btn').nth(1).click();
+    const sofaMaterials = main.getByRole('group', {name:'沙發的材質'});
+    await sofaMaterials.scrollIntoViewIfNeeded();
+    await sofaMaterials.locator('.swatch-btn').nth(1).click();
     await button('復原：沙發').click();
     await (await askBox()).fill('單椅換磚紅');
     await button('讓 AI 試試').click();
@@ -1159,15 +1175,39 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const beforeSheet = await main.locator('.cad-stage img').first().getAttribute('src');
     await page.goto(base + '#edit?project=' + id);
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
+    const piece = main.locator('[data-piece="sofa"]');
+    await piece.focus();
+    await piece.press('Enter');
+    const planZoom = main.getByLabel('平面編輯縮放比例');
+    await main.getByRole('button', {name:'放大平面', exact:true}).click();
+    assert.equal(await planZoom.textContent(), '125%', 'the plan zoom button should enlarge the editor');
+    if (mobile) {
+      const viewport = main.locator('.plan-viewport');
+      await viewport.scrollIntoViewIfNeeded();
+    }
     // 前面步驟加的立燈、邊几會擋住沙發；先回到系統配置再測拖曳
     await resetAll();
-    const piece = main.locator('[data-piece="sofa"]');
+    await piece.focus();
+    await piece.press('Enter');
+    await button('符合畫面').click();
+    await button('放大平面').click();
+    assert.equal(await planZoom.textContent(), '125%');
     const original = Number(await piece.getAttribute('data-z'));
     await piece.scrollIntoViewIfNeeded();
-    const rect = await piece.boundingBox();
-    await drag(rect.x + rect.width / 2, rect.y + rect.height / 2, 0, 22);
+    const rect = await piece.boundingBox(), frame = await main.locator('.plan-viewport').boundingBox();
+    const left = Math.max(rect.x, frame.x), right = Math.min(rect.x + rect.width, frame.x + frame.width);
+    const top = Math.max(rect.y, frame.y), bottom = Math.min(rect.y + rect.height, frame.y + frame.height);
+    assert.ok(right > left && bottom > top, 'the sofa must remain visible in the zoomed plan');
+    await drag((left + right) / 2, (top + bottom) / 2, 0, 22);
     await main.locator('.edit-message').filter({hasText:'沙發已移動。'}).waitFor();
     assert.ok(Number(await piece.getAttribute('data-z')) > original);
+    if (mobile) {
+      const viewport = main.locator('.plan-viewport');
+      const box = await viewport.boundingBox(), scroll = await page.evaluate(() => scrollY), beforePinch = await planZoom.textContent();
+      await pinch(box);
+      assert.notEqual(await planZoom.textContent(), beforePinch, 'pinching the plan must change its zoom');
+      assert.equal(await page.evaluate(() => scrollY), scroll, 'pinching the plan must not scroll the page');
+    }
     await piece.press('ArrowDown');
     const afterKeyboard = Number(await piece.getAttribute('data-z'));
     await (await askBox()).fill('沙發往窗邊移 15 公分');
@@ -1201,6 +1241,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // 3D 是預設的編輯畫面：在 3D 裡拖床，放開後平面、報價一起更新；只移動群組，不重建場景
     await main.locator('.edit-3d canvas').waitFor({timeout:30000});
     await page.waitForFunction(() => window.roomEditor3D?.locate('bed'), null, {timeout:30000});
+    const zoom3d = main.getByLabel('3D 編輯縮放比例');
+    const pageScroll = await page.evaluate(() => scrollY);
+    if (mobile) {
+      const box = await main.locator('.edit-3d canvas').boundingBox(), beforePinch = await zoom3d.textContent();
+      await pinch(box);
+      assert.notEqual(await zoom3d.textContent(), beforePinch, 'pinching 3D must change its zoom');
+      assert.equal(await page.evaluate(() => scrollY), pageScroll, 'pinching 3D must not scroll the page');
+    } else {
+      await main.getByRole('button', {name:'放大 3D', exact:true}).click();
+      assert.equal(await zoom3d.textContent(), '125%');
+    }
     const before3D = await page.evaluate(() => window.roomEditor3D.stats());
     const at = await page.evaluate(() => window.roomEditor3D.locate('bed'));
     if (mobile) {   // 手機：先點一下選取，再單指拖曳
@@ -1339,7 +1390,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('讓 AI 試試').click();
     await main.locator('.ai-blocked').filter({hasText:/給排水/}).waitFor();
     await button('不要了').click();
-    await button('換材質').click();
+    const fixtureMaterials = main.getByRole('group', {name:'流理台的材質'});
+    await fixtureMaterials.scrollIntoViewIfNeeded();
     await button(/^木皮門片/).click();
     await main.locator('.edited-rows').getByText('換成木皮門片').waitFor();
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'3D', exact:true}).click();
@@ -1898,7 +1950,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap('ai-living-applied');
   });
 
-  await step('重新載入後保留專案和家具修改', async () => {
+  await step('改款後重新載入仍是第 2 版，保留專案、房間和家具修改', async () => {
     await page.goto(base);
     await main.getByRole('textbox', {name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
     await button('先畫一版').click();
@@ -1909,14 +1961,94 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看方案').click();
     await button('試玩進階').click();
     await link('開始編輯').click();
-    await openAdd();
-    await button('＋ 立燈').click();
-    const lamp = main.locator('.edited-rows').getByText('立燈', {exact:true});
-    await lamp.waitFor();
+    await panelTab('選中');
+    const chairMaterials = main.getByRole('group', {name:'單椅的材質'});
+    await chairMaterials.scrollIntoViewIfNeeded();
+    await main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).click();
     const project = new URL(page.url()).hash;
+    const id = new URL(page.url()).hash.split('project=')[1];
+    const savedVersion = () => page.evaluate(projectId => {
+      const saved = JSON.parse(localStorage.getItem('interior-design.projects.v1') || 'null');
+      return saved?.projects?.find(item => item.id === projectId)?.draft?.layoutVersion;
+    }, id);
+    assert.equal(await savedVersion(), 2, 'the furniture change should save version 2 before reload');
     await page.reload();
-    await lamp.waitFor();
+    await main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).waitFor();
     assert.equal(new URL(page.url()).hash, project);
+    assert.equal(await savedVersion(), 2, 'reload must restore the same customized project at version 2');
+    await page.evaluate(() => localStorage.removeItem('interior-design.projects.v1'));
+    await page.reload();
+    await main.getByRole('alert').getByText('找不到這個草稿', {exact:true}).waitFor();
+    assert.equal(await route(), 'edit', 'keep the requested route visible while explaining the missing draft');
+    assert.doesNotMatch(await main.innerText(), /範例的家/);
+    await link('查看我的家').waitFor();
+  });
+
+  await step('用商品資料庫換實體沙發：平面、3D、報價一致，擺不下會提示', async () => {
+    await page.route('**/api/curate-space', async route => {
+      const request = route.request().postDataJSON();
+      const response = await route.fetch();
+      const body = await response.json();
+      if (request.slotId === 'sofa') body.products.push({id:'mock-sofa-oversize',category:'sofa',name:'測試用超大沙發',variant:'合成尺寸',priceTwd:999999,
+        dimensionsMm:{width:12000,depth:1000,height:900}});
+      await route.fulfill({response,body:JSON.stringify(body)});
+    });
+    await page.goto(base);
+    await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
+    await button('先畫一版').click();
+    await link('放進我家的真實空間').click();
+    await button('畫出空間配置').click();
+    await link('看 3D').click();
+    await link('解鎖完整設計').click();
+    await link('看方案').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    await panelTab('選中');
+    await editing().selectOption({label:'沙發'});
+    const roomView = main.getByRole('group',{name:'編輯畫面'});
+    await roomView.getByRole('button',{name:'平面',exact:true}).click();
+    const planZoom = main.getByLabel('平面編輯縮放比例');
+    await main.getByRole('button',{name:'放大平面',exact:true}).click();
+    assert.equal(await planZoom.textContent(),'125%');
+    const products = main.getByRole('group',{name:'商品資料庫'});
+    await products.waitFor();
+    await products.getByRole('button',{name:/測試用超大沙發/}).waitFor();
+    const quote = main.locator('.quote-fold .stage-quote strong'), beforeQuote = await quote.textContent();
+    const plan = main.locator('.arrangement-stage [data-piece="sofa"]');
+    const currentProduct = await plan.getAttribute('data-product');
+    const realProduct = products.locator('.catalog-product').first();
+    const realName = await realProduct.locator('strong').textContent();
+    assert.match(await realProduct.innerText(), /\d+ × \d+ × \d+ mm/);
+    await realProduct.click();
+    await main.locator('.edit-message').filter({hasText:'已換成' + realName}).waitFor();
+    assert.equal(await planZoom.textContent(),'125%','changing a product must keep the plan zoom');
+    const productId = await main.locator('.arrangement-stage [data-piece="sofa"]').getAttribute('data-product');
+    assert.notEqual(productId, currentProduct, 'the plan must render the selected catalogue product');
+    assert.notEqual(await quote.textContent(), beforeQuote, 'the quotation must change after choosing its listed price');
+    const tooLarge = products.getByRole('button',{name:/測試用超大沙發/});
+    await tooLarge.scrollIntoViewIfNeeded();
+    assert.equal(await tooLarge.isDisabled(), true);
+    assert.match(await tooLarge.innerText(), /放不下/);
+    assert.equal(await main.locator('.arrangement-stage [data-piece="sofa"]').getAttribute('data-product'), productId,
+      'a blocked size must not replace the current product');
+    await roomView.getByRole('button',{name:'3D',exact:true}).click();
+    const zoom3d = main.getByLabel('3D 編輯縮放比例');
+    const pageScroll = await page.evaluate(() => scrollY);
+    if (mobile) {
+      const box = await main.locator('.edit-3d canvas').boundingBox(), beforePinch = await zoom3d.textContent();
+      await pinch(box);
+      assert.notEqual(await zoom3d.textContent(),beforePinch,'pinching 3D must change its zoom');
+      assert.equal(await page.evaluate(() => scrollY),pageScroll,'pinching 3D must not scroll the page');
+    } else {
+      await main.getByRole('button',{name:'放大 3D',exact:true}).click();
+    }
+    const preserved3dZoom = await zoom3d.textContent();
+    await page.waitForFunction(id => window.roomEditor3D?.catalog().some(item => item.slotId === 'sofa' && item.productId === id), productId, {timeout:30000});
+    assert.notEqual(await quote.textContent(), beforeQuote, 'the same catalogue price must remain in the quote after switching to 3D');
+    await roomView.getByRole('button',{name:'平面',exact:true}).click();
+    assert.equal(await planZoom.textContent(),'125%','switching views must preserve the plan zoom');
+    await roomView.getByRole('button',{name:'3D',exact:true}).click();
+    assert.equal(await zoom3d.textContent(),preserved3dZoom,'switching views must preserve the 3D zoom');
   });
 
   await step('沒有程式錯誤', async () => {

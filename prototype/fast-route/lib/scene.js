@@ -8,6 +8,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 import { ROOM as DEFAULT_ROOM, roomEntry, roomLayout } from './layout.js';
 import { usesShape, frameShape, buildShell, shapeRoomId } from './home-shell.js';
+import { roomRegistry } from './room-registry.js';
 
 // The room being built. buildScene sets these from the requested size before it places anything
 // (building is synchronous, so the helpers below can read them).
@@ -227,6 +228,19 @@ const cache = new Map();
 const once = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const loadModel = (name) => once('m:' + name, () => gltf.loadAsync(`${ASSETS}models/${name}.glb`).then((g) => g.scene));
+export function loadRoomShell(ref) {
+  const record = roomRegistry[ref];
+  if (!record) return Promise.reject(new Error('Unknown room shell'));
+  return once('room:' + ref, () => gltf.loadAsync(`${ASSETS}models/${record.path}`).then(({scene}) => scene));
+}
+export async function loadCatalogModels(items = []) {
+  const ids = [...new Set(items.map(item => item.productId).filter(id => typeof id === 'string' && /^mock-(sofa|table|chair)-0[1-8]$/.test(id)))];
+  const models = await Promise.all(ids.map(async id => {
+    try { return [id, await loadModel(id)]; }
+    catch { cache.delete('m:' + id); return [id, null]; }
+  }));
+  return Object.fromEntries(models);
+}
 const loadMap = (name, map, srgb) => once(`t:${name}/${map}`, () => new T.TextureLoader().loadAsync(`${ASSETS}tex/${name}/${map}.jpg`).then((t) => {
   if (srgb) t.colorSpace = T.SRGBColorSpace;
   t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8;
@@ -399,6 +413,8 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
 
   // HomeModel rooms (size.shape, not legacy) get their real walls and openings; everything else keeps this exact code
   const SHAPE = usesShape(size) ? frameShape(size.shape, shapeRoomId(size)) : null;
+  const glbShell = Object.hasOwn(roomRegistry, size.roomRef) ? roomRegistry[size.roomRef].layout : null;
+  const shellWalls = new Map();
   let shell = null, windowGlow, windowNight;
   const { x0, x1, y0, y1 } = WINDOW;
   if (SHAPE) {
@@ -424,6 +440,16 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
       put(cg, folds(0.6, ch, 0.035, 6), sheer, [mw.width / 2 - 0.12, ch / 2 + 0.02, 0], { cast: false });
       put(cg, new T.BoxGeometry(mw.width + 0.6, 0.025, 0.04), white, [0, ch + 0.035, 0], { cast: false });
       wallGroup.add(cg);
+    }
+  } else if (glbShell) {
+    if (A?.roomShell) {
+      const model = A.roomShell.clone(true);
+      model.traverse(part => {
+        const id = part.userData.componentId;
+        if (id) shellWalls.set(id, part);
+        if (part.isMesh) { part.castShadow = id !== 'floor'; part.receiveShadow = true; part.userData.shared = true; }
+      });
+      scene.add(model);
     }
   } else {
   /* shell: floor, walls (window opening is real so sunlight falls through it), skirting */
@@ -523,7 +549,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   }   // end of the legacy shell
 
   /* built-in storage wall: two full-height bays + a lit open niche */
-  if (!LAYOUT.noCabinet) {
+  if (!glbShell && !LAYOUT.noCabinet) {
     const { x0: cx0, x1: cx1, depth } = CABINET;
     const cw = cx1 - cx0, cz = -d / 2 + depth / 2, top = h;
     const bay = cw / 3, g = 0.004, front = -d / 2 + depth + 0.01, carcass = std({ color: quietOak ? '#cbb292' : mix(look.cabinet, '#000', 0.08), roughness: 0.7 });
@@ -571,7 +597,31 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
 
   /* sofa against the left wall, an armchair facing it (bedroom: a bed instead, the chair turns to the window) */
   const S = LAYOUT.sofa, C = LAYOUT.chair, B = LAYOUT.bed;
+  const showCatalogFurniture = (item, slot) => {
+    // The keyed() pivot owns the item's world turn; keep the model local to avoid rotating twice.
+    const root = group(item.x, 0, item.z);
+    const model = A?.models?.[item.productId];
+    const dimensions = item.dimensionsMm;
+    const sideways = Math.abs(item.rotationDegrees % 180) === 90;
+    const localWidth = sideways ? item.sz : item.sx, localDepth = sideways ? item.sx : item.sz;
+    if (model && dimensions?.width > 0 && dimensions.height > 0 && dimensions.depth > 0) {
+      const clone = model.clone(true);
+      clone.scale.set(localWidth * 1000 / dimensions.width, item.height * 1000 / dimensions.height, localDepth * 1000 / dimensions.depth);
+      clone.traverse(part => { if (part.isMesh) { part.castShadow = part.receiveShadow = true; part.userData.shared = true; } });
+      root.add(clone);
+      return;
+    }
+    if (slot === 'sofa') sofa(root, put, {L:localWidth, D:localDepth, seats:localWidth < 1.9 ? 2 : 3, mat:sofaMat, legs:look.legs, metal, wood:accentWood, pillows:[pillowA,pillowB]});
+    else if (slot === 'chair') loungeChair(root, put, localWidth, localDepth, sofaMat, accentWood);
+    else {
+      const topY = Math.max(0.25, item.height - 0.08);
+      put(root, new T.BoxGeometry(localWidth, 0.06, localDepth), accentWood, [0, topY, 0]);
+      for (const x of [-localWidth / 2 + 0.06, localWidth / 2 - 0.06]) for (const z of [-localDepth / 2 + 0.06, localDepth / 2 - 0.06])
+        put(root, new T.BoxGeometry(0.04, topY, 0.04), accentWood, [x, topY / 2, z]);
+    }
+  };
   keyed('sofa', () => {
+    if (S?.curated) { showCatalogFurniture(S, 'sofa'); return; }
     if (S && quietOak) modularSofa(group(S.x, 0, S.z, Math.PI / 2), put, S.sz, S.sx, sofaMat, pillowB);
     else if (S) sofa(group(S.x, 0, S.z, Math.PI / 2), put, { L: S.sz, D: S.sx, seats: S.sz < 1.9 ? 2 : 3, mat: sofaMat, legs: look.legs, metal, wood: accentWood, pillows: [pillowA, pillowB], uv: has(look.sofaTex) ? 2.5 : 1 });
     // throw on the sofa arm
@@ -579,6 +629,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   });
   const chairRy = B ? Math.PI - 0.5 : Math.PI / 2 + 0.35;
   keyed('chair', () => {
+  if (C?.curated) { showCatalogFurniture(C, 'chair'); return; }
   if (!C) { /* no room for an armchair */ } else if (!size.reference && has(look.chairModel)) place(look.chairModel, C.x, C.z, { ry: chairRy, scale: look.chairScale ?? 1 });
   else if (quietOak) {
     const textile = fabric(look.chairFabric === '#a64c42' ? '#a8482f' : look.chairFabric ?? look.sofa, 'linen');
@@ -641,6 +692,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
 
   /* coffee table */
   keyed('table', () => {
+  if (LAYOUT.table?.curated) { showCatalogFurniture(LAYOUT.table, 'table'); return; }
   if (!LAYOUT.table) { /* too narrow for a coffee table */ } else if (size.reference) {
     const {x, z, sx, sz} = LAYOUT.table;
     add(new T.CylinderGeometry(0.5, 0.5, 0.04, 48), accentWood, [x, 0.4, z], {scale:[sx, 1, sz]});
@@ -686,7 +738,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   });
 
   /* art above the sofa or the bed */
-  if (S ?? B) keyed('art', () => {
+  if (!glbShell && (S ?? B)) keyed('art', () => {
     const ax = -w / 2 + 0.02, ay = 1.62;
     add(new T.BoxGeometry(0.035, 0.72, 0.98), std({ color: look.frameArt ?? '#2a2622', roughness: 0.5 }), [ax + 0.0175, ay, (S ?? B).z]);
     add(new T.PlaneGeometry(0.9, 0.64), std({ map: tex(artTexture(look)), roughness: 0.95 }), [ax + 0.037, ay, (S ?? B).z], { rot: [0, Math.PI / 2, 0], cast: false });
@@ -791,7 +843,24 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     });
     owned.forEach((t) => t.dispose());
   };
-  return { scene, dispose, sun, windowGlow, windowNight, pieces, ...(shell ? { shell, shape: SHAPE } : {}) };
+  const furnitureParts = new Map();
+  for (const key of ['rug','sofa','chair','bed','nightA','nightB','table','sidetable','lamp','plant']) {
+    const pivot = pieces.get(key); if (pivot) furnitureParts.set(pivot, key);
+  }
+  (LAYOUT.fixtures ?? []).forEach((f, i) => {
+    if (!['dtable','dchair','desk','fridge'].includes(f?.t)) return;
+    const pivot = pieces.get(FIXTURE_KEYS[i]); if (pivot) furnitureParts.set(pivot, `fixture:${i}`);
+  });
+  const cutaway = position => {
+    if (!glbShell || closed) return;
+    const signed = glbShell.floor.reduce((sum, [x,z], i) => { const [a,b] = glbShell.floor[(i+1)%glbShell.floor.length]; return sum + x*b - a*z; }, 0);
+    glbShell.walls.forEach((wall, i) => {
+      const node = shellWalls.get(wall.id); if (!node) return;
+      const [x,z] = glbShell.floor[i], [a,b] = glbShell.floor[(i+1)%glbShell.floor.length];
+      node.visible = Math.sign(signed) * ((a-x)*(position.z-z) - (b-z)*(position.x-x)) >= 0;
+    });
+  };
+  return { scene, dispose, sun, windowGlow, windowNight, pieces, furnitureParts, cutaway, ...(shell ? { shell, shape: SHAPE } : {}) };
 }
 
 /* ---------------- furniture ---------------- */

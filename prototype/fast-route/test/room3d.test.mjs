@@ -95,6 +95,17 @@ test('setLayout 比對：換尺寸、加新家具、房間尺寸變了才重建'
   assert.equal(diffPieces(before, built(before), living()).rebuild, false);
 });
 
+test('setLayout 比對：換成不同資料庫商品會重建對應模型', () => {
+  const before = living();
+  const placement = {...before.layout.sofa, height:0.78, rotationDegrees:90};
+  const make = productId => roomLayout({...ROOM, space:'客廳', curatedItems:[{
+    slotId:'sofa', productId, dimensionsMm:{width:2100,depth:920,height:780}, placement,
+  }]});
+  assert.equal(diffPieces(before, built(before), make('mock-sofa-01')).rebuild, true);
+  const first = make('mock-sofa-01');
+  assert.equal(diffPieces(first, built(first), make('mock-sofa-02')).rebuild, true);
+});
+
 const deg = (d) => d * Math.PI / 180;
 test('旋轉環：預設每 15° 吸附，按住 Shift 自由；角度標示取整數度', () => {
   assert.equal(RING_STEP, deg(15));

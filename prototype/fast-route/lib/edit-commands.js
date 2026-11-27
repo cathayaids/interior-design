@@ -51,7 +51,7 @@ export const AISLE = { min: 0.6, comfy: 0.75 };
 
 export function emptyRoomState() {
   return { v: STATE_VERSION, positions: {}, rotations: {}, removed: [], variants: {}, materials: {}, added: [], own: [], nextId: 1,
-    style: null, locked: [], hidden: [], sizes: {} };
+    style: null, locked: [], hidden: [], sizes: {}, curatedItems: [] };
 }
 
 /**
@@ -76,6 +76,14 @@ export function normalizeRoomState(raw, legacy = {}) {
   for (const [k, z] of Object.entries(src.sizes && typeof src.sizes === 'object' ? src.sizes : {})) {
     if (num(z?.w) > 0 && num(z?.d) > 0) st.sizes[k] = { w: num(z.w), d: num(z.d) };
   }
+  st.curatedItems = (Array.isArray(src.curatedItems) ? src.curatedItems : []).filter(row =>
+    ['sofa','table','chair'].includes(row?.slotId) && /^mock-(sofa|table|chair)-0[1-8]$/.test(row?.productId ?? '') &&
+    typeof row.name === 'string' && row.name.length <= 120 && typeof row.variant === 'string' && row.variant.length <= 120 &&
+    Number.isSafeInteger(row.unitPriceTwd) && row.unitPriceTwd > 0 &&
+    ['width','depth','height'].every(key => Number.isSafeInteger(row.dimensionsMm?.[key]) && row.dimensionsMm[key] > 0) &&
+    [row.placement?.x,row.placement?.z,row.placement?.sx,row.placement?.sz,row.placement?.height,row.placement?.rotationDegrees].every(Number.isFinite))
+    .map(row => ({slotId:row.slotId, productId:row.productId, name:row.name, variant:row.variant,
+      unitPriceTwd:row.unitPriceTwd, dimensionsMm:{...row.dimensionsMm}, placement:{...row.placement}}));
   st.locked = [...new Set((Array.isArray(src.locked) ? src.locked : []).map(String))];
   st.hidden = [...new Set((Array.isArray(src.hidden) ? src.hidden : []).map(String))];
   st.own = (Array.isArray(legacy.own) ? legacy.own : []).concat(Array.isArray(src.own) ? src.own : [])
@@ -98,7 +106,8 @@ const addedPiece = (item, id) => {
 const clone = (st) => ({ ...st, positions: { ...st.positions }, rotations: { ...st.rotations }, removed: [...st.removed],
   variants: { ...st.variants }, materials: { ...st.materials }, added: st.added.map((a) => ({ ...a })), own: st.own.map((o) => ({ ...o })),
   style: st.style ? { ...st.style } : null, locked: [...st.locked], hidden: [...st.hidden],
-  sizes: Object.fromEntries(Object.entries(st.sizes).map(([k, z]) => [k, { ...z }])) });
+  sizes: Object.fromEntries(Object.entries(st.sizes).map(([k, z]) => [k, { ...z }])),
+  curatedItems: (st.curatedItems ?? []).map(row => ({...row, dimensionsMm:{...row.dimensionsMm}, placement:{...row.placement}})) });
 
 /* ---------- what is in the room and what can be done with it ---------- */
 
