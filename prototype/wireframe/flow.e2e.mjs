@@ -1343,7 +1343,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('房間與辦公室');
     await pickLook();
     await button('先畫一版').click();
-    await link('放進我家的真實空間').click();
+    await toSizes();
     await button('畫出空間配置').click();
     await link('看完整設計方案').click();
     await link('看方案').click();
@@ -1490,7 +1490,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計廚房');
     await pickLook();
     await button('先畫一版').click();
-    await link('放進我家的真實空間').click();
+    await toSizes();
     await button('畫出空間配置').click();
     await link('看完整設計方案').click();
     await link('看方案').click();
@@ -1518,7 +1518,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
     await pickLook();
     await button('先畫一版').click();
-    await link('放進我家的真實空間').click();
+    await toSizes();
     await button('畫出空間配置').click();
     await link('看 3D').click();
     await link('解鎖完整設計').click();
@@ -2299,7 +2299,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('textbox', {name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
     await pickLook();
     await button('先畫一版').click();
-    await link('放進我家的真實空間').click();
+    await toSizes();
     await button('畫出空間配置').click();
     await link('看 3D').click();
     await link('解鎖完整設計').click();
@@ -2342,7 +2342,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('textbox',{name:'描述想設計的空間'}).fill('想設計客廳，白色與木頭');
     await pickLook();
     await button('先畫一版').click();
-    await link('放進我家的真實空間').click();
+    await toSizes();
     await button('畫出空間配置').click();
     await link('看 3D').click();
     await link('解鎖完整設計').click();
