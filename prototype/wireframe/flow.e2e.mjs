@@ -3,13 +3,18 @@
 //   paid   方案與價格 → 模擬升級 → 編輯你的家 → 施工圖 → 團隊交接 → LINE 通知
 //   add-ons entered from 這個家; dashboard (我的家) & free tool (免費小工具) also verified.
 import { strict as assert } from 'node:assert';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { listFurniture } from '../../api/curate-space.js';
-import { fileURLToPath } from 'node:url';
+import { createDemoCatalog } from '../../catalog/demo-catalog.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
 const shots = process.env.WIREFRAME_SCREENSHOTS;
+const catalogDir = await mkdtemp(join(tmpdir(), 'interior-design-e2e-catalog-'));
+const catalogPath = join(catalogDir, 'asset-catalog.sqlite');
+createDemoCatalog(catalogPath);
 const browser = await chromium.launch();
 const failures = [];
 
@@ -2336,7 +2341,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('用商品資料庫換實體沙發：平面、3D、報價一致，擺不下會提示', async () => {
     await page.route('**/api/curate-space', async route => {
       const request = route.request().postDataJSON();
-      const products = listFurniture(fileURLToPath(new URL('../../catalog/asset-catalog.sqlite', import.meta.url)), request.slotId);
+      const products = listFurniture(catalogPath, request.slotId);
       if (!products) return route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({error:'invalid-category'})});
       if (request.slotId === 'sofa') products.push({id:'mock-sofa-oversize',category:'sofa',name:'測試用超大沙發',variant:'合成尺寸',priceTwd:999999,
         dimensionsMm:{width:12000,depth:1000,height:900}});
@@ -2455,6 +2460,7 @@ for (const viewport of [{width:320,height:720}, {width:375,height:812}, {width:7
 }
 
 await browser.close();
+await rm(catalogDir, { recursive:true, force:true });
 if (failures.length) {
   console.error('\n' + failures.length + ' 項失敗：\n' + failures.join('\n'));
   process.exit(1);
