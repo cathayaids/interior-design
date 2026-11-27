@@ -591,17 +591,17 @@ function projectReviewPlan(options) {
   return activeSpace()
     ? el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
       projectPlanPreview(activeSpace(), options.notes))
-    : planStage(options);
+    : planStage({...options, fit:true});
 }
 
-function planStage({topPill, pins = [], legend = false, scanLine = false, editable = false, highlightRoom = null, marks = []}) {
+function planStage({topPill, pins = [], legend = false, scanLine = false, editable = false, highlightRoom = null, marks = [], fit = false}) {
   const tempDraft = highlightRoom != null ? {...draft, room: highlightRoom} : draft;
   const wrap = el('div', {class:'plan-wrap'},
     planDiagram(tempDraft, draft.appliedLayout, editable ? index => () => editPlanRoom(index) : index => refresh(() => setRoom(index)), marks),
     scanLine && el('span', {class:'scan-line','aria-hidden':'true'}),
     ...pins.map(([left, top, text, tone]) =>
       el('span', {class:'plan-float-pin ' + tone, style:`left:${left}%;top:${top}%`, 'aria-hidden':'true'}, text)));
-  return el('div', {class:'plan-stage'},
+  return el('div', {class:'plan-stage' + (fit ? ' review-plan' : '')},
     topPill && el('div', {class:'stage-pill'}, topPill),
     wrap,
     legend && el('div', {class:'plan-legend'},
@@ -3160,7 +3160,8 @@ const pages = {
       ideaInput('描述想設計的空間', matchMedia('(max-width: 720px)').matches ? '想設計什麼空間？' : '想設計什麼空間？說說看，或打字', () => {},
         idea => beginIdea('sketching', idea), entryBrief),
       entryImageUpload(),
-      button('還沒想法？先看幾張圖', () => beginIdea('refine'), null, 'hero-example text-link'))),
+      button(el('span', {}, '還沒想法？先看幾張圖', el('span', {class:'hero-example-more'}, '找感覺')),
+        () => beginIdea('refine'), null, 'hero-example text-link'))),
 
   idea: ideaPage,
   refine: refinePage,
