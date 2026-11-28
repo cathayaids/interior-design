@@ -41,10 +41,7 @@ release_lock_acquire() {
   RELEASE_LOCK_ID=$_id; RELEASE_LOCK_REPO=$1; RELEASE_LOCK_DIR=$3
   if ! git -C "$3" push --quiet "$1" "$_id:$RELEASE_LOCK_REF" --force-with-lease="$RELEASE_LOCK_REF:" >/dev/null 2>&1; then
     # Refused (someone holds the lock), or the answer was lost. Removing by our id is a no-op unless the ref is ours.
-    release_lock_remove "$1" "$_id" "$3" || true
-    _now=$(release_lock_holder "$1")
-    RELEASE_LOCK_ID=""
-    [ "$_now" != "$_id" ] || { RELEASE_LOCK_ID=$_id; release_lock_abandon; }
+    release_lock_abandon
     return 1
   fi
   if [ "$(release_lock_holder "$1")" != "$_id" ]; then

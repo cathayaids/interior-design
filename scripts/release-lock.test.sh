@@ -31,6 +31,14 @@ releaser() {
     trap release_on_exit EXIT
     release_stop_on_signals
     # Fault injection for this test only: the first read of the lock fails; optionally removing fails too.
+    if [ "$mode" = push-response-lost ]; then
+      git() {
+        command git "$@" || return 1
+        case " $* " in *" push "*) return 1;; esac
+      }
+      release_lock_read() { return 1; }
+      release_lock_remove() { return 1; }
+    fi
     case "$mode" in read-fails*)
       real_read() { _line=$(git ls-remote "$1" "$RELEASE_LOCK_REF" 2>/dev/null) || return 1; echo "${_line%%[!0-9a-f]*}"; }
       release_lock_read() { if [ ! -e "$log.read" ]; then : > "$log.read"; return 1; fi; real_read "$1"; }
@@ -148,4 +156,11 @@ left=$(release_lock_holder "$official")
 release_lock_remove "$official" "$left" "$tmp/A" || fail "the printed recovery did not remove the lock"
 releaser B "$c2" go || fail "after the recovery the next release must work"
 ok "offline after creating the lock: the id and the recovery command are printed, and the recovery works"
+reset
+releaser A "$c2" push-response-lost && fail "unconfirmed push entered release"
+left=$(release_lock_holder "$official")
+[ -n "$left" ] && grep -Fq "$left" "$tmp/A.err" && grep -Fq -- "--force-with-lease=$RELEASE_LOCK_REF:$left" "$tmp/A.err" || fail "lost push response: recovery id or lease missing"
+release_lock_remove "$official" "$left" "$tmp/A" || fail "recovery failed"
+releaser B "$c2" go || fail "next release blocked"
+ok "lost push response and offline cleanup: recovery identifies the exact lock"
 echo "all passed"
