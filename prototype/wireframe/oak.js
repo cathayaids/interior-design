@@ -5957,9 +5957,12 @@ const pages = {
       options = [['省一點', cheaper, '沒有更省的合適款'], ['好一點', better, '沒有更好的合適款']];
     }
     const choose = swap => {
+      // A home saved with the older price step: the change ends it, and the note says so, or the difference would not add up.
+      const oldStep = tierOptions.find(option => option.key === draft.materialTier && option.key !== 'base');
       const note = swap.apply();
       draft.view = '等角';   // the room itself with the product in it, not the style reference photo
-      materialsNote = {project:projectId, version:draft.layoutVersion, text:'已換成' + swap.product.name + '（' + swap.product.variant + '）；' + millimetres(swap.product.dimensionsMm) + '，' + twd(swap.product.priceTwd) + '。' + note};
+      materialsNote = {project:projectId, version:draft.layoutVersion, text:'已換成' + swap.product.name + '（' + swap.product.variant + '）；' + millimetres(swap.product.dimensionsMm) + '，' + twd(swap.product.priceTwd) + '。' + note
+        + (oldStep ? '原本「' + oldStep.label + '」的示意價差（' + oldStep.sign + Math.abs(oldStep.adjust[0]) + ' 萬）已改用這件商品的價格。' : '')};
       render(false);
       screen.querySelector('.tier-card[aria-pressed="true"]')?.focus({preventScroll:true});
     };

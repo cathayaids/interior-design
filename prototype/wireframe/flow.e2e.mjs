@@ -2517,6 +2517,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const tierNote = await main.locator('.materials-note').textContent();
     const afterTier = await d1Quote();
     assert.deepEqual(amounts(tierNote.match(/（([^）]*萬)）/)[1]), afterTier, '提示的合計和頁面上的報價一致：' + tierNote);
+    assert.match(tierNote, /原本「好一點」的示意價差（\+2 萬）已改用這件商品的價格。$/, '提示說明舊價階結束，差額才對得上');
+    assert.doesNotMatch(note, /示意價差/, '沒有舊價階時不提');
     assert.equal((await stored(page, id)).draft.materialTier, 'base', '換成商品後不再有舊價階');
     await page.goto(base + '#edit?project=' + id);
     await editor3d();
