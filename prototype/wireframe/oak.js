@@ -293,7 +293,7 @@ const go = (page, id = projectId) => {
 };
 /* ---------- saving: the homeowner's own projects survive a reload (built-in examples always start fresh) ---------- */
 const STORE_KEY = 'interior-design.projects.v1';
-const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', 'aiLastTarget', 'aiText', 'focusFinding', 'menu', 'toast', 'confirmReset', 'pendingStyle', 'historyOpen', 'moreOpen', 'hintOpen', 'pieceActive'];
+const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', 'aiLastTarget', 'aiText', 'focusFinding', 'menu', 'toast', 'confirmReset', 'pendingStyle', 'pendingResultStyle', 'historyOpen', 'moreOpen', 'hintOpen', 'pieceActive'];
 function encodeDraft(state) {
   roomEdits(null, state);   // fold legacy fields into the per-space edit state before saving
   for (const space of state.spaces ?? []) if (space?.name && !livingTarget(space)) roomEdits(space, state);
@@ -681,16 +681,16 @@ function hasRoomEdits(state = draft) {
   return Boolean(filled(state.edits) || state.spaces?.some(space => filled(space?.edits)));
 }
 /** Picking another style asks first when the homeowner has already edited the room. */
-const chooseStyle = (style, before = () => {}) => refresh(() => {
+const chooseStyle = (style, before = () => {}, pending = 'pendingStyle') => refresh(() => {
   before();
-  if (style !== draft.style && hasRoomEdits()) draft.pendingStyle = style;
+  if (style !== draft.style && hasRoomEdits()) draft[pending] = style;
   else setStyle(style);
 });
-function styleConfirm() {
-  if (draft.pendingStyle == null) return null;
+function styleConfirm(pending = 'pendingStyle') {
+  if (draft[pending] == null) return null;
   const finish = keep => refresh(() => {
-    const style = draft.pendingStyle;
-    draft.pendingStyle = null;
+    const style = draft[pending];
+    draft[pending] = null;
     if (!keep) {
       draft.edits = null;
       for (const space of draft.spaces ?? []) if (space) { space.edits = null; space.positions = {}; }
@@ -701,10 +701,10 @@ function styleConfirm() {
     setStyle(style);
   });
   return el('div', {class:'style-confirm', role:'alertdialog', 'aria-label':'換風格'},
-    el('strong', {}, '換成「' + looks[draft.pendingStyle] + '」：目前的家具與裝潢要保留嗎？'),
+    el('strong', {}, '換成「' + looks[draft[pending]] + '」：目前的家具與裝潢要保留嗎？'),
     el('small', {}, '保留：位置、加減的東西、自備家具和你選的材質都留著，其他換成新風格。全部換：回到新風格的系統配置。'),
     actions(button('保留我的修改', finish(true), null, 'primary'), button('全部換成新風格', finish(false), null, 'secondary'),
-      button('取消', refresh(() => { draft.pendingStyle = null; }), null, 'secondary')));
+      button('取消', refresh(() => { draft[pending] = null; }), null, 'secondary')));
 }
 function setStyle(style, state = draft) {
   state.style = style;
@@ -4950,7 +4950,7 @@ function focusedResultPage() {
       item.name && button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
   const styleMenu = el('details', {class:'focus-style'},
     el('summary', {'aria-label':'變更風格'}, el('h1', {}, space.name + '・' + looks[draft.style]), '⌄'),
-    el('div', {}, looks.map((label, index) => button(label, chooseStyle(index), index === draft.style, 'button secondary'))));
+    el('div', {}, looks.map((label, index) => button(label, chooseStyle(index, undefined, 'pendingResultStyle'), index === draft.style, 'button secondary'))));
   const resultMenus = [detail, roomsMenu, styleMenu].filter(Boolean);
   const modes = [
     ['orbit','環繞','<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>'],
@@ -5029,7 +5029,7 @@ function focusedResultPage() {
             type:'button','aria-pressed':String(key === mode),onclick:() => switchMode(key),
           }, ic(icon, 16), label)))),
       !walking && el('div', {class:'focus-header-action'}, save, action, saveStatus)),
-    !walking && styleConfirm(), aiPanel && aiReview, quoteHost, login,
+    !walking && styleConfirm('pendingResultStyle'), aiPanel && aiReview, quoteHost, login,
     map && el('figure', {class:'focus-walk-plan'}, el('div', {class:'focus-walk-map'}, map),
       el('small', {}, size.w + ' × ' + size.d + ' 公尺'),
       el('figcaption', {}, '視點 ' + Math.round(Math.min(1.6, size.h - 0.35) * 100) + ' 公分')),

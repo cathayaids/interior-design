@@ -355,7 +355,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await estimate.locator('summary').first().press('Escape');
     assert.equal(await estimate.evaluate(details => details.open), false);
     await estimate.locator('summary').first().click();
-    await canvas.click({position:{x:orbitBounds.width - 40,y:Math.floor(orbitBounds.height / 3)}});
+    await canvas.click({position:{x:40,y:150}});
     assert.equal(await estimate.evaluate(details => details.open), false);
     await light.fill('3');
     assert.equal(await canvas.locator('..').getAttribute('data-light'), 'night');
@@ -471,7 +471,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('儲藏室').click();
     await title('儲藏室・靜謐橡木');
     await main.getByRole('img', {name:/儲藏室平面配置/}).waitFor();
-    await link('離開').click();
+    await header.locator('a.focus-view-nav').click();
     await link('修改空間條件').click();
     await button('＋ 加一個空間').click();
     await main.getByLabel('空間名稱').fill('瑜伽教室');
@@ -2141,7 +2141,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
           text:(node.getAttribute('aria-label') || node.textContent).trim().slice(0, 16), bg:style.backgroundColor, color:style.color,
           border:style.borderTopColor, radius:style.borderTopLeftRadius, weight:style.fontWeight, height:Math.round(box.height), top:Math.round(box.top),
           disabled:node.disabled === true || node.getAttribute('aria-disabled') === 'true'}; };
-        const compact = '.idea-composer, .reference-votes, .edit-form, .room-edit-tools, .space-custom, .focused-space-actions, .space-tabs';
+        const compact = '.idea-composer, .reference-votes, .edit-form, .room-edit-tools, .space-custom, .focused-space-actions, .space-tabs, .focused-result .focus-header-action';
         const actions = [...root.querySelectorAll('.primary, .premium-action, .secondary, .start-upload')].filter(shown);
         return {
           primary:actions.filter(node => node.matches('.primary, .premium-action, .start-upload') && !node.closest(compact)).map(look),

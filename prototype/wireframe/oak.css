@@ -2857,10 +2857,11 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 }
 .focused-result:is([data-view="orbit"],[data-view="walk"]) .focus-time {
   grid-column:2;grid-row:1;display:flex;align-items:center;gap:8px;min-height:var(--scene-control);
-  margin:0;padding:0 6px 0 14px;
+  margin:0;padding:0 6px 0 14px;height:var(--scene-control);
+  border-radius:calc(var(--scene-control) / 2);
 }
 .focused-result .walk-time {width:clamp(120px,22vw,260px)}
-.focused-result .walk-time-ticks {display:flex;color:var(--ink)}
+.focused-result:is([data-view="orbit"],[data-view="walk"]) .walk-time-ticks {display:flex;color:var(--ink)}
 .walk-time-ticks [data-current] {color:var(--ink);font-weight:600}
 .focused-result .walk-time input {
   --day-track:linear-gradient(90deg,var(--oak),var(--linen) 38%,var(--oak) 68%,var(--ink));
@@ -2937,6 +2938,10 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
     position:absolute;top:calc(var(--scene-control) + 6px);right:0;
     grid-column:auto;padding-block:0;
   }
+  .focused-result[data-view="plan"] .focus-header-action {position:static;grid-column:2}
+  #screen .focused-result[data-view="plan"] .focus-header-action .button {
+    min-height:44px;padding-inline:7px;font-size:12px;
+  }
   .focused-result[data-view="orbit"] .focus-header-action {display:contents}
   #screen .focused-result[data-view="orbit"] .focus-header-action .button {
     position:absolute;right:0;pointer-events:auto;border:0;border-radius:22px;
@@ -2951,7 +2956,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
     top:calc(100dvh - var(--scene-top) - var(--scene-bottom) - var(--scene-control));
   }
   .focus-room-heading {position:absolute;top:calc(var(--scene-control) + 6px);left:0;width:max-content;max-width:100%}
-  .focused-result .focus-rooms {position:relative;inset:auto}
+  .focused-result .focus-scene-header .focus-rooms {position:relative;inset:auto;flex:none}
   .focused-result .focus-modes {padding-block:0}
   .focused-result .focus-modes button {padding-inline:7px;font-size:12px}
   .focused-result .focus-modes svg {display:none}
