@@ -25,6 +25,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   context.setDefaultTimeout(8000);
   const page = await context.newPage();
   const touch = mobile ? await context.newCDPSession(page) : null;
+  // Playwright 1.49 drops touch emulation after a full-page screenshot of a page taller than the viewport
+  // (pointer:coarse turns false, maxTouchPoints 0), which hides the phone joystick. Turn it back on after each one.
+  const fullShot = async path => {
+    await page.screenshot({path, fullPage:true});
+    if (touch) await touch.send('Emulation.setTouchEmulationEnabled', {enabled:true, maxTouchPoints:1});
+  };
   const drag = async (x, y, dx, dy) => {
     if (touch) {
       await touch.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y}]});
@@ -93,7 +99,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const photoFile = () => main.getByLabel('拍照', {exact:true});
 
   const snap = async name => {
-    if (shots) await page.screenshot({path:shots + '/' + name + '-' + width + '.png', fullPage:true});
+    if (shots) await fullShot(shots + '/' + name + '-' + width + '.png');
   };
   const settle = async name => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -108,13 +114,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap(name);
   };
   const step = async (name, run) => {
+    const errorsBefore = typeof errors === 'undefined' ? 0 : errors.length;
     try {
       await run();
       await settle(name);
-      console.log(width + ' px：' + name + ' 通過');
+      // A step that ends on a 3D view lets it finish loading: the next step navigates away, and three.js logs an error
+      // for every texture still loading at that moment (it was counted against whichever step came next).
+      await page.waitForFunction(() => {
+        const scene = document.querySelector('.focus-scene-stage'), editor = document.querySelector('.edit-3d-notice');
+        return (!scene || scene.dataset.mode === 'plan' || scene.hasAttribute('data-ready')) && (!editor || editor.textContent === '');
+      }, null, {timeout:20000}).catch(() => {});
+      // Which step a page error or console error came from (the last step only reports that there were some).
+      const added = typeof errors === 'undefined' ? 0 : errors.length - errorsBefore;
+      console.log(width + ' px：' + name + ' 通過' + (added ? '（本步驟新增 ' + added + ' 筆頁面錯誤訊息）' : ''));
     } catch (error) {
       failures.push(width + ' px：' + name + '　' + error.message.split('\n').slice(0, 4).join(' | '));
-      if (shots) await page.screenshot({path:shots + '/FAIL-' + name + '-' + width + '.png', fullPage:true}).catch(() => {});
+      if (shots) await fullShot(shots + '/FAIL-' + name + '-' + width + '.png').catch(() => {});
     }
   };
 
@@ -381,6 +396,23 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('dialog', {name:'存下來'}).waitFor();
     await button('之後再說').click();
     assert.deepEqual(await canvas.boundingBox(), orbitBounds);
+    // The real demo sign-in claims every home on this device, not only the one on screen (SPEC G3).
+    const shownId = projectOf(page);
+    const shownHome = await stored(page, shownId);
+    assert.ok(shownHome && !shownHome.claimed, 'before the sign-in the home is nobody\'s');
+    await rawStore(page, {put:{...shownHome, id:'demo-other-home', name:'同一台裝置的另一個家', gen:'other'}});
+    await button('存下來').click();
+    await main.getByRole('dialog', {name:'存下來'}).getByRole('button', {name:'用 LINE 繼續', exact:true}).click();
+    await main.getByRole('button', {name:'已存下來', exact:true}).waitFor();
+    assert.equal(await main.getByRole('dialog').count(), 0);
+    for (const id of [shownId, 'demo-other-home']) assert.equal((await stored(page, id)).claimed, true, id + ' is claimed by the sign-in');
+    // Eight days later the other home is still there, read back from another page.
+    await rawStore(page, {put:{...await stored(page, 'demo-other-home'), activeAt:Date.now() - 8 * 86400000}});
+    const afterWeek = await context.newPage();
+    await afterWeek.goto(base + '#homes');
+    assert.ok(await stored(afterWeek, 'demo-other-home'), 'a claimed home does not expire');
+    assert.ok(await stored(afterWeek, shownId));
+    await afterWeek.close();
     const before = await canvas.screenshot();
     const light = main.getByRole('slider',{name:'光影時間'});
     const estimate = main.locator('.focus-result-info');
@@ -449,6 +481,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await walkLight.getAttribute('aria-valuetext'), '早上');
     await main.locator('.focus-walk-help').waitFor({state:'hidden',timeout:5000});
     await button('離開').click();
+    assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true', '離開走進去回到環繞');
     if (mobile) {
       const orbitHeader = await header.boundingBox();
       const views = await header.locator('.focus-modes').boundingBox();
