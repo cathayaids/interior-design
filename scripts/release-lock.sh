@@ -21,11 +21,13 @@ release_main_head() {
   echo "$_found"
 }
 
-# The id of the lock that is held now, or nothing.
-release_lock_holder() {
-  _line=$(git ls-remote "$1" "$RELEASE_LOCK_REF" 2>/dev/null) || return 0
+# The id of the lock that is held now (empty when free). Fails when the server cannot be read.
+release_lock_read() {
+  _line=$(git ls-remote "$1" "$RELEASE_LOCK_REF" 2>/dev/null) || return 1
   echo "${_line%%[!0-9a-f]*}"
 }
+# The same for messages and comparisons: nothing when it is free or cannot be read.
+release_lock_holder() { release_lock_read "$1" || true; }
 
 # Take the lock in <repo> to release <sha>, pushing from the git directory <dir>. Sets RELEASE_LOCK_ID.
 # Fails when anyone holds it, the same commit included.
@@ -34,9 +36,36 @@ release_lock_acquire() {
   _tree=$(git -C "$3" hash-object -t tree -w /dev/null) || return 1
   _id=$(printf 'release lock\n\nreleasing %s\nnonce %s\n' "$2" "$_nonce" | GIT_AUTHOR_NAME=release GIT_AUTHOR_EMAIL=release@invalid \
     GIT_COMMITTER_NAME=release GIT_COMMITTER_EMAIL=release@invalid git -C "$3" commit-tree "$_tree") || return 1
-  git -C "$3" push --quiet "$1" "$_id:$RELEASE_LOCK_REF" --force-with-lease="$RELEASE_LOCK_REF:" >/dev/null 2>&1 || return 1
-  [ "$(release_lock_holder "$1")" = "$_id" ] || return 1     # the server holds this acquisition and no other
+  # This acquisition is registered before anything is pushed, so every way out below (and the EXIT trap) knows
+  # exactly which lock may be ours. It is only ever removed by this id.
   RELEASE_LOCK_ID=$_id; RELEASE_LOCK_REPO=$1; RELEASE_LOCK_DIR=$3
+  if ! git -C "$3" push --quiet "$1" "$_id:$RELEASE_LOCK_REF" --force-with-lease="$RELEASE_LOCK_REF:" >/dev/null 2>&1; then
+    # Refused (someone holds the lock), or the answer was lost. Removing by our id is a no-op unless the ref is ours.
+    release_lock_remove "$1" "$_id" "$3" || true
+    _now=$(release_lock_holder "$1")
+    RELEASE_LOCK_ID=""
+    [ "$_now" != "$_id" ] || { RELEASE_LOCK_ID=$_id; release_lock_abandon; }
+    return 1
+  fi
+  if [ "$(release_lock_holder "$1")" != "$_id" ]; then
+    # The push went through but the server could not be read back: give this acquisition up, by its id only.
+    release_lock_abandon
+    return 1
+  fi
+}
+
+# Give up an acquisition that could not be confirmed: remove the lock if it is this id, and if even that cannot be
+# done (the network is gone), say which id it is and how to remove it, so the next releaser is not stuck guessing.
+release_lock_abandon() {
+  if release_lock_remove "$RELEASE_LOCK_REPO" "$RELEASE_LOCK_ID" "$RELEASE_LOCK_DIR"; then RELEASE_LOCK_ID=""; return 0; fi
+  if _seen=$(release_lock_read "$RELEASE_LOCK_REPO") && [ "$_seen" != "$RELEASE_LOCK_ID" ]; then
+    RELEASE_LOCK_ID=""; return 0     # the server answered and the lock is not this id: nothing of ours is left
+  fi
+  echo "release: could not confirm or remove this release's lock. It may still be in the repository as $RELEASE_LOCK_ID." >&2
+  echo "release: if $RELEASE_LOCK_REF is that id, nothing was switched; remove it with:" >&2
+  echo "release:   git push $RELEASE_LOCK_REPO :$RELEASE_LOCK_REF --force-with-lease=$RELEASE_LOCK_REF:$RELEASE_LOCK_ID" >&2
+  RELEASE_LOCK_ID=""
+  return 1
 }
 
 # Remove the lock <id> from <repo>. Only works while the ref still is that id.

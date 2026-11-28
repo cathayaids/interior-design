@@ -30,6 +30,12 @@ releaser() {
     echo $$ > "$log.pid"
     trap release_on_exit EXIT
     release_stop_on_signals
+    # Fault injection for this test only: the first read of the lock fails; optionally removing fails too.
+    case "$mode" in read-fails*)
+      real_read() { _line=$(git ls-remote "$1" "$RELEASE_LOCK_REF" 2>/dev/null) || return 1; echo "${_line%%[!0-9a-f]*}"; }
+      release_lock_read() { if [ ! -e "$log.read" ]; then : > "$log.read"; return 1; fi; real_read "$1"; }
+      if [ "$mode" = read-fails-offline ]; then release_lock_read() { return 1; }; release_lock_remove() { return 1; }; fi
+    esac
     if ! release_lock_acquire "$official" "$sha" "$dir"; then echo locked >> "$log"; exit 3; fi
     echo "holding $RELEASE_LOCK_ID" >> "$log"
     if [ "$mode" = pause-before-switch ]; then while [ ! -e "$log.resume" ]; do sleep 0.1; done; fi
@@ -118,4 +124,28 @@ ok "TERM after the switch was sent: the release stops and the lock is kept"
 release_lock_remove "$official" "$held" "$tmp/A"
 releaser B "$c2" go || fail "after the kept lock was removed by hand the next release must work"
 ok "after checking and removing the kept lock, the next release works"
+reset
+
+# 5. The lock was created but the first read-back failed: nothing of it may be left for the next releaser.
+releaser A "$c2" read-fails && fail "a release went on without confirming its lock"
+[ "$(last A)" = locked ] || fail "A did not stop: $(last A)"
+unlocked || fail "an unconfirmed acquisition left its lock behind"
+releaser B "$c2" go || fail "the next releaser could not take over"
+ok "read-back fails once after the lock was created: the lock is removed by its id and the next releaser takes over"
+reset; rm -f "$tmp"/*.read
+# ...and it never removes somebody else's lock: B holds it, A's attempt (with the failing read) must leave it alone.
+release_lock_acquire "$official" "$c2" "$tmp/B" || fail "B could not take the lock"
+idB=$RELEASE_LOCK_ID; RELEASE_LOCK_ID=""
+releaser A "$c2" read-fails && fail "A entered while B held the lock"
+[ "$(release_lock_holder "$official")" = "$idB" ] || fail "A's failed attempt removed B's lock"
+ok "a failed attempt never removes another releaser's lock"
+release_lock_remove "$official" "$idB" "$tmp/B"
+reset; rm -f "$tmp"/*.read
+# With no way to read or remove (the network is gone) the releaser is told the id and how to recover.
+releaser A "$c2" read-fails-offline && fail "an unconfirmed release went on"
+left=$(release_lock_holder "$official")
+[ -n "$left" ] && grep -q "$left" "$tmp/A.err" && grep -q "force-with-lease" "$tmp/A.err" || fail "the releaser was not told which lock is left and how to remove it"
+release_lock_remove "$official" "$left" "$tmp/A" || fail "the printed recovery did not remove the lock"
+releaser B "$c2" go || fail "after the recovery the next release must work"
+ok "offline after creating the lock: the id and the recovery command are printed, and the recovery works"
 echo "all passed"
