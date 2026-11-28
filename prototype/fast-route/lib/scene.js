@@ -321,7 +321,7 @@ const unturned = (it) => (it && oddTurn(it.turn) && it.sx != null ? { ...it, sx:
  *   geometry: roomLayout(size) when the caller already has it (the live view does, to diff later edits).
  * Returns `pieces`: key → pivot Group for every piece in pieceItems(geometry).
  */
-export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, geometry, softDaylight = false, quietOak = false } = {}) {
+export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, geometry, softDaylight = false, quietOak = false, windowBloom = false } = {}) {
   seed = 97;
   useRoom(size, geometry);
   const ITEMS = pieceItems({ layout: LAYOUT, room: ROOM });
@@ -415,7 +415,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   const SHAPE = usesShape(size) ? frameShape(size.shape, shapeRoomId(size)) : null;
   const glbShell = Object.hasOwn(roomRegistry, size.roomRef) ? roomRegistry[size.roomRef].layout : null;
   const shellWalls = new Map();
-  let shell = null, windowGlow, windowNight;
+  let shell = null, windowGlow, windowNight, glowHalo;
   const { x0, x1, y0, y1 } = WINDOW;
   if (SHAPE) {
     const frameMat = std({ color: look.frame ?? '#34312d', roughness: 0.4, metalness: 0.6 });
@@ -532,6 +532,20 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         roughness:1, emissive:'#f6ede2', emissiveIntensity:0.85});
       add(folds(x1 - x0, y1 - y0, 0.012, 15, 96), windowGlow,
         [(x0 + x1) / 2, (y0 + y1) / 2, -d / 2 + 0.055], {cast:false});
+      if (windowBloom) {
+        const halo = canvas(128);
+        const ctx = halo.getContext('2d');
+        const gradient = ctx.createRadialGradient(64, 64, 16, 64, 64, 64);
+        gradient.addColorStop(0, '#fff');
+        gradient.addColorStop(1, '#ffffff00');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 128, 128);
+        glowHalo = new T.Mesh(new T.PlaneGeometry((x1 - x0) * 1.2, (y1 - y0) * 1.15),
+          new T.MeshBasicMaterial({map:tex(toTexture(halo)), color:'#f6ede2',
+            transparent:true, depthWrite:false, blending:T.AdditiveBlending}));
+        glowHalo.position.set((x0 + x1) / 2, (y0 + y1) / 2, -d / 2 + 0.11);
+        scene.add(glowHalo);
+      }
     } else {
       add(new T.PlaneGeometry(vw, vh), std({color:'#000', emissive:'#ffffff', emissiveMap:tex(viewTexture()), emissiveIntensity:pathtrace ? 2.2 : 1}),
         [(x0 + x1) / 2, closed ? 1.6 : (y0 + y1) / 2, -d / 2 - (closed ? 1.4 : 0.1)], {cast:false, receive:false});
@@ -860,7 +874,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
       node.visible = Math.sign(signed) * ((a-x)*(position.z-z) - (b-z)*(position.x-x)) >= 0;
     });
   };
-  return { scene, dispose, sun, windowGlow, windowNight, pieces, furnitureParts, cutaway, ...(shell ? { shell, shape: SHAPE } : {}) };
+  return { scene, dispose, sun, windowGlow, windowNight, windowBloom:glowHalo, pieces, furnitureParts, cutaway, ...(shell ? { shell, shape: SHAPE } : {}) };
 }
 
 /* ---------------- furniture ---------------- */

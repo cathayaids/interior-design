@@ -1119,6 +1119,7 @@ export function basicRoom(look, size) {
 export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, onContextLost, initialZoomIndex = DEFAULT_ZOOM_INDEX, experience = null) {
   const reference = Boolean(size.reference);
   const walking = experience?.mode === 'walk';
+  const fullViewport = experience?.fullViewport === true;
   const editable = Boolean(experience?.editable) && !walking;
   let geometryNow = { ...roomLayout(size), ...(size.shape ? { shape: size.shape } : {}) };   // what the scene shows; setLayout replaces it
   let builtItems = {};                  // key → item for every pivot in the scene (hidden:true when taken out)
@@ -1211,15 +1212,16 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     experience?.onPose?.(camera.position.x, camera.position.z, T.MathUtils.radToDeg(yaw));
   };
   const geometry = walking ? roomLayout(size) : null;
-  const footprints = geometry ? [
+  const footprints = geometry && fullViewport ? Object.values(pieceItems(geometry))
+    .filter(piece => !piece.hidden && !piece.hanging && !piece.wall && piece.key !== 'rug') : geometry ? [
     geometry.layout.sofa, geometry.layout.table, geometry.layout.chair, geometry.layout.bed, geometry.layout.sideboard,
     geometry.layout.nightA, geometry.layout.nightB,
     ...(geometry.layout.fixtures ?? []).filter(piece => piece.t !== 'upper'),
-    ...(!geometry.layout.noCabinet ? [{
+  ].filter(Boolean) : [];
+  if (geometry && !geometry.layout.noCabinet) footprints.push({
       x:(geometry.cabinet.x0 + geometry.cabinet.x1) / 2, z:-size.d / 2 + geometry.cabinet.depth / 2,
       sx:geometry.cabinet.x1 - geometry.cabinet.x0, sz:geometry.cabinet.depth,
-    }] : []),
-  ].filter(Boolean) : [];
+  });
   const walkShape = walking && usesShape(size) ? frameShape(size.shape, shapeRoomId(size)) : null;
   const clearOfShell = (x, z) => pointIn([x, z], walkShape.polygon)
     && walkShape.walls.every((w) => { const t = Math.max(0, Math.min(w.len, (x - w.a[0]) * w.ux + (z - w.a[1]) * w.uz)); return Math.hypot(x - (w.a[0] + w.ux * t), z - (w.a[1] + w.uz * t)) > w.thickness / 2 + 0.18; })
@@ -1234,6 +1236,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     const targetX = geometry.layout.sofa ? windowCenter * 0.27 - size.w * 0.17 : windowCenter * 0.65;
     const targetZ = -size.d * 0.43;
     const candidates = [[size.w / 2 - Math.min(0.72, size.w * 0.18), (entryStart + entryEnd) / 2],
+      ...(fullViewport ? [0.42, -0.42].flatMap(z => [0.42, -0.42].map(x => [x * size.w, z * size.d])) : []),
       ...depths.flatMap(z => widths.map(x => [x * size.w, z * size.d]))];
     let start, bestClearance = -1;
     for (const [x, z] of candidates) {
@@ -1345,6 +1348,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       if (nightMap) room.windowGlow.emissive.set('#ffffff');
       room.windowGlow.emissiveIntensity = lightTime === 'night' ? 0.72 : lightTime === 'evening' ? 0.64 : 0.98;
     }
+    if (room.windowBloom) room.windowBloom.material.opacity = {morning:0.34, noon:0.42, evening:0.19, night:0}[lightTime];
     room.scene.traverse((object) => {   // lamps hang inside their furniture's group
       if (object.isHemisphereLight) object.intensity = preset.sky;
       if (object.isPointLight) {
@@ -1456,8 +1460,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     if (disposed) return;
     room?.dispose();
     shownAssets = assets;
-    room = basic ? basicRoom(look,size) : buildScene(look, { assets, size, geometry: geometryNow, closed:walking, softDaylight:walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
-      quietOak:Boolean(experience && look.name === '靜謐橡木' && size.space === '客廳') });
+    room = basic ? basicRoom(look,size) : buildScene(look, { assets, size, geometry: geometryNow, closed:walking, softDaylight:fullViewport || walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
+      quietOak:Boolean(experience && look.name === '靜謐橡木' && size.space === '客廳'), windowBloom:fullViewport });
     builtItems = pieceItems(geometryNow);
     for (const it of Object.values(builtItems)) if (it.hidden) { const p = room.pieces?.get(it.key); if (p) p.visible = false; }
     rebuilds += 1;
@@ -1521,6 +1525,11 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     if (walking) {
       const verticalForWideView = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(35)) / camera.aspect));
       camera.fov = Math.max(54, verticalForWideView);
+      if (fullViewport && camera.fov > 85) {
+        // Independent fields of view keep the room visible on portrait screens.
+        camera.fov = 85;
+        camera.aspect = Math.tan(T.MathUtils.degToRad(35)) / Math.tan(T.MathUtils.degToRad(42.5));
+      }
     }
     camera.updateProjectionMatrix();
     scheduler.request();
