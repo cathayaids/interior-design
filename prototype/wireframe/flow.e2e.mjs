@@ -123,7 +123,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
   const rowsChanged = () => main.locator('.edited-rows li').count();
   // Phase 2 layout: the panel has tabs, 加一樣 lives in 「物件」, the AI sits behind a corner button.
+  // Saving the design waits for a cross-tab lock: queue behind it before reading the storage.
+  const settled = tab => tab.evaluate(() => navigator.locks.request('interior-design.drafts', () => {}));
   const panelTab = name => main.getByRole('tab', {name, exact:true}).click();
+  const roomViewOf = root => root.getByRole('group', {name:'編輯畫面', exact:true});
   // AD-001: 「選中」 picks the piece from one 「正在編輯」 list (家具 and 裝潢 groups) instead of two rows of chips.
   const editing = () => main.getByRole('combobox', {name:'正在編輯', exact:true});
   const pickPiece = async name => { await panelTab('選中'); await editing().selectOption({label:name}); };
@@ -1418,6 +1421,45 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('符合畫面').click();
     await button('放大平面').click();
     assert.equal(await planZoom.textContent(), '125%');
+    // While it is dragged in a zoomed plan the piece stays under the pointer: 24 px of pointer travel is 24 px on screen.
+    let planScale = await piece.evaluate(node => node.ownerSVGElement.getScreenCTM().a);
+    if (Math.abs(planScale - 1) < .05) {
+      await button('放大平面').click();
+      planScale = await piece.evaluate(node => node.ownerSVGElement.getScreenCTM().a);
+    }
+    assert.ok(Math.abs(planScale - 1) >= .05, 'the drag preview check needs a plan scale other than 1 (got ' + planScale + ')');
+    await piece.scrollIntoViewIfNeeded();
+    {
+      const rect = await piece.boundingBox(), frame = await main.locator('.plan-viewport').boundingBox();
+      const x = (Math.max(rect.x, frame.x) + Math.min(rect.x + rect.width, frame.x + frame.width)) / 2;
+      const y = (Math.max(rect.y, frame.y) + Math.min(rect.y + rect.height, frame.y + frame.height)) / 2;
+      const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      if (touch) {
+        await touch.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y}]});
+        await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x,y:y + 12}]});
+        await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x,y:y + 24}]});
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y + 24, {steps:4});
+      }
+      await frames();
+      const during = await piece.boundingBox();
+      // Back to the start before letting go, so this check does not move the sofa.
+      if (touch) {
+        await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x,y}]});
+        await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+        await page.waitForTimeout(40);
+      } else {
+        await page.mouse.move(x, y, {steps:2});
+        await page.mouse.up();
+      }
+      assert.ok(Math.abs(during.y - rect.y - 24) <= 1.5 && Math.abs(during.x - rect.x) <= 1.5,
+        'at plan scale ' + planScale.toFixed(2) + ' the dragged sofa moved ' + (during.y - rect.y).toFixed(1) + ' px for 24 px of pointer travel');
+    }
+    await button('符合畫面').click();
+    await button('放大平面').click();
+    assert.equal(await planZoom.textContent(), '125%');
     const original = Number(await piece.getAttribute('data-z'));
     await piece.scrollIntoViewIfNeeded();
     const rect = await piece.boundingBox(), frame = await main.locator('.plan-viewport').boundingBox();
@@ -2319,11 +2361,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('還沒登入：你做的家存在這台裝置 7 天。', {exact:true}).waitFor();
     const id = new URLSearchParams(new URL(address).hash.split('?')[1]).get('project');
     const age = (days, signedIn) => page.evaluate(([projectId, opened, signed]) => {
-      const key = 'interior-design.projects.v1', saved = JSON.parse(localStorage.getItem(key));
-      const mine = saved.projects.find(project => project.id === projectId);
-      mine.opened = opened;
-      mine.draft.signedIn = signed;
+      const key = 'interior-design.project.v2:' + projectId, saved = JSON.parse(localStorage.getItem(key));
+      saved.draft.signedIn = signed;
       localStorage.setItem(key, JSON.stringify(saved));
+      localStorage.setItem('interior-design.opened.v1:' + projectId, String(opened));
     }, [id, Date.now() - days * 86400000, signedIn]);
     // Six days after it was last opened it is still here; a signed-in user's work stays; after seven days without an account it is gone.
     await age(6, false);
@@ -2345,6 +2386,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('歡迎回家');
     await page.goto(address);
     await title('找不到這個草稿');
+    assert.deepEqual(await page.evaluate(projectId => Object.keys(localStorage).filter(key => key.endsWith(':' + projectId)), id), [], '過期的家從這台裝置移除');
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
   });
@@ -2590,16 +2632,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).click();
     const project = new URL(page.url()).hash;
     const id = new URL(page.url()).hash.split('project=')[1];
-    const savedVersion = () => page.evaluate(projectId => {
-      const saved = JSON.parse(localStorage.getItem('interior-design.projects.v1') || 'null');
-      return saved?.projects?.find(item => item.id === projectId)?.draft?.layoutVersion;
+    const savedVersion = async () => await settled(page) ?? page.evaluate(projectId => {
+      return JSON.parse(localStorage.getItem('interior-design.project.v2:' + projectId) || 'null')?.draft?.layoutVersion;
     }, id);
     assert.equal(await savedVersion(), 2, 'the furniture change should save version 2 before reload');
     await page.reload();
     await main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).waitFor();
     assert.equal(new URL(page.url()).hash, project);
     assert.equal(await savedVersion(), 2, 'reload must restore the same customized project at version 2');
-    await page.evaluate(() => localStorage.removeItem('interior-design.projects.v1'));
+    await page.evaluate(projectId => localStorage.removeItem('interior-design.project.v2:' + projectId), id);
     await page.reload();
     await main.getByRole('alert').getByText('找不到這個草稿', {exact:true}).waitFor();
     assert.equal(await route(), 'edit', 'keep the requested route visible while explaining the missing draft');
@@ -2607,7 +2648,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('查看我的家').waitFor();
   });
 
-  await step('用商品資料庫換實體沙發：平面、3D、報價一致，擺不下會提示', async () => {
+  await step('用試用商品換沙發：平面、3D、報價一致，擺不下會提示', async () => {
     await page.route('**/api/curate-space', async route => {
       const request = route.request().postDataJSON();
       const products = listFurniture(catalogPath, request.slotId);
@@ -2624,14 +2665,47 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看方案').click();
     await button('試玩進階').click();
     await link('開始編輯').click();
+    // What the drawings and the feng shui plan show before the sofa becomes a catalogue product.
+    const projectId = new URL(page.url()).hash.split('project=')[1];
+    const sheet = main.locator('.cad-stage img').first(), fengPlan = main.locator('.scoped-review-plan .project-plan-preview img');
+    await page.goto(base + '#drawings?project=' + projectId);
+    const sheetBefore = await sheet.getAttribute('src');
+    await page.goto(base + '#feng?project=' + projectId);
+    const fengBefore = await fengPlan.getAttribute('src');
+    await page.goto(base + '#edit?project=' + projectId);
     await panelTab('選中');
     await editing().selectOption({label:'沙發'});
     const roomView = main.getByRole('group',{name:'編輯畫面'});
     await roomView.getByRole('button',{name:'平面',exact:true}).click();
     const planZoom = main.getByLabel('平面編輯縮放比例');
+    // 「符合畫面」 with a piece selected: the whole room and its dimension labels are inside the view, at every width.
+    const planSvg = main.locator('.arrangement-stage svg');
+    const wholeRoom = await planSvg.getAttribute('viewBox');
     await main.getByRole('button',{name:'放大平面',exact:true}).click();
     assert.equal(await planZoom.textContent(),'125%');
-    const products = main.getByRole('group',{name:'商品資料庫'});
+    assert.notEqual(await planSvg.getAttribute('viewBox'), wholeRoom);
+    await button('符合畫面').click();
+    assert.equal(await planZoom.textContent(),'100%');
+    const fitted = await planSvg.evaluate(svg => {
+      const view = svg.getBoundingClientRect(), frame = svg.closest('.plan-viewport').getBoundingClientRect();
+      const top = Math.max(view.top, frame.top), bottom = Math.min(view.bottom, frame.bottom);
+      const controls = svg.closest('.arrangement-stage').querySelector('.plan-zoom-controls').getBoundingClientRect();
+      const cut = [...svg.querySelectorAll('path,rect,ellipse,circle,line,text')].filter(node => {
+        const box = node.getBoundingClientRect();
+        if (!box.width && !box.height) return false;
+        const outside = box.left < view.left - 1 || box.right > view.right + 1 || box.top < top - 1 || box.bottom > bottom + 1;
+        const covered = node.tagName === 'text' && box.bottom > controls.top && box.top < controls.bottom && box.right > controls.left && box.left < controls.right;
+        return outside || covered;
+      }).map(node => node.tagName + ':' + (node.textContent || node.getAttribute('class') || '').slice(0, 12));
+      return {viewBox:svg.getAttribute('viewBox'), cut};
+    });
+    assert.equal(fitted.viewBox, wholeRoom, '「符合畫面」 must show the whole room, not centre on the selected piece');
+    assert.equal(fitted.cut.join(', '), '', '「符合畫面」 must not crop walls, doors, furniture or dimension labels');
+    assert.equal((await main.locator('.plan-zoom-controls').locator('button,output').evaluateAll(nodes => nodes.map(node => node.textContent))).join(' '),
+      '− 100% + 符合畫面', 'the plan zoom buttons follow the 3D order');
+    await main.getByRole('button',{name:'放大平面',exact:true}).click();
+    assert.equal(await planZoom.textContent(),'125%');
+    const products = main.getByRole('group',{name:'試用商品'});
     await products.waitFor();
     await products.getByRole('button',{name:/測試用超大沙發/}).waitFor();
     const quote = main.locator('.quote-fold .stage-quote strong'), beforeQuote = await quote.textContent();
@@ -2646,6 +2720,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const productId = await main.locator('.arrangement-stage [data-piece="sofa"]').getAttribute('data-product');
     assert.notEqual(productId, currentProduct, 'the plan must render the selected catalogue product');
     assert.notEqual(await quote.textContent(), beforeQuote, 'the quotation must change after choosing its listed price');
+    // The catalogue is test data: the page calls it a trial product, never a real one.
+    await main.getByRole('heading',{name:'換一件・試用商品（示意）',exact:true}).waitFor();
+    assert.doesNotMatch(await main.locator('.panel-tab-body').innerText(), /實體商品(?!。)/, 'mock products must not be called real products');
+    assert.equal(await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card[aria-pressed="true"]').count(), 0,
+      'with a trial product on the sofa no illustrative variant is the current one');
+    assert.doesNotMatch(await main.getByRole('group',{name:'沙發的款式'}).innerText(), /目前/, 'no illustrative variant may say it is the current one');
+    assert.equal(await main.locator('.edited-rows').getByText('換成試用商品 ' + realName, {exact:false}).count(), 1,
+      '「你改過的」 must list the product right after the first change');
     const tooLarge = products.getByRole('button',{name:/測試用超大沙發/});
     await tooLarge.scrollIntoViewIfNeeded();
     assert.equal(await tooLarge.isDisabled(), true);
@@ -2670,20 +2752,283 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await planZoom.textContent(),'125%','switching views must preserve the plan zoom');
     await roomView.getByRole('button',{name:'3D',exact:true}).click();
     assert.equal(await zoom3d.textContent(),preserved3dZoom,'switching views must preserve the 3D zoom');
+    // The chosen product is the room's sofa on every page, not only in the editor. Leave 3D only after it has loaded:
+    // three.js logs an error for every texture that is still loading when its scene is torn down.
+    await page.waitForFunction(() => document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    const errorsBeforeFit = errors.length;
+    await button('符合畫面').click();
+    await button('符合畫面').click();
+    assert.equal(await zoom3d.textContent(), '100%', '「符合畫面」 resets the 3D zoom');
+    assert.deepEqual(errors.slice(errorsBeforeFit), [], '「符合畫面」 in 3D must not throw');
+    assert.equal((await main.locator('.edit-3d .model-controls').locator('button,output').evaluateAll(nodes => nodes.map(node => node.textContent.replace('＋', '+')))).join(' ').replace(/^\? /, ''),
+      '− 100% + 符合畫面', 'after its help button the 3D view has the same order as the plan');
+    await roomView.getByRole('button',{name:'平面',exact:true}).click();
+    await main.locator('.edited-rows').getByText('換成試用商品 ' + realName, {exact:false}).waitFor();
     // D1: the product card shows what the catalogue has for the chosen sofa (name, size, price) and the placeholders for
     // what it does not have (brand, lead time, stock).
-    await page.waitForLoadState('networkidle');   // let the 3D models finish loading before leaving the editor
-    await page.waitForTimeout(800);
-    await page.evaluate(() => { location.hash = location.hash.replace('#edit', '#materials'); });
+    await page.goto(base + '#materials?project=' + projectId);
     await title('這張單椅，是真的買得到的');
     if (mobile) await main.getByRole('group', {name:'選擇客廳家具'}).getByRole('button', {name:'沙發', exact:true}).click();
     else await button('查看沙發').click();
     await title('這張沙發，是真的買得到的');
     const productCard = main.locator('.product-spotlight .spot-meta');
-    assert.match(await productCard.locator('b').textContent(), new RegExp('^\\[品牌\\]・.+ ' + realName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'));
+    assert.ok((await productCard.locator('b').textContent()).endsWith(' ' + realName), '商品卡顯示資料庫的商品名稱');
+    assert.match(await productCard.locator('b').textContent(), /^\[品牌\]・/);
     assert.match(await productCard.locator('small').first().textContent(), /^寬 [\d.]+ × 深 [\d.]+ × 高 [\d.]+ 公分$/);
     assert.equal(await productCard.locator('small').nth(1).textContent(), '交期 [天數]・庫存 [狀態]');
     assert.match(await productCard.locator('.spot-price').textContent(), /^NT\$ [\d,]+$/);
+    await page.goto(base + '#drawings?project=' + projectId);
+    const sheetAfter = await sheet.getAttribute('src');
+    assert.notEqual(sheetAfter, sheetBefore, 'the drawings must show the catalogue sofa, not the default one');
+    await page.goto(base + '#edit?project=' + projectId);
+    const fengLink = main.locator('.check-links a').filter({hasText:'風水'});
+    if (!(await fengLink.isVisible().catch(() => false))) await panelTab('檢查');
+    await fengLink.click();
+    const fengAfter = await fengPlan.getAttribute('src');
+    assert.notEqual(fengAfter, fengBefore, 'the feng shui plan must show the catalogue sofa, not the default one');
+    // D5: opened from the editor, every way back from feng shui returns to the editor (also after a reload).
+    const backLinks = () => main.getByRole('link',{name:/回/}).evaluateAll(nodes => nodes.map(node => node.getAttribute('href').split('?')[0]));
+    assert.equal([...new Set(await backLinks())].join(' '), '#edit', 'feng shui opened from the editor must only lead back to the editor');
+    await page.reload();
+    await fengPlan.waitFor();
+    assert.equal([...new Set(await backLinks())].join(' '), '#edit', 'a reload keeps the way back to the editor');
+    await main.locator('.addon-bar .back-link').click();
+    assert.equal(await route(), 'edit');
+    await page.goto(base + '#feng?project=' + projectId);
+    await link('回編輯').click();
+    assert.equal(await main.locator('.arrangement-stage [data-piece="sofa"]').getAttribute('data-product'), productId,
+      'the product must still be the sofa after visiting the drawings and feng shui');
+    // An illustrative variant replaces the product: the pages go back to one source for this piece.
+    await pickPiece('沙發');
+    await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card[aria-pressed="false"]').first().click();
+    assert.equal(await main.locator('.arrangement-stage [data-piece="sofa"]').getAttribute('data-product'), '',
+      'an illustrative variant must replace the catalogue product');
+    assert.equal(await main.locator('.edited-rows').getByText('換成試用商品', {exact:false}).count(), 0);
+    await page.goto(base + '#drawings?project=' + projectId);
+    assert.notEqual(await sheet.getAttribute('src'), sheetAfter, 'the drawings must drop the replaced catalogue sofa');
+  });
+
+  await step('試用商品換試用商品：會撞到自備家具的擋下，重按目前商品不新增紀錄', async () => {
+    const id = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project');
+    await page.goto(base + '#edit?project=' + id);
+    // Leave 3D only after it has loaded (three.js logs an error for every texture still loading at teardown).
+    await roomViewOf(main).waitFor();
+    await page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    await roomViewOf(main).getByRole('button',{name:'平面',exact:true}).click();
+    await pickPiece('茶几');
+    const cards = main.getByRole('group',{name:'試用商品'});
+    const small = cards.getByRole('button',{name:/矮方茶几/}), large = cards.getByRole('button',{name:/大方茶几/});
+    await small.click();
+    await main.locator('.edit-message').filter({hasText:'已換成矮方茶几'}).waitFor();
+    const table = main.locator('.arrangement-stage [data-piece="table"]');
+    const at = {x:Number(await table.getAttribute('data-x')), z:Number(await table.getAttribute('data-z'))};
+    assert.equal(await large.isDisabled(), false, 'without the own piece the large table fits');
+    // The homeowner's own 60 × 60 cm piece stands 64 cm to the right of the table's centre (clear of the small table).
+    await settled(page);
+    await page.evaluate(({id, x, z}) => {
+      const key = 'interior-design.project.v2:' + id, record = JSON.parse(localStorage.getItem(key));
+      record.draft.edits.own.push({id:'qa1', w:60, d:60, h:45, x, z});
+      localStorage.setItem(key, JSON.stringify(record));
+    }, {id, x:at.x + .64, z:at.z});
+    await page.reload();
+    await main.locator('.arrangement-stage [data-piece^="own:"]').waitFor();
+    const state = async () => await settled(page) ?? page.evaluate(key => {
+      const {draft} = JSON.parse(localStorage.getItem('interior-design.project.v2:' + key));
+      return {records:draft.history.length, version:draft.layoutVersion, product:draft.edits.curatedItems.find(row => row.slotId === 'table')?.productId};
+    }, id);
+    const quote = main.locator('.quote-fold .stage-quote strong');
+    const before = {...await state(), quote:await quote.textContent()};
+    await large.scrollIntoViewIfNeeded();
+    assert.equal(await large.isDisabled(), true, 'a product that would overlap the own piece must be refused');
+    assert.match(await large.innerText(), /放不下/);
+    await large.click({force:true});
+    // Choosing the product that is already there changes nothing.
+    await small.click();
+    await page.waitForTimeout(200);
+    assert.deepEqual({...await state(), quote:await quote.textContent()}, before, 'records, version, product and quote stay as they were');
+    await page.reload();
+    await main.getByRole('group',{name:'試用商品'}).getByRole('button',{name:/矮方茶几/}).click();
+    await page.waitForTimeout(200);
+    assert.deepEqual({...await state(), quote:await quote.textContent()}, before, 'also after a reload');
+  });
+
+  await step('兩個分頁各改各的草稿，互不覆蓋', async () => {
+    // Tab A keeps its project open; tab B makes a newer one; then A edits. B's project must still be there.
+    const idA = new URL(page.url()).hash.split('project=')[1];
+    await page.goto(base + '#edit?project=' + idA);
+    await roomViewOf(main).waitFor();
+    const tabB = await context.newPage();
+    const tabErrors = [];
+    tabB.on('pageerror', error => tabErrors.push(error.message));
+    const mainB = tabB.locator('main');
+    await tabB.goto(base);
+    await mainB.getByRole('textbox',{name:'想設計什麼空間？',exact:true}).fill('分頁 B 的書房，要有整面書牆');
+    await mainB.getByRole('button',{name:'送出',exact:true}).click();
+    await tabB.waitForFunction(() => /project=demo-\d+/.test(location.hash));
+    const idB = new URLSearchParams(new URL(tabB.url()).hash.split('?')[1]).get('project');
+    assert.notEqual(idB, idA, 'a project made in another tab needs its own id');
+    await tabB.reload();
+    assert.equal(await tabB.locator('.draft-recovery').count(), 0, 'tab B keeps its project after a reload');
+    // The older tab A changes its own project.
+    await roomViewOf(main).getByRole('button',{name:'平面',exact:true}).click();
+    await pickPiece('茶几');
+    await button('拿掉茶几').click();
+    await main.locator('.edited-rows').getByText('已拿掉').waitFor();
+    await tabB.reload();
+    await mainB.waitFor();
+    assert.equal(await tabB.locator('.draft-recovery').count(), 0, 'an edit in the older tab must not drop the newer tab\'s project');
+    assert.equal(new URL(tabB.url()).hash.split('project=')[1], idB);
+    const savedIds = async () => await settled(tabB) ?? tabB.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('interior-design.project.v2:')).map(key => key.split(':')[1]));
+    const saved = async (tab, id) => await settled(tab) ?? tab.evaluate(key => JSON.parse(localStorage.getItem('interior-design.project.v2:' + key)), id);
+    assert.ok((await savedIds()).includes(idA) && (await savedIds()).includes(idB), 'both projects stay saved: ' + await savedIds());
+    await tabB.goto(base + '#homes');
+    await mainB.getByText('分頁 B 的書房', {exact:false}).first().waitFor().catch(() => {});
+    // Both tabs on the same project: B, idle on 「我的家」, must not write its older copy over A's change.
+    assert.ok((await saved(tabB, idA)).draft.edits.removed.includes('table'), 'tab A saved its change');
+    const revA = (await saved(tabB, idA)).rev;
+    await tabB.evaluate(() => dispatchEvent(new HashChangeEvent('hashchange')));   // a redraw in the idle tab
+    await tabB.goto(base + '#homes?section=help');
+    assert.equal((await saved(tabB, idA)).rev, revA, 'an idle tab must not save a project it did not change');
+    await button('放回茶几').click();
+    await page.waitForFunction(id => !JSON.parse(localStorage.getItem('interior-design.project.v2:' + id)).draft.edits.removed.includes('table'), idA);
+    await tabB.goto(base + '#homes');
+    assert.ok(!(await saved(tabB, idA)).draft.edits.removed.includes('table'), 'the idle tab kept an older copy and wrote it back');
+    await button('拿掉茶几').click();
+    // B opens the project without a reload and sees A's latest version.
+    await tabB.goto(base + '#edit?project=' + idA);
+    await mainB.locator('.edited-rows').getByText('已拿掉').waitFor();
+    // B stays in the editor while A changes the project twice, with a page change in between: B shows the latest
+    // version each time, stays where it is, and no extra project appears.
+    const idsBefore = (await savedIds()).length;
+    await button('放回茶几').click();
+    await tabB.waitForFunction(() => !document.querySelector('.edited-rows')?.textContent.includes('已拿掉'));
+    await settled(page);
+    await page.goto(base + '#drawings?project=' + idA);
+    await main.locator('.cad-stage img').first().waitFor();
+    await page.goto(base + '#edit?project=' + idA);
+    await button('拿掉茶几').click();
+    await mainB.locator('.edited-rows').getByText('已拿掉').waitFor();
+    assert.equal(new URL(tabB.url()).hash, '#edit?project=' + idA, 'the other tab stays on its own page');
+    await tabB.goto(base + '#feng?project=' + idA);
+    await settled(tabB);
+    await page.waitForTimeout(150);
+    assert.equal(await route(), 'edit', 'a page change in one tab must not move the other');
+    assert.equal((await savedIds()).length, idsBefore, 'following another tab must not leave an extra draft');
+    assert.ok((await saved(tabB, idA)).draft.edits.removed.includes('table'));
+    assert.equal('page' in await saved(tabB, idA), false, 'where a tab is must not be part of the shared design');
+    await tabB.goto(base + '#edit?project=' + idA);
+    // Two writers from the same version: the second one keeps the first one's version as a second project.
+    await tabB.evaluate(id => {
+      const key = 'interior-design.project.v2:' + id, record = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({...record, rev:record.rev + 1, draft:{...record.draft, idea:'另一個寫者先存的版本'}}));
+    }, idA);   // this tab does not hear its own write, exactly like a writer that got the lock first
+    await mainB.getByRole('combobox', {name:'正在編輯', exact:true}).waitFor();
+    await mainB.getByRole('button', {name:'放回茶几', exact:true}).click();
+    await settled(tabB);
+    const kept = await tabB.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('interior-design.project.v2:'))
+      .map(key => JSON.parse(localStorage.getItem(key))).filter(record => record.name.endsWith('（另一個分頁的版本）')));
+    assert.equal(kept.length, 1, 'the version of the first writer must be kept');
+    assert.equal(kept[0].draft.idea, '另一個寫者先存的版本');
+    assert.ok(kept[0].draft.edits.removed.includes('table'));
+    assert.ok(!(await saved(tabB, idA)).draft.edits.removed.includes('table'), 'the second writer keeps its own change');
+    await page.waitForFunction(() => !document.querySelector('.edited-rows')?.textContent.includes('已拿掉'));
+    await button('拿掉茶几').click();
+    await settled(page);
+    // Drafts saved as one list by the previous version still open.
+    const legacy = await context.newPage();
+    await legacy.goto(base + '#homes');
+    await legacy.evaluate(() => localStorage.setItem('interior-design.projects.v1', JSON.stringify({v:1, count:41,
+      projects:[{id:'demo-41', name:'舊版草稿', page:'idea', draft:{idea:'舊版存的案子'}}]})));
+    await legacy.goto(base + '#idea?project=demo-41');
+    await legacy.reload();
+    assert.equal(await legacy.locator('.draft-recovery').count(), 0, 'a draft from the old single list must open');
+    assert.equal(await legacy.evaluate(() => localStorage.getItem('interior-design.projects.v1')), null);
+    assert.equal((await saved(legacy, 'demo-41')).name, '舊版草稿');
+    // A page of the previous version is still open and saves the same project again with other content: both stay.
+    const oldList = text => legacy.evaluate(idea => localStorage.setItem('interior-design.projects.v1', JSON.stringify({v:1, count:41,
+      projects:[{id:'demo-41', name:'舊版草稿', page:'idea', draft:{idea}}]})), text);
+    const oldCopies = async () => await settled(legacy) ?? legacy.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('interior-design.project.v2:'))
+      .map(key => JSON.parse(localStorage.getItem(key))).filter(record => record.name === '舊版草稿（舊版分頁的版本）').map(record => record.draft.idea));
+    for (const round of [1, 2]) {   // the old page writes its list on every redraw: one copy per content, not per write
+      await oldList('舊版分頁後來又改的內容');
+      await legacy.reload();
+      assert.deepEqual(await oldCopies(), ['舊版分頁後來又改的內容'], 'round ' + round);
+      assert.equal(await legacy.evaluate(() => localStorage.getItem('interior-design.projects.v1')), null, 'cleared only after both versions are kept');
+    }
+    assert.equal((await saved(legacy, 'demo-41')).draft.idea, '舊版存的案子', 'the moved draft keeps its own content');
+    // No room to move an old draft: it still opens from the old list, and the page says so.
+    // (Its own browser profile: any other open tab with room would move the draft for it.)
+    const full = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
+    const stuck = await full.newPage();
+    await stuck.goto(base + '#homes');
+    await stuck.evaluate(() => localStorage.setItem('interior-design.projects.v1', JSON.stringify({v:1, count:77,
+      projects:[{id:'demo-77', name:'搬不動的草稿', page:'idea', draft:{idea:'空間不足時也要能開'}}]})));
+    await stuck.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith('interior-design.project.v2:') || key === 'interior-design.moved.v1') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+    });
+    await stuck.goto(base + '#idea?project=demo-77');
+    await stuck.reload();
+    await stuck.locator('.move-failed').waitFor();
+    assert.equal(await stuck.locator('.draft-recovery').count(), 0, 'a draft that could not be moved must still open');
+    assert.ok(await stuck.evaluate(() => localStorage.getItem('interior-design.projects.v1')), 'the old list stays until its drafts are moved');
+    await stuck.goto(base + '#homes');
+    await stuck.locator('main').getByText('搬不動的草稿', {exact:false}).first().waitFor();
+    await full.close();
+    await legacy.close();
+    // A's own change is saved too, and a project made in A after B's does not reuse B's id.
+    await page.reload();
+    await main.locator('.edited-rows').getByText('已拿掉').waitFor();
+    // Storage full: the undo history is dropped first; when even that does not fit, the page says the change is not saved.
+    await page.evaluate(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (window.storageFull || /"history":\[\{/.test(value)) throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+    });
+    await button('放回茶几').click();
+    const light = await saved(page, idA);
+    assert.equal(await page.locator('.save-failed').count(), 0, 'dropping the undo history must be enough to save');
+    assert.ok(!light.draft.edits.removed.includes('table') && light.draft.history.length === 0, 'saved without its undo history');
+    await page.evaluate(() => { window.storageFull = true; });
+    await button('拿掉茶几').click();
+    await page.locator('.save-failed').waitFor();
+    await page.reload();
+    assert.equal(await page.locator('.save-failed').count(), 0);
+    await page.goto(base);
+    await prompt().fill('分頁 A 的第二個案子');
+    await send();
+    await page.waitForFunction(() => /project=demo-\d+/.test(location.hash));
+    const idC = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project');
+    assert.ok(idC !== idA && idC !== idB, 'a new project must not reuse an id another tab took (' + [idA, idB, idC].join(', ') + ')');
+    await tabB.goto(base + '#idea?project=' + idB);
+    assert.equal(await tabB.locator('.draft-recovery').count(), 0);
+    assert.deepEqual(tabErrors, []);
+    await tabB.close();
+    // Two tabs that both start before anything is saved get different projects.
+    const fresh = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
+    const first = await fresh.newPage(), second = await fresh.newPage();
+    await first.goto(base);
+    await second.goto(base);
+    const start = async (tab, text) => {
+      const root = tab.locator('main');
+      await root.getByRole('textbox',{name:'想設計什麼空間？',exact:true}).fill(text);
+      await root.getByRole('button',{name:'送出',exact:true}).click();
+      await tab.waitForFunction(() => /project=demo-\d+/.test(location.hash));
+      return new URLSearchParams(new URL(tab.url()).hash.split('?')[1]).get('project');
+    };
+    const [idFirst, idSecond] = [await start(first, '第一頁的客廳'), await start(second, '第二頁的臥室')];
+    assert.notEqual(idFirst, idSecond, 'two tabs that start together must not share a project id');
+    for (const tab of [first, second]) {
+      await tab.reload();
+      assert.equal(await tab.locator('.draft-recovery').count(), 0);
+    }
+    assert.equal(await first.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('interior-design.project.v2:')).length), 2);
+    await fresh.close();
   });
 
   await step('沒有程式錯誤', async () => {
