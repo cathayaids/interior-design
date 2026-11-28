@@ -373,6 +373,8 @@ function settleView(state) {
     state.activeSpace = first < 0 ? 0 : first;
   }
   if (!(Number.isInteger(state.room) && state.room >= 0 && state.room < rooms.length)) state.room = 0;
+  // A draft saved without a time of day (or with one this version does not know) is shown at noon.
+  if (!LIGHT_TIMES.some(([key]) => key === state.daylight)) state.daylight = 'noon';
   return state;
 }
 function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION + record.id) ?? readJson(localStorage, VIEW_DEFAULT + record.id), flags = {}) {
@@ -614,11 +616,19 @@ function openedHome(id = projectId) {
   });
 }
 /** The user signed in (存下來／升級／交給團隊): every home on this device is theirs and no longer expires. */
+/** Resolves to true once the claim is committed for the whole device, false when it could not be stored (try again). */
 function claimHomes() {
-  const now = Date.now();
-  for (const project of projects.values()) if (project.isNew && !(project.activeAt != null && now - project.activeAt >= KEEP_MS)) project.claimed = true;
+  let committed = false;
   // Changes that wait in a pending record count as activity before the sign-in decides what is still valid.
-  return inBackground(async () => { await draftStore.retry(); await draftStore.replay(); await draftStore.claim(); announce(); await refreshFromStore(true); });
+  return inBackground(async () => {
+    await draftStore.idle();
+    await draftStore.retry();
+    await draftStore.replay();
+    committed = (await draftStore.claim()) !== null;
+    if (!committed) return;
+    announce();
+    await refreshFromStore(true);
+  }).then(() => committed);
 }
 /** For 「我的家」: how many homes nobody signed in for, and the days left for the one that goes first (null: none). */
 function unclaimedHomes(now = Date.now()) {
@@ -986,9 +996,19 @@ function focusedRoomCosts(space, size = focusedRoomGeometry(space), look = roomL
     .map(({key,name,basis,low,high}) => ({key,name,basis,
       values:addPrices([Math.round(low),Math.round(high)], adjustments.get(key) ?? [0,0])})), adjustments);
 }
+/**
+ * The room's cost items that make up "the current quote" on every page: the items the homeowner unticked in the
+ * estimate sheet (draft.excludedQuoteKeys) are left out, so the result page, the editor, the materials page and the
+ * drawings name the same amount. The estimate sheet itself lists every item (focusedRoomCosts) with its tick.
+ */
+function quotedRoomCosts(space, size = focusedRoomGeometry(space), look = roomLook(draft, space)) {
+  const excluded = draft.excludedQuoteKeys;
+  const items = focusedRoomCosts(space, size, look);
+  return excluded?.size ? items.filter(item => !excluded.has(JSON.stringify([space.name, item.key]))) : items;
+}
 function projectCostItems() {
   if (!draft.spaces) return homeCosts().wholeHome;
-  return groupCosts(draft.spaces.filter(space => space.name).flatMap(space => focusedRoomCosts(space)));
+  return groupCosts(draft.spaces.filter(space => space.name).flatMap(space => quotedRoomCosts(space)));
 }
 const estimateRange = items => items.length ? price(sumCosts(items)) : '待補工項';
 function costDetails(label, items) {
@@ -1002,7 +1022,7 @@ function costDetails(label, items) {
 }
 const estimate = () => {
   const space = draft.spaces?.[draft.activeSpace];
-  return estimateRange(space ? focusedRoomCosts(space) : roomCostItems());
+  return estimateRange(space ? quotedRoomCosts(space) : roomCostItems());
 };
 const itemChanged = (key, projectDraft = draft) => key === 'chair' ? projectDraft.chairChanged : projectDraft.changedRooms.has(0);
 function selectItem(key, changed) {
@@ -1852,7 +1872,7 @@ const editRoom = (space = activeSpace()) => ({...(space ? focusedRoomGeometry(sp
 const spaceIndexOf = space => space ? draft.spaces.indexOf(space) : null;
 const spaceAt = index => index == null ? null : draft.spaces?.[index] ?? null;
 const cloneEdits = edits => JSON.parse(JSON.stringify(edits));
-const currentCosts = (space = activeSpace()) => space ? focusedRoomCosts(space) : roomCostItems();
+const currentCosts = (space = activeSpace()) => space ? quotedRoomCosts(space) : roomCostItems();
 const legacyPiece = (space, key) => livingTarget(space) && piecesFor('客廳')[key]?.legacy;
 function snapshot(space) {
   return {edits:cloneEdits(roomEdits(space)), sofa:draft.changedRooms.has(0), chair:draft.chairChanged};
@@ -4823,7 +4843,7 @@ let walkthroughHintShown = false;
 let orbitHintShown = false;
 const LIGHT_TIMES = [['morning','早上'],['noon','中午'],['evening','傍晚'],['night','夜晚']];
 
-const resultQuoteKey = (space, item) => JSON.stringify([space.name, item.key]);
+const resultQuoteKey = (space, item) => JSON.stringify([space.name, item.key]);   // the same key as in quotedRoomCosts
 const selectedQuoteItems = (space, items) =>
   items.filter(item => !draft.excludedQuoteKeys.has(resultQuoteKey(space, item)));
 
@@ -5307,9 +5327,19 @@ function focusedResultPage() {
     if ([...projects.values()].some(project => project.draft.signedIn)) saveDesign();
     else login.showModal();
   }, null, 'button secondary');
-  const saveDesign = () => {
-    draft.signedIn = true;
-    draft.resultSaved = true;
+  // The demo sign-in succeeded: every home on this device becomes the user's, in one transaction (SPEC G3).
+  // "Saved" is shown only after that is stored; when it cannot be stored the dialog stays for another try.
+  const saveDesign = async () => {
+    const state = draft;
+    state.signedIn = true;
+    saveProjects();
+    saveStatus.textContent = '正在存到「我的家」…';
+    const stored = await claimHomes();
+    if (!stored) {
+      saveStatus.textContent = '現在存不進這台裝置，還沒有存到「我的家」。請再按一次。';
+      return;
+    }
+    state.resultSaved = true;
     saveProjects();
     saveStatus.textContent = '已存到「我的家」';
     save.textContent = '已存下來';
@@ -5823,7 +5853,7 @@ const pages = {
               return el('button', {type:'button', class:'whole-room-row', 'aria-pressed':String(index === draft.activeSpace),
                 onclick:refresh(() => { draft.activeSpace = index; useSelectedSpace(); })},
                 el('b', {}, space.name), el('small', {}, floorAreaPing(size) + ' 坪'),
-                el('span', {}, estimateRange(focusedRoomCosts(space, size))));
+                el('span', {}, estimateRange(quotedRoomCosts(space, size))));
             })),
             costs.length > 0 && costDetails('查看本案工項明細', costs),
           ],
@@ -5864,7 +5894,7 @@ const pages = {
     const space = activeSpace();
     const name = activeRoomName();
     if (space && space.kind !== '客廳') {
-      const costs = focusedRoomCosts(space);
+      const costs = quotedRoomCosts(space);
       return workspaceGrid(
         space.room === null ? projectReviewPlan({topPill:name + '・本案平面'}) : preview({showQuote:true}),
         workPanel({page:'materials', addon:true, eyebrowText:'家具與材質', titleText:name + '用到的',
@@ -6168,7 +6198,7 @@ const pages = {
     const spaces = draft.spaces?.filter(space => space.name);
     const singleRoom = spaces?.length === 1;
     const costScope = spaces ? (singleRoom ? roomName : '本案已估價空間') : '整戶';
-    const costs = singleRoom ? focusedRoomCosts(spaces[0]) : projectCostItems();
+    const costs = singleRoom ? quotedRoomCosts(spaces[0]) : projectCostItems();
     const ownedCount = roomEdits(spaces ? activeSpace() : null).own.length;
 
     const leftStage = el('div', {class:'cad-stage'},
