@@ -65,7 +65,7 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   // Variant size: keep whichever edge touches a wall, so a bigger bed still sits against the headboard wall.
   const sized = (key, item) => {
     const size = variantSize(space, key, st.variants[key]);
-    if (!item || !size) return item;
+    if (!item || !size || item.curated) return item;   // a catalogue product keeps its own size
     const next = size.depth ? (item.sx <= item.sz ? { sx: size.depth, sz: item.sz } : { sx: item.sx, sz: size.depth }) : size;
     const keep = (c, s, n, lo, hi) => (Math.abs(c - s / 2 - lo) < 0.03 ? lo + n / 2 : Math.abs(c + s / 2 - hi) < 0.03 ? hi - n / 2 : c);
     return { ...item, x: keep(item.x, item.sx, next.sx, L, R), z: keep(item.z, item.sz, next.sz, B, F), sx: next.sx, sz: next.sz };
@@ -339,7 +339,7 @@ function finish(result, st, space) {
   // Resized loose pieces (the rug): keep the centre, slide back inside the walls. The bed's sizes are variants (sized()).
   for (const [key, size] of Object.entries(st.sizes)) {
     const p = layout[key];
-    if (!p || key === 'bed' || !(size?.w > 0 && size?.d > 0)) continue;
+    if (!p || p.curated || key === 'bed' || !(size?.w > 0 && size?.d > 0)) continue;   // a catalogue product keeps its own size
     const odd = quarter(p.turn ?? 0) % 2, sx = odd ? size.d : size.w, sz = odd ? size.w : size.d;
     const fit = (c, s, lo, hi) => (s >= hi - lo ? (lo + hi) / 2 : clamp(c, lo + s / 2, hi - s / 2));
     layout[key] = { ...p, sx, sz, x: fit(p.x, sx, L, R), z: fit(p.z, sz, B, F) };

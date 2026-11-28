@@ -2824,3 +2824,5 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 }
 /* A card scrolled into view stops below the sticky jump row, not under it. */
 .focus-room-edit .option-card,.edit-panel .option-card {scroll-margin-top:68px}
+/* The browser refused to store the draft: say so on the page. */
+.save-failed {margin:0 0 12px;padding:12px 16px;border-radius:12px;background:var(--red);color:#fff;font-weight:700}

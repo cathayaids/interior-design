@@ -312,66 +312,122 @@ const decodeDraft = text => JSON.parse(text, (key, value) =>
     ? Array.isArray(value.$set) ? new Set(value.$set) : Array.isArray(value.$map) ? new Map(value.$map) : value
     : value);
 /** History snapshots copy the room's edits; keep the last steps and leave sketch images out of them (they stay on the piece). */
-const lightHistory = (entries = [], keep = 20) => entries.slice(-keep).map(entry => {
+const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep).map(entry => {
   const strip = snap => snap && {...snap, edits:{...snap.edits, own:(snap.edits?.own ?? []).map(({sketch, ...piece}) => piece)}};
   return {...entry, before:strip(entry.before), after:strip(entry.after)};
-});
-const readStore = () => {
+}) : [];
+/*
+ * One storage entry per project, so tabs never rewrite each other's projects. Each entry has a revision; a tab
+ * remembers the revision and the text it last read or wrote for each project (rev, savedText):
+ *  - nothing changed here            -> nothing is written, and a newer entry from another tab is taken in;
+ *  - changed here and elsewhere      -> this tab's version is saved and the other one is kept as a second project.
+ * Project ids are unique without a shared counter, so two tabs that start at the same moment never share one.
+ */
+const PROJECT_KEY = 'interior-design.project.v2:';
+let saveFailed = false;
+let syncing = false;   // a redraw caused by another tab's save only reads
+const readRecord = id => {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null');
-    return saved && Array.isArray(saved.projects) ? saved : null;
+    const record = JSON.parse(localStorage.getItem(PROJECT_KEY + id) ?? 'null');
+    return record && record.id === id ? record : null;
   } catch { return null; }
 };
-/**
- * Several tabs share one store. A tab writes the project it is showing and the projects the store does not have yet;
- * every other project stays as stored, so an older tab never replaces or drops what another tab saved.
- */
+const storedIds = () => {
+  const ids = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(PROJECT_KEY)) ids.push(key.slice(PROJECT_KEY.length));
+    }
+  } catch { /* storage unavailable */ }
+  return ids;
+};
+const projectText = project => JSON.stringify([project.name, project.page, encodeDraft(project.draft)]);
+const newProjectId = number => {
+  const unique = globalThis.crypto?.randomUUID?.().replaceAll('-', '') ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return 'demo-' + number + '-' + unique.slice(0, 10);
+};
+function projectFromRecord(record) {
+  // Missing fields come from a fresh draft, so drafts saved by older versions open with today's defaults.
+  const restored = {...newDraft(), ...decodeDraft(JSON.stringify(record.draft ?? {}))};
+  for (const key of ['roomSizes', 'referenceVotes']) if (!(restored[key] instanceof Map)) restored[key] = new Map();
+  for (const key of ['changedRooms', 'removed', 'referenceSeen', 'dismissed', 'teams']) if (!(restored[key] instanceof Set)) restored[key] = new Set(restored[key] ?? []);
+  Object.assign(restored, {menu:null, toast:null, aiPlan:null, aiOpen:false, confirmReset:false});
+  const project = {name:record.name, page:record.page ?? 'project', draft:restored, isNew:true,
+    number:Number(record.number) || 0, rev:Number(record.rev) || 0};
+  project.savedText = projectText(project);
+  return project;
+}
+/** Drafts saved as one list by earlier versions (interior-design.projects.v1) move to one entry each, once. */
+function moveOldStore() {
+  let old;
+  try { old = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null'); } catch { old = null; }
+  if (!old || !Array.isArray(old.projects)) return;
+  try {
+    for (const project of old.projects) {
+      if (!project?.id || localStorage.getItem(PROJECT_KEY + project.id) !== null) continue;
+      localStorage.setItem(PROJECT_KEY + project.id, JSON.stringify({v:2, id:project.id, name:project.name, page:project.page,
+        number:Number(/^demo-(\d+)/.exec(project.id)?.[1]) || 0, rev:0, draft:project.draft}));
+    }
+    localStorage.removeItem(STORE_KEY);
+  } catch (error) { console.warn('old drafts not moved', error?.name); }
+}
 function saveProjects() {
+  if (syncing) return;
   const write = keep => {
-    const stored = readStore();
-    const others = (stored?.projects ?? []).filter(saved => saved?.id && saved.id !== projectId);
-    const kept = new Set(others.map(saved => saved.id));
-    const own = [...projects].filter(([id, project]) => project.isNew && !kept.has(id))
-      .map(([id, project]) => {
-        const saved = JSON.parse(encodeDraft(project.draft));
-        return {id, name:project.name, page:project.page, draft:{...saved, history:lightHistory(saved.history, keep), future:lightHistory(saved.future, keep)}};
-      });
-    const order = [...projects.keys()];
-    const rank = id => order.includes(id) ? order.indexOf(id) : order.length;
-    const all = [...others, ...own].sort((a, b) => rank(a.id) - rank(b.id));
-    localStorage.setItem(STORE_KEY, JSON.stringify({v:1, count:Math.max(projectCount, Number(stored?.count) || 0), projects:all}));
+    for (const [id, project] of projects) {
+      if (!project.isNew) continue;
+      const text = projectText(project);
+      if (text === project.savedText) continue;
+      const stored = readRecord(id);
+      if (stored && (Number(stored.rev) || 0) !== (project.rev ?? 0)) {
+        // Another tab saved this project since this tab read it, and this tab changed it too: keep both.
+        const copyId = newProjectId(stored.number || 0);
+        const copy = {...stored, id:copyId, name:stored.name + '（另一個分頁的版本）', rev:1};
+        localStorage.setItem(PROJECT_KEY + copyId, JSON.stringify(copy));
+        projects.set(copyId, projectFromRecord(copy));
+        project.rev = Number(stored.rev) || 0;
+      }
+      const saved = JSON.parse(encodeDraft(project.draft));
+      const rev = (project.rev ?? 0) + 1;
+      localStorage.setItem(PROJECT_KEY + id, JSON.stringify({v:2, id, name:project.name, page:project.page, number:project.number ?? 0, rev,
+        draft:{...saved, history:lightHistory(saved.history, keep), future:lightHistory(saved.future, keep)}}));
+      project.rev = rev;
+      project.savedText = text;
+    }
   };
-  try { write(20); }
+  try { write(20); saveFailed = false; }
   catch {
-    try { write(0); }   // over the browser's storage quota: keep every project's edits, drop the undo history
-    catch (error) { console.warn('project not saved', error?.name); }
+    try { write(0); saveFailed = false; }   // over the browser's storage quota: keep every project's edits, drop the undo history
+    catch (error) { saveFailed = true; console.warn('project not saved', error?.name); }
   }
 }
-/** Read saved projects into this tab. `except` is the project this tab is showing: its own copy is the newer one. */
-function loadProjects(except = null) {
-  const saved = readStore();
-  if (!saved) return;
-  for (const project of saved.projects) {
-    if (!project?.id || project.id === except || projects.has(project.id) && !projects.get(project.id).isNew) continue;
+/**
+ * Read saved projects into this tab: projects it does not have, and newer versions of projects it has not changed.
+ * A project with unsaved changes here stays; saving it keeps the other version as a second project.
+ */
+function loadProjects() {
+  moveOldStore();
+  for (const id of storedIds()) {
+    const record = readRecord(id);
+    if (!record) continue;
+    projectCount = Math.max(projectCount, Number(record.number) || 0);
+    const mine = projects.get(id);
+    if (mine && !mine.isNew) continue;
     try {
-      // Missing fields come from a fresh draft, so drafts saved by older versions open with today's defaults.
-      const restored = {...newDraft(), ...decodeDraft(JSON.stringify(project.draft ?? {}))};
-      for (const key of ['roomSizes', 'referenceVotes']) if (!(restored[key] instanceof Map)) restored[key] = new Map();
-      for (const key of ['changedRooms', 'removed', 'referenceSeen', 'dismissed', 'teams']) if (!(restored[key] instanceof Set)) restored[key] = new Set(restored[key] ?? []);
-      Object.assign(restored, {menu:null, toast:null, aiPlan:null, aiOpen:false, confirmReset:false});
-      projects.set(project.id, {name:project.name, page:project.page ?? 'project', draft:restored, isNew:true});
+      if (mine && ((Number(record.rev) || 0) === (mine.rev ?? 0) || projectText(mine) !== mine.savedText)) continue;
+      projects.set(id, projectFromRecord(record));
     } catch (error) {
       console.warn('saved project skipped', error?.name);
     }
   }
-  projectCount = Math.max(projectCount, Number(saved.count) || 0);
 }
 
 function createProject(page) {
-  // Another tab may have made projects since this one loaded: take them in first, so two tabs never share an id.
-  loadProjects(projects.get(projectId)?.isNew ? projectId : null);
-  const id = 'demo-' + ++projectCount;
-  projects.set(id, {name:'新家 ' + projectCount, page, draft:newDraft(), isNew:true});
+  // Number the new home after the ones other tabs made since this tab loaded (the id is unique either way).
+  for (const id of storedIds()) projectCount = Math.max(projectCount, Number(readRecord(id)?.number) || 0);
+  const number = ++projectCount, id = newProjectId(number);
+  projects.set(id, {name:'新家 ' + number, page, draft:newDraft(), isNew:true, number, rev:0});
   return id;
 }
 const link = (name, page, className = 'button') => el('a', {href:href(page),class:className}, name);
@@ -466,15 +522,16 @@ function referenceRoom() {
   if (space) return focusedRoomGeometry(space);
   const condition = roomCondition();
   return placeLoose({...roomSize(condition, condition.ping), space:condition.space, windowType:condition.windowType,
-    edits:condition.edits, curatedItems:condition.edits?.curatedItems ?? [], openKitchen:condition.space === '廚房' && draft.appliedLayout, reference:true});
+    edits:condition.edits, openKitchen:condition.space === '廚房' && draft.appliedLayout, reference:true});
 }
 
 function focusedRoomGeometry(space, proposal = space.aiProposal) {
   const living = space.kind === '客廳';
   return placeLoose({...spaceSize(space), space:space.kind, windowType:space.window || undefined, deskByWindow:space.deskByWindow,
-    proposalDesk:living ? proposal?.desk : undefined, reference:true, edits:roomEdits(space),
-    // The catalogue products chosen in the editor belong to the room on every page (drawings, result, feng, compliance).
-    curatedItems:roomEdits(space).curatedItems ?? []});
+    proposalDesk:living ? proposal?.desk : undefined, reference:true,
+    // The catalogue products chosen in the editor are part of the edits (edits.curatedItems) and only there, so every
+    // page, and every simulated edit that passes new edits, builds the room from the same list.
+    edits:roomEdits(space)});
 }
 
 const dimensionLabel = size => {
@@ -1896,7 +1953,7 @@ function editModelStage(room, look) {
       notice.textContent = '';
       // Read-only hook for the end-to-end test (where a piece is on screen, render counters).
       window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected(),
-        catalog:() => (own.room.curatedItems ?? []).map(({slotId,productId,dimensionsMm,unitPriceTwd}) => ({slotId,productId,dimensionsMm,unitPriceTwd})),
+        catalog:() => (own.room.edits?.curatedItems ?? []).map(({slotId,productId,dimensionsMm,unitPriceTwd}) => ({slotId,productId,dimensionsMm,unitPriceTwd})),
         locateGrip:i => own.api?.locateGrip(i),
         room:() => ({w:own.room.w, d:own.room.d, h:own.room.h})};
       syncEditScene(own.room);
@@ -2855,7 +2912,7 @@ function editPage() {
         legacy && el('span', {class:'furniture-thumb ' + item.key}, el('img', {src:variantPhoto(item.key, index), alt:''})),
         el('strong', {}, legacy ? item.materials[index].name : variant.name),
         el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的・示意' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra) + '・示意')
-          : verdict.ok ? deltaText(variant.delta, index === variantNow) + '・示意款，不是商品' : verdict.reason));
+          : verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) + '・示意款，不是商品' : verdict.reason));
       }),
       !item.fixed && el('a', {href:href('own'), class:'own-card'},
         el('span', {class:'own-icon', 'aria-hidden':'true'}, IC.upload()),
@@ -2957,7 +3014,7 @@ function editPage() {
       const products = furnitureCatalogCache.get(item.key) ?? [];
       const status = furnitureCatalogState.get(item.key);
       const geometry = roomLayout(room).layout;
-      const current = room.curatedItems?.find(row => row.slotId === item.key);
+      const current = room.edits?.curatedItems?.find(row => row.slotId === item.key);
       const request = curationRequest({...room, style, budgetTwd:Number.MAX_SAFE_INTEGER, wall:'自然搭配'});
       const cardFor = product => {
         const anchor = geometry[item.key] ?? item.piece;
@@ -2976,6 +3033,8 @@ function editPage() {
                 {...placement, dimensionsMm:{...dimensions}}];
               delete next.positions[item.key];
               delete next.rotations[item.key];
+              delete next.variants[item.key];
+              delete next.sizes[item.key];
               (living ? draft : space).edits = normalizeRoomState(next);
             });
             draft.editMessage = '已換成' + product.name + '；尺寸 ' + dimensions.width + ' × ' + dimensions.depth + ' × ' + dimensions.height + ' mm，報價已更新。' + result;
@@ -6070,6 +6129,8 @@ function render(focus = true) {
     screen.replaceChildren(layout);
   }
   saveProjects();
+  if (saveFailed) screen.prepend(el('p', {class:'save-failed', role:'alert'},
+    '這次的修改沒有存到這台裝置：瀏覽器的儲存空間滿了。關掉或重新整理這一頁，剛才的修改會不見。'));
   const section = page === 'homes' ? new URLSearchParams(query).get('section') : null;
   const dashTarget = ['favorites', 'help'].includes(section) ? screen.querySelector('#dash-' + section) : null;
   if (dashTarget) {
@@ -6086,11 +6147,14 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
   location.replace('./fast-route/' + location.hash);
 } else {
   loadProjects();
-  // Another tab saved: take in its projects (this tab's current project stays as it is here).
+  // Another tab saved. Take in what is new, then redraw without writing: this redraw must never save an older copy.
   window.addEventListener('storage', event => {
-    if (event.key !== STORE_KEY) return;
-    loadProjects(projects.get(projectId)?.isNew ? projectId : null);
-    if (lastPage === 'homes') render(false);
+    if (event.key !== null && event.key !== STORE_KEY && !event.key.startsWith(PROJECT_KEY)) return;
+    const shown = projects.get(projectId)?.draft;
+    loadProjects();
+    if (projects.get(projectId)?.draft === shown && lastPage !== 'homes') return;
+    syncing = true;
+    try { render(false); } finally { syncing = false; }
   });
   window.addEventListener('hashchange', () => render());
   render(false);

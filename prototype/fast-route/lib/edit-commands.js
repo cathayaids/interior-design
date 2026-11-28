@@ -83,7 +83,11 @@ export function normalizeRoomState(raw, legacy = {}) {
     ['width','depth','height'].every(key => Number.isSafeInteger(row.dimensionsMm?.[key]) && row.dimensionsMm[key] > 0) &&
     [row.placement?.x,row.placement?.z,row.placement?.sx,row.placement?.sz,row.placement?.height,row.placement?.rotationDegrees].every(Number.isFinite))
     .map(row => ({slotId:row.slotId, productId:row.productId, name:row.name, variant:row.variant,
-      unitPriceTwd:row.unitPriceTwd, dimensionsMm:{...row.dimensionsMm}, placement:{...row.placement}}));
+      unitPriceTwd:row.unitPriceTwd, dimensionsMm:{...row.dimensionsMm}, placement:{...row.placement},
+      // A product chosen in the editor replaces one piece; the lamp, side table and plant stay (a whole curated set hides them).
+      individual:true}));
+  // The product's own size is the piece's size: an illustrative variant or size saved before it no longer applies.
+  for (const row of st.curatedItems) { delete st.variants[row.slotId]; delete st.sizes[row.slotId]; }
   st.locked = [...new Set((Array.isArray(src.locked) ? src.locked : []).map(String))];
   st.hidden = [...new Set((Array.isArray(src.hidden) ? src.hidden : []).map(String))];
   st.own = (Array.isArray(legacy.own) ? legacy.own : []).concat(Array.isArray(src.own) ? src.own : [])

@@ -2,7 +2,7 @@
 // piece is removed or given an illustrative variant or size.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { apply, emptyRoomState, normalizeRoomState } from '../lib/edit-commands.js';
+import { apply, emptyRoomState, normalizeRoomState, validate } from '../lib/edit-commands.js';
 import { roomLayout } from '../lib/layout.js';
 import { wireframeDrawingSet } from '../lib/drawings.js';
 
@@ -47,4 +47,48 @@ test('reset drops chosen products except on locked pieces', () => {
   const locked = apply(edits, { op: 'lock', target: 'sofa', locked: true });
   assert.deepEqual(apply(locked, { op: 'reset', scope: 'room' }).curatedItems.map(row => row.slotId), ['sofa']);
   assert.equal(apply(edits, { op: 'reset', scope: 'positions' }).curatedItems.length, 2);
+});
+
+test('one product replaces one piece: the lamp, side table and plant stay', () => {
+  const plain = roomLayout({ ...size, edits: emptyRoomState() }).layout;
+  const edited = roomLayout({ ...size, edits: withProducts(table) }).layout;
+  assert.ok(plain.lamp && plain.sidetable && plain.plant, 'the fixture room has all three');
+  for (const key of ['lamp', 'sidetable', 'plant']) assert.deepEqual(edited[key], plain[key], key);
+  assert.equal(withProducts(table).curatedItems[0].individual, true);
+  // A draft saved before this rule has no flag: reading it adds the flag.
+  const old = normalizeRoomState({ ...emptyRoomState(), curatedItems: [{ ...table, individual: undefined }] });
+  assert.ok(roomLayout({ ...size, edits: old }).layout.lamp);
+});
+
+test('the product size wins over an illustrative variant or size saved for the same piece', () => {
+  const saved = { ...emptyRoomState(), variants: { table: 2 }, sizes: { table: { w: 0.9, d: 0.9 } }, curatedItems: [table] };
+  const edits = normalizeRoomState(saved);
+  assert.equal(edits.variants.table, undefined);
+  assert.equal(edits.sizes.table, undefined);
+  for (const state of [edits, saved]) {
+    const placed = roomLayout({ ...size, edits: state }).layout.table;
+    assert.deepEqual([placed.sx, placed.sz], [0.6, 0.6], 'drawn at the product size');
+  }
+});
+
+test('a simulated edit builds the room from the new edits, not from a product list left on the room', () => {
+  // The table product stands away from its default place; the homeowner's own piece takes the default place.
+  const moved = product('table', { x: base.table.x + 1.2, z: base.table.z + 1.0, sx: 0.6, sz: 0.6 });
+  let edits = withProducts(moved);
+  edits = apply(edits, { op: 'own', w: 60, d: 60, h: 45, x: base.table.x, z: base.table.z });
+  const room = { ...size, space: '客廳', edits };
+  const verdict = validate(room, { op: 'swap', target: 'table', variant: 1 });
+  const after = roomLayout({ ...room, edits: apply(edits, { op: 'swap', target: 'table', variant: 1 }, room) }).layout;
+  const own = after.own[0], t = after.table;
+  const overlaps = Math.abs(t.x - own.x) < (t.sx + own.sx) / 2 && Math.abs(t.z - own.z) < (t.sz + own.sz) / 2;
+  assert.equal(overlaps, true, 'the fixture must put the illustrative table back on the own piece');
+  assert.equal(verdict.ok, false, 'going back to an illustrative table that lands on the own piece must be refused');
+});
+
+test('the wireframe keeps chosen products only in the room edits (no second list on the room)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../../wireframe/oak.js', import.meta.url), 'utf8');
+  // A list copied onto the room goes stale as soon as an edit is simulated with new edits (validate, AI preview).
+  assert.equal(/curatedItems:\s*(roomEdits\(|condition\.)/.test(source), false);
+  assert.equal(/\broom\.curatedItems\b/.test(source), false);
 });
