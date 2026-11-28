@@ -2130,8 +2130,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('全站按鈕與元件規格、免費與加值說明', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
-    const INK = 'rgb(31, 29, 26)', WHITE = 'rgb(255, 255, 255)', OFF = 'rgb(231, 227, 219)';
-    // One spec on every page: black primary, outlined secondary, flat grey only when disabled, black selection,
+    const INK = 'rgb(31, 29, 26)', WHITE = 'rgb(255, 255, 255)', LINEN = 'rgb(238, 234, 227)', FAINT = 'rgba(31, 29, 26, 0.4)';
+    // Visual spec A3 on every page: ink primary, linen secondary, ink selection, weight 600; text, backgrounds and
+    // borders only in the seven colours; corners only 24, 16 or 12; headings 600 and body text 400; three kinds of tag;
     // no browser-native file control in sight, and a footer's actions on one line at one height.
     const spec = async where => {
       await page.mouse.move(0, 0);
@@ -2141,6 +2142,25 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
           text:(node.getAttribute('aria-label') || node.textContent).trim().slice(0, 16), bg:style.backgroundColor, color:style.color,
           border:style.borderTopColor, radius:style.borderTopLeftRadius, weight:style.fontWeight, height:Math.round(box.height), top:Math.round(box.top),
           disabled:node.disabled === true || node.getAttribute('aria-disabled') === 'true'}; };
+        // Photos, 3D, drawings and material or look swatches show the product, not the interface.
+        const content = 'svg, canvas, img, picture, video, .plan, .cad-frame, .cad-sheet, .impression-palette, .swatch, .swatch-btn, .style-swatch, i';
+        const seven = ['31, 29, 26', '201, 167, 124', '168, 72, 47', '111, 127, 104', '238, 234, 227', '246, 244, 239', '255, 255, 255'];
+        const offPalette = value => { const match = /rgba?\((\d+, \d+, \d+)(?:, ([\d.]+))?\)/.exec(value); return Boolean(match) && match[2] !== '0' && !seven.includes(match[1]); };
+        const off = new Set();
+        for (const node of root.querySelectorAll('*')) {
+          if (!shown(node) || node.closest(content)) continue;
+          const style = getComputedStyle(node), name = node.tagName.toLowerCase() + '.' + String(node.className).split(' ')[0];
+          const text = [...node.childNodes].some(child => child.nodeType === 3 && child.textContent.trim());
+          if (text && offPalette(style.color)) off.add('文字顏色 ' + style.color + ' ' + name);
+          if (offPalette(style.backgroundColor)) off.add('背景 ' + style.backgroundColor + ' ' + name);
+          if (parseFloat(style.borderTopWidth) > 0 && offPalette(style.borderTopColor)) off.add('邊框 ' + style.borderTopColor + ' ' + name);
+          // The full-screen 3D overlays are capsules sized by table G2 of the spec.
+          if (!node.closest('.focused-result') && !['0px', '12px', '16px', '24px'].includes(style.borderTopLeftRadius)) off.add('圓角 ' + style.borderTopLeftRadius + ' ' + name);
+          if (text && !['400', '600'].includes(style.fontWeight)) off.add('字重 ' + style.fontWeight + ' ' + name);
+          if (/^h[1-3]$/.test(node.tagName.toLowerCase()) && style.fontWeight !== '600') off.add('標題字重 ' + style.fontWeight + ' ' + name);
+          if (node.tagName === 'P' && text && style.fontWeight !== '400' && !node.closest('button, a, label, summary')) off.add('內文字重 ' + style.fontWeight + ' ' + name);
+        }
+        const tags = [...root.querySelectorAll('.pill, .badge')].filter(shown).map(node => getComputedStyle(node).backgroundColor);
         const compact = '.idea-composer, .reference-votes, .edit-form, .room-edit-tools, .space-custom, .focused-space-actions, .space-tabs, .focused-result .focus-header-action';
         const actions = [...root.querySelectorAll('.primary, .premium-action, .secondary, .start-upload')].filter(shown);
         return {
@@ -2148,22 +2168,26 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
           secondary:actions.filter(node => node.matches('.secondary:not([aria-pressed="true"])') && !node.closest(compact)).map(look),
           selected:[...root.querySelectorAll(':is(.seg-btn, .pill-btn, .space-chip, .space-tabs button, .view-modes button, .focus-modes button)[aria-pressed="true"]')].filter(shown).map(look),
           nativeFiles:[...root.querySelectorAll('input[type=file]')].filter(node => shown(node) && getComputedStyle(node).opacity !== '0').length,
+          off:[...off], tags,
           footers:[...root.querySelectorAll('.panel-footer, .focus-flow-footer, .unlock-actions')].filter(shown).map(footer =>
             [...footer.querySelectorAll(':scope > .button, :scope > button, :scope > .unlock-actions > .button')].filter(shown).map(look)),
         };
       });
       for (const item of found.primary) {
-        const want = item.disabled ? [OFF, '16px', '700'] : [INK, '16px', '700'];
-        assert.deepEqual([item.bg, item.radius, item.weight], want, where + ' 主要動作「' + item.text + '」');
+        const want = item.disabled ? [LINEN, FAINT, '16px', '600'] : [INK, WHITE, '16px', '600'];
+        assert.deepEqual([item.bg, item.color, item.radius, item.weight], want, where + ' 主要動作「' + item.text + '」');
         assert.ok(item.height >= 52, where + ' 主要動作「' + item.text + '」高度 ' + item.height);
       }
       for (const item of found.secondary) {
-        const want = item.disabled ? [OFF, OFF, '16px'] : [WHITE, INK, '16px'];
-        assert.deepEqual([item.bg, item.border, item.radius], want, where + ' 次要動作「' + item.text + '」');
+        const want = item.disabled ? [LINEN, FAINT, '16px', '600'] : [LINEN, INK, '16px', '600'];
+        assert.deepEqual([item.bg, item.color, item.radius, item.weight], want, where + ' 次要動作「' + item.text + '」');
         assert.ok(item.height >= 52, where + ' 次要動作「' + item.text + '」高度 ' + item.height);
       }
       for (const item of found.selected) assert.deepEqual([item.bg, item.color], [INK, WHITE], where + ' 選取中的「' + item.text + '」');
       assert.equal(found.nativeFiles, 0, where + ' 不應露出瀏覽器原生選檔鈕');
+      assert.deepEqual(found.off, [], where + ' 有不在視覺規格內的值');
+      const tagLooks = ['rgb(111, 127, 104)', 'rgb(168, 72, 47)', LINEN];
+      for (const tag of found.tags) assert.ok(tagLooks.includes(tag), where + ' 標籤底色 ' + tag + ' 不是免費、付費、待補三種之一');
       for (const row of found.footers) {
         const tops = new Set(row.map(item => item.top));
         if (row.length > 1 && tops.size === 1) assert.equal(new Set(row.map(item => item.height)).size, 1, where + ' 頁腳按鈕須同高');

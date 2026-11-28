@@ -1182,7 +1182,7 @@ function findingList(findings, prefix, filter = 'all') {
             value:draft.floorInput, oninput:event => { draft.floorInput = event.target.value; }})),
         el('button', {type:'submit', style:'min-height:44px;border-radius:12px'}, '儲存樓層並重查')),
         open && actions(
-          item.adopt && el('button', {type:'button', class:'primary', style:'min-height:44px;border-radius:14px;font-size:13px',
+          item.adopt && el('button', {type:'button', class:'primary', style:'min-height:44px;border-radius:16px;font-size:13px',
             'aria-label':'採納，回編輯套用：' + item.advice,
             onclick:() => { draft.editMessage = item.adopt() || '已採納「' + item.advice + '」。'; go('edit'); }}, '採納，回編輯套用'),
           el('button', {type:'button', 'aria-label':'不處理：' + item.name, onclick:refresh(() => draft.dismissed.add(key))}, '不處理')),
@@ -1375,7 +1375,7 @@ function homesPage() {
           const file = event.target.files[0];
           if (file) stageSource(/\.(?:usdz|ply|obj|e57|las|glb)$/i.test(file.name) ? 'LiDAR 掃描檔' : '平面圖', file, true);
         }}),
-        el('span', {class:'dash-quick-icon', style:'background:#D6D1C8'}, icon),
+        el('span', {class:'dash-quick-icon', style:'background:rgba(31,29,26,.14)'}, icon),
         el('b', {}, title), el('span', {}, sub));
     }
     return el('a', {href:target, class:'dash-quick-card'},
@@ -3388,7 +3388,7 @@ function profilePage() {
         el('div', {class:'profile-personality'},
           liangSvg(54, true),
           el('div', {style:'display:flex;flex-direction:column;gap:2px'},
-            el('h1', {id:'profile-title', tabindex:'-1', style:'font-size:12px;font-weight:500;color:#D6D1C8'}, '你的居家人格'),
+            el('h1', {id:'profile-title', tabindex:'-1', style:'font-size:12px;font-weight:600;color:rgba(255,255,255,.8)'}, '你的居家人格'),
             el('h2', {}, personality),
             el('p', {}, cook ? '家是用來煮飯和賴著的，東西要收得掉。' : '家要好整理、好放鬆，不用太多裝飾。'))),
         el('div', {class:'trait-bars', 'aria-label':'生活傾向'}, traits.map(([name, pct]) =>
@@ -5842,7 +5842,7 @@ const pages = {
           activeTab === type, 'pill-btn')),
         button('估價明細', refresh(() => { draft.drawingTab = '估價明細'; }), showQuote, 'pill-btn')),
       showQuote
-        ? el('div', {class:'cad-sheet-wrap', style:'display:flex;flex-direction:column;gap:10px;border:0;border-radius:18px'},
+        ? el('div', {class:'cad-sheet-wrap', style:'display:flex;flex-direction:column;gap:10px;border:0;border-radius:16px'},
             el('h2', {}, costScope + '估價明細（示意）'),
             el('small', {}, '以下為各工項示意區間，實際單價與工法於現場丈量後由施工團隊確認。'),
             el('ul', {class:'rows'}, costs.map(({name, values}) => el('li', {}, el('span', {}, name), el('strong', {}, price(values))))),

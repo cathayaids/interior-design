@@ -1,0 +1,50 @@
+// The wireframe's styles stay on the A3 visual spec (定稿方向：靜謐橡木): seven colours, radii 24/16/12, weights 600/400.
+// A failure lists file:line and the value; `node scripts/apply-visual-spec.mjs` rewrites them.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { applySpec, applySpecToScript, offSpec, offSpecInScript, onPalette, PALETTE } from '../../../scripts/apply-visual-spec.mjs';
+
+const read = name => readFileSync(new URL('../../wireframe/' + name, import.meta.url), 'utf8');
+
+test('oak.css uses only the seven colours, three radii and two weights', () => {
+  assert.deepEqual(offSpec(read('oak.css'), 'oak.css'), []);
+});
+
+test('inline styles in oak.js are on the spec too', () => {
+  assert.deepEqual(offSpecInScript(read('oak.js'), 'oak.js'), []);
+});
+
+test('the seven colours are the ones named in the spec', () => {
+  assert.deepEqual(PALETTE, {ink:'#1F1D1A', oak:'#C9A77C', brick:'#A8482F', moss:'#6F7F68', linen:'#EEEAE3', paper:'#F6F4EF', card:'#FFFFFF'});
+});
+
+test('off-spec values are caught, and the rewrite puts them on the spec', () => {
+  const sample = '.a{color:#77726a;background:#d4cbc0;border:1px solid rgba(0,0,0,.2);border-radius:14px 22px 6px 2px;font-weight:700}';
+  assert.equal(offSpec(sample, 'sample').length, 8);
+  const fixed = applySpec(sample);
+  assert.equal(fixed, '.a{color:rgba(31,29,26,.62);background:rgba(31,29,26,.14);border:1px solid rgba(31,29,26,.2);border-radius:16px 24px 12px 0;font-weight:600}');
+  assert.deepEqual(offSpec(fixed, 'sample'), []);
+  assert.equal(applySpec(fixed), fixed, 'running it again changes nothing');
+});
+
+test('colours go to the nearest meaning, not just the nearest shade', () => {
+  assert.deepEqual(onPalette([255, 255, 255]), ['card', 1]);
+  assert.deepEqual(onPalette([179, 64, 46]), ['brick', 1]);
+  assert.deepEqual(onPalette([63, 138, 90]), ['moss', 1]);
+  assert.deepEqual(onPalette([29, 79, 145]), ['ink', 1]);
+  assert.deepEqual(onPalette([214, 209, 200], 'text'), ['card', 0.8], 'light text stays light');
+  assert.deepEqual(onPalette([214, 209, 200], 'fill'), ['ink', 0.14]);
+});
+
+test('3D overlays under .focused-result keep the G2 capsule radius and shadow', () => {
+  const overlay = '.focused-result .focus-capsule{height:52px;border-radius:26px;background:rgba(255,255,255,.92);box-shadow:0 6px 24px rgba(0,0,0,.14);font-weight:700}';
+  assert.deepEqual(offSpec(overlay, 'sample'), ['sample:1+0 weight 700']);
+  assert.equal(applySpec(overlay), '.focused-result .focus-capsule{height:52px;border-radius:26px;background:rgba(255,255,255,.92);box-shadow:0 6px 24px rgba(31,29,26,.14);font-weight:600}');
+  assert.deepEqual(offSpec('.card{border-radius:26px;box-shadow:0 6px 24px rgba(0,0,0,.14)}', 'sample').length, 2);
+});
+
+test('only style strings in a script are rewritten', () => {
+  const script = "const swatch = '#a64c42'; el('p', {style:'color:#77726a;font-weight:700'});";
+  assert.equal(applySpecToScript(script), "const swatch = '#a64c42'; el('p', {style:'color:rgba(31,29,26,.62);font-weight:600'});");
+});
