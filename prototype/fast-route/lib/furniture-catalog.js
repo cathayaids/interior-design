@@ -1,4 +1,6 @@
 import { fitsCuration, slotLabels } from './curation.js';
+import { halfExtents, isQuarter, quarter } from './layout.js';
+import { fitsRoomShell } from './room-shell.js';
 
 export const furnitureCategories = { sofa: 'sofa', table: 'coffee_table', chair: 'armchair' };
 
@@ -10,17 +12,38 @@ export function isCatalogProduct(product) {
       Number.isSafeInteger(product.dimensionsMm?.[key]) && product.dimensionsMm[key] > 0);
 }
 
+/**
+ * Where one product stands when it replaces the piece at `anchor`, or null when it cannot stand there.
+ * A piece at a quarter turn follows the selection rule of a whole set (axis-aligned, clear of the reserved zones and of
+ * `otherPieces`). A piece the homeowner turned to another angle keeps that angle: its turned outline must stay inside
+ * the room and clear of the reserved zones; the other pieces, the door and the walkway are then checked by the
+ * editor's collision test (replacementVerdict), which works on turned outlines.
+ * `sx`/`sz` are the footprint for the nearest quarter turn, as the room layout expects; the angle is in rotationDegrees.
+ */
 export function catalogPlacement(product, slotId, anchor, otherPieces, request) {
   if (!anchor || !isCatalogProduct(product) || product.category !== furnitureCategories[slotId]) return null;
   const rotationDegrees = anchor.rotationDegrees ?? (slotId === 'chair' ? 270 : 90);
+  const turn = rotationDegrees * Math.PI / 180;
   const { width, depth, height } = product.dimensionsMm;
-  const sideways = rotationDegrees % 180 !== 0;
+  const sideways = quarter(turn) % 2 === 1;
   const placement = { x: anchor.x, z: anchor.z, height: height / 1000, rotationDegrees,
     sx: (sideways ? depth : width) / 1000, sz: (sideways ? width : depth) / 1000 };
-  const reserved = [...request.reserved, ...otherPieces.map(p => ({
-    x: p.x, z: p.z, width: p.sx, depth: p.sz,
-  }))];
-  if (!fitsCuration([{ placement }], { ...request, reserved })) return null;
+  if (isQuarter(turn)) {
+    const reserved = [...request.reserved, ...otherPieces.map(p => ({
+      x: p.x, z: p.z, width: p.sx, depth: p.sz,
+    }))];
+    if (!fitsCuration([{ placement }], { ...request, reserved })) return null;
+  } else {
+    const [hx, hz] = halfExtents({ ...placement, turn });
+    const outline = { x: placement.x, z: placement.z, width: hx * 2, depth: hz * 2 };
+    const touches = area => Math.abs(outline.x - area.x) < (outline.width + area.width) / 2
+      && Math.abs(outline.z - area.z) < (outline.depth + area.depth) / 2;
+    if (![placement.x, placement.z, hx, hz, placement.height].every(Number.isFinite) || !Number.isFinite(rotationDegrees)
+        || !(placement.height > 0 && placement.height <= request.room.height)
+        || Math.abs(placement.x) + hx > request.room.width / 2 + 1e-9 || Math.abs(placement.z) + hz > request.room.depth / 2 + 1e-9
+        || (request.shell && !fitsRoomShell(request.shell, { ...placement, sx: outline.width, sz: outline.depth }))
+        || request.reserved.some(touches)) return null;
+  }
   return { slotId, productId: product.id, name: product.name, variant: product.variant,
     quantity: 1, unitPriceTwd: product.priceTwd, subtotalTwd: product.priceTwd, placement };
 }

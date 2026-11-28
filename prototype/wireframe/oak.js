@@ -87,8 +87,11 @@ function catalogueSwap(space, item, product, room = editRoom(space)) {
   const verdict = !placement ? {ok:false, reason:'放不下：請檢查尺寸、門口與走道'}
     : isCurrent ? {ok:true, reason:''} : replacementVerdict(room, withProduct(), item.key);
   /** Puts the product in and returns the note about the quote and the rules. Call only when `verdict.ok` and not current. */
+  // A product has its own price: the older 省一點／好一點 price step of this home ends with the same change, so the
+  // note, the history and undo all see it (from the editor and from D1 alike).
   const apply = () => commit(space, '將' + item.label + '換成' + product.name, 'user', () => {
     (livingTarget(space) ? draft : space).edits = withProduct();
+    draft.materialTier = 'base';
   });
   return {placement, isCurrent, verdict, apply};
 }
@@ -1029,10 +1032,12 @@ function costDetails(label, items) {
       el('small', {}, '依工項列出示意區間，實際單價與工法在現場丈量後確認。'),
       el('ul', {class:'rows'}, entries)));
 }
-const estimate = () => {
-  const space = draft.spaces?.[draft.activeSpace];
-  return estimateRange(space ? focusedRoomCosts(space) : roomCostItems());
-};
+/**
+ * The cost rows that count toward a room's quote right now. Rows the user unchecked in the result page's estimate
+ * (draft.excludedQuoteKeys) are left out, so every page that states "the quote" of this home states the same one.
+ */
+const quotedCosts = (space = draft.spaces?.[draft.activeSpace]) => space ? selectedQuoteItems(space, focusedRoomCosts(space)) : roomCostItems();
+const estimate = () => estimateRange(quotedCosts());
 const itemChanged = (key, projectDraft = draft) => key === 'chair' ? projectDraft.chairChanged : projectDraft.changedRooms.has(0);
 function selectItem(key, changed) {
   if (key === 'chair') draft.chairChanged = changed;
@@ -1881,10 +1886,11 @@ const editRoom = (space = activeSpace()) => ({...(space ? focusedRoomGeometry(sp
 const spaceIndexOf = space => space ? draft.spaces.indexOf(space) : null;
 const spaceAt = index => index == null ? null : draft.spaces?.[index] ?? null;
 const cloneEdits = edits => JSON.parse(JSON.stringify(edits));
-const currentCosts = (space = activeSpace()) => space ? focusedRoomCosts(space) : roomCostItems();
+// What a change adds to or takes off the quote is measured on the same rows as the quote itself.
+const currentCosts = (space = activeSpace()) => quotedCosts(space);
 const legacyPiece = (space, key) => livingTarget(space) && piecesFor('客廳')[key]?.legacy;
 function snapshot(space) {
-  return {edits:cloneEdits(roomEdits(space)), sofa:draft.changedRooms.has(0), chair:draft.chairChanged};
+  return {edits:cloneEdits(roomEdits(space)), sofa:draft.changedRooms.has(0), chair:draft.chairChanged, tier:draft.materialTier};
 }
 function restoreSnapshot(space, snap) {
   (livingTarget(space) ? draft : space).edits = cloneEdits(snap.edits);
@@ -1892,6 +1898,8 @@ function restoreSnapshot(space, snap) {
     if (snap.sofa) draft.changedRooms.add(0); else draft.changedRooms.delete(0);
     draft.chairChanged = snap.chair;
   }
+  // Snapshots taken before the price step was part of them have no `tier`: the step stays as it is.
+  if (snap.tier !== undefined) draft.materialTier = snap.tier;
 }
 /** Run one change with history, version bump and the money/rules sentence. */
 const ruleTitles = () => complianceFindings().map(finding => ({title:finding.name, status:finding.status}));
@@ -5903,8 +5911,10 @@ const pages = {
     const picture = (productId, name) => productId
       ? el('img', {src:cataloguePicture(productId), alt:name + '的模型圖'})
       : el('span', {class:'no-product-picture'}, '示意款・沒有商品圖');
-    // A piece that was taken out of the room, or locked in the editor, is not changed from here.
-    const blocked = !isLiving ? '' : !piece || piece.removed ? '這件家具已從房間拿掉，請到編輯頁放回。'
+    // A piece that was taken out of the room has nothing to show or to change here; a piece locked in the editor is shown
+    // but not changed from here.
+    const gone = isLiving && (!piece || piece.removed);
+    const blocked = !isLiving ? '' : gone ? '房內沒有' + activeItem.label
       : roomEdits(space).locked.includes(piece.key) ? '這件家具在編輯頁鎖定了，解除鎖定後才能換。' : '';
     let options = [['省一點', undefined, blocked || '沒有更省的合適款'], ['好一點', undefined, blocked || '沒有更好的合適款']], catalogueNote = '';
     if (piece && !blocked) {
@@ -5921,7 +5931,6 @@ const pages = {
     }
     const choose = swap => {
       const note = swap.apply();
-      draft.materialTier = 'base';
       draft.view = '等角';   // the room itself with the product in it, not the style reference photo
       materialsNote = {project:projectId, version:draft.layoutVersion, text:'已換成' + swap.product.name + '（' + swap.product.variant + '）；' + millimetres(swap.product.dimensionsMm) + '，' + twd(swap.product.priceTwd) + '。' + note};
       render(false);
@@ -5970,7 +5979,10 @@ const pages = {
           // the pieces can also be picked here.
           isLiving && (phone() || draft.view !== '實景') && el('div', {class:'segmented', role:'group', 'aria-label':'選擇客廳家具'},
             livingFurniture.map(f => button(f.label, refresh(() => { draft.libItem = f.key; }), draft.libItem === f.key, 'seg-btn'))),
-          el('div', {class:'product-spotlight'},
+          gone && el('div', {class:'product-spotlight no-piece', role:'status'},
+            el('div', {class:'spot-meta'}, el('b', {}, '房內沒有' + activeItem.label),
+              el('small', {}, '這件家具已在編輯頁拿掉。放回之後，這裡才有它的規格和可以換的款。'))),
+          !gone && el('div', {class:'product-spotlight'},
             el('span', {class:'spot-img product-picture'}, isLiving ? picture(row?.productId, row?.name) : el('span', {class:'no-product-picture'}, '示意款・沒有商品圖')),
             el('div', {class:'spot-meta'},
               el('b', {}, (row ? '[品牌]・' + row.variant : '[品牌・型號]') + ' ' + (row?.name ?? itemName)),
@@ -5978,8 +5990,8 @@ const pages = {
               el('small', {}, '交期 [天數]・庫存 [狀態]'),
               el('span', {class:'spot-price'}, row ? twd(row.unitPriceTwd) : 'NT$ [價格]'))),
           // Samples, trial products and the quote are demonstrations: the page says so and never offers them for sale.
-          el('small', {class:'muted sample-note'}, row ? '試用商品與示意價格，不是可購買的商品。報價也是示意。' : '樣品資料，不是可購買的商品。報價是示意。'),
-          isLiving
+          !gone && el('small', {class:'muted sample-note'}, row ? '試用商品與示意價格，不是可購買的商品。報價也是示意。' : '樣品資料，不是可購買的商品。報價是示意。'),
+          gone ? null : isLiving
             ? [
                 el('b', {class:'panel-subtitle'}, '換一款'),
                 el('div', {class:'tier-grid', role:'group', 'aria-label':'換一款'}, optionCard(options[0]), currentCard, optionCard(options[1])),

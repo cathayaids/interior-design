@@ -3120,4 +3120,5 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .tier-card:disabled {cursor:default}
 .materials-note {font-weight:600;color:var(--ink)}
 .materials-quote {margin:0;font-size:13px}
+.product-spotlight.no-piece {grid-template-columns:minmax(0,1fr)}
 .materials-quote strong {font-size:15px;color:var(--ink)}
