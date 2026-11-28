@@ -69,12 +69,11 @@ if $verify_only; then
   exit 0
 fi
 
-token_arg=""
-[ -n "${VERCEL_TOKEN:-}" ] && token_arg="--token=$VERCEL_TOKEN"
-vercel() { npx --yes "$VERCEL_CLI" "$@" $token_arg; }
-vercel whoami >/dev/null 2>&1 || fail "not signed in to Vercel. Run: npx $VERCEL_CLI login (or set VERCEL_TOKEN in this shell)"
+# Project-scoped tokens can read this project even when the account lookup returns 404.
+# The CLI accepts VERCEL_TOKEN from the environment and also supports a saved CLI login.
+vercel() { npx --yes "$VERCEL_CLI" "$@"; }
+vercel pull --yes --environment=production || fail "could not pull production settings for the fixed Vercel project"
 
-vercel pull --yes --environment=production
 # The settings that were pulled must be this project's, whatever the releaser's own Vercel setup says.
 grep -q "\"projectId\": *\"$VERCEL_PROJECT_ID\"" .vercel/project.json && grep -q "\"orgId\": *\"$VERCEL_ORG_ID\"" .vercel/project.json \
   || fail "vercel pull returned another team or project than the fixed one; nothing was deployed"
