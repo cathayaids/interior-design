@@ -2980,11 +2980,38 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         const seven = ['31, 29, 26', '201, 167, 124', '168, 72, 47', '111, 127, 104', '238, 234, 227', '246, 244, 239', '255, 255, 255'];
         const offPalette = value => { const match = /rgba?\((\d+, \d+, \d+)(?:, ([\d.]+))?\)/.exec(value); return Boolean(match) && match[2] !== '0' && !seven.includes(match[1]); };
         const off = new Set();
+        // Text against the solid colour behind it (the backgrounds of its ancestors, composited). Two palette colours
+        // can still be the same colour: a heading in ink on the ink sidebar is on the spec and cannot be read.
+        const parts = value => { const found = (value.match(/[\d.]+/g) ?? []).map(Number); return {rgb:found.slice(0, 3), alpha:found.length > 3 ? found[3] : 1}; };
+        const over = (top, alpha, under) => top.map((part, at) => part * alpha + under[at] * (1 - alpha));
+        const luminance = rgb => { const [r, g, b] = rgb.map(part => { part /= 255; return part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        const contrast = node => {
+          const layers = [];
+          for (let up = node; up; up = up.parentElement) {
+            const style = getComputedStyle(up);
+            if (style.backgroundImage !== 'none' || Number(style.opacity) < 1) return null;   // a picture or a fade: not a solid colour
+            const background = parts(style.backgroundColor);
+            if (background.alpha > 0) { layers.push(background); if (background.alpha >= 1) break; }
+          }
+          if (!layers.length || layers.at(-1).alpha < 1) layers.push({rgb:[255, 255, 255], alpha:1});
+          let behind = layers.at(-1).rgb;
+          for (const layer of layers.slice(0, -1).reverse()) behind = over(layer.rgb, layer.alpha, behind);
+          const ink = parts(getComputedStyle(node).color), a = luminance(over(ink.rgb, ink.alpha, behind)), b = luminance(behind);
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        };
         for (const node of root.querySelectorAll('*')) {
           if (!shown(node) || node.closest(content)) continue;
           const style = getComputedStyle(node), name = node.tagName.toLowerCase() + '.' + String(node.className).split(' ')[0];
           const text = [...node.childNodes].some(child => child.nodeType === 3 && child.textContent.trim());
           if (text && offPalette(style.color)) off.add('文字顏色 ' + style.color + ' ' + name);
+          // The 3D page's controls float over the scene, whose colour is not known here.
+          if (text && style.visibility !== 'hidden' && !node.closest('.focused-result')) {
+            const ratio = contrast(node);
+            if (ratio !== null && ratio < 1.5) off.add('文字和底色幾乎同色（對比 ' + ratio.toFixed(2) + '）' + name);
+          }
+          // G2: the 3D overlays' shadow is 0 6px 24px black at 14%.
+          if (node.closest('.focused-result') && /0px 6px 24px 0px/.test(style.boxShadow) && !style.boxShadow.startsWith('rgba(0, 0, 0, 0.14) 0px 6px 24px 0px'))
+            off.add('G2 膠囊陰影 ' + style.boxShadow + ' ' + name);
           if (offPalette(style.backgroundColor)) off.add('背景 ' + style.backgroundColor + ' ' + name);
           if (parseFloat(style.borderTopWidth) > 0 && offPalette(style.borderTopColor)) off.add('邊框 ' + style.borderTopColor + ' ' + name);
           // The full-screen 3D overlays are capsules sized by table G2 of the spec.
@@ -3051,6 +3078,37 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('客廳・靜謐橡木', 12000);
     await main.locator('.focus-scene-stage[data-ready] canvas').waitFor({timeout:30000});
     await spec('成品');
+    // G2: each capsule of the 3D page, by name, is on screen and has exactly the shadow of the table.
+    const G2_SHADOW = 'rgba(0, 0, 0, 0.14) 0px 6px 24px 0px';
+    const G2_CAPSULES = ['.focus-view-controls', '.focus-time', '.focus-zoom', '.focus-result-info > summary'];
+    // :visible is the selector this Playwright (1.49) understands; it leaves out display:none and visibility:hidden.
+    const onScreen = name => page.locator('.focused-result ' + name + ':visible').first();
+    const offG2 = async () => {
+      const wrong = [];
+      for (const name of G2_CAPSULES) {
+        if (!(await onScreen(name).count())) { wrong.push(name + ' 沒有顯示'); continue; }
+        const shadow = await onScreen(name).evaluate(node => getComputedStyle(node).boxShadow);
+        if (shadow !== G2_SHADOW) wrong.push(name + ' ' + shadow);
+      }
+      return wrong;
+    };
+    assert.deepEqual(await offG2(), [], '成品 的膠囊陰影須是 G2 的 ' + G2_SHADOW);
+    // The check has to refuse a capsule that lost its shadow, or has one of another size: try both on the time capsule.
+    for (const [value, seen] of [['none', 'none'], ['0 6px 12px rgba(0,0,0,.14)', 'rgba(0, 0, 0, 0.14) 0px 6px 12px 0px']]) {
+      await onScreen('.focus-time').evaluate((node, shadow) => { node.style.boxShadow = shadow; }, value);
+      assert.deepEqual(await offG2(), ['.focus-time ' + seen], '陰影是 ' + value + ' 時要被擋下');
+    }
+    await onScreen('.focus-time').evaluate(node => { node.style.boxShadow = ''; });
+    assert.deepEqual(await offG2(), []);
+    // A capsule that is not on screen is missing, even when its shadow is right: hide the time capsule both ways.
+    const timeCapsule = page.locator('.focused-result .focus-time').first();
+    for (const [property, value] of [['display', 'none'], ['visibility', 'hidden']]) {
+      await timeCapsule.evaluate((node, [property, value]) => { node.style[property] = value; }, [property, value]);
+      assert.equal(await timeCapsule.evaluate(node => getComputedStyle(node).boxShadow), G2_SHADOW, '隱藏時陰影值仍然正確');
+      assert.deepEqual(await offG2(), ['.focus-time 沒有顯示'], property + ':' + value + ' 的時間膠囊要算缺件');
+      await timeCapsule.evaluate((node, property) => { node.style[property] = ''; }, property);
+    }
+    assert.deepEqual(await offG2(), []);
     await main.locator('.focus-header-action').getByRole('button', {name:'存下來'}).waitFor();
     await main.getByText('免費・初步報價').waitFor();
     await link('解鎖完整設計').first().click();
@@ -3107,6 +3165,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('固定的八個空間，不是你的專案。').waitFor();
     await link('用我的空間開始').waitFor();
     await spec('範例成品');
+    // The homes dashboard. On desktop its sidebar is ink: the section heading is light, not ink on ink.
+    await page.goto(base + '#homes');
+    await title('歡迎回家');
+    await spec('我的家');
+    if (!mobile) assert.equal(await page.locator('.dash-aside-sec').first().evaluate(node => getComputedStyle(node).color), 'rgba(255, 255, 255, 0.55)', '側欄「空間」標題是淺色');
   });
 
   await step('範例讀圖更換附件保留原房間手改', async () => {

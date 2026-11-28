@@ -56,16 +56,20 @@ function paint(rgb, alpha, role) {
 
 const roleOf = (text, at) => /(?:^|[;{\s"'`])color\s*:[^;{}]*$/.test(text.slice(Math.max(0, at - 80), at)) ? 'text' : 'fill';
 
-function colours(text) {
+const isBlack = rgb => rgb.every(part => part === 0);
+/** `keepBlack`: leave pure black as written (the G2 overlay shadow). */
+function colours(text, {keepBlack = false} = {}) {
   return text
     .replace(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g, (match, digits, at) => {
       const full = digits.length <= 4 ? [...digits].map(char => char + char).join('') : digits;
       const alpha = full.length === 8 ? parseInt(full.slice(6), 16) / 255 : 1;
-      return paint(triple('#' + full), alpha, roleOf(text, at));
+      const rgb = triple('#' + full);
+      return keepBlack && isBlack(rgb) ? match : paint(rgb, alpha, roleOf(text, at));
     })
     .replace(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*(?:[,/]\s*([\d.]+%?)\s*)?\)/g, (match, r, g, b, a, at) => {
       const alpha = a === undefined ? 1 : a.endsWith('%') ? parseFloat(a) / 100 : parseFloat(a);
-      return paint([r, g, b].map(Number), alpha, roleOf(text, at));
+      const rgb = [r, g, b].map(Number);
+      return keepBlack && isBlack(rgb) ? match : paint(rgb, alpha, roleOf(text, at));
     });
 }
 
@@ -95,38 +99,146 @@ function weights(text) {
 /** Declarations only (an inline style, or the body of one rule). */
 export const applyDeclarations = (text, {keepRadii = false} = {}) => weights(keepRadii ? colours(text) : radii(colours(text)));
 
-// The full-screen 3D overlays follow table G2 of the spec (capsules whose radius is half their height, a black
-// shadow). Rules scoped to .focused-result keep their radii, and their shadows are not checked.
-const G2_SCOPE = /\.focused-result\b/;
+// The full-screen 3D overlays follow table G2 of the spec: capsules whose radius is half their height, with the
+// shadow 0 6px 24px rgba(0,0,0,.14). That is the one exception, and the rewrite and the check share it:
+//   - a rule is an overlay rule only when every selector of its list, in every branch of an :is() or :where(), can
+//     only match an element inside .focused-result (or that element itself), so a rule that can also style an
+//     ordinary page gets no exception;
+//   - an overlay rule keeps its radii, and its shadows (box-shadow, or a custom property named …shadow) may be black.
+// Everything else in an overlay rule is on the spec like any other rule.
+const OVERLAY_CLASS = 'focused-result';
 const RULE = /([^{}]*)\{([^{}]*)\}/g;
+const SHADOW = /(?:box-shadow|--[\w-]*shadow)\s*:[^;]*/g;
+
+/** `text` cut at the top-level characters `isCut` accepts: outside (), [] and quotes. Returns the pieces and the cuts between them. */
+function cutTop(text, isCut) {
+  const pieces = [''], cuts = [];
+  let depth = 0, quote = '';
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at];
+    // A backslash escapes the next character, in a string and in a name alike (.a\,b is one class).
+    if (char === '\\') { pieces[pieces.length - 1] += char + (text[++at] ?? ''); continue; }
+    if (quote) { if (char === quote) quote = ''; }
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === '(' || char === '[') depth++;
+    else if (char === ')' || char === ']') depth--;
+    else if (depth === 0 && isCut(char)) {
+      // A run of combinator characters is one cut.
+      if (pieces.at(-1) === '' && cuts.length) cuts[cuts.length - 1] += char; else { cuts.push(char); pieces.push(''); }
+      continue;
+    }
+    pieces[pieces.length - 1] += char;
+  }
+  return {pieces, cuts};
+}
+const listOf = text => cutTop(text, char => char === ',').pieces.map(part => part.trim()).filter(Boolean);
+
+/** The class names in the plain part of a compound selector, read as CSS names: letters, digits, - and _, any
+ *  character outside ASCII, and escaped characters. `.focused-result中文` and `.checkout\.focused-result` are each
+ *  one class with another name. */
+function classNames(plain) {
+  const names = [];
+  for (let at = 0; at < plain.length; at++) {
+    if (plain[at] === '\\') { at++; continue; }
+    if (plain[at] !== '.') continue;
+    let name = '';
+    for (at++; at < plain.length; at++) {
+      if (plain[at] === '\\') { name += '\\' + (plain[++at] ?? ''); continue; }   // kept escaped: never equal to a plain name
+      if (!/[\w-]|[^\x00-\x7F]/.test(plain[at])) break;
+      name += plain[at];
+    }
+    names.push(name);
+    at--;
+  }
+  return names;
+}
+
+/** One compound selector (no combinators): is its element certainly .focused-result, or certainly inside one? */
+function compoundInOverlay(compound) {
+  // Split off [attributes] and :functions(...); what is left are the plain class, id, tag and state parts.
+  let plain = '';
+  const functions = [];
+  for (let at = 0; at < compound.length; at++) {
+    const char = compound[at];
+    if (char === '\\') { plain += char + (compound[++at] ?? ''); continue; }
+    if (char !== '[' && char !== '(') { plain += char; continue; }
+    let depth = 0, quote = '', end = at;
+    for (; end < compound.length; end++) {
+      const now = compound[end];
+      if (quote) { if (now === '\\') end++; else if (now === quote) quote = ''; }
+      else if (now === '"' || now === "'") quote = now;
+      else if (now === '(' || now === '[') depth++;
+      else if ((now === ')' || now === ']') && --depth === 0) break;
+    }
+    if (char === '(') {
+      const name = /:([\w-]+)$/.exec(plain)?.[1] ?? '';
+      plain = plain.replace(/:[\w-]+$/, '');
+      functions.push([name.toLowerCase(), compound.slice(at + 1, end)]);
+    }
+    at = end;
+  }
+  if (classNames(plain).includes(OVERLAY_CLASS)) return true;
+  // :is() and :where() match when any branch does, so every branch has to be inside. :not(), :has() and the rest say
+  // nothing about where the element is.
+  return functions.some(([name, inner]) => ['is', 'where', 'matches', '-webkit-any', '-moz-any'].includes(name)
+    && listOf(inner).length > 0 && listOf(inner).every(selectorInOverlay));
+}
+
+/** One selector (no top-level commas): can it only match elements inside .focused-result, or that element itself? */
+function selectorInOverlay(selector) {
+  const {pieces, cuts} = cutTop(selector.trim(), char => /[\s>+~]/.test(char));
+  // From the element the rule styles leftwards: a compound left of a space or > is an ancestor; left of + or ~ it is
+  // only a sibling, and a sibling that is the overlay does not put its neighbour inside it.
+  let ancestorOrSelf = true;
+  for (let at = pieces.length - 1; at >= 0; at--) {
+    if (ancestorOrSelf && pieces[at] && compoundInOverlay(pieces[at])) return true;
+    if (at > 0) ancestorOrSelf = !/[+~]/.test(cuts[at - 1]);
+  }
+  return false;
+}
+
+/** True when every selector of a rule's selector list is a 3D overlay selector. */
+export const isOverlayRule = selectors => {
+  const list = listOf(selectors.replace(/\/\*[\s\S]*?\*\//g, ''));
+  return list.length > 0 && list.every(selectorInOverlay);
+};
+
+/** Declarations of an overlay rule: radii stay, a black shadow stays black. */
+const applyOverlay = body => {
+  const shadows = [];
+  const rest = body.replace(SHADOW, match => `\u0000${shadows.push(match) - 1}\u0000`);
+  return weights(colours(rest)).replace(/\u0000(\d+)\u0000/g, (match, at) => colours(shadows[at], {keepBlack:true}));
+};
 
 /** A whole stylesheet, rule by rule. */
 export const applySpec = text => text.replace(RULE, (match, selector, body) =>
-  selector + '{' + applyDeclarations(body, {keepRadii:G2_SCOPE.test(selector)}) + '}');
+  selector + '{' + (isOverlayRule(selector) ? applyOverlay(body) : applyDeclarations(body)) + '}');
 
 /** Everything in a stylesheet that the spec does not allow, as readable findings. */
 export function offSpec(text, name) {
   const found = [];
   for (const rule of text.matchAll(RULE)) {
     const line = text.slice(0, rule.index + rule[1].length).split('\n').length;
-    const g2 = G2_SCOPE.test(rule[1]);
-    const body = g2 ? rule[2].replace(/box-shadow\s*:[^;]*/g, '') : rule[2];
-    for (const finding of offSpecDeclarations(body, name + ':' + line, {radii:!g2})) found.push(finding);
+    const overlay = isOverlayRule(rule[1]);
+    for (const finding of offSpecDeclarations(rule[2], name + ':' + line, {radii:!overlay, blackShadows:overlay})) found.push(finding);
   }
   return found;
 }
 
-/** The same check for declarations only. `name` already says where they are. */
-export function offSpecDeclarations(text, name, {radii:checkRadii = true} = {}) {
+/** The same check for declarations only. `name` already says where they are. `blackShadows`: black is allowed in a shadow. */
+export function offSpecDeclarations(text, name, {radii:checkRadii = true, blackShadows = false} = {}) {
   const found = [];
   const line = at => text.slice(0, at).split('\n').length - 1;
+  const shadows = blackShadows ? [...text.matchAll(SHADOW)].map(match => [match.index, match.index + match[0].length]) : [];
+  const blackInShadow = (at, rgb) => isBlack(rgb) && shadows.some(([from, to]) => at >= from && at < to);
   const allowed = new Set(Object.values(PALETTE).map(value => value.toUpperCase()));
   for (const match of text.matchAll(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g)) {
-    if (!allowed.has(match[0].toUpperCase())) found.push(`${name}+${line(match.index)} colour ${match[0]}`);
+    const digits = match[1].length <= 4 ? [...match[1]].map(char => char + char).join('') : match[1];
+    if (!allowed.has(match[0].toUpperCase()) && !blackInShadow(match.index, triple('#' + digits))) found.push(`${name}+${line(match.index)} colour ${match[0]}`);
   }
   const triples = new Set(Object.values(TRIPLES).map(value => value.join(',')));
   for (const match of text.matchAll(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/g)) {
-    if (!triples.has(match.slice(1, 4).join(','))) found.push(`${name}+${line(match.index)} colour ${match[0]})`);
+    if (!triples.has(match.slice(1, 4).join(',')) && !blackInShadow(match.index, match.slice(1, 4).map(Number))) found.push(`${name}+${line(match.index)} colour ${match[0]})`);
   }
   for (const match of checkRadii ? text.matchAll(/border(?:-[a-z]+){0,2}-radius\s*:\s*([^;}"'`]+)/g) : []) {
     for (const part of match[1].trim().split(/\s+/)) {
