@@ -1666,6 +1666,7 @@ const projectProgress = {
 };
 
 // SPEC G3 on 「我的家」: homes nobody signed in for are kept on this device for seven days after their last activity.
+const claimAsked = new Set();
 function deviceNote() {
   const {count, daysLeft} = unclaimedHomes();
   return count > 0 && el('small', {class:'muted device-note'},
@@ -6461,9 +6462,13 @@ function render(focus = true) {
   // Opening a home: another home than before, a reload, or going into a home from 「我的家」 (the same one included).
   // A redraw caused by another tab is not the user opening anything.
   if (!syncing && (lastProjectId !== projectId || (lastPage === 'homes' && page !== 'homes'))) openedHome(projectId);
-  lastPage = page;
   // SPEC G3: a sign-in (存下來／升級／交給團隊 set draft.signedIn) makes the homes on this device the user's own.
-  if (project.isNew && draft.signedIn && !project.claimed) claimHomes();
+  // Asked once per home in this tab: the store decides what is still valid, and an expired home stays unclaimed.
+  if (!syncing && project.isNew && draft.signedIn && !project.claimed && !claimAsked.has(projectId)) {
+    claimAsked.add(projectId);
+    claimHomes();
+  }
+  lastPage = page;
   lastProjectId = projectId;
   updateNavigation(page);
   const layout = pages[page](projects.has(id));
