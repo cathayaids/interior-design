@@ -189,7 +189,14 @@ export function apply(state, cmd, room = null) {
   if (['remove', 'swap', 'resize'].includes(cmd.op)) st.curatedItems = st.curatedItems.filter((c) => c.slotId !== t);
   switch (cmd.op) {
     case 'move': st.positions[t] = { x: round(cmd.x), z: round(cmd.z) }; break;
-    case 'rotate': { const a = normAngle(cmd.ry); if (a > 1e-6) st.rotations[t] = a; else delete st.rotations[t]; break; }
+    case 'rotate': {
+      // `ry` is where the piece should face. A catalogue product already stands at its own angle and the layout adds
+      // the stored turn to that, so only the difference is kept (none: the piece is back at its own angle).
+      const own = (st.curatedItems ?? []).find((row) => row.slotId === t)?.placement?.rotationDegrees ?? 0;
+      const a = normAngle(cmd.ry - own * Math.PI / 180);
+      if (a > 1e-6) st.rotations[t] = a; else delete st.rotations[t];
+      break;
+    }
     case 'remove':
       if (t.startsWith('own:')) st.own = st.own.filter((o) => `own:${o.id}` !== t);
       else if (t.startsWith('added:')) st.added = st.added.filter((a) => `added:${a.id}` !== t);

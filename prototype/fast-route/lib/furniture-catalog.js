@@ -20,9 +20,21 @@ export function isCatalogProduct(product) {
  * editor's collision test (replacementVerdict), which works on turned outlines.
  * `sx`/`sz` are the footprint for the nearest quarter turn, as the room layout expects; the angle is in rotationDegrees.
  */
+/** The angle a product of this slot stands at when nothing says otherwise: the chair faces the sofa, the rest lie along the wall. */
+const defaultAngle = slotId => (slotId === 'chair' ? 270 : 90);
+/**
+ * The angle (whole degrees, 0–359) a product takes over from the piece it replaces, as that piece stands in the room
+ * layout. A product keeps its own angle. An illustrative piece is drawn facing the way a product does at its default
+ * angle, so the turn the homeowner gave it is added to that.
+ */
+export function replacementAngle(slotId, piece) {
+  const turned = Math.round((piece?.turn ?? 0) * 180 / Math.PI);
+  return (((piece?.curated ? turned : defaultAngle(slotId) + turned) % 360) + 360) % 360;
+}
+
 export function catalogPlacement(product, slotId, anchor, otherPieces, request) {
   if (!anchor || !isCatalogProduct(product) || product.category !== furnitureCategories[slotId]) return null;
-  const rotationDegrees = anchor.rotationDegrees ?? (slotId === 'chair' ? 270 : 90);
+  const rotationDegrees = anchor.rotationDegrees ?? defaultAngle(slotId);
   const turn = rotationDegrees * Math.PI / 180;
   const { width, depth, height } = product.dimensionsMm;
   const sideways = quarter(turn) % 2 === 1;
