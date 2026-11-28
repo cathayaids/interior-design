@@ -6725,6 +6725,9 @@ function render(focus = true) {
   if (route !== 'edit' || !editScene?.container.isConnected && editScene?.api) disposeEditScene();
   const params = new URLSearchParams(query);
   const id = params.get('project');
+  // A stay on H1 ends as soon as the address means another page or another home, before anything can return early
+  // (an address whose draft is not found included). A redraw of the same H1 keeps it.
+  if (signupVisit && (route !== 'signup' || (id ?? projectId) !== signupVisit.project)) signupVisit = null;
   if (id && !projects.has(id)) {
     updateNavigation('draft-recovery');
     const retry = () => inBackground(async () => {

@@ -4303,25 +4303,56 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     assert.deepEqual(tabErrors, []);
     await profile.close();
+    // Another transaction holds the store, so the claim waits behind it until window.__hold is cleared.
+    const holdStore = tab => tab.evaluate(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open('interior-design.drafts');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction(['projects', 'meta'], 'readwrite'), store = tx.objectStore('meta');
+        window.__hold = true;
+        const spin = () => { if (window.__hold) store.get('hold').onsuccess = spin; };
+        spin();
+        tx.oncomplete = () => db.close();
+        resolve();
+      };
+    }));
+    // An old bookmark of a home that is not on this device, opened in the same tab while the sign-in of another
+    // home is still being stored: address, page and the ways to recover stay with the bookmark.
+    {
+      const {profile, tab, tabErrors, m, on, home} = await freshProfile();
+      await on.button('試玩進階').click();
+      await on.title('先建立帳號');
+      await tab.evaluate(() => window.draftStore.idle());
+      await holdStore(tab);
+      await on.button('用 LINE 繼續').click();
+      await m.getByText('正在把這台裝置的作品帶進帳號…', {exact:true}).waitFor();
+      const missing = 'p-old-bookmark';
+      await tab.evaluate(target => { location.hash = target; }, '#project?project=' + missing);
+      await on.title('找不到這個草稿');
+      await tab.evaluate(() => { window.__hold = false; });
+      await tab.waitForFunction(id => window.draftStore.read(id).then(project => project?.claimed === true), home);
+      await tab.evaluate(() => window.draftStore.idle());
+      await tab.waitForTimeout(300);
+      const stays = async when => {
+        assert.equal(new URL(tab.url()).hash, '#project?project=' + missing, when + '網址留在舊書籤');
+        await on.title('找不到這個草稿');
+        assert.equal(await m.locator('.paid-step').count(), 0, when + '沒有被帶到另一個家的結帳');
+      };
+      await stays('登入存好後，');
+      await on.button('重試載入草稿').click();
+      await tab.evaluate(() => window.draftStore.idle());
+      await stays('重試載入後，');
+      assert.match(new URL(await on.link('查看我的家').evaluate(node => node.href)).hash, /^#homes\b/);
+      assert.deepEqual(tabErrors, []);
+      await profile.close();
+    }
     // Cancelling while the sign-in is still being stored: the person stays where cancel took them.
     {
       const {profile, tab, tabErrors, m, on, home} = await freshProfile();
       await on.button('試玩進階').click();
       await on.title('先建立帳號');
       await tab.evaluate(() => window.draftStore.idle());
-      // Another transaction holds the store, so the claim waits behind it.
-      await tab.evaluate(() => new Promise((resolve, reject) => {
-        const open = indexedDB.open('interior-design.drafts');
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const db = open.result, tx = db.transaction(['projects', 'meta'], 'readwrite'), store = tx.objectStore('meta');
-          window.__hold = true;
-          const spin = () => { if (window.__hold) store.get('hold').onsuccess = spin; };
-          spin();
-          tx.oncomplete = () => db.close();
-          resolve();
-        };
-      }));
+      await holdStore(tab);
       await on.button('用 LINE 繼續').click();
       await m.getByText('正在把這台裝置的作品帶進帳號…', {exact:true}).waitFor();
       await m.getByRole('link', {name:'取消，回到設計'}).click();
