@@ -2809,3 +2809,18 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 }
 #screen .catalog-product {min-height:var(--action-height);border-radius:var(--action-radius);font-weight:700}
 #screen .catalog-product[aria-pressed="true"] {background:var(--ink);border-color:var(--ink);color:#fff}
+/* The specification lines of a selected product keep the contrast of its name. */
+#screen .catalog-product[aria-pressed="true"] small {color:inherit}
+
+/* QA of #57 on a phone. */
+@media (max-width:720px) {
+  /* The zoom buttons sit above the plan instead of on its dimension line, and a shorter stage leaves room below it
+     for one whole product card (name, size, price and the reason it does not fit). */
+  .edit-stage {grid-template-rows:auto 320px}
+  .edit-stage-3d .edit-3d,.edit-stage>.arrangement-stage,.edit-stage>.edit-photo-layer {height:320px}
+  .edit-stage>.arrangement-stage {padding-top:74px}
+  /* The 「檢核對象」 label stays clear of the plan's top dimension. */
+  .plan-stage.scoped-review-plan {padding-top:68px}
+}
+/* A card scrolled into view stops below the sticky jump row, not under it. */
+.focus-room-edit .option-card,.edit-panel .option-card {scroll-margin-top:68px}
