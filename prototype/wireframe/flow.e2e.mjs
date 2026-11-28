@@ -3276,6 +3276,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await keeper.goto(base + '#homes');
     await settled(keeper);
     assert.equal((await stored(keeper, idKept)).activeAt, sixDays, 'looking at the list is not opening a home');
+    // Starting a new home from the list does not open the one shown before.
+    await keeper.locator('main a.dash-new-btn').click();
+    await keeper.locator('#entry-title').waitFor();
+    await settled(keeper);
+    assert.equal((await stored(keeper, idKept)).activeAt, sixDays, '「＋ 新的家」 must not renew the previous home');
+    await keeper.goto(base + '#homes');
+    await settled(keeper);
     await keeper.locator('main a[href*="project=' + idKept + '"]').first().click();
     await keeper.waitForFunction(id => location.hash.includes('project=' + id) && !location.hash.startsWith('#homes'), idKept);
     await settled(keeper);
@@ -3398,8 +3405,137 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await legacy.reload();   // with the store back, a retry imports it once
     await legacy.reload();
     assert.equal((await storedAll(legacy)).filter(record => record.id.startsWith('demo-77')).length, 1);
-    void olderEdit;
     await old.close();
+
+    /* -- storage full with three versions of one id: stored C, older A (v1) and B (v2). Each opens and downloads;
+          the address of a waiting snapshot leads to the project it becomes, by retry and by reload. -- */
+    for (const path of ['retry', 'reload']) {
+      const three = await fresh();
+      const tab = await three.newPage();
+      // The transaction store refuses while the session flag is set (checked when a page opens the database).
+      await tab.addInitScript(() => {
+        const open = IDBFactory.prototype.open;
+        IDBFactory.prototype.open = function (...args) {
+          if (sessionStorage.getItem('store-down')) throw new DOMException('full', 'QuotaExceededError');
+          return open.apply(this, args);
+        };
+      });
+      await tab.goto(base);
+      const made = await start(tab, '正式庫的 C');
+      await rawStore(tab, {put:{...await stored(tab, made), id:'demo-90', name:'三個版本的家', draft:{...(await stored(tab, made)).draft, idea:'正式庫的 C'}}});
+      const sources = await tab.evaluate(() => {
+        sessionStorage.setItem('store-down', '1');
+        localStorage.setItem('interior-design.projects.v1', JSON.stringify({v:1, count:90, projects:[{id:'demo-90', name:'三個版本的家', page:'idea', draft:{idea:'舊清單的 A'}}]}));
+        localStorage.setItem('interior-design.project.v2:demo-90', JSON.stringify({v:2, id:'demo-90', name:'三個版本的家', rev:3, draft:{idea:'單案儲存的 B'}}));
+        return [localStorage.getItem('interior-design.projects.v1'), localStorage.getItem('interior-design.project.v2:demo-90')];
+      });
+      await tab.goto(base + '#homes');
+      await tab.reload();   // cold start with the store down: C cannot be read, A and B cannot be imported
+      await tab.locator('.move-failed').waitFor();
+      const waitingLinks = async () => [...new Set(await tab.locator('main a[href*="project=demo-90~s"]').evaluateAll(nodes => nodes.map(node => new URLSearchParams(node.getAttribute('href').split('?')[1]).get('project'))))];
+      const waitingIds = await waitingLinks();
+      assert.equal(waitingIds.length, 2, path + ': both older snapshots are listed on their own (' + waitingIds + ')');
+      assert.equal(await tab.locator('.move-failed').getByRole('button', {name:/^下載/}).count(), 2, path + ': and both can be downloaded');
+      const ideas = {};
+      for (const id of waitingIds) {
+        await tab.goto(base + '#idea?project=' + id);
+        assert.equal(await tab.locator('.draft-recovery').count(), 0, path + ': a waiting snapshot opens');
+        ideas[id] = await tab.evaluate(() => window.draftStore && document.querySelector('main')?.textContent.includes('單案儲存的 B'));
+      }
+      const idOfB = waitingIds.find(id => ideas[id]) ?? waitingIds[0];
+      await tab.goto(base + '#idea?project=' + idOfB);
+      // Writing works again while this tab sits on B's waiting address.
+      await tab.evaluate(() => sessionStorage.removeItem('store-down'));
+      if (path === 'retry') await tab.locator('.move-failed').getByRole('button', {name:'再匯入一次', exact:true}).click();
+      else await tab.reload();
+      await tab.waitForFunction(() => !document.querySelector('.move-failed') && window.draftStore, null, {timeout:15000});
+      await settled(tab);
+      assert.equal(await tab.locator('.draft-recovery').count(), 0, path + ': the page must not lose the draft it was showing');
+      const landed = projectOf(tab);
+      const all = await storedAll(tab);
+      assert.deepEqual(all.filter(record => record.id.startsWith('demo-90')).map(record => record.draft.idea).sort(), ['正式庫的 C', '單案儲存的 B', '舊清單的 A'].sort(), path + ': one of each');
+      assert.ok(all.some(record => record.id === landed), path + ': the address is now a stored project (' + landed + ')');
+      assert.equal(all.find(record => record.id === 'demo-90').draft.idea, '正式庫的 C', path + ': the stored project keeps its id');
+      await tab.reload();   // replay and import again: nothing doubles
+      assert.equal((await storedAll(tab)).filter(record => record.id.startsWith('demo-90')).length, 3, path + ': a second pass adds nothing');
+      assert.deepEqual(await tab.evaluate(() => [localStorage.getItem('interior-design.projects.v1'), localStorage.getItem('interior-design.project.v2:demo-90')]), sources,
+        path + ': the older sources are unchanged, character for character');
+      await three.close();
+    }
+
+    /* -- the address of a version that waited in a pending record ('<project>~w<operation id>'): after its operation
+          is committed it leads to the project, from the "cannot find this draft" page by retry and by a cold reload -- */
+    const waitingCtx = await fresh();
+    const lostPage = await waitingCtx.newPage();
+    await lostPage.addInitScript(() => {
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (...args) {
+        if (sessionStorage.getItem('store-down')) throw new DOMException('full', 'QuotaExceededError');
+        return open.apply(this, args);
+      };
+    });
+    await lostPage.goto(base);
+    const idCommitted = await start(lostPage, '待存後已經正式存好的家');
+    await settled(lostPage);
+    const committedOp = await lostPage.evaluate(id => new Promise((resolve, reject) => {
+      const open = indexedDB.open('interior-design.drafts', 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const all = open.result.transaction(['ops'], 'readonly').objectStore('ops').getAll();
+        all.onsuccess = () => { open.result.close(); resolve(all.result.find(op => op.projectId === id).opId); };
+      };
+    }), idCommitted);
+    const waitingAddress = base + '#idea?project=' + idCommitted + '~w' + committedOp;
+    // (a) cold reload on the old address: straight to the project
+    await lostPage.goto(base + '#homes');
+    await lostPage.goto(waitingAddress);
+    await lostPage.reload();
+    await lostPage.waitForFunction(id => new URLSearchParams(location.hash.split('?')[1]).get('project') === id, idCommitted);
+    assert.equal(await lostPage.locator('.draft-recovery').count(), 0, 'a cold reload on the waiting address opens the project');
+    // (b) the store is down when the page opens: "cannot find"; it comes back; 「重試載入草稿」 opens the same project
+    await lostPage.evaluate(() => sessionStorage.setItem('store-down', '1'));
+    await lostPage.goto(base + '#homes');
+    await lostPage.goto(waitingAddress);
+    await lostPage.reload();
+    await lostPage.locator('.draft-recovery').waitFor();
+    await lostPage.evaluate(() => sessionStorage.removeItem('store-down'));
+    await lostPage.getByRole('button', {name:'重試載入草稿', exact:true}).click();
+    await lostPage.waitForFunction(() => !document.querySelector('.draft-recovery'));
+    assert.equal(projectOf(lostPage), idCommitted, 'the address is the project the operation was committed to');
+    assert.equal(new URL(lostPage.url()).hash.split('?')[0], '#idea', 'on the page that was asked for');
+    assert.equal((await stored(lostPage, idCommitted)).draft.idea, '待存後已經正式存好的家');
+    assert.equal(await lostPage.evaluate(() => Boolean(document.activeElement?.closest('.draft-recovery'))), false, 'focus is not left on the removed notice');
+    await waitingCtx.close();
+
+    /* -- another tab of an older build writes a dated draft: eight days old stays out, a day-six opening renews -- */
+    const dated = await fresh();
+    const watcher = await dated.newPage(), writer = await dated.newPage();
+    await watcher.goto(base + '#homes');
+    await writer.goto(base + '#homes');
+    await settled(watcher);
+    const dayMs = 86400000;
+    await writer.evaluate(day => {
+      localStorage.setItem('interior-design.opened.v1:demo-80', String(Date.now() - 8 * day));
+      localStorage.setItem('interior-design.project.v2:demo-80', JSON.stringify({v:2, id:'demo-80', name:'八天前開過的舊稿', rev:1, draft:{idea:'八天前'}}));
+      localStorage.setItem('interior-design.opened.v1:demo-81', String(Date.now() - 6 * day));
+      localStorage.setItem('interior-design.project.v2:demo-81', JSON.stringify({v:2, id:'demo-81', name:'六天前開過的舊稿', rev:1, draft:{idea:'六天前'}}));
+    }, dayMs);
+    await watcher.waitForFunction(() => document.querySelector('main a[href*="project=demo-81"]'), null, {timeout:15000});
+    for (const round of ['event', 'reload']) {
+      if (round === 'reload') await watcher.reload();
+      await settled(watcher);
+      assert.equal(await stored(watcher, 'demo-80'), null, round + ': a draft last opened eight days ago is not imported');
+      assert.equal(await watcher.locator('main a[href*="project=demo-80"]').count(), 0, round + ': and not listed');
+      const six = (await stored(watcher, 'demo-81')).activeAt;
+      assert.ok(Math.abs(Date.now() - 6 * dayMs - six) < 120000, round + ': the six-day-old draft keeps its own last activity, a scan does not renew it');
+    }
+    await watcher.goto(base + '#idea?project=demo-80');
+    await watcher.locator('.draft-recovery').waitFor();
+    // The older build really opens demo-81 now: only its time key changes.
+    await watcher.goto(base + '#homes');
+    await writer.evaluate(() => localStorage.setItem('interior-design.opened.v1:demo-81', String(Date.now() - 1000)));
+    await watcher.waitForFunction(async () => (Date.now() - ((await window.draftStore.read('demo-81'))?.activeAt ?? 0)) < 600000, null, {timeout:15000});
+    await dated.close();
   });
 
   await step('沒有程式錯誤', async () => {
