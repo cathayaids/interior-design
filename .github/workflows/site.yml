@@ -2,15 +2,19 @@ name: site
 
 # CI/CD for the 快速找風格 prototype.
 #   test       every pull request and every push to main: unit tests, build, end-to-end (desktop + phone)
-#   automerge  pull requests from claude/* branches of this repository merge themselves once `test` passes
-#              (add the `hold` label to keep one open); other pull requests are merged by a person
+#   automerge  pull requests from claude/* branches of this repository merge themselves once `test` and `server`
+#              pass AND a person with write access has approved the exact commit that was tested (AD-008). Approving
+#              starts the workflow again (pull_request_review), so no re-run is needed. A new push needs a new approval;
+#              any "changes requested" or the `hold` label keeps it open. Other pull requests are merged by a person.
 #   deploy     Vercel's Git integration builds main (production) and every pull request (preview); see vercel.json
 on:
   pull_request:
-    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "catalog/**", "package*.json", "vercel.json", ".github/workflows/site.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "catalog/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
   push:
     branches: [main]
-    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "catalog/**", "package*.json", "vercel.json", ".github/workflows/site.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "catalog/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
+  pull_request_review:
+    types: [submitted]
   workflow_dispatch:
 
 permissions:
@@ -18,6 +22,10 @@ permissions:
 
 jobs:
   test:
+    # A review only matters for an approved claude/* pull request (automerge below); skip the tests for other reviews.
+    if: >-
+      github.event_name != 'pull_request_review' ||
+      (github.event.review.state == 'approved' && startsWith(github.event.pull_request.head.ref, 'claude/'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,21 +39,53 @@ jobs:
       - name: Build site
         run: sh scripts/build-site.sh
       - name: End-to-end (desktop + phone)
+        env:
+          SPACE_CURATION_ENABLED: "1"
         run: |
           npm install --no-save playwright@1.49.1
           npx playwright install --with-deps chromium
-          python3 -m http.server 5173 --bind 127.0.0.1 --directory dist &
-          sleep 1
+          node scripts/seed-demo-catalog.mjs
+          SPACE_CURATION_ENABLED=1 PORT=5173 node scripts/dev-server.mjs &
+          until curl -fsS -o /dev/null http://127.0.0.1:5173/; do sleep 1; done
           node prototype/fast-route/e2e/flow.e2e.mjs http://127.0.0.1:5173/fast-route/
           node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/
 
-  automerge:
-    # Only branches in this repository named claude/* (never forks), and only after the tests above pass.
-    needs: test
+  server:
+    # Backend integration tests against a throwaway Postgres 17 (same image as docker-compose.yml).
     if: >-
-      github.event_name == 'pull_request' &&
+      github.event_name != 'pull_request_review' ||
+      (github.event.review.state == 'approved' && startsWith(github.event.pull_request.head.ref, 'claude/'))
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: interior
+          POSTGRES_PASSWORD: interior-local-only
+          POSTGRES_DB: interior_dev
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U interior -d interior_dev" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Server tests (migrations, room SQL); fails if they were skipped for lack of a database (piped output is TAP, so match either summary)
+        run: |
+          npm run -s test:server 2>&1 | tee server-tests.log
+          grep -Eq '^(ℹ|#) pass [1-9]' server-tests.log && grep -Eq '^(ℹ|#) fail 0$' server-tests.log
+
+  automerge:
+    # Only branches in this repository named claude/* (never forks), only after both test jobs pass, and only with a
+    # person's approval of the tested commit (checked in the first step).
+    needs: [test, server]
+    if: >-
+      (github.event_name == 'pull_request' ||
+       (github.event_name == 'pull_request_review' && github.event.review.state == 'approved')) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.head_ref, 'claude/') &&
+      startsWith(github.event.pull_request.head.ref, 'claude/') &&
       !contains(github.event.pull_request.labels.*.name, 'hold')
     runs-on: ubuntu-latest
     permissions:
@@ -57,7 +97,31 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       SHA: ${{ github.event.pull_request.head.sha }}
     steps:
+      - name: Require a person's approval of the tested commit
+        id: approval
+        run: |
+          # Each reviewer's latest decisive review counts (approve, request changes, dismissed). It must be an approval of
+          # this exact commit, by a person (not a bot, not the pull request's author) with write access to the repository.
+          author=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json author --jq .author.login)
+          latest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" | jq -s --arg author "$author" '
+            add // [] | map(select(.user.type == "User" and .user.login != $author
+              and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")))
+            | group_by(.user.login) | map(max_by(.submitted_at))')
+          if [ "$(jq 'any(.[]; .state == "CHANGES_REQUESTED")' <<<"$latest")" = true ]; then
+            echo "Changes were requested: not merging." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for login in $(jq -r --arg sha "$SHA" '.[] | select(.state == "APPROVED" and .commit_id == $sha) | .user.login' <<<"$latest"); do
+            permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq .permission 2>/dev/null || true)
+            case "$permission" in admin|maintain|write)
+              echo "Approved by $login ($permission) at ${SHA:0:7}."
+              echo "approved=true" >> "$GITHUB_OUTPUT"
+              exit 0;;
+            esac
+          done
+          echo "Tests passed; waiting for a person with write access to approve ${SHA:0:7}. Approving merges it." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Mark ready and merge the commit that was tested
+        if: steps.approval.outputs.approved == 'true'
         run: |
           # The job condition above only sees the labels the pull request had when this run started.
           # Read them again here, so a "hold" label added right after opening still stops the merge.

@@ -1,0 +1,1480 @@
+openapi: 3.1.0
+info:
+  title: interior-design API
+  version: 1.0.0-draft
+  summary: Contract shared by the page, the Vercel functions and the tests (AD-046).
+  description: |
+    Design draft (2026-11-26, dev-backend). Explained in AD-046-api-contract.md.
+    - Routes are flat `/api/<name>` (scripts/dev-server.mjs and Vercel both map one file per name); ids go in the query or body.
+    - Endpoints marked `x-status: existing` run today and keep their legacy error shape `{ "error": "<code>" }` until the page
+      moves to the v1 shape. Endpoints marked `x-status: planned` are not implemented yet (backend-design.md §3, §8).
+    - Planned API functions send `X-Api-Version: 1` on every documented response. Existing functions add it during
+      migration. Static catalog files are versioned by URL.
+    - Scene attributes are properties on named schemas such as FurniturePlacement and CatalogFurnitureVariant.
+      Catalog asset references, planned room snapshots and finish selections are typed here. USD composition,
+      room layout alternatives and browser asset-loading policy are separate from the HTTP write contract.
+    - Only successful catalogue responses (200 or 304) are cacheable. All other responses specify `Cache-Control: no-store`.
+    - Until replaced by health, existing GET /api/ai-status returns 200 with { live: boolean }; other methods return
+      405 with { error: failed }. Both send no-store. The standalone route is outside the 12-function target.
+    - Requests that write or call a model must be same-origin: the `Origin` header is required and its host must equal `Host`.
+  license:
+    name: Proprietary (project internal)
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: http://127.0.0.1:5181
+    description: local preview (scripts/dev-server.mjs)
+  - url: https://{deployment}
+    description: Vercel preview or production
+    variables:
+      deployment:
+        default: example.vercel.app
+tags:
+  - name: health
+    description: Whether the deployment and its dependencies are up
+  - name: catalog
+    description: The furniture and materials catalogue (AD-045); public and cacheable
+  - name: projects
+    description: Projects, their rooms and sharing (backend-design §3)
+  - name: home
+    description: HomeModel versions of a project (backend-design §8)
+  - name: rooms
+    description: Version-checked edits of one room and its history
+  - name: ai
+    description: Model-backed features and the AI log
+security: []
+
+paths:
+  /api/health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      x-status: planned
+      summary: Liveness and dependency checks (no secrets, no provider names); replaces /api/ai-status
+      description: |
+        `checks.ai.live` is what /api/ai-status answered (the page's chooseProvider reads it here), so the deployment stays
+        at 12 functions with /api/cron-purge (Vercel Hobby allows 12 per deployment, AD-048 §2.1).
+        The database being down answers 503; anything else that fails answers 200 with `status: degraded`.
+      responses:
+        '200':
+          description: Up. `checks` reports each dependency; a failing optional dependency does not make this 503.
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503':
+          description: The database is required and unreachable.
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  /api/cron-purge:
+    get:
+      tags: [health]
+      operationId: cronPurge
+      x-status: planned
+      summary: Daily clean-up of AI sentences past their retention (Vercel Cron, AD-048 §5.3)
+      security:
+        - cronSecret: []
+      responses:
+        '200':
+          description: 'Purged; also logs one {"event":"purge"} line'
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [purged, oldestSentenceDays]
+                properties:
+                  purged: { type: integer, minimum: 0 }
+                  oldestSentenceDays: { type: [integer, 'null'] }
+        '401': { $ref: '#/components/responses/Error' }
+        '405': { $ref: '#/components/responses/Error' }
+
+  /api/catalog:
+    get:
+      tags: [catalog]
+      operationId: getCatalog
+      x-status: planned
+      summary: The catalogue release, one item, or a filtered list of items
+      description: |
+        One function (keeps the function count down):
+        - no `id` and no filter → the current release (`CatalogRelease`), with the URL of the whole catalogue file
+          (`/catalog/<version>.json`, static and immutable; the page normally loads that file, not this list);
+        - `id=` → one item or finish (`CatalogEntry`), including discontinued ones (old projects must still render them);
+        - any filter → a page of active items (`CatalogPage`), cursor-paginated.
+        Responses are public and cacheable; the ETag is the catalogue version plus the query.
+        Load the project's pinned release for existing layouts. Typed variants provide dimensions, shared
+        asset references and curated finish options. Resolve the asset and referenced finishes in that release.
+      parameters:
+        - { name: id, in: query, schema: { type: string, maxLength: 80 }, description: 'item or finish id, e.g. lib:rockChair, wall/灰綠' }
+        - { name: version, in: query, schema: { type: string, pattern: '^[0-9a-f]{12}$' }, description: 'an older release (default: current)' }
+        - { name: category, in: query, schema: { type: string, maxLength: 32 } }
+        - { name: room, in: query, schema: { $ref: '#/components/schemas/Space' } }
+        - { name: style, in: query, schema: { type: string, maxLength: 16 }, description: 'style id (style:JP) or legacy name (無印日式)' }
+        - { name: tag, in: query, schema: { type: array, items: { type: string, maxLength: 16 }, maxItems: 6 }, style: form, explode: true }
+        - { name: q, in: query, schema: { type: string, maxLength: 40 }, description: 'free text on name and tags' }
+        - { name: maxW, in: query, schema: { type: integer, minimum: 1, maximum: 2000 }, description: 'cm' }
+        - { name: maxD, in: query, schema: { type: integer, minimum: 1, maximum: 2000 }, description: 'cm' }
+        - { name: maxH, in: query, schema: { type: integer, minimum: 1, maximum: 600 }, description: 'cm' }
+        - { name: priceTier, in: query, schema: { type: integer, minimum: 1, maximum: 3 } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/PublicCatalogCache' }
+            X-Catalog-Version: { $ref: '#/components/headers/CatalogVersion' }
+            ETag: { $ref: '#/components/headers/CatalogETag' }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/CatalogRelease' }
+                  - { $ref: '#/components/schemas/CatalogEntry' }
+                  - { $ref: '#/components/schemas/CatalogPage' }
+        '304':
+          description: Not modified (If-None-Match)
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/PublicCatalogCache' }
+            X-Catalog-Version: { $ref: '#/components/headers/CatalogVersion' }
+            ETag: { $ref: '#/components/headers/CatalogETag' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /catalog/{version}.json:
+    get:
+      tags: [catalog]
+      operationId: getCatalogDocument
+      x-status: planned
+      summary: Download an immutable catalog release with its item, asset and finish definitions
+      description: Published static file; does not require a separate API function.
+      parameters:
+        - name: version
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[0-9a-f]{12}$' }
+      responses:
+        '200':
+          description: The catalog document for this version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CatalogDocument' }
+        '404':
+          description: Catalog release not found
+
+  /api/projects:
+    post:
+      tags: [projects, home]
+      operationId: postProject
+      x-status: planned
+      summary: Create or import a project, or save / confirm its HomeModel
+      description: |
+        `action` picks the operation (backend-design §3.4 and §8.3; the action moved from the query into the body so the
+        body schema can be checked):
+        - `create` (default when omitted) — anyone, rate-limited per IP; idempotent on `importId`;
+        - `home-draft` / `home-confirm` — owner only.
+      security:
+        - {}
+        - ownerKey: []
+      parameters:
+        - { name: id, in: query, schema: { $ref: '#/components/schemas/ProjectId' }, description: 'required for home-draft and home-confirm' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { $ref: '#/components/schemas/ProjectCreate' }
+                - { $ref: '#/components/schemas/HomeDraftRequest' }
+                - { $ref: '#/components/schemas/HomeConfirmRequest' }
+              discriminator:
+                propertyName: action
+                mapping:
+                  create: '#/components/schemas/ProjectCreate'
+                  home-draft: '#/components/schemas/HomeDraftRequest'
+                  home-confirm: '#/components/schemas/HomeConfirmRequest'
+      responses:
+        '201':
+          description: Created (create) or a new HomeModel version (home-draft, home-confirm)
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+            X-Catalog-Version: { $ref: '#/components/headers/CatalogVersion' }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/ProjectCreated' }
+                  - { $ref: '#/components/schemas/HomeVersionCreated' }
+        '200':
+          description: Same importId and the same ownerKey again (create is idempotent)
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+            X-Catalog-Version: { $ref: '#/components/headers/CatalogVersion' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectCreated' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    get:
+      tags: [projects, home]
+      operationId: getProject
+      x-status: planned
+      summary: Read a project with all its rooms, or one HomeModel version (`home=`)
+      security:
+        - ownerKey: []
+        - shareToken: []
+      parameters:
+        - { name: id, in: query, required: true, schema: { $ref: '#/components/schemas/ProjectId' } }
+        - { name: home, in: query, schema: { type: string, pattern: '^(draft|confirmed|[1-9][0-9]{0,5})$' }, description: 'return a HomeModel version instead of the project' }
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+            X-Catalog-Version: { $ref: '#/components/headers/CatalogVersion' }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/ProjectView' }
+                  - { $ref: '#/components/schemas/HomeVersionView' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [projects]
+      operationId: patchProject
+      x-status: planned
+      summary: Rename, or replace the non-layout draft fields (meta)
+      security:
+        - ownerKey: []
+      parameters:
+        - { name: id, in: query, required: true, schema: { $ref: '#/components/schemas/ProjectId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [baseMetaVersion]
+              properties:
+                baseMetaVersion: { type: integer, minimum: 1 }
+                name: { $ref: '#/components/schemas/ProjectName' }
+                meta: { $ref: '#/components/schemas/ProjectMeta' }
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [metaVersion]
+                properties:
+                  metaVersion: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [projects]
+      operationId: deleteProject
+      x-status: planned
+      summary: Delete a project, its rooms, events, sketches, HomeModel versions and AI sentences
+      security:
+        - ownerKey: []
+      parameters:
+        - { name: id, in: query, required: true, schema: { $ref: '#/components/schemas/ProjectId' } }
+      responses:
+        '204':
+          description: Deleted
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /api/project-share:
+    post:
+      tags: [projects]
+      operationId: createShare
+      x-status: planned
+      summary: Create (or replace) the read-only share token
+      security:
+        - ownerKey: []
+      parameters:
+        - { name: id, in: query, required: true, schema: { $ref: '#/components/schemas/ProjectId' } }
+      responses:
+        '201':
+          description: The token is returned once; only its hash is stored.
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shareToken]
+                properties:
+                  shareToken: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [projects]
+      operationId: revokeShare
+      x-status: planned
+      summary: Revoke the share token
+      security:
+        - ownerKey: []
+      parameters:
+        - { name: id, in: query, required: true, schema: { $ref: '#/components/schemas/ProjectId' } }
+      responses:
+        '204':
+          description: Revoked
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /api/room-edit:
+    post:
+      tags: [rooms]
+      operationId: editRoom
+      x-status: planned
+      summary: Apply commands, undo, redo, or resize a room (version-checked)
+      description: |
+        Generate and persist operationId before the first submission. After authorization, look up the receipt
+        scoped to the owner, project and room, before checking baseVersion. A matching operationId and validated
+        payload returns the original 200 receipt, even if the room has since changed. A reused ID with a
+        different payload returns 409 operation_id_reused. A new operation with a stale baseVersion returns
+        409 version_conflict with currentVersion. Room changes, the history event and the receipt commit
+        atomically. Receipts have no independent expiry and are deleted with the project.
+        The catalog placement commands apply to RoomState v2. The server resolves items, variants,
+        assets and finishes in the pinned release, verifies option membership, and checks fit against
+        catalog dimensions. A finish-only change preserves the model and geometry.
+      security:
+        - ownerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { $ref: '#/components/schemas/ApplyRequest' }
+                - { $ref: '#/components/schemas/UndoRedoRequest' }
+                - { $ref: '#/components/schemas/ResizeRequest' }
+              discriminator:
+                propertyName: action
+                mapping:
+                  apply: '#/components/schemas/ApplyRequest'
+                  undo: '#/components/schemas/UndoRedoRequest'
+                  redo: '#/components/schemas/UndoRedoRequest'
+                  resize: '#/components/schemas/ResizeRequest'
+      responses:
+        '200':
+          description: The committed receipt for this operation; replay returns the same version, state and eventId.
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+            X-Catalog-Version: { $ref: '#/components/headers/CatalogVersion' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EditResult' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/room-history:
+    get:
+      tags: [rooms]
+      operationId: getRoomHistory
+      x-status: planned
+      summary: The edit history of one room, newest first
+      security:
+        - ownerKey: []
+      parameters:
+        - { name: id, in: query, required: true, schema: { $ref: '#/components/schemas/ProjectId' } }
+        - { name: room, in: query, required: true, schema: { $ref: '#/components/schemas/RoomKey' } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/HistoryEntry' }
+                  nextCursor: { type: [string, 'null'] }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /api/room-propose:
+    post:
+      tags: [ai]
+      operationId: proposeRoomEdits
+      x-status: planned
+      summary: AI proposal for a stored room (the server builds the room brief; replaces calling /api/edit-room from the page)
+      description: |
+        Apply the selected commands with POST /api/room-edit, action apply, and the
+        proposal's baseVersion. If the room changed while the proposal was pending,
+        /api/room-edit returns 409.
+      security:
+        - ownerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [projectId, room, text]
+              properties:
+                projectId: { $ref: '#/components/schemas/ProjectId' }
+                room: { $ref: '#/components/schemas/RoomKey' }
+                text: { type: string, minLength: 1, maxLength: 500 }
+                mode: { type: string, enum: [hybrid, live], default: hybrid }
+                fast: { type: boolean, default: false }
+      responses:
+        '200':
+          description: A proposal to preview; nothing is saved until room-edit apply
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+            X-Catalog-Version: { $ref: '#/components/headers/CatalogVersion' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Proposal' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/edit-room:
+    post:
+      tags: [ai]
+      operationId: editRoomWithModel
+      x-status: existing
+      summary: One sentence → edit commands from the model (today's endpoint; the page sends the room brief)
+      description: |
+        Kept until the page moves to /api/room-propose, then becomes the internal module server/edit-model.js.
+        Same-origin only. Paid providers need the per-minute (12 per instance), per-IP hour and daily (Taiwan day) quotas.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditRoomRequest' }
+      responses:
+        '200':
+          description: Commands (normalised by the page with normalizeModelPlan, then validated)
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/LegacyApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EditRoomResponse' }
+        '400': { $ref: '#/components/responses/LegacyError' }
+        '403': { $ref: '#/components/responses/LegacyError' }
+        '405': { $ref: '#/components/responses/LegacyError' }
+        '413': { $ref: '#/components/responses/LegacyError' }
+        '429':
+          description: Legacy rate limit; top-level limit identifies the source. No Retry-After today.
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/LegacyApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, limit]
+                properties:
+                  error: { const: busy }
+                  limit: { type: string, enum: [minute, hour, day, provider] }
+                  requestId: { type: string, description: 'present only when limit is provider (the model service answered 429)' }
+        '502': { $ref: '#/components/responses/LegacyError' }
+        '503': { $ref: '#/components/responses/LegacyError' }
+        '504': { $ref: '#/components/responses/LegacyError' }
+
+  /api/edit-log:
+    post:
+      tags: [ai]
+      operationId: reportEditOutcome
+      x-status: existing
+      summary: How one 「用說的改」 sentence ended (the AI log); never blocks editing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditReport' }
+      responses:
+        '204':
+          description: Stored
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/LegacyApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+        '400': { $ref: '#/components/responses/LegacyError' }
+        '403': { $ref: '#/components/responses/LegacyError' }
+        '405': { $ref: '#/components/responses/LegacyError' }
+        '413': { $ref: '#/components/responses/LegacyError' }
+        '429': { $ref: '#/components/responses/LegacyBusy' }
+        '503': { $ref: '#/components/responses/LegacyError' }
+
+  /api/design-proposal:
+    post:
+      tags: [ai]
+      operationId: proposeDesign
+      x-status: existing
+      summary: Living-room design choices (palette, floor, desk) from the homeowner's idea
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idea, w, d, h, window, hasSofa]
+              properties:
+                idea: { type: string, minLength: 1, maxLength: 800 }
+                w: { type: number }
+                d: { type: number }
+                h: { type: number }
+                window: { type: string, enum: ['', 落地窗, 半窗, 無窗, 開放通道] }
+                hasSofa: { type: boolean }
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/LegacyApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposal]
+                properties:
+                  proposal:
+                    type: object
+                    required: [palette, floor, desk]
+                    properties:
+                      palette: { type: string }
+                      floor: { type: string }
+                      desk: { type: string }
+        '400': { $ref: '#/components/responses/LegacyError' }
+        '403': { $ref: '#/components/responses/LegacyError' }
+        '405':
+          description: 'Legacy method error `{ "error": "method" }`'
+          headers:
+            Allow: { required: true, schema: { const: POST } }
+            X-Api-Version: { $ref: '#/components/headers/LegacyApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegacyError' }
+        '429': { $ref: '#/components/responses/LegacyBusy' }
+        '502': { $ref: '#/components/responses/LegacyError' }
+        '503': { $ref: '#/components/responses/LegacyError' }
+        '504': { $ref: '#/components/responses/LegacyError' }
+
+  /api/read-plan:
+    post:
+      tags: [ai]
+      operationId: readPlan
+      x-status: existing
+      summary: Read rooms from a floor-plan image or PDF (or describe a room photo); the file is not stored
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [media, data]
+              properties:
+                media: { type: string, enum: [image/jpeg, image/png, image/webp, application/pdf] }
+                data: { type: string, contentEncoding: base64 }
+                allowPhoto: { type: boolean }
+      responses:
+        '200':
+          description: 'Rooms read from a plan, a photo description, or `{ "error": "notplan" }`'
+          headers:
+            X-Api-Version: { $ref: '#/components/headers/LegacyApiVersion' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [rooms]
+                    properties:
+                      rooms: { type: array, items: { type: object } }
+                  - type: object
+                    required: [photo]
+                    properties:
+                      photo: { type: object }
+                  - type: object
+                    required: [error]
+                    properties:
+                      error: { const: notplan }
+        '400': { $ref: '#/components/responses/LegacyError' }
+        '403': { $ref: '#/components/responses/LegacyError' }
+        '405': { $ref: '#/components/responses/LegacyError' }
+        '413': { $ref: '#/components/responses/LegacyError' }
+        '429': { $ref: '#/components/responses/LegacyBusy' }
+        '500': { $ref: '#/components/responses/LegacyError' }
+        '502': { $ref: '#/components/responses/LegacyError' }
+        '503': { $ref: '#/components/responses/LegacyError' }
+
+components:
+  securitySchemes:
+    ownerKey:
+      type: http
+      scheme: bearer
+      description: The project's 43-character owner key (base64url of 32 random bytes); only its sha256 is stored. A wrong key answers 404.
+    cronSecret:
+      type: http
+      scheme: bearer
+      description: CRON_SECRET, sent by Vercel Cron; compared with timingSafeEqual.
+    shareToken:
+      type: apiKey
+      in: query
+      name: t
+      description: Read-only share token (GET only).
+
+  headers:
+    ApiVersion:
+      required: true
+      schema: { type: string, const: '1' }
+    LegacyApiVersion:
+      description: Absent in the current handler; added during the response-header migration.
+      schema: { type: string, const: '1' }
+    CatalogVersion:
+      required: true
+      schema: { type: string, pattern: '^[0-9a-f]{12}$' }
+    NoStore:
+      required: true
+      schema: { type: string, const: no-store }
+    PublicCatalogCache:
+      required: true
+      schema: { type: string, const: 'public, max-age=60, stale-while-revalidate=600' }
+    CatalogETag:
+      required: true
+      schema: { type: string }
+    RetryAfter:
+      required: true
+      schema: { type: integer, minimum: 1 }
+      description: Seconds until a retry may succeed
+
+  parameters:
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, maxLength: 200 }
+      description: Opaque cursor from the previous page's nextCursor
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+
+  responses:
+    Error:
+      description: v1 error
+      headers:
+        X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+        Cache-Control: { $ref: '#/components/headers/NoStore' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Too many requests
+      headers:
+        X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+        Cache-Control: { $ref: '#/components/headers/NoStore' }
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    required: [limit]
+                    properties:
+                      code: { const: busy }
+    Conflict:
+      description: Version conflict or another operation-specific conflict
+      headers:
+        X-Api-Version: { $ref: '#/components/headers/ApiVersion' }
+        Cache-Control: { $ref: '#/components/headers/NoStore' }
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code: { enum: [version_conflict, operation_id_reused, nothing_to_undo, nothing_to_redo, already_imported] }
+    LegacyError:
+      description: 'Legacy error of an existing endpoint `{ "error": "<code>" }` (kept until the page switches)'
+      headers:
+        X-Api-Version: { $ref: '#/components/headers/LegacyApiVersion' }
+        Cache-Control: { $ref: '#/components/headers/NoStore' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LegacyError' }
+    LegacyBusy:
+      description: Legacy rate limit; no Retry-After or limit today.
+      headers:
+        X-Api-Version: { $ref: '#/components/headers/LegacyApiVersion' }
+        Cache-Control: { $ref: '#/components/headers/NoStore' }
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error: { const: busy }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              enum: [invalid_request, unauthorized, forbidden, not_found, version_conflict, operation_id_reused, nothing_to_undo, nothing_to_redo,
+                     already_imported, too_large, no_valid_commands, invalid_home, busy, ai_unavailable, ai_failed, ai_timeout, internal]
+            message: { type: string, description: 'Traditional Chinese, safe to show to the homeowner, no internals' }
+            limit: { type: string, enum: [minute, hour, day, provider, ip-create, project-write, catalog-read] }
+            reason: { type: string, enum: [nokey, off, unavailable, credits, unreachable], description: 'for ai_unavailable (the page''s FALLBACK_REASONS keys)' }
+        currentVersion: { type: [integer, 'null'], minimum: 1, description: 'version_conflict: the version now on the server; null only when a HomeModel has no version yet' }
+        results:
+          type: array
+          description: 'no_valid_commands: each command''s verdict'
+          items: { $ref: '#/components/schemas/CommandResult' }
+        issues:
+          type: array
+          description: 'invalid_home: checkHome errors'
+          items: { $ref: '#/components/schemas/HomeIssue' }
+      if:
+        properties:
+          error:
+            properties:
+              code: { const: version_conflict }
+      then:
+        required: [currentVersion]
+    LegacyError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [failed, busy, nokey, off, unavailable, timeout, badformat, credits, unreachable, toobig, notplan, method, origin, input]
+        limit: { type: string, enum: [minute, hour, day, provider] }
+
+    Health:
+      type: object
+      required: [status, build, apiVersion, catalogVersion, checks]
+      properties:
+        status: { type: string, enum: [ok, degraded, down] }
+        build: { type: string, description: 'git short hash of the deployment' }
+        apiVersion: { const: '1' }
+        catalogVersion: { type: string }
+        checks:
+          type: object
+          properties:
+            database: { $ref: '#/components/schemas/Check' }
+            quota: { $ref: '#/components/schemas/Check' }
+            ai:
+              allOf:
+                - { $ref: '#/components/schemas/Check' }
+                - type: object
+                  required: [live]
+                  properties:
+                    live: { type: boolean, description: 'a model is switched on (was GET /api/ai-status)' }
+            retention:
+              allOf:
+                - { $ref: '#/components/schemas/Check' }
+                - type: object
+                  properties:
+                    oldestSentenceDays: { type: [integer, 'null'], description: 'age of the oldest AI sentence still stored; ok is false above 31 (AD-048 §5.2). Never the sentence itself' }
+    Check:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        ms: { type: integer }
+
+    Space:
+      type: string
+      enum: [客廳, 臥室, 餐廳, 廚房, 衛浴, 書房]
+    ProjectId:
+      type: string
+      pattern: '^p_[A-Za-z0-9_-]{22}$'
+    ProjectName:
+      type: string
+      minLength: 1
+      maxLength: 60
+    RoomKey:
+      type: string
+      pattern: '^[a-z0-9-]{1,16}$'
+    ProjectMeta:
+      type: object
+      description: Non-layout draft fields (style picks, page, intake answers); at most 256 KB; data URLs are removed.
+      maxProperties: 200
+    RoomGeometry:
+      type: object
+      description: roomLayout() inputs (backend-design §2.1); w / d / h in metres within layout.js LIMITS
+      required: [w, d, h]
+      properties:
+        w: { type: number, minimum: 2, maximum: 60 }
+        d: { type: number, minimum: 2, maximum: 60 }
+        h: { type: number, minimum: 2, maximum: 6 }
+        windowType: { type: [string, 'null'], enum: [落地窗, 半窗, 無窗, 開放通道, null] }
+        openKitchen: { type: boolean }
+        deskByWindow: { type: boolean }
+        proposalDesk: { type: [string, 'null'] }
+    RoomState:
+      description: One JSONB document per room. V2 writes require a reader and database migration that support v2.
+      oneOf:
+        - $ref: '#/components/schemas/RoomStateV1'
+        - $ref: '#/components/schemas/RoomStateV2'
+    RoomStateV1:
+      type: object
+      description: edit-commands.js RoomState (v1); normalised by normalizeRoomState on every write. At most 64 KB without sketches.
+      required: [v]
+      properties:
+        v: { const: 1 }
+        positions:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/RoomPosition'
+        rotations: { type: object, additionalProperties: { type: number } }
+        removed: { type: array, items: { type: string } }
+        variants: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+        materials: { type: object, additionalProperties: { type: string }, description: 'catalogue finish ids, scoped legacy ids or color/#rrggbb (AD-045 §5)' }
+        added: { type: array, items: { type: object } }
+        own: { type: array, items: { type: object } }
+        style: { type: [object, 'null'] }
+        locked: { type: array, items: { type: string } }
+        hidden: { type: array, items: { type: string } }
+        sizes: { type: object }
+        nextId: { type: integer, minimum: 1 }
+    RoomPosition:
+      type: object
+      required: [x, z]
+      properties:
+        x: { type: number, description: 'Room-local X coordinate in metres' }
+        z: { type: number, description: 'Room-local Z coordinate in metres' }
+    RoomStateV2:
+      type: object
+      additionalProperties: false
+      description: Planned catalog-backed snapshot. Instance IDs must be unique within the room. Maximum serialized size is 64 KiB.
+      required: [v, placements]
+      properties:
+        v: { type: integer, const: 2 }
+        placements:
+          type: array
+          items: { $ref: '#/components/schemas/FurniturePlacement' }
+        surfaceFinishes:
+          type: object
+          description: 'Room finish IDs keyed by surface, e.g. floor, ceiling or wall:w1.'
+          additionalProperties: { $ref: '#/components/schemas/CatalogRef' }
+    CatalogRef:
+      type: string
+      minLength: 1
+      maxLength: 80
+    FurnitureInstanceId:
+      type: string
+      pattern: '^[A-Za-z0-9][A-Za-z0-9:_-]{0,79}$'
+      description: Stable identifier of one placed copy in a room.
+    FurnitureSelection:
+      type: object
+      additionalProperties: false
+      required: [itemId, variantIndex]
+      properties:
+        itemId: { $ref: '#/components/schemas/CatalogRef' }
+        variantIndex: { type: integer, minimum: 0, description: 'Stable index within the item; use 0 for a single variant.' }
+        finishOptionId:
+          $ref: '#/components/schemas/CatalogRef'
+          description: Omit to use the variant default or the original asset materials.
+    FurniturePlacement:
+      type: object
+      additionalProperties: false
+      required: [instanceId, selection, position, rotationY]
+      properties:
+        instanceId: { $ref: '#/components/schemas/FurnitureInstanceId' }
+        selection: { $ref: '#/components/schemas/FurnitureSelection' }
+        position:
+          $ref: '#/components/schemas/RoomPosition'
+          unevaluatedProperties: false
+        rotationY: { type: number, description: 'Room-local radians about Y; zero faces local +Z.' }
+        locked: { type: boolean, default: false }
+        hidden: { type: boolean, default: false }
+    EditCommand:
+      oneOf:
+        - $ref: '#/components/schemas/MoveCommand'
+        - $ref: '#/components/schemas/AddCatalogFurnitureCommand'
+        - $ref: '#/components/schemas/SetFurnitureFinishCommand'
+        - $ref: '#/components/schemas/ReplaceCatalogFurnitureCommand'
+        - $ref: '#/components/schemas/OtherEditCommand'
+    MoveCommand:
+      type: object
+      required: [op, target, x, z]
+      properties:
+        op: { type: string, const: move }
+        target: { type: string, minLength: 1 }
+        x: { type: number, description: 'Absolute room-local X coordinate in metres' }
+        z: { type: number, description: 'Absolute room-local Z coordinate in metres' }
+    AddCatalogFurnitureCommand:
+      type: object
+      additionalProperties: false
+      required: [op, placement]
+      properties:
+        op: { type: string, const: addCatalogFurniture }
+        placement: { $ref: '#/components/schemas/FurniturePlacement' }
+    SetFurnitureFinishCommand:
+      type: object
+      additionalProperties: false
+      required: [op, target, finishOptionId]
+      properties:
+        op: { type: string, const: setFurnitureFinish }
+        target: { $ref: '#/components/schemas/FurnitureInstanceId' }
+        finishOptionId:
+          description: An allowed option for the current variant, or null to reset to the default.
+          oneOf:
+            - $ref: '#/components/schemas/CatalogRef'
+            - type: 'null'
+    ReplaceCatalogFurnitureCommand:
+      type: object
+      additionalProperties: false
+      description: Keep the instance ID and position and orientation. Check placement against the new dimensions.
+      required: [op, target, selection]
+      properties:
+        op: { type: string, const: replaceCatalogFurniture }
+        target: { $ref: '#/components/schemas/FurnitureInstanceId' }
+        selection: { $ref: '#/components/schemas/FurnitureSelection' }
+    OtherEditCommand:
+      type: object
+      description: Non-move operations retain their draft shape pending per-operation definitions.
+      required: [op]
+      properties:
+        op: { type: string, enum: [rotate, remove, restore, add, own, swap, material, style, lock, resize, reset, hide] }
+        target: { type: string }
+      additionalProperties: true
+    LegacyEditCommand:
+      type: object
+      description: Legacy model output from api/edit-room.js. A move can use relative offsets or a place word.
+      required: [op]
+      properties:
+        op: { type: string, enum: [move, rotate, remove, restore, add, own, swap, material, style, lock, resize, reset, hide] }
+        target: { type: string }
+      additionalProperties: true
+    CommandResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        label: { type: string }
+        reason: { type: string }
+        warnings: { type: array, items: { type: string } }
+        clamped: { type: [object, 'null'] }
+
+    ProjectCreate:
+      type: object
+      additionalProperties: false
+      required: [ownerKey, name, rooms]
+      properties:
+        action: { const: create }
+        ownerKey: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+        importId: { type: string, format: uuid }
+        catalogVersion:
+          type: string
+          pattern: '^[0-9a-f]{12}$'
+          description: Published catalog release. Required when any room uses RoomState v2.
+        name: { $ref: '#/components/schemas/ProjectName' }
+        meta: { $ref: '#/components/schemas/ProjectMeta' }
+        rooms:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            required: [key, space, geometry, state]
+            properties:
+              key: { $ref: '#/components/schemas/RoomKey' }
+              space: { $ref: '#/components/schemas/Space' }
+              name: { type: string, maxLength: 16 }
+              geometry: { $ref: '#/components/schemas/RoomGeometry' }
+              state: { $ref: '#/components/schemas/RoomState' }
+              sketches: { type: object, additionalProperties: { type: string, maxLength: 204800 } }
+        home: { $ref: '#/components/schemas/HomeModel' }
+        clientBuild: { type: string, maxLength: 40 }
+      if:
+        properties:
+          rooms:
+            contains:
+              type: object
+              required: [state]
+              properties:
+                state:
+                  type: object
+                  required: [v]
+                  properties:
+                    v: { const: 2 }
+      then:
+        properties:
+          catalogVersion: { type: string }
+        required: [catalogVersion]
+    ProjectCreated:
+      type: object
+      required: [project, rooms]
+      properties:
+        project:
+          type: object
+          required: [id, name, metaVersion, catalogVersion]
+          properties:
+            id: { $ref: '#/components/schemas/ProjectId' }
+            name: { type: string }
+            metaVersion: { type: integer }
+            catalogVersion: { type: string }
+            homeVersion: { type: [integer, 'null'] }
+        rooms:
+          type: array
+          items:
+            type: object
+            required: [key, version]
+            properties:
+              key: { $ref: '#/components/schemas/RoomKey' }
+              version: { type: integer }
+        dropped:
+          type: array
+          description: 'catalogue entries the server could not resolve (normally empty, AD-045 §6)'
+          items: { type: object, properties: { room: { type: string }, id: { type: string } } }
+    ProjectView:
+      type: object
+      required: [project, rooms]
+      properties:
+        project:
+          type: object
+          required: [id, name, meta, metaVersion, catalogVersion, readOnly]
+          properties:
+            id: { $ref: '#/components/schemas/ProjectId' }
+            name: { type: string }
+            meta: { $ref: '#/components/schemas/ProjectMeta' }
+            metaVersion: { type: integer }
+            catalogVersion: { type: string }
+            homeVersion: { type: [integer, 'null'] }
+            homeDraftVersion: { type: [integer, 'null'] }
+            readOnly: { type: boolean }
+        rooms:
+          type: array
+          items:
+            type: object
+            required: [key, space, geometry, state, version, updatedAt]
+            properties:
+              key: { $ref: '#/components/schemas/RoomKey' }
+              space: { $ref: '#/components/schemas/Space' }
+              name: { type: [string, 'null'] }
+              geometry: { $ref: '#/components/schemas/RoomGeometry' }
+              frame: { $ref: '#/components/schemas/RoomFrame' }
+              homeRoomId: { type: [string, 'null'] }
+              state: { $ref: '#/components/schemas/RoomState' }
+              version: { type: integer }
+              updatedAt: { type: string, format: date-time }
+        undo: { type: [object, 'null'], properties: { eventId: { type: integer }, label: { type: string } } }
+        redo: { type: [object, 'null'], properties: { eventId: { type: integer }, label: { type: string } } }
+    RoomFrame:
+      type: [object, 'null']
+      description: roomGeometry() frame of a HomeModel room; null = legacy rectangle
+      properties:
+        origin: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }
+        rotation: { type: number }
+        mirror: { type: boolean }
+        w: { type: number }
+        d: { type: number }
+
+    HomeModel:
+      type: object
+      description: HomeModel v1 (import-design.md §1.2); at most 512 KB; must pass checkHome() with no errors to be saved
+      required: [schema, units, storeys, rooms, walls, openings]
+      properties:
+        schema: { const: homemodel/1 }
+        units: { const: m }
+        north: { type: [number, 'null'] }
+        storeys: { type: array, items: { type: object } }
+        rooms: { type: array, items: { type: object }, maxItems: 60 }
+        walls: { type: array, items: { type: object } }
+        openings: { type: array, items: { type: object } }
+        columns: { type: array, items: { type: object } }
+        beams: { type: array, items: { type: object } }
+        scale: { type: object }
+        status: { type: string, enum: [draft, confirmed] }
+        edits: { type: array, items: { type: object } }
+        source: { type: object }
+        warnings: { type: array, items: { type: object } }
+    HomeIssue:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: 'H1–H8 or schema' }
+        target: { type: [string, 'null'] }
+        message: { type: string }
+    HomeDraftRequest:
+      type: object
+      additionalProperties: false
+      required: [action, baseVersion, model]
+      properties:
+        action: { const: home-draft }
+        baseVersion: { type: [integer, 'null'], description: 'the latest HomeModel version the page started from; null for the first' }
+        model: { $ref: '#/components/schemas/HomeModel' }
+    HomeConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [action, draftVersion]
+      properties:
+        action: { const: home-confirm }
+        draftVersion: { type: integer, minimum: 1 }
+    HomeVersionCreated:
+      type: object
+      required: [version, status]
+      properties:
+        version: { type: integer }
+        status: { type: string, enum: [draft, confirmed] }
+        warnings: { type: array, items: { $ref: '#/components/schemas/HomeIssue' } }
+        rooms:
+          type: array
+          description: 'home-confirm: every editor room rebuilt from the new version'
+          items:
+            type: object
+            required: [key, version, replaced]
+            properties:
+              key: { $ref: '#/components/schemas/RoomKey' }
+              version: { type: integer }
+              replaced: { type: array, items: { type: string }, description: 'pieces pushed or no longer fitting' }
+    HomeVersionView:
+      type: object
+      required: [version, status, model]
+      properties:
+        version: { type: integer }
+        status: { type: string, enum: [draft, confirmed] }
+        model: { $ref: '#/components/schemas/HomeModel' }
+
+    RoomOperationId:
+      type: string
+      format: uuid
+      description: Stable client-generated ID for one queued room mutation.
+    ApplyRequest:
+      type: object
+      additionalProperties: false
+      required: [projectId, room, action, operationId, baseVersion, commands]
+      properties:
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        room: { $ref: '#/components/schemas/RoomKey' }
+        action: { const: apply }
+        operationId: { $ref: '#/components/schemas/RoomOperationId' }
+        baseVersion: { type: integer, minimum: 1 }
+        source: { type: string, enum: [owner, ai], default: owner }
+        proposalId: { type: string, format: uuid }
+        commands: { type: array, minItems: 1, maxItems: 20, items: { $ref: '#/components/schemas/EditCommand' } }
+    UndoRedoRequest:
+      type: object
+      additionalProperties: false
+      required: [projectId, room, action, operationId, baseVersion]
+      properties:
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        room: { $ref: '#/components/schemas/RoomKey' }
+        action: { type: string, enum: [undo, redo] }
+        operationId: { $ref: '#/components/schemas/RoomOperationId' }
+        baseVersion: { type: integer, minimum: 1 }
+    ResizeRequest:
+      type: object
+      additionalProperties: false
+      required: [projectId, room, action, operationId, baseVersion, geometry]
+      properties:
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        room: { $ref: '#/components/schemas/RoomKey' }
+        action: { const: resize }
+        operationId: { $ref: '#/components/schemas/RoomOperationId' }
+        baseVersion: { type: integer, minimum: 1 }
+        geometry: { $ref: '#/components/schemas/RoomGeometry' }
+    EditResult:
+      type: object
+      required: [operationId, version, state, eventId]
+      properties:
+        operationId: { $ref: '#/components/schemas/RoomOperationId' }
+        version: { type: integer }
+        state: { $ref: '#/components/schemas/RoomState' }
+        eventId: { type: integer }
+        label: { type: string }
+        results: { type: array, items: { $ref: '#/components/schemas/CommandResult' } }
+        geometry: { $ref: '#/components/schemas/RoomGeometry' }
+        replaced: { type: array, items: { type: string } }
+    HistoryEntry:
+      type: object
+      required: [eventId, version, kind, actor, label, createdAt]
+      properties:
+        eventId: { type: integer }
+        version: { type: integer }
+        kind: { type: string, enum: [apply, undo, redo, resize, import] }
+        actor: { type: string, enum: [owner, ai, system] }
+        label: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        aiSentence: { type: [string, 'null'], description: 'null after the retention period (30 days)' }
+
+    Proposal:
+      type: object
+      required: [proposalId, baseVersion, explanation, provider, items, unknown, conflicts, fallback]
+      properties:
+        proposalId: { type: string, format: uuid }
+        baseVersion: { type: integer, minimum: 1, description: Room version used to generate the proposal }
+        explanation: { type: string }
+        provider: { type: string, enum: [mock, hybrid, live] }
+        model: { type: [string, 'null'] }
+        items:
+          type: array
+          description: Proposed commands. The client builds candidate rows separately from choices.
+          items:
+            type: object
+            required: [cmd, label, ok]
+            properties:
+              cmd: { $ref: '#/components/schemas/EditCommand' }
+              label: { type: string }
+              via: { type: string, enum: [rule, model, both] }
+              ok: { type: boolean }
+              reason: { type: string }
+              warnings: { type: array, items: { type: string } }
+              pick: { type: boolean }
+        unknown: { type: array, items: { type: object, properties: { text: { type: string }, reason: { type: string } } } }
+        choices:
+          type: array
+          description: Candidate commands for the client to display as candidate rows.
+          items:
+            type: object
+            required: [text, reason, options]
+            properties:
+              text: { type: string }
+              reason: { type: string }
+              options:
+                type: array
+                items:
+                  type: object
+                  required: [label, cmd]
+                  properties:
+                    label: { type: string }
+                    cmd: { $ref: '#/components/schemas/EditCommand' }
+        conflicts: { type: array, items: { type: string } }
+        fallback:
+          type: [string, 'null']
+          description: Server fallback reason. The client sets service-unavailable locally when the request fails.
+          enum: [nokey, off, network, unreachable, timeout, badformat, failed, busy, unavailable, credits, null]
+        fallbackLimit: { type: [string, 'null'], enum: [minute, hour, day, provider, null] }
+
+    EditRoomRequest:
+      type: object
+      required: [text, room]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 500 }
+        room: { type: object, description: 'roomBrief() of edit-ai.js; at most 16 KB' }
+        handled: { type: array, maxItems: 8, items: { type: string, maxLength: 120 } }
+        fast: { type: boolean }
+    EditRoomResponse:
+      type: object
+      required: [commands, explanation, unknown, provider, requestId]
+      properties:
+        commands: { type: array, maxItems: 4, items: { $ref: '#/components/schemas/LegacyEditCommand' } }
+        explanation: { type: string }
+        unknown: { type: array, items: { type: object, properties: { text: { type: string }, reason: { type: string } } } }
+        provider: { type: string, description: 'e.g. openrouter:openai/gpt-6.1-terra' }
+        requestId: { type: string, format: uuid }
+        usage:
+          type: object
+          description: token counts only; never the cost (AD-006)
+          properties:
+            promptTokens: { type: [integer, 'null'] }
+            completionTokens: { type: [integer, 'null'] }
+            reasoningTokens: { type: [integer, 'null'] }
+            cachedTokens: { type: [integer, 'null'] }
+          not: { required: [cost] }
+    EditReport:
+      type: object
+      required: [text, outcome]
+      description: at most 8 KB
+      properties:
+        text: { type: string, maxLength: 500 }
+        mode: { type: string, enum: [hybrid, live, mock] }
+        outcome: { type: string, enum: [ok, partial, unknown, blocked, choice] }
+        reasons: { type: array, maxItems: 12, items: { type: object, properties: { kind: { type: string, enum: [out_of_scope, invalid, mismatch] }, text: { type: string }, reason: { type: string } } } }
+        answeredBy: { type: string, enum: [model, rules] }
+        requestId: { type: [string, 'null'] }
+        fallback: { type: [string, 'null'] }
+        limit: { type: [string, 'null'], enum: [minute, hour, day, provider, null] }
+        counts: { type: object }
+        latencyMs: { type: [integer, 'null'] }
+
+    CatalogRelease:
+      type: object
+      required: [version, releasedAt, url, counts]
+      properties:
+        version: { type: string, pattern: '^[0-9a-f]{12}$' }
+        releasedAt: { type: string, format: date-time }
+        url: { type: string, description: '/catalog/<version>.json, immutable' }
+        counts: { type: object, additionalProperties: { type: integer } }
+    CatalogEntry:
+      type: object
+      description: >
+        An AD-045 item or finish. Catalog-backed items selectable in v2 publish typed variants.
+        Legacy entries may retain their original shape.
+      required: [id, name, status]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        name: { type: string }
+        category: { type: string }
+        size: { type: [object, 'null'], properties: { w: { type: integer }, d: { type: integer }, h: { type: integer } } }
+        rooms: { type: array, items: { $ref: '#/components/schemas/Space' } }
+        wall: { type: string, enum: [none, prefer, require, mounted, ceiling, on-surface] }
+        styles: { type: array, items: { type: string } }
+        tags: { type: array, items: { type: string } }
+        asset: { type: [string, 'null'] }
+        price: { type: [object, 'null'] }
+        status: { type: string, enum: [active, hidden, discontinued] }
+        replacedBy: { type: [string, 'null'] }
+        variants:
+          type: array
+          items: { $ref: '#/components/schemas/CatalogFurnitureVariant' }
+        appearance: { $ref: '#/components/schemas/CatalogMaterialAppearance' }
+    CatalogDocument:
+      type: object
+      required: [version, items, assets, finishes]
+      properties:
+        version: { type: string, pattern: '^[0-9a-f]{12}$' }
+        items: { type: array, items: { $ref: '#/components/schemas/CatalogEntry' } }
+        assets: { type: array, items: { $ref: '#/components/schemas/CatalogAsset' } }
+        finishes: { type: array, items: { $ref: '#/components/schemas/CatalogEntry' } }
+    CatalogAsset:
+      type: object
+      required: [id, kind]
+      properties:
+        id: { $ref: '#/components/schemas/CatalogRef' }
+        kind: { type: string, enum: [model, procedural] }
+        file:
+          type: string
+          format: uri-reference
+          description: GLB asset URI, resolved against the catalog document URL when relative.
+        transform:
+          type: object
+          properties:
+            rotY: { type: number, description: 'Asset import correction in degrees; normalizes front to +Z.' }
+            scale: { type: number, exclusiveMinimum: 0 }
+        licence: { type: string }
+      if:
+        properties:
+          kind: { const: model }
+      then:
+        properties:
+          file: { type: string }
+        required: [file]
+    CatalogFurnitureVariant:
+      type: object
+      description: Resolve by catalog release, item ID and variant index. Asset and finish IDs refer to that release.
+      required: [index, dimensionsM, assetId]
+      properties:
+        index: { type: integer, minimum: 0 }
+        name: { type: string }
+        dimensionsM:
+          type: object
+          additionalProperties: false
+          required: [w, d, h]
+          properties:
+            w: { type: number, exclusiveMinimum: 0 }
+            d: { type: number, exclusiveMinimum: 0 }
+            h: { type: number, exclusiveMinimum: 0 }
+        assetId: { $ref: '#/components/schemas/CatalogRef' }
+        materialSlots:
+          type: object
+          description: 'Stable slot IDs such as upholstery or legs, mapped to model material names.'
+          additionalProperties: { $ref: '#/components/schemas/CatalogMaterialSlot' }
+        finishOptions:
+          type: array
+          items: { $ref: '#/components/schemas/CatalogFinishOption' }
+        defaultFinishOptionId:
+          $ref: '#/components/schemas/CatalogRef'
+          description: Must resolve to a listed option. If absent, the default is the original asset material.
+      dependentRequired:
+        defaultFinishOptionId: [finishOptions]
+        finishOptions: [materialSlots]
+    CatalogMaterialSlot:
+      type: object
+      additionalProperties: false
+      required: [materialNames]
+      properties:
+        materialNames:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+    CatalogFinishOption:
+      type: object
+      additionalProperties: false
+      required: [id, name, slotMaterials]
+      properties:
+        id: { $ref: '#/components/schemas/CatalogRef' }
+        name: { type: string, minLength: 1 }
+        slotMaterials:
+          type: object
+          minProperties: 1
+          description: Declared slot ID to catalog finish ID. Unspecified slots keep their asset material.
+          additionalProperties: { $ref: '#/components/schemas/CatalogRef' }
+    CatalogMaterialAppearance:
+      type: object
+      description: Shared rendering parameters for a finish in the pinned release.
+      properties:
+        baseColor: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        baseColorTexture: { type: string, format: uri-reference }
+        normalTexture: { type: string, format: uri-reference }
+        roughnessTexture: { type: string, format: uri-reference }
+        roughness: { type: number, minimum: 0, maximum: 1 }
+        metalness: { type: number, minimum: 0, maximum: 1 }
+    CatalogPage:
+      type: object
+      required: [version, items, nextCursor]
+      properties:
+        version: { type: string }
+        items: { type: array, items: { $ref: '#/components/schemas/CatalogEntry' } }
+        nextCursor: { type: [string, 'null'] }

@@ -19,7 +19,8 @@ test('individual catalogue models and movable fixtures retain their footprint an
   const placement = { x: 0.85, z: -0.55, sx: 0.7, sz: 0.63, height: 0.81, rotationDegrees: 270 };
   const chair = roomLayout({ ...size, curatedItems: [{ slotId: 'chair', productId: 'mock-chair-06',
     placement, individual: true }], dragPositions: { chair: { x: 0.04, z: 0.87 } } }).layout.chair;
-  assert.deepEqual(chair, { ...placement, x: 0.04, z: 0.87, productId: 'mock-chair-06', curated: true });
+  assert.deepEqual(chair, { ...placement, x: 0.04, z: 0.87, turn: 270 * Math.PI / 180,
+    productId: 'mock-chair-06', curated: true });
   const dining = roomLayout({ ...size, space: '餐廳', dragPositions: { 'fixture:0': { x: 0.22, z: 0.75 } } });
   assert.equal(movableObjects(dining.layout).get('fixture:0').label, '餐桌');
   assert.equal(dining.layout.anchor, dining.layout.fixtures[0]);

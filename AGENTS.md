@@ -7,7 +7,7 @@
 | 要擴充的功能 | 從哪裡開始 |
 | --- | --- |
 | 首頁、專案流程、解鎖、編輯入口 | [`wireframe/oak.js`](prototype/wireframe/oak.js) 管理路由、專案草稿與畫面組裝。版面使用 [`oak.css`](prototype/wireframe/oak.css) 的共用元件與響應式規則。 |
-| 文字／語音需求、風格、平面圖匯入 | [`fast-route/lib/`](prototype/fast-route/lib/) 的 `intake.js`、`voice.js`、`taste.js`、`plan.js`、`plan-client.js`。伺服端平面圖辨識在 [`api/read-plan.js`](api/read-plan.js)，憑證留在服務端。 |
+| 文字／語音需求、風格、平面圖匯入 | [`fast-route/lib/`](prototype/fast-route/lib/) 的 `intake.js`、`voice.js`、`taste.js`、`plan.js`、`plan-client.js`。`feel.js` 算「我聽到的」標籤、看圖投票的風格百分比和「更像哪一個？」的選項。伺服端平面圖辨識在 [`api/read-plan.js`](api/read-plan.js)，憑證留在服務端。 |
 | 房型、尺寸、門窗、家具與移動限制 | [`layout.js`](prototype/fast-route/lib/layout.js) 的 `roomSize`、`roomLayout`、`movableRoomFurniture`、`furnitureBounds`。新增房型或家具時，先在這裡定義幾何與移動規則。 |
 | 環繞、走進去、光影與 3D 操作 | [`room3d.js`](prototype/fast-route/lib/room3d.js) 負責場景、相機與互動，房間幾何由 `layout.js` 提供。照片、場景素材選擇與前後對照集中在 [`room-scenes.js`](prototype/wireframe/room-scenes.js)。 |
 | 平面圖、施工圖、估價、法規 | [`drawings.js`](prototype/fast-route/lib/drawings.js) 從共用幾何產圖。`estimate.js` 提供估價公式，Wireframe 的 `projectCostItems` 與 `estimate` 組裝專案報價。`rules.js` 放可獨立驗證的規則。 |
@@ -19,6 +19,12 @@
 - 編輯、平面、3D、施工圖從同一份房間幾何取值。尺寸在幾何層以公尺傳遞，由畫面或出圖層轉成顯示單位。拖曳與鍵盤共用移動及碰撞規則，成組家具一起移動。
 - 編輯、3D、施工圖摘要與估價明細共用同一組工項和金額。按本案房間、門窗、材質及家具變更計算。單房案只列該空間範圍，示意金額保留標示。
 - 視圖切換沿用同一個頁首和按鈕位置。風格揭曉與首次 3D 準備是各自的專案狀態，重訪既有結果可直接開啟。平面、等角及完整房間預覽按比例容納內容，縮圖取景保留家具和空間主體。
+
+## 視覺規格
+
+- 介面樣式照 A3 視覺規格：七個顏色（`oak.css` 的 `--ink`、`--oak`、`--red`、`--green`、`--linen`、`--paper`、`--card`，可帶透明度）、圓角 24／16／12（`--radius-lg`／`--radius-md`／`--radius-sm`）、字重 600 與 400。按鈕只有主要（`.primary`）和次要（`.secondary`），標籤只有免費、付費、待補（`.pill.green`、`.pill.red`、`.pill.linen`）。
+- 新樣式引用這些變數與類別，不新增色碼或按鈕外觀。`node scripts/apply-visual-spec.mjs --check` 會列出不在規格內的值，單元測試也會擋；`node scripts/apply-visual-spec.mjs` 可以直接改寫。
+- 3D 全螢幕浮層（`.focused-result` 範圍）的膠囊圓角與陰影依規格 G2。照片、3D、圖面和材質色票是產品內容，不受七色限制。
 
 ## 分工與驗證
 

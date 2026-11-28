@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+// Bring the wireframe's styles onto the A3 visual spec (定稿方向：靜謐橡木):
+//   colours   only the seven named values, at any opacity
+//   radii     24 / 16 / 12 (0 stays 0)
+//   weights   600 for emphasis and headings, 400 for body text
+// The rewrite is mechanical and idempotent, so a branch that was cut before the spec landed can run it on its own
+// copy of the files and then merge without hand-resolving every colour.
+//   node scripts/apply-visual-spec.mjs            rewrite prototype/wireframe/oak.css and the inline styles in oak.js
+//   node scripts/apply-visual-spec.mjs --check    exit 1 and list what is off-spec, change nothing
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+export const PALETTE = {ink:'#1F1D1A', oak:'#C9A77C', brick:'#A8482F', moss:'#6F7F68', linen:'#EEEAE3', paper:'#F6F4EF', card:'#FFFFFF'};
+export const RADII = [12, 16, 24];
+export const WEIGHTS = [400, 600];
+
+const triple = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
+const TRIPLES = Object.fromEntries(Object.entries(PALETTE).map(([name, hex]) => [name, triple(hex)]));
+const round2 = value => Math.round(value * 100) / 100;
+
+function hsl([r, g, b]) {
+  const [x, y, z] = [r / 255, g / 255, b / 255], max = Math.max(x, y, z), min = Math.min(x, y, z), l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min, s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  const h = max === x ? (y - z) / d + (y < z ? 6 : 0) : max === y ? (z - x) / d + 2 : (x - y) / d + 4;
+  return [h * 60, s, l];
+}
+
+/** The palette colour and opacity that stands in for an arbitrary colour. `role` is 'text' for a colour property. */
+export function onPalette(rgb, role = 'fill') {
+  const exact = Object.entries(TRIPLES).find(([, value]) => value.every((part, at) => part === rgb[at]));
+  if (exact) return [exact[0], 1];
+  const [h, s, l] = hsl(rgb);
+  const warm = h >= 15 && h <= 65;
+  const neutral = s < 0.12 || (warm && (s < 0.33 || l >= 0.9));
+  if (!neutral) {
+    if (h >= 70 && h < 170) return l >= 0.8 ? ['moss', role === 'text' ? 1 : 0.18] : ['moss', 1];
+    if (h >= 170 && h < 300) return l >= 0.8 ? ['linen', 1] : ['ink', 1];
+    if (warm) return l >= 0.7 ? ['oak', 0.4] : l >= 0.3 ? ['oak', 1] : ['ink', 1];
+    return l >= 0.7 ? ['brick', 0.35] : ['brick', 1];
+  }
+  if (l >= 0.985) return ['card', 1];
+  if (l >= 0.935) return ['paper', 1];
+  if (l >= 0.86) return ['linen', 1];
+  if (l >= 0.74) return role === 'text' ? ['card', 0.8] : ['ink', 0.14];
+  if (l >= 0.5) return ['ink', 0.4];
+  if (l >= 0.3) return ['ink', 0.62];
+  if (l >= 0.17) return ['ink', role === 'text' ? 0.8 : 0.86];
+  return ['ink', 1];
+}
+
+function paint(rgb, alpha, role) {
+  const [name, tint] = onPalette(rgb, role), opacity = round2(alpha * tint);
+  return opacity >= 1 ? PALETTE[name] : `rgba(${TRIPLES[name].join(',')},${String(opacity).replace(/^0\./, '.')})`;
+}
+
+const roleOf = (text, at) => /(?:^|[;{\s"'`])color\s*:[^;{}]*$/.test(text.slice(Math.max(0, at - 80), at)) ? 'text' : 'fill';
+
+function colours(text) {
+  return text
+    .replace(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g, (match, digits, at) => {
+      const full = digits.length <= 4 ? [...digits].map(char => char + char).join('') : digits;
+      const alpha = full.length === 8 ? parseInt(full.slice(6), 16) / 255 : 1;
+      return paint(triple('#' + full), alpha, roleOf(text, at));
+    })
+    .replace(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*(?:[,/]\s*([\d.]+%?)\s*)?\)/g, (match, r, g, b, a, at) => {
+      const alpha = a === undefined ? 1 : a.endsWith('%') ? parseFloat(a) / 100 : parseFloat(a);
+      return paint([r, g, b].map(Number), alpha, roleOf(text, at));
+    });
+}
+
+const radius = px => px <= 2 ? 0 : px <= 13 ? 12 : px <= 19 ? 16 : 24;
+function radii(text) {
+  return text.replace(/(border(?:-[a-z]+){0,2}-radius\s*:\s*)([^;}"'`]+)/g, (match, head, value) => {
+    const parts = value.trim().split(/\s+(?![^(]*\))/).map(part => {
+      if (part === '/' || part === '!important' || part === 'inherit') return part;
+      if (/^0(?:px)?$/.test(part)) return '0';
+      const px = /^([\d.]+)px$/.exec(part);
+      if (px) { const next = radius(Number(px[1])); return next ? next + 'px' : '0'; }
+      if (/^var\(--radius-(?:lg|md|sm)\)$/.test(part)) return part;
+      if (/var\(--action-radius\)/.test(part)) return '16px';
+      // Circles, pills and computed radii: 24px rounds anything up to 48px tall completely.
+      return '24px';
+    });
+    return head + parts.join(' ');
+  });
+}
+
+function weights(text) {
+  return text.replace(/(font-weight\s*:\s*)(\d{3}|bold|normal)\b/g, (match, head, value) =>
+    head + (value === 'bold' || Number(value) >= 550 ? '600' : '400'))
+    .replace(/(\bfont\s*:\s*)(\d{3})(\s)/g, (match, head, value, tail) => head + (Number(value) >= 550 ? '600' : '400') + tail);
+}
+
+/** Declarations only (an inline style, or the body of one rule). */
+export const applyDeclarations = (text, {keepRadii = false} = {}) => weights(keepRadii ? colours(text) : radii(colours(text)));
+
+// The full-screen 3D overlays follow table G2 of the spec (capsules whose radius is half their height, a black
+// shadow). Rules scoped to .focused-result keep their radii, and their shadows are not checked.
+const G2_SCOPE = /\.focused-result\b/;
+const RULE = /([^{}]*)\{([^{}]*)\}/g;
+
+/** A whole stylesheet, rule by rule. */
+export const applySpec = text => text.replace(RULE, (match, selector, body) =>
+  selector + '{' + applyDeclarations(body, {keepRadii:G2_SCOPE.test(selector)}) + '}');
+
+/** Everything in a stylesheet that the spec does not allow, as readable findings. */
+export function offSpec(text, name) {
+  const found = [];
+  for (const rule of text.matchAll(RULE)) {
+    const line = text.slice(0, rule.index + rule[1].length).split('\n').length;
+    const g2 = G2_SCOPE.test(rule[1]);
+    const body = g2 ? rule[2].replace(/box-shadow\s*:[^;]*/g, '') : rule[2];
+    for (const finding of offSpecDeclarations(body, name + ':' + line, {radii:!g2})) found.push(finding);
+  }
+  return found;
+}
+
+/** The same check for declarations only. `name` already says where they are. */
+export function offSpecDeclarations(text, name, {radii:checkRadii = true} = {}) {
+  const found = [];
+  const line = at => text.slice(0, at).split('\n').length - 1;
+  const allowed = new Set(Object.values(PALETTE).map(value => value.toUpperCase()));
+  for (const match of text.matchAll(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g)) {
+    if (!allowed.has(match[0].toUpperCase())) found.push(`${name}+${line(match.index)} colour ${match[0]}`);
+  }
+  const triples = new Set(Object.values(TRIPLES).map(value => value.join(',')));
+  for (const match of text.matchAll(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/g)) {
+    if (!triples.has(match.slice(1, 4).join(','))) found.push(`${name}+${line(match.index)} colour ${match[0]})`);
+  }
+  for (const match of checkRadii ? text.matchAll(/border(?:-[a-z]+){0,2}-radius\s*:\s*([^;}"'`]+)/g) : []) {
+    for (const part of match[1].trim().split(/\s+/)) {
+      if (!['0', '/', '!important', 'inherit', ...RADII.map(value => value + 'px'), 'var(--radius-lg)', 'var(--radius-md)', 'var(--radius-sm)'].includes(part)) found.push(`${name}+${line(match.index)} radius ${part}`);
+    }
+  }
+  for (const match of text.matchAll(/font-weight\s*:\s*(\d{3}|bold|normal)\b/g)) {
+    if (!WEIGHTS.includes(Number(match[1]))) found.push(`${name}+${line(match.index)} weight ${match[1]}`);
+  }
+  return found;
+}
+
+// In oak.js only inline style strings are interface styling. Other colours there describe materials, looks and
+// drawings (the things the product shows), which the spec leaves alone like photos and 3D.
+const STYLE_STRING = /(style\s*:\s*)(['"`])((?:(?!\2)[^\\]|\\.)*)\2/g;
+export const applySpecToScript = text => text.replace(STYLE_STRING, (match, head, quote, body) => head + quote + applyDeclarations(body) + quote);
+export const offSpecInScript = (text, name) => [...text.matchAll(STYLE_STRING)].flatMap(match =>
+  offSpecDeclarations(match[3], name + ':' + text.slice(0, match.index).split('\n').length));
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const root = new URL('../prototype/wireframe/', import.meta.url);
+  const css = new URL('oak.css', root), script = new URL('oak.js', root);
+  if (process.argv.includes('--check')) {
+    const found = [...offSpec(readFileSync(css, 'utf8'), 'oak.css'), ...offSpecInScript(readFileSync(script, 'utf8'), 'oak.js')];
+    console.log(found.length ? found.join('\n') + `\n${found.length} off-spec values` : 'on spec');
+    process.exit(found.length ? 1 : 0);
+  }
+  for (const [file, apply] of [[css, applySpec], [script, applySpecToScript]]) {
+    const before = readFileSync(file, 'utf8'), after = apply(before);
+    if (after !== before) writeFileSync(file, after);
+    console.log(file.pathname.split('/').pop(), after === before ? 'unchanged' : 'rewritten');
+  }
+}

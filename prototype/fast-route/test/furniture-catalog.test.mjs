@@ -30,6 +30,10 @@ test('單品查詢使用 SQLite，分類、擺位與存檔還原皆有驗證', (
   assert.equal(place({ ...product, category: 'sofa' }), null);
   assert.equal(place({ ...product, dimensionsMm: { ...product.dimensionsMm, width: 99000 } }), null);
   assert.equal(roomLayout({ ...size, curatedItems: [row] }).layout.table.sx, row.placement.sx);
+  const rotated = roomLayout({ ...size, curatedItems: [row] }).layout.table;
+  assert.equal(rotated.turn, Math.PI / 2, 'catalog rotation must reach the shared 2D/3D pose');
+  const moved = roomLayout({ ...size, curatedItems: [row], edits: { positions: { table: { x: 0, z: 0 } } } }).layout.table;
+  assert.ok(Math.abs(moved.x) < 0.001 && Math.abs(moved.z) < 0.001, 'plan edits must move the catalog item pivot');
   const saved = { r1: { sizeKey: '[5.6,4.7,2.8]', rows: [{ slotId: 'table', product }] } };
   assert.deepEqual(readCatalogChoices(JSON.parse(JSON.stringify(saved))), saved);
   assert.deepEqual(readCatalogChoices({ r1: { sizeKey: '', rows: [{ slotId: 'bad', product }] } }), {});

@@ -1,0 +1,183 @@
+# Backend API contract (v1)
+
+Status: agreed contract for the AI room-editing backend, 2026-11-25. The design rationale lives in the team's backend design note. The schema is in [`db/migrations/0001_init.sql`](../../db/migrations/0001_init.sql), and the SQL behind the endpoints is in [`server/rooms-sql.js`](../../server/rooms-sql.js).
+
+## Decisions this contract encodes
+
+| Topic | Decision |
+| --- | --- |
+| Hosting | Vercel Functions in `sin1` plus Neon Postgres in `aws-ap-southeast-1`. The region change in `vercel.json` needs the owner's confirmation before it reaches `main`. |
+| Ownership | Projects have no accounts. The browser generates an **owner key**: 32 random bytes in base64url, 43 characters. It is kept in `localStorage` and sent as `Authorization: Bearer <ownerKey>`. The server stores only `sha256(ownerKey)`. |
+| Read-only sharing | A separate share token (`?t=`), which can only read. |
+| Undo | Undo is **project-wide**: it reverts the newest edit in any room. It writes a new version and never rewrites history. |
+| Migration | Only the current state of each local project is uploaded. The local undo history is not migrated, and Fast Route is out of scope. |
+| AI sentences | Kept for 30 days (`AI_SENTENCE_RETENTION_DAYS`), then erased. Cost, token and latency rows are kept. |
+| Original files | Never stored, not even imported plans. Only their SHA-256 is kept. |
+
+## Conventions
+
+- JSON in and out, `content-type: application/json; charset=utf-8`, `cache-control: no-store`.
+- Every function checks `Origin` against `Host`, as `api/edit-room.js` does today.
+- Routes are flat files under `api/`, so `scripts/dev-server.mjs` serves them unchanged. Ids go in the query string or the body.
+- Limits:
+  - request body ≤ 256 KB
+  - ≤ 30 rooms per project
+  - ≤ 20 commands per apply
+  - sentence ≤ 500 characters
+  - RoomState ≤ 64 KB
+  - sketch ≤ 200 KB
+  - HomeModel ≤ 512 KB
+- A wrong owner key answers **404**, the same as a project that does not exist, so ids cannot be probed.
+
+### Errors
+
+```json
+{ "error": { "code": "version_conflict", "message": "這個房間剛在別的分頁改過，請重新整理。" }, "currentVersion": 13 }
+```
+
+`message` is safe to show the homeowner. It never contains internals.
+
+| HTTP | `code` | When |
+| --- | --- | --- |
+| 400 | `invalid_request` | A field is missing or has the wrong type or format. |
+| 401 | `unauthorized` | No `Authorization` header on an owner endpoint. |
+| 403 | `forbidden` | The `Origin` does not match, or a share token tries to write. |
+| 404 | `not_found` | Unknown project or room, or a wrong key. |
+| 409 | `version_conflict` | `baseVersion` is not the current version. `currentVersion` is a hint: re-read before retrying. |
+| 409 | `nothing_to_undo` / `nothing_to_redo` | There is nothing to undo or redo. |
+| 409 | `already_imported` | The same `importId` was used with a different owner key. |
+| 413 | `too_large` | A limit above was exceeded. |
+| 422 | `no_valid_commands` | No command passed validation. `results` lists the reasons. |
+| 422 | `invalid_home` | `checkHome` failed. `problems` lists them. |
+| 429 | `busy` | AI per-minute or daily quota, or the write rate limit. Sent with `Retry-After`. |
+| 503 | `ai_unavailable` | `reason` is one of `nokey`, `off`, `unavailable`, `credits`, `unreachable`. These are the existing `edit-room` reasons, so the page's `FALLBACK_REASONS` keep working. |
+| 503 | `db_unavailable` | The database is not configured or not reachable. |
+| 502 / 504 | `ai_failed` / `ai_timeout` | The model failed, returned a bad format, or timed out. |
+| 500 | `internal` | Anything else. Logged on the server, not described in the response. |
+
+Rate limits use the existing Upstash counter:
+- 20 project creations or imports per IP per hour.
+- 120 writes per project per minute.
+- The AI quota is unchanged: 12 per minute and 200 per day.
+
+## Endpoints
+
+### `api/projects.js`
+
+**`POST /api/projects`**: create a project, or import a local one.
+
+```json
+{ "ownerKey": "<43 chars>", "importId": "<uuid, imports only>", "name": "新家 3",
+  "meta": { "style": 0, "page": "edit" },
+  "rooms": [ { "key": "living", "space": "客廳", "name": "客廳",
+               "geometry": { "w": 5.62, "d": 4.71, "h": 2.8, "windowType": "落地窗" },
+               "state": { "v": 1, "positions": {} },
+               "sketches": { "3": "data:image/png;base64,…" } } ],
+  "home": { "schema": "homemodel/1", "…": "optional; omitted → the server stores homeFromLegacy(rooms)" },
+  "clientBuild": "867bc5c" }
+```
+
+- `201 { project: { id, name, metaVersion, catalogVersion, homeVersion }, rooms: [{ key, version }], dropped: [] }`
+- Retrying an import with the same `importId` and the same key returns `200` with the same body.
+- `dropped` lists catalogue items that no longer exist and were removed during normalisation.
+
+**`GET /api/projects?id=`**: read a project. Send `Bearer` as the owner, or `&t=<shareToken>` for read-only.
+
+```json
+{ "project": { "id": "p_…", "name": "新家 3", "meta": {}, "metaVersion": 4, "catalogVersion": "c9f1…", "homeVersion": 2, "readOnly": false },
+  "rooms": [ { "key": "living", "space": "客廳", "name": "客廳", "geometry": {}, "frame": null, "state": {}, "version": 12, "updatedAt": "…" } ],
+  "undo": { "eventId": 881, "room": "living", "label": "沙發已移動" }, "redo": null }
+```
+
+**`PATCH /api/projects?id=`**
+- Body: `{ baseMetaVersion, name?, meta? }`.
+- Answers `200 { metaVersion }` or `409 version_conflict`.
+
+**`DELETE /api/projects?id=`**
+- Deletes the project, its rooms, events, sketches and HomeModel versions.
+- Its AI rows lose their `project_id` and sentence.
+- Answers `204`.
+
+**HomeModel** (`?id=&action=…`):
+
+| Request | Body | Response |
+| --- | --- | --- |
+| `GET ?id=&home=draft\|confirmed\|<n>` | — | `{ version, status, model }` |
+| `POST ?id=&action=home-draft` | `{ baseVersion, model }` | `{ version }`. Only the newest 5 drafts are kept. |
+| `POST ?id=&action=home-confirm` | `{ draftVersion }` | `{ version, rooms: [{ key, version, replaced: [] }] }` |
+
+Confirming a version does three things:
+- Rebuilds every room's `geometry` and `frame` with `roomGeometry`.
+- Bumps each room's version and records a `resize` event.
+- Keeps the furniture edits. Pieces that no longer fit are listed in `replaced`.
+
+### `api/project-share.js`
+
+- `POST ?id=` creates a share token, or replaces it if one exists: `{ shareToken }`.
+- `DELETE ?id=` revokes it: `204`.
+
+### `api/room-propose.js`: AI proposal
+
+Request:
+
+```json
+{ "projectId": "p_…", "room": "living", "text": "沙發往窗邊移 50 公分，牆換暖白", "mode": "hybrid", "fast": false }
+```
+
+The server reads the room from the database. It never trusts a brief sent by the browser. It then:
+1. Runs `planEdits` in-process.
+2. Validates every command.
+3. Logs an `ai_requests` row.
+
+```json
+{ "proposalId": "<ai_requests.id>", "baseVersion": 12, "explanation": "…", "provider": "hybrid", "model": "openrouter:…",
+  "items": [ { "cmd": { "op": "move", "target": "sofa", "x": 0.4, "z": -0.9 }, "label": "沙發移到新位置", "via": "both",
+               "ok": true, "reason": "", "warnings": [], "pick": true } ],
+  "unknown": [], "choiceNotes": [], "conflicts": [], "fallback": null }
+```
+
+### `api/room-edit.js`: apply, undo, redo, resize
+
+| `action` | Body | 200 |
+| --- | --- | --- |
+| `apply` | `{ projectId, room, baseVersion, commands, source: 'owner'\|'ai', proposalId? }` | `{ version, state, eventId, results: [{ ok, label, reason, warnings, clamped }] }` |
+| `undo` | `{ projectId, baseVersion }`, where `baseVersion` is the version of the room that undo touches | `{ room, version, state, eventId, label }` |
+| `redo` | `{ projectId, baseVersion }` | `{ room, version, state, eventId, label }`. Only allowed while that room has no newer edit. |
+| `resize` | `{ projectId, room, baseVersion, geometry }` | `{ version, state, geometry, replaced: [] }` |
+
+`apply` works like the page does today:
+- Commands are validated one by one against the evolving state, and only the valid ones are applied.
+- At least one valid command writes exactly one event. If none is valid, the answer is `422 no_valid_commands`.
+
+### `api/room-history.js`
+
+**`GET ?id=&room=&limit=20&before=<eventId>`**
+
+```json
+{ "events": [ { "eventId": 882, "version": 13, "kind": "apply", "actor": "ai", "label": "沙發已移動", "createdAt": "…", "aiSentence": "…" } ] }
+```
+
+`aiSentence` is `null` once its retention has passed.
+
+## Before this reaches production (SRE review, 2026-11-25)
+
+1. **Region.** Commit `vercel.json` `"regions": ["sin1"]` together with the first endpoint that uses the database, not on its own. It moves every function (`edit-room`, `design-proposal`, `read-plan`), previews included. Before that commit, check the Upstash Redis region: the quota check times out after 800 ms and fails closed, so a cross-Pacific round trip leaves less margin. The owner must confirm before it reaches `main`.
+2. **Retention runs on a schedule.** `purgeExpiredSentences` needs a daily trigger, such as a Vercel Cron calling a protected endpoint, before any endpoint stores AI sentences. Otherwise sentences outlive `AI_SENTENCE_RETENTION_DAYS`. Every write in `room-edit` also calls `trimSnapshots`. Neither has a caller yet, because no endpoint writes yet.
+3. **CI.** The `server` job in `.github/workflows/site.yml` runs `npm run test:server` against a Postgres 17 service. The job fails if the tests were skipped.
+4. **Migrations before code.**
+   - Every migration is backward compatible with the code that is live: add columns and tables, never rename or drop them in the same release.
+   - Order: run `npm run db:migrate` against production with `DATABASE_URL_UNPOOLED`, then deploy the code that needs it.
+   - A later release removes what is no longer used.
+   - Only the project owner, or someone they name, runs production migrations, from their own machine with `vercel env pull`. CI never holds production database credentials.
+5. **Restore window.** Neon Free keeps 6 hours of history. On Launch the default is 1 day and it can be raised to 7 days at $0.20/GB-month ([plans](https://neon.com/docs/introduction/plans)). Check the window in the Neon console after installing, and choose one before real homeowners' data is stored.
+
+## Local development
+
+```sh
+docker compose up -d db           # Postgres 17 on 127.0.0.1:55432
+npm run db:test-reset             # fresh interior_test database with every migration
+npm run test:server               # integration tests (skipped when the database is not running)
+DATABASE_URL_UNPOOLED=postgres://interior:interior-local-only@127.0.0.1:55432/interior_dev npm run db:migrate
+```
+
+`scripts/db-test-reset.mjs` refuses to touch anything that is not on localhost or whose database name does not end in `_test`.
