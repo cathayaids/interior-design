@@ -56,16 +56,20 @@ function paint(rgb, alpha, role) {
 
 const roleOf = (text, at) => /(?:^|[;{\s"'`])color\s*:[^;{}]*$/.test(text.slice(Math.max(0, at - 80), at)) ? 'text' : 'fill';
 
-function colours(text) {
+const isBlack = rgb => rgb.every(part => part === 0);
+/** `keepBlack`: leave pure black as written (the G2 overlay shadow). */
+function colours(text, {keepBlack = false} = {}) {
   return text
     .replace(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g, (match, digits, at) => {
       const full = digits.length <= 4 ? [...digits].map(char => char + char).join('') : digits;
       const alpha = full.length === 8 ? parseInt(full.slice(6), 16) / 255 : 1;
-      return paint(triple('#' + full), alpha, roleOf(text, at));
+      const rgb = triple('#' + full);
+      return keepBlack && isBlack(rgb) ? match : paint(rgb, alpha, roleOf(text, at));
     })
     .replace(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*(?:[,/]\s*([\d.]+%?)\s*)?\)/g, (match, r, g, b, a, at) => {
       const alpha = a === undefined ? 1 : a.endsWith('%') ? parseFloat(a) / 100 : parseFloat(a);
-      return paint([r, g, b].map(Number), alpha, roleOf(text, at));
+      const rgb = [r, g, b].map(Number);
+      return keepBlack && isBlack(rgb) ? match : paint(rgb, alpha, roleOf(text, at));
     });
 }
 
@@ -95,38 +99,55 @@ function weights(text) {
 /** Declarations only (an inline style, or the body of one rule). */
 export const applyDeclarations = (text, {keepRadii = false} = {}) => weights(keepRadii ? colours(text) : radii(colours(text)));
 
-// The full-screen 3D overlays follow table G2 of the spec (capsules whose radius is half their height, a black
-// shadow). Rules scoped to .focused-result keep their radii, and their shadows are not checked.
+// The full-screen 3D overlays follow table G2 of the spec: capsules whose radius is half their height, with the
+// shadow 0 6px 24px rgba(0,0,0,.14). That is the one exception, and the rewrite and the check share it:
+//   - a rule is an overlay rule only when every selector of its list is under .focused-result, so a rule that also
+//     styles an ordinary page gets no exception;
+//   - an overlay rule keeps its radii, and its shadows (box-shadow, or a custom property named …shadow) may be black.
+// Everything else in an overlay rule is on the spec like any other rule.
 const G2_SCOPE = /\.focused-result\b/;
 const RULE = /([^{}]*)\{([^{}]*)\}/g;
+const SHADOW = /(?:box-shadow|--[\w-]*shadow)\s*:[^;]*/g;
+/** The selectors of a rule, split at the commas that are not inside :is(), :where() or :not(). */
+const selectorsOf = list => list.replace(/\/\*[\s\S]*?\*\//g, '').split(/,(?![^()]*\))/).map(part => part.trim()).filter(Boolean);
+export const isOverlayRule = selector => { const list = selectorsOf(selector); return list.length > 0 && list.every(part => G2_SCOPE.test(part)); };
+
+/** Declarations of an overlay rule: radii stay, a black shadow stays black. */
+const applyOverlay = body => {
+  const shadows = [];
+  const rest = body.replace(SHADOW, match => `\u0000${shadows.push(match) - 1}\u0000`);
+  return weights(colours(rest)).replace(/\u0000(\d+)\u0000/g, (match, at) => colours(shadows[at], {keepBlack:true}));
+};
 
 /** A whole stylesheet, rule by rule. */
 export const applySpec = text => text.replace(RULE, (match, selector, body) =>
-  selector + '{' + applyDeclarations(body, {keepRadii:G2_SCOPE.test(selector)}) + '}');
+  selector + '{' + (isOverlayRule(selector) ? applyOverlay(body) : applyDeclarations(body)) + '}');
 
 /** Everything in a stylesheet that the spec does not allow, as readable findings. */
 export function offSpec(text, name) {
   const found = [];
   for (const rule of text.matchAll(RULE)) {
     const line = text.slice(0, rule.index + rule[1].length).split('\n').length;
-    const g2 = G2_SCOPE.test(rule[1]);
-    const body = g2 ? rule[2].replace(/box-shadow\s*:[^;]*/g, '') : rule[2];
-    for (const finding of offSpecDeclarations(body, name + ':' + line, {radii:!g2})) found.push(finding);
+    const overlay = isOverlayRule(rule[1]);
+    for (const finding of offSpecDeclarations(rule[2], name + ':' + line, {radii:!overlay, blackShadows:overlay})) found.push(finding);
   }
   return found;
 }
 
-/** The same check for declarations only. `name` already says where they are. */
-export function offSpecDeclarations(text, name, {radii:checkRadii = true} = {}) {
+/** The same check for declarations only. `name` already says where they are. `blackShadows`: black is allowed in a shadow. */
+export function offSpecDeclarations(text, name, {radii:checkRadii = true, blackShadows = false} = {}) {
   const found = [];
   const line = at => text.slice(0, at).split('\n').length - 1;
+  const shadows = blackShadows ? [...text.matchAll(SHADOW)].map(match => [match.index, match.index + match[0].length]) : [];
+  const blackInShadow = (at, rgb) => isBlack(rgb) && shadows.some(([from, to]) => at >= from && at < to);
   const allowed = new Set(Object.values(PALETTE).map(value => value.toUpperCase()));
   for (const match of text.matchAll(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g)) {
-    if (!allowed.has(match[0].toUpperCase())) found.push(`${name}+${line(match.index)} colour ${match[0]}`);
+    const digits = match[1].length <= 4 ? [...match[1]].map(char => char + char).join('') : match[1];
+    if (!allowed.has(match[0].toUpperCase()) && !blackInShadow(match.index, triple('#' + digits))) found.push(`${name}+${line(match.index)} colour ${match[0]}`);
   }
   const triples = new Set(Object.values(TRIPLES).map(value => value.join(',')));
   for (const match of text.matchAll(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/g)) {
-    if (!triples.has(match.slice(1, 4).join(','))) found.push(`${name}+${line(match.index)} colour ${match[0]})`);
+    if (!triples.has(match.slice(1, 4).join(',')) && !blackInShadow(match.index, match.slice(1, 4).map(Number))) found.push(`${name}+${line(match.index)} colour ${match[0]})`);
   }
   for (const match of checkRadii ? text.matchAll(/border(?:-[a-z]+){0,2}-radius\s*:\s*([^;}"'`]+)/g) : []) {
     for (const part of match[1].trim().split(/\s+/)) {

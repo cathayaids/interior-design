@@ -275,7 +275,7 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .dash-nav-item:hover{background:rgba(255,255,255,.08);color:#FFFFFF;filter:none}
 .dash-nav-item[aria-current="page"]{background:rgba(255,255,255,.14);color:#FFFFFF;font-weight:600}
 .dash-nav-item svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.dash-aside-sec{font-size:11px;letter-spacing:.14em;color:rgba(31,29,26,.4);padding:18px 12px 6px}
+.dash-aside-sec{font-size:11px;letter-spacing:.14em;color:rgba(255,255,255,.55);padding:18px 12px 6px}
 .dash-main{
   padding:22px 26px;display:flex;flex-direction:column;gap:16px;min-width:0;
   background:linear-gradient(180deg,#FFFFFF 0%,var(--paper) 34%);
@@ -1614,7 +1614,7 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .focused-result .focus-room-heading .focus-view-nav {
   flex:none;display:grid;place-items:center;width:var(--scene-control);height:var(--scene-control);
   min-height:44px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.92);color:var(--ink);
-  box-shadow:0 6px 24px rgba(31,29,26,.14);backdrop-filter:blur(14px)
+  box-shadow:0 6px 24px rgba(0,0,0,.14);backdrop-filter:blur(14px)
 }
 .focus-modes,.focus-time,.focus-zoom {display:flex;gap:3px;padding:4px;background:#FFFFFF;border-radius:12px;box-shadow:0 2px 12px rgba(31,29,26,.09)}
 .focus-modes {height:var(--scene-control);width:max-content;gap:2px}
@@ -1785,7 +1785,7 @@ html:has(.focused-result) {scrollbar-gutter:auto}
 .focus-scene-stage[data-ready] + .focus-walk-target {display:block}
 .focused-result[data-view="walk"] :is(.focus-time,.focus-walk-plan) {
   color:var(--walk-ink);background:var(--walk-glass);
-  box-shadow:0 6px 24px rgba(31,29,26,.14);backdrop-filter:blur(14px);
+  box-shadow:0 6px 24px rgba(0,0,0,.14);backdrop-filter:blur(14px);
 }
 .focus-walk-plan {
   position:absolute;top:max(var(--walk-edge),env(safe-area-inset-top));right:var(--walk-edge);
@@ -1855,11 +1855,13 @@ html:has(.focused-result) {scrollbar-gutter:auto}
 }
 @media(max-width:720px) and (prefers-reduced-motion:reduce) {.focus-walk {animation:none}}
 
-.focus-modes,.focus-time,.focus-zoom {
-  background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border-radius:24px;box-shadow:0 6px 24px rgba(31,29,26,.14);
+/* G2 capsules. :where() puts these rules in the 3D overlay's scope (so the spec check allows the black shadow and
+   the capsule radius) without changing which later rule wins. */
+:where(.focused-result) :is(.focus-modes,.focus-time,.focus-zoom) {
+  background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border-radius:24px;box-shadow:0 6px 24px rgba(0,0,0,.14);
 }
-.focused-result :is(.focus-modes,.focus-time,.focus-zoom) button,
-.focus-result-info summary,.focus-result-actions>.button {border-radius:999px}
+.focused-result :is(.focus-modes,.focus-time,.focus-zoom) button {border-radius:999px}
+:where(.focused-result) .focus-result-info summary,:where(.focused-result) .focus-result-actions>.button {border-radius:999px}
 .focus-result-info summary,.focus-orbit-help {background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border-radius:24px}
 @media(max-width:720px) {
   .focus-modes,.focus-time,.focus-zoom {border-radius:24px}
@@ -2732,7 +2734,7 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   --scene-edge:20px;
   --scene-bottom:max(var(--scene-edge),env(safe-area-inset-bottom));
   --scene-glass:rgba(255,255,255,.92);
-  --scene-shadow:0 6px 24px rgba(31,29,26,.14);
+  --scene-shadow:0 6px 24px rgba(0,0,0,.14);
 }
 .focused-result:is([data-view="orbit"],[data-view="walk"]) {height:100dvh;min-height:0}
 .focus-orbit-frame {position:absolute;inset:0}
