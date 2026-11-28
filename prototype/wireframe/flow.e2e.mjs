@@ -2478,10 +2478,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await homes();
     assert.equal(await note.textContent(), '還沒登入：你做的家存在這台裝置 7 天。還剩 1 天。');
     assert.equal(await home.locator('.recent-homes a[href*="project=' + id + '"]').count() > 0, true, '六天還在');
-    // A second home that nobody opened for eight days is gone from the list and from its address.
-    await rawStore(tab, {put:{...saved, id:'demo-s6-old', name:'八天沒動的家', activeAt:Date.now() - 8 * DAY}});
+    // Two minutes short of seven days it is still listed; a second home that is one second past seven days is gone from
+    // the list and from its address. (The exact millisecond is checked on a fixed clock in draft-store.test.mjs.)
+    await rawStore(tab, {put:{...saved, activeAt:Date.now() - 7 * DAY + 120000}});
+    await rawStore(tab, {put:{...saved, id:'demo-s6-old', name:'剛滿七天的家', activeAt:Date.now() - 7 * DAY - 1000}});
     await homes();
-    assert.equal(await home.locator('a[href*="project=demo-s6-old"]').count(), 0, '沒登入、滿七天的不在清單');
+    assert.equal(await home.locator('.recent-homes a[href*="project=' + id + '"]').count() > 0, true, '差兩分鐘滿七天還在');
+    assert.equal(await home.locator('a[href*="project=demo-s6-old"]').count(), 0, '沒登入、剛滿七天的不在清單');
     assert.equal(await note.textContent(), '還沒登入：你做的家存在這台裝置 7 天。還剩 1 天。');
     await tab.goto(base + '#impression?project=demo-s6-old');
     await tab.locator('.draft-recovery').waitFor();
@@ -2496,6 +2499,43 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await homes();
     assert.equal(await home.locator('.recent-homes a[href*="project=' + id + '"]').count() > 0, true, '登入過的八天後還在');
     assert.equal(await note.count(), 0, '都登入了就不提期限');
+
+    // Two tabs. An idle tab keeps a home open while it expires in the other tab: redrawing the idle tab does not bring
+    // it back, and a real change made there afterwards is not lost.
+    const idle = await device.newPage(), idleMain = idle.locator('main');
+    await idle.goto(base);
+    await idleMain.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('閒置分頁開著的書房');
+    await idleMain.getByRole('button', {name:'送出', exact:true}).click();
+    await idleMain.getByRole('heading', {level:1, name:'照你說的，先畫一版感覺'}).waitFor({timeout:12000});
+    const idleId = projectOf(idle);
+    assert.equal((await stored(idle, idleId)).claimed, true, '登入之後在這台裝置新建的家也算已登入');
+    // The same two tabs without a sign-in: a second device.
+    const other = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
+    const first = await other.newPage(), second = await other.newPage(), firstMain = first.locator('main'), secondMain = second.locator('main');
+    await first.goto(base);
+    await firstMain.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('閒置分頁開著的書房');
+    await firstMain.getByRole('button', {name:'送出', exact:true}).click();
+    await firstMain.getByRole('heading', {level:1, name:'照你說的，先畫一版感覺'}).waitFor({timeout:12000});
+    const stale = projectOf(first);
+    await rawStore(first, {put:{...await stored(first, stale), activeAt:Date.now() - 7 * DAY - 1000}});
+    const listed = async () => {
+      await second.goto(base + '#homes');
+      await second.reload();
+      await secondMain.getByRole('heading', {level:1, name:'歡迎回家'}).waitFor();
+      await settled(second);
+      return secondMain.locator('.recent-homes a[href*="project=' + stale + '"]').count();
+    };
+    assert.equal(await listed(), 0, '另一個分頁看不到過期的家');
+    await first.evaluate(() => dispatchEvent(new HashChangeEvent('hashchange')));   // the idle tab redraws
+    await settled(first);
+    assert.equal(await listed(), 0, '閒置分頁重畫不會讓過期的家回來');
+    // A real change in the tab that still shows it: what the user typed is stored and can be found.
+    await firstMain.getByRole('textbox', {name:'再說一句', exact:true}).fill('過期後才補的一句');
+    await firstMain.getByRole('button', {name:'送出', exact:true}).click();
+    await firstMain.locator('.focus-brief-message').getByText(/過期後才補的一句/).waitFor({timeout:12000});
+    await settled(first);
+    assert.ok((await storedAll(second)).some(record => String(record.draft?.idea).includes('過期後才補的一句')), '過期後的新修改有存下來，可以取回');
+    await other.close();
     await device.close();
   });
 
@@ -2725,6 +2765,59 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap('ai-living-applied');
   });
 
+  await step('3D 載入中立即重整：新頁沒有錯誤，款式與報價保留', async () => {
+    // Kept apart from the step below, which reloads only after 3D has loaded. Here the page is reloaded on purpose
+    // while the editor's 3D is still loading, and what happens is recorded: what the page that goes away logs, whether
+    // the new page logs anything, and whether the chosen material, the version and the quote are still there.
+    await say('想設計客廳，白色與木頭');
+    await toSizes();
+    await drawPlan();
+    await link('看 3D').click();
+    await link('解鎖完整設計').click();
+    await link('看方案').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    await panelTab('選中');
+    const material = () => main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/});
+    await material().click();
+    const id = projectOf(page), address = page.url();
+    const quote = main.locator('.quote-fold .stage-quote strong');
+    const loaded = () => page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    await loaded();
+    const before = {version:(await stored(page, id)).draft.layoutVersion, quote:await quote.textContent(), pressed:await material().getAttribute('aria-pressed')};
+    assert.equal(before.pressed, 'true');
+    // Five points of the load, 50 ms apart from the moment 3D says it is loading: the models and their textures arrive
+    // within about a quarter of a second here, and the textures are what a page that goes away gives up.
+    const rounds = [];
+    for (const [index, wait] of [0, 50, 100, 150, 200].entries()) {
+      const round = index + 1;
+      await page.reload();   // a new page that starts loading 3D
+      const loading = await page.waitForFunction(() => document.querySelector('.edit-3d-notice')?.textContent || !document.querySelector('.edit-3d'), null, {timeout:30000})
+        .then(handle => handle.jsonValue());
+      if (wait) await page.waitForTimeout(wait);
+      const stillLoading = await page.evaluate(() => Boolean(document.querySelector('.edit-3d-notice')?.textContent));
+      const from = errors.length;
+      let committed = null;
+      const onCommit = frame => { if (frame === page.mainFrame() && committed === null) committed = errors.length; };
+      page.on('framenavigated', onCommit);
+      await page.reload();   // at once, while that 3D is loading
+      page.off('framenavigated', onCommit);
+      await material().waitFor();
+      await loaded();
+      const old = errors.slice(from, committed ?? errors.length), fresh = errors.slice(committed ?? errors.length);
+      rounds.push({round, wait, loading:loading === true ? '沒有 3D' : stillLoading ? '載入中' : '已載完', old:old.length, fresh:fresh.length});
+      assert.deepEqual(fresh, [], '重整後的新頁不能有錯誤');
+      // What the page that went away logged is three.js giving up textures it was still loading. Anything else stays an error.
+      const teardown = old.filter(text => /^THREE\.GLTFLoader: Couldn't load texture blob:/.test(text));
+      assert.equal(teardown.length, old.length, '舊頁收尾時只會有貼圖載入中止的訊息：' + old.join(' | '));
+      errors.splice(from, old.length);
+      assert.equal(page.url(), address, '同一個案子、同一頁');
+      assert.deepEqual({version:(await stored(page, id)).draft.layoutVersion, quote:await quote.textContent(), pressed:await material().getAttribute('aria-pressed')}, before,
+        '款式、版本與報價都保留');
+    }
+    console.log(width + ' px 3D 載入中立即重整 ' + rounds.map(r => '第 ' + r.round + ' 次（開始載入後 ' + r.wait + ' ms，' + r.loading + '）：舊頁貼圖訊息 ' + r.old + ' 筆，新頁錯誤 ' + r.fresh + ' 筆').join('；'));
+  });
+
   await step('改款後重新載入仍是第 2 版，保留專案、房間和家具修改', async () => {
     await say('想設計客廳，白色與木頭');
     await toSizes();
@@ -2743,14 +2836,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const savedVersion = async () => (await stored(page, id))?.draft?.layoutVersion;
     assert.equal(await savedVersion(), 2, 'the furniture change should save version 2 before reload');
     // Reload only after 3D has loaded (three.js logs an error for every texture still loading at teardown).
-    await page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    await page.waitForFunction(() => document.body.dataset.page === 'edit' && document.querySelector('.edit-views') && (!document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === ''), null, {timeout:30000});
     await page.reload();
     await main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).waitFor();
     assert.equal(new URL(page.url()).hash, project);
     assert.equal(await savedVersion(), 2, 'reload must restore the same customized project at version 2');
     await rawStore(page, {remove:id});
-    // The editor's 3D started loading again after the reload above: wait for it here too.
-    await page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
     await page.reload();
     await main.getByRole('alert').getByText('找不到這個草稿', {exact:true}).waitFor();
     assert.equal(await route(), 'edit', 'keep the requested route visible while explaining the missing draft');
@@ -2924,7 +3015,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base + '#edit?project=' + id);
     // Leave 3D only after it has loaded (three.js logs an error for every texture still loading at teardown).
     await roomViewOf(main).waitFor();
-    await page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    await page.waitForFunction(() => document.body.dataset.page === 'edit' && document.querySelector('.edit-views') && (!document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === ''), null, {timeout:30000});
     await roomViewOf(main).getByRole('button',{name:'平面',exact:true}).click();
     await pickPiece('茶几');
     const cards = main.getByRole('group',{name:'試用商品'});
@@ -2971,7 +3062,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     };
     const editedRows = tab => tab.locator('main .edited-rows');
     const hasRemoved = (tab, yes) => tab.waitForFunction(want => Boolean(document.querySelector('.edited-rows')?.textContent.includes('已拿掉')) === want, yes);
-    const ready3d = tab => tab.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    const ready3d = tab => tab.waitForFunction(() => document.body.dataset.page === 'edit' && document.querySelector('.edit-views') && (!document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === ''), null, {timeout:30000});
     const tabErrors = [];
 
     /* -- two tabs, two projects: neither loses the other's project -- */
@@ -3037,6 +3128,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(JSON.stringify(await viewOfB()), JSON.stringify(beforeB), 'a reload returns this tab to its own view');
     await page.reload();
     assert.equal(await roomViewOf(main).getByRole('button',{name:'平面',exact:true}).getAttribute('aria-pressed'), 'true', 'tab A is still in the plan');
+    // A zoomed plan keeps its place over a reload: the selected piece stays inside the view (QA: it jumped into a corner).
+    await button('符合畫面').click();
+    await button('放大平面').click();
+    await button('放大平面').click();
+    assert.equal(await main.getByLabel('平面編輯縮放比例').textContent(), '150%');
+    const boxOf = () => main.locator('.arrangement-stage svg').getAttribute('viewBox');
+    const zoomedBox = await boxOf();
+    await page.reload();
+    await main.locator('.arrangement-stage svg').waitFor();
+    assert.equal(await main.getByLabel('平面編輯縮放比例').textContent(), '150%');
+    assert.equal(await boxOf(), zoomedBox, 'the zoomed plan is where it was before the reload');
+    const inView = await main.locator('.arrangement-stage svg').evaluate(svg => {
+      const view = svg.closest('.plan-viewport').getBoundingClientRect(), wall = svg.querySelector('rect,path').ownerSVGElement.getBoundingClientRect();
+      const [x, y, w, h] = svg.getAttribute('viewBox').split(' ').map(Number), base = svg.viewBox.baseVal;
+      return {covered:Math.min(view.right, wall.right) - Math.max(view.left, wall.left) > view.width * .5, w, h, x, y, bw:base.width};
+    });
+    assert.ok(inView.covered, 'the plan fills the view, not one corner');
+    await button('符合畫面').click();
     assert.match(await editing().evaluate(node => node.selectedOptions[0].textContent), /^茶几/);
     await hasRemoved(page, true);
     assert.equal((await stored(tabB, idA)).rev, revA + 2);
@@ -3111,6 +3220,16 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await keeper.goto(base + '#idea?project=' + idKept);
     await settled(keeper);
     assert.ok(Math.abs((await stored(keeper, idKept)).activeAt - Date.now()) < 60000);
+    // Back to 「我的家」 and into the same home again, in the same tab: that is opening it too.
+    const sixDays = Date.now() - 6 * DAY;
+    await rawStore(keeper, {put:{...await stored(keeper, idKept), activeAt:sixDays}});
+    await keeper.goto(base + '#homes');
+    await settled(keeper);
+    assert.equal((await stored(keeper, idKept)).activeAt, sixDays, 'looking at the list is not opening a home');
+    await keeper.locator('main a[href*="project=' + idKept + '"]').first().click();
+    await keeper.waitForFunction(id => location.hash.includes('project=' + id) && !location.hash.startsWith('#homes'), idKept);
+    await settled(keeper);
+    assert.ok((await stored(keeper, idKept)).activeAt > sixDays + 5 * DAY, 'going into the same home from the list renews its seven days');
     await week.close();
 
     /* -- the transaction store is unavailable: the change waits in its pending record and is replayed later -- */

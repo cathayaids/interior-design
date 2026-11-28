@@ -23,6 +23,21 @@ export const STORES = ['projects', 'ops', 'imports', 'meta'];
 /** A project nobody signed in for stays on this device for this long after its last activity (SPEC G3). */
 export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const SIGNED_IN = 'signedIn';
+export const OPENED_PREFIX = 'interior-design.opened.v1:';   // last-opened times written by an earlier S6 build (read-only)
+/** Seven full days after the last activity the project is over: at that instant, not one millisecond later. */
+const isExpired = (project, now) => !project.claimed && project.activeAt != null && now - project.activeAt >= KEEP_MS;
+/**
+ * The revision a project starts at when its id has none stored. After an expiry the id continues above the revision
+ * it had, so two tabs that both still hold the expired version cannot both look like its first writer.
+ */
+async function firstRev(tx, id) {
+  const gone = await tx.get('meta', 'expired|' + id);
+  return (Number(gone?.rev) || 0) + 1;
+}
+async function removeExpired(tx, project, now) {
+  await tx.delete('projects', project.id);
+  await tx.put('meta', { key: 'expired|' + project.id, at: now, rev: project.rev });
+}
 export const CONFLICT_SUFFIX = '（另一個分頁的版本）';
 export const SOURCE_SUFFIX = { v1: '（舊版草稿）', v2: '（舊版草稿）', file: '（匯入的草稿）' };
 
@@ -61,13 +76,14 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
   }
   const main = await tx.get('projects', target);
   // A design change is activity. A project is claimed once this device signed in; it then never expires.
-  const claimed = Boolean(main?.claimed || await tx.get('meta', SIGNED_IN));
+  const claimed = Boolean(main?.claimed || op.draft?.signedIn === true || await tx.get('meta', SIGNED_IN));
   const fields = { name: op.name, number: op.number ?? 0, page: op.page ?? 'project', draft: op.draft, at: op.at ?? 0,
     activeAt: Math.max(main?.activeAt ?? 0, op.at ?? 0), ...(claimed ? { claimed: true } : {}) };
   let result;
   if (!main) {
-    await tx.put('projects', { id: target, ...fields, rev: 1 });
-    result = { projectId: target, rev: 1 };
+    const rev = await firstRev(tx, target);
+    await tx.put('projects', { id: target, ...fields, rev });
+    result = { projectId: target, rev };
   } else if (main.rev === base) {
     // A change queued before its tab learnt that it continues on a copy still carries the plain name: the copy keeps its own.
     const name = main.origin?.of && main.name !== fields.name && main.name.startsWith(fields.name) ? main.name : fields.name;
@@ -93,45 +109,58 @@ export async function importSource(tx, source, now = 0) {
   const hash = textHash(design(source));
   const key = source.id + '|' + hash;
   const seen = await tx.get('imports', key);
-  if (seen) return { projectId: seen.projectId, repeated: true };
-  const main = await tx.get('projects', source.id);
-  // An older source has no time of its own: its seven days start when this version first sees it.
-  const claimed = Boolean(await tx.get('meta', SIGNED_IN));
+  // A background scan never brings back what it imported before (an expired draft stays gone). A file the user
+  // chooses to import is restored when the project it became no longer exists; sending it again adds nothing.
+  const restore = Boolean(seen && source.explicit && !(await tx.get('projects', seen.projectId)));
+  if (seen && !restore) return { projectId: seen.projectId, repeated: true };
+  // The source's own sign-in and last activity count. Only a source without a usable time starts its seven days now.
+  const claimed = Boolean(source.draft?.signedIn === true || await tx.get('meta', SIGNED_IN));
+  const known = Number.isFinite(source.activeAt) && source.activeAt > 0 && source.activeAt <= now;
   const fields = { name: source.name ?? '草稿', number: source.number ?? 0, page: source.page ?? 'project', draft: source.draft ?? {}, at: source.at ?? 0,
-    activeAt: now, ...(claimed ? { claimed: true } : {}) };
+    activeAt: known && !source.explicit ? source.activeAt : now, ...(claimed ? { claimed: true } : {}) };
+  const suffix = SOURCE_SUFFIX[source.kind] ?? SOURCE_SUFFIX.v1;
+  const asCopy = async (id) => tx.put('projects', { id, ...fields, name: fields.name + suffix, rev: await firstRev(tx, id), origin: { kind: source.kind, of: source.id } });
+  const asMain = async () => tx.put('projects', { id: source.id, ...fields, rev: await firstRev(tx, source.id), origin: { kind: source.kind } });
   let projectId = source.id;
-  if (!main) {
-    await tx.put('projects', { id: source.id, ...fields, rev: 1, origin: { kind: source.kind } });
-  } else if (!sameDesign(main, source)) {
-    projectId = sourceCopyId(source, hash);
-    if (!(await tx.get('projects', projectId))) {
-      await tx.put('projects', { id: projectId, ...fields, name: fields.name + (SOURCE_SUFFIX[source.kind] ?? SOURCE_SUFFIX.v1), rev: 1,
-        origin: { kind: source.kind, of: source.id } });
+  if (restore) {
+    projectId = seen.projectId;
+    if (projectId === source.id) await asMain(); else await asCopy(projectId);
+  } else {
+    const main = await tx.get('projects', source.id);
+    if (!main) await asMain();
+    else if (!sameDesign(main, source)) {
+      projectId = sourceCopyId(source, hash);
+      if (!(await tx.get('projects', projectId))) await asCopy(projectId);
     }
   }
   await tx.put('imports', { key, projectId });
-  return { projectId };
+  return { projectId, ...(restore ? { restored: true } : {}) };
 }
-/** Opening a project is activity. Returns false when the project is not stored (never saved, or expired). */
+/** The user opened the project (activity). False when it is not stored: never saved, or expired, also if not yet removed. */
 export async function touchProject(tx, id, at) {
   const main = await tx.get('projects', id);
   if (!main) return false;
+  if (isExpired(main, at)) { await removeExpired(tx, main, at); return false; }
   if ((main.activeAt ?? 0) < at) await tx.put('projects', { ...main, activeAt: at });
   return true;
 }
-/** Signing in claims every project on this device, and every project made on it afterwards. */
+/**
+ * Signing in claims every project on this device that is still valid, and every project made on it afterwards.
+ * What already expired is removed here, by the same rule as expireProjects: a sign-in on day eight claims nothing old.
+ */
 export async function claimProjects(tx, at) {
-  await tx.put('meta', { key: SIGNED_IN, at });
   const claimed = [];
   for (const project of await tx.all('projects')) {
     if (project.claimed) continue;
+    if (isExpired(project, at)) { await removeExpired(tx, project, at); continue; }
     await tx.put('projects', { ...project, claimed: true });
     claimed.push(project.id);
   }
+  await tx.put('meta', { key: SIGNED_IN, at });
   return claimed;
 }
 /**
- * Remove the projects nobody signed in for whose last activity is more than KEEP_MS ago. The decision is made on
+ * Remove the projects nobody signed in for whose last activity is seven days ago or more. The decision is made on
  * what the transaction reads, so a change or a sign-in another tab just committed is never lost to it. What was
  * imported from an older source stays marked as imported, so an expired draft does not come back from its source;
  * other content written to that source later is new content and is imported.
@@ -141,11 +170,11 @@ export async function expireProjects(tx, now) {
   const gone = [];
   for (const project of await tx.all('projects')) {
     if (project.claimed) continue;
-    if (signedIn) { await tx.put('projects', { ...project, claimed: true }); continue; }
-    if (project.activeAt == null) { await tx.put('projects', { ...project, activeAt: now }); continue; }
-    if (now - project.activeAt <= KEEP_MS) continue;
-    await tx.delete('projects', project.id);
-    await tx.put('meta', { key: 'expired|' + project.id, at: now, rev: project.rev });
+    if (project.activeAt == null) { await tx.put('projects', { ...project, activeAt: now, ...(signedIn ? { claimed: true } : {}) }); continue; }
+    // Made after the sign-in (the sign-in itself already removed what had expired by then).
+    if (signedIn && project.activeAt >= signedIn.at) { await tx.put('projects', { ...project, claimed: true }); continue; }
+    if (!isExpired(project, now)) continue;
+    await removeExpired(tx, project, now);
     gone.push(project.id);
   }
   return gone;
@@ -163,7 +192,13 @@ export function readSources(local) {
     if (record?.id && key === V2_PREFIX + record.id) out.push({ id: record.id, name: record.name, draft: record.draft ?? {}, page: record.page, number: record.number || number(record.id), kind: 'v2' });
   }
   out.push(...sourcesOfV1(local.getItem(V1_KEY)));
-  return out;
+  return out.map((source) => withOpened(local, source));
+}
+/** The last time an earlier build recorded that the user opened this project, when it recorded one. */
+export function withOpened(local, source) {
+  let opened = NaN;
+  try { opened = Number(JSON.parse(local.getItem(OPENED_PREFIX + source.id) ?? 'null')); } catch { /* no usable time */ }
+  return Number.isFinite(opened) && opened > 0 ? { ...source, activeAt: opened } : source;
 }
 export function sourcesOfV1(text) {
   let list;
@@ -311,6 +346,10 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     },
     async signedIn() {
       try { return Boolean(await backend.tx('readonly', (tx) => tx.get('meta', SIGNED_IN))); } catch { return false; }
+    },
+    /** Where an operation ended up ({projectId, rev}), or null when it is not committed. */
+    async resultOf(opId) {
+      try { return (await backend.tx('readonly', (tx) => tx.get('ops', opId))) ?? null; } catch { return null; }
     },
     /** Every committed project, or null when the transaction store cannot be read. */
     async readAll() {

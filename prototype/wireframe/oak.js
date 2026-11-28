@@ -343,7 +343,7 @@ const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep
  */
 const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView',
   'libItem', 'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
-  'fengReturn', 'planReturn', 'sceneMode', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen'];
+  'fengReturn', 'planReturn', 'sceneMode', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
 const VIEW_SESSION = 'interior-design.view.v3:';
 const VIEW_DEFAULT = 'interior-design.view.v2:';     // written by an earlier version: only a default for a first visit
 const CHANGED_KEY = 'interior-design.changed.v3';
@@ -413,6 +413,15 @@ function announce() {
 let background = Promise.resolve();
 const inBackground = work => { background = background.then(work).catch(error => console.warn('draft sync', error?.name)); return background; };
 
+/** Keep the page, show another project id in the address (no navigation, no redraw). */
+function setAddressProject(id) {
+  const [route, query = ''] = location.hash.slice(1).split('?');
+  const params = new URLSearchParams(query);
+  if (!params.has('project')) return;
+  params.set('project', id);
+  history.replaceState(null, '', '#' + route + '?' + params.toString().replaceAll('%7E', '~'));
+  lastHash = location.hash;
+}
 /** Another writer committed first: this tab's design is now a project of its own, and the tab stays with it. */
 function continueOnCopy(project, copyId) {
   const from = project.id;
@@ -426,11 +435,7 @@ function continueOnCopy(project, copyId) {
   if (projectId === from) {
     projectId = copyId;
     splitNote = '另一個分頁先存了不同的修改。這一頁的版本已另存成「' + project.name + '」，兩份都在「我的家」。';
-    const [route, query = ''] = location.hash.slice(1).split('?');
-    const params = new URLSearchParams(query);
-    params.set('project', copyId);
-    history.replaceState(null, '', '#' + route + '?' + params.toString().replaceAll('%7E', '~'));
-    lastHash = location.hash;
+    setAddressProject(copyId);
   }
   inBackground(() => refreshFromStore(true));
 }
@@ -478,7 +483,8 @@ async function refreshFromStore(redraw = false) {
     projectCount = Math.max(projectCount, Number(record.number) || 0);
     const mine = projects.get(record.id);
     try {
-      if (!mine || mine.waitingCopy) { projects.set(record.id, projectFromRecord(record)); changed = true; continue; }
+      if (!mine || (mine.waitingCopy && !draftStore.pending().some(op => op.opId === mine.waitingCopy))) { projects.set(record.id, projectFromRecord(record)); changed = true; continue; }
+      if (mine.waitingCopy) continue;
       if (mine.isNew) { mine.claimed = Boolean(record.claimed); mine.activeAt = Number(record.activeAt) || mine.activeAt; }
       if (!mine.isNew || busy.has(mine) || projectText(mine) !== mine.savedText) continue;   // this tab's own change comes first
       if ((Number(record.rev) || 0) === (mine.rev ?? 0) && !mine.fromSource) continue;
@@ -499,17 +505,30 @@ async function refreshFromStore(redraw = false) {
     changed = true;
   }
   // Changes that reached a pending record but not the transaction store (it is unavailable) can still be opened.
-  for (const [id, project] of [...projects]) if (project.waitingCopy && !records?.some(record => record.id === id)) { projects.delete(id); changed = true; }
   const waiting = draftStore.pending().filter(op => !draftStore.isOpen(op.opId));
+  for (const [id, project] of [...projects]) {
+    if (!project.waitingCopy) continue;
+    if (waiting.some(op => op.opId === project.waitingCopy)) continue;   // still only in its pending record
+    // Its operation is committed: the design now lives under the id the transaction gave it. A tab that is
+    // showing the waiting version moves there, address included.
+    const result = await draftStore.resultOf(project.waitingCopy);
+    if (records?.some(record => record.id === id) && (!result || result.projectId === id)) { delete project.waitingCopy; continue; }
+    projects.delete(id);
+    changed = true;
+    if (result && projectId === id && projects.has(result.projectId)) {
+      projectId = result.projectId;
+      setAddressProject(result.projectId);
+    }
+  }
   const parents = new Set(waiting.map(op => op.parent).filter(Boolean));
   for (const op of waiting) {
     if (parents.has(op.opId)) continue;   // a later change of the same tab is the one to show
     const mine = projects.get(op.projectId);
     const asRecord = {id:op.projectId, name:op.name, number:op.number, page:op.page, draft:op.draft, rev:op.baseRev};
-    if (!mine) { projects.set(op.projectId, {...projectFromRecord(asRecord), lastOp:op.opId, waitingCopy:true}); changed = true; continue; }
-    if (!mine.isNew || projectText(projectFromRecord(asRecord)) === projectText(mine)) continue;
+    if (!mine) { projects.set(op.projectId, {...projectFromRecord(asRecord), lastOp:op.opId, waitingCopy:op.opId}); changed = true; continue; }
+    if (!mine.isNew || mine.waitingCopy || projectText(projectFromRecord(asRecord)) === projectText(mine)) continue;
     const copyId = op.projectId + '~w' + op.opId.slice(0, 8);
-    if (!projects.has(copyId)) { projects.set(copyId, {...projectFromRecord({...asRecord, id:copyId, name:op.name + '（待存的版本）'}), waitingCopy:true}); changed = true; }
+    if (!projects.has(copyId)) { projects.set(copyId, {...projectFromRecord({...asRecord, id:copyId, name:op.name + '（待存的版本）'}), lastOp:op.opId, waitingCopy:op.opId}); changed = true; }
   }
   if (!redraw) return changed;
   if (!projects.has(projectId)) projectId = 'oak';   // the shown project expired: the page says it cannot find the draft
@@ -530,14 +549,21 @@ async function importOlder(sources = readSources(localStorage)) {
   const results = await draftStore.importSources(sources);
   const failed = results.filter(entry => entry.failed).map(entry => entry.source);
   importWaiting = [...importWaiting.filter(old => !sources.some(source => source.id === old.id && source.kind === old.kind)), ...failed];
+  // Imported now: what this tab showed straight from the source gives way to the stored project (read next).
+  const stillWaiting = new Set(importWaiting.map(source => sourceCopyId(source)));
+  for (const [id, project] of [...projects]) {
+    if (project.fromSource && !stillWaiting.has(project.fromSource) && projectText(project) === project.savedText) projects.delete(id);
+  }
+  // Not imported yet: every different content of a source opens on its own, also when the id already has another one.
   for (const source of failed) {
     try {
-      const fromSource = projectFromRecord({...source, rev:0}, undefined, {fromSource:true});
+      const mark = sourceCopyId(source);   // identifies this content of this id
+      if ([...projects.values()].some(project => project.fromSource === mark)) continue;
+      const fromSource = projectFromRecord({...source, rev:0}, undefined, {fromSource:mark});
       const mine = projects.get(source.id);
       if (!mine) { projects.set(source.id, fromSource); continue; }
-      if (!mine.isNew || mine.fromSource || projectText(mine) === projectText(fromSource)) continue;
-      const copyId = sourceCopyId(source);
-      if (!projects.has(copyId)) projects.set(copyId, projectFromRecord({...source, id:copyId, name:(source.name ?? '草稿') + SOURCE_SUFFIX[source.kind], rev:0}, undefined, {fromSource:true}));
+      if (!mine.isNew || projectText(mine) === projectText(fromSource)) continue;
+      if (!projects.has(mark)) projects.set(mark, projectFromRecord({...source, id:mark, name:(source.name ?? '草稿') + SOURCE_SUFFIX[source.kind], rev:0}, undefined, {fromSource:mark}));
     } catch (error) { console.warn('saved project skipped', error?.name); }
   }
   for (const source of sources) projectCount = Math.max(projectCount, source.number || 0);
@@ -564,8 +590,10 @@ function openedHome(id = projectId) {
 }
 /** The user signed in (存下來／升級／交給團隊): every home on this device is theirs and no longer expires. */
 function claimHomes() {
-  for (const project of projects.values()) if (project.isNew) project.claimed = true;
-  return inBackground(async () => { await draftStore.claim(); announce(); await refreshFromStore(true); });
+  const now = Date.now();
+  for (const project of projects.values()) if (project.isNew && !(project.activeAt != null && now - project.activeAt >= KEEP_MS)) project.claimed = true;
+  // Changes that wait in a pending record count as activity before the sign-in decides what is still valid.
+  return inBackground(async () => { await draftStore.retry(); await draftStore.replay(); await draftStore.claim(); announce(); await refreshFromStore(true); });
 }
 /** For 「我的家」: how many homes nobody signed in for, and the days left for the one that goes first (null: none). */
 function unclaimedHomes(now = Date.now()) {
@@ -589,7 +617,7 @@ async function importDraftFile(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch { data = null; }
   if (data?.format !== DRAFT_FILE || typeof data.id !== 'string' || !data.draft || typeof data.draft !== 'object') return '這個檔案不是可匯入的草稿檔。';
-  const [entry] = await draftStore.importSources([{id:data.id.slice(0, 80), name:String(data.name ?? '草稿').slice(0, 120), number:Number(data.number) || 0, draft:data.draft, kind:'file'}]);
+  const [entry] = await draftStore.importSources([{id:data.id.slice(0, 80), name:String(data.name ?? '草稿').slice(0, 120), number:Number(data.number) || 0, draft:data.draft, kind:'file', explicit:true}]);
   if (entry.failed) return '現在存不進這台裝置，草稿檔沒有匯入。請清出空間後再試一次。';
   await refreshFromStore(false);
   announce();
@@ -614,7 +642,9 @@ function showStorageNotice() {
   }
   if (importWaiting.length) {
     notes.push(el('div', {class:'storage-notice move-failed', role:'status'},
-      el('p', {}, '有 ' + importWaiting.length + ' 份舊版草稿還沒匯入（儲存空間不足或暫時不能儲存）。草稿都還在，可以照常打開；清出空間後再匯入一次。'), actions(retry('再匯入一次'))));
+      el('p', {}, '有 ' + importWaiting.length + ' 份舊版草稿還沒匯入（儲存空間不足或暫時不能儲存）。草稿都還在，可以照常打開，也可以先下載；清出空間後再匯入一次。'),
+      actions(retry('再匯入一次'), ...[...projects.values()].filter(project => project.fromSource)
+        .map(project => button('下載「' + project.name + '」草稿檔', () => downloadDraft(project), null, 'pill-btn')))));
   }
   if (splitNote) notes.push(el('div', {class:'storage-notice split-note', role:'status'}, el('p', {}, splitNote)));
   if (lastPage === 'homes') {
@@ -1635,6 +1665,7 @@ const projectProgress = {
 };
 
 // SPEC G3 on 「我的家」: homes nobody signed in for are kept on this device for seven days after their last activity.
+const claimAsked = new Set();
 function deviceNote() {
   const {count, daysLeft} = unclaimedHomes();
   return count > 0 && el('small', {class:'muted device-note'},
@@ -1892,14 +1923,20 @@ function arrangementStage(selected = draft.editItem) {
     zoomIndex = Math.max(0, Math.min(zoomSteps.length - 1, index));
     draft.editZoomIndex = zoomIndex;
     const factor = zoomSteps[zoomIndex], width = initialBox.width / factor, height = initialBox.height / factor;
-    const selected = draft.editItem && plan.querySelector(`[data-piece="${CSS.escape(draft.editItem)}"]`);
-    const selectedRect = selected?.getBoundingClientRect();
-    const screenCenter = selectedRect && new DOMPoint(selectedRect.x + selectedRect.width / 2, selectedRect.y + selectedRect.height / 2);
-    const selectedCenter = screenCenter && new DOMPoint(screenCenter.x, screenCenter.y).matrixTransform(plan.getScreenCTM().inverse());
     // 100% is the whole room with its dimension labels; only a closer view centres on the selected piece.
     const whole = factor <= 1;
-    const cx = !whole && selectedCenter ? selectedCenter.x : initialBox.x + initialBox.width / 2;
-    const cy = !whole && selectedCenter ? selectedCenter.y : initialBox.y + initialBox.height / 2;
+    // The piece can only be measured while the plan is on the page. A plan that is being built (every redraw, a
+    // reload) keeps the centre it had, so a zoomed plan does not jump into a corner.
+    const selected = plan.isConnected && draft.editItem && plan.querySelector(`[data-piece="${CSS.escape(draft.editItem)}"]`);
+    const selectedRect = selected ? selected.getBoundingClientRect() : null;
+    const measured = selectedRect && (selectedRect.width || selectedRect.height) && plan.getScreenCTM()
+      ? new DOMPoint(selectedRect.x + selectedRect.width / 2, selectedRect.y + selectedRect.height / 2).matrixTransform(plan.getScreenCTM().inverse()) : null;
+    const kept = draft.editPlanCentre;
+    const centre = whole ? null : measured ? {x:measured.x, y:measured.y}
+      : kept && Number.isFinite(kept.x) && Number.isFinite(kept.y) ? kept : null;
+    draft.editPlanCentre = centre;
+    const cx = centre?.x ?? initialBox.x + initialBox.width / 2;
+    const cy = centre?.y ?? initialBox.y + initialBox.height / 2;
     plan.setAttribute('viewBox', `${cx - width / 2} ${cy - height / 2} ${width} ${height}`);
     level.textContent = Math.round(factor * 100) + '%';
     zoomButtons[0].disabled = zoomIndex >= zoomSteps.length - 1;
@@ -6291,10 +6328,16 @@ function render(focus = true) {
   if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; }
   // Where feng shui was opened from decides where its back links lead (a reload keeps the saved answer).
   if (page === 'feng' && lastPage && lastPage !== 'feng') draft.fengReturn = lastPage === 'edit' ? 'edit' : null;
-  lastPage = page;
-  if (lastProjectId !== projectId) openedHome(projectId);
+  // Opening a home: another home than before, a reload, or going into a home from 「我的家」 (the same one included).
+  // A redraw caused by another tab is not the user opening anything.
+  if (!syncing && (lastProjectId !== projectId || (lastPage === 'homes' && page !== 'homes'))) openedHome(projectId);
   // SPEC G3: a sign-in (存下來／升級／交給團隊 set draft.signedIn) makes the homes on this device the user's own.
-  if (project.isNew && draft.signedIn && !project.claimed) claimHomes();
+  // Asked once per home in this tab: the store decides what is still valid, and an expired home stays unclaimed.
+  if (!syncing && project.isNew && draft.signedIn && !project.claimed && !claimAsked.has(projectId)) {
+    claimAsked.add(projectId);
+    claimHomes();
+  }
+  lastPage = page;
   lastProjectId = projectId;
   updateNavigation(page);
   const layout = pages[page](projects.has(id));
