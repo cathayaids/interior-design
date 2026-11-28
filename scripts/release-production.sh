@@ -9,6 +9,7 @@
 #   sh scripts/release-production.sh <full commit sha>                 release
 #   sh scripts/release-production.sh --verify-only <full commit sha>   everything except the Vercel steps
 #
+# One release at a time, on any computer: see scripts/release-lock.sh and its test.
 # It refuses unless the sha is the full 40 characters and is, right now, refs/heads/main of the official repository
 # (asked from GitHub each time, never from a local remote-tracking ref). It builds in a clean checkout of exactly that
 # commit, uploads the build WITHOUT the production domain, asks GitHub for main once more, and only then moves the
@@ -35,23 +36,19 @@ esac
 [ "${#sha}" -eq 40 ] || fail "give the full commit sha that was approved (40 characters, got ${#sha})"
 
 root=$(git rev-parse --show-toplevel)
+. "$root/scripts/release-lock.sh"
 # main as GitHub has it at this moment. A local origin/main can be stale (a narrow fetch refspec, another remote URL).
-main_head() {
-  line=$(git ls-remote "$OFFICIAL_REPO" refs/heads/main) || return 1
-  found=${line%%[!0-9a-f]*}
-  [ "${#found}" -eq 40 ] || return 1
-  echo "$found"
-}
+main_head() { release_main_head "$OFFICIAL_REPO"; }
 head=$(main_head) || fail "cannot read refs/heads/main of $OFFICIAL_REPO"
 [ "$head" = "$sha" ] || fail "$sha is not main of the official repository (that is $head). Only the current main is released."
 git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$root" fetch --quiet "$OFFICIAL_REPO" refs/heads/main || fail "cannot fetch $sha"
-
-# One release at a time on this computer.
-lock="${TMPDIR:-/tmp}/interior-design-release.lock"
-mkdir "$lock" 2>/dev/null || fail "another release is running on this computer ($lock). If none is, remove that folder."
+held=false
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/interior-design-release.XXXXXX")
-cleanup() { git -C "$root" worktree remove --force "$work" >/dev/null 2>&1 || rm -rf "$work"; rmdir "$lock" 2>/dev/null || true; }
+cleanup() {
+  if $held; then release_lock_release "$OFFICIAL_REPO" "$sha" "$root" || echo "release: could not give the release lock back; remove $RELEASE_LOCK_REF in the repository by hand" >&2; fi
+  git -C "$root" worktree remove --force "$work" >/dev/null 2>&1 || rm -rf "$work"
+}
 trap cleanup EXIT INT TERM
 git -C "$root" worktree add --quiet --detach "$work" "$sha"
 cd "$work"
@@ -92,7 +89,12 @@ case "$url" in https://*) ;; *) fail "vercel deploy printed no deployment addres
 served=$(curl -fsS "$url/release.json" 2>/dev/null | tr -d ' \n' || true)
 [ "$served" = "{\"sha\":\"$sha\"}" ] || fail "the new deployment $url does not report $sha; the production domain was not changed"
 
-# Step 2: main may have moved while this built. An older approval must not replace a newer main.
+# Step 2: one releaser at a time, on any computer. The lock is a ref in the official repository; it is held from
+# here until production has been read back, so nobody else can switch production in between.
+release_lock_acquire "$OFFICIAL_REPO" "$sha" "$root" \
+  || fail "another release holds the lock ($RELEASE_LOCK_REF, releasing $(release_lock_holder "$OFFICIAL_REPO")); the production domain was not changed. If no release is running, delete that ref."
+held=true
+# main may have moved while this built. An older approval must not replace a newer main.
 head=$(main_head) || fail "cannot read main of the official repository; the production domain was not changed ($url stays unused)"
 [ "$head" = "$sha" ] || fail "main moved to $head while building; the production domain was not changed. Release the new main instead."
 
