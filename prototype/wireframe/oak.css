@@ -2875,6 +2875,7 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .space-row>div:first-child {display:grid;gap:2px;min-width:0}
 .space-row strong {font-size:15px}
 .space-row small {font-size:12px;color:rgba(31,29,26,.62)}
+.space-row small[data-invalid="true"] {color:var(--red);font-weight:600}
 .space-value {display:flex;align-items:center;gap:4px;flex:none;min-height:44px;padding:0 12px;border-radius:12px;background:var(--paper);font-size:16px;font-weight:600}
 .focused-space-review .space-value input {width:3.2em;min-height:44px;padding:0;border:0;border-radius:0;background:transparent;font:inherit;font-weight:600;text-align:center;appearance:textfield}
 .space-value input::-webkit-outer-spin-button,.space-value input::-webkit-inner-spin-button {appearance:none;margin:0}
@@ -2894,6 +2895,8 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .space-photo-add:has(input:focus-visible) {outline:2px solid var(--ink);outline-offset:2px}
 
 /* B5 and B5′ */
+.size-summary .spec-row span:nth-child(3) {min-width:6em;text-align:right;color:rgba(31,29,26,.62)}
+.focused-layout-review .size-edit {align-self:start}
 .focused-layout-review .focused-layout-drawing {padding:56px clamp(20px,4vw,56px) 36px}
 .focused-layout-review .focus-flow-content>.plan-upgrade {margin-top:auto}
 .whole-plan-tiles ul {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-content:center;gap:16px;width:100%;margin:0;padding:0;list-style:none}
