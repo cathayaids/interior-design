@@ -3450,6 +3450,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const healed = await none.newPage();   // back in the first browser, without the failures: the pending record is replayed
     await healed.goto(base + '#homes');
     assert.deepEqual((await storedAll(healed)).map(record => record.id), [idLost]);
+    // Eight days later, before anything has cleaned up, the downloaded file is imported here for the FIRST time.
+    await rawStore(healed, {put:{...await stored(healed, idLost), activeAt:Date.now() - 8 * 86400000}});
+    await healed.goto(base + '#homes?section=help');
+    await healed.goto(base + '#homes');
+    await healed.locator('.draft-import input[type=file]').setInputFiles(file);
+    await healed.locator('.draft-import [role=status]').filter({hasText:'已匯入'}).waitFor();
+    assert.ok(Date.now() - (await stored(healed, idLost)).activeAt < 600000, 'its seven days start at the import');
+    for (const reload of [1, 2]) {
+      await healed.reload();
+      assert.deepEqual((await storedAll(healed)).map(record => record.id), [idLost], 'reload ' + reload + ': the imported home is still there');
+      await healed.locator('main a[href*="project=' + idLost + '"]').first().waitFor({state:'attached'});
+    }
     await none.close();
 
     /* -- draft files by hand: the id is free, taken by C, and the default copy id is taken by B too -- */
@@ -3478,6 +3490,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     for (const record of await storedAll(filer)) {
       await filer.goto(base + '#idea?project=' + record.id);
       assert.equal(await filer.locator('.draft-recovery').count(), 0, record.draft.idea + ' opens');
+    }
+    // B sits on the address an earlier build gave A while A waited. In one open tab: at B's address the page says
+    // where A is now; at C's address that note is gone; back at B's it is there again. No reload in between.
+    await filer.goto(base + '#homes');
+    const addressNote = filer.locator('.address-note');
+    for (const round of [1, 2]) {
+      await filer.evaluate(id => { location.hash = '#idea?project=' + id; }, fileB.id);
+      await addressNote.waitFor();
+      assert.match(await addressNote.innerText(), /備份的家/, 'round ' + round + ': the note says where the older draft is now');
+      await filer.evaluate(() => { location.hash = '#idea?project=demo-71'; });
+      await filer.waitForFunction(() => !document.querySelector('.address-note'));
+      assert.equal(projectOf(filer), 'demo-71');
     }
     // Eight days later, before anything has cleaned up: importing A again brings it back, and it survives reloads.
     const copyOfA = (await storedAll(filer)).find(record => record.draft.idea === '備份 A');
@@ -3654,6 +3678,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await goneTab.locator('.move-failed').getByRole('button', {name:/^下載/}).count(), 1, 'and only that one can be downloaded');
     await goneTab.goto(base + '#idea?project=demo-88');
     await goneTab.locator('.draft-recovery').waitFor();
+    // A link an earlier build gave the readable draft ('~s'): the page offers the draft by name instead of a dead end.
+    const { sourceCopyId: oldAddress } = await import('../fast-route/lib/draft-store.js');
+    const oldLink = oldAddress({id:'demo-89', name:'額滿時沒有日期的舊稿', draft:{idea:'沒有日期'}, kind:'v2'});
+    await goneTab.goto(base + '#homes');
+    await goneTab.goto(base + '#idea?project=' + oldLink);
+    await goneTab.reload();
+    await goneTab.locator('.draft-recovery').getByRole('link', {name:/開啟待匯入的舊稿/}).click();
+    await goneTab.waitForFunction(() => !document.querySelector('.draft-recovery'));
+    assert.match(projectOf(goneTab), /^demo-89~i/, 'the readable older draft opens under its own waiting address');
     await goneCtx.close();
 
     /* -- another tab of an older build writes a dated draft: eight days old stays out, a day-six opening renews -- */

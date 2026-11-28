@@ -599,9 +599,11 @@ test('G3: a backup imported again never writes over another work that took its i
   idle.edit(copyId, livingRoom({ note: '新設計 B' }), 1);
   await idle.store.idle();
   assert.equal(w.backend.state.projects.get(copyId)?.draft.note, '新設計 B');
+  const bBefore = structuredClone(w.backend.state.projects.get(copyId));
   for (const round of [1, 2]) {
     await A.store.importSources([file]);
     assert.equal(w.backend.state.projects.get(copyId).draft.note, '新設計 B', 'round ' + round + ': B is untouched');
+    assert.deepEqual(w.backend.state.projects.get(copyId), bBefore, 'round ' + round + ': B keeps its content, revision and times');
     assert.equal(w.backend.projects().filter((p) => p.draft.note === '備份 A').length, 1, 'round ' + round + ': one A');
   }
 });
@@ -724,4 +726,34 @@ test('sign-in: an anonymous older draft that had expired before the sign-in is n
   // By hand it can still be brought in: that is the user's own decision.
   await A.store.importSources([{ id: 'demo-late-expired', name: '手動', draft: { idea: '登入前就過期的匿名稿' }, kind: 'file', explicit: true }]);
   assert.equal(w.backend.state.projects.get('demo-late-expired').claimed, true);
+});
+
+test('manual backup, FIRST import of a file whose project is still stored but past its seven days: brought back, stays', async () => {
+  // The site's own download: the project was saved normally, the file was never imported before.
+  for (const when of ['before cleanup', 'after cleanup']) {
+    const w = clockWorld(), A = w.tab('A');
+    A.edit('demo-1', livingRoom({ note: '下載過備份的家' }), 0, '客廳');
+    await A.store.idle();
+    const file = { id: 'demo-1', name: '客廳', draft: livingRoom({ note: '下載過備份的家' }), kind: 'file', explicit: true };
+    w.time += 8 * DAY;
+    if (when === 'after cleanup') await A.store.expire();
+    const [entry] = await A.store.importSources([file]);
+    assert.equal(entry.result.projectId, 'demo-1', when);
+    assert.equal(w.backend.state.projects.get('demo-1').activeAt, w.time, when + ': its seven days start at the import');
+    for (const reload of [1, 2]) {
+      const again = w.tab('reload');
+      await again.store.replay(); await again.store.importSources([]); await again.store.expire();
+      assert.deepEqual(notes(w), ['下載過備份的家'], when + ' reload ' + reload);
+    }
+    assert.equal((await A.store.importSources([file]))[0].result.repeated, true, when + ': sending it again adds nothing');
+    assert.equal(w.backend.state.projects.size, 1);
+  }
+  // Still valid and identical: nothing is rewritten, its time is not moved.
+  const w = clockWorld(), A = w.tab('A');
+  A.edit('demo-1', livingRoom({ note: '有效' }), 0, '客廳');
+  await A.store.idle();
+  const before = structuredClone(w.backend.state.projects.get('demo-1'));
+  w.time += 2 * DAY;
+  await A.store.importSources([{ id: 'demo-1', name: '客廳', draft: livingRoom({ note: '有效' }), kind: 'file', explicit: true }]);
+  assert.deepEqual(w.backend.state.projects.get('demo-1'), before);
 });

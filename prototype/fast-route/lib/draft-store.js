@@ -141,7 +141,10 @@ export async function importSource(tx, source, now = 0) {
     for (const id of candidates()) {
       const there = await tx.get('projects', id);
       if (there && !sameDesign(there, source)) continue;
-      if (there) return { projectId: id, gen: there.gen };
+      // The same content is already there. For a file the user imports, "there" must also still be valid: one whose
+      // seven days are over (and that nothing has cleaned up yet) is expired here, by the same rule, and written anew.
+      if (there && source.explicit && isExpired(there, now)) await removeExpired(tx, there, now);
+      else if (there) return { projectId: id, gen: there.gen };
       if (id === source.id) await asMain(); else await asCopy(id);
       return { projectId: id, gen, made: true };
     }

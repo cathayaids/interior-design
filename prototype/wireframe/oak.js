@@ -577,15 +577,24 @@ async function importOlder(sources = readSources(localStorage)) {
  * it: its operation may be committed by now. Show the project it became, under the same page.
  */
 let addressNote = '';
+let addressNoteFor = null;   // the project address the note was found for
+const addressProject = () => new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
+/**
+ * Runs for every address that names a project (a cold start, and every change of address in an open tab). What it
+ * finds belongs to that address only: the note is cleared first, and nothing is applied when the address has changed
+ * again while the store was being asked.
+ */
 async function resolveWaitingAddress() {
-  const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
+  const id = addressProject();
   addressNote = '';
+  addressNoteFor = id;
   if (id && projects.has(id) && /~s[0-9a-z]+$/.test(id)) {
     // An address of this form was, in earlier builds, also the address of an older draft that waited to be imported.
     // When that draft is another work than the one stored under this id, say so instead of silently showing the
     // other design: where the draft is now, or that it is gone.
     const record = await draftStore.importRecord(id);
     const shown = projects.get(id);
+    if (addressProject() !== id || !shown) return;
     if (record && !(record.projectId === id && shown.gen === record.gen)) {
       const moved = record.projectId && record.projectId !== id ? projects.get(record.projectId) : null;
       addressNote = moved && moved.gen === record.gen
@@ -601,8 +610,7 @@ async function resolveWaitingAddress() {
   // project it was imported as. The plain id of a project that only exists as waiting snapshots -> the first of them.
   const target = opId ? (await draftStore.resultOf(opId, waiting[1]))?.projectId
     : await draftStore.importedAs(id) ?? [...projects.values()].find(project => project.fromSource?.split('~i')[0] === id)?.id;
-  if (!target || !projects.has(target)) return;
-  addressNote = '';
+  if (!target || !projects.has(target) || addressProject() !== id) return;
   try { const place = sessionStorage.getItem(VIEW_SESSION + id); if (place) sessionStorage.setItem(VIEW_SESSION + target, place); } catch { /* the view is a convenience */ }
   projectId = target;
   setAddressProject(target);
@@ -707,7 +715,7 @@ function showStorageNotice() {
       el('p', {}, '已登入，但還沒能把這台裝置的作品存進「我的家」（暫時存不進去）。沒存好之前，沒有動過的作品仍會在七天後移除。'),
       actions(button('再存一次', () => { claimHomes().then(() => showStorageNotice()); }, null, 'pill-btn'))));
   }
-  if (addressNote) notes.push(el('div', {class:'storage-notice address-note', role:'status'}, el('p', {}, addressNote)));
+  if (addressNote && addressNoteFor === addressProject()) notes.push(el('div', {class:'storage-notice address-note', role:'status'}, el('p', {}, addressNote)));
   if (splitNote) notes.push(el('div', {class:'storage-notice split-note', role:'status'}, el('p', {}, splitNote)));
   if (lastPage === 'homes') {
     const input = el('input', {type:'file', accept:'.json,application/json', hidden:'', 'aria-label':'選擇草稿檔'});
@@ -6506,6 +6514,10 @@ function render(focus = true) {
     screen.replaceChildren(el('section', {class:'draft-recovery', role:'alert', tabindex:'-1'},
       el('h1', {}, '找不到這個草稿'),
       el('p', {}, '這個案子沒有從本機草稿中載入，所以沒有改開範例。你可以重試載入，或到「我的家」選擇已保存的案子。'),
+      // Older drafts that are readable but not imported yet, and that this address means: the address an earlier build
+      // gave the same snapshot ('~s' where it is '~i' now). Offered by name; nothing is opened on a guess.
+      ...[...projects.values()].filter(project => project.fromSource && (project.fromSource === String(id).replace(/~s([0-9a-z]+)$/, '~i$1')))
+        .map(project => el('p', {}, el('a', {href:href(route || 'project', project.id), class:'text-link'}, '開啟待匯入的舊稿「' + project.name + '」'))),
       actions(button('重試載入草稿', retry, null, 'secondary'), link('查看我的家', 'homes', 'button primary'))));
     screen.querySelector('[role=alert]')?.focus({preventScroll:true});
     lastHash = location.hash;
@@ -6614,7 +6626,23 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') inBackground(() => catchUp(true)); });
   window.addEventListener('pagehide', saveViews);   // the view only: design changes were written when they were made
   window.addEventListener('pageshow', event => { if (event.persisted) inBackground(() => catchUp(true)); });
-  window.addEventListener('hashchange', () => { splitNote = ''; importMessage = ''; render(); });
+  let resolvedFor = addressProject();
+  window.addEventListener('hashchange', () => {
+    splitNote = ''; importMessage = '';
+    const id = addressProject();
+    if (id !== resolvedFor) addressNote = '';   // a note belongs to the address it was found for
+    render();
+    if (id === resolvedFor) return;
+    // Another project is addressed in this open tab: resolve that address too, exactly as a cold start would.
+    resolvedFor = id;
+    if (id) inBackground(async () => {
+      const hash = location.hash;
+      await resolveWaitingAddress();
+      if (addressProject() !== id && location.hash === hash) return;
+      if (location.hash !== hash) { resolvedFor = addressProject(); render(false); }   // led to the project it became
+      else if (addressNote) showStorageNotice();
+    });
+  });
   inBackground(() => catchUp(false)).then(() => render(false));
 }
 
