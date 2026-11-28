@@ -579,3 +579,53 @@ test('storage full: a stored project and two different older snapshots of its id
   }
   assert.deepEqual([w.local.getItem(V1_KEY), w.local.getItem(V2_PREFIX + 'demo-1')], before, 'the sources are untouched, character for character');
 });
+
+test('G3: a backup imported again never writes over another work that took its id, also a copy id', async () => {
+  const w = clockWorld(), A = w.tab('A');
+  A.edit('demo-1', livingRoom({ note: '正式 C' }));
+  await A.store.idle();
+  const file = { id: 'demo-1', name: '客廳', draft: livingRoom({ note: '備份 A' }), kind: 'file', explicit: true };
+  const [first] = await A.store.importSources([file]);
+  const copyId = first.result.projectId;
+  assert.notEqual(copyId, 'demo-1');
+  w.time += 8 * DAY;
+  await A.store.touch('demo-1');                       // C stays alive, the copy expires
+  w.time += 1;
+  A.edit('demo-1', livingRoom({ note: '正式 C' }), 1);
+  const idle = w.tab('idle');                          // a tab still open on the copy makes a new design under its id
+  w.time += 8 * DAY;
+  await A.store.claim().catch(() => {});
+  await idle.store.expire();
+  idle.edit(copyId, livingRoom({ note: '新設計 B' }), 1);
+  await idle.store.idle();
+  assert.equal(w.backend.state.projects.get(copyId)?.draft.note, '新設計 B');
+  for (const round of [1, 2]) {
+    await A.store.importSources([file]);
+    assert.equal(w.backend.state.projects.get(copyId).draft.note, '新設計 B', 'round ' + round + ': B is untouched');
+    assert.equal(w.backend.projects().filter((p) => p.draft.note === '備份 A').length, 1, 'round ' + round + ': one A');
+  }
+});
+
+test('the address of a waiting snapshot resolves only to the same work; an old short operation id resolves when unique', async () => {
+  const w = clockWorld(), A = w.tab('A');
+  w.local.setItem(V2_PREFIX + 'demo-60', JSON.stringify({ v: 2, id: 'demo-60', name: '舊案', rev: 1, draft: { idea: '作品 A' } }));
+  const [source] = readSources(w.local);
+  await A.store.importSources([source]);
+  const address = sourceCopyId(source);
+  assert.equal(await A.store.importedAs(address), 'demo-60');
+  w.time += 8 * DAY;
+  await A.store.expire();
+  const B = w.tab('B');
+  B.edit('demo-60', { idea: '新案 B' });
+  await B.store.idle();
+  assert.equal(await A.store.importedAs(address), null, 'the id now holds another work: the old address does not open it');
+  // An operation id cut to eight characters, as an earlier build wrote it.
+  const C = w.tab('unique-prefix-tab');
+  const made = C.edit('demo-61', { idea: '另一案' });
+  await C.store.idle();
+  assert.equal((await A.store.resultOf(made.op.opId.slice(0, 8), 'demo-61')).projectId, 'demo-61');
+  assert.equal(await A.store.resultOf(made.op.opId.slice(0, 8), 'demo-60'), null, 'only within the project the address names');
+  C.edit('demo-61', { idea: '另一案第二版' });           // a second operation with the same first eight characters
+  await C.store.idle();
+  assert.equal(await A.store.resultOf(made.op.opId.slice(0, 8), 'demo-61'), null, 'two matches: it does not guess');
+});

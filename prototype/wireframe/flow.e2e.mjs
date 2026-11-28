@@ -3339,6 +3339,37 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok((await stored(keeper, idKept)).activeAt > sixDays + 5 * DAY, 'going into the same home from the list renews its seven days');
     await week.close();
 
+    /* -- a sign-in whose claim cannot be stored at first: it says so, and is tried again (by the button, and by coming
+          back to the home), once -- */
+    for (const path of ['button', 'return']) {
+      const claimCtx = await fresh();
+      const signer = await claimCtx.newPage();
+      await signer.addInitScript(() => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...args) {
+          if (this.name === 'meta' && sessionStorage.getItem('claim-down')) throw new DOMException('full', 'QuotaExceededError');
+          return put.apply(this, args);
+        };
+      });
+      await signer.goto(base);
+      const idSigned = await start(signer, '登入時暫時存不進去的家');
+      const signedHome = await stored(signer, idSigned);
+      await rawStore(signer, {put:{...signedHome, id:'demo-second-home', name:'同裝置的第二個家', gen:'second'}});
+      await rawStore(signer, {put:{...signedHome, draft:{...signedHome.draft, signedIn:true}}});   // as the demo sign-in leaves it
+      await signer.evaluate(() => sessionStorage.setItem('claim-down', '1'));
+      await signer.goto(base + '#homes');
+      await signer.reload();
+      await signer.goto(base + '#idea?project=' + idSigned);
+      await signer.locator('.claim-failed[role=alert]').waitFor();
+      assert.ok(!(await stored(signer, 'demo-second-home')).claimed, path + ': the other home is not claimed while the device claim cannot be stored');
+      await signer.evaluate(() => sessionStorage.removeItem('claim-down'));
+      if (path === 'button') await signer.locator('.claim-failed').getByRole('button', {name:'再存一次', exact:true}).click();
+      else { await signer.goto(base + '#homes'); await signer.goto(base + '#idea?project=' + idSigned); }
+      await signer.waitForFunction(() => !document.querySelector('.claim-failed'), null, {timeout:15000});
+      for (const id of [idSigned, 'demo-second-home']) assert.equal((await stored(signer, id)).claimed, true, path + ': ' + id + ' is claimed after the retry');
+      await claimCtx.close();
+    }
+
     /* -- the transaction store is unavailable: the change waits in its pending record and is replayed later -- */
     const noDatabase = () => { Object.defineProperty(window, 'indexedDB', {value:{open() { throw new DOMException('denied', 'SecurityError'); }}}); };
     const down = await fresh();
@@ -3557,6 +3588,25 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal((await stored(lostPage, idCommitted)).draft.idea, '待存後已經正式存好的家');
     assert.equal(await lostPage.evaluate(() => Boolean(document.activeElement?.closest('.draft-recovery'))), false, 'focus is not left on the removed notice');
     await waitingCtx.close();
+
+    /* -- nothing can be stored AND an older draft's seven days are over: it is neither listed nor opened -- */
+    const goneCtx = await fresh();
+    const goneTab = await goneCtx.newPage();
+    await goneTab.addInitScript(noDatabase);
+    await goneTab.goto(base + '#homes');
+    await goneTab.evaluate(day => {
+      localStorage.setItem('interior-design.opened.v1:demo-88', String(Date.now() - 8 * day));
+      localStorage.setItem('interior-design.project.v2:demo-88', JSON.stringify({v:2, id:'demo-88', name:'額滿時的八天舊稿', rev:1, draft:{idea:'八天前，而且存不進去'}}));
+      localStorage.setItem('interior-design.project.v2:demo-89', JSON.stringify({v:2, id:'demo-89', name:'額滿時沒有日期的舊稿', rev:1, draft:{idea:'沒有日期'}}));
+    }, 86400000);
+    await goneTab.reload();
+    await goneTab.locator('.move-failed').waitFor();
+    assert.equal(await goneTab.locator('main a[href*="project=demo-88"]').count(), 0, 'the expired older draft is not listed');
+    assert.ok(await goneTab.locator('main a[href*="project=demo-89"]').count() > 0, 'an older draft without a date is listed while it waits');
+    assert.equal(await goneTab.locator('.move-failed').getByRole('button', {name:/^下載/}).count(), 1, 'and only that one can be downloaded');
+    await goneTab.goto(base + '#idea?project=demo-88');
+    await goneTab.locator('.draft-recovery').waitFor();
+    await goneCtx.close();
 
     /* -- another tab of an older build writes a dated draft: eight days old stays out, a day-six opening renews -- */
     const dated = await fresh();

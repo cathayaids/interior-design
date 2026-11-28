@@ -3113,3 +3113,5 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   /* D2 on a phone: the picture stays in view while the page scrolls through the steps. */
   body[data-page="compare"] .workspace-grid>.compare-stage {position:sticky;top:8px;z-index:2}
 }
+.result-save-note {margin:0;padding:10px 12px;border-radius:12px;background:var(--linen);color:var(--ink);font-weight:600}
+.result-save-note[role=alert] {background:var(--red);color:#FFFFFF}
