@@ -27,7 +27,7 @@ import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, prefere
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
-import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, sourceCopyId, PENDING_PREFIX, V1_KEY, V2_PREFIX,
+import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, sourceCopyId, withOpened, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX,
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
@@ -557,7 +557,7 @@ async function refreshFromStore(redraw = false) {
     const asRecord = {id:op.projectId, name:op.name, number:op.number, page:op.page, draft:op.draft, rev:op.baseRev};
     if (!mine) { projects.set(op.projectId, {...projectFromRecord(asRecord), lastOp:op.opId, waitingCopy:op.opId}); changed = true; continue; }
     if (!mine.isNew || mine.waitingCopy || projectText(projectFromRecord(asRecord)) === projectText(mine)) continue;
-    const copyId = op.projectId + '~w' + op.opId.slice(0, 8);
+    const copyId = op.projectId + '~w' + op.opId;   // the whole operation id: the address stays resolvable after it is committed
     if (!projects.has(copyId)) { projects.set(copyId, {...projectFromRecord({...asRecord, id:copyId, name:op.name + '（待存的版本）'}), lastOp:op.opId, waitingCopy:op.opId}); changed = true; }
   }
   if (!redraw) return changed;
@@ -584,28 +584,49 @@ async function importOlder(sources = readSources(localStorage)) {
   for (const [id, project] of [...projects]) {
     if (project.fromSource && !stillWaiting.has(project.fromSource) && projectText(project) === project.savedText) projects.delete(id);
   }
-  // Not imported yet: every different content of a source opens on its own, also when the id already has another one.
+  // Not imported yet: every different content of a source opens (and downloads) on its own, under an address of its
+  // own ('<project>~s<content id>'), also when the id already has a stored project or another waiting snapshot.
   for (const source of failed) {
     try {
-      const mark = sourceCopyId(source);   // identifies this content of this id
-      if ([...projects.values()].some(project => project.fromSource === mark)) continue;
-      const fromSource = projectFromRecord({...source, rev:0}, undefined, {fromSource:mark});
-      const mine = projects.get(source.id);
-      if (!mine) { projects.set(source.id, fromSource); continue; }
-      if (!mine.isNew || projectText(mine) === projectText(fromSource)) continue;
-      if (!projects.has(mark)) projects.set(mark, projectFromRecord({...source, id:mark, name:(source.name ?? '草稿') + SOURCE_SUFFIX[source.kind], rev:0}, undefined, {fromSource:mark}));
+      const mark = sourceCopyId(source);
+      if (projects.has(mark)) continue;
+      const waitingName = (source.name ?? '草稿') + SOURCE_SUFFIX[source.kind] + '・待匯入';
+      projects.set(mark, projectFromRecord({...source, id:mark, name:waitingName, rev:0}, undefined, {fromSource:mark}));
     } catch (error) { console.warn('saved project skipped', error?.name); }
   }
   for (const source of sources) projectCount = Math.max(projectCount, source.number || 0);
   return results;
 }
 /** Everything that can bring this tab up to date: pending records of any tab, older sources, committed projects. */
+/**
+ * The address names a version that waited in a pending record ('<project>~w<operation id>') and this tab does not have
+ * it: its operation may be committed by now. Show the project it became, under the same page.
+ */
+async function resolveWaitingAddress() {
+  const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
+  if (!id || projects.has(id)) return;
+  const opId = /~w([0-9a-z]{16,})$/i.exec(id)?.[1];
+  // A version from a pending record -> where its operation was committed. A snapshot of an older source -> the
+  // project it was imported as. The plain id of a project that only exists as waiting snapshots -> the first of them.
+  const target = opId ? (await draftStore.resultOf(opId))?.projectId
+    : await draftStore.importedAs(id) ?? [...projects.values()].find(project => project.fromSource?.split('~s')[0] === id)?.id;
+  if (!target || !projects.has(target)) return;
+  try { const place = sessionStorage.getItem(VIEW_SESSION + id); if (place) sessionStorage.setItem(VIEW_SESSION + target, place); } catch { /* the view is a convenience */ }
+  projectId = target;
+  setAddressProject(target);
+}
 async function catchUp(redraw = true) {
+  const shown = projects.get(projectId), address = location.hash;
   await draftStore.retry();
   await draftStore.replay();   // a change that waits in a pending record counts before anything expires
   await draftStore.expire();
   await importOlder();
-  await refreshFromStore(redraw);
+  const changed = await refreshFromStore(false);
+  await resolveWaitingAddress();
+  if (!redraw) return;
+  if (!projects.has(projectId)) projectId = 'oak';   // the shown project expired: the page says it cannot find the draft
+  if (projects.get(projectId) !== shown || location.hash !== address || (changed && lastPage === 'homes')) redrawFromOthers();
+  else showStorageNotice();
 }
 
 /* ---- SPEC G3: without signing in a home stays on this device for seven days after its last activity ----
@@ -615,8 +636,11 @@ async function catchUp(redraw = true) {
 function openedHome(id = projectId) {
   const project = projects.get(id);
   if (!project?.isNew) return;
-  project.activeAt = Date.now();
-  inBackground(() => draftStore.touch(id));
+  inBackground(async () => {
+    // Not stored any more (its seven days are over): read again, and the page says it cannot find the draft.
+    if (await draftStore.touch(id) === false && project.rev > 0) await refreshFromStore(true);
+    else project.activeAt = Date.now();
+  });
 }
 /** The user signed in (存下來／升級／交給團隊): every home on this device is theirs and no longer expires. */
 function claimHomes() {
@@ -6438,6 +6462,7 @@ function updateNavigation(page) {
 let lastPage;
 let lastHash;
 let lastProjectId;
+let lastOpenedId;
 function render(focus = true) {
   clearInterval(ticker);
   if (entryImageRequest && entryImageRequest.hash !== location.hash) {
@@ -6454,7 +6479,9 @@ function render(focus = true) {
     updateNavigation('draft-recovery');
     const retry = () => inBackground(async () => {
       await catchUp(false);
-      if (projects.has(id)) { projectId = id; render(false); return; }
+      // The address may have been replaced by the project this draft was saved or imported as.
+      const now = new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
+      if (projects.has(now)) { projectId = now; render(false); return; }
       screen.querySelector('[role=alert]')?.focus();
     });
     screen.replaceChildren(el('section', {class:'draft-recovery', role:'alert', tabindex:'-1'},
@@ -6509,7 +6536,11 @@ function render(focus = true) {
   if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; }
   // Opening a home: another home than before, a reload, or going into a home from 「我的家」 (the same one included).
   // A redraw caused by another tab is not the user opening anything.
-  if (!syncing && (lastProjectId !== projectId || (lastPage === 'homes' && page !== 'homes'))) openedHome(projectId);
+  // Only an address that names the home opens it: starting a new home from 「我的家」 does not renew the one shown before.
+  if (!syncing && id && id === projectId && (lastOpenedId !== id || lastPage === 'homes') && page !== 'homes') {
+    lastOpenedId = id;
+    openedHome(id);
+  }
   // SPEC G3: a sign-in (存下來／升級／交給團隊 set draft.signedIn) makes the homes on this device the user's own.
   // Asked once per home in this tab: the store decides what is still valid, and an expired home stays unclaimed.
   if (!syncing && project.isNew && draft.signedIn && !project.claimed && !claimAsked.has(projectId)) {
@@ -6554,8 +6585,11 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
   window.addEventListener('storage', event => {
     if (event.key === null || event.key === CHANGED_KEY || event.key.startsWith(PENDING_PREFIX)) { fromOthers(); return; }
     // A page of an earlier version saved: import the snapshot the event carries, then whatever is there now.
-    const carried = event.key === V1_KEY ? sourcesOfV1(event.newValue) : event.key.startsWith(V2_PREFIX) ? sourceOfV2(event.newValue) : null;
-    if (carried) inBackground(async () => { await importOlder(carried); await importOlder(); await refreshFromStore(true); });
+    // The snapshot the event carries and a scan go through the same reader: content, plus the last-opened time the
+    // older build keeps for that project. An event that only changes that time is read the same way.
+    const carried = event.key === V1_KEY ? sourcesOfV1(event.newValue) : event.key.startsWith(V2_PREFIX) ? sourceOfV2(event.newValue)
+      : event.key.startsWith(OPENED_PREFIX) ? [] : null;
+    if (carried) inBackground(async () => { await importOlder(carried.map(source => withOpened(localStorage, source))); await importOlder(); await catchUp(true); });
   });
   // A notice can be missed (a sleeping tab, a restored page): check again whenever this tab is looked at.
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') inBackground(() => catchUp(true)); });
