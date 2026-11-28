@@ -4,7 +4,7 @@ name: site
 #   test       every pull request and every push to main: unit tests, build, end-to-end (desktop + phone)
 #   automerge  pull requests from claude/* branches of this repository merge themselves once `test` passes
 #              (add the `hold` label to keep one open); other pull requests are merged by a person
-#   deploy     Vercel's Git integration builds main (production) and every pull request (preview); see vercel.json
+#   deploy     vercel-deploy.yml deploys main (production) and every pull request (preview) with the Vercel CLI
 on:
   pull_request:
     paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "catalog/**", "package*.json", "vercel.json", ".github/workflows/site.yml"]
@@ -67,6 +67,12 @@ jobs:
           fi
           gh pr ready "$PR" --repo "$GITHUB_REPOSITORY"
           gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$SHA"
+      # A merge made with the workflow token does not start other workflows, so start the production deployment by hand.
+      - name: Deploy main if this pull request was merged
+        run: |
+          if [ "$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = MERGED ]; then
+            gh workflow run vercel-deploy.yml --repo "$GITHUB_REPOSITORY" --ref main
+          fi
       # A merge made with the workflow token does not start other workflows, so publish the deck by hand if it changed.
       - name: Publish the deck if this pull request changed it
         run: |

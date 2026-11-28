@@ -1,0 +1,89 @@
+name: vercel-deploy
+
+# Deploys the site to Vercel from GitHub Actions with the Vercel CLI (Vercel's own Git deployments are off, see
+# vercel.json). Vercel's Hobby plan does not deploy a private repository of a GitHub organisation; this does.
+#   push to main, or a manual run on main   production
+#   pull request from a branch of this repo  preview, with the address in one comment on the pull request
+# The only secret is VERCEL_TOKEN (repository secret). The two ids below identify the Vercel team and project;
+# they are not secrets.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One deployment at a time per branch. A newer preview replaces a running one; a production deployment finishes.
+  group: vercel-deploy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  VERCEL_ORG_ID: team_ViCI8epwWdoI7dNwyWiNjeuX
+  VERCEL_PROJECT_ID: prj_V4TlBP3ssovsvLdHFHzRRyRj1P3W
+  VERCEL_TELEMETRY_DISABLED: "1"
+
+jobs:
+  deploy:
+    # Pull requests from forks get no secrets, so they are not deployed. A manual run deploys main only.
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      TARGET: ${{ github.event_name == 'pull_request' && 'preview' || 'production' }}
+    steps:
+      - name: Require the Vercel token
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            message="The repository secret VERCEL_TOKEN is not set, so nothing was deployed. Create a token in Vercel (Account Settings > Tokens) and add it under Settings > Secrets and variables > Actions."
+            echo "::error title=VERCEL_TOKEN is missing::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26   # the Node.js version of the Vercel project; the build needs node:sqlite
+      - name: Install the Vercel CLI
+        run: npm install --global vercel@latest
+      - name: Pull the project settings and environment
+        run: vercel pull --yes --environment="$TARGET" --token="$VERCEL_TOKEN"
+      - name: Build (installCommand and buildCommand of vercel.json)
+        run: |
+          if [ "$TARGET" = production ]; then vercel build --prod --token="$VERCEL_TOKEN"; else vercel build --token="$VERCEL_TOKEN"; fi
+      - name: Deploy the build
+        id: deploy
+        run: |
+          if [ "$TARGET" = production ]; then
+            url=$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN")
+          else
+            url=$(vercel deploy --prebuilt --token="$VERCEL_TOKEN")
+          fi
+          case "$url" in https://*) ;; *) echo "::error::vercel deploy did not print a deployment address"; exit 1;; esac
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Deployed ($TARGET) ${GITHUB_SHA:0:7}: $url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Write the preview address in one comment on the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          marker='<!-- vercel-deploy-preview -->'
+          body="$marker
+          Preview of \`${SHA:0:7}\`: $URL"
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
+          fi
