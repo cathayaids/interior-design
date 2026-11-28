@@ -376,7 +376,7 @@ const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep
  */
 const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView',
   'libItem', 'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
-  'planReturn', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
+  'planReturn', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'ownStart', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
 const VIEW_SESSION = 'interior-design.view.v3:';
 const VIEW_DEFAULT = 'interior-design.view.v2:';     // written by an earlier version: only a default for a first visit
 const CHANGED_KEY = 'interior-design.changed.v3';
@@ -2515,7 +2515,7 @@ function aiPanel() {
     render(false);
     screen.querySelector('.ai-preview button.primary, .edit-form input')?.focus({preventScroll:true});
   }},
-  el('input', {type:'text', 'aria-label':'讓 AI 試試', required:'', placeholder:'例如：沙發往窗邊移 50 公分，牆換暖白',
+  el('input', {type:'text', 'aria-label':'讓 AI 試試', required:'', placeholder:'例如：沙發往窗邊移 50 公分',
     value: draft.aiText || ''}),
   !plan && !draft.aiLoading && el('button', {type:'submit', class:'primary', 'aria-label':'讓 AI 試試'}, '讓 AI 試試'));
   // P4: only show provider label in debug mode (?debug=ai)
@@ -2726,7 +2726,8 @@ function aiTeach(text, room) {
 }
 
 // ===== EDIT PAGE (phase 2): style-first panel, direct manipulation in 3D, same commands =====
-const PANEL_TABS = ['風格', '物件', '選中', '檢查'];
+// 「說一句」 is the panel with nothing chosen (C3): the say box and what was changed. The other tabs are the rest of the editor.
+const PANEL_TABS = ['說一句', '風格', '物件', '選中', '檢查'];
 let editScrolled = '';   // the 「選中」 section last scrolled to (piece|section), so a re-render does not jump again
 const roomStyleName = (space = activeSpace()) => roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式';
 /** The style as the homeowner knows it: the look they chose (靜謐橡木…) until they apply a style of the library in the editor. */
@@ -2891,7 +2892,7 @@ function editPage() {
   const all = [...items, ...surfaces];
   const item = all.find(entry => entry.key === draft.editItem) ?? items.find(entry => !entry.finish && entry.piece) ?? items[0];
   draft.editItem = item.key;
-  if (!PANEL_TABS.includes(draft.panelTab)) draft.panelTab = '風格';
+  if (!PANEL_TABS.includes(draft.panelTab)) draft.panelTab = PANEL_TABS[0];
   const locked = edits.locked.includes(item.key), hidden = edits.hidden.includes(item.key);
   const legacy = legacyPiece(space, item.key);
   const removed = item.removed;
@@ -3008,9 +3009,35 @@ function editPage() {
     replace.length > 0 && el('div', {class:'edit-replace', role:'alert'}, '房間尺寸變了，這幾件需要重新擺：' + replace.join('、'),
       button('還原家具位置', () => run({op:'reset', scope:'positions'}, '.edit-views button'), null, 'secondary')),
     floating, contextMenu(), historyPopover(), toast,
-    el('div', {class:'edit-stage-actions'},
-      el('button', {type:'button', class:'edit-stage-add', onclick:() => { draft.panelTab = '物件'; draft.addOpen = true; rerender('.add-drawer summary'); }}, IC.plus(), '加一樣東西')),
-    !phone() && aiDock(style));
+    (!phone() || draft.editMode === 'photo') && editTools(),
+    !phone() && draft.panelTab !== PANEL_TABS[0] && aiDock(style));
+  // On a phone the tools lie over the bottom of the view: a row of their own would take the height the panel needs.
+  visual.querySelector(':scope > .edit-tools')?.remove();   // the 3D view is kept between redraws
+  if (phone() && draft.editMode !== 'photo') visual.append(editTools());   // the photo has its hotspots down there: a row of its own
+
+  /* ---------------- C3 tools: 移動／加家具／上傳／拍照／手繪, and how far the chosen piece is from a wall ---------------- */
+  function editTools() {
+    const adding = draft.panelTab === '物件';
+    const toOwn = start => () => { draft.ownStart = start; go('own'); };
+    const piece = draft.pieceActive && item.movable && !item.surface ? item.piece : null;
+    let gap = null;
+    if (piece && room.w && room.d) {
+      const box = furnitureBounds([piece]);
+      gap = Math.max(0, Math.round(Math.min(box.minX + room.w / 2, room.w / 2 - box.maxX, box.minZ + room.d / 2, room.d / 2 - box.maxZ) * 100));
+    }
+    const coarse = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 || phone();
+    return el('div', {class:'room-edit-tools edit-tools'},
+      el('div', {class:'edit-tool-row', role:'toolbar', 'aria-label':'編輯工具'},
+        button('移動', () => { draft.panelTab = PANEL_TABS[0]; draft.addOpen = false; rerender('.edit-tool-row button'); }, !adding, 'pill-btn'),
+        button('加家具', () => { draft.panelTab = '物件'; draft.addOpen = true; rerender('.add-drawer summary'); }, adding, 'pill-btn'),
+        button('上傳', toOwn('photo'), null, 'pill-btn'),
+        button('拍照', toOwn('camera'), null, 'pill-btn'),
+        button('手繪', toOwn('sketch'), null, 'pill-btn')),
+      el('div', {class:'edit-tool-notes'},
+        el('small', {class:'edit-tool-hint', role:'status'}, (coarse ? '按住拖曳' : '拖曳移動') + (gap == null ? '' : '・' + item.label + '離牆 ' + gap + ' 公分')),
+        // The quote as it is after every change, in view while editing (the rows behind it are under 「看報價」).
+        el('small', {class:'edit-tool-quote'}, '改完的報價', el('strong', {}, estimate()))));
+  }
 
   /* ---------------- edit history (from the 「紀錄」 button in the undo bar) ---------------- */
   // Newest first. The current step is marked; undone steps stay listed (greyed) so you can go forward to them.
@@ -3151,7 +3178,23 @@ function editPage() {
   const tabBar = el('div', {class:'segmented panel-tabs', role:'tablist', 'aria-label':'編輯面板'},
     PANEL_TABS.map(name => el('button', {type:'button', role:'tab', class:'seg-btn', 'aria-selected':String(draft.panelTab === name),
       onclick:refresh(() => { draft.panelTab = name; })}, name)));
-  const content = {風格:styleTab, 物件:objectTab, 選中:selectedTab, 檢查:checkTab}[draft.panelTab]();
+  const content = {說一句:sayTab, 風格:styleTab, 物件:objectTab, 選中:selectedTab, 檢查:checkTab}[draft.panelTab]();
+
+  /** C3 with nothing chosen: say it, or point at something. No replacement of any piece is offered here. */
+  function sayTab() {
+    return stack(
+      el('h2', {class:'say-title'}, '拖一下，或說一句'),
+      aiDock(style, true, true),
+      el('p', {class:'say-hint'}, '點畫面上任何一樣東西，就能換款、換材質'));
+  }
+  /** C3 「更多」: the three paid pages about this home. */
+  function moreLinks() {
+    return el('nav', {class:'edit-more', 'aria-label':'更多'},
+      el('h2', {}, '更多'),
+      el('a', {href:href('feng'), class:'pill-btn'}, '詳細風水規劃'),
+      el('a', {href:href('compliance'), class:'pill-btn'}, '法規細評'),
+      el('a', {href:href('quiz'), class:'pill-btn'}, '生活測驗'));
+  }
 
   function styleTab() {
     if (!lib()) return el('p', {class:'muted'}, '風格庫載入中。');
@@ -3340,7 +3383,7 @@ function editPage() {
       !item.fixed && el('a', {href:href('own'), class:'own-card'},
         el('span', {class:'own-icon', 'aria-hidden':'true'}, IC.upload()),
         el('strong', {}, '放你自己的'),
-        el('small', {}, '照片、連結或手繪')));
+        el('small', {}, '照片或連結')));
     const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
     const swatches = el('div', {class:'swatch-grid', role:'group', 'aria-label':item.label + '的材質'},
       [...item.materials.map(m => ({...m, legacyIndex:item.materials.indexOf(m)})), ...libSwatches].map(m => el('button', {
@@ -3450,9 +3493,10 @@ function editPage() {
             showToast('已換成' + product.name);
             rerender('.catalog-product[aria-pressed="true"]');
           }},
-          el('strong', {}, product.name), el('small', {}, product.variant),
-          el('small', {}, millimetres(dimensions)),
-          el('small', {}, 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW')),
+          // What the catalogue does not give is said, not left blank; everything on the card is trial data.
+          el('strong', {}, product.name || '未命名商品（示意資料）'), el('small', {}, product.variant || '款式未提供（示意資料）'),
+          el('small', {}, dimensions ? millimetres(dimensions) : '尺寸未提供（示意資料）'),
+          el('small', {}, Number.isFinite(Number(product.priceTwd)) && product.priceTwd != null ? 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW') + '・示意' : '價格未提供（示意資料）'),
           !verdict.ok && el('small', {role:'note'}, verdict.reason));
       };
       return stack(status && el('p', {role:'status', class:'catalog-status'}, status,
@@ -3482,16 +3526,27 @@ function editPage() {
       editScrolled = item.key + '|' + draft.editTab;
       requestAnimationFrame(() => screen.querySelector('#edit-sec-' + tabs.indexOf(draft.editTab))?.scrollIntoView({block:'start'}));
     }
+    const done = () => { draft.panelTab = PANEL_TABS[0]; draft.editTab = ''; draft.pieceActive = false; draft.menu = null; rerender('.panel-tabs [aria-selected="true"], [role=tab]'); };
+    const cm = value => Math.round(value * 100);
+    const odd = piece && Math.abs(Math.round((piece.turn ?? 0) / (Math.PI / 2))) % 2 === 1;
+    // The catalogue product on this piece has its own measured size; otherwise the size of the piece as drawn.
+    const product = (edits.curatedItems ?? []).find(row => row.slotId === item.key);
+    const mm = product?.dimensionsMm;
+    const sizeLine = mm ? '寬 ' + Math.round(mm.width / 10) + ' × 深 ' + Math.round(mm.depth / 10) + ' × 高 ' + Math.round(mm.height / 10) + ' 公分'
+      : piece?.sx ? '寬 ' + cm(odd ? piece.sz : piece.sx) + ' × 深 ' + cm(odd ? piece.sx : piece.sz) + (piece.h ? ' × 高 ' + cm(piece.h) : '') + ' 公分' : '';
     return stack(
       picks,
-      el('h3', {class:'tab-h'}, item.label + (hidden ? '（隱藏中）' : '')),
+      el('h3', {class:'tab-h piece-head'},
+        el('button', {type:'button', class:'piece-back', 'aria-label':'回到「說一句」，不再選' + item.label, onclick:done}, '‹ ' + item.label),
+        hidden ? '（隱藏中）' : ''),
       tabs.length > 1 && el('div', {class:'section-jump', role:'group', 'aria-label':'跳到'},
         tabs.map(tab => button(tab, () => jump(tab), null, 'jump-btn'))),
       el('div', {class:'tab-body edit-sections'}, tabs.map((tab, index) => el('section', {
         id:'edit-sec-' + index, class:'edit-section' + (tab === '拿掉' ? ' edit-section-danger' : ''), 'aria-labelledby':'edit-sec-h-' + index},
         el('h4', {id:'edit-sec-h-' + index}, sectionTitle[tab]), sectionBody[tab]()))),
+      sizeLine && el('p', {class:'piece-size'}, sizeLine + '・換了之後報價會跟著更新'),
       // C3a: done with this piece. Back to the panel as it is with nothing selected.
-      actions(button('好了', () => { draft.panelTab = PANEL_TABS[0]; draft.editTab = ''; draft.pieceActive = false; draft.menu = null; rerender('.panel-tabs [aria-selected="true"], [role=tab]'); }, null, 'button secondary piece-done')));
+      actions(button('好了', done, null, 'button secondary piece-done')));
   }
 
   function historyPanel() {
@@ -3534,14 +3589,16 @@ function editPage() {
   }
 
   // Tabs first (風格 by default); the piece chips live in 「選中」.
+  const saying = draft.panelTab === PANEL_TABS[0];
   const body = [
     tabBar,
     checkLinks(),
     homeLinks(),
     el('div', {class:'panel-tab-body', role:'tabpanel', 'aria-label':draft.panelTab}, content),
     draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
-    phone() && aiDock(style, true),
+    phone() && !saying && aiDock(style, true),
     historyPanel(),
+    saying && moreLinks(),
   ];
   if (!space) return workspaceGrid(stage, workPanel({
     page:'edit', extraClass:'edit-panel', eyebrowText:'03 編輯你的家・' + activeRoomName(), titleText:item.label, body,
@@ -3571,9 +3628,9 @@ wideEditQuery.addEventListener?.('change', () => { if (document.body.dataset.pag
 
 const phone = () => matchMedia('(max-width: 720px)').matches;
 /** The AI, docked bottom-right of the stage (inline above the panel on phones): a button that opens the one-sentence box and its preview. */
-function aiDock(style, inline = false) {
-  const open = draft.aiOpen || Boolean(draft.aiPlan) || draft.aiLoading;
-  const toggle = el('button', {type:'button', class:'ai-fab', 'aria-expanded':String(open), onclick:refresh(() => {
+function aiDock(style, inline = false, always = false) {
+  const open = always || draft.aiOpen || Boolean(draft.aiPlan) || draft.aiLoading;
+  const toggle = !always && el('button', {type:'button', class:'ai-fab', 'aria-expanded':String(open), onclick:refresh(() => {
     draft.aiOpen = !open;
     if (open) { draft.aiPlan = null; draft.aiApplied = null; cancelAiRequest(); }
   })},
@@ -3586,7 +3643,7 @@ function aiDock(style, inline = false) {
     : [];
   const styleHints = ['再溫暖一點', '改成日式但保留沙發', '客廳換成侘寂風', '左牆換清水模'];
   const hints = [...itemHints.slice(0, 2), ...styleHints].slice(0, 4);
-  return el('div', {class:'ai-dock open' + (inline ? ' inline' : '')}, toggle,
+  return el('div', {class:'ai-dock open' + (inline ? ' inline' : '') + (always ? ' say' : '')}, toggle,
     el('div', {class:'ai-dock-panel'}, aiPanel(),
       !draft.aiPlan && !draft.aiLoading && el('div', {class:'ai-hints'},
         el('small', {}, itemHints.length > 0 ? `選中「${selectedItem}」，可以這樣說：` : `可以這樣說（目前風格：${style}）`),
@@ -3679,7 +3736,7 @@ function editedRows(space, room, edits, range) {
   return list;
 }
 
-function furnitureSketch(piece) {
+function furnitureSketch(piece, open = false) {
   const canvas = el('canvas', {width:480,height:220,'aria-label':'手繪家具參考'});
   const ctx = canvas.getContext('2d');
   let active = false;
@@ -3714,7 +3771,7 @@ function furnitureSketch(piece) {
   };
   canvas.addEventListener('pointerup', finish);
   canvas.addEventListener('pointercancel', finish);
-  return el('details', {class:'furniture-sketch',open:Boolean(piece.sketch)},
+  return el('details', {class:'furniture-sketch',open:Boolean(piece.sketch) || open},
     el('summary', {}, '手繪家具（選填）'), canvas,
     button('清除手繪', () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -3800,8 +3857,12 @@ function ownPage() {
               piece.photo = event.target.files[0]?.name ?? '';
               render(false);
             }),
+            picker('拍一張（選填）', {accept:'image/*', capture:'environment'}, event => {
+              piece.photo = event.target.files[0]?.name ?? '';
+              render(false);
+            }),
             piece.photo && el('small', {}, '照片：' + piece.photo + '（示意不實際上傳）'))),
-        furnitureSketch(piece),
+        furnitureSketch(piece, draft.ownStart === 'sketch'),
         el('div', {class:'own-size'}, dimension('寬', 'w'), dimension('深', 'd'), dimension('高', 'h')),
         el('small', {}, activeRoomName() + '可用範圍示意：寬 ' + availW + ' × 深 ' + availD + ' × 高 ' + availH + ' 公分。'),
         fitCard,
@@ -6437,7 +6498,9 @@ const pages = {
   drawings: () => {
     // Each drawing's place in the review, in plain words (demo): the first plan was looked at, drawings that need
     // the site are waiting for the measurement, the rest are being checked.
-    const sheetStatus = (sheet, all) => sheet === all[0] ? '設計師看過了' : sheet.type === '水電' ? '等現場量' : '檢查中';
+    // The plain word for where each sheet really is (drawings.js gives every sheet its state). No designer has looked
+    // at a demo sheet, so none says 設計師看過了 until a sheet carries that state.
+    const sheetStatus = sheet => /現場丈量/.test(sheet.status) ? '等現場量' : /待覆核|初稿/.test(sheet.status) ? '檢查中' : '設計師看過了';
     const roomName = activeRoomName();
     const sheets = drawingSheets();
     const selected = sheets.find(sheet => sheet.no === draft.drawing) ?? sheets[0];
@@ -6477,11 +6540,12 @@ const pages = {
           ['先畫好', '設計師檢查', '現場丈量', '完成'].map((name, i) =>
             el('li', i === 0 ? {'aria-current':'step'} : {}, el('span', {class:'seg'}), name))),
         liangBubble('這 ' + sheets.length + ' 張示意圖用來示範交接。平面與等角共用尺寸和配置。另加、自備的家具以清單為準，現場仍須丈量，並由設計師檢查。'),
-        !showQuote && el('ul', {class:'sheet-rows'}, current.map(sheet => el('li', {},
-          el('button', {type:'button', class:'sheet-row-btn', 'aria-pressed':String(sheet.no === selected.no),
-            onclick:refresh(() => { draft.drawing = sheet.no; })},
+        // Every sheet of this home, by its own name and state; the one shown on the left is marked.
+        el('ul', {class:'sheet-rows', 'aria-label':'圖面清單・共 ' + sheets.length + ' 張'}, sheets.map(sheet => el('li', {'data-type':sheet.type},
+          el('button', {type:'button', class:'sheet-row-btn', 'aria-pressed':String(!showQuote && sheet.no === selected.no),
+            onclick:refresh(() => { draft.drawing = sheet.no; draft.drawingTab = sheet.type; })},
             el('b', {}, sheet.title),
-            pill(sheetStatus(sheet, sheets), 'linen'))))),
+            pill(sheetStatus(sheet), 'linen'))))),
         el('a', {href:href('compliance'), class:'reg-callout'},
           el('b', {}, '消防與裝修法規'), el('span', {}, compText), el('u', {}, '看細節')),
         el('ul', {class:'rows'}, [

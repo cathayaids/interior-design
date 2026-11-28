@@ -1778,7 +1778,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看方案').click();
     await openPaid();
     await page.waitForFunction(() => window.roomEditor3D?.locate('sofa'), null, {timeout:30000});
-    assert.equal(await main.getByRole('tab', {name:'風格', exact:true}).getAttribute('aria-selected'), 'true', '預設打開「風格」');
+    assert.equal(await main.getByRole('tab', {name:'說一句', exact:true}).getAttribute('aria-selected'), 'true', '預設打開「說一句」');
     assert.equal(await editing().count(), 0, '「正在編輯」清單收在「選中」分頁');
     // AD-042: The editor opens with no selection. The first chair click or tap shows its tools and selects its tab.
     assert.equal(await page.evaluate(() => window.roomEditor3D.selected()), null, '開啟時 3D 沒有選取');
@@ -4451,6 +4451,36 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await dashLink(), '#materials?project=' + home, '重新整理後「我的家」仍指向最後開的家，不是最新建的家');
   });
 
+  await step('S5 說一句：放得下的房間，沙發真的往窗邊移 50 公分', async () => {
+    await say('客廳要安靜，白色和木頭');
+    await toSizes();
+    await main.getByLabel('長（公尺）').fill('5.6');
+    await main.getByLabel('寬（公尺）').fill('6.5');
+    await drawPlan();
+    await subscribe();
+    await openPaid();
+    await title('編輯客廳');
+    await roomViewOf(main).getByRole('button', {name:'平面', exact:true}).click();
+    const sofa = () => main.locator('.arrangement-stage [data-piece="sofa"]');
+    const at = async () => [Number(await sofa().getAttribute('data-x')), Number(await sofa().getAttribute('data-z'))];
+    const before = await at();
+    await (await askBox()).fill('沙發往窗邊移 50 公分');
+    await button('讓 AI 試試').click();
+    const preview = main.locator('.ai-preview');
+    await preview.locator('button.primary').waitFor();
+    assert.doesNotMatch(await preview.innerText(), /放不下/, '這個房間放得下，不用改放別處');
+    await preview.locator('button.primary').click();
+    const changes = main.locator('.edited-rows');
+    await changes.getByText('已移動配置').waitFor();
+    assert.match(await changes.locator('li').first().innerText(), /沙發/);
+    const after = await at();
+    assert.ok(Math.abs(after[0] - before[0]) < .001, '左右不動');
+    assert.ok(Math.abs(before[1] - after[1] - .5) < .001, '沙發往窗邊移了 50 公分（實際 ' + Math.round((before[1] - after[1]) * 100) + ' 公分）');
+    await changes.getByRole('button', {name:'復原：沙發', exact:true}).click();
+    await page.waitForFunction(() => !document.querySelector('.edited-rows li'));
+    assert.deepEqual(await at(), before, '復原回到原位');
+  });
+
   await step('S5 驗收：C1 方案、C3 自己動手改、C3a 換款後「好了」、C3′ 自備家具、C4 施工圖用語、C5 最多三組、C6 送出不對外', async () => {
     await say('客廳要安靜，白色和木頭');
     await toSizes();
@@ -4479,6 +4509,20 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // C3: nothing chosen yet. The right side offers no replacement of a piece.
     assert.equal(await main.locator('.catalog-product, [role=group][aria-label$="的款式"] .option-card').count(), 0, '沒選家具時右側看不到替換選項');
     await main.getByRole('heading', {name:'剛剛改的', exact:true}).waitFor();
+    // C3 as on the board: the five tools, the drag hint, the say box that is always there, and 「更多」.
+    const tools = main.getByRole('toolbar', {name:'編輯工具', exact:true});
+    assert.deepEqual(await tools.getByRole('button').allTextContents(), ['移動', '加家具', '上傳', '拍照', '手繪']);
+    assert.equal(await tools.getByRole('button', {name:'移動', exact:true}).getAttribute('aria-pressed'), 'true');
+    assert.match(await main.locator('.edit-tool-hint').textContent(), mobile ? /^按住拖曳/ : /^拖曳移動/);
+    assert.match(await main.locator('.edit-tool-quote').textContent(), /^改完的報價.+萬$/);
+    await main.getByRole('heading', {name:'拖一下，或說一句', exact:true}).waitFor();
+    const sayBox = main.getByRole('textbox', {name:'讓 AI 試試', exact:true});
+    assert.equal(await sayBox.isVisible(), true, '說一句的輸入一直在，不用先按按鈕');
+    assert.equal(await sayBox.getAttribute('placeholder'), '例如：沙發往窗邊移 50 公分');
+    await main.getByText('點畫面上任何一樣東西，就能換款、換材質', {exact:true}).waitFor();
+    const moreNav = main.getByRole('navigation', {name:'更多', exact:true});
+    assert.deepEqual(await moreNav.getByRole('link').allTextContents(), ['詳細風水規劃', '法規細評', '生活測驗']);
+    assert.deepEqual(await moreNav.getByRole('link').evaluateAll(nodes => nodes.map(node => new URL(node.href).hash.split('?')[0])), ['#feng', '#compliance', '#quiz']);
     // Drag the chair in the plan: a row appears under 「剛剛改的」, and its undo puts the chair back.
     await roomViewOf(main).getByRole('button', {name:'平面', exact:true}).click();
     const chair = main.locator('.arrangement-stage [data-piece="chair"]');
@@ -4515,6 +4559,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // C3a: choose the chair, change its look: plan, 3D and the quote follow; 「好了」 returns to the plain panel.
     await pickPiece('單椅');
     for (const name of ['換一款', '換材質', '拿掉']) await main.getByRole('group', {name:'跳到'}).getByRole('button', {name, exact:true}).waitFor();
+    assert.equal(await main.locator('.piece-back').textContent(), '‹ 單椅');
+    assert.match(await main.locator('.piece-size').textContent(), /^寬 \d+ × 深 \d+(?: × 高 \d+)? 公分・換了之後報價會跟著更新$/);
+    assert.match(await main.locator('.edit-tool-hint').textContent(), /・單椅離牆 \d+ 公分$/, '選了單椅，提示說它離牆多遠');
+    assert.match(await main.locator('.own-card').innerText(), /放你自己的\s*照片或連結/);
     const quoteBefore = await quote.textContent();
     const looksOfChair = main.getByRole('group', {name:'單椅的款式'});
     await looksOfChair.locator('.option-card[aria-pressed="false"]').first().click();
@@ -4522,7 +4570,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await looksOfChair.locator('.option-card[aria-pressed="true"]').count(), 1);
     await looksOfChair.getByText(/放你自己的/).waitFor();
     await button('好了').click();
-    assert.equal(await main.getByRole('tab', {name:'風格', exact:true}).getAttribute('aria-selected'), 'true', '按「好了」回到預設右側');
+    assert.equal(await main.getByRole('tab', {name:'說一句', exact:true}).getAttribute('aria-selected'), 'true', '按「好了」回到預設右側');
     assert.equal(await main.locator('[role=group][aria-label$="的款式"] .option-card').count(), 0);
     // C3′: your own piece. Too big cannot be put in; a fitting one leaves the quote alone and is marked 屋主自備.
     await pickPiece('單椅');
@@ -4550,6 +4598,26 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     for (const word of ['A-0', '覆核', '定稿', '交接包']) assert.equal(drawingsText.includes(word), false, '施工圖頁不出現「' + word + '」');
     assert.deepEqual(await main.locator('.review-stages li').allTextContents(), ['先畫好', '設計師檢查', '現場丈量', '完成']);
     assert.ok((await main.locator('.sheet-rows .pill').allTextContents()).every(text => ['設計師看過了', '檢查中', '等現場量'].includes(text)), '每張圖有白話的狀態');
+    // The counts on the tabs, the list and the sheets that can be shown are the same set.
+    const sheetTabs = await main.getByRole('tablist', {name:'圖別'}).getByRole('button').allTextContents();
+    const counted = Object.fromEntries(sheetTabs.filter(text => /張$/.test(text)).map(text => { const [, type, count] = text.match(/^(.+) (\d+) 張$/); return [type, Number(count)]; }));
+    const rows = main.locator('.sheet-rows li');
+    const listed = await rows.evaluateAll(nodes => nodes.map(node => ({type:node.dataset.type, title:node.querySelector('b').textContent, status:node.querySelector('.pill').textContent})));
+    assert.equal(listed.length, Object.values(counted).reduce((sum, count) => sum + count, 0), '清單的張數等於各分頁張數的和');
+    for (const [type, count] of Object.entries(counted)) assert.equal(listed.filter(row => row.type === type).length, count, type + '的張數和清單一致');
+    assert.equal(new Set(listed.map(row => row.title)).size, listed.length, '每張圖的名稱不重複');
+    assert.ok(listed.filter(row => row.type === '水電').every(row => row.status === '等現場量'), '水電圖等現場量');
+    await main.getByText('這 ' + listed.length + ' 張示意圖', {exact:false}).waitFor();
+    for (let index = 0; index < listed.length; index++) {
+      await rows.nth(index).getByRole('button').click();
+      assert.equal(await rows.nth(index).getByRole('button').getAttribute('aria-pressed'), 'true');
+      assert.ok((await main.locator('.cad-inner img').getAttribute('alt')).includes(listed[index].title), '點「' + listed[index].title + '」左邊就是這張圖');
+      // The sheet itself (an image the page search cannot read) carries the same name and none of the jargon.
+      const drawn = decodeURIComponent((await main.locator('.cad-inner img').getAttribute('src')).split(',')[1]).replace(/<style>.*?<\/style>/s, '');
+      assert.ok(drawn.includes(listed[index].title), '圖上的圖名是「' + listed[index].title + '」');
+      for (const word of ['圖號', 'A-0', 'E-0', 'M-0', '覆核', '定稿', '交接包']) assert.equal(drawn.includes(word), false, '「' + listed[index].title + '」圖上不出現「' + word + '」');
+      assert.equal(await main.getByRole('tablist', {name:'圖別'}).getByRole('button', {pressed:true}).textContent(), listed[index].type + ' ' + counted[listed[index].type] + ' 張');
+    }
     await main.getByText(/屋主自備家具/).waitFor();
     await button('下載 PDF').waitFor();
     // C5: at most three teams; C6: sending leaves the site with nothing.

@@ -93,3 +93,12 @@ test('圖例只列設計裡有的：沒有地毯就沒有地毯範圍，臥室�
   assert.ok(!set(living, { ...STYLES.warm, rug: null })[0].svg.includes('地毯範圍'));
   assert.ok(!set(bed, STYLES.warm)[1].svg.includes('立燈'));
 });
+
+test('wireframe sheets speak plainly: a name on every sheet, no sheet number and no review jargon', () => {
+  const sheets = wireframeDrawingSet({w:5.6, d:4.7, h:2.8, name:'客廳', space:'客廳'}, STYLES.muji, '2026-11-28');
+  assert.ok(sheets.length >= 5);
+  for (const sheet of sheets) {
+    assert.ok(sheet.svg.includes(sheet.title), sheet.title);
+    for (const word of ['圖號', sheet.no, '覆核', '定稿']) assert.equal(sheet.svg.includes(word), false, sheet.title + ' must not show ' + word);
+  }
+});
