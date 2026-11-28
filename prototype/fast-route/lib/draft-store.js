@@ -97,7 +97,7 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
       gen: op.opId, origin: { kind: 'conflict', of: target } });
     result = { projectId: copyId, rev: 1, conflict: true };
   }
-  await tx.put('ops', { opId: op.opId, ...result });
+  await tx.put('ops', { opId: op.opId, ...result, gen: (await tx.get('projects', result.projectId))?.gen ?? null });
   return result;
 }
 
@@ -119,9 +119,12 @@ export async function importSource(tx, source, now = 0) {
   const hash = textHash(design(source));
   const key = source.id + '|' + hash;
   const seen = await tx.get('imports', key);
-  const signedIn = Boolean(await tx.get('meta', SIGNED_IN));
-  const claimed = Boolean(source.draft?.signedIn === true || signedIn);
+  const signedIn = await tx.get('meta', SIGNED_IN);
   const known = Number.isFinite(source.activeAt) && source.activeAt > 0 && source.activeAt <= now;
+  // Signed in itself, or imported by hand, or covered by the device's sign-in. The sign-in covers what was still
+  // valid when it happened: a dated draft that had already expired by then is not claimed after the fact.
+  const validAtSignIn = Boolean(signedIn) && !(known && !source.explicit && (signedIn.at ?? now) - source.activeAt >= KEEP_MS);
+  const claimed = Boolean(source.draft?.signedIn === true || validAtSignIn);
   const activeAt = known && !source.explicit ? source.activeAt : now;
   const fields = { name: source.name ?? '草稿', number: source.number ?? 0, page: source.page ?? 'project', draft: source.draft ?? {}, at: source.at ?? 0,
     activeAt, ...(claimed ? { claimed: true } : {}) };
@@ -130,9 +133,23 @@ export async function importSource(tx, source, now = 0) {
   const asCopy = async (id) => tx.put('projects', { id, ...fields, name: fields.name + suffix, rev: await firstRev(tx, id), gen, origin: { kind: source.kind, of: source.id } });
   const asMain = async () => tx.put('projects', { id: source.id, ...fields, rev: await firstRev(tx, source.id), gen, origin: { kind: source.kind } });
 
+  // Where this content goes when it has no project yet: its own id if that is free, else the first copy id that is
+  // free. An id that holds the same content is that content (nothing is written); an id that holds any other work is
+  // never written over. First imports and repeated imports share this.
+  const place = async () => {
+    const candidates = function* () { yield source.id; for (let n = 1; ; n++) yield sourceCopyId(source, hash) + (n > 1 ? '-' + n : ''); };
+    for (const id of candidates()) {
+      const there = await tx.get('projects', id);
+      if (there && !sameDesign(there, source)) continue;
+      if (there) return { projectId: id, gen: there.gen };
+      if (id === source.id) await asMain(); else await asCopy(id);
+      return { projectId: id, gen, made: true };
+    }
+  };
+
   if (seen) {
-    const target = seen.projectId ? await tx.get('projects', seen.projectId) : null;
-    const sameWork = Boolean(target && target.gen === seen.gen);
+    let target = seen.projectId ? await tx.get('projects', seen.projectId) : null;
+    let sameWork = Boolean(target && target.gen === seen.gen);
     if (!source.explicit) {
       // The same work was really opened again by an earlier build: its last activity moves forward, never back.
       if (sameWork && known && source.activeAt > (target.activeAt ?? 0) && !isExpired(target, source.activeAt)) {
@@ -140,36 +157,30 @@ export async function importSource(tx, source, now = 0) {
       }
       return { projectId: sameWork ? seen.projectId : null, repeated: true, ...(sameWork ? {} : { gone: true }) };
     }
+    // The user imports this file again. Still there and still valid: nothing to do. Its seven days are over but
+    // nothing has cleaned up yet: it is expired now, by the same rule, and then brought back like any expired work.
+    if (sameWork && isExpired(target, now)) { await removeExpired(tx, target, now); target = null; sameWork = false; }
     if (sameWork) return { projectId: seen.projectId, repeated: true };
-    // The user asks for this file again and the work it became is gone, or its id now holds another work.
-    // It goes back to the id it had when that id is free; otherwise to the first free id of its own. An id that
-    // holds any other work is never written over.
-    let projectId = seen.projectId ?? sourceCopyId(source, hash);
-    for (let n = 0; await tx.get('projects', projectId); n++) projectId = sourceCopyId(source, hash) + (n ? '-' + (n + 1) : '');
-    if (projectId === source.id) await asMain(); else await asCopy(projectId);
-    await tx.put('imports', { key, projectId, gen });
-    return { projectId, restored: true };
+    const placed = await place();
+    await tx.put('imports', { key, projectId: placed.projectId, gen: placed.gen });
+    return { projectId: placed.projectId, ...(placed.made ? { restored: true } : { repeated: true }) };
   }
   // First time this content is seen. A dated draft nobody signed in for whose seven days are over stays out.
   if (!source.explicit && isExpired({ activeAt, claimed }, now)) {
     await tx.put('imports', { key, projectId: null, gen: null, expiredAt: now });
     return { projectId: null, expired: true };
   }
-  let projectId = source.id;
-  let made = gen;
-  const main = await tx.get('projects', source.id);
-  if (!main) await asMain();
-  else if (sameDesign(main, source)) made = main.gen;
-  else {
-    projectId = sourceCopyId(source, hash);
-    const copy = await tx.get('projects', projectId);
-    if (copy) made = copy.gen; else await asCopy(projectId);
-  }
-  await tx.put('imports', { key, projectId, gen: made });
-  return { projectId };
+  const placed = await place();
+  await tx.put('imports', { key, projectId: placed.projectId, gen: placed.gen });
+  return { projectId: placed.projectId };
 }
-/** The import record of a snapshot, by the id of its not-yet-imported form ('<project>~s<content id>'). */
-export const importKeyOf = (waitingId) => { const m = /^(.*)~s([0-9a-z]+)$/.exec(waitingId ?? ''); return m ? m[1] + '|' + m[2] : null; };
+/**
+ * The address of a snapshot that is not imported yet: '<project>~i<content id>'. It is not the id of any stored
+ * project (stored copies are '<project>~s<content id>[-n]'), so it can never be taken for another work. Earlier
+ * builds used the '~s' form for both; importKeyOf reads either.
+ */
+export const waitingSourceId = (source) => source.id.split('~')[0] + '~i' + textHash(design(source));
+export const importKeyOf = (waitingId) => { const m = /^(.*)~[is]([0-9a-z]+)$/.exec(waitingId ?? ''); return m ? m[1] + '|' + m[2] : null; };
 /** The user opened the project (activity). False when it is not stored: never saved, or expired, also if not yet removed. */
 export async function touchProject(tx, id, at) {
   const main = await tx.get('projects', id);
@@ -385,6 +396,12 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     async signedIn() {
       try { return Boolean(await backend.tx('readonly', (tx) => tx.get('meta', SIGNED_IN))); } catch { return false; }
     },
+    /** The import record of a snapshot address ({projectId, gen} or null), whatever became of the project. */
+    async importRecord(waitingId) {
+      const key = importKeyOf(waitingId);
+      if (!key) return null;
+      try { return (await backend.tx('readonly', (tx) => tx.get('imports', key))) ?? null; } catch { return null; }
+    },
     /** The project a not-yet-imported snapshot became ('<project>~s<content id>'), or null. */
     async importedAs(waitingId) {
       const key = importKeyOf(waitingId);
@@ -406,12 +423,21 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     async resultOf(opId, projectId = null) {
       try {
         return await backend.tx('readonly', async (tx) => {
+          // An operation only leads to the work it was made on. The id may hold another work by now: the recorded
+          // generation proves it; for records of an earlier build, an expiry at or after that revision disproves it.
+          const proven = async (op) => {
+            const project = op && await tx.get('projects', op.projectId);
+            if (!project) return null;
+            if (op.gen != null) return project.gen === op.gen ? op : null;
+            const gone = await tx.get('meta', 'expired|' + op.projectId);
+            return gone && (Number(gone.rev) || 0) >= op.rev ? null : op;
+          };
           const exact = await tx.get('ops', opId);
-          if (exact) return exact;
+          if (exact) return proven(exact);
           if (!projectId || opId.length < 8) return null;
           const matches = (await tx.all('ops')).filter((op) => op.opId.startsWith(opId)
             && (op.projectId === projectId || op.projectId.startsWith(projectId + '~')));
-          return matches.length === 1 && await tx.get('projects', matches[0].projectId) ? matches[0] : null;
+          return matches.length === 1 ? proven(matches[0]) : null;
         });
       } catch { return null; }
     },

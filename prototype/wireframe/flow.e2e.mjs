@@ -3452,6 +3452,45 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual((await storedAll(healed)).map(record => record.id), [idLost]);
     await none.close();
 
+    /* -- draft files by hand: the id is free, taken by C, and the default copy id is taken by B too -- */
+    const { sourceCopyId } = await import('../fast-route/lib/draft-store.js');
+    const filesCtx = await fresh();
+    const filer = await filesCtx.newPage();
+    await filer.goto(base + '#homes');
+    const draftFile = (id, idea) => ({id, name:'備份的家', draft:{idea}});
+    const upload = async (file, expected) => {
+      await filer.locator('.draft-import input[type=file]').setInputFiles({name:'draft.json', mimeType:'application/json',
+        buffer:Buffer.from(JSON.stringify({format:'interior-design.draft', v:1, number:0, ...file}))});
+      await filer.locator('.draft-import [role=status]').filter({hasText:expected}).waitFor();
+    };
+    const fileC = draftFile('demo-71', '主案 C'), fileA = draftFile('demo-71', '備份 A');
+    const fileB = draftFile(sourceCopyId({...fileA, kind:'file'}), '占了副本號的 B');
+    await upload(fileC, '已匯入');
+    await upload(fileB, '已匯入');
+    const ideasNow = async () => (await storedAll(filer)).map(record => record.draft.idea).sort();
+    for (const round of [1, 2]) {
+      await upload(fileA, round === 1 ? '已匯入' : '已經匯入過');
+      assert.deepEqual(await ideasNow(), ['主案 C', '備份 A', '占了副本號的 B'].sort(), 'round ' + round + ': A, B and C, one each');
+    }
+    assert.equal((await stored(filer, 'demo-71')).draft.idea, '主案 C');
+    assert.equal((await stored(filer, fileB.id)).draft.idea, '占了副本號的 B', 'the work on the copy id is untouched');
+    // Each opens with its own content.
+    for (const record of await storedAll(filer)) {
+      await filer.goto(base + '#idea?project=' + record.id);
+      assert.equal(await filer.locator('.draft-recovery').count(), 0, record.draft.idea + ' opens');
+    }
+    // Eight days later, before anything has cleaned up: importing A again brings it back, and it survives reloads.
+    const copyOfA = (await storedAll(filer)).find(record => record.draft.idea === '備份 A');
+    await rawStore(filer, {put:{...copyOfA, activeAt:Date.now() - 8 * 86400000}});
+    await filer.goto(base + '#homes?section=help');
+    await filer.goto(base + '#homes');
+    await upload(fileA, '已匯入');
+    for (const reload of [1, 2]) {
+      await filer.reload();
+      assert.deepEqual(await ideasNow(), ['主案 C', '備份 A', '占了副本號的 B'].sort(), 'reload ' + reload + ': A is still there, once');
+    }
+    await filesCtx.close();
+
     /* -- drafts of earlier versions: read-only sources, one design per content -- */
     const old = await fresh();
     const legacy = await old.newPage();
@@ -3522,7 +3561,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await tab.goto(base + '#homes');
       await tab.reload();   // cold start with the store down: C cannot be read, A and B cannot be imported
       await tab.locator('.move-failed').waitFor();
-      const waitingLinks = async () => [...new Set(await tab.locator('main a[href*="project=demo-90~s"]').evaluateAll(nodes => nodes.map(node => new URLSearchParams(node.getAttribute('href').split('?')[1]).get('project'))))];
+      const waitingLinks = async () => [...new Set(await tab.locator('main a[href*="project=demo-90~i"]').evaluateAll(nodes => nodes.map(node => new URLSearchParams(node.getAttribute('href').split('?')[1]).get('project'))))];
       const waitingIds = await waitingLinks();
       assert.equal(waitingIds.length, 2, path + ': both older snapshots are listed on their own (' + waitingIds + ')');
       assert.equal(await tab.locator('.move-failed').getByRole('button', {name:/^下載/}).count(), 2, path + ': and both can be downloaded');
