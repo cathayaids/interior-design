@@ -106,3 +106,28 @@ test('a draft saved without the single-piece flag keeps the lamp, side table and
   // A whole curated set passed with the room (fast-route) still replaces the accessories.
   assert.equal(roomLayout({ ...size, curatedItems: [row] }).layout.lamp, null);
 });
+
+test('a product is refused when it would touch a turned own piece or the plant (the editor\'s collision test)', async () => {
+  const { replacementVerdict } = await import('../lib/edit-commands.js');
+  const small = product('table', { x: base.table.x, z: base.table.z, sx: 0.45, sz: 0.68 });
+  const large = { ...product('table', { x: base.table.x, z: base.table.z, sx: 0.8, sz: 1.15 }), productId: 'mock-table-08' };
+  const withTable = (edits, row) => normalizeRoomState({ ...edits, curatedItems: [row] });
+  const room = (edits) => ({ ...size, space: '客廳', edits });
+  // Alone, the large table fits.
+  assert.equal(replacementVerdict(room(withProducts(small)), withTable(emptyRoomState(), large), 'table').ok, true);
+  // A 120 × 30 cm own piece 10 cm to the side and 95 cm in front of the small table's centre, turned 30°.
+  let edits = apply(withProducts(small), { op: 'own', w: 120, d: 30, h: 45, x: base.table.x + 0.10, z: base.table.z - 0.95 });
+  const own = `own:${edits.own[0].id}`;
+  edits = apply(edits, { op: 'rotate', target: own, ry: Math.PI / 6 });
+  assert.equal(validate(room(withProducts(small)), { op: 'own', w: 120, d: 30, h: 45, x: base.table.x + 0.10, z: base.table.z - 0.95 }).ok, true, 'the own piece itself is a legal edit');
+  const turned = replacementVerdict(room(edits), withTable(edits, large), 'table');
+  assert.equal(turned.ok, false);
+  assert.match(turned.reason, /重疊/);
+  // Next to the plant: move the small table until the large one would reach it.
+  const plant = roomLayout(room(withProducts(small))).layout.plant;
+  const near = { ...small, placement: { ...small.placement, x: plant.x - 0.45, z: plant.z } }, nearLarge = { ...large, placement: { ...large.placement, x: plant.x - 0.45, z: plant.z } };
+  const beside = withProducts(near);
+  if (roomLayout(room(beside)).layout.table) {
+    assert.equal(replacementVerdict(room(beside), withTable(beside, nearLarge), 'table').ok, false, 'the large table would stand in the plant');
+  }
+});

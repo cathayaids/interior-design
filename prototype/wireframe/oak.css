@@ -2833,6 +2833,8 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 }
 /* A card scrolled into view stops below the sticky jump row, not under it. */
 .focus-room-edit .option-card,.edit-panel .option-card {scroll-margin-top:68px}
-/* The browser refused to store the draft: say so on the page. */
-.save-failed {margin:0 0 12px;padding:12px 16px;border-radius:12px;background:var(--red);color:#FFFFFF;font-weight:600}
-.move-failed {margin:0 0 12px;padding:12px 16px;border-radius:12px;background:var(--linen);color:var(--ink);font-weight:600}
+/* Storage notices: unsaved (alert), waiting, older drafts not imported, a split into two drafts, and the draft-file import. */
+.storage-notice {margin:0 0 12px;padding:12px 16px;border-radius:12px;background:var(--linen);color:var(--ink);display:grid;gap:8px}
+.storage-notice p {margin:0;font-weight:600}
+.storage-notice.save-failed {background:var(--red);color:#FFFFFF}
+.storage-notice.draft-import {background:transparent;padding:0}

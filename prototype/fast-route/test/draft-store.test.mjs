@@ -1,0 +1,415 @@
+// Draft storage (ARCHITECTURE.md §4): the rerunnable cases for writers, replay, older sources and full storage.
+// The backend below behaves like IndexedDB for these purposes: read-write transactions run one after another, a
+// transaction applies all of its writes or none, and a test can pause or break it at a named point.
+//   node --test prototype/fast-route/test/draft-store.test.mjs
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createDraftStore, readSources, sourcesOfV1, PENDING_PREFIX, V1_KEY, V2_PREFIX, CONFLICT_SUFFIX, KEEP_MS } from '../lib/draft-store.js';
+
+const KEY = { projects: 'id', ops: 'opId', imports: 'key', meta: 'key' };
+const copy = (value) => (value === undefined ? undefined : structuredClone(value));
+function memoryBackend() {
+  let state = { projects: new Map(), ops: new Map(), imports: new Map(), meta: new Map() };
+  let last = Promise.resolve();
+  const backend = {
+    fail: false, gate: null, committed: 0,
+    get state() { return state; },
+    projects: () => [...state.projects.values()].sort((a, b) => a.id.localeCompare(b.id)),
+    tx(mode, fn) {
+      const run = async () => {
+        if (backend.fail) throw new Error('unavailable');
+        const work = Object.fromEntries(Object.entries(state).map(([name, map]) => [name, new Map([...map].map(([k, v]) => [k, copy(v)]))]));
+        const out = await fn({
+          get: async (store, key) => copy(work[store].get(key)),
+          put: async (store, value) => { work[store].set(value[KEY[store]], copy(value)); },
+          all: async (store) => [...work[store].values()].map(copy),
+          delete: async (store, key) => { work[store].delete(key); },
+        });
+        if (mode === 'readwrite') {
+          await backend.gate?.('before-commit', out);      // throwing here aborts: nothing is written
+          state = work; backend.committed++;
+          await backend.gate?.('after-commit', out);       // throwing here: written, but the caller never hears of it
+        }
+        return out;
+      };
+      const result = last.then(run);
+      last = result.catch(() => {});
+      return result;
+    },
+  };
+  return backend;
+}
+function memoryStorage() {
+  const map = new Map();
+  const storage = {
+    full: false,
+    get length() { return map.size; },
+    key: (i) => [...map.keys()][i] ?? null,
+    getItem: (key) => map.get(key) ?? null,
+    setItem(key, value) { if (storage.full || storage.refuse?.(key, value)) throw new Error('QuotaExceededError'); map.set(key, String(value)); },
+    removeItem: (key) => { map.delete(key); },
+    keys: () => [...map.keys()],
+  };
+  return storage;
+}
+function deferred() { let release; const wait = new Promise((resolve) => { release = resolve; }); return { wait, release }; }
+let counter = 0;
+const world = () => ({ backend: memoryBackend(), local: memoryStorage() });
+const tab = ({ backend, local }, name, extra = {}) => {
+  const committed = [];
+  const store = createDraftStore({ backend, local, isTabAlive: async () => false, onCommitted: (op, result) => committed.push({ op, result }), ...extra });
+  let last = null;
+  return { store, committed, name,
+    /** A design change of this tab: `draft` on top of what it read (`base`) or of its own previous change. */
+    edit(projectId, draft, base = 0, title = '客廳') {
+      const op = { opId: name + '-' + ++counter, tab: name, at: counter, projectId, parent: last, baseRev: base, name: title, number: 1, page: 'edit', draft };
+      last = op.opId;
+      return { op, stored: store.submit(op) };
+    } };
+};
+const livingRoom = (extra = {}) => ({ idea: '客廳', edits: { removed: [], curatedItems: [] }, history: [], future: [], ...extra });
+async function seed(w) {   // revision R of project demo-1, read by every tab of a test
+  const first = tab(w, 'seed');
+  first.edit('demo-1', livingRoom());
+  await first.store.idle();
+  assert.equal(w.backend.state.projects.get('demo-1').rev, 1);
+  return 1;
+}
+const pendingKeys = (local) => local.keys().filter((key) => key.startsWith(PENDING_PREFIX));
+
+/* ---------- 1. two writers of the same project ---------- */
+for (const order of ['A first', 'B first']) {
+  test(`two writers from the same version keep both designs (${order})`, async () => {
+    const w = world(), R = await seed(w);
+    const A = tab(w, 'A'), B = tab(w, 'B');
+    const noTable = livingRoom({ edits: { removed: ['table'], curatedItems: [] } });
+    const newSofa = livingRoom({ edits: { removed: [], curatedItems: [{ slotId: 'sofa', productId: 'mock-sofa-02' }] } });
+    const [first, second] = order === 'A first' ? [A, B] : [B, A];
+    first.edit('demo-1', first === A ? noTable : newSofa, R);
+    second.edit('demo-1', second === A ? noTable : newSofa, R);
+    await Promise.all([A.store.idle(), B.store.idle()]);
+
+    // Both pages reopen: exactly two designs, each recognisable and correct.
+    const reopened = await tab(w, 'reopened').store.readAll();
+    assert.equal(reopened.length, 2);
+    const main = reopened.find((p) => p.id === 'demo-1'), other = reopened.find((p) => p.id !== 'demo-1');
+    assert.deepEqual(main.draft, first === A ? noTable : newSofa, 'the first writer advanced the project');
+    assert.deepEqual(other.draft, second === A ? noTable : newSofa, 'the second writer is kept whole');
+    assert.ok(other.name.endsWith(CONFLICT_SUFFIX) && other.origin.of === 'demo-1', 'the copy says what it is');
+    assert.equal(second.committed[0].result.projectId, other.id, 'the second tab learns where its design went');
+
+    // After the split, a change in one design leaves the other as it was.
+    const before = structuredClone(main);
+    second.edit(other.id, { ...other.draft, note: '只改副本' });
+    await second.store.idle();
+    assert.deepEqual(w.backend.state.projects.get('demo-1'), before);
+    assert.equal(w.backend.state.projects.get(other.id).draft.note, '只改副本');
+    assert.equal(w.backend.state.projects.size, 2, 'no further copy');
+    first.edit('demo-1', { ...main.draft, note: '只改主稿' });
+    await first.store.idle();
+    assert.equal(w.backend.state.projects.get(other.id).draft.note, '只改副本');
+    assert.equal(w.backend.state.projects.size, 2);
+    assert.deepEqual(pendingKeys(w.local), [], 'committed changes leave no pending record');
+  });
+}
+
+/* ---------- 2. closed page, no Web Locks, replay ---------- */
+for (const locks of ['with Web Locks', 'without Web Locks']) {
+  // Without Web Locks nothing can tell whether a tab is alive: the store falls back to the age of a record.
+  const extra = locks === 'with Web Locks' ? { isTabAlive: async () => false } : { isTabAlive: null, now: () => 1e9, orphanAfterMs: 10 };
+
+  test(`a change made while another transaction is waiting survives a closed page (${locks})`, async () => {
+    const w = world(), R = await seed(w);
+    const A = tab(w, 'A', extra), B = tab(w, 'B', extra);
+    const hold = deferred();
+    w.backend.gate = async (point) => { if (point === 'before-commit') await hold.wait; };
+    A.edit('demo-1', livingRoom({ note: 'A' }), R);            // A's transaction is waiting
+    const { stored } = B.edit('demo-1', livingRoom({ note: 'B' }), R);
+    assert.equal(stored, true, 'B wrote its pending record when the change was accepted');
+    // B's page goes away here. No pagehide handler runs: only what was written at edit time is left.
+    w.backend.gate = null; hold.release();
+    await A.store.idle();
+    const later = tab(w, 'later', extra);
+    for (const round of [1, 2]) {
+      await later.store.replay();
+      const notes = w.backend.projects().map((p) => p.draft.note).sort();
+      assert.deepEqual(notes, ['A', 'B'], 'round ' + round + ': both changes can be opened');
+      assert.equal(w.backend.state.projects.size, 2, 'round ' + round + ': replay adds no copy');
+    }
+    assert.deepEqual(pendingKeys(w.local), []);
+  });
+
+  test(`a transaction interrupted before or after its commit replays to the same result (${locks})`, async () => {
+    for (const point of ['before-commit', 'after-commit']) {
+      const w = world(), R = await seed(w);
+      const A = tab(w, 'A', extra), B = tab(w, 'B', extra);
+      A.edit('demo-1', livingRoom({ note: 'A' }), R);
+      await A.store.idle();
+      w.backend.gate = async (at) => { if (at === point) throw new Error('interrupted'); };
+      B.edit('demo-1', livingRoom({ note: 'B' }), R);
+      await B.store.idle();
+      w.backend.gate = null;
+      assert.equal(pendingKeys(w.local).length, 1, point + ': the pending record is still there');
+      const later = tab(w, 'later', extra);
+      const ids = [];
+      for (const round of [1, 2]) {
+        const results = await later.store.replay();
+        ids.push(...results.map((entry) => entry.result.projectId));
+        assert.equal(w.backend.state.projects.size, 2, point + ' round ' + round);
+      }
+      assert.equal(new Set(ids).size, 1, point + ': the same project id every time');
+      assert.deepEqual(w.backend.projects().map((p) => p.draft.note).sort(), ['A', 'B']);
+      assert.deepEqual(pendingKeys(w.local), []);
+    }
+  });
+
+  test(`two changes of one tab replay in the order they were made (${locks})`, async () => {
+    const w = world(), R = await seed(w);
+    const A = tab(w, 'A', extra);
+    w.backend.fail = true;
+    A.edit('demo-1', livingRoom({ note: 'first' }), R);
+    A.edit('demo-1', livingRoom({ note: 'second' }), R);       // made on the first one, before it was committed
+    await A.store.idle();
+    assert.equal(pendingKeys(w.local).length, 2);
+    w.backend.fail = false;
+    // The records are found in storage order; put the later one first to prove the order comes from the parent.
+    const keys = pendingKeys(w.local), values = keys.map((key) => w.local.getItem(key));
+    keys.forEach((key) => w.local.removeItem(key));
+    [1, 0].forEach((i) => w.local.setItem(keys[i], values[i]));
+    const later = tab(w, 'later', extra);
+    await later.store.replay();
+    await later.store.replay();
+    assert.equal(w.backend.state.projects.size, 1, 'a tab never conflicts with itself');
+    assert.equal(w.backend.state.projects.get('demo-1').draft.note, 'second');
+    assert.equal(w.backend.state.projects.get('demo-1').rev, R + 2);
+  });
+}
+
+test('a pending record whose parent is not committed waits while its tab is alive', async () => {
+  const w = world(), R = await seed(w);
+  const alive = new Set(['A']);
+  const extra = { isTabAlive: async (id) => alive.has(id) };
+  const A = tab(w, 'A', extra);
+  w.backend.fail = true;
+  w.local.refuse = (key, value) => value.includes('"note":"first"');   // the first change fits nowhere: memory only
+  A.edit('demo-1', livingRoom({ note: 'first' }), R);
+  A.edit('demo-1', livingRoom({ note: 'second' }), R);
+  await A.store.idle();
+  w.backend.fail = false;
+  const other = tab(w, 'other', extra);
+  await other.store.replay();
+  assert.equal(w.backend.state.projects.get('demo-1').draft.note, undefined, 'the child is not committed ahead of its parent');
+  await A.store.retry();
+  assert.equal(w.backend.state.projects.get('demo-1').draft.note, 'second');
+  assert.equal(w.backend.state.projects.size, 1);
+});
+
+/* ---------- 3. a page of the older version keeps writing ---------- */
+test('older sources are imported once per content, never changed, and reopen without duplicates', async () => {
+  const w = world();
+  const v1 = (idea) => JSON.stringify({ v: 1, count: 1, projects: [{ id: 'demo-1', name: '舊案', page: 'idea', draft: { idea } }] });
+  w.local.setItem(V1_KEY, v1('v1 原本的內容'));
+  w.local.setItem(V2_PREFIX + 'demo-1', JSON.stringify({ v: 2, id: 'demo-1', name: '舊案', rev: 3, draft: { idea: 'v2 的內容' } }));
+  const N1 = tab(w, 'N1'), N2 = tab(w, 'N2');
+
+  // The new version has read v1; before its import commits, the old page saves again with other content.
+  const hold = deferred();
+  let paused = false;
+  w.backend.gate = async (point) => { if (point === 'before-commit' && !paused) { paused = true; await hold.wait; } };
+  const read = readSources(w.local);
+  const importing = N1.store.importSources(read);
+  w.local.setItem(V1_KEY, v1('舊頁後來改的內容'));               // the old page ignores the new version entirely
+  const fromEvent = sourcesOfV1(w.local.getItem(V1_KEY));
+  hold.release(); w.backend.gate = null;
+  await importing;
+  // Both new tabs import at once: the event's snapshot, then the current value; then the first snapshot is sent again.
+  await Promise.all([N1.store.importSources(fromEvent), N2.store.importSources(readSources(w.local)), N2.store.importSources(fromEvent)]);
+  await N2.store.importSources(read);                           // A -> B -> A
+  for (const reopen of [1, 2]) {
+    await tab(w, 'reopen' + reopen).store.importSources(readSources(w.local));
+    const ideas = w.backend.projects().map((p) => p.draft.idea).sort();
+    assert.deepEqual(ideas, ['v1 原本的內容', 'v2 的內容', '舊頁後來改的內容'].sort(), 'reopen ' + reopen + ': one of each version');
+  }
+  assert.equal(w.backend.state.projects.get('demo-1').draft.idea, 'v2 的內容', 'the original link opens the newest format');
+  assert.equal(JSON.parse(w.local.getItem(V1_KEY)).projects[0].draft.idea, '舊頁後來改的內容', 'v1 still holds what the old page wrote last');
+  assert.ok(w.local.getItem(V2_PREFIX + 'demo-1'), 'v2 is not removed');
+});
+
+/* ---------- 4. full storage and recovery ---------- */
+test('one storage path is enough; with none the change stays in memory and a retry saves it once', async () => {
+  // (a) the pending record cannot be written: the transaction saves the change
+  let w = world(), R = await seed(w), A = tab(w, 'A');
+  w.local.full = true;
+  assert.equal(A.edit('demo-1', livingRoom({ note: 'a' }), R).stored, false);
+  await A.store.idle();
+  assert.deepEqual(A.store.unsaved(), []);
+  assert.equal((await tab(w, 'reopen').store.read('demo-1')).draft.note, 'a');
+
+  // (b) the transaction is not available: the pending record holds the change until it is
+  w = world(); R = await seed(w); A = tab(w, 'A');
+  w.backend.fail = true;
+  assert.equal(A.edit('demo-1', livingRoom({ note: 'b' }), R).stored, true);
+  await A.store.idle();
+  assert.equal(A.store.waiting().length, 1);
+  assert.deepEqual(A.store.unsaved(), []);
+  const reopened = tab(w, 'reopen');
+  assert.equal(reopened.store.pending()[0].draft.note, 'b', 'a reopened page can show the waiting version');
+  w.backend.fail = false;
+  await reopened.store.replay();
+  assert.equal(w.backend.state.projects.get('demo-1').draft.note, 'b');
+
+  // (c) both refuse: unsaved, kept in memory; after space is freed two retries save it once
+  w = world(); R = await seed(w); A = tab(w, 'A');
+  w.backend.fail = true; w.local.full = true;
+  const { op } = A.edit('demo-1', livingRoom({ note: 'c', history: [{ label: '很長的復原歷史' }] }), R);
+  await A.store.idle();
+  assert.deepEqual(A.store.unsaved().map((entry) => entry.opId), [op.opId], 'the page can warn and offer the draft as a file');
+  assert.equal(A.store.unsaved()[0].draft.note, 'c');
+  assert.equal(w.backend.state.projects.get('demo-1').draft.note, undefined, 'the version saved before still opens');
+  w.backend.fail = false; w.local.full = false;
+  await A.store.retry();
+  await A.store.retry();
+  assert.equal(w.backend.state.projects.get('demo-1').draft.note, 'c');
+  assert.equal(w.backend.state.projects.size, 1, 'no missing project and no duplicate');
+  assert.deepEqual(A.store.unsaved(), []);
+
+  // The downloaded file of (c), imported where the project has moved on, becomes its own design.
+  const file = { id: 'demo-1', name: '客廳', draft: livingRoom({ note: '下載檔' }), kind: 'file' };
+  const again = tab(w, 'import');
+  await again.store.importSources([file]);
+  await again.store.importSources([file]);
+  assert.deepEqual(w.backend.projects().map((p) => p.draft.note), ['c', '下載檔']);
+});
+
+test('an older draft that cannot be imported still reads from its source, and retries add no duplicate', async () => {
+  const w = world();
+  w.local.setItem(V1_KEY, JSON.stringify({ v: 1, projects: [{ id: 'demo-1', name: '舊案', draft: { idea: 'v1 的內容' } }] }));
+  const A = tab(w, 'A');
+  A.edit('demo-1', { idea: '新版已有的不同內容' });
+  await A.store.idle();
+  w.backend.fail = true;
+  const failed = await A.store.importSources(readSources(w.local));
+  assert.equal(failed[0].failed, true);
+  assert.equal(failed[0].source.draft.idea, 'v1 的內容', 'the page opens or exports this snapshot straight from the old list');
+  w.backend.fail = false;
+  for (const round of [1, 2]) {
+    await A.store.importSources(readSources(w.local));
+    assert.deepEqual(w.backend.projects().map((p) => p.draft.idea).sort(), ['v1 的內容', '新版已有的不同內容'].sort(), 'round ' + round);
+  }
+});
+
+/* ---------- G3: seven days on this device without signing in ---------- */
+const DAY = 24 * 60 * 60 * 1000;
+function clockWorld() {
+  const w = world();
+  w.time = 1_000 * DAY;
+  w.tab = (name) => {
+    const t = tab(w, name, { now: () => w.time });
+    const edit = t.edit;
+    t.edit = (...args) => { const made = edit(...args); made.op.at = w.time; w.local.setItem(PENDING_PREFIX + made.op.opId, JSON.stringify(made.op)); return made; };
+    return t;
+  };
+  return w;
+}
+const idsOf = (w) => w.backend.projects().map((p) => p.id);
+
+test('G3: six days stay, eight days without sign-in go, signed-in work stays', async () => {
+  assert.equal(KEEP_MS, 7 * DAY);
+  const w = clockWorld(), A = w.tab('A');
+  A.edit('demo-1', livingRoom());
+  await A.store.idle();
+  w.time += 6 * DAY;
+  assert.deepEqual(await A.store.expire(), []);
+  assert.deepEqual(idsOf(w), ['demo-1'], 'still there after six days');
+  // Opening it is activity: the seven days start again, exactly from then.
+  assert.equal(await A.store.touch('demo-1'), true);
+  w.time += 7 * DAY;
+  assert.deepEqual(await A.store.expire(), [], 'exactly seven days after the last activity is not yet over');
+  w.time += 1;
+  assert.deepEqual(await A.store.expire(), ['demo-1']);
+  assert.deepEqual(idsOf(w), []);
+  assert.equal(await A.store.touch('demo-1'), false, 'an expired project is not brought back by opening it');
+
+  // Signed in: claimed work stays, and so does work made on this device afterwards.
+  const B = w.tab('B');
+  B.edit('demo-2', livingRoom());
+  await B.store.idle();
+  assert.deepEqual(await B.store.claim(), ['demo-2']);
+  B.edit('demo-3', livingRoom(), 0);
+  const C = w.tab('C');
+  C.edit('demo-4', livingRoom());
+  await Promise.all([B.store.idle(), C.store.idle()]);
+  w.time += 8 * DAY;
+  assert.deepEqual(await B.store.expire(), []);
+  assert.equal(w.backend.projects().every((p) => p.claimed), true);
+  assert.equal(w.backend.projects().length >= 2, true);
+});
+
+test('G3: expiry never removes what another tab just saved or signed in for', async () => {
+  // (a) the other tab's change is committed before the expiry transaction reads: the project is active again
+  let w = clockWorld(), A = w.tab('A'), B = w.tab('B');
+  A.edit('demo-1', livingRoom());
+  await A.store.idle();
+  w.time += 8 * DAY;
+  for (const order of ['change first', 'expiry first']) {
+    const hold = deferred();
+    let held = false;
+    // Hold the first transaction at its commit, so the second one is certainly waiting behind it.
+    w.backend.gate = async (point) => { if (point === 'before-commit' && !held) { held = true; await hold.wait; } };
+    let expiring;
+    if (order === 'change first') { B.edit('demo-1', livingRoom({ note: order }), 1); await Promise.resolve(); await Promise.resolve(); expiring = A.store.expire(); }
+    else { expiring = A.store.expire(); B.edit('demo-1', livingRoom({ note: order }), 1); }
+    hold.release(); w.backend.gate = null;
+    await Promise.all([B.store.idle(), expiring]);
+    // Either way the change of day eight can be opened: it kept the project alive, or it made it again.
+    assert.deepEqual(await expiring, order === 'change first' ? [] : ['demo-1'], order);
+    assert.equal(w.backend.state.projects.get('demo-1').draft.note, order, order);
+    assert.equal(w.backend.state.projects.size, 1, order);
+    w = clockWorld(); A = w.tab('A'); B = w.tab('B');
+    A.edit('demo-1', livingRoom());
+    await A.store.idle();
+    w.time += 8 * DAY;
+  }
+  // (b) the same with a sign-in
+  w = clockWorld(); A = w.tab('A'); B = w.tab('B');
+  A.edit('demo-1', livingRoom());
+  await A.store.idle();
+  w.time += 8 * DAY;
+  const [claimed, gone] = await Promise.all([B.store.claim(), A.store.expire()]);
+  assert.deepEqual([claimed, gone], [['demo-1'], []]);
+  // (c) a change that only reached its pending record is replayed first, and counts as activity when it was made
+  w = clockWorld(); A = w.tab('A');
+  A.edit('demo-1', livingRoom());
+  await A.store.idle();
+  w.time += 6 * DAY;
+  w.backend.fail = true;
+  A.edit('demo-1', livingRoom({ note: '第六天，只進暫存' }), 1);
+  await A.store.idle();
+  w.backend.fail = false;
+  w.time += 2 * DAY;                           // day 8 since the first save, day 2 since the pending change
+  const later = w.tab('later');
+  await later.store.replay();
+  assert.deepEqual(await later.store.expire(), []);
+  assert.equal(w.backend.state.projects.get('demo-1').draft.note, '第六天，只進暫存');
+});
+
+test('G3: an expired draft does not come back from an old source or an idle old tab; a later change does', async () => {
+  const w = clockWorld(), A = w.tab('A');
+  const v1 = (idea) => JSON.stringify({ v: 1, projects: [{ id: 'demo-1', name: '舊案', draft: { idea } }] });
+  w.local.setItem(V1_KEY, v1('舊內容'));
+  await A.store.importSources(readSources(w.local));
+  assert.equal(w.backend.state.projects.get('demo-1').activeAt, w.time, 'a source without a time starts its seven days when first seen');
+  const idle = w.tab('idle');                  // a tab that loaded the project and never changes it
+  w.time += 8 * DAY;
+  assert.deepEqual(await A.store.expire(), ['demo-1']);
+  for (const round of [1, 2]) {
+    await idle.store.retry(); await idle.store.replay();
+    await idle.store.importSources(readSources(w.local));
+    assert.deepEqual(idsOf(w), [], 'round ' + round + ': neither the unchanged source nor the idle tab writes it back');
+  }
+  assert.equal(JSON.parse(w.local.getItem(V1_KEY)).projects[0].draft.idea, '舊內容', 'the source itself is not deleted');
+  // The old page changes the draft after the expiry: that is a change nobody has seen, and it can be opened.
+  w.local.setItem(V1_KEY, v1('過期後才改的內容'));
+  await A.store.importSources(readSources(w.local));
+  assert.deepEqual(w.backend.projects().map((p) => p.draft.idea), ['過期後才改的內容']);
+});
