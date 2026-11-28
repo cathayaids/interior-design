@@ -2561,7 +2561,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const savedVersion = async () => (await stored(page, id))?.draft?.layoutVersion;
     assert.equal(await savedVersion(), 2, 'the furniture change should save version 2 before reload');
     // Reload only after 3D has loaded (three.js logs an error for every texture still loading at teardown).
-    await page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    await page.waitForFunction(() => document.body.dataset.page === 'edit' && document.querySelector('.edit-views') && (!document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === ''), null, {timeout:30000});
     await page.reload();
     await main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).waitFor();
     assert.equal(new URL(page.url()).hash, project);
@@ -2726,7 +2726,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base + '#edit?project=' + id);
     // Leave 3D only after it has loaded (three.js logs an error for every texture still loading at teardown).
     await roomViewOf(main).waitFor();
-    await page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    await page.waitForFunction(() => document.body.dataset.page === 'edit' && document.querySelector('.edit-views') && (!document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === ''), null, {timeout:30000});
     await roomViewOf(main).getByRole('button',{name:'平面',exact:true}).click();
     await pickPiece('茶几');
     const cards = main.getByRole('group',{name:'試用商品'});
@@ -2773,7 +2773,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     };
     const editedRows = tab => tab.locator('main .edited-rows');
     const hasRemoved = (tab, yes) => tab.waitForFunction(want => Boolean(document.querySelector('.edited-rows')?.textContent.includes('已拿掉')) === want, yes);
-    const ready3d = tab => tab.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    const ready3d = tab => tab.waitForFunction(() => document.body.dataset.page === 'edit' && document.querySelector('.edit-views') && (!document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === ''), null, {timeout:30000});
     const tabErrors = [];
 
     /* -- two tabs, two projects: neither loses the other's project -- */
@@ -2839,6 +2839,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(JSON.stringify(await viewOfB()), JSON.stringify(beforeB), 'a reload returns this tab to its own view');
     await page.reload();
     assert.equal(await roomViewOf(main).getByRole('button',{name:'平面',exact:true}).getAttribute('aria-pressed'), 'true', 'tab A is still in the plan');
+    // A zoomed plan keeps its place over a reload: the selected piece stays inside the view (QA: it jumped into a corner).
+    await button('符合畫面').click();
+    await button('放大平面').click();
+    await button('放大平面').click();
+    assert.equal(await main.getByLabel('平面編輯縮放比例').textContent(), '150%');
+    const boxOf = () => main.locator('.arrangement-stage svg').getAttribute('viewBox');
+    const zoomedBox = await boxOf();
+    await page.reload();
+    await main.locator('.arrangement-stage svg').waitFor();
+    assert.equal(await main.getByLabel('平面編輯縮放比例').textContent(), '150%');
+    assert.equal(await boxOf(), zoomedBox, 'the zoomed plan is where it was before the reload');
+    const inView = await main.locator('.arrangement-stage svg').evaluate(svg => {
+      const view = svg.closest('.plan-viewport').getBoundingClientRect(), wall = svg.querySelector('rect,path').ownerSVGElement.getBoundingClientRect();
+      const [x, y, w, h] = svg.getAttribute('viewBox').split(' ').map(Number), base = svg.viewBox.baseVal;
+      return {covered:Math.min(view.right, wall.right) - Math.max(view.left, wall.left) > view.width * .5, w, h, x, y, bw:base.width};
+    });
+    assert.ok(inView.covered, 'the plan fills the view, not one corner');
+    await button('符合畫面').click();
     assert.match(await editing().evaluate(node => node.selectedOptions[0].textContent), /^茶几/);
     await hasRemoved(page, true);
     assert.equal((await stored(tabB, idA)).rev, revA + 2);
@@ -2913,6 +2931,16 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await keeper.goto(base + '#idea?project=' + idKept);
     await settled(keeper);
     assert.ok(Math.abs((await stored(keeper, idKept)).activeAt - Date.now()) < 60000);
+    // Back to 「我的家」 and into the same home again, in the same tab: that is opening it too.
+    const sixDays = Date.now() - 6 * DAY;
+    await rawStore(keeper, {put:{...await stored(keeper, idKept), activeAt:sixDays}});
+    await keeper.goto(base + '#homes');
+    await settled(keeper);
+    assert.equal((await stored(keeper, idKept)).activeAt, sixDays, 'looking at the list is not opening a home');
+    await keeper.locator('main a[href*="project=' + idKept + '"]').first().click();
+    await keeper.waitForFunction(id => location.hash.includes('project=' + id) && !location.hash.startsWith('#homes'), idKept);
+    await settled(keeper);
+    assert.ok((await stored(keeper, idKept)).activeAt > sixDays + 5 * DAY, 'going into the same home from the list renews its seven days');
     await week.close();
 
     /* -- the transaction store is unavailable: the change waits in its pending record and is replayed later -- */
