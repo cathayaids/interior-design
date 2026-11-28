@@ -3133,13 +3133,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const first = await together.newPage(), second = await together.newPage();
     await first.goto(base);
     await second.goto(base);
-    const [idFirst, idSecond] = [await start(first, '第一頁的客廳'), await start(second, '第二頁的臥室')];
-    assert.notEqual(idFirst, idSecond, 'two tabs that start together must not share a project id');
-    for (const tab of [first, second]) {
-      await tab.reload();
-      assert.equal(await tab.locator('.draft-recovery').count(), 0);
+    // Both pages are filled in and wait at the send button; then both are sent at the same moment.
+    const sentences = ['第一頁的客廳', '第二頁的臥室'];
+    const tabs = [first, second];
+    for (const [index, tab] of tabs.entries()) {
+      await tab.locator('main').getByRole('textbox',{name:'想設計什麼空間？',exact:true}).fill(sentences[index]);
+      await tab.locator('main').getByRole('button',{name:'送出',exact:true}).waitFor();
     }
-    assert.deepEqual((await ids(first)).sort(), [idFirst, idSecond].sort());
+    assert.deepEqual(await ids(first), [], 'nothing is saved before either page is sent');
+    await Promise.all(tabs.map(tab => tab.evaluate(() => {
+      // Sent from inside each page, so neither waits for the other page's click to finish.
+      [...document.querySelectorAll('main button')].find(node => node.textContent.trim() === '送出' || node.getAttribute('aria-label') === '送出').click();
+    })));
+    await Promise.all(tabs.map(tab => tab.waitForFunction(() => /project=demo-\d+/.test(location.hash))));
+    const [idFirst, idSecond] = tabs.map(projectOf);
+    assert.notEqual(idFirst, idSecond, 'two tabs that start together must not share a project id');
+    // Reopen both pages: each still has its own project, with its own content.
+    for (const [index, tab] of tabs.entries()) {
+      await tab.reload();
+      assert.equal(await tab.locator('.draft-recovery').count(), 0, sentences[index]);
+      assert.equal(projectOf(tab), [idFirst, idSecond][index]);
+      assert.equal((await stored(tab, projectOf(tab))).draft.idea, sentences[index], 'each project keeps what its own page said');
+    }
+    assert.deepEqual((await ids(first)).sort(), [idFirst, idSecond].sort(), 'exactly the two projects');
     await together.close();
 
     /* -- SPEC G3: seven days on this device without signing in -- */
