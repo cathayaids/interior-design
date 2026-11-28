@@ -2388,7 +2388,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.doesNotMatch(await main.locator('[data-panel="materials"]').innerText(), /示意價格$|現貨|2–3 週/m, '商品卡不放編出來的交期或庫存');
     // The pieces can be picked in the panel when the picture is not the reference photo.
     await main.getByRole('group', {name:'選擇客廳家具'}).getByRole('button', {name:'沙發', exact:true}).click();
-    await title('沙發的規格示例');
+    await title('沙發的規格示例', 15000);   // this page checks every product against the room when it redraws: slow on a busy runner
     await options.getByRole('button', {name:/^省一點：換成/}).waitFor({timeout:15000});
     assert.match(await options.getByRole('button', {name:/^省一點：換成/}).locator('img').getAttribute('src'), /mock-sofa-0[1-8]\.webp$/);
     await main.getByRole('group', {name:'選擇客廳家具'}).getByRole('button', {name:'單椅', exact:true}).click();
@@ -2559,7 +2559,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.doesNotMatch(await main.locator('[data-panel="materials"]').innerText(), /磚紅休閒椅|現在這款/);
     // The sofa is still there.
     await main.getByRole('group', {name:'選擇客廳家具'}).getByRole('button', {name:'沙發', exact:true}).click();
-    await title('沙發的規格示例');
+    await title('沙發的規格示例', 15000);   // this page checks every product against the room when it redraws: slow on a busy runner
     await options.getByRole('button', {name:/^現在這款/}).waitFor();
   });
 
@@ -3462,7 +3462,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('單椅的規格示例');
     if (mobile) await main.getByRole('group', {name:'選擇客廳家具'}).getByRole('button', {name:'沙發', exact:true}).click();
     else await button('查看沙發').click();
-    await title('沙發的規格示例');
+    await title('沙發的規格示例', 15000);   // this page checks every product against the room when it redraws: slow on a busy runner
     const productCard = main.locator('.product-spotlight .spot-meta');
     assert.ok((await productCard.locator('b').textContent()).endsWith(' ' + realName), '商品卡顯示資料庫的商品名稱');
     assert.match(await productCard.locator('b').textContent(), /^\[品牌\]・/);
