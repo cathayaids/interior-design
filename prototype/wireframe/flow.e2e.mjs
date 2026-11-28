@@ -2762,6 +2762,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await keeper.goto(base + '#homes');
     await settled(keeper);
     assert.equal((await stored(keeper, idKept)).activeAt, sixDays, 'looking at the list is not opening a home');
+    // Starting a new home from the list does not open the one shown before.
+    await keeper.locator('main a.dash-new-btn').click();
+    await keeper.locator('#entry-title').waitFor();
+    await settled(keeper);
+    assert.equal((await stored(keeper, idKept)).activeAt, sixDays, '「＋ 新的家」 must not renew the previous home');
+    await keeper.goto(base + '#homes');
+    await settled(keeper);
     await keeper.locator('main a[href*="project=' + idKept + '"]').first().click();
     await keeper.waitForFunction(id => location.hash.includes('project=' + id) && !location.hash.startsWith('#homes'), idKept);
     await settled(keeper);

@@ -513,7 +513,7 @@ async function refreshFromStore(redraw = false) {
     const asRecord = {id:op.projectId, name:op.name, number:op.number, page:op.page, draft:op.draft, rev:op.baseRev};
     if (!mine) { projects.set(op.projectId, {...projectFromRecord(asRecord), lastOp:op.opId, waitingCopy:op.opId}); changed = true; continue; }
     if (!mine.isNew || mine.waitingCopy || projectText(projectFromRecord(asRecord)) === projectText(mine)) continue;
-    const copyId = op.projectId + '~w' + op.opId.slice(0, 8);
+    const copyId = op.projectId + '~w' + op.opId;   // the whole operation id: the address stays resolvable after it is committed
     if (!projects.has(copyId)) { projects.set(copyId, {...projectFromRecord({...asRecord, id:copyId, name:op.name + '（待存的版本）'}), lastOp:op.opId, waitingCopy:op.opId}); changed = true; }
   }
   if (!redraw) return changed;
@@ -556,12 +556,32 @@ async function importOlder(sources = readSources(localStorage)) {
   return results;
 }
 /** Everything that can bring this tab up to date: pending records of any tab, older sources, committed projects. */
+/**
+ * The address names a version that waited in a pending record ('<project>~w<operation id>') and this tab does not have
+ * it: its operation may be committed by now. Show the project it became, under the same page.
+ */
+async function resolveWaitingAddress() {
+  const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
+  const opId = /~w([0-9a-z]{16,})$/i.exec(id ?? '')?.[1];
+  if (!opId || projects.has(id)) return;
+  const result = await draftStore.resultOf(opId);
+  if (!result || !projects.has(result.projectId)) return;
+  try { const place = sessionStorage.getItem(VIEW_SESSION + id); if (place) sessionStorage.setItem(VIEW_SESSION + result.projectId, place); } catch { /* the view is a convenience */ }
+  projectId = result.projectId;
+  setAddressProject(result.projectId);
+}
 async function catchUp(redraw = true) {
+  const shown = projects.get(projectId), address = location.hash;
   await draftStore.retry();
   await draftStore.replay();   // a change that waits in a pending record counts before anything expires
   await draftStore.expire();
   await importOlder();
-  await refreshFromStore(redraw);
+  const changed = await refreshFromStore(false);
+  await resolveWaitingAddress();
+  if (!redraw) return;
+  if (!projects.has(projectId)) projectId = 'oak';   // the shown project expired: the page says it cannot find the draft
+  if (projects.get(projectId) !== shown || location.hash !== address || (changed && lastPage === 'homes')) redrawFromOthers();
+  else showStorageNotice();
 }
 
 /* ---- SPEC G3: without signing in a home stays on this device for seven days after its last activity ----
@@ -6285,6 +6305,7 @@ function updateNavigation(page) {
 let lastPage;
 let lastHash;
 let lastProjectId;
+let lastOpenedId;
 function render(focus = true) {
   clearInterval(ticker);
   if (entryImageRequest && entryImageRequest.hash !== location.hash) {
@@ -6357,7 +6378,11 @@ function render(focus = true) {
   if (page === 'feng' && lastPage && lastPage !== 'feng') draft.fengReturn = lastPage === 'edit' ? 'edit' : null;
   // Opening a home: another home than before, a reload, or going into a home from 「我的家」 (the same one included).
   // A redraw caused by another tab is not the user opening anything.
-  if (!syncing && (lastProjectId !== projectId || (lastPage === 'homes' && page !== 'homes'))) openedHome(projectId);
+  // Only an address that names the home opens it: starting a new home from 「我的家」 does not renew the one shown before.
+  if (!syncing && id && id === projectId && (lastOpenedId !== id || lastPage === 'homes') && page !== 'homes') {
+    lastOpenedId = id;
+    openedHome(id);
+  }
   lastPage = page;
   lastProjectId = projectId;
   updateNavigation(page);
