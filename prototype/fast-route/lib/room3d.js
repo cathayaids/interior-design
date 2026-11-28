@@ -1485,7 +1485,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const load = () => {
     const mine = ++gen;
     const base = software ? Promise.resolve(null) : loadAssets(look).catch(() => null);
-    Promise.all([base, loadCatalogModels(size.curatedItems), size.roomRef ? loadRoomShell(size.roomRef) : Promise.resolve(null)]).then(([assets, products, roomShell]) => {
+    Promise.all([base, loadCatalogModels(size.curatedItems ?? size.edits?.curatedItems), size.roomRef ? loadRoomShell(size.roomRef) : Promise.resolve(null)]).then(([assets, products, roomShell]) => {
       clearTimeout(standIn);
       if (disposed || mine !== gen) return;
       show({mean:assets?.mean ?? {}, tex:assets?.tex ?? {}, models:{...assets?.models, ...products}, roomShell}, true);
