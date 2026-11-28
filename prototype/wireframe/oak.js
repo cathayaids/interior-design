@@ -5455,7 +5455,7 @@ function pricingPage() {
 }
 
 // What the furniture list (D1) just changed, said once on that page; not part of the design.
-let materialsNote = {project:null, text:''};
+let materialsNote = {project:null, version:0, text:''};
 
 const pages = {
   entry: () => el('section', {class:'hero', 'aria-labelledby':'entry-title'},
@@ -5903,9 +5903,13 @@ const pages = {
     const picture = (productId, name) => productId
       ? el('img', {src:cataloguePicture(productId), alt:name + '的模型圖'})
       : el('span', {class:'no-product-picture'}, '示意款・沒有商品圖');
-    let options = [], catalogueNote = '';
-    if (piece) {
-      loadFurnitureCatalog(piece.key);
+    // A piece that was taken out of the room, or locked in the editor, is not changed from here.
+    const blocked = !isLiving ? '' : !piece || piece.removed ? '這件家具已從房間拿掉，請到編輯頁放回。'
+      : roomEdits(space).locked.includes(piece.key) ? '這件家具在編輯頁鎖定了，解除鎖定後才能換。' : '';
+    let options = [['省一點', undefined, blocked || '沒有更省的合適款'], ['好一點', undefined, blocked || '沒有更好的合適款']], catalogueNote = '';
+    if (piece && !blocked) {
+      // Asked once: a catalogue that does not answer is said on the page and tried again only with the button below.
+      if (!furnitureCatalogCache.has(piece.key) && !furnitureCatalogState.get(piece.key)) loadFurnitureCatalog(piece.key);
       const products = furnitureCatalogCache.get(piece.key) ?? [];
       catalogueNote = furnitureCatalogState.get(piece.key) ?? '';
       // Only products that fit this room next to everything else in it are offered.
@@ -5919,7 +5923,7 @@ const pages = {
       const note = swap.apply();
       draft.materialTier = 'base';
       draft.view = '等角';   // the room itself with the product in it, not the style reference photo
-      materialsNote = {project:projectId, text:'已換成' + swap.product.name + '（' + swap.product.variant + '）；' + millimetres(swap.product.dimensionsMm) + '，' + twd(swap.product.priceTwd) + '。' + note};
+      materialsNote = {project:projectId, version:draft.layoutVersion, text:'已換成' + swap.product.name + '（' + swap.product.variant + '）；' + millimetres(swap.product.dimensionsMm) + '，' + twd(swap.product.priceTwd) + '。' + note};
       render(false);
       screen.querySelector('.tier-card[aria-pressed="true"]')?.focus({preventScroll:true});
     };
@@ -5949,7 +5953,8 @@ const pages = {
           ['暖白牆面', '全室', '[型號]'],
           ['嵌燈', '4 盞', '[型號]'],
         ];
-    const note = materialsNote.project === projectId ? materialsNote.text : '';
+    // Said while this is still the latest change of this home.
+    const note = materialsNote.project === projectId && materialsNote.version === draft.layoutVersion ? materialsNote.text : '';
     return workspaceGrid(
       preview({
         topPill:'點任何家具或材質，看它是哪一款',
@@ -5979,6 +5984,8 @@ const pages = {
                 el('b', {class:'panel-subtitle'}, '換一款'),
                 el('div', {class:'tier-grid', role:'group', 'aria-label':'換一款'}, optionCard(options[0]), currentCard, optionCard(options[1])),
                 el('small', {class:'muted'}, '只列出放得進這個房間的試用商品；換了之後，成品、編輯、施工圖和報價用的是同一件。'),
+                catalogueNote && !furnitureCatalogPending.has(piece?.key) && !furnitureCatalogCache.has(piece?.key)
+                  && button('重新載入商品', () => loadFurnitureCatalog(piece.key, true), null, 'pill-btn'),
                 note && el('small', {role:'status', class:'materials-note'}, note),
                 // The quote sits on the reference photo; in the other views it is said here.
                 draft.view !== '實景' && el('p', {class:'muted materials-quote'}, '目前' + name + '初步報價（示意）：', el('strong', {}, estimate())),

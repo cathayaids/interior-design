@@ -2389,6 +2389,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base + '#materials?project=' + id);
     await title('單椅的規格示例');
     assert.equal(await card.locator('img').getAttribute('src'), './imagery/catalog/' + chosenId + '.webp');
+    // The catalogue does not answer (another tab of the same home): the card still shows the saved product, nothing is
+    // offered, and the catalogue is asked once, not over and over. 重新載入商品 asks again.
+    const offline = await context.newPage(), offMain = offline.locator('main');
+    let asked = 0;
+    await offline.route('**/api/curate-space', route => { asked++; return route.fulfill({status:503, json:{error:'unavailable'}}); });
+    await offline.goto(base + '#materials?project=' + id);
+    await offMain.getByRole('heading', {level:1, name:'單椅的規格示例'}).waitFor();
+    const retry = offMain.getByRole('button', {name:'重新載入商品', exact:true});
+    await retry.waitFor();
+    await offline.waitForTimeout(1200);
+    assert.equal(asked, 1, '型錄沒有回應時只問一次，不會一直重試');
+    assert.equal(await offMain.locator('.product-spotlight img').getAttribute('src'), './imagery/catalog/' + chosenId + '.webp');
+    assert.equal(await offMain.getByRole('group', {name:'換一款'}).getByRole('button', {name:/^(省一點|好一點)/}).evaluateAll(nodes => nodes.every(node => node.disabled)), true,
+      '沒有型錄時不提供切換');
+    await offline.unroute('**/api/curate-space');
+    await retry.click();
+    await offMain.getByRole('group', {name:'換一款'}).getByRole('button', {name:/：換成/}).first().waitFor({timeout:15000});
+    await offline.close();
   });
 
   await step('S3 補驗：全不填、部分填、輸錯再修、全填都分得出來源，平面可以回去改尺寸', async () => {
