@@ -934,6 +934,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await card.locator('b').textContent(), /^\[品牌・型號\] /);
     assert.deepEqual(await card.locator('small').allTextContents(), ['寬 68 × 深 72 × 高 76 公分・柚木＋絨布', '交期 [天數]・庫存 [狀態]']);
     assert.equal(await card.locator('.spot-price').textContent(), 'NT$ [價格]');
+    assert.equal(await main.locator('.sample-note').textContent(), '樣品資料，不是可購買的商品。報價是示意。');
+    assert.match(await main.locator('.stage-quote').innerText(), /示意/, '圖上的報價標成示意');
     const tiers = main.getByRole('group', {name:'換一款'});
     assert.deepEqual(await tiers.getByRole('button').evaluateAll(nodes => nodes.map(node => [...node.querySelectorAll('b, small')].map(part => part.textContent).join(' '))),
       ['省一點 −[ ] 萬', '現在這款 —', '好一點 +[ ] 萬']);
@@ -2748,6 +2750,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await productCard.locator('small').first().textContent(), /^寬 [\d.]+ × 深 [\d.]+ × 高 [\d.]+ 公分$/);
     assert.equal(await productCard.locator('small').nth(1).textContent(), '交期 [天數]・庫存 [狀態]');
     assert.match(await productCard.locator('.spot-price').textContent(), /^NT\$ [\d,]+$/);
+    assert.equal(await main.locator('.sample-note').textContent(), '試用商品與示意價格，不是可購買的商品。報價也是示意。');
     await page.goto(base + '#drawings?project=' + projectId);
     const sheetAfter = await sheet.getAttribute('src');
     assert.notEqual(sheetAfter, sheetBefore, 'the drawings must show the catalogue sofa, not the default one');

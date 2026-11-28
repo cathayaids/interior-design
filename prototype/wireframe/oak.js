@@ -5573,6 +5573,8 @@ const pages = {
               el('small', {}, product?.size ?? (isLiving ? (activeItem.size + '・' + activeItem.materialSpec) : roomItemSpecs[draft.room])),
               el('small', {}, '交期 ' + known(product?.lead, '[天數]') + '・庫存 ' + known(product?.stock, '[狀態]')),
               el('span', {class:'spot-price'}, 'NT$ ' + known(product?.price, '[價格]')))),
+          // Samples, trial products and the quote are demonstrations: the page says so and never offers them for sale.
+          el('small', {class:'muted sample-note'}, product ? '試用商品與示意價格，不是可購買的商品。報價也是示意。' : '樣品資料，不是可購買的商品。報價是示意。'),
           isLiving
             ? [
                 el('b', {class:'panel-subtitle'}, '換一款'),
