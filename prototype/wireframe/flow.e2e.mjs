@@ -3515,6 +3515,50 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     await filesCtx.close();
 
+    /* -- an old bookmark that means two things: the stored project B and the older draft A that waits to be imported
+          (the store can be read but refuses writes). The page shows B, says so, and links to A by name. -- */
+    const twoCtx = await fresh();
+    const twin = await twoCtx.newPage();
+    await twin.addInitScript(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (sessionStorage.getItem('writes-down')) throw new DOMException('full', 'QuotaExceededError');
+        return put.apply(this, args);
+      };
+    });
+    const olderA = {id:'demo-72', name:'舊家 A', draft:{idea:'A 的書房'}, kind:'v2'};
+    const bookmark = sourceCopyId(olderA);            // the address an earlier build gave A while it waited
+    await twin.goto(base + '#homes');
+    await twin.locator('.draft-import input[type=file]').setInputFiles({name:'b.json', mimeType:'application/json',
+      buffer:Buffer.from(JSON.stringify({format:'interior-design.draft', v:1, number:0, id:bookmark, name:'正式作品 B', draft:{idea:'B 的客廳'}}))});
+    await twin.locator('.draft-import [role=status]').filter({hasText:'已匯入'}).waitFor();
+    const sourceA = JSON.stringify({v:2, id:'demo-72', name:'舊家 A', rev:1, draft:{idea:'A 的書房'}});
+    await twin.evaluate(text => { sessionStorage.setItem('writes-down', '1'); localStorage.setItem('interior-design.project.v2:demo-72', text); }, sourceA);
+    await twin.reload();
+    await twin.locator('.move-failed').waitFor();
+    const shownText = () => twin.evaluate(() => [document.querySelector('main').innerText, ...[...document.querySelectorAll('main input, main textarea')].map(node => node.value)].join('\n'));
+    const twinNote = twin.locator('.address-note');
+    for (const entry of ['same tab', 'cold']) {
+      if (entry === 'same tab') await twin.evaluate(id => { location.hash = '#idea?project=' + id; }, bookmark);
+      else { await twin.goto(base + '#idea?project=' + bookmark); await twin.reload(); }
+      await twinNote.waitFor();
+      assert.match(await twinNote.innerText(), /正式作品 B/, entry + ': the page says it shows B');
+      assert.match(await shownText(), /B 的客廳/, entry + ': and B is what it shows');
+      assert.equal(projectOf(twin), bookmark);
+      // The older draft is one click away, by name.
+      await twinNote.getByRole('link', {name:/舊家 A/}).click();
+      await twin.waitForFunction(() => /~i[0-9a-z]+$/.test(new URLSearchParams(location.hash.split('?')[1]).get('project')));
+      await twin.waitForFunction(() => !document.querySelector('.address-note'));
+      assert.match(await shownText(), /A 的書房/, entry + ': the link opens A');
+      assert.doesNotMatch(await shownText(), /B 的客廳/, entry + ': not B');
+      // Away from both: no note left behind.
+      await twin.evaluate(() => { location.hash = '#homes'; });
+      await twin.waitForFunction(() => document.body.dataset.page === 'homes' && !document.querySelector('.address-note'));
+    }
+    assert.equal(await twin.evaluate(() => localStorage.getItem('interior-design.project.v2:demo-72')), sourceA, 'the older source is unchanged, character for character');
+    assert.equal((await stored(twin, bookmark)).draft.idea, 'B 的客廳', 'B is unchanged in the store');
+    await twoCtx.close();
+
     /* -- drafts of earlier versions: read-only sources, one design per content -- */
     const old = await fresh();
     const legacy = await old.newPage();
