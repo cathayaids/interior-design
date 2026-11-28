@@ -547,7 +547,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('回編輯').click();
     assert.notEqual(await bed.getAttribute('data-x'), originalX);
     await link('看成品頁（3D 與報價）').click();
-    await title('房間・靜謐橡木');
+    // The first visit goes through the B6 progress screen (3.2 s after its images load) before the 3D opens.
+    await title('房間・靜謐橡木', 12000);
     assert.equal(await route(), 'result');
     assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
     await viewMode('平面').click();
