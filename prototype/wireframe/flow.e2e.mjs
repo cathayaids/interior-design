@@ -2717,6 +2717,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual((await ids(first)).sort(), [idFirst, idSecond].sort());
     await together.close();
 
+    /* -- SPEC G3: seven days on this device without signing in -- */
+    const week = await fresh();
+    const keeper = await week.newPage();
+    await keeper.goto(base);
+    const idKept = await start(keeper, '六天前動過的家');
+    const kept = await stored(keeper, idKept), DAY = 86400000, nowMs = Date.now();
+    assert.ok(Math.abs(kept.activeAt - nowMs) < 60000 && !kept.claimed, 'a new home records its last activity and is not claimed');
+    await rawStore(keeper, {put:{...kept, activeAt:nowMs - 6 * DAY}});
+    await rawStore(keeper, {put:{...kept, id:'demo-8-days', name:'八天沒動的家', activeAt:nowMs - 8 * DAY}});
+    await rawStore(keeper, {put:{...kept, id:'demo-8-signed', name:'登入過的家', activeAt:nowMs - 8 * DAY, claimed:true}});
+    await keeper.goto(base + '#homes');
+    await keeper.reload();
+    assert.deepEqual((await ids(keeper)).sort(), ['demo-8-signed', idKept].sort(), 'six days and signed-in stay; eight days without signing in go');
+    assert.deepEqual(await keeper.evaluate(() => window.draftStore.unclaimed()), {count:1, daysLeft:1}, '「我的家」 can ask what is not signed in for and how long it has');
+    assert.equal(await keeper.locator('main a[href*="project=demo-8-days"]').count(), 0, 'an expired home is not in the list');
+    await keeper.goto(base + '#idea?project=demo-8-days');
+    await keeper.locator('.draft-recovery').waitFor();
+    // Opening a home is activity: its seven days start again.
+    await keeper.goto(base + '#idea?project=' + idKept);
+    await settled(keeper);
+    assert.ok(Math.abs((await stored(keeper, idKept)).activeAt - Date.now()) < 60000);
+    await week.close();
+
     /* -- the transaction store is unavailable: the change waits in its pending record and is replayed later -- */
     const noDatabase = () => { Object.defineProperty(window, 'indexedDB', {value:{open() { throw new DOMException('denied', 'SecurityError'); }}}); };
     const down = await fresh();

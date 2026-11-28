@@ -28,7 +28,7 @@ import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
 import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, sourceCopyId, PENDING_PREFIX, V1_KEY, V2_PREFIX,
-  CONFLICT_SUFFIX, SOURCE_SUFFIX } from './fast-route/lib/draft-store.js';
+  CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
 const furnitureCatalogCache = new Map(), furnitureCatalogState = new Map(), furnitureCatalogPending = new Set();
@@ -367,7 +367,8 @@ function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION
   for (const key of ['changedRooms', 'removed', 'referenceSeen', 'dismissed', 'teams']) if (!(restored[key] instanceof Set)) restored[key] = new Set(restored[key] ?? []);
   Object.assign(restored, {menu:null, toast:null, aiPlan:null, aiOpen:false, confirmReset:false});
   const project = {id:record.id, name:record.name ?? '草稿', page:place?.page ?? record.page ?? 'project', draft:settleView(restored), isNew:true,
-    number:Number(record.number) || 0, rev:Number(record.rev) || 0, lastOp:null, ...(record.origin ? {origin:record.origin} : {}), ...flags};
+    number:Number(record.number) || 0, rev:Number(record.rev) || 0, lastOp:null, ...(record.origin ? {origin:record.origin} : {}),
+    activeAt:Number(record.activeAt) || null, claimed:Boolean(record.claimed), ...flags};
   project.savedText = projectText(project);
   project.savedView = viewText(project);
   return project;
@@ -443,6 +444,7 @@ function saveProjects() {
       name:project.name, number:project.number ?? 0, page:project.page,
       draft:{...content, history:lightHistory(content.history), future:lightHistory(content.future)}};
     project.lastOp = op.opId;
+    project.activeAt = op.at;
     project.savedText = text;
     delete project.fromSource;
     owners.set(op.opId, project);
@@ -463,6 +465,7 @@ async function refreshFromStore(redraw = false) {
     const mine = projects.get(record.id);
     try {
       if (!mine || mine.waitingCopy) { projects.set(record.id, projectFromRecord(record)); changed = true; continue; }
+      if (mine.isNew) { mine.claimed = Boolean(record.claimed); mine.activeAt = Number(record.activeAt) || mine.activeAt; }
       if (!mine.isNew || busy.has(mine) || projectText(mine) !== mine.savedText) continue;   // this tab's own change comes first
       if ((Number(record.rev) || 0) === (mine.rev ?? 0) && !mine.fromSource) continue;
       // The design comes from the other tab; the room, page and selection stay this tab's own.
@@ -473,6 +476,13 @@ async function refreshFromStore(redraw = false) {
     } catch (error) {
       console.warn('saved project skipped', error?.name);
     }
+  }
+  // A project this tab read from the store and has not changed, and that is no longer stored, expired (SPEC G3).
+  if (records) for (const [id, project] of [...projects]) {
+    if (!project.isNew || !(project.rev > 0) || project.waitingCopy || project.fromSource || busy.has(project)) continue;
+    if (records.some(record => record.id === id) || projectText(project) !== project.savedText) continue;
+    projects.delete(id);
+    changed = true;
   }
   // Changes that reached a pending record but not the transaction store (it is unavailable) can still be opened.
   for (const [id, project] of [...projects]) if (project.waitingCopy && !records?.some(record => record.id === id)) { projects.delete(id); changed = true; }
@@ -488,6 +498,7 @@ async function refreshFromStore(redraw = false) {
     if (!projects.has(copyId)) { projects.set(copyId, {...projectFromRecord({...asRecord, id:copyId, name:op.name + '（待存的版本）'}), waitingCopy:true}); changed = true; }
   }
   if (!redraw) return changed;
+  if (!projects.has(projectId)) projectId = 'oak';   // the shown project expired: the page says it cannot find the draft
   const current = projects.get(projectId);
   if (current !== shown || (changed && lastPage === 'homes')) redrawFromOthers();
   else showStorageNotice();
@@ -521,9 +532,32 @@ async function importOlder(sources = readSources(localStorage)) {
 /** Everything that can bring this tab up to date: pending records of any tab, older sources, committed projects. */
 async function catchUp(redraw = true) {
   await draftStore.retry();
-  await draftStore.replay();
+  await draftStore.replay();   // a change that waits in a pending record counts before anything expires
+  await draftStore.expire();
   await importOlder();
   await refreshFromStore(redraw);
+}
+
+/* ---- SPEC G3: without signing in a home stays on this device for seven days after its last activity ----
+ * Activity is opening the home in a tab (openedHome, called by render) and every design change (saveProjects).
+ * The times, the sign-in and the expiry live in the store's transactions; pages only use these three functions. */
+/** The user opened one of their homes. render() calls it whenever the shown home changes, a reload included. */
+function openedHome(id = projectId) {
+  const project = projects.get(id);
+  if (!project?.isNew) return;
+  project.activeAt = Date.now();
+  inBackground(() => draftStore.touch(id));
+}
+/** The user signed in (存下來／升級／交給團隊): every home on this device is theirs and no longer expires. */
+function claimHomes() {
+  for (const project of projects.values()) if (project.isNew) project.claimed = true;
+  return inBackground(async () => { await draftStore.claim(); announce(); await refreshFromStore(true); });
+}
+/** For 「我的家」: how many homes nobody signed in for, and the days left for the one that goes first (null: none). */
+function unclaimedHomes(now = Date.now()) {
+  const open = [...projects.values()].filter(project => project.isNew && !project.claimed);
+  const left = open.map(project => Math.max(0, Math.ceil(((project.activeAt ?? now) + KEEP_MS - now) / 86400000)));
+  return {count:open.length, daysLeft:left.length ? Math.min(...left) : null};
 }
 
 /* ---- when storing fails: say so, retry, and offer the draft as a file ---- */
@@ -6286,6 +6320,7 @@ function render(focus = true) {
   // Where feng shui was opened from decides where its back links lead (a reload keeps the saved answer).
   if (page === 'feng' && lastPage && lastPage !== 'feng') draft.fengReturn = lastPage === 'edit' ? 'edit' : null;
   lastPage = page;
+  if (lastProjectId !== projectId) openedHome(projectId);
   lastProjectId = projectId;
   updateNavigation(page);
   const layout = pages[page](projects.has(id));
@@ -6316,7 +6351,8 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
 } else {
   // Read-only hook for the end-to-end test: wait until storage is at rest, read what is committed.
   window.draftStore = {idle:async () => { let seen; do { seen = background; await draftStore.idle(); await background; } while (seen !== background); },
-    all:() => draftStore.readAll(), read:id => draftStore.read(id), pending:() => draftStore.pending(), tab:TAB_ID};
+    all:() => draftStore.readAll(), read:id => draftStore.read(id), pending:() => draftStore.pending(), tab:TAB_ID,
+    unclaimed:() => unclaimedHomes()};
   const fromOthers = () => inBackground(async () => { await draftStore.replay(); await refreshFromStore(true); });
   channel?.addEventListener('message', event => { if (event.data?.from !== TAB_ID) fromOthers(); });
   window.addEventListener('storage', event => {
