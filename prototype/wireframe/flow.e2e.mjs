@@ -921,8 +921,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('加值 家具與材質', async () => {
     await link(/^家具與材質/).click();
-    // D1: the header of every add-on page, then the product card.
-    await title('這張單椅，是真的買得到的');
+    // D1: the header of every add-on page, then the product card. The title says these are samples.
+    assert.doesNotMatch(await main.locator('[data-panel="materials"]').innerText(), /真的買得到/);
+    await title('單椅的規格示例');
     assert.equal(await main.locator('.addon-bar .back-link').textContent(), '‹ 回你的家');
     assert.equal(await main.locator('.addon-bar .pill').textContent(), '加值');
     assert.equal(await main.locator('[data-panel="materials"] .eyebrow').count(), 0);
@@ -2327,7 +2328,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.focus-scene-stage[data-ready] canvas').waitFor({timeout:30000});
   });
 
-  await step('G3 驗收：免費流程不出現登入，作品存在這台裝置 7 天', async () => {
+  await step('G3 驗收：免費流程不出現登入，重新整理後作品還在', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     const noSignIn = async where => assert.doesNotMatch(await main.innerText(), /登入|註冊|用 LINE 繼續|用 Google 繼續/, where + '不出現登入');
     await page.goto(base);
@@ -2342,6 +2343,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await drawPlan();
     await title('客廳的平面配置');
     await noSignIn('平面配置');
+    // A reload keeps the work: same project, same room, same page. (Reloaded here, not in 3D: three.js logs an error
+    // for every texture that is still loading when the page goes away.)
+    const address = page.url();
+    await page.reload();
+    await title('客廳的平面配置');
+    assert.equal(page.url(), address);
     await link('看 3D').click();
     await title('客廳・靜謐橡木', 12000);
     await main.locator('.focus-scene-stage[data-ready] canvas').waitFor({timeout:30000});
@@ -2350,43 +2357,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('查看示意報價明細').click();
     await main.locator('.focus-result-info .cost-details .rows > li').first().waitFor();
     await noSignIn('報價明細');
-    // A reload keeps the work: same project, same room, same page.
-    const address = page.url();
-    await page.reload();
-    await title('客廳・靜謐橡木', 12000);
-    assert.equal(page.url(), address);
-    // 我的家 says where the work is kept and for how long.
-    await page.goto(base + '#homes');
-    await title('歡迎回家');
-    await main.getByText('還沒登入：你做的家存在這台裝置 7 天。', {exact:true}).waitFor();
-    const id = new URLSearchParams(new URL(address).hash.split('?')[1]).get('project');
-    const age = (days, signedIn) => page.evaluate(([projectId, opened, signed]) => {
-      const key = 'interior-design.project.v2:' + projectId, saved = JSON.parse(localStorage.getItem(key));
-      saved.draft.signedIn = signed;
-      localStorage.setItem(key, JSON.stringify(saved));
-      localStorage.setItem('interior-design.opened.v1:' + projectId, String(opened));
-    }, [id, Date.now() - days * 86400000, signedIn]);
-    // Six days after it was last opened it is still here; a signed-in user's work stays; after seven days without an account it is gone.
-    await age(6, false);
-    await page.reload();
-    await title('歡迎回家');
-    await page.goto(address);
-    await title('客廳・靜謐橡木', 12000);
-    await page.goto(base + '#homes');
-    await title('歡迎回家');
-    await age(8, true);
-    await page.reload();
-    await title('歡迎回家');
-    await page.goto(address);
-    await title('客廳・靜謐橡木', 12000);
-    await page.goto(base + '#homes');
-    await title('歡迎回家');
-    await age(8, false);
-    await page.reload();
-    await title('歡迎回家');
-    await page.goto(address);
-    await title('找不到這個草稿');
-    assert.deepEqual(await page.evaluate(projectId => Object.keys(localStorage).filter(key => key.endsWith(':' + projectId)), id), [], '過期的家從這台裝置移除');
+    await page.waitForLoadState('networkidle');   // leave 3D only after its models have loaded
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
   });
@@ -2767,10 +2738,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // D1: the product card shows what the catalogue has for the chosen sofa (name, size, price) and the placeholders for
     // what it does not have (brand, lead time, stock).
     await page.goto(base + '#materials?project=' + projectId);
-    await title('這張單椅，是真的買得到的');
+    await title('單椅的規格示例');
     if (mobile) await main.getByRole('group', {name:'選擇客廳家具'}).getByRole('button', {name:'沙發', exact:true}).click();
     else await button('查看沙發').click();
-    await title('這張沙發，是真的買得到的');
+    await title('沙發的規格示例');
     const productCard = main.locator('.product-spotlight .spot-meta');
     assert.ok((await productCard.locator('b').textContent()).endsWith(' ' + realName), '商品卡顯示資料庫的商品名稱');
     assert.match(await productCard.locator('b').textContent(), /^\[品牌\]・/);

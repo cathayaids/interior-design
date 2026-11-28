@@ -442,24 +442,6 @@ function moveOldStore() {
   moveFailed = !complete;
 }
 
-/*
- * Board G3: without an account, the user's own projects stay on this device for seven days after they were last opened.
- * The time a project was last opened is kept apart from its design (it is not a change to the design) and is written
- * at most once an hour. A project of a signed-in user is kept; moving it into the account is a demo in this round.
- */
-const OPENED_KEY = 'interior-design.opened.v1:';
-const DEVICE_DAYS = 7;
-const deviceCopyExpired = (opened, signedIn, now = Date.now()) =>
-  !signedIn && Number.isFinite(opened) && now - opened > DEVICE_DAYS * 86400000;
-function markOpened(id, project, now = Date.now()) {
-  if (!project?.isNew || now - project.opened < 3600000) return;
-  project.opened = now;
-  try { localStorage.setItem(OPENED_KEY + id, String(now)); } catch { /* the design matters more; see writeProjects */ }
-}
-function forgetProject(id) {
-  try { for (const key of [PROJECT_KEY, VIEW_KEY, OPENED_KEY]) localStorage.removeItem(key + id); } catch { /* storage unavailable */ }
-}
-
 function writeProjects() {
   const write = keep => {
     for (const [id, project] of projects) {
@@ -491,7 +473,6 @@ function writeProjects() {
 }
 function saveProjects() {
   if (syncing) return;
-  markOpened(projectId, projects.get(projectId));
   // This tab's place in each project: last writer wins, and it is not part of the design.
   for (const [id, project] of projects) {
     if (!project.isNew) continue;
@@ -514,13 +495,6 @@ function loadProjects() {
     projectCount = Math.max(projectCount, Number(record.number) || 0);
     const mine = projects.get(id);
     if (mine && !mine.isNew) continue;
-    if (!mine) {
-      // G3: a project nobody opened for seven days, and that no account holds, is no longer kept on this device.
-      // One saved before this rule has no time yet: its seven days start now.
-      const opened = readJson(OPENED_KEY + id);
-      if (deviceCopyExpired(opened, record.draft?.signedIn)) { forgetProject(id); continue; }
-      if (!Number.isFinite(opened)) try { localStorage.setItem(OPENED_KEY + id, String(Date.now())); } catch { /* storage unavailable */ }
-    }
     try {
       if (!mine) { projects.set(id, projectFromRecord(record)); continue; }
       if ((Number(record.rev) || 0) === (mine.rev ?? 0) || projectText(mine) !== mine.savedText) continue;
@@ -1631,8 +1605,6 @@ function homesPage() {
           quickCard(IC.heart(), '家具與材質', '每一件都有尺寸', href('materials', 'oak')))),
       el('section', {class:'stack'},
         el('b', {style:'font-size:14px'}, '最近的家'),
-        entries.some(([, project]) => project.isNew && !project.draft.signedIn)
-          && el('small', {class:'muted device-note'}, '還沒登入：你做的家存在這台裝置 ' + DEVICE_DAYS + ' 天。'),
         recent),
       el('div', {class:'dash-bottom'},
         el('section', {class:'dash-panel'},
@@ -5588,7 +5560,8 @@ const pages = {
       }),
       workPanel({
         page:'materials', addon:true,
-        titleText:isLiving ? '這張' + activeItem.label + '，是真的買得到的' : name + '用到的', headerRight:projectSpacePicker(),
+        // The pieces here are samples and trial products, so the title says so instead of the board's 「是真的買得到的」.
+        titleText:isLiving ? activeItem.label + '的規格示例' : name + '用到的', headerRight:projectSpacePicker(),
         body:[
           // On a phone the picture is small and its controls cover the sofa's dot, so the pieces can also be picked here.
           isLiving && phone() && el('div', {class:'segmented', role:'group', 'aria-label':'選擇客廳家具'},
