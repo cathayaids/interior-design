@@ -4265,6 +4265,13 @@ function requestDesign(space, input) {
   return session;
 }
 
+// Where one size of a room comes from: typed or said by the user, read from a plan, or the usual value for that kind of room.
+const SIZE_SOURCES = {typed:'你給的', plan:'平面圖讀的', usual:'常見值'};
+function sizeSource(space, field) {
+  if (!space[field]) return 'usual';
+  return field !== 'h' && space.planRoomName !== undefined && !space.manualDimensions?.has(field) ? 'plan' : 'typed';
+}
+
 // B5 and B5′. One room is drawn from what the user gave. The whole home is drawn only from a plan with several rooms.
 // The plan is a picture here: moving furniture opens with the subscription.
 function layoutPreviewPage() {
@@ -4296,21 +4303,32 @@ function layoutPreviewPage() {
       el('small', {class:'muted'}, '各空間照讀到的尺寸分開畫，相對位置以原圖為準。' + (unsure ? '有 ' + unsure + ' 間的尺寸是估的。' : '')),
     ];
   } else {
-    const given = Boolean(selected.w && selected.d);
-    // Sizes typed over a plan are the user's own.
+    // Each size says where it comes from: a length the user typed next to a usual width is not "the usual size".
+    const [lengthFrom, widthFrom, heightFrom] = ['w', 'd', 'h'].map(field => sizeSource(selected, field));
     const fromPlan = selected.planRoomName !== undefined && !['w', 'd'].some(field => selected.manualDimensions?.has(field));
-    const basis = (fromPlan && given ? '照平面圖讀到的 ' : given ? '照你給的 ' : '先用常見尺寸 ') + size.w + ' × ' + size.d + ' 公尺';
+    const mixed = lengthFrom !== widthFrom;
+    const said = {typed:'是你給的', plan:'是平面圖讀到的', usual:'先用常見值'};
+    const basis = mixed ? '長 ' + size.w + ' 公尺' + said[lengthFrom] + '、寬 ' + size.d + ' 公尺' + said[widthFrom]
+      : {typed:'照你給的 ', plan:'照平面圖讀到的 ', usual:'先用常見尺寸 '}[lengthFrom] + size.w + ' × ' + size.d + ' 公尺';
     const windows = ['落地窗', '半窗'].includes(selected.window) ? '、一面' + selected.window : selected.window === '無窗' ? '、沒有窗' : '';
     const aisle = aisleWidth(roomLayout(size), size.openKitchen);
     visual = el('div', {class:'focused-layout-drawing focus-flow-visual'},
       el('img', {alt:selected.name + '平面配置・' + dimensionLabel(size), draggable:'false', src:drawn(size, roomLook())}),
       el('small', {}, fromPlan ? '照你上傳的平面圖畫的' : '照你給的條件畫的'));
-    about = el('p', {}, phone ? basis + '畫的'
-      : basis + windows + '畫的。' + (Number.isFinite(aisle) && aisle >= 0.9 ? '走道都留了 90 公分以上。' : ''));
+    about = [
+      el('p', {}, phone ? basis + (mixed ? '。' : '畫的')
+        : basis + (mixed ? (windows ? '，' + windows.slice(1) : '') + '。' : windows + '畫的。') + (Number.isFinite(aisle) && aisle >= 0.9 ? '走道都留了 90 公分以上。' : '')),
+      // The sizes this drawing used, each with its source, and the way back to change them.
+      el('div', {class:'spec-table size-summary', role:'group', 'aria-label':'這張圖用的尺寸'},
+        [['長', size.w, lengthFrom], ['寬', size.d, widthFrom], ['天花板', Number(selected.h) || 2.8, heightFrom]].map(([name, value, from]) =>
+          el('div', {class:'spec-row'}, el('b', {}, name), el('span', {}, value + ' 公尺'), el('span', {}, SIZE_SOURCES[from])))),
+    ];
   }
   return focusedFlow('focused-layout-review', 1, visual, [
       el('h1', {}, whole ? '整戶的平面配置' : selected.name + '的平面配置'),
       ...[about].flat(),
+      // Back to the sizes of this same home; what was filled in, and the look, are still there.
+      link('修改尺寸', 'space', 'text-link size-edit'),
       !draft.unlocked && el('a', {class:'plan-upgrade', href:href('pricing') + '&from=layout-preview'},
         el('span', {class:'plan-upgrade-icon'}, IC.lock()),
         el('span', {}, el('strong', {}, whole ? '想改隔間、換擺法？' : '想換擺法、移家具？'),
@@ -4572,13 +4590,21 @@ function focusedSpacePage() {
   const said = el('small', {role:'status', class:'space-said'});
   const sizeNote = el('small');
   const heightNote = el('small');
+  // Under each row: where its numbers come from (typed, read from a plan, or the usual value), or what is wrong with them.
   const describe = () => {
-    const given = selected.w && selected.d;
-    const typed = ['w', 'd'].some(field => selected.manualDimensions?.has(field));
-    sizeNote.textContent = !given ? (selected.source === 'photo' ? '照片看不出尺寸，先用常見值，可以改' : '常見尺寸，可以改')
-      : selected.planRoomName !== undefined && !typed ? (selected.unsure ? '從平面圖估的，可以改' : '從平面圖讀的，可以改')
+    const range = field => LIMITS[field][0] + '–' + LIMITS[field][1] + ' 公尺之間';
+    const [lengthFrom, widthFrom] = ['w', 'd'].map(field => sizeSource(selected, field));
+    const wrong = [['w', '長', length], ['d', '寬', width]].find(([, , input]) => input && !input.validity.valid);
+    const part = (from, usual) => ({typed:'是你給的', plan:'是平面圖讀的', usual:'先用常見值 ' + usual})[from];
+    sizeNote.dataset.invalid = String(Boolean(wrong));
+    sizeNote.textContent = wrong ? wrong[1] + '要在 ' + range(wrong[0]) + '，改好才能畫'
+      : lengthFrom !== widthFrom ? '長' + part(lengthFrom, selected.defaults[0]) + '，寬' + part(widthFrom, selected.defaults[1]) + '，可以改'
+      : lengthFrom === 'usual' ? (selected.source === 'photo' ? '照片看不出尺寸，先用常見值，可以改' : '常見尺寸，可以改')
+      : lengthFrom === 'plan' ? (selected.unsure ? '從平面圖估的，可以改' : '從平面圖讀的，可以改')
       : '照你給的，可以改';
-    heightNote.textContent = selected.h ? '照你給的，可以改' : '不知道就先這樣';
+    const tall = height && !height.validity.valid;
+    heightNote.dataset.invalid = String(Boolean(tall));
+    heightNote.textContent = tall ? '高度要在 ' + range('h') + '，改好才能畫' : selected.h ? '照你給的，可以改' : '不知道就先這樣';
   };
   const number = (field, label, usual) => el('input', {type:'number', inputmode:'decimal', step:'0.01', min:LIMITS[field][0], max:LIMITS[field][1],
     'aria-label':label, placeholder:String(usual), value:selected[field], oninput:event => {
@@ -4588,9 +4614,10 @@ function focusedSpacePage() {
       (selected.manualDimensions ??= new Set())[event.target.value ? 'add' : 'delete'](field);
       describe();
     }});
-  const length = number('w', '長（公尺）', selected.defaults[0]);
-  const width = number('d', '寬（公尺）', selected.defaults[1]);
-  const height = number('h', '天花板高度（公尺）', 2.8);
+  let length, width, height;
+  length = number('w', '長（公尺）', selected.defaults[0]);
+  width = number('d', '寬（公尺）', selected.defaults[1]);
+  height = number('h', '天花板高度（公尺）', 2.8);
   describe();
   const sizesGiven = Boolean(selected.w || selected.d || selected.h);
   const sayCard = el('button', {type:'button', class:'space-source', title:'語音由瀏覽器辨識，可能透過網路處理',

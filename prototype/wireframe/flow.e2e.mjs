@@ -2157,6 +2157,80 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('客廳・霧灰', 12000);
   });
 
+  await step('S3 補驗：全不填、部分填、輸錯再修、全填都分得出來源，平面可以回去改尺寸', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await say('客廳要安靜，白色和木頭');
+    const id = projectOf(page);
+    await toSizes();
+    await title('客廳有多大？');
+    const lengthBox = main.getByLabel('長（公尺）'), widthBox = main.getByLabel('寬（公尺）'), heightBox = main.getByLabel('天花板高度（公尺）');
+    const notes = () => main.locator('.space-row small').allTextContents();
+    const summary = () => main.getByRole('group', {name:'這張圖用的尺寸'}).locator('.spec-row').evaluateAll(rows =>
+      rows.map(row => [...row.children].map(cell => cell.textContent).join(' ')));
+    const about = () => main.locator('.focus-flow-content > p').first().textContent();
+    const backToSizes = async () => {
+      // The way back is on the page: no browser back button needed. Same home, same look.
+      await link('修改尺寸').click();
+      await title('客廳有多大？');
+      assert.equal(await route(), 'space');
+      assert.equal(projectOf(page), id, '回到同一個案子');
+      await main.getByText('你選的感覺・靜謐橡木', {exact:true}).waitFor();
+    };
+    // Nothing filled in: both rows say these are usual values, and so does the plan.
+    assert.deepEqual(await notes(), ['常見尺寸，可以改', '不知道就先這樣']);
+    await drawPlan();
+    await title('客廳的平面配置');
+    assert.match(await about(), /^先用常見尺寸 5\.6 × 4\.7 公尺畫的/);
+    assert.deepEqual(await summary(), ['長 5.6 公尺 常見值', '寬 4.7 公尺 常見值', '天花板 2.8 公尺 常見值']);
+    assert.equal(await link('看 3D').count(), 1, '主要動作仍是看 3D');
+    await backToSizes();
+    // Only the length is filled in: the page says which one is the user's and which is the usual value.
+    await lengthBox.fill('6.2');
+    assert.deepEqual(await notes(), ['長是你給的，寬先用常見值 4.7，可以改', '不知道就先這樣']);
+    await snap('s3-partial-sizes');
+    await drawPlan();
+    await title('客廳的平面配置');
+    assert.match(await about(), /^長 6\.2 公尺是你給的、寬 4\.7 公尺先用常見值。/);
+    assert.doesNotMatch(await about(), /先用常見尺寸/, '手填的長不能說成常見尺寸');
+    assert.deepEqual(await summary(), ['長 6.2 公尺 你給的', '寬 4.7 公尺 常見值', '天花板 2.8 公尺 常見值']);
+    assert.ok(decodeURIComponent(await main.locator('.focused-layout-drawing img').getAttribute('src')).includes('6.2 公尺'));
+    await snap('s3-partial-plan');
+    await backToSizes();
+    assert.equal(await lengthBox.inputValue(), '6.2', '回來時填過的數值還在');
+    assert.equal(await widthBox.inputValue(), '');
+    // A wrong number: the row says what is allowed, and the plan is not drawn until it is fixed.
+    await widthBox.fill('99');
+    assert.deepEqual(await notes(), ['寬要在 2–60 公尺之間，改好才能畫', '不知道就先這樣']);
+    await drawPlan();
+    await page.waitForTimeout(200);
+    assert.equal(await route(), 'space', '輸錯時不往下走');
+    await heightBox.fill('1');
+    assert.equal((await notes())[1], '高度要在 2–12 公尺之間，改好才能畫');
+    // Fixed, and now everything is filled in.
+    await widthBox.fill('4.1');
+    await heightBox.fill('2.6');
+    assert.deepEqual(await notes(), ['照你給的，可以改', '照你給的，可以改']);
+    await drawPlan();
+    await title('客廳的平面配置');
+    assert.match(await about(), /^照你給的 6\.2 × 4\.1 公尺/);
+    assert.deepEqual(await summary(), ['長 6.2 公尺 你給的', '寬 4.1 公尺 你給的', '天花板 2.6 公尺 你給的']);
+    // Back once more and forward again: still the same home with the same numbers.
+    await backToSizes();
+    assert.deepEqual([await lengthBox.inputValue(), await widthBox.inputValue(), await heightBox.inputValue()], ['6.2', '4.1', '2.6']);
+    await drawPlan();
+    await title('客廳的平面配置');
+    assert.equal(projectOf(page), id, '再往前仍是同一個案子');
+    // Emptying a field gives it back to the usual value.
+    await backToSizes();
+    await lengthBox.fill('');
+    assert.equal((await notes())[0], '長先用常見值 5.6，寬是你給的，可以改');
+    // 「先用常見尺寸」 with a wrong number left in a field drops that number and keeps the rest.
+    await lengthBox.fill('0.5');
+    await button(mobile ? '先用常見尺寸' : '不知道，先用常見尺寸').click();
+    await title('客廳的平面配置');
+    assert.deepEqual(await summary(), ['長 5.6 公尺 常見值', '寬 4.1 公尺 你給的', '天花板 2.6 公尺 你給的']);
+  });
+
   await step('S3 驗收：常見尺寸、說尺寸只畫一間、單間與整戶平面圖、免費不能拖、訂閱進方案', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     await say('客廳要安靜，白色和木頭');
@@ -2236,6 +2310,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await tiles.getByRole('img').count(), 8);
     assert.match((await main.locator('a.plan-upgrade').innerText()).replace(/\s+/g, ' '), /^想改隔間、換擺法？ (格局)?精修在訂閱後打開 訂閱$/);
     assert.doesNotMatch(await main.innerText(), /false|undefined/);
+    assert.equal(await link('修改尺寸').count(), 1, '整戶平面也能回去改尺寸');
     await snap('s3-whole');
     await link('看整戶 3D').click();
     await title('客廳・靜謐橡木', 12000);
