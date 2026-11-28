@@ -92,3 +92,17 @@ test('the wireframe keeps chosen products only in the room edits (no second list
   assert.equal(/curatedItems:\s*(roomEdits\(|condition\.)/.test(source), false);
   assert.equal(/\broom\.curatedItems\b/.test(source), false);
 });
+
+test('a draft saved without the single-piece flag keeps the lamp, side table and plant, also from an undo snapshot', () => {
+  // As an earlier version stored it: removed is already an array, so the wireframe does not normalise it on load.
+  const { individual, ...row } = withProducts(table).curatedItems[0];
+  const saved = JSON.parse(JSON.stringify({ ...emptyRoomState(), removed: [], curatedItems: [row] }));
+  const plain = roomLayout({ ...size, edits: emptyRoomState() }).layout;
+  for (const edits of [saved, JSON.parse(JSON.stringify(saved))]) {
+    const layout = roomLayout({ ...size, edits }).layout;
+    assert.equal(layout.table.productId, 'mock-table-03');
+    for (const key of ['lamp', 'sidetable', 'plant']) assert.deepEqual(layout[key], plain[key], key);
+  }
+  // A whole curated set passed with the room (fast-route) still replaces the accessories.
+  assert.equal(roomLayout({ ...size, curatedItems: [row] }).layout.lamp, null);
+});

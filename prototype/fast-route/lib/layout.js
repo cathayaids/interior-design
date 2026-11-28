@@ -58,7 +58,10 @@ export function roomSize(cond, ping) {
  * 餐廳／書房／廚房／衛浴 put their own pieces in `fixtures` (axis-aligned boxes: t = dtable, dchair, desk, counter, upper, fridge, vanity, toilet, shower),
  * name the main piece as `anchor`, and may set noCabinet / noCurtain; rug is null where a rug makes no sense.
  */
-function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, proposalDesk, removed = [], positions = {}, edits = null, curatedItems = edits?.curatedItems ?? [] }) {
+function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, proposalDesk, removed = [], positions = {}, edits = null, curatedItems: curatedSet }) {
+  // A list passed with the room is a whole curated set (fast-route). Products in the room's edits each replace one
+  // piece, whether or not a draft saved them with the `individual` flag.
+  const curatedItems = curatedSet ?? edits?.curatedItems ?? [];
   const L = -w / 2, R = w / 2, B = -d / 2, F = d / 2;
   const st = layoutEdits(edits, removed, positions);
   const gone = (key) => st.removed.has(key);
@@ -187,7 +190,7 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
     });
   }
   const rug = { x: L + 0.8 + Math.min(2.0, w - 0.9) / 2, z: sofa.z, sx: Math.min(2.0, w - 0.9), sz: Math.min(2.6, d - 0.5) };
-  const fullCuratedSet = space === '客廳' && curatedItems.length > 0 && curatedItems.every(item => !item.individual);
+  const fullCuratedSet = space === '客廳' && curatedSet != null && curatedItems.length > 0 && curatedItems.every(item => !item.individual);
   const curated = space === '客廳' ? Object.fromEntries(curatedItems.map(({ slotId, productId, placement, dimensionsMm }) => {
     const item = { ...placement, turn: (placement.rotationDegrees ?? 0) * Math.PI / 180,
       productId, ...(dimensionsMm ? { dimensionsMm } : {}), curated: true };
