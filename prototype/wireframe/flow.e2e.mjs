@@ -25,6 +25,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   context.setDefaultTimeout(8000);
   const page = await context.newPage();
   const touch = mobile ? await context.newCDPSession(page) : null;
+  // Playwright 1.49 drops touch emulation after a full-page screenshot of a page taller than the viewport
+  // (pointer:coarse turns false, maxTouchPoints 0), which hides the phone joystick. Turn it back on after each one.
+  const fullShot = async path => {
+    await page.screenshot({path, fullPage:true});
+    if (touch) await touch.send('Emulation.setTouchEmulationEnabled', {enabled:true, maxTouchPoints:1});
+  };
   const drag = async (x, y, dx, dy) => {
     if (touch) {
       await touch.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y}]});
@@ -93,7 +99,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const photoFile = () => main.getByLabel('拍照', {exact:true});
 
   const snap = async name => {
-    if (shots) await page.screenshot({path:shots + '/' + name + '-' + width + '.png', fullPage:true});
+    if (shots) await fullShot(shots + '/' + name + '-' + width + '.png');
   };
   const settle = async name => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -114,7 +120,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       console.log(width + ' px：' + name + ' 通過');
     } catch (error) {
       failures.push(width + ' px：' + name + '　' + error.message.split('\n').slice(0, 4).join(' | '));
-      if (shots) await page.screenshot({path:shots + '/FAIL-' + name + '-' + width + '.png', fullPage:true}).catch(() => {});
+      if (shots) await fullShot(shots + '/FAIL-' + name + '-' + width + '.png').catch(() => {});
     }
   };
 
@@ -449,6 +455,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await walkLight.getAttribute('aria-valuetext'), '早上');
     await main.locator('.focus-walk-help').waitFor({state:'hidden',timeout:5000});
     await button('離開').click();
+    assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true', '離開走進去回到環繞');
     if (mobile) {
       const orbitHeader = await header.boundingBox();
       const views = await header.locator('.focus-modes').boundingBox();
