@@ -1,5 +1,5 @@
 import { designContext, designProposal, proposedLook, proposalLabels } from './fast-route/lib/design-proposal.js';
-import { finishFilter, roomScene, saveComparison, stages } from './room-scenes.js';
+import { finishFilter, roomScene, stages } from './room-scenes.js';
 import { roomDims, roomNavigationPlan, roomReferencePlan, roomReferenceSection, wireframeDrawingSet } from './fast-route/lib/drawings.js';
 import { PLAN_ERRORS, MEDIA } from './fast-route/lib/plan.js';
 import { readSpaceImage } from './fast-route/lib/plan-client.js';
@@ -54,6 +54,20 @@ async function loadFurnitureCatalog(slotId, retry = false) {
     if (location.hash.startsWith('#edit') && draft.editItem === slotId && draft.panelTab === '選中') render(false);
   }
 }
+// The catalogue product chosen for one piece of a room (picked in the editor), with only the fields the catalogue has.
+// Brand, lead time and stock are not in the catalogue yet, so the page shows their placeholders.
+function catalogueProduct(space, slotId) {
+  const chosen = roomEdits(space || undefined).curatedItems?.find(row => row.slotId === slotId);
+  if (!chosen) return null;
+  const product = furnitureCatalogCache.get(slotId)?.find(item => item.id === chosen.productId);
+  const size = chosen.dimensionsMm;
+  return {
+    name:product?.name,
+    brandModel:product?.variant && '[品牌]・' + product.variant,
+    size:size && '寬 ' + size.width / 10 + ' × 深 ' + size.depth / 10 + ' × 高 ' + size.height / 10 + ' 公分',
+    price:Number.isSafeInteger(chosen.unitPriceTwd) && chosen.unitPriceTwd.toLocaleString('en-US'),
+  };
+}
 const railLinks = document.querySelectorAll('[data-rail]');
 const rail = document.querySelector('.rail');
 const menu = document.querySelector('.project-menu');
@@ -78,9 +92,9 @@ const livingFurniture = [
   {key:'sofa', label:'沙發', names:['米白模組沙發', '霧灰模組沙發'], materials:['米白布', '霧灰布'], colors:['#d5c7af','#919da4'], extra:[1,2], cut:[4,7], size:'寬 240 × 深 95 × 高 78 公分', materialSpec:'亞麻混紡布', lead:'交期 3–4 週', stock:'訂製示意'},
 ];
 const tierOptions = [
-  {key:'save', label:'省一點', delta:'－1 萬', adjust:[-1,-1], photo:'./imagery/hq-living-fog.jpg', note:'入門布面款（示意）'},
-  {key:'base', label:'現在這款', delta:'—', adjust:[0,0], photo:'./imagery/living-4.webp', note:'目前配置款（示意）'},
-  {key:'plus', label:'好一點', delta:'＋2 萬', adjust:[2,2], photo:'./imagery/hq-living-green.jpg', note:'實木旗艦款（示意）'},
+  {key:'save', label:'省一點', sign:'−', adjust:[-1,-1], photo:'./imagery/hq-living-fog.jpg', note:'入門布面款（示意）'},
+  {key:'base', label:'現在這款', sign:'', adjust:[0,0], photo:'./imagery/living-4.webp', note:'目前配置款（示意）'},
+  {key:'plus', label:'好一點', sign:'+', adjust:[2,2], photo:'./imagery/hq-living-green.jpg', note:'實木旗艦款（示意）'},
 ];
 const roomOptions = [
   livingFurniture[1].names, ['橡木圓餐桌', '胡桃木餐桌'],
@@ -1040,15 +1054,17 @@ function phaseNav(page, compact = false) {
     }, !compact && el('span', {class:'bar','aria-hidden':'true'}), el('span', {}, name))));
 }
 
-function workPanel({page, addon = false, eyebrowText, titleText, titleId, headerRight, body = [], footer = [], extraClass = '', back = ['project', '回這個家']}) {
+// Add-on pages (boards D1–D6′) open from 這個家 or the editor. Their header is 「‹ 回你的家」 and the 加值 tag;
+// `back` is where that link goes (the reviews go back to the editor).
+function workPanel({page, addon = false, back = 'project', eyebrowText, titleText, titleId, headerRight, body = [], footer = [], extraClass = ''}) {
   return el('section', {class:'work-panel ' + extraClass, 'data-panel':page},
     addon
       ? el('div', {class:'addon-bar'},
-          el('a', {href:href(back[0]), class:'back-link'}, '‹ ' + back[1]),
+          el('a', {href:href(back), class:'back-link'}, '‹ 回你的家'),
           pill('加值', 'linen'))
       : phaseNav(page, false),
     el('div', {class:'panel-body'},
-      eyebrowText && el('span', {class:'eyebrow'}, eyebrowText),
+      eyebrowText && !addon && el('span', {class:'eyebrow'}, eyebrowText),
       titleText && (headerRight
         ? el('div', {style:'display:flex;align-items:center;justify-content:space-between;gap:12px'},
             el('h1', titleId ? {id:titleId, tabindex:'-1'} : {}, titleText), headerRight)
@@ -1438,6 +1454,17 @@ function findingCounts(findings, prefix) {
   return '要處理 ' + open + '・待補 ' + count('待補資料') + (count('待覆核') ? '・待覆核 ' + count('待覆核') : '') +
     (skipped ? '・不處理 ' + skipped : '') + '・沒問題 ' + count('沒問題');
 }
+// The group a review shows: the one last picked, else the first that lists anything. It is remembered once shown,
+// so setting a finding aside (不處理) does not switch the list away from it.
+// A finding whose answer was just given (a question, the floor, the door's facing) is followed into its new group,
+// so the form being filled in does not drop out of sight.
+function reviewGroup(groups, picked, findings = [], prefix = '') {
+  const followed = findings.find(item => prefix + item.id === draft.reviewFollow);
+  draft.reviewFollow = null;
+  if (followed) return followed.status === '要處理' ? 'open' : followed.status === '沒問題' ? 'ok' : 'missing';
+  return groups.some(([key]) => key === picked) ? picked : (groups.find(([, , count]) => count > 0) ?? groups[0])[0];
+}
+
 function findingList(findings, prefix, filter = 'all') {
   const adviceNote = prefix === 'c:'
     ? '（示意建議，是否需要申請由專業人員確認）'
@@ -1447,17 +1474,19 @@ function findingList(findings, prefix, filter = 'all') {
     const dismissed = item.status === '要處理' && draft.dismissed.has(key);
     const open = item.status === '要處理' && !dismissed;
     const displayStatus = dismissed ? '不處理' : item.status;
-    if (filter === 'open' && !open) return null;
+    // 要處理 keeps the ones set aside (不處理), so they can be taken back.
+    if (filter === 'open' && item.status !== '要處理') return null;
     if (filter === 'missing' && !['待補資料', '待覆核'].includes(item.status)) return null;
     if (filter === 'ok' && item.status !== '沒問題') return null;
     const tone = open ? 'red' : item.status === '沒問題' ? 'green' : 'linen';
-    return el('article', {class:'check-result'},
+    const article = el('article', {class:'check-result'},
       el('span', {class:'check-num' + (tone === 'green' ? ' ok' : tone === 'linen' ? ' linen' : '')}, String(index + 1)),
       el('div', {class:'check-body'},
         el('h3', {}, item.name, el('small', {}, item.where)),
         el('p', {}, item.detail),
         open && item.advice && el('p', {}, el('strong', {}, '建議：'), item.advice, el('small', {}, ' ' + adviceNote)),
-        el('small', {}, '來源：' + item.source + (prefix === 'c:' ? '・條號待專業確認' : '')),
+        // The clause or item number is not in the data yet: its placeholder stays until it is.
+        el('small', {}, '來源：' + item.source.replace(/示例$/, '') + '・' + (prefix === 'c:' ? '[條號]' : '[項目]')),
         item.questions && el('div', {class:'feng-questions'}, item.questions.map(q =>
           el('div', {class:'feng-question', role:'group', 'aria-label':q.text},
             el('span', {}, q.text),
@@ -1487,6 +1516,10 @@ function findingList(findings, prefix, filter = 'all') {
         dismissed && actions(el('button', {type:'button', 'aria-label':'改回要處理：' + item.name,
           onclick:refresh(() => draft.dismissed.delete(key))}, '改回要處理'))),
       pill(displayStatus, tone));
+    // Noted before the control's own handler redraws the page.
+    const answering = event => { if (event.type !== 'click' || event.target.closest('.feng-question, form')) draft.reviewFollow = key; };
+    for (const type of ['click', 'change', 'submit']) article.addEventListener(type, answering, true);
+    return article;
   }).filter(Boolean);
 }
 
@@ -3701,6 +3734,12 @@ function projectPage() {
 function profilePage() {
   const answers = draft.quizAnswers;
   const answered = answers.filter(value => value != null).length;
+  // The result exists only once all five stages are answered.
+  if (answered < questions.length) {
+    draft.quizStep = questions.findIndex((question, step) => answers[step] == null);
+    location.replace(href('quiz'));
+    return pages.quiz();
+  }
   const cook = answers[1] === 2;
   const neat = answers[2] === 0;
   const social = answers[4] === 0;
@@ -5291,8 +5330,8 @@ const pages = {
       el('div', {class:'tool-left'},
         el('a', {href:'#entry', 'aria-label':'回首頁'}, brandMark(30)),
         el('span', {class:'eyebrow', style:'margin-top:24px;color:var(--muted)'}, '免費小工具'),
-        el('h1', {}, '拖一下，', el('br'), '比較毛胚和完工。'),
-        el('p', {class:'tool-sub'}, '使用固定範例，選照片只記錄檔名。'),
+        el('h1', {}, '拍一張空房間，', el('br'), '看它裝好的樣子。'),
+        el('p', {class:'tool-sub'}, '30 秒。不用登入，不用平面圖。'),
         el('label', {class:'tool-upload-btn picker'},
           el('input', {type:'file', accept:'image/*', 'aria-label':'上傳一張照片', onchange:event => {
             const file = event.target.files[0];
@@ -5301,7 +5340,7 @@ const pages = {
             render(false);
           }}),
           '上傳一張照片', el('span', {class:'cta-icon', 'aria-hidden':'true'}, IC.camera())),
-        toolPhoto && el('p', {role:'status', style:'font-size:14px;font-weight:600'}, '已選「' + toolPhoto + '」。拖曳圖片上的把手，即可比較範例房間。'),
+        toolPhoto && el('p', {role:'status', style:'font-size:14px;font-weight:600'}, '已選「' + toolPhoto + '」。這裡是示範：右邊是固定的範例房間，選的照片只記錄檔名，不會上傳。'),
         el('p', {class:'tool-foot'}, '做完之後：', el('a', {href:'#entry', class:'text-link'}, '想看整個家和報價？上傳平面圖'))),
       el('div', {class:'tool-right'}, cmp.stage));
   },
@@ -5336,7 +5375,7 @@ const pages = {
         draft.photos.some(Boolean) && el('small', {}, '已選：' + draft.photos.filter(Boolean).join('、')),
         el('div', {class:'camera-bar'},
           el('label', {class:'picker button camera-album'}, '從相簿選',
-            el('input', {type:'file', accept:'image/*', capture:'environment', 'aria-label':'從相簿選', onchange:event => {
+            el('input', {type:'file', accept:'image/*', 'aria-label':'從相簿選', onchange:event => {
               const file = event.target.files[0];
               if (!file) return;
               if (space) {
@@ -5640,7 +5679,7 @@ const pages = {
       workPanel({
         page:'whole', addon:true, eyebrowText:'02 整個家', titleText:'一間一間看，整戶一起算',
         body:[
-          liangBubble('點下方切換房間。用等角和平面對照門窗與家具位置，報價依房間加總。'),
+          liangBubble('點下面的房間切換。每一間的材質和家具都接同一份資料庫，報價是加總出來的。'),
           el('div', {class:'stack', style:'gap:2px'}, rooms.map((name, i) =>
             el('button', {type:'button', class:'whole-room-row', 'aria-pressed':String(draft.room === i), onclick:refresh(() => setRoom(i))},
               el('b', {}, name), el('small', {}, roomArea(i) + ' 坪'), el('span', {style:'font-weight:600'}, price(sumCosts(costsByRoom[i])))))),
@@ -5677,74 +5716,65 @@ const pages = {
     const isLiving = (space?.kind ?? roomKind()) === '客廳';
     const activeItem = livingFurniture.find(x => x.key === draft.libItem) ?? livingFurniture[0];
     const changed = isLiving ? itemChanged(activeItem.key) : changedRoom();
-    const specRows = isLiving
+    const itemName = isLiving ? activeItem.names[Number(changed)] : featuredItem();
+    // The product card and the price steps show the catalogue's value, or the placeholder while it has none.
+    // Nothing here is filled in with a made-up brand, lead time, stock or price.
+    const product = isLiving ? catalogueProduct(space, activeItem.key) : null;
+    const known = (value, placeholder) => value ? String(value) : placeholder;
+    const materialRows = isLiving
       ? [
-          ['淺橡木地板', (space ? floorAreaPing(spaceSize(space)) : roomArea(0)) + ' 坪', catalogue.FLOORS[0].n + '（示意）'],
-          ['橡木牆板', '3.2 × 2.8 米', '木作飾面（示意）'],
-          ['橡木懸浮櫃', '2.6 米', '系統木作（示意）'],
-          ['嵌燈', '8 盞', '3000K 防眩（示意）'],
+          ['淺橡木地板', (space ? floorAreaPing(spaceSize(space)) : roomArea(0)) + ' 坪', '[型號]'],
+          ['橡木牆板', '[面積]', '[板材]'],
+          ['橡木懸浮櫃', '2.6 米', '[板材]'],
+          ['嵌燈', '8 盞', '[型號]'],
         ]
       : [
-          [featuredItem(), '1 件', roomItemSpecs[draft.room]],
-          ['淺橡木地板', roomArea() + ' 坪', '超耐磨木地板（示意）'],
-          ['暖白牆面', '全室', '低甲醛乳膠漆（示意）'],
-          ['嵌燈', '4 盞', '3000K 基礎照明（示意）'],
+          [featuredItem(), '1 件', '[型號]'],
+          ['淺橡木地板', roomArea() + ' 坪', '[型號]'],
+          ['暖白牆面', '全室', '[型號]'],
+          ['嵌燈', '4 盞', '[型號]'],
         ];
-    const itemName = isLiving ? activeItem.names[Number(changed)] : featuredItem();
-    const favoriteKey = draft.room + ':' + itemName;
-    const favorite = favoriteFurniture.has(favoriteKey);
-    const toggleFavorite = event => {
-      if (favoriteFurniture.has(favoriteKey)) favoriteFurniture.delete(favoriteKey);
-      else favoriteFurniture.set(favoriteKey, itemName);
-      event.currentTarget.setAttribute('aria-pressed', String(favoriteFurniture.has(favoriteKey)));
-    };
     return workspaceGrid(
       preview({
-        topPill:'查看目前的家具與材質',
+        topPill:'點任何家具或材質，看它是哪一款',
         hotspots:isLiving, showQuote:true, activeSpot:draft.libItem,
         onSpot: key => { draft.libItem = key; render(false); },
       }),
       workPanel({
-        page:'materials', addon:true, eyebrowText:'素材行情資料庫',
+        page:'materials', addon:true,
+        // The pieces here are samples and trial products, so the title says so instead of the board's 「是真的買得到的」.
         titleText:isLiving ? activeItem.label + '的規格示例' : name + '用到的', headerRight:projectSpacePicker(),
         body:[
-          isLiving && el('div', {class:'segmented', role:'group', 'aria-label':'選擇客廳家具'},
+          // On a phone the picture is small and its controls cover the sofa's dot, so the pieces can also be picked here.
+          isLiving && phone() && el('div', {class:'segmented', role:'group', 'aria-label':'選擇客廳家具'},
             livingFurniture.map(f => button(f.label, refresh(() => { draft.libItem = f.key; }), draft.libItem === f.key, 'seg-btn'))),
           el('div', {class:'product-spotlight'},
             el('span', {class:'spot-img ' + (isLiving ? activeItem.key : '')}, el('img', {src:projectPhoto(), alt:''})),
             el('div', {class:'spot-meta'},
-              el('b', {}, itemName),
-              el('small', {}, isLiving ? (activeItem.size + '・' + activeItem.materialSpec) : roomItemSpecs[draft.room]),
-              el('small', {}, isLiving ? (activeItem.lead + '・' + activeItem.stock) : '交期 2–3 週・示意型錄'),
-              el('span', {class:'spot-price'}, 'NT$ 示意價格'))),
-          el('div', {class:'actions'},
-            el('button', {type:'button', 'aria-pressed':String(favorite), class:'pill-btn', onclick:toggleFavorite}, '收藏這件家具')),
+              el('b', {}, known(product?.brandModel, '[品牌・型號]') + ' ' + (product?.name ?? itemName)),
+              el('small', {}, product?.size ?? (isLiving ? (activeItem.size + '・' + activeItem.materialSpec) : roomItemSpecs[draft.room])),
+              el('small', {}, '交期 ' + known(product?.lead, '[天數]') + '・庫存 ' + known(product?.stock, '[狀態]')),
+              el('span', {class:'spot-price'}, 'NT$ ' + known(product?.price, '[價格]')))),
           isLiving
             ? [
-                el('div', {style:'display:flex;align-items:center;justify-content:space-between'},
-                  el('b', {style:'font-size:14px'}, '換一款（同步更新報價）'),
-                  el('button', {type:'button', class:'pill-btn', 'aria-label':'換一款：' + activeItem.label, onclick:refresh(() => {
-                    selectItem(activeItem.key, !changed);
-                    draft.view = '實景';
-                  })}, '換色：' + activeItem.materials[Number(!changed)])),
-                el('div', {class:'tier-grid', role:'group', 'aria-label':'預算等級'}, tierOptions.map(t =>
+                el('b', {class:'panel-subtitle'}, '換一款'),
+                el('div', {class:'tier-grid', role:'group', 'aria-label':'換一款'}, tierOptions.map(t =>
                   el('button', {type:'button', class:'tier-card', 'aria-pressed':String(draft.materialTier === t.key), onclick:refresh(() => {
                     if (draft.materialTier === t.key) return;
                     draft.materialTier = t.key;
                     draft.layoutVersion++;
                   })},
                   el('span', {class:'tier-img'}, el('img', {src:t.photo, alt:''})),
-                  el('b', {}, t.label), el('small', {}, t.delta)))),
+                  el('b', {}, t.label), el('small', {}, t.sign ? t.sign + '[ ] 萬' : '—')))),
               ]
             : actions(button('換一款：' + roomOptions[draft.room][changedRoom() ? 0 : 1], refresh(() => {
                 if (changedRoom()) draft.changedRooms.delete(draft.room);
                 else draft.changedRooms.add(draft.room);
                 draft.layoutVersion++;
               }), changedRoom())),
-          el('b', {style:'font-size:13px'}, name + '・家具與材料示例'),
-          el('div', {class:'spec-table'}, specRows.map(([n, qty, spec]) =>
+          el('b', {class:'panel-subtitle'}, name + '用到的・同一份資料建 3D、算報價、列施工清單'),
+          el('div', {class:'spec-table'}, materialRows.map(([n, qty, spec]) =>
             el('div', {class:'spec-row'}, el('b', {}, n), el('span', {}, qty), el('span', {}, spec)))),
-          el('p', {class:'muted', style:'font-size:12px'}, '目前' + name + '初步報價（示意）：', el('strong', {class:'price', style:'font-size:15px'}, estimate())),
         ],
         footer:[
           link(space ? '看本案空間清單' : '看整戶清單', 'whole', 'button secondary'),
@@ -5757,51 +5787,69 @@ const pages = {
     const room = activeRoomName();
     if (activeSpace()?.room === null) {
       return workspaceGrid(projectReviewPlan({topPill:room + '・本案平面'}),
-        workPanel({page:'compare', addon:true, eyebrowText:'02 從毛胚到完成', titleText:'從毛胚到完成',
+        workPanel({page:'compare', addon:true, titleText:'往下捲，家一步一步長出來',
           headerRight:projectSpacePicker(),
           body:[liangBubble(room + '目前沒有施工階段參考照。')],
-          footer:[link('回這個家', 'project', 'button secondary')]}));
+          footer:[link('回你的家', 'project', 'button secondary')]}));
     }
     const stageIdx = draft.comparisonStage;
-    const notice = el('small', {role:'status'});
     const stagePhoto = index => draft.room === 0 && index === stages.length - 1
       ? './imagery/hq-living-lighting.jpg'
       : roomScene(draft.room, index, draft.appliedLayout);
+    const stageLabel = index => index === stages.length - 1 ? '完成' : stages[index];
     const cmp = compareWidget(
       stagePhoto(0),
       stagePhoto(stageIdx),
-      stages[stageIdx],
+      stageLabel(stageIdx),
       draft.compareSplit,
       val => { draft.compareSplit = val; },
     );
-    return workspaceGrid(
+    const steps = stages.map((name, i) =>
+      el('button', {type:'button', class:'stage-step-btn', 'aria-pressed':String(i === stageIdx), onclick:() => show(i)},
+        el('span', {class:'stage-step-num'}, String(i + 1)),
+        el('span', {style:'display:flex;flex-direction:column;line-height:1.4'}, el('b', {}, name), el('small', {}, (draft.room === 0 ? stageNotes : genericStageNotes)[i]))));
+    // One step at a time on the same picture frame: only the finished side changes, the camera never does.
+    const show = index => {
+      if (index === draft.comparisonStage) return;
+      draft.comparisonStage = index;
+      steps.forEach((step, i) => step.setAttribute('aria-pressed', String(i === index)));
+      cmp.setAfter(stagePhoto(index), stageLabel(index));
+    };
+    const page = workspaceGrid(
       cmp.stage,
       workPanel({
-        page:'compare', addon:true, eyebrowText:'02 從毛胚到完成', titleText:'從毛胚到完成',
+        page:'compare', addon:true, titleText:'往下捲，家一步一步長出來',
         headerRight:projectSpacePicker(), body:[
-          liangBubble(room + '・施工階段示意。拖曳圖片上的把手，或點選施工階段。'),
-          el('ol', {class:'stage-steps', role:'group', 'aria-label':'施工階段'}, stages.map((name, i) =>
-            el('li', {}, el('button', {type:'button', class:'stage-step-btn', 'aria-pressed':String(i === stageIdx), onclick:event => {
-              const selected = event.currentTarget;
-              selected.closest('ol').querySelector('[aria-pressed="true"]').setAttribute('aria-pressed', 'false');
-              selected.setAttribute('aria-pressed', 'true');
-              draft.comparisonStage = i;
-              notice.textContent = '';
-              cmp.setAfter(stagePhoto(i), name);
-            }},
-              el('span', {class:'stage-step-num'}, String(i + 1)),
-              el('span', {style:'display:flex;flex-direction:column;line-height:1.4'}, el('b', {}, name), el('small', {}, (draft.room === 0 ? stageNotes : genericStageNotes)[i])))))),
-          actions(button('存成對比圖', async () => {
-            try { await saveComparison(cmp.before, cmp.after, cmp.getSplit(), 'none'); }
-            catch { notice.textContent = '圖檔載入失敗，請再試一次。'; }
-          }, null, 'pill-btn')),
-          notice,
+          liangBubble('同一個鏡位、同一道日光。拉中間的把手，或往下捲。'),
+          el('ol', {class:'stage-steps', role:'group', 'aria-label':'施工階段'}, steps.map(step => el('li', {}, step))),
         ],
         footer:[
-          link('回這個家', 'project', 'button secondary'),
+          link('回你的家', 'project', 'button secondary'),
           link('看初步報價', 'result', 'button primary'),
         ],
       }));
+    // Scrolling down walks through the five steps in order.
+    // Where the page itself scrolls (a phone), the scroll position picks the step. Where it does not (a desktop window),
+    // the wheel does: one step per turn, at most one every 350 ms so a trackpad swipe does not race through them,
+    // and after the last step it starts again from the bare room.
+    const pageRange = () => document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight;
+    let travelled = 0, stepped = 0;
+    page.addEventListener('wheel', event => {
+      if (pageRange() > 24) return;
+      if (event.timeStamp - stepped < 350) { travelled = 0; return; }
+      travelled += event.deltaY;
+      if (Math.abs(travelled) < 60) return;
+      const down = travelled > 0;
+      travelled = 0;
+      stepped = event.timeStamp;
+      show(down ? (draft.comparisonStage + 1) % stages.length : Math.max(0, draft.comparisonStage - 1));
+    }, {passive:true});
+    const onScroll = () => {
+      if (!page.isConnected) return document.removeEventListener('scroll', onScroll);
+      if (pageRange() > 24) show(Math.round(document.scrollingElement.scrollTop / pageRange() * (stages.length - 1)));
+    };
+    document.addEventListener('scroll', onScroll, {passive:true});
+    return page;
   },
 
   unlock: () => draft.spaces ? focusedUnlockPage(false) : pricingPage(),
@@ -5863,8 +5911,8 @@ const pages = {
               el('span', {class:'quiz-radio-dot', 'aria-hidden':'true'}),
               el('span', {style:'display:flex;flex-direction:column;line-height:1.4'}, el('strong', {}, name), el('small', {}, note))))),
           liangBubble(answered
-            ? '記下來了。測驗只問你怎麼生活，不會動你的設計；五關答完再一起帶去編輯。'
-            : '測驗只問你怎麼生活，不會動你的設計。'),
+            ? '記下來了。測驗只問你怎麼生活，不會動格局；五關答完再一起交給精修。'
+            : '測驗只問你怎麼生活，不會動格局。'),
         ],
         footer:[
           step > 0 && button('上一關', () => changeQuizStep(-1), null, 'secondary'),
@@ -5885,20 +5933,21 @@ const pages = {
     const openN = openFindings(findings, 'c:');
     const missN = findings.filter(i => ['待補資料', '待覆核'].includes(i.status)).length;
     const okN = findings.filter(i => i.status === '沒問題').length;
+    const groups = [['open', '要處理', openN], ['missing', '待補', missN], ['ok', '沒問題', okN]];
+    const shown = draft.regFilter = reviewGroup(groups, draft.regFilter, findings, 'c:');
     return workspaceGrid(
       projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes}),
       workPanel({
-        page:'compliance', addon:true, eyebrowText:'03 法規細部評估', titleText:'逐條檢核，附來源',
+        page:'compliance', addon:true, back:'edit', titleText:'逐條檢核，附來源',
         body:[
           el('div', {class:'panel-note'}, IC.shield(), '法規只檢查目前的設計、不改格局。採納的建議會交回編輯。'),
-          el('div', {class:'segmented', role:'group', 'aria-label':'法規篩選'}, [
-            ['all', '全部 ' + findings.length], ['open', '要處理 ' + openN], ['missing', '待補 ' + missN], ['ok', '沒問題 ' + okN],
-          ].map(([k, t]) => button(t, refresh(() => { draft.regFilter = k; }), draft.regFilter === k, 'seg-btn'))),
+          el('div', {class:'segmented', role:'group', 'aria-label':'法規篩選'}, groups.map(([k, t, n]) =>
+            button(t + ' ' + n, refresh(() => { draft.regFilter = k; }), shown === k, 'seg-btn'))),
           el('small', {role:'status'}, findingCounts(findings, 'c:')),
-          ...findingList(findings, 'c:', draft.regFilter),
+          ...findingList(findings, 'c:', shown),
           el('small', {}, '提醒，不是合格判定。以上皆為示意結果，交付前由專業人員複核。'),
         ],
-        footer:[link('回這個家', 'project', 'button secondary'), link('回編輯', 'edit', 'button primary')],
+        footer:[link('回你的家', 'edit', 'button secondary'), link('回編輯', 'edit', 'button primary')],
       }));
   },
 
@@ -5911,29 +5960,27 @@ const pages = {
     const openN = openFindings(findings, 'f:');
     const okN = findings.filter(i => i.status === '沒問題').length;
     const missN = findings.filter(i => i.status === '待補資料').length;
-    // D5: opened from the editor, every way back returns to the editor.
-    const fromEdit = draft.fengReturn === 'edit';
+    const groups = [['open', '要處理', openN], ['ok', '沒問題', okN], ['missing', '待補', missN]];
+    const shown = draft.fengFilter = reviewGroup(groups, draft.fengFilter, findings, 'f:');
     return workspaceGrid(
       projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes,
         // Single spaces: number each finding on the room plan, red while it still needs handling.
         notes:draft.fengOn ? findings.map((item, index) => item.mark && {...item.mark, n:index + 1,
           ok:item.status !== '要處理' || draft.dismissed.has('f:' + item.id)}).filter(Boolean) : []}),
       workPanel({
-        page:'feng', addon:true, eyebrowText:'03 風水模組評估', titleText:'逐項檢查與建議',
-        ...(fromEdit ? {back:['edit', '回編輯']} : {}),
+        page:'feng', addon:true, back:'edit', titleText:'逐項檢查與建議',
         headerRight: el('label', {class:'feng-toggle-label'},
           el('input', {type:'checkbox', ...(draft.fengOn ? {checked:''} : {}), onchange:() => { draft.fengOn = !draft.fengOn; render(false); }}),
           '納入風水'),
         body:[
           el('div', {class:'panel-note'}, IC.compass(), '風水只檢查目前的設計、不改格局。採納的建議會交回編輯。'),
-          draft.fengOn && el('div', {class:'segmented', role:'group', 'aria-label':'風水篩選'}, [
-            ['all', '全部 ' + findings.length], ['open', '要處理 ' + openN], ['ok', '沒問題 ' + okN], ['missing', '待補 ' + missN],
-          ].map(([k, t]) => button(t, refresh(() => { draft.fengFilter = k; }), draft.fengFilter === k, 'seg-btn'))),
+          draft.fengOn && el('div', {class:'segmented', role:'group', 'aria-label':'風水篩選'}, groups.map(([k, t, n]) =>
+            button(t + ' ' + n, refresh(() => { draft.fengFilter = k; }), shown === k, 'seg-btn'))),
           el('small', {role:'status'}, draft.fengOn ? findingCounts(findings, 'f:') : '已略過風水，這一版不檢查。'),
-          ...(draft.fengOn ? findingList(findings, 'f:', draft.fengFilter) : []),
+          ...(draft.fengOn ? findingList(findings, 'f:', shown) : []),
           el('small', {}, '風水是傳統習俗的參考，不是安全或法規判定。採納後會出新的一版，法規會重查。'),
         ],
-        footer:[!fromEdit && link('回這個家', 'project', 'button secondary'), link('回編輯', 'edit', 'button primary')],
+        footer:[link('回你的家', 'edit', 'button secondary'), link('回編輯', 'edit', 'button primary')],
       }));
   },
 

@@ -2930,3 +2930,12 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .whole-plan-tiles li {font-size:11px}
   .whole-plan-tiles li span {font-size:10px}
 }
+
+/* ===== Add-ons (boards D1–D6′) ===== */
+.panel-subtitle {font-size:14px;line-height:1.5}
+/* D6: the dot sits left of the answer, as on the board. */
+.quiz-choices .quiz-radio-btn {flex-direction:row;align-items:center}
+@media (max-width:720px) {
+  /* D2 on a phone: the picture stays in view while the page scrolls through the steps. */
+  body[data-page="compare"] .workspace-grid>.compare-stage {position:sticky;top:8px;z-index:2}
+}
