@@ -2480,9 +2480,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.focus-scene-stage[data-ready] canvas').waitFor({timeout:30000});
     await noSignIn('3D 成品');
     await main.locator('.focus-result-info > summary').click();
-    await main.getByText('查看示意報價明細').click();
-    await main.locator('.focus-result-info .cost-details .rows > li').first().waitFor();
+    // S4: the free estimate opens as a sheet over the 3D page.
+    await button('看報價明細').click();
+    await main.locator('.result-quote-sheet[open]').getByRole('heading', {name:'報價明細', exact:true}).waitFor();
     await noSignIn('報價明細');
+    await main.locator('.result-quote-sheet').getByRole('button', {name:'‹ 回 3D', exact:true}).click();
     await page.waitForLoadState('networkidle');   // leave 3D only after its models have loaded
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
