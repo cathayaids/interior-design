@@ -61,8 +61,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.waitForTimeout(40);   // let both pointer-up handlers release the pinch state before the next gesture
   };
   const errors = [];
+  // A page that is going away (reload, page.goto) makes three.js give up textures it was still loading, and GLTFLoader
+  // reports each as an error. Only that message, and only once the page has fired pagehide, is set aside as teardown;
+  // every other error, and any error from a live or new page, still fails the run.
+  const teardown = [];
+  await page.addInitScript(() => {
+    let leaving = false;
+    addEventListener('pagehide', () => { leaving = true; });
+    const report = console.error.bind(console);
+    console.error = (...args) => {
+      if (leaving && typeof args[0] === 'string' && args[0].startsWith("THREE.GLTFLoader: Couldn't load texture")) console.warn('[teardown] ' + args.join(' '));
+      else report(...args);
+    };
+  });
   page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text());
+    else if (message.type() === 'warning' && message.text().startsWith('[teardown] ')) teardown.push(message.text().slice(11));
+  });
 
   const main = page.locator('main');
   const title = (name, timeout = 5000) => main.getByRole('heading', {level:1, name, exact:typeof name === 'string'}).waitFor({timeout});
@@ -2864,6 +2880,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       if (wait) await page.waitForTimeout(wait);
       const stillLoading = await page.evaluate(() => Boolean(document.querySelector('.edit-3d-notice')?.textContent));
       const from = errors.length;
+      const tornFrom = teardown.length;
       let committed = null;
       const onCommit = frame => { if (frame === page.mainFrame() && committed === null) committed = errors.length; };
       page.on('framenavigated', onCommit);
@@ -2872,11 +2889,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await material().waitFor();
       await loaded();
       const old = errors.slice(from, committed ?? errors.length), fresh = errors.slice(committed ?? errors.length);
-      rounds.push({round, wait, loading:loading === true ? '沒有 3D' : stillLoading ? '載入中' : '已載完', old:old.length, fresh:fresh.length});
+      rounds.push({round, wait, loading:loading === true ? '沒有 3D' : stillLoading ? '載入中' : '已載完', old:old.length + teardown.length - tornFrom, fresh:fresh.length});
       assert.deepEqual(fresh, [], '重整後的新頁不能有錯誤');
       // What the page that went away logged is three.js giving up textures it was still loading. Anything else stays an error.
-      const teardown = old.filter(text => /^THREE\.GLTFLoader: Couldn't load texture blob:/.test(text));
-      assert.equal(teardown.length, old.length, '舊頁收尾時只會有貼圖載入中止的訊息：' + old.join(' | '));
+      const aborted = old.filter(text => /^THREE\.GLTFLoader: Couldn't load texture blob:/.test(text));
+      assert.equal(aborted.length, old.length, '舊頁收尾時只會有貼圖載入中止的訊息：' + old.join(' | '));
       errors.splice(from, old.length);
       assert.equal(page.url(), address, '同一個案子、同一頁');
       assert.deepEqual({version:(await stored(page, id)).draft.layoutVersion, quote:await quote.textContent(), pressed:await material().getAttribute('aria-pressed')}, before,
@@ -3573,6 +3590,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('沒有程式錯誤', async () => {
+    if (teardown.length) console.log(width + ' px 離開中的頁面中止貼圖 ' + teardown.length + ' 筆（pagehide 之後，不算錯誤）');
     assert.equal(errors.length, 0, errors.join(' | '));
   });
   await context.close();
