@@ -556,6 +556,34 @@ export function validate(room, cmd, pre = null) {
 }
 
 /**
+ * May the piece `key` look like this after `nextEdits` (a catalogue product put in its place)? The same test as an
+ * edit command: the turned outlines of every solid piece (own and added pieces, lamp, side table and plant included),
+ * the door and the walkway. Only a new or bigger overlap counts, as in validate().
+ * @returns {{ok:boolean, reason:string}}
+ */
+export function replacementVerdict(room, nextEdits, key) {
+  const space = room.space ?? '客廳';
+  const before = roomLayout(room), after = roomLayout({ ...room, edits: nextEdits });
+  const group = (g) => solidPieces(g).filter((s) => s.group === key || s.key === key);
+  const others = (g) => solidPieces(g).filter((s) => s.group !== key && s.key !== key);
+  const beforeOthers = others(before), beforeGroup = group(before);
+  for (const m of group(after)) for (const o of others(after)) {
+    const now = overlap(m, o);
+    if (now <= 1e-4) continue;
+    const was = beforeGroup.reduce((sum, b) => sum + overlap(b, beforeOthers.find((x) => x.key === o.key) ?? o), 0);
+    if (now > was + 1e-4) return { ok: false, reason: `放不下：會和${nameOf(o.key, space)}重疊。` };
+  }
+  const door = doorZone(after, room.openKitchen);
+  if (door) {
+    const blocking = (g) => group(g).reduce((sum, m) => sum + overlap(m, door), 0);
+    if (blocking(after) > blocking(before) + 1e-4) return { ok: false, reason: '放不下：會擋到門口。' };
+  }
+  const aisleBefore = aisleWidth(before, room.openKitchen), aisleAfter = aisleWidth(after, room.openKitchen);
+  if (aisleAfter < AISLE.min && aisleAfter < aisleBefore) return { ok: false, reason: `放不下：走道只剩 ${cm(aisleAfter)} 公分，至少需要 60 公分。` };
+  return { ok: true, reason: '' };
+}
+
+/**
  * Validator for drag previews. Same verdicts as validate(), but it remembers the walkway width of every layout it
  * has already measured — the unchanged starting room, and each distinct snapped candidate — and the verdict of each
  * candidate command, so hovering the same spots again skips the grid walk. The widths are keyed by everything
