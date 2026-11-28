@@ -9,15 +9,19 @@
 #   sh scripts/release-production.sh <full commit sha>                 release
 #   sh scripts/release-production.sh --verify-only <full commit sha>   everything except the Vercel steps
 #
-# It refuses unless the sha is the full 40 characters and is the current head of origin/main, builds in a clean
-# checkout of exactly that commit (never the working tree), and checks main again right before it deploys, so an
-# older approval cannot replace a newer main.
+# It refuses unless the sha is the full 40 characters and is, right now, refs/heads/main of the official repository
+# (asked from GitHub each time, never from a local remote-tracking ref). It builds in a clean checkout of exactly that
+# commit, uploads the build WITHOUT the production domain, asks GitHub for main once more, and only then moves the
+# production domain to it. Last it reads the released commit back from the production address: an HTTP 200 alone
+# proves nothing about which version answers.
+# The Vercel team and project are fixed here; values from the environment are ignored.
 set -eu
 
 VERCEL_CLI="vercel@68.0.0"            # Node 26 prebuilt functions need 65.8.0 or later
-VERCEL_ORG_ID="${VERCEL_ORG_ID:-team_ViCI8epwWdoI7dNwyWiNjeuX}"
-VERCEL_PROJECT_ID="${VERCEL_PROJECT_ID:-prj_V4TlBP3ssovsvLdHFHzRRyRj1P3W}"
+VERCEL_ORG_ID="team_ViCI8epwWdoI7dNwyWiNjeuX"        # fixed: this script releases this project only
+VERCEL_PROJECT_ID="prj_V4TlBP3ssovsvLdHFHzRRyRj1P3W"
 PRODUCTION_URL="https://interior-design-gules-pi.vercel.app/"
+OFFICIAL_REPO="https://github.com/Cathay-AI/interior-design.git"
 export VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_TELEMETRY_DISABLED=1
 
 verify_only=false
@@ -31,12 +35,23 @@ esac
 [ "${#sha}" -eq 40 ] || fail "give the full commit sha that was approved (40 characters, got ${#sha})"
 
 root=$(git rev-parse --show-toplevel)
-main_head() { git -C "$root" fetch --quiet origin main && git -C "$root" rev-parse origin/main; }
-head=$(main_head) || fail "cannot read origin/main"
-[ "$head" = "$sha" ] || fail "$sha is not the head of origin/main (that is $head). Only the current main is released."
+# main as GitHub has it at this moment. A local origin/main can be stale (a narrow fetch refspec, another remote URL).
+main_head() {
+  line=$(git ls-remote "$OFFICIAL_REPO" refs/heads/main) || return 1
+  found=${line%%[!0-9a-f]*}
+  [ "${#found}" -eq 40 ] || return 1
+  echo "$found"
+}
+head=$(main_head) || fail "cannot read refs/heads/main of $OFFICIAL_REPO"
+[ "$head" = "$sha" ] || fail "$sha is not main of the official repository (that is $head). Only the current main is released."
+git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$root" fetch --quiet "$OFFICIAL_REPO" refs/heads/main || fail "cannot fetch $sha"
+
+# One release at a time on this computer.
+lock="${TMPDIR:-/tmp}/interior-design-release.lock"
+mkdir "$lock" 2>/dev/null || fail "another release is running on this computer ($lock). If none is, remove that folder."
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/interior-design-release.XXXXXX")
-cleanup() { git -C "$root" worktree remove --force "$work" >/dev/null 2>&1 || rm -rf "$work"; }
+cleanup() { git -C "$root" worktree remove --force "$work" >/dev/null 2>&1 || rm -rf "$work"; rmdir "$lock" 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 git -C "$root" worktree add --quiet --detach "$work" "$sha"
 cd "$work"
@@ -63,14 +78,33 @@ vercel() { npx --yes "$VERCEL_CLI" "$@" $token_arg; }
 vercel whoami >/dev/null 2>&1 || fail "not signed in to Vercel. Run: npx $VERCEL_CLI login (or set VERCEL_TOKEN in this shell)"
 
 vercel pull --yes --environment=production
+# The settings that were pulled must be this project's, whatever the releaser's own Vercel setup says.
+grep -q "\"projectId\": *\"$VERCEL_PROJECT_ID\"" .vercel/project.json && grep -q "\"orgId\": *\"$VERCEL_ORG_ID\"" .vercel/project.json \
+  || fail "vercel pull returned another team or project than the fixed one; nothing was deployed"
 vercel build --prod
-# Main may have moved while this built. An older approval must not replace a newer main.
-head=$(main_head) || fail "cannot read origin/main; nothing was deployed"
-[ "$head" = "$sha" ] || fail "origin/main moved to $head while building; nothing was deployed. Release the new head instead."
-url=$(vercel deploy --prebuilt --prod)
+# The released commit travels with the build, so production can be asked which commit it serves.
+[ -d .vercel/output/static ] || fail "vercel build made no .vercel/output/static"
+printf '{"sha":"%s"}\n' "$sha" > .vercel/output/static/release.json
+
+# Step 1: upload the build without touching the production domain.
+url=$(vercel deploy --prebuilt --prod --skip-domain)
 case "$url" in https://*) ;; *) fail "vercel deploy printed no deployment address";; esac
-echo "release: deployed $sha"
+served=$(curl -fsS "$url/release.json" 2>/dev/null | tr -d ' \n' || true)
+[ "$served" = "{\"sha\":\"$sha\"}" ] || fail "the new deployment $url does not report $sha; the production domain was not changed"
+
+# Step 2: main may have moved while this built. An older approval must not replace a newer main.
+head=$(main_head) || fail "cannot read main of the official repository; the production domain was not changed ($url stays unused)"
+[ "$head" = "$sha" ] || fail "main moved to $head while building; the production domain was not changed. Release the new main instead."
+
+# Step 3: move the production domain to this deployment, then ask production which commit it serves.
+vercel promote "$url" --yes
+tries=0
+while :; do
+  served=$(curl -fsS "${PRODUCTION_URL}release.json?t=$(date +%s)" 2>/dev/null | tr -d ' \n' || true)
+  [ "$served" = "{\"sha\":\"$sha\"}" ] && break
+  tries=$((tries + 1))
+  [ "$tries" -lt 12 ] || fail "production does not report $sha (it reports: ${served:-nothing}). Another release may have replaced it, or the promotion did not finish; check the project in Vercel."
+  sleep 5
+done
 echo "release: deployment $url"
-status=$(curl -s -o /dev/null -w '%{http_code}' "$PRODUCTION_URL" || true)
-echo "release: $PRODUCTION_URL answers HTTP $status"
-[ "$status" = 200 ] || fail "production does not answer 200; check the deployment in Vercel"
+echo "release: $PRODUCTION_URL serves $sha"
