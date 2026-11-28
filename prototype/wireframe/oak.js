@@ -7,7 +7,7 @@ import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
-import { catalogPlacement, isCatalogProduct } from './fast-route/lib/furniture-catalog.js';
+import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
 import { curationRequest } from './fast-route/lib/curation.js';
 import { heardTags, lookShares, guessMark, feelChoices } from './fast-route/lib/feel.js';
 import { furnitureBounds } from './fast-route/lib/layout.js';
@@ -70,8 +70,7 @@ function catalogueSwap(space, item, product, room = editRoom(space)) {
   // Everything else that stands on the floor, the homeowner's own and added pieces included.
   const otherPieces = [...['sofa','table','chair','sideboard'].filter(key => key !== item.key && geometry[key]).map(key => geometry[key]),
     ...(geometry.own ?? []), ...(geometry.added ?? [])];
-  const placement = catalogPlacement(product, item.key,
-    {...anchor, ...(anchor.turn == null ? {} : {rotationDegrees:Math.round(anchor.turn * 180 / Math.PI)})}, otherPieces, request);
+  const placement = catalogPlacement(product, item.key, {...anchor, rotationDegrees:replacementAngle(item.key, anchor)}, otherPieces, request);
   const isCurrent = current?.productId === product.id;
   const withProduct = () => {
     const next = cloneEdits(roomEdits(space));
@@ -2313,6 +2312,7 @@ function editModelStage(room, look) {
       notice.textContent = '';
       // Read-only hook for the end-to-end test (where a piece is on screen, render counters).
       window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected(),
+        bounds:key => own.api?.bounds(key),
         catalog:() => (own.room.edits?.curatedItems ?? []).map(({slotId,productId,dimensionsMm,unitPriceTwd}) => ({slotId,productId,dimensionsMm,unitPriceTwd})),
         locateGrip:i => own.api?.locateGrip(i),
         room:() => ({w:own.room.w, d:own.room.d, h:own.room.h})};

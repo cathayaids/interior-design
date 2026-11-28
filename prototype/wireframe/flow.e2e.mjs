@@ -2563,6 +2563,121 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await options.getByRole('button', {name:/^現在這款/}).waitFor();
   });
 
+  await step('D1 換款的幾何：沙發模型不穿牆，轉過的商品在 3D、平面、選取框與 A-01 同一個角度，重開也一樣', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    const options = main.getByRole('group', {name:'換一款'});
+    const editorViews = main.getByRole('group', {name:'編輯畫面'});
+    // The piece chooser: the buttons above the card, or (desktop, photo view) the spot on the picture.
+    const pick = async name => {
+      const chooser = main.getByRole('group', {name:'選擇客廳家具'}).getByRole('button', {name, exact:true});
+      if (await chooser.isVisible()) await chooser.click(); else await main.getByRole('button', {name:'查看' + name, exact:true}).click();
+      await title(name + '的規格示例');
+    };
+    const view3d = async () => {
+      await editorViews.getByRole('button', {name:'3D', exact:true}).click();
+      await page.waitForFunction(() => document.querySelector('.edit-3d-notice')?.textContent === '' && window.roomEditor3D?.bounds?.('sofa'), null, {timeout:30000});
+    };
+    /** The model in the live 3D view, from its own vertices: spans along the room and the gap to each wall, in mm. */
+    const model = key => page.evaluate(key => {
+      const box = window.roomEditor3D.bounds(key), room = window.roomEditor3D.room(), mm = value => Math.round(value * 1000);
+      return {spans:[mm(box.maxX - box.minX), mm(box.maxZ - box.minZ)],
+        gaps:[mm(box.minX + room.w / 2), mm(room.w / 2 - box.maxX), mm(box.minZ + room.d / 2), mm(room.d / 2 - box.maxZ)]};
+    }, key);
+    /** The editor plan as drawn on screen: selection frame and outline of a piece (spans in mm), and whether its label is level. */
+    const drawn = key => page.evaluate(key => {
+      const svg = document.querySelector('main svg.room-reference-plan'), piece = svg.querySelector('[data-piece="' + key + '"]');
+      const perMetre = svg.getScreenCTM().a * Number(svg.dataset.scale);
+      const spans = node => { const box = node.getBoundingClientRect(); return [Math.round(box.width / perMetre * 1000), Math.round(box.height / perMetre * 1000)]; };
+      const frame = piece.querySelector('rect'), outline = svg.querySelector('g[data-product="' + piece.dataset.product + '"]');
+      return {turn:Math.round(Number(piece.dataset.turn) * 180 / Math.PI), frame:spans(frame), outline:spans(outline.querySelector('rect')),
+        frameTurn:frame.getAttribute('transform') ?? '', outlineTurn:outline.getAttribute('transform') ?? '', labelTurn:piece.querySelector('text').getAttribute('transform') ?? ''};
+    }, key);
+    const close = (got, want, tolerance = 3) => got.every((value, index) => Math.abs(value - want[index]) <= tolerance);
+    await say('想設計客廳，白色與木頭');
+    await toSizes();
+    await main.getByLabel('長（公尺）').fill('5.6');
+    await main.getByLabel('寬（公尺）').fill('4.7');
+    await drawPlan();
+    await title('客廳的平面配置');
+    const id = projectOf(page);
+    const row = async slot => (await stored(page, id)).draft.edits.curatedItems.find(item => item.slotId === slot);
+
+    // The sofa button on D1: the cheapest sofa that fits stands against the left wall, turned 90°.
+    await page.goto(base + '#materials?project=' + id);
+    await title('單椅的規格示例');
+    await pick('沙發');
+    await options.getByRole('button', {name:/^省一點：換成/}).click();
+    await main.locator('.materials-note').waitFor();
+    const sofa = await row('sofa');
+    assert.equal(sofa.placement.rotationDegrees, 90);
+    const sofaFootprint = [Math.round(sofa.placement.sx * 1000), Math.round(sofa.placement.sz * 1000)];
+    assert.deepEqual(sofaFootprint, [sofa.dimensionsMm.depth, sofa.dimensionsMm.width], '佔地是深 × 寬：沙發背靠左牆');
+    await pick('單椅');
+    await options.getByRole('button', {name:/^省一點：換成/}).click();
+    await main.locator('.materials-note').waitFor();
+    const chair = await row('chair');
+
+    await link('換好了，更新報價').click();
+    await title('客廳・靜謐橡木', 12000);
+    await link('解鎖完整設計').first().click();
+    await link('看方案').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    await view3d();
+    const sofaModel = await model('sofa');
+    assert.ok(close(sofaModel.spans, sofaFootprint, 25), '沙發模型的外框就是碰撞用的佔地：' + sofaModel.spans + '，佔地 ' + sofaFootprint);
+    assert.ok(sofaModel.gaps.every(gap => gap >= 0), '沙發模型在四面牆之內：' + sofaModel.gaps);
+    const chairModel = await model('chair');
+    assert.ok(close(chairModel.spans, [Math.round(chair.placement.sx * 1000), Math.round(chair.placement.sz * 1000)], 25), '單椅模型也是：' + chairModel.spans);
+
+    // Turn the chair product 15° in the editor: it was at 270°, so it now faces 285°.
+    await (await askBox()).fill('單椅轉 15 度');
+    await button('讓 AI 試試').click();
+    await main.locator('.ai-preview button.primary').click();
+    await editorViews.getByRole('button', {name:'平面', exact:true}).click();
+    await main.locator('svg.room-reference-plan [data-piece="chair"]').waitFor();
+    const {width, depth} = chair.dimensionsMm, lean = 15 * Math.PI / 180;
+    // 285° is 15° past sideways: the product's depth lies mostly along the room's width.
+    const turnedSpans = [Math.round(depth * Math.cos(lean) + width * Math.sin(lean)), Math.round(depth * Math.sin(lean) + width * Math.cos(lean))];
+    const checkPlan = async when => {
+      const plan = await drawn('chair');
+      assert.equal(plan.turn, 285, when + '：單椅朝 285°');
+      assert.ok(close(plan.frame, turnedSpans), when + '：選取框是轉過的矩形 ' + plan.frame + '，應為 ' + turnedSpans);
+      assert.ok(close(plan.outline, turnedSpans), when + '：家具輪廓相同 ' + plan.outline);
+      assert.match(plan.frameTurn, /^rotate\(-285\)$/, when);
+      assert.match(plan.outlineTurn, /^rotate\(-285 /, when);
+      assert.equal(plan.labelTurn, '', when + '：文字保持水平');
+    };
+    const check3d = async when => {
+      await view3d();
+      const turned = await model('chair');
+      assert.ok(close(turned.spans, turnedSpans, 25), when + '：3D 模型的外框和平面一致 ' + turned.spans + '，應為 ' + turnedSpans);
+      assert.ok(close((await model('sofa')).spans, sofaFootprint, 25), when + '：沙發不變');
+    };
+    await checkPlan('轉過之後');
+    await check3d('轉過之後');
+    const sheetOutline = () => page.evaluate(productId => {
+      const image = [...document.querySelectorAll('main img')].find(node => node.alt.startsWith('A-01'));
+      const sheet = new DOMParser().parseFromString(decodeURIComponent(image.src.split(',')[1]), 'image/svg+xml');
+      const group = sheet.querySelector('g[data-product="' + productId + '"]'), rect = group.querySelector('rect');
+      return {turn:group.getAttribute('transform') ?? '', ratio:Number(rect.getAttribute('width')) / Number(rect.getAttribute('height'))};
+    }, chair.productId);
+    await page.goto(base + '#drawings?project=' + id);
+    await main.getByText(/客廳初步報價（示意）/).first().waitFor();
+    const onSheet = await sheetOutline();
+    assert.match(onSheet.turn, /^rotate\(-285 /, 'A-01 的單椅轉同一個角度');
+    assert.ok(Math.abs(onSheet.ratio - width / depth) < 0.01, 'A-01 畫的是商品自己的寬 × 深：' + onSheet.ratio);
+
+    // The same home, opened again.
+    await page.reload();
+    await page.goto(base + '#edit?project=' + id);
+    await editorViews.getByRole('button', {name:'平面', exact:true}).click();
+    await main.locator('svg.room-reference-plan [data-piece="chair"]').waitFor();
+    await checkPlan('重開之後');
+    await check3d('重開之後');
+    assert.ok((await model('sofa')).gaps.every(gap => gap >= 0), '重開之後沙發仍在牆內');
+  });
+
   await step('S3 補驗：全不填、部分填、輸錯再修、全填都分得出來源，平面可以回去改尺寸', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     await say('客廳要安靜，白色和木頭');
