@@ -4162,6 +4162,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('S5 付費示意：H1 帶進帳號的設計、H2 結帳不對外送出、C2 蓋在編輯頁上，返回與取消留在同案', async () => {
     // A browser profile nobody has signed in on: the steps before this one signed in on the shared one.
+    const freshProfile = async () => {
     const profile = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
     const tab = await profile.newPage();
     const tabErrors = [];
@@ -4185,13 +4186,16 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     };
     await on.say('客廳要安靜，白色和木頭');
     await on.toSizes();
-    await m.getByLabel('長（公尺）').fill('5.6');
-    await m.getByLabel('寬（公尺）').fill('4.7');
+    await m.getByLabel('長（公尺）').fill('5.64');
+    await m.getByLabel('寬（公尺）').fill('4.74');
     await on.drawPlan();
     await on.title('客廳的平面配置');
     const home = projectOf(tab);
     await on.subscribe();
     await on.title('選一個方案');
+    return {profile, tab, tabErrors, m, on, home};
+    };
+    const {profile, tab, tabErrors, m, on, home} = await freshProfile();
     await on.button('年繳').click();
     await on.button('試玩進階').click();
     // H1: the account step names the design the person just made.
@@ -4199,7 +4203,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await on.route(), 'signup');
     await m.getByText('進階方案・第 1 步／2', {exact:true}).waitFor();
     const carried = await m.locator('.paid-step-carry strong').textContent();
-    assert.match(carried, /^客廳・靜謐橡木 .+萬・5\.6 × 4\.7 公尺$/, 'H1 帶進帳號的是剛做的設計：' + carried);
+    assert.match(carried, /^客廳・靜謐橡木 .+萬・5\.64 × 4\.74 公尺$/, 'H1 帶進帳號的是剛做的設計：' + carried);
     for (const name of ['用 LINE 繼續', '用 Google 繼續', '用 Email 繼續']) await on.button(name).waitFor();
     // Back from H1 is the plan tab of the same home, with the billing cycle as it was left.
     await on.link('回上一步').click();
@@ -4207,6 +4211,27 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(projectOf(tab), home);
     assert.equal(await on.button('年繳').getAttribute('aria-pressed'), 'true', '回到方案頁時保留年繳');
     await on.button('試玩進階').click();
+    await on.title('先建立帳號');
+    // The sign-in cannot be stored: nothing says signed in, H1 stays for another try and H2 stays closed.
+    await tab.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      window.__put = put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === 'meta') throw new DOMException('full', 'QuotaExceededError');
+        return put.apply(this, args);
+      };
+    });
+    await on.button('用 LINE 繼續').click();
+    await m.locator('.paid-step-status[role=alert]').getByText('作品還沒帶進帳號').waitFor();
+    assert.equal(await on.route(), 'signup');
+    await on.link('回上一步').click();
+    await on.title('選一個方案');
+    await on.button('試玩進階').click();
+    await on.title('先建立帳號');   // not H2: the claim was never stored
+    await tab.goto(base + '#checkout?project=' + home);
+    await on.title('先建立帳號');
+    assert.equal((await tab.evaluate(id => window.draftStore.read(id), home))?.claimed ?? false, false, '認領沒存成時作品仍未認領');
+    await tab.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
     await on.button('用 LINE 繼續').click();
     // H2: checkout. The choices made here survive going back and forth.
     await on.title('結帳');
@@ -4225,6 +4250,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await tab.reload();
     await on.title('結帳');
     assert.equal(await m.getByRole('radio', {name:'LINE Pay'}).isChecked(), true, '重新整理後付款方式仍保留');
+    // After the reload 「回上一步」 still leads to H1 of this home, as before it.
+    assert.equal(new URL(await on.link('回上一步').evaluate(node => node.href)).hash, '#signup?project=' + home, '重新整理後回上一步仍是同案的建立帳號');
     // Cancel leaves the home as it was: not opened, back on the tab the plans were opened from.
     await m.getByRole('link', {name:'取消，回到設計'}).click();
     await on.title('客廳的平面配置');
@@ -4276,6 +4303,39 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     assert.deepEqual(tabErrors, []);
     await profile.close();
+    // Cancelling while the sign-in is still being stored: the person stays where cancel took them.
+    {
+      const {profile, tab, tabErrors, m, on, home} = await freshProfile();
+      await on.button('試玩進階').click();
+      await on.title('先建立帳號');
+      await tab.evaluate(() => window.draftStore.idle());
+      // Another transaction holds the store, so the claim waits behind it.
+      await tab.evaluate(() => new Promise((resolve, reject) => {
+        const open = indexedDB.open('interior-design.drafts');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result, tx = db.transaction(['projects', 'meta'], 'readwrite'), store = tx.objectStore('meta');
+          window.__hold = true;
+          const spin = () => { if (window.__hold) store.get('hold').onsuccess = spin; };
+          spin();
+          tx.oncomplete = () => db.close();
+          resolve();
+        };
+      }));
+      await on.button('用 LINE 繼續').click();
+      await m.getByText('正在把這台裝置的作品帶進帳號…', {exact:true}).waitFor();
+      await m.getByRole('link', {name:'取消，回到設計'}).click();
+      await on.title('客廳的平面配置');
+      await tab.evaluate(() => { window.__hold = false; });
+      await tab.waitForFunction(id => window.draftStore.read(id).then(project => project?.claimed === true), home);
+      await tab.evaluate(() => window.draftStore.idle());
+      await tab.waitForTimeout(300);
+      assert.equal(await tab.evaluate(() => document.body.dataset.page), 'layout-preview', '取消後，稍後存好的登入不會把人帶去結帳');
+      await on.title('客廳的平面配置');
+      assert.equal(projectOf(tab), home);
+      assert.deepEqual(tabErrors, []);
+      await profile.close();
+    }
   });
 
   await step('S5 付費示意：按「開始編輯」立即關掉「已打開」', async () => {
@@ -4346,6 +4406,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await card.getByRole('link', {name:'家具與材質', exact:true}).click();
     await title('單椅的規格示例', 15000);
     assert.equal(projectOf(page), home);
+    // A newer home exists, but the one opened last is the older one: 「我的家」 names it, also after a reload.
+    await say('臥室要好睡');
+    const newer = projectOf(page);
+    assert.notEqual(newer, home);
+    await page.goto(base + '#project?project=' + home);
+    await page.waitForFunction(() => document.body.dataset.page === 'project');
+    await page.goto(base + '#homes');
+    const dashLink = async () => new URL(await main.locator('a.dash-nav-item').filter({hasText:'家具與材質'}).first().evaluate(node => node.href)).hash;
+    assert.equal(await dashLink(), '#materials?project=' + home, '最後開的是舊的家');
+    await page.reload();
+    await main.locator('a.dash-nav-item').first().waitFor();
+    assert.equal(await dashLink(), '#materials?project=' + home, '重新整理後「我的家」仍指向最後開的家，不是最新建的家');
   });
 
   await step('S5 驗收：C1 方案、C3 自己動手改、C3a 換款後「好了」、C3′ 自備家具、C4 施工圖用語、C5 最多三組、C6 送出不對外', async () => {

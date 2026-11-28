@@ -376,7 +376,7 @@ const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep
  */
 const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView',
   'libItem', 'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
-  'planReturn', 'sceneMode', 'payMethod', 'payInvoice', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
+  'planReturn', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
 const VIEW_SESSION = 'interior-design.view.v3:';
 const VIEW_DEFAULT = 'interior-design.view.v2:';     // written by an earlier version: only a default for a first visit
 const CHANGED_KEY = 'interior-design.changed.v3';
@@ -1809,7 +1809,8 @@ function homesPage() {
     upload: './imagery/hq-living-bare.jpg',
   };
   // 家具與材質 on this page means the user's own home when they have one (the one opened last), else the example.
-  const ownHome = (lastOpenedId && projects.get(lastOpenedId)?.isNew ? lastOpenedId : null) ?? [...projects].filter(([, project]) => project.isNew).at(-1)?.[0] ?? 'oak';
+  const remembered = [lastOpenedId, ...lastHomeRemembered()].find(id => id && projects.get(id)?.isNew);
+  const ownHome = remembered ?? [...projects].filter(([, project]) => project.isNew).at(-1)?.[0] ?? 'oak';
   const projectCard = ([id, project]) => {
     const state = project.draft;
     const page = resumePage(project);
@@ -5548,6 +5549,7 @@ function pricingPage() {
     if (index === 0) return go(close);
     draft.previewTier = planOptions[index].name;
     draft.planTier = index;
+    draft.paidFrom = null;   // a new run through the paid steps: H2 goes back to the plans unless H1 is part of it
     // H1 (an account first) unless this device already signed in; then H2 (checkout). Both are demos.
     go(signedInHere() ? 'checkout' : 'signup');
   };
@@ -5576,7 +5578,9 @@ function pricingPage() {
 // What the furniture list (D1) just changed, said once on that page; not part of the design.
 let materialsNote = {project:null, version:0, text:''};
 /* ---- H1 account first, H2 checkout, C2 "opened" over the editor. All demos: no sign-in and no payment is sent. ---- */
-const signedInHere = () => Boolean(draft.signedIn) || [...projects.values()].some(project => project.isNew && (project.draft.signedIn || project.claimed));
+// Signed in means the sign-in is stored: this home is claimed in the store (SPEC G3). The example is nobody's home
+// and is never stored, so there the demo sign-in of this visit is all there is.
+const signedInHere = () => { const project = projects.get(projectId); return project?.isNew ? Boolean(project.claimed) : Boolean(draft.signedIn); };
 let justOpened = null;   // the project whose editor shows the C2 layer once
 let teamNote = '';   // said when a fourth team is tried (C5)
 const paidTier = () => planOptions.find(option => option.name === draft.previewTier) ?? planOptions[1];
@@ -5584,7 +5588,7 @@ const paidTier = () => planOptions.find(option => option.name === draft.previewT
 function designSummary() {
   const space = activeSpace();
   const size = space ? focusedRoomGeometry(space) : referenceRoom();
-  const metres = value => Math.round(value * 10) / 10;
+  const metres = value => Math.round(value * 100) / 100;   // the size form takes centimetres
   return activeRoomName() + '・' + roomStyleLabel(space) + ' ' + estimate() + '・' + metres(size.w) + ' × ' + metres(size.d) + ' 公尺';
 }
 function paidStep(step, titleText, body, footer) {
@@ -5597,20 +5601,26 @@ function paidStep(step, titleText, body, footer) {
     el('footer', {class:'paid-step-footer'}, footer),
     el('p', {class:'pricing-note'}, '示意流程：不會建立帳號，也不會扣款。'));
 }
-let signupShownFor = null;   // H1 was part of this visit: 「回上一步」 on H2 goes back to it, else to the plans
+let signupVisit = null;   // one stay on H1 for one home; render() ends it when another page or home is shown
 function signupPage() {
-  signupShownFor = projectId;
+  signupVisit ??= {project:projectId};
   const status = el('p', {class:'paid-step-status', role:'status'});
   const signIn = async () => {
-    const state = draft;
-    state.signedIn = true;
-    saveProjects();
+    const visit = signupVisit;
+    status.removeAttribute('role'); status.setAttribute('role', 'status');
     status.textContent = '正在把這台裝置的作品帶進帳號…';
-    if (!await claimHomes()) {
+    // Signed in only once the claim is stored: until then nothing says so, and H2 stays closed.
+    const stored = await claimHomes();
+    // Cancelled or left meanwhile: the claim may be stored, but this person is no longer on their way to checkout.
+    if (signupVisit !== visit || projectId !== visit.project) return;
+    if (!stored) {
       status.setAttribute('role', 'alert');
       status.textContent = '現在存不進這台裝置，作品還沒帶進帳號。請再按一次。';
       return;
     }
+    draft.signedIn = true;
+    draft.paidFrom = 'signup';
+    saveProjects();
     go('checkout');
   };
   return paidStep(1, '先建立帳號', [
@@ -5647,7 +5657,7 @@ function checkoutPage() {
       el('input', {type:'checkbox', ...(draft.payInvoice !== false ? {checked:''} : {}),
         onchange:event => { draft.payInvoice = event.target.checked; saveProjects(); }}),
       '電子發票寄到帳號的信箱'),
-  ], [link('回上一步', signupShownFor === projectId ? 'signup' : 'pricing', 'button secondary'),
+  ], [link('回上一步', draft.paidFrom === 'signup' ? 'signup' : 'pricing', 'button secondary'),
     button('確認付款，開始編輯', pay, null, 'button primary')]);
 }
 /** C2: laid over the editor once, right after the plan opened. Goes by itself after three seconds, or on the button. */
@@ -6693,6 +6703,16 @@ let lastPage;
 let lastHash;
 let lastProjectId;
 let lastOpenedId;
+// The own home opened last is remembered past a reload: for this tab first, then for the device (a new tab).
+const LAST_HOME_KEY = 'interior-design.last-home.v3';
+function lastHomeRemembered() {
+  const read = storage => { try { return storage.getItem(LAST_HOME_KEY); } catch { return null; } };
+  return [read(sessionStorage), read(localStorage)];
+}
+function rememberLastHome(id) {
+  if (!projects.get(id)?.isNew) return;
+  for (const storage of [sessionStorage, localStorage]) try { storage.setItem(LAST_HOME_KEY, id); } catch { /* remembered for this visit only */ }
+}
 function render(focus = true) {
   clearInterval(ticker);
   if (entryImageRequest && entryImageRequest.hash !== location.hash) {
@@ -6775,6 +6795,7 @@ function render(focus = true) {
   // Only an address that names the home opens it: starting a new home from 「我的家」 does not renew the one shown before.
   if (!syncing && id && id === projectId && (lastOpenedId !== id || lastPage === 'homes') && page !== 'homes') {
     lastOpenedId = id;
+    rememberLastHome(id);
     openedHome(id);
   }
   // SPEC G3: a sign-in (存下來／升級／交給團隊 set draft.signedIn) makes the homes on this device the user's own.
@@ -6783,6 +6804,7 @@ function render(focus = true) {
     claimAsked.add(projectId);
     claimHomes();
   }
+  if (page !== 'signup' || signupVisit?.project !== projectId) signupVisit = null;
   lastPage = page;
   lastProjectId = projectId;
   updateNavigation(page);
