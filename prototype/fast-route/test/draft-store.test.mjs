@@ -4,7 +4,7 @@
 //   node --test prototype/fast-route/test/draft-store.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDraftStore, readSources, sourcesOfV1, PENDING_PREFIX, V1_KEY, V2_PREFIX, CONFLICT_SUFFIX, KEEP_MS, sourceCopyId } from '../lib/draft-store.js';
+import { createDraftStore, readSources, sourcesOfV1, PENDING_PREFIX, V1_KEY, V2_PREFIX, CONFLICT_SUFFIX, KEEP_MS, sourceCopyId, waitingSourceId } from '../lib/draft-store.js';
 
 const KEY = { projects: 'id', ops: 'opId', imports: 'key', meta: 'key' };
 const copy = (value) => (value === undefined ? undefined : structuredClone(value));
@@ -599,9 +599,11 @@ test('G3: a backup imported again never writes over another work that took its i
   idle.edit(copyId, livingRoom({ note: '新設計 B' }), 1);
   await idle.store.idle();
   assert.equal(w.backend.state.projects.get(copyId)?.draft.note, '新設計 B');
+  const bBefore = structuredClone(w.backend.state.projects.get(copyId));
   for (const round of [1, 2]) {
     await A.store.importSources([file]);
     assert.equal(w.backend.state.projects.get(copyId).draft.note, '新設計 B', 'round ' + round + ': B is untouched');
+    assert.deepEqual(w.backend.state.projects.get(copyId), bBefore, 'round ' + round + ': B keeps its content, revision and times');
     assert.equal(w.backend.projects().filter((p) => p.draft.note === '備份 A').length, 1, 'round ' + round + ': one A');
   }
 });
@@ -628,4 +630,130 @@ test('the address of a waiting snapshot resolves only to the same work; an old s
   C.edit('demo-61', { idea: '另一案第二版' });           // a second operation with the same first eight characters
   await C.store.idle();
   assert.equal(await A.store.resultOf(made.op.opId.slice(0, 8), 'demo-61'), null, 'two matches: it does not guess');
+});
+
+/* ---------- acceptance list of the review of 68c8ace (manual backups, addresses, sign-in) ---------- */
+const backup = (id, note) => ({ id, name: '客廳', draft: livingRoom({ note }), kind: 'file', explicit: true });
+const notes = (w) => w.backend.projects().map((p) => p.draft.note).sort();
+
+test('manual backup, first import: own id free, taken by C, default copy id taken by B too. One of each, also when sent again', async () => {
+  const w = clockWorld(), A = w.tab('A');
+  const fileC = backup('demo-71', '主案 C'), fileA = backup('demo-71', '備份 A');
+  await A.store.importSources([fileC]);                                 // C takes demo-71
+  assert.equal(w.backend.state.projects.get('demo-71').draft.note, '主案 C');
+  // B is another backup that sits on the copy id A would get by default.
+  const fileB = { ...backup(sourceCopyId(fileA), '占了副本號的 B') };
+  await A.store.importSources([fileB]);
+  assert.equal(w.backend.state.projects.get(sourceCopyId(fileA)).draft.note, '占了副本號的 B');
+  for (const round of [1, 2, 3]) {
+    const [entry] = await A.store.importSources([fileA]);
+    assert.deepEqual(notes(w), ['主案 C', '備份 A', '占了副本號的 B'].sort(), 'round ' + round + ': A, B and C, one each');
+    assert.equal(w.backend.state.projects.get(entry.result.projectId).draft.note, '備份 A', 'round ' + round + ': the answer names the project that is A');
+    assert.equal(entry.result.repeated ?? false, round > 1);
+  }
+  assert.equal(w.backend.state.projects.get('demo-71').draft.note, '主案 C');
+  assert.equal(w.backend.state.projects.get(sourceCopyId(fileA)).draft.note, '占了副本號的 B');
+});
+
+for (const when of ['before cleanup', 'after cleanup']) {
+  test(`manual backup, imported again after eight days (${when}): A opens again, once, and stays over reloads`, async () => {
+    const w = clockWorld(), A = w.tab('A');
+    const fileA = backup('demo-1', '備份 A');
+    await A.store.importSources([fileA]);
+    w.time += 8 * DAY;
+    if (when === 'after cleanup') assert.deepEqual(await A.store.expire(), ['demo-1']);
+    for (const round of [1, 2]) {
+      await A.store.importSources([fileA]);
+      for (const reload of [1, 2]) {                                     // a reload replays, imports and expires
+        const tabAgain = w.tab('reload');
+        await tabAgain.store.replay(); await tabAgain.store.importSources([]); await tabAgain.store.expire();
+        assert.deepEqual(notes(w), ['備份 A'], when + ' round ' + round + ' reload ' + reload);
+      }
+      assert.equal(w.backend.state.projects.get('demo-1').activeAt, w.time, 'its seven days started at the import');
+    }
+  });
+}
+
+test('addresses of waiting versions lead only to the work they were made on: same work, gone, id reused, ambiguous', async () => {
+  const w = clockWorld(), A = w.tab('aabbccdd11112222');
+  const { op } = A.edit('demo-61', { idea: '作品 A' });
+  await A.store.idle();
+  const reader = w.tab('reader');
+  const short = op.opId.slice(0, 8);
+  // same work
+  assert.equal((await reader.store.resultOf(op.opId))?.projectId, 'demo-61');
+  assert.equal((await reader.store.resultOf(short, 'demo-61'))?.projectId, 'demo-61');
+  // gone
+  w.time += 8 * DAY;
+  await reader.store.expire();
+  assert.equal(await reader.store.resultOf(op.opId), null);
+  assert.equal(await reader.store.resultOf(short, 'demo-61'), null);
+  // the id holds another work now
+  const B = w.tab('other-writer');
+  B.edit('demo-61', { idea: '另一個作品 B' });
+  await B.store.idle();
+  assert.equal(await reader.store.resultOf(op.opId), null, 'the full operation id must not open B');
+  assert.equal(await reader.store.resultOf(short, 'demo-61'), null, 'nor the eight-character one');
+  // a record of an earlier build has no generation: the expiry on record disproves it
+  const old = w.backend.state.ops.get(op.opId); delete old.gen;
+  assert.equal(await reader.store.resultOf(op.opId), null, 'an operation older than the recorded expiry is another work');
+  // a waiting snapshot's address never is a stored project's id
+  const source = { id: 'demo-61', name: '舊案', draft: { idea: '舊來源' }, kind: 'v2' };
+  assert.notEqual(waitingSourceId(source), sourceCopyId(source));
+  assert.equal(w.backend.state.projects.has(waitingSourceId(source)), false);
+});
+
+test('sign-in: an anonymous older draft that had expired before the sign-in is not claimed when it arrives later', async () => {
+  const w = clockWorld(), A = w.tab('A');
+  A.edit('demo-1', livingRoom());
+  await A.store.idle();
+  await A.store.claim();                                                  // the device signs in now
+  const v2 = (id, idea, extra = {}) => w.local.setItem(V2_PREFIX + id, JSON.stringify({ v: 2, id, name: id, rev: 1, draft: { idea, ...extra } }));
+  w.time += DAY;
+  v2('demo-late-expired', '登入前就過期的匿名稿');
+  w.local.setItem('interior-design.opened.v1:demo-late-expired', String(w.time - DAY - 8 * DAY));   // eight days before the sign-in
+  v2('demo-late-valid', '登入時還有效的匿名稿');
+  w.local.setItem('interior-design.opened.v1:demo-late-valid', String(w.time - DAY - 2 * DAY));
+  v2('demo-late-own', '自己登入過的舊稿', { signedIn: true });
+  w.local.setItem('interior-design.opened.v1:demo-late-own', String(w.time - 30 * DAY));
+  v2('demo-late-undated', '沒有日期的舊稿');
+  for (const round of [1, 2]) {
+    await A.store.importSources(readSources(w.local));
+    await A.store.expire();
+    assert.equal(w.backend.state.projects.has('demo-late-expired'), false, 'round ' + round + ': not listed, not claimed');
+    for (const id of ['demo-late-valid', 'demo-late-own', 'demo-late-undated']) assert.equal(w.backend.state.projects.get(id)?.claimed, true, 'round ' + round + ' ' + id);
+  }
+  // By hand it can still be brought in: that is the user's own decision.
+  await A.store.importSources([{ id: 'demo-late-expired', name: '手動', draft: { idea: '登入前就過期的匿名稿' }, kind: 'file', explicit: true }]);
+  assert.equal(w.backend.state.projects.get('demo-late-expired').claimed, true);
+});
+
+test('manual backup, FIRST import of a file whose project is still stored but past its seven days: brought back, stays', async () => {
+  // The site's own download: the project was saved normally, the file was never imported before.
+  for (const when of ['before cleanup', 'after cleanup']) {
+    const w = clockWorld(), A = w.tab('A');
+    A.edit('demo-1', livingRoom({ note: '下載過備份的家' }), 0, '客廳');
+    await A.store.idle();
+    const file = { id: 'demo-1', name: '客廳', draft: livingRoom({ note: '下載過備份的家' }), kind: 'file', explicit: true };
+    w.time += 8 * DAY;
+    if (when === 'after cleanup') await A.store.expire();
+    const [entry] = await A.store.importSources([file]);
+    assert.equal(entry.result.projectId, 'demo-1', when);
+    assert.equal(w.backend.state.projects.get('demo-1').activeAt, w.time, when + ': its seven days start at the import');
+    for (const reload of [1, 2]) {
+      const again = w.tab('reload');
+      await again.store.replay(); await again.store.importSources([]); await again.store.expire();
+      assert.deepEqual(notes(w), ['下載過備份的家'], when + ' reload ' + reload);
+    }
+    assert.equal((await A.store.importSources([file]))[0].result.repeated, true, when + ': sending it again adds nothing');
+    assert.equal(w.backend.state.projects.size, 1);
+  }
+  // Still valid and identical: nothing is rewritten, its time is not moved.
+  const w = clockWorld(), A = w.tab('A');
+  A.edit('demo-1', livingRoom({ note: '有效' }), 0, '客廳');
+  await A.store.idle();
+  const before = structuredClone(w.backend.state.projects.get('demo-1'));
+  w.time += 2 * DAY;
+  await A.store.importSources([{ id: 'demo-1', name: '客廳', draft: livingRoom({ note: '有效' }), kind: 'file', explicit: true }]);
+  assert.deepEqual(w.backend.state.projects.get('demo-1'), before);
 });

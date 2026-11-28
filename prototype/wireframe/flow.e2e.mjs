@@ -3269,14 +3269,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('用試用商品換沙發：平面、3D、報價一致，擺不下會提示', async () => {
+    let sofaLists = 0;
     await page.route('**/api/curate-space', async route => {
       const request = route.request().postDataJSON();
+      if (request.slotId === 'sofa') sofaLists++;
       const products = listFurniture(catalogPath, request.slotId);
       if (!products) return route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({error:'invalid-category'})});
       if (request.slotId === 'sofa') products.push({id:'mock-sofa-oversize',category:'sofa',name:'測試用超大沙發',variant:'合成尺寸',priceTwd:999999,
         dimensionsMm:{width:12000,depth:1000,height:900}});
       await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({products})});
     });
+    // The page keeps the product list of a piece once it has loaded it. An earlier step may already have loaded the
+    // sofas (without the oversize one below), and going to another address of the same document keeps that list.
+    // A fresh document asks again, through the route above.
+    await page.goto(base);
+    await page.reload();
     await say('想設計客廳，白色與木頭');
     await toSizes();
     await drawPlan();
@@ -3327,6 +3334,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await planZoom.textContent(),'125%');
     const products = main.getByRole('group',{name:'試用商品'});
     await products.waitFor();
+    await products.locator('.catalog-product').first().waitFor();
+    assert.ok(sofaLists > 0, 'the sofa list must come from this step\'s catalogue (with the oversize sofa), not from an earlier load');
     await products.getByRole('button',{name:/測試用超大沙發/}).waitFor();
     const quote = main.locator('.quote-fold .stage-quote strong'), beforeQuote = await quote.textContent();
     const plan = main.locator('.arrangement-stage [data-piece="sofa"]');
@@ -3776,7 +3785,114 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const healed = await none.newPage();   // back in the first browser, without the failures: the pending record is replayed
     await healed.goto(base + '#homes');
     assert.deepEqual((await storedAll(healed)).map(record => record.id), [idLost]);
+    // Eight days later, before anything has cleaned up, the downloaded file is imported here for the FIRST time.
+    await rawStore(healed, {put:{...await stored(healed, idLost), activeAt:Date.now() - 8 * 86400000}});
+    await healed.goto(base + '#homes?section=help');
+    await healed.goto(base + '#homes');
+    await healed.locator('.draft-import input[type=file]').setInputFiles(file);
+    await healed.locator('.draft-import [role=status]').filter({hasText:'已匯入'}).waitFor();
+    assert.ok(Date.now() - (await stored(healed, idLost)).activeAt < 600000, 'its seven days start at the import');
+    for (const reload of [1, 2]) {
+      await healed.reload();
+      assert.deepEqual((await storedAll(healed)).map(record => record.id), [idLost], 'reload ' + reload + ': the imported home is still there');
+      await healed.locator('main a[href*="project=' + idLost + '"]').first().waitFor({state:'attached'});
+    }
     await none.close();
+
+    /* -- draft files by hand: the id is free, taken by C, and the default copy id is taken by B too -- */
+    const { sourceCopyId } = await import('../fast-route/lib/draft-store.js');
+    const filesCtx = await fresh();
+    const filer = await filesCtx.newPage();
+    await filer.goto(base + '#homes');
+    const draftFile = (id, idea) => ({id, name:'備份的家', draft:{idea}});
+    const upload = async (file, expected) => {
+      await filer.locator('.draft-import input[type=file]').setInputFiles({name:'draft.json', mimeType:'application/json',
+        buffer:Buffer.from(JSON.stringify({format:'interior-design.draft', v:1, number:0, ...file}))});
+      await filer.locator('.draft-import [role=status]').filter({hasText:expected}).waitFor();
+    };
+    const fileC = draftFile('demo-71', '主案 C'), fileA = draftFile('demo-71', '備份 A');
+    const fileB = draftFile(sourceCopyId({...fileA, kind:'file'}), '占了副本號的 B');
+    await upload(fileC, '已匯入');
+    await upload(fileB, '已匯入');
+    const ideasNow = async () => (await storedAll(filer)).map(record => record.draft.idea).sort();
+    for (const round of [1, 2]) {
+      await upload(fileA, round === 1 ? '已匯入' : '已經匯入過');
+      assert.deepEqual(await ideasNow(), ['主案 C', '備份 A', '占了副本號的 B'].sort(), 'round ' + round + ': A, B and C, one each');
+    }
+    assert.equal((await stored(filer, 'demo-71')).draft.idea, '主案 C');
+    assert.equal((await stored(filer, fileB.id)).draft.idea, '占了副本號的 B', 'the work on the copy id is untouched');
+    // Each opens with its own content.
+    for (const record of await storedAll(filer)) {
+      await filer.goto(base + '#idea?project=' + record.id);
+      assert.equal(await filer.locator('.draft-recovery').count(), 0, record.draft.idea + ' opens');
+    }
+    // B sits on the address an earlier build gave A while A waited. In one open tab: at B's address the page says
+    // where A is now; at C's address that note is gone; back at B's it is there again. No reload in between.
+    await filer.goto(base + '#homes');
+    const addressNote = filer.locator('.address-note');
+    for (const round of [1, 2]) {
+      await filer.evaluate(id => { location.hash = '#idea?project=' + id; }, fileB.id);
+      await addressNote.waitFor();
+      assert.match(await addressNote.innerText(), /備份的家/, 'round ' + round + ': the note says where the older draft is now');
+      await filer.evaluate(() => { location.hash = '#idea?project=demo-71'; });
+      await filer.waitForFunction(() => !document.querySelector('.address-note'));
+      assert.equal(projectOf(filer), 'demo-71');
+    }
+    // Eight days later, before anything has cleaned up: importing A again brings it back, and it survives reloads.
+    const copyOfA = (await storedAll(filer)).find(record => record.draft.idea === '備份 A');
+    await rawStore(filer, {put:{...copyOfA, activeAt:Date.now() - 8 * 86400000}});
+    await filer.goto(base + '#homes?section=help');
+    await filer.goto(base + '#homes');
+    await upload(fileA, '已匯入');
+    for (const reload of [1, 2]) {
+      await filer.reload();
+      assert.deepEqual(await ideasNow(), ['主案 C', '備份 A', '占了副本號的 B'].sort(), 'reload ' + reload + ': A is still there, once');
+    }
+    await filesCtx.close();
+
+    /* -- an old bookmark that means two things: the stored project B and the older draft A that waits to be imported
+          (the store can be read but refuses writes). The page shows B, says so, and links to A by name. -- */
+    const twoCtx = await fresh();
+    const twin = await twoCtx.newPage();
+    await twin.addInitScript(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (sessionStorage.getItem('writes-down')) throw new DOMException('full', 'QuotaExceededError');
+        return put.apply(this, args);
+      };
+    });
+    const olderA = {id:'demo-72', name:'舊家 A', draft:{idea:'A 的書房'}, kind:'v2'};
+    const bookmark = sourceCopyId(olderA);            // the address an earlier build gave A while it waited
+    await twin.goto(base + '#homes');
+    await twin.locator('.draft-import input[type=file]').setInputFiles({name:'b.json', mimeType:'application/json',
+      buffer:Buffer.from(JSON.stringify({format:'interior-design.draft', v:1, number:0, id:bookmark, name:'正式作品 B', draft:{idea:'B 的客廳'}}))});
+    await twin.locator('.draft-import [role=status]').filter({hasText:'已匯入'}).waitFor();
+    const sourceA = JSON.stringify({v:2, id:'demo-72', name:'舊家 A', rev:1, draft:{idea:'A 的書房'}});
+    await twin.evaluate(text => { sessionStorage.setItem('writes-down', '1'); localStorage.setItem('interior-design.project.v2:demo-72', text); }, sourceA);
+    await twin.reload();
+    await twin.locator('.move-failed').waitFor();
+    const shownText = () => twin.evaluate(() => [document.querySelector('main').innerText, ...[...document.querySelectorAll('main input, main textarea')].map(node => node.value)].join('\n'));
+    const twinNote = twin.locator('.address-note');
+    for (const entry of ['same tab', 'cold']) {
+      if (entry === 'same tab') await twin.evaluate(id => { location.hash = '#idea?project=' + id; }, bookmark);
+      else { await twin.goto(base + '#idea?project=' + bookmark); await twin.reload(); }
+      await twinNote.waitFor();
+      assert.match(await twinNote.innerText(), /正式作品 B/, entry + ': the page says it shows B');
+      assert.match(await shownText(), /B 的客廳/, entry + ': and B is what it shows');
+      assert.equal(projectOf(twin), bookmark);
+      // The older draft is one click away, by name.
+      await twinNote.getByRole('link', {name:/舊家 A/}).click();
+      await twin.waitForFunction(() => /~i[0-9a-z]+$/.test(new URLSearchParams(location.hash.split('?')[1]).get('project')));
+      await twin.waitForFunction(() => !document.querySelector('.address-note'));
+      assert.match(await shownText(), /A 的書房/, entry + ': the link opens A');
+      assert.doesNotMatch(await shownText(), /B 的客廳/, entry + ': not B');
+      // Away from both: no note left behind.
+      await twin.evaluate(() => { location.hash = '#homes'; });
+      await twin.waitForFunction(() => document.body.dataset.page === 'homes' && !document.querySelector('.address-note'));
+    }
+    assert.equal(await twin.evaluate(() => localStorage.getItem('interior-design.project.v2:demo-72')), sourceA, 'the older source is unchanged, character for character');
+    assert.equal((await stored(twin, bookmark)).draft.idea, 'B 的客廳', 'B is unchanged in the store');
+    await twoCtx.close();
 
     /* -- drafts of earlier versions: read-only sources, one design per content -- */
     const old = await fresh();
@@ -3848,7 +3964,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await tab.goto(base + '#homes');
       await tab.reload();   // cold start with the store down: C cannot be read, A and B cannot be imported
       await tab.locator('.move-failed').waitFor();
-      const waitingLinks = async () => [...new Set(await tab.locator('main a[href*="project=demo-90~s"]').evaluateAll(nodes => nodes.map(node => new URLSearchParams(node.getAttribute('href').split('?')[1]).get('project'))))];
+      const waitingLinks = async () => [...new Set(await tab.locator('main a[href*="project=demo-90~i"]').evaluateAll(nodes => nodes.map(node => new URLSearchParams(node.getAttribute('href').split('?')[1]).get('project'))))];
       const waitingIds = await waitingLinks();
       assert.equal(waitingIds.length, 2, path + ': both older snapshots are listed on their own (' + waitingIds + ')');
       assert.equal(await tab.locator('.move-failed').getByRole('button', {name:/^下載/}).count(), 2, path + ': and both can be downloaded');
@@ -3941,6 +4057,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await goneTab.locator('.move-failed').getByRole('button', {name:/^下載/}).count(), 1, 'and only that one can be downloaded');
     await goneTab.goto(base + '#idea?project=demo-88');
     await goneTab.locator('.draft-recovery').waitFor();
+    // A link an earlier build gave the readable draft ('~s'): the page offers the draft by name instead of a dead end.
+    const { sourceCopyId: oldAddress } = await import('../fast-route/lib/draft-store.js');
+    const oldLink = oldAddress({id:'demo-89', name:'額滿時沒有日期的舊稿', draft:{idea:'沒有日期'}, kind:'v2'});
+    await goneTab.goto(base + '#homes');
+    await goneTab.goto(base + '#idea?project=' + oldLink);
+    await goneTab.reload();
+    await goneTab.locator('.draft-recovery').getByRole('link', {name:/開啟待匯入的舊稿/}).click();
+    await goneTab.waitForFunction(() => !document.querySelector('.draft-recovery'));
+    assert.match(projectOf(goneTab), /^demo-89~i/, 'the readable older draft opens under its own waiting address');
     await goneCtx.close();
 
     /* -- another tab of an older build writes a dated draft: eight days old stays out, a day-six opening renews -- */

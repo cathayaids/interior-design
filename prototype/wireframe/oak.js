@@ -27,7 +27,7 @@ import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, prefere
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
-import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, sourceCopyId, sourceExpired, withOpened, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX,
+import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX,
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
@@ -416,7 +416,7 @@ function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION
   Object.assign(restored, {menu:null, toast:null, aiPlan:null, aiOpen:false, confirmReset:false});
   const project = {id:record.id, name:record.name ?? '草稿', page:place?.page ?? record.page ?? 'project', draft:settleView(restored), isNew:true,
     number:Number(record.number) || 0, rev:Number(record.rev) || 0, lastOp:null, ...(record.origin ? {origin:record.origin} : {}),
-    activeAt:Number(record.activeAt) || null, claimed:Boolean(record.claimed), ...flags};
+    activeAt:Number(record.activeAt) || null, claimed:Boolean(record.claimed), gen:record.gen ?? null, ...flags};
   project.savedText = projectText(project);
   project.savedView = viewText(project);
   return project;
@@ -585,15 +585,15 @@ async function importOlder(sources = readSources(localStorage)) {
   const failed = results.filter(entry => entry.failed && !sourceExpired(entry.source, Date.now())).map(entry => entry.source);
   importWaiting = [...importWaiting.filter(old => !sources.some(source => source.id === old.id && source.kind === old.kind)), ...failed];
   // Imported now: what this tab showed straight from the source gives way to the stored project (read next).
-  const stillWaiting = new Set(importWaiting.map(source => sourceCopyId(source)));
+  const stillWaiting = new Set(importWaiting.map(source => waitingSourceId(source)));
   for (const [id, project] of [...projects]) {
     if (project.fromSource && !stillWaiting.has(project.fromSource) && projectText(project) === project.savedText) projects.delete(id);
   }
   // Not imported yet: every different content of a source opens (and downloads) on its own, under an address of its
-  // own ('<project>~s<content id>'), also when the id already has a stored project or another waiting snapshot.
+  // own ('<project>~i<content id>', never the id of a stored project), also when the id already has a stored project or another waiting snapshot.
   for (const source of failed) {
     try {
-      const mark = sourceCopyId(source);
+      const mark = waitingSourceId(source);
       if (projects.has(mark)) continue;
       const waitingName = (source.name ?? '草稿') + SOURCE_SUFFIX[source.kind] + '・待匯入';
       projects.set(mark, projectFromRecord({...source, id:mark, name:waitingName, rev:0}, undefined, {fromSource:mark}));
@@ -607,16 +607,52 @@ async function importOlder(sources = readSources(localStorage)) {
  * The address names a version that waited in a pending record ('<project>~w<operation id>') and this tab does not have
  * it: its operation may be committed by now. Show the project it became, under the same page.
  */
+let addressNote = '';
+let addressNoteFor = null;   // the project address the note was found for
+let addressNoteLink = null;  // {id, name}: the older draft this address may also mean, when it can be opened
+const addressProject = () => new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
+/**
+ * Runs for every address that names a project (a cold start, and every change of address in an open tab). What it
+ * finds belongs to that address only: the note is cleared first, and nothing is applied when the address has changed
+ * again while the store was being asked.
+ */
 async function resolveWaitingAddress() {
-  const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
+  const id = addressProject();
+  addressNote = '';
+  addressNoteLink = null;
+  addressNoteFor = id;
+  // The same snapshot under the address this version gives it while it waits ('~i'): the one comparison of project id
+  // and content id that both branches below use.
+  const waitingTwin = id ? projects.get(id.replace(/~s([0-9a-z]+)$/, '~i$1')) : null;
+  if (id && projects.has(id) && /~s[0-9a-z]+$/.test(id)) {
+    // An address of this form was, in earlier builds, also the address of an older draft that waited to be imported.
+    // When that draft is another work than the one stored under this id, say so instead of silently showing the
+    // other design: where the draft is now, or that it is gone.
+    const record = await draftStore.importRecord(id);
+    const shown = projects.get(id);
+    if (addressProject() !== id || !shown) return;
+    if (waitingTwin?.fromSource && waitingTwin !== shown) {
+      // The older draft is readable but not imported yet, and this address is also the stored project shown here.
+      addressNote = '目前顯示的是已存好的作品「' + shown.name + '」。這個網址以前也是一份舊草稿的暫時連結，那份舊草稿還沒匯入，可以另外打開：';
+      addressNoteLink = {id:waitingTwin.id, name:waitingTwin.name};
+      return;
+    }
+    if (record && !(record.projectId === id && shown.gen === record.gen)) {
+      const moved = record.projectId && record.projectId !== id ? projects.get(record.projectId) : null;
+      addressNote = moved && moved.gen === record.gen
+        ? '這個網址以前是一份舊草稿的暫時連結，那份草稿現在是「' + moved.name + '」（在「我的家」可以打開）。這裡顯示的是另一份作品「' + shown.name + '」。'
+        : '這個網址以前是一份舊草稿的暫時連結，那份草稿已經不在了。這裡顯示的是另一份作品「' + shown.name + '」。';
+    }
+    return;
+  }
   if (!id || projects.has(id)) return;
   const waiting = /^(.*)~w([0-9a-z]{8,})$/i.exec(id);   // eight characters in addresses of an earlier build
   const opId = waiting?.[2];
   // A version from a pending record -> where its operation was committed. A snapshot of an older source -> the
   // project it was imported as. The plain id of a project that only exists as waiting snapshots -> the first of them.
   const target = opId ? (await draftStore.resultOf(opId, waiting[1]))?.projectId
-    : await draftStore.importedAs(id) ?? [...projects.values()].find(project => project.fromSource?.split('~s')[0] === id)?.id;
-  if (!target || !projects.has(target)) return;
+    : await draftStore.importedAs(id) ?? [...projects.values()].find(project => project.fromSource?.split('~i')[0] === id)?.id;
+  if (!target || !projects.has(target) || addressProject() !== id) return;
   try { const place = sessionStorage.getItem(VIEW_SESSION + id); if (place) sessionStorage.setItem(VIEW_SESSION + target, place); } catch { /* the view is a convenience */ }
   projectId = target;
   setAddressProject(target);
@@ -721,6 +757,9 @@ function showStorageNotice() {
       el('p', {}, '已登入，但還沒能把這台裝置的作品存進「我的家」（暫時存不進去）。沒存好之前，沒有動過的作品仍會在七天後移除。'),
       actions(button('再存一次', () => { claimHomes().then(() => showStorageNotice()); }, null, 'pill-btn'))));
   }
+  if (addressNote && addressNoteFor === addressProject()) notes.push(el('div', {class:'storage-notice address-note', role:'status'},
+    el('p', {}, addressNote, addressNoteLink && projects.has(addressNoteLink.id)
+      && el('a', {href:href(lastPage && lastPage !== 'homes' ? lastPage : 'project', addressNoteLink.id), class:'text-link'}, '開啟「' + addressNoteLink.name + '」'))));
   if (splitNote) notes.push(el('div', {class:'storage-notice split-note', role:'status'}, el('p', {}, splitNote)));
   if (lastPage === 'homes') {
     const input = el('input', {type:'file', accept:'.json,application/json', hidden:'', 'aria-label':'選擇草稿檔'});
@@ -6555,6 +6594,10 @@ function render(focus = true) {
     screen.replaceChildren(el('section', {class:'draft-recovery', role:'alert', tabindex:'-1'},
       el('h1', {}, '找不到這個草稿'),
       el('p', {}, '這個案子沒有從本機草稿中載入，所以沒有改開範例。你可以重試載入，或到「我的家」選擇已保存的案子。'),
+      // Older drafts that are readable but not imported yet, and that this address means: the address an earlier build
+      // gave the same snapshot ('~s' where it is '~i' now). Offered by name; nothing is opened on a guess.
+      ...[...projects.values()].filter(project => project.fromSource && project.id === String(id).replace(/~s([0-9a-z]+)$/, '~i$1'))
+        .map(project => el('p', {}, el('a', {href:href(route || 'project', project.id), class:'text-link'}, '開啟待匯入的舊稿「' + project.name + '」'))),
       actions(button('重試載入草稿', retry, null, 'secondary'), link('查看我的家', 'homes', 'button primary'))));
     screen.querySelector('[role=alert]')?.focus({preventScroll:true});
     lastHash = location.hash;
@@ -6663,7 +6706,23 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') inBackground(() => catchUp(true)); });
   window.addEventListener('pagehide', saveViews);   // the view only: design changes were written when they were made
   window.addEventListener('pageshow', event => { if (event.persisted) inBackground(() => catchUp(true)); });
-  window.addEventListener('hashchange', () => { splitNote = ''; importMessage = ''; render(); });
+  let resolvedFor = addressProject();
+  window.addEventListener('hashchange', () => {
+    splitNote = ''; importMessage = '';
+    const id = addressProject();
+    if (id !== resolvedFor) { addressNote = ''; addressNoteLink = null; }   // a note belongs to the address it was found for
+    render();
+    if (id === resolvedFor) return;
+    // Another project is addressed in this open tab: resolve that address too, exactly as a cold start would.
+    resolvedFor = id;
+    if (id) inBackground(async () => {
+      const hash = location.hash;
+      await resolveWaitingAddress();
+      if (addressProject() !== id && location.hash === hash) return;
+      if (location.hash !== hash) { resolvedFor = addressProject(); render(false); }   // led to the project it became
+      else if (addressNote) showStorageNotice();
+    });
+  });
   inBackground(() => catchUp(false)).then(() => render(false));
 }
 
