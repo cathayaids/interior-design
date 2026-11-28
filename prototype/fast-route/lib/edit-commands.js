@@ -181,6 +181,8 @@ export function editableItems(room) {
 export function apply(state, cmd, room = null) {
   const st = clone(normalizeRoomState(state));
   const t = cmd.target;
+  // Taking a piece out, or giving it an illustrative variant or size, ends its catalogue product: one piece, one source.
+  if (['remove', 'swap', 'resize'].includes(cmd.op)) st.curatedItems = st.curatedItems.filter((c) => c.slotId !== t);
   switch (cmd.op) {
     case 'move': st.positions[t] = { x: round(cmd.x), z: round(cmd.z) }; break;
     case 'rotate': { const a = normAngle(cmd.ry); if (a > 1e-6) st.rotations[t] = a; else delete st.rotations[t]; break; }
@@ -255,6 +257,7 @@ function resetKeepingLocked(st, scope) {
     positions: pick(st.positions), rotations: pick(st.rotations), variants: pick(st.variants), sizes: pick(st.sizes),
     materials: { ...pick(st.materials), ...Object.fromEntries([...locked].filter((k) => !st.materials[k] && shown[k]).map((k) => [k, shown[k]])) },
     added: st.added.filter((a) => locked.has(`added:${a.id}`)), own: st.own.filter((o) => locked.has(`own:${o.id}`)),
+    curatedItems: st.curatedItems.filter((c) => locked.has(c.slotId)),
     locked: [...st.locked], hidden: st.hidden.filter((k) => locked.has(k)), nextId: st.nextId,
   });
   return next;

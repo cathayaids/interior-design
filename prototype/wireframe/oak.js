@@ -448,13 +448,15 @@ function referenceRoom() {
   if (space) return focusedRoomGeometry(space);
   const condition = roomCondition();
   return placeLoose({...roomSize(condition, condition.ping), space:condition.space, windowType:condition.windowType,
-    edits:condition.edits, openKitchen:condition.space === '廚房' && draft.appliedLayout, reference:true});
+    edits:condition.edits, curatedItems:condition.edits?.curatedItems ?? [], openKitchen:condition.space === '廚房' && draft.appliedLayout, reference:true});
 }
 
 function focusedRoomGeometry(space, proposal = space.aiProposal) {
   const living = space.kind === '客廳';
   return placeLoose({...spaceSize(space), space:space.kind, windowType:space.window || undefined, deskByWindow:space.deskByWindow,
-    proposalDesk:living ? proposal?.desk : undefined, reference:true, edits:roomEdits(space)});
+    proposalDesk:living ? proposal?.desk : undefined, reference:true, edits:roomEdits(space),
+    // The catalogue products chosen in the editor belong to the room on every page (drawings, result, feng, compliance).
+    curatedItems:roomEdits(space).curatedItems ?? []});
 }
 
 const dimensionLabel = size => {
@@ -546,6 +548,7 @@ function roomCostAdjustments(index, changeKeys = draft.changes, projectDraft = d
     for (const selected of edits.curatedItems ?? []) {
       const key = selected.slotId, info = piecesFor('客廳')[key];
       if (!info || !Number.isSafeInteger(selected.unitPriceTwd)) continue;
+      if (edits.removed.includes(key)) continue;   // a removed piece is already deducted once above
       // The illustrative allowance for this piece is replaced with the selected catalog price.
       add('furniture', [selected.unitPriceTwd / 10000 - info.cut[1], selected.unitPriceTwd / 10000 - info.cut[0]]);
       if (key === 'sofa' && projectDraft.changedRooms.has(0)) add('furniture', livingFurniture[1].extra.map(value => -value));
@@ -676,7 +679,7 @@ function selectItem(key, changed) {
 function hasRoomEdits(state = draft) {
   const filled = edits => edits && (Object.keys(edits.positions ?? {}).length || Object.keys(edits.rotations ?? {}).length
     || edits.removed?.length || Object.keys(edits.variants ?? {}).length || Object.keys(edits.materials ?? {}).length
-    || edits.added?.length || edits.own?.length);
+    || edits.added?.length || edits.own?.length || edits.curatedItems?.length || Object.keys(edits.sizes ?? {}).length);
   return Boolean(filled(state.edits) || state.spaces?.some(space => filled(space?.edits)));
 }
 /** Picking another style asks first when the homeowner has already edited the room. */
@@ -1482,7 +1485,6 @@ function scanningPage() {
 
 /* ===== EDITING: every change is an EditCommand → validate → write → history ===== */
 const editRoom = (space = activeSpace()) => ({...(space ? focusedRoomGeometry(space) : referenceRoom()),
-  curatedItems:roomEdits(space).curatedItems ?? [],
   baseStyle:roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式'});
 const spaceIndexOf = space => space ? draft.spaces.indexOf(space) : null;
 const spaceAt = index => index == null ? null : draft.spaces?.[index] ?? null;
@@ -1525,6 +1527,8 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
       selectItem(cmd.target, cmd.op === 'swap' ? Boolean(cmd.variant) : options.findIndex(option => option.id === cmd.material) === 1);
       draft.layoutVersion--;
       edits.removed = edits.removed.filter(key => key !== cmd.target);
+      // Picking an illustrative colourway replaces the catalogue product on this piece.
+      if (cmd.op === 'swap') edits.curatedItems = (edits.curatedItems ?? []).filter(row => row.slotId !== cmd.target);
       return;
     }
     if (cmd.op === 'reset' && cmd.scope !== 'positions' && livingTarget(space)) {
@@ -1674,7 +1678,9 @@ function arrangementStage(selected = draft.editItem) {
     piece.addEventListener('pointermove', event => {
       if (multiTouch || endedMultiTouch) { origin = null; piece.removeAttribute('style'); return; }
       if (!origin) return;
-      piece.style.translate = (event.clientX - origin.clientX) + 'px ' + (event.clientY - origin.clientY) + 'px';
+      // The preview moves in the plan's own units: at any zoom one screen pixel is not one viewBox unit.
+      const current = point(event);
+      piece.style.translate = (current.x - origin.point.x) + 'px ' + (current.y - origin.point.y) + 'px';
     });
     piece.addEventListener('pointercancel', () => { origin = null; piece.removeAttribute('style'); });
     piece.addEventListener('pointerup', event => {
@@ -3143,6 +3149,13 @@ function editedRows(space, room, edits, range) {
   for (const [key, index] of Object.entries(edits.variants)) {
     const variant = pieces[key]?.variants?.[index];
     if (variant) list.push({name:name(key), detail:'換成' + variant.name, cost:variant.delta ? '＋' + range(variant.delta) + '・示意' : '同價', undo:write(next => { delete next.variants[key]; })});
+  }
+  for (const item of edits.curatedItems ?? []) {
+    if (edits.removed.includes(item.slotId)) continue;
+    const size = item.dimensionsMm;
+    list.push({name:name(item.slotId), detail:'換成實體商品 ' + item.name + '・' + size.width + ' × ' + size.depth + ' × ' + size.height + ' mm',
+      cost:'NT$ ' + item.unitPriceTwd.toLocaleString('zh-TW'),
+      undo:write(next => { next.curatedItems = (next.curatedItems ?? []).filter(row => row.slotId !== item.slotId); })});
   }
   if (edits.style?.name) list.push({name:'風格', detail:'套用' + edits.style.name + (edits.style.look ? '・' + edits.style.look : ''), cost:'依材質重算・示意',
     undo:write(next => { next.style = null; })});

@@ -58,7 +58,7 @@ export function roomSize(cond, ping) {
  * 餐廳／書房／廚房／衛浴 put their own pieces in `fixtures` (axis-aligned boxes: t = dtable, dchair, desk, counter, upper, fridge, vanity, toilet, shower),
  * name the main piece as `anchor`, and may set noCabinet / noCurtain; rug is null where a rug makes no sense.
  */
-function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, proposalDesk, removed = [], positions = {}, edits = null, curatedItems = [] }) {
+function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, proposalDesk, removed = [], positions = {}, edits = null, curatedItems = edits?.curatedItems ?? [] }) {
   const L = -w / 2, R = w / 2, B = -d / 2, F = d / 2;
   const st = layoutEdits(edits, removed, positions);
   const gone = (key) => st.removed.has(key);

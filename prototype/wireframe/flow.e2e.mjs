@@ -1311,6 +1311,45 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('符合畫面').click();
     await button('放大平面').click();
     assert.equal(await planZoom.textContent(), '125%');
+    // While it is dragged in a zoomed plan the piece stays under the pointer: 24 px of pointer travel is 24 px on screen.
+    let planScale = await piece.evaluate(node => node.ownerSVGElement.getScreenCTM().a);
+    if (Math.abs(planScale - 1) < .05) {
+      await button('放大平面').click();
+      planScale = await piece.evaluate(node => node.ownerSVGElement.getScreenCTM().a);
+    }
+    assert.ok(Math.abs(planScale - 1) >= .05, 'the drag preview check needs a plan scale other than 1 (got ' + planScale + ')');
+    await piece.scrollIntoViewIfNeeded();
+    {
+      const rect = await piece.boundingBox(), frame = await main.locator('.plan-viewport').boundingBox();
+      const x = (Math.max(rect.x, frame.x) + Math.min(rect.x + rect.width, frame.x + frame.width)) / 2;
+      const y = (Math.max(rect.y, frame.y) + Math.min(rect.y + rect.height, frame.y + frame.height)) / 2;
+      const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      if (touch) {
+        await touch.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{x,y}]});
+        await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x,y:y + 12}]});
+        await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x,y:y + 24}]});
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y + 24, {steps:4});
+      }
+      await frames();
+      const during = await piece.boundingBox();
+      // Back to the start before letting go, so this check does not move the sofa.
+      if (touch) {
+        await touch.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x,y}]});
+        await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+        await page.waitForTimeout(40);
+      } else {
+        await page.mouse.move(x, y, {steps:2});
+        await page.mouse.up();
+      }
+      assert.ok(Math.abs(during.y - rect.y - 24) <= 1.5 && Math.abs(during.x - rect.x) <= 1.5,
+        'at plan scale ' + planScale.toFixed(2) + ' the dragged sofa moved ' + (during.y - rect.y).toFixed(1) + ' px for 24 px of pointer travel');
+    }
+    await button('符合畫面').click();
+    await button('放大平面').click();
+    assert.equal(await planZoom.textContent(), '125%');
     const original = Number(await piece.getAttribute('data-z'));
     await piece.scrollIntoViewIfNeeded();
     const rect = await piece.boundingBox(), frame = await main.locator('.plan-viewport').boundingBox();
@@ -2358,6 +2397,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看方案').click();
     await button('試玩進階').click();
     await link('開始編輯').click();
+    // What the drawings and the feng shui plan show before the sofa becomes a catalogue product.
+    const projectId = new URL(page.url()).hash.split('project=')[1];
+    const sheet = main.locator('.cad-stage img').first(), fengPlan = main.locator('.scoped-review-plan .project-plan-preview img');
+    await page.goto(base + '#drawings?project=' + projectId);
+    const sheetBefore = await sheet.getAttribute('src');
+    await page.goto(base + '#feng?project=' + projectId);
+    const fengBefore = await fengPlan.getAttribute('src');
+    await page.goto(base + '#edit?project=' + projectId);
     await panelTab('選中');
     await editing().selectOption({label:'沙發'});
     const roomView = main.getByRole('group',{name:'編輯畫面'});
@@ -2404,6 +2451,28 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await planZoom.textContent(),'125%','switching views must preserve the plan zoom');
     await roomView.getByRole('button',{name:'3D',exact:true}).click();
     assert.equal(await zoom3d.textContent(),preserved3dZoom,'switching views must preserve the 3D zoom');
+    // The chosen product is the room's sofa on every page, not only in the editor. Leave 3D only after it has loaded:
+    // three.js logs an error for every texture that is still loading when its scene is torn down.
+    await page.waitForFunction(() => document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    await roomView.getByRole('button',{name:'平面',exact:true}).click();
+    await main.locator('.edited-rows').getByText('換成實體商品 ' + realName, {exact:false}).waitFor();
+    await page.goto(base + '#drawings?project=' + projectId);
+    const sheetAfter = await sheet.getAttribute('src');
+    assert.notEqual(sheetAfter, sheetBefore, 'the drawings must show the catalogue sofa, not the default one');
+    await page.goto(base + '#feng?project=' + projectId);
+    const fengAfter = await fengPlan.getAttribute('src');
+    assert.notEqual(fengAfter, fengBefore, 'the feng shui plan must show the catalogue sofa, not the default one');
+    await link('回編輯').click();
+    assert.equal(await main.locator('.arrangement-stage [data-piece="sofa"]').getAttribute('data-product'), productId,
+      'the product must still be the sofa after visiting the drawings and feng shui');
+    // An illustrative variant replaces the product: the pages go back to one source for this piece.
+    await pickPiece('沙發');
+    await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card[aria-pressed="false"]').first().click();
+    assert.equal(await main.locator('.arrangement-stage [data-piece="sofa"]').getAttribute('data-product'), '',
+      'an illustrative variant must replace the catalogue product');
+    assert.equal(await main.locator('.edited-rows').getByText('換成實體商品', {exact:false}).count(), 0);
+    await page.goto(base + '#drawings?project=' + projectId);
+    assert.notEqual(await sheet.getAttribute('src'), sheetAfter, 'the drawings must drop the replaced catalogue sofa');
   });
 
   await step('沒有程式錯誤', async () => {
