@@ -76,7 +76,7 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
   }
   const main = await tx.get('projects', target);
   // A design change is activity. A project is claimed once this device signed in; it then never expires.
-  const claimed = Boolean(main?.claimed || op.draft?.signedIn === true || await tx.get('meta', SIGNED_IN));
+  const claimed = Boolean(main?.claimed || await tx.get('meta', SIGNED_IN));
   const fields = { name: op.name, number: op.number ?? 0, page: op.page ?? 'project', draft: op.draft, at: op.at ?? 0,
     activeAt: Math.max(main?.activeAt ?? 0, op.at ?? 0), ...(claimed ? { claimed: true } : {}) };
   let result;
@@ -142,12 +142,10 @@ export async function importSource(tx, source, now = 0) {
     }
     if (sameWork) return { projectId: seen.projectId, repeated: true };
     // The user asks for this file again and the work it became is gone, or its id now holds another work.
-    const projectId = target || seen.projectId == null ? sourceCopyId(source, hash) : seen.projectId;
-    const taken = await tx.get('projects', projectId);
-    if (taken && taken.gen !== seen.gen && projectId === sourceCopyId(source, hash) && sameDesign(taken, source)) {
-      await tx.put('imports', { key, projectId, gen: taken.gen });
-      return { projectId, repeated: true };
-    }
+    // It goes back to the id it had when that id is free; otherwise to the first free id of its own. An id that
+    // holds any other work is never written over.
+    let projectId = seen.projectId ?? sourceCopyId(source, hash);
+    for (let n = 0; await tx.get('projects', projectId); n++) projectId = sourceCopyId(source, hash) + (n ? '-' + (n + 1) : '');
     if (projectId === source.id) await asMain(); else await asCopy(projectId);
     await tx.put('imports', { key, projectId, gen });
     return { projectId, restored: true };
@@ -216,6 +214,10 @@ export async function expireProjects(tx, now) {
   return gone;
 }
 export const sourceCopyId = (source, hash = textHash(design(source))) => source.id.split('~')[0] + '~s' + hash;
+
+/** A dated snapshot nobody signed in for whose seven days are over: not to be listed or opened, wherever it is read. */
+export const sourceExpired = (source, now) => source.draft?.signedIn !== true && Number.isFinite(source.activeAt)
+  && source.activeAt > 0 && source.activeAt <= now && now - source.activeAt >= KEEP_MS;
 
 /** Snapshots held by the older stores, newest format first. Reads only. */
 export function readSources(local) {
@@ -387,11 +389,31 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     async importedAs(waitingId) {
       const key = importKeyOf(waitingId);
       if (!key) return null;
-      try { return (await backend.tx('readonly', (tx) => tx.get('imports', key)))?.projectId ?? null; } catch { return null; }
+      try {
+        return await backend.tx('readonly', async (tx) => {
+          const record = await tx.get('imports', key);
+          const project = record?.projectId ? await tx.get('projects', record.projectId) : null;
+          // The id may hold another work by now (the imported one expired and the id was used again).
+          return project && project.gen === record.gen ? record.projectId : null;
+        });
+      } catch { return null; }
     },
-    /** Where an operation ended up ({projectId, rev}), or null when it is not committed. */
-    async resultOf(opId) {
-      try { return (await backend.tx('readonly', (tx) => tx.get('ops', opId))) ?? null; } catch { return null; }
+    /**
+     * Where an operation ended up ({projectId, rev}), or null when it is not committed. Addresses written by an
+     * earlier build carry only the first characters of the id: such a prefix resolves when exactly one committed
+     * operation of that project starts with it and the project it became still exists.
+     */
+    async resultOf(opId, projectId = null) {
+      try {
+        return await backend.tx('readonly', async (tx) => {
+          const exact = await tx.get('ops', opId);
+          if (exact) return exact;
+          if (!projectId || opId.length < 8) return null;
+          const matches = (await tx.all('ops')).filter((op) => op.opId.startsWith(opId)
+            && (op.projectId === projectId || op.projectId.startsWith(projectId + '~')));
+          return matches.length === 1 && await tx.get('projects', matches[0].projectId) ? matches[0] : null;
+        });
+      } catch { return null; }
     },
     /** Every committed project, or null when the transaction store cannot be read. */
     async readAll() {

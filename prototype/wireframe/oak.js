@@ -27,7 +27,7 @@ import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, prefere
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
-import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, sourceCopyId, withOpened, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX,
+import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, sourceCopyId, sourceExpired, withOpened, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX,
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
@@ -582,7 +582,8 @@ function redrawFromOthers() {
 /** Import what the stores of earlier versions hold. What cannot be imported yet still opens straight from its source. */
 async function importOlder(sources = readSources(localStorage)) {
   const results = await draftStore.importSources(sources);
-  const failed = results.filter(entry => entry.failed).map(entry => entry.source);
+  // Not imported, and still worth waiting for: a dated draft whose seven days are over is neither listed nor counted.
+  const failed = results.filter(entry => entry.failed && !sourceExpired(entry.source, Date.now())).map(entry => entry.source);
   importWaiting = [...importWaiting.filter(old => !sources.some(source => source.id === old.id && source.kind === old.kind)), ...failed];
   // Imported now: what this tab showed straight from the source gives way to the stored project (read next).
   const stillWaiting = new Set(importWaiting.map(source => sourceCopyId(source)));
@@ -610,10 +611,11 @@ async function importOlder(sources = readSources(localStorage)) {
 async function resolveWaitingAddress() {
   const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
   if (!id || projects.has(id)) return;
-  const opId = /~w([0-9a-z]{16,})$/i.exec(id)?.[1];
+  const waiting = /^(.*)~w([0-9a-z]{8,})$/i.exec(id);   // eight characters in addresses of an earlier build
+  const opId = waiting?.[2];
   // A version from a pending record -> where its operation was committed. A snapshot of an older source -> the
   // project it was imported as. The plain id of a project that only exists as waiting snapshots -> the first of them.
-  const target = opId ? (await draftStore.resultOf(opId))?.projectId
+  const target = opId ? (await draftStore.resultOf(opId, waiting[1]))?.projectId
     : await draftStore.importedAs(id) ?? [...projects.values()].find(project => project.fromSource?.split('~s')[0] === id)?.id;
   if (!target || !projects.has(target)) return;
   try { const place = sessionStorage.getItem(VIEW_SESSION + id); if (place) sessionStorage.setItem(VIEW_SESSION + target, place); } catch { /* the view is a convenience */ }
@@ -623,9 +625,9 @@ async function resolveWaitingAddress() {
 async function catchUp(redraw = true) {
   const shown = projects.get(projectId), address = location.hash;
   await draftStore.retry();
-  await draftStore.replay();   // a change that waits in a pending record counts before anything expires
+  await draftStore.replay();   // a change that waits in a pending record counts before anything expires,
+  await importOlder();         // and so does a later opening an older build recorded for the same work
   await draftStore.expire();
-  await importOlder();
   const changed = await refreshFromStore(false);
   await resolveWaitingAddress();
   if (!redraw) return;
@@ -649,6 +651,7 @@ function openedHome(id = projectId) {
 }
 /** The user signed in (存下來／升級／交給團隊): every home on this device is theirs and no longer expires. */
 /** Resolves to true once the claim is committed for the whole device, false when it could not be stored (try again). */
+let claimFailed = false;   // a sign-in whose claim could not be stored yet: shown with a retry
 function claimHomes() {
   let committed = false;
   // Changes that wait in a pending record count as activity before the sign-in decides what is still valid.
@@ -657,7 +660,8 @@ function claimHomes() {
     await draftStore.retry();
     await draftStore.replay();
     committed = (await draftStore.claim()) !== null;
-    if (!committed) return;
+    claimFailed = !committed;
+    if (!committed) { claimAsked.clear(); showStorageNotice(); return; }   // not stored: asked again on the next visit or by the retry
     announce();
     await refreshFromStore(true);
   }).then(() => committed);
@@ -712,6 +716,11 @@ function showStorageNotice() {
       el('p', {}, '有 ' + importWaiting.length + ' 份舊版草稿還沒匯入（儲存空間不足或暫時不能儲存）。草稿都還在，可以照常打開，也可以先下載；清出空間後再匯入一次。'),
       actions(retry('再匯入一次'), ...[...projects.values()].filter(project => project.fromSource)
         .map(project => button('下載「' + project.name + '」草稿檔', () => downloadDraft(project), null, 'pill-btn')))));
+  }
+  if (claimFailed) {
+    notes.push(el('div', {class:'storage-notice claim-failed', role:'alert'},
+      el('p', {}, '已登入，但還沒能把這台裝置的作品存進「我的家」（暫時存不進去）。沒存好之前，沒有動過的作品仍會在七天後移除。'),
+      actions(button('再存一次', () => { claimHomes().then(() => showStorageNotice()); }, null, 'pill-btn'))));
   }
   if (splitNote) notes.push(el('div', {class:'storage-notice split-note', role:'status'}, el('p', {}, splitNote)));
   if (lastPage === 'homes') {
@@ -1036,7 +1045,10 @@ function focusedRoomCosts(space, size = focusedRoomGeometry(space), look = roomL
 function quotedRoomCosts(space, size = focusedRoomGeometry(space), look = roomLook(draft, space)) {
   const excluded = draft.excludedQuoteKeys;
   const items = focusedRoomCosts(space, size, look);
-  return excluded?.size ? items.filter(item => !excluded.has(JSON.stringify([space.name, item.key]))) : items;
+  if (!excluded?.size) return items;
+  const kept = items.filter(item => !excluded.has(JSON.stringify([space.name, item.key])));
+  // Every item unticked is a quote of zero on every page, not a room whose items are still to be added.
+  return kept.length || !items.length ? kept : [{key:'none', name:'未選任何工項', basis:'報價明細裡全部取消', values:[0, 0]}];
 }
 function projectCostItems() {
   if (!draft.spaces) return homeCosts().wholeHome;
@@ -5344,21 +5356,28 @@ function focusedResultPage() {
     state.signedIn = true;
     saveProjects();
     saveStatus.textContent = '正在存到「我的家」…';
+    loginNote.hidden = false;
+    loginNote.textContent = '正在存到「我的家」…';
     const stored = await claimHomes();
     if (!stored) {
-      saveStatus.textContent = '現在存不進這台裝置，還沒有存到「我的家」。請再按一次。';
+      saveStatus.textContent = loginNote.textContent = '現在存不進這台裝置，還沒有存到「我的家」。請再按一次。';
+      loginNote.setAttribute('role', 'alert');
+      if (!login.open) login.showModal();   // the failure is said where the person is looking
       return;
     }
+    loginNote.hidden = true;
     state.resultSaved = true;
     saveProjects();
     saveStatus.textContent = '已存到「我的家」';
     save.textContent = '已存下來';
     if (login.open) login.close();
   };
+  const loginNote = el('p', {class:'result-save-note', hidden:''});
   const login = el('dialog', {class:'result-save-dialog','aria-labelledby':'result-save-title'},
     el('h2', {id:'result-save-title'}, '存下來'),
     el('p', {}, '登入後，這個設計會放在「我的家」，生成好也能用 LINE 通知你'),
     el('small', {}, '示意登入'),
+    loginNote,
     button('用 LINE 繼續', saveDesign, null, 'button primary'),
     button('用 Google 繼續', saveDesign, null, 'button secondary'),
     button('之後再說', () => login.close(), null, 'button secondary'));
