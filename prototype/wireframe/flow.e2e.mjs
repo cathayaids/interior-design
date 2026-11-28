@@ -969,37 +969,39 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('加值 家具與材質', async () => {
     await link(/^家具與材質/).click();
     // D1: the header of every add-on page, then the product card. The title says these are samples.
-    assert.doesNotMatch(await main.locator('[data-panel="materials"]').innerText(), /真的買得到/);
     await title('單椅的規格示例');
+    assert.doesNotMatch(await main.locator('[data-panel="materials"]').innerText(), /真的買得到/);
     assert.equal(await main.locator('.addon-bar .back-link').textContent(), '‹ 回你的家');
     assert.equal(await main.locator('.addon-bar .pill').textContent(), '加值');
     assert.equal(await main.locator('[data-panel="materials"] .eyebrow').count(), 0);
     await main.getByText('點任何家具或材質，看它是哪一款', {exact:false}).waitFor();
     await snap('page-materials');
-    // Nothing is picked from the catalogue for this chair, so every field the catalogue would fill shows its placeholder.
-    const card = main.locator('.product-spotlight .spot-meta');
-    assert.match(await card.locator('b').textContent(), /^\[品牌・型號\] /);
-    assert.deepEqual(await card.locator('small').allTextContents(), ['寬 68 × 深 72 × 高 76 公分・柚木＋絨布', '交期 [天數]・庫存 [狀態]']);
-    assert.equal(await card.locator('.spot-price').textContent(), 'NT$ [價格]');
+    // The chair in the room is the illustrative one: no product stands in for it, so there is no product picture (and no
+    // room photo in its place) and the catalogue's fields are placeholders.
+    const card = main.locator('.product-spotlight');
+    const meta = card.locator('.spot-meta');
+    assert.equal(await card.locator('img').count(), 0, '示意款沒有商品圖，也不用房間照片代替');
+    assert.equal(await card.locator('.no-product-picture').textContent(), '示意款・沒有商品圖');
+    assert.match(await meta.locator('b').textContent(), /^\[品牌・型號\] /);
+    assert.deepEqual(await meta.locator('small').allTextContents(), ['寬 68 × 深 72 × 高 76 公分・柚木＋絨布', '交期 [天數]・庫存 [狀態]']);
+    assert.equal(await meta.locator('.spot-price').textContent(), 'NT$ [價格]');
     assert.equal(await main.locator('.sample-note').textContent(), '樣品資料，不是可購買的商品。報價是示意。');
     assert.match(await main.locator('.stage-quote').innerText(), /示意/, '圖上的報價標成示意');
-    const tiers = main.getByRole('group', {name:'換一款'});
-    assert.deepEqual(await tiers.getByRole('button').evaluateAll(nodes => nodes.map(node => [...node.querySelectorAll('b, small')].map(part => part.textContent).join(' '))),
-      ['省一點 −[ ] 萬', '現在這款 —', '好一點 +[ ] 萬']);
     assert.deepEqual(await main.locator('.spec-row').evaluateAll(rows => rows.map(row => row.lastChild.textContent)), ['[型號]', '[板材]', '[板材]', '[型號]']);
-    assert.doesNotMatch(await main.locator('[data-panel="materials"]').innerText(), /示意價格|現貨|2–3 週/, '商品卡不放編出來的交期、庫存或價格');
-    // 省一點 lowers the quote on the picture, 好一點 raises it.
-    const quote = async () => (await main.locator('.stage-quote').innerText()).match(/\d+/g).map(Number);
-    const chair = await card.locator('b').textContent();
-    const baselineQuote = await quote();
-    await button(/^省一點/).click();
-    const saved = await quote();
-    assert.ok(saved.every((value, index) => value < baselineQuote[index]), '換成省一點後報價要變少：' + baselineQuote + ' → ' + saved);
-    await button(/^好一點/).click();
-    assert.ok((await quote()).every((value, index) => value > baselineQuote[index]));
-    assert.equal(await card.locator('b').textContent(), chair, '切換預算不得更換單椅顏色');
-    await button(/^現在這款/).click();
-    assert.deepEqual(await quote(), baselineQuote);
+    // 換一款 offers trial products that fit this room: each with the picture of its own model, its name, material, size and price.
+    const options = main.getByRole('group', {name:'換一款'});
+    const cheaper = options.getByRole('button', {name:/^省一點：換成/}), better = options.getByRole('button', {name:/^好一點：換成/});
+    await cheaper.waitFor({timeout:15000});
+    const amounts = text => text.match(/\d+(?:\.\d+)?/g).map(Number);
+    const baselineQuote = amounts(await main.locator('.stage-quote strong').textContent());
+    const offered = async option => ({picture:await option.locator('img').getAttribute('src'), lines:await option.locator('b, small').allTextContents()});
+    const first = await offered(cheaper);
+    assert.match(first.picture, /^\.\/imagery\/catalog\/mock-chair-0[1-8]\.webp$/, '商品圖來自該商品的模型');
+    assert.equal(first.lines[0], '省一點');
+    assert.match(first.lines[2], /^\d+ × \d+ × \d+ mm$/);
+    assert.match(first.lines[3], /^NT\$ [\d,]+$/);
+    assert.equal(await options.getByRole('button', {pressed:true}).getAttribute('aria-label'), '現在這款：磚紅休閒椅');
+    // Putting one in is checked on a home of the user's own, in the step 「D1 換款連動…」: this sample home is used by the steps below.
     assert.equal(await link('換好了，更新報價').count(), 1);
     await link('‹ 回你的家').click();
     await title('你家・客廳');
@@ -2292,6 +2294,101 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await drawPlan();
     await link('看 3D').click();
     await title('客廳・霧灰', 12000);
+  });
+
+  await step('D1 換款連動：成品、編輯、報價、重開都是同一件試用商品', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await say('想設計客廳，白色與木頭');
+    await toSizes();
+    await drawPlan();
+    await title('客廳的平面配置');
+    const id = projectOf(page);
+    await page.goto(base + '#materials?project=' + id);
+    await title('單椅的規格示例');
+    const card = main.locator('.product-spotlight'), meta = card.locator('.spot-meta');
+    const options = main.getByRole('group', {name:'換一款'});
+    const cheaper = options.getByRole('button', {name:/^省一點：換成/}), better = options.getByRole('button', {name:/^好一點：換成/});
+    await cheaper.waitFor({timeout:15000});
+    const amounts = text => text.match(/\d+(?:\.\d+)?/g).map(Number);
+    const baselineQuote = amounts(await main.locator('.stage-quote strong').textContent());
+    const offered = async option => ({picture:await option.locator('img').getAttribute('src'), lines:await option.locator('b, small').allTextContents()});
+    const first = await offered(cheaper);
+    const productId = first.picture.match(/mock-chair-0\d/)[0], [productName, productVariant] = first.lines[1].split('・'), productPrice = first.lines[3];
+    await cheaper.click();
+    // The room now has that product: the card, the picture, the price and the quote are the product's.
+    await main.locator('.materials-note').getByText('已換成' + productName, {exact:false}).waitFor();
+    assert.equal(await card.locator('img').getAttribute('src'), './imagery/catalog/' + productId + '.webp');
+    assert.equal(await meta.locator('b').textContent(), '[品牌]・' + productVariant + ' ' + productName);
+    assert.match(await meta.locator('small').first().textContent(), /^寬 [\d.]+ × 深 [\d.]+ × 高 [\d.]+ 公分$/);
+    assert.equal(await meta.locator('small').nth(1).textContent(), '交期 [天數]・庫存 [狀態]');
+    assert.equal(await meta.locator('.spot-price').textContent(), productPrice);
+    assert.equal(await main.locator('.sample-note').textContent(), '試用商品與示意價格，不是可購買的商品。報價也是示意。');
+    assert.equal(await options.getByRole('button', {pressed:true}).getAttribute('aria-label'), '現在這款：' + productName);
+    const quote = async () => amounts(await main.locator('.materials-quote strong').textContent());
+    const savedQuote = await quote();
+    assert.ok(savedQuote.every((value, index) => value < baselineQuote[index]), '換成省一點後報價要變少：' + baselineQuote + ' → ' + savedQuote);
+    assert.equal(await viewMode('等角').getAttribute('aria-pressed'), 'true', '換了之後看的是房間本身，不是風格參考照');
+    // Nothing cheaper fits now; the next one up is offered with the difference to the current product.
+    assert.equal(await options.getByRole('button', {name:/^省一點/}).isDisabled(), true);
+    const next = await offered(better);
+    assert.match(next.lines[3], /^NT\$ [\d,]+（\+[\d,]+）$/);
+    await better.click();
+    await main.locator('.materials-note').getByText('已換成' + next.lines[1].split('・')[0], {exact:false}).waitFor();
+    assert.ok((await quote()).every((value, index) => value > savedQuote[index]), '換成好一點後報價變多');
+    assert.equal(await options.getByRole('button', {name:/^省一點：換成/}).count(), 1, '換貴一點之後，可以再換回省的');
+    assert.doesNotMatch(await main.locator('[data-panel="materials"]').innerText(), /示意價格$|現貨|2–3 週/m, '商品卡不放編出來的交期或庫存');
+    // The pieces can be picked in the panel when the picture is not the reference photo.
+    await main.getByRole('group', {name:'選擇客廳家具'}).getByRole('button', {name:'沙發', exact:true}).click();
+    await title('沙發的規格示例');
+    await options.getByRole('button', {name:/^省一點：換成/}).waitFor({timeout:15000});
+    assert.match(await options.getByRole('button', {name:/^省一點：換成/}).locator('img').getAttribute('src'), /mock-sofa-0[1-8]\.webp$/);
+    await main.getByRole('group', {name:'選擇客廳家具'}).getByRole('button', {name:'單椅', exact:true}).click();
+    await title('單椅的規格示例');
+    const chair = async () => (await stored(page, id)).draft.edits.curatedItems.filter(row => row.slotId === 'chair').map(row => [row.productId, row.name, row.unitPriceTwd]);
+    const chosen = await offered(options.getByRole('button', {pressed:true}));
+    const chosenId = chosen.picture.match(/mock-chair-0\d/)[0], chosenName = chosen.lines[1].split('・')[0], chosenPrice = Number(chosen.lines[3].replace(/\D/g, ''));
+    assert.deepEqual(await chair(), [[chosenId, chosenName, chosenPrice]], '房間存的是這一件商品');
+    const d1Quote = await main.locator('.materials-quote strong').textContent();
+    await snap('d1-product-chosen');
+    // Reloaded, and opened straight from its address: the same product, picture, price and quote.
+    await page.reload();
+    await title('單椅的規格示例');
+    assert.equal(await card.locator('img').getAttribute('src'), './imagery/catalog/' + chosenId + '.webp');
+    assert.ok((await meta.locator('b').textContent()).endsWith(' ' + chosenName));
+    assert.equal(await meta.locator('.spot-price').textContent(), chosen.lines[3]);
+    assert.equal(await main.locator('.materials-quote strong').textContent(), d1Quote);
+    await options.getByRole('button', {name:/^好一點：換成|^省一點：換成/}).first().waitFor({timeout:15000});
+    // The result page: the same quote, and its plan draws the product's size.
+    await link('換好了，更新報價').click();
+    await title('客廳・靜謐橡木', 12000);
+    await main.locator('.focus-scene-stage[data-ready] canvas').waitFor({timeout:30000});
+    const resultText = (await main.innerText()).replace(/\s+/g, ' ');
+    assert.ok(resultText.includes(d1Quote), '成品頁的報價和 D1 相同：' + d1Quote);
+    await page.waitForLoadState('networkidle');
+    await snap('d1-product-result');
+    // The editor: the same product is the chosen one under 換一件, the 3D view holds its model, and the quote is the same.
+    await link('解鎖完整設計').first().click();
+    await link('看方案').click();
+    await button('試玩進階').click();
+    await link('開始編輯').click();
+    await page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    await pickPiece('單椅');
+    const trial = main.getByRole('group', {name:'試用商品'});
+    await trial.waitFor({timeout:15000});
+    assert.equal((await trial.getByRole('button', {pressed:true}).locator('strong').allTextContents()).join(), chosenName, '編輯頁選中的是同一件');
+    const in3d = await page.evaluate(() => window.roomEditor3D?.catalog?.().filter(item => item.slotId === 'chair').map(item => [item.productId, item.unitPriceTwd]) ?? null);
+    if (in3d) assert.deepEqual(in3d, [[chosenId, chosenPrice]], '3D 裡的單椅是同一件商品與價格');
+    assert.equal(await main.locator('.quote-fold .stage-quote strong').textContent(), d1Quote, '編輯頁的報價相同');
+    await main.locator('.edited-rows').getByText(chosenName, {exact:false}).first().waitFor();
+    // Reopened: still the same.
+    await page.reload();
+    await page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
+    assert.deepEqual(await chair(), [[chosenId, chosenName, chosenPrice]], '重開後還是同一件');
+    assert.equal(await main.locator('.quote-fold .stage-quote strong').textContent(), d1Quote);
+    // Back on D1 the editor's choice is what the card shows.
+    await page.goto(base + '#materials?project=' + id);
+    await title('單椅的規格示例');
+    assert.equal(await card.locator('img').getAttribute('src'), './imagery/catalog/' + chosenId + '.webp');
   });
 
   await step('S3 補驗：全不填、部分填、輸錯再修、全填都分得出來源，平面可以回去改尺寸', async () => {
