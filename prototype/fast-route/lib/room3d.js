@@ -1717,6 +1717,15 @@ function locateOnScreen(target) {
     selected: () => editor?.selected() ?? null,
     preview: (commands, next) => editor?.preview(commands, next) ?? { shown: [], skipped: commands ?? [] },
     locate: (target) => locateOnScreen(target),
+    /** Read-only: the floor outline of a piece's meshes as they stand in the scene, in metres (null when not shown). */
+    bounds(key) {
+      const pivot = room?.pieces?.get(key);
+      if (!pivot?.visible) return null;
+      const box = new T.Box3();
+      pivot.updateWorldMatrix(true, true);
+      pivot.traverse((o) => { if (o.isMesh) box.expandByObject(o); });
+      return box.isEmpty() ? null : { minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z, height: box.max.y };
+    },
     /** Where resize grip `i` of the selected piece is on screen ({x, y, axis, sign}), or null when there is none. */
     locateGrip(i = 0) { const g = editor?.gripPoint(i); const at = g && locateOnScreen(g); return at ? { ...at, axis: g.axis, sign: g.sign } : null; },
     /** The room spot on the floor under a screen point (client pixels): {x, z}, or null outside the room. For drops from the page. */

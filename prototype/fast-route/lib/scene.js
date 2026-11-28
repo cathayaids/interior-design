@@ -616,8 +616,8 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     const root = group(item.x, 0, item.z);
     const model = A?.models?.[item.productId];
     const dimensions = item.dimensionsMm;
-    const sideways = Math.abs(item.rotationDegrees % 180) === 90;
-    const localWidth = sideways ? item.sz : item.sx, localDepth = sideways ? item.sx : item.sz;
+    // LAYOUT already holds the piece before its turn (`unturned`): sx is the product's own width, sz its own depth.
+    const localWidth = item.sx, localDepth = item.sz;
     if (model && dimensions?.width > 0 && dimensions.height > 0 && dimensions.depth > 0) {
       const clone = model.clone(true);
       clone.scale.set(localWidth * 1000 / dimensions.width, item.height * 1000 / dimensions.height, localDepth * 1000 / dimensions.depth);
