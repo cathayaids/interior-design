@@ -42,14 +42,14 @@ main_head() { release_main_head "$OFFICIAL_REPO"; }
 head=$(main_head) || fail "cannot read refs/heads/main of $OFFICIAL_REPO"
 [ "$head" = "$sha" ] || fail "$sha is not main of the official repository (that is $head). Only the current main is released."
 git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$root" fetch --quiet "$OFFICIAL_REPO" refs/heads/main || fail "cannot fetch $sha"
-held=false
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/interior-design-release.XXXXXX")
 cleanup() {
-  if $held; then release_lock_release "$OFFICIAL_REPO" "$sha" "$root" || echo "release: could not give the release lock back; remove $RELEASE_LOCK_REF in the repository by hand" >&2; fi
+  release_on_exit    # gives the lock back, or keeps it when the production switch is not confirmed
   git -C "$root" worktree remove --force "$work" >/dev/null 2>&1 || rm -rf "$work"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+release_stop_on_signals    # INT, TERM and HUP end the release here; the EXIT trap still runs
 git -C "$root" worktree add --quiet --detach "$work" "$sha"
 cd "$work"
 [ "$(git rev-parse HEAD)" = "$sha" ] || fail "the clean checkout is not $sha"
@@ -92,18 +92,18 @@ served=$(curl -fsS "$url/release.json" 2>/dev/null | tr -d ' \n' || true)
 # Step 2: one releaser at a time, on any computer. The lock is a ref in the official repository; it is held from
 # here until production has been read back, so nobody else can switch production in between.
 release_lock_acquire "$OFFICIAL_REPO" "$sha" "$root" \
-  || fail "another release holds the lock ($RELEASE_LOCK_REF, releasing $(release_lock_holder "$OFFICIAL_REPO")); the production domain was not changed. If no release is running, delete that ref."
-held=true
+  || fail "another release holds the lock ($RELEASE_LOCK_REF, lock $(release_lock_holder "$OFFICIAL_REPO")); the production domain was not changed. If no release is running, check production and remove that ref."
 # main may have moved while this built. An older approval must not replace a newer main.
 head=$(main_head) || fail "cannot read main of the official repository; the production domain was not changed ($url stays unused)"
 [ "$head" = "$sha" ] || fail "main moved to $head while building; the production domain was not changed. Release the new main instead."
 
 # Step 3: move the production domain to this deployment, then ask production which commit it serves.
+RELEASE_SWITCHING=1     # from here the lock is only given back after production was read back
 vercel promote "$url" --yes
 tries=0
 while :; do
   served=$(curl -fsS "${PRODUCTION_URL}release.json?t=$(date +%s)" 2>/dev/null | tr -d ' \n' || true)
-  [ "$served" = "{\"sha\":\"$sha\"}" ] && break
+  if [ "$served" = "{\"sha\":\"$sha\"}" ]; then RELEASE_CONFIRMED=1; break; fi
   tries=$((tries + 1))
   [ "$tries" -lt 12 ] || fail "production does not report $sha (it reports: ${served:-nothing}). Another release may have replaced it, or the promotion did not finish; check the project in Vercel."
   sleep 5

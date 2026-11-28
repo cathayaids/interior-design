@@ -1,14 +1,11 @@
 #!/bin/sh
-# No credentials, no Vercel: two releasers against a throwaway repository.
+# No credentials, no Vercel: releasers on separate clones of a throwaway repository.
 #   sh scripts/release-lock.test.sh
-# Shows that an older release cannot put itself over a newer one:
-#   A takes the lock for main = c1 and pauses. main moves to c2. B wants to release c2 and cannot switch production
-#   while A holds the lock. A resumes, sees that main moved, switches nothing and gives the lock back. B releases c2.
-#   A second A that still wants c1 is refused. "Production" (a file) only ever moves forward.
 set -eu
-. "$(dirname "$0")/release-lock.sh"
+lib="$(cd "$(dirname "$0")" && pwd)/release-lock.sh"
+. "$lib"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/release-lock-test.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT INT TERM
+trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $1" >&2; exit 1; }
 ok() { echo "ok - $1"; }
 
@@ -22,43 +19,103 @@ commit() { echo "$2" > "$tmp/$1/version"; git -C "$tmp/$1" add version; git -C "
 c1=$(commit A one)
 git -C "$tmp/B" pull --quiet origin main
 production="$tmp/production"; : > "$production"
-# The last steps of a release, exactly in the script's order: lock, ask for main again, switch, read back, unlock.
-finish() {   # finish <who> <sha>
-  release_lock_acquire "$official" "$2" "$tmp/$1" || { echo "locked"; return 0; }
-  if [ "$(release_main_head "$official")" != "$2" ]; then release_lock_release "$official" "$2" "$tmp/$1"; echo "main-moved"; return 0; fi
-  echo "$2" > "$production"
-  [ "$(cat "$production")" = "$2" ] || { echo "readback-failed"; return 0; }
-  release_lock_release "$official" "$2" "$tmp/$1"; echo "released"
+
+# One releaser in its own process, with the script's traps and order: lock, ask for main again, switch, read back.
+#   releaser <who> <sha> <mode>    mode: go | pause-before-switch | pause-after-switch | unknown-switch
+# It writes what happened to $tmp/<who>.log and, when pausing, waits for $tmp/<who>.resume.
+releaser() {
+  sh -c '
+    set -eu
+    . "$1"; official=$2; dir=$3; sha=$4; mode=$5; log=$6; production=$7
+    echo $$ > "$log.pid"
+    trap release_on_exit EXIT
+    release_stop_on_signals
+    if ! release_lock_acquire "$official" "$sha" "$dir"; then echo locked >> "$log"; exit 3; fi
+    echo "holding $RELEASE_LOCK_ID" >> "$log"
+    if [ "$mode" = pause-before-switch ]; then while [ ! -e "$log.resume" ]; do sleep 0.1; done; fi
+    if [ "$(release_main_head "$official")" != "$sha" ]; then echo main-moved >> "$log"; exit 4; fi
+    RELEASE_SWITCHING=1
+    echo "$sha" > "$production"
+    if [ "$mode" = pause-after-switch ]; then while [ ! -e "$log.resume" ]; do sleep 0.1; done; fi
+    if [ "$mode" = unknown-switch ]; then echo unknown >> "$log"; exit 5; fi     # the read-back never confirmed
+    RELEASE_CONFIRMED=1
+    echo released >> "$log"
+  ' releaser "$lib" "$official" "$tmp/$1" "$2" "$3" "$tmp/$1.log" "$production" 2>>"$tmp/$1.err"
 }
+last() { tail -n 1 "$tmp/$1.log" 2>/dev/null || true; }
+wait_for() { n=0; until grep -q "$2" "$tmp/$1.log" 2>/dev/null; do n=$((n + 1)); [ "$n" -lt 100 ] || fail "$1 never reached: $2"; sleep 0.1; done; }
+reset() { rm -f "$tmp"/*.log "$tmp"/*.resume "$tmp"/*.err "$tmp"/*.pid; }
+# Send <signal> to releaser <who> once it logged <text>. The releaser itself runs in the foreground: a shell ignores
+# INT in the jobs it starts in the background, so a background releaser could not show what INT does.
+signal_when() { ( n=0; until grep -q "$3" "$tmp/$1.log" 2>/dev/null; do n=$((n + 1)); [ "$n" -lt 100 ] || exit 1; sleep 0.1; done; sleep 0.3; kill -"$2" "$(cat "$tmp/$1.log.pid")" ) & }
+unlocked() { [ -z "$(release_lock_holder "$official")" ]; }
 
-[ "$(release_main_head "$official")" = "$c1" ] || fail "main is not c1"
-release_lock_acquire "$official" "$c1" "$tmp/A" || fail "A could not take the free lock"
-ok "A holds the lock for c1 and pauses before switching production"
-[ "$(release_lock_holder "$official")" = "$c1" ] || fail "the lock does not name c1"
-
+# 1. An older release cannot put itself over a newer one.
+releaser A "$c1" pause-before-switch & pidA=$!
+wait_for A holding
 c2=$(commit B two)                                   # main moves while A is paused
-[ "$(release_main_head "$official")" = "$c2" ] || fail "main is not c2"
-[ "$(finish B "$c2")" = "locked" ] || fail "B switched production while A held the lock"
-[ ! -s "$production" ] || fail "production changed while A held the lock"
+releaser B "$c2" go && fail "B switched production while A held the lock"
+[ "$(last B)" = locked ] && [ ! -s "$production" ] || fail "B was not kept out"
 ok "B (newer main) cannot switch production while A holds the lock"
-
-# A resumes: it already holds the lock, so it continues with the check that follows the lock.
-if [ "$(release_main_head "$official")" != "$c1" ]; then release_lock_release "$official" "$c1" "$tmp/A" || fail "A could not give the lock back"; resumed="main-moved"; else echo "$c1" > "$production"; resumed="released"; fi
-[ "$resumed" = "main-moved" ] || fail "A switched production to the older commit"
-[ ! -s "$production" ] || fail "production holds the older commit"
-[ -z "$(release_lock_holder "$official")" ] || fail "the lock was not given back"
+: > "$tmp/A.log.resume"; wait "$pidA" && fail "A released the older commit"
+[ "$(last A)" = main-moved ] && [ ! -s "$production" ] && unlocked || fail "A did not stop cleanly: $(last A)"
 ok "A resumes, sees main moved, switches nothing and gives the lock back"
+releaser B "$c2" go || fail "B could not release the newer main"
+[ "$(cat "$production")" = "$c2" ] && unlocked || fail "B did not finish"
+releaser A "$c1" go && fail "an older release was accepted after the newer one"
+[ "$(cat "$production")" = "$c2" ] && unlocked || fail "the older commit replaced the newer one"
+ok "B releases c2; a late A that still wants c1 is refused; production stays on c2"
+reset
 
-[ "$(finish B "$c2")" = "released" ] || fail "B could not release the newer main"
-[ "$(cat "$production")" = "$c2" ] || fail "production is not c2"
-ok "B releases c2"
+# 2. Two releasers of the SAME commit: one holds the lock, and the other leaving does not free it.
+git -C "$tmp/A" pull --quiet origin main
+releaser A "$c2" pause-before-switch & pidA=$!
+wait_for A holding
+idA=$(release_lock_holder "$official")
+releaser B "$c2" go && fail "B entered with the same commit while A held the lock"
+[ "$(last B)" = locked ] || fail "B was not refused: $(last B)"
+[ "$(release_lock_holder "$official")" = "$idA" ] || fail "B leaving removed A's lock"
+ok "same commit: B is refused, and B leaving leaves A's lock in place"
+: > "$tmp/A.log.resume"; wait "$pidA" || fail "A could not finish"
+[ "$(last A)" = released ] && unlocked || fail "A did not release: $(last A)"
+release_lock_acquire "$official" "$c2" "$tmp/B" || fail "the free lock could not be taken"
+idB=$RELEASE_LOCK_ID
+[ "$idB" != "$idA" ] || fail "two acquisitions for the same commit share one lock id"
+release_lock_remove "$official" "$idA" "$tmp/A" && fail "an old lock id removed the current lock"
+[ "$(release_lock_holder "$official")" = "$idB" ] || fail "the lock is gone"
+release_lock_remove "$official" "$idB" "$tmp/B" || fail "the holder could not remove its lock"
+RELEASE_LOCK_ID=""
+ok "every acquisition has its own id; only that id removes the lock"
+reset
 
-[ "$(finish A "$c1")" = "main-moved" ] || fail "an older release was accepted after the newer one"
-[ "$(cat "$production")" = "$c2" ] || fail "the older commit replaced the newer one"
-ok "a late A that still wants c1 is refused; production stays on c2"
+# 3. A signal ends the release for good.
+for signal in INT TERM; do
+  before=$(cat "$production")
+  signal_when A "$signal" holding
+  releaser A "$c2" pause-before-switch && fail "$signal: the release reported success"
+  : > "$tmp/A.log.resume"; sleep 0.3
+  [ "$(last A)" != released ] && [ "$(cat "$production")" = "$before" ] || fail "$signal: the release went on after the signal"
+  unlocked || fail "$signal before the switch: the lock was not given back"
+  ok "$signal before the switch: the release stops, nothing is switched, the lock is given back"
+  reset
+done
 
-release_lock_acquire "$official" "$c2" "$tmp/B" || fail "B could not take the lock"
-release_lock_release "$official" "$c1" "$tmp/A" && fail "A removed a lock it does not hold"
-[ "$(release_lock_holder "$official")" = "$c2" ] || fail "the lock is gone"
-ok "only the holder can give the lock back"
+# 4. The switch was sent and its result is unknown (no confirmation, or a signal after it): the lock stays.
+releaser A "$c2" unknown-switch && fail "an unconfirmed switch reported success"
+held=$(release_lock_holder "$official")
+[ -n "$held" ] || fail "the lock was given back although the switch is unconfirmed"
+grep -q "KEPT" "$tmp/A.err" || fail "the releaser was not told that the lock is kept"
+releaser B "$c2" go && fail "B released over an unverified production"
+[ "$(last B)" = locked ] || fail "B was not kept out"
+ok "unknown switch result: the lock is kept and the next release is refused"
+release_lock_remove "$official" "$held" "$tmp/A" || fail "the kept lock could not be removed after checking"
+reset
+signal_when A TERM holding
+releaser A "$c2" pause-after-switch && fail "a release killed after the switch reported success"
+held=$(release_lock_holder "$official")
+[ -n "$held" ] || fail "TERM after the switch: the lock was given back"
+ok "TERM after the switch was sent: the release stops and the lock is kept"
+release_lock_remove "$official" "$held" "$tmp/A"
+releaser B "$c2" go || fail "after the kept lock was removed by hand the next release must work"
+ok "after checking and removing the kept lock, the next release works"
 echo "all passed"
