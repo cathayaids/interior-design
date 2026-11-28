@@ -3387,7 +3387,7 @@ function profilePage() {
         el('div', {class:'profile-personality'},
           liangSvg(54, true),
           el('div', {style:'display:flex;flex-direction:column;gap:2px'},
-            el('h1', {id:'profile-title', tabindex:'-1', style:'font-size:12px;font-weight:400;color:rgba(255,255,255,.8)'}, '你的居家人格'),
+            el('h1', {id:'profile-title', tabindex:'-1', style:'font-size:12px;font-weight:600;color:rgba(255,255,255,.8)'}, '你的居家人格'),
             el('h2', {}, personality),
             el('p', {}, cook ? '家是用來煮飯和賴著的，東西要收得掉。' : '家要好整理、好放鬆，不用太多裝飾。'))),
         el('div', {class:'trait-bars', 'aria-label':'生活傾向'}, traits.map(([name, pct]) =>
