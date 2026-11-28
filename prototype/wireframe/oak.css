@@ -3115,3 +3115,25 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 }
 .result-save-note {margin:0;padding:10px 12px;border-radius:12px;background:var(--linen);color:var(--ink);font-weight:600}
 .result-save-note[role=alert] {background:var(--red);color:#FFFFFF}
+/* H1 account first, H2 checkout (demos), and C2 "opened" over the editor. */
+.paid-step {max-width:560px}
+.paid-step-count {font-size:13px;font-weight:600;color:rgba(31,29,26,.62)}
+.paid-step-body {display:grid;gap:16px;padding:24px;border-radius:24px;background:var(--card)}
+.paid-step-body p {margin:0}
+.paid-step-carry {display:grid;gap:4px;padding:12px 16px;border-radius:16px;background:var(--linen)}
+.paid-step-carry small {color:rgba(31,29,26,.62)}
+.paid-step-choices {display:grid;gap:10px}
+.paid-step-status:empty {display:none}
+.paid-step-status[role=alert] {padding:10px 12px;border-radius:12px;background:var(--red);color:#FFFFFF;font-weight:600}
+.paid-step-summary {display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0}
+.paid-step-summary dt {color:rgba(31,29,26,.62)}
+.paid-step-summary dd {margin:0;font-weight:600}
+.paid-step-methods {display:grid;gap:8px;margin:0;padding:0;border:0}
+.paid-step-methods legend {padding:0;margin-bottom:4px;font-weight:600}
+.paid-step-methods label,.paid-step-invoice {display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:12px;background:var(--linen)}
+.paid-step-footer {display:flex;gap:12px;justify-content:space-between}
+.paid-step-footer .button {min-height:52px}
+.opened-layer {position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:20px;background:rgba(31,29,26,.36)}
+.opened-layer-card {display:grid;gap:16px;width:min(420px,100%);padding:24px;border-radius:24px;background:var(--card);box-shadow:0 10px 30px rgba(31,29,26,.1)}
+.opened-layer-card h2 {margin:0;font-size:24px}
+.opened-layer-card .feature-list {margin:0}

@@ -111,6 +111,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   };
   const drawPlan = () => button('畫出平面配置').click();
   const subscribe = () => main.locator('a.plan-upgrade').click();
+  // From the plan page to the editor: 試玩進階 → H1 account (skipped once this device signed in) → H2 checkout →
+  // the editor with the C2 "opened" layer, closed by its button. All demos.
+  const openPaid = async ({closeLayer = true} = {}) => {
+    await button('試玩進階').click();
+    await page.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
+    if (new URL(page.url()).hash.startsWith('#signup')) await button('用 LINE 繼續').click();
+    await button('確認付款，開始編輯').click();
+    await page.waitForFunction(() => location.hash.startsWith('#edit?'));
+    const layer = page.locator('.opened-layer');
+    await layer.waitFor();
+    if (closeLayer) { await layer.getByRole('button', {name:'開始編輯', exact:true}).click(); await layer.waitFor({state:'detached'}); }
+  };
   const planFile = () => main.getByLabel('平面圖，一間或整戶', {exact:true});
   const photoFile = () => main.getByLabel('拍照', {exact:true});
 
@@ -572,8 +584,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const planImage = main.locator('.focused-layout-drawing img');
     const original = await planImage.getAttribute('src');
     await subscribe();
-    await button('試玩進階').click();
-    await link('開始編輯').click();
+    await openPaid();
     await title('編輯房間');
     const picker = main.getByLabel('換房間');
     const bedroom = await picker.inputValue();
@@ -661,10 +672,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await toSizes();
     await drawPlan();
     await subscribe();
-    await button('試玩進階').click();
-    assert.equal(await link('查看示意施工圖').count(), 0, '試玩完成頁只留開始編輯這條路');
-    assert.equal(await main.locator('.feature-list a').count(), 0, '已開啟的項目是說明，不是第二組入口');
-    await link('開始編輯').click();
+    await openPaid({closeLayer:false});
+    assert.equal(await page.locator('.opened-layer a').count(), 0, '已開啟的項目是說明，不是第二組入口');
+    await page.locator('.opened-layer').getByRole('button', {name:'開始編輯', exact:true}).click();
     await main.getByRole('navigation', {name:'加值功能'}).getByRole('link', {name:/^施工圖 \d+ 張$/}).click();
     await main.getByLabel('換房間').selectOption({label:'辦公室'});
     await link(/消防與裝修法規/).click();
@@ -736,10 +746,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await viewMode('平面').click();
     await link('‹ 平面配置').click();
     await subscribe();
-    await button('試玩進階').click();
-    assert.equal(await link('查看示意施工圖').count(), 0, '試玩完成頁只留開始編輯這條路');
-    assert.equal(await main.locator('.feature-list a').count(), 0, '已開啟的項目是說明，不是第二組入口');
-    await link('開始編輯').click();
+    await openPaid({closeLayer:false});
+    assert.equal(await page.locator('.opened-layer a').count(), 0, '已開啟的項目是說明，不是第二組入口');
+    await page.locator('.opened-layer').getByRole('button', {name:'開始編輯', exact:true}).click();
     await main.getByRole('navigation', {name:'加值功能'}).getByRole('link', {name:/^施工圖 \d+ 張$/}).click();
     await title('主臥示意施工圖');
     const billedRoom = main.locator('.drawing-controls li').filter({hasText:'主臥初步報價'});
@@ -778,10 +787,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('喜歡的話，把它變成你的');
     await main.getByText(/示意施工圖 .* 張，還鎖著/).waitFor();
     await link('看方案').click();
-    await button('試玩進階').click();
-    await link('開始編輯').waitFor();   // count() does not wait for the hash-change render
-    assert.equal(await main.locator('.feature-list li').count(), 3);
-    await link('開始編輯').click();
+    await openPaid({closeLayer:false});
+    assert.equal(await page.locator('.opened-layer .feature-list li').count(), 3);
+    await page.locator('.opened-layer').getByRole('button', {name:'開始編輯', exact:true}).click();
     if (mobile) await firstScreen('改好了，出施工圖');
     const editQuote = main.locator('.quote-fold .stage-quote strong');   // folded under 「看報價」 until opened
     assert.equal(await editQuote.textContent(), original);
@@ -1225,10 +1233,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('月繳').click();
     await main.getByText('NT$200–300').waitFor();
     await snap('page-pricing');
-    await button('試玩進階').click();
-    await title('升級完成。現在可以把它變成你的。');
-    assert.equal(await route(), 'unlocked');
-    await link('開始編輯').waitFor();
+    await openPaid({closeLayer:false});
+    assert.equal(await route(), 'edit', 'C2: the plan opens straight into the editor');
+    await page.locator('.opened-layer').getByRole('heading', {name:'已打開', exact:true}).waitFor();
+    await page.locator('.opened-layer').getByRole('button', {name:'開始編輯', exact:true}).click();
   });
 
   await step('09 這個家（已解鎖）', async () => {
@@ -1598,8 +1606,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await toSizes();
     await drawPlan();
     await subscribe();
-    await button('試玩進階').click();
-    await link('開始編輯').click();
+    await openPaid();
     await title('編輯房間');
     assert.doesNotMatch(await main.innerText(), /客廳示意|示意圖不會更新/);
     // 3D 是預設的編輯畫面：在 3D 裡拖床，放開後平面、報價一起更新；只移動群組，不重建場景
@@ -1742,8 +1749,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await toSizes();
     await drawPlan();
     await subscribe();
-    await button('試玩進階').click();
-    await link('開始編輯').click();
+    await openPaid();
     await title(/^編輯/);
     await pickPiece('流理台');
     await button('位置').click();
@@ -1768,8 +1774,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看 3D').click();
     await link('解鎖完整設計').click();
     await link('看方案').click();
-    await button('試玩進階').click();
-    await link('開始編輯').click();
+    await openPaid();
     await page.waitForFunction(() => window.roomEditor3D?.locate('sofa'), null, {timeout:30000});
     assert.equal(await main.getByRole('tab', {name:'風格', exact:true}).getAttribute('aria-selected'), 'true', '預設打開「風格」');
     assert.equal(await editing().count(), 0, '「正在編輯」清單收在「選中」分頁');
@@ -2737,12 +2742,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     const featured = main.locator('.pricing-card.featured');
     assert.equal(await featured.locator('button + small').textContent(), '免費試玩，不建立訂閱');
-    await button('試玩進階').click();
-    await title('打開了。現在可以把它變成你的。');
-    const openedSpec = await spec('試玩完成');
-    assert.deepEqual(openedSpec.primary.map(item => item.text), ['開始編輯'], '試玩完成頁只有一個主要動作');
-    assert.equal(await main.locator('.feature-list a').count(), 0);
-    await link('開始編輯').click();
+    await openPaid({closeLayer:false});
+    const opened = page.locator('.opened-layer');
+    assert.deepEqual(await opened.locator('.primary').allTextContents(), ['開始編輯'], '「已打開」只有一個主要動作');
+    assert.equal(await opened.locator('a').count(), 0);
+    await opened.getByRole('button', {name:'開始編輯', exact:true}).click();
     await title('編輯客廳');
     await spec('編輯');
     // The paid entries are fixed at the top of the edit panel under one label.
@@ -2858,8 +2862,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看 3D').click();
     await link('解鎖完整設計').click();
     await link('看方案').click();
-    await button('試玩進階').click();
-    await link('開始編輯').click();
+    await openPaid();
     await panelTab('選中');
     const material = () => main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/});
     await material().click();
@@ -2909,8 +2912,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看 3D').click();
     await link('解鎖完整設計').click();
     await link('看方案').click();
-    await button('試玩進階').click();
-    await link('開始編輯').click();
+    await openPaid();
     await panelTab('選中');
     const chairMaterials = main.getByRole('group', {name:'單椅的材質'});
     await chairMaterials.scrollIntoViewIfNeeded();
@@ -2955,8 +2957,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看 3D').click();
     await link('解鎖完整設計').click();
     await link('看方案').click();
-    await button('試玩進階').click();
-    await link('開始編輯').click();
+    await openPaid();
     // What the drawings and the feng shui plan show before the sofa becomes a catalogue product.
     const projectId = new URL(page.url()).hash.split('project=')[1];
     const sheet = main.locator('.cad-stage img').first(), fengPlan = main.locator('.scoped-review-plan .project-plan-preview img');
@@ -3764,6 +3765,137 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await dated.close();
   });
 
+  await step('S5 付費示意：H1 帶進帳號的設計、H2 結帳不對外送出、C2 蓋在編輯頁上，返回與取消留在同案', async () => {
+    // A browser profile nobody has signed in on: the steps before this one signed in on the shared one.
+    const profile = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
+    const tab = await profile.newPage();
+    const tabErrors = [];
+    tab.on('pageerror', error => tabErrors.push(error.message));
+    const m = tab.locator('main');
+    const on = {
+      title:(name, timeout = 12000) => m.getByRole('heading', {level:1, name, exact:typeof name === 'string'}).waitFor({timeout}),
+      link:name => m.getByRole('link', {name, exact:typeof name === 'string'}),
+      button:name => m.getByRole('button', {name, exact:typeof name === 'string'}),
+      route:async () => new URL(tab.url()).hash.slice(1).split('?')[0],
+      say:async sentence => {
+        await tab.goto(base);
+        await tab.locator('#entry-title').waitFor();
+        await m.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill(sentence);
+        await on.button('送出').click();
+        await on.title('照你說的，先畫一版感覺');
+      },
+      toSizes:async () => { await on.link('用我家的尺寸畫').click(); await on.title(/有多大？$/); },
+      drawPlan:() => on.button('畫出平面配置').click(),
+      subscribe:() => m.locator('a.plan-upgrade').click(),
+    };
+    await on.say('客廳要安靜，白色和木頭');
+    await on.toSizes();
+    await m.getByLabel('長（公尺）').fill('5.6');
+    await m.getByLabel('寬（公尺）').fill('4.7');
+    await on.drawPlan();
+    await on.title('客廳的平面配置');
+    const home = projectOf(tab);
+    await on.subscribe();
+    await on.title('選一個方案');
+    await on.button('年繳').click();
+    await on.button('試玩進階').click();
+    // H1: the account step names the design the person just made.
+    await on.title('先建立帳號');
+    assert.equal(await on.route(), 'signup');
+    await m.getByText('進階方案・第 1 步／2', {exact:true}).waitFor();
+    const carried = await m.locator('.paid-step-carry strong').textContent();
+    assert.match(carried, /^客廳・靜謐橡木 .+萬・5\.6 × 4\.7 公尺$/, 'H1 帶進帳號的是剛做的設計：' + carried);
+    for (const name of ['用 LINE 繼續', '用 Google 繼續', '用 Email 繼續']) await on.button(name).waitFor();
+    // Back from H1 is the plan tab of the same home, with the billing cycle as it was left.
+    await on.link('回上一步').click();
+    await on.title('選一個方案');
+    assert.equal(projectOf(tab), home);
+    assert.equal(await on.button('年繳').getAttribute('aria-pressed'), 'true', '回到方案頁時保留年繳');
+    await on.button('試玩進階').click();
+    await on.button('用 LINE 繼續').click();
+    // H2: checkout. The choices made here survive going back and forth.
+    await on.title('結帳');
+    assert.equal(await on.route(), 'checkout');
+    await m.getByText('進階方案・第 2 步／2', {exact:true}).waitFor();
+    await m.getByText('進階・年繳', {exact:true}).waitFor();
+    await m.getByRole('radio', {name:'LINE Pay'}).check();
+    await m.getByRole('checkbox', {name:'電子發票寄到帳號的信箱'}).uncheck();
+    await on.link('回上一步').click();
+    await on.title('先建立帳號');
+    assert.equal(projectOf(tab), home);
+    await tab.goBack();
+    await on.title('結帳');
+    assert.equal(await m.getByRole('radio', {name:'LINE Pay'}).isChecked(), true, '付款方式保留');
+    assert.equal(await m.getByRole('checkbox', {name:'電子發票寄到帳號的信箱'}).isChecked(), false, '發票設定保留');
+    await tab.reload();
+    await on.title('結帳');
+    assert.equal(await m.getByRole('radio', {name:'LINE Pay'}).isChecked(), true, '重新整理後付款方式仍保留');
+    // Cancel leaves the home as it was: not opened, back on the tab the plans were opened from.
+    await m.getByRole('link', {name:'取消，回到設計'}).click();
+    await on.title('客廳的平面配置');
+    assert.equal(projectOf(tab), home);
+    await tab.goto(base + '#edit?project=' + home);
+    await tab.waitForFunction(() => document.body.dataset.page);
+    assert.equal(await tab.evaluate(() => document.body.dataset.page), 'unlock', '取消後沒有解鎖：編輯頁網址仍顯示解鎖說明');
+    // Signed in already: the plans lead straight to H2. Confirming sends nothing outside this site.
+    await tab.goto(base + '#pricing?project=' + home + '&from=layout-preview');
+    await on.button('試玩進階').click();
+    await on.title('結帳');
+    const outside = [];
+    const watch = request => { if (!request.url().startsWith(base) && !request.url().startsWith('data:') && !request.url().startsWith('blob:')) outside.push(request.method() + ' ' + request.url()); };
+    const posts = [];
+    const watchPosts = request => { if (request.method() !== 'GET') posts.push(request.method() + ' ' + request.url()); };
+    tab.on('request', watch); tab.on('request', watchPosts);
+    await on.button('確認付款，開始編輯').click();
+    // C2: the address is the editor of the same home, with the "opened" layer on top.
+    await tab.waitForFunction(() => location.hash.startsWith('#edit?'));
+    assert.equal(projectOf(tab), home);
+    const layer = tab.locator('.opened-layer');
+    await layer.getByRole('heading', {name:'已打開', exact:true}).waitFor();
+    assert.deepEqual(await layer.locator('.feature-list b').allTextContents(), ['自己動手改', '詳細風水規劃', '完整施工平面圖']);
+    assert.equal(await layer.locator('.feature-list').getByText('已開啟', {exact:true}).count(), 3);
+    await on.title('編輯客廳');   // the editor is underneath, not a separate tab
+    // It goes by itself after three seconds.
+    const shownAt = Date.now();
+    await layer.waitFor({state:'detached', timeout:6000});
+    const lasted = Date.now() - shownAt;
+    assert.ok(lasted >= 1500 && lasted <= 5000, '「已打開」約 3 秒後自動關閉（實際 ' + lasted + ' ms）');
+    tab.off('request', watch); tab.off('request', watchPosts);
+    assert.deepEqual(outside, [], '示意付款不可對外送出任何請求');
+    assert.deepEqual(posts.filter(entry => !/\/api\/(curate-space|edit-room|design-proposal)/.test(entry)), [], '示意付款不送出付款請求');
+    // A reload of the editor does not show the layer again.
+    await tab.reload();
+    await on.title('編輯客廳');
+    assert.equal(await tab.locator('.opened-layer').count(), 0);
+    // The editor names the style the way every other tab does.
+    assert.match(await m.locator('.style-badge strong').textContent(), /^靜謐橡木$/, '編輯頁的風格名稱和其他頁一致');
+    // The style library's own names stay choices in the 風格 tab; what the room is called is the homeowner's look.
+    await m.getByRole('tab', {name:'風格', exact:true}).click();
+    assert.match(await m.locator('.style-head strong').textContent(), /^靜謐橡木/, '風格分頁的目前風格也是同一個名稱');
+    assert.equal(await m.getByLabel('換整個風格').evaluate(node => node.selectedOptions[0].textContent), '靜謐橡木（目前）');
+    // On a phone the 3D hint speaks of fingers, not of a wheel or keys.
+    if (mobile) {
+      const hint = await m.locator('.edit-3d-hint').textContent();
+      assert.doesNotMatch(hint, /滾輪|R 旋轉|Delete|右鍵/, '手機的 3D 說明用觸控手勢：' + hint);
+      assert.match(hint, /雙指|單指|長按/);
+    }
+    assert.deepEqual(tabErrors, []);
+    await profile.close();
+  });
+
+  await step('S5 付費示意：按「開始編輯」立即關掉「已打開」', async () => {
+    await say('書房要有整面書牆');
+    await toSizes();
+    await drawPlan();
+    await subscribe();
+    await openPaid({closeLayer:false});
+    const layer = page.locator('.opened-layer');
+    const before = Date.now();
+    await layer.getByRole('button', {name:'開始編輯', exact:true}).click();
+    await layer.waitFor({state:'detached', timeout:1000});
+    assert.ok(Date.now() - before < 1500, '按下後立即消失');
+  });
+
   await step('沒有程式錯誤', async () => {
     if (teardown.length) console.log(width + ' px 離開中的頁面中止貼圖 ' + teardown.length + ' 筆（pagehide 之後，不算錯誤）');
     assert.equal(errors.length, 0, errors.join(' | '));
@@ -3796,6 +3928,10 @@ for (const viewport of [{width:320,height:720}, {width:375,height:812}, {width:7
       // Wide canvas: the whole-home plan grows past its 700px design size and its rooms stay clickable where drawn.
       await page.goto(base + '#pricing?project=oak');
       await page.getByRole('button', {name:'試玩進階', exact:true}).click();
+      await page.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
+      if (new URL(page.url()).hash.startsWith('#signup')) await page.getByRole('button', {name:'用 LINE 繼續', exact:true}).click();
+      await page.getByRole('button', {name:'確認付款，開始編輯', exact:true}).click();
+      await page.waitForFunction(() => location.hash.startsWith('#edit?'));
       await page.goto(base + '#feng?project=oak');
       const plan = page.locator('.workspace-grid>.plan-stage .plan');
       await plan.waitFor();
