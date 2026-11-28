@@ -101,16 +101,84 @@ export const applyDeclarations = (text, {keepRadii = false} = {}) => weights(kee
 
 // The full-screen 3D overlays follow table G2 of the spec: capsules whose radius is half their height, with the
 // shadow 0 6px 24px rgba(0,0,0,.14). That is the one exception, and the rewrite and the check share it:
-//   - a rule is an overlay rule only when every selector of its list is under .focused-result, so a rule that also
-//     styles an ordinary page gets no exception;
+//   - a rule is an overlay rule only when every selector of its list, in every branch of an :is() or :where(), can
+//     only match an element inside .focused-result (or that element itself), so a rule that can also style an
+//     ordinary page gets no exception;
 //   - an overlay rule keeps its radii, and its shadows (box-shadow, or a custom property named …shadow) may be black.
 // Everything else in an overlay rule is on the spec like any other rule.
-const G2_SCOPE = /\.focused-result\b/;
+const OVERLAY = /\.focused-result(?![\w-])/;
 const RULE = /([^{}]*)\{([^{}]*)\}/g;
 const SHADOW = /(?:box-shadow|--[\w-]*shadow)\s*:[^;]*/g;
-/** The selectors of a rule, split at the commas that are not inside :is(), :where() or :not(). */
-const selectorsOf = list => list.replace(/\/\*[\s\S]*?\*\//g, '').split(/,(?![^()]*\))/).map(part => part.trim()).filter(Boolean);
-export const isOverlayRule = selector => { const list = selectorsOf(selector); return list.length > 0 && list.every(part => G2_SCOPE.test(part)); };
+
+/** `text` cut at the top-level characters `isCut` accepts: outside (), [] and quotes. Returns the pieces and the cuts between them. */
+function cutTop(text, isCut) {
+  const pieces = [''], cuts = [];
+  let depth = 0, quote = '';
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at];
+    if (quote) { if (char === '\\') { pieces[pieces.length - 1] += char + (text[++at] ?? ''); continue; } if (char === quote) quote = ''; }
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === '(' || char === '[') depth++;
+    else if (char === ')' || char === ']') depth--;
+    else if (depth === 0 && isCut(char)) {
+      // A run of combinator characters is one cut.
+      if (pieces.at(-1) === '' && cuts.length) cuts[cuts.length - 1] += char; else { cuts.push(char); pieces.push(''); }
+      continue;
+    }
+    pieces[pieces.length - 1] += char;
+  }
+  return {pieces, cuts};
+}
+const listOf = text => cutTop(text, char => char === ',').pieces.map(part => part.trim()).filter(Boolean);
+
+/** One compound selector (no combinators): is its element certainly .focused-result, or certainly inside one? */
+function compoundInOverlay(compound) {
+  // Split off [attributes] and :functions(...); what is left are the plain class, id, tag and state parts.
+  let plain = '';
+  const functions = [];
+  for (let at = 0; at < compound.length; at++) {
+    const char = compound[at];
+    if (char !== '[' && char !== '(') { plain += char; continue; }
+    let depth = 0, quote = '', end = at;
+    for (; end < compound.length; end++) {
+      const now = compound[end];
+      if (quote) { if (now === '\\') end++; else if (now === quote) quote = ''; }
+      else if (now === '"' || now === "'") quote = now;
+      else if (now === '(' || now === '[') depth++;
+      else if ((now === ')' || now === ']') && --depth === 0) break;
+    }
+    if (char === '(') {
+      const name = /:([\w-]+)$/.exec(plain)?.[1] ?? '';
+      plain = plain.replace(/:[\w-]+$/, '');
+      functions.push([name.toLowerCase(), compound.slice(at + 1, end)]);
+    }
+    at = end;
+  }
+  if (OVERLAY.test(plain)) return true;
+  // :is() and :where() match when any branch does, so every branch has to be inside. :not(), :has() and the rest say
+  // nothing about where the element is.
+  return functions.some(([name, inner]) => ['is', 'where', 'matches', '-webkit-any', '-moz-any'].includes(name)
+    && listOf(inner).length > 0 && listOf(inner).every(selectorInOverlay));
+}
+
+/** One selector (no top-level commas): can it only match elements inside .focused-result, or that element itself? */
+function selectorInOverlay(selector) {
+  const {pieces, cuts} = cutTop(selector.trim(), char => /[\s>+~]/.test(char));
+  // From the element the rule styles leftwards: a compound left of a space or > is an ancestor; left of + or ~ it is
+  // only a sibling, and a sibling that is the overlay does not put its neighbour inside it.
+  let ancestorOrSelf = true;
+  for (let at = pieces.length - 1; at >= 0; at--) {
+    if (ancestorOrSelf && pieces[at] && compoundInOverlay(pieces[at])) return true;
+    if (at > 0) ancestorOrSelf = !/[+~]/.test(cuts[at - 1]);
+  }
+  return false;
+}
+
+/** True when every selector of a rule's selector list is a 3D overlay selector. */
+export const isOverlayRule = selectors => {
+  const list = listOf(selectors.replace(/\/\*[\s\S]*?\*\//g, ''));
+  return list.length > 0 && list.every(selectorInOverlay);
+};
 
 /** Declarations of an overlay rule: radii stay, a black shadow stays black. */
 const applyOverlay = body => {

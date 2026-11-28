@@ -3076,6 +3076,27 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('客廳・靜謐橡木', 12000);
     await main.locator('.focus-scene-stage[data-ready] canvas').waitFor({timeout:30000});
     await spec('成品');
+    // G2: each capsule of the 3D page, by name, is on screen and has exactly the shadow of the table.
+    const G2_SHADOW = 'rgba(0, 0, 0, 0.14) 0px 6px 24px 0px';
+    const G2_CAPSULES = ['.focus-view-controls', '.focus-time', '.focus-zoom', '.focus-result-info > summary'];
+    const onScreen = name => page.locator('.focused-result ' + name).filter({visible:true}).first();
+    const offG2 = async () => {
+      const wrong = [];
+      for (const name of G2_CAPSULES) {
+        if (!(await onScreen(name).count())) { wrong.push(name + ' 沒有顯示'); continue; }
+        const shadow = await onScreen(name).evaluate(node => getComputedStyle(node).boxShadow);
+        if (shadow !== G2_SHADOW) wrong.push(name + ' ' + shadow);
+      }
+      return wrong;
+    };
+    assert.deepEqual(await offG2(), [], '成品 的膠囊陰影須是 G2 的 ' + G2_SHADOW);
+    // The check has to refuse a capsule that lost its shadow, or has one of another size: try both on the time capsule.
+    for (const [value, seen] of [['none', 'none'], ['0 6px 12px rgba(0,0,0,.14)', 'rgba(0, 0, 0, 0.14) 0px 6px 12px 0px']]) {
+      await onScreen('.focus-time').evaluate((node, shadow) => { node.style.boxShadow = shadow; }, value);
+      assert.deepEqual(await offG2(), ['.focus-time ' + seen], '陰影是 ' + value + ' 時要被擋下');
+    }
+    await onScreen('.focus-time').evaluate(node => { node.style.boxShadow = ''; });
+    assert.deepEqual(await offG2(), []);
     await main.locator('.focus-header-action').getByRole('button', {name:'存下來'}).waitFor();
     await main.getByText('免費・初步報價').waitFor();
     await link('解鎖完整設計').first().click();

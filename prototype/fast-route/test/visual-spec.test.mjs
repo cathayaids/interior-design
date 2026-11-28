@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { applySpec, applySpecToScript, offSpec, offSpecInScript, onPalette, PALETTE } from '../../../scripts/apply-visual-spec.mjs';
+import { applySpec, applySpecToScript, isOverlayRule, offSpec, offSpecInScript, onPalette, PALETTE } from '../../../scripts/apply-visual-spec.mjs';
 
 const read = name => readFileSync(new URL('../../wireframe/' + name, import.meta.url), 'utf8');
 
@@ -65,6 +65,44 @@ test('the G2 exception needs every selector of a rule to be a 3D overlay', () =>
   // Inside a media query the selector still decides.
   const phone = '@media(max-width:720px){.focused-result .focus-capsule{border-radius:22px}.card{border-radius:22px}}';
   assert.deepEqual(offSpec(phone, 'sample'), ['sample:1+0 radius 22px']);
+});
+
+test('a selector is a 3D overlay only when every branch of it is inside .focused-result', () => {
+  const capsule = '{border-radius:37px;box-shadow:0 6px 24px rgba(0,0,0,.14)}';
+  const refused = ['sample:1+0 colour rgba(0,0,0)', 'sample:1+0 radius 37px'];
+  for (const selector of [
+    ':is(.focused-result,.checkout) .button',            // one branch is an ordinary page
+    ':where(.focused-result,.checkout) .button',
+    ':is(:is(.focused-result,.checkout) .bar,.focused-result .bar) button',
+    '.checkout :is(.focused-result,.card) .button',
+    ':not(.focused-result) .button',                     // says where it is not
+    'html:has(.focused-result) .button',                 // the overlay is below, not around
+    '.focused-result ~ .checkout .button',               // beside the overlay
+    '.focused-result + .button',
+    '.checkout[data-is=".focused-result"] .button',      // only text in an attribute
+    '.focused-results .button',                          // another class
+  ]) {
+    assert.equal(isOverlayRule(selector), false, selector);
+    assert.deepEqual(offSpec(selector + capsule, 'sample'), refused, selector);
+    assert.equal(applySpec(selector + capsule), selector + '{border-radius:24px;box-shadow:0 6px 24px rgba(31,29,26,.14)}', selector);
+  }
+  for (const selector of [
+    '.focused-result .focus-time',
+    '.focused-result',
+    '.focused-result>.focus-time',
+    ':where(.focused-result) :is(.focus-modes,.focus-time,.focus-zoom)',
+    ':is(.focused-result .focus-modes,.focused-result .focus-time) button',
+    '.focused-result[data-view="walk"] :is(.focus-time,.focus-walk-plan)',
+    '.focused-result:is([data-view="orbit"],[data-view="walk"]) .focus-time',
+    '.focused-result:has([data-mode="walk"]) .focus-time',
+    '#screen .focused-result[data-view="orbit"] .focus-header-action .button',
+    '.focused-result .focus-time,.focused-result .focus-zoom',
+    '.focused-result .focus-time + .focus-lamp',         // a sibling inside the overlay is still inside
+  ]) {
+    assert.equal(isOverlayRule(selector), true, selector);
+    assert.deepEqual(offSpec(selector + capsule, 'sample'), [], selector);
+    assert.equal(applySpec(selector + capsule), selector + capsule, selector);
+  }
 });
 
 test('only style strings in a script are rewritten', () => {
