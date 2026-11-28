@@ -7,7 +7,7 @@ import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
-import { catalogPlacement, isCatalogProduct } from './fast-route/lib/furniture-catalog.js';
+import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
 import { curationRequest } from './fast-route/lib/curation.js';
 import { heardTags, lookShares, guessMark, feelChoices } from './fast-route/lib/feel.js';
 import { furnitureBounds } from './fast-route/lib/layout.js';
@@ -52,22 +52,53 @@ async function loadFurnitureCatalog(slotId, retry = false) {
     furnitureCatalogPending.delete(slotId);
     // Every section of the selected piece is on the page at once, so the list shows wherever the panel is scrolled.
     if (location.hash.startsWith('#edit') && draft.editItem === slotId && draft.panelTab === '選中') render(false);
+    // The furniture list (D1) offers the same products for the piece it shows.
+    else if (location.hash.startsWith('#materials') && draft.libItem === slotId) render(false);
   }
 }
-// The catalogue product chosen for one piece of a room (picked in the editor), with only the fields the catalogue has.
-// Brand, lead time and stock are not in the catalogue yet, so the page shows their placeholders.
-function catalogueProduct(space, slotId) {
-  const chosen = roomEdits(space || undefined).curatedItems?.find(row => row.slotId === slotId);
-  if (!chosen) return null;
-  const product = furnitureCatalogCache.get(slotId)?.find(item => item.id === chosen.productId);
-  const size = chosen.dimensionsMm;
-  return {
-    name:product?.name,
-    brandModel:product?.variant && '[品牌]・' + product.variant,
-    size:size && '寬 ' + size.width / 10 + ' × 深 ' + size.depth / 10 + ' × 高 ' + size.height / 10 + ' 公分',
-    price:Number.isSafeInteger(chosen.unitPriceTwd) && chosen.unitPriceTwd.toLocaleString('en-US'),
+/**
+ * One trial product as the replacement for one piece of a room: whether it can stand there, and how to put it in.
+ * The editor (換一件) and the furniture list (D1) both use this, so a product is chosen, checked and saved one way:
+ * the catalogue's placement rule, the same collision test as every other edit, and one commit to the room's edits.
+ * `item` is the piece from editableItems (key, label, piece).
+ */
+function catalogueSwap(space, item, product, room = editRoom(space)) {
+  const geometry = roomLayout(room).layout;
+  const current = room.edits?.curatedItems?.find(row => row.slotId === item.key);
+  const request = curationRequest({...room, style:roomStyleName(space), budgetTwd:Number.MAX_SAFE_INTEGER, wall:'自然搭配'});
+  const anchor = geometry[item.key] ?? item.piece;
+  // Everything else that stands on the floor, the homeowner's own and added pieces included.
+  const otherPieces = [...['sofa','table','chair','sideboard'].filter(key => key !== item.key && geometry[key]).map(key => geometry[key]),
+    ...(geometry.own ?? []), ...(geometry.added ?? [])];
+  const placement = catalogPlacement(product, item.key, {...anchor, rotationDegrees:replacementAngle(item.key, anchor)}, otherPieces, request);
+  const isCurrent = current?.productId === product.id;
+  const withProduct = () => {
+    const next = cloneEdits(roomEdits(space));
+    next.curatedItems = [...(next.curatedItems ?? []).filter(row => row.slotId !== item.key),
+      {...placement, dimensionsMm:{...product.dimensionsMm}}];
+    delete next.positions[item.key];
+    delete next.rotations[item.key];
+    delete next.variants[item.key];
+    delete next.sizes[item.key];
+    return normalizeRoomState(next);
   };
+  // The same collision test as every other edit: turned outlines of all solid pieces, the door and the walkway.
+  const verdict = !placement ? {ok:false, reason:'放不下：請檢查尺寸、門口與走道'}
+    : isCurrent ? {ok:true, reason:''} : replacementVerdict(room, withProduct(), item.key);
+  /** Puts the product in and returns the note about the quote and the rules. Call only when `verdict.ok` and not current. */
+  // A product has its own price: the older 省一點／好一點 price step of this home ends with the same change, so the
+  // note, the history and undo all see it (from the editor and from D1 alike).
+  const apply = () => commit(space, '將' + item.label + '換成' + product.name, 'user', () => {
+    (livingTarget(space) ? draft : space).edits = withProduct();
+    draft.materialTier = 'base';
+  });
+  return {placement, isCurrent, verdict, apply};
 }
+/** The trial product standing in for one piece of a room, as saved with the room (null: the piece is the illustrative one). */
+const catalogueRow = (space, slotId) => roomEdits(space || undefined).curatedItems?.find(row => row.slotId === slotId) ?? null;
+/** A picture of a trial product, rendered from its own 3D model (scripts/render-catalog-thumbnails.mjs). */
+const cataloguePicture = productId => './imagery/catalog/' + productId + '.webp';
+const millimetres = size => size.width + ' × ' + size.depth + ' × ' + size.height + ' mm';
 const railLinks = document.querySelectorAll('[data-rail]');
 const rail = document.querySelector('.rail');
 const menu = document.querySelector('.project-menu');
@@ -344,7 +375,7 @@ const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep
  */
 const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView',
   'libItem', 'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
-  'planReturn', 'sceneMode', 'payMethod', 'payInvoice', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
+  'planReturn', 'sceneMode', 'payMethod', 'payInvoice', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
 const VIEW_SESSION = 'interior-design.view.v3:';
 const VIEW_DEFAULT = 'interior-design.view.v2:';     // written by an earlier version: only a default for a first visit
 const CHANGED_KEY = 'interior-design.changed.v3';
@@ -1776,6 +1807,8 @@ function homesPage() {
     floorplan: './imagery/top-living.jpg',
     upload: './imagery/hq-living-bare.jpg',
   };
+  // 家具與材質 on this page means the user's own home when they have one (the one opened last), else the example.
+  const ownHome = (lastOpenedId && projects.get(lastOpenedId)?.isNew ? lastOpenedId : null) ?? [...projects].filter(([, project]) => project.isNew).at(-1)?.[0] ?? 'oak';
   const projectCard = ([id, project]) => {
     const state = project.draft;
     const page = resumePage(project);
@@ -1791,7 +1824,10 @@ function homesPage() {
       el('div', {class:'home-project-info'},
         el('div', {class:'home-project-meta'},
           el('a', {href:href(page, id), class:'home-project-link'}, project.name),
-          el('small', {}, sub)),
+          el('small', {}, sub),
+          project.isNew && state.spaces?.some(space => space?.name) && el('span', {class:'home-project-pages'},
+            el('a', {href:href('project', id), class:'text-link'}, '這個家'),
+            el('a', {href:href('materials', id), class:'text-link'}, '家具與材質'))),
         pill(status, 'linen')));
   };
   const recent = el('div', {class:'recent-homes'});
@@ -1823,7 +1859,7 @@ function homesPage() {
       el('a', {href:'#homes', class:'dash-nav-item', 'aria-current':'page'}, IC.home(), '總覽'),
       el('a', {href:href('project', 'oak'), class:'dash-nav-item'}, IC.grid(), '我的家'),
       el('a', {href:'#browse', class:'dash-nav-item'}, IC.cube(), '風格範本'),
-      el('a', {href:href('materials', 'oak'), class:'dash-nav-item'}, IC.heart(), '家具與材質'),
+      el('a', {href:href('materials', ownHome), class:'dash-nav-item'}, IC.heart(), '家具與材質'),
       el('a', {href:href('whole', 'oak'), class:'dash-nav-item'}, IC.list(), '報價與清單'),
       el('a', {href:href('drawings', 'oak'), class:'dash-nav-item'}, IC.folder(), '施工圖'),
       el('a', {href:href('notices', 'oak'), class:'dash-nav-item'}, IC.bell(), '通知'),
@@ -1847,7 +1883,7 @@ function homesPage() {
           quickCard(IC.camera(), '現場拍照', '跟著引導拍幾張', href('camera', 'oak')),
           quickCard(IC.chat(), '說一句話', '描述你想要的家', href('brief', 'oak')),
           quickCard(IC.cube(), '逛風格範本', '先看感覺挑方向', '#browse'),
-          quickCard(IC.heart(), '家具與材質', '每一件都有尺寸', href('materials', 'oak')))),
+          quickCard(IC.heart(), '家具與材質', '每一件都有尺寸', href('materials', ownHome)))),
       el('section', {class:'stack'},
         el('b', {style:'font-size:14px'}, '最近的家'),
         deviceNote(),
@@ -1864,10 +1900,10 @@ function homesPage() {
         el('section', {class:'dash-panel'},
           el('div', {class:'dash-panel-head'},
             el('div', {}, el('b', {style:'display:block;font-size:14px'}, '你家用到的家具'), el('small', {}, '示意型錄，點了就能換')),
-            el('a', {href:href('materials', 'oak'), class:'text-link', style:'font-size:13px'}, '看全部')),
+            el('a', {href:href('materials', ownHome), class:'text-link', style:'font-size:13px'}, '看全部')),
           el('div', {class:'dash-furn'},
             [['模組沙發', '48% 92%'], ['黑鐵長茶几', '72% 86%'], ['紅絨休閒椅', '78% 66%'], ['橡木懸浮櫃', '10% 62%']].map(([name, pos]) =>
-              el('a', {href:href('materials', 'oak'), class:'dash-furn-card'},
+              el('a', {href:href('materials', ownHome), class:'dash-furn-card'},
                 el('span', {class:'thumb'}, el('img', {src:'./imagery/living-4.webp', alt:'', style:'transform-origin:' + pos})),
                 el('b', {}, name), el('small', {}, 'NT$ 示意')))))),
       el('section', {id:'dash-favorites', class:'dash-panel', tabindex:'-1'},
@@ -1926,7 +1962,7 @@ const cloneEdits = edits => JSON.parse(JSON.stringify(edits));
 const currentCosts = (space = activeSpace()) => space ? quotedRoomCosts(space) : roomCostItems();
 const legacyPiece = (space, key) => livingTarget(space) && piecesFor('客廳')[key]?.legacy;
 function snapshot(space) {
-  return {edits:cloneEdits(roomEdits(space)), sofa:draft.changedRooms.has(0), chair:draft.chairChanged};
+  return {edits:cloneEdits(roomEdits(space)), sofa:draft.changedRooms.has(0), chair:draft.chairChanged, tier:draft.materialTier};
 }
 function restoreSnapshot(space, snap) {
   (livingTarget(space) ? draft : space).edits = cloneEdits(snap.edits);
@@ -1934,6 +1970,8 @@ function restoreSnapshot(space, snap) {
     if (snap.sofa) draft.changedRooms.add(0); else draft.changedRooms.delete(0);
     draft.chairChanged = snap.chair;
   }
+  // Snapshots taken before the price step was part of them have no `tier`: the step stays as it is.
+  if (snap.tier !== undefined) draft.materialTier = snap.tier;
 }
 /** Run one change with history, version bump and the money/rules sentence. */
 const ruleTitles = () => complianceFindings().map(finding => ({title:finding.name, status:finding.status}));
@@ -2175,6 +2213,16 @@ function checkLinks() {
     el('a', {href:href('drawings'), class:'check-pill-link', 'aria-label':'施工圖 ' + sheets + ' 張'},
       IC.folder(), el('span', {}, '施工圖'), el('span', {class:'chk-val'}, sheets + ' 張')));
 }
+/**
+ * A home made from the opening has no rail and no footer link back, so its editor names the two pages of the same
+ * home that are not add-ons: its furniture list and its overview. Kept apart from the add-on entries above.
+ */
+function homeLinks() {
+  if (!draft.spaces) return null;
+  return el('nav', {class:'check-links home-links', 'aria-label':'這個家'},
+    el('a', {href:href('materials'), class:'check-pill-link', 'aria-label':'這個家的家具與材質'}, IC.heart(), el('span', {}, '家具與材質')),
+    el('a', {href:href('project'), class:'check-pill-link', 'aria-label':'這個家的總覽'}, IC.grid(), el('span', {}, '這個家')));
+}
 
 /**
  * Editable 3D of the room being edited. The scene stays mounted while the panel re-renders: after each command the
@@ -2320,6 +2368,7 @@ function editModelStage(room, look) {
       notice.textContent = '';
       // Read-only hook for the end-to-end test (where a piece is on screen, render counters).
       window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected(),
+        bounds:key => own.api?.bounds(key),
         catalog:() => (own.room.edits?.curatedItems ?? []).map(({slotId,productId,dimensionsMm,unitPriceTwd}) => ({slotId,productId,dimensionsMm,unitPriceTwd})),
         locateGrip:i => own.api?.locateGrip(i),
         room:() => ({w:own.room.w, d:own.room.d, h:own.room.h})};
@@ -3385,46 +3434,22 @@ function editPage() {
     const catalogCards = () => {
       const products = furnitureCatalogCache.get(item.key) ?? [];
       const status = furnitureCatalogState.get(item.key);
-      const geometry = roomLayout(room).layout;
-      const current = room.edits?.curatedItems?.find(row => row.slotId === item.key);
-      const request = curationRequest({...room, style, budgetTwd:Number.MAX_SAFE_INTEGER, wall:'自然搭配'});
       const cardFor = product => {
-        const anchor = geometry[item.key] ?? item.piece;
-        // Everything else that stands on the floor, the homeowner's own and added pieces included.
-        const otherPieces = [...['sofa','table','chair','sideboard'].filter(key => key !== item.key && geometry[key]).map(key => geometry[key]),
-          ...(geometry.own ?? []), ...(geometry.added ?? [])];
-        const placement = catalogPlacement(product, item.key,
-          {...anchor, ...(anchor.turn == null ? {} : {rotationDegrees:Math.round(anchor.turn * 180 / Math.PI)})}, otherPieces, request);
+        const {isCurrent, verdict, apply} = catalogueSwap(space, item, product, room);
         const dimensions = product.dimensionsMm;
-        const isCurrent = current?.productId === product.id;
-        const withProduct = () => {
-          const next = cloneEdits(roomEdits(space));
-          next.curatedItems = [...(next.curatedItems ?? []).filter(row => row.slotId !== item.key),
-            {...placement, dimensionsMm:{...dimensions}}];
-          delete next.positions[item.key];
-          delete next.rotations[item.key];
-          delete next.variants[item.key];
-          delete next.sizes[item.key];
-          return normalizeRoomState(next);
-        };
-        // The same collision test as every other edit: turned outlines of all solid pieces, the door and the walkway.
-        const verdict = !placement ? {ok:false, reason:'放不下：請檢查尺寸、門口與走道'}
-          : isCurrent ? {ok:true, reason:''} : replacementVerdict(room, withProduct(), item.key);
         return el('button', {type:'button', class:'option-card catalog-product', 'aria-pressed':String(isCurrent), ...(verdict.ok ? {} : {disabled:''}),
           title:verdict.ok ? '選用這件試用商品' : verdict.reason,
           onclick:() => {
             if (!verdict.ok) return;
             if (isCurrent) return;   // already this product: no new record, no new version
-            const result = commit(space, '將' + item.label + '換成' + product.name, 'user', () => {
-              (living ? draft : space).edits = withProduct();
-            });
-            draft.editMessage = '已換成' + product.name + '；尺寸 ' + dimensions.width + ' × ' + dimensions.depth + ' × ' + dimensions.height + ' mm，報價已更新。' + result;
+            const result = apply();
+            draft.editMessage = '已換成' + product.name + '；尺寸 ' + millimetres(dimensions) + '，報價已更新。' + result;
             draft.editItem = item.key; draft.editTab = '換一件';
             showToast('已換成' + product.name);
             rerender('.catalog-product[aria-pressed="true"]');
           }},
           el('strong', {}, product.name), el('small', {}, product.variant),
-          el('small', {}, dimensions.width + ' × ' + dimensions.depth + ' × ' + dimensions.height + ' mm'),
+          el('small', {}, millimetres(dimensions)),
           el('small', {}, 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW')),
           !verdict.ok && el('small', {role:'note'}, verdict.reason));
       };
@@ -3508,6 +3533,7 @@ function editPage() {
   const body = [
     tabBar,
     checkLinks(),
+    homeLinks(),
     el('div', {class:'panel-tab-body', role:'tabpanel', 'aria-label':draft.panelTab}, content),
     draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
     phone() && aiDock(style, true),
@@ -5544,6 +5570,8 @@ function pricingPage() {
     el('p', {class:'pricing-note'}, '付費價格仍在規劃。試玩不收費，也不會建立訂閱。施工圖需經專業覆核與現場丈量。'));
 }
 
+// What the furniture list (D1) just changed, said once on that page; not part of the design.
+let materialsNote = {project:null, version:0, text:''};
 /* ---- H1 account first, H2 checkout, C2 "opened" over the editor. All demos: no sign-in and no payment is sent. ---- */
 const signedInHere = () => Boolean(draft.signedIn) || [...projects.values()].some(project => project.isNew && (project.draft.signedIn || project.claimed));
 let justOpened = null;   // the project whose editor shows the C2 layer once
@@ -6051,7 +6079,7 @@ const pages = {
       const costs = quotedRoomCosts(space);
       return workspaceGrid(
         space.room === null ? projectReviewPlan({topPill:name + '・本案平面'}) : preview({showQuote:true}),
-        workPanel({page:'materials', addon:true, eyebrowText:'家具與材質', titleText:name + '用到的',
+        workPanel({page:'materials', addon:true, back:draft.materialsReturn === 'edit' ? 'edit' : 'project', eyebrowText:'家具與材質', titleText:name + '用到的',
           headerRight:projectSpacePicker(),
           body:[costs.length ? [
             el('p', {}, name + '・家具與材料示例'),
@@ -6067,10 +6095,59 @@ const pages = {
     const activeItem = livingFurniture.find(x => x.key === draft.libItem) ?? livingFurniture[0];
     const changed = isLiving ? itemChanged(activeItem.key) : changedRoom();
     const itemName = isLiving ? activeItem.names[Number(changed)] : featuredItem();
-    // The product card and the price steps show the catalogue's value, or the placeholder while it has none.
-    // Nothing here is filled in with a made-up brand, lead time, stock or price.
-    const product = isLiving ? catalogueProduct(space, activeItem.key) : null;
-    const known = (value, placeholder) => value ? String(value) : placeholder;
+    // The living room's sofa and chair are the pieces the trial catalogue has products for. The card shows the product
+    // that stands in the room (picture from its own model, name, material, size and price from the catalogue), and
+    // 換一款 puts another product in through the editor's own check and save (catalogueSwap), so the result page, the
+    // editor, the drawings and the quote all show the same piece. A piece without a product is the illustrative one:
+    // its fields stay placeholders and no room photo stands in for it.
+    const piece = isLiving ? editableItems(editRoom(space)).find(entry => entry.key === activeItem.key) : null;
+    const row = piece ? catalogueRow(space, activeItem.key) : null;
+    const twd = value => 'NT$ ' + Number(value).toLocaleString('zh-TW');
+    const centimetres = size => '寬 ' + size.width / 10 + ' × 深 ' + size.depth / 10 + ' × 高 ' + size.height / 10 + ' 公分';
+    const picture = (productId, name) => productId
+      ? el('img', {src:cataloguePicture(productId), alt:name + '的模型圖'})
+      : el('span', {class:'no-product-picture'}, '示意款・沒有商品圖');
+    // A piece that was taken out of the room has nothing to show or to change here; a piece locked in the editor is shown
+    // but not changed from here.
+    const gone = isLiving && (!piece || piece.removed);
+    const blocked = !isLiving ? '' : gone ? '房內沒有' + activeItem.label
+      : roomEdits(space).locked.includes(piece.key) ? '這件家具在編輯頁鎖定了，解除鎖定後才能換。' : '';
+    let options = [['省一點', undefined, blocked || '沒有更省的合適款'], ['好一點', undefined, blocked || '沒有更好的合適款']], catalogueNote = '';
+    if (piece && !blocked) {
+      // Asked once: a catalogue that does not answer is said on the page and tried again only with the button below.
+      if (!furnitureCatalogCache.has(piece.key) && !furnitureCatalogState.get(piece.key)) loadFurnitureCatalog(piece.key);
+      const products = furnitureCatalogCache.get(piece.key) ?? [];
+      catalogueNote = furnitureCatalogState.get(piece.key) ?? '';
+      // Only products that fit this room next to everything else in it are offered.
+      const fitting = products.map(product => ({product, ...catalogueSwap(space, piece, product)}))
+        .filter(swap => swap.verdict.ok && !swap.isCurrent).sort((a, b) => a.product.priceTwd - b.product.priceTwd);
+      const cheaper = row ? fitting.filter(swap => swap.product.priceTwd < row.unitPriceTwd).at(-1) : fitting[0];
+      const better = row ? fitting.find(swap => swap.product.priceTwd > row.unitPriceTwd) : fitting.length > 1 ? fitting.at(-1) : undefined;
+      options = [['省一點', cheaper, '沒有更省的合適款'], ['好一點', better, '沒有更好的合適款']];
+    }
+    const choose = swap => {
+      // A home saved with the older price step: the change ends it, and the note says so, or the difference would not add up.
+      const oldStep = tierOptions.find(option => option.key === draft.materialTier && option.key !== 'base');
+      const note = swap.apply();
+      draft.view = '等角';   // the room itself with the product in it, not the style reference photo
+      materialsNote = {project:projectId, version:draft.layoutVersion, text:'已換成' + swap.product.name + '（' + swap.product.variant + '）；' + millimetres(swap.product.dimensionsMm) + '，' + twd(swap.product.priceTwd) + '。' + note
+        + (oldStep ? '原本「' + oldStep.label + '」的示意價差（' + oldStep.sign + Math.abs(oldStep.adjust[0]) + ' 萬）已改用這件商品的價格。' : '')};
+      render(false);
+      screen.querySelector('.tier-card[aria-pressed="true"]')?.focus({preventScroll:true});
+    };
+    const optionCard = ([label, swap, none]) => swap
+      ? el('button', {type:'button', class:'tier-card', 'aria-pressed':'false', 'aria-label':label + '：換成' + swap.product.name, onclick:() => choose(swap)},
+          el('span', {class:'tier-img product-picture'}, picture(swap.product.id, swap.product.name)),
+          el('b', {}, label), el('small', {}, swap.product.name + '・' + swap.product.variant),
+          el('small', {}, millimetres(swap.product.dimensionsMm)),
+          el('small', {}, twd(swap.product.priceTwd) + (row ? '（' + (swap.product.priceTwd < row.unitPriceTwd ? '−' : '+') + Math.abs(swap.product.priceTwd - row.unitPriceTwd).toLocaleString('zh-TW') + '）' : '')))
+      : el('button', {type:'button', class:'tier-card', disabled:'', 'aria-label':label + '：' + none},
+          el('span', {class:'tier-img product-picture'}, el('span', {class:'no-product-picture'}, '—')),
+          el('b', {}, label), el('small', {}, catalogueNote || none));
+    const currentCard = el('button', {type:'button', class:'tier-card', 'aria-pressed':'true', 'aria-label':'現在這款：' + (row?.name ?? itemName)},
+      el('span', {class:'tier-img product-picture'}, picture(row?.productId, row?.name)),
+      el('b', {}, '現在這款'), el('small', {}, row ? row.name + '・' + row.variant : itemName + '・示意款'),
+      row && el('small', {}, millimetres(row.dimensionsMm)), el('small', {}, row ? twd(row.unitPriceTwd) : '—'));
     const materialRows = isLiving
       ? [
           ['淺橡木地板', (space ? floorAreaPing(spaceSize(space)) : roomArea(0)) + ' 坪', '[型號]'],
@@ -6084,6 +6161,8 @@ const pages = {
           ['暖白牆面', '全室', '[型號]'],
           ['嵌燈', '4 盞', '[型號]'],
         ];
+    // Said while this is still the latest change of this home.
+    const note = materialsNote.project === projectId && materialsNote.version === draft.layoutVersion ? materialsNote.text : '';
     return workspaceGrid(
       preview({
         topPill:'點任何家具或材質，看它是哪一款',
@@ -6091,33 +6170,36 @@ const pages = {
         onSpot: key => { draft.libItem = key; render(false); },
       }),
       workPanel({
-        page:'materials', addon:true,
+        page:'materials', addon:true, back:draft.materialsReturn === 'edit' ? 'edit' : 'project',
         // The pieces here are samples and trial products, so the title says so instead of the board's 「是真的買得到的」.
         titleText:isLiving ? activeItem.label + '的規格示例' : name + '用到的', headerRight:projectSpacePicker(),
         body:[
-          // On a phone the picture is small and its controls cover the sofa's dot, so the pieces can also be picked here.
-          isLiving && phone() && el('div', {class:'segmented', role:'group', 'aria-label':'選擇客廳家具'},
+          // The dots on the picture exist only on the reference photo, and on a phone its controls cover the sofa's dot:
+          // the pieces can also be picked here.
+          isLiving && (phone() || draft.view !== '實景') && el('div', {class:'segmented', role:'group', 'aria-label':'選擇客廳家具'},
             livingFurniture.map(f => button(f.label, refresh(() => { draft.libItem = f.key; }), draft.libItem === f.key, 'seg-btn'))),
-          el('div', {class:'product-spotlight'},
-            el('span', {class:'spot-img ' + (isLiving ? activeItem.key : '')}, el('img', {src:projectPhoto(), alt:''})),
+          gone && el('div', {class:'product-spotlight no-piece', role:'status'},
+            el('div', {class:'spot-meta'}, el('b', {}, '房內沒有' + activeItem.label),
+              el('small', {}, '這件家具已在編輯頁拿掉。放回之後，這裡才有它的規格和可以換的款。'))),
+          !gone && el('div', {class:'product-spotlight'},
+            el('span', {class:'spot-img product-picture'}, isLiving ? picture(row?.productId, row?.name) : el('span', {class:'no-product-picture'}, '示意款・沒有商品圖')),
             el('div', {class:'spot-meta'},
-              el('b', {}, known(product?.brandModel, '[品牌・型號]') + ' ' + (product?.name ?? itemName)),
-              el('small', {}, product?.size ?? (isLiving ? (activeItem.size + '・' + activeItem.materialSpec) : roomItemSpecs[draft.room])),
-              el('small', {}, '交期 ' + known(product?.lead, '[天數]') + '・庫存 ' + known(product?.stock, '[狀態]')),
-              el('span', {class:'spot-price'}, 'NT$ ' + known(product?.price, '[價格]')))),
+              el('b', {}, (row ? '[品牌]・' + row.variant : '[品牌・型號]') + ' ' + (row?.name ?? itemName)),
+              el('small', {}, row ? centimetres(row.dimensionsMm) : isLiving ? (activeItem.size + '・' + activeItem.materialSpec) : roomItemSpecs[draft.room]),
+              el('small', {}, '交期 [天數]・庫存 [狀態]'),
+              el('span', {class:'spot-price'}, row ? twd(row.unitPriceTwd) : 'NT$ [價格]'))),
           // Samples, trial products and the quote are demonstrations: the page says so and never offers them for sale.
-          el('small', {class:'muted sample-note'}, product ? '試用商品與示意價格，不是可購買的商品。報價也是示意。' : '樣品資料，不是可購買的商品。報價是示意。'),
-          isLiving
+          !gone && el('small', {class:'muted sample-note'}, row ? '試用商品與示意價格，不是可購買的商品。報價也是示意。' : '樣品資料，不是可購買的商品。報價是示意。'),
+          gone ? null : isLiving
             ? [
                 el('b', {class:'panel-subtitle'}, '換一款'),
-                el('div', {class:'tier-grid', role:'group', 'aria-label':'換一款'}, tierOptions.map(t =>
-                  el('button', {type:'button', class:'tier-card', 'aria-pressed':String(draft.materialTier === t.key), onclick:refresh(() => {
-                    if (draft.materialTier === t.key) return;
-                    draft.materialTier = t.key;
-                    draft.layoutVersion++;
-                  })},
-                  el('span', {class:'tier-img'}, el('img', {src:t.photo, alt:''})),
-                  el('b', {}, t.label), el('small', {}, t.sign ? t.sign + '[ ] 萬' : '—')))),
+                el('div', {class:'tier-grid', role:'group', 'aria-label':'換一款'}, optionCard(options[0]), currentCard, optionCard(options[1])),
+                el('small', {class:'muted'}, '只列出放得進這個房間的試用商品；換了之後，成品、編輯、施工圖和報價用的是同一件。'),
+                catalogueNote && !furnitureCatalogPending.has(piece?.key) && !furnitureCatalogCache.has(piece?.key)
+                  && button('重新載入商品', () => loadFurnitureCatalog(piece.key, true), null, 'pill-btn'),
+                note && el('small', {role:'status', class:'materials-note'}, note),
+                // The quote sits on the reference photo; in the other views it is said here.
+                draft.view !== '實景' && el('p', {class:'muted materials-quote'}, '目前' + name + '初步報價（示意）：', el('strong', {}, estimate())),
               ]
             : actions(button('換一款：' + roomOptions[draft.room][changedRoom() ? 0 : 1], refresh(() => {
                 if (changedRoom()) draft.changedRooms.delete(draft.room);
@@ -6130,7 +6212,7 @@ const pages = {
         ],
         footer:[
           link(space ? '看本案空間清單' : '看整戶清單', 'whole', 'button secondary'),
-          link('換好了，更新報價', 'result', 'button primary'),
+          draft.materialsReturn === 'edit' ? link('換好了，回編輯', 'edit', 'button primary') : link('換好了，更新報價', 'result', 'button primary'),
         ],
       }));
   },
@@ -6676,6 +6758,8 @@ function render(focus = true) {
     project.page = page;
   }
   if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; }
+  // The furniture list goes back to where it was opened from: the editor, or this home.
+  if (page === 'materials' && lastPage && lastPage !== 'materials' && lastProjectId === projectId) draft.materialsReturn = lastPage === 'edit' ? 'edit' : null;
   // Opening a home: another home than before, a reload, or going into a home from 「我的家」 (the same one included).
   // A redraw caused by another tab is not the user opening anything.
   // Only an address that names the home opens it: starting a new home from 「我的家」 does not renew the one shown before.
