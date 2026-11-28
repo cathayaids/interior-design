@@ -14,7 +14,7 @@ import { furnitureBounds } from './fast-route/lib/layout.js';
 import { hasSpaceRules, homeFindings, orientationFindings, spaceFindings } from './fast-route/lib/fengshui.js';
 import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fengshui/compass.js';
 import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState, findFreeSpot,
-  findPiece, nameOf, normalizeRoomState, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
+  findPiece, nameOf, normalizeRoomState, replacementVerdict, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
 import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
@@ -27,6 +27,8 @@ import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, prefere
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
+import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, sourceCopyId, PENDING_PREFIX, V1_KEY, V2_PREFIX,
+  CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
 const furnitureCatalogCache = new Map(), furnitureCatalogState = new Map(), furnitureCatalogPending = new Set();
@@ -292,7 +294,6 @@ const go = (page, id = projectId) => {
   else location.hash = target;
 };
 /* ---------- saving: the homeowner's own projects survive a reload (built-in examples always start fresh) ---------- */
-const STORE_KEY = 'interior-design.projects.v1';
 const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', 'aiLastTarget', 'aiText', 'focusFinding', 'menu', 'toast', 'confirmReset', 'pendingStyle', 'pendingResultStyle', 'historyOpen', 'moreOpen', 'hintOpen', 'pieceActive'];
 function encodeDraft(state) {
   roomEdits(null, state);   // fold legacy fields into the per-space edit state before saving
@@ -318,40 +319,30 @@ const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep
   return {...entry, before:strip(entry.before), after:strip(entry.after)};
 }) : [];
 /*
- * One storage entry per project, so tabs never rewrite each other's projects.
- *  - Content (the design) has a revision. A tab remembers the revision and the text it last read or wrote
- *    (rev, savedText). Nothing changed here: nothing is written and a newer entry from another tab is taken in.
- *    Changed here and elsewhere: this tab's version is saved and the other one is kept as a second project.
- *    Reading, comparing and writing happen under one cross-tab lock, so two writers never interleave.
- *  - Where a tab is (page, selected piece, zoom, open panel) is saved apart from the content. It never makes a
- *    project count as changed and another tab never takes it over.
- * Project ids are unique without a shared counter, so two tabs that start at the same moment never share one.
+ * Saving (ARCHITECTURE.md §4; the storage rules themselves are in fast-route/lib/draft-store.js).
+ *  - The design of a project is shared by every tab. Each accepted change is one operation: written at once to its own
+ *    pending record, then committed in one IndexedDB transaction. Two tabs that change the same version both keep their
+ *    design: the second becomes a second project in 「我的家」, and that tab continues on it.
+ *  - Where a tab is in a project (room, page, selected piece, panel, zoom, plan/3D, drawing tab) belongs to the tab:
+ *    it is kept in sessionStorage and never makes a design operation.
+ *  - The stores of earlier versions are read-only sources.
+ * Looking around, redrawing and taking in another tab's design never create an operation.
  */
-const PROJECT_KEY = 'interior-design.project.v2:';
-const VIEW_KEY = 'interior-design.view.v2:';
-const MOVED_KEY = 'interior-design.moved.v1';
-const DRAFT_LOCK = 'interior-design.drafts';
-const VIEW_FIELDS = ['zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView', 'libItem',
-  'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
-  'fengReturn', 'planReturn', 'sceneMode', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen'];
-let saveFailed = false;
-let moveFailed = false;
-let syncing = false;   // a redraw caused by another tab's save only reads
-const readJson = key => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
-const readRecord = id => {
-  const record = readJson(PROJECT_KEY + id);
-  return record && record.id === id ? record : null;
-};
-const storedIds = () => {
-  const ids = [];
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key?.startsWith(PROJECT_KEY)) ids.push(key.slice(PROJECT_KEY.length));
-    }
-  } catch { /* storage unavailable */ }
-  return ids;
-};
+const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView',
+  'libItem', 'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
+  'fengReturn', 'planReturn', 'sceneMode', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
+const VIEW_SESSION = 'interior-design.view.v3:';
+const VIEW_DEFAULT = 'interior-design.view.v2:';     // written by an earlier version: only a default for a first visit
+const CHANGED_KEY = 'interior-design.changed.v3';
+const newId = () => globalThis.crypto?.randomUUID?.().replaceAll('-', '') ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
+const TAB_ID = newId();
+const TAB_LOCK = 'interior-design.tab:';
+let syncing = false;        // a redraw caused by another tab's design only reads
+let storeDown = false;      // the transaction store could not be read
+let importWaiting = [];     // snapshots of older sources that are not imported yet
+let splitNote = '';
+const owners = new Map();   // operation id -> the project of this tab it was made on
+const readJson = (storage, key) => { try { return JSON.parse(storage.getItem(key) ?? 'null'); } catch { return null; } };
 /** The saved form of a draft, split into the design and this tab's place in it. */
 function draftParts(project) {
   const content = JSON.parse(encodeDraft(project.draft)), view = {};
@@ -360,156 +351,306 @@ function draftParts(project) {
 }
 const projectText = project => JSON.stringify([project.name, draftParts(project).content]);
 const viewText = project => JSON.stringify({page:project.page, view:draftParts(project).view});
-const newProjectId = number => {
-  const unique = globalThis.crypto?.randomUUID?.().replaceAll('-', '') ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
-  return 'demo-' + number + '-' + unique.slice(0, 10);
-};
-function projectFromRecord(record, place = readJson(VIEW_KEY + record.id)) {
+const newProjectId = number => 'demo-' + number + '-' + newId().slice(0, 10);
+/** A room or piece that another tab removed: this tab goes to one that exists. */
+function settleView(state) {
+  if (state.spaces?.length && !state.spaces[state.activeSpace]?.name) {
+    const first = state.spaces.findIndex(space => space?.name);
+    state.activeSpace = first < 0 ? 0 : first;
+  }
+  if (!(Number.isInteger(state.room) && state.room >= 0 && state.room < rooms.length)) state.room = 0;
+  return state;
+}
+function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION + record.id) ?? readJson(localStorage, VIEW_DEFAULT + record.id), flags = {}) {
   // Missing fields come from a fresh draft, so drafts saved by older versions open with today's defaults.
   const restored = {...newDraft(), ...decodeDraft(JSON.stringify(record.draft ?? {})), ...decodeDraft(JSON.stringify(place?.view ?? {}))};
   for (const key of ['roomSizes', 'referenceVotes']) if (!(restored[key] instanceof Map)) restored[key] = new Map();
   for (const key of ['changedRooms', 'removed', 'referenceSeen', 'dismissed', 'teams', 'excludedQuoteKeys']) if (!(restored[key] instanceof Set)) restored[key] = new Set(restored[key] ?? []);
   Object.assign(restored, {menu:null, toast:null, aiPlan:null, aiOpen:false, confirmReset:false});
-  const project = {name:record.name, page:place?.page ?? record.page ?? 'project', draft:restored, isNew:true,
-    number:Number(record.number) || 0, rev:Number(record.rev) || 0};
+  const project = {id:record.id, name:record.name ?? '草稿', page:place?.page ?? record.page ?? 'project', draft:settleView(restored), isNew:true,
+    number:Number(record.number) || 0, rev:Number(record.rev) || 0, lastOp:null, ...(record.origin ? {origin:record.origin} : {}),
+    activeAt:Number(record.activeAt) || null, claimed:Boolean(record.claimed), ...flags};
   project.savedText = projectText(project);
   project.savedView = viewText(project);
   return project;
 }
-/** Run a storage step while no other tab runs one. Without the Web Locks API it runs at once. */
-function withDraftLock(step, done = () => {}) {
-  if (!globalThis.navigator?.locks?.request) { step(); done(); return; }
-  navigator.locks.request(DRAFT_LOCK, () => { step(); }).then(done, error => console.warn('draft lock', error?.name));
+
+const draftStore = createDraftStore({
+  backend:indexedDbBackend(),
+  local:localStorage,
+  // With Web Locks every tab holds a lock for as long as it lives, so others can tell; without them the store uses the record's age.
+  isTabAlive:globalThis.navigator?.locks?.query
+    ? async id => (await navigator.locks.query()).held.some(lock => lock.name === TAB_LOCK + id)
+    : null,
+  onCommitted:(op, result) => {
+    const project = owners.get(op.opId);
+    owners.delete(op.opId);
+    if (!project) return;
+    project.rev = result.rev;
+    if (result.projectId !== project.id) continueOnCopy(project, result.projectId);
+    announce();
+  },
+});
+globalThis.navigator?.locks?.request?.(TAB_LOCK + TAB_ID, () => new Promise(() => {}))?.catch?.(() => {});
+const channel = globalThis.BroadcastChannel ? new BroadcastChannel('interior-design.drafts') : null;
+function announce() {
+  channel?.postMessage({from:TAB_ID});
+  try { localStorage.setItem(CHANGED_KEY, TAB_ID + ':' + Date.now()); } catch { /* the channel, a reopen or a tab switch catch up */ }
 }
-function showStorageNotice() {
-  for (const old of screen.querySelectorAll(':scope > .save-failed, :scope > .move-failed')) old.remove();
-  if (moveFailed) screen.prepend(el('p', {class:'move-failed', role:'status'},
-    '瀏覽器的儲存空間不足，舊版草稿還沒搬到新的儲存位置。草稿都還在，可以照常打開；清出空間後會自動再搬一次。'));
-  if (saveFailed) screen.prepend(el('p', {class:'save-failed', role:'alert'},
-    '這次的修改沒有存到這台裝置：瀏覽器的儲存空間滿了。關掉或重新整理這一頁，剛才的修改會不見。'));
+let background = Promise.resolve();
+const inBackground = work => { background = background.then(work).catch(error => console.warn('draft sync', error?.name)); return background; };
+
+/** Keep the page, show another project id in the address (no navigation, no redraw). */
+function setAddressProject(id) {
+  const [route, query = ''] = location.hash.slice(1).split('?');
+  const params = new URLSearchParams(query);
+  if (!params.has('project')) return;
+  params.set('project', id);
+  history.replaceState(null, '', '#' + route + '?' + params.toString().replaceAll('%7E', '~'));
+  lastHash = location.hash;
+}
+/** Another writer committed first: this tab's design is now a project of its own, and the tab stays with it. */
+function continueOnCopy(project, copyId) {
+  const from = project.id;
+  if (projects.get(from) === project) projects.delete(from);
+  project.id = copyId;
+  project.origin = {kind:'conflict', of:from};
+  if (!project.name.endsWith(CONFLICT_SUFFIX)) project.name += CONFLICT_SUFFIX;
+  project.savedText = projectText(project);
+  projects.set(copyId, project);
+  try { sessionStorage.setItem(VIEW_SESSION + copyId, viewText(project)); } catch { /* the view is a convenience */ }
+  if (projectId === from) {
+    projectId = copyId;
+    splitNote = '另一個分頁先存了不同的修改。這一頁的版本已另存成「' + project.name + '」，兩份都在「我的家」。';
+    setAddressProject(copyId);
+  }
+  inBackground(() => refreshFromStore(true));
 }
 
-/* ---- drafts saved as one list by earlier versions (interior-design.projects.v1) ---- */
-const oldStore = () => {
-  const old = readJson(STORE_KEY);
-  return old && Array.isArray(old.projects) ? old.projects.filter(project => project?.id) : null;
-};
-const oldNumber = id => Number(/^demo-(\d+)/.exec(id)?.[1]) || 0;
-const textHash = text => { let h = 5381; for (let i = 0; i < text.length; i++) h = (h * 33 ^ text.charCodeAt(i)) >>> 0; return h.toString(36) + '.' + text.length; };
-/**
- * Move the old list to one entry per project. A page of the earlier version that is still open keeps writing the
- * list: a project it saved with other content than the moved one is kept as a second project (once per content).
- * The list is cleared only after every project in it is kept; until then its drafts still open from the list.
- * Runs under the draft lock.
- */
-function moveOldStore() {
-  const old = oldStore();
-  if (!old) { moveFailed = false; return; }
-  const moved = readJson(MOVED_KEY) ?? {};
-  let complete = true;
-  for (const project of old) {
-    const hash = textHash(JSON.stringify([project.name, project.draft]));
-    if (moved[project.id] === hash) continue;
-    try {
-      const stored = readRecord(project.id);
-      if (!stored) {
-        localStorage.setItem(PROJECT_KEY + project.id, JSON.stringify({v:2, id:project.id, name:project.name, page:project.page,
-          number:oldNumber(project.id), rev:0, draft:project.draft}));
-      } else if (JSON.stringify(stored.draft) !== JSON.stringify(project.draft)) {
-        const copyId = newProjectId(oldNumber(project.id));
-        localStorage.setItem(PROJECT_KEY + copyId, JSON.stringify({v:2, id:copyId, name:(project.name ?? '草稿') + '（舊版分頁的版本）', page:project.page,
-          number:oldNumber(project.id), rev:1, draft:project.draft}));
-      }
-      moved[project.id] = hash;
-    } catch { complete = false; }
-  }
-  try { localStorage.setItem(MOVED_KEY, JSON.stringify(moved)); } catch { complete = false; }
-  if (complete) localStorage.removeItem(STORE_KEY);
-  else console.warn('old drafts not moved');
-  moveFailed = !complete;
-}
-
-function writeProjects() {
-  const write = keep => {
-    for (const [id, project] of projects) {
-      if (!project.isNew) continue;
-      const text = projectText(project);
-      if (text === project.savedText) continue;
-      const stored = readRecord(id);
-      if (stored && (Number(stored.rev) || 0) !== (project.rev ?? 0)) {
-        // Another tab saved this project since this tab read it, and this tab changed it too: keep both.
-        const copyId = newProjectId(stored.number || 0);
-        const copy = {...stored, id:copyId, name:stored.name + '（另一個分頁的版本）', rev:1};
-        localStorage.setItem(PROJECT_KEY + copyId, JSON.stringify(copy));
-        projects.set(copyId, projectFromRecord(copy));
-        project.rev = Number(stored.rev) || 0;
-      }
-      const {content} = draftParts(project);
-      const rev = (project.rev ?? 0) + 1;
-      localStorage.setItem(PROJECT_KEY + id, JSON.stringify({v:2, id, name:project.name, number:project.number ?? 0, rev,
-        draft:{...content, history:lightHistory(content.history, keep), future:lightHistory(content.future, keep)}}));
-      project.rev = rev;
-      project.savedText = text;
-    }
-  };
-  try { write(20); saveFailed = false; }
-  catch {
-    try { write(0); saveFailed = false; }   // over the browser's storage quota: keep every project's edits, drop the undo history
-    catch (error) { saveFailed = true; console.warn('project not saved', error?.name); }
-  }
-}
-function saveProjects() {
-  if (syncing) return;
-  // This tab's place in each project: last writer wins, and it is not part of the design.
+/** This tab's place in each project (sessionStorage). Also called when the page goes away: some view changes do not redraw. */
+function saveViews() {
   for (const [id, project] of projects) {
     if (!project.isNew) continue;
     const place = viewText(project);
     if (place === project.savedView) continue;
-    try { localStorage.setItem(VIEW_KEY + id, place); project.savedView = place; } catch { /* the design matters more; see writeProjects */ }
+    try { sessionStorage.setItem(VIEW_SESSION + id, place); } catch { /* the view is a convenience */ }
+    project.savedView = place;
   }
-  if (![...projects.values()].some(project => project.isNew && projectText(project) !== project.savedText)) return;
-  withDraftLock(writeProjects, showStorageNotice);
 }
-/**
- * Read saved projects into this tab: projects it does not have, and newer versions of projects it has not changed.
- * A newer version brings the design only; this tab keeps its own page and selection.
- * A project with unsaved changes here stays; saving it keeps the other version as a second project.
- */
-function loadProjects() {
-  for (const id of storedIds()) {
-    const record = readRecord(id);
-    if (!record) continue;
+function saveProjects() {
+  saveViews();
+  if (syncing) return;
+  for (const [id, project] of projects) {
+    if (!project.isNew) continue;
+    const text = projectText(project);
+    if (text === project.savedText) continue;
+    // One design change: bound to this project and to the version this tab actually edited.
+    const {content} = draftParts(project);
+    const op = {opId:newId(), tab:TAB_ID, at:Date.now(), projectId:id, parent:project.lastOp, baseRev:project.rev ?? 0,
+      name:project.name, number:project.number ?? 0, page:project.page,
+      draft:{...content, history:lightHistory(content.history), future:lightHistory(content.future)}};
+    project.lastOp = op.opId;
+    project.activeAt = op.at;
+    project.savedText = text;
+    delete project.fromSource;
+    owners.set(op.opId, project);
+    draftStore.submit(op);
+  }
+  inBackground(() => draftStore.idle().then(showStorageNotice));
+}
+
+/** Read what is committed (and what waits in pending records) into this tab. Never writes. */
+async function refreshFromStore(redraw = false) {
+  const shown = projects.get(projectId);
+  let changed = false;
+  const records = await draftStore.readAll();
+  storeDown = records === null;
+  const busy = new Set(owners.values());
+  for (const record of records ?? []) {
     projectCount = Math.max(projectCount, Number(record.number) || 0);
-    const mine = projects.get(id);
-    if (mine && !mine.isNew) continue;
+    const mine = projects.get(record.id);
     try {
-      if (!mine) { projects.set(id, projectFromRecord(record)); continue; }
-      if ((Number(record.rev) || 0) === (mine.rev ?? 0) || projectText(mine) !== mine.savedText) continue;
-      projects.set(id, projectFromRecord(record, {page:mine.page, view:draftParts(mine).view}));
+      if (!mine || (mine.waitingCopy && !draftStore.pending().some(op => op.opId === mine.waitingCopy))) { projects.set(record.id, projectFromRecord(record)); changed = true; continue; }
+      if (mine.waitingCopy) continue;
+      if (mine.isNew) { mine.claimed = Boolean(record.claimed); mine.activeAt = Number(record.activeAt) || mine.activeAt; }
+      if (!mine.isNew || busy.has(mine) || projectText(mine) !== mine.savedText) continue;   // this tab's own change comes first
+      if ((Number(record.rev) || 0) === (mine.rev ?? 0) && !mine.fromSource) continue;
+      // The design comes from the other tab; the room, page and selection stay this tab's own.
+      const taken = projectFromRecord(record, {page:mine.page, view:draftParts(mine).view});
+      taken.savedView = mine.savedView;   // what this tab last wrote to its session, not what it shows now
+      projects.set(record.id, taken);
+      changed = true;
     } catch (error) {
       console.warn('saved project skipped', error?.name);
     }
   }
-  // Drafts still in the old list open from it right away; moving them waits for the lock.
-  const old = oldStore();
-  if (!old) return;
-  for (const project of old) {
-    projectCount = Math.max(projectCount, oldNumber(project.id));
-    if (projects.has(project.id) || readRecord(project.id)) continue;
-    try { projects.set(project.id, projectFromRecord({...project, number:oldNumber(project.id), rev:0}, {page:project.page})); }
-    catch (error) { console.warn('saved project skipped', error?.name); }
+  // A project this tab read from the store and has not changed, and that is no longer stored, expired (SPEC G3).
+  if (records) for (const [id, project] of [...projects]) {
+    if (!project.isNew || !(project.rev > 0) || project.waitingCopy || project.fromSource || busy.has(project)) continue;
+    if (records.some(record => record.id === id) || projectText(project) !== project.savedText) continue;
+    projects.delete(id);
+    changed = true;
   }
-  withDraftLock(moveOldStore, () => {
-    for (const id of storedIds()) if (!projects.has(id)) { const record = readRecord(id); if (record) projects.set(id, projectFromRecord(record)); }
-    showStorageNotice();
-  });
+  // Changes that reached a pending record but not the transaction store (it is unavailable) can still be opened.
+  const waiting = draftStore.pending().filter(op => !draftStore.isOpen(op.opId));
+  for (const [id, project] of [...projects]) {
+    if (!project.waitingCopy) continue;
+    if (waiting.some(op => op.opId === project.waitingCopy)) continue;   // still only in its pending record
+    // Its operation is committed: the design now lives under the id the transaction gave it. A tab that is
+    // showing the waiting version moves there, address included.
+    const result = await draftStore.resultOf(project.waitingCopy);
+    if (records?.some(record => record.id === id) && (!result || result.projectId === id)) { delete project.waitingCopy; continue; }
+    projects.delete(id);
+    changed = true;
+    if (result && projectId === id && projects.has(result.projectId)) {
+      projectId = result.projectId;
+      setAddressProject(result.projectId);
+    }
+  }
+  const parents = new Set(waiting.map(op => op.parent).filter(Boolean));
+  for (const op of waiting) {
+    if (parents.has(op.opId)) continue;   // a later change of the same tab is the one to show
+    const mine = projects.get(op.projectId);
+    const asRecord = {id:op.projectId, name:op.name, number:op.number, page:op.page, draft:op.draft, rev:op.baseRev};
+    if (!mine) { projects.set(op.projectId, {...projectFromRecord(asRecord), lastOp:op.opId, waitingCopy:op.opId}); changed = true; continue; }
+    if (!mine.isNew || mine.waitingCopy || projectText(projectFromRecord(asRecord)) === projectText(mine)) continue;
+    const copyId = op.projectId + '~w' + op.opId.slice(0, 8);
+    if (!projects.has(copyId)) { projects.set(copyId, {...projectFromRecord({...asRecord, id:copyId, name:op.name + '（待存的版本）'}), lastOp:op.opId, waitingCopy:op.opId}); changed = true; }
+  }
+  if (!redraw) return changed;
+  if (!projects.has(projectId)) projectId = 'oak';   // the shown project expired: the page says it cannot find the draft
+  const current = projects.get(projectId);
+  if (current !== shown || (changed && lastPage === 'homes')) redrawFromOthers();
+  else showStorageNotice();
+  return changed;
+}
+function redrawFromOthers() {
+  syncing = true;
+  try { render(false); } finally { syncing = false; }
+  // What drawing the page set on the draft is not a change of this tab: the next version from another tab is taken in too.
+  const current = projects.get(projectId);
+  if (current?.isNew && !new Set(owners.values()).has(current)) current.savedText = projectText(current);
+}
+/** Import what the stores of earlier versions hold. What cannot be imported yet still opens straight from its source. */
+async function importOlder(sources = readSources(localStorage)) {
+  const results = await draftStore.importSources(sources);
+  const failed = results.filter(entry => entry.failed).map(entry => entry.source);
+  importWaiting = [...importWaiting.filter(old => !sources.some(source => source.id === old.id && source.kind === old.kind)), ...failed];
+  // Imported now: what this tab showed straight from the source gives way to the stored project (read next).
+  const stillWaiting = new Set(importWaiting.map(source => sourceCopyId(source)));
+  for (const [id, project] of [...projects]) {
+    if (project.fromSource && !stillWaiting.has(project.fromSource) && projectText(project) === project.savedText) projects.delete(id);
+  }
+  // Not imported yet: every different content of a source opens on its own, also when the id already has another one.
+  for (const source of failed) {
+    try {
+      const mark = sourceCopyId(source);   // identifies this content of this id
+      if ([...projects.values()].some(project => project.fromSource === mark)) continue;
+      const fromSource = projectFromRecord({...source, rev:0}, undefined, {fromSource:mark});
+      const mine = projects.get(source.id);
+      if (!mine) { projects.set(source.id, fromSource); continue; }
+      if (!mine.isNew || projectText(mine) === projectText(fromSource)) continue;
+      if (!projects.has(mark)) projects.set(mark, projectFromRecord({...source, id:mark, name:(source.name ?? '草稿') + SOURCE_SUFFIX[source.kind], rev:0}, undefined, {fromSource:mark}));
+    } catch (error) { console.warn('saved project skipped', error?.name); }
+  }
+  for (const source of sources) projectCount = Math.max(projectCount, source.number || 0);
+  return results;
+}
+/** Everything that can bring this tab up to date: pending records of any tab, older sources, committed projects. */
+async function catchUp(redraw = true) {
+  await draftStore.retry();
+  await draftStore.replay();   // a change that waits in a pending record counts before anything expires
+  await draftStore.expire();
+  await importOlder();
+  await refreshFromStore(redraw);
+}
+
+/* ---- SPEC G3: without signing in a home stays on this device for seven days after its last activity ----
+ * Activity is opening the home in a tab (openedHome, called by render) and every design change (saveProjects).
+ * The times, the sign-in and the expiry live in the store's transactions; pages only use these three functions. */
+/** The user opened one of their homes. render() calls it whenever the shown home changes, a reload included. */
+function openedHome(id = projectId) {
+  const project = projects.get(id);
+  if (!project?.isNew) return;
+  project.activeAt = Date.now();
+  inBackground(() => draftStore.touch(id));
+}
+/** The user signed in (存下來／升級／交給團隊): every home on this device is theirs and no longer expires. */
+function claimHomes() {
+  const now = Date.now();
+  for (const project of projects.values()) if (project.isNew && !(project.activeAt != null && now - project.activeAt >= KEEP_MS)) project.claimed = true;
+  // Changes that wait in a pending record count as activity before the sign-in decides what is still valid.
+  return inBackground(async () => { await draftStore.retry(); await draftStore.replay(); await draftStore.claim(); announce(); await refreshFromStore(true); });
+}
+/** For 「我的家」: how many homes nobody signed in for, and the days left for the one that goes first (null: none). */
+function unclaimedHomes(now = Date.now()) {
+  const open = [...projects.values()].filter(project => project.isNew && !project.claimed);
+  const left = open.map(project => Math.max(0, Math.ceil(((project.activeAt ?? now) + KEEP_MS - now) / 86400000)));
+  return {count:open.length, daysLeft:left.length ? Math.min(...left) : null};
+}
+
+/* ---- when storing fails: say so, retry, and offer the draft as a file ---- */
+const DRAFT_FILE = 'interior-design.draft';
+function downloadDraft(project) {
+  const file = {format:DRAFT_FILE, v:1, id:project.id, name:project.name, number:project.number ?? 0, draft:draftParts(project).content};
+  const url = URL.createObjectURL(new Blob([JSON.stringify(file)], {type:'application/json'}));
+  const anchor = el('a', {href:url, download:(project.name || '草稿').replace(/[\\/:*?"<>|]/g, '') + '.draft.json'});
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function importDraftFile(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { data = null; }
+  if (data?.format !== DRAFT_FILE || typeof data.id !== 'string' || !data.draft || typeof data.draft !== 'object') return '這個檔案不是可匯入的草稿檔。';
+  const [entry] = await draftStore.importSources([{id:data.id.slice(0, 80), name:String(data.name ?? '草稿').slice(0, 120), number:Number(data.number) || 0, draft:data.draft, kind:'file', explicit:true}]);
+  if (entry.failed) return '現在存不進這台裝置，草稿檔沒有匯入。請清出空間後再試一次。';
+  await refreshFromStore(false);
+  announce();
+  const name = projects.get(entry.result.projectId)?.name ?? '草稿';
+  return entry.result.repeated ? '這份草稿已經匯入過了：「' + name + '」。' : '已匯入「' + name + '」。和現有設計不同的內容會另存一份，不會蓋掉原本的。';
+}
+let importMessage = '';
+function showStorageNotice() {
+  for (const old of screen.querySelectorAll(':scope > .storage-notice')) old.remove();
+  const retry = text => button(text, () => inBackground(() => catchUp(true)), null, 'pill-btn');
+  const notes = [];
+  const unsaved = draftStore.unsaved();
+  if (unsaved.length) {
+    const lost = [...new Set(unsaved.map(op => owners.get(op.opId)).filter(Boolean))];
+    notes.push(el('div', {class:'storage-notice save-failed', role:'alert'},
+      el('p', {}, '這次的修改還沒有存到這台裝置：瀏覽器的儲存空間滿了，或不允許儲存。關掉或重新整理這一頁，剛才的修改會不見。可以先下載草稿檔，之後在「我的家」匯入。'),
+      actions(retry('再存一次'), ...lost.map(project => button('下載「' + project.name + '」草稿檔', () => downloadDraft(project), null, 'pill-btn')))));
+  }
+  if (draftStore.waiting().length || (storeDown && draftStore.pending().length)) {
+    notes.push(el('div', {class:'storage-notice save-waiting', role:'status'},
+      el('p', {}, '修改已先存在這台裝置的暫存區，正式儲存暫時用不了。重新整理或下次打開時都還在，恢復後會自動補存。'), actions(retry('現在補存'))));
+  }
+  if (importWaiting.length) {
+    notes.push(el('div', {class:'storage-notice move-failed', role:'status'},
+      el('p', {}, '有 ' + importWaiting.length + ' 份舊版草稿還沒匯入（儲存空間不足或暫時不能儲存）。草稿都還在，可以照常打開，也可以先下載；清出空間後再匯入一次。'),
+      actions(retry('再匯入一次'), ...[...projects.values()].filter(project => project.fromSource)
+        .map(project => button('下載「' + project.name + '」草稿檔', () => downloadDraft(project), null, 'pill-btn')))));
+  }
+  if (splitNote) notes.push(el('div', {class:'storage-notice split-note', role:'status'}, el('p', {}, splitNote)));
+  if (lastPage === 'homes') {
+    const input = el('input', {type:'file', accept:'.json,application/json', hidden:'', 'aria-label':'選擇草稿檔'});
+    input.addEventListener('change', async () => {
+      if (!input.files?.[0]) return;
+      importMessage = await importDraftFile(input.files[0]);
+      redrawFromOthers();
+    });
+    notes.push(el('div', {class:'storage-notice draft-import'}, input,
+      actions(button('匯入草稿檔', () => input.click(), null, 'pill-btn')), importMessage && el('p', {role:'status'}, importMessage)));
+  }
+  screen.prepend(...notes);
 }
 
 function createProject(page) {
-  // Number the new home after the ones other tabs made since this tab loaded (the id is unique either way).
-  for (const id of storedIds()) projectCount = Math.max(projectCount, Number(readRecord(id)?.number) || 0);
+  // The number only names the new home; the id is unique on its own, so two tabs never make the same project.
   const number = ++projectCount, id = newProjectId(number);
-  projects.set(id, {name:'新家 ' + number, page, draft:newDraft(), isNew:true, number, rev:0});
+  projects.set(id, {id, name:'新家 ' + number, page, draft:newDraft(), isNew:true, number, rev:0, lastOp:null});
   return id;
 }
 const link = (name, page, className = 'button') => el('a', {href:href(page),class:className}, name);
@@ -1742,14 +1883,20 @@ function arrangementStage(selected = draft.editItem) {
     zoomIndex = Math.max(0, Math.min(zoomSteps.length - 1, index));
     draft.editZoomIndex = zoomIndex;
     const factor = zoomSteps[zoomIndex], width = initialBox.width / factor, height = initialBox.height / factor;
-    const selected = draft.editItem && plan.querySelector(`[data-piece="${CSS.escape(draft.editItem)}"]`);
-    const selectedRect = selected?.getBoundingClientRect();
-    const screenCenter = selectedRect && new DOMPoint(selectedRect.x + selectedRect.width / 2, selectedRect.y + selectedRect.height / 2);
-    const selectedCenter = screenCenter && new DOMPoint(screenCenter.x, screenCenter.y).matrixTransform(plan.getScreenCTM().inverse());
     // 100% is the whole room with its dimension labels; only a closer view centres on the selected piece.
     const whole = factor <= 1;
-    const cx = !whole && selectedCenter ? selectedCenter.x : initialBox.x + initialBox.width / 2;
-    const cy = !whole && selectedCenter ? selectedCenter.y : initialBox.y + initialBox.height / 2;
+    // The piece can only be measured while the plan is on the page. A plan that is being built (every redraw, a
+    // reload) keeps the centre it had, so a zoomed plan does not jump into a corner.
+    const selected = plan.isConnected && draft.editItem && plan.querySelector(`[data-piece="${CSS.escape(draft.editItem)}"]`);
+    const selectedRect = selected ? selected.getBoundingClientRect() : null;
+    const measured = selectedRect && (selectedRect.width || selectedRect.height) && plan.getScreenCTM()
+      ? new DOMPoint(selectedRect.x + selectedRect.width / 2, selectedRect.y + selectedRect.height / 2).matrixTransform(plan.getScreenCTM().inverse()) : null;
+    const kept = draft.editPlanCentre;
+    const centre = whole ? null : measured ? {x:measured.x, y:measured.y}
+      : kept && Number.isFinite(kept.x) && Number.isFinite(kept.y) ? kept : null;
+    draft.editPlanCentre = centre;
+    const cx = centre?.x ?? initialBox.x + initialBox.width / 2;
+    const cy = centre?.y ?? initialBox.y + initialBox.height / 2;
     plan.setAttribute('viewBox', `${cx - width / 2} ${cy - height / 2} ${width} ${height}`);
     level.textContent = Math.round(factor * 100) + '%';
     zoomButtons[0].disabled = zoomIndex >= zoomSteps.length - 1;
@@ -3107,20 +3254,27 @@ function editPage() {
         const placement = catalogPlacement(product, item.key,
           {...anchor, ...(anchor.turn == null ? {} : {rotationDegrees:Math.round(anchor.turn * 180 / Math.PI)})}, otherPieces, request);
         const dimensions = product.dimensionsMm;
-        return el('button', {type:'button', class:'option-card catalog-product', 'aria-pressed':String(current?.productId === product.id), ...(placement ? {} : {disabled:''}),
-          title:placement ? '選用這件試用商品' : '尺寸、走道或門口空間不足，無法放入',
+        const isCurrent = current?.productId === product.id;
+        const withProduct = () => {
+          const next = cloneEdits(roomEdits(space));
+          next.curatedItems = [...(next.curatedItems ?? []).filter(row => row.slotId !== item.key),
+            {...placement, dimensionsMm:{...dimensions}}];
+          delete next.positions[item.key];
+          delete next.rotations[item.key];
+          delete next.variants[item.key];
+          delete next.sizes[item.key];
+          return normalizeRoomState(next);
+        };
+        // The same collision test as every other edit: turned outlines of all solid pieces, the door and the walkway.
+        const verdict = !placement ? {ok:false, reason:'放不下：請檢查尺寸、門口與走道'}
+          : isCurrent ? {ok:true, reason:''} : replacementVerdict(room, withProduct(), item.key);
+        return el('button', {type:'button', class:'option-card catalog-product', 'aria-pressed':String(isCurrent), ...(verdict.ok ? {} : {disabled:''}),
+          title:verdict.ok ? '選用這件試用商品' : verdict.reason,
           onclick:() => {
-            if (!placement) return;
-            if (current?.productId === product.id) return;   // already this product: no new record, no new version
+            if (!verdict.ok) return;
+            if (isCurrent) return;   // already this product: no new record, no new version
             const result = commit(space, '將' + item.label + '換成' + product.name, 'user', () => {
-              const edits = roomEdits(space), next = cloneEdits(edits);
-              next.curatedItems = [...(next.curatedItems ?? []).filter(row => row.slotId !== item.key),
-                {...placement, dimensionsMm:{...dimensions}}];
-              delete next.positions[item.key];
-              delete next.rotations[item.key];
-              delete next.variants[item.key];
-              delete next.sizes[item.key];
-              (living ? draft : space).edits = normalizeRoomState(next);
+              (living ? draft : space).edits = withProduct();
             });
             draft.editMessage = '已換成' + product.name + '；尺寸 ' + dimensions.width + ' × ' + dimensions.depth + ' × ' + dimensions.height + ' mm，報價已更新。' + result;
             draft.editItem = item.key; draft.editTab = '換一件';
@@ -3130,7 +3284,7 @@ function editPage() {
           el('strong', {}, product.name), el('small', {}, product.variant),
           el('small', {}, dimensions.width + ' × ' + dimensions.depth + ' × ' + dimensions.height + ' mm'),
           el('small', {}, 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW')),
-          !placement && el('small', {role:'note'}, '放不下：請檢查尺寸、門口與走道'));
+          !verdict.ok && el('small', {role:'note'}, verdict.reason));
       };
       return stack(status && el('p', {role:'status', class:'catalog-status'}, status,
         status.includes('SPACE_CURATION_ENABLED') && el('small', {}, '請在預覽環境設定 SPACE_CURATION_ENABLED=1。')),
@@ -4028,7 +4182,8 @@ function spaceSize(space) {
 function useSelectedSpace() {
   const space = draft.spaces[draft.activeSpace];
   setRoom(space.room ?? 0);
-  projects.get(projectId).name = draft.spaces.map(item => item.name).filter(Boolean).join('、') || '新空間';
+  const named = projects.get(projectId);
+  named.name = (draft.spaces.map(item => item.name).filter(Boolean).join('、') || '新空間') + (named.origin?.kind === 'conflict' ? CONFLICT_SUFFIX : '');
 }
 
 function focusedPhases(active) {
@@ -6280,11 +6435,11 @@ function render(focus = true) {
   const id = params.get('project');
   if (id && !projects.has(id)) {
     updateNavigation('draft-recovery');
-    const retry = () => {
-      loadProjects();
+    const retry = () => inBackground(async () => {
+      await catchUp(false);
       if (projects.has(id)) { projectId = id; render(false); return; }
       screen.querySelector('[role=alert]')?.focus();
-    };
+    });
     screen.replaceChildren(el('section', {class:'draft-recovery', role:'alert', tabindex:'-1'},
       el('h1', {}, '找不到這個草稿'),
       el('p', {}, '這個案子沒有從本機草稿中載入，所以沒有改開範例。你可以重試載入，或到「我的家」選擇已保存的案子。'),
@@ -6332,6 +6487,9 @@ function render(focus = true) {
   if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; }
   // Where feng shui was opened from decides where its back links lead (a reload keeps the saved answer).
   if (page === 'feng' && lastPage && lastPage !== 'feng') draft.fengReturn = lastPage === 'edit' ? 'edit' : null;
+  // Opening a home: another home than before, a reload, or going into a home from 「我的家」 (the same one included).
+  // A redraw caused by another tab is not the user opening anything.
+  if (!syncing && (lastProjectId !== projectId || (lastPage === 'homes' && page !== 'homes'))) openedHome(projectId);
   lastPage = page;
   lastProjectId = projectId;
   updateNavigation(page);
@@ -6361,24 +6519,24 @@ function render(focus = true) {
 if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
   location.replace('./fast-route/' + location.hash);
 } else {
-  loadProjects();
-  // Another tab saved. Take in what is new, then redraw without writing: this redraw must never save an older copy.
+  // Read-only hook for the end-to-end test: wait until storage is at rest, read what is committed.
+  window.draftStore = {idle:async () => { let seen; do { seen = background; await draftStore.idle(); await background; } while (seen !== background); },
+    all:() => draftStore.readAll(), read:id => draftStore.read(id), pending:() => draftStore.pending(), tab:TAB_ID,
+    unclaimed:() => unclaimedHomes()};
+  const fromOthers = () => inBackground(async () => { await draftStore.replay(); await refreshFromStore(true); });
+  channel?.addEventListener('message', event => { if (event.data?.from !== TAB_ID) fromOthers(); });
   window.addEventListener('storage', event => {
-    if (event.key !== null && event.key !== STORE_KEY && !event.key.startsWith(PROJECT_KEY)) return;
-    const shown = projects.get(projectId)?.draft;
-    loadProjects();
-    const taken = projects.get(projectId)?.draft !== shown;
-    if (!taken && lastPage !== 'homes') return;
-    syncing = true;
-    try { render(false); } finally { syncing = false; }
-    // What drawing the page set on the draft is not a change of this tab: the next version from the other tab is taken in too.
-    const current = projects.get(projectId);
-    if (taken && current?.isNew) { current.savedText = projectText(current); current.savedView = viewText(current); }
+    if (event.key === null || event.key === CHANGED_KEY || event.key.startsWith(PENDING_PREFIX)) { fromOthers(); return; }
+    // A page of an earlier version saved: import the snapshot the event carries, then whatever is there now.
+    const carried = event.key === V1_KEY ? sourcesOfV1(event.newValue) : event.key.startsWith(V2_PREFIX) ? sourceOfV2(event.newValue) : null;
+    if (carried) inBackground(async () => { await importOlder(carried); await importOlder(); await refreshFromStore(true); });
   });
-  // A save still waiting for the lock when the page goes away is written now, so a reload never loses the last change.
-  window.addEventListener('pagehide', () => { if (!syncing) writeProjects(); });
-  window.addEventListener('hashchange', () => render());
-  render(false);
+  // A notice can be missed (a sleeping tab, a restored page): check again whenever this tab is looked at.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') inBackground(() => catchUp(true)); });
+  window.addEventListener('pagehide', saveViews);   // the view only: design changes were written when they were made
+  window.addEventListener('pageshow', event => { if (event.persisted) inBackground(() => catchUp(true)); });
+  window.addEventListener('hashchange', () => { splitNote = ''; importMessage = ''; render(); });
+  inBackground(() => catchUp(false)).then(() => render(false));
 }
 
 matchMedia('(max-width: 720px)').addEventListener('change', () => {

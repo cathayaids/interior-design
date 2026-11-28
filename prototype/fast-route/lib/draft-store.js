@@ -1,0 +1,402 @@
+// Draft storage for the wireframe (ARCHITECTURE.md §4, PR #57).
+//
+// Every accepted design change is one operation with an id that is never reused. The operation is first written,
+// synchronously, to its own localStorage key (the pending record), then committed in ONE IndexedDB read-write
+// transaction that covers the project, its revision and the list of handled operations:
+//   - an operation id that was already handled returns the recorded result (replay is idempotent);
+//   - the base revision still is the project's revision      -> the project advances;
+//   - another writer committed other content in the meantime -> the project stays, this snapshot becomes a
+//     conflict copy that opens on its own; the tab's later operations continue on the copy (parent chain).
+// A reload, a closed page and a browser without Web Locks all use this same path: whatever reached a pending record
+// is replayed by any tab. Consistency comes from the transaction, not from locks.
+//
+// The older stores (interior-design.projects.v1, interior-design.project.v2:<id>) are read-only sources. Each distinct
+// content of a source is imported once, inside a transaction; nothing in them is overwritten or removed.
+//
+// The module has no DOM or browser dependency: the transaction backend and the key-value store are passed in, so the
+// same code runs in the unit tests with a backend that can pause and fail at chosen points.
+
+export const PENDING_PREFIX = 'interior-design.pending.v3:';
+export const V1_KEY = 'interior-design.projects.v1';
+export const V2_PREFIX = 'interior-design.project.v2:';
+export const STORES = ['projects', 'ops', 'imports', 'meta'];
+/** A project nobody signed in for stays on this device for this long after its last activity (SPEC G3). */
+export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const SIGNED_IN = 'signedIn';
+export const OPENED_PREFIX = 'interior-design.opened.v1:';   // last-opened times written by an earlier S6 build (read-only)
+/** Seven full days after the last activity the project is over: at that instant, not one millisecond later. */
+const isExpired = (project, now) => !project.claimed && project.activeAt != null && now - project.activeAt >= KEEP_MS;
+/**
+ * The revision a project starts at when its id has none stored. After an expiry the id continues above the revision
+ * it had, so two tabs that both still hold the expired version cannot both look like its first writer.
+ */
+async function firstRev(tx, id) {
+  const gone = await tx.get('meta', 'expired|' + id);
+  return (Number(gone?.rev) || 0) + 1;
+}
+async function removeExpired(tx, project, now) {
+  await tx.delete('projects', project.id);
+  await tx.put('meta', { key: 'expired|' + project.id, at: now, rev: project.rev });
+}
+export const CONFLICT_SUFFIX = '（另一個分頁的版本）';
+export const SOURCE_SUFFIX = { v1: '（舊版草稿）', v2: '（舊版草稿）', file: '（匯入的草稿）' };
+
+/** JSON with sorted keys, so two snapshots of the same design compare equal whatever order their keys were written in. */
+export function canonical(value) {
+  if (Array.isArray(value)) return '[' + value.map((item) => canonical(item === undefined ? null : item)).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).filter((key) => value[key] !== undefined).sort()
+      .map((key) => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+  }
+  return JSON.stringify(value ?? null);
+}
+export function textHash(text) {
+  let a = 5381, b = 52711;
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 + c) >>> 0; }
+  return a.toString(36) + b.toString(36) + text.length.toString(36);
+}
+/** The undo history is not part of what makes two designs the same or different. */
+const design = (record) => { const { history, future, ...rest } = record.draft ?? {}; return canonical([record.name ?? '', rest]); };
+const sameDesign = (a, b) => design(a) === design(b);
+const withoutHistory = (draft) => ({ ...draft, history: [], future: [] });
+
+/**
+ * Commit one operation. Runs inside one read-write transaction (tx.get / tx.put only).
+ * @returns {{projectId:string, rev:number, conflict?:boolean, repeated?:boolean}|{deferred:true}}
+ */
+export async function commitOp(tx, op, { requireParent = false } = {}) {
+  const done = await tx.get('ops', op.opId);
+  if (done) return { projectId: done.projectId, rev: done.rev, ...(done.conflict ? { conflict: true } : {}), repeated: true };
+  let target = op.projectId, base = op.baseRev ?? 0;
+  if (op.parent) {
+    const parent = await tx.get('ops', op.parent);
+    // Later changes of a tab continue on whatever its previous change became (the project, or its conflict copy).
+    if (parent) { target = parent.projectId; base = parent.rev; }
+    else if (requireParent) return { deferred: true };
+  }
+  const main = await tx.get('projects', target);
+  // A design change is activity. A project is claimed once this device signed in; it then never expires.
+  const claimed = Boolean(main?.claimed || op.draft?.signedIn === true || await tx.get('meta', SIGNED_IN));
+  const fields = { name: op.name, number: op.number ?? 0, page: op.page ?? 'project', draft: op.draft, at: op.at ?? 0,
+    activeAt: Math.max(main?.activeAt ?? 0, op.at ?? 0), ...(claimed ? { claimed: true } : {}) };
+  let result;
+  if (!main) {
+    const rev = await firstRev(tx, target);
+    await tx.put('projects', { id: target, ...fields, rev });
+    result = { projectId: target, rev };
+  } else if (main.rev === base) {
+    // A change queued before its tab learnt that it continues on a copy still carries the plain name: the copy keeps its own.
+    const name = main.origin?.of && main.name !== fields.name && main.name.startsWith(fields.name) ? main.name : fields.name;
+    await tx.put('projects', { ...main, ...fields, name, rev: base + 1 });
+    result = { projectId: target, rev: base + 1 };
+  } else if (sameDesign(main, op)) {
+    result = { projectId: target, rev: main.rev };
+  } else {
+    const copyId = target.split('~')[0] + '~c' + textHash(op.opId);
+    await tx.put('projects', { id: copyId, ...fields, name: (op.name ?? '草稿').replace(CONFLICT_SUFFIX, '') + CONFLICT_SUFFIX, rev: 1,
+      origin: { kind: 'conflict', of: target } });
+    result = { projectId: copyId, rev: 1, conflict: true };
+  }
+  await tx.put('ops', { opId: op.opId, ...result });
+  return result;
+}
+
+/**
+ * Import one snapshot of an older source ({id, name, draft, page, number, kind}). Runs inside one transaction.
+ * The same content of the same project is imported once; other content of a project that exists becomes a copy.
+ */
+export async function importSource(tx, source, now = 0) {
+  const hash = textHash(design(source));
+  const key = source.id + '|' + hash;
+  const seen = await tx.get('imports', key);
+  // A background scan never brings back what it imported before (an expired draft stays gone). A file the user
+  // chooses to import is restored when the project it became no longer exists; sending it again adds nothing.
+  const restore = Boolean(seen && source.explicit && !(await tx.get('projects', seen.projectId)));
+  if (seen && !restore) return { projectId: seen.projectId, repeated: true };
+  // The source's own sign-in and last activity count. Only a source without a usable time starts its seven days now.
+  const claimed = Boolean(source.draft?.signedIn === true || await tx.get('meta', SIGNED_IN));
+  const known = Number.isFinite(source.activeAt) && source.activeAt > 0 && source.activeAt <= now;
+  const fields = { name: source.name ?? '草稿', number: source.number ?? 0, page: source.page ?? 'project', draft: source.draft ?? {}, at: source.at ?? 0,
+    activeAt: known && !source.explicit ? source.activeAt : now, ...(claimed ? { claimed: true } : {}) };
+  const suffix = SOURCE_SUFFIX[source.kind] ?? SOURCE_SUFFIX.v1;
+  const asCopy = async (id) => tx.put('projects', { id, ...fields, name: fields.name + suffix, rev: await firstRev(tx, id), origin: { kind: source.kind, of: source.id } });
+  const asMain = async () => tx.put('projects', { id: source.id, ...fields, rev: await firstRev(tx, source.id), origin: { kind: source.kind } });
+  let projectId = source.id;
+  if (restore) {
+    projectId = seen.projectId;
+    if (projectId === source.id) await asMain(); else await asCopy(projectId);
+  } else {
+    const main = await tx.get('projects', source.id);
+    if (!main) await asMain();
+    else if (!sameDesign(main, source)) {
+      projectId = sourceCopyId(source, hash);
+      if (!(await tx.get('projects', projectId))) await asCopy(projectId);
+    }
+  }
+  await tx.put('imports', { key, projectId });
+  return { projectId, ...(restore ? { restored: true } : {}) };
+}
+/** The user opened the project (activity). False when it is not stored: never saved, or expired, also if not yet removed. */
+export async function touchProject(tx, id, at) {
+  const main = await tx.get('projects', id);
+  if (!main) return false;
+  if (isExpired(main, at)) { await removeExpired(tx, main, at); return false; }
+  if ((main.activeAt ?? 0) < at) await tx.put('projects', { ...main, activeAt: at });
+  return true;
+}
+/**
+ * Signing in claims every project on this device that is still valid, and every project made on it afterwards.
+ * What already expired is removed here, by the same rule as expireProjects: a sign-in on day eight claims nothing old.
+ */
+export async function claimProjects(tx, at) {
+  const claimed = [];
+  for (const project of await tx.all('projects')) {
+    if (project.claimed) continue;
+    if (isExpired(project, at)) { await removeExpired(tx, project, at); continue; }
+    await tx.put('projects', { ...project, claimed: true });
+    claimed.push(project.id);
+  }
+  await tx.put('meta', { key: SIGNED_IN, at });
+  return claimed;
+}
+/**
+ * Remove the projects nobody signed in for whose last activity is seven days ago or more. The decision is made on
+ * what the transaction reads, so a change or a sign-in another tab just committed is never lost to it. What was
+ * imported from an older source stays marked as imported, so an expired draft does not come back from its source;
+ * other content written to that source later is new content and is imported.
+ */
+export async function expireProjects(tx, now) {
+  const signedIn = await tx.get('meta', SIGNED_IN);
+  const gone = [];
+  for (const project of await tx.all('projects')) {
+    if (project.claimed) continue;
+    if (project.activeAt == null) { await tx.put('projects', { ...project, activeAt: now, ...(signedIn ? { claimed: true } : {}) }); continue; }
+    // Made after the sign-in (the sign-in itself already removed what had expired by then).
+    if (signedIn && project.activeAt >= signedIn.at) { await tx.put('projects', { ...project, claimed: true }); continue; }
+    if (!isExpired(project, now)) continue;
+    await removeExpired(tx, project, now);
+    gone.push(project.id);
+  }
+  return gone;
+}
+export const sourceCopyId = (source, hash = textHash(design(source))) => source.id.split('~')[0] + '~s' + hash;
+
+/** Snapshots held by the older stores, newest format first. Reads only. */
+export function readSources(local) {
+  const out = [];
+  const number = (id) => Number(/^demo-(\d+)/.exec(id)?.[1]) || 0;
+  const parse = (text) => { try { return JSON.parse(text ?? 'null'); } catch { return null; } };
+  for (const key of keysOf(local)) {
+    if (!key.startsWith(V2_PREFIX)) continue;
+    const record = parse(local.getItem(key));
+    if (record?.id && key === V2_PREFIX + record.id) out.push({ id: record.id, name: record.name, draft: record.draft ?? {}, page: record.page, number: record.number || number(record.id), kind: 'v2' });
+  }
+  out.push(...sourcesOfV1(local.getItem(V1_KEY)));
+  return out.map((source) => withOpened(local, source));
+}
+/** The last time an earlier build recorded that the user opened this project, when it recorded one. */
+export function withOpened(local, source) {
+  let opened = NaN;
+  try { opened = Number(JSON.parse(local.getItem(OPENED_PREFIX + source.id) ?? 'null')); } catch { /* no usable time */ }
+  return Number.isFinite(opened) && opened > 0 ? { ...source, activeAt: opened } : source;
+}
+export function sourcesOfV1(text) {
+  let list;
+  try { list = JSON.parse(text ?? 'null'); } catch { list = null; }
+  const number = (id) => Number(/^demo-(\d+)/.exec(id)?.[1]) || 0;
+  return (Array.isArray(list?.projects) ? list.projects : []).filter((project) => project?.id)
+    .map((project) => ({ id: project.id, name: project.name, draft: project.draft ?? {}, page: project.page, number: number(project.id), kind: 'v1' }));
+}
+export function sourceOfV2(text) {
+  let record;
+  try { record = JSON.parse(text ?? 'null'); } catch { record = null; }
+  return record?.id ? [{ id: record.id, name: record.name, draft: record.draft ?? {}, page: record.page, number: record.number || 0, kind: 'v2' }] : [];
+}
+function keysOf(local) {
+  const keys = [];
+  try { for (let i = 0; i < local.length; i++) { const key = local.key(i); if (key != null) keys.push(key); } } catch { /* storage unavailable */ }
+  return keys;
+}
+
+/**
+ * @param backend  {tx(mode, fn)}: runs fn(tx) in one transaction; tx has get(store, key), put(store, value), all(store)
+ * @param local    a Storage (localStorage)
+ * @param isTabAlive async (tabId) => boolean, when the browser can tell (Web Locks); else null
+ */
+export function createDraftStore({ backend, local, now = () => Date.now(), isTabAlive = null, orphanAfterMs = 10000,
+  onCommitted = () => {}, onChange = () => {} }) {
+  /** This tab's operations that are not committed yet: opId -> {op, stored}. Insertion order is edit order. */
+  const open = new Map();
+  let chain = Promise.resolve();
+  const pendingKey = (opId) => PENDING_PREFIX + opId;
+
+  /** Write the pending record now (synchronously). Falls back to the snapshot without its undo history. */
+  function writePending(op) {
+    for (const draft of [op.draft, withoutHistory(op.draft)]) {
+      try { local.setItem(pendingKey(op.opId), JSON.stringify({ ...op, draft })); return true; } catch { /* try the smaller form */ }
+    }
+    return false;
+  }
+  function clearPending(opId) { try { local.removeItem(pendingKey(opId)); } catch { /* it is deduplicated by its id */ } }
+
+  async function commitOwn(opId) {
+    const entry = open.get(opId);
+    if (!entry) return;
+    const { op } = entry;
+    // A change is committed after the change it was made on, never before.
+    if (op.parent && open.has(op.parent)) {
+      await commitOwn(op.parent);
+      if (open.has(op.parent)) return;
+    }
+    let result;
+    try {
+      result = await backend.tx('readwrite', (tx) => commitOp(tx, op));
+    } catch {
+      // The transaction is not available. Without a pending record the full snapshot may still fit without its history.
+      if (!entry.stored) entry.stored = writePending(op);
+      entry.failed = true;
+      onChange();
+      return;
+    }
+    open.delete(opId);
+    clearPending(opId);
+    onCommitted(op, result);
+    onChange();
+  }
+
+  return {
+    /** Accept a design change: pending record now, transaction next. Returns whether the pending record was written. */
+    submit(op) {
+      const stored = writePending(op);
+      open.set(op.opId, { op, stored, failed: false });
+      chain = chain.then(() => commitOwn(op.opId));
+      return stored;
+    },
+    /** Try again everything of this tab that is not committed. */
+    retry() {
+      for (const opId of [...open.keys()]) chain = chain.then(() => commitOwn(opId));
+      return chain;
+    },
+    idle: () => chain,
+    /** Changes of this tab that are neither committed nor in a pending record: they live in memory only. */
+    unsaved: () => [...open.values()].filter((entry) => entry.failed && !entry.stored).map((entry) => entry.op),
+    /** Changes of this tab that wait in their pending record for the transaction. */
+    waiting: () => [...open.values()].filter((entry) => entry.failed && entry.stored).map((entry) => entry.op),
+    isOpen: (opId) => open.has(opId),
+
+    /** Pending records of every tab, parents before children. */
+    pending() {
+      const ops = new Map();
+      for (const key of keysOf(local)) {
+        if (!key.startsWith(PENDING_PREFIX)) continue;
+        try { const op = JSON.parse(local.getItem(key)); if (op?.opId && key === pendingKey(op.opId)) ops.set(op.opId, op); } catch { /* not ours */ }
+      }
+      const ordered = [], seen = new Set();
+      const visit = (op) => {
+        if (seen.has(op.opId)) return;
+        seen.add(op.opId);
+        if (op.parent && ops.has(op.parent)) visit(ops.get(op.parent));
+        ordered.push(op);
+      };
+      [...ops.values()].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).forEach(visit);
+      return ordered;
+    },
+    /**
+     * Commit the pending records left by any tab (a reload, a closed page, an interrupted transaction). Safe to run
+     * any number of times and from several tabs at once: every operation is deduplicated by its id.
+     */
+    async replay() {
+      const results = [], deferred = new Set();
+      for (const op of this.pending()) {
+        if (open.has(op.opId)) continue;   // this tab's own queue commits it, in order
+        if (op.parent && deferred.has(op.parent)) { deferred.add(op.opId); continue; }
+        // A record whose parent is neither committed nor pending waits while its tab may still commit the parent.
+        const alive = isTabAlive ? await isTabAlive(op.tab) : now() - (op.at ?? 0) < orphanAfterMs;
+        let result;
+        try { result = await backend.tx('readwrite', (tx) => commitOp(tx, op, { requireParent: alive })); }
+        catch { results.push({ op, failed: true }); deferred.add(op.opId); continue; }
+        if (result.deferred) { deferred.add(op.opId); continue; }
+        clearPending(op.opId);
+        results.push({ op, result });
+      }
+      if (results.some((entry) => entry.result)) onChange();
+      return results;
+    },
+    /** Import snapshots of older sources or of a downloaded file. One transaction each; failures are returned. */
+    async importSources(sources) {
+      const results = [];
+      for (const source of sources) {
+        try { results.push({ source, result: await backend.tx('readwrite', (tx) => importSource(tx, source, now())) }); }
+        catch { results.push({ source, failed: true }); }
+      }
+      if (results.some((entry) => entry.result && !entry.result.repeated)) onChange();
+      return results;
+    },
+    /** The user opened this project (activity). */
+    async touch(id) {
+      try { return await backend.tx('readwrite', (tx) => touchProject(tx, id, now())); } catch { return null; }
+    },
+    /** The user signed in: every project on this device is theirs and no longer expires. */
+    async claim() {
+      try { const claimed = await backend.tx('readwrite', (tx) => claimProjects(tx, now())); onChange(); return claimed; } catch { return null; }
+    },
+    /** Remove what expired. Run it after replay(), so a change that waits in a pending record counts first. */
+    async expire() {
+      try { const gone = await backend.tx('readwrite', (tx) => expireProjects(tx, now())); if (gone.length) onChange(); return gone; } catch { return null; }
+    },
+    async signedIn() {
+      try { return Boolean(await backend.tx('readonly', (tx) => tx.get('meta', SIGNED_IN))); } catch { return false; }
+    },
+    /** Where an operation ended up ({projectId, rev}), or null when it is not committed. */
+    async resultOf(opId) {
+      try { return (await backend.tx('readonly', (tx) => tx.get('ops', opId))) ?? null; } catch { return null; }
+    },
+    /** Every committed project, or null when the transaction store cannot be read. */
+    async readAll() {
+      try { return await backend.tx('readonly', (tx) => tx.all('projects')); } catch { return null; }
+    },
+    async read(id) {
+      try { return (await backend.tx('readonly', (tx) => tx.get('projects', id))) ?? null; } catch { return null; }
+    },
+  };
+}
+
+/** The IndexedDB backend. Every call is one transaction over the three stores. */
+export function indexedDbBackend(name = 'interior-design.drafts', factory = globalThis.indexedDB) {
+  let opening = null;
+  const openDb = () => opening ??= new Promise((resolve, reject) => {
+    const request = factory.open(name, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      db.createObjectStore('projects', { keyPath: 'id' });
+      db.createObjectStore('ops', { keyPath: 'opId' });
+      db.createObjectStore('imports', { keyPath: 'key' });
+      db.createObjectStore('meta', { keyPath: 'key' });
+    };
+    request.onsuccess = () => { request.result.onversionchange = () => { request.result.close(); opening = null; }; resolve(request.result); };
+    request.onerror = () => reject(request.error ?? new Error('indexedDB open failed'));
+    request.onblocked = () => reject(new Error('indexedDB blocked'));
+  }).catch((error) => { opening = null; throw error; });
+  const asPromise = (request) => new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return {
+    async tx(mode, fn) {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        let out, t;
+        try { t = db.transaction(STORES, mode); } catch (error) { opening = null; reject(error); return; }
+        const api = {
+          get: (store, key) => asPromise(t.objectStore(store).get(key)),
+          put: (store, value) => asPromise(t.objectStore(store).put(value)),
+          all: (store) => asPromise(t.objectStore(store).getAll()),
+          delete: (store, key) => asPromise(t.objectStore(store).delete(key)),
+        };
+        t.oncomplete = () => resolve(out);
+        t.onabort = t.onerror = () => reject(t.error ?? new Error('transaction aborted'));
+        Promise.resolve().then(() => fn(api)).then((value) => { out = value; }, (error) => { try { t.abort(); } catch { /* already over */ } reject(error); });
+      });
+    },
+  };
+}
