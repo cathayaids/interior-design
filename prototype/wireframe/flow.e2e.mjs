@@ -981,6 +981,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await card.locator('b').textContent(), /^\[品牌・型號\] /);
     assert.deepEqual(await card.locator('small').allTextContents(), ['寬 68 × 深 72 × 高 76 公分・柚木＋絨布', '交期 [天數]・庫存 [狀態]']);
     assert.equal(await card.locator('.spot-price').textContent(), 'NT$ [價格]');
+    assert.equal(await main.locator('.sample-note').textContent(), '樣品資料，不是可購買的商品。報價是示意。');
+    assert.match(await main.locator('.stage-quote').innerText(), /示意/, '圖上的報價標成示意');
     const tiers = main.getByRole('group', {name:'換一款'});
     assert.deepEqual(await tiers.getByRole('button').evaluateAll(nodes => nodes.map(node => [...node.querySelectorAll('b, small')].map(part => part.textContent).join(' '))),
       ['省一點 −[ ] 萬', '現在這款 —', '好一點 +[ ] 萬']);
@@ -2484,6 +2486,51 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.waitForLoadState('networkidle');   // leave 3D only after its models have loaded
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
+
+    // 「我的家」 says what is kept on this device and for how long. The time, the sign-in and the expiry are the draft
+    // store's; this page only asks it. A fresh browser, so only this home is counted.
+    const device = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
+    const tab = await device.newPage(), home = tab.locator('main'), DAY = 86400000;
+    const note = home.locator('.device-note');
+    const homes = async () => {
+      await tab.goto(base + '#homes');
+      await tab.reload();
+      await home.getByRole('heading', {level:1, name:'歡迎回家'}).waitFor();
+      await settled(tab);
+    };
+    await tab.goto(base);
+    await home.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('這台裝置上的客廳');
+    await home.getByRole('button', {name:'送出', exact:true}).click();
+    await home.getByRole('heading', {level:1, name:'照你說的，先畫一版感覺'}).waitFor({timeout:12000});
+    const id = projectOf(tab), homeAddress = tab.url();
+    await homes();
+    assert.equal(await note.textContent(), '還沒登入：你做的家存在這台裝置 7 天。還剩 7 天。');
+    assert.equal(await home.locator('.recent-homes a[href*="project=' + id + '"]').count() > 0, true);
+    // Six days after its last activity it is still listed, with one day left.
+    const saved = await stored(tab, id);
+    await rawStore(tab, {put:{...saved, activeAt:Date.now() - 6 * DAY}});
+    await homes();
+    assert.equal(await note.textContent(), '還沒登入：你做的家存在這台裝置 7 天。還剩 1 天。');
+    assert.equal(await home.locator('.recent-homes a[href*="project=' + id + '"]').count() > 0, true, '六天還在');
+    // A second home that nobody opened for eight days is gone from the list and from its address.
+    await rawStore(tab, {put:{...saved, id:'demo-s6-old', name:'八天沒動的家', activeAt:Date.now() - 8 * DAY}});
+    await homes();
+    assert.equal(await home.locator('a[href*="project=demo-s6-old"]').count(), 0, '沒登入、滿七天的不在清單');
+    assert.equal(await note.textContent(), '還沒登入：你做的家存在這台裝置 7 天。還剩 1 天。');
+    await tab.goto(base + '#impression?project=demo-s6-old');
+    await tab.locator('.draft-recovery').waitFor();
+    // Signing in (the demos of 存下來／升級／交給團隊 set draft.signedIn) claims the home: it no longer expires and the note goes.
+    await rawStore(tab, {put:{...saved, activeAt:Date.now() - 6 * DAY, draft:{...saved.draft, signedIn:true}}});
+    await tab.goto(base + '#homes');
+    await tab.reload();
+    await tab.goto(homeAddress);
+    await home.getByRole('heading', {level:1, name:'照你說的，先畫一版感覺'}).waitFor({timeout:12000});
+    assert.equal((await stored(tab, id)).claimed, true, '登入後這個家被認領');
+    await rawStore(tab, {put:{...await stored(tab, id), activeAt:Date.now() - 8 * DAY}});
+    await homes();
+    assert.equal(await home.locator('.recent-homes a[href*="project=' + id + '"]').count() > 0, true, '登入過的八天後還在');
+    assert.equal(await note.count(), 0, '都登入了就不提期限');
+    await device.close();
   });
 
   await step('全站按鈕與元件規格、免費與加值說明', async () => {
@@ -2734,6 +2781,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(new URL(page.url()).hash, project);
     assert.equal(await savedVersion(), 2, 'reload must restore the same customized project at version 2');
     await rawStore(page, {remove:id});
+    // The editor's 3D started loading again after the reload above: wait for it here too.
+    await page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
     await page.reload();
     await main.getByRole('alert').getByText('找不到這個草稿', {exact:true}).waitFor();
     assert.equal(await route(), 'edit', 'keep the requested route visible while explaining the missing draft');
@@ -2870,6 +2919,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await productCard.locator('small').first().textContent(), /^寬 [\d.]+ × 深 [\d.]+ × 高 [\d.]+ 公分$/);
     assert.equal(await productCard.locator('small').nth(1).textContent(), '交期 [天數]・庫存 [狀態]');
     assert.match(await productCard.locator('.spot-price').textContent(), /^NT\$ [\d,]+$/);
+    assert.equal(await main.locator('.sample-note').textContent(), '試用商品與示意價格，不是可購買的商品。報價也是示意。');
     await page.goto(base + '#drawings?project=' + projectId);
     const sheetAfter = await sheet.getAttribute('src');
     assert.notEqual(sheetAfter, sheetBefore, 'the drawings must show the catalogue sofa, not the default one');

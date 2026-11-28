@@ -1665,6 +1665,13 @@ const projectProgress = {
   compliance:'法規細評', feng:'編輯中', drawings:'施工圖', team:'團隊對接', sent:'團隊對接',
 };
 
+// SPEC G3 on 「我的家」: homes nobody signed in for are kept on this device for seven days after their last activity.
+function deviceNote() {
+  const {count, daysLeft} = unclaimedHomes();
+  return count > 0 && el('small', {class:'muted device-note'},
+    '還沒登入：你做的家存在這台裝置 ' + KEEP_MS / 86400000 + ' 天。' + (count > 1 ? '最快到期的還剩 ' : '還剩 ') + daysLeft + ' 天。');
+}
+
 function homesPage() {
   const entries = [...projects].filter(([, p]) => !p.isExample);
   const cardThumbs = {
@@ -1747,6 +1754,7 @@ function homesPage() {
           quickCard(IC.heart(), '家具與材質', '每一件都有尺寸', href('materials', 'oak')))),
       el('section', {class:'stack'},
         el('b', {style:'font-size:14px'}, '最近的家'),
+        deviceNote(),
         recent),
       el('div', {class:'dash-bottom'},
         el('section', {class:'dash-panel'},
@@ -5276,7 +5284,6 @@ function focusedResultPage() {
   }, null, 'button secondary');
   const saveDesign = () => {
     draft.signedIn = true;
-    claimHomes();   // SPEC G3: signing in keeps this device's homes
     draft.resultSaved = true;
     saveProjects();
     saveStatus.textContent = '已存到「我的家」';
@@ -5889,6 +5896,8 @@ const pages = {
               el('small', {}, product?.size ?? (isLiving ? (activeItem.size + '・' + activeItem.materialSpec) : roomItemSpecs[draft.room])),
               el('small', {}, '交期 ' + known(product?.lead, '[天數]') + '・庫存 ' + known(product?.stock, '[狀態]')),
               el('span', {class:'spot-price'}, 'NT$ ' + known(product?.price, '[價格]')))),
+          // Samples, trial products and the quote are demonstrations: the page says so and never offers them for sale.
+          el('small', {class:'muted sample-note'}, product ? '試用商品與示意價格，不是可購買的商品。報價也是示意。' : '樣品資料，不是可購買的商品。報價是示意。'),
           isLiving
             ? [
                 el('b', {class:'panel-subtitle'}, '換一款'),
@@ -6453,6 +6462,8 @@ function render(focus = true) {
   // A redraw caused by another tab is not the user opening anything.
   if (!syncing && (lastProjectId !== projectId || (lastPage === 'homes' && page !== 'homes'))) openedHome(projectId);
   lastPage = page;
+  // SPEC G3: a sign-in (存下來／升級／交給團隊 set draft.signedIn) makes the homes on this device the user's own.
+  if (project.isNew && draft.signedIn && !project.claimed) claimHomes();
   lastProjectId = projectId;
   updateNavigation(page);
   const layout = pages[page](projects.has(id));

@@ -3106,6 +3106,7 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 
 /* ===== Add-ons (boards D1–D6′) ===== */
 .panel-subtitle {font-size:14px;line-height:1.5}
+.device-note {font-size:13px}
 /* D6: the dot sits left of the answer, as on the board. */
 .quiz-choices .quiz-radio-btn {flex-direction:row;align-items:center}
 @media (max-width:720px) {
