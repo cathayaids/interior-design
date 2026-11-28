@@ -2934,14 +2934,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('用試用商品換沙發：平面、3D、報價一致，擺不下會提示', async () => {
+    let sofaLists = 0;
     await page.route('**/api/curate-space', async route => {
       const request = route.request().postDataJSON();
+      if (request.slotId === 'sofa') sofaLists++;
       const products = listFurniture(catalogPath, request.slotId);
       if (!products) return route.fulfill({status:400,contentType:'application/json',body:JSON.stringify({error:'invalid-category'})});
       if (request.slotId === 'sofa') products.push({id:'mock-sofa-oversize',category:'sofa',name:'測試用超大沙發',variant:'合成尺寸',priceTwd:999999,
         dimensionsMm:{width:12000,depth:1000,height:900}});
       await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({products})});
     });
+    // The page keeps the product list of a piece once it has loaded it. An earlier step may already have loaded the
+    // sofas (without the oversize one below), and going to another address of the same document keeps that list.
+    // A fresh document asks again, through the route above.
+    await page.goto(base);
+    await page.reload();
     await say('想設計客廳，白色與木頭');
     await toSizes();
     await drawPlan();
@@ -2992,6 +2999,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await planZoom.textContent(),'125%');
     const products = main.getByRole('group',{name:'試用商品'});
     await products.waitFor();
+    await products.locator('.catalog-product').first().waitFor();
+    assert.ok(sofaLists > 0, 'the sofa list must come from this step\'s catalogue (with the oversize sofa), not from an earlier load');
     await products.getByRole('button',{name:/測試用超大沙發/}).waitFor();
     const quote = main.locator('.quote-fold .stage-quote strong'), beforeQuote = await quote.textContent();
     const plan = main.locator('.arrangement-stage [data-piece="sofa"]');
