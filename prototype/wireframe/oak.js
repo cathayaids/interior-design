@@ -194,6 +194,7 @@ const teams = [
   ['示意團隊 A', '擅長：木作收邊、新成屋'],
   ['示意團隊 B', '擅長：開放式廚房、系統櫃'],
   ['示意團隊 C', '擅長：老屋翻新、水電重拉'],
+  ['示意團隊 D', '擅長：小坪數收納、輕裝修'],
 ];
 const briefTags = ['靜謐橡木', '收納都藏起來', '米白為主', '一個重點色', '淺色地板'];
 const scanSteps = [
@@ -1769,9 +1770,9 @@ function compareWidget(beforeSrc, afterSrc, rightLabel = '完成', initialSplit 
 }
 
 const drawingImage = (sheet, className = 'drawing') => el('img', {class:className,
-  src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sheet.svg), alt:sheet.no + ' ' + sheet.title + ' · 示意'});
+  src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sheet.svg), 'data-sheet':sheet.no, alt:sheet.title + ' · 示意'});
 
-function cadFrame(sheet, {blurred = false, sharpen = false, stamp = 'AI 初稿・待設計師覆核', showTitleblock = false} = {}) {
+function cadFrame(sheet, {blurred = false, sharpen = false, stamp = '先畫好・等設計師檢查', showTitleblock = false} = {}) {
   return el('div', {class:'cad-sheet-wrap' + (blurred ? ' blurred' : '') + (sharpen ? ' sharpen' : '')},
     el('div', {class:'cad-inner'},
       drawingImage(sheet, 'drawing'),
@@ -1779,7 +1780,7 @@ function cadFrame(sheet, {blurred = false, sharpen = false, stamp = 'AI 初稿�
     showTitleblock && el('div', {class:'cad-titleblock'},
       el('span', {}, el('strong', {}, sheet.title), el('br'), '你家・三房兩廳'),
       el('span', {}, '圖號', el('br'), el('strong', {}, sheet.no)),
-      el('span', {}, '覆核', el('br'), el('strong', {}, '待覆核')),
+      el('span', {}, '檢查', el('br'), el('strong', {}, '檢查中')),
       el('span', {}, '版本', el('br'), el('strong', {}, '第 ' + draft.layoutVersion + ' 版'))));
 }
 
@@ -3487,13 +3488,15 @@ function editPage() {
         tabs.map(tab => button(tab, () => jump(tab), null, 'jump-btn'))),
       el('div', {class:'tab-body edit-sections'}, tabs.map((tab, index) => el('section', {
         id:'edit-sec-' + index, class:'edit-section' + (tab === '拿掉' ? ' edit-section-danger' : ''), 'aria-labelledby':'edit-sec-h-' + index},
-        el('h4', {id:'edit-sec-h-' + index}, sectionTitle[tab]), sectionBody[tab]()))));
+        el('h4', {id:'edit-sec-h-' + index}, sectionTitle[tab]), sectionBody[tab]()))),
+      // C3a: done with this piece. Back to the panel as it is with nothing selected.
+      actions(button('好了', () => { draft.panelTab = PANEL_TABS[0]; draft.editTab = ''; draft.pieceActive = false; draft.menu = null; rerender('.panel-tabs [aria-selected="true"], [role=tab]'); }, null, 'button secondary piece-done')));
   }
 
   function historyPanel() {
     const rows = editedRows(space, room, edits, range);
     return el('div', {class:'stack edited-summary', style:'gap:6px'},
-      el('h2', {style:'font-size:13px'}, rows.length ? '和系統配置比，改了 ' + rows.length + ' 項' : '你改過的'),
+      el('h2', {style:'font-size:13px'}, rows.length ? '剛剛改的・' + rows.length + ' 項' : '剛剛改的'),
       rows.length
         ? el('ul', {class:'rows edited-rows'}, rows.map(row => el('li', {},
             el('span', {}, el('strong', {}, row.name), ' ', el('small', {}, row.detail)),
@@ -3541,7 +3544,7 @@ function editPage() {
   ];
   if (!space) return workspaceGrid(stage, workPanel({
     page:'edit', extraClass:'edit-panel', eyebrowText:'03 編輯你的家・' + activeRoomName(), titleText:item.label, body,
-    footer:[quoteFold(), link('回這個家', 'project', 'button secondary'), link('改好了，出施工圖', 'drawings', 'button primary')],
+    footer:[quoteFold(), link('回這個家', 'project', 'button secondary'), link('改好了，出施工平面圖', 'drawings', 'button primary')],
   }));
 
   stage.classList.add('focus-flow-visual','focus-room-edit-visual');
@@ -3555,7 +3558,7 @@ function editPage() {
       link('查看平面', 'layout-preview', 'text-link'), room3DLink('看成品頁（3D 與報價）', 'text-link'), link('修改空間條件', 'space', 'text-link')),
   ], [
     quoteFold(),
-    link('改好了，出施工圖', 'drawings', 'button primary'),
+    link('改好了，出施工平面圖', 'drawings', 'button primary'),
   ]);
   if (wideEdit()) flow.querySelector('.focus-flow-header').append(heading);
   return flow;
@@ -5558,8 +5561,8 @@ function pricingPage() {
       button(name, refresh(() => { draft.planTier = index; }), draft.planTier === index, 'secondary'))),
     el('div', {class:'pricing-grid'}, planOptions.map(({name,description,features}, index) => {
       const amount = index === 0 ? 'NT$0' : index === 1 && !annual ? 'NT$200–300' : '定價中';
-      return el('article', {class:'pricing-card'+(index === 1 ? ' featured' : ''),'data-active':String(index === draft.planTier)},
-        el('h2', {}, name), el('p', {}, description),
+      return el('article', {class:'pricing-card'+(index === 1 ? ' featured' : '') + (index === 2 ? ' later' : ''),'data-active':String(index === draft.planTier)},
+        el('h2', {}, name, index === 1 && pill('最多人選', 'red')), el('p', {}, description),
         el('p', {class:'plan-price'}, el('strong', {}, amount),
           el('small', {}, index < 2 ? (annual ? '／年' : '／月') : '\u00a0')),
         button(index === 0 ? '繼續免費使用' : '試玩' + name, selectTier(index), null, index === 1 ? 'primary' : 'secondary'),
@@ -5567,7 +5570,7 @@ function pricingPage() {
         el('ul', {}, features.map(feature => el('li', {}, IC.check(), feature))),
         index === 2 && el('small', {}, '專業功能規劃中。試玩可體驗完整設計流程。'));
     })),
-    el('p', {class:'pricing-note'}, '付費價格仍在規劃。試玩不收費，也不會建立訂閱。施工圖需經專業覆核與現場丈量。'));
+    el('p', {class:'pricing-note'}, '價格待成本試算後定案。試玩不收費，也不會建立訂閱；正式訂閱後隨時可以取消。'));
 }
 
 // What the furniture list (D1) just changed, said once on that page; not part of the design.
@@ -5575,6 +5578,7 @@ let materialsNote = {project:null, version:0, text:''};
 /* ---- H1 account first, H2 checkout, C2 "opened" over the editor. All demos: no sign-in and no payment is sent. ---- */
 const signedInHere = () => Boolean(draft.signedIn) || [...projects.values()].some(project => project.isNew && (project.draft.signedIn || project.claimed));
 let justOpened = null;   // the project whose editor shows the C2 layer once
+let teamNote = '';   // said when a fourth team is tried (C5)
 const paidTier = () => planOptions.find(option => option.name === draft.previewTier) ?? planOptions[1];
 /** What the homeowner takes into the account: the room, its style, its quote and its size, as they made it. */
 function designSummary() {
@@ -6421,6 +6425,9 @@ const pages = {
   },
 
   drawings: () => {
+    // Each drawing's place in the review, in plain words (demo): the first plan was looked at, drawings that need
+    // the site are waiting for the measurement, the rest are being checked.
+    const sheetStatus = (sheet, all) => sheet === all[0] ? '設計師看過了' : sheet.type === '水電' ? '等現場量' : '檢查中';
     const roomName = activeRoomName();
     const sheets = drawingSheets();
     const selected = sheets.find(sheet => sheet.no === draft.drawing) ?? sheets[0];
@@ -6432,7 +6439,7 @@ const pages = {
     const openComp = openFindings(compList, 'c:');
     const missingComp = compList.filter(i => i.status === '待補資料').length;
     const reviewComp = compList.filter(i => i.status === '待覆核').length;
-    const compText = openComp + ' 項要處理' + (missingComp ? '・' + missingComp + ' 項待補' : reviewComp ? '・' + reviewComp + ' 項待覆核' : '');
+    const compText = openComp + ' 項要處理' + (missingComp ? '・' + missingComp + ' 項待補' : reviewComp ? '・' + reviewComp + ' 項待確認' : '');
     const spaces = draft.spaces?.filter(space => space.name);
     const singleRoom = spaces?.length === 1;
     const costScope = spaces ? (singleRoom ? roomName : '本案已估價空間') : '整戶';
@@ -6451,21 +6458,20 @@ const pages = {
             el('small', {}, '以下為各工項示意區間，實際單價與工法於現場丈量後由施工團隊確認。'),
             el('ul', {class:'rows'}, costs.map(({name, values}) => el('li', {}, el('span', {}, name), el('strong', {}, price(values))))),
             el('div', {class:'whole-total-box'}, el('small', {}, costScope + '初步報價・示意金額'), el('strong', {}, estimateRange(costs))))
-        : cadFrame(selected, {stamp:'AI 初稿・待設計師覆核'}));
+        : cadFrame(selected, {stamp:'先畫好・等設計師檢查'}));
 
     return workspaceGrid(leftStage, workPanel({
-      page:'drawings', extraClass:'drawing-controls', eyebrowText:'03 示意施工圖／待覆核', titleText:roomName + '示意施工圖', headerRight:projectSpacePicker(),
+      page:'drawings', extraClass:'drawing-controls', eyebrowText:'03 示意施工圖', titleText:roomName + '示意施工圖', headerRight:projectSpacePicker(),
       body:[
         el('ol', {class:'review-bars review-stages', 'aria-label':'圖面進度'},
-          ['AI 初稿', '設計師覆核', '現場丈量', '定稿可施工'].map((name, i) =>
+          ['先畫好', '設計師檢查', '現場丈量', '完成'].map((name, i) =>
             el('li', i === 0 ? {'aria-current':'step'} : {}, el('span', {class:'seg'}), name))),
-        liangBubble('這 ' + sheets.length + ' 張示意圖用來示範交接。平面與等角共用尺寸和配置。另加、自備的家具以清單為準，現場仍須丈量與覆核。'),
+        liangBubble('這 ' + sheets.length + ' 張示意圖用來示範交接。平面與等角共用尺寸和配置。另加、自備的家具以清單為準，現場仍須丈量，並由設計師檢查。'),
         !showQuote && el('ul', {class:'sheet-rows'}, current.map(sheet => el('li', {},
           el('button', {type:'button', class:'sheet-row-btn', 'aria-pressed':String(sheet.no === selected.no),
             onclick:refresh(() => { draft.drawing = sheet.no; })},
-            el('span', {class:'no'}, sheet.no),
             el('b', {}, sheet.title),
-            pill(sheet.status, 'linen'))))),
+            pill(sheetStatus(sheet, sheets), 'linen'))))),
         el('a', {href:href('compliance'), class:'reg-callout'},
           el('b', {}, '消防與裝修法規'), el('span', {}, compText), el('u', {}, '看細節')),
         el('ul', {class:'rows'}, [
@@ -6476,13 +6482,14 @@ const pages = {
         link('回編輯', 'edit', 'text-link'),
       ],
       footer:[
-        button('列印或存成 PDF', () => window.print(), null, 'button secondary'),
+        button('下載 PDF', () => window.print(), null, 'button secondary'),
         link('交給團隊做出來', 'team', 'button primary'),
       ],
     }));
   },
 
   team: () => {
+    if (lastPage !== 'team') teamNote = '';
     const locked = draft.sent;
     const shownTeams = locked ? new Set(draft.sentTeams) : draft.teams;
     const spaces = namedProjectSpaces();
@@ -6500,10 +6507,10 @@ const pages = {
           const toggle = event.currentTarget;
           toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
         }},
-        el('strong', {}, '交接包預覽'),
+        el('strong', {}, '整份資料預覽'),
         el('small', {}, '設計圖、施工圖、估價與空間條件（示意）')),
       el('div', {class:'stack', style:'gap:4px'},
-        el('span', {class:'eyebrow'}, '交接包'),
+        el('span', {class:'eyebrow'}, '整份資料'),
         el('h2', {}, '團隊一打開就看得懂你要什麼，', el('br'), '不用從頭再講一次。')),
       el('div', {id:'handover-grid', class:'handover-grid'},
         el('div', {class:'handover-card'},
@@ -6532,19 +6539,22 @@ const pages = {
           return el('button', {type:'button', class:'team-card', 'aria-pressed':String(picked), ...(locked ? {disabled:''} : {}),
             onclick:refresh(() => {
               if (locked) return;
+              teamNote = '';
               if (draft.teams.has(i)) draft.teams.delete(i);
               else if (draft.teams.size < 3) draft.teams.add(i);
+              else teamNote = '最多選 3 組。要換的話，先取消一組。';   // a fourth one is not selected
             })},
             el('span', {class:'team-avatar', 'aria-hidden':'true'}, '照片'),
             el('span', {class:'team-meta'}, el('strong', {}, name), el('span', {}, note), el('small', {}, '服務區域・開工時間待確認')),
             el('span', {class:'team-check', 'aria-hidden':'true'}, picked ? '✓' : ''));
         })),
         el('ol', {class:'step-strip', 'aria-label':'接下來'},
-          ['1 送交接包', '2 現場丈量', '3 正式報價', '4 簽約開工'].map((t, i) =>
+          ['1 送整份資料', '2 現場丈量', '3 正式報價', '4 簽約開工'].map((t, i) =>
             el('li', i === Number(draft.sent) ? {'aria-current':'step'} : {}, t))),
       ],
       footer:[
         el('b', {role:'status', style:'white-space:nowrap;font-size:14px'}, '已選 ' + shownTeams.size + '／3 組'),
+        teamNote && el('small', {class:'team-limit', role:'alert'}, teamNote),
         ...(draft.sent
           ? [link('看送出紀錄', 'sent', 'button primary'),
              button('重設示意送件', refresh(() => { draft.sent = false; draft.sentTeams = []; draft.sentSnapshot = null; }), null, 'secondary')]
@@ -6558,7 +6568,7 @@ const pages = {
               };
               draft.sent = true;
               go('sent');
-            }}, '送出交接包，約現場丈量')]),
+            }}, '送出整份資料，約現場丈量')]),
       ],
     }));
   },
@@ -6569,9 +6579,9 @@ const pages = {
       return workspaceGrid(
         el('div', {class:'media'},
           el('img', {src:projectPhoto(), alt:'目前設計示意'}),
-          el('div', {class:'stage-pill'}, '目前設計（第 ' + draft.layoutVersion + ' 版）・尚未送出交接包')),
+          el('div', {class:'stage-pill'}, '目前設計（第 ' + draft.layoutVersion + ' 版）・尚未送出整份資料')),
         workPanel({
-          page:'sent', eyebrowText:'03 交給團隊', titleText:'尚未送出交接包',
+          page:'sent', eyebrowText:'03 交給團隊', titleText:'尚未送出整份資料',
           body:[
             liangBubble('目前沒有送出紀錄（尚未送出或已重設示意送件）。請回到「交給團隊」勾選要聯絡你的團隊並按送出，這裡才會保留該版本的送件快照。'),
           ],
@@ -6584,7 +6594,7 @@ const pages = {
     const steps = [
       ['已建立示意送件紀錄', '模擬收件：' + names + '，第 ' + sentVer + ' 版的設計、圖面和報價。以送件當下選擇為準。', '已完成'],
       ['團隊回覆丈量時段', '回覆時間待確認；正式上線後會用 LINE 通知你（示意，這次不會傳訊息）', '下一步'],
-      ['現場丈量', '施工圖依實際尺寸定稿', '待處理'],
+      ['現場丈量', '施工圖依實際尺寸完成', '待處理'],
       ['正式報價與簽約', '由你和團隊直接談', '待處理'],
     ];
     return workspaceGrid(
@@ -6608,7 +6618,7 @@ const pages = {
           el('small', {}, '最多只會有你送出當下選的團隊聯絡你。正式報價以團隊丈量後為準。'),
         ],
         footer:[
-          link('回這個家', 'project', 'button secondary'),
+          link('回你的家', 'project', 'button secondary'),
           link('看 LINE 通知長什麼樣', 'notices', 'button primary'),
         ],
       }));
@@ -6622,11 +6632,11 @@ const pages = {
     const openLabel = drifted ? '打開看（目前第 ' + draft.layoutVersion + ' 版）' : '打開看（第 ' + ver + ' 版）';
     const drawLabel = drifted ? '看施工圖（目前第 ' + draft.layoutVersion + ' 版）' : '看施工圖（第 ' + ver + ' 版）';
     const thirdCard = snap
-      ? ['團隊回覆時', teams[snap.teams[0]][0] + ' 想約你丈量', '對應第 ' + ver + ' 版交接包，提了兩個現場丈量時段。（最多只會有 3 組團隊聯絡你）', '選時段', 'slot']
-      : ['團隊回覆時', '送出後團隊會從這裡約丈量', '目前尚未送出交接包；送出後，你選的團隊會在此提現場丈量時段。', '去選團隊', 'team'];
+      ? ['團隊回覆時', teams[snap.teams[0]][0] + ' 想約你丈量', '對應第 ' + ver + ' 版整份資料，提了兩個現場丈量時段。（最多只會有 3 組團隊聯絡你）', '選時段', 'slot']
+      : ['團隊回覆時', '送出後團隊會從這裡約丈量', '目前尚未送出整份資料；送出後，你選的團隊會在此提現場丈量時段。', '去選團隊', 'team'];
     const notes = [
       ['生成完成時', '範例設計預覽已就緒', '第 ' + ver + ' 版・' + (snap?.room ?? activeRoomName()) + '・' + (snap?.style ?? looks[draft.style]) + '，初步報價 ' + estText + '。', openLabel, 'result'],
-      ['圖面通知範例', '可查看 ' + (snap?.drawingCount ?? drawingSheets().length) + ' 張示意施工圖', '圖面為目前房間的示意配置，尚未覆核。', drawLabel, 'drawings'],
+      ['設計師檢查完成時', '可查看 ' + (snap?.drawingCount ?? drawingSheets().length) + ' 張示意施工圖', '圖面為目前房間的示意配置，設計師還在檢查。', drawLabel, 'drawings'],
       thirdCard,
     ];
     return el('div', {class:'line-wrap'},
