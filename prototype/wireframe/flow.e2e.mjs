@@ -328,18 +328,26 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await link('看 3D').getAttribute('href'), /^#generating\?/);
     await link('看 3D').click();
     await title('正在把空間蓋出來');
-    assert.equal(await main.locator('.progress-reveal').count(), 0, '首次準備 3D 只顯示平面');
+    const generating = main.locator('.focus-generating');
+    const progress = generating.getByRole('progressbar', {name:'準備進度'});
+    const firstProgress = await progress.evaluate(node => node.value);
+    const firstSeconds = Number((await generating.locator('.progress-eta').textContent()).match(/\d+/)[0]);
+    await page.waitForFunction(({firstProgress, firstSeconds}) => {
+      const progressValue = document.querySelector('.focus-generating progress')?.value;
+      const seconds = document.querySelector('.focus-generating .progress-eta')?.textContent.match(/\d+/)?.[0];
+      return progressValue > firstProgress && seconds && Number(seconds) < firstSeconds;
+    }, {firstProgress, firstSeconds});
+    assert.equal((await generating.innerText()).match(/示範資料|範例|示意/g)?.length, 1);
     await title('辦公室・靜謐橡木', 12000);
     const canvas = main.locator('.focus-scene-stage[data-ready] canvas');
     await canvas.waitFor({timeout:30000});
     const orbitBounds = await canvas.boundingBox();
-    assert.ok(orbitBounds.height >= (mobile ? 320 : 480), '3D 畫布高度須符合排版規格');
-    if (mobile) {
-      assert.equal(orbitBounds.width, width - 32);
-      assert.equal(orbitBounds.x, 16);
-    } else {
-      assert.ok(orbitBounds.width <= 1200 && Math.abs(orbitBounds.width / orbitBounds.height - 16 / 9) < 0.01);
-    }
+    assert.deepEqual(orbitBounds, {x:0,y:0,width:viewport.width,height:viewport.height});
+    assert.equal(await main.getByRole('dialog').count(), 0);
+    await button('存下來').click();
+    await main.getByRole('dialog', {name:'存下來'}).waitFor();
+    await button('之後再說').click();
+    assert.deepEqual(await canvas.boundingBox(), orbitBounds);
     const before = await canvas.screenshot();
     const light = main.getByRole('slider',{name:'光影時間'});
     const estimate = main.locator('.focus-result-info');
@@ -347,12 +355,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await estimate.locator('summary').first().press('Escape');
     assert.equal(await estimate.evaluate(details => details.open), false);
     await estimate.locator('summary').first().click();
-    await canvas.click({position:{x:100,y:24}});
+    await canvas.click({position:{x:orbitBounds.width - 40,y:Math.floor(orbitBounds.height / 3)}});
     assert.equal(await estimate.evaluate(details => details.open), false);
     await light.fill('3');
+    assert.equal(await canvas.locator('..').getAttribute('data-light'), 'night');
+    const dark = await canvas.screenshot();
     await button('室內燈光').click();
     assert.equal(await light.getAttribute('aria-valuetext'), '夜晚');
     assert.equal(await button('室內燈光').getAttribute('aria-pressed'), 'true');
+    assert.notDeepEqual(await canvas.screenshot(), dark);
     assert.notDeepEqual(await canvas.screenshot(), before);
     const header = main.locator('.focus-scene-header');
     const headerControls = header.locator('.focus-view-nav, .focus-modes button');
@@ -371,14 +382,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('視點 160 公分').waitFor();
     assert.equal(await main.locator('.focus-time button').count(), 1);
     assert.deepEqual(await controlBounds(), orbitControls, '環繞與走進去共用相同頁首位置');
-    assert.equal((await header.boundingBox()).height, mobile ? 48 : 52);
+    assert.equal((await header.boundingBox()).height, mobile ? 44 : 52);
     assert.equal((await button('離開').boundingBox()).height, mobile ? 44 : 52);
     if (mobile) assert.equal((await button('離開').boundingBox()).width, 44);
     const sceneBounds = await canvas.boundingBox();
-    assert.equal(sceneBounds.x, mobile ? 0 : 16);
-    assert.equal(sceneBounds.width, viewport.width - (mobile ? 0 : 32));
+    assert.deepEqual(sceneBounds, orbitBounds);
     assert.equal((await main.getByRole('img',{name:'第一人稱位置平面圖'}).locator('..').boundingBox()).width, mobile ? 112 : 200);
-    assert.equal((await main.getByRole('group',{name:'光影'}).boundingBox()).height, mobile ? 48 : 56);
+    assert.equal((await main.getByRole('group',{name:'光影'}).boundingBox()).height, mobile ? 44 : 52);
     const target = await main.locator('.focus-walk-target').boundingBox();
     assert.equal(target.width, mobile ? 18 : 20);
     assert.equal(await header.locator('.focus-modes button svg').count(), 3);
@@ -409,7 +419,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     if (mobile) {
       const orbitHeader = await header.boundingBox();
       const views = await header.locator('.focus-modes').boundingBox();
-      assert.equal(orbitHeader.height, 48, '多空間的環繞頁首維持單列');
+      assert.equal(orbitHeader.height, 44, '多空間的環繞頁首維持單列');
       assert.ok(views.x + views.width <= width, '三個檢視鍵都在畫面內');
     }
     await viewMode('平面').click();
@@ -420,20 +430,40 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.ok(headingBox.y + headingBox.height <= planBox.y, '房名要留在平面圖上方');
     }
     await main.locator('.focus-result-info > summary').click();
-    await main.getByText('查看示意報價明細').click();
-    await main.getByText(/書桌、布面工作椅/).waitFor();
-    assert.equal(await main.getByText(/床架|床頭燈|地毯/).count(), 0);
-    await main.locator('.focus-result-info > summary').click();
+    await button('看報價明細').click();
+    const quote = main.getByRole('dialog', {name:'報價明細'});
+    await quote.getByText(/照你的 4.6 × 3.8 公尺/).waitFor();
+    await quote.getByText(/書桌、布面工作椅/).waitFor();
+    assert.equal(await quote.getByText(/床架|床頭燈|地毯/).count(), 0);
+    const total = quote.getByLabel('報價合計');
+    const initial = await total.textContent();
+    const subtotal = quote.getByLabel('工程小計');
+    const amount = value => Number(value.replace(/[^0-9]/g, ''));
+    const initialSubtotal = amount(await subtotal.textContent());
+    const floor = quote.getByRole('checkbox', {name:'地坪'});
+    await floor.uncheck();
+    const difference = amount(initial) - amount(await total.textContent());
+    assert.ok(difference > 0);
+    assert.equal(difference, initialSubtotal - amount(await subtotal.textContent()));
+    await floor.check();
+    assert.equal(await total.textContent(), initial);
+    await button('中古屋翻新').click();
+    assert.notEqual(await total.textContent(), initial);
+    const downloaded = page.waitForEvent('download');
+    await button('下載報價單').click();
+    assert.equal((await downloaded).suggestedFilename(), '初步報價單.csv');
+    await button('‹ 回 3D').click();
+    assert.equal(await route(), 'result');
+    await main.locator('.focus-result-info > summary').press('Escape');
     const plan = main.getByRole('img', {name:'辦公室平面配置・4600 × 3800 × 2650 mm'});
     await plan.waitFor();
     assert.equal(await plan.getAttribute('src'), confirmedPlan);
     if (mobile) {
-      const footer = await main.locator('.focus-scene-footer').boundingBox();
       const designInfo = await main.locator('.focus-result-info > summary').boundingBox();
       const unlock = await link('解鎖完整設計').boundingBox();
       assert.ok(designInfo.width >= 130 && designInfo.height <= 52);
-      assert.equal(designInfo.y, unlock.y);
-      assert.ok(unlock.x + unlock.width <= footer.x + footer.width);
+      assert.ok(unlock.y + unlock.height <= viewport.height);
+      assert.ok(unlock.x + unlock.width <= viewport.width);
     }
     const roomMenu = header.locator('.focus-rooms > summary');
     assert.equal(await roomMenu.textContent(), '切換空間');
@@ -441,7 +471,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('儲藏室').click();
     await title('儲藏室・靜謐橡木');
     await main.getByRole('img', {name:/儲藏室平面配置/}).waitFor();
-    await link('‹ 平面配置').click();
+    await link('離開').click();
     await link('修改空間條件').click();
     await button('＋ 加一個空間').click();
     await main.getByLabel('空間名稱').fill('瑜伽教室');
@@ -664,8 +694,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     if (!mobile) {
       const resultInfo = main.locator('.focus-result-info');
       await resultInfo.locator(':scope > summary').click();
-      await main.getByText('查看示意報價明細').click();
-      assert.doesNotMatch(await resultInfo.locator('.cost-breakdown').innerText(), /窗下|窗簾/);
+      await button('看報價明細').click();
+      assert.doesNotMatch(await main.getByRole('dialog', {name:'報價明細'}).innerText(), /窗下|窗簾/);
+      await button('‹ 回 3D').click();
       await resultInfo.locator(':scope > summary').click();
     }
     await link('解鎖完整設計').click();
@@ -1859,17 +1890,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap('confirmed-window');
     const resultInfo = main.locator('.focus-result-info');
     await resultInfo.locator(':scope > summary').click();
-    const curtain = resultInfo.getByText('窗簾', {exact:true});
-    await resultInfo.getByText('查看示意報價明細').click();
+    await button('看報價明細').click();
+    const curtain = main.getByRole('dialog', {name:'報價明細'}).getByText('窗簾', {exact:true});
     await curtain.waitFor();
     await snap('p0-single-quote');
+    await button('‹ 回 3D').click();
     const liveChoice = main.getByLabel('空間窗型（即時預覽）');
     assert.equal(await liveChoice.inputValue(), '落地窗');
     await liveChoice.focus();
     await liveChoice.selectOption('無窗');
     assert.ok(await liveChoice.evaluate(el => el === document.activeElement));
+    await button('看報價明細').click();
     await curtain.waitFor({state:'detached'});
-    assert.equal(await resultInfo.locator('.cost-details').getAttribute('open'), '');
+    await button('‹ 回 3D').click();
     await resultInfo.locator(':scope > summary').click();
     assert.ok(await canvas.evaluate((current, previous) => current === previous, existingCanvas));
     const after = await frame();
@@ -1884,8 +1917,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const zoomGroup = main.getByRole('group',{name:'3D 縮放'});
     const bar = await zoomGroup.boundingBox();
     const stage = await canvas.boundingBox();
-    assert.equal(bar.height, 56);
-    assert.ok(Math.abs(bar.y - stage.y - stage.height) <= 1);
+    assert.equal(bar.height, mobile ? 44 : 52);
+    assert.ok(bar.y + bar.height <= stage.y + stage.height);
     for (const name of ['放大 3D','縮小 3D']) {
       const target = await button(name).boundingBox();
       assert.ok(target.width >= 44 && target.height >= 44);
@@ -2165,9 +2198,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('客廳・靜謐橡木', 12000);
     await main.locator('.focus-scene-stage[data-ready] canvas').waitFor({timeout:30000});
     await spec('成品');
-    // What is free is said next to the action.
-    if (mobile) await main.locator('.focus-result-actions .action-sub').getByText('免費試玩：改家具、出初稿').waitFor();
-    else await main.locator('.focus-header-action').getByText('免費：成品、平面、3D、示意報價').waitFor();
+    await main.locator('.focus-header-action').getByRole('button', {name:'存下來'}).waitFor();
     await main.getByText('免費・初步報價').waitFor();
     await link('解鎖完整設計').first().click();
     await title('喜歡的話，把它變成你的');
