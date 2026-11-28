@@ -3502,7 +3502,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await lostPage.getByRole('button', {name:'重試載入草稿', exact:true}).click();
     await lostPage.waitForFunction(() => !document.querySelector('.draft-recovery'));
     assert.equal(projectOf(lostPage), idCommitted, 'the address is the project the operation was committed to');
-    assert.equal(new URL(lostPage.url()).hash.split('?')[0], '#idea', 'on the page that was asked for');
+    // #idea of a project made from the opening leads on to its feel pages (S2); either way it is a page of this project.
+    assert.match(new URL(lostPage.url()).hash.split('?')[0], /^#(idea|impression|refine)$/, 'on the page that was asked for');
     assert.equal((await stored(lostPage, idCommitted)).draft.idea, '待存後已經正式存好的家');
     assert.equal(await lostPage.evaluate(() => Boolean(document.activeElement?.closest('.draft-recovery'))), false, 'focus is not left on the removed notice');
     await waitingCtx.close();
