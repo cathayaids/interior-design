@@ -81,6 +81,11 @@ test('a selector is a 3D overlay only when every branch of it is inside .focused
     '.focused-result + .button',
     '.checkout[data-is=".focused-result"] .button',      // only text in an attribute
     '.focused-results .button',                          // another class
+    '.focused-result中文 .button',                        // another class: its name goes on in Chinese
+    '.focused-result_x .button',
+    '.focused-result\\:open .button',                     // another class: an escaped colon is part of the name
+    '.checkout\\.focused-result .button',                 // one class named "checkout.focused-result"
+    '.checkout\\,.focused-result\\  .button',             // escaped comma and space: still one odd class name
   ]) {
     assert.equal(isOverlayRule(selector), false, selector);
     assert.deepEqual(offSpec(selector + capsule, 'sample'), refused, selector);
@@ -98,6 +103,8 @@ test('a selector is a 3D overlay only when every branch of it is inside .focused
     '#screen .focused-result[data-view="orbit"] .focus-header-action .button',
     '.focused-result .focus-time,.focused-result .focus-zoom',
     '.focused-result .focus-time + .focus-lamp',         // a sibling inside the overlay is still inside
+    '.checkout\\.x.focused-result .button',               // an odd class and the overlay class on one element
+    '.focused-result.中文 .button',
   ]) {
     assert.equal(isOverlayRule(selector), true, selector);
     assert.deepEqual(offSpec(selector + capsule, 'sample'), [], selector);

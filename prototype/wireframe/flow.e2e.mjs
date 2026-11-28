@@ -3079,7 +3079,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // G2: each capsule of the 3D page, by name, is on screen and has exactly the shadow of the table.
     const G2_SHADOW = 'rgba(0, 0, 0, 0.14) 0px 6px 24px 0px';
     const G2_CAPSULES = ['.focus-view-controls', '.focus-time', '.focus-zoom', '.focus-result-info > summary'];
-    const onScreen = name => page.locator('.focused-result ' + name).filter({visible:true}).first();
+    // :visible is the selector this Playwright (1.49) understands; it leaves out display:none and visibility:hidden.
+    const onScreen = name => page.locator('.focused-result ' + name + ':visible').first();
     const offG2 = async () => {
       const wrong = [];
       for (const name of G2_CAPSULES) {
@@ -3096,6 +3097,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(await offG2(), ['.focus-time ' + seen], '陰影是 ' + value + ' 時要被擋下');
     }
     await onScreen('.focus-time').evaluate(node => { node.style.boxShadow = ''; });
+    assert.deepEqual(await offG2(), []);
+    // A capsule that is not on screen is missing, even when its shadow is right: hide the time capsule both ways.
+    const timeCapsule = page.locator('.focused-result .focus-time').first();
+    for (const [property, value] of [['display', 'none'], ['visibility', 'hidden']]) {
+      await timeCapsule.evaluate((node, [property, value]) => { node.style[property] = value; }, [property, value]);
+      assert.equal(await timeCapsule.evaluate(node => getComputedStyle(node).boxShadow), G2_SHADOW, '隱藏時陰影值仍然正確');
+      assert.deepEqual(await offG2(), ['.focus-time 沒有顯示'], property + ':' + value + ' 的時間膠囊要算缺件');
+      await timeCapsule.evaluate((node, property) => { node.style[property] = ''; }, property);
+    }
     assert.deepEqual(await offG2(), []);
     await main.locator('.focus-header-action').getByRole('button', {name:'存下來'}).waitFor();
     await main.getByText('免費・初步報價').waitFor();

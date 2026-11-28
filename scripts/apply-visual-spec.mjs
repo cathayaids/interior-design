@@ -106,7 +106,7 @@ export const applyDeclarations = (text, {keepRadii = false} = {}) => weights(kee
 //     ordinary page gets no exception;
 //   - an overlay rule keeps its radii, and its shadows (box-shadow, or a custom property named …shadow) may be black.
 // Everything else in an overlay rule is on the spec like any other rule.
-const OVERLAY = /\.focused-result(?![\w-])/;
+const OVERLAY_CLASS = 'focused-result';
 const RULE = /([^{}]*)\{([^{}]*)\}/g;
 const SHADOW = /(?:box-shadow|--[\w-]*shadow)\s*:[^;]*/g;
 
@@ -116,7 +116,9 @@ function cutTop(text, isCut) {
   let depth = 0, quote = '';
   for (let at = 0; at < text.length; at++) {
     const char = text[at];
-    if (quote) { if (char === '\\') { pieces[pieces.length - 1] += char + (text[++at] ?? ''); continue; } if (char === quote) quote = ''; }
+    // A backslash escapes the next character, in a string and in a name alike (.a\,b is one class).
+    if (char === '\\') { pieces[pieces.length - 1] += char + (text[++at] ?? ''); continue; }
+    if (quote) { if (char === quote) quote = ''; }
     else if (char === '"' || char === "'") quote = char;
     else if (char === '(' || char === '[') depth++;
     else if (char === ')' || char === ']') depth--;
@@ -131,6 +133,26 @@ function cutTop(text, isCut) {
 }
 const listOf = text => cutTop(text, char => char === ',').pieces.map(part => part.trim()).filter(Boolean);
 
+/** The class names in the plain part of a compound selector, read as CSS names: letters, digits, - and _, any
+ *  character outside ASCII, and escaped characters. `.focused-result中文` and `.checkout\.focused-result` are each
+ *  one class with another name. */
+function classNames(plain) {
+  const names = [];
+  for (let at = 0; at < plain.length; at++) {
+    if (plain[at] === '\\') { at++; continue; }
+    if (plain[at] !== '.') continue;
+    let name = '';
+    for (at++; at < plain.length; at++) {
+      if (plain[at] === '\\') { name += '\\' + (plain[++at] ?? ''); continue; }   // kept escaped: never equal to a plain name
+      if (!/[\w-]|[^\x00-\x7F]/.test(plain[at])) break;
+      name += plain[at];
+    }
+    names.push(name);
+    at--;
+  }
+  return names;
+}
+
 /** One compound selector (no combinators): is its element certainly .focused-result, or certainly inside one? */
 function compoundInOverlay(compound) {
   // Split off [attributes] and :functions(...); what is left are the plain class, id, tag and state parts.
@@ -138,6 +160,7 @@ function compoundInOverlay(compound) {
   const functions = [];
   for (let at = 0; at < compound.length; at++) {
     const char = compound[at];
+    if (char === '\\') { plain += char + (compound[++at] ?? ''); continue; }
     if (char !== '[' && char !== '(') { plain += char; continue; }
     let depth = 0, quote = '', end = at;
     for (; end < compound.length; end++) {
@@ -154,7 +177,7 @@ function compoundInOverlay(compound) {
     }
     at = end;
   }
-  if (OVERLAY.test(plain)) return true;
+  if (classNames(plain).includes(OVERLAY_CLASS)) return true;
   // :is() and :where() match when any branch does, so every branch has to be inside. :not(), :has() and the rest say
   // nothing about where the element is.
   return functions.some(([name, inner]) => ['is', 'where', 'matches', '-webkit-any', '-moz-any'].includes(name)
