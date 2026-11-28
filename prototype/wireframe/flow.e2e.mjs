@@ -2463,14 +2463,6 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const amounts = text => text.match(/\d+(?:\.\d+)?/g).map(Number);
     const options = main.getByRole('group', {name:'換一款'});
     const d1 = async id => { await page.goto(base + '#materials?project=' + id); await title('單椅的規格示例'); };
-    // This step is about quotes and stored choices, not about 3D: before it leaves the editor it lets the 3D view finish
-    // (models, then their textures), because three.js logs an error for every texture a page gives up while loading.
-    // Reloading during the load is the separate step 「3D 載入中立即重整」.
-    const editor3d = async () => {
-      await page.waitForFunction(() => !document.querySelector('.edit-3d') || document.querySelector('.edit-3d-notice')?.textContent === '', null, {timeout:30000});
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(1000);
-    };
     const d1Quote = async () => amounts(await main.locator('.materials-quote strong, .stage-quote strong').first().textContent());
     await say('想設計客廳，白色與木頭');
     await toSizes();
@@ -2510,7 +2502,6 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看方案').click();
     await button('試玩進階').click();
     await link('開始編輯').click();
-    await editor3d();
     const editorQuote = async () => amounts(await main.locator('.quote-fold .stage-quote strong').textContent());
     assert.deepEqual(await editorQuote(), afterSwap, '編輯頁同一個數字');
     await page.goto(base + '#drawings?project=' + id);
@@ -2537,12 +2528,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.doesNotMatch(note, /示意價差/, '沒有舊價階時不提');
     assert.equal((await stored(page, id)).draft.materialTier, 'base', '換成商品後不再有舊價階');
     await page.goto(base + '#edit?project=' + id);
-    await editor3d();
     assert.deepEqual(await editorQuote(), afterTier);
     await button('復原上一步').click();
     assert.deepEqual(await editorQuote(), stepped, '復原回到換之前的報價，含舊價階');
     assert.equal((await stored(page, id)).draft.materialTier, 'plus');
-    await editor3d();
 
     // (3) The chair was turned 15° in the editor: products are still offered, and the one chosen keeps that angle.
     const withEdits = async change => {
