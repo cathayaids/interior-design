@@ -4,7 +4,7 @@
 //   node --test prototype/fast-route/test/draft-store.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDraftStore, readSources, sourcesOfV1, PENDING_PREFIX, V1_KEY, V2_PREFIX, CONFLICT_SUFFIX, KEEP_MS } from '../lib/draft-store.js';
+import { createDraftStore, readSources, sourcesOfV1, PENDING_PREFIX, V1_KEY, V2_PREFIX, CONFLICT_SUFFIX, KEEP_MS, sourceCopyId } from '../lib/draft-store.js';
 
 const KEY = { projects: 'id', ops: 'opId', imports: 'key', meta: 'key' };
 const copy = (value) => (value === undefined ? undefined : structuredClone(value));
@@ -480,7 +480,14 @@ test('G3: an older draft keeps its own sign-in and last-opened time; only a draf
   assert.equal(get('demo-signed').claimed, true);
   assert.equal(get('demo-opened-6').activeAt, w.time - 6 * DAY);
   assert.equal(get('demo-no-time').activeAt, w.time);
-  assert.deepEqual(await A.store.expire(), ['demo-opened-8'], 'the draft last opened eight days ago is already over');
+  assert.equal(get('demo-opened-8'), undefined, 'a draft last opened eight days ago is never listed, also on its first sight');
+  assert.deepEqual(await A.store.expire(), []);
+  for (const round of [1, 2]) {   // scanning again neither lists it nor renews anything
+    await A.store.importSources(readSources(w.local));
+    assert.equal(get('demo-opened-8'), undefined, 'round ' + round);
+    assert.equal(get('demo-opened-6').activeAt, w.time - 6 * DAY, 'a scan is not activity');
+    assert.equal(get('demo-no-time').activeAt, w.time);
+  }
   w.time += 2 * DAY;
   assert.deepEqual(await A.store.expire(), ['demo-opened-6']);
   w.time += 30 * DAY;
@@ -505,4 +512,70 @@ test('G3: a draft file the user imports again after its project expired is resto
   assert.equal(w.backend.state.projects.get('demo-1').activeAt, w.time, 'its seven days start at the import');
   assert.equal((await A.store.importSources([file]))[0].result.repeated, true);
   assert.equal(w.backend.state.projects.size, 1);
+});
+
+test('G3: a later last-opened time from an older build renews the same work once; scans and old content do not', async () => {
+  const w = clockWorld(), A = w.tab('A');
+  w.local.setItem(V2_PREFIX + 'demo-1', JSON.stringify({ v: 2, id: 'demo-1', name: '舊案', rev: 1, draft: { idea: '舊內容' } }));
+  w.local.setItem('interior-design.opened.v1:demo-1', String(w.time));
+  await A.store.importSources(readSources(w.local));
+  const start = w.time;
+  w.time += 6 * DAY;
+  // Day six: a page of the older build really opens the draft. Only its time key changes; the content is the same.
+  w.local.setItem('interior-design.opened.v1:demo-1', String(w.time));
+  const [again] = await A.store.importSources(readSources(w.local));
+  assert.equal(again.result.repeated, true);
+  assert.equal(w.backend.state.projects.get('demo-1').activeAt, start + 6 * DAY, 'the same work was opened on day six');
+  w.time += 2 * DAY;                                   // day eight since the import, day two since it was opened
+  await A.store.importSources(readSources(w.local));   // a scan: not activity
+  assert.deepEqual(await A.store.expire(), []);
+  assert.equal(w.backend.state.projects.get('demo-1').activeAt, start + 6 * DAY);
+  w.time += 5 * DAY;                                   // seven full days after the day-six opening
+  assert.deepEqual(await A.store.expire(), ['demo-1']);
+  // Expired: the same old content stays hidden, whatever its time key says afterwards.
+  w.local.setItem('interior-design.opened.v1:demo-1', String(w.time));
+  for (const round of [1, 2]) {
+    const [hidden] = await A.store.importSources(readSources(w.local));
+    assert.equal(hidden.result.gone, true, 'round ' + round);
+    assert.deepEqual(idsOf(w), []);
+  }
+});
+
+test('G3: importing a backup again when its id now holds another work keeps both, once', async () => {
+  const w = clockWorld(), A = w.tab('A');
+  const file = { id: 'demo-1', name: '客廳', draft: livingRoom({ note: '備份 A' }), kind: 'file', explicit: true };
+  await A.store.importSources([file]);
+  w.time += 8 * DAY;
+  assert.deepEqual(await A.store.expire(), ['demo-1']);
+  const B = w.tab('B');
+  B.edit('demo-1', livingRoom({ note: '新設計 B' }));  // the id is used again by another design
+  await B.store.idle();
+  for (const round of [1, 2]) {
+    const [entry] = await A.store.importSources([file]);
+    assert.equal(round === 1 ? entry.result.restored : entry.result.repeated, true, 'round ' + round);
+    assert.deepEqual(w.backend.projects().map((p) => p.draft.note).sort(), ['備份 A', '新設計 B'].sort(), 'round ' + round + ': both, one each');
+    assert.equal(w.backend.state.projects.get('demo-1').draft.note, '新設計 B', 'the current design keeps its id');
+  }
+});
+
+test('storage full: a stored project and two different older snapshots of its id are three separate things', async () => {
+  const w = world(), A = tab(w, 'A');
+  A.edit('demo-1', { idea: 'v3 C' });
+  await A.store.idle();
+  w.local.setItem(V1_KEY, JSON.stringify({ v: 1, projects: [{ id: 'demo-1', name: '舊案', draft: { idea: 'v1 A' } }] }));
+  w.local.setItem(V2_PREFIX + 'demo-1', JSON.stringify({ v: 2, id: 'demo-1', name: '舊案', rev: 2, draft: { idea: 'v2 B' } }));
+  const before = [w.local.getItem(V1_KEY), w.local.getItem(V2_PREFIX + 'demo-1')];
+  w.backend.fail = true;
+  const failed = await A.store.importSources(readSources(w.local));
+  assert.deepEqual(failed.map((entry) => [entry.failed, entry.source.draft.idea]).sort(), [[true, 'v1 A'], [true, 'v2 B']]);
+  const waitingIds = failed.map((entry) => sourceCopyId(entry.source));
+  assert.equal(new Set(waitingIds).size, 2, 'each snapshot has its own address while it waits');
+  w.backend.fail = false;
+  for (const round of [1, 2]) {
+    await A.store.importSources(readSources(w.local));
+    assert.deepEqual(w.backend.projects().map((p) => p.draft.idea).sort(), ['v1 A', 'v2 B', 'v3 C'], 'round ' + round);
+    // The address a snapshot had while it waited resolves to the project it became.
+    for (const id of waitingIds) assert.ok(w.backend.state.projects.has(await A.store.importedAs(id)), 'round ' + round + ' ' + id);
+  }
+  assert.deepEqual([w.local.getItem(V1_KEY), w.local.getItem(V2_PREFIX + 'demo-1')], before, 'the sources are untouched, character for character');
 });

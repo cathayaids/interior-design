@@ -82,7 +82,7 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
   let result;
   if (!main) {
     const rev = await firstRev(tx, target);
-    await tx.put('projects', { id: target, ...fields, rev });
+    await tx.put('projects', { id: target, ...fields, rev, gen: op.opId });
     result = { projectId: target, rev };
   } else if (main.rev === base) {
     // A change queued before its tab learnt that it continues on a copy still carries the plain name: the copy keeps its own.
@@ -94,7 +94,7 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
   } else {
     const copyId = target.split('~')[0] + '~c' + textHash(op.opId);
     await tx.put('projects', { id: copyId, ...fields, name: (op.name ?? '草稿').replace(CONFLICT_SUFFIX, '') + CONFLICT_SUFFIX, rev: 1,
-      origin: { kind: 'conflict', of: target } });
+      gen: op.opId, origin: { kind: 'conflict', of: target } });
     result = { projectId: copyId, rev: 1, conflict: true };
   }
   await tx.put('ops', { opId: op.opId, ...result });
@@ -105,37 +105,73 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
  * Import one snapshot of an older source ({id, name, draft, page, number, kind}). Runs inside one transaction.
  * The same content of the same project is imported once; other content of a project that exists becomes a copy.
  */
+/**
+ * Import one snapshot of a source ({id, name, draft, page, number, kind, activeAt?, explicit?}). One transaction.
+ * A snapshot is identified by its project id and content. The import record remembers which project it became and
+ * that project's generation (`gen`: a project made anew under a reused id is another work).
+ *  - Background scans and storage events (not explicit): a snapshot seen before is never imported again. If it
+ *    carries a later last-opened time, that time moves forward on the same, still valid work; nothing else renews.
+ *    A dated snapshot whose seven days are already over is only remembered, never listed.
+ *  - A file the user imports (explicit): brought back when its project no longer exists; saved next to the current
+ *    project when the id now holds another work; sending the same file again adds nothing.
+ */
 export async function importSource(tx, source, now = 0) {
   const hash = textHash(design(source));
   const key = source.id + '|' + hash;
   const seen = await tx.get('imports', key);
-  // A background scan never brings back what it imported before (an expired draft stays gone). A file the user
-  // chooses to import is restored when the project it became no longer exists; sending it again adds nothing.
-  const restore = Boolean(seen && source.explicit && !(await tx.get('projects', seen.projectId)));
-  if (seen && !restore) return { projectId: seen.projectId, repeated: true };
-  // The source's own sign-in and last activity count. Only a source without a usable time starts its seven days now.
-  const claimed = Boolean(source.draft?.signedIn === true || await tx.get('meta', SIGNED_IN));
+  const signedIn = Boolean(await tx.get('meta', SIGNED_IN));
+  const claimed = Boolean(source.draft?.signedIn === true || signedIn);
   const known = Number.isFinite(source.activeAt) && source.activeAt > 0 && source.activeAt <= now;
+  const activeAt = known && !source.explicit ? source.activeAt : now;
   const fields = { name: source.name ?? '草稿', number: source.number ?? 0, page: source.page ?? 'project', draft: source.draft ?? {}, at: source.at ?? 0,
-    activeAt: known && !source.explicit ? source.activeAt : now, ...(claimed ? { claimed: true } : {}) };
+    activeAt, ...(claimed ? { claimed: true } : {}) };
+  const gen = 'import:' + key + '@' + now;
   const suffix = SOURCE_SUFFIX[source.kind] ?? SOURCE_SUFFIX.v1;
-  const asCopy = async (id) => tx.put('projects', { id, ...fields, name: fields.name + suffix, rev: await firstRev(tx, id), origin: { kind: source.kind, of: source.id } });
-  const asMain = async () => tx.put('projects', { id: source.id, ...fields, rev: await firstRev(tx, source.id), origin: { kind: source.kind } });
-  let projectId = source.id;
-  if (restore) {
-    projectId = seen.projectId;
-    if (projectId === source.id) await asMain(); else await asCopy(projectId);
-  } else {
-    const main = await tx.get('projects', source.id);
-    if (!main) await asMain();
-    else if (!sameDesign(main, source)) {
-      projectId = sourceCopyId(source, hash);
-      if (!(await tx.get('projects', projectId))) await asCopy(projectId);
+  const asCopy = async (id) => tx.put('projects', { id, ...fields, name: fields.name + suffix, rev: await firstRev(tx, id), gen, origin: { kind: source.kind, of: source.id } });
+  const asMain = async () => tx.put('projects', { id: source.id, ...fields, rev: await firstRev(tx, source.id), gen, origin: { kind: source.kind } });
+
+  if (seen) {
+    const target = seen.projectId ? await tx.get('projects', seen.projectId) : null;
+    const sameWork = Boolean(target && target.gen === seen.gen);
+    if (!source.explicit) {
+      // The same work was really opened again by an earlier build: its last activity moves forward, never back.
+      if (sameWork && known && source.activeAt > (target.activeAt ?? 0) && !isExpired(target, source.activeAt)) {
+        await tx.put('projects', { ...target, activeAt: source.activeAt });
+      }
+      return { projectId: sameWork ? seen.projectId : null, repeated: true, ...(sameWork ? {} : { gone: true }) };
     }
+    if (sameWork) return { projectId: seen.projectId, repeated: true };
+    // The user asks for this file again and the work it became is gone, or its id now holds another work.
+    const projectId = target || seen.projectId == null ? sourceCopyId(source, hash) : seen.projectId;
+    const taken = await tx.get('projects', projectId);
+    if (taken && taken.gen !== seen.gen && projectId === sourceCopyId(source, hash) && sameDesign(taken, source)) {
+      await tx.put('imports', { key, projectId, gen: taken.gen });
+      return { projectId, repeated: true };
+    }
+    if (projectId === source.id) await asMain(); else await asCopy(projectId);
+    await tx.put('imports', { key, projectId, gen });
+    return { projectId, restored: true };
   }
-  await tx.put('imports', { key, projectId });
-  return { projectId, ...(restore ? { restored: true } : {}) };
+  // First time this content is seen. A dated draft nobody signed in for whose seven days are over stays out.
+  if (!source.explicit && isExpired({ activeAt, claimed }, now)) {
+    await tx.put('imports', { key, projectId: null, gen: null, expiredAt: now });
+    return { projectId: null, expired: true };
+  }
+  let projectId = source.id;
+  let made = gen;
+  const main = await tx.get('projects', source.id);
+  if (!main) await asMain();
+  else if (sameDesign(main, source)) made = main.gen;
+  else {
+    projectId = sourceCopyId(source, hash);
+    const copy = await tx.get('projects', projectId);
+    if (copy) made = copy.gen; else await asCopy(projectId);
+  }
+  await tx.put('imports', { key, projectId, gen: made });
+  return { projectId };
 }
+/** The import record of a snapshot, by the id of its not-yet-imported form ('<project>~s<content id>'). */
+export const importKeyOf = (waitingId) => { const m = /^(.*)~s([0-9a-z]+)$/.exec(waitingId ?? ''); return m ? m[1] + '|' + m[2] : null; };
 /** The user opened the project (activity). False when it is not stored: never saved, or expired, also if not yet removed. */
 export async function touchProject(tx, id, at) {
   const main = await tx.get('projects', id);
@@ -346,6 +382,12 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     },
     async signedIn() {
       try { return Boolean(await backend.tx('readonly', (tx) => tx.get('meta', SIGNED_IN))); } catch { return false; }
+    },
+    /** The project a not-yet-imported snapshot became ('<project>~s<content id>'), or null. */
+    async importedAs(waitingId) {
+      const key = importKeyOf(waitingId);
+      if (!key) return null;
+      try { return (await backend.tx('readonly', (tx) => tx.get('imports', key)))?.projectId ?? null; } catch { return null; }
     },
     /** Where an operation ended up ({projectId, rev}), or null when it is not committed. */
     async resultOf(opId) {
