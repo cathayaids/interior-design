@@ -3391,3 +3391,72 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 /* WP2 空間條件: the room type sits in the same row style as the sizes. */
 .focused-space-review .space-kind select {min-height:44px;padding:0 4px;border:0;background:transparent;font:inherit;font-weight:600}
 .focused-space-review .focus-flow-footer .primary:disabled {opacity:.55;cursor:progress}
+/* ===== WP4 我的家: 我的空間 and 收藏 ===== */
+.dash-new-btn{border:0;cursor:pointer}
+.home-tabs{display:flex;gap:4px;border-bottom:1px solid var(--line)}
+.home-tab{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;margin-bottom:-1px;border-bottom:2px solid transparent;color:var(--muted);text-decoration:none;font-size:15px;font-weight:400}
+.home-tab[aria-current="page"]{color:var(--ink);font-weight:600;border-bottom-color:var(--ink)}
+.home-tab small{font-size:12px;color:var(--muted);font-weight:400}
+.home-section{gap:14px}
+.home-filters{overflow-x:auto;flex-wrap:nowrap}
+.home-filters .seg-btn{white-space:nowrap}
+.home-project-tag{position:absolute;left:8px;bottom:8px;padding:2px 8px;border-radius:12px;background:var(--card);color:var(--ink);font-size:11px}
+.home-project-time{color:var(--muted)}
+.home-empty{align-items:flex-start;padding:24px;gap:8px;max-width:640px}
+.home-empty h2,.new-space-panel h2,#dash-help h2{font-size:18px;font-weight:600;margin:0}
+.home-empty .text-link{min-height:44px;display:inline-flex;align-items:center}
+.new-space-panel{gap:12px;padding:20px;max-width:640px}
+.new-space-name{display:grid;grid-template-columns:48px minmax(0,1fr);align-items:center;gap:10px;font-size:14px}
+.new-space-name input,.new-space-name select{min-height:44px;width:100%}
+.favorite-card .home-project-visual{display:grid;place-items:center}
+.favorite-card .no-product-picture{font-size:12px;color:var(--muted)}
+.favorite-wrap{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.favorite-toggle{display:inline-flex;align-items:center;gap:6px;flex:none}
+.favorite-toggle svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6}
+.favorite-toggle[aria-pressed="true"] svg{fill:currentColor}
+.favorite-status{font-size:12px;color:var(--muted);display:inline-flex;gap:8px;align-items:center}
+
+/* ===== WP5 one home: its own 3D, a header with one main action ===== */
+body[data-page="project"] .site-header{display:none}
+body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:column;max-width:none}
+.hub.hub-home{padding:16px clamp(16px,3vw,32px) 12px;gap:12px;min-height:100svh}
+.hub-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.hub-back{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:16px;background:var(--linen);color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.hub-head-title{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
+.hub-head-title h1{font-size:22px;font-weight:600;margin:0;overflow-wrap:anywhere}
+.hub-head-title .pill{flex:none}
+.hub-primary{flex:none}
+.hub-home .hub-stage{flex:1;min-height:0}
+.hub-home .hub-stage .room-preview .media{min-height:360px;border-radius:24px}
+.hub-home .hub-stage .reference-meta{top:16px;left:16px}
+.hub-home .hub-stage .view-modes{top:16px;right:16px}
+.hub-home .hub-stage .model-controls{top:72px;right:16px}
+.hub-foot{display:flex;align-items:center;justify-content:space-between;gap:4px 20px;flex-wrap:wrap}
+.hub-meta{font-size:14px;color:var(--muted);margin:0}
+.hub-meta .price{color:var(--ink);font-weight:600;font-size:inherit;letter-spacing:0}
+.hub-links{display:flex;align-items:center;gap:0 16px;flex-wrap:wrap}
+.hub-links .text-link,.hub-more summary{min-height:44px;display:inline-flex;align-items:center;gap:4px;font-size:14px}
+.hub-more{position:relative}
+.hub-more summary{cursor:pointer;font-weight:600;list-style:none}
+.hub-more summary::-webkit-details-marker{display:none}
+.hub-more-list{position:absolute;right:0;bottom:100%;z-index:6;display:grid;min-width:180px;padding:6px 14px;border-radius:16px;background:var(--card);box-shadow:var(--shadow-card)}
+.hub-home .hub-rooms{position:static;transform:none;max-width:100%;width:100%;margin:0;padding:0;background:transparent}
+.hub-home .hub-rooms button{background:var(--card);box-shadow:none;min-height:44px}
+.hub-home .hub-rooms button[aria-pressed="true"]{background:var(--ink);color:#FFFFFF}
+@media(max-width:720px){
+  .dash-topbar h1{font-size:22px}
+  .home-tab{flex:1;justify-content:center}
+  .hub.hub-home{padding:10px 12px calc(12px + env(safe-area-inset-bottom));gap:10px}
+  .hub-home .hub-stage{margin:0}
+  .hub-home .hub-stage .room-preview .media{min-height:min(52svh,440px);height:min(52svh,440px)}
+  .hub-head{gap:8px}
+  .hub-back span{display:none}
+  .hub-back{padding:0 14px}
+  .hub-head-title h1{font-size:18px}
+  .hub-primary{order:3;width:100%;justify-content:center}
+  .hub-home .hub-stage .model-controls{top:10px;right:10px}
+  .hub-home .hub-stage .view-modes{left:10px;bottom:10px;top:auto;right:auto}
+  .hub-more-list{right:auto;left:0}
+  .dash-shell{grid-template-rows:auto minmax(0,1fr);align-content:start}
+  .hub-home .hub-stage .reference-meta{top:auto;left:auto;right:10px;bottom:10px}
+}
