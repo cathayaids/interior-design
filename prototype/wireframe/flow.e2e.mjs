@@ -11,6 +11,10 @@ import { listFurniture } from '../../api/curate-space.js';
 import { createDemoCatalog } from '../../catalog/demo-catalog.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
+// Without a shard argument, local callers run the original suite in order.
+const shard = process.argv[3] ?? 'all';
+const shards = ['all', 'overflow', 'desktop-journey', 'phone-journey', 'desktop-scenarios', 'phone-scenarios'];
+assert.ok(shards.includes(shard), 'Unknown wireframe shard: ' + shard);
 const shots = process.env.WIREFRAME_SCREENSHOTS;
 const catalogDir = await mkdtemp(join(tmpdir(), 'interior-design-e2e-catalog-'));
 const catalogPath = join(catalogDir, 'asset-catalog.sqlite');
@@ -21,6 +25,9 @@ const failures = [];
 for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const {width} = viewport;
   const mobile = width < 600;
+  const device = mobile ? 'phone' : 'desktop';
+  if (shard !== 'all' && !shard.startsWith(device + '-')) continue;
+  let group = 'journey';
   const context = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
   context.setDefaultTimeout(8000);
   const page = await context.newPage();
@@ -147,6 +154,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap(name);
   };
   const step = async (name, run) => {
+    if (group && shard !== 'all' && shard !== device + '-' + group) return;
     const errorsBefore = typeof errors === 'undefined' ? 0 : errors.length;
     try {
       await run();
@@ -2288,6 +2296,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap('p0-refine');
   });
 
+  // This scenario starts at the home page and creates its own project.
+  group = 'scenarios';
   await step('S2 驗收：先看幾張圖，猜測和百分比跟著更新，帶著風格到 B3', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.goto(base);
@@ -4891,6 +4901,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(projectOf(page), home, '回到同一個家');
   });
 
+  // Check the errors collected by every shard, including the first journey.
+  group = null;
   await step('沒有程式錯誤', async () => {
     if (teardown.length) console.log(width + ' px 離開中的頁面中止貼圖 ' + teardown.length + ' 筆（pagehide 之後，不算錯誤）');
     assert.equal(errors.length, 0, errors.join(' | '));
@@ -4899,6 +4911,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 }
 
 for (const viewport of [{width:320,height:720}, {width:375,height:812}, {width:768,height:1024}, {width:1024,height:768}, {width:1920,height:1080}]) {
+  if (shard !== 'all' && shard !== 'overflow') continue;
   const page = await browser.newPage({viewport, reducedMotion:'reduce'});
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
