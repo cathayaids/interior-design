@@ -7,7 +7,8 @@ info:
     Design draft (2026-11-26, dev-backend). Explained in AD-046-api-contract.md.
     - Routes are flat `/api/<name>` (scripts/dev-server.mjs and Vercel both map one file per name); ids go in the query or body.
     - Endpoints marked `x-status: existing` run today and keep their legacy error shape `{ "error": "<code>" }` until the page
-      moves to the v1 shape. Endpoints marked `x-status: planned` are not implemented yet (backend-design.md §3, §8).
+      moves to the v1 shape. Endpoints marked `x-status: local` implement the documented local subset. Endpoints marked
+      `x-status: planned` are not implemented yet (backend-design.md §3, §8).
     - Planned API functions send `X-Api-Version: 1` on every documented response. Existing functions add it during
       migration. Static catalog files are versioned by URL.
     - Scene attributes are properties on named schemas such as FurniturePlacement and CatalogFurnitureVariant.
@@ -178,9 +179,11 @@ paths:
     post:
       tags: [projects, home]
       operationId: postProject
-      x-status: planned
+      x-status: local
       summary: Create or import a project, or save / confirm its HomeModel
       description: |
+        AD-004 implements local PostgreSQL create/import for RoomState v1. HomeModel edits and per-IP quota remain planned.
+        POST requires an Origin matching Host.
         `action` picks the operation (backend-design §3.4 and §8.3; the action moved from the query into the body so the
         body schema can be checked):
         - `create` (default when omitted) — anyone, rate-limited per IP; idempotent on `importId`;
@@ -235,11 +238,16 @@ paths:
         '413': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
     get:
       tags: [projects, home]
       operationId: getProject
-      x-status: planned
+      x-status: local
       summary: Read a project with all its rooms, or one HomeModel version (`home=`)
+      description: |
+        AD-004 implements local project reads. HomeModel version reads remain planned.
+        GET may omit Origin. Cross-site requests are forbidden.
       security:
         - ownerKey: []
         - shareToken: []
@@ -260,7 +268,11 @@ paths:
                   - { $ref: '#/components/schemas/ProjectView' }
                   - { $ref: '#/components/schemas/HomeVersionView' }
         '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '500': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
     patch:
       tags: [projects]
       operationId: patchProject
@@ -779,7 +791,7 @@ components:
             code:
               type: string
               enum: [invalid_request, unauthorized, forbidden, not_found, version_conflict, operation_id_reused, nothing_to_undo, nothing_to_redo,
-                     already_imported, too_large, no_valid_commands, invalid_home, busy, ai_unavailable, ai_failed, ai_timeout, internal]
+                     already_imported, too_large, no_valid_commands, invalid_home, busy, ai_unavailable, ai_failed, ai_timeout, db_unavailable, internal]
             message: { type: string, description: 'Traditional Chinese, safe to show to the homeowner, no internals' }
             limit: { type: string, enum: [minute, hour, day, provider, ip-create, project-write, catalog-read] }
             reason: { type: string, enum: [nokey, off, unavailable, credits, unreachable], description: 'for ai_unavailable (the page''s FALLBACK_REASONS keys)' }
@@ -865,7 +877,7 @@ components:
       properties:
         w: { type: number, minimum: 2, maximum: 60 }
         d: { type: number, minimum: 2, maximum: 60 }
-        h: { type: number, minimum: 2, maximum: 6 }
+        h: { type: number, minimum: 2, maximum: 12 }
         windowType: { type: [string, 'null'], enum: [落地窗, 半窗, 無窗, 開放通道, null] }
         openKitchen: { type: boolean }
         deskByWindow: { type: boolean }

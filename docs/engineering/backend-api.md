@@ -1,12 +1,12 @@
 # Backend API contract (v1)
 
-Status: agreed contract for the AI room-editing backend, 2026-11-25. The design rationale lives in the team's backend design note. The schema is in [`db/migrations/0001_init.sql`](../../db/migrations/0001_init.sql), and the SQL behind the endpoints is in [`server/rooms-sql.js`](../../server/rooms-sql.js).
+Status: agreed contract for the AI room-editing backend, 2026-11-25. The design rationale lives in the team's backend design note. The schema is in [`db/migrations/`](../../db/migrations), and the SQL behind the endpoints is in [`server/rooms-sql.js`](../../server/rooms-sql.js).
 
 ## Decisions this contract encodes
 
 | Topic | Decision |
 | --- | --- |
-| Hosting | Vercel Functions in `sin1` plus Neon Postgres in `aws-ap-southeast-1`. The region change in `vercel.json` needs the owner's confirmation before it reaches `main`. |
+| Hosting | AD-004 runs the app and PostgreSQL locally. AD-056 tracks deployment to the team server. |
 | Ownership | Projects have no accounts. The browser generates an **owner key**: 32 random bytes in base64url, 43 characters. It is kept in `localStorage` and sent as `Authorization: Bearer <ownerKey>`. The server stores only `sha256(ownerKey)`. |
 | Read-only sharing | A separate share token (`?t=`), which can only read. |
 | Undo | Undo is **project-wide**: it reverts the newest edit in any room. It writes a new version and never rewrites history. |
@@ -17,7 +17,7 @@ Status: agreed contract for the AI room-editing backend, 2026-11-25. The design 
 ## Conventions
 
 - JSON in and out, `content-type: application/json; charset=utf-8`, `cache-control: no-store`.
-- Every function checks `Origin` against `Host`, as `api/edit-room.js` does today.
+- Project POST requires an `Origin` matching `Host`. Project GET may omit `Origin`, and a supplied value must match `Host`. Both reject cross-site requests.
 - Routes are flat files under `api/`, so `scripts/dev-server.mjs` serves them unchanged. Ids go in the query string or the body.
 - Limits:
   - request body ≤ 256 KB
@@ -48,7 +48,7 @@ Status: agreed contract for the AI room-editing backend, 2026-11-25. The design 
 | 409 | `already_imported` | The same `importId` was used with a different owner key. |
 | 413 | `too_large` | A limit above was exceeded. |
 | 422 | `no_valid_commands` | No command passed validation. `results` lists the reasons. |
-| 422 | `invalid_home` | `checkHome` failed. `problems` lists them. |
+| 422 | `invalid_home` | `checkHome` failed. `issues` lists them. |
 | 429 | `busy` | AI per-minute or daily quota, or the write rate limit. Sent with `Retry-After`. |
 | 503 | `ai_unavailable` | `reason` is one of `nokey`, `off`, `unavailable`, `credits`, `unreachable`. These are the existing `edit-room` reasons, so the page's `FALLBACK_REASONS` keep working. |
 | 503 | `db_unavailable` | The database is not configured or not reachable. |
@@ -78,7 +78,7 @@ Rate limits use the existing Upstash counter:
 ```
 
 - `201 { project: { id, name, metaVersion, catalogVersion, homeVersion }, rooms: [{ key, version }], dropped: [] }`
-- Retrying an import with the same `importId` and the same key returns `200` with the same body.
+- Retrying an import with the same `importId` and the same key returns `200` with the original response body. The import receipt is written with the project and its rooms.
 - `dropped` lists catalogue items that no longer exist and were removed during normalisation.
 
 **`GET /api/projects?id=`**: read a project. Send `Bearer` as the owner, or `&t=<shareToken>` for read-only.
@@ -159,7 +159,9 @@ The server reads the room from the database. It never trusts a brief sent by the
 
 `aiSentence` is `null` once its retention has passed.
 
-## Before this reaches production (SRE review, 2026-11-25)
+## Historical hosted deployment review (2026-11-25)
+
+AD-056 tracks prerequisites for the current team-server deployment. The notes below describe the previous Vercel and Neon plan.
 
 1. **Region.** Commit `vercel.json` `"regions": ["sin1"]` together with the first endpoint that uses the database, not on its own. It moves every function (`edit-room`, `design-proposal`, `read-plan`), previews included. Before that commit, check the Upstash Redis region: the quota check times out after 800 ms and fails closed, so a cross-Pacific round trip leaves less margin. The owner must confirm before it reaches `main`.
 2. **Retention runs on a schedule.** `purgeExpiredSentences` needs a daily trigger, such as a Vercel Cron calling a protected endpoint, before any endpoint stores AI sentences. Otherwise sentences outlive `AI_SENTENCE_RETENTION_DAYS`. Every write in `room-edit` also calls `trimSnapshots`. Neither has a caller yet, because no endpoint writes yet.
@@ -172,6 +174,8 @@ The server reads the room from the database. It never trusts a brief sent by the
 5. **Restore window.** Neon Free keeps 6 hours of history. On Launch the default is 1 day and it can be raised to 7 days at $0.20/GB-month ([plans](https://neon.com/docs/introduction/plans)). Check the window in the Neon console after installing, and choose one before real homeowners' data is stored.
 
 ## Local development
+
+AD-004 serves project creation/import and project reads through `scripts/dev-server.mjs`. It accepts RoomState v1 and pins the legacy catalog version from the local editor assets. A supplied HomeModel must also fit the request body limit and the geometry validation budget. The remaining project operations, quota and shared-server deployment are separate work.
 
 ```sh
 docker compose up -d db           # Postgres 17 on 127.0.0.1:55432
