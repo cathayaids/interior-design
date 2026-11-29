@@ -3453,7 +3453,6 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 @media(max-width:720px){
   .dash-nav-tab{display:none}
   .dash-topbar h1{font-size:22px}
-  .dash-more-list{right:auto;left:0}
   .home-tab{flex:1;justify-content:center}
   .hub.hub-home{padding:10px 12px calc(12px + env(safe-area-inset-bottom));gap:10px}
   .hub-home .hub-stage{margin:0}

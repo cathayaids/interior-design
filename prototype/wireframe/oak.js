@@ -442,6 +442,7 @@ function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION
   const project = {id:record.id, name:record.name ?? '草稿', page:place?.page ?? record.page ?? 'project', draft:settleView(restored), isNew:true,
     number:Number(record.number) || 0, rev:Number(record.rev) || 0, lastOp:null, ...(record.origin ? {origin:record.origin} : {}),
     activeAt:Number(record.activeAt) || null, claimed:Boolean(record.claimed), gen:record.gen ?? null, ...flags};
+  migrateQuoteKeys(restored);  // Upgrading stored selections is not a homeowner edit.
   project.savedText = projectText(project);
   project.savedView = viewText(project);
   return project;

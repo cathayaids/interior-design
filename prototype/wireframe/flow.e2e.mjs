@@ -321,6 +321,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('navigation', {name:'我的家分頁'}).getByRole('link', {name:/^收藏/}).click();
     await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
     assert.equal(await main.locator('.dash-new-btn').count(), 0, '收藏頁不放建立新空間');
+    await main.locator('.dash-topbar .dash-more summary').click();
+    if (mobile) {
+      assert.ok(await button('匯入草稿檔').evaluate(node => {
+        const r = node.getBoundingClientRect();
+        return r.left >= 0 && r.right <= document.documentElement.clientWidth &&
+          document.documentElement.scrollWidth <= innerWidth && node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }), '展開選單時匯入按鈕須完整可點');
+    }
+    await main.locator('.dash-topbar .dash-more summary').click();
     await link('空間設計').click();
     await page.locator('#entry-title').waitFor();
   });
@@ -4733,7 +4742,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(new URL(await cardOf(paidHome).locator('a.home-project-link').evaluate(node => node.href)).hash, '#project?project=' + paidHome, '最後看的是 3D 就回 3D');
     // Review 8: 「上次編輯」 is when the design changed; opening the home and looking around does not renew it.
     const record = await stored(page, paidHome);
-    await rawStore(page, {put:{...record, draft:{...record.draft, editedAt:Date.now() - 3 * DAY}}});
+    const older = {...record.draft, editedAt:Date.now() - 3 * DAY};
+    delete older.quoteKeysById;
+    delete older.livingRoomId;
+    for (const room of older.spaces) delete room.id;
+    await rawStore(page, {put:{...record, draft:older}});
     await page.reload();
     await title('我的家');
     assert.equal(await cardOf(paidHome).locator('.home-project-time').textContent(), '上次編輯 3 天前');
