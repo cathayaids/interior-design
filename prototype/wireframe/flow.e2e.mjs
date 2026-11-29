@@ -313,7 +313,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await main.getByRole('navigation', {name:'我的家分頁'}).getByRole('link').allTextContents(), ['我的空間0', '收藏0']);
     for (const gone of ['從哪裡開始', '同一個家，三種看法', '你家用到的家具', '說明與客服']) assert.equal(await main.getByText(gone, {exact:true}).count(), 0, gone + '已拿掉');
     assert.deepEqual(await main.locator('.primary, .dash-new-btn').allTextContents(), ['＋ 建立新空間'], '一個主要動作');
-    await link('收藏').first().click();
+    assert.equal(await page.locator('main > .storage-notice.draft-import').count(), 0, '匯入草稿檔收在「⋯」選單，不浮在版面外');
+    await main.locator('.dash-topbar .dash-more summary').click();
+    await button('匯入草稿檔').waitFor();
+    await main.locator('.dash-topbar .dash-more summary').click();
+    if (mobile) assert.deepEqual(await main.locator('a.dash-nav-item').evaluateAll(nodes => nodes.filter(node => node.offsetParent).map(node => node.textContent)), ['逛範例', '說明'], '手機導覽列只留逛範例、說明；分頁只在頁內出現一次');
+    await main.getByRole('navigation', {name:'我的家分頁'}).getByRole('link', {name:/^收藏/}).click();
     await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
     assert.equal(await main.locator('.dash-new-btn').count(), 0, '收藏頁不放建立新空間');
     await link('空間設計').click();
@@ -3865,8 +3870,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await rawStore(keeper, {put:{...kept, activeAt:nowMs - 6 * DAY}});
     await rawStore(keeper, {put:{...kept, id:'demo-8-days', name:'八天沒動的家', activeAt:nowMs - 8 * DAY}});
     await rawStore(keeper, {put:{...kept, id:'demo-8-signed', name:'登入過的家', activeAt:nowMs - 8 * DAY, claimed:true}});
+    await keeper.evaluate(ids => { for (const id of ids) localStorage.setItem('interior-design.thumb.v1:' + id, 'data:image/jpeg;base64,AAAA'); }, ['demo-8-days', 'demo-8-signed']);
     await keeper.goto(base + '#homes');
     await keeper.reload();
+    await settled(keeper);
+    assert.deepEqual(await keeper.evaluate(() => ['demo-8-days', 'demo-8-signed'].map(id => Boolean(localStorage.getItem('interior-design.thumb.v1:' + id)))), [false, true],
+      'an expired home loses its 3D picture; a signed-in home keeps it');
     assert.deepEqual((await ids(keeper)).sort(), ['demo-8-signed', idKept].sort(), 'six days and signed-in stay; eight days without signing in go');
     assert.deepEqual(await keeper.evaluate(() => window.draftStore.unclaimed()), {count:1, daysLeft:1}, '「我的家」 can ask what is not signed in for and how long it has');
     assert.equal(await keeper.locator('main a[href*="project=demo-8-days"]').count(), 0, 'an expired home is not in the list');
@@ -4708,6 +4717,40 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await favorite.getByRole('button', {name:/^取消收藏/}).click();
     await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('interior-design.favorites.v1'))), []);
+    assert.ok(paidHome, 'the paid home of the step before is here');
+    const DAY = 86400000;
+    const cardOf = homeId => main.locator('.recent-homes .home-project').filter({has:page.locator('a[href*="project=' + homeId + '"]')});
+    // Review 6: a card resumes on the 3D or the editor, not on the drawings browsed after the editor.
+    await page.goto(base + '#edit?project=' + paidHome);
+    await page.waitForFunction(() => document.body.dataset.page === 'edit');
+    await page.goto(base + '#drawings?project=' + paidHome);
+    await page.waitForFunction(() => document.body.dataset.page === 'drawings');
+    await page.goto(base + '#homes');
+    assert.equal(new URL(await cardOf(paidHome).locator('a.home-project-link').evaluate(node => node.href)).hash, '#edit?project=' + paidHome, '續開回編輯器，不是施工圖');
+    await page.goto(base + '#project?project=' + paidHome);
+    await page.waitForFunction(() => document.body.dataset.page === 'project');
+    await page.goto(base + '#homes');
+    assert.equal(new URL(await cardOf(paidHome).locator('a.home-project-link').evaluate(node => node.href)).hash, '#project?project=' + paidHome, '最後看的是 3D 就回 3D');
+    // Review 8: 「上次編輯」 is when the design changed; opening the home and looking around does not renew it.
+    const record = await stored(page, paidHome);
+    await rawStore(page, {put:{...record, draft:{...record.draft, editedAt:Date.now() - 3 * DAY}}});
+    await page.reload();
+    await title('我的家');
+    assert.equal(await cardOf(paidHome).locator('.home-project-time').textContent(), '上次編輯 3 天前');
+    await page.goto(base + '#project?project=' + paidHome);
+    await page.waitForFunction(() => document.body.dataset.page === 'project');
+    await settled(page);
+    await page.goto(base + '#homes');
+    assert.equal(await cardOf(paidHome).locator('.home-project-time').textContent(), '上次編輯 3 天前', '只看沒改不算編輯');
+    // Review 7: a picture whose home is gone is removed; the homes still stored keep theirs.
+    await page.evaluate(([kept]) => {
+      localStorage.setItem('interior-design.thumb.v1:demo-gone-0000000000', 'data:image/jpeg;base64,AAAA');
+      localStorage.setItem('interior-design.thumb.v1:' + kept, 'data:image/jpeg;base64,AAAA');
+    }, [id]);
+    await page.reload();
+    await title('我的家');
+    await settled(page);
+    assert.deepEqual(await page.evaluate(([kept]) => [localStorage.getItem('interior-design.thumb.v1:demo-gone-0000000000'), Boolean(localStorage.getItem('interior-design.thumb.v1:' + kept))], [id]), [null, true]);
   });
 
   await step('房間身分：同案第二個客廳與同名房各自的家具與報價勾選，改名、復原、重開與舊案都不串', async () => {

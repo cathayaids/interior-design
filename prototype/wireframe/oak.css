@@ -3443,8 +3443,17 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .hub-home .hub-rooms{position:static;transform:none;max-width:100%;width:100%;margin:0;padding:0;background:transparent}
 .hub-home .hub-rooms button{background:var(--card);box-shadow:none;min-height:44px}
 .hub-home .hub-rooms button[aria-pressed="true"]{background:var(--ink);color:#FFFFFF}
+.dash-tools{display:contents}
+.dash-tools [role=status]{order:5;flex-basis:100%;margin:0;font-size:13px;color:var(--muted)}
+.dash-more{position:relative;order:2}
+.dash-more summary{list-style:none;cursor:pointer;display:grid;place-items:center;width:44px;height:44px;border-radius:16px;background:var(--linen);color:var(--ink)}
+.dash-more summary::-webkit-details-marker{display:none}
+.dash-more-list{position:absolute;right:0;top:calc(100% + 6px);z-index:6;padding:8px;border-radius:16px;background:var(--card);box-shadow:var(--shadow-card)}
+.dash-topbar .dash-new-btn{order:3}
 @media(max-width:720px){
+  .dash-nav-tab{display:none}
   .dash-topbar h1{font-size:22px}
+  .dash-more-list{right:auto;left:0}
   .home-tab{flex:1;justify-content:center}
   .hub.hub-home{padding:10px 12px calc(12px + env(safe-area-inset-bottom));gap:10px}
   .hub-home .hub-stage{margin:0}
