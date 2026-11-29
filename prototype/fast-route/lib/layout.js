@@ -213,7 +213,7 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
       sideboard: sideboardAt(),
       lamp: fullCuratedSet ? null : keep('lamp', point(seating.item ? seating.companions[0] : lampAt)),
       sidetable: fullCuratedSet ? null : keep('sidetable', point(seating.item ? seating.companions[1] : sideAt)),
-      plant: fullCuratedSet ? null : plantAt(curated.chair ?? chair),   // 盆栽放窗邊角落；會和單椅擠在一起就不放（另一個角落是門）
+      plant: fullCuratedSet ? null : keep('plant', plantAt(curated.chair ?? chair)),   // 盆栽放窗邊角落；會和單椅擠在一起就不放（另一個角落是門）
     },
   };
   // AI living-room proposal (#44): a desk by the window or on the side wall, only where it fits; it moves and turns like other desks.
