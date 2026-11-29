@@ -100,6 +100,17 @@ test('remove and restore work in every room; removed pieces leave the geometry',
     assert.equal(back.verdict.ok, true, back.verdict.reason);
     assert.ok(findPiece(layoutOf(back.room), key));
   }
+  // Every piece the panel offers to remove really leaves the geometry the plan, the 3D view and the drawings draw
+  // (QA: the living room's 盆栽 read 「已拿掉」 and left the quote, but stayed in 3D and on the plan).
+  for (const space of ['客廳', '臥室', '書房', '餐廳']) {
+    const room = { w: 5.6, d: 4.7, h: 2.8, space, edits: emptyRoomState() };
+    for (const item of editableItems(room).filter((i) => i.piece && i.removable)) {
+      const gone = run(room, { op: 'remove', target: item.key });
+      assert.equal(gone.verdict.ok, true, `${space} ${item.key}: ${gone.verdict.reason}`);
+      assert.equal(findPiece(layoutOf(gone.room), item.key), null, `${space} ${item.label} removed from the geometry`);
+      assert.ok(findPiece(layoutOf(run(gone.room, { op: 'restore', target: item.key }).room), item.key), `${space} ${item.label} comes back`);
+    }
+  }
   assert.equal(validate(bedroom(), { op: 'restore', target: 'chair' }).ok, false, 'nothing to put back');
   assert.equal(validate(bedroom(), { op: 'remove', target: 'nothing' }).ok, false);
 });
