@@ -5298,7 +5298,9 @@ function focusedSpacePage() {
   const kinds = ['客廳', '臥室', '廚房', '餐廳', '衛浴', '書房', '儲藏室'];
   const kindSelect = el('select', {'aria-label':'房型', onchange:event => {
     const {kind, room, defaults} = namedSpace(event.target.value);
-    Object.assign(selected, {name:event.target.value, kind, room, defaults, assumed:false});
+    rejectAppliedPhotoField(selected, 'room');
+    const name = selected.assumed || !selected.name || selected.name === selected.kind ? kind : selected.name;
+    Object.assign(selected, {name, kind, room, defaults, assumed:false});
     useSelectedSpace();
     render(false);
     screen.querySelector('.space-kind select')?.focus({preventScroll:true});
@@ -5469,6 +5471,14 @@ function draftPhotoImage(shot) {
     image.src = url;
   }).catch(() => image.replaceWith(unavailable()));
   return image;
+}
+
+function rejectAppliedPhotoField(space, field) {
+  const id = space.photoApplied?.[field];
+  if (!id) return;
+  const prior = space.photos?.find(shot => shot.mediaId === id);
+  if (prior?.analysis?.review) prior.analysis.review[field] = 'rejected';
+  delete space.photoApplied[field];
 }
 
 function photoSummary(space) {
@@ -5736,11 +5746,7 @@ function focusedResultPage() {
   deskQuoteHint.hidden = !space.aiProposal?.desk || space.aiProposal.desk === 'none' || !hasDesk(size);
   const updateWindow = value => {
     if (space.window === value) return;
-    if (space.photoApplied?.windowType) {
-      const prior = space.photos?.find(photo => photo.mediaId === space.photoApplied.windowType);
-      if (prior?.analysis?.review) prior.analysis.review.windowType = 'rejected';
-      delete space.photoApplied.windowType;
-    }
+    rejectAppliedPhotoField(space, 'windowType');
     space.window = value;
     space.suggestedWindow = undefined;
     saveProjects();

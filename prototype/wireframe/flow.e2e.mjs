@@ -2187,6 +2187,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('照片看不出尺寸，先用常見值，可以改', {exact:true}).waitFor();
     assert.doesNotMatch(await main.innerText(), /undefined|有整戶平面圖/);
     await snap('p0-confirm');
+    const kindSelector = main.getByLabel('房型', {exact:true});
+    await kindSelector.selectOption('餐廳');
+    const currentId = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project');
+    const changedRoom = (await stored(page, currentId)).draft.spaces.find(room => room.photos?.length);
+    assert.equal(changedRoom.kind, '餐廳');
+    assert.equal(changedRoom.photoApplied?.room, undefined);
+    assert.equal(changedRoom.photos.at(-1).analysis.review.room, 'rejected');
+    await kindSelector.selectOption('客廳');
     // 不知道，先用常見尺寸: nothing typed, straight to the plan, which says what it used.
     await button(mobile ? '先用常見尺寸' : '不知道，先用常見尺寸').click();
     await title(/^客廳・/, 12000);
