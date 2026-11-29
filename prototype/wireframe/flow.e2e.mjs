@@ -4522,6 +4522,49 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await at(), before, '復原回到原位');
   });
 
+  if (mobile) await step('手機編輯 3D 縮放列及單椅款式副標', async () => {
+    await say('我想設計霧灰客廳，霧灰沙發');
+    await toSizes();
+    await main.getByLabel('長（公尺）').fill('7.2');
+    await main.getByLabel('寬（公尺）').fill('5.5');
+    await drawPlan();
+    await subscribe();
+    await openPaid();
+    const sizes = [{width:320,height:667}, {width:375,height:812}, viewport];
+    try {
+      const scene = main.locator('.edit-3d[data-ready]');
+      await scene.waitFor({timeout:30000});
+      const controls = scene.locator('.model-controls');
+      for (const size of sizes) {
+        await page.setViewportSize(size);
+        const canvas = await scene.boundingBox();
+        const bar = await controls.boundingBox();
+        assert.ok(bar.x >= canvas.x + 7 && bar.x + bar.width <= canvas.x + canvas.width - 7,
+          size.width + ' 縮放列左右保留畫布邊距');
+        const help = controls.getByRole('button', {name:'3D 操作說明'});
+        const expanded = await help.getAttribute('aria-expanded');
+        await help.tap();
+        assert.notEqual(await help.getAttribute('aria-expanded'), expanded);
+      }
+      await roomViewOf(main).getByRole('button', {name:'平面', exact:true}).click();
+      await main.locator('.arrangement-stage [data-piece="chair"]').tap();
+      const caption = main.locator('.option-card').getByText('原本的・示意', {exact:true}).first();
+      for (const size of sizes) {
+        await page.setViewportSize(size);
+        const fits = await caption.evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const lines = range.getClientRects();
+          const card = node.closest('button').getBoundingClientRect();
+          return lines.length === 1 && lines[0].left >= card.left && lines[0].right <= card.right;
+        });
+        assert.ok(fits, size.width + ' 款式副標須在卡片內完整顯示為一行');
+      }
+    } finally {
+      await page.setViewportSize(viewport);
+    }
+  });
+
   await step('S5 商品清單載入後保留選中面板焦點', async () => {
     await page.goto('about:blank'); // Start without another project's in-memory product list.
     await say('我想設計霧灰客廳，霧灰沙發');
