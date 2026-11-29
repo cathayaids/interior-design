@@ -688,7 +688,7 @@ function openedHome(id = projectId) {
 /** The user signed in (存下來／升級／交給團隊): every home on this device is theirs and no longer expires. */
 /** Resolves to true once the claim is committed for the whole device, false when it could not be stored (try again). */
 let claimFailed = false;   // a sign-in whose claim could not be stored yet: shown with a retry
-function claimHomes() {
+function claimHomes({inline = false} = {}) {
   let committed = false;
   // Changes that wait in a pending record count as activity before the sign-in decides what is still valid.
   return inBackground(async () => {
@@ -696,7 +696,7 @@ function claimHomes() {
     await draftStore.retry();
     await draftStore.replay();
     committed = (await draftStore.claim()) !== null;
-    claimFailed = !committed;
+    claimFailed = !committed && !inline;
     if (!committed) { claimAsked.clear(); showStorageNotice(); return; }   // not stored: asked again on the next visit or by the retry
     announce();
     await refreshFromStore(true);
@@ -753,9 +753,9 @@ function showStorageNotice() {
       actions(retry('再匯入一次'), ...[...projects.values()].filter(project => project.fromSource)
         .map(project => button('下載「' + project.name + '」草稿檔', () => downloadDraft(project), null, 'pill-btn')))));
   }
-  if (claimFailed) {
+  if (claimFailed && lastPage !== 'signup') {
     notes.push(el('div', {class:'storage-notice claim-failed', role:'alert'},
-      el('p', {}, '已登入，但還沒能把這台裝置的作品存進「我的家」（暫時存不進去）。沒存好之前，沒有動過的作品仍會在七天後移除。'),
+      el('p', {}, '還沒能把這台裝置的作品存進「我的家」（暫時存不進去）。沒存好之前，沒有動過的作品仍會在七天後移除。'),
       actions(button('再存一次', () => { claimHomes().then(() => showStorageNotice()); }, null, 'pill-btn'))));
   }
   if (addressNote && addressNoteFor === addressProject()) notes.push(el('div', {class:'storage-notice address-note', role:'status'},
@@ -5684,19 +5684,22 @@ function paidStep(step, titleText, body, footer) {
 }
 let signupVisit = null;   // one stay on H1 for one home; render() ends it when another page or home is shown
 function signupPage() {
-  signupVisit ??= {project:projectId};
-  const status = el('p', {class:'paid-step-status', role:'status'});
+  const visit = signupVisit ??= {project:projectId, state:'idle'};
+  const waiting = visit.state === 'waiting';
+  const failed = visit.state === 'failed';
+  const status = el('p', {class:'paid-step-status', role:failed ? 'alert' : 'status'},
+    waiting ? '正在把這台裝置的作品帶進帳號…' : failed ? '現在存不進這台裝置，作品還沒帶進帳號。請再試一次。' : '');
   const signIn = async () => {
-    const visit = signupVisit;
-    status.removeAttribute('role'); status.setAttribute('role', 'status');
-    status.textContent = '正在把這台裝置的作品帶進帳號…';
-    // Signed in only once the claim is stored: until then nothing says so, and H2 stays closed.
-    const stored = await claimHomes();
+    if (visit !== signupVisit || visit.state === 'waiting') return;
+    visit.state = 'waiting';
+    render(false);
+    const stored = await claimHomes({inline:true});
     // Cancelled or left meanwhile: the claim may be stored, but this person is no longer on their way to checkout.
     if (signupVisit !== visit || projectId !== visit.project) return;
     if (!stored) {
-      status.setAttribute('role', 'alert');
-      status.textContent = '現在存不進這台裝置，作品還沒帶進帳號。請再按一次。';
+      visit.state = 'failed';
+      render(false);
+      screen.querySelector('.paid-step-choices button')?.focus({preventScroll:true});
       return;
     }
     draft.signedIn = true;
@@ -5708,10 +5711,12 @@ function signupPage() {
     el('p', {}, '付款前先有帳號，設計才會跟著你。'),
     el('p', {class:'paid-step-carry'}, el('small', {}, '會一起帶進帳號：'), el('strong', {}, designSummary())),
     status,
-    el('div', {class:'paid-step-choices', role:'group', 'aria-label':'建立帳號的方式'},
-      button('用 LINE 繼續', signIn, null, 'button primary'),
-      button('用 Google 繼續', signIn, null, 'button secondary'),
-      button('用 Email 繼續', signIn, null, 'button secondary')),
+    !waiting && el('div', {class:'paid-step-choices', role:'group', 'aria-label':failed ? '重試建立帳號' : '建立帳號的方式'},
+      failed ? button('再試一次', signIn, null, 'button primary') : [
+        button('用 LINE 繼續', signIn, null, 'button primary'),
+        button('用 Google 繼續', signIn, null, 'button secondary'),
+        button('用 Email 繼續', signIn, null, 'button secondary')]),
+
   ], [link('回上一步', 'pricing', 'button secondary')]);
 }
 const PAY_METHODS = ['信用卡', 'LINE Pay', 'Apple Pay'];

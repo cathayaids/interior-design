@@ -4221,6 +4221,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     });
     await on.button('用 LINE 繼續').click();
     await m.locator('.paid-step-status[role=alert]').getByText('作品還沒帶進帳號').waitFor();
+    assert.doesNotMatch(await m.innerText(), /已登入/);
+    assert.equal(await m.locator('.claim-failed').count(), 0);
+    assert.equal(await m.getByRole('alert').count(), 1);
+    const retryClaim = on.button('再試一次');
+    assert.equal(await m.locator('.paid-step-choices button').count(), 1);
+    await retryClaim.click();
+    await retryClaim.waitFor(); // still out of space, stays in H1 with one retry
     assert.equal(await on.route(), 'signup');
     await on.link('回上一步').click();
     await on.title('選一個方案');
@@ -4229,8 +4236,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await tab.goto(base + '#checkout?project=' + home);
     await on.title('先建立帳號');
     assert.equal((await tab.evaluate(id => window.draftStore.read(id), home))?.claimed ?? false, false, '認領沒存成時作品仍未認領');
-    await tab.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
     await on.button('用 LINE 繼續').click();
+    await retryClaim.waitFor();
+    await tab.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
+    await retryClaim.click();
     // H2: checkout. The choices made here survive going back and forth.
     await on.title('結帳');
     assert.equal(await on.route(), 'checkout');
