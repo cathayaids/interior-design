@@ -57,13 +57,18 @@ try {
       await page.goto(base.href);
       await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill(brief);
       await button('送出').click();
-      await link('用我家的尺寸畫').click();
-      if (dimensions) {
-        await main.getByLabel('長（公尺）').fill(dimensions[0]);
-        await main.getByLabel('寬（公尺）').fill(dimensions[1]);
+      // WP2: the sentence opens the conditions page when a size is missing, or goes straight to the 3D.
+      await page.waitForFunction(() => /^#(space|generating|result)\?/.test(location.hash));
+      if (page.url().includes('#space?')) {
+        if (dimensions) {
+          await main.getByLabel('長（公尺）').fill(dimensions[0]);
+          await main.getByLabel('寬（公尺）').fill(dimensions[1]);
+        }
+        await button('畫出我的 3D').click();
       }
-      await button('畫出平面配置').click();
-      await main.locator('a.plan-upgrade').click();
+      await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
+      await link('解鎖完整設計').click();
+      await link('看方案').click();
       await title('選一個方案');
     }
 

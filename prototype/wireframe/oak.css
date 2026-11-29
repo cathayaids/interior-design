@@ -1678,7 +1678,7 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
 
 /* The exported boards start inside the home hero and confirm the plan before rendering. */
 .hero-start {display:grid;justify-items:start;width:min(100%,500px);gap:4px}
-.focused-phases {width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:0;margin:0;list-style:none;font-size:12px;color:rgba(31,29,26,.62)}
+.focused-phases {width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:0;margin:0;list-style:none;font-size:12px;color:rgba(31,29,26,.62)}
 .focused-phases li {padding:5px 0 0;border-top:2px solid rgba(31,29,26,.14);line-height:1.3}
 .focused-phases li[data-done],.focused-phases li[aria-current] {border-color:#1F1D1A;color:#1F1D1A}
 .focused-phases li[aria-current] {font-weight:600}
@@ -1869,7 +1869,7 @@ html:has(.focused-result) {scrollbar-gutter:auto}
 }
 
 /* Final boards B2–B6 / F2–F6 share the same visual, panel and footer. */
-body:has(main>:is(.focus-flow,.refine-shell,.impression))>.site-header {display:none}
+body:has(main>:is(.focus-flow,.refine-shell,.swipe-shell,.impression))>.site-header {display:none}
 .focus-flow {
   display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,480px);grid-template-rows:66px minmax(0,1fr);
   column-gap:12px;padding:16px;height:100svh;min-height:510px;
@@ -3319,3 +3319,63 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 @media (max-width:360px), (max-height:480px), (max-width:1023px) and (max-height:800px) {
   .focus-room-edit .section-jump {position:static}
 }
+
+/* WP1 選風格: one deck of cards that follows the finger, the same deck centred on desktop. */
+.swipe-shell {display:grid;grid-template-rows:auto minmax(0,1fr);min-height:100svh;background:var(--paper)}
+.swipe-shell>.focus-flow-header {grid-column:auto;padding:12px 28px;border-radius:0}
+.swipe-body {display:grid;align-content:start;justify-items:center;gap:14px;width:min(100%,480px);margin:0 auto;padding:12px 20px 24px}
+.swipe-heading {display:flex;align-items:baseline;justify-content:space-between;gap:12px;width:100%}
+.swipe-heading h1 {font-size:28px;font-weight:600}
+.swipe-deck {position:relative;width:100%;height:min(58svh,560px);min-height:300px}
+.swipe-card {position:absolute;inset:0;margin:0;overflow:hidden;border-radius:24px;background:var(--linen);box-shadow:0 10px 24px rgba(31,29,26,.12);
+  touch-action:pan-y;user-select:none;-webkit-user-select:none;cursor:grab;will-change:transform}
+.swipe-card[data-top] {z-index:1}
+.swipe-card:not([data-top]) {transform:scale(.95) translateY(12px);pointer-events:none}
+.swipe-card:active {cursor:grabbing}
+.swipe-card img {width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.swipe-card-text {position:absolute;inset:auto 0 0;display:grid;gap:4px;padding:56px 20px 20px;color:#FFFFFF;
+  background:linear-gradient(rgba(31,29,26,0),rgba(31,29,26,.72))}
+.swipe-card-text h2 {font-size:24px;font-weight:600;color:#FFFFFF}
+.swipe-card-text p {margin:0;font-size:15px;color:#FFFFFF}
+.swipe-stamp {position:absolute;top:22px;padding:6px 14px;border:3px solid currentColor;border-radius:12px;background:rgba(255,255,255,.9);
+  font-size:22px;font-weight:600;opacity:0;pointer-events:none}
+.swipe-stamp[data-dir=like] {left:20px;color:var(--green);rotate:-12deg}
+.swipe-stamp[data-dir=skip] {right:20px;color:var(--red);rotate:12deg}
+.swipe-teach {position:absolute;inset:50% 16px auto;translate:0 -50%;display:flex;justify-content:space-between;gap:8px;margin:0;pointer-events:none}
+.swipe-teach span {padding:8px 12px;border-radius:12px;background:rgba(255,255,255,.94);font-size:14px;font-weight:600}
+.swipe-card[data-drag=like] .swipe-teach,.swipe-card[data-drag=skip] .swipe-teach,.swipe-card[data-leaving] .swipe-teach {display:none}
+.swipe-controls {display:grid;grid-template-columns:1fr auto auto 1fr;align-items:center;gap:20px;width:100%}
+.swipe-undo {justify-self:start;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 6px;font-size:14px}
+.swipe-undo:disabled {opacity:.4}
+.swipe-vote {display:grid;place-items:center;width:60px;height:60px;border-radius:24px;background:#FFFFFF;box-shadow:0 6px 24px rgba(31,29,26,.14)}
+.swipe-vote[data-dir=skip] {grid-column:2;color:var(--red)}
+.swipe-vote[data-dir=like] {grid-column:3;color:var(--green)}
+.swipe-vote svg {width:26px;height:26px}
+.swipe-footer {display:grid;justify-items:center;gap:8px;width:100%}
+.swipe-leaning {margin:0;font-size:15px}
+.swipe-footer .primary {width:100%;border-radius:16px}
+.swipe-footer .primary:disabled {opacity:.4}
+.swipe-hint:empty {display:none}
+.swipe-result-card {position:relative;width:100%;height:min(46svh,440px);min-height:240px;margin:0;overflow:hidden;border-radius:24px;background:var(--linen)}
+.swipe-result-card img {width:100%;height:100%;object-fit:cover;display:block}
+.swipe-result-card figcaption {position:absolute;inset:auto 0 0;display:grid;gap:4px;padding:56px 20px 20px;background:linear-gradient(rgba(31,29,26,0),rgba(31,29,26,.72))}
+.swipe-result-card small,.swipe-result-card h1 {color:#FFFFFF}
+.swipe-result-card h1 {font-size:32px;font-weight:600}
+.swipe-features {display:grid;gap:8px;width:100%;margin:0;padding:0;list-style:none}
+.swipe-features li {padding:10px 14px;border-radius:12px;background:#FFFFFF;font-size:15px}
+.swipe-result-actions {display:grid;gap:10px;width:100%}
+.swipe-result-actions .button {width:100%;border-radius:16px}
+@media(max-width:720px) {
+  .swipe-shell>.focus-flow-header {height:52px;padding:4px 16px}
+  .swipe-body {gap:10px;padding:6px 16px 16px}
+  .swipe-heading h1 {font-size:22px}
+  .swipe-deck {height:clamp(260px,52svh,470px)}
+  .swipe-card-text {padding:48px 16px 16px}
+  .swipe-card-text h2 {font-size:21px}
+  .swipe-vote {width:56px;height:56px}
+  .swipe-result-card {height:clamp(220px,40svh,380px)}
+}
+@media(prefers-reduced-motion:reduce) {.swipe-card {transition:none !important}}
+/* WP2 空間條件: the room type sits in the same row style as the sizes. */
+.focused-space-review .space-kind select {min-height:44px;padding:0 4px;border:0;background:transparent;font:inherit;font-weight:600}
+.focused-space-review .focus-flow-footer .primary:disabled {opacity:.55;cursor:progress}
