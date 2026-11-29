@@ -3199,8 +3199,6 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   #screen .edit-tool-row button {min-width:0;padding-inline:4px;font-size:12px}
   .edit-tool-notes {gap:4px}
   .edit-stage .edit-tool-hint,.edit-stage .edit-tool-quote {white-space:nowrap}
-  body[data-page="drawings"] .cad-tabs .pill-btn,
-  .drawing-controls[data-panel="drawings"] .panel-footer .button {white-space:nowrap}
   .handover-stage {position:relative;padding:0 0 12px}
   .handover-summary {
     position:absolute;inset:8px auto auto 8px;z-index:2;max-width:calc(100% - 16px);
@@ -3213,11 +3211,6 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .handover-grid .h-media.model {height:clamp(140px,19dvh,185px)}
   .workspace-grid>.sent-preview {height:clamp(170px,24dvh,240px);min-height:0}
   .work-panel[data-panel="sent"] .panel-footer {display:grid}
-}
-@media (max-width:360px){
-  .focus-room-edit .focus-flow-footer {grid-template-columns:minmax(0,1fr);gap:6px}
-  .focus-room-edit .focus-flow-footer>.quote-fold>summary {white-space:nowrap}
-  .focus-room-edit .focus-flow-footer>.button {width:100%}
 }
 .edit-tool-quote strong {margin-left:6px;font-weight:600}
 .ai-dock .edit-form {
