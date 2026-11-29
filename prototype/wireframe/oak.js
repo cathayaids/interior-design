@@ -6956,6 +6956,13 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
       else if (addressNote) showStorageNotice();
     });
   });
+  // Another design tab may hold the store open even after this document reloads.
+  if (location.hash.split('?')[0] === '#signup' && addressProject()) {
+    screen.replaceChildren(el('section', {class:'pricing-shell'},
+      el('h1', {}, '正在載入這個設計'),
+      el('p', {role:'status'}, '若等候過久，請關閉其他設計分頁後重試。讀取完成後會自動繼續。'),
+      button('重新載入再試一次', () => location.reload(), null, 'button secondary')));
+  }
   inBackground(() => catchUp(false)).then(() => render(false));
 }
 

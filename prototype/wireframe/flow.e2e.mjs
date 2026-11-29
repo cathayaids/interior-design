@@ -4365,6 +4365,28 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.equal(projectOf(tab), home);
       await profile.close();
     }
+    // A different tab can keep its transaction alive across a reload of the signup page.
+    {
+      const {profile, tab, m, on, home} = await freshProfile();
+      await on.button('試玩進階').click();
+      await on.title('先建立帳號');
+      await tab.evaluate(() => window.draftStore.idle());
+      const holder = await profile.newPage();
+      await holder.goto(base + 'oak.css');
+      await holdStore(holder);
+      await on.button('用 Google 繼續').click();
+      await m.getByRole('button', {name:'重新載入再試一次'}).click({timeout:15000});
+      await on.title('正在載入這個設計');
+      await m.getByRole('status').filter({hasText:'請關閉其他設計分頁後重試'}).waitFor();
+      assert.ok(await m.getByRole('button', {name:'重新載入再試一次'}).isEnabled());
+      assert.equal(projectOf(tab), home);
+      await holder.close();
+      await on.title('先建立帳號');
+      await on.button('用 Google 繼續').click();
+      await on.title('結帳');
+      assert.equal(projectOf(tab), home);
+      await profile.close();
+    }
     // Cancelling while the sign-in is still being stored: the person stays where cancel took them.
     {
       const {profile, tab, tabErrors, m, on, home} = await freshProfile();
