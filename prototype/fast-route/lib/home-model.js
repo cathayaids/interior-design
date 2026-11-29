@@ -497,7 +497,7 @@ export function homeFromLegacy(spaces, { importedAt = null, columns = spaces.len
     }
     const e = roomEntry(d, Boolean(s.openKitchen));
     openings.push({ id: `o${openings.length + 1}`, kind: s.openKitchen ? 'opening' : 'door', wall: east, offset: r3((e.start + e.end) / 2 + d / 2), width: r3(e.end - e.start),
-      height: s.openKitchen ? r3(Math.min(2.4, h)) : 2.1, sill: 0, door: s.openKitchen ? null : { swing: 'hinged', hinge: 'b', side: 'right', main: rooms.length === 1 },
+      height: r3(Math.min(s.openKitchen ? 2.4 : 2.1, h)), sill: 0, door: s.openKitchen ? null : { swing: 'hinged', hinge: 'b', side: 'right', main: rooms.length === 1 },
       confidence: 'derived', source: 'legacy' });
     rowDepth = Math.max(rowDepth, d);
     if (rooms.length % columns === 0) {

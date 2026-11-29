@@ -24,7 +24,8 @@ describe('rooms-sql against Postgres', { skip: !url }, () => {
   test('migrations are recorded and a second run applies nothing', async () => {
     const rows = await query('select name from schema_migrations order by name');
     assert.deepEqual(rows.map((r) => r.name), [
-      '0001_init.sql', '0002_room_state_shape.sql', '0003_photo_renders.sql', '0004_ai_request_quota.sql',
+      '0001_init.sql', '0002_room_state_shape.sql', '0003_photo_renders.sql', '0003_project_import_receipt.sql',
+      '0004_ai_request_quota.sql',
     ]);
     assert.deepEqual(await migrate(url, { log() {} }), []);
   });

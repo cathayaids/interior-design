@@ -35,7 +35,7 @@ setAiLogBackend(fileBackend(aiLogDir));
 
 const root = resolve('dist');
 const apiDir = resolve('api');
-const port = Number(process.env.PORT) || 5182;
+const port = process.env.PORT === '0' ? 0 : Number(process.env.PORT) || 5182;
 const host = process.env.HOST || '127.0.0.1';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
@@ -43,17 +43,18 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 async function api(req, res, name) {
   if (!/^[a-z0-9-]+$/.test(name)) { res.statusCode = 404; return res.end(); }
-  let handler;
-  try { handler = (await import(pathToFileURL(join(apiDir, `${name}.js`)).href)).default; }
+  let route;
+  try { route = await import(pathToFileURL(join(apiDir, `${name}.js`)).href); }
   catch { res.statusCode = 404; return res.end(); }
+  if (route.readsRequestBody) return await route.default(req, res);
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   try { req.body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined; }
   catch { res.statusCode = 400; return res.end('{"error":"failed"}'); }
-  await handler(req, res);
+  await route.default(req, res);
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url.pathname.slice(5));
@@ -67,7 +68,9 @@ createServer(async (req, res) => {
     res.statusCode = error?.code === 'ENOENT' ? 404 : 500;
     res.end();
   }
-}).listen(port, host, () => {
+});
+
+server.listen(port, host, () => {
   // Never print a key: only whether one is set.
   const p = process.env.EDIT_AI_PROVIDER || 'openrouter';
   const keyed = (name) => (process.env[name] ? 'key set' : `no ${name}`);
@@ -75,5 +78,5 @@ createServer(async (req, res) => {
     : p === 'openrouter' ? `openrouter ${process.env.EDIT_AI_MODEL || 'openai/gpt-6.1-terra'} (${keyed('OPENROUTER_API_KEY')}, daily limit ${process.env.EDIT_AI_DAILY_LIMIT || 200}, local count)`
     : p === 'openai' ? `openai (${keyed('OPENAI_API_KEY')})` : p === 'anthropic' ? `anthropic (${keyed('ANTHROPIC_API_KEY')})` : `unknown provider ${p}`;
   const live = process.env.EDIT_AI_LIVE === '1';
-  console.log(`dev server http://${host}:${port}/  AI: ${provider}, EDIT_AI_LIVE=${live ? 'on (editor default: rules first, then the model)' : 'off (editor: rules only)'}, log: ${aiLogDir}`);
+  console.log(`dev server http://${host}:${server.address().port}/  AI: ${provider}, EDIT_AI_LIVE=${live ? 'on (editor default: rules first, then the model)' : 'off (editor: rules only)'}, log: ${aiLogDir}`);
 });
