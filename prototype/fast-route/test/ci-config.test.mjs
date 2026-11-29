@@ -32,9 +32,9 @@ test('AD-008: automerge waits for both test jobs and a person\'s approval of the
 });
 
 test('the browser flow runs with the demo catalogue and the curation flag', () => {
-  const tests = job('test');
-  assert.match(tests, /node scripts\/seed-demo-catalog\.mjs/);
-  assert.match(tests, /SPACE_CURATION_ENABLED: "1"/);
+  const browser = job('browser');
+  assert.match(browser, /node scripts\/seed-demo-catalog\.mjs/);
+  assert.match(browser, /SPACE_CURATION_ENABLED: "1"/);
 });
 
 test('.gitignore keeps local secrets, local data and catalogue databases out of the repository', () => {

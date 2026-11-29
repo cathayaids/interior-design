@@ -21,11 +21,15 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  browser:
     # A review only matters for an approved claude/* pull request (automerge below); skip the tests for other reviews.
     if: >-
       github.event_name != 'pull_request_review' ||
       (github.event.review.state == 'approved' && startsWith(github.event.pull_request.head.ref, 'claude/'))
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [fast-route, desktop-journey, phone-journey, desktop-scenarios, phone-scenarios, overflow]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,11 +38,12 @@ jobs:
           node-version: 22
       - run: npm ci
       - name: Unit tests
+        if: matrix.suite == 'fast-route'
         working-directory: prototype/fast-route
         run: npm test
       - name: Build site
         run: sh scripts/build-site.sh
-      - name: End-to-end (desktop + phone)
+      - name: End-to-end
         env:
           SPACE_CURATION_ENABLED: "1"
         run: |
@@ -47,8 +52,20 @@ jobs:
           node scripts/seed-demo-catalog.mjs
           SPACE_CURATION_ENABLED=1 PORT=5173 node scripts/dev-server.mjs &
           until curl -fsS -o /dev/null http://127.0.0.1:5173/; do sleep 1; done
-          node prototype/fast-route/e2e/flow.e2e.mjs http://127.0.0.1:5173/fast-route/
-          node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/
+          if [[ "${{ matrix.suite }}" == fast-route ]]; then
+            node prototype/fast-route/e2e/flow.e2e.mjs http://127.0.0.1:5173/fast-route/
+          else
+            node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/ "${{ matrix.suite }}"
+          fi
+
+  # Keep the existing test check name for branch protection and automerge.
+  test:
+    needs: browser
+    if: always() && needs.browser.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every browser job to pass
+        run: test "${{ needs.browser.result }}" = success
 
   server:
     # Backend integration tests against a throwaway Postgres 17 (same image as docker-compose.yml).
