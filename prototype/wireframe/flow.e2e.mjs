@@ -2137,6 +2137,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await photoFile().setInputFiles({name:'客廳.jpg', mimeType:'image/jpeg',
       buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))});
     await button('讀照片中…').waitFor();
+    await main.getByLabel('房型', {exact:true}).selectOption('書房');
+    assert.equal(await button('讀照片中…').isDisabled(), true);
+    assert.equal(await photoFile().isDisabled(), true);
+    await main.getByLabel('房型', {exact:true}).selectOption('客廳');
     await main.locator('#focused-space-form').evaluate(form => form.requestSubmit());
     assert.equal(await route(), 'space', '讀照片中送出表單也不會離開');
     await button(mobile ? '先用常見尺寸' : '不知道，先用常見尺寸').click();
@@ -2284,6 +2288,30 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await canvas.waitFor({timeout:30000});
     assert.equal(await liveChoice.inputValue(), '無窗');
     assert.doesNotMatch(await main.locator('.photo-summary > span').innerText(), /落地窗/);
+
+    // A past confirmation is attached to its photo. After adopting a second photo,
+    // the first must offer its own window again, even after a page reload.
+    await button('你的照片').click();
+    await button('採用落地窗').click();
+    const openRoomPage = async routeName => {
+      await page.goto(base + '#' + routeName + '?project=' + encodeURIComponent(ownerProject));
+    };
+    await openRoomPage('space');
+    await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{
+      room:'客廳', windowType:'半窗', confidence:{windowType:'medium'}, observations:['窗台高於地面'],
+    }}}), {times:1});
+    await main.getByLabel('再加一張照片').setInputFiles(photo);
+    await button('照片 2').waitFor();
+    await openRoomPage('result');
+    await button('你的照片').click();
+    await button('採用半窗').click();
+    assert.equal(await liveChoice.inputValue(), '半窗');
+    await openRoomPage('space');
+    await button('照片 1').click();
+    await openRoomPage('result');
+    await button('你的照片').click();
+    await button('採用落地窗').click();
+    assert.equal(await liveChoice.inputValue(), '落地窗');
 
     await toUpload();
     await page.route('**/api/read-plan', route => route.fulfill({json:{error:'notplan'}}), {times:1});
@@ -4759,6 +4787,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }));
       const visibleRows = new Set(cards.filter(c => c.hit && c.top >= 0 && c.bottom <= viewport.height).map(c => Math.round(c.top)));
       assert.ok(visibleRows.size >= 2, '直接看得到至少兩列完整選項');
+      await sheet.getByRole('button', {name:'完成'}).tap();
+      await main.locator('.float-tools').getByRole('button', {name:'更多…'}).tap();
+      await main.getByRole('menuitem', {name:'換一款…'}).tap();
+      await sheet.waitFor();
+      assert.equal(await main.locator('.focus-flow-footer').isVisible(), false);
       await sheet.locator('.option-card[aria-pressed="false"]:enabled').first().tap();
       await sheet.waitFor({state:'detached'});
       assert.ok(await main.locator('.focus-flow-footer').isVisible());

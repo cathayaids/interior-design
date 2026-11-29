@@ -3243,16 +3243,16 @@ function editPage() {
   const baseVariant = key => (key === 'sofa' && draft.style === 1) || (key === 'chair' && draft.style === 2) ? 1 : 0;
   // Move the live controls into the top layer so catalogue updates and selection
   // keep using the same handlers. A successful edit redraws the room and closes it.
-  function openSwapSheet(section = '換一款') {
-    pick(item.key);
+  function openSwapSheet(section = '換一款', selected = item) {
+    pick(selected.key);
     draft.editTab = section;
     rerender();
     const choices = screen.querySelector('.edit-section[data-section="' + section + '"]');
     if (!choices) return;
     const anchor = document.createComment('swap options');
     choices.before(anchor);
-    const sheet = el('dialog', {class:'swap-sheet', 'aria-label':item.label + '換款'},
-      el('header', {}, el('h2', {}, item.label), button('完成', () => sheet.close(), null, 'pill-btn')),
+    const sheet = el('dialog', {class:'swap-sheet', 'aria-label':selected.label + '換款'},
+      el('header', {}, el('h2', {}, selected.label), button('完成', () => sheet.close(), null, 'pill-btn')),
       choices);
     screen.querySelector('.edit-panel').append(sheet);
     sheet.addEventListener('close', () => {
@@ -3474,7 +3474,7 @@ function editPage() {
       group(mi(IC.unlock(), '解除鎖定', () => run({op:'lock', target:target.key, locked:false}, '.edit-views button'))),
     ] : [
       group(
-        target.variants?.length > 1 && mi(IC.swap(), '換一款…', () => { pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
+        target.variants?.length > 1 && mi(IC.swap(), '換一款…', () => { if (phone()) return openSwapSheet('換一款', target); pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
         RESIZE[target.key] && target.piece && mi(IC.resize(), '調整尺寸…', () => { pick(target.key); draft.editTab = '尺寸'; rerender('.size-row button'); }),
         (target.materials?.length > 0 || options.length > 0) && mi(IC.palette(), options.length ? '更多顏色與材質…' : '顏色與材質…', () => { pick(target.key); draft.editTab = '換材質'; rerender('.swatch-grid button'); })),
       group(
@@ -4441,6 +4441,7 @@ let entryImageRequest;
 // Space step (B4): a photo or a plan is read by the image service as soon as it is chosen.
 // `input` makes a file field wired to the reader; `feedback` shows the file name, progress, errors, cancel and retry.
 function spaceFileReader(state) {
+  if (entryImageRequest?.room === state.spaces[state.activeSpace]) return entryImageRequest.reader;
   const status = el('small', {role:'status'});
   const error = el('p', {class:'upload-error', role:'alert'});
   const name = el('small', {class:'upload-filename', hidden:''});
@@ -4464,6 +4465,7 @@ function spaceFileReader(state) {
     cancel.hidden = !reading;
     feedback.dataset.uploadState = reading ? 'reading' : 'idle';
     status.textContent = reading ? '正在解析檔案…' : '';
+    reader.onReadingChange?.();
   };
   const submit = async file => {
     if (!file || entryImageRequest) return;
@@ -4479,7 +4481,7 @@ function spaceFileReader(state) {
     }
 
     const room = state.spaces[state.activeSpace];
-    const request = {controller:new AbortController(), hash:location.hash, room};
+    const request = {controller:new AbortController(), hash:location.hash, room, reader};
     entryImageRequest = request;
     setReading(true);
     const result = pendingPhoto?.result ?? await readSpaceImage(file, request.controller.signal);
@@ -4536,10 +4538,12 @@ function spaceFileReader(state) {
         node.value = '';
         submit(file);
       }});
+    node.disabled = feedback.dataset.uploadState === 'reading';
     inputs.push(node);
     return node;
   };
-  return {input, feedback};
+  const reader = {input, feedback};
+  return reader;
 }
 
 // What a read file means for this project. A photo shows the room being asked about. A plan with one room is that
@@ -5379,7 +5383,7 @@ function focusedSpacePage() {
     submit.disabled = reading();
     submit.textContent = reading() ? '讀照片中…' : '畫出我的 3D';
   };
-  new MutationObserver(showReading).observe(reader.feedback, {attributes:true, attributeFilter:['data-upload-state']});
+  reader.onReadingChange = showReading;
   showReading();
   // Which room this is. Changing it renames a room nobody named yet and takes that room's usual sizes.
   const kinds = ['客廳', '臥室', '廚房', '餐廳', '衛浴', '書房', '儲藏室'];
@@ -5601,7 +5605,7 @@ function photoSummary(space) {
           dialog.close();
           render(false);
         };
-        return el('p', {}, label + '判讀：' + value + ' ', shot.analysis.review[field] === 'confirmed'
+        return el('p', {}, label + '判讀：' + value + ' ', shot.analysis.review[field] === 'confirmed' && applied[field] === shot.mediaId
           ? '已確認' : button((applied[field] === shot.mediaId ? '確認' : '採用') + value, accept, null, 'pill-btn'));
       }),
       observed.length > 0 && el('p', {}, '照片中看到：' + observed.join('、')),
