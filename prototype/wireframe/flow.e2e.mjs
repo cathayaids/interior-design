@@ -365,7 +365,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.plan-stage').count(), 0);
     await main.getByText('你選的感覺・靜謐橡木', {exact:true}).waitFor();
     const sources = main.getByRole('group', {name:'資料來源'});
-    assert.deepEqual(await sources.locator('.space-source strong').allTextContents(), ['拍照', '平面圖', '說尺寸']);
+    // Two ways in, no voice: the front steps have none (WP2).
+    assert.deepEqual(await sources.locator('.space-source strong').allTextContents(), ['拍照', '平面圖']);
+    assert.equal(await main.locator('.idea-mic, [aria-label="用語音輸入"]').count() + await main.getByText('說尺寸').count(), 0, '空間條件頁沒有語音');
     await sources.getByText('一間或整戶', {exact:true}).waitFor();
     assert.doesNotMatch(await main.innerText(), /有整戶平面圖|undefined/);
     assert.equal(await main.getByRole('link', {name:/整戶/}).count(), 0, '沒有獨立的整戶平面圖入口');
@@ -2917,7 +2919,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await built(), '5600 × 4100 × 2600 mm');
   });
 
-  await step('S3 驗收：常見尺寸、說尺寸、單間平面圖直通 3D、整戶平面圖仍核對、免費不能拖、訂閱進方案', async () => {
+  await step('S3 驗收：常見尺寸、手填尺寸、單間平面圖直通 3D、整戶平面圖仍核對、免費不能拖、訂閱進方案', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     await say('客廳要安靜，白色和木頭');
     await toSizes();
@@ -2928,10 +2930,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title(/^客廳・/, 12000);
     await page.goBack();
     await title('客廳有多大？');
-    // 說尺寸: by voice where the browser can, and the fields take the numbers typed.
-    await button('說尺寸').click();
-    assert.equal(await button('說尺寸').getAttribute('aria-pressed'), 'true');
-    assert.ok(await main.getByLabel('長（公尺）').evaluate(node => node === document.activeElement), '按了說尺寸可以直接打數字');
+    // The sizes are typed into the fields; there is no voice entry on this page.
+    assert.equal(await button('說尺寸').count(), 0);
     await main.getByLabel('長（公尺）').fill('5.6');
     await main.getByLabel('寬（公尺）').fill('4.7');
     await snap('s3-sizes');

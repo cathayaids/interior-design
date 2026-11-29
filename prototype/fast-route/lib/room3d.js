@@ -1279,29 +1279,43 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
 
   let frames = 0, disposed = false, tween = null, moving = false;
   const roomCorner = new T.Vector3();
+  const ORBIT_PORTRAIT_WIDTH = 0.94;   // share of the width the room's outer corners (18 cm margin included) span
+  const ORBIT_PORTRAIT_BAND = 0.5;     // share of the half-height: clear of the top controls and the bottom bars
   const fitOrbit = () => {
-    if (experience?.mode !== 'orbit') return;
-    let fit = 1;
+    if (experience?.mode !== 'orbit') {
+      if (camera.filmOffset) { camera.filmOffset = 0; camera.updateProjectionMatrix(); }
+      return;
+    }
+    let fit = 1, offset = 0;
     if (camera.aspect < 1) {
+      // Portrait screens: the room (its outer corners) spans about 90% of the width, centred, and stays in the band
+      // between the controls at the top and the bottom. 100% zoom is this framing; the pivot does not move.
       camera.updateMatrixWorld();
       const vertical = Math.tan(T.MathUtils.degToRad(camera.fov / 2));
       const ext = shapeExtent(size) ?? { w: size.w, d: size.d, cx: 0, cz: 0 };
       const halfWidth = ext.w / 2 + 0.18;
       const halfDepth = ext.d / 2 + 0.18;
+      let left = Infinity, right = -Infinity, tall = 0;
       for (const x of [ext.cx - halfWidth, ext.cx + halfWidth]) {
         for (const y of [-0.18, size.h + 0.18]) {
           for (const z of [ext.cz - halfDepth, ext.cz + halfDepth]) {
             roomCorner.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
-            const halfHeight = -roomCorner.z * vertical;
-            const extent = Math.max(Math.abs(roomCorner.x) / camera.aspect, Math.abs(roomCorner.y));
-            fit = Math.min(fit, 0.90 * halfHeight / extent);
+            const depth = -roomCorner.z * vertical;
+            const across = roomCorner.x / (depth * camera.aspect);   // screen position at zoom 1, -1…1
+            left = Math.min(left, across);
+            right = Math.max(right, across);
+            tall = Math.max(tall, Math.abs(roomCorner.y / depth));
           }
         }
       }
+      fit = Math.min(2 * ORBIT_PORTRAIT_WIDTH / (right - left), ORBIT_PORTRAIT_BAND / tall);
+      // Film offset moves the picture sideways without moving the camera (three.js: in film-gauge units).
+      offset = (left + right) / 2 * camera.getFilmWidth() * camera.aspect * vertical;
     }
     const zoom = fit * zoomSteps[zoomIndex];
-    if (camera.zoom !== zoom) {
+    if (camera.zoom !== zoom || camera.filmOffset !== offset) {
       camera.zoom = zoom;
+      camera.filmOffset = offset;
       camera.updateProjectionMatrix();
     }
   };
