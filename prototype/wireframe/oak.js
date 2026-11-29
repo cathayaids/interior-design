@@ -2073,6 +2073,8 @@ function selectEditorPiece(key) {
   render(false);
 }
 
+/** The editor canvas as last measured ({scale, width, height}): a redrawn zoomed plan starts from it instead of jumping. */
+let lastPlanFrame = null;
 /** 2D plan editor: click to pick, drag to move, keys for nudge / turn / remove. Same commands as everything else. */
 function arrangementStage(selected) {
   const room = editRoom();
@@ -2093,28 +2095,62 @@ function arrangementStage(selected) {
   const level = el('output', {'aria-label':'平面編輯縮放比例'});
   const controls = el('div', {class:'model-controls plan-zoom-controls', role:'group', 'aria-label':'平面縮放'});
   const zoomButtons = [];
-  const applyZoom = index => {
+  const viewport = el('div', {class:'plan-viewport'}, plan);
+  const boxText = box => `${box.x} ${box.y} ${box.width} ${box.height}`;
+  // A zoomed plan fills the whole canvas (the SVG at 100% is capped at 720 px and was cropping the room while the
+  // canvas had room to spare). `view` is what is shown: the plan's pixels per unit at 100% and the zoomed SVG's size.
+  let view = null;
+  const measureFrame = () => {
+    if (!plan.isConnected) return null;
+    viewport.classList.remove('zoomed');
+    plan.setAttribute('viewBox', boxText(initialBox));
+    const whole = plan.getBoundingClientRect();
+    viewport.classList.add('zoomed');
+    const filled = plan.getBoundingClientRect();
+    const scale = Math.min(whole.width / initialBox.width, whole.height / initialBox.height);
+    return scale > 0 && filled.width > 0 && filled.height > 0 ? {scale, width:filled.width, height:filled.height} : null;
+  };
+  // Inside the room's box the view may move freely; a view wider (or taller) than the room keeps the room centred.
+  const clampCentre = (c, size, from, span) => size >= span ? from + span / 2 : Math.max(from + size / 2, Math.min(from + span - size / 2, c));
+  const showCentre = (x, y) => {
+    const {width, height} = view;
+    const cx = clampCentre(x, width, initialBox.x, initialBox.width), cy = clampCentre(y, height, initialBox.y, initialBox.height);
+    draft.editPlanCentre = {x:cx, y:cy};
+    plan.setAttribute('viewBox', `${cx - width / 2} ${cy - height / 2} ${width} ${height}`);
+  };
+  const applyZoom = (index, {keep = false} = {}) => {
     zoomIndex = Math.max(0, Math.min(zoomSteps.length - 1, index));
     draft.editZoomIndex = zoomIndex;
-    const factor = zoomSteps[zoomIndex], width = initialBox.width / factor, height = initialBox.height / factor;
+    const factor = zoomSteps[zoomIndex];
+    level.textContent = Math.round(factor * 100) + '%';
+    zoomButtons[0].disabled = zoomIndex >= zoomSteps.length - 1;
+    zoomButtons[1].disabled = zoomIndex <= 0;
     // 100% is the whole room with its dimension labels; only a closer view centres on the selected piece.
-    const whole = factor <= 1;
+    if (factor <= 1) {
+      view = null;
+      draft.editPlanCentre = null;
+      viewport.classList.remove('zoomed', 'pannable');
+      const width = initialBox.width / factor, height = initialBox.height / factor;
+      plan.setAttribute('viewBox', `${initialBox.x + initialBox.width / 2 - width / 2} ${initialBox.y + initialBox.height / 2 - height / 2} ${width} ${height}`);
+      return;
+    }
     // The piece can only be measured while the plan is on the page. A plan that is being built (every redraw, a
-    // reload) keeps the centre it had, so a zoomed plan does not jump into a corner.
-    const selected = plan.isConnected && draft.editItem && plan.querySelector(`[data-piece="${CSS.escape(draft.editItem)}"]`);
+    // reload) or re-fitted to a resized canvas keeps the centre it had, so a zoomed plan does not jump into a corner.
+    const selected = !keep && plan.isConnected && draft.editItem && plan.querySelector(`[data-piece="${CSS.escape(draft.editItem)}"]`);
     const selectedRect = selected ? selected.getBoundingClientRect() : null;
     const measured = selectedRect && (selectedRect.width || selectedRect.height) && plan.getScreenCTM()
       ? new DOMPoint(selectedRect.x + selectedRect.width / 2, selectedRect.y + selectedRect.height / 2).matrixTransform(plan.getScreenCTM().inverse()) : null;
     const kept = draft.editPlanCentre;
-    const centre = whole ? null : measured ? {x:measured.x, y:measured.y}
-      : kept && Number.isFinite(kept.x) && Number.isFinite(kept.y) ? kept : null;
-    draft.editPlanCentre = centre;
-    const cx = centre?.x ?? initialBox.x + initialBox.width / 2;
-    const cy = centre?.y ?? initialBox.y + initialBox.height / 2;
-    plan.setAttribute('viewBox', `${cx - width / 2} ${cy - height / 2} ${width} ${height}`);
-    level.textContent = Math.round(factor * 100) + '%';
-    zoomButtons[0].disabled = zoomIndex >= zoomSteps.length - 1;
-    zoomButtons[1].disabled = zoomIndex <= 0;
+    const centre = measured ? {x:measured.x, y:measured.y}
+      : kept && Number.isFinite(kept.x) && Number.isFinite(kept.y) ? kept : {x:initialBox.x + initialBox.width / 2, y:initialBox.y + initialBox.height / 2};
+    // Off the page the last measured canvas stands in (a redraw keeps its size); the first frame re-measures it.
+    const frame = measureFrame() ?? lastPlanFrame;
+    if (frame) lastPlanFrame = frame;
+    viewport.classList.toggle('zoomed', Boolean(frame));
+    view = frame ? {width:frame.width / (frame.scale * factor), height:frame.height / (frame.scale * factor), pixels:frame.scale * factor}
+      : {width:initialBox.width / factor, height:initialBox.height / factor, pixels:0};
+    showCentre(centre.x, centre.y);
+    viewport.classList.toggle('pannable', view.width < initialBox.width - 0.5 || view.height < initialBox.height - 0.5);
   };
   const buttonFor = (label, text, delta) => {
     const button = el('button', {type:'button', 'aria-label':label, onclick:() => applyZoom(zoomIndex + delta)}, text);
@@ -2125,13 +2161,38 @@ function arrangementStage(selected) {
   const fit = el('button', {type:'button', 'aria-label':'符合畫面', onclick:() => applyZoom(1)}, '符合畫面');
   controls.append(minus, level, plus, fit);   // same order as the 3D view: − ／ 比例 ／ ＋ ／ 符合畫面
   applyZoom(zoomIndex);
-  const viewport = el('div', {class:'plan-viewport'}, plan);
+  // Once the plan is on the page (and whenever the canvas changes size), fit the zoomed view to the canvas.
+  queueMicrotask(() => { if (plan.isConnected && zoomSteps[zoomIndex] > 1) applyZoom(zoomIndex, {keep:true}); });
+  let canvasSize = '';
+  new ResizeObserver(([entry]) => {
+    const size = Math.round(entry.contentRect.width) + 'x' + Math.round(entry.contentRect.height);
+    if (size === canvasSize) return;
+    canvasSize = size;
+    if (plan.isConnected && zoomSteps[zoomIndex] > 1) applyZoom(zoomIndex, {keep:true});
+  }).observe(viewport);
   viewport.addEventListener('wheel', event => {
     event.preventDefault();
     if (Math.abs(event.deltaY) >= 1) applyZoom(zoomIndex + (event.deltaY < 0 ? 1 : -1));
   }, {passive:false});
   const pointers = new Map();
   let multiTouch = false, endedMultiTouch = false, pinchDistance = 0;
+  // A zoomed plan larger than the canvas pans: drag the empty plan (mouse, or one finger). Pieces keep their own drag.
+  let pan = null;
+  const endPan = () => { pan = null; viewport.classList.remove('panning'); };
+  viewport.addEventListener('pointerdown', event => {
+    if (multiTouch || endedMultiTouch || event.button !== 0 || event.target.closest?.('.move-piece')) return;
+    if (!view?.pixels || !viewport.classList.contains('pannable')) return;
+    const [x, y] = plan.getAttribute('viewBox').split(' ').map(Number);
+    pan = {id:event.pointerId, clientX:event.clientX, clientY:event.clientY, cx:x + view.width / 2, cy:y + view.height / 2};
+    viewport.setPointerCapture?.(event.pointerId);
+    viewport.classList.add('panning');
+  });
+  viewport.addEventListener('pointermove', event => {
+    if (!pan || event.pointerId !== pan.id) return;
+    if (multiTouch) { endPan(); return; }
+    showCentre(pan.cx - (event.clientX - pan.clientX) / view.pixels, pan.cy - (event.clientY - pan.clientY) / view.pixels);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) viewport.addEventListener(type, event => { if (pan?.id === event.pointerId) endPan(); });
   const pinchGap = () => {
     const points = [...pointers.values()];
     return points.length < 2 ? 0 : Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
@@ -2141,6 +2202,7 @@ function arrangementStage(selected) {
     pointers.set(event.pointerId, {x:event.clientX, y:event.clientY});
     if (pointers.size >= 2) {
       multiTouch = true;
+      endPan();
       pinchDistance = pinchGap();
       event.preventDefault();
       event.stopPropagation();
