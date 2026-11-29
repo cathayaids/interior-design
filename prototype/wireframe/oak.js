@@ -100,6 +100,8 @@ function catalogueSwap(space, item, product, room = editRoom(space)) {
 const catalogueRow = (space, slotId) => roomEdits(space || undefined).curatedItems?.find(row => row.slotId === slotId) ?? null;
 /** A picture of a trial product, rendered from its own 3D model (scripts/render-catalog-thumbnails.mjs). */
 const cataloguePicture = productId => './imagery/catalog/' + productId + '.webp';
+/** The products that have such a picture (the same ids that have a model, see loadCatalogModels in scene.js). */
+const hasCataloguePicture = productId => /^mock-(sofa|table|chair)-0[1-8]$/.test(productId);
 const millimetres = size => size.width + ' × ' + size.depth + ' × ' + size.height + ' mm';
 const railLinks = document.querySelectorAll('[data-rail]');
 const rail = document.querySelector('.rail');
@@ -2073,6 +2075,8 @@ function selectEditorPiece(key) {
   render(false);
 }
 
+/** The editor canvas as last measured ({scale, width, height}): a redrawn zoomed plan starts from it instead of jumping. */
+let lastPlanFrame = null;
 /** 2D plan editor: click to pick, drag to move, keys for nudge / turn / remove. Same commands as everything else. */
 function arrangementStage(selected) {
   const room = editRoom();
@@ -2093,28 +2097,62 @@ function arrangementStage(selected) {
   const level = el('output', {'aria-label':'平面編輯縮放比例'});
   const controls = el('div', {class:'model-controls plan-zoom-controls', role:'group', 'aria-label':'平面縮放'});
   const zoomButtons = [];
-  const applyZoom = index => {
+  const viewport = el('div', {class:'plan-viewport'}, plan);
+  const boxText = box => `${box.x} ${box.y} ${box.width} ${box.height}`;
+  // A zoomed plan fills the whole canvas (the SVG at 100% is capped at 720 px and was cropping the room while the
+  // canvas had room to spare). `view` is what is shown: the plan's pixels per unit at 100% and the zoomed SVG's size.
+  let view = null;
+  const measureFrame = () => {
+    if (!plan.isConnected) return null;
+    viewport.classList.remove('zoomed');
+    plan.setAttribute('viewBox', boxText(initialBox));
+    const whole = plan.getBoundingClientRect();
+    viewport.classList.add('zoomed');
+    const filled = plan.getBoundingClientRect();
+    const scale = Math.min(whole.width / initialBox.width, whole.height / initialBox.height);
+    return scale > 0 && filled.width > 0 && filled.height > 0 ? {scale, width:filled.width, height:filled.height} : null;
+  };
+  // Inside the room's box the view may move freely; a view wider (or taller) than the room keeps the room centred.
+  const clampCentre = (c, size, from, span) => size >= span ? from + span / 2 : Math.max(from + size / 2, Math.min(from + span - size / 2, c));
+  const showCentre = (x, y) => {
+    const {width, height} = view;
+    const cx = clampCentre(x, width, initialBox.x, initialBox.width), cy = clampCentre(y, height, initialBox.y, initialBox.height);
+    draft.editPlanCentre = {x:cx, y:cy};
+    plan.setAttribute('viewBox', `${cx - width / 2} ${cy - height / 2} ${width} ${height}`);
+  };
+  const applyZoom = (index, {keep = false} = {}) => {
     zoomIndex = Math.max(0, Math.min(zoomSteps.length - 1, index));
     draft.editZoomIndex = zoomIndex;
-    const factor = zoomSteps[zoomIndex], width = initialBox.width / factor, height = initialBox.height / factor;
+    const factor = zoomSteps[zoomIndex];
+    level.textContent = Math.round(factor * 100) + '%';
+    zoomButtons[0].disabled = zoomIndex >= zoomSteps.length - 1;
+    zoomButtons[1].disabled = zoomIndex <= 0;
     // 100% is the whole room with its dimension labels; only a closer view centres on the selected piece.
-    const whole = factor <= 1;
+    if (factor <= 1) {
+      view = null;
+      draft.editPlanCentre = null;
+      viewport.classList.remove('zoomed', 'pannable');
+      const width = initialBox.width / factor, height = initialBox.height / factor;
+      plan.setAttribute('viewBox', `${initialBox.x + initialBox.width / 2 - width / 2} ${initialBox.y + initialBox.height / 2 - height / 2} ${width} ${height}`);
+      return;
+    }
     // The piece can only be measured while the plan is on the page. A plan that is being built (every redraw, a
-    // reload) keeps the centre it had, so a zoomed plan does not jump into a corner.
-    const selected = plan.isConnected && draft.editItem && plan.querySelector(`[data-piece="${CSS.escape(draft.editItem)}"]`);
+    // reload) or re-fitted to a resized canvas keeps the centre it had, so a zoomed plan does not jump into a corner.
+    const selected = !keep && plan.isConnected && draft.editItem && plan.querySelector(`[data-piece="${CSS.escape(draft.editItem)}"]`);
     const selectedRect = selected ? selected.getBoundingClientRect() : null;
     const measured = selectedRect && (selectedRect.width || selectedRect.height) && plan.getScreenCTM()
       ? new DOMPoint(selectedRect.x + selectedRect.width / 2, selectedRect.y + selectedRect.height / 2).matrixTransform(plan.getScreenCTM().inverse()) : null;
     const kept = draft.editPlanCentre;
-    const centre = whole ? null : measured ? {x:measured.x, y:measured.y}
-      : kept && Number.isFinite(kept.x) && Number.isFinite(kept.y) ? kept : null;
-    draft.editPlanCentre = centre;
-    const cx = centre?.x ?? initialBox.x + initialBox.width / 2;
-    const cy = centre?.y ?? initialBox.y + initialBox.height / 2;
-    plan.setAttribute('viewBox', `${cx - width / 2} ${cy - height / 2} ${width} ${height}`);
-    level.textContent = Math.round(factor * 100) + '%';
-    zoomButtons[0].disabled = zoomIndex >= zoomSteps.length - 1;
-    zoomButtons[1].disabled = zoomIndex <= 0;
+    const centre = measured ? {x:measured.x, y:measured.y}
+      : kept && Number.isFinite(kept.x) && Number.isFinite(kept.y) ? kept : {x:initialBox.x + initialBox.width / 2, y:initialBox.y + initialBox.height / 2};
+    // Off the page the last measured canvas stands in (a redraw keeps its size); the first frame re-measures it.
+    const frame = measureFrame() ?? lastPlanFrame;
+    if (frame) lastPlanFrame = frame;
+    viewport.classList.toggle('zoomed', Boolean(frame));
+    view = frame ? {width:frame.width / (frame.scale * factor), height:frame.height / (frame.scale * factor), pixels:frame.scale * factor}
+      : {width:initialBox.width / factor, height:initialBox.height / factor, pixels:0};
+    showCentre(centre.x, centre.y);
+    viewport.classList.toggle('pannable', view.width < initialBox.width - 0.5 || view.height < initialBox.height - 0.5);
   };
   const buttonFor = (label, text, delta) => {
     const button = el('button', {type:'button', 'aria-label':label, onclick:() => applyZoom(zoomIndex + delta)}, text);
@@ -2125,13 +2163,38 @@ function arrangementStage(selected) {
   const fit = el('button', {type:'button', 'aria-label':'符合畫面', onclick:() => applyZoom(1)}, '符合畫面');
   controls.append(minus, level, plus, fit);   // same order as the 3D view: − ／ 比例 ／ ＋ ／ 符合畫面
   applyZoom(zoomIndex);
-  const viewport = el('div', {class:'plan-viewport'}, plan);
+  // Once the plan is on the page (and whenever the canvas changes size), fit the zoomed view to the canvas.
+  queueMicrotask(() => { if (plan.isConnected && zoomSteps[zoomIndex] > 1) applyZoom(zoomIndex, {keep:true}); });
+  let canvasSize = '';
+  new ResizeObserver(([entry]) => {
+    const size = Math.round(entry.contentRect.width) + 'x' + Math.round(entry.contentRect.height);
+    if (size === canvasSize) return;
+    canvasSize = size;
+    if (plan.isConnected && zoomSteps[zoomIndex] > 1) applyZoom(zoomIndex, {keep:true});
+  }).observe(viewport);
   viewport.addEventListener('wheel', event => {
     event.preventDefault();
     if (Math.abs(event.deltaY) >= 1) applyZoom(zoomIndex + (event.deltaY < 0 ? 1 : -1));
   }, {passive:false});
   const pointers = new Map();
   let multiTouch = false, endedMultiTouch = false, pinchDistance = 0;
+  // A zoomed plan larger than the canvas pans: drag the empty plan (mouse, or one finger). Pieces keep their own drag.
+  let pan = null;
+  const endPan = () => { pan = null; viewport.classList.remove('panning'); };
+  viewport.addEventListener('pointerdown', event => {
+    if (multiTouch || endedMultiTouch || event.button !== 0 || event.target.closest?.('.move-piece')) return;
+    if (!view?.pixels || !viewport.classList.contains('pannable')) return;
+    const [x, y] = plan.getAttribute('viewBox').split(' ').map(Number);
+    pan = {id:event.pointerId, clientX:event.clientX, clientY:event.clientY, cx:x + view.width / 2, cy:y + view.height / 2};
+    viewport.setPointerCapture?.(event.pointerId);
+    viewport.classList.add('panning');
+  });
+  viewport.addEventListener('pointermove', event => {
+    if (!pan || event.pointerId !== pan.id) return;
+    if (multiTouch) { endPan(); return; }
+    showCentre(pan.cx - (event.clientX - pan.clientX) / view.pixels, pan.cy - (event.clientY - pan.clientY) / view.pixels);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) viewport.addEventListener(type, event => { if (pan?.id === event.pointerId) endPan(); });
   const pinchGap = () => {
     const points = [...pointers.values()];
     return points.length < 2 ? 0 : Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
@@ -2141,6 +2204,7 @@ function arrangementStage(selected) {
     pointers.set(event.pointerId, {x:event.clientX, y:event.clientY});
     if (pointers.size >= 2) {
       multiTouch = true;
+      endPan();
       pinchDistance = pinchGap();
       event.preventDefault();
       event.stopPropagation();
@@ -3429,14 +3493,24 @@ function editPage() {
     return lk ? lib().lookItems(lk) : [];
   }
 
+  /**
+   * The picture of every card that offers a piece (加家具, 換一款, 換一件), so they all look alike: a baked library
+   * thumbnail (`model`), a picture (`src`, drawn over the colour tile so a missing file still shows the tile), the
+   * living room's variant photo (`photo`), or, with none of them, the library's colour tile.
+   */
+  function cardThumb({model, src, photo, color} = {}) {
+    if (photo) return el('span', {class:'lib-thumb furniture-thumb ' + photo.key, 'aria-hidden':'true'}, el('img', {src:photo.src, alt:''}));
+    const css = model && libraryData ? thumbnailStyle(libraryData, model, 64) : null;
+    const tile = 'background:' + (color ?? '#e8e1d5');
+    return el('span', {class:'lib-thumb', 'aria-hidden':'true', style:css ? Object.entries(css).map(([k, v]) => k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ':' + v).join(';')
+      : src ? tile + ' url("' + src + '") center / cover no-repeat' : tile});
+  }
+
   function objectTab() {
     const libItems = lib() ? libraryItems(lib(), libraryData?.items ?? {}) : [];
     const filter = draft.libFilter ?? {category:'chair', text:'', style:null};
     const shown = searchLibrary(libItems, filter).slice(0, 24);
-    const thumb = it => {
-      const css = it.model && libraryData ? thumbnailStyle(libraryData, it.model, 64) : null;
-      return el('span', {class:'lib-thumb', 'aria-hidden':'true', style:css ? Object.entries(css).map(([k, v]) => k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ':' + v).join(';') : 'background:' + (it.color ?? '#e8e1d5')});
-    };
+    const thumb = it => cardThumb({model:it.model, color:it.color});
     const addFromLibrary = it => it.kind === 'furniture'
       ? run({op:'add', item:it.id}, '.library-grid button')
       : run({op:'material', target:it.target === 'wall:north' ? 'wall:all' : it.target, material:it.id}, '.library-grid button');
@@ -3522,16 +3596,17 @@ function editPage() {
       item.variants.map((variant, index) => {
         const verdict = legacy || index === variantNow ? {ok:true} : verdictFor({op:'swap', target:item.key, variant:index});
         return el('button', {
-          type:'button', class:'option-card', 'aria-pressed':String(!removed && !productNow && variantNow === index), ...(verdict.ok ? {} : {disabled:''}),
+          type:'button', class:'lib-item option-card', 'aria-pressed':String(!removed && !productNow && variantNow === index), ...(verdict.ok ? {} : {disabled:''}),
           onclick:() => run({op:'swap', target:item.key, variant:index}, '.option-cards [aria-pressed="true"]'),
         },
-        legacy && el('span', {class:'furniture-thumb ' + item.key}, el('img', {src:variantPhoto(item.key, index), alt:''})),
+        cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
+          : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
         el('strong', {}, legacy ? item.materials[index].name : variant.name),
         el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的・示意' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra) + '・示意')
           : verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) + '・示意款，不是商品' : verdict.reason));
       }),
-      !item.fixed && el('a', {href:href('own'), class:'own-card'},
-        el('span', {class:'own-icon', 'aria-hidden':'true'}, IC.upload()),
+      !item.fixed && el('a', {href:href('own'), class:'lib-item own-card'},
+        el('span', {class:'lib-thumb own-icon', 'aria-hidden':'true'}, IC.upload()),
         el('strong', {}, '放你自己的'),
         el('small', {}, '照片或連結')));
     const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
@@ -3630,7 +3705,7 @@ function editPage() {
       const cardFor = product => {
         const {isCurrent, verdict, apply} = catalogueSwap(space, item, product, room);
         const dimensions = product.dimensionsMm;
-        return el('button', {type:'button', class:'option-card catalog-product', 'data-product-id':product.id, 'aria-pressed':String(isCurrent), ...(verdict.ok ? {} : {disabled:''}),
+        return el('button', {type:'button', class:'lib-item option-card catalog-product', 'data-product-id':product.id, 'aria-pressed':String(isCurrent), ...(verdict.ok ? {} : {disabled:''}),
           title:verdict.ok ? '選用這件試用商品' : verdict.reason,
           onclick:() => {
             if (!verdict.ok) return;
@@ -3641,7 +3716,9 @@ function editPage() {
             showToast('已換成' + product.name);
             rerender('.catalog-product[aria-pressed="true"]');
           }},
-          // What the catalogue does not give is said, not left blank; everything on the card is trial data.
+          // What the catalogue does not give is said, not left blank; everything on the card is trial data. The picture is
+          // rendered from the product's own model; a product without one shows the library's colour tile.
+          cardThumb({src:hasCataloguePicture(product.id) ? cataloguePicture(product.id) : null}),
           el('strong', {}, product.name || '未命名商品（示意資料）'), el('small', {}, product.variant || '款式未提供（示意資料）'),
           el('small', {}, dimensions ? millimetres(dimensions) : '尺寸未提供（示意資料）'),
           el('small', {}, Number.isFinite(Number(product.priceTwd)) && product.priceTwd != null ? 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW') + '・示意' : '價格未提供（示意資料）'),
@@ -5423,7 +5500,7 @@ function focusedResultPage() {
   const canEstimate = costs.length > 0;
   const total = canEstimate && el('strong', {}, resultRange(costs));
   const detailTotal = canEstimate && el('strong', {}, total.textContent);
-  const quoteHost = el('div');
+  const quoteHost = el('div', {class:'result-quote-host'});
   const openQuote = () => {
     const sheet = resultQuote(space, size, look, syncCosts);
     quoteHost.replaceChildren(sheet);
@@ -5576,7 +5653,7 @@ function focusedResultPage() {
     el('div', {}, draft.spaces.map((item, index) =>
       item.name && button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
   const styleMenu = el('details', {class:'focus-style'},
-    el('summary', {'aria-label':'變更風格'}, el('h1', {}, space.name + '・' + looks[draft.style]), '⌄'),
+    el('summary', {'aria-label':'變更風格'}, el('h1', {}, space.name + '・' + looks[draft.style]), ic('<path d="m7 10 5 5 5-5"/>', 16)),
     el('div', {}, looks.map((label, index) => button(label, chooseStyle(index, undefined, 'pendingResultStyle'), index === draft.style, 'button secondary'))));
   const resultMenus = [detail, roomsMenu, styleMenu].filter(Boolean);
   const modes = [
@@ -5591,12 +5668,13 @@ function focusedResultPage() {
     screen.querySelector('.focus-modes button[aria-pressed="true"]')?.focus({preventScroll:true});
   };
 
+  // zoomButtons stays [放大, 縮小] for syncZoom; on screen the group reads − 100% +, the editor's order.
   const zoomControls = mode === 'orbit' && el('div', {class:'focus-zoom', role:'group', 'aria-label':'3D 縮放'},
-    ...[1,-1].flatMap((change, index) => {
+    ...[1,-1].map((change, index) => {
       const control = el('button', {type:'button', disabled:'', 'aria-label':index ? '縮小 3D' : '放大 3D', onclick:() => zoom(change)}, index ? '−' : '+');
       zoomButtons.push(control);
-      return index ? [zoomLevel, control] : control;
-    }));
+      return control;
+    }).reverse().flatMap((control, index) => index ? [zoomLevel, control] : control));
   const action = draft.unlocked ? link('編輯空間', 'edit', 'button primary')
     : link('解鎖完整設計', 'unlock', 'button primary');
   const saveStatus = el('span', {class:'sr-only',role:'status'});

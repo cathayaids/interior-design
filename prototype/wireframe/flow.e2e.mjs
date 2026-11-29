@@ -1563,6 +1563,53 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const viewport = main.locator('.plan-viewport');
       await viewport.scrollIntoViewIfNeeded();
     }
+    {
+      // QA: a zoomed plan stayed in the 720 px box of the 100% drawing, so it cropped the room while the canvas had room
+      // to spare, and nothing could bring the cut-off part back. Zoomed, the plan fills the canvas; while the whole room
+      // fits nothing is cut, and once it does not, dragging the empty plan pans it (and stops at the room's edge).
+      const planViewport = main.locator('.plan-viewport');
+      const viewBox = () => main.locator('.arrangement-stage svg').getAttribute('viewBox').then(text => text.split(' ').map(Number));
+      const zoomedPlan = () => planViewport.evaluate(viewport => {
+        const svg = viewport.querySelector('svg'), frame = viewport.getBoundingClientRect(), box = svg.getBoundingClientRect();
+        const cut = [...svg.querySelectorAll('[data-piece], path, rect')].filter(node => {
+          const r = node.getBoundingClientRect();
+          return (r.width || r.height) && (r.left < frame.left - 1 || r.right > frame.right + 1 || r.top < frame.top - 1 || r.bottom > frame.bottom + 1);
+        }).length;
+        // An empty spot of the plan (not a piece, not a control laid over the canvas) to drag from.
+        let spot = null;
+        for (let y = frame.top + frame.height / 2; !spot && y < frame.bottom - 4; y += 6) for (let x = frame.left + frame.width / 2; !spot && x < frame.right - 4; x += 6) {
+          const target = document.elementFromPoint(x, y);
+          if (target && viewport.contains(target) && !target.closest('.move-piece')) spot = {x, y};
+        }
+        return {fills:Math.abs(frame.width - box.width) <= 1 && Math.abs(frame.height - box.height) <= 1, cut, pannable:viewport.classList.contains('pannable'), spot};
+      });
+      const at125 = await zoomedPlan();
+      assert.ok(at125.fills, 'the zoomed plan must use the whole canvas, not the 100% drawing\'s box');
+      if (!at125.pannable) assert.equal(at125.cut, 0, 'while the zoomed room fits the canvas, nothing of it is cut off');
+      if (!at125.pannable) await main.getByRole('button', {name:'放大平面', exact:true}).click();
+      const zoomed = await zoomedPlan();
+      assert.ok(zoomed.pannable && zoomed.spot, 'at ' + await planZoom.textContent() + ' this room is larger than the canvas and can be panned');
+      // Away from whichever room edges the view rests on: one of the two drags has room to move.
+      const moved = [];
+      for (const delta of [-30, 30]) {
+        const {spot} = await zoomedPlan(), start = await viewBox();
+        await drag(spot.x, spot.y, delta, delta);
+        const panned = await viewBox();
+        moved.push(Math.abs(panned[0] - start[0]) + Math.abs(panned[1] - start[1]));
+      }
+      assert.ok(Math.max(...moved) > 1, 'dragging the empty zoomed plan pans it');
+      const {spot} = await zoomedPlan();
+      await drag(spot.x, spot.y, 2 - spot.x, 2 - spot.y);   // far past the room's edge, to the corner of the screen
+      const [x, y, w, h] = await viewBox();
+      await button('符合畫面').click();
+      const whole = await viewBox();
+      // A pan stops at the whole-room view (the room and its dimension labels): it never drifts into empty canvas.
+      const inside = (from, size, edge, span) => size >= span - 1 ? Math.abs(from + size / 2 - (edge + span / 2)) <= 1 : from >= edge - 1 && from + size <= edge + span + 1;
+      assert.ok(inside(x, w, whole[0], whole[2]) && inside(y, h, whole[1], whole[3]),
+        'a pan stops at the room: ' + [x, y, w, h].map(Math.round) + ' is outside ' + whole.map(Math.round));
+      await main.getByRole('button', {name:'放大平面', exact:true}).click();
+      assert.equal(await planZoom.textContent(), '125%');
+    }
     // 前面步驟加的立燈、邊几會擋住沙發；先回到系統配置再測拖曳
     await resetAll();
     await piece.focus();
@@ -1992,6 +2039,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await toast.getByRole('button', {name:'復原這一步', exact:true}).click();
     await main.locator('.edit-message').filter({hasText:/已復原/}).waitFor();
     await button('重做').click();
+
+    // QA: removing the living room's 盆栽 read 「盆栽（已拿掉）」 and left the quote, but the plant stayed in the 3D view.
+    const plant3d = () => page.evaluate(() => Boolean(window.roomEditor3D.bounds('plant')));
+    assert.ok(await plant3d(), 'this living room has a plant in 3D');
+    await pickPiece('盆栽');
+    await button('拿掉盆栽').click();
+    await main.getByText(/拿掉盆栽。/).first().waitFor();
+    await page.waitForFunction(() => !window.roomEditor3D.bounds('plant'), null, {timeout:5000})
+      .catch(() => { throw new Error('the removed plant is still in the 3D view'); });
+    await button('放回盆栽').click();
+    await page.waitForFunction(() => Boolean(window.roomEditor3D.bounds('plant')), null, {timeout:5000})
+      .catch(() => { throw new Error('放回盆栽 must bring the plant back to the 3D view'); });
   });
 
   await step('AI 面板：取消和配置變更都會丟棄舊提議', async () => {
@@ -3544,6 +3603,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await pickPiece('茶几');
     const cards = main.getByRole('group',{name:'試用商品'});
     const small = cards.getByRole('button',{name:/矮方茶几/}), large = cards.getByRole('button',{name:/大方茶几/});
+    await small.waitFor();
+    // 換一款 and 換一件 are library cards: each one shows a picture first (the product's own render), then its name.
+    const pictures = async group => group.locator(':scope > .lib-item').evaluateAll(nodes => nodes.map(node =>
+      [node.firstElementChild?.classList.contains('lib-thumb'), getComputedStyle(node.firstElementChild).backgroundImage.match(/catalog\/([\w-]+)\.webp/)?.[1] ?? null, node.dataset.productId ?? null]));
+    for (const [thumb, picture, id] of await pictures(cards)) assert.ok(thumb && picture === id, '試用商品卡要有自己的商品圖：' + id + ' → ' + picture);
+    assert.deepEqual((await pictures(main.getByRole('group',{name:'茶几的款式'}))).map(([thumb, picture]) => thumb ? picture : 'no picture box'),
+      ['mock-table-02', 'mock-table-03', 'mock-table-05', null], '換一款卡也有圖（放你自己的是上傳圖示）');
     await small.click();
     await main.locator('.edit-message').filter({hasText:'已換成矮方茶几'}).waitFor();
     const table = main.locator('.arrangement-stage [data-piece="table"]');

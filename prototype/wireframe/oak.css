@@ -738,6 +738,9 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   padding:16px;min-height:240px;overflow:hidden;
 }
 .cad-inner img.drawing{max-width:100%;max-height:100%;object-fit:contain;display:block}
+/* The sheet may shrink to the stage so the drawing scales down whole; if even that cannot fit, the stage scrolls. */
+.cad-sheet-wrap:has(>.cad-inner){min-height:0}
+body[data-page="drawings"] .cad-stage{overflow-y:auto}
 .cad-stamp{
   position:absolute;right:12px;bottom:10px;padding:2px 10px;border:1px solid var(--ink);
   background:#FFFFFF;color:var(--ink);font-size:12px;font-weight:600;
@@ -804,22 +807,16 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
   position:absolute;right:16px;top:16px;z-index:4;padding:6px 12px;border-radius:16px;
   background:rgba(31,29,26,.88);color:#FFFFFF;font-size:12px;max-width:260px;
 }
-.option-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.option-card,.own-card{
-  padding:6px 6px 10px;border-radius:16px;background:#FFFFFF;box-shadow:0 0 0 1px var(--line);
-  color:var(--ink);text-decoration:none;display:flex;flex-direction:column;align-items:stretch;gap:4px;
-  text-align:left;min-width:0;height:auto;
-}
-.option-card[aria-pressed="true"]{box-shadow:0 0 0 2px var(--ink)}
-.own-card{box-shadow:none;border:1.5px dashed var(--muted)}
-.option-card .furniture-thumb,.own-icon{
-  height:88px;border-radius:12px;overflow:hidden;background:#EEEAE3;display:grid;place-items:center;
-}
+/* 換一款／換一件 cards are library cards (.lib-item, .lib-thumb): picture, name, then the facts. */
+.option-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
+.option-cards>.lib-item{align-content:start;min-width:0;height:auto;color:var(--ink);text-decoration:none}
+.option-card[aria-pressed="true"]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink);background:#F6F4EF}
+.own-card{border:1.5px dashed var(--muted)}
+.own-icon{display:grid;place-items:center;background:var(--linen)}
+.lib-thumb.furniture-thumb{overflow:hidden}
 .furniture-thumb img{width:100%;height:100%;object-fit:cover;transform:scale(2.8)}
-.furniture-thumb.chair img{transform-origin:84% 66%}
+.furniture-thumb.chair img{object-position:100% 50%;transform-origin:61% 71%}
 .furniture-thumb.sofa img{transform-origin:47% 92%}
-.option-card strong,.own-card strong{font-size:13px;padding:0 4px}
-.option-card small,.own-card small{font-size:12px;color:var(--muted);padding:0 4px}
 .swatch-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .swatch-btn{
   justify-content:flex-start;padding:10px 12px;border-radius:16px;background:var(--paper);
@@ -1520,6 +1517,10 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .arrangement-stage{position:relative;min-width:0;min-height:310px;background:var(--paper);display:grid;grid-template-rows:minmax(0,1fr) auto;place-items:center;padding:18px;border:1px solid var(--line)}
 .plan-viewport{width:100%;height:100%;min-height:0;display:grid;place-items:center;overflow:hidden;touch-action:none}
 .arrangement-stage svg{width:min(100%,720px);height:100%;max-height:min(67svh,660px);user-select:none;touch-action:none}
+/* Zoomed in, the plan uses the whole canvas; drag the empty plan to pan when it is larger than the canvas. */
+.arrangement-stage .plan-viewport.zoomed>svg{width:100%;height:100%;max-width:none;max-height:none}
+.plan-viewport.pannable{cursor:grab}
+.plan-viewport.panning,.plan-viewport.panning .move-piece{cursor:grabbing}
 .plan-zoom-controls{top:8px;right:8px}
 .plan-zoom-controls output,.edit-3d .model-controls output{min-width:48px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
 .arrangement-stage .move-piece{cursor:grab;touch-action:none}
@@ -2183,9 +2184,6 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
   .refine-shell .reference-summary {display:flex;flex-direction:column}
   .refine-shell .reference-summary>.primary {margin-top:auto}
 }
-@media(min-width:721px) and (max-width:1023px) {
-  .focus-room-edit .option-card .furniture-thumb {height:auto;aspect-ratio:1.4}
-}
 
 .hub-stage>.scoped-review-plan {flex:1;min-height:280px;padding-block:64px}
 @media screen and (min-width:1024px) {
@@ -2318,6 +2316,8 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .edit-stage-3d .edit-3d{position:absolute;inset:0;min-height:0;border-radius:inherit;overflow:hidden}
 .style-confirm{display:grid;gap:6px;padding:12px;border:1px solid rgba(201,167,124,.4);border-radius:16px;background:#F6F4EF}
 @media (max-width:720px){.edit-stage .arrangement-stage>p{display:none}}
+/* The docked piece toolbar sits at the bottom of the plan: keep the plan's status line above it, not under it. */
+@media (min-width:721px){.edit-stage:has(>.float-tools.docked)>.arrangement-stage{padding-bottom:78px}}
 
 /* ===== Edit your home, phase 2: style-first panel, top bar, floating tools, context menu, AI dock ===== */
 .edit-stage{display:grid;grid-template-rows:auto minmax(0,1fr)}
@@ -2715,8 +2715,6 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   min-width:52px;min-height:52px;border:0;border-radius:16px;
   background:var(--linen);color:var(--ink);font-weight:600;
 }
-#screen .catalog-product {min-height:var(--action-height);border-radius:16px;font-weight:600}
-#screen .catalog-product[aria-pressed="true"] {background:var(--ink);border-color:var(--ink);color:#FFFFFF}
 
 /* S4 · viewport scene controls and free quote */
 .focus-generating,.focused-result {
@@ -2856,6 +2854,8 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .result-save-dialog h2,.result-quote-sheet h2 {font-weight:600}
 .result-save-dialog .button,.result-quote-sheet .button {border-radius:16px}
 .result-quote-sheet {width:min(800px,calc(100% - 24px));font-variant-numeric:tabular-nums}
+/* Its dialog opens as a modal; the empty host must not add a fourth row (and a 12px gap) to the plan view's grid. */
+.result-quote-host {display:contents}
 .result-quote-sheet>button {justify-self:start}
 .result-sheet-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .result-sheet-actions button[aria-pressed=true] {background:var(--ink);color:var(--card)}
@@ -2918,13 +2918,21 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 @media(max-width:720px) and (prefers-reduced-motion:reduce) {
   .focused-result .focus-walk[data-ready]:not(:active,:focus-visible) {animation:none}
 }
+/* Desktop capsules: one 20px frame on every side, 52px capsules, and a concentric ring inside each.
+   The #screen action rules above outrank the plain header-button rule, so it repeats the id here. */
+@media(min-width:721px) {
+  #screen .focused-result .focus-header-action .button {min-height:0;height:100%;padding:0 14px;border-radius:999px;font-size:13px}
+  #screen .focused-result .focus-header-action .secondary:not(:hover) {background:transparent}
+  .focused-result .focus-style>summary {padding-inline:18px}
+  .focused-result .focus-room-heading .focus-style h1 {padding:0;border-radius:0;background:transparent}
+  .focused-result:is([data-view="orbit"],[data-view="walk"]) .focus-scene-footer {bottom:var(--scene-bottom)}
+  .focused-result[data-view="plan"] {padding-bottom:var(--scene-bottom)}
+  .focused-result:is([data-view="orbit"],[data-view="walk"]) .focus-time {padding:0 6px 0 18px}
+  .focused-result .focus-time>.focus-lamp {width:40px;height:40px;min-width:40px;min-height:40px}
+}
 @media(max-width:720px) and (pointer:fine) {
   .focused-result .focus-walk {display:none}
 }
-#screen .catalog-product {min-height:var(--action-height);border-radius:16px;font-weight:600}
-#screen .catalog-product[aria-pressed="true"] {background:var(--ink);border-color:var(--ink);color:#FFFFFF}
-/* The specification lines of a selected product keep the contrast of its name. */
-#screen .catalog-product[aria-pressed="true"] small {color:inherit}
 
 /* QA of #57 on a phone. */
 @media (max-width:720px) {
@@ -3245,6 +3253,8 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 #screen :is(.button,.pill-btn,.pill,.seg-btn,[role="tab"],.text-unit),
 #screen :is(button,summary)>:is(b,strong),
 #screen :is(.style-card-v2,.option-card,.browse-card) strong {white-space:nowrap}
+/* A swap card's name may carry a size (特大雙人床 190×200): it wraps inside the card instead of running out of it. */
+#screen .option-cards>.lib-item strong {white-space:normal;overflow-wrap:anywhere}
 #screen :is(.actions,.cad-tabs) {flex-wrap:wrap}
 @media(max-width:720px) {
   .focused-result {--scene-edge:max(16px,env(safe-area-inset-left),env(safe-area-inset-right));--scene-bottom:calc(12px + env(safe-area-inset-bottom))}
