@@ -490,6 +490,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await viewMode('平面').click();
     assert.deepEqual(await controlBounds(), orbitControls, '切到平面時頁首與視角按鈕留在同一位置');
     if (mobile) {
+      for (const phoneWidth of [320,375,390,430]) {
+        await page.setViewportSize({...viewport, width:phoneWidth});
+        for (const control of [link('解鎖完整設計'), main.locator('.focus-result-info>summary')]) {
+          const box = await control.boundingBox();
+          assert.ok(box.x >= 15 && box.x + box.width <= phoneWidth - 15, phoneWidth + ' 平面控制超出安全邊距');
+        }
+      }
+      await page.setViewportSize(viewport);
       const headingBox = await roomHeading.boundingBox();
       const planBox = await main.locator('.focus-scene-stage').boundingBox();
       assert.ok(headingBox.y + headingBox.height <= planBox.y, '房名要留在平面圖上方');
@@ -2940,7 +2948,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await listed(), 0, '閒置分頁重畫不會讓過期的家回來');
     // A real change in the tab that still shows it: what the user typed is stored and can be found.
     await firstMain.getByLabel('長（公尺）').fill('5.73');
-    await firstMain.getByLabel('長（公尺）').blur();
+    await firstMain.getByRole('button', {name:'畫出平面配置'}).click();
+    await firstMain.getByRole('heading', {name:'書房的平面配置'}).waitFor();
     await settled(first);
     assert.ok((await storedAll(second)).some(record => record.draft?.spaces?.some(space => Number(space.w) === 5.73)), '過期後的新尺寸有存下來，可以取回');
     await other.close();
