@@ -96,9 +96,16 @@ try {
       const checkoutRequests = [];
       const collect = req => { if (req.method() !== 'GET' || new URL(req.url()).origin !== base.origin) checkoutRequests.push(req.url()); };
       page.on('request', collect);
+      // C2 on a slow device (CI runs 3D in software): a 4 s stall while the editor is set up must not use up the
+      // layer's three seconds before it is seen.
+      if (first && !mobile) await page.evaluate(() => window.addEventListener('hashchange', () => {
+        const start = performance.now();
+        while (performance.now() - start < 4000) { /* stall */ }
+      }, {once:true}));
       await button('確認付款，開始編輯').click();
       const layer = main.getByRole('dialog', {name:'已打開', exact:true});
-      await layer.waitFor();
+      await layer.waitFor({timeout:8000}).catch(() => { throw new Error('「已打開」沒有出現（編輯頁準備較慢時）'); });
+      const shownAt = Date.now();
       assert.equal(await layer.locator('.feature-list li').count(), 3);
       if (mobile && first) {
         const visual = await layer.locator('img').boundingBox();
@@ -108,6 +115,7 @@ try {
       }
       if (!first || mobile) await layer.getByRole('button', {name:'開始編輯'}).click();
       await layer.waitFor({state:'hidden', timeout:5000});
+      if (first && !mobile) assert.ok(Date.now() - shownAt >= 2000, '「已打開」出現後約 3 秒才自動關閉（實際 ' + (Date.now() - shownAt) + ' ms）');
       page.off('request', collect);
       assert.deepEqual(checkoutRequests, [], '示意結帳不對外送出');
     }

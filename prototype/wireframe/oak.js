@@ -5842,7 +5842,7 @@ function checkoutPage() {
   const pay = () => {
     // A demo: nothing is sent anywhere. The plan opens for this home and the editor says so once (C2).
     draft.unlocked = true;
-    justOpened = {project:projectId, until:performance.now() + 3000};
+    justOpened = {project:projectId, until:null};   // the three seconds start once the layer is on screen
     go('edit');
   };
   return paidStep(2, '結帳', [
@@ -5870,7 +5870,16 @@ function openedLayer() {
     justOpened = null;
     layer.remove();
   };
-  const timer = setTimeout(close, Math.max(0, justOpened.until - performance.now()));
+  // Three seconds on screen, counted from the first frame that shows the layer: a slow editor setup (3D on a
+  // weak device) must not use them up before the user sees it. Redraws keep the deadline once it is set.
+  let timer;
+  const countdown = () => { timer = setTimeout(close, Math.max(0, justOpened.until - performance.now())); };
+  if (justOpened.until != null) countdown();
+  else requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!layer.isConnected || !justOpened) return;
+    justOpened.until = performance.now() + 3000;
+    countdown();
+  }));
   if (phone()) layer.append(el('div', {class:'opened-layer-visual'},
     el('img', {src:projectPhoto(), alt:activeRoomName() + '風格參考照'}),
     pill('已打開', 'linen')));
