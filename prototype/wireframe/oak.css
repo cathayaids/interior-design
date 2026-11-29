@@ -3303,3 +3303,7 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .focus-room-edit .focus-flow-content {min-height:0;overflow-y:auto}
   .focus-room-edit .focus-flow-footer {gap:4px;padding-block:4px max(4px,env(safe-area-inset-bottom))}
 }
+/* The panel's scroll strip here is barely taller than the 跳到 row; a sticky row would cover 好了. */
+@media (max-width:360px), (max-height:480px) {
+  .focus-room-edit .section-jump {position:static}
+}

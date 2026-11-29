@@ -249,6 +249,18 @@ try {
       assert.ok(footer.quote.bottom <= footer.drawings.top, '320 px 底部控制分兩列');
       await shot('F11-320');
       console.log('320 px footer:', JSON.stringify(footer));
+      // With a piece selected, 好了 must stay tappable in short and landscape windows, where the
+      // panel scrolls in a strip not much taller than the sticky 跳到 row.
+      await main.locator('.arrangement-stage [data-piece="chair"]').tap();
+      const done = main.getByRole('button', {name:'好了', exact:true});
+      for (const [width, height] of [[320,568], [375,553], [375,640], [568,320], [667,375], [844,390], [390,844]]) {
+        await page.setViewportSize({width, height});
+        await done.click({trial:true, timeout:3000}).catch(() => {
+          throw new Error(width + '×' + height + ' 選取家具後「好了」被擋住，點不到');
+        });
+      }
+      await done.click();
+      await done.waitFor({state:'detached'});
       await page.setViewportSize(viewport);
     }
     await mic.click();
