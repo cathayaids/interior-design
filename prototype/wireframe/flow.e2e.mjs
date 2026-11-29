@@ -3544,6 +3544,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await pickPiece('茶几');
     const cards = main.getByRole('group',{name:'試用商品'});
     const small = cards.getByRole('button',{name:/矮方茶几/}), large = cards.getByRole('button',{name:/大方茶几/});
+    await small.waitFor();
+    // 換一款 and 換一件 are library cards: each one shows a picture first (the product's own render), then its name.
+    const pictures = async group => group.locator(':scope > .lib-item').evaluateAll(nodes => nodes.map(node =>
+      [node.firstElementChild?.classList.contains('lib-thumb'), getComputedStyle(node.firstElementChild).backgroundImage.match(/catalog\/([\w-]+)\.webp/)?.[1] ?? null, node.dataset.productId ?? null]));
+    for (const [thumb, picture, id] of await pictures(cards)) assert.ok(thumb && picture === id, '試用商品卡要有自己的商品圖：' + id + ' → ' + picture);
+    assert.deepEqual((await pictures(main.getByRole('group',{name:'茶几的款式'}))).map(([thumb, picture]) => thumb ? picture : 'no picture box'),
+      ['mock-table-02', 'mock-table-03', 'mock-table-05', null], '換一款卡也有圖（放你自己的是上傳圖示）');
     await small.click();
     await main.locator('.edit-message').filter({hasText:'已換成矮方茶几'}).waitFor();
     const table = main.locator('.arrangement-stage [data-piece="table"]');

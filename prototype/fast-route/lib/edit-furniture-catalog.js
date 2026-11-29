@@ -28,8 +28,10 @@ const PIECES = {
     variants: [{ name: '米白模組沙發' }, { name: '霧灰模組沙發', delta: [1, 2] }], materials: LIVING_FABRICS, legacy: true },
   chair: { label: '單椅', cost: 'furniture', movable: true, removable: true, cut: [1, 2],
     variants: [{ name: '磚紅休閒椅' }, { name: '墨綠休閒椅', delta: [1, 1] }], materials: CHAIR_FABRICS, legacy: true },
+  // `picture`: a trial product (imagery/catalog/<id>.webp) of the same shape, shown on the 換一款 card as an illustration.
   table: { label: '茶几', cost: 'furniture', movable: true, removable: true, cut: [0.5, 1],
-    variants: [{ name: '橢圓茶几' }, { name: '小圓茶几 50×80', size: [0.5, 0.8], delta: [-0.3, -0.3] }, { name: '長茶几 60×120', size: [0.6, 1.2], delta: [0.3, 0.6] }], materials: WOODS },
+    variants: [{ name: '橢圓茶几', picture: 'mock-table-02' }, { name: '小圓茶几 50×80', size: [0.5, 0.8], delta: [-0.3, -0.3], picture: 'mock-table-03' },
+      { name: '長茶几 60×120', size: [0.6, 1.2], delta: [0.3, 0.6], picture: 'mock-table-05' }], materials: WOODS },
   rug: { label: '地毯', cost: 'furniture', removable: true, floor: true,
     variants: [{ name: '原本的尺寸' }, { name: '小地毯 160×230', size: [1.6, 2.3], delta: [-0.2, -0.5] }] },
   sideboard: { label: '窗下低櫃', cost: 'cabinet', movable: true, removable: true, tall: false },

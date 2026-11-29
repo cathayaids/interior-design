@@ -100,6 +100,8 @@ function catalogueSwap(space, item, product, room = editRoom(space)) {
 const catalogueRow = (space, slotId) => roomEdits(space || undefined).curatedItems?.find(row => row.slotId === slotId) ?? null;
 /** A picture of a trial product, rendered from its own 3D model (scripts/render-catalog-thumbnails.mjs). */
 const cataloguePicture = productId => './imagery/catalog/' + productId + '.webp';
+/** The products that have such a picture (the same ids that have a model, see loadCatalogModels in scene.js). */
+const hasCataloguePicture = productId => /^mock-(sofa|table|chair)-0[1-8]$/.test(productId);
 const millimetres = size => size.width + ' × ' + size.depth + ' × ' + size.height + ' mm';
 const railLinks = document.querySelectorAll('[data-rail]');
 const rail = document.querySelector('.rail');
@@ -3429,14 +3431,24 @@ function editPage() {
     return lk ? lib().lookItems(lk) : [];
   }
 
+  /**
+   * The picture of every card that offers a piece (加家具, 換一款, 換一件), so they all look alike: a baked library
+   * thumbnail (`model`), a picture (`src`, drawn over the colour tile so a missing file still shows the tile), the
+   * living room's variant photo (`photo`), or, with none of them, the library's colour tile.
+   */
+  function cardThumb({model, src, photo, color} = {}) {
+    if (photo) return el('span', {class:'lib-thumb furniture-thumb ' + photo.key, 'aria-hidden':'true'}, el('img', {src:photo.src, alt:''}));
+    const css = model && libraryData ? thumbnailStyle(libraryData, model, 64) : null;
+    const tile = 'background:' + (color ?? '#e8e1d5');
+    return el('span', {class:'lib-thumb', 'aria-hidden':'true', style:css ? Object.entries(css).map(([k, v]) => k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ':' + v).join(';')
+      : src ? tile + ' url("' + src + '") center / cover no-repeat' : tile});
+  }
+
   function objectTab() {
     const libItems = lib() ? libraryItems(lib(), libraryData?.items ?? {}) : [];
     const filter = draft.libFilter ?? {category:'chair', text:'', style:null};
     const shown = searchLibrary(libItems, filter).slice(0, 24);
-    const thumb = it => {
-      const css = it.model && libraryData ? thumbnailStyle(libraryData, it.model, 64) : null;
-      return el('span', {class:'lib-thumb', 'aria-hidden':'true', style:css ? Object.entries(css).map(([k, v]) => k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ':' + v).join(';') : 'background:' + (it.color ?? '#e8e1d5')});
-    };
+    const thumb = it => cardThumb({model:it.model, color:it.color});
     const addFromLibrary = it => it.kind === 'furniture'
       ? run({op:'add', item:it.id}, '.library-grid button')
       : run({op:'material', target:it.target === 'wall:north' ? 'wall:all' : it.target, material:it.id}, '.library-grid button');
@@ -3522,16 +3534,17 @@ function editPage() {
       item.variants.map((variant, index) => {
         const verdict = legacy || index === variantNow ? {ok:true} : verdictFor({op:'swap', target:item.key, variant:index});
         return el('button', {
-          type:'button', class:'option-card', 'aria-pressed':String(!removed && !productNow && variantNow === index), ...(verdict.ok ? {} : {disabled:''}),
+          type:'button', class:'lib-item option-card', 'aria-pressed':String(!removed && !productNow && variantNow === index), ...(verdict.ok ? {} : {disabled:''}),
           onclick:() => run({op:'swap', target:item.key, variant:index}, '.option-cards [aria-pressed="true"]'),
         },
-        legacy && el('span', {class:'furniture-thumb ' + item.key}, el('img', {src:variantPhoto(item.key, index), alt:''})),
+        cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
+          : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
         el('strong', {}, legacy ? item.materials[index].name : variant.name),
         el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的・示意' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra) + '・示意')
           : verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) + '・示意款，不是商品' : verdict.reason));
       }),
-      !item.fixed && el('a', {href:href('own'), class:'own-card'},
-        el('span', {class:'own-icon', 'aria-hidden':'true'}, IC.upload()),
+      !item.fixed && el('a', {href:href('own'), class:'lib-item own-card'},
+        el('span', {class:'lib-thumb own-icon', 'aria-hidden':'true'}, IC.upload()),
         el('strong', {}, '放你自己的'),
         el('small', {}, '照片或連結')));
     const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
@@ -3630,7 +3643,7 @@ function editPage() {
       const cardFor = product => {
         const {isCurrent, verdict, apply} = catalogueSwap(space, item, product, room);
         const dimensions = product.dimensionsMm;
-        return el('button', {type:'button', class:'option-card catalog-product', 'data-product-id':product.id, 'aria-pressed':String(isCurrent), ...(verdict.ok ? {} : {disabled:''}),
+        return el('button', {type:'button', class:'lib-item option-card catalog-product', 'data-product-id':product.id, 'aria-pressed':String(isCurrent), ...(verdict.ok ? {} : {disabled:''}),
           title:verdict.ok ? '選用這件試用商品' : verdict.reason,
           onclick:() => {
             if (!verdict.ok) return;
@@ -3641,7 +3654,9 @@ function editPage() {
             showToast('已換成' + product.name);
             rerender('.catalog-product[aria-pressed="true"]');
           }},
-          // What the catalogue does not give is said, not left blank; everything on the card is trial data.
+          // What the catalogue does not give is said, not left blank; everything on the card is trial data. The picture is
+          // rendered from the product's own model; a product without one shows the library's colour tile.
+          cardThumb({src:hasCataloguePicture(product.id) ? cataloguePicture(product.id) : null}),
           el('strong', {}, product.name || '未命名商品（示意資料）'), el('small', {}, product.variant || '款式未提供（示意資料）'),
           el('small', {}, dimensions ? millimetres(dimensions) : '尺寸未提供（示意資料）'),
           el('small', {}, Number.isFinite(Number(product.priceTwd)) && product.priceTwd != null ? 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW') + '・示意' : '價格未提供（示意資料）'),
