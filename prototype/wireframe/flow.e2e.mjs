@@ -112,7 +112,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const drawPlan = () => button('畫出平面配置').click();
   const subscribe = () => main.locator('a.plan-upgrade').click();
   // From the plan page to the editor: 試玩進階 → H1 account (skipped once this device signed in) → H2 checkout →
-  // the editor with the C2 "opened" layer, closed by its button. All demos.
+  // the editor with the C2 "opened" layer. All demos.
   const openPaid = async ({closeLayer = true} = {}) => {
     await button('試玩進階').click();
     await page.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
@@ -120,8 +120,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('確認付款，開始編輯').click();
     await page.waitForFunction(() => location.hash.startsWith('#edit?'));
     const layer = page.locator('.opened-layer');
-    await layer.waitFor();
-    if (closeLayer) { await layer.getByRole('button', {name:'開始編輯', exact:true}).click(); await layer.waitFor({state:'detached'}); }
+    if (closeLayer) {
+      // Editor setup waits for the usable page. C2 tests separately cover its button and its three-second timer.
+      await main.locator('.panel-tab-body').waitFor();
+      await layer.waitFor({state:'detached'});
+    } else {
+      await layer.waitFor();
+    }
   };
   const planFile = () => main.getByLabel('平面圖，一間或整戶', {exact:true});
   const photoFile = () => main.getByLabel('拍照', {exact:true});
