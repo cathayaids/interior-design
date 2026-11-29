@@ -1298,7 +1298,6 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'照片', exact:true}).click();
     assert.equal(await main.locator('.edit-spot').count(), 4, '參考照片須有 4 個熱點');
     await button('選茶几').click({timeout:2000});
-    if (mobile && await main.locator('.swap-sheet[open]').count()) await button('完成').click();
     await title('茶几');
     await pickPiece('單椅');
     await title('單椅');
@@ -1309,9 +1308,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await rowsChanged(), 1);
     assert.notEqual(await quote.textContent(), before, '換款後報價要變');
     await button('選沙發').click();
-    if (mobile && await main.locator('.swap-sheet[open]').count()) {
-      await main.getByRole('dialog', {name:'沙發換款'}).waitFor();
-    } else await title('沙發');
+    await title('沙發');
     await main.getByRole('group', {name:'沙發的款式'}).getByRole('button', {name:/^霧灰布/}).click();
     assert.equal(await rowsChanged(), 2);
     await button('復原：沙發').click();

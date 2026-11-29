@@ -3164,8 +3164,7 @@ function editPage() {
   const spot = (entry, left, top, tagLeft = false) => el('button', {
     type:'button', class:'edit-spot' + (tagLeft ? ' tag-left' : ''), 'aria-label':'選' + entry.label,
     'aria-pressed':String(draft.editItem === entry.key), style:`left:${left};top:${top}`,
-    onclick:() => { pick(entry.key); draft.editTab = '換一款'; rerender('.edit-spot[aria-pressed="true"]');
-      if (phone()) screen.querySelector('.float-tools .swap-trigger')?.click(); },
+    onclick:() => { pick(entry.key); draft.editTab = '換一款'; rerender('.edit-spot[aria-pressed="true"]'); },
   }, el('span', {class:'spot-tag', 'aria-hidden':'true'}, entry.label));
   const photoStage = () => el('div', {class:'edit-photo-layer'},
     el('img', {src:projectPhoto(), alt:'客廳・風格參考照片'}),
