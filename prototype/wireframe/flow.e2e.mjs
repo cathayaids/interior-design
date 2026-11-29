@@ -681,7 +681,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await page.locator('.opened-layer a').count(), 0, '已開啟的項目是說明，不是第二組入口');
     await page.locator('.opened-layer').getByRole('button', {name:'開始編輯', exact:true}).click();
     await link('改好了，出施工平面圖').click();
-    await main.getByLabel('換房間').selectOption({label:'辦公室'});
+    for (const label of ['儲藏室', '辦公室']) {
+      await main.getByLabel('換房間').selectOption({label});
+      assert.equal(await main.locator('.sheet-rows li').count(), 6, label + '有六張實際圖面');
+    }
     await link(/消防與裝修法規/).click();
     // D4: every way back from a review goes to the editor.
     await title('逐條檢核，附來源');
@@ -729,9 +732,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await notes.innerText(), /辦公室・靜謐橡木/);
     assert.doesNotMatch(await notes.innerText(), /客廳|次臥/);
     await notes.getByRole('link', {name:'去選團隊',exact:true}).click();
+    if (mobile) await button(/整份資料預覽/).click();
+    await main.getByText('施工圖 12 張（示意初稿）', {exact:true}).waitFor();
     await button(/^示意團隊 A/).click();
     await button('送出整份資料，約現場丈量').click();
     await link('看 LINE 通知長什麼樣').click();
+    await page.reload();
+    await notes.getByText('可查看 12 張示意施工圖', {exact:true}).waitFor();
     assert.match(await notes.innerText(), /辦公室・靜謐橡木/);
     await main.getByRole('link',{name:'回這個家',exact:true}).last().click();
     await title('你家・辦公室');
