@@ -223,7 +223,7 @@ const newDraft = () => ({
   windowType: '落地窗', scan: {len:562, wid:471, ceil:285, beam:242},
   appliedLayout: false, changes: [], layoutVersion: 1, removed: new Set(), positions:{}, editMode:'3d', own: [],
   edits: null, history: [], future: [], confirmReset: false, aiPlan: null,
-  aiText: '', aiLoading: false, aiApplied: null, aiLastTarget: null, aiProgress: 0,
+  aiText: '', aiTextScope: null, aiLoading: false, aiApplied: null, aiLastTarget: null, aiProgress: 0,
   ownDraft: {w:68, d:72, h:76, link:'', photo:''},
   editItem: 'chair', editTab: '換一款', editMessage: '', addOpen: false,
   dismissed: new Set(), fengOn: true, fengAnswers: {stove:true, hall:false}, facing: null, facingApprox: false, facingMessage: '', moveInYear: null, quizStep: 0, quizAnswers: [], prefsShared: false, shareMessage: '',
@@ -358,7 +358,7 @@ const go = (page, id = projectId) => {
   else location.hash = target;
 };
 /* ---------- saving: the homeowner's own projects survive a reload (built-in examples always start fresh) ---------- */
-const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', 'aiLastTarget', 'aiText', 'focusFinding', 'menu', 'toast', 'confirmReset', 'pendingStyle', 'pendingResultStyle', 'historyOpen', 'moreOpen', 'hintOpen', 'pieceActive'];
+const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', 'aiLastTarget', 'aiText', 'aiTextScope', 'focusFinding', 'menu', 'toast', 'confirmReset', 'pendingStyle', 'pendingResultStyle', 'historyOpen', 'moreOpen', 'hintOpen', 'pieceActive'];
 function encodeDraft(state) {
   roomEdits(null, state);   // fold legacy fields into the per-space edit state before saving
   for (const space of state.spaces ?? []) if (space?.name && !livingTarget(space)) roomEdits(space, state);
@@ -2417,6 +2417,13 @@ const AI_DROPPED = {moved:'你換了房間，剛剛那句的提議沒有套用�
 let activeAiRequest = null;
 let editorVoice = null;
 
+// Unsent command text (typed or transcribed) belongs to one room of one project.
+function aiTextScope() { return projectId + ':' + spaceIndexOf(activeSpace()); }
+function setAiText(text, scope = aiTextScope()) {
+  draft.aiText = text;
+  draft.aiTextScope = text ? scope : null;
+}
+
 function closeEditorVoice() {
   const speech = editorVoice?.speech;
   editorVoice = null;
@@ -2427,6 +2434,8 @@ window.addEventListener('pagehide', closeEditorVoice);
 function editVoiceControls(field, trigger, submit) {
   const state = draft;
   const scope = {project:projectId, space:spaceIndexOf(activeSpace()), state};
+  // A recording started in another room or project must not fill this room's field.
+  if (editorVoice && (editorVoice.project !== scope.project || editorVoice.space !== scope.space)) closeEditorVoice();
   const message = el('p', {role:'status'});
   const details = el('div', {class:'edit-voice-details', id:'edit-voice-details', hidden:''});
   const start = button('開始錄音', () => {
@@ -2451,6 +2460,7 @@ function editVoiceControls(field, trigger, submit) {
       if (!transcript) return;
       heard = true;
       state.aiText = transcript;
+      state.aiTextScope = voice.project + ':' + voice.space;
       voice.hasTranscript = true;
       voice.message = '逐字稿已填入。可先修改，再按「送出」。';
       voice.paint(true);
@@ -2542,6 +2552,7 @@ async function askAi(text, space = activeSpace()) {
   const request = {state, timer:null};
   activeAiRequest = request;
   state.aiText = text;
+  state.aiTextScope = project + ':' + spaceIndex;
   state.aiLoading = true;
   state.aiPlan = null;
   state.aiApplied = null;
@@ -2633,9 +2644,11 @@ function applyAiPlan() {
 function aiPanel() {
   const plan = draft.aiPlan;
   const room = editRoom();
-  // Keep typed text and the editable transcript across editor redraws, but out of saved projects.
+  // Keep typed text and the editable transcript across redraws of the same room, but out of
+  // saved projects. Text left in another room is dropped so it cannot be applied here.
+  if (draft.aiText && draft.aiTextScope !== aiTextScope()) setAiText('');
   const field = el('input', {type:'text', 'aria-label':'讓 AI 試試', required:'',
-    placeholder:'例如：沙發移 50 公分', value:draft.aiText, oninput:() => { draft.aiText = field.value; }});
+    placeholder:'例如：沙發移 50 公分', value:draft.aiText, oninput:() => { setAiText(field.value); }});
   const ready = !plan && !draft.aiLoading;
   const trigger = el('button', {type:'button', class:'secondary edit-voice-trigger',
     'aria-expanded':'false', 'aria-controls':'edit-voice-details'}, '語音');
@@ -2772,7 +2785,7 @@ function aiPanel() {
           el('small', {}, '可以這樣說：'),
           teach.suggestions.map(sug => button(sug, () => {
             const input = screen.querySelector('.edit-form input');
-            if (input) { input.value = sug; draft.aiText = sug; input.focus(); }
+            if (input) { input.value = sug; setAiText(sug); input.focus(); }
           }, null, 'pill-btn secondary'))),
         teach.shortcut && button('到「選中 → 換材質」挑' + teach.shortcut.label + '的材質', () => {
           draft.editItem = teach.shortcut.key;
@@ -5673,7 +5686,7 @@ function focusedResultPage() {
 
 const planOptions = [
   {name:'免費', description:'先看見你家', features:['初步 3D、剖面與平面圖','說想法、選參考圖','初步報價區間','消防、建築與風水重點']},
-  {name:'進階', description:'把它變成你的', features:['編輯家具、材質與配置','放進自己的家具','詳細法規與風水示例','施工圖初稿與團隊交接']},
+  {name:'進階', description:'把它變成你的', features:['編輯家具、材質與配置','放進自己的家具','詳細法規與風水示例','整戶所有房間','施工圖初稿與團隊交接']},
   {name:'專業', description:'給設計師與多個案子', features:['多專案管理','CAD（DXF）與 PDF 匯出','協作與覆核','品牌交接包']},
 ];
 

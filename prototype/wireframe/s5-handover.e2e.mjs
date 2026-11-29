@@ -211,6 +211,8 @@ try {
       await card.getByRole('button', {name:'試玩專業'}).waitFor();
       await button('進階').click();
     } else assert.equal(await card.count(), 3);
+    // Board C1/F9: the advanced plan says it covers every room of the home.
+    await main.locator('.pricing-card.featured').getByText('整戶所有房間', {exact:true}).waitFor();
     await button('年繳・省 [N]%').click();
     await main.locator('.pricing-card.featured').getByText('NT$[ ]', {exact:true}).waitFor();
     await button('月繳').click();
@@ -323,6 +325,35 @@ try {
 
     await newPlan('想設計辦公室與儲藏室');
     await upgrade();
+    // Unsent text belongs to the room it was written in: switching rooms drops it, a redraw keeps it.
+    {
+      const heading = await main.getByRole('heading', {name:/^編輯(辦公室|儲藏室)$/}).textContent();
+      const first = heading.replace('編輯', ''), other = first === '辦公室' ? '儲藏室' : '辦公室';
+      const field = main.getByRole('textbox', {name:'讓 AI 試試', exact:true});
+      const say = main.locator('.edit-form');
+      await page.evaluate(() => { window.__speech.result = '加一盞立燈'; });
+      await say.getByRole('button', {name:'語音', exact:true}).click();
+      await say.getByRole('button', {name:'開始錄音'}).click();
+      await say.getByRole('button', {name:'停止錄音'}).click();
+      assert.equal(await field.inputValue(), '加一盞立燈');
+      await main.getByLabel('換房間').selectOption({label:other});
+      await title('編輯' + other);
+      assert.equal(await field.inputValue(), '', '換房間後不帶著上一間未送出的逐字稿');
+      await say.getByRole('button', {name:'送出', exact:true}).click();
+      assert.equal(await main.locator('.ai-preview').count(), 0, '空白欄位送不出');
+      assert.doesNotMatch(await main.locator('.edited-rows').innerText().catch(() => ''), /立燈/);
+      await field.fill('加一盞立燈');
+      const views = main.getByRole('group', {name:'編輯畫面'});
+      await views.getByRole('button', {name:'3D', exact:true}).click();
+      await views.getByRole('button', {name:'平面', exact:true}).click();
+      assert.equal(await field.inputValue(), '加一盞立燈', '同一間重畫保留未送文字');
+      await main.getByLabel('換房間').selectOption({label:first});
+      await title('編輯' + first);
+      assert.equal(await field.inputValue(), '', '回到原房間也不帶另一間的文字');
+      await main.getByLabel('換房間').selectOption({label:other});
+      await title('編輯' + other);
+      assert.equal(await field.inputValue(), '');
+    }
     await link('改好了，出施工平面圖').click();
     for (const room of ['辦公室','儲藏室']) {
       await main.getByLabel('換房間').selectOption({label:room});
