@@ -3294,8 +3294,9 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .edit-tool-notes {flex-wrap:wrap}
   .edit-tool-hint,.edit-tool-quote {overflow:visible;text-overflow:clip}
 }
-/* 721–1023 px still stacks the editor; landscape phones there need the compact rows too. */
-@media (max-width:360px), (max-width:720px) and (max-height:667px), (max-width:1023px) and (max-height:480px) {
+/* The regular phone editor needs about 690 px of height for its footer; 721–1023 px still stacks the editor,
+   so landscape phones there need the compact rows too. */
+@media (max-width:360px), (max-width:720px) and (max-height:700px), (max-width:1023px) and (max-height:480px) {
   .focus-flow.focus-room-edit {
     height:100dvh;min-height:0;grid-template-rows:44px minmax(0,50dvh) minmax(0,1fr);
   }
@@ -3304,7 +3305,7 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .focus-room-edit .focus-flow-content {min-height:0;overflow-y:auto}
   .focus-room-edit .focus-flow-footer {gap:4px;padding-block:4px max(4px,env(safe-area-inset-bottom))}
 }
-/* The panel's scroll strip here is barely taller than the 跳到 row; a sticky row would cover 好了. */
-@media (max-width:360px), (max-height:480px) {
+/* The panel's scroll strip here is not much taller than the 跳到 row; a sticky row would cover 好了. */
+@media (max-width:360px), (max-height:480px), (max-width:1023px) and (max-height:800px) {
   .focus-room-edit .section-jump {position:static}
 }

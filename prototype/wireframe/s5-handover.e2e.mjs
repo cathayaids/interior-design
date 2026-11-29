@@ -253,7 +253,8 @@ try {
       // panel scrolls in a strip not much taller than the sticky 跳到 row.
       await main.locator('.arrangement-stage [data-piece="chair"]').tap();
       const done = main.getByRole('button', {name:'好了', exact:true});
-      for (const [width, height] of [[320,568], [375,553], [375,640], [568,320], [667,375], [740,360], [844,390], [390,844]]) {
+      for (const [width, height] of [[320,568], [375,553], [375,640], [375,668], [390,668], [390,669], [375,740], [390,800],
+        [568,320], [667,375], [740,360], [844,390], [390,844]]) {
         await page.setViewportSize({width, height});
         await done.click({trial:true, timeout:3000}).catch(() => {
           throw new Error(width + '×' + height + ' 選取家具後「好了」被擋住，點不到');
@@ -269,6 +270,21 @@ try {
       }
       await done.click();
       await done.waitFor({state:'detached'});
+      // In landscape the scene strip scrolls. Selecting a piece redraws the page; the strip must stay where it was,
+      // or the click that ends the tap lands on the tool now under the finger (上傳 opened #own).
+      for (const [width, height] of [[568,320], [667,375], [720,375]]) {
+        await page.setViewportSize({width, height});
+        const chair = main.locator('.arrangement-stage [data-piece="chair"]');
+        await chair.scrollIntoViewIfNeeded();
+        const box = await chair.boundingBox();
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+        await done.waitFor({timeout:3000}).catch(() => {
+          throw new Error(width + '×' + height + ' 橫向點單椅沒有選取，網址 ' + new URL(page.url()).hash.slice(0, 12));
+        });
+        assert.ok(new URL(page.url()).hash.startsWith('#edit?'), width + '×' + height + ' 點單椅後仍在編輯頁');
+        await done.click();
+        await done.waitFor({state:'detached'});
+      }
       await page.setViewportSize(viewport);
     }
     await mic.click();

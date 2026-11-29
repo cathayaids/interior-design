@@ -7040,6 +7040,10 @@ function render(focus = true) {
   if (editorVoice && (page !== 'edit' || editorVoice.hash !== location.hash ||
       editorVoice.project !== projectId || editorVoice.state !== draft ||
       editorVoice.space !== spaceIndexOf(activeSpace()))) closeEditorVoice();
+  // A redraw of the editor keeps the scene strip where the user scrolled it (short and landscape phones scroll it).
+  // Otherwise a tap that selects a piece redraws the strip at its top, and the click that ends the tap lands on
+  // whatever is now under the finger, such as 上傳.
+  const stageScroll = !focus && page === 'edit' ? screen.querySelector('.focus-room-edit .edit-stage')?.scrollTop : 0;
   const layout = pages[page](projects.has(id));
   if (editorVoice && !layout.querySelector('.edit-voice-trigger')) closeEditorVoice();
   if (editScene && (page !== 'edit' || draft.editMode !== '3d' || !layout.contains(editScene.container))) disposeEditScene();
@@ -7050,6 +7054,7 @@ function render(focus = true) {
   } else {
     screen.replaceChildren(layout);
   }
+  if (stageScroll) { const stage = screen.querySelector('.focus-room-edit .edit-stage'); if (stage) stage.scrollTop = stageScroll; }
   if (page === 'edit' && justOpened?.project === projectId) screen.append(openedLayer());
   else if (page !== 'checkout' || justOpened?.project !== projectId) justOpened = null;
   saveProjects();
