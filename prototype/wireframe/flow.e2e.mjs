@@ -4492,6 +4492,35 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await at(), before, '復原回到原位');
   });
 
+  await step('S5 商品清單載入後保留選中面板焦點', async () => {
+    await page.goto('about:blank'); // Start without another project's in-memory product list.
+    await say('我要設計客廳');
+    await toSizes();
+    await drawPlan();
+    await subscribe();
+    await openPaid();
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const delayedList = async route => {
+      await gate;
+      await route.fulfill({json:{products:[]}});
+    };
+    await page.route('**/api/curate-space', delayedList);
+    try {
+      await panelTab('選中');
+      const panel = main.getByRole('tabpanel', {name:'選中'});
+      await panel.getByText('載入家具資料庫商品…').waitFor();
+      assert.ok(await panel.evaluate(node => node === document.activeElement));
+      release();
+      await panel.getByText('目前沒有可選商品。').waitFor();
+      await page.keyboard.press('Tab');
+      assert.ok(await editing().evaluate(node => node === document.activeElement), 'Tab 應進入正在編輯');
+    } finally {
+      release();
+      await page.unroute('**/api/curate-space', delayedList);
+    }
+  });
+
   await step('S5 平面點選、重選與配置尺寸', async () => {
     const openPlan = async (w, d) => {
       await say('我要設計客廳');
@@ -4522,6 +4551,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await pickInPlan('chair'), [85,85]);
     await pickInPlan('chair');
     await pickInPlan('chair', true);
+    await openPlan('7.2','5.5');
+    assert.deepEqual(await pickInPlan('sofa'), [230,96]);
+    const sofa = main.locator('.arrangement-stage [data-piece="sofa"]');
+    await sofa.scrollIntoViewIfNeeded();
+    const box = await sofa.boundingBox();
+    const metres = await sofa.evaluate(node => node.ownerSVGElement.getScreenCTM().a * Number(node.ownerSVGElement.dataset.scale));
+    // Move away from the wall and the other seats before turning the sofa.
+    await drag(box.x + box.width / 2, box.y + box.height / 2, metres * 4.5, 0);
+    await sofa.press('r');
+    assert.ok(Math.abs(Number(await sofa.getAttribute('data-turn')) - Math.PI / 2) < .01, '沙發應實際轉 90 度');
+    await sofa.press('Enter');
+    assert.match(await main.locator('.piece-size').innerText(), /^寬 230 × 深 96 公分・高待補/);
     await openPlan('4.2','2.5');
     assert.deepEqual(await pickInPlan('sofa'), [200,96]);
   });

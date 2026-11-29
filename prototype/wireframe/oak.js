@@ -51,7 +51,9 @@ async function loadFurnitureCatalog(slotId, retry = false) {
   } finally {
     furnitureCatalogPending.delete(slotId);
     // Every section of the selected piece is on the page at once, so the list shows wherever the panel is scrolled.
-    if (location.hash.startsWith('#edit') && draft.editItem === slotId && draft.panelTab === '選中') render(false);
+    if (location.hash.startsWith('#edit')) {
+      screen.querySelector('[data-catalog-slot="' + CSS.escape(slotId) + '"]')?.dispatchEvent(new Event('catalogready'));
+    }
     // The furniture list (D1) offers the same products for the piece it shows.
     else if (location.hash.startsWith('#materials') && draft.libItem === slotId) render(false);
   }
@@ -3480,12 +3482,10 @@ function editPage() {
     // AD-001: no tabs inside the tab. Every way to change the piece is on one page, top to bottom (款式、尺寸、材質、
     // 位置), 拿掉 last; the small row on top only jumps to a section (same names as the headings).
     const catalogCards = () => {
-      const products = furnitureCatalogCache.get(item.key) ?? [];
-      const status = furnitureCatalogState.get(item.key);
       const cardFor = product => {
         const {isCurrent, verdict, apply} = catalogueSwap(space, item, product, room);
         const dimensions = product.dimensionsMm;
-        return el('button', {type:'button', class:'option-card catalog-product', 'aria-pressed':String(isCurrent), ...(verdict.ok ? {} : {disabled:''}),
+        return el('button', {type:'button', class:'option-card catalog-product', 'data-product-id':product.id, 'aria-pressed':String(isCurrent), ...(verdict.ok ? {} : {disabled:''}),
           title:verdict.ok ? '選用這件試用商品' : verdict.reason,
           onclick:() => {
             if (!verdict.ok) return;
@@ -3502,12 +3502,21 @@ function editPage() {
           el('small', {}, Number.isFinite(Number(product.priceTwd)) && product.priceTwd != null ? 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW') + '・示意' : '價格未提供（示意資料）'),
           !verdict.ok && el('small', {role:'note'}, verdict.reason));
       };
-      return stack(status && el('p', {role:'status', class:'catalog-status'}, status,
-        status.includes('SPACE_CURATION_ENABLED') && el('small', {}, '請在預覽環境設定 SPACE_CURATION_ENABLED=1。')),
-        products.length ? el('div', {class:'option-cards', role:'group', 'aria-label':'試用商品'}, products.map(cardFor))
-          : !status && el('small', {}, '目前沒有可選商品。'),
-        el('small', {role:'note'}, '試用商品是測試用的示意資料，名稱、尺寸與價格都不是可購買的實體商品。'),
-        button('重新載入商品', () => loadFurnitureCatalog(item.key, true), null, 'pill-btn'));
+      const list = el('div', {class:'stack', 'data-catalog-slot':item.key, oncatalogready:refresh});
+      const reload = button('重新載入商品', () => loadFurnitureCatalog(item.key, true), null, 'pill-btn');
+      function refresh() {
+        const focusedId = list.contains(document.activeElement) && document.activeElement.dataset.productId;
+        const products = furnitureCatalogCache.get(item.key) ?? [];
+        const status = furnitureCatalogState.get(item.key);
+        list.replaceChildren();
+        if (status) list.append(el('p', {role:'status', class:'catalog-status'}, status,
+          status.includes('SPACE_CURATION_ENABLED') && el('small', {}, '請在預覽環境設定 SPACE_CURATION_ENABLED=1。')));
+        if (products.length) list.append(el('div', {class:'option-cards', role:'group', 'aria-label':'試用商品'}, products.map(cardFor)));
+        else if (!status) list.append(el('small', {}, '目前沒有可選商品。'));
+        if (focusedId) (list.querySelector('[data-product-id="' + CSS.escape(focusedId) + '"]:enabled') ?? reload).focus({preventScroll:true});
+      }
+      refresh();
+      return stack(list, el('small', {role:'note'}, '試用商品是測試用的示意資料，名稱、尺寸與價格都不是可購買的實體商品。'), reload);
     };
     const sectionTitle = {換一款:'換一款（示意）', 換一件:'換一件・試用商品（示意）', 尺寸:'尺寸', 換材質:'換材質', 位置:'位置與角度', 拿掉:removed ? '放回' : '拿掉'};
     const sectionBody = {換一款:() => stack(variantCards, el('small', {}, '這裡的款式與價格都是示意，不是可購買的實體商品。')),
