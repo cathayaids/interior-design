@@ -44,8 +44,8 @@ ${body}
 <g class="tb"><rect x="${W - 234}" y="${H - 104}" width="220" height="90" style="fill:#fdfdfb"/><path d="M${W - 234} ${H - 74}h220M${W - 234} ${H - 44}h220M${W - 124} ${H - 44}v30"/>
 ${text(W - 226, H - 85, title, 'class="big"')}
 ${text(W - 226, H - 55, '專案：' + (Array.from(project).length > 24 ? Array.from(project).slice(0, 23).join('') + '…' : project))}
-${text(W - 226, H - 25, '圖號 ' + no)}${text(W - 116, H - 31, '比例 ' + scale)}${text(W - 116, H - 19, '日期 ' + date)}</g>
-${text(24, H - 22, demo ? '示意圖面・待丈量與專業覆核' : 'AI 初稿・需現場丈量，經專業團隊確認後才是可施工的圖', 'style="font-size:9px;fill:#6b6b68"')}
+${demo ? '' : text(W - 226, H - 25, '圖號 ' + no)}${text(W - 116, H - 31, '比例 ' + scale)}${text(W - 116, H - 19, '日期 ' + date)}</g>
+${text(24, H - 22, demo ? '示意圖面・現場丈量後由設計師檢查' : 'AI 初稿・需現場丈量，經專業團隊確認後才是可施工的圖', 'style="font-size:9px;fill:#6b6b68"')}
 </g></svg>`;
 }
 
@@ -415,6 +415,30 @@ export function drawingSet(cond, look, est, date) {
   ].map(([no, title, svg]) => ({ no, title, svg, file: `${no}-${FILE[no]}.svg` }));
 }
 
+// Three additional orthographic views for a rectangular living room. The front
+// wall spans x; the two side walls span z. The entrance and TV outlet use the
+// same positions as the plan and power sheet.
+function livingWallSheet(meta, wall) {
+  const side = wall !== 'front';
+  const span = side ? ROOM.d : ROOM.w;
+  const scale = SCALES.find(n => span * 2000 / n <= 540 && ROOM.h * 2000 / n <= 290) ?? SCALES.at(-1);
+  const unit = 2000 / scale;
+  const x = offset => 365 + offset * unit;
+  const dm = roomDims(ROOM);
+  const floor = 410, top = floor - ROOM.h * unit;
+  const left = x(-span / 2), right = x(span / 2);
+  let body = `<rect x="${left}" y="${top}" width="${span * unit}" height="${ROOM.h * unit}"/>`
+    + dimH(left, right, floor + 24, dm.mm(span))
+    + dimV(top, floor, left - 20, dm.h);
+  if (wall === 'right') {
+    const door = roomEntry(ROOM.d, OPEN_KITCHEN);
+    body += dimH(x(door.start), x(door.end), floor - 16, '入口寬 ' + dm.mm(door.end - door.start));
+    if (LAYOUT.sofa) body += `<circle cx="${x(LAYOUT.sofa.z - 0.15)}" cy="${floor - 1.1 * unit}" r="4"/>`
+      + text(x(LAYOUT.sofa.z - 0.15), floor - 1.1 * unit - 12, '電視出線口', 'text-anchor="middle"');
+  }
+  return sheet({...meta, scale:'1 : ' + scale}, body);
+}
+
 /** Numbered specimen sheets for the Wireframe project. The published fast route keeps its original series. */
 export function wireframeDrawingSet(room, look, date) {
   useRoom(room);
@@ -432,19 +456,29 @@ export function wireframeDrawingSet(room, look, date) {
   const plumbing = outline + `<g class="blue"><path class="dash" d="M${px(-ROOM.w / 3)} ${pz(-ROOM.d / 4)}H${px(ROOM.w / 3)}V${pz(ROOM.d / 4)}"/>`
     + text(px(0), pz(0), '給排水路徑示意・待現場丈量') + '</g>';
   const elevationTitle = (WINDOW.none ? '牆面' : WINDOW.passage ? '通道' : '窗牆') + (LAYOUT.noCabinet ? '' : '與收納') + '立面圖';
+  const living = room.name && room.space === '客廳' && !SHELL;
+  const elevations = living ? [
+    ['E-02', '左牆立面', 'left'],
+    ['E-03', '前牆立面', 'front'],
+    ['E-04', LAYOUT.sofa ? '客廳電視牆立面' : '入口牆立面', 'right'],
+  ].map(([no, title, wall]) => ['立面', no, title, label => livingWallSheet(label, wall), '示意初稿・待覆核']) : [
+    ['立面', 'E-02', '主臥衣櫃立面', label => sheet(label, elevation('衣櫃', 260, 120)), '示意初稿・待覆核'],
+    ['立面', 'E-03', '玄關櫃立面', label => sheet(label, elevation('玄關收納', 180, 180)), '示意初稿・待覆核'],
+    ['立面', 'E-04', '電視牆立面', label => sheet(label, elevation('電視牆', 330, 110)), '示意初稿・待覆核'],
+  ];
+  // A dry living room has no surveyed water points. Show the room without inventing a pipe route.
+  const waterPlan = living ? outline + text(70, 495, '本案未提供給排水點位與管線，待現場丈量。') : plumbing;
   const specs = [
     ['平面', 'A-01', '平面配置圖', planSheet, '示意初稿・待覆核'],
     ['平面', 'A-02', '尺寸平面圖', label => sheet(label, outline), '示意初稿・待覆核'],
     ['平面', 'A-03', '地坪材料計畫圖', floorSheet, '示意初稿・待覆核'],
     ['立面', 'E-01', elevationTitle, elevationSheet, '示意初稿・待覆核'],
-    ['立面', 'E-02', '主臥衣櫃立面', label => sheet(label, elevation('衣櫃', 260, 120)), '示意初稿・待覆核'],
-    ['立面', 'E-03', '玄關櫃立面', label => sheet(label, elevation('玄關收納', 180, 180)), '示意初稿・待覆核'],
-    ['立面', 'E-04', '電視牆立面', label => sheet(label, elevation('電視牆', 330, 110)), '示意初稿・待覆核'],
+    ...elevations,
     ['水電', 'M-01', '插座與弱電配置圖', powerSheet, '待現場丈量'],
-    ['水電', 'M-02', '給排水配置圖', label => sheet(label, plumbing), '待現場丈量'],
+    ['水電', 'M-02', '給排水配置圖', label => sheet(label, waterPlan), '待現場丈量'],
     ['水電', 'M-03', '天花板燈具配置圖', lightingSheet, '待現場丈量'],
   ];
-  const scoped = room.name ? specs.filter(([, no]) =>
+  const scoped = room.name && !living ? specs.filter(([, no]) =>
     no === 'E-02' ? room.space === '臥室' && !LAYOUT.noCabinet :
     no === 'E-03' || no === 'E-04' ? false :
     no === 'M-02' ? ['廚房','衛浴'].includes(room.space) : true) : specs;

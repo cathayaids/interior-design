@@ -275,7 +275,7 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .dash-nav-item:hover{background:rgba(255,255,255,.08);color:#FFFFFF;filter:none}
 .dash-nav-item[aria-current="page"]{background:rgba(255,255,255,.14);color:#FFFFFF;font-weight:600}
 .dash-nav-item svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.dash-aside-sec{font-size:11px;letter-spacing:.14em;color:rgba(31,29,26,.4);padding:18px 12px 6px}
+.dash-aside-sec{font-size:11px;letter-spacing:.14em;color:rgba(255,255,255,.55);padding:18px 12px 6px}
 .dash-main{
   padding:22px 26px;display:flex;flex-direction:column;gap:16px;min-width:0;
   background:linear-gradient(180deg,#FFFFFF 0%,var(--paper) 34%);
@@ -874,7 +874,7 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .review-bars li[aria-current="step"] .seg{background:var(--ink)}
 .sheet-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .sheet-row-btn{
-  width:100%;display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:10px;align-items:center;
+  width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;
   min-height:46px;padding:6px 8px;border-radius:12px;border:0;border-bottom:1px solid var(--line);
   background:transparent;color:var(--ink);text-align:left;justify-content:stretch;font-weight:400;
 }
@@ -1614,7 +1614,7 @@ body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:colum
 .focused-result .focus-room-heading .focus-view-nav {
   flex:none;display:grid;place-items:center;width:var(--scene-control);height:var(--scene-control);
   min-height:44px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.92);color:var(--ink);
-  box-shadow:0 6px 24px rgba(31,29,26,.14);backdrop-filter:blur(14px)
+  box-shadow:0 6px 24px rgba(0,0,0,.14);backdrop-filter:blur(14px)
 }
 .focus-modes,.focus-time,.focus-zoom {display:flex;gap:3px;padding:4px;background:#FFFFFF;border-radius:12px;box-shadow:0 2px 12px rgba(31,29,26,.09)}
 .focus-modes {height:var(--scene-control);width:max-content;gap:2px}
@@ -1785,7 +1785,7 @@ html:has(.focused-result) {scrollbar-gutter:auto}
 .focus-scene-stage[data-ready] + .focus-walk-target {display:block}
 .focused-result[data-view="walk"] :is(.focus-time,.focus-walk-plan) {
   color:var(--walk-ink);background:var(--walk-glass);
-  box-shadow:0 6px 24px rgba(31,29,26,.14);backdrop-filter:blur(14px);
+  box-shadow:0 6px 24px rgba(0,0,0,.14);backdrop-filter:blur(14px);
 }
 .focus-walk-plan {
   position:absolute;top:max(var(--walk-edge),env(safe-area-inset-top));right:var(--walk-edge);
@@ -1855,11 +1855,13 @@ html:has(.focused-result) {scrollbar-gutter:auto}
 }
 @media(max-width:720px) and (prefers-reduced-motion:reduce) {.focus-walk {animation:none}}
 
-.focus-modes,.focus-time,.focus-zoom {
-  background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border-radius:24px;box-shadow:0 6px 24px rgba(31,29,26,.14);
+/* G2 capsules. :where() puts these rules in the 3D overlay's scope (so the spec check allows the black shadow and
+   the capsule radius) without changing which later rule wins. */
+:where(.focused-result) :is(.focus-modes,.focus-time,.focus-zoom) {
+  background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border-radius:24px;box-shadow:0 6px 24px rgba(0,0,0,.14);
 }
-.focused-result :is(.focus-modes,.focus-time,.focus-zoom) button,
-.focus-result-info summary,.focus-result-actions>.button {border-radius:999px}
+.focused-result :is(.focus-modes,.focus-time,.focus-zoom) button {border-radius:999px}
+:where(.focused-result) .focus-result-info summary,:where(.focused-result) .focus-result-actions>.button {border-radius:999px}
 .focus-result-info summary,.focus-orbit-help {background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border-radius:24px}
 @media(max-width:720px) {
   .focus-modes,.focus-time,.focus-zoom {border-radius:24px}
@@ -2371,7 +2373,8 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .ai-dock-panel{width:100%;max-height:min(60vh,520px);overflow:auto;padding:12px;border-radius:16px;background:#FFFFFF;box-shadow:0 12px 32px rgba(31,29,26,.14)}
 .ai-hints{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .ai-hints small{width:100%;color:var(--muted)}
-.panel-tabs{display:grid;grid-template-columns:repeat(4,1fr)}
+.panel-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+.panel-tabs [role=tab]{min-width:0;padding-inline:4px}
 .panel-tabs [role=tab]{min-height:44px}
 .panel-tabs [aria-selected=true]{background:#FFFFFF;box-shadow:0 1px 4px rgba(31,29,26,.07);font-weight:600}
 .panel-tab-body{display:grid;gap:12px}
@@ -2732,7 +2735,7 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   --scene-edge:20px;
   --scene-bottom:max(var(--scene-edge),env(safe-area-inset-bottom));
   --scene-glass:rgba(255,255,255,.92);
-  --scene-shadow:0 6px 24px rgba(31,29,26,.14);
+  --scene-shadow:0 6px 24px rgba(0,0,0,.14);
 }
 .focused-result:is([data-view="orbit"],[data-view="walk"]) {height:100dvh;min-height:0}
 .focus-orbit-frame {position:absolute;inset:0}
@@ -3124,3 +3127,68 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .materials-quote strong {font-size:15px;color:var(--ink)}
 .result-save-note {margin:0;padding:10px 12px;border-radius:12px;background:var(--linen);color:var(--ink);font-weight:600}
 .result-save-note[role=alert] {background:var(--red);color:#FFFFFF}
+/* H1 account first, H2 checkout (demos), and C2 "opened" over the editor. */
+.paid-step {max-width:560px}
+.paid-step-count {font-size:13px;font-weight:600;color:rgba(31,29,26,.62)}
+.paid-step-body {display:grid;gap:16px;padding:24px;border-radius:24px;background:var(--card)}
+.paid-step-body p {margin:0}
+.paid-step-carry {display:grid;gap:4px;padding:12px 16px;border-radius:16px;background:var(--linen)}
+.paid-step-carry small {color:rgba(31,29,26,.62)}
+.paid-step-choices {display:grid;gap:10px}
+.paid-step-status:empty {display:none}
+.paid-step-status[role=alert] {padding:10px 12px;border-radius:12px;background:var(--red);color:#FFFFFF;font-weight:600}
+.paid-step-summary {display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0}
+.paid-step-summary dt {color:rgba(31,29,26,.62)}
+.paid-step-summary dd {margin:0;font-weight:600}
+.paid-step-methods {display:grid;gap:8px;margin:0;padding:0;border:0}
+.paid-step-methods legend {padding:0;margin-bottom:4px;font-weight:600}
+.paid-step-methods label,.paid-step-invoice {display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:12px;background:var(--linen)}
+.paid-step-footer {display:flex;gap:12px;justify-content:space-between}
+.paid-step-footer .button {min-height:52px}
+.opened-layer {position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:20px;background:rgba(31,29,26,.36)}
+.opened-layer-card {display:grid;gap:16px;width:min(420px,100%);padding:24px;border-radius:24px;background:var(--card);box-shadow:0 10px 30px rgba(31,29,26,.1)}
+.opened-layer-card h2 {margin:0;font-size:24px}
+.opened-layer-card .feature-list {margin:0}
+/* Above the card's stretched main link, so each page link takes its own tap. */
+.home-project-pages {position:relative;z-index:1;display:flex;gap:12px;font-size:13px}
+.home-project-pages a {display:inline-flex;align-items:center;min-height:44px}
+.check-links.home-links {grid-template-columns:repeat(2,minmax(0,1fr))}
+/* C1: the plan most people take is marked; the one that is not ready yet is quieter. */
+.pricing-card h2 {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pricing-card.later {opacity:.6}
+.team-limit {color:var(--red);font-weight:600}
+
+/* C3: the tools on the stage, the say box in the panel, 「更多」, and C3a's piece header */
+.room-edit-tools.edit-tools {top:66px;left:12px;transform:none;flex-direction:column;align-items:flex-start;gap:4px;padding:0;background:transparent;box-shadow:none;border-radius:0;pointer-events:none}
+.edit-tools>* {pointer-events:auto}
+.edit-tool-row {display:flex;gap:3px;padding:4px;max-width:100%;background:var(--card);border-radius:var(--radius-md);box-shadow:var(--shadow-float)}
+.edit-tool-row button {min-height:44px;padding-inline:12px;white-space:nowrap;font-size:13px;border-radius:var(--radius-sm)}
+.edit-tool-notes {display:flex;flex-wrap:wrap;gap:4px}
+.edit-tool-hint,.edit-tool-quote {padding:6px 12px;background:var(--card);border-radius:var(--radius-sm);box-shadow:var(--shadow-float);font-size:12px;color:var(--ink)}
+.ai-dock.say {position:static;width:auto;align-items:stretch;flex-direction:column;pointer-events:auto}
+.ai-dock.say .ai-dock-panel {max-height:none;box-shadow:none;border:1px solid var(--line);padding:10px}
+.say-title {margin:0;font-size:16px;font-weight:600}
+.say-hint {margin:0;font-size:13px;color:var(--muted)}
+.edit-more {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.edit-more h2 {margin:0;flex-basis:100%;font-size:13px;font-weight:600}
+.edit-more a {min-height:44px;display:inline-flex;align-items:center;text-decoration:none}
+.piece-head {display:flex;align-items:center;gap:6px}
+.piece-back {min-height:44px;padding:0 8px 0 0;border:0;background:transparent;font:inherit;font-weight:600;color:var(--ink);cursor:pointer}
+.piece-size {margin:0;font-size:13px;color:var(--muted)}
+@media (max-width:720px){
+  .edit-stage :is(.edit-3d,.arrangement-stage,.edit-photo-layer) {position:relative}
+  .edit-stage .room-edit-tools.edit-tools {position:absolute;z-index:4;top:auto;left:8px;right:8px;bottom:8px;max-width:none;flex-direction:column-reverse}
+  .edit-stage>.room-edit-tools.edit-tools {position:static;order:1;margin:8px 8px 0;flex-direction:column}
+  .edit-tool-row {max-width:100%;overflow-x:auto;scrollbar-width:none}
+  .edit-tool-notes {flex-wrap:nowrap;max-width:100%}
+  .edit-tool-hint,.edit-tool-quote {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+.edit-tool-quote strong {margin-left:6px;font-weight:600}
+.ai-dock.say .edit-form {display:flex;gap:8px;align-items:center}
+.ai-dock.say .edit-form input {flex:1;min-width:0}
+.ai-dock.say .edit-form button {position:static;flex:none;width:auto}
+.handover-card .h-media.model {position:relative}
+.handover-card .model-controls {position:static;flex-wrap:wrap}
+
+.edit-advanced > summary {cursor:pointer;min-height:44px;padding:12px 0;font-weight:600}
+.edit-advanced[open] > .edit-more {margin-top:12px}

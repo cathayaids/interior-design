@@ -24,7 +24,8 @@
 
 - 介面樣式照 A3 視覺規格：七個顏色（`oak.css` 的 `--ink`、`--oak`、`--red`、`--green`、`--linen`、`--paper`、`--card`，可帶透明度）、圓角 24／16／12（`--radius-lg`／`--radius-md`／`--radius-sm`）、字重 600 與 400。按鈕只有主要（`.primary`）和次要（`.secondary`），標籤只有免費、付費、待補（`.pill.green`、`.pill.red`、`.pill.linen`）。
 - 新樣式引用這些變數與類別，不新增色碼或按鈕外觀。`node scripts/apply-visual-spec.mjs --check` 會列出不在規格內的值，單元測試也會擋；`node scripts/apply-visual-spec.mjs` 可以直接改寫。
-- 3D 全螢幕浮層（`.focused-result` 範圍）的膠囊圓角與陰影依規格 G2。照片、3D、圖面和材質色票是產品內容，不受七色限制。
+- 3D 全螢幕浮層（`.focused-result` 範圍）的膠囊圓角與陰影依規格 G2：圓角是高度的一半，陰影是 `0 6px 24px rgba(0,0,0,.14)`。這個例外只給「每個選擇器、`:is()`／`:where()` 的每個分支都只會選到 `.focused-result` 裡面」的規則，檢查和改寫用同一條判斷；和一般頁面寫在一起的選擇器或分支要拆開。不想提高優先權時用 `:where(.focused-result)`。
+- 七色只管用了哪些顏色，不管讀不讀得到：深色底上的字要用淺色（例如墨色側欄上的小標題），端對端的規格檢查會擋下字和底色幾乎相同的情況。照片、3D、圖面和材質色票是產品內容，不受七色限制。
 
 ## 分工與驗證
 
