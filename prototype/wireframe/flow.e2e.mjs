@@ -278,7 +278,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('01b 看設計範例', async () => {
     await link('我的家').click();
-    await link(/逛風格範本/).click();
+    await main.locator('a.dash-nav-item', {hasText:'逛範例'}).click();
     await title(/先逛幾個家/);
     await snap('page-browse');
     assert.deepEqual(await main.locator('.browse-card strong').allTextContents(), ['靜謐橡木', '霧灰', '暖光木質', '床頭木牆', '整面書牆']);
@@ -292,23 +292,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.locator('#entry-title').waitFor();
   });
 
-  await step('01c 我的家總覽', async () => {
+  await step('01c 我的家：我的空間與收藏', async () => {
     await link('我的家').click();
-    await title('歡迎回家');
+    await title('我的家');
     await snap('page-homes');
-    const search = main.getByRole('textbox', {name:'搜尋專案或房間'});
-    await search.pressSequentially('爸媽家');
-    assert.equal(await search.inputValue(), '爸媽家');
-    assert.equal(await search.evaluate(node => node === document.activeElement), true);
-    assert.equal(await main.locator('.recent-homes .home-project').count(), 1);
-    await search.fill('');
-    await main.getByText('同一個家，三種看法').waitFor();
-    assert.equal(await main.locator('.dash-view-tile img').count(), 3);
-    const previewImages = main.locator('.home-project-visual img, .dash-view-tile img');
-    assert.ok((await previewImages.evaluateAll(images => images.map(image =>
-      getComputedStyle(image).objectFit))).every(fit => fit === 'contain'), '照片與圖面預覽應完整顯示');
-    await main.getByText('你家用到的家具').waitFor();
-    await link('＋ 新的家').click();
+    // WP4: a first visit lists none of the built-in examples as the user's own; they are under 逛範例.
+    assert.equal(await main.locator('.recent-homes .home-project').count(), 0);
+    await main.getByRole('heading', {name:'還沒有自己的空間', exact:true}).waitFor();
+    assert.deepEqual(await main.locator('a.dash-nav-item').allTextContents(), ['我的空間', '收藏', '逛範例', '說明']);
+    assert.deepEqual(await main.getByRole('navigation', {name:'我的家分頁'}).getByRole('link').allTextContents(), ['我的空間0', '收藏0']);
+    for (const gone of ['從哪裡開始', '同一個家，三種看法', '你家用到的家具', '說明與客服']) assert.equal(await main.getByText(gone, {exact:true}).count(), 0, gone + '已拿掉');
+    assert.deepEqual(await main.locator('.primary, .dash-new-btn').allTextContents(), ['＋ 建立新空間'], '一個主要動作');
+    await link('收藏').first().click();
+    await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
+    assert.equal(await main.locator('.dash-new-btn').count(), 0, '收藏頁不放建立新空間');
+    await link('空間設計').click();
     await page.locator('#entry-title').waitFor();
   });
 
@@ -1046,20 +1044,20 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('07 這個家（未解鎖）', async () => {
     await link('進到這個家').click();
     await title('你家・客廳');
-    const photoFit = await main.locator('.hub-stage [data-view="實景"] .media > img').evaluate(async image => {
-      await image.decode();
-      const rect = image.getBoundingClientRect();
-      const frame = image.parentElement.getBoundingClientRect();
-      return {loaded:image.naturalWidth > 0, fit:getComputedStyle(image).objectFit, height:rect.height, frame:frame.height};
-    });
-    assert.equal(photoFit.loaded, true);
-    assert.equal(photoFit.fit, 'contain');
-    assert.equal(photoFit.height, photoFit.frame);
-    await firstScreen('升級進階');
-    const cards = main.locator('.addon-card');
-    assert.deepEqual((await cards.locator('strong').allTextContents()), ['家具與材質', '毛胚到完成', '法規細評', '風水評估', '生活測驗', '升級進階']);
-    const targets = await cards.evaluateAll(nodes => nodes.map(node => new URL(node.href).hash.slice(1).split('?')[0]));
-    assert.deepEqual(targets, ['materials', 'compare', 'unlock', 'unlock', 'unlock', 'unlock']);
+    // WP5: the home opens on its own 3D, with one main action; no progress of the first visit, no locked cards.
+    await main.locator('.hub-stage .room-preview[data-view="等角"] .reference-stage.model').waitFor();
+    await page.waitForFunction(() => document.querySelector('.hub-stage .reference-stage')?.dataset.ready, null, {timeout:20000});
+    assert.equal(await main.locator('.hub-journey, .focused-phases, .addon-card, .hub-tune').count(), 0);
+    assert.equal(await page.locator('.phase-compact, nav.rail:not([hidden])').count(), 0, '單案頁沒有前段進度條與側欄');
+    assert.deepEqual(await main.locator('.primary').allTextContents(), ['解鎖完整設計']);
+    await firstScreen('解鎖完整設計');
+    assert.equal(new URL(await link('解鎖完整設計').evaluate(node => node.href)).hash.split('?')[0], '#unlock');
+    assert.equal(new URL(await link('回我的空間').evaluate(node => node.href)).hash, '#homes');
+    assert.deepEqual(await main.locator('.hub-links > a').allTextContents(), ['家具與材質', '毛胚到完成', '整戶']);
+    await main.locator('.hub-more summary').click();
+    const targets = await main.locator('.hub-more-list a').evaluateAll(nodes => nodes.map(node => node.textContent + ' ' + new URL(node.href).hash.slice(1).split('?')[0]));
+    assert.deepEqual(targets, ['法規細評・解鎖後 unlock', '風水評估・解鎖後 unlock', '生活測驗・解鎖後 unlock']);
+    await main.locator('.hub-more summary').click();
     if (!mobile) assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 2), '桌機「這個家」須完全一屏看完');
   });
 
@@ -1284,9 +1282,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('09 這個家（已解鎖）', async () => {
     await link('回這個家').click();
     await title('你家・客廳');
-    assert.equal(await main.locator('.addon-card .new-dot').count(), 3);
+    // Unlocked: the paid reviews are open from this home, and the one main action is 繼續編輯.
+    assert.deepEqual(await main.locator('.hub-links > a').allTextContents(), ['家具與材質', '毛胚到完成', '整戶', '法規細評', '風水評估', '生活測驗']);
+    assert.equal(await main.locator('.hub-more').count(), 0);
     assert.equal(await link(/^解鎖施工圖/).count(), 0);
-    await link(/^繼續編輯/).waitFor();
+    assert.deepEqual(await main.locator('.primary').allTextContents(), ['繼續編輯']);
     await firstScreen('繼續編輯');
   });
 
@@ -2978,7 +2978,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const homes = async () => {
       await tab.goto(base + '#homes');
       await tab.reload();
-      await home.getByRole('heading', {level:1, name:'歡迎回家'}).waitFor();
+      await home.getByRole('heading', {level:1, name:'我的家'}).waitFor();
       await settled(tab);
     };
     await tab.goto(base);
@@ -3040,7 +3040,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const listed = async () => {
       await second.goto(base + '#homes');
       await second.reload();
-      await secondMain.getByRole('heading', {level:1, name:'歡迎回家'}).waitFor();
+      await secondMain.getByRole('heading', {level:1, name:'我的家'}).waitFor();
       await settled(second);
       return secondMain.locator('.recent-homes a[href*="project=' + stale + '"]').count();
     };
@@ -3263,9 +3263,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await spec('範例成品');
     // The homes dashboard. On desktop its sidebar is ink: the section heading is light, not ink on ink.
     await page.goto(base + '#homes');
-    await title('歡迎回家');
+    await title('我的家');
     await spec('我的家');
-    if (!mobile) assert.equal(await page.locator('.dash-aside-sec').first().evaluate(node => getComputedStyle(node).color), 'rgba(255, 255, 255, 0.55)', '側欄「空間」標題是淺色');
+    if (!mobile) assert.equal(await page.locator('a.dash-nav-item:not([aria-current])').first().evaluate(node => getComputedStyle(node).color), 'rgba(255, 255, 255, 0.8)', '墨色側欄上的項目是淺色');
   });
 
   await step('範例讀圖更換附件保留原房間手改', async () => {
@@ -3833,10 +3833,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await settled(keeper);
     assert.equal((await stored(keeper, idKept)).activeAt, sixDays, 'looking at the list is not opening a home');
     // Starting a new home from the list does not open the one shown before.
-    await keeper.locator('main a.dash-new-btn').click();
-    await keeper.locator('#entry-title').waitFor();
+    await keeper.locator('main button.dash-new-btn').click();
+    await keeper.locator('main').getByRole('button', {name:'建立，填尺寸', exact:true}).click();
+    await keeper.locator('main').getByRole('heading', {level:1, name:/有多大？$/}).waitFor();
     await settled(keeper);
-    assert.equal((await stored(keeper, idKept)).activeAt, sixDays, '「＋ 新的家」 must not renew the previous home');
+    assert.equal((await stored(keeper, idKept)).activeAt, sixDays, '「＋ 建立新空間」 must not renew the previous home');
     await keeper.goto(base + '#homes');
     await settled(keeper);
     await keeper.locator('main a[href*="project=' + idKept + '"]').first().click();
@@ -4577,28 +4578,82 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base + '#materials?project=' + home);
     await title('單椅的規格示例', 15000);
     await link('換好了，更新報價').waitFor();
-    // 「我的家」: the home's card and the page's 家具與材質 lead to this home, not to the example.
+    // 「我的家」: the home's card leads back into this home, where it was left (not to an example).
     await page.goto(base + '#homes');
     const card = main.locator('.home-project').filter({has:page.locator('a[href*="project=' + home + '"]')}).first();
-    assert.equal(new URL(await card.getByRole('link', {name:'家具與材質', exact:true}).evaluate(node => node.href)).hash, '#materials?project=' + home);
-    assert.equal(new URL(await card.getByRole('link', {name:'這個家', exact:true}).evaluate(node => node.href)).hash, '#project?project=' + home);
-    const dash = await main.locator('a.dash-nav-item').filter({hasText:'家具與材質'}).first().evaluate(node => node.href);
-    assert.equal(new URL(dash).hash, '#materials?project=' + home, '「我的家」的家具與材質連到剛開過的自己的家');
-    await card.getByRole('link', {name:'家具與材質', exact:true}).click();
-    await title('單椅的規格示例', 15000);
-    assert.equal(projectOf(page), home);
-    // A newer home exists, but the one opened last is the older one: 「我的家」 names it, also after a reload.
+    assert.equal(await card.locator('.pill').textContent(), '已解鎖');
+    await card.locator('a.home-project-link').click();
+    await page.waitForFunction(id => !location.hash.startsWith('#homes') && location.hash.includes('project=' + id), home);
+    // A newer home exists, but the one opened last is listed first, also after a reload.
     await say('臥室要好睡');
     const newer = projectOf(page);
     assert.notEqual(newer, home);
     await page.goto(base + '#project?project=' + home);
     await page.waitForFunction(() => document.body.dataset.page === 'project');
+    await settled(page);
     await page.goto(base + '#homes');
-    const dashLink = async () => new URL(await main.locator('a.dash-nav-item').filter({hasText:'家具與材質'}).first().evaluate(node => node.href)).hash;
-    assert.equal(await dashLink(), '#materials?project=' + home, '最後開的是舊的家');
+    const firstCard = async () => new URLSearchParams((await main.locator('.recent-homes a.home-project-link').first().getAttribute('href')).split('?')[1]).get('project');
+    assert.equal(await firstCard(), home, '最後開的家排第一');
     await page.reload();
-    await main.locator('a.dash-nav-item').first().waitFor();
-    assert.equal(await dashLink(), '#materials?project=' + home, '重新整理後「我的家」仍指向最後開的家，不是最新建的家');
+    await main.locator('.recent-homes a.home-project-link').first().waitFor();
+    assert.equal(await firstCard(), home, '重新整理後仍是最後開的家排第一，不是最新建的家');
+  });
+
+  await step('WP4 我的空間：建立具名新空間、點卡回原處、收藏可加可取消且重開還在', async () => {
+    await page.goto(base + '#homes');
+    await title('我的家');
+    const before = await main.locator('.recent-homes .home-project').count();
+    await button('＋ 建立新空間').click();
+    await main.getByRole('group', {name:'什麼空間'}).getByRole('button', {name:'書房', exact:true}).click();
+    await main.getByLabel('空間名稱').fill('小孩書房');
+    // A paid home is offered first (one more room in it); here a new home is chosen.
+    const into = main.getByLabel('放在哪個家');
+    const paidHome = await into.count() ? await into.locator('option').first().getAttribute('value') : null;
+    if (paidHome) await into.selectOption({label:'另開一個新的家'});
+    await button('建立，填尺寸').click();
+    await title(/有多大？$/);
+    const id = projectOf(page);
+    assert.equal((await stored(page, id)).name, '小孩書房');
+    if (paidHome) {
+      // The same form puts a room into the paid home: same project, one more named space, the old rooms kept.
+      const roomsBefore = (await stored(page, paidHome)).draft.spaces.map(space => space.name);
+      await page.goto(base + '#homes');
+      await button('＋ 建立新空間').click();
+      await main.getByRole('group', {name:'什麼空間'}).getByRole('button', {name:'臥室', exact:true}).click();
+      await main.getByLabel('空間名稱').fill('客房');
+      await button('建立，填尺寸').click();
+      await title(/有多大？$/);
+      assert.equal(projectOf(page), paidHome);
+      assert.deepEqual((await stored(page, paidHome)).draft.spaces.map(space => space.name), [...roomsBefore, '客房']);
+    }
+    await page.goto(base + '#homes');
+    await title('我的家');
+    assert.equal(await main.locator('.recent-homes .home-project').count(), before + 1);
+    const newest = main.locator('.recent-homes .home-project').filter({has:page.locator('a[href*="project=' + id + '"]')});
+    assert.equal(await newest.locator('a.home-project-link').textContent(), '小孩書房');
+    assert.equal(await newest.locator('.pill').textContent(), '進行中');
+    await newest.locator('a.home-project-link').click();
+    await title(/有多大？$/);
+    assert.equal(projectOf(page), id, '點卡回到同一個空間');
+    // 收藏 is written on this device: it survives a reload and can be taken out again.
+    await page.evaluate(() => localStorage.removeItem('interior-design.favorites.v1'));
+    await page.goto(base + '#materials?project=oak');
+    await title('單椅的規格示例', 15000);
+    const heart = main.locator('.favorite-toggle');
+    assert.equal(await heart.getAttribute('aria-pressed'), 'false');
+    await heart.click();
+    assert.equal(await heart.getAttribute('aria-pressed'), 'true');
+    await page.reload();
+    await title('單椅的規格示例', 15000);
+    assert.equal(await main.locator('.favorite-toggle').getAttribute('aria-pressed'), 'true', '重開還在');
+    assert.ok(!(await stored(page, 'oak')), '收藏範例不會變成自己的草稿');
+    await page.goto(base + '#homes?section=favorites');
+    const favorite = main.locator('#dash-favorites .favorite-card');
+    assert.equal(await favorite.count(), 1);
+    assert.match(await favorite.innerText(), /椅/);
+    await favorite.getByRole('button', {name:/^取消收藏/}).click();
+    await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('interior-design.favorites.v1'))), []);
   });
 
   await step('S5 說一句：放得下的房間，沙發真的往窗邊移 50 公分', async () => {

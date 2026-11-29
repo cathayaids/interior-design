@@ -257,8 +257,6 @@ const projects = new Map([
 let projectId = 'oak';
 let draft = projects.get(projectId).draft;
 let projectCount = 0;
-let dashSearch = '';
-const favoriteFurniture = new Map();
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices'];
@@ -396,7 +394,7 @@ const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep
  */
 const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView',
   'libItem', 'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
-  'planReturn', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'ownStart', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
+  'planReturn', 'hubView', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'ownStart', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
 const VIEW_SESSION = 'interior-design.view.v3:';
 const VIEW_DEFAULT = 'interior-design.view.v2:';     // written by an earlier version: only a default for a first visit
 const CHANGED_KEY = 'interior-design.changed.v3';
@@ -1807,7 +1805,7 @@ function cadFrame(sheet, {blurred = false, sharpen = false, stamp = '先畫好�
       el('span', {}, '版本', el('br'), el('strong', {}, '第 ' + draft.layoutVersion + ' 版'))));
 }
 
-// ===== MY HOMES DASHBOARD (ND_Dash) =====
+// ===== MY HOMES (WP4): 我的空間 and 收藏. The built-in examples live in 逛範例, not here. =====
 const resumePage = project => project.draft.pendingSource ? 'scanning' : project.page;
 const projectProgress = {
   entry:'新建', idea:'想像', sketching:'草案中', impression:'風格草案', 'layout-preview':'平面草案', refine:'收斂風格', space:'待補', camera:'進行中', scanning:'解析中', read:'待補', conditions:'待補', brief:'進行中', style:'進行中',
@@ -1823,121 +1821,231 @@ function deviceNote() {
     '還沒登入：你做的家存在這台裝置 ' + KEEP_MS / 86400000 + ' 天。' + (count > 1 ? '最快到期的還剩 ' : '還剩 ') + daysLeft + ' 天。');
 }
 
-function homesPage() {
-  const entries = [...projects].filter(([, p]) => !p.isExample);
-  const cardThumbs = {
-    oak: './imagery/living-4.webp',
-    family: './imagery/iso-living.jpg',
-    floorplan: './imagery/top-living.jpg',
-    upload: './imagery/hq-living-bare.jpg',
+/* 收藏 belongs to this device, not to a design: kept in localStorage, so a favourite never makes a design operation and
+ * a favourite taken from an example never turns the example into a draft of the user's. */
+const FAVORITES_KEY = 'interior-design.favorites.v1';
+function favoriteList() {
+  const list = readJson(localStorage, FAVORITES_KEY);
+  return Array.isArray(list) ? list.filter(item => item && typeof item.id === 'string' && typeof item.name === 'string') : [];
+}
+const isFavorite = id => favoriteList().some(item => item.id === id);
+/** Adds the item, or takes it out when it is there already. Resolves to the new state (true: in 收藏), null when it could not be stored. */
+function toggleFavorite(item) {
+  const list = favoriteList();
+  const at = list.findIndex(entry => entry.id === item.id);
+  if (at >= 0) list.splice(at, 1);
+  else list.unshift({...item, at:Date.now()});
+  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(list.slice(0, 200))); } catch { return null; }
+  return at < 0;
+}
+/** The heart on a furniture card: pressed when the piece is in 收藏; a second press takes it out. */
+function favoriteButton(item) {
+  const status = el('small', {class:'favorite-status', role:'status'});
+  const paint = (on, said = '') => {
+    toggle.setAttribute('aria-pressed', String(on));
+    toggle.setAttribute('aria-label', (on ? '取消收藏' : '收藏') + item.name);
+    label.textContent = on ? '已收藏' : '收藏';
+    status.replaceChildren(...(said ? [said, on ? el('a', {href:'#homes?section=favorites', class:'text-link'}, '看收藏') : ''] : []));
   };
-  // 家具與材質 on this page means the user's own home when they have one (the one opened last), else the example.
-  const remembered = [lastOpenedId, ...lastHomeRemembered()].find(id => id && projects.get(id)?.isNew);
-  const ownHome = remembered ?? [...projects].filter(([, project]) => project.isNew).at(-1)?.[0] ?? 'oak';
+  const label = el('span', {});
+  const toggle = el('button', {type:'button', class:'pill-btn favorite-toggle', onclick:() => {
+    const on = toggleFavorite(item);
+    if (on === null) { status.textContent = '這台裝置存不進收藏，請清出儲存空間後再試。'; return; }
+    paint(on, on ? '已加入收藏。' : '已從收藏拿掉。');
+  }}, IC.heart(), label);
+  paint(isFavorite(item.id));
+  return el('div', {class:'favorite-wrap'}, toggle, status);
+}
+
+/* A small picture of the home's own 3D, taken from the scene the user looked at last (result or this home's page).
+ * It is a view of the design, not part of it: kept beside the drafts in localStorage. */
+const THUMB_PREFIX = 'interior-design.thumb.v1:';
+const homeThumb = id => { try { return localStorage.getItem(THUMB_PREFIX + id); } catch { return null; } };
+function keepHomeThumb(id, container, api) {
+  if (!projects.get(id)?.isNew || !api?.zoomBy) return;
+  const canvas = container.querySelector('canvas');
+  if (!canvas) return;
+  // The scene draws only when asked: ask for one frame (zoom out and back) and read the canvas right after it, in the same frame.
+  const {atMax} = api.zoomBy(0);
+  api.zoomBy(atMax ? -1 : 1);
+  api.zoomBy(atMax ? 1 : -1);
+  requestAnimationFrame(() => {
+    if (!canvas.isConnected || !canvas.width || !canvas.height) return;
+    // The card is 3:2: take the middle of the scene in that shape (a phone's tall scene would leave the room tiny).
+    const out = document.createElement('canvas');
+    out.width = 360;
+    out.height = 240;
+    const crop = canvas.width / canvas.height > 1.5
+      ? {w:canvas.height * 1.5, h:canvas.height} : {w:canvas.width, h:canvas.width / 1.5};
+    const paint = out.getContext('2d');
+    paint.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--stage').trim();
+    paint.fillRect(0, 0, out.width, out.height);
+    try {
+      paint.drawImage(canvas, (canvas.width - crop.w) / 2, (canvas.height - crop.h) / 2, crop.w, crop.h, 0, 0, out.width, out.height);
+      localStorage.setItem(THUMB_PREFIX + id, out.toDataURL('image/jpeg', 0.72));
+    } catch { /* a picture only: the card keeps its style photo */ }
+  });
+}
+/** Watch a 3D stage and keep its picture once it is drawn. */
+function thumbWhenReady(id, container, api = () => scene) {
+  const take = () => {
+    if (!container.dataset.ready || !container.isConnected) return false;
+    keepHomeThumb(id, container, api());
+    return true;
+  };
+  const watch = new MutationObserver(() => { if (take()) watch.disconnect(); });
+  watch.observe(container, {attributes:true, attributeFilter:['data-ready']});
+}
+
+/** One status per home, said in words. */
+const homeStatus = state => state.sent ? '已送出' : state.unlocked ? '已解鎖' : '進行中';
+const homeFilters = ['全部', '進行中', '已解鎖', '已送出'];
+let homeFilter = '全部';
+let newSpaceOpen = false;
+function editedAgo(at, now = Date.now()) {
+  if (!at) return '';
+  const minutes = Math.floor((now - at) / 60000);
+  if (minutes < 1) return '剛剛';
+  if (minutes < 60) return minutes + ' 分鐘前';
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + ' 小時前';
+  const days = Math.floor(hours / 24);
+  if (days < 7) return days + ' 天前';
+  const date = new Date(at);
+  return (date.getMonth() + 1) + ' 月 ' + date.getDate() + ' 日';
+}
+const ownHomes = () => [...projects].filter(([, project]) => project.isNew && !project.isExample)
+  .sort(([, a], [, b]) => (b.activeAt ?? 0) - (a.activeAt ?? 0));
+
+/** ＋建立新空間: a named space straight away. A paid home can take it as one more room; otherwise it is a new home. */
+function newSpaceForm(close) {
+  const paidHomes = ownHomes().filter(([, project]) => project.draft.unlocked && project.draft.spaces);
+  const kinds = ['客廳', '臥室', '書房', '餐廳', '廚房', '衛浴'];
+  let kind = '客廳';
+  const name = el('input', {type:'text', maxlength:20, value:'', placeholder:'客廳', 'aria-label':'空間名稱'});
+  const kindButtons = kinds.map(item => el('button', {type:'button', class:'seg-btn', 'aria-pressed':String(item === kind), onclick:event => {
+    kind = item;
+    name.placeholder = item;
+    for (const node of kindButtons) node.setAttribute('aria-pressed', String(node === event.currentTarget));
+  }}, item));
+  const target = paidHomes.length > 0 && el('select', {'aria-label':'放在哪個家'},
+    paidHomes.map(([id, project]) => el('option', {value:id}, '加到「' + project.name + '」（已解鎖）')),
+    el('option', {value:''}, '另開一個新的家'));
+  const create = event => {
+    event.preventDefault();
+    const label = name.value.trim() || kind;
+    // The kind decides the room's geometry; the name is the homeowner's own (「小孩房」 stays a bedroom).
+    const space = Object.assign(namedSpace(kind), {name:label});
+    const into = target?.value;
+    newSpaceOpen = false;
+    if (into && projects.has(into)) {
+      const state = projects.get(into).draft;
+      state.spaces = [...state.spaces.filter(item => item.name), space];
+      state.activeSpace = state.spaces.length - 1;
+      go('space', into);
+      return;
+    }
+    const id = createProject('space');
+    const project = projects.get(id);
+    Object.assign(project.draft, {idea:'', spaces:[space], activeSpace:0, sceneMode:'orbit', daylight:'noon', lightsOn:false});
+    project.name = label;
+    go('space', id);
+  };
+  return el('form', {class:'dash-panel new-space-panel', 'aria-labelledby':'new-space-title', onsubmit:create},
+    el('h2', {id:'new-space-title'}, '建立新空間'),
+    el('div', {class:'segmented', role:'group', 'aria-label':'什麼空間'}, kindButtons),
+    el('label', {class:'new-space-name'}, el('span', {}, '名稱'), name),
+    target && el('label', {class:'new-space-name'}, el('span', {}, '放在'), target),
+    el('small', {class:'muted'}, '下一步填大概的長寬（不知道就用常見值），接著就能看到它的 3D。'),
+    actions(button('取消', close, null, 'button secondary'), el('button', {type:'submit', class:'button primary'}, '建立，填尺寸')));
+}
+
+function homesPage() {
+  const section = new URLSearchParams(location.hash.split('?')[1] ?? '').get('section');
+  const tab = section === 'favorites' ? 'favorites' : section === 'help' ? 'help' : 'spaces';
+  const own = ownHomes();
+  const nav = (icon, label, target, current) => el('a', {href:target, class:'dash-nav-item', ...(current ? {'aria-current':'page'} : {})}, icon, label);
+  const aside = el('aside', {class:'dash-aside', 'aria-label':'我的家選單'},
+    el('a', {href:'#entry', class:'dash-brand'}, brandMark(30), '空間設計'),
+    nav(IC.home(), '我的空間', '#homes', tab === 'spaces'),
+    nav(IC.heart(), '收藏', '#homes?section=favorites', tab === 'favorites'),
+    nav(IC.cube(), '逛範例', '#browse', false),
+    nav(IC.help(), '說明', '#homes?section=help', tab === 'help'));
+  const tabs = el('nav', {class:'home-tabs', 'aria-label':'我的家分頁'},
+    el('a', {href:'#homes', class:'home-tab', ...(tab === 'spaces' ? {'aria-current':'page'} : {})}, '我的空間', el('small', {}, String(own.length))),
+    el('a', {href:'#homes?section=favorites', class:'home-tab', ...(tab === 'favorites' ? {'aria-current':'page'} : {})}, '收藏', el('small', {}, String(favoriteList().length))));
+  const openForm = () => { newSpaceOpen = true; render(false); screen.querySelector('.new-space-panel input')?.focus({preventScroll:true}); };
+  const closeForm = () => { newSpaceOpen = false; render(false); screen.querySelector('.dash-new-btn')?.focus({preventScroll:true}); };
+  const newButton = tab === 'spaces' && !newSpaceOpen && el('button', {type:'button', class:'dash-new-btn', onclick:openForm}, '＋ 建立新空間');
+
   const projectCard = ([id, project]) => {
     const state = project.draft;
-    const page = resumePage(project);
-    const stage = projectProgress[page] ?? '進行中';
-    const thumb = cardThumbs[id] ?? projectPhoto(stages.length - 1, state);
-    const status = stage === '團隊對接' && state.sent ? '示意已送件' : stage;
-    const sub = id === 'oak' ? '靜謐橡木・示意價 ' + price(sumCosts(roomCostItems(0, state.changes, state)))
-      : id === 'family' ? '三房兩廳・整戶估價'
-      : id === 'floorplan' ? '待補 2 項'
-      : state.pendingSource?.files[0] ?? state.source?.files[0] ?? activeRoomName(state);
-    return el('article', {class:'home-project'},
-      el('div', {class:'home-project-visual'}, el('img', {src:thumb, alt:project.name + '預覽'})),
+    const status = homeStatus(state);
+    const thumb = homeThumb(id);
+    const rooms = state.spaces?.filter(space => space?.name).length ?? 0;
+    return el('article', {class:'home-project', 'data-status':status},
+      el('div', {class:'home-project-visual'},
+        el('img', {src:thumb ?? projectPhoto(stages.length - 1, state), alt:project.name + (thumb ? '的 3D' : '的風格參考照'), ...(thumb ? {} : {'data-reference':''})}),
+        !thumb && el('span', {class:'home-project-tag'}, '還沒看過 3D')),
       el('div', {class:'home-project-info'},
         el('div', {class:'home-project-meta'},
-          el('a', {href:href(page, id), class:'home-project-link'}, project.name),
-          el('small', {}, sub),
-          project.isNew && state.spaces?.some(space => space?.name) && el('span', {class:'home-project-pages'},
-            el('a', {href:href('project', id), class:'text-link'}, '這個家'),
-            el('a', {href:href('materials', id), class:'text-link'}, '家具與材質'))),
-        pill(status, 'linen')));
+          el('a', {href:href(resumePage(project), id), class:'home-project-link'}, project.name),
+          el('small', {}, looks[state.style] ?? looks[0], rooms > 1 ? '・' + rooms + ' 個空間' : ''),
+          project.activeAt && el('small', {class:'home-project-time'}, '上次編輯 ' + editedAgo(project.activeAt))),
+        pill(status, state.unlocked ? 'red' : 'linen')));
   };
-  const recent = el('div', {class:'recent-homes'});
-  const filterProjects = () => {
-    const query = dashSearch.trim().toLowerCase();
-    const visible = entries.filter(([, project]) =>
-      project.name.toLowerCase().includes(query) || activeRoomName(project.draft).toLowerCase().includes(query));
-    recent.replaceChildren(...(visible.length ? visible.map(projectCard)
-      : [el('p', {class:'muted'}, '找不到符合「' + dashSearch + '」的專案。')]));
-  };
-  filterProjects();
-  const quickCard = (icon, title, sub, target, isUpload = false) => {
-    if (isUpload) {
-      return el('label', {class:'dash-quick-card'},
-        el('input', {type:'file', accept:uploadTypes, style:'position:absolute;inset:0;opacity:0;cursor:pointer', onchange:event => {
-          const file = event.target.files[0];
-          if (file) stageSource(/\.(?:usdz|ply|obj|e57|las|glb)$/i.test(file.name) ? 'LiDAR 掃描檔' : '平面圖', file, true);
-        }}),
-        el('span', {class:'dash-quick-icon', style:'background:rgba(31,29,26,.14)'}, icon),
-        el('b', {}, title), el('span', {}, sub));
-    }
-    return el('a', {href:target, class:'dash-quick-card'},
-      el('span', {class:'dash-quick-icon'}, icon),
-      el('b', {}, title), el('span', {}, sub));
-  };
+
+  let body;
+  if (tab === 'favorites') {
+    const list = favoriteList();
+    const lastOwn = [lastOpenedId, ...lastHomeRemembered()].find(id => id && projects.get(id)?.isNew) ?? own[0]?.[0];
+    body = el('section', {id:'dash-favorites', class:'stack home-section', tabindex:'-1', 'aria-label':'收藏'},
+      list.length
+        ? el('div', {class:'recent-homes favorite-grid'}, list.map(item => el('article', {class:'home-project favorite-card'},
+            el('div', {class:'home-project-visual'}, item.picture ? el('img', {src:item.picture, alt:item.name}) : el('span', {class:'no-product-picture'}, '示意款')),
+            el('div', {class:'home-project-info'},
+              el('div', {class:'home-project-meta'},
+                el('b', {}, item.name),
+                item.detail && el('small', {}, item.detail),
+                item.project && projects.has(item.project) && el('a', {href:href('materials', item.project), class:'text-link'}, '在「' + projects.get(item.project).name + '」')),
+              el('button', {type:'button', class:'pill-btn favorite-toggle', 'aria-pressed':'true', 'aria-label':'取消收藏' + item.name, onclick:() => {
+                toggleFavorite(item);
+                render(false);
+                screen.querySelector('#dash-favorites')?.focus({preventScroll:true});
+              }}, IC.heart(), el('span', {}, '取消'))))))
+        : el('div', {class:'dash-panel home-empty'},
+            el('h2', {}, '還沒有收藏'),
+            el('p', {class:'muted'}, '在空間的「家具與材質」，按家具卡片上的「收藏」就會出現在這裡。'),
+            lastOwn ? el('a', {href:href('materials', lastOwn), class:'button secondary'}, '去「' + projects.get(lastOwn).name + '」挑家具')
+              : el('a', {href:'#browse', class:'button secondary'}, '逛範例')));
+  } else if (tab === 'help') {
+    body = el('section', {id:'dash-help', class:'dash-panel home-section', tabindex:'-1'},
+      el('h2', {}, '說明'),
+      el('p', {class:'muted'}, '試玩使用固定格局、參考圖及示意價格。空間照片會送到 AI 讀圖服務判讀；自備家具的照片只記錄名稱，不會上傳。模擬送件不會聯絡團隊。試玩版尚未開放客服。'),
+      el('p', {class:'muted'}, '還沒登入時，你做的空間存在這台裝置，最後一次使用後保留 ' + KEEP_MS / 86400000 + ' 天；收藏也只存在這台裝置。'));
+  } else {
+    const counts = Object.fromEntries(homeFilters.map(name => [name, name === '全部' ? own.length : own.filter(([, project]) => homeStatus(project.draft) === name).length]));
+    if (!counts[homeFilter]) homeFilter = '全部';
+    const shown = homeFilter === '全部' ? own : own.filter(([, project]) => homeStatus(project.draft) === homeFilter);
+    body = el('section', {class:'stack home-section', 'aria-label':'我的空間'},
+      newSpaceOpen && newSpaceForm(closeForm),
+      deviceNote(),
+      own.length > 0 && el('div', {class:'segmented home-filters', role:'group', 'aria-label':'依狀態篩選'},
+        homeFilters.filter(name => name === '全部' || counts[name]).map(name =>
+          button(name + ' ' + counts[name], refresh(() => { homeFilter = name; }), homeFilter === name, 'seg-btn'))),
+      own.length > 0
+        ? el('div', {class:'recent-homes'}, shown.map(projectCard))
+        : !newSpaceOpen && el('div', {class:'dash-panel home-empty'},
+            el('h2', {}, '還沒有自己的空間'),
+            el('p', {class:'muted'}, '按「＋ 建立新空間」取個名字、填大概尺寸，就能看到它的 3D。想先看看別人的家，到「逛範例」。'),
+            el('a', {href:'#browse', class:'text-link'}, '逛範例')));
+  }
   return el('div', {class:'dash-shell'},
-    el('aside', {class:'dash-aside', 'aria-label':'我的家選單'},
-      el('a', {href:'#entry', class:'dash-brand'}, brandMark(30), '空間設計'),
-      el('a', {href:'#homes', class:'dash-nav-item', 'aria-current':'page'}, IC.home(), '總覽'),
-      el('a', {href:href('project', 'oak'), class:'dash-nav-item'}, IC.grid(), '我的家'),
-      el('a', {href:'#browse', class:'dash-nav-item'}, IC.cube(), '風格範本'),
-      el('a', {href:href('materials', ownHome), class:'dash-nav-item'}, IC.heart(), '家具與材質'),
-      el('a', {href:href('whole', 'oak'), class:'dash-nav-item'}, IC.list(), '報價與清單'),
-      el('a', {href:href('drawings', 'oak'), class:'dash-nav-item'}, IC.folder(), '施工圖'),
-      el('a', {href:href('notices', 'oak'), class:'dash-nav-item'}, IC.bell(), '通知'),
-      el('span', {class:'dash-aside-sec'}, '空間'),
-      el('a', {href:href('project', 'oak'), class:'dash-nav-item'}, IC.folder(), '新家・三房兩廳'),
-      el('a', {href:href(resumePage(projects.get('upload')), 'upload'), class:'dash-nav-item'}, IC.folder(), '爸媽家・客廳'),
-      el('span', {style:'flex:1'}),
-      el('a', {href:'#homes?section=favorites', class:'dash-nav-item'}, IC.heart(), '收藏'),
-      el('a', {href:'#homes?section=help', class:'dash-nav-item'}, IC.help(), '說明與客服'),
-      el('a', {href:'#tool', class:'dash-nav-item'}, IC.help(), '免費小工具')),
+    aside,
     el('div', {class:'dash-main'},
-      el('div', {class:'dash-topbar'},
-        el('h1', {}, '歡迎回家'),
-        el('input', {type:'text', class:'dash-search', 'aria-label':'搜尋專案或房間', placeholder:'搜尋專案或房間',
-          value:dashSearch, oninput:event => { dashSearch = event.target.value; filterProjects(); }}),
-        el('a', {href:'#entry', class:'dash-new-btn'}, '＋ 新的家')),
-      el('section', {class:'stack'},
-        el('b', {style:'font-size:14px'}, '從哪裡開始'),
-        el('div', {class:'dash-quick-grid'},
-          quickCard(IC.upload(), '上傳平面圖', '以範例體驗空間條件', '#entry', true),
-          quickCard(IC.camera(), '現場拍照', '跟著引導拍幾張', href('camera', 'oak')),
-          quickCard(IC.chat(), '說一句話', '描述你想要的家', href('brief', 'oak')),
-          quickCard(IC.cube(), '逛風格範本', '先看感覺挑方向', '#browse'),
-          quickCard(IC.heart(), '家具與材質', '每一件都有尺寸', href('materials', ownHome)))),
-      el('section', {class:'stack'},
-        el('b', {style:'font-size:14px'}, '最近的家'),
-        deviceNote(),
-        recent),
-      el('div', {class:'dash-bottom'},
-        el('section', {class:'dash-panel'},
-          el('div', {class:'dash-panel-head'},
-            el('div', {}, el('b', {style:'display:block;font-size:14px'}, '同一個家，三種看法'), el('small', {}, '風格照看材質，等角和平面對照配置')),
-            el('a', {href:href('project', 'oak'), class:'text-link', style:'font-size:13px'}, '打開這個家')),
-          el('div', {class:'dash-views'},
-            ...[['實景', cardThumbs.oak], ['等角', cardThumbs.family], ['平面', cardThumbs.floorplan]].map(([view, src]) =>
-              el('a', {href:href('project', 'oak') + '&view=' + encodeURIComponent(view), class:'dash-view-tile'},
-                el('div', {class:'dash-view-visual'}, el('img', {src, alt:''})), el('span', {}, view))))),
-        el('section', {class:'dash-panel'},
-          el('div', {class:'dash-panel-head'},
-            el('div', {}, el('b', {style:'display:block;font-size:14px'}, '你家用到的家具'), el('small', {}, '示意型錄，點了就能換')),
-            el('a', {href:href('materials', ownHome), class:'text-link', style:'font-size:13px'}, '看全部')),
-          el('div', {class:'dash-furn'},
-            [['模組沙發', '48% 92%'], ['黑鐵長茶几', '72% 86%'], ['紅絨休閒椅', '78% 66%'], ['橡木懸浮櫃', '10% 62%']].map(([name, pos]) =>
-              el('a', {href:href('materials', ownHome), class:'dash-furn-card'},
-                el('span', {class:'thumb'}, el('img', {src:'./imagery/living-4.webp', alt:'', style:'transform-origin:' + pos})),
-                el('b', {}, name), el('small', {}, 'NT$ 示意')))))),
-      el('section', {id:'dash-favorites', class:'dash-panel', tabindex:'-1'},
-        el('h2', {}, '我收藏的家具'),
-        favoriteFurniture.size ? el('ul', {class:'rows'}, [...favoriteFurniture.values()].map(name => el('li', {}, name)))
-          : el('p', {class:'muted'}, '還沒有收藏。可從「家具與材質」把喜歡的款式加入試玩收藏。')),
-      el('section', {id:'dash-help', class:'dash-panel', tabindex:'-1'},
-        el('h2', {}, '說明與客服'),
-        el('p', {class:'muted'}, '試玩使用固定格局、參考圖及示意價格。選檔只記錄名稱，模擬送件不會聯絡團隊。試玩版尚未開放客服。'))));
+      el('div', {class:'dash-topbar'}, el('h1', {}, '我的家'), newButton),
+      tab !== 'help' && tabs,
+      body));
 }
 
 // ===== SCANNING PAGE (N15_Reading) =====
@@ -4109,64 +4217,43 @@ function ownPage() {
     }));
 }
 
-// ===== HOME HUB (NW_Work / NW2_Unlocked / NM06_Work) =====
+// ===== ONE HOME (WP5): opening a home is looking at its own 3D, with one main action =====
 function projectPage() {
   const locked = !draft.unlocked;
   const space = activeSpace();
   const planOnly = space?.room === null;
-  const addon = (name, note, page, mobileIcon, paid = false) => {
-    const gated = paid && locked;
-    return el('a', {href:href(gated ? 'unlock' : page), class:'addon-card' + (gated ? ' locked' : '')},
-      el('span', {class:'mobile-ic', 'aria-hidden':'true'}, mobileIcon),
-      el('div', {class:'addon-card-main'},
-        el('span', {class:'addon-card-top'},
-          el('strong', {}, name),
-          gated
-            ? [el('span', {class:'card-ic', 'aria-hidden':'true'}, IC.lock(14)), el('span', {class:'addon-sr-badge'}, '解鎖後')]
-            : paid
-              ? el('span', {class:'new-dot'}, '新開啟')
-              : el('span', {class:'card-arrow', 'aria-hidden':'true'}, IC.arrow())),
-        el('small', {}, gated ? '解鎖後・' + note : note)));
-  };
-  return el('div', {class:'hub' + (draft.spaces ? ' scoped-hub' : '')},
-    draft.spaces && focusedHeader(2),
-    el('div', {class:'hub-journey'},
-      phaseNav('project', false),
-      el('span', {class:'hub-next-hint'},
-        '下一步：', el('strong', {}, locked ? '選擇方案，開啟編輯與施工圖' : '點右下「繼續編輯」調整家具，或看施工圖交給團隊'))),
-    el('div', {class:'hub-stage'},
-      planOnly ? projectReviewPlan({}) : preview({
-        hubTitle:true,
-        extraOverlay: el('p', {class:'hub-price'},
-          el('small', {}, '初步報價・示意金額'),
-          el('strong', {class:'price'}, estimate())),
-      }),
-      el('div', {class:'hub-title'},
+  const status = homeStatus(draft);
+  if (!previewViews.includes(draft.hubView)) draft.hubView = '等角';
+  const stage = planOnly ? projectReviewPlan({}) : preview({hubTitle:true, viewKey:'hubView'});
+  const model = stage.querySelector?.('.reference-stage.model');
+  if (model && projects.get(projectId)?.isNew) thumbWhenReady(projectId, model);
+  const primary = locked
+    ? link('解鎖完整設計', 'unlock', 'button primary hub-primary')
+    : link(draft.spaces || draft.room === 0 ? '繼續編輯' : '繼續編輯客廳', 'edit', 'button primary hub-primary');
+  // The paid reviews: open once the home is unlocked; before that they wait under 更多 and lead to the plans.
+  const reviews = [['法規細評', 'compliance'], ['風水評估', 'feng'], ['生活測驗', 'quiz']];
+  const area = (space ? floorAreaPing(spaceSize(space)) : roomArea()) + ' 坪';
+  return el('div', {class:'hub hub-home'},
+    el('header', {class:'hub-head'},
+      el('a', {href:'#homes', class:'hub-back', 'aria-label':'回我的空間'}, '‹', el('span', {}, '我的空間')),
+      el('div', {class:'hub-head-title'},
         el('h1', {}, '你家・' + activeRoomName()),
-        !planOnly && draft.view === '實景'
-          ? el('span', {class:'hub-style-label'}, '風格參考照')
-          : el('small', {}, (space ? floorAreaPing(spaceSize(space)) : roomArea()) + ' 坪'),
-        !locked && pill('已解鎖', 'red')),
-      el('div', {class:'hub-rooms'}, draft.spaces
-        ? [link('本案平面', 'layout-preview'), projectSpacePicker()]
-        : [link('整戶', 'whole'), roomButtons()])),
-    (activeSpace()?.kind ?? roomKind()) === '客廳' && tuneForm(true),
-    el('nav', {class:'hub-cards', 'aria-label':'加值與下一步'},
-      addon('家具與材質', '每一件都有尺寸', 'materials', IC.list()),
-      addon('毛胚到完成', '拉一下看家長出來', 'compare', IC.compare()),
-      addon('法規細評', '逐條檢核附來源', 'compliance', IC.shield(), true),
-      addon('風水評估', '逐項檢查與建議', 'feng', IC.compass(), true),
-      addon('生活測驗', '五題找出你的偏好', 'quiz', IC.help(), true),
-      locked
-        ? el('a', {href:href('unlock'), class:'addon-card hub-cta'},
-            el('span', {class:'addon-card-top'}, el('span', {class:'mobile-next', 'aria-hidden':'true'}, '下一步'), el('strong', {}, '升級進階'), el('span', {class:'card-arrow'}, IC.lock(16))),
-            el('small', {}, '編輯你的家＋施工圖 ' + drawingSheets().length + ' 張'))
-        : el('a', {href:href('edit'), class:'addon-card hub-cta'},
-            el('span', {class:'addon-card-top'},
-              el('span', {class:'mobile-next', 'aria-hidden':'true'}, '下一步'),
-              el('strong', {}, draft.spaces || draft.room === 0 ? '繼續編輯' : '繼續編輯客廳'),
-              el('span', {class:'card-arrow'}, IC.arrow())),
-            el('small', {}, draft.spaces ? '修改本案空間' : draft.room === 0 ? '換家具、換材質' : '目前示範客廳換家具、換材質'))));
+        pill(status, locked ? 'linen' : 'red')),
+      primary),
+    el('div', {class:'hub-stage'}, stage),
+    el('div', {class:'hub-foot'},
+      el('p', {class:'hub-meta'}, looks[draft.style] + '・' + area + '・初步報價 ', el('strong', {class:'price'}, estimate()), '（示意）'),
+      el('nav', {class:'hub-links', 'aria-label':'這個空間的其他內容'},
+        draft.spaces ? projectSpacePicker() : null,
+        link('家具與材質', 'materials', 'text-link'),
+        link('毛胚到完成', 'compare', 'text-link'),
+        draft.spaces ? link('本案平面', 'layout-preview', 'text-link') : link('整戶', 'whole', 'text-link'),
+        !locked && reviews.map(([name, page]) => link(name, page, 'text-link')),
+        locked && el('details', {class:'hub-more'},
+          el('summary', {}, '更多'),
+          el('div', {class:'hub-more-list'},
+            reviews.map(([name]) => el('a', {href:href('unlock'), class:'text-link'}, IC.lock(14), name + '・解鎖後'))))),
+      !draft.spaces && el('div', {class:'hub-rooms'}, roomButtons())));
 }
 
 // ===== PROFILE PAGE (N6_Persona) =====
@@ -5379,6 +5466,7 @@ function focusedResultPage() {
           target?.focus({preventScroll:true});
         }
         status.hidden = true;
+        if (mode === 'orbit') keepHomeThumb(projectId, stage, sceneApi);
         syncProposal();
         focusBeforeLoss = undefined;
         observer.disconnect();
@@ -6500,6 +6588,9 @@ const pages = {
               el('small', {}, '交期 [天數]・庫存 [狀態]'),
               el('span', {class:'spot-price'}, row ? twd(row.unitPriceTwd) : 'NT$ [價格]'))),
           // Samples, trial products and the quote are demonstrations: the page says so and never offers them for sale.
+          !gone && favoriteButton({id:row ? 'product:' + row.productId : 'sample:' + (isLiving ? activeItem.key + ':' : draft.room + ':') + (row?.name ?? itemName),
+            name:row?.name ?? itemName, detail:row ? row.variant + '・' + twd(row.unitPriceTwd) : '示意款',
+            picture:isLiving && row?.productId ? cataloguePicture(row.productId) : null, project:projectId}),
           !gone && el('small', {class:'muted sample-note'}, row ? '試用商品與示意價格，不是可購買的商品。報價也是示意。' : '樣品資料，不是可購買的商品。報價是示意。'),
           gone ? null : isLiving
             ? [
@@ -6993,10 +7084,11 @@ const railSections = {
 };
 
 function updateNavigation(page) {
-  const immersed = Boolean(draft.spaces) && (scopedPages.includes(page) ||
+  // A home's own page belongs to the account side (WP6): no rail and no progress of the first visit.
+  const immersed = Boolean(draft.spaces) && page !== 'project' && (scopedPages.includes(page) ||
     ['idea','refine','space','impression','sketching','layout-preview','generating','result','edit','unlock','unlocked'].includes(page));
   document.body.classList.toggle('focused-design', immersed);
-  const work = !immersed && !standalone.includes(page) && page !== 'unlock';
+  const work = !immersed && !standalone.includes(page) && page !== 'unlock' && page !== 'project';
   document.body.dataset.page = page;
   document.body.classList.toggle('workspace', work);
   rail.hidden = menu.hidden = !work;
@@ -7090,7 +7182,7 @@ function render(focus = true) {
     else if (lastProjectId === projectId && planOrigins.includes(lastPage)) draft.planReturn = lastPage;
   }
   const view = params.get('view');
-  if (lastHash !== location.hash && page === 'project' && previewViews.includes(view)) draft.view = view;
+  if (lastHash !== location.hash && page === 'project' && previewViews.includes(view)) draft.hubView = view;
   if (lastHash !== location.hash && page === 'result' && view === 'orbit' && draft.spaces) draft.sceneMode = 'orbit';
   lastHash = location.hash;
   if (draft.pendingSource && page === 'read') {
