@@ -253,11 +253,19 @@ try {
       // panel scrolls in a strip not much taller than the sticky 跳到 row.
       await main.locator('.arrangement-stage [data-piece="chair"]').tap();
       const done = main.getByRole('button', {name:'好了', exact:true});
-      for (const [width, height] of [[320,568], [375,553], [375,640], [568,320], [667,375], [844,390], [390,844]]) {
+      for (const [width, height] of [[320,568], [375,553], [375,640], [568,320], [667,375], [740,360], [844,390], [390,844]]) {
         await page.setViewportSize({width, height});
         await done.click({trial:true, timeout:3000}).catch(() => {
           throw new Error(width + '×' + height + ' 選取家具後「好了」被擋住，點不到');
         });
+        const actions = await main.locator('.focus-flow-footer>.quote-fold>summary,.focus-flow-footer>a.button')
+          .evaluateAll(nodes => nodes.map(node => {
+            const box = node.getBoundingClientRect();
+            const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth &&
+              node.contains(center);
+          }));
+        assert.deepEqual(actions, [true, true], width + '×' + height + ' 選取家具後頁尾兩顆按鈕須完整可見可點');
       }
       await done.click();
       await done.waitFor({state:'detached'});
