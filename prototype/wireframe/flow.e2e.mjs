@@ -183,7 +183,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     };
   }), {change});
   const projectOf = tab => new URLSearchParams(new URL(tab.url()).hash.split('?')[1]).get('project');
-  const panelTab = name => main.getByRole('tab', {name, exact:true}).click();
+  const openTools = async (root = main) => {
+    const details = root.locator('.edit-advanced');
+    if (!(await details.evaluate(node => node.open))) await details.locator('summary').click();
+  };
+  const panelTab = async (name, root = main) => {
+    await openTools(root);
+    await root.getByRole('tab', {name, exact:true}).click();
+  };
   const roomViewOf = root => root.getByRole('group', {name:'編輯畫面', exact:true});
   // AD-001: 「選中」 picks the piece from one 「正在編輯」 list (家具 and 裝潢 groups) instead of two rows of chips.
   const editing = () => main.getByRole('combobox', {name:'正在編輯', exact:true});
@@ -203,8 +210,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('確定全部重設').click();
   };
   const checkLink = async (n) => {
-    if (!(await main.locator('.check-links a').nth(n).isVisible().catch(() => false))) await panelTab('檢查');
-    await main.locator('.check-links a').nth(n).click();
+    await openTools();
+    await link(n === 0 ? '法規細評' : '詳細風水規劃').click();
   };
   const askBox = async () => {
     const box = main.getByRole('textbox', {name:'讓 AI 試試', exact:true});
@@ -655,7 +662,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('單一空間的風水平面圖隨畫布縮放', async () => {
-    await main.locator('.check-links a').nth(1).click();
+    await checkLink(1);
     await title('逐項檢查與建議');
     await main.getByRole('img', {name:'辦公室平面配置', exact:true}).waitFor();
     const fit = await planFit();
@@ -673,7 +680,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await openPaid({closeLayer:false});
     assert.equal(await page.locator('.opened-layer a').count(), 0, '已開啟的項目是說明，不是第二組入口');
     await page.locator('.opened-layer').getByRole('button', {name:'開始編輯', exact:true}).click();
-    await main.getByRole('navigation', {name:'加值功能'}).getByRole('link', {name:/^施工圖 \d+ 張$/}).click();
+    await link('改好了，出施工平面圖').click();
     await main.getByLabel('換房間').selectOption({label:'辦公室'});
     await link(/消防與裝修法規/).click();
     // D4: every way back from a review goes to the editor.
@@ -747,7 +754,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await openPaid({closeLayer:false});
     assert.equal(await page.locator('.opened-layer a').count(), 0, '已開啟的項目是說明，不是第二組入口');
     await page.locator('.opened-layer').getByRole('button', {name:'開始編輯', exact:true}).click();
-    await main.getByRole('navigation', {name:'加值功能'}).getByRole('link', {name:/^施工圖 \d+ 張$/}).click();
+    await link('改好了，出施工平面圖').click();
     await title('主臥示意施工圖');
     const billedRoom = main.locator('.drawing-controls li').filter({hasText:'主臥初步報價'});
     assert.equal(await billedRoom.locator('strong').textContent(), expected);
@@ -1383,7 +1390,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await (await shownIn(button('是：站在大門口，看得到廁所門嗎？'))).click();
     await (await shownIn(button('採納，回編輯套用：廁所門加門簾，平時關門'))).click();
     assert.equal(await route(), 'edit');
-    await main.locator('.check-links a').nth(1).click();
+    await checkLink(1);
     await (await shownIn(main.getByText('已加門簾擋住廁所門。'))).waitFor();
     await (await shownIn(main.getByLabel('大門朝向（度）'))).fill('180');
     await main.getByLabel('入住或大修年份').fill('2018');
@@ -1776,7 +1783,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看方案').click();
     await openPaid();
     await page.waitForFunction(() => window.roomEditor3D?.locate('sofa'), null, {timeout:30000});
-    assert.equal(await main.getByRole('tab', {name:'說一句', exact:true}).getAttribute('aria-selected'), 'true', '預設打開「說一句」');
+    assert.equal(await main.getByRole('tabpanel', {name:'說一句', exact:true}).isVisible(), true, '預設打開「說一句」');
     assert.equal(await editing().count(), 0, '「正在編輯」清單收在「選中」分頁');
     // AD-042: The editor opens with no selection. The first chair click or tap shows its tools and selects its tab.
     assert.equal(await page.evaluate(() => window.roomEditor3D.selected()), null, '開啟時 3D 沒有選取');
@@ -1786,8 +1793,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       if (mobile) await page.touchscreen.tap(at.x, at.y); else await page.mouse.click(at.x, at.y);
       await page.waitForFunction(() => window.roomEditor3D.selected() === 'chair');
       await main.getByRole('toolbar', {name:'選中物件的工具：單椅', exact:true}).waitFor();
-      assert.equal(await main.getByRole('tab', {name:'選中', exact:true}).getAttribute('aria-selected'), 'true', '第一次點單椅就切到「選中」');
-      await main.getByRole('tab', {name:'風格', exact:true}).click();
+      assert.equal(await main.getByRole('tabpanel', {name:'選中', exact:true}).isVisible(), true, '第一次點單椅就切到「選中」');
+      await panelTab('風格');
     }
     await main.locator('.style-head').getByText('多按幾次喜歡，推薦會更準').waitFor();
     await main.locator('.style-feedback').first().getByRole('button', {name:'喜歡', exact:true}).click();
@@ -1814,7 +1821,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await aiPreview.locator('.ai-summary').textContent(), /^這句還沒有可以直接套用的修改，1 段聽不懂。$/);
     await aiPreview.locator('.ai-unknown-suggestions').getByRole('button', {name:'沙發換霧灰布', exact:true}).waitFor();
     await aiPreview.getByRole('button', {name:/^到「選中 → 換材質」/}).click();
-    assert.equal(await main.getByRole('tab', {name:'選中', exact:true}).getAttribute('aria-selected'), 'true');
+    assert.equal(await main.getByRole('tabpanel', {name:'選中', exact:true}).isVisible(), true);
     assert.equal(await editing().inputValue(), 'sofa');
     await main.getByRole('group', {name:'沙發的材質'}).getByRole('button', {name:/^霧灰布/}).waitFor();
     assert.doesNotMatch(await main.innerText(), /undefined|curtain|→[a-z]/);
@@ -1823,10 +1830,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const sofa = await page.evaluate(() => window.roomEditor3D.locate('sofa'));
     let menu = main.locator('.ctx-menu');
     if (mobile) {
-      await main.getByRole('tab', {name:'物件', exact:true}).click();
+      await panelTab('物件');
       await main.locator('.room-items').getByRole('button', {name:'左牆', exact:true}).click();
       await button('更多…').waitFor({state:'detached'}).catch(() => {});
-      await main.getByRole('tab', {name:'選中', exact:true}).click();
+      await panelTab('選中');
       await main.locator('.swatch-grid').getByRole('button', {name:/^清水模/}).click();
     } else {
       const wall = await page.evaluate(() => { const r = window.roomEditor3D.room(); return window.roomEditor3D.locate({x:-r.w / 2 + 0.01, y:1.7, z:0.3}); });
@@ -1841,15 +1848,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await main.getByRole('button', {name:'復原上一步', exact:true}).click({trial:true});
     }
     // 套風格「只換沒改過的」：手動換過的那面牆保留
-    await main.getByRole('tab', {name:'風格', exact:true}).click();
+    await panelTab('風格');
     await button('只換沒改過的').click();
     await main.getByLabel('換整個風格').selectOption('工業風');
     await main.locator('.edit-message').filter({hasText:/只換沒改過的部分「工業風」/}).waitFor();
-    await main.getByRole('tab', {name:'物件', exact:true}).click();
+    await panelTab('物件');
     await main.locator('.room-items').getByRole('button', {name:'左牆', exact:true}).click();
     assert.equal(await main.locator('.swatch-grid [aria-pressed="true"]').innerText().then(t => t.split('\n')[0]), '清水模', '手動改過的牆被保留');
     // 物件庫拖進 3D（桌機）／點一下放到系統找的空位（手機）
-    await main.getByRole('tab', {name:'物件', exact:true}).click();
+    await panelTab('物件');
     await main.getByRole('group', {name:'物件分類'}).getByRole('button', {name:'椅子', exact:true}).click();
     const item = main.locator('.library-grid .lib-item').first();
     const itemName = (await item.getAttribute('aria-label')).replace(/^加入/, '');
@@ -1869,7 +1876,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const turn = Number(await main.locator('[data-piece="chair"]').getAttribute('data-turn'));
     assert.ok(Math.abs(turn - Math.PI / 4) < 1e-6, '單椅轉了 45°：' + turn);
     // 鎖定的物件，AI 不能改
-    await main.getByRole('tab', {name:'物件', exact:true}).click();
+    await panelTab('物件');
     await main.locator('.room-items li').filter({hasText:/^沙發/}).getByRole('button', {name:'鎖定', exact:true}).click();
     await (await askBox()).fill('沙發往窗邊移 20 公分');
     await button('讓 AI 試試').click();
@@ -1896,8 +1903,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await history.getByRole('button', {name:/^回到第 1 步/}).click();
     await main.locator('.edit-message').filter({hasText:/已跳回第 1 步/}).waitFor();
     await page.keyboard.press('Escape');
-    await main.getByRole('tab', {name:'物件', exact:true}).click();
-    await main.getByRole('tab', {name:'檢查', exact:true}).click();
+    await panelTab('物件');
+    await panelTab('檢查');
     await main.locator('.finding-card').first().waitFor();
     assert.ok(await main.locator('.finding-card').filter({hasText:'風水'}).count() >= 1);
   });
@@ -3137,18 +3144,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await opened.getByRole('button', {name:'開始編輯', exact:true}).click();
     await title('編輯客廳');
     await spec('編輯');
-    // The paid entries are fixed at the top of the edit panel under one label.
-    const paid = main.getByRole('navigation', {name:'加值功能'});
-    assert.deepEqual(await paid.getByRole('link').evaluateAll(nodes => nodes.map(node => node.querySelector('span').textContent)), ['法規', '風水', '施工圖']);
-    await paid.getByText('加值', {exact:true}).waitFor();
-    const paidBox = await paid.boundingBox(), panel = await main.locator('.panel-tab-body').boundingBox();
-    assert.ok(paidBox.y < panel.y, '加值入口須在編輯面板之前');
-    if (mobile) assert.ok(paidBox.y + paidBox.height <= viewport.height, '手機第一屏須看得到加值入口');
-    await paid.getByRole('link', {name:/^風水/}).click();
+    assert.equal(await main.locator('.edit-advanced').evaluate(node => node.open), false);
+    assert.equal(await main.getByRole('tablist', {name:'編輯面板'}).count(), 0);
+    await openTools();
+    for (const target of ['compliance','feng','drawings']) {
+      assert.equal(await main.locator('a[href^="#' + target + '?"]').count(), 1);
+    }
+    await link('詳細風水規劃').click();
     await title('逐項檢查與建議');
     await spec('風水');
     await link('回編輯').click();
-    await main.getByRole('navigation', {name:'加值功能'}).getByRole('link', {name:/^施工圖/}).click();
+    await link('改好了，出施工平面圖').click();
     await title('客廳示意施工圖');
     await spec('施工圖');
     await link('交給團隊做出來').click();
@@ -3470,9 +3476,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const sheetAfter = await sheet.getAttribute('src');
     assert.notEqual(sheetAfter, sheetBefore, 'the drawings must show the catalogue sofa, not the default one');
     await page.goto(base + '#edit?project=' + projectId);
-    const fengLink = main.locator('.check-links a').filter({hasText:'風水'});
-    if (!(await fengLink.isVisible().catch(() => false))) await panelTab('檢查');
-    await fengLink.click();
+    await checkLink(1);
     const fengAfter = await fengPlan.getAttribute('src');
     assert.notEqual(fengAfter, fengBefore, 'the feng shui plan must show the catalogue sofa, not the default one');
     // D5: opened from the editor, every way back from feng shui returns to the editor (also after a reload).
@@ -3584,7 +3588,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
     /* -- room and view belong to the tab: B in 3D on the chair, A in the plan on the table -- */
     await tabB.goto(base + '#edit?project=' + idA);
-    await mainB.getByRole('tab',{name:'選中',exact:true}).click();
+    await panelTab('選中', mainB);
     await mainB.getByRole('combobox',{name:'正在編輯',exact:true}).selectOption({label:'單椅'});
     await roomViewOf(mainB).getByRole('button',{name:'3D',exact:true}).click();
     await ready3d(tabB);
@@ -4299,7 +4303,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // The editor names the style the way every other tab does.
     assert.match(await m.locator('.style-badge strong').textContent(), /^靜謐橡木$/, '編輯頁的風格名稱和其他頁一致');
     // The style library's own names stay choices in the 風格 tab; what the room is called is the homeowner's look.
-    await m.getByRole('tab', {name:'風格', exact:true}).click();
+    await panelTab('風格', m);
     assert.match(await m.locator('.style-head strong').textContent(), /^靜謐橡木/, '風格分頁的目前風格也是同一個名稱');
     assert.equal(await m.getByLabel('換整個風格').evaluate(node => node.selectedOptions[0].textContent), '靜謐橡木（目前）');
     // On a phone the 3D hint speaks of fingers, not of a wheel or keys.
@@ -4500,7 +4504,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await roomViewOf(main).getByRole('button', {name:'平面', exact:true}).click();
     };
     const pickInPlan = async (key, keyboard = false) => {
-      assert.equal(await main.getByRole('tab', {name:'說一句', exact:true}).getAttribute('aria-selected'), 'true');
+      assert.equal(await main.getByRole('tabpanel', {name:'說一句', exact:true}).isVisible(), true);
       const piece = main.locator('.arrangement-stage [data-piece="' + key + '"]');
       const dims = await piece.evaluate(node => [node.dataset.sx, node.dataset.sz].map(value => Math.round(value * 100)));
       if (key === 'sofa') dims.reverse(); // The sofa faces along x, so its width lies along z.
@@ -4561,6 +4565,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await sayBox.isVisible(), true, '說一句的輸入一直在，不用先按按鈕');
     assert.equal(await sayBox.getAttribute('placeholder'), '例如：沙發往窗邊移 50 公分');
     await main.getByText('點畫面上任何一樣東西，就能換款、換材質', {exact:true}).waitFor();
+    await openTools();
     const moreNav = main.getByRole('navigation', {name:'更多', exact:true});
     assert.deepEqual(await moreNav.getByRole('link').allTextContents(), ['詳細風水規劃', '法規細評', '生活測驗']);
     assert.deepEqual(await moreNav.getByRole('link').evaluateAll(nodes => nodes.map(node => new URL(node.href).hash.split('?')[0])), ['#feng', '#compliance', '#quiz']);
@@ -4629,7 +4634,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.notDeepEqual(afterChair.image, beforeChair.image, '換布後 3D 畫面更新');
     await looksOfChair.getByText(/放你自己的/).waitFor();
     await button('好了').click();
-    assert.equal(await main.getByRole('tab', {name:'說一句', exact:true}).getAttribute('aria-selected'), 'true', '按「好了」回到預設右側');
+    assert.equal(await main.getByRole('tabpanel', {name:'說一句', exact:true}).isVisible(), true, '按「好了」回到預設右側');
     assert.equal(await main.locator('[role=group][aria-label$="的款式"] .option-card').count(), 0);
     // C3′: your own piece. Too big cannot be put in; a fitting one leaves the quote alone and is marked 屋主自備.
     await pickPiece('單椅');

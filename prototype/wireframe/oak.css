@@ -3189,3 +3189,6 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .ai-dock.say .edit-form button {position:static;flex:none;width:auto}
 .handover-card .h-media.model {position:relative}
 .handover-card .model-controls {position:static;flex-wrap:wrap}
+
+.edit-advanced > summary {cursor:pointer;min-height:44px;padding:12px 0;font-weight:600}
+.edit-advanced[open] > .edit-more {margin-top:12px}

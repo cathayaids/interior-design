@@ -2223,19 +2223,6 @@ function arrangementStage(selected) {
 }
 
 // Keep compliance, feng shui and drawings reachable from the editor without leaving its workspace.
-function checkLinks() {
-  const compLabel = findingBadgeLabel('法規', complianceFindings(), 'c:');
-  const fengLabel = draft.fengOn ? findingBadgeLabel('風水', fengFindings(), 'f:') : '風水 未納入';
-  const sheets = drawingSheets().length;
-  return el('nav', {class:'check-links', 'aria-label':'加值功能'},
-    el('span', {class:'check-links-title'}, pill('加值', 'red'), '已開啟'),
-    el('a', {href:href('compliance'), class:'check-pill-link', 'aria-label':compLabel},
-      IC.shield(), el('span', {}, '法規'), el('span', {class:'chk-val'}, compLabel.replace(/^法規\s*/, ''))),
-    el('a', {href:href('feng'), class:'check-pill-link', 'aria-label':fengLabel},
-      IC.compass(), el('span', {}, '風水'), el('span', {class:'chk-val'}, fengLabel.replace(/^風水\s*/, ''))),
-    el('a', {href:href('drawings'), class:'check-pill-link', 'aria-label':'施工圖 ' + sheets + ' 張'},
-      IC.folder(), el('span', {}, '施工圖'), el('span', {class:'chk-val'}, sheets + ' 張')));
-}
 /**
  * A home made from the opening has no rail and no footer link back, so its editor names the two pages of the same
  * home that are not add-ons: its furniture list and its overview. Kept apart from the add-on entries above.
@@ -2979,7 +2966,7 @@ function editPage() {
   const checkText = openCount ? openCount + ' 項要處理' : missingCount ? missingCount + ' 項待補' : '檢查都沒問題';
   const checkLight = el('button', {type:'button', class:'check-light ' + (openCount ? 'red' : missingCount ? 'amber' : 'green'),
     'aria-label':'檢查：' + checkText + '（' + compLabel + '；' + fengLabel + '）', title:compLabel + '・' + fengLabel,
-    onclick:() => { draft.panelTab = '檢查'; rerender('.check-links a'); }}, el('i', {'aria-hidden':'true'}), checkText);
+    onclick:() => { draft.panelTab = '檢查'; rerender('.panel-tab-body'); }}, el('i', {'aria-hidden':'true'}), checkText);
   // ⋯ : less frequent actions; 全部重設 last, in red, still confirmed.
   const moreItems = [
     space && el('a', {href:href('space'), role:'menuitem', class:'ctx-item'}, el('span', {class:'ctx-icon'}, IC.ruler()), el('span', {class:'ctx-label'}, '修改空間條件')),
@@ -3190,7 +3177,11 @@ function editPage() {
       el('optgroup', {label:'裝潢'}, items.filter(entry => entry.finish).map(pickOption))));
   const tabBar = el('div', {class:'segmented panel-tabs', role:'tablist', 'aria-label':'編輯面板'},
     PANEL_TABS.map(name => el('button', {type:'button', role:'tab', class:'seg-btn', 'aria-selected':String(draft.panelTab === name),
-      onclick:refresh(() => { draft.panelTab = name; })}, name)));
+      onclick:() => {
+        draft.panelTab = name;
+        render(false);
+        screen.querySelector('.panel-tab-body')?.focus();
+      }}, name)));
   const content = {說一句:sayTab, 風格:styleTab, 物件:objectTab, 選中:selectedTab, 檢查:checkTab}[draft.panelTab]();
 
   /** C3 with nothing chosen: say it, or point at something. No replacement of any piece is offered here. */
@@ -3203,7 +3194,6 @@ function editPage() {
   /** C3 「更多」: the three paid pages about this home. */
   function moreLinks() {
     return el('nav', {class:'edit-more', 'aria-label':'更多'},
-      el('h2', {}, '更多'),
       el('a', {href:href('feng'), class:'pill-btn'}, '詳細風水規劃'),
       el('a', {href:href('compliance'), class:'pill-btn'}, '法規細評'),
       el('a', {href:href('quiz'), class:'pill-btn'}, '生活測驗'));
@@ -3539,7 +3529,7 @@ function editPage() {
       editScrolled = item.key + '|' + draft.editTab;
       requestAnimationFrame(() => screen.querySelector('#edit-sec-' + tabs.indexOf(draft.editTab))?.scrollIntoView({block:'start'}));
     }
-    const done = () => { draft.panelTab = PANEL_TABS[0]; draft.editTab = ''; draft.pieceActive = false; draft.menu = null; rerender('.panel-tabs [aria-selected="true"], [role=tab]'); };
+    const done = () => { draft.panelTab = PANEL_TABS[0]; draft.editTab = ''; draft.pieceActive = false; draft.menu = null; rerender('.panel-tab-body input'); };
     const cm = value => Math.round(value * 100);
     const odd = piece && Math.abs(Math.round((piece.turn ?? 0) / (Math.PI / 2))) % 2 === 1;
     // The catalogue product on this piece has its own measured size; otherwise the size of the piece as drawn.
@@ -3587,11 +3577,6 @@ function editPage() {
   function checkTab() {
     const modules = Object.entries(MODULES);
     return stack(
-      el('div', {class:'check-links'},
-        el('a', {href:href('compliance'), class:'check-pill-link', 'aria-label':compLabel + '：看逐條法規細評'},
-          IC.shield(), el('span', {}, '法規'), el('span', {class:'chk-val'}, compLabel.replace(/^法規\s*/, ''))),
-        el('a', {href:href('feng'), class:'check-pill-link', 'aria-label':fengLabel + '：看風水評估'},
-          IC.compass(), el('span', {}, '風水'), el('span', {class:'chk-val'}, fengLabel.replace(/^風水\s*/, '')))),
       el('div', {class:'module-toggles', role:'group', 'aria-label':'評估模組'},
         modules.map(([key, name]) => el('label', {}, el('input', {type:'checkbox', ...(key !== 'fengshui' || draft.fengOn ? {checked:''} : {}), ...(key === 'fengshui' ? {} : {disabled:''}),
           onchange:() => { if (key === 'fengshui') { draft.fengOn = !draft.fengOn; rerender('.module-toggles input'); } }}), name))),
@@ -3608,17 +3593,18 @@ function editPage() {
       el('small', {}, '預算為示意估價；法規是提醒、不是合格判定；風水為規則示例，不代表專業判斷。'));
   }
 
-  // Tabs first (風格 by default); the piece chips live in 「選中」.
+  const previousTools = screen.querySelector('.edit-advanced');
+  const keepOpen = previousTools?.open && previousTools.dataset.project === projectId;
+  const advanced = el('details', {class:'edit-advanced', 'data-project':projectId, open:keepOpen ? '' : null},
+    el('summary', {}, '更多／進階工具'), tabBar, moreLinks());
   const saying = draft.panelTab === PANEL_TABS[0];
   const body = [
-    tabBar,
-    checkLinks(),
-    homeLinks(),
-    el('div', {class:'panel-tab-body', role:'tabpanel', 'aria-label':draft.panelTab}, content),
+    el('div', {class:'panel-tab-body', role:'tabpanel', tabindex:'-1', 'aria-label':draft.panelTab}, content),
     draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
     phone() && !saying && aiDock(style, true),
     historyPanel(),
-    saying && moreLinks(),
+    advanced,
+    homeLinks(),
   ];
   if (!space) return workspaceGrid(stage, workPanel({
     page:'edit', extraClass:'edit-panel', eyebrowText:'03 編輯你的家・' + activeRoomName(), titleText:item.label, body,
