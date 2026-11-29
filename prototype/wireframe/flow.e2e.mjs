@@ -4347,6 +4347,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(tabErrors, []);
       await profile.close();
     }
+    // A blocked write can stay pending without rejecting. Reloading must recover the same signup.
+    {
+      const {profile, tab, m, on, home} = await freshProfile();
+      await on.button('試玩進階').click();
+      await on.title('先建立帳號');
+      await tab.evaluate(() => window.draftStore.idle());
+      await holdStore(tab);
+      await on.button('用 Google 繼續').click();
+      const retry = m.getByRole('button', {name:'重新載入再試一次'});
+      await retry.waitFor({timeout:15000});
+      await retry.click();
+      await on.title('先建立帳號');
+      assert.equal(projectOf(tab), home);
+      await on.button('用 Google 繼續').click();
+      await on.title('結帳');
+      assert.equal(projectOf(tab), home);
+      await profile.close();
+    }
     // Cancelling while the sign-in is still being stored: the person stays where cancel took them.
     {
       const {profile, tab, tabErrors, m, on, home} = await freshProfile();

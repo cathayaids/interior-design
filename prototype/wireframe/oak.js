@@ -5667,14 +5667,20 @@ let signupVisit = null;   // one stay on H1 for one home; render() ends it when 
 function signupPage() {
   const visit = signupVisit ??= {project:projectId, state:'idle'};
   const waiting = visit.state === 'waiting';
+  const slow = visit.state === 'slow';
   const failed = visit.state === 'failed';
   const status = el('p', {class:'paid-step-status', role:failed ? 'alert' : 'status'},
-    waiting ? '正在把這台裝置的作品帶進帳號…' : failed ? '現在存不進這台裝置，作品還沒帶進帳號。請再試一次。' : '');
+    slow ? '儲存比平常久。你可以繼續等，或重新載入這個設計再試。' : waiting ? '正在把這台裝置的作品帶進帳號…' : failed ? '現在存不進這台裝置，作品還沒帶進帳號。請再試一次。' : '');
   const signIn = async () => {
     if (visit !== signupVisit || visit.state === 'waiting') return;
     visit.state = 'waiting';
     render(false);
-    const stored = await claimHomes({inline:true});
+    const timer = setTimeout(() => {
+      if (signupVisit !== visit || visit.state !== 'waiting') return;
+      visit.state = 'slow';
+      render(false);
+    }, 8000);
+    const stored = await claimHomes({inline:true}).finally(() => clearTimeout(timer));
     // Cancelled or left meanwhile: the claim may be stored, but this person is no longer on their way to checkout.
     if (signupVisit !== visit || projectId !== visit.project) return;
     if (!stored) {
@@ -5692,7 +5698,7 @@ function signupPage() {
     el('p', {}, '付款前先有帳號，設計才會跟著你。'),
     el('p', {class:'paid-step-carry'}, el('small', {}, '會一起帶進帳號：'), el('strong', {}, designSummary())),
     status,
-    !waiting && el('div', {class:'paid-step-choices', role:'group', 'aria-label':failed ? '重試建立帳號' : '建立帳號的方式'},
+    slow ? button('重新載入再試一次', () => location.reload(), null, 'button primary') : !waiting && el('div', {class:'paid-step-choices', role:'group', 'aria-label':failed ? '重試建立帳號' : '建立帳號的方式'},
       failed ? button('再試一次', signIn, null, 'button primary') : [
         button('用 LINE 繼續', signIn, null, 'button primary'),
         button('用 Google 繼續', signIn, null, 'button secondary'),
