@@ -4636,6 +4636,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // C3a: choose the chair, change its look: plan, 3D and the quote follow; 「好了」 returns to the plain panel.
     if (mobile) await chair.tap(); else await chair.click();
     for (const name of ['換一款', '換材質', '拿掉']) await main.getByRole('group', {name:'跳到'}).getByRole('button', {name, exact:true}).waitFor();
+    if (mobile) {
+      for (const size of [{width:320,height:667},{width:375,height:812},{width:320,height:667}]) {
+        await page.setViewportSize(size);
+        const targets = main.locator('.focus-flow-footer>.quote-fold>summary,.focus-flow-footer>a.button');
+        const reachable = await targets.evaluateAll(nodes => nodes.map(node => {
+          const box = node.getBoundingClientRect();
+          const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return box.top >= 0 && box.bottom <= innerHeight && node.contains(center);
+        }));
+        assert.deepEqual(reachable, [true,true], size.width + ' 選取家具後頁尾須直接可點');
+      }
+      await page.setViewportSize(viewport);
+    }
     assert.equal(await main.locator('.piece-back').textContent(), '‹ 單椅');
     assert.match(await main.locator('.piece-size').textContent(), /^寬 \d+ × 深 \d+(?: × 高 \d+)? 公分(?:・高待補)?・換了之後報價會跟著更新$/);
     assert.match(await main.locator('.edit-tool-hint').textContent(), /・單椅離牆 \d+ 公分$/, '選了單椅，提示說它離牆多遠');

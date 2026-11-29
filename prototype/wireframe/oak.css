@@ -3248,3 +3248,12 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .edit-tool-notes {flex-wrap:wrap}
   .edit-tool-hint,.edit-tool-quote {overflow:visible;text-overflow:clip}
 }
+@media (max-width:360px) {
+  .focus-flow.focus-room-edit {
+    height:100dvh;min-height:0;grid-template-rows:44px minmax(0,50dvh) minmax(0,1fr);
+  }
+  .focus-room-edit .focus-flow-visual.edit-stage {overflow-y:auto;overscroll-behavior-y:contain}
+  .focus-room-edit .focus-flow-panel {min-height:0}
+  .focus-room-edit .focus-flow-content {min-height:0;overflow-y:auto}
+  .focus-room-edit .focus-flow-footer {gap:4px;padding-block:4px max(4px,env(safe-area-inset-bottom))}
+}
