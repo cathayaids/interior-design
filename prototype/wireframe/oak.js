@@ -368,7 +368,7 @@ function encodeDraft(state) {
     if (value instanceof Set) return {$set:[...value]};
     if (value instanceof Map) return {$map:[...value]};
     if (typeof value === 'function' || (typeof Blob !== 'undefined' && value instanceof Blob)) return undefined;
-    if (typeof value === 'string' && value.length > 300000) return '';   // large photos do not fit the browser's storage
+    if (typeof value === 'string' && (value.startsWith('blob:') || value.length > 300000)) return '';   // large photos do not fit the browser's storage
     if (key === 'space' && value && typeof value === 'object') return undefined;
     // Pending AI previews, menus and toasts are moments, not part of the design: never saved.
     if (this === state && TRANSIENT.includes(key)) return undefined;
@@ -4381,17 +4381,36 @@ function spaceFileReader(state) {
       return;
     }
 
-    const request = {controller:new AbortController(), hash:location.hash};
     const room = state.spaces[state.activeSpace];
+    const request = {controller:new AbortController(), hash:location.hash, room};
     entryImageRequest = request;
     setReading(true);
     const result = await readSpaceImage(file, request.controller.signal);
-    if (entryImageRequest !== request || draft !== state || location.hash !== request.hash) return;
+    const current = () => entryImageRequest === request && draft === state && location.hash === request.hash
+      && state.spaces[state.activeSpace] === room;
+    if (!current()) return;
+    if (result.photo) {
+      const id = newId();
+      try {
+        await draftStore.saveMedia({id, blob:file, mime:file.type, size:file.size, at:Date.now()});
+      } catch {
+        if (current()) {
+          entryImageRequest = undefined;
+          setReading(false);
+          feedback.dataset.uploadState = 'failed';
+          error.textContent = '照片已判讀，但原圖未存進此裝置。請重試或手填尺寸。';
+          retry.hidden = false;
+        }
+        return;
+      }
+      if (!current()) {
+        await draftStore.discardMedia(id).catch(() => {});
+        return;
+      }
+      result.mediaId = id;
+    }
     entryImageRequest = undefined;
     setReading(false);
-    // The file is for the room that was open when it was chosen, also when another room was opened meanwhile.
-    if (!state.spaces.includes(room)) return;
-    state.activeSpace = state.spaces.indexOf(room);
     if (!result.rooms && !result.photo) {
       feedback.dataset.uploadState = 'failed';
       retry.hidden = result.error === 'notplan' || result.error === 'toobig';
@@ -4433,11 +4452,21 @@ function applySpaceFile(state, file, result) {
     Object.assign(selected, {name, kind, room, defaults, assumed:false});
   };
   if (result.photo) {
-    if (selected.assumed) rename(result.photo.room);
-    const src = URL.createObjectURL(file);
-    (selected.photos ??= []).push({src, name:file.name});
-    Object.assign(selected, {source:'photo', photo:src, file:file.name, observations:result.photo.observations});
-    if (result.photo.windowType && !selected.window) selected.window = result.photo.windowType;
+    const {photo, mediaId} = result;
+    const review = Object.fromEntries(['room','windowType','floorMaterial','wallMaterial'].filter(field => photo[field])
+      .map(field => [field, 'suggested']));
+    const analysis = {...photo, version:1, source:'photo', review};
+    const applied = selected.photoApplied ??= {};
+    if ((!selected.name || selected.assumed) && photo.room && photo.confidence.room === 'high') {
+      rename(photo.room);
+      applied.room = mediaId;
+    }
+    if (!selected.window && photo.windowType && photo.confidence.windowType === 'high') {
+      selected.window = photo.windowType;
+      applied.windowType = mediaId;
+    }
+    (selected.photos ??= []).push({mediaId, name:file.name, analysis});
+    Object.assign(selected, {source:'photo', activePhotoId:mediaId, file:file.name, observations:photo.observations});
   } else {
     const read = mergePlanSpaces(state.spaces, result.rooms);
     if (read.length === 1) {
@@ -5181,22 +5210,18 @@ function focusedSpacePage() {
       el('div', {class:'space-value'}, length, el('span', {'aria-hidden':'true'}, '×'), width, el('span', {}, unit))),
     el('div', {class:'space-row'}, el('div', {}, el('strong', {}, phone ? '天花板' : '天花板高度'), heightNote),
       el('div', {class:'space-value'}, height, el('span', {}, unit))));
-  const shots = selected.photos?.length ? selected.photos : selected.photo ? [{src:selected.photo}] : [];
-  const visual = el('div', {class:'focused-idea-photo focus-flow-visual focus-space-photo', 'data-preview':selected.photo ? 'photo' : 'feel'},
-    selected.photo
-      // A photo kept from an earlier visit cannot be shown again after a reload; the feel picture takes its place.
-      ? el('img', {src:selected.photo, alt:'', onerror:() => {
-          selected.photo = '';
-          selected.photos = undefined;
-          if (draft === state && visual.isConnected) render(false);
-        }})
+  const shots = selected.photos ?? [];
+  const active = shots.find(shot => shot.mediaId && shot.mediaId === selected.activePhotoId) ?? shots.at(-1);
+  const hasPhoto = Boolean(active || selected.photo);
+  const visual = el('div', {class:'focused-idea-photo focus-flow-visual focus-space-photo', 'data-preview':hasPhoto ? 'photo' : 'feel'},
+    hasPhoto ? draftPhotoImage(active)
       : impressionPicture(feelRoom(named), state.style, 'impression-cover', state.feel === 'warm'),
-    el('span', {class:'space-photo-pill'}, selected.photo ? '你拍的照片' : '你選的感覺・' + looks[state.style]),
-    selected.photo && selected.observations?.length > 0 && el('ul', {class:'space-photo-notes', 'aria-label':'照片上看到的'},
-      selected.observations.slice(0, 2).map(text => el('li', {title:text}, text))),
-    selected.photo && el('div', {class:'space-photo-thumbs'},
-      shots.map((shot, index) => el('button', {type:'button', 'aria-label':'照片 ' + (index + 1), 'aria-pressed':String(shot.src === selected.photo),
-        onclick:refresh(() => { selected.photo = shot.src; })}, el('img', {src:shot.src, alt:''}))),
+    el('span', {class:'space-photo-pill'}, hasPhoto ? '你拍的照片' : '你選的感覺・' + looks[state.style]),
+    hasPhoto && selected.observations?.length > 0 && el('ul', {class:'space-photo-notes', 'aria-label':'照片上看到的'},
+      (active?.analysis?.observations ?? selected.observations).slice(0, 2).map(text => el('li', {title:text}, text))),
+    hasPhoto && el('div', {class:'space-photo-thumbs'},
+      shots.map((shot, index) => el('button', {type:'button', 'aria-label':'照片 ' + (index + 1), 'aria-pressed':String(shot === active),
+        onclick:refresh(() => { selected.activePhotoId = shot.mediaId; })}, draftPhotoImage(shot))),
       el('label', {class:'space-photo-add'}, reader.input('再加一張照片', 'image/jpeg,image/png,image/webp'), IC.plus())));
   return focusedFlow('focused-space-review', 1, visual, [
     el('h1', {tabindex:'-1'}, selected.name + '有多大？'),
@@ -5315,6 +5340,74 @@ function resultQuote(space, size, look, onQuoteChange) {
     el('div', {class:'result-sheet-actions'}, button('下載報價單', download, null, 'button primary'),
       el('span', {}, '換材質看價差、整戶一起算・訂閱')));
   return sheet;
+}
+
+// Object URLs belong to the displayed image, never to a saved design.
+const displayedPhotoUrls = new Map();
+new MutationObserver(() => {
+  for (const [image,url] of displayedPhotoUrls) if (!image.isConnected) {
+    URL.revokeObjectURL(url);
+    displayedPhotoUrls.delete(image);
+  }
+}).observe(screen, {childList:true, subtree:true});
+function draftPhotoImage(shot) {
+  const unavailable = () => el('small', {}, '請重新選取照片');
+  if (!shot?.mediaId) {
+    return shot?.src?.startsWith('blob:') ? el('img', {src:shot.src, alt:'你的照片',
+      onerror:event => event.target.replaceWith(unavailable())}) : unavailable();
+  }
+  const image = el('img', {alt:'你的照片'});
+  draftStore.readMedia(shot.mediaId).then(record => {
+    if (!image.isConnected) return;
+    if (!record?.blob) { image.replaceWith(unavailable()); return; }
+    const url = URL.createObjectURL(record.blob);
+    displayedPhotoUrls.set(image, url);
+    image.src = url;
+  }).catch(() => image.replaceWith(unavailable()));
+  return image;
+}
+
+function photoSummary(space) {
+  const shots = space.photos ?? [];
+  const shot = shots.find(p => p.mediaId && p.mediaId === space.activePhotoId) ?? shots.at(-1);
+  if (!shot?.analysis) return null;
+  const applied = space.photoApplied ?? {};
+  const used = [applied.room && space.kind, applied.windowType && space.window].filter(Boolean);
+  const dimensions = [['w','長'],['d','寬'],['h','高']];
+  const sizes = Object.entries(SIZE_SOURCES).map(([source,label]) => {
+    const fields = dimensions.filter(([field]) => sizeSource(space, field) === source);
+    return fields.length && (source === 'usual' ? '採用常見值' : label) + '：' + fields.map(([,name]) => name).join('、');
+  }).filter(Boolean);
+  const observed = [shot.analysis.floorMaterial, shot.analysis.wallMaterial, ...shot.analysis.largeFurniture.map(entry => entry.label)].filter(Boolean);
+  const openPhoto = () => {
+    const dialog = el('dialog', {class:'original-photo'}, el('h2', {}, '你的照片'), draftPhotoImage(shot),
+      ...['room','windowType'].filter(field => shot.analysis[field]).map(field => {
+        const label = field === 'room' ? '房型' : '窗型';
+        const value = shot.analysis[field];
+        const accept = () => {
+          if (field === 'room') {
+            const {kind,room,defaults} = namedSpace(value);
+            if (space.assumed || !space.name || space.name === space.kind) space.name = value;
+            Object.assign(space, {kind,room,defaults,assumed:false});
+          } else space.window = value;
+          (space.photoApplied ??= {})[field] = shot.mediaId;
+          shot.analysis.review[field] = 'confirmed';
+          useSelectedSpace();
+          dialog.close();
+          render(false);
+        };
+        return el('p', {}, label + '判讀：' + value + ' ', shot.analysis.review[field] === 'confirmed'
+          ? '已確認' : button('採用' + value, accept, null, 'pill-btn'));
+      }),
+      observed.length > 0 && el('p', {}, '照片中看到：' + observed.join('、')),
+      button('關閉', () => dialog.close(), null, 'button secondary'));
+    screen.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove(), {once:true});
+    dialog.showModal();
+  };
+  return el('div', {class:'photo-summary'}, el('span', {}, '依照片帶入：' + (used.join('、') || '尚無') + '。' + sizes.join('；')),
+    observed.length > 0 && el('small', {}, '照片中看到：' + observed.join('、')),
+    button('你的照片', openPhoto, null, 'text-link'));
 }
 
 function focusedResultPage() {
@@ -5535,6 +5628,11 @@ function focusedResultPage() {
   deskQuoteHint.hidden = !space.aiProposal?.desk || space.aiProposal.desk === 'none' || !hasDesk(size);
   const updateWindow = value => {
     if (space.window === value) return;
+    if (space.photoApplied?.windowType) {
+      const prior = space.photos?.find(photo => photo.mediaId === space.photoApplied.windowType);
+      if (prior?.analysis.review) prior.analysis.review.windowType = 'rejected';
+      delete space.photoApplied.windowType;
+    }
     space.window = value;
     space.suggestedWindow = undefined;
     previewDesign = undefined;
@@ -5738,7 +5836,7 @@ function focusedResultPage() {
     button('用 LINE 繼續', saveDesign, null, 'button primary'),
     button('用 Google 繼續', saveDesign, null, 'button secondary'),
     button('之後再說', () => login.close(), null, 'button secondary'));
-  return el('section', {class:'focused-result','data-light':draft.daylight,'data-view':mode,
+  const resultView = el('section', {class:'focused-result','data-light':draft.daylight,'data-view':mode,
     onpointerdown:event => {
       if (event.target.closest('dialog')) return;
       resultMenus.forEach(menu => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
@@ -5784,6 +5882,8 @@ function focusedResultPage() {
       mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size))
         : timeBar,
       !walking && el('div', {class:'focus-result-actions'}, detail)));
+  const summary = !walking && photoSummary(space);
+  return summary ? el('div', {class:'photo-result-layout'}, summary, resultView) : resultView;
 }
 
 const planOptions = [
@@ -7051,7 +7151,7 @@ function rememberLastHome(id) {
 }
 function render(focus = true) {
   clearInterval(ticker);
-  if (entryImageRequest && entryImageRequest.hash !== location.hash) {
+  if (entryImageRequest && (entryImageRequest.hash !== location.hash || entryImageRequest.room !== draft.spaces?.[draft.activeSpace])) {
     entryImageRequest.controller.abort();
     entryImageRequest = undefined;
   }

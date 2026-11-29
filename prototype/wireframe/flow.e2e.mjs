@@ -187,7 +187,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const storedAll = async tab => { await settled(tab); return tab.evaluate(() => window.draftStore.all()); };
   /** Write to the transaction store behind the page's back, as another writer would (no notice is sent). */
   const rawStore = (tab, change) => tab.evaluate(({change}) => new Promise((resolve, reject) => {
-    const open = indexedDB.open('interior-design.drafts', 1);
+    const open = indexedDB.open('interior-design.drafts');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const tx = open.result.transaction(['projects'], 'readwrite');
@@ -1298,6 +1298,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'照片', exact:true}).click();
     assert.equal(await main.locator('.edit-spot').count(), 4, '參考照片須有 4 個熱點');
     await button('選茶几').click({timeout:2000});
+    if (mobile && await main.locator('.swap-sheet[open]').count()) await button('完成').click();
     await title('茶几');
     await pickPiece('單椅');
     await title('單椅');
@@ -1308,7 +1309,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await rowsChanged(), 1);
     assert.notEqual(await quote.textContent(), before, '換款後報價要變');
     await button('選沙發').click();
-    await title('沙發');
+    if (mobile && await main.locator('.swap-sheet[open]').count()) {
+      await main.getByRole('dialog', {name:'沙發換款'}).waitFor();
+    } else await title('沙發');
     await main.getByRole('group', {name:'沙發的款式'}).getByRole('button', {name:/^霧灰布/}).click();
     assert.equal(await rowsChanged(), 2);
     await button('復原：沙發').click();
@@ -2174,7 +2177,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.equal(request.allowPhoto, true);
       assert.equal(request.media, 'image/jpeg');
       assert.ok(request.data.length > 1000);
-      await route.fulfill({json:{photo:{room:'客廳', observations:['圖中可見一面落地窗'], windowType:'落地窗'}}});
+      await route.fulfill({json:{photo:{room:'客廳', confidence:{room:'high',windowType:'high'},floorMaterial:'木地板', observations:['圖中可見一面落地窗'], windowType:'落地窗'}}});
     }, {times:1});
     await upload.setInputFiles(photo);
     await main.getByText('你拍的照片', {exact:true}).waitFor();
@@ -2195,6 +2198,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看 3D').click();
     const canvas = main.locator('.focus-scene-stage[data-ready="true"] canvas');
     await canvas.waitFor({timeout:30000});
+    await page.evaluate(() => window.draftStore.idle());
+    await page.reload();
+    await canvas.waitFor({timeout:30000});
+    await button('你的照片').click();
+    const original = main.getByRole('dialog').getByRole('img', {name:'你的照片'});
+    await page.waitForFunction(() => document.querySelector('.original-photo img')?.naturalWidth > 0);
+    const bytes = await original.evaluate(async img => Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())));
+    assert.ok(photo.buffer.equals(Buffer.from(bytes)), '重開後原照與使用者選的檔案相同');
+    await button('關閉').click();
     assert.equal(await main.getByLabel('3D 縮放比例').textContent(), '100%');
     await button('放大 3D').click();
     assert.equal(await main.getByLabel('3D 縮放比例').textContent(), '125%');
@@ -4172,7 +4184,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const idCommitted = await start(lostPage, '待存後已經正式存好的家');
     await settled(lostPage);
     const committedOp = await lostPage.evaluate(id => new Promise((resolve, reject) => {
-      const open = indexedDB.open('interior-design.drafts', 1);
+      const open = indexedDB.open('interior-design.drafts');
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const all = open.result.transaction(['ops'], 'readonly').objectStore('ops').getAll();
@@ -4669,6 +4681,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         });
         assert.ok(fits, size.width + ' 款式副標須在卡片內完整顯示為一行');
       }
+      await main.locator('.float-tools .swap-trigger').tap();
+      const sheet = main.getByRole('dialog', {name:'單椅換款'});
+      await sheet.waitFor();
+      assert.equal(await main.locator('.focus-flow-footer').isVisible(), false);
+      const cards = await sheet.locator('.option-cards > *').evaluateAll(nodes => nodes.map(n => {
+        const r = n.getBoundingClientRect();
+        return {top:r.top,bottom:r.bottom,hit:n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
+      }));
+      const visibleRows = new Set(cards.filter(c => c.hit && c.top >= 0 && c.bottom <= viewport.height).map(c => Math.round(c.top)));
+      assert.ok(visibleRows.size >= 2, '直接看得到至少兩列完整選項');
+      await sheet.locator('.option-card[aria-pressed="false"]:enabled').first().tap();
+      await sheet.waitFor({state:'detached'});
+      assert.ok(await main.locator('.focus-flow-footer').isVisible());
     } finally {
       await page.setViewportSize(viewport);
     }
