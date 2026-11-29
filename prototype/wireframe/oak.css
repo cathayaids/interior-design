@@ -2382,6 +2382,17 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .ai-dock-panel{width:100%;max-height:min(60vh,520px);overflow:auto;padding:12px;border-radius:16px;background:#FFFFFF;box-shadow:0 12px 32px rgba(31,29,26,.14)}
 .ai-hints{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .ai-hints small{width:100%;color:var(--muted)}
+/* AD-051 (AD-041 plan A): the stage dock is a 360 px corner panel. Input state = one input row (with 收起 at its end)
+   and one line of hints; only a preview or the loading state grows it, up to 50vh, scrolling inside. */
+.ai-dock:not(.inline){width:min(360px,calc(100% - 24px))}
+.ai-dock:not(.inline) .ai-dock-panel{max-height:50vh;padding:8px}
+.ai-dock:not(.inline) .edit-form{grid-template-columns:minmax(0,1fr) auto auto auto;min-height:48px;gap:4px;padding:2px 2px 2px 14px;border-radius:16px}
+.ai-dock:not(.inline) .edit-form input{min-height:44px;font-size:14px}
+#screen .ai-dock:not(.inline) .edit-form button{width:auto;height:44px;min-height:44px;padding:0 12px;border-radius:12px;font-size:14px;white-space:nowrap}
+#screen .ai-dock:not(.inline) .edit-form .ai-close{display:grid;place-items:center;width:44px;padding:0;background:transparent;color:var(--ink)}
+#screen .ai-dock:not(.inline) .edit-form .ai-close:hover{background:var(--linen)}
+.ai-dock:not(.inline) .ai-hints{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;margin-top:6px}
+.ai-dock:not(.inline) .ai-hints .pill-btn{flex:none}
 .panel-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
 .panel-tabs [role=tab]{min-width:0;padding-inline:4px}
 .panel-tabs [role=tab]{min-height:44px}
