@@ -4873,7 +4873,32 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         await help.tap();
         assert.notEqual(await help.getAttribute('aria-expanded'), expanded);
       }
+      const addFurniture = main.getByRole('button', {name:'加家具', exact:true});
+      const picker = main.getByRole('dialog', {name:'加家具'});
+      for (const size of sizes) {
+        await page.setViewportSize(size);
+        await addFurniture.tap();
+        await picker.locator('.library-grid button').first().waitFor();
+        assert.equal(await main.locator('.focus-flow-footer').isVisible(), false);
+        const rows = await picker.locator('.library-grid button').evaluateAll(nodes => Array.from(new Set(nodes.filter(n => {
+          const r = n.getBoundingClientRect();
+          return r.top >= 0 && r.bottom <= innerHeight && n.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+        }).map(n => Math.round(n.getBoundingClientRect().top)))));
+        assert.ok(rows.length >= 2, size.width + ' 加家具首屏須有兩列完整可點品項');
+        await picker.getByLabel('物件分類').selectOption({index:1});
+        await picker.getByLabel('物件分類').selectOption('chair');
+        await picker.getByRole('button', {name:'完成'}).tap();
+      }
       await roomViewOf(main).getByRole('button', {name:'平面', exact:true}).click();
+      const pieces = main.locator('.arrangement-stage [data-piece]');
+      const initialPieces = await pieces.count();
+      await addFurniture.tap();
+      await picker.locator('.add-drawer summary').tap();
+      await picker.getByRole('button', {name:'＋ 單椅', exact:true}).tap();
+      await picker.waitFor({state:'detached'});
+      assert.equal(await pieces.count(), initialPieces + 1);
+      await main.getByRole('button', {name:'復原上一步'}).tap();
+      assert.equal(await pieces.count(), initialPieces);
       await main.locator('.arrangement-stage [data-piece="chair"]').tap();
       const caption = main.locator('.option-card').getByText('原本的・示意', {exact:true}).first();
       for (const size of sizes) {

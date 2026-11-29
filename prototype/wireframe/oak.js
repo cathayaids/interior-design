@@ -3118,7 +3118,9 @@ if (catalogue) {
     if (!data) return;
     libraryData = data;
     setCatalog(catalogue, data.items ?? {});
-    if (location.hash.startsWith('#edit') && document.querySelector('.library-grid')) render(false);
+    const picker = document.querySelector('.add-sheet[open]');
+    if (picker) picker.dispatchEvent(new Event('catalogready'));
+    else if (location.hash.startsWith('#edit') && document.querySelector('.library-grid')) render(false);
   });
 }
 const textureBase = new URL('./style-studio/prototype/textures/', location.href).href;
@@ -3435,7 +3437,7 @@ function editPage() {
     return el('div', {class:'room-edit-tools edit-tools'},
       el('div', {class:'edit-tool-row', role:'toolbar', 'aria-label':'編輯工具'},
         button('移動', () => { draft.panelTab = PANEL_TABS[0]; draft.addOpen = false; rerender('.edit-tool-row button'); }, !adding, 'pill-btn'),
-        button('加家具', () => { draft.panelTab = '物件'; draft.addOpen = true; rerender('.add-drawer summary'); }, adding, 'pill-btn'),
+        button('加家具', event => { if (phone()) return openAddSheet(event.currentTarget); draft.panelTab = '物件'; draft.addOpen = true; rerender('.add-drawer summary'); }, adding, 'pill-btn'),
         button('上傳', toOwn('photo'), null, 'pill-btn'),
         button('拍照', toOwn('camera'), null, 'pill-btn'),
         button('手繪', toOwn('sketch'), null, 'pill-btn')),
@@ -3701,7 +3703,21 @@ function editPage() {
       : src ? tile + ' url("' + src + '") center / cover no-repeat' : tile});
   }
 
-  function objectTab() {
+  function openAddSheet(trigger) {
+    const sheet = el('dialog', {class:'swap-sheet add-sheet', 'aria-label':'加家具'});
+    const refresh = selector => {
+      sheet.replaceChildren(el('header', {}, el('h2', {}, '加家具'), button('完成', () => sheet.close(), null, 'pill-btn')), objectTab(refresh));
+      if (selector) sheet.querySelector(selector)?.focus({preventScroll:true});
+    };
+    refresh();
+    sheet.addEventListener('catalogready', () => refresh());
+    sheet.addEventListener('close', () => { sheet.remove(); trigger?.focus({preventScroll:true}); }, {once:true});
+    screen.querySelector('.edit-panel').append(sheet);
+    sheet.showModal();
+  }
+
+  function objectTab(refreshPicker) {
+    const refresh = refreshPicker || rerender;
     const libItems = lib() ? libraryItems(lib(), libraryData?.items ?? {}) : [];
     const filter = draft.libFilter ?? {category:'chair', text:'', style:null};
     const shown = searchLibrary(libItems, filter).slice(0, 24);
@@ -3710,8 +3726,8 @@ function editPage() {
       ? run({op:'add', item:it.id}, '.library-grid button')
       : run({op:'material', target:it.target === 'wall:north' ? 'wall:all' : it.target, material:it.id}, '.library-grid button');
     const roomList = [...items.filter(entry => !entry.finish), ...surfaces];
-    const quickAdd = () => el('details', {class:'add-drawer add-menu', ...(draft.addOpen ? {open:''} : {}),
-      ontoggle:event => { if (event.currentTarget.isConnected) draft.addOpen = event.currentTarget.open; }},
+    const quickAdd = () => el('details', {class:'add-drawer add-menu', ...(!refreshPicker && draft.addOpen ? {open:''} : {}),
+      ontoggle:event => { if (!refreshPicker && event.currentTarget.isConnected) draft.addOpen = event.currentTarget.open; }},
       el('summary', {}, '＋ 常用的：邊几、立燈…（自動找位置）'),
       stack(
         el('div', {class:'actions', style:'padding-top:6px'},
@@ -3726,17 +3742,18 @@ function editPage() {
         el('a', {href:href('own'), class:'text-link'}, '帶入自備家具（屋主自備）'),
         el('small', {}, '加的東西會自動找放得下的位置（留 60 公分走道），平面、3D、施工圖和報價一起更新；款式與金額為示意。')));
     // AD-001: search first, then categories, the style filter on one line, quick adds, and the cards.
-    return stack(
-      !lib() && quickAdd(),
-      lib() && el('section', {class:'library', 'aria-label':'物件庫'},
+    const library = lib() && el('section', {class:'library', 'aria-label':'物件庫'},
         el('input', {type:'search', 'aria-label':'搜尋物件庫', placeholder:'搜尋名稱或標籤，例如 黃銅', value:filter.text,
-          onchange:event => { draft.libFilter = {...filter, text:event.target.value}; rerender('.library input[type=search]'); }}),
+          onchange:event => { draft.libFilter = {...filter, text:event.target.value}; refresh('.library input[type=search]'); }}),
+        refreshPicker ? el('label', {}, '分類 ', el('select', {'aria-label':'物件分類', onchange:event => {
+          draft.libFilter = {...filter, category:event.target.value}; refresh('select[aria-label="物件分類"]');
+        }}, CATEGORIES.map(([key, name]) => el('option', {value:key, selected:filter.category === key}, name)))) :
         el('div', {class:'pick-row', role:'group', 'aria-label':'物件分類'}, CATEGORIES.map(([key, name]) =>
-          button(name, () => { draft.libFilter = {...filter, category:key}; rerender('.library .pick-row button'); }, filter.category === key, 'pick-chip'))),
+          button(name, () => { draft.libFilter = {...filter, category:key}; refresh('.library .pick-row button'); }, filter.category === key, 'pick-chip'))),
         el('label', {class:'lib-style'}, '風格',
-          el('select', {'aria-label':'依風格篩選', onchange:event => { draft.libFilter = {...filter, style:event.target.value || null}; rerender('.lib-style select'); }},
+          el('select', {'aria-label':'依風格篩選', onchange:event => { draft.libFilter = {...filter, style:event.target.value || null}; refresh('.lib-style select'); }},
             el('option', {value:''}, '全部'), styleNames(lib()).map(name => el('option', {value:name, selected:filter.style === name}, name)))),
-        quickAdd(),
+        !refreshPicker && quickAdd(),
         el('div', {class:'library-grid'}, shown.length ? shown.map(it => el('button', {type:'button', class:'lib-item', draggable:it.kind === 'furniture' ? 'true' : 'false',
           'aria-label':(it.kind === 'furniture' ? '加入' : '套用') + it.name,
           ondragstart:event => { event.dataTransfer.setData('text/x-library', it.id); draft.dragItem = it.id; },
@@ -3744,7 +3761,9 @@ function editPage() {
           thumb(it), el('strong', {}, it.name),
           el('small', {}, (it.kind === 'furniture' ? Math.round(it.sx * 100) + '×' + Math.round(it.sz * 100) + (it.sizeKnown ? '' : '（約）') + '・' : '') + '$'.repeat(it.tier) + '・示意'),
           el('small', {class:'lib-styles'}, it.styles.slice(0, 3).join('、'))))
-          : el('small', {}, '沒有符合的物件。'))),
+          : el('small', {}, '沒有符合的物件。')));
+    if (refreshPicker) return stack(quickAdd(), library);
+    return stack(!lib() && quickAdd(), library,
       el('section', {class:'room-list', 'aria-label':'房間裡有什麼'},
         el('h3', {class:'tab-h'}, '房間裡有什麼'),
         el('ul', {class:'rows room-items'}, roomList.map(entry => el('li', {},
