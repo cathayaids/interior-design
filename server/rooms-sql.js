@@ -1,5 +1,5 @@
-// The SQL behind the room endpoints. Each function is one statement so it is atomic without an interactive
-// transaction (works through Neon's pooler and the HTTP driver alike). Contract: docs/engineering/backend-api.md.
+// The SQL behind the editor endpoints. Writes use one statement so related rows commit atomically.
+// Contract: docs/engineering/backend-api.md.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { query } from './db.js';
 
@@ -14,12 +14,12 @@ export const OWNER_KEY = /^[A-Za-z0-9_-]{43}$/;
  * Retrying with the same importId and ownerKey returns the existing project; a different key is a conflict.
  * @returns {{ id: string, created: boolean } | { conflict: 'already_imported' }}
  */
-export async function createProject({ id = newProjectId(), name, ownerKey, importId = null, meta = {}, catalogVersion, rooms, home = null }) {
+export async function createProject({ id = newProjectId(), name, ownerKey, importId = null, meta = {}, catalogVersion, rooms, home = null, importReceipt = null }) {
   const keyHash = sha256(ownerKey);
   const rows = await query(`
     with p as (
-      insert into projects (id, name, owner_key_hash, import_id, meta, catalog_version, home_version)
-      values ($1, $2, $3, $4, $5, $6, case when $8::jsonb is null then null else 1 end)
+      insert into projects (id, name, owner_key_hash, import_id, meta, catalog_version, home_version, import_receipt)
+      values ($1, $2, $3, $4, $5, $6, case when $8::jsonb is null then null else 1 end, $9)
       on conflict (import_id) do nothing
       returning id
     ), r as (
@@ -33,26 +33,53 @@ export async function createProject({ id = newProjectId(), name, ownerKey, impor
       from p, jsonb_to_recordset($7::jsonb) as x(key text, state jsonb)
       where exists (select 1 from r where r.room_key = x.key)
     ), h as (
-      insert into home_versions (project_id, version, status, model, source_kind, actor)
-      select p.id, 1, 'confirmed', $8::jsonb, coalesce($8::jsonb #>> '{source,kind}', 'legacy'), 'system' from p where $8::jsonb is not null
+      insert into home_versions (project_id, version, status, model, source_kind, source_sha256, actor)
+      select p.id, 1, 'confirmed', $8::jsonb, coalesce($8::jsonb #>> '{source,kind}', 'legacy'),
+        decode($8::jsonb #>> '{source,sha256}', 'hex'), 'system'
+      from p where $8::jsonb is not null
+    ), sketches as (
+      insert into room_sketches (project_id, room_key, piece_id, data_url)
+      select p.id, x.key, sketch.key, sketch.value
+      from p, jsonb_to_recordset($7::jsonb) as x(key text, sketches jsonb)
+      cross join lateral jsonb_each_text(x.sketches) as sketch
+      where exists (select 1 from r where r.room_key = x.key)
     )
-    select id, true as created from p
-    union all
-    select id, false from projects where import_id = $4 and $4 is not null and not exists (select 1 from p) and owner_key_hash = $3
-    union all
-    select null, false from projects where import_id = $4 and $4 is not null and not exists (select 1 from p) and owner_key_hash <> $3`,
-  [id, name, keyHash, importId, meta, catalogVersion, JSON.stringify(rooms.map((r, position) => ({ position, ...r }))), home === null ? null : JSON.stringify(home)]);
-  const row = rows[0];
-  if (!row) throw new Error('createProject: no row');
-  return row.id ? { id: row.id, created: row.created } : { conflict: 'already_imported' };
+    select id from p`,
+  [id, name, keyHash, importId, meta, catalogVersion, JSON.stringify(rooms.map((room, position) => ({ ...room, position }))),
+    home === null ? null : JSON.stringify(home), importReceipt]);
+  if (rows.length) return { id, created: true };
+
+  // INSERT may wait for a concurrent import whose row wasn't visible in its snapshot.
+  // Read in a new statement so that the winning import is visible after the wait.
+  const [existing] = await query('select id, owner_key_hash, import_receipt from projects where import_id = $1', [importId]);
+  if (!existing) throw new Error('Missing project after import conflict');
+  if (!timingSafeEqual(existing.owner_key_hash, keyHash)) return { conflict: 'already_imported' };
+  return { id: existing.id, created: false, ...(existing.import_receipt && { receipt: existing.import_receipt }) };
+}
+
+async function projectForKey(id, key, readOnly) {
+  if (typeof key !== 'string' || key.length !== 43 || !OWNER_KEY.test(key)) return null;
+  const [project] = await query(`select id, name, meta, meta_version, catalog_version, home_version,
+    home_draft_version, owner_key_hash, share_token_hash from projects where id = $1`, [id]);
+  const hash = readOnly ? project?.share_token_hash : project?.owner_key_hash;
+  if (!hash || !timingSafeEqual(hash, sha256(key))) return null;
+  return project;
 }
 
 /** The project when `ownerKey` matches; null otherwise (callers answer 404 either way). */
 export async function ownedProject(id, ownerKey) {
-  const rows = await query('select id, name, meta, meta_version, catalog_version, home_version, owner_key_hash from projects where id = $1', [id]);
-  const p = rows[0];
-  if (!p || !OWNER_KEY.test(ownerKey ?? '')) return null;
-  return timingSafeEqual(p.owner_key_hash, sha256(ownerKey)) ? p : null;
+  const project = await projectForKey(id, ownerKey, false);
+  if (!project) return null;
+  const { share_token_hash, home_draft_version, ...owned } = project;
+  return owned;
+}
+
+export async function readProject(id, key, readOnly) {
+  const project = await projectForKey(id, key, readOnly);
+  if (!project) return null;
+  const rooms = await query(`select room_key, space, name, geometry, frame, home_room_id, state, version, updated_at
+    from rooms where project_id = $1 order by position`, [id]);
+  return { project, rooms };
 }
 
 /**
