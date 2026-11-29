@@ -394,7 +394,7 @@ const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep
  */
 const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView',
   'libItem', 'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
-  'planReturn', 'hubView', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'ownStart', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
+  'planReturn', 'hubView', 'resumeAt', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'ownStart', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
 const VIEW_SESSION = 'interior-design.view.v3:';
 const VIEW_DEFAULT = 'interior-design.view.v2:';     // written by an earlier version: only a default for a first visit
 const CHANGED_KEY = 'interior-design.changed.v3';
@@ -413,7 +413,8 @@ function draftParts(project) {
   for (const key of VIEW_FIELDS) if (key in content) { view[key] = content[key]; delete content[key]; }
   return {content, view};
 }
-const projectText = project => JSON.stringify([project.name, draftParts(project).content]);
+// editedAt (when the design last changed, for 「上次編輯」) is saved with the design but is not part of what makes two designs differ.
+const projectText = project => { const {content} = draftParts(project); delete content.editedAt; return JSON.stringify([project.name, content]); };
 const viewText = project => JSON.stringify({page:project.page, view:draftParts(project).view});
 const newProjectId = number => 'demo-' + number + '-' + newId().slice(0, 10);
 /** A room or piece that another tab removed: this tab goes to one that exists. */
@@ -510,6 +511,7 @@ function saveProjects() {
     if (!project.isNew) continue;
     const text = projectText(project);
     if (text === project.savedText) continue;
+    project.draft.editedAt = Date.now();
     // One design change: bound to this project and to the version this tab actually edited.
     const {content} = draftParts(project);
     const op = {opId:newId(), tab:TAB_ID, at:Date.now(), projectId:id, parent:project.lastOp, baseRev:project.rev ?? 0,
@@ -683,6 +685,7 @@ async function catchUp(redraw = true) {
   await importOlder();         // and so does a later opening an older build recorded for the same work
   await draftStore.expire();
   const changed = await refreshFromStore(false);
+  pruneHomeThumbs();
   await resolveWaitingAddress();
   if (!redraw) return;
   if (!projects.has(projectId)) projectId = 'oak';   // the shown project expired: the page says it cannot find the draft
@@ -787,8 +790,13 @@ function showStorageNotice() {
       importMessage = await importDraftFile(input.files[0]);
       redrawFromOthers();
     });
-    notes.push(el('div', {class:'storage-notice draft-import'}, input,
-      actions(button('匯入草稿檔', () => input.click(), null, 'pill-btn')), importMessage && el('p', {role:'status'}, importMessage)));
+    // On 「我的家」 the import sits in the 「⋯」 menu beside the title, not floating above the page.
+    const menu = el('details', {class:'dash-more'}, el('summary', {'aria-label':'更多操作', title:'更多操作'}, IC.more()),
+      el('div', {class:'dash-more-list'}, input, button('匯入草稿檔', () => { menu.open = false; input.click(); }, null, 'pill-btn')));
+    const said = importMessage ? [el('p', {role:'status'}, importMessage)] : [];
+    const tools = screen.querySelector('.dash-tools');
+    if (tools) tools.replaceChildren(menu, ...said);
+    else notes.push(el('div', {class:'storage-notice draft-import'}, menu, ...said));
   }
   screen.prepend(...notes);
 }
@@ -1886,6 +1894,15 @@ function keepHomeThumb(id, container, api) {
     } catch { /* a picture only: the card keeps its style photo */ }
   });
 }
+/** A picture whose home is gone (expired after seven days, removed, or never stored) goes too; every stored home,
+ * conflict copies and waiting imports included, keeps its own. Runs after the store was read. */
+function pruneHomeThumbs() {
+  if (storeDown) return;
+  try {
+    const keys = Array.from({length:localStorage.length}, (_, index) => localStorage.key(index));
+    for (const key of keys) if (key?.startsWith(THUMB_PREFIX) && !projects.get(key.slice(THUMB_PREFIX.length))?.isNew) localStorage.removeItem(key);
+  } catch { /* nothing to clean when storage cannot be read */ }
+}
 /** Watch a 3D stage and keep its picture once it is drawn. */
 function thumbWhenReady(id, container, api = () => scene) {
   const take = () => {
@@ -1898,6 +1915,16 @@ function thumbWhenReady(id, container, api = () => scene) {
 }
 
 /** One status per home, said in words. */
+/** The card's way back: a home that reached its 3D (or was unlocked) opens on the 3D or the editor, whichever was used last;
+ * a home still in its first steps opens where it was being filled in. */
+function resumeHref(id, project) {
+  const state = project.draft;
+  if (state.pendingSource || !state.spaces || !(state.seen3D || state.unlocked)) return href(resumePage(project), id);
+  const at = state.resumeAt === 'edit' && !state.unlocked ? 'result' : state.resumeAt ?? 'result';
+  return href(at, id) + (at === 'result' ? '&view=orbit' : '');
+}
+/** 「上次編輯」: when the design last changed, not when it was last opened (that time decides the seven days). */
+const editedTime = state => state.editedAt ?? state.history?.at(-1)?.at ?? null;
 const homeStatus = state => state.sent ? '已送出' : state.unlocked ? '已解鎖' : '進行中';
 const homeFilters = ['全部', '進行中', '已解鎖', '已送出'];
 let homeFilter = '全部';
@@ -1964,11 +1991,12 @@ function homesPage() {
   const section = new URLSearchParams(location.hash.split('?')[1] ?? '').get('section');
   const tab = section === 'favorites' ? 'favorites' : section === 'help' ? 'help' : 'spaces';
   const own = ownHomes();
-  const nav = (icon, label, target, current) => el('a', {href:target, class:'dash-nav-item', ...(current ? {'aria-current':'page'} : {})}, icon, label);
+  // On a phone the two tabs are shown once, in the page: the bar keeps only the brand, 逛範例 and 說明.
+  const nav = (icon, label, target, current, extra = '') => el('a', {href:target, class:'dash-nav-item' + (extra ? ' ' + extra : ''), ...(current ? {'aria-current':'page'} : {})}, icon, label);
   const aside = el('aside', {class:'dash-aside', 'aria-label':'我的家選單'},
     el('a', {href:'#entry', class:'dash-brand'}, brandMark(30), '空間設計'),
-    nav(IC.home(), '我的空間', '#homes', tab === 'spaces'),
-    nav(IC.heart(), '收藏', '#homes?section=favorites', tab === 'favorites'),
+    nav(IC.home(), '我的空間', '#homes', tab === 'spaces', 'dash-nav-tab'),
+    nav(IC.heart(), '收藏', '#homes?section=favorites', tab === 'favorites', 'dash-nav-tab'),
     nav(IC.cube(), '逛範例', '#browse', false),
     nav(IC.help(), '說明', '#homes?section=help', tab === 'help'));
   const tabs = el('nav', {class:'home-tabs', 'aria-label':'我的家分頁'},
@@ -1989,9 +2017,9 @@ function homesPage() {
         !thumb && el('span', {class:'home-project-tag'}, '還沒看過 3D')),
       el('div', {class:'home-project-info'},
         el('div', {class:'home-project-meta'},
-          el('a', {href:href(resumePage(project), id), class:'home-project-link'}, project.name),
+          el('a', {href:resumeHref(id, project), class:'home-project-link'}, project.name),
           el('small', {}, looks[state.style] ?? looks[0], rooms > 1 ? '・' + rooms + ' 個空間' : ''),
-          project.activeAt && el('small', {class:'home-project-time'}, '上次編輯 ' + editedAgo(project.activeAt))),
+          editedTime(state) && el('small', {class:'home-project-time'}, '上次編輯 ' + editedAgo(editedTime(state)))),
         pill(status, state.unlocked ? 'red' : 'linen')));
   };
 
@@ -2043,8 +2071,8 @@ function homesPage() {
   return el('div', {class:'dash-shell'},
     aside,
     el('div', {class:'dash-main'},
-      el('div', {class:'dash-topbar'}, el('h1', {}, '我的家'), newButton),
-      tab !== 'help' && tabs,
+      el('div', {class:'dash-topbar'}, el('h1', {}, '我的家'), el('div', {class:'dash-tools draft-import'}), newButton),
+      tabs,
       body));
 }
 
@@ -7195,6 +7223,9 @@ function render(focus = true) {
   if (page !== 'entry' && page !== 'scanning' && Object.hasOwn(projectProgress, page)) {
     project.page = page;
   }
+  // Where 「我的空間」 resumes this home: its 3D or the editor, never a drawing or a review page browsed after them.
+  const resumeKind = {result:'result', project:'project', edit:'edit', own:'edit'}[page];
+  if (resumeKind && draft.spaces && draft.resumeAt !== resumeKind) draft.resumeAt = resumeKind;
   if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; }
   // The furniture list goes back to where it was opened from: the editor, or this home.
   if (page === 'materials' && lastPage && lastPage !== 'materials' && lastProjectId === projectId) draft.materialsReturn = lastPage === 'edit' ? 'edit' : null;
