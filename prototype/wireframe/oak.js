@@ -3018,7 +3018,8 @@ function applyAiPlan() {
   draft.aiText = '';
   return lines.join(' ') || '沒有選任何一項。';
 }
-function aiPanel() {
+/** `trailing`: an extra control at the end of the input row (the docked panel's 收起 button). */
+function aiPanel(trailing = null) {
   const plan = draft.aiPlan;
   const room = editRoom();
   // Keep typed text and the editable transcript across redraws of the same room, but out of
@@ -3040,7 +3041,7 @@ function aiPanel() {
     draft.editMessage = AI_DROPPED[outcome] ?? '';
     render(false);
     screen.querySelector('.ai-preview button.primary, .edit-form input')?.focus({preventScroll:true});
-  }}, field, ready && trigger, ready && submit);
+  }}, field, ready && trigger, ready && submit, trailing);
   if (ready) form.append(editVoiceControls(field, trigger, submit));
   // P4: only show provider label in debug mode (?debug=ai)
   const debugAi = new URLSearchParams(location.search).get('debug') === 'ai';
@@ -4287,10 +4288,13 @@ const phone = () => matchMedia('(max-width: 720px)').matches;
 /** The AI, docked bottom-right of the stage (inline above the panel on phones): a button that opens the one-sentence box and its preview. */
 function aiDock(styleLabel, inline = false, always = false) {
   const open = always || draft.aiOpen || Boolean(draft.aiPlan) || draft.aiLoading;
-  const toggle = !always && el('button', {type:'button', class:'ai-fab', 'aria-expanded':String(open), onclick:refresh(() => {
+  // Opening moves focus into the box; closing brings it back to this button (on the stage it is the only toggle left).
+  const toggle = !always && el('button', {type:'button', class:'ai-fab', 'aria-expanded':String(open), onclick:() => {
     draft.aiOpen = !open;
     if (open) { draft.aiPlan = null; draft.aiApplied = null; cancelAiRequest(); }
-  })},
+    render(false);
+    screen.querySelector(open ? '.ai-fab' : '.ai-dock .edit-form input')?.focus({preventScroll:true});
+  }},
   open ? '收起' : '用說的改');
   if (!open) return el('div', {class:'ai-dock' + (inline ? ' inline' : '')}, toggle);
   // U8: context-aware hints based on selected furniture
@@ -4300,10 +4304,19 @@ function aiDock(styleLabel, inline = false, always = false) {
     : [];
   const styleHints = ['再溫暖一點', '改成日式但保留沙發', '客廳換成侘寂風', '左牆換清水模'];
   const hints = [...itemHints.slice(0, 2), ...styleHints].slice(0, 4);
-  return el('div', {class:'ai-dock open' + (inline ? ' inline' : '') + (always ? ' say' : '')}, toggle,
-    el('div', {class:'ai-dock-panel'}, aiPanel(),
-      !draft.aiPlan && !draft.aiLoading && el('div', {class:'ai-hints'},
-        el('small', {}, itemHints.length > 0 ? `選中「${selectedItem}」，可以這樣說：` : `可以這樣說（目前風格：${styleLabel}）`),
+  const hintLabel = itemHints.length > 0 ? `選中「${selectedItem}」，可以這樣說：` : `可以這樣說（目前風格：${styleLabel}）`;
+  // AD-051 (AD-041 plan A): on the stage the dock is a 360 px corner panel — the input row carries its own 收起
+  // button, the hints are one line, and only a preview or the loading state makes it taller (up to 50vh).
+  const close = !inline && el('button', {type:'button', class:'ai-close', 'aria-label':'收起', title:'收起', onclick:() => {
+    draft.aiOpen = false; draft.aiPlan = null; draft.aiApplied = null; cancelAiRequest();
+    render(false);
+    screen.querySelector('.ai-fab')?.focus({preventScroll:true});
+  }}, IC.close());
+  const busy = Boolean(draft.aiPlan) || draft.aiLoading;
+  return el('div', {class:'ai-dock open' + (inline ? ' inline' : '') + (always ? ' say' : '') + (busy ? ' busy' : '')}, inline && toggle,
+    el('div', {class:'ai-dock-panel'}, aiPanel(close),
+      !draft.aiPlan && !draft.aiLoading && el('div', {class:'ai-hints', role:'group', 'aria-label':hintLabel},
+        inline && el('small', {}, hintLabel),
         hints.map(text => button(text, async () => {
           const outcome = await askAi(text);
           if (outcome === 'superseded') return;
