@@ -5500,7 +5500,7 @@ function focusedResultPage() {
   const canEstimate = costs.length > 0;
   const total = canEstimate && el('strong', {}, resultRange(costs));
   const detailTotal = canEstimate && el('strong', {}, total.textContent);
-  const quoteHost = el('div');
+  const quoteHost = el('div', {class:'result-quote-host'});
   const openQuote = () => {
     const sheet = resultQuote(space, size, look, syncCosts);
     quoteHost.replaceChildren(sheet);
@@ -5653,7 +5653,7 @@ function focusedResultPage() {
     el('div', {}, draft.spaces.map((item, index) =>
       item.name && button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
   const styleMenu = el('details', {class:'focus-style'},
-    el('summary', {'aria-label':'變更風格'}, el('h1', {}, space.name + '・' + looks[draft.style]), '⌄'),
+    el('summary', {'aria-label':'變更風格'}, el('h1', {}, space.name + '・' + looks[draft.style]), ic('<path d="m7 10 5 5 5-5"/>', 16)),
     el('div', {}, looks.map((label, index) => button(label, chooseStyle(index, undefined, 'pendingResultStyle'), index === draft.style, 'button secondary'))));
   const resultMenus = [detail, roomsMenu, styleMenu].filter(Boolean);
   const modes = [
@@ -5668,12 +5668,13 @@ function focusedResultPage() {
     screen.querySelector('.focus-modes button[aria-pressed="true"]')?.focus({preventScroll:true});
   };
 
+  // zoomButtons stays [放大, 縮小] for syncZoom; on screen the group reads − 100% +, the editor's order.
   const zoomControls = mode === 'orbit' && el('div', {class:'focus-zoom', role:'group', 'aria-label':'3D 縮放'},
-    ...[1,-1].flatMap((change, index) => {
+    ...[1,-1].map((change, index) => {
       const control = el('button', {type:'button', disabled:'', 'aria-label':index ? '縮小 3D' : '放大 3D', onclick:() => zoom(change)}, index ? '−' : '+');
       zoomButtons.push(control);
-      return index ? [zoomLevel, control] : control;
-    }));
+      return control;
+    }).reverse().flatMap((control, index) => index ? [zoomLevel, control] : control));
   const action = draft.unlocked ? link('編輯空間', 'edit', 'button primary')
     : link('解鎖完整設計', 'unlock', 'button primary');
   const saveStatus = el('span', {class:'sr-only',role:'status'});
