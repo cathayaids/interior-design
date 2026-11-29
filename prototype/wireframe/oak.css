@@ -3253,7 +3253,7 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .edit-tool-notes {flex-wrap:wrap}
   .edit-tool-hint,.edit-tool-quote {overflow:visible;text-overflow:clip}
 }
-@media (max-width:360px) {
+@media (max-width:360px), (max-width:720px) and (max-height:667px) {
   .focus-flow.focus-room-edit {
     height:100dvh;min-height:0;grid-template-rows:44px minmax(0,50dvh) minmax(0,1fr);
   }
