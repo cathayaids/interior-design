@@ -92,7 +92,7 @@ jobs:
       - name: Server tests (migrations, room SQL); fails if they were skipped for lack of a database (piped output is TAP, so match either summary)
         run: |
           npm run -s test:server 2>&1 | tee server-tests.log
-          grep -Eq '^(ℹ|#) pass [1-9]' server-tests.log && grep -Eq '^(ℹ|#) fail 0$' server-tests.log
+          grep -Eq '^(ℹ|#) pass [1-9]' server-tests.log && grep -Eq '^(ℹ|#) fail 0$' server-tests.log && grep -Eq '^(ℹ|#) skipped 0$' server-tests.log
 
   automerge:
     # Only branches in this repository named claude/* (never forks), only after both test jobs pass, and only with a
