@@ -2282,6 +2282,60 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       .catch(() => { throw new Error('放回盆栽 must bring the plant back to the 3D view'); });
   });
 
+  // AD-051 (AD-041 plan A): on a desktop the AI panel is a 360 px corner dock. The input state is one input row (with
+  // 收起 at its end) plus one line of hints; a preview grows it up to 50vh, never over the lower middle of the room,
+  // and the undo toast above it stays fully clickable.
+  // Only the stage dock: on 「說一句」 the box sits inside the panel (.ai-dock.say), so start from another tab.
+  if (!mobile) await step('AD-051 AI 面板停靠 3D 右下角，不蓋房間中下部', async () => {
+    await panelTab('風格');
+    const box = await askBox();
+    assert.equal(await main.locator('.ai-dock.say').count(), 0, '「風格」分頁時 AI 是 3D 上的停靠面板');
+    await box.fill('');
+    const dock = main.locator('.ai-dock');
+    const stage = await main.locator('.edit-3d canvas').boundingBox();
+    assert.equal(await dock.locator('.ai-fab').count(), 0, '開著時沒有另外一列「收起」鈕');
+    const resting = await dock.boundingBox(), row = await dock.locator('.edit-form').boundingBox();
+    const hintTops = await dock.locator('.ai-hints button').evaluateAll(list => [...new Set(list.map(b => Math.round(b.getBoundingClientRect().top)))]);
+    assert.ok(resting.width <= 360.5, 'AI 面板寬 360px，現在是 ' + resting.width);
+    assert.equal(hintTops.length, 1, '建議句只有一行');
+    assert.ok(row.height <= 56 && resting.height <= row.height + 80, '輸入態只有一列輸入框加一行建議句，現在高 ' + resting.height);
+
+    const tools = main.locator('.float-tools');
+    const at = await page.evaluate(() => window.roomEditor3D.locate('chair'));
+    await page.mouse.click(at.x, at.y);
+    await tools.waitFor();
+    await tools.getByRole('button', {name:'轉 90°', exact:true}).click();
+    const toast = main.locator('.edit-toast');
+    await toast.waitFor();
+    await box.fill('單椅往窗邊移 30 公分');
+    await sendEdit();
+    await main.locator('.ai-preview').waitFor();
+    const open = await dock.boundingBox();
+    const centre = stage.x + stage.width / 2;
+    assert.ok(open.x >= centre + stage.width * 0.1, 'AI 面板停在右側，不蓋 3D 底部中央：左緣 ' + open.x + '，中線 ' + centre);
+    assert.ok(open.height <= 900 / 2 + 1, 'AI 面板高度上限 50vh，現在高 ' + open.height);
+    const floor = await page.evaluate(() => {
+      const r = window.roomEditor3D.room();
+      return [window.roomEditor3D.locate({x:0, y:0, z:0}), window.roomEditor3D.locate({x:0, y:0, z:r.d / 2 - 0.4})];
+    });
+    for (const p of floor) {
+      assert.ok(!(p.x >= open.x && p.x <= open.x + open.width && p.y >= open.y && p.y <= open.y + open.height),
+        '房間中下部不被 AI 面板蓋住：' + Math.round(p.x) + ',' + Math.round(p.y));
+    }
+    const undo = toast.getByRole('button', {name:'復原這一步', exact:true});
+    const u = await undo.boundingBox();
+    assert.ok(u.y + u.height <= open.y, '復原提示在 AI 面板上方');
+    const hit = await page.evaluate(({x, y}) => Boolean(document.elementFromPoint(x, y)?.closest('.edit-toast button')), {x:u.x + u.width / 2, y:u.y + u.height / 2});
+    assert.ok(hit, '預覽時復原提示完整可按');
+    if (shots) await snap('AD-051 AI 預覽與復原提示');
+    await undo.click();
+    await main.locator('.edit-message').filter({hasText:/已復原|房間有變動/}).waitFor();
+    if (await main.locator('.ai-preview').count()) await button('不要了').click();
+    await dock.getByRole('button', {name:'收起', exact:true}).click();
+    await button('用說的改').waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '用說的改', '收起後焦點回到「用說的改」');
+  });
+
   await step('AI 面板：取消和配置變更都會丟棄舊提議', async () => {
     const preview = main.locator('.ai-preview');
     const submit = async text => {
