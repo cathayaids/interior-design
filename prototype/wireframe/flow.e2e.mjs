@@ -4484,11 +4484,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('S5 商品清單載入後保留選中面板焦點', async () => {
     await page.goto('about:blank'); // Start without another project's in-memory product list.
-    await say('我要設計客廳');
+    await say('我想設計霧灰客廳，霧灰沙發');
     await toSizes();
     await drawPlan();
     await subscribe();
     await openPaid();
+    assert.equal(await main.locator('.style-badge strong').innerText(), '霧灰');
+    assert.equal(await main.locator('.ai-hints small').innerText(), '可以這樣說（目前風格：霧灰）');
     let release;
     const gate = new Promise(resolve => { release = resolve; });
     const delayedList = async route => {

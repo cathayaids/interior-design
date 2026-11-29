@@ -2902,6 +2902,7 @@ function editPage() {
   const living = livingTarget(space);
   const edits = roomEdits(space);
   const style = roomStyleName(space);
+  const styleLabel = roomStyleLabel(space);
   const items = editableItems(room);
   const surfaces = lib() ? SURFACES.filter(t => !t.startsWith('cabinet:') || !roomLayout(room).layout.noCabinet || ['廚房','衛浴'].includes(room.space))
     .map(key => ({key, label:SURFACE_NAMES[key], surface:true, piece:null, finish:true, variants:[], materials:[], movable:false, removable:false})) : [];
@@ -3004,7 +3005,7 @@ function editPage() {
   const topBar = el('div', {class:'edit-topbar'},
     el('div', {class:'segmented edit-views', role:'group', 'aria-label':'編輯畫面'},
       views.map(([key, name]) => button(name, refresh(() => { draft.editMode = key; }), draft.editMode === key, 'seg-btn'))),
-    lib() && el('span', {class:'style-badge', title:fitText}, el('small', {}, '風格'), el('strong', {}, roomStyleLabel(space))),
+    lib() && el('span', {class:'style-badge', title:fitText}, el('small', {}, '風格'), el('strong', {}, styleLabel)),
     undoBar, el('span', {class:'topbar-spacer'}), checkLight, more);
   const replace = needsReplacing(room);
   // Floating tools above the selected piece (projected from 3D); docked at the bottom centre near an edge, in plan view,
@@ -3028,7 +3029,7 @@ function editPage() {
       button('還原家具位置', () => run({op:'reset', scope:'positions'}, '.edit-views button'), null, 'secondary')),
     floating, contextMenu(), historyPopover(), toast,
     (!phone() || draft.editMode === 'photo') && editTools(),
-    !phone() && draft.panelTab !== PANEL_TABS[0] && aiDock(style));
+    !phone() && draft.panelTab !== PANEL_TABS[0] && aiDock(styleLabel));
   // On a phone the tools lie over the bottom of the view: a row of their own would take the height the panel needs.
   visual.querySelector(':scope > .edit-tools')?.remove();   // the 3D view is kept between redraws
   if (phone() && draft.editMode !== 'photo') visual.append(editTools());   // the photo has its hotspots down there: a row of its own
@@ -3206,7 +3207,7 @@ function editPage() {
   function sayTab() {
     return stack(
       el('h2', {class:'say-title'}, '拖一下，或說一句'),
-      aiDock(style, true, true),
+      aiDock(styleLabel, true, true),
       el('p', {class:'say-hint'}, '點畫面上任何一樣東西，就能換款、換材質'));
   }
   /** C3 「更多」: the three paid pages about this home. */
@@ -3626,7 +3627,7 @@ function editPage() {
   const body = [
     el('div', {class:'panel-tab-body', role:'tabpanel', tabindex:'-1', 'aria-label':draft.panelTab}, content),
     draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
-    phone() && !saying && aiDock(style, true),
+    phone() && !saying && aiDock(styleLabel, true),
     historyPanel(),
     advanced,
     homeLinks(),
@@ -3659,7 +3660,7 @@ wideEditQuery.addEventListener?.('change', () => { if (document.body.dataset.pag
 
 const phone = () => matchMedia('(max-width: 720px)').matches;
 /** The AI, docked bottom-right of the stage (inline above the panel on phones): a button that opens the one-sentence box and its preview. */
-function aiDock(style, inline = false, always = false) {
+function aiDock(styleLabel, inline = false, always = false) {
   const open = always || draft.aiOpen || Boolean(draft.aiPlan) || draft.aiLoading;
   const toggle = !always && el('button', {type:'button', class:'ai-fab', 'aria-expanded':String(open), onclick:refresh(() => {
     draft.aiOpen = !open;
@@ -3677,7 +3678,7 @@ function aiDock(style, inline = false, always = false) {
   return el('div', {class:'ai-dock open' + (inline ? ' inline' : '') + (always ? ' say' : '')}, toggle,
     el('div', {class:'ai-dock-panel'}, aiPanel(),
       !draft.aiPlan && !draft.aiLoading && el('div', {class:'ai-hints'},
-        el('small', {}, itemHints.length > 0 ? `選中「${selectedItem}」，可以這樣說：` : `可以這樣說（目前風格：${style}）`),
+        el('small', {}, itemHints.length > 0 ? `選中「${selectedItem}」，可以這樣說：` : `可以這樣說（目前風格：${styleLabel}）`),
         hints.map(text => button(text, async () => {
           const outcome = await askAi(text);
           if (outcome === 'superseded') return;
