@@ -9,7 +9,7 @@ import { STYLES } from './fast-route/lib/taste.js';
 import { LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
 import { curationRequest } from './fast-route/lib/curation.js';
-import { heardTags, lookShares, guessMark } from './fast-route/lib/feel.js';
+import { heardTags, guessMark } from './fast-route/lib/feel.js';
 import { furnitureBounds } from './fast-route/lib/layout.js';
 import { hasSpaceRules, homeFindings, orientationFindings, spaceFindings } from './fast-route/lib/fengshui.js';
 import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fengshui/compass.js';
@@ -353,6 +353,11 @@ const workspaceGrid = (left, right, extra = '') => {
 const href = (page, id = projectId) => '#' + page + '?project=' + id;
 const room3DLink = (label, className) => el('a', {
   href:draft.seen3D ? href('result') + '&view=orbit' : href('generating'), class:className,
+}, label);
+// The plan of a room is a view of its 3D (平面); only a plan with several rooms keeps its own check page (B5′).
+const wholePlanCheck = () => Boolean(draft.wholePlan) && (draft.spaces ?? []).filter(space => space.planRoomName !== undefined).length > 1;
+const planLink = (label, className = 'button') => el('a', {
+  href:!wholePlanCheck() && draft.seen3D ? href('result') + '&view=plan' : href('layout-preview'), class:className,
 }, label);
 const go = (page, id = projectId) => {
   const target = href(page, id);
@@ -3873,7 +3878,7 @@ function editPage() {
     ...(wideEdit() ? [] : [heading]),
     ...body,
     el('nav', {class:'edit-more-links', 'aria-label':'其他'},
-      link('查看平面', 'layout-preview', 'text-link'), room3DLink('看成品頁（3D 與報價）', 'text-link'), link('修改空間條件', 'space', 'text-link')),
+      planLink('查看平面', 'text-link'), room3DLink('看成品頁（3D 與報價）', 'text-link'), link('修改空間條件', 'space', 'text-link')),
   ], [
     quoteFold(),
     link('改好了，出施工平面圖', 'drawings', 'button primary'),
@@ -4171,7 +4176,7 @@ function projectPage() {
           : el('small', {}, (space ? floorAreaPing(spaceSize(space)) : roomArea()) + ' 坪'),
         !locked && pill('已解鎖', 'red')),
       el('div', {class:'hub-rooms'}, draft.spaces
-        ? [link('本案平面', 'layout-preview'), projectSpacePicker()]
+        ? [planLink('本案平面'), projectSpacePicker()]
         : [link('整戶', 'whole'), roomButtons()])),
     (activeSpace()?.kind ?? roomKind()) === '客廳' && tuneForm(true),
     el('nav', {class:'hub-cards', 'aria-label':'加值與下一步'},
@@ -4275,23 +4280,26 @@ const palette = [
   {tags:['霧灰','簡潔線條'], keywords:/霧灰|灰色|灰白|水泥|俐落/},
   {tags:['墨綠','沉穩色調'], keywords:/墨綠|綠色|植栽|深綠/},
 ];
-const referenceGroups = [
-  [
-    [0, 0, '淺木與米白', roomScene(0)], [0, 1, '霧灰與紅椅', image(1)], [0, 2, '墨綠單椅', image(2)],
-    [4, 0, '暖木床頭', roomScene(4)], [2, 1, '清爽廚房', './imagery/reference-kitchen.jpg'],
-    [3, 0, '乾濕分離', './imagery/reference-bath.jpg'],
-  ],
-  [
-    [1, 0, '暖光木質', roomScene(1)], [6, 1, '俐落書牆', roomScene(6)], [0, 2, '灰布與墨綠', './imagery/hq-living-fog-green.jpg'],
-    [2, 0, '淺木櫥櫃', roomScene(2)], [5, 1, '石紋衛浴', roomScene(5)], [4, 0, '柔和間接光', roomScene(4, 3)],
-  ],
-  [
-    [0, 0, '暖光與紅椅', './imagery/hq-living-lighting.jpg'], [4, 1, '低彩度臥室', roomScene(7)],
-    [2, 0, '開放式櫥櫃', roomScene(2, 4, true)], [3, 1, '清淺石材', roomScene(3)],
-    [1, 0, '圓桌與吊燈', roomScene(1, 3)], [6, 1, '整面書牆', roomScene(6, 3)],
-  ],
-].map((group, round) => group.map(([room, style, title, src], index) => ({id:round * group.length + index, room, style, title, src})));
-const allReferences = referenceGroups.flat();
+// The three things that set each look apart, shown on the result card.
+const lookFeatures = [
+  ['淺橡木地板與木作', '米白牆、柔和日光', '線條簡單，收納藏起來'],
+  ['灰泥牆與水泥感地坪', '黑鐵細腳家具', '低彩度，冷靜俐落'],
+  ['深綠牆面與木作', '胡桃木與黃銅點綴', '植栽多，氛圍沉穩'],
+];
+// One deck to swipe: each card is a different room in a clearly different look (three of each look, mixed).
+// The ids are strings so votes saved by the earlier three-round pictures (numbers) are not read as these.
+const styleDeck = [
+  [0, 0, '淺木地板、米白沙發，留白很多', roomScene(0)],
+  [0, 1, '灰泥牆配深灰沙發，安靜俐落', './imagery/style-fog-living.jpg'],
+  [1, 2, '深綠牆、胡桃木餐桌和黃銅吊燈', './imagery/style-green-dining.jpg'],
+  [2, 1, '霧面灰櫃與水泥檯面', './imagery/style-fog-kitchen.jpg'],
+  [4, 0, '整面橡木床頭牆，間接光很柔', roomScene(4)],
+  [6, 2, '深綠書牆配皮革單椅', './imagery/style-green-study.jpg'],
+  [4, 1, '灰色寢具與灰泥牆，低彩度', './imagery/style-fog-bedroom.jpg'],
+  [1, 0, '圓木餐桌，窗外一片綠意', roomScene(1)],
+  [4, 2, '絨布床頭與深綠牆面', './imagery/style-green-bedroom.jpg'],
+].map(([room, style, title, src], index) => ({id:'s' + index, room, style, title, src}));
+const allReferences = styleDeck;
 
 // What the opening screen collects before a project exists: one sentence, typed or spoken.
 const entryBrief = {idea:''};
@@ -4581,107 +4589,177 @@ function ideaPage() {
           el('p', {}, '選出喜歡和不喜歡的空間。')), IC.arrow()))));
 }
 
-// B3′: no idea yet. Rate pictures over three rounds; the side shows what the votes add up to.
+// A room is ready to build once it has a name the user gave (or a photo or plan gave) and both floor sizes.
+const spaceReady = space => Boolean(space?.name && !space.assumed && space.w && space.d);
+
+// After the look is chosen (swiped, or read from the opening sentence): build the 3D straight away when every named
+// room has its sizes, otherwise ask once for what is missing (B4). Nothing is asked about the look again.
+function designNext(style) {
+  draft.impressionStyle = style;
+  finishFocusedSketch(style, proposedSpaces(draft.idea));
+  draft.seenSketch = true;
+  go(designNextPage());
+}
+
+// Where a project with a chosen look goes next: its 3D when every named room has sizes, else the one conditions page.
+function designNextPage() {
+  const named = draft.spaces.filter(space => space.name);
+  // A project that has shown its 3D before goes back to it, also with the usual sizes.
+  if (named.length && draft.seen3D) {
+    if (!draft.spaces[draft.activeSpace]?.name) draft.activeSpace = draft.spaces.indexOf(named[0]);
+    useSelectedSpace();
+    return 'result';
+  }
+  if (!named.length || !named.every(spaceReady)) return 'space';
+  if (!spaceReady(draft.spaces[draft.activeSpace])) draft.activeSpace = draft.spaces.indexOf(named[0]);
+  useSelectedSpace();
+  draft.sceneMode = 'orbit';
+  return draft.seen3D ? 'result' : 'generating';
+}
+
+// ← and → swipe the top card wherever the focus is, except in a field.
+let swipeKey = null;
+document.addEventListener('keydown', event => {
+  if (!swipeKey || !['ArrowLeft', 'ArrowRight'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.target.closest?.('input,textarea,select,[contenteditable=true]')) return;
+  if (!swipeKey.card.isConnected) { swipeKey = null; return; }
+  event.preventDefault();
+  swipeKey.fly(event.key === 'ArrowRight' ? 'like' : 'skip');
+});
+
+const SWIPE_MIN = 3;   // cards swiped before the look can be chosen
+
+// B3′: no idea yet. One deck of distinct rooms: the card follows the finger and tilts, and flies off when let go past
+// the line (right = like, left = skip). The buttons and ←／→ do the same; 上一張 takes the last one back.
+// When the deck is done, or after three cards on 「就選這個風格」, the result card offers 「畫出我的 3D」.
 function refinePage() {
   const state = draft;
-  const round = state.referenceRound;
-  const rounds = referenceGroups.length;
-  const refs = [...referenceGroups[round]].sort((a,b) => Number(b.room === state.room) - Number(a.room === state.room));
-  const mobile = matchMedia('(max-width: 720px)').matches;
-  const current = refs.find(ref => !state.referenceSeen.has(ref.id));
-  const caption = ref => (roomLabels[ref.room] ?? rooms[ref.room]) + '・' + ref.title;
-  const photoCard = ref => el('figure', {class:'reference-card',
-    'data-vote':state.referenceVotes.get(ref.id) === 2 ? 'like' : state.referenceVotes.get(ref.id) === -1 ? 'dislike' : 'none'},
-    el('img', {src:ref.src, alt:caption(ref), draggable:'false'}), el('figcaption', {}, caption(ref)));
-  const vote = (ref, value, advance) => {
-    if (advance) state.referenceSeen.add(ref.id);
-    if (!advance && state.referenceVotes.get(ref.id) === value) state.referenceVotes.delete(ref.id);
-    else state.referenceVotes.set(ref.id, value);
-    const next = refs.find(item => !state.referenceSeen.has(item.id));
-    if (!next && round < rounds - 1) state.referenceRound++;
-  };
-  const guess = el('div', {class:'reference-summary-content', 'aria-live':'polite'});
-  const hint = el('small', {role:'status', class:'reference-hint'});
-  const updateSummary = () => {
-    const tags = guessedTags(state);
-    const shares = lookShares(lookScores(state));
-    const ranked = shares && shares.map((share, style) => ({share, style})).sort((a,b) => b.share - a.share || a.style - b.style);
-    guess.replaceChildren(
-      tags.length
-        ? el('ul', {class:'guess-tags', 'aria-label':'我們猜你喜歡'}, tags.map(([mark, tag]) => el('li', {'data-mark':{'✓':'yes', '?':'maybe', '✕':'no'}[mark]},
-            el('span', {'aria-hidden':'true'}, mark), el('span', {class:'sr-only'}, {'✓':'喜歡：', '?':'不確定：', '✕':'不喜歡：'}[mark]), tag)))
-        : el('p', {class:'muted'}, '選幾張喜歡的圖，這裡會顯示我們的猜測。'),
-      el('section', {class:'look-shares'}, el('p', {id:'look-shares-title'}, '最接近的風格'),
-        ranked
-          ? el('ul', {'aria-labelledby':'look-shares-title'}, ranked.map(({share, style}) => el('li', {},
-              el('span', {}, looks[style]), el('span', {class:'look-share-bar', 'aria-hidden':'true'}, el('i', {style:'width:' + share + '%'})),
-              el('span', {}, share + '%'))))
-          : el('p', {class:'muted'}, '還沒有喜歡的圖。')));
-  };
-  updateSummary();
-  const nextRound = () => {
-    refs.forEach(ref => state.referenceSeen.add(ref.id));
-    state.referenceRound++;
-  };
-  const stack = el('div', {class:'reference-stack'}, current && photoCard(current));
-  if (mobile && current) {
-    let startX;
-    stack.addEventListener('pointerdown', event => {
-      startX = event.clientX;
-      stack.setPointerCapture(event.pointerId);
-    });
-    stack.addEventListener('pointerup', event => {
-      const dx = event.clientX - startX;
-      if (Math.abs(dx) < 55) return;
-      vote(current, dx > 0 ? 2 : -1, true);
-      render(false);
-    });
-  }
-  const rate = (ref, value, name, icon, advance) => el('button', {type:'button', 'aria-label':name + ' ' + ref.title,
-    'aria-pressed':String(state.referenceVotes.get(ref.id) === value), onclick:refresh(() => vote(ref, value, advance))}, icon());
-  const votes = (ref, advance) => el('div', {class:'reference-votes'},
-    rate(ref, -1, '不喜歡', IC.close, advance), rate(ref, 2, '喜歡', IC.heart, advance));
-  const note = state.referenceNote ??= {idea:''};
-  // The look goes with the user to the first picture (B3); nothing is asked again there.
-  const done = button('就是這個感覺', () => {
-    if (!lookScores(state).some(score => score > 0) && !state.idea.trim()) {
-      hint.textContent = '先選一張喜歡的圖，或補充一句。';
-      return;
-    }
-    // A sample home keeps its own steps.
-    if (!state.spaces) {
-      go('space');
-      return;
-    }
-    const style = recommendedStyles()[0].style;
-    state.impressionStyle = style;
-    finishFocusedSketch(style, proposedSpaces(state.idea));
-    state.seenSketch = true;
-    go('impression');
-  }, null, 'button primary');
-  return el('section', {class:'idea-shell refine-shell'},
-    el('div', {class:'refine-gallery'},
+  const history = state.referenceHistory = (state.referenceHistory ?? []).filter(id => styleDeck.some(ref => ref.id === id));
+  const swiped = history.length;
+  const current = styleDeck.find(ref => !history.includes(ref.id));
+  const below = current && styleDeck.find(ref => ref !== current && !history.includes(ref.id));
+  const liked = styleDeck.filter(ref => state.referenceVotes.get(ref.id) > 0);
+  const top = recommendedStyles()[0].style;
+  const leaning = liked.length || state.idea.trim() ? top : null;
+  const roomName = ref => roomLabels[ref.room] ?? rooms[ref.room];
+  swipeKey = null;
+
+  if (state.referenceChosen || !current) {
+    const picture = liked.find(ref => ref.style === top) ?? styleDeck.find(ref => ref.style === top);
+    return el('section', {class:'swipe-shell'},
       focusedHeader(0),
-      el('div', {class:'refine-gallery-body'},
-        el('div', {class:'idea-heading refine-heading'},
-          el('h1', {}, mobile ? '喜歡這個嗎？' : '喜歡哪幾張？'),
-          el('span', {class:'muted'}, '第 ' + (round + 1) + (mobile ? ' 輪／' + rounds : ' 輪，共 ' + rounds + ' 輪')),
-          !mobile && round < rounds - 1 && button('換一組', refresh(nextRound), null, 'text-link link-button')),
-        mobile
-          ? el('div', {class:'reference-deck'},
-              current ? [stack, votes(current, true)] : el('p', {role:'status'}, '三輪都看完了。'))
-          : el('div', {class:'reference-grid'}, refs.map(ref => el('div', {class:'reference-tile'}, photoCard(ref), votes(ref, false)))))),
-    el('aside', {class:'reference-summary'},
-      el('div', {class:'reference-summary-body'},
-        el('h2', {}, '我們猜你喜歡'), guess,
-        !mobile && el('div', {class:'reference-more'}, el('p', {}, '還想補充？'),
-          sayBox({label:'還想補充？', placeholder:'例如：電視牆不要木頭', state:note, empty:'先寫一句想補充的。', send:text => {
-            state.idea = [state.idea.trim(), text].filter(Boolean).join('。');
-            note.idea = '';
-            updateSummary();
-            return '收到：' + text;
-          }}))),
-      el('footer', {class:'reference-summary-footer'}, hint, done)));
+      el('div', {class:'swipe-body swipe-result'},
+        el('figure', {class:'swipe-result-card'},
+          el('img', {src:picture.src, alt:roomName(picture) + '・' + looks[top], draggable:'false'}),
+          el('figcaption', {}, el('small', {}, liked.length ? '你的風格' : '還沒有喜歡的，先推薦這個'), el('h1', {}, looks[top]))),
+        el('ul', {class:'swipe-features', 'aria-label':looks[top] + '的特徵'}, lookFeatures[top].map(text => el('li', {}, text))),
+        el('div', {class:'swipe-result-actions'},
+          button('畫出我的 3D', () => {
+            // A sample home keeps its own steps.
+            if (!state.spaces) { go('space'); return; }
+            designNext(top);
+          }, null, 'button primary'),
+          button('再滑一次', refresh(() => {
+            state.referenceVotes.clear();
+            state.referenceSeen.clear();
+            state.referenceHistory = [];
+            state.referenceChosen = false;
+          }), null, 'button secondary'))));
+  }
+
+  const card = (ref, isTop) => el('article', {class:'swipe-card', ...(isTop ? {'data-top':'', 'aria-label':looks[ref.style] + '・' + roomName(ref)} : {'aria-hidden':'true'})},
+    el('img', {src:ref.src, alt:'', draggable:'false'}),
+    el('div', {class:'swipe-card-text'}, el('h2', {}, looks[ref.style]), el('p', {}, ref.title)),
+    isTop && el('span', {class:'swipe-stamp', 'data-dir':'like', 'aria-hidden':'true'}, '喜歡'),
+    isTop && el('span', {class:'swipe-stamp', 'data-dir':'skip', 'aria-hidden':'true'}, '略過'),
+    isTop && !swiped && el('p', {class:'swipe-teach'}, el('span', {}, '‹ 左滑略過'), el('span', {}, '右滑喜歡 ›')));
+  const topCard = card(current, true);
+  const likeStamp = topCard.querySelector('[data-dir=like]');
+  const skipStamp = topCard.querySelector('[data-dir=skip]');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let flying = false;
+  const record = dir => {
+    if (!topCard.isConnected || draft !== state) return;   // the page changed while the card was flying off
+    state.referenceVotes.set(current.id, dir === 'like' ? 2 : -1);
+    state.referenceSeen.add(current.id);
+    history.push(current.id);
+    const pressed = document.activeElement?.closest?.('.swipe-controls button')?.dataset.dir;
+    render(false);
+    // Keyboard and button users keep their place on the same control.
+    if (pressed) screen.querySelector('.swipe-controls [data-dir=' + pressed + ']')?.focus({preventScroll:true});
+  };
+  const fly = (dir, dy = 0) => {
+    if (flying || !topCard.isConnected) return;
+    flying = true;
+    const sign = dir === 'like' ? 1 : -1;
+    (dir === 'like' ? likeStamp : skipStamp).style.opacity = '1';
+    topCard.dataset.leaving = dir;
+    if (reduced) { record(dir); return; }
+    topCard.style.transition = 'transform .3s ease-in, opacity .3s ease-in';
+    topCard.style.transform = 'translate(' + sign * (innerWidth * .9 + topCard.offsetWidth) + 'px,' + dy + 'px) rotate(' + sign * 24 + 'deg)';
+    topCard.style.opacity = '0';
+    setTimeout(() => record(dir), 300);
+  };
+  swipeKey = {card:topCard, fly};
+
+  // The drag: the card moves with the pointer and tilts; the like／skip mark grows with the distance.
+  let start = null;
+  let dx = 0, dy = 0;
+  const follow = () => {
+    topCard.style.transform = 'translate(' + dx + 'px,' + dy * .3 + 'px) rotate(' + dx / 16 + 'deg)';
+    const strength = Math.min(1, Math.abs(dx) / 90);
+    likeStamp.style.opacity = String(dx > 0 ? strength : 0);
+    skipStamp.style.opacity = String(dx < 0 ? strength : 0);
+    topCard.dataset.drag = dx > 24 ? 'like' : dx < -24 ? 'skip' : 'none';
+  };
+  topCard.addEventListener('pointerdown', event => {
+    if (flying || event.button > 0) return;
+    start = {x:event.clientX, y:event.clientY, t:performance.now()};
+    dx = dy = 0;
+    topCard.setPointerCapture(event.pointerId);
+    topCard.style.transition = 'none';
+  });
+  topCard.addEventListener('pointermove', event => {
+    if (!start) return;
+    dx = event.clientX - start.x;
+    dy = event.clientY - start.y;
+    follow();
+  });
+  const release = event => {
+    if (!start) return;
+    const speed = Math.abs(dx) / Math.max(1, performance.now() - start.t);
+    start = null;
+    const past = Math.abs(dx) > Math.min(110, topCard.offsetWidth * .3) || (speed > .6 && Math.abs(dx) > 40);
+    if (event.type === 'pointerup' && past) { fly(dx > 0 ? 'like' : 'skip', dy * .3); return; }
+    topCard.style.transition = 'transform .25s ease-out';
+    dx = dy = 0;
+    follow();
+    topCard.style.transform = '';
+  };
+  topCard.addEventListener('pointerup', release);
+  topCard.addEventListener('pointercancel', release);
+
+  const control = (dir, name, icon) => el('button', {type:'button', class:'swipe-vote', 'data-dir':dir, 'aria-label':name, onclick:() => fly(dir)}, icon());
+  const undo = el('button', {type:'button', class:'swipe-undo', 'data-dir':'undo', disabled:!swiped, onclick:refresh(() => {
+    const id = history.pop();
+    state.referenceVotes.delete(id);
+    state.referenceSeen.delete(id);
+  })}, IC.undo(), '上一張');
+  const remaining = SWIPE_MIN - swiped;
+  const hint = el('small', {role:'status', class:'swipe-hint'},
+    remaining > 0 ? '再滑 ' + remaining + ' 張就能選風格' : leaning === null ? '還沒有喜歡的，再滑幾張看看' : '');
+  const choose = el('button', {type:'button', class:'button primary', disabled:remaining > 0 || leaning === null,
+    onclick:refresh(() => { state.referenceChosen = true; })}, '就選這個風格');
+  return el('section', {class:'swipe-shell'},
+    focusedHeader(0),
+    el('div', {class:'swipe-body'},
+      el('header', {class:'swipe-heading'}, el('h1', {}, '喜歡這個空間嗎？'),
+        el('span', {class:'muted'}, (swiped + 1) + '／' + styleDeck.length)),
+      el('div', {class:'swipe-deck'}, below && card(below, false), topCard),
+      el('div', {class:'swipe-controls'}, undo, control('skip', '略過', IC.close), control('like', '喜歡', IC.heart)),
+      el('footer', {class:'swipe-footer'},
+        el('p', {class:'swipe-leaning', 'aria-live':'polite'}, leaning === null ? '還沒有喜歡的風格' : ['目前偏好：', el('strong', {}, looks[leaning])]),
+        choose, hint)));
 }
 
 function spaceNext() {
@@ -4761,12 +4839,13 @@ function useSelectedSpace() {
   named.name = (draft.spaces.map(item => item.name).filter(Boolean).join('、') || '新空間') + (named.origin?.kind === 'conflict' ? CONFLICT_SUFFIX : '');
 }
 
+// The first visit has one progress bar: 選風格 → 空間條件 → 看 3D. It ends at the 3D; later pages (unlock, editor,
+// drawings, the project page) have none.
 function focusedPhases(active) {
-  // The last phase is the paid one: it carries the lock until the project is unlocked.
+  if (active > 2) return null;
   return el('ol', {class:'focused-phases','aria-label':'設計階段'},
-    ['你的想像','你家的空間','看見成品','完整設計'].map((label,index) =>
-      el('li', { ...(index === active ? {'aria-current':'step'} : {}), 'data-done':index < active,
-        ...(index === 3 && !draft.unlocked ? {'data-paid':''} : {}) }, label, index === 3 && !draft.unlocked && IC.lock())));
+    ['選風格','空間條件','看 3D'].map((label,index) =>
+      el('li', { ...(index === active ? {'aria-current':'step'} : {}), 'data-done':index < active }, label)));
 }
 
 function focusedHeader(step) {
@@ -5017,7 +5096,8 @@ function focusedProgress(sketch) {
   const progress = el('progress', {max:100, value:0, 'aria-label':'準備進度'});
   const count = el('span', {class:'focus-progress-count'}, '0%');
   const remaining = el('small', {class:'progress-eta'});
-  const lines = sketch ? ['聽懂你要的感覺','挑配色與材質','打光、算出畫面'] : ['對照消防與建築法規','放進真實尺寸的家具','打光算材質','查在地行情算報價'];
+  // Only what the next screen really does with this room: no rules check, no market prices.
+  const lines = sketch ? ['聽懂你要的感覺','挑配色與材質','打光、算出畫面'] : ['照你的尺寸蓋出房間','放進真實尺寸的家具','套上你選的風格材質','用尺寸估初步報價'];
   const rows = lines.map(label => el('li', {}, el('span', {'aria-hidden':'true'}), label));
   const step = el('span', {role:'status',class:'sr-only'}, lines[0]);
   const frame = el('div', {class:'focus-grid-art focus-flow-visual'});
@@ -5093,10 +5173,7 @@ function focusedProgress(sketch) {
     step, el('div', {class:'focus-progress-meta'}, count, remaining),
     el('div', {class:'progress-track'}, progress),
     el('ol', {class:'focus-progress-steps'}, rows),
-  ], [el('small', {}, '示範資料'), button('先離開，好了用 LINE 通知我', () => {
-    setTimeout(() => { state.seen3D = true; saveProjects(); }, duration * (1 - progress.value / 100));
-    location.hash = href('layout-preview', id);
-  }, null, 'button secondary')]);
+  ], [el('small', {}, '示範資料'), link('修改空間條件', 'space', 'text-link')]);
 }
 
 // B3 reads the saved look; revisiting it must preserve changes to the room.
@@ -5151,7 +5228,8 @@ function focusedSpacePage() {
     heightNote.textContent = tall ? '高度要在 ' + range('h') + '，改好才能畫' : selected.h ? '照你給的，可以改' : '不知道就先這樣';
   };
   const number = (field, label, usual) => el('input', {type:'number', inputmode:'decimal', step:'0.01', min:LIMITS[field][0], max:LIMITS[field][1],
-    'aria-label':label, placeholder:String(usual), value:selected[field], oninput:event => {
+    // The usual size is already in the field, so 「下一步」 works as is; it stays the usual value until changed.
+    'aria-label':label, placeholder:String(usual), value:selected[field] || usual, oninput:event => {
       selected[field] = event.target.value;
       selected.approx = false;
       // An emptied field is no longer a size the user gave: a plan read later may fill it.
@@ -5201,15 +5279,37 @@ function focusedSpacePage() {
       reader.input('平面圖，一間或整戶', MEDIA.join(',')), IC.upload(), el('strong', {}, '平面圖'), el('small', {}, '一間或整戶')),
     sayCard);
   const named = spaces.filter(space => space.name);
+  // A plan with several rooms is checked room by room first (B5′); everything else goes straight to its 3D.
   const proceed = () => {
     useSelectedSpace();
     state.sceneMode = 'orbit';
-    go('layout-preview');
+    go(wholePlanCheck() ? 'layout-preview' : 'generating');
   };
+  // While a photo is being read the main button waits; only 「先用常見尺寸」 goes on without it.
+  const reading = () => reader.feedback.dataset.uploadState === 'reading';
+  const submit = el('button', {type:'submit', form:'focused-space-form', class:'button primary'}, '畫出我的 3D');
+  const showReading = () => {
+    submit.disabled = reading();
+    submit.textContent = reading() ? '讀照片中…' : '畫出我的 3D';
+  };
+  new MutationObserver(showReading).observe(reader.feedback, {attributes:true, attributeFilter:['data-upload-state']});
+  showReading();
+  // Which room this is. Changing it renames a room nobody named yet and takes that room's usual sizes.
+  const kinds = ['客廳', '臥室', '廚房', '餐廳', '衛浴', '書房', '儲藏室'];
+  const kindSelect = el('select', {'aria-label':'房型', onchange:event => {
+    const {kind, room, defaults} = namedSpace(event.target.value);
+    Object.assign(selected, {name:event.target.value, kind, room, defaults, assumed:false});
+    useSelectedSpace();
+    render(false);
+    screen.querySelector('.space-kind select')?.focus({preventScroll:true});
+  }}, (kinds.includes(selected.kind) ? kinds : [selected.name, ...kinds]).map(kind =>
+    el('option', {value:kind, selected:kind === (kinds.includes(selected.kind) ? selected.kind : selected.name)}, kind)));
   const form = el('form', {id:'focused-space-form', class:'focused-space-form', onsubmit:event => {
     event.preventDefault();
+    if (reading()) return;
     proceed();
   }},
+    el('div', {class:'space-row space-kind'}, el('div', {}, el('strong', {}, '房型')), el('div', {class:'space-value'}, kindSelect)),
     el('div', {class:'space-row'}, el('div', {}, el('strong', {}, '長 × 寬'), sizeNote),
       el('div', {class:'space-value'}, length, el('span', {'aria-hidden':'true'}, '×'), width, el('span', {}, unit))),
     el('div', {class:'space-row'}, el('div', {}, el('strong', {}, phone ? '天花板' : '天花板高度'), heightNote),
@@ -5243,7 +5343,7 @@ function focusedSpacePage() {
       for (const [field, input] of [['w', length], ['d', width], ['h', height]]) if (!input.validity.valid) selected[field] = '';
       proceed();
     }, null, 'text-link link-button'),
-    el('button', {type:'submit', form:'focused-space-form', class:'button primary'}, '畫出平面配置')));
+    submit));
 }
 
 let walkthroughHintShown = false;
@@ -5779,7 +5879,7 @@ function focusedResultPage() {
       roomWindowSelect('空間窗型（即時預覽）', space.window, updateWindow),
       aiPanel, deskQuoteHint,
       draft.spaces.length > 1 && link('看整戶報價', 'whole', 'text-link'),
-      link('查看平面配置', 'layout-preview', 'text-link'),
+      planLink('查看平面配置', 'text-link'),
       link('修改空間條件', 'space', 'text-link')));
 
   const roomsMenu = draft.spaces.filter(item => item.name).length > 1 && el('details', {class:'focus-rooms'},
@@ -5880,7 +5980,9 @@ function focusedResultPage() {
       el('div', {class:'focus-view-controls'},
         walking ? el('button', {type:'button',class:'focus-view-nav','aria-label':'離開',title:'離開走進去',
           onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'))
-          : el('a', {href:href('layout-preview'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 平面配置' : '離開',title:'回到平面配置'},
+          : wholePlanCheck() ? el('a', {href:href('layout-preview'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 平面配置' : '離開',title:'回到平面配置'},
+            ic('<path d="m6 6 12 12M18 6 6 18"/>'))
+          : el('a', {href:href('space'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 空間條件' : '離開',title:'回到空間條件'},
             ic('<path d="m6 6 12 12M18 6 6 18"/>')),
         el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
           modes.map(([key,label,icon]) => el('button', {
@@ -7206,14 +7308,24 @@ function render(focus = true) {
   const requiresBrief = ['impression','sketching','layout-preview'].includes(route);
   const requested = Object.hasOwn(pages, route) && (!requiresBrief || draft.spaces) ? route : 'entry';
   const page = premium.includes(requested) && !draft.unlocked ? 'unlock' : requested;
-  if (draft.spaces && draft.seenSketch && page === 'sketching') {
-    finishFocusedSketch(draft.impressionStyle ?? recommendedStyles()[0].style, proposedSpaces(draft.idea));
-    location.replace(href('impression'));
+  // The first picture (B2／B3) and the single-room plan check (B5) are no longer steps of their own. The opening sentence
+  // arrives at #sketching: its look comes from the sentence and it goes on to the 3D, or to the conditions page when sizes
+  // are missing. Old addresses of these pages open the same project at its new place; nothing saved is cleared.
+  if (draft.spaces && ['sketching', 'impression', 'idea'].includes(page)) {
+    if (page === 'idea' && !draft.seenSketch) { location.replace(href('refine')); return; }
+    if (!draft.seenSketch) {
+      const style = draft.impressionStyle ?? recommendedStyles()[0].style;
+      draft.impressionStyle = style;
+      finishFocusedSketch(style, proposedSpaces(draft.idea));
+      draft.seenSketch = true;
+    }
+    const next = designNextPage();
+    location.replace(href(next) + (next === 'result' ? '&view=orbit' : ''));
     return;
   }
-  // A project from the opening has no separate 「你的想像」 page: its first picture is that page.
-  if (draft.spaces && page === 'idea') {
-    location.replace(href(draft.seenSketch ? 'impression' : 'refine'));
+  if (draft.spaces && page === 'layout-preview' && !wholePlanCheck()) {
+    const next = draft.seen3D ? 'result' : designNextPage();
+    location.replace(href(next) + (next === 'result' ? '&view=plan' : ''));
     return;
   }
   if (draft.spaces && draft.seen3D && page === 'generating') {
@@ -7229,7 +7341,7 @@ function render(focus = true) {
   }
   const view = params.get('view');
   if (lastHash !== location.hash && page === 'project' && previewViews.includes(view)) draft.view = view;
-  if (lastHash !== location.hash && page === 'result' && view === 'orbit' && draft.spaces) draft.sceneMode = 'orbit';
+  if (lastHash !== location.hash && page === 'result' && ['orbit', 'plan'].includes(view) && draft.spaces) draft.sceneMode = view;
   lastHash = location.hash;
   if (draft.pendingSource && page === 'read') {
     confirmSource();
