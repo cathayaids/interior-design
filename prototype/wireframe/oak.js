@@ -3128,6 +3128,28 @@ function editPage() {
   };
   const pick = (key, tab = '選中') => { draft.editItem = key; draft.panelTab = tab; draft.editTab = ''; draft.menu = null; draft.editMessage = ''; draft.pieceActive = true; editScrolled = ''; };
   const baseVariant = key => (key === 'sofa' && draft.style === 1) || (key === 'chair' && draft.style === 2) ? 1 : 0;
+  // Move the live controls into the top layer so catalogue updates and selection
+  // keep using the same handlers. A successful edit redraws the room and closes it.
+  function openSwapSheet(section = '換一款') {
+    pick(item.key);
+    draft.editTab = section;
+    rerender();
+    const choices = screen.querySelector('.edit-section[data-section="' + section + '"]');
+    if (!choices) return;
+    const anchor = document.createComment('swap options');
+    choices.before(anchor);
+    const sheet = el('dialog', {class:'swap-sheet', 'aria-label':item.label + '換款'},
+      el('header', {}, el('h2', {}, item.label), button('完成', () => sheet.close(), null, 'pill-btn')),
+      choices);
+    screen.querySelector('.edit-panel').append(sheet);
+    sheet.addEventListener('close', () => {
+      anchor.replaceWith(choices);
+      sheet.remove();
+      screen.querySelector('.float-tools .swap-trigger, .piece-back')?.focus({preventScroll:true});
+    }, {once:true});
+    sheet.showModal();
+    sheet.scrollTop = 0;
+  }
   const variantPhoto = (key, variant) => {
     const sofa = key === 'sofa' ? Boolean(variant) : itemChanged('sofa');
     const chair = key === 'chair' ? Boolean(variant) : itemChanged('chair');
@@ -3142,7 +3164,8 @@ function editPage() {
   const spot = (entry, left, top, tagLeft = false) => el('button', {
     type:'button', class:'edit-spot' + (tagLeft ? ' tag-left' : ''), 'aria-label':'選' + entry.label,
     'aria-pressed':String(draft.editItem === entry.key), style:`left:${left};top:${top}`,
-    onclick:() => { pick(entry.key); draft.editTab = '換一款'; rerender('.edit-spot[aria-pressed="true"]'); },
+    onclick:() => { pick(entry.key); draft.editTab = '換一款'; rerender('.edit-spot[aria-pressed="true"]');
+      if (phone()) screen.querySelector('.float-tools .swap-trigger')?.click(); },
   }, el('span', {class:'spot-tag', 'aria-hidden':'true'}, entry.label));
   const photoStage = () => el('div', {class:'edit-photo-layer'},
     el('img', {src:projectPhoto(), alt:'客廳・風格參考照片'}),
@@ -3206,7 +3229,7 @@ function editPage() {
   const floating = draft.pieceActive && item.piece && !item.surface && !locked && el('div', {class:'float-tools docked', role:'toolbar', 'aria-label':'選中物件的工具：' + item.label},
     el('strong', {class:'float-name'}, item.label),
     item.movable && button('轉 90°', () => run({op:'rotate', target:item.key, ry:(item.piece.turn ?? 0) + Math.PI / 2}, '.float-tools button'), null, 'pill-btn'),
-    item.variants.length > 1 && button('換款', () => run({op:'swap', target:item.key, variant:(variantNow + 1) % item.variants.length}, '.float-tools button'), null, 'pill-btn'),
+    item.variants.length > 1 && button('換款', () => phone() ? openSwapSheet() : run({op:'swap', target:item.key, variant:(variantNow + 1) % item.variants.length}, '.float-tools button'), null, 'pill-btn swap-trigger'),
     (item.key.startsWith('added:') || item.key.startsWith('own:')) && button('複製', () => { const r = duplicateSelected(space); draft.editMessage = r.message; if (r.ok) showToast(r.message); rerender('.float-tools button'); }, null, 'pill-btn'),
     button('更多…', () => { draft.menu = {target:item.key}; rerender('.ctx-menu [role=menuitem]'); }, null, 'pill-btn'),
     item.removable && el('button', {type:'button', class:'pill-btn float-remove', 'aria-label':'拿掉這件', title:'拿掉這件',
@@ -3744,6 +3767,7 @@ function editPage() {
     const sectionBody = {換一款:() => stack(variantCards, el('small', {}, '這裡的款式與價格都是示意，不是可購買的實體商品。')),
       換一件:catalogCards, 尺寸:sizeTab, 換材質:() => swatches, 位置:() => positionTab, 拿掉:() => removeTab};
     const jump = name => {
+      if (phone() && ['換一款', '換一件'].includes(name)) return openSwapSheet(name);
       draft.editTab = name;
       editScrolled = item.key + '|' + name;
       if (name === '換一件') {
@@ -3783,7 +3807,7 @@ function editPage() {
       tabs.length > 1 && el('div', {class:'section-jump', role:'group', 'aria-label':'跳到'},
         tabs.map(tab => button(tab, () => jump(tab), null, 'jump-btn'))),
       el('div', {class:'tab-body edit-sections'}, tabs.map((tab, index) => el('section', {
-        id:'edit-sec-' + index, class:'edit-section' + (tab === '拿掉' ? ' edit-section-danger' : ''), 'aria-labelledby':'edit-sec-h-' + index},
+        id:'edit-sec-' + index, 'data-section':tab, class:'edit-section' + (tab === '拿掉' ? ' edit-section-danger' : ''), 'aria-labelledby':'edit-sec-h-' + index},
         el('h4', {id:'edit-sec-h-' + index}, sectionTitle[tab]), sectionBody[tab]()))),
       sizeLine && el('p', {class:'piece-size'}, sizeLine + '・換了之後報價會跟著更新'),
       // C3a: done with this piece. Back to the panel as it is with nothing selected.
