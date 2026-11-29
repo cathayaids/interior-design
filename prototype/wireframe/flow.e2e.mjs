@@ -4722,15 +4722,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     if (mobile) await chair.tap(); else await chair.click();
     for (const name of ['換一款', '換材質', '拿掉']) await main.getByRole('group', {name:'跳到'}).getByRole('button', {name, exact:true}).waitFor();
     if (mobile) {
-      for (const size of [{width:320,height:667},{width:375,height:812},{width:320,height:667}]) {
-        await page.setViewportSize(size);
+      const sizes = [[320,568], [375,553], [375,640], [390,640], [375,667], [390,844], [320,667], [375,812]];
+      for (const [width, height] of sizes) {
+        await page.setViewportSize({width, height});
         const targets = main.locator('.focus-flow-footer>.quote-fold>summary,.focus-flow-footer>a.button');
-        const reachable = await targets.evaluateAll(nodes => nodes.map(node => {
+        const measurements = await targets.evaluateAll(nodes => nodes.map(node => {
           const box = node.getBoundingClientRect();
           const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-          return box.top >= 0 && box.bottom <= innerHeight && node.contains(center);
+          return {
+            fullyVisible:box.width > 0 && box.height > 0 && box.left >= 0 && box.right <= innerWidth &&
+              box.top >= 0 && box.bottom <= innerHeight,
+            centerHit:node.contains(center),
+          };
         }));
-        assert.deepEqual(reachable, [true,true], size.width + ' 選取家具後頁尾須直接可點');
+        assert.deepEqual(measurements.map(m => m.fullyVisible), [true,true], width + '×' + height + ' 頁尾須完整可見');
+        assert.deepEqual(measurements.map(m => m.centerHit), [true,true], width + '×' + height + ' 頁尾中心須可點');
       }
       await page.setViewportSize(viewport);
     }
