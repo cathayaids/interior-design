@@ -5151,7 +5151,6 @@ function focusedSpacePage() {
   const phone = matchMedia('(max-width: 720px)').matches;
   const unit = phone ? 'm' : '公尺';
   const reader = spaceFileReader(state);
-  const said = el('small', {role:'status', class:'space-said'});
   const sizeNote = el('small');
   const heightNote = el('small');
   // Under each row: where its numbers come from (typed, read from a plan, or the usual value), or what is wrong with them.
@@ -5184,43 +5183,11 @@ function focusedSpacePage() {
   width = number('d', '寬（公尺）', selected.defaults[1]);
   height = number('h', '天花板高度（公尺）', 2.8);
   describe();
-  const sizesGiven = Boolean(selected.w || selected.d || selected.h);
-  const sayCard = el('button', {type:'button', class:'space-source', title:'語音由瀏覽器辨識，可能透過網路處理',
-    'aria-pressed':String(selected.source === 'manual' && sizesGiven), onclick:() => {
-      selected.source = 'manual';
-      sources.querySelectorAll('label').forEach(card => { card.dataset.selected = 'false'; });
-      sayCard.setAttribute('aria-pressed', 'true');
-      length.focus();
-      const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-      if (!Recognition) {
-        said.textContent = '這個瀏覽器無法辨識語音，可以直接改下面的數字。';
-        return;
-      }
-      const speech = new Recognition();
-      speech.lang = 'zh-TW';
-      said.textContent = '正在聆聽…可以說「長 5.6、寬 4.7」';
-      speech.onresult = event => {
-        const sentence = event.results[0][0].transcript;
-        const {len, wid, height:tall} = parseHome(sentence);
-        const heard = [['w', len, length], ['d', wid, width], ['h', tall, height]].filter(([field, value]) =>
-          value && Number(value) >= LIMITS[field][0] && Number(value) <= LIMITS[field][1]);
-        for (const [field, value, input] of heard) {
-          selected[field] = input.value = String(value);
-          (selected.manualDimensions ??= new Set()).add(field);
-        }
-        said.textContent = heard.length ? '聽到：' + sentence : '沒聽到尺寸，可以直接改下面的數字。';
-        describe();
-      };
-      speech.onerror = () => { said.textContent = '語音辨識未完成，可以直接改下面的數字。'; };
-      speech.onend = () => { if (said.textContent.startsWith('正在聆聽')) said.textContent = ''; };
-      try { speech.start(); } catch { speech.onerror(); }
-    }}, IC.mic(), el('strong', {}, '說尺寸'));
   const sources = el('div', {class:'space-sources', role:'group', 'aria-label':'資料來源'},
     el('label', {class:'space-source', 'data-selected':String(selected.source === 'photo')},
       reader.input('拍照', 'image/jpeg,image/png,image/webp', {capture:'environment'}), IC.camera(), el('strong', {}, '拍照')),
     el('label', {class:'space-source', 'data-selected':String(selected.source === 'plan')},
-      reader.input('平面圖，一間或整戶', MEDIA.join(',')), IC.upload(), el('strong', {}, '平面圖'), el('small', {}, '一間或整戶')),
-    sayCard);
+      reader.input('平面圖，一間或整戶', MEDIA.join(',')), IC.upload(), el('strong', {}, '平面圖'), el('small', {}, '一間或整戶')));
   const named = spaces.filter(space => space.name);
   // A plan with several rooms is checked room by room first (B5′); everything else goes straight to its 3D.
   const proceed = () => {
@@ -5282,7 +5249,7 @@ function focusedSpacePage() {
       space.name && button(space.name, refresh(() => { state.activeSpace = index; useSelectedSpace(); }), space === selected))),
     sources,
     el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
-    reader.feedback, said,
+    reader.feedback,
     form,
   ], el('div', {class:'space-actions'},
     button(phone ? '先用常見尺寸' : '不知道，先用常見尺寸', () => {
