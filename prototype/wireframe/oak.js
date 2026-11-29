@@ -2041,8 +2041,19 @@ function needsReplacing(room) {
   return out;
 }
 
+/** A direct pick opens the same inspector in the plan and the 3D view. */
+function selectEditorPiece(key) {
+  if (draft.pieceActive && draft.editItem === key && draft.panelTab === '選中') return;
+  draft.editItem = key;
+  draft.pieceActive = true;
+  draft.panelTab = '選中';
+  draft.editTab = '';
+  draft.editMessage = '';
+  render(false);
+}
+
 /** 2D plan editor: click to pick, drag to move, keys for nudge / turn / remove. Same commands as everything else. */
-function arrangementStage(selected = draft.editItem) {
+function arrangementStage(selected) {
   const room = editRoom();
   const plan = svg(roomReferencePlan(room, roomLook(), true, false, selected));
   plan.setAttribute('aria-label', '可編輯的平面配置');
@@ -2157,6 +2168,10 @@ function arrangementStage(selected = draft.editItem) {
   };
   for (const piece of plan.querySelectorAll('.move-piece')) {
     const key = piece.dataset.piece;
+    const select = () => {
+      selectEditorPiece(key);
+      screen.querySelector('[data-piece="' + CSS.escape(key) + '"]')?.focus({preventScroll:true});
+    };
     const x = Number(piece.dataset.x), z = Number(piece.dataset.z);
     const point = event => new DOMPoint(event.clientX,event.clientY).matrixTransform(plan.getScreenCTM().inverse());
     let origin;
@@ -2186,7 +2201,7 @@ function arrangementStage(selected = draft.editItem) {
         after(key, result);
       } else {
         piece.removeAttribute('style');
-        if (draft.editItem !== key) { draft.editItem = key; draft.editTab = '位置'; draft.editMessage = ''; after(key, {ok:true, message:''}); }
+        select();
       }
     });
     piece.addEventListener('keydown', event => {
@@ -2195,7 +2210,7 @@ function arrangementStage(selected = draft.editItem) {
       if (delta) cmd = {op:'move', target:key, x:x + delta[0] * .05, z:z + delta[1] * .05};
       else if (event.key === 'r' || event.key === 'R') cmd = {op:'rotate', target:key, ry:Number(piece.dataset.turn) + Math.PI / 2};
       else if (event.key === 'Delete' || event.key === 'Backspace') cmd = {op:'remove', target:key};
-      else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); draft.editItem = key; after(key, {ok:true, message:''}); return; }
+      else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(); return; }
       else if (event.key === 'Escape') { piece.blur(); return; }
       if (!cmd) return;
       event.preventDefault();
@@ -2328,16 +2343,8 @@ function editModelStage(room, look) {
         onSelect:selected => {
           if (!selected) { own.deselected = draft.editItem; draft.pieceActive = false; screen.querySelector('.float-tools')?.setAttribute('hidden', ''); return; }
           seen();
-          const wasActive = draft.pieceActive;
-          draft.pieceActive = true;
           own.deselected = null;
-          // Same piece again: only bring the floating tools back if they had been hidden by a deselect.
-          if (selected === draft.editItem && draft.panelTab === '選中') { if (!wasActive) render(false); return; }
-          draft.editItem = selected;
-          draft.panelTab = '選中';
-          draft.editTab = '';
-          draft.editMessage = '';
-          render(false);
+          selectEditorPiece(selected);
         },
         onContextMenu:(target, at) => {
           draft.editItem = target;
@@ -2944,7 +2951,7 @@ function editPage() {
       .filter(([key]) => items.some(entry => entry.key === key)).map(([key, left, top, tagLeft]) => spot(items.find(entry => entry.key === key), left, top, tagLeft)),
     el('div', {class:'stage-pill'}, '參考照片：沙發、單椅的款式會換照片；位置與加減請看平面或 3D'));
   const visual = draft.editMode === '3d' ? editModelStage(room, roomLookBase())
-    : draft.editMode === 'photo' ? photoStage() : arrangementStage(item.piece ? item.key : null);
+    : draft.editMode === 'photo' ? photoStage() : arrangementStage(draft.pieceActive && item.piece ? item.key : null);
   const history = draft.history ?? [], future = draft.future ?? [];
   // One toolbar row: views · style · undo / redo (icons, what they do in the tooltip) · 紀錄 · checks · ⋯.
   const nextUndo = history.length ? '復原：' + history.at(-1).label : '沒有可以復原的';
@@ -3538,9 +3545,15 @@ function editPage() {
     // The catalogue product on this piece has its own measured size; otherwise the size of the piece as drawn.
     const product = (edits.curatedItems ?? []).find(row => row.slotId === item.key);
     const mm = product?.dimensionsMm;
-    const listed = living && !edits.sizes[item.key] && livingFurniture.find(entry => entry.key === item.key)?.size;
-    const sizeLine = mm ? '寬 ' + Math.round(mm.width / 10) + ' × 深 ' + Math.round(mm.depth / 10) + ' × 高 ' + Math.round(mm.height / 10) + ' 公分'
-      : listed || (piece?.sx ? '寬 ' + cm(odd ? piece.sz : piece.sx) + ' × 深 ' + cm(odd ? piece.sx : piece.sz) + (piece.h ? ' × 高 ' + cm(piece.h) : '') + ' 公分' : '');
+    // The unturned model's width runs along z for sofas, armchairs and beds.
+    const widthAlongZ = ['sofa', 'chair', 'bed'].includes(item.key) !== Boolean(odd);
+    let sizeLine = '';
+    if (mm) {
+      sizeLine = '寬 ' + Math.round(mm.width / 10) + ' × 深 ' + Math.round(mm.depth / 10) + ' × 高 ' + Math.round(mm.height / 10) + ' 公分';
+    } else if (piece?.sx && piece.sz) {
+      sizeLine = '寬 ' + cm(widthAlongZ ? piece.sz : piece.sx) + ' × 深 ' + cm(widthAlongZ ? piece.sx : piece.sz);
+      sizeLine += piece.h ? ' × 高 ' + cm(piece.h) + ' 公分' : ' 公分・高待補';
+    }
     return stack(
       picks,
       el('h3', {class:'tab-h piece-head'},

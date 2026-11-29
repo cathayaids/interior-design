@@ -4479,6 +4479,40 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await at(), before, '復原回到原位');
   });
 
+  await step('S5 平面點選、重選與配置尺寸', async () => {
+    const openPlan = async (w, d) => {
+      await say('我要設計客廳');
+      await toSizes();
+      await main.getByLabel('長（公尺）').fill(w);
+      await main.getByLabel('寬（公尺）').fill(d);
+      await drawPlan();
+      await subscribe();
+      await openPaid();
+      await roomViewOf(main).getByRole('button', {name:'平面', exact:true}).click();
+    };
+    const pickInPlan = async (key, keyboard = false) => {
+      assert.equal(await main.getByRole('tab', {name:'說一句', exact:true}).getAttribute('aria-selected'), 'true');
+      const piece = main.locator('.arrangement-stage [data-piece="' + key + '"]');
+      const dims = await piece.evaluate(node => [node.dataset.sx, node.dataset.sz].map(value => Math.round(value * 100)));
+      if (key === 'sofa') dims.reverse(); // The sofa faces along x, so its width lies along z.
+      if (keyboard) await piece.press('Enter');
+      else if (mobile) await piece.tap();
+      else await piece.click();
+      const label = key === 'chair' ? '單椅' : '沙發';
+      await main.getByRole('group', {name:label + '的款式'}).waitFor();
+      const line = await main.locator('.piece-size').innerText();
+      assert.ok(line.startsWith('寬 ' + dims[0] + ' × 深 ' + dims[1] + ' 公分・高待補'), line);
+      await button('好了').click();
+      return dims;
+    };
+    await openPlan('5.6','4.7');
+    assert.deepEqual(await pickInPlan('chair'), [85,85]);
+    await pickInPlan('chair');
+    await pickInPlan('chair', true);
+    await openPlan('4.2','2.5');
+    assert.deepEqual(await pickInPlan('sofa'), [200,96]);
+  });
+
   await step('S5 驗收：C1 方案、C3 自己動手改、C3a 換款後「好了」、C3′ 自備家具、C4 施工圖用語、C5 最多三組、C6 送出不對外', async () => {
     await say('客廳要安靜，白色和木頭');
     await toSizes();
@@ -4555,10 +4589,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await changes.locator('li').first().innerText(), /沙發/, '說一句的改動出現在清單');
     assert.notDeepEqual(await place(main.locator('.arrangement-stage [data-piece="sofa"]')), sofaAt, '沙發移動了');
     // C3a: choose the chair, change its look: plan, 3D and the quote follow; 「好了」 returns to the plain panel.
-    await pickPiece('單椅');
+    if (mobile) await chair.tap(); else await chair.click();
     for (const name of ['換一款', '換材質', '拿掉']) await main.getByRole('group', {name:'跳到'}).getByRole('button', {name, exact:true}).waitFor();
     assert.equal(await main.locator('.piece-back').textContent(), '‹ 單椅');
-    assert.match(await main.locator('.piece-size').textContent(), /^寬 \d+ × 深 \d+(?: × 高 \d+)? 公分・換了之後報價會跟著更新$/);
+    assert.match(await main.locator('.piece-size').textContent(), /^寬 \d+ × 深 \d+(?: × 高 \d+)? 公分(?:・高待補)?・換了之後報價會跟著更新$/);
     assert.match(await main.locator('.edit-tool-hint').textContent(), /・單椅離牆 \d+ 公分$/, '選了單椅，提示說它離牆多遠');
     assert.match(await main.locator('.own-card').innerText(), /放你自己的\s*照片或連結/);
     const chairFill = () => chair.locator('rect').first().evaluate(node => getComputedStyle(node).fill);
