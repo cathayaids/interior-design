@@ -308,64 +308,23 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.idea-rooms, .hero-rooms').count(), 0);
     assert.equal(await main.locator('.plan-stage').count(), 0);
     // B1 → B2: the sample sentence is sent. B2 shows it with what was heard and moves on by itself.
-    await prompt().fill('我想把辦公室弄得安靜一點');
+    const brief = '我想把辦公室弄得安靜一點，長4.6公尺、寬3.8公尺，半窗，桌子靠窗，另外也想做儲藏室，保留自然光';
+    await prompt().fill(brief);
     await page.emulateMedia({reducedMotion:'no-preference'});
     await send();
     await title('正在畫你說的空間');
     assert.equal(await route(), 'sketching');
-    await main.locator('.focus-brief-message').getByText('我想把辦公室弄得安靜一點', {exact:true}).waitFor();
-    const heard = main.locator('.impression-tags');
-    const heardTags = () => heard.locator('span').allTextContents();
-    await heard.getByRole('heading', {name:'我聽到的'}).waitFor();
-    assert.deepEqual(await heardTags(), ['辦公室', '安靜'], '標籤來自剛輸入的句子');
+    await main.getByText(brief, {exact:true}).waitFor();
+    await main.locator('.impression-tags').getByText('辦公室', {exact:true}).waitFor();
     assert.deepEqual(await main.locator('.focus-progress-steps li').allTextContents(), ['聽懂你要的感覺', '挑配色與材質', '打光、算出畫面']);
     await main.getByText('大約 10 秒', {exact:true}).waitFor();
     assert.equal(await link('離開').getAttribute('href'), '#entry');
-    assert.equal(await main.getByRole('button').count(), 0, 'B2 沒有要按的按鈕');
+    assert.equal(await main.getByRole('button').count(), 0);
     await feelTitle();
-    assert.equal(await route(), 'impression');
     await page.emulateMedia({reducedMotion:'reduce'});
-    // B3: one picture, what was heard, and three answers to 「更像哪一個？」.
-    await main.getByText('還不是你家的尺寸，下一步放進去', {exact:true}).waitFor();
-    assert.deepEqual(await heardTags(), ['辦公室', '安靜']);
-    const visual = await main.locator('.impression .focus-flow-visual').boundingBox();
-    const panel = await main.locator('.impression .focus-flow-panel').boundingBox();
-    if (mobile) {
-      assert.equal(visual.x, 12);
-      assert.equal(visual.height, 300);
-      assert.equal(panel.y, visual.y + visual.height + 12);
-    } else {
-      assert.equal(panel.width, 480);
-    }
-    const feel = main.getByRole('group', {name:'更像哪一個？'});
-    assert.deepEqual(await feel.getByRole('button').allTextContents(), ['這個', '灰一點', '暖一點']);
-    assert.deepEqual(await feel.getByRole('button', {pressed:true}).allTextContents(), ['這個']);
-    const cover = main.locator('.impression-cover');
-    const pictured = async () => await cover.getAttribute('src') + '|' + (await cover.getAttribute('style') ?? '');
-    const first = await pictured();
-    await feel.getByRole('button', {name:'灰一點'}).click();
-    const grey = await pictured();
-    assert.notEqual(grey, first, '灰一點須更新感覺圖');
-    assert.deepEqual(await feel.getByRole('button', {pressed:true}).allTextContents(), ['灰一點']);
-    assert.deepEqual(await heardTags(), ['辦公室', '安靜'], '選了之後「我聽到的」保留');
-    await feel.getByRole('button', {name:'暖一點'}).click();
-    const warm = await pictured();
-    assert.ok(warm !== first && warm !== grey, '暖一點須更新感覺圖');
-    assert.deepEqual(await heardTags(), ['辦公室', '安靜']);
-    await feel.getByRole('button', {name:'這個'}).click();
-    assert.equal(await pictured(), first);
-    // 再說一句, typed or spoken: what was heard grows, and the sizes it gives go on to B4.
-    const more = main.getByRole('textbox', {name:'再說一句', exact:true});
-    assert.equal(await button('用語音輸入').count(), 1, '再說一句可以用語音');
-    await send();
-    await main.getByText('先說一句想改的地方。').waitFor();
-    await more.fill('長4.6公尺、寬3.8公尺，半窗，桌子靠窗，另外也想做儲藏室，保留自然光');
-    await send();
-    await main.locator('.focus-brief-message').getByText(/辦公室.*保留自然光/).waitFor();
-    assert.equal(await route(), 'impression');
-    assert.equal(await more.inputValue(), '');
-    assert.deepEqual(await heardTags(), ['辦公室', '安靜', '儲藏室', '靠窗', '自然光'], '再說一句後多出新的標籤');
-    // B3 → B4: the look and the description come along. The room in the title is the one that was said.
+    await main.locator('.impression-cover').waitFor();
+    assert.equal(await main.locator('.impression-tags, .impression-option, .say-box').count(), 0);
+    await snap('b3-style');
     await toSizes();
     await title('辦公室有多大？');
     assert.equal(await main.locator('.plan-stage').count(), 0);
@@ -531,6 +490,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await viewMode('平面').click();
     assert.deepEqual(await controlBounds(), orbitControls, '切到平面時頁首與視角按鈕留在同一位置');
     if (mobile) {
+      for (const phoneWidth of [320,375,390,430]) {
+        await page.setViewportSize({...viewport, width:phoneWidth});
+        for (const control of [link('解鎖完整設計'), main.locator('.focus-result-info>summary')]) {
+          const box = await control.boundingBox();
+          assert.ok(box.x >= 15 && box.x + box.width <= phoneWidth - 15, phoneWidth + ' 平面控制超出安全邊距');
+        }
+      }
+      await page.setViewportSize(viewport);
       const headingBox = await roomHeading.boundingBox();
       const planBox = await main.locator('.focus-scene-stage').boundingBox();
       assert.ok(headingBox.y + headingBox.height <= planBox.y, '房名要留在平面圖上方');
@@ -1734,16 +1701,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(sheet, /屋主自備 68×72（不計入報價）/);
     assert.match(sheet, /高書櫃（加的・示意）/);
     assert.match(await main.locator('.drawing-controls').innerText(), /屋主自備家具\s*1 件・不計入報價/);
-    // 換風格時先問：保留修改，或全部換成新風格
+    // 重開風格圖只讀同案，不改動已編輯的家具。
     await page.goto(base + '#edit?project=' + project);
     const rowsBeforeStyle = await rowsChanged();
     await page.goto(base + '#impression?project=' + project);
     await feelTitle();
-    await main.getByRole('group', {name:'更像哪一個？'}).getByRole('button', {name:'灰一點'}).click();
-    await main.getByRole('alertdialog', {name:'換風格'}).waitFor();
-    await button('保留我的修改').click();
+    await main.locator('.impression-cover').waitFor();
+    assert.equal(await main.locator('.impression-option').count(), 0);
     await page.goto(base + '#edit?project=' + project);
-    assert.equal(await rowsChanged(), rowsBeforeStyle, '保留修改後，改過的都還在');
+    assert.equal(await rowsChanged(), rowsBeforeStyle, '重開風格圖後，改過的都還在');
     await main.locator('[data-piece^="own:"]').waitFor();
     // 全部重設要二次確認，也能復原
     await resetAll();
@@ -2357,8 +2323,6 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('就是這個感覺').click();
     await feelTitle();
     assert.equal(await route(), 'impression');
-    assert.deepEqual(await main.locator('.impression-tags span').allTextContents(), [...(mobile ? [] : ['電視牆不要木頭']), '淺橡木', '米白牆']);
-    assert.deepEqual(await main.getByRole('group', {name:'更像哪一個？'}).getByRole('button').allTextContents(), ['這個', '灰一點', '暖一點']);
     await toSizes();
     await main.getByText('你選的感覺・靜謐橡木', {exact:true}).waitFor();
 
@@ -2372,9 +2336,6 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await shares(), ['霧灰 100%', '靜謐橡木 0%', '墨綠 0%']);
     await button('就是這個感覺').click();
     await feelTitle();
-    assert.deepEqual(await main.locator('.impression-tags span').allTextContents(), ['霧灰', '簡潔線條']);
-    // The fog look is already the grey one, so only a warmer one is offered.
-    assert.deepEqual(await main.getByRole('group', {name:'更像哪一個？'}).getByRole('button').allTextContents(), ['這個', '暖一點']);
     await toSizes();
     await main.getByText('你選的感覺・霧灰', {exact:true}).waitFor();
     await drawPlan();
@@ -2970,7 +2931,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await firstMain.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('閒置分頁開著的書房');
     await firstMain.getByRole('button', {name:'送出', exact:true}).click();
     await firstMain.getByRole('heading', {level:1, name:'照你說的，先畫一版感覺'}).waitFor({timeout:12000});
+    await firstMain.getByRole('link', {name:'用我家的尺寸畫'}).click();
     const stale = projectOf(first);
+    await firstMain.getByLabel('長（公尺）').waitFor();
     await rawStore(first, {put:{...await stored(first, stale), activeAt:Date.now() - 7 * DAY - 1000}});
     const listed = async () => {
       await second.goto(base + '#homes');
@@ -2984,11 +2947,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await settled(first);
     assert.equal(await listed(), 0, '閒置分頁重畫不會讓過期的家回來');
     // A real change in the tab that still shows it: what the user typed is stored and can be found.
-    await firstMain.getByRole('textbox', {name:'再說一句', exact:true}).fill('過期後才補的一句');
-    await firstMain.getByRole('button', {name:'送出', exact:true}).click();
-    await firstMain.locator('.focus-brief-message').getByText(/過期後才補的一句/).waitFor({timeout:12000});
+    await firstMain.getByLabel('長（公尺）').fill('5.73');
+    await firstMain.getByRole('button', {name:'畫出平面配置'}).click();
+    await firstMain.getByRole('heading', {name:'書房的平面配置'}).waitFor();
     await settled(first);
-    assert.ok((await storedAll(second)).some(record => String(record.draft?.idea).includes('過期後才補的一句')), '過期後的新修改有存下來，可以取回');
+    assert.ok((await storedAll(second)).some(record => record.draft?.spaces?.some(space => Number(space.w) === 5.73)), '過期後的新尺寸有存下來，可以取回');
     await other.close();
     await device.close();
   });
@@ -4384,6 +4347,46 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(tabErrors, []);
       await profile.close();
     }
+    // A blocked write can stay pending without rejecting. Reloading must recover the same signup.
+    {
+      const {profile, tab, m, on, home} = await freshProfile();
+      await on.button('試玩進階').click();
+      await on.title('先建立帳號');
+      await tab.evaluate(() => window.draftStore.idle());
+      await holdStore(tab);
+      await on.button('用 Google 繼續').click();
+      const retry = m.getByRole('button', {name:'重新載入再試一次'});
+      await retry.waitFor({timeout:15000});
+      await retry.click();
+      await on.title('先建立帳號');
+      assert.equal(projectOf(tab), home);
+      await on.button('用 Google 繼續').click();
+      await on.title('結帳');
+      assert.equal(projectOf(tab), home);
+      await profile.close();
+    }
+    // A different tab can keep its transaction alive across a reload of the signup page.
+    {
+      const {profile, tab, m, on, home} = await freshProfile();
+      await on.button('試玩進階').click();
+      await on.title('先建立帳號');
+      await tab.evaluate(() => window.draftStore.idle());
+      const holder = await profile.newPage();
+      await holder.goto(base + 'oak.css');
+      await holdStore(holder);
+      await on.button('用 Google 繼續').click();
+      await m.getByRole('button', {name:'重新載入再試一次'}).click({timeout:15000});
+      await on.title('正在載入這個設計');
+      await m.getByRole('status').filter({hasText:'請關閉其他設計分頁後重試'}).waitFor();
+      assert.ok(await m.getByRole('button', {name:'重新載入再試一次'}).isEnabled());
+      assert.equal(projectOf(tab), home);
+      await holder.close();
+      await on.title('先建立帳號');
+      await on.button('用 Google 繼續').click();
+      await on.title('結帳');
+      assert.equal(projectOf(tab), home);
+      await profile.close();
+    }
     // Cancelling while the sign-in is still being stored: the person stays where cancel took them.
     {
       const {profile, tab, tabErrors, m, on, home} = await freshProfile();
@@ -4521,11 +4524,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('S5 商品清單載入後保留選中面板焦點', async () => {
     await page.goto('about:blank'); // Start without another project's in-memory product list.
-    await say('我要設計客廳');
+    await say('我想設計霧灰客廳，霧灰沙發');
     await toSizes();
     await drawPlan();
     await subscribe();
     await openPaid();
+    assert.equal(await main.locator('.style-badge strong').innerText(), '霧灰');
+    assert.equal(await main.locator('.ai-hints small').innerText(), '可以這樣說（目前風格：霧灰）');
     let release;
     const gate = new Promise(resolve => { release = resolve; });
     const delayedList = async route => {
@@ -4673,6 +4678,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // C3a: choose the chair, change its look: plan, 3D and the quote follow; 「好了」 returns to the plain panel.
     if (mobile) await chair.tap(); else await chair.click();
     for (const name of ['換一款', '換材質', '拿掉']) await main.getByRole('group', {name:'跳到'}).getByRole('button', {name, exact:true}).waitFor();
+    if (mobile) {
+      for (const size of [{width:320,height:667},{width:375,height:812},{width:320,height:667}]) {
+        await page.setViewportSize(size);
+        const targets = main.locator('.focus-flow-footer>.quote-fold>summary,.focus-flow-footer>a.button');
+        const reachable = await targets.evaluateAll(nodes => nodes.map(node => {
+          const box = node.getBoundingClientRect();
+          const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return box.top >= 0 && box.bottom <= innerHeight && node.contains(center);
+        }));
+        assert.deepEqual(reachable, [true,true], size.width + ' 選取家具後頁尾須直接可點');
+      }
+      await page.setViewportSize(viewport);
+    }
     assert.equal(await main.locator('.piece-back').textContent(), '‹ 單椅');
     assert.match(await main.locator('.piece-size').textContent(), /^寬 \d+ × 深 \d+(?: × 高 \d+)? 公分(?:・高待補)?・換了之後報價會跟著更新$/);
     assert.match(await main.locator('.edit-tool-hint').textContent(), /・單椅離牆 \d+ 公分$/, '選了單椅，提示說它離牆多遠');

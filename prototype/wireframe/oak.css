@@ -1868,7 +1868,7 @@ html:has(.focused-result) {scrollbar-gutter:auto}
 }
 
 /* Final boards B2–B6 / F2–F6 share the same visual, panel and footer. */
-body:has(main>:is(.focus-flow,.refine-shell))>.site-header {display:none}
+body:has(main>:is(.focus-flow,.refine-shell,.impression))>.site-header {display:none}
 .focus-flow {
   display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,480px);grid-template-rows:66px minmax(0,1fr);
   column-gap:12px;padding:16px;height:100svh;min-height:510px;
@@ -3192,3 +3192,68 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 
 .edit-advanced > summary {cursor:pointer;min-height:44px;padding:12px 0;font-weight:600}
 .edit-advanced[open] > .edit-more {margin-top:12px}
+
+/* A generated impression leads straight to the dimensions of this home. */
+.impression {display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;width:min(100%,960px);margin:auto;min-height:100svh}
+.impression .focus-flow-header {grid-area:auto;background:transparent}
+.impression .focus-flow-visual {grid-area:auto;min-height:0;height:auto;max-height:none;margin:0 16px;border-radius:var(--radius-lg)}
+.impression .impression-cover {width:100%;height:100%;position:absolute;inset:0}
+.impression .focus-flow-footer {grid-template-columns:min(100%,480px);justify-content:center;padding:12px 16px max(16px,env(safe-area-inset-bottom))}
+.impression .focus-flow-footer .button {width:min(100%,480px)}
+
+/* Keep short labels intact. Descriptions inside composite controls can wrap independently. */
+:where(main) {line-break:strict}
+:where(main) :is(p,.liang-bubble) {word-break:auto-phrase;text-wrap:pretty}
+#screen :is(.button,.pill-btn,.pill,.seg-btn,[role="tab"],.text-unit),
+#screen :is(button,summary)>:is(b,strong),
+#screen :is(.style-card-v2,.option-card,.browse-card) strong {white-space:nowrap}
+#screen :is(.actions,.cad-tabs) {flex-wrap:wrap}
+@media(max-width:720px) {
+  .focused-result {--scene-edge:max(16px,env(safe-area-inset-left),env(safe-area-inset-right));--scene-bottom:calc(12px + env(safe-area-inset-bottom))}
+  .focused-result[data-view="orbit"] .focus-scene-footer {gap:8px}
+  .focused-result[data-view="orbit"] .focus-time {align-self:center;margin:0}
+  #screen .focused-result[data-view="orbit"] .focus-result-info>summary {height:var(--scene-control);min-width:0}
+  #screen .focused-result[data-view="orbit"] .focus-header-action .secondary {padding-block:0}
+  body[data-page="drawings"] .cad-stage>.cad-tabs {grid-template-columns:repeat(auto-fit,minmax(72px,1fr))}
+  #screen .cad-tabs .pill-btn {padding-inline:4px}
+}
+
+@media(max-width:720px) {
+  .impression {grid-template-rows:auto minmax(0,1fr) auto;height:100dvh;min-height:0}
+  .impression .focus-flow-visual {align-self:center;aspect-ratio:4/3}
+  #screen .model-controls button {white-space:nowrap;flex-shrink:0}
+}
+@media(max-width:360px) {
+  .work-panel[data-panel="team"] .team-card {grid-template-columns:32px minmax(0,1fr) 20px;padding-inline:10px;gap:8px}
+  .team-card .team-avatar {width:32px;height:32px}
+  .work-panel[data-panel="team"] .panel-footer {flex-wrap:wrap}
+  .work-panel[data-panel="team"] .panel-footer button {white-space:nowrap;padding-inline:8px}
+}
+@media(max-width:720px) {
+  .focused-result[data-view="plan"] {grid-template-columns:minmax(0,1fr)}
+  .focused-result[data-view="plan"] .focus-header-action {
+    position:absolute;top:calc(2 * var(--scene-control) + 12px);left:0;right:auto;
+    grid-column:auto;max-width:100%;
+  }
+  .focused-result .focus-scene-stage[data-mode="plan"] {margin-block-start:calc(2 * var(--scene-control) + 12px)}
+  .focused-result[data-view="plan"] .focus-scene-footer {flex-wrap:wrap;justify-content:space-between}
+  .focus-room-edit .focus-flow-footer {display:flex;flex-wrap:wrap;align-items:center}
+  .focus-room-edit .focus-flow-footer>.quote-fold {width:auto;flex:1 0 max-content}
+  .focus-room-edit .focus-flow-footer>.quote-fold[open] {flex-basis:100%}
+  .focus-room-edit .quote-fold>summary {white-space:nowrap}
+}
+.notice-bubble .slot-row {grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))}
+.notice-bubble .slot-row button {white-space:nowrap}
+@media(max-width:720px) {
+  .edit-tool-notes {flex-wrap:wrap}
+  .edit-tool-hint,.edit-tool-quote {overflow:visible;text-overflow:clip}
+}
+@media (max-width:360px) {
+  .focus-flow.focus-room-edit {
+    height:100dvh;min-height:0;grid-template-rows:44px minmax(0,50dvh) minmax(0,1fr);
+  }
+  .focus-room-edit .focus-flow-visual.edit-stage {overflow-y:auto;overscroll-behavior-y:contain}
+  .focus-room-edit .focus-flow-panel {min-height:0}
+  .focus-room-edit .focus-flow-content {min-height:0;overflow-y:auto}
+  .focus-room-edit .focus-flow-footer {gap:4px;padding-block:4px max(4px,env(safe-area-inset-bottom))}
+}

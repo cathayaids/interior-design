@@ -9,7 +9,7 @@ import { STYLES } from './fast-route/lib/taste.js';
 import { LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
 import { curationRequest } from './fast-route/lib/curation.js';
-import { heardTags, lookShares, guessMark, feelChoices } from './fast-route/lib/feel.js';
+import { heardTags, lookShares, guessMark } from './fast-route/lib/feel.js';
 import { furnitureBounds } from './fast-route/lib/layout.js';
 import { hasSpaceRules, homeFindings, orientationFindings, spaceFindings } from './fast-route/lib/fengshui.js';
 import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fengshui/compass.js';
@@ -262,13 +262,29 @@ const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './ima
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices'];
 const standalone = ['entry', 'homes', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery'];
 
+// Keep Chinese words and measurements together while preserving the original copy.
+const proseSegmenter = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter('zh-Hant', {granularity:'word'}) : null;
+function proseParts(text) {
+  if (typeof text !== 'string' || !/[一-龥]/u.test(text)) return [text];
+  const parts = text.split(/(\d+(?:[.,]\d+)*(?:\s*[×–～]\s*\d+(?:\.\d+)?)*\s*(?:公分|公尺|毫米|平方公尺|萬元|萬|坪|張|件|組|天|秒|mm|cm|%))/gu);
+  return parts.flatMap((part, index) => {
+    if (!part) return [];
+    if (index % 2) return [el('span', {class:'text-unit'}, part)];
+    if (!proseSegmenter) return [part];
+    return Array.from(proseSegmenter.segment(part), ({segment, isWordLike}) =>
+      isWordLike && segment.length > 1 ? el('span', {class:'text-unit'}, segment) : segment);
+  });
+}
+
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   Object.entries(attrs).forEach(([key, value]) => {
     if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
     else if (value != null && value !== false) node.setAttribute(key, value);
   });
-  node.append(...children.flat().filter(value => value != null && value !== false));
+  const content = children.flat().filter(value => value != null && value !== false);
+  node.append(...(tag === 'p' ? content.flatMap(proseParts) : content));
   return node;
 }
 
@@ -323,7 +339,7 @@ const IC = {
   ruler: () => ic('<path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/>', 18),
 };
 
-const liangBubble = (...content) => el('div', {class:'liang-bubble'}, liangSvg(30), el('span', {}, ...content));
+const liangBubble = (...content) => el('div', {class:'liang-bubble'}, liangSvg(30), el('span', {}, ...content.flatMap(proseParts)));
 const actions = (...children) => el('div', {class:'actions'}, ...children);
 const stack = (...children) => el('div', {class:'stack'}, ...children);
 const scopedPages = ['own','drawings','team','sent','notices','compliance','feng','quiz','profile','materials','compare','project','whole'];
@@ -2886,6 +2902,7 @@ function editPage() {
   const living = livingTarget(space);
   const edits = roomEdits(space);
   const style = roomStyleName(space);
+  const styleLabel = roomStyleLabel(space);
   const items = editableItems(room);
   const surfaces = lib() ? SURFACES.filter(t => !t.startsWith('cabinet:') || !roomLayout(room).layout.noCabinet || ['廚房','衛浴'].includes(room.space))
     .map(key => ({key, label:SURFACE_NAMES[key], surface:true, piece:null, finish:true, variants:[], materials:[], movable:false, removable:false})) : [];
@@ -2988,7 +3005,7 @@ function editPage() {
   const topBar = el('div', {class:'edit-topbar'},
     el('div', {class:'segmented edit-views', role:'group', 'aria-label':'編輯畫面'},
       views.map(([key, name]) => button(name, refresh(() => { draft.editMode = key; }), draft.editMode === key, 'seg-btn'))),
-    lib() && el('span', {class:'style-badge', title:fitText}, el('small', {}, '風格'), el('strong', {}, roomStyleLabel(space))),
+    lib() && el('span', {class:'style-badge', title:fitText}, el('small', {}, '風格'), el('strong', {}, styleLabel)),
     undoBar, el('span', {class:'topbar-spacer'}), checkLight, more);
   const replace = needsReplacing(room);
   // Floating tools above the selected piece (projected from 3D); docked at the bottom centre near an edge, in plan view,
@@ -3012,7 +3029,7 @@ function editPage() {
       button('還原家具位置', () => run({op:'reset', scope:'positions'}, '.edit-views button'), null, 'secondary')),
     floating, contextMenu(), historyPopover(), toast,
     (!phone() || draft.editMode === 'photo') && editTools(),
-    !phone() && draft.panelTab !== PANEL_TABS[0] && aiDock(style));
+    !phone() && draft.panelTab !== PANEL_TABS[0] && aiDock(styleLabel));
   // On a phone the tools lie over the bottom of the view: a row of their own would take the height the panel needs.
   visual.querySelector(':scope > .edit-tools')?.remove();   // the 3D view is kept between redraws
   if (phone() && draft.editMode !== 'photo') visual.append(editTools());   // the photo has its hotspots down there: a row of its own
@@ -3190,7 +3207,7 @@ function editPage() {
   function sayTab() {
     return stack(
       el('h2', {class:'say-title'}, '拖一下，或說一句'),
-      aiDock(style, true, true),
+      aiDock(styleLabel, true, true),
       el('p', {class:'say-hint'}, '點畫面上任何一樣東西，就能換款、換材質'));
   }
   /** C3 「更多」: the three paid pages about this home. */
@@ -3610,7 +3627,7 @@ function editPage() {
   const body = [
     el('div', {class:'panel-tab-body', role:'tabpanel', tabindex:'-1', 'aria-label':draft.panelTab}, content),
     draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
-    phone() && !saying && aiDock(style, true),
+    phone() && !saying && aiDock(styleLabel, true),
     historyPanel(),
     advanced,
     homeLinks(),
@@ -3643,7 +3660,7 @@ wideEditQuery.addEventListener?.('change', () => { if (document.body.dataset.pag
 
 const phone = () => matchMedia('(max-width: 720px)').matches;
 /** The AI, docked bottom-right of the stage (inline above the panel on phones): a button that opens the one-sentence box and its preview. */
-function aiDock(style, inline = false, always = false) {
+function aiDock(styleLabel, inline = false, always = false) {
   const open = always || draft.aiOpen || Boolean(draft.aiPlan) || draft.aiLoading;
   const toggle = !always && el('button', {type:'button', class:'ai-fab', 'aria-expanded':String(open), onclick:refresh(() => {
     draft.aiOpen = !open;
@@ -3661,7 +3678,7 @@ function aiDock(style, inline = false, always = false) {
   return el('div', {class:'ai-dock open' + (inline ? ' inline' : '') + (always ? ' say' : '')}, toggle,
     el('div', {class:'ai-dock-panel'}, aiPanel(),
       !draft.aiPlan && !draft.aiLoading && el('div', {class:'ai-hints'},
-        el('small', {}, itemHints.length > 0 ? `選中「${selectedItem}」，可以這樣說：` : `可以這樣說（目前風格：${style}）`),
+        el('small', {}, itemHints.length > 0 ? `選中「${selectedItem}」，可以這樣說：` : `可以這樣說（目前風格：${styleLabel}）`),
         hints.map(text => button(text, async () => {
           const outcome = await askAi(text);
           if (outcome === 'superseded') return;
@@ -4727,17 +4744,6 @@ function finishFocusedSketch(style, proposed) {
   if (draft.spaces.length) useSelectedSpace();
 }
 
-// An answer to 「更像哪一個？」. The look and the light go on to the plan and the 3D.
-// A room that was already edited is asked first before its look changes.
-function chooseFeel(choice) {
-  draft.feel = choice.feel;
-  draft.impressionStyle = choice.look;
-  draft.daylight = choice.warm ? 'evening' : 'noon';
-  draft.lightsOn = choice.warm;
-  if (choice.look !== draft.style && hasRoomEdits()) draft.pendingStyle = choice.look;
-  else setStyle(choice.look);
-}
-
 // The room the feel picture shows: the first named room, a colour sample for a custom space, the living room when none is named.
 function feelRoom(spaces) {
   const first = spaces.find(space => space.room != null) ?? spaces[0];
@@ -4831,36 +4837,16 @@ function focusedProgress(sketch) {
   }, null, 'button secondary')]);
 }
 
-// B3. The first picture, what was heard, a closer look to pick, one more sentence, then on to the real sizes.
+// B3 reads the saved look; revisiting it must preserve changes to the room.
 function impressionPage() {
-  const room = feelRoom(draft.spaces);
-  const choices = feelChoices(draft.feelBase ?? draft.style);
-  const shown = draft.pendingStyle ?? draft.style;
-  const chosen = choices.find(choice => choice.feel === draft.feel && choice.look === shown)
-    ?? choices.find(choice => choice.look === shown && !choice.warm) ?? choices[0];
-  const more = draft.impressionNote ??= {idea:''};
-  const phone = matchMedia('(max-width: 720px)').matches;
-  const visual = el('div', {class:'focused-idea-photo focus-flow-visual'},
-      impressionPicture(room, chosen.look, 'impression-cover', chosen.warm),
-      el('h1', {class:'impression-photo-title'}, '照你說的，先畫一版感覺'),
-      el('span', {}, '還不是你家的尺寸，下一步放進去'));
-  return focusedFlow('impression', 0, visual, [
-      draft.idea.trim() && el('blockquote', {class:'focus-brief-message'}, draft.idea.trim()),
-      heardSection(),
-      el('section', {class:'impression-looks'}, el('h2', {id:'feel-question'}, '更像哪一個？'),
-        el('div', {class:'impression-style', role:'group', 'aria-labelledby':'feel-question'}, choices.map(choice =>
-          button([el('span', {class:'impression-thumb-frame'}, impressionPicture(room, choice.look, 'impression-thumb', choice.warm)),
-            el('span', {class:'impression-option-label'}, choice.label)],
-            refresh(() => chooseFeel(choice)), choice === chosen, 'impression-option')))),
-      styleConfirm(),
-      sayBox({label:'再說一句', placeholder:phone ? '再說一句' : '想改什麼？再說一句', state:more, empty:'先說一句想改的地方。', send:text => {
-        const requested = palette.flatMap(({keywords}, index) => keywords.test(styleRequest(text)) ? [index] : []);
-        if (requested.length === 1) draft.impressionStyle = requested[0];
-        draft.idea = [draft.idea.trim(), text].filter(Boolean).join('。');
-        more.idea = '';
-        go('sketching');
-      }}),
-    ], link('用我家的尺寸畫', 'space', 'button primary'));
+  const picture = impressionPicture(feelRoom(draft.spaces), draft.style, 'impression-cover', draft.feel === 'warm');
+  const visual = el('div', {class:'focused-idea-photo focus-flow-visual', role:'img',
+    'aria-label':looks[draft.style] + '風格示意圖'}, picture);
+  return el('section', {class:'impression'},
+    focusedHeader(0),
+    el('h1', {class:'sr-only'}, '照你說的，先畫一版感覺'),
+    visual,
+    el('footer', {class:'focus-flow-footer'}, link('用我家的尺寸畫', 'space', 'button primary')));
 }
 
 const roomWindowTypes = ['', '落地窗', '半窗', '無窗', '開放通道'];
@@ -5681,14 +5667,20 @@ let signupVisit = null;   // one stay on H1 for one home; render() ends it when 
 function signupPage() {
   const visit = signupVisit ??= {project:projectId, state:'idle'};
   const waiting = visit.state === 'waiting';
+  const slow = visit.state === 'slow';
   const failed = visit.state === 'failed';
   const status = el('p', {class:'paid-step-status', role:failed ? 'alert' : 'status'},
-    waiting ? '正在把這台裝置的作品帶進帳號…' : failed ? '現在存不進這台裝置，作品還沒帶進帳號。請再試一次。' : '');
+    slow ? '儲存比平常久。你可以繼續等，或重新載入這個設計再試。' : waiting ? '正在把這台裝置的作品帶進帳號…' : failed ? '現在存不進這台裝置，作品還沒帶進帳號。請再試一次。' : '');
   const signIn = async () => {
     if (visit !== signupVisit || visit.state === 'waiting') return;
     visit.state = 'waiting';
     render(false);
-    const stored = await claimHomes({inline:true});
+    const timer = setTimeout(() => {
+      if (signupVisit !== visit || visit.state !== 'waiting') return;
+      visit.state = 'slow';
+      render(false);
+    }, 8000);
+    const stored = await claimHomes({inline:true}).finally(() => clearTimeout(timer));
     // Cancelled or left meanwhile: the claim may be stored, but this person is no longer on their way to checkout.
     if (signupVisit !== visit || projectId !== visit.project) return;
     if (!stored) {
@@ -5706,7 +5698,7 @@ function signupPage() {
     el('p', {}, '付款前先有帳號，設計才會跟著你。'),
     el('p', {class:'paid-step-carry'}, el('small', {}, '會一起帶進帳號：'), el('strong', {}, designSummary())),
     status,
-    !waiting && el('div', {class:'paid-step-choices', role:'group', 'aria-label':failed ? '重試建立帳號' : '建立帳號的方式'},
+    slow ? button('重新載入再試一次', () => location.reload(), null, 'button primary') : !waiting && el('div', {class:'paid-step-choices', role:'group', 'aria-label':failed ? '重試建立帳號' : '建立帳號的方式'},
       failed ? button('再試一次', signIn, null, 'button primary') : [
         button('用 LINE 繼續', signIn, null, 'button primary'),
         button('用 Google 繼續', signIn, null, 'button secondary'),
@@ -6559,7 +6551,7 @@ const pages = {
         el('ol', {class:'review-bars review-stages', 'aria-label':'圖面進度'},
           ['先畫好', '設計師檢查', '現場丈量', '完成'].map((name, i) =>
             el('li', i === 0 ? {'aria-current':'step'} : {}, el('span', {class:'seg'}), name))),
-        liangBubble('這 ' + sheets.length + ' 張示意圖用來示範交接。平面與等角共用尺寸和配置。另加、自備的家具以清單為準，現場仍須丈量，並由設計師檢查。'),
+        liangBubble('這 ', el('span', {class:'text-unit'}, sheets.length + ' 張示意圖'), '用來示範交接。平面與等角', el('span', {class:'text-unit'}, '共用尺寸'), '和配置。另加、自備的家具以清單為準，現場仍須丈量，並由設計師檢查。'),
         // Every sheet of this home, by its own name and state; the one shown on the left is marked.
         el('ul', {class:'sheet-rows', 'aria-label':'圖面清單・共 ' + sheets.length + ' 張'}, sheets.map(sheet => el('li', {'data-type':sheet.type},
           el('button', {type:'button', class:'sheet-row-btn', 'aria-pressed':String(!showQuote && sheet.no === selected.no),
@@ -6964,6 +6956,13 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
       else if (addressNote) showStorageNotice();
     });
   });
+  // Another design tab may hold the store open even after this document reloads.
+  if (location.hash.split('?')[0] === '#signup' && addressProject()) {
+    screen.replaceChildren(el('section', {class:'pricing-shell'},
+      el('h1', {}, '正在載入這個設計'),
+      el('p', {role:'status'}, '若等候過久，請關閉其他設計分頁後重試。讀取完成後會自動繼續。'),
+      button('重新載入再試一次', () => location.reload(), null, 'button secondary')));
+  }
   inBackground(() => catchUp(false)).then(() => render(false));
 }
 
