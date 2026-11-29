@@ -91,6 +91,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const title = (name, timeout = 5000) => main.getByRole('heading', {level:1, name, exact:typeof name === 'string'}).waitFor({timeout});
   const link = name => main.getByRole('link', {name, exact:typeof name === 'string'});
   const button = name => main.getByRole('button', {name, exact:typeof name === 'string'});
+  const sendEdit = () => main.locator('.edit-form').getByRole('button', {name:'送出', exact:true}).click();
   const viewMode = name => main.getByRole('group', {name:'房間檢視'}).getByRole('button', {name, exact:true});
   const route = async () => new URL(page.url()).hash.slice(1).split('?')[0];
   const firstScreen = async name => {
@@ -1269,10 +1270,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await button('試玩專業').waitFor();
       await button('進階').click();
     }
-    await button('年繳').click();
-    await main.locator('.pricing-card.featured').getByText('定價中').waitFor();
+    await button('年繳・省 [N]%').click();
+    await main.locator('.pricing-card.featured').getByText('NT$[ ]', {exact:true}).waitFor();
     await button('月繳').click();
-    await main.getByText('NT$200–300').waitFor();
+    await main.locator('.pricing-card.featured').getByText('NT$[200–300]', {exact:true}).waitFor();
     await snap('page-pricing');
     await openPaid({closeLayer:false});
     assert.equal(await route(), 'edit', 'C2: the plan opens straight into the editor');
@@ -1324,7 +1325,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await sofaMaterials.locator('.swatch-btn').nth(1).click();
     await button('復原：沙發').click();
     await (await askBox()).fill('單椅換磚紅');
-    await button('讓 AI 試試').click();
+    await sendEdit();
     await main.locator('.ai-preview button.primary').click();
     assert.equal(await rowsChanged(), 0);
     await openAdd();
@@ -1627,7 +1628,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await piece.press('ArrowDown');
     const afterKeyboard = Number(await piece.getAttribute('data-z'));
     await (await askBox()).fill('沙發往窗邊移 15 公分');
-    await button('讓 AI 試試').click();
+    await sendEdit();
     await main.locator('.ai-preview button.primary').click();
     assert.ok(Math.abs(Number(await piece.getAttribute('data-z')) - afterKeyboard + .15) < .001);
     await main.getByText('已移動配置').waitFor();
@@ -1695,7 +1696,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     while (await button('復原上一步').isEnabled()) await button('復原上一步').click();
     // AI 提議的修改也要過走道與重疊檢查；不通過的列出原因
     await (await askBox()).fill('床放中間，然後幫我變魔術');
-    await button('讓 AI 試試').click();
+    await sendEdit();
     await main.locator('.ai-blocked').filter({hasText:/放不下：(走道不足|這個位置會和)/}).waitFor();
     await main.locator('.ai-unknown').getByText(/幫我變魔術/).waitFor();
     await button('不要了').click();
@@ -1795,7 +1796,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('位置').click();
     await main.getByText(/移動涉及給排水，需專業評估/).waitFor();
     await (await askBox()).fill('流理台往右移 30 公分');
-    await button('讓 AI 試試').click();
+    await sendEdit();
     await main.locator('.ai-blocked').filter({hasText:/給排水/}).waitFor();
     await button('不要了').click();
     const fixtureMaterials = main.getByRole('group', {name:'流理台的材質'});
@@ -1847,7 +1848,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     // AD-032：聽不懂時沒有「套用」、摘要只有一種數字、教怎麼說（每句都聽得懂），並能直接到「選中 → 換材質」
     await (await askBox()).fill('沙發換成灰色');
-    await button('讓 AI 試試').click();
+    await sendEdit();
     const aiPreview = main.locator('.ai-preview');
     await aiPreview.locator('.ai-unknown').getByText(/沙發換成灰色/).waitFor();
     assert.equal(await aiPreview.locator('button.primary').count(), 0, '0 項時不出現套用');
@@ -1903,7 +1904,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.edit-message').filter({hasText:new RegExp('加一個' + itemName + '|找不到|重疊|走道|門口')}).waitFor();
     // 任意角度：一句話轉 45 度，平面上的角度跟著變
     await (await askBox()).fill('單椅轉 45 度');
-    await button('讓 AI 試試').click();
+    await sendEdit();
     await main.locator('.ai-preview button.primary').click();
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'平面', exact:true}).click();
     const turn = Number(await main.locator('[data-piece="chair"]').getAttribute('data-turn'));
@@ -1912,7 +1913,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await panelTab('物件');
     await main.locator('.room-items li').filter({hasText:/^沙發/}).getByRole('button', {name:'鎖定', exact:true}).click();
     await (await askBox()).fill('沙發往窗邊移 20 公分');
-    await button('讓 AI 試試').click();
+    await sendEdit();
     await main.locator('.ai-blocked').filter({hasText:/已鎖定/}).waitFor();
     await button('不要了').click();
     // Ctrl+Z 復原；「紀錄」列出每一步（目前那步標出來、復原掉的還在），分得出你或 AI，可以跳回也可以跳回來
@@ -1997,7 +1998,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const preview = main.locator('.ai-preview');
     const submit = async text => {
       await (await askBox()).fill(text);
-      await button('讓 AI 試試').click();
+      await sendEdit();
       await main.locator('.ai-loading').waitFor();
     };
 
@@ -2669,7 +2670,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
     // Turn the chair product 15° in the editor: it was at 270°, so it now faces 285°.
     await (await askBox()).fill('單椅轉 15 度');
-    await button('讓 AI 試試').click();
+    await sendEdit();
     await main.locator('.ai-preview button.primary').click();
     await editorViews.getByRole('button', {name:'平面', exact:true}).click();
     await main.locator('svg.room-reference-plan [data-piece="chair"]').waitFor();
@@ -4230,7 +4231,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     return {profile, tab, tabErrors, m, on, home};
     };
     const {profile, tab, tabErrors, m, on, home} = await freshProfile();
-    await on.button('年繳').click();
+    await on.button('年繳・省 [N]%').click();
     await on.button('試玩進階').click();
     // H1: the account step names the design the person just made.
     await on.title('先建立帳號');
@@ -4243,7 +4244,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await on.link('回上一步').click();
     await on.title('選一個方案');
     assert.equal(projectOf(tab), home);
-    assert.equal(await on.button('年繳').getAttribute('aria-pressed'), 'true', '回到方案頁時保留年繳');
+    assert.equal(await on.button('年繳・省 [N]%').getAttribute('aria-pressed'), 'true', '回到方案頁時保留年繳');
     await on.button('試玩進階').click();
     await on.title('先建立帳號');
     // The sign-in cannot be stored: nothing says signed in, H1 stays for another try and H2 stays closed.
@@ -4548,7 +4549,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const at = async () => [Number(await sofa().getAttribute('data-x')), Number(await sofa().getAttribute('data-z'))];
     const before = await at();
     await (await askBox()).fill('沙發往窗邊移 50 公分');
-    await button('讓 AI 試試').click();
+    await sendEdit();
     const preview = main.locator('.ai-preview');
     await preview.locator('button.primary').waitFor();
     assert.doesNotMatch(await preview.innerText(), /放不下/, '這個房間放得下，不用改放別處');
@@ -4693,7 +4694,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await subscribe();
     // C1: three columns, their main buttons on one line, 進階 chosen and marked, 專業 quieter.
     await title('選一個方案');
-    for (const name of ['月繳', '年繳']) await button(name).waitFor();
+    for (const name of ['月繳', '年繳・省 [N]%']) await button(name).waitFor();
     const cards = main.locator('.pricing-card');
     assert.deepEqual(await cards.locator('h2').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent)), ['免費', '進階', '專業']);
     assert.equal(await cards.nth(1).getAttribute('data-active'), 'true', '進階預設選中');
@@ -4721,7 +4722,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('heading', {name:'拖一下，或說一句', exact:true}).waitFor();
     const sayBox = main.getByRole('textbox', {name:'讓 AI 試試', exact:true});
     assert.equal(await sayBox.isVisible(), true, '說一句的輸入一直在，不用先按按鈕');
-    assert.equal(await sayBox.getAttribute('placeholder'), '例如：沙發往窗邊移 50 公分');
+    assert.equal(await sayBox.getAttribute('placeholder'), '例如：沙發移 50 公分');
     await main.getByText('點畫面上任何一樣東西，就能換款、換材質', {exact:true}).waitFor();
     await openTools();
     const moreNav = main.getByRole('navigation', {name:'更多', exact:true});
@@ -4734,7 +4735,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const chairAt = await place(chair);
     await chair.scrollIntoViewIfNeeded();
     const box = await chair.boundingBox();
-    await drag(box.x + box.width / 2, box.y + box.height / 2, -30, 0);
+    // Measure in the drawing's units so the smaller mobile stage still exercises the same legal move.
+    const pixelsPerMetre = await chair.evaluate(node => node.ownerSVGElement.getScreenCTM().a * Number(node.ownerSVGElement.dataset.scale));
+    await drag(box.x + box.width / 2, box.y + box.height / 2, -0.35 * pixelsPerMetre, 0);
     await changes.getByText('已移動配置').waitFor();
     assert.equal(await changes.locator('li').count(), 1, '拖動單椅後「剛剛改的」多一列');
     assert.match(await changes.locator('li').first().innerText(), /單椅/);
@@ -4746,7 +4749,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const sofa = main.locator('.arrangement-stage [data-piece="sofa"]');
     const sofaAt = await place(sofa);
     await (await askBox()).fill('沙發往窗邊移 50 公分');
-    await button('讓 AI 試試').click();
+    await sendEdit();
     // In this 5.6 × 4.7 m room 50 cm would put the sofa into the storage cabinet: the editor says so and offers the
     // distance that fits. Either way the sofa moves by what was said or by the offered distance, and it is listed.
     const apply = main.locator('.ai-preview button.primary'), nearer = main.locator('.ai-preview').getByRole('button', {name:/^改放到旁邊 \d+ 公分處$/});
@@ -4870,7 +4873,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await handover.getByText('施工圖 ' + listed.length + ' 張（示意初稿）', {exact:true}).waitFor();
     await handover.locator('.model[data-ready] canvas').waitFor({timeout:30000});
     const resultLink = new URL(await link('看本案成品').getAttribute('href'), page.url());
-    assert.equal(resultLink.hash, '#result?project=' + home);
+    assert.equal(resultLink.hash, '#result?project=' + home + '&view=orbit');
     for (const name of ['設計師＋工班', '只找統包工班']) await button(name).waitFor();
     assert.deepEqual(await main.locator('.step-strip li').allTextContents(), ['1 送整份資料', '2 現場丈量', '3 正式報價', '4 簽約開工']);
     const team = name => main.getByRole('group', {name:'團隊'}).getByRole('button', {name:new RegExp('^(照片)?\\s*' + name)});
@@ -4890,7 +4893,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看 LINE 通知長什麼樣').click();
     await title('LINE 通知長這樣');
     assert.equal(await main.locator('.notice-list li').count(), 3, '三種通知預覽');
-    assert.deepEqual(await main.locator('.notice-list .notice-time').allTextContents(), ['生成完成時', '設計師檢查完成時', '團隊回覆時']);
+    assert.deepEqual(await main.locator('.notice-list .notice-time').allTextContents(), ['生成完成時 （示意）', '設計師檢查完成時 （示意）', '團隊回覆時 （示意）']);
     assert.doesNotMatch(await main.locator('.notice-list li').nth(1).innerText(), /還在檢查/);
     await link('回送出完成').click();
     await title('送出了。接下來等團隊回覆。');

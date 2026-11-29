@@ -884,6 +884,9 @@ const roomLook = (state = draft, space = activeSpace(state)) => ({...roomLookBas
   ...(window.HB_CATALOG ? libraryLook(window.HB_CATALOG, roomEdits(space, state)) : {})});
 const activeRoomName = (state = draft) => activeSpace(state)?.name || rooms[state.room];
 const namedProjectSpaces = () => draft.spaces?.filter(space => space.name);
+const handoverDrawingCount = (spaces = namedProjectSpaces()) => spaces
+  ? spaces.reduce((count, space) => count + drawingSheets(space).length, 0)
+  : drawingSheets().length;
 const floorAreaPing = ({w,d}) => Math.round(w * d / 3.3058 * 10) / 10;
 
 function referenceRoom() {
@@ -1459,7 +1462,7 @@ const detailRows = items => el('ul', {class:'detail-rows'}, items.map(([name, de
 
 function drawingSheets(space = activeSpace()) {
   const room = space ? {...focusedRoomGeometry(space), name:space.name} : referenceRoom();
-  return wireframeDrawingSet(room, roomLook(), '2026-11-19');
+  return wireframeDrawingSet(room, roomLook(draft, space), '2026-11-19');
 }
 function stylePrice(style) {
   const keep = [draft.style, draft.changedRooms.has(0), draft.chairChanged];
@@ -2412,6 +2415,114 @@ const aiDelay = Number(new URLSearchParams(location.search).get('delay')) || 0;
 const aiFail = new URLSearchParams(location.search).get('aifail');
 const AI_DROPPED = {moved:'你換了房間，剛剛那句的提議沒有套用。', changed:'房間有變動，剛剛那句的提議沒有套用，請再說一次。'};
 let activeAiRequest = null;
+let editorVoice = null;
+
+function closeEditorVoice() {
+  const speech = editorVoice?.speech;
+  editorVoice = null;
+  if (speech) speech.abort();
+}
+window.addEventListener('pagehide', closeEditorVoice);
+
+function editVoiceControls(field, trigger, submit) {
+  const state = draft;
+  const scope = {project:projectId, space:spaceIndexOf(activeSpace()), state};
+  const message = el('p', {role:'status'});
+  const details = el('div', {class:'edit-voice-details', id:'edit-voice-details', hidden:''});
+  const start = button('開始錄音', () => {
+    const voice = editorVoice;
+    const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    if (!voice || voice.speech || !Recognition) return;
+    const speech = voice.speech = new Recognition();
+    const current = () => editorVoice === voice && voice.speech === speech && location.hash === voice.hash;
+    speech.lang = 'zh-TW';
+    voice.message = '正在啟用語音…';
+    voice.paint();
+    stop.focus();
+    let heard = false;
+    speech.onstart = () => {
+      if (!current() || voice.stopping) return;
+      voice.message = '正在聆聽…';
+      voice.paint();
+    };
+    speech.onresult = event => {
+      if (!current()) return;
+      const transcript = event.results[0]?.[0]?.transcript?.trim();
+      if (!transcript) return;
+      heard = true;
+      state.aiText = transcript;
+      voice.hasTranscript = true;
+      voice.message = '逐字稿已填入。可先修改，再按「送出」。';
+      voice.paint(true);
+    };
+    const finish = () => {
+      voice.speech = null;
+      voice.stopping = false;
+      voice.paint();
+      voice.focusField();
+    };
+    speech.onerror = event => {
+      if (!current()) return;
+      voice.message = ['not-allowed', 'service-not-allowed'].includes(event?.error)
+        ? '未開放麥克風權限，可以直接打字。'
+        : '語音辨識未完成，可以重錄或直接打字。';
+      finish();
+    };
+    speech.onend = () => {
+      if (!current()) return;
+      if (!heard) voice.message = '沒有聽到內容，可以重錄或直接打字。';
+      finish();
+    };
+    try { speech.start(); } catch { speech.onerror(); }
+  }, null, 'secondary');
+  const stop = button('停止錄音', () => {
+    const voice = editorVoice;
+    if (!voice?.speech || voice.stopping) return;
+    voice.stopping = true;
+    voice.message = '正在整理逐字稿…';
+    voice.paint();
+    try { voice.speech.stop(); } catch { voice.speech.onerror(); }
+  }, null, 'secondary');
+
+  details.append(el('p', {}, '開始後會請求麥克風權限。瀏覽器可能透過網路辨識語音；重錄會取代輸入框的文字。'),
+    el('div', {class:'edit-voice-actions'}, start, stop), message);
+  trigger.onclick = () => {
+    if (editorVoice) {
+      closeEditorVoice();
+      details.hidden = true;
+      field.readOnly = submit.disabled = false;
+      trigger.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    editorVoice = {...scope, hash:location.hash, message:'', speech:null, stopping:false, hasTranscript:false};
+    bind();
+    (start.disabled ? field : start).focus();
+  };
+
+  function bind() {
+    const voice = editorVoice;
+    if (!voice) return;
+    voice.focusField = () => {
+      if (document.activeElement === stop || document.activeElement === document.body) field.focus({preventScroll:true});
+    };
+    voice.paint = (fill = false) => {
+      const supported = Boolean(window.SpeechRecognition ?? window.webkitSpeechRecognition);
+      details.hidden = false;
+      trigger.setAttribute('aria-expanded', 'true');
+      start.hidden = Boolean(voice.speech) || !supported;
+      start.disabled = !supported;
+      start.textContent = voice.hasTranscript ? '重錄' : '開始錄音';
+      stop.hidden = !voice.speech;
+      stop.disabled = voice.stopping;
+      field.readOnly = submit.disabled = Boolean(voice.speech);
+      if (fill) field.value = state.aiText;
+      message.textContent = supported ? voice.message : '這個瀏覽器無法辨識語音，可以直接打字。';
+    };
+    voice.paint();
+  }
+  bind();
+  return details;
+}
 
 function cancelAiRequest() {
   if (!activeAiRequest) return;
@@ -2424,6 +2535,7 @@ function cancelAiRequest() {
 }
 
 async function askAi(text, space = activeSpace()) {
+  closeEditorVoice();
   cancelAiRequest();
   const state = draft, project = projectId, spaceIndex = spaceIndexOf(space), version = state.layoutVersion;
   const room = editRoom(space);
@@ -2521,21 +2633,25 @@ function applyAiPlan() {
 function aiPanel() {
   const plan = draft.aiPlan;
   const room = editRoom();
-  // U2: preserve text across renders
+  // Keep typed text and the editable transcript across editor redraws, but out of saved projects.
+  const field = el('input', {type:'text', 'aria-label':'讓 AI 試試', required:'',
+    placeholder:'例如：沙發移 50 公分', value:draft.aiText, oninput:() => { draft.aiText = field.value; }});
+  const ready = !plan && !draft.aiLoading;
+  const trigger = el('button', {type:'button', class:'secondary edit-voice-trigger',
+    'aria-expanded':'false', 'aria-controls':'edit-voice-details'}, '語音');
+  const submit = el('button', {type:'submit', class:'primary'}, '送出');
   const form = el('form', {class:'result-tune edit-form', onsubmit:async event => {
     event.preventDefault();
-    const input = event.currentTarget.querySelector('input');
-    const text = input.value.trim();
+    if (editorVoice?.speech) return;
+    const text = field.value.trim();
     if (!text) return;
     const outcome = await askAi(text);
     if (outcome === 'superseded') return;
     draft.editMessage = AI_DROPPED[outcome] ?? '';
     render(false);
     screen.querySelector('.ai-preview button.primary, .edit-form input')?.focus({preventScroll:true});
-  }},
-  el('input', {type:'text', 'aria-label':'讓 AI 試試', required:'', placeholder:'例如：沙發往窗邊移 50 公分',
-    value: draft.aiText || ''}),
-  !plan && !draft.aiLoading && el('button', {type:'submit', class:'primary', 'aria-label':'讓 AI 試試'}, '讓 AI 試試'));
+  }}, field, ready && trigger, ready && submit);
+  if (ready) form.append(editVoiceControls(field, trigger, submit));
   // P4: only show provider label in debug mode (?debug=ai)
   const debugAi = new URLSearchParams(location.search).get('debug') === 'ai';
   const mode = debugAi && el('small', {class:'ai-mode'}, aiProvider === 'hybrid'
@@ -3028,11 +3144,10 @@ function editPage() {
     replace.length > 0 && el('div', {class:'edit-replace', role:'alert'}, '房間尺寸變了，這幾件需要重新擺：' + replace.join('、'),
       button('還原家具位置', () => run({op:'reset', scope:'positions'}, '.edit-views button'), null, 'secondary')),
     floating, contextMenu(), historyPopover(), toast,
-    (!phone() || draft.editMode === 'photo') && editTools(),
+    !phone() && editTools(),
     !phone() && draft.panelTab !== PANEL_TABS[0] && aiDock(styleLabel));
-  // On a phone the tools lie over the bottom of the view: a row of their own would take the height the panel needs.
-  visual.querySelector(':scope > .edit-tools')?.remove();   // the 3D view is kept between redraws
-  if (phone() && draft.editMode !== 'photo') visual.append(editTools());   // the photo has its hotspots down there: a row of its own
+  // Give the mobile tools their own row so none of them cover a piece or a photo hotspot.
+  if (phone()) stage.insertBefore(editTools(), visual);
 
   /* ---------------- C3 tools: 移動／加家具／上傳／拍照／手繪, and how far the chosen piece is from a wall ---------------- */
   function editTools() {
@@ -5615,16 +5730,16 @@ function pricingPage() {
     // H1 (an account first) unless this device already signed in; then H2 (checkout). Both are demos.
     go(signedInHere() ? 'checkout' : 'signup');
   };
-  return el('section', {class:'pricing-shell'},
-    el('header', {class:'pricing-header'}, el('a', {href:href(close),'aria-label':'關閉方案與價格'}, '×'),
+  return el('section', {class:'pricing-shell plan-picker'},
+    el('header', {class:'pricing-header'}, el('a', {href:'#entry', class:'pricing-brand', 'aria-label':'首頁'}, brandMark(30)), el('a', {href:href(close),'aria-label':'關閉方案與價格'}, '×'),
       el('h1', {}, '選一個方案'),
       el('div', {class:'segmented',role:'group','aria-label':'付款週期'},
-        [['month','月繳'],['year','年繳']].map(([key,name]) =>
+        [['month','月繳'],['year','年繳・省 [N]%']].map(([key,name]) =>
           button(name, refresh(() => { draft.planCycle = key; }), draft.planCycle === key, 'seg-btn')))),
     el('div', {class:'pricing-select',role:'group','aria-label':'查看方案'}, planOptions.map(({name}, index) =>
       button(name, refresh(() => { draft.planTier = index; }), draft.planTier === index, 'secondary'))),
     el('div', {class:'pricing-grid'}, planOptions.map(({name,description,features}, index) => {
-      const amount = index === 0 ? 'NT$0' : index === 1 && !annual ? 'NT$200–300' : '定價中';
+      const amount = index === 0 ? 'NT$0' : index === 1 && !annual ? 'NT$[200–300]' : 'NT$[ ]';
       return el('article', {class:'pricing-card'+(index === 1 ? ' featured' : '') + (index === 2 ? ' later' : ''),'data-active':String(index === draft.planTier)},
         el('h2', {}, name, index === 1 && pill('最多人選', 'red')), el('p', {}, description),
         el('p', {class:'plan-price'}, el('strong', {}, amount),
@@ -5643,7 +5758,7 @@ let materialsNote = {project:null, version:0, text:''};
 // Signed in means the sign-in is stored: this home is claimed in the store (SPEC G3). The example is nobody's home
 // and is never stored, so there the demo sign-in of this visit is all there is.
 const signedInHere = () => { const project = projects.get(projectId); return project?.isNew ? Boolean(project.claimed) : Boolean(draft.signedIn); };
-let justOpened = null;   // the project whose editor shows the C2 layer once
+let justOpened = null;   // the project and deadline for its one-time C2 layer
 let teamNote = '';   // said when a fourth team is tried (C5)
 const paidTier = () => planOptions.find(option => option.name === draft.previewTier) ?? planOptions[1];
 /** What the homeowner takes into the account: the room, its style, its quote and its size, as they made it. */
@@ -5714,13 +5829,13 @@ function checkoutPage() {
   const pay = () => {
     // A demo: nothing is sent anywhere. The plan opens for this home and the editor says so once (C2).
     draft.unlocked = true;
-    justOpened = projectId;
+    justOpened = {project:projectId, until:performance.now() + 3000};
     go('edit');
   };
   return paidStep(2, '結帳', [
     el('dl', {class:'paid-step-summary'},
       el('dt', {}, '方案'), el('dd', {}, tier.name + '・' + (annual ? '年繳' : '月繳')),
-      el('dt', {}, '金額'), el('dd', {}, tier.name === '進階' && !annual ? 'NT$200–300／月（示意）' : '定價中（示意）'),
+      el('dt', {}, '金額'), el('dd', {}, '定價中（示意）'),
       el('dt', {}, '這個設計'), el('dd', {}, designSummary())),
     el('fieldset', {class:'paid-step-methods'}, el('legend', {}, '付款方式'),
       PAY_METHODS.map(name => el('label', {},
@@ -5736,10 +5851,19 @@ function checkoutPage() {
 /** C2: laid over the editor once, right after the plan opened. Goes by itself after three seconds, or on the button. */
 function openedLayer() {
   const layer = el('div', {class:'opened-layer', role:'dialog', 'aria-modal':'false', 'aria-labelledby':'opened-layer-title'});
-  const close = () => { clearTimeout(timer); justOpened = null; layer.remove(); };
-  const timer = setTimeout(close, 3000);
+  const close = () => {
+    clearTimeout(timer);
+    if (!layer.isConnected) return;
+    justOpened = null;
+    layer.remove();
+  };
+  const timer = setTimeout(close, Math.max(0, justOpened.until - performance.now()));
+  if (phone()) layer.append(el('div', {class:'opened-layer-visual'},
+    el('img', {src:projectPhoto(), alt:activeRoomName() + '風格參考照'}),
+    pill('已打開', 'linen')));
   layer.append(el('div', {class:'opened-layer-card'},
     el('h2', {id:'opened-layer-title'}, '已打開'),
+    phone() && el('p', {}, '現在可以把它變成你的。'),
     el('ul', {class:'feature-list'}, ['自己動手改', '詳細風水規劃', '完整施工平面圖'].map(name =>
       el('li', {}, el('span', {}, el('b', {}, name)), pill('已開啟', 'red')))),
     button('開始編輯', close, null, 'button primary')));
@@ -6508,8 +6632,6 @@ const pages = {
   },
 
   drawings: () => {
-    // Each drawing's place in the review, in plain words (demo): the first plan was looked at, drawings that need
-    // the site are waiting for the measurement, the rest are being checked.
     // The plain word for where each sheet really is (drawings.js gives every sheet its state). No designer has looked
     // at a demo sheet, so none says 設計師看過了 until a sheet carries that state.
     const sheetStatus = sheet => /現場丈量/.test(sheet.status) ? '等現場量' : /待覆核|初稿/.test(sheet.status) ? '檢查中' : '設計師看過了';
@@ -6579,9 +6701,14 @@ const pages = {
     const locked = draft.sent;
     const shownTeams = locked ? new Set(draft.sentTeams) : draft.teams;
     const spaces = namedProjectSpaces();
-    const drawingCount = spaces ? spaces.reduce((count, space) => count + drawingSheets(space).length, 0) : drawingSheets().length;
+    const drawingCount = handoverDrawingCount(spaces);
     const size = referenceRoom();
     const look = roomLook();
+    const visiblePieces = roomLayout(size).layout;
+    const products = (size.edits?.curatedItems ?? []).filter(item => {
+      const piece = visiblePieces[item.slotId];
+      return piece?.productId === item.productId && !piece.hidden && item.name;
+    });
     const model = el('div', {class:'h-media reference-stage model', role:'group', 'aria-label':activeRoomName() + '・3D 成品'},
       el('img', {alt:activeRoomName() + '平面預覽', src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(size, look))}));
     const viewer = modelControls(model, size, look);
@@ -6592,22 +6719,26 @@ const pages = {
     const labeledPlans = () => spaces
       ? spaces.map(space => el('figure', {}, el('figcaption', {}, space.name), projectPlanPreview(space)))
       : planPreviews();
-    const handoverLeft = el('div', {class:'handover-stage'},
-      el('button', {type:'button', class:'handover-summary', 'aria-expanded':'false', 'aria-controls':'handover-grid',
+    const handoverLeft = el('div', {class:'handover-stage', 'data-project':projectId},
+      el('button', {type:'button', class:'handover-summary',
+        'aria-expanded':screen.querySelector('.handover-stage[data-project="' + CSS.escape(projectId) + '"] .handover-summary')?.getAttribute('aria-expanded') ?? 'false',
+        'aria-controls':'handover-grid',
         onclick:event => {
           const toggle = event.currentTarget;
           toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
         }},
-        el('strong', {}, '整份資料預覽'),
-        el('small', {}, '設計圖、施工圖、估價與空間條件（示意）')),
+        el('strong', {}, '整份資料預覽：3D、施工圖 ' + drawingCount + ' 張、報價清單')),
       el('div', {class:'stack', style:'gap:4px'},
         el('span', {class:'eyebrow'}, '整份資料'),
         el('h2', {}, '團隊一打開就看得懂你要什麼，', el('br'), '不用從頭再講一次。')),
       el('div', {id:'handover-grid', class:'handover-grid'},
         el('div', {class:'handover-card'},
           model,
-          el('div', {class:'h-body'}, el('b', {}, '本案 3D 成品'), el('span', {}, (spaces?.length ?? rooms.length) + ' 個空間・' + looks[draft.style]),
-            viewer.controls, link('看本案成品', 'result', 'text-link'))),
+          el('div', {class:'h-body'}, el('b', {}, '本案 3D 成品'),
+            el('span', {}, activeRoomName() + '・' + roomStyleLabel(activeSpace()) + '・' + (spaces?.length ?? rooms.length) + ' 個空間'),
+            products.length > 0 && el('ul', {class:'handover-products', 'aria-label':'畫面上的試用商品'},
+              products.map(item => el('li', {}, [item.name, item.variant].filter(Boolean).join('・')))),
+            viewer.controls, el('a', {href:href('result') + '&view=orbit', class:'text-link'}, '看本案成品'))),
         el('div', {class:'handover-card'},
           el('div', {class:'h-media plan-mini'}, el('div', {class:'handover-plans'}, planPreviews())),
           el('div', {class:'h-body'}, el('b', {}, '施工圖 ' + drawingCount + ' 張（示意初稿）'), el('span', {}, '平面・立面・水電'),
@@ -6623,7 +6754,7 @@ const pages = {
         el('div', {class:'segmented', role:'group', 'aria-label':'合作方式'},
           ['設計師＋工班', '只找統包工班'].map(name => button(name, refresh(() => { draft.teamType = name; }), draft.teamType === name, 'seg-btn'))),
         liangBubble(locked
-          ? '已鎖定本次送出名單，只有你送出的團隊會聯絡你。若要改選團隊，請先按下方「重設示意送件」。'
+          ? '已保留本次示意送件名單。若要改選團隊，請先按下方「重設示意送件」。'
           : '選 1–3 組，再建立送件紀錄。這是試玩，資料留在本頁。'),
         el('div', {class:'team-list', role:'group', 'aria-label':'團隊'}, teams.map(([name, note], i) => {
           const picked = shownTeams.has(i);
@@ -6648,12 +6779,12 @@ const pages = {
         teamNote && el('small', {class:'team-limit', role:'alert'}, teamNote),
         ...(draft.sent
           ? [link('看送出紀錄', 'sent', 'button primary'),
-             button('重設示意送件', refresh(() => { draft.sent = false; draft.sentTeams = []; draft.sentSnapshot = null; }), null, 'secondary')]
+             button('重設示意送件', refresh(() => { draft.sent = false; draft.sentTeams = []; draft.sentSnapshot = null; draft.slotPicked = ''; }), null, 'secondary')]
           : [el('button', {type:'button', class:'primary', ...(draft.teams.size ? {} : {disabled:''}), onclick:() => {
               draft.sentTeams = [...draft.teams].sort();
               draft.sentSnapshot = {
                 teams: [...draft.sentTeams], room: activeRoomName(), estimate: estimate(),
-                style: looks[draft.style], drawingCount,
+                style: roomStyleLabel(activeSpace()), drawingCount,
                 wholeEstimate: estimateRange(projectCostItems()),
                 layoutVersion: draft.layoutVersion, photo: projectPhoto(),
               };
@@ -6683,14 +6814,14 @@ const pages = {
     const sentVer = snap.layoutVersion;
     const drifted = draft.layoutVersion !== sentVer;
     const steps = [
-      ['已建立示意送件紀錄', '模擬收件：' + names + '，第 ' + sentVer + ' 版的設計、圖面和報價。以送件當下選擇為準。', '已完成'],
+      ['整份資料已送出（示意）', names + '・第 ' + sentVer + ' 版・施工圖 ' + snap.drawingCount + ' 張。', '已完成'],
       ['團隊回覆丈量時段', '回覆時間待確認；正式上線後會用 LINE 通知你（示意，這次不會傳訊息）', '下一步'],
-      ['現場丈量', '施工圖依實際尺寸完成', '待處理'],
+      ['現場丈量', '依現場尺寸更新圖面', '待處理'],
       ['正式報價與簽約', '由你和團隊直接談', '待處理'],
     ];
     return workspaceGrid(
-      el('div', {class:'media'},
-        el('img', {src:snap.photo, alt:'送出當下設計示意'}),
+      el('div', {class:'media sent-preview'},
+        el('img', {src:snap.photo, alt:'送件當時的風格參考照'}),
         el('div', {class:'stage-pill'}, '你家・' + snap.room + '・第 ' + sentVer + ' 版'),
         el('div', {class:'stage-quote'},
           el('small', {}, '送出當下（第 ' + sentVer + ' 版）・' + snap.room + '初步報價'),
@@ -6706,11 +6837,11 @@ const pages = {
               i === 0 && pill('已完成', 'green')))),
           drifted && el('div', {class:'panel-note', role:'status'},
             '你之後已編輯到第 ' + draft.layoutVersion + ' 版（目前' + activeRoomName() + '初步報價 ' + estimate() + '）；本頁維持第 ' + sentVer + ' 版送件紀錄，若要交付新版請回團隊頁按「重設示意送件」。'),
-          el('small', {}, '最多只會有你送出當下選的團隊聯絡你。正式報價以團隊丈量後為準。'),
+          el('small', {}, '正式報價以團隊丈量後為準。'),
         ],
         footer:[
-          link('回你的家', 'project', 'button secondary'),
-          link('看 LINE 通知長什麼樣', 'notices', 'button primary'),
+          link('看 LINE 通知長什麼樣', 'notices', 'button secondary'),
+          link('回你的家', 'project', 'button primary'),
         ],
       }));
   },
@@ -6727,7 +6858,7 @@ const pages = {
       : ['團隊回覆時', '送出後團隊會從這裡約丈量', '目前尚未送出整份資料；送出後，你選的團隊會在此提現場丈量時段。', '去選團隊', 'team'];
     const notes = [
       ['生成完成時', '範例設計預覽已就緒', '第 ' + ver + ' 版・' + (snap?.room ?? activeRoomName()) + '・' + (snap?.style ?? looks[draft.style]) + '，初步報價 ' + estText + '。', openLabel, 'result'],
-      ['設計師檢查完成時', '可查看 ' + (snap?.drawingCount ?? drawingSheets().length) + ' 張示意施工圖', '這是設計師檢查完成後的通知示意，實際施工前仍需現場丈量。', drawLabel, 'drawings'],
+      ['設計師檢查完成時', '可查看 ' + (snap?.drawingCount ?? handoverDrawingCount()) + ' 張示意施工圖', '這是設計師檢查完成後的通知示意，實際施工前仍需現場丈量。', drawLabel, 'drawings'],
       thirdCard,
     ];
     return el('div', {class:'line-wrap'},
@@ -6740,7 +6871,7 @@ const pages = {
         el('header', {class:'line-chat-head'}, brandMark(30), el('b', {}, '居家設計服務'), el('small', {}, 'LINE 官方帳號（示意）')),
         el('ul', {class:'notice-list'}, notes.map(([when, title, body, action, page]) =>
           el('li', {},
-            el('span', {class:'notice-time'}, when),
+            el('span', {class:'notice-time'}, when, ' ', el('small', {}, '（示意）')),
             el('div', {class:'notice-bubble'},
               el('strong', {}, title), el('p', {}, body),
               page === 'slot'
@@ -6818,6 +6949,7 @@ function render(focus = true) {
       if (projects.has(now)) { projectId = now; render(false); return; }
       screen.querySelector('[role=alert]')?.focus();
     });
+    closeEditorVoice();
     screen.replaceChildren(el('section', {class:'draft-recovery', role:'alert', tabindex:'-1'},
       el('h1', {}, '找不到這個草稿'),
       el('p', {}, '這個案子沒有從本機草稿中載入，所以沒有改開範例。你可以重試載入，或到「我的家」選擇已保存的案子。'),
@@ -6892,7 +7024,11 @@ function render(focus = true) {
   lastPage = page;
   lastProjectId = projectId;
   updateNavigation(page);
+  if (editorVoice && (page !== 'edit' || editorVoice.hash !== location.hash ||
+      editorVoice.project !== projectId || editorVoice.state !== draft ||
+      editorVoice.space !== spaceIndexOf(activeSpace()))) closeEditorVoice();
   const layout = pages[page](projects.has(id));
+  if (editorVoice && !layout.querySelector('.edit-voice-trigger')) closeEditorVoice();
   if (editScene && (page !== 'edit' || draft.editMode !== '3d' || !layout.contains(editScene.container))) disposeEditScene();
   if (project.isExample && !standalone.includes(page)) {
     screen.replaceChildren(el('aside', {class:'example-banner'},
@@ -6901,8 +7037,8 @@ function render(focus = true) {
   } else {
     screen.replaceChildren(layout);
   }
-  if (page === 'edit' && justOpened === projectId) screen.append(openedLayer());
-  else if (page !== 'edit' && page !== 'checkout') justOpened = null;
+  if (page === 'edit' && justOpened?.project === projectId) screen.append(openedLayer());
+  else if (page !== 'checkout' || justOpened?.project !== projectId) justOpened = null;
   saveProjects();
   showStorageNotice();
   const section = page === 'homes' ? new URLSearchParams(query).get('section') : null;
