@@ -4823,6 +4823,34 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     saved = (await stored(page, home)).draft;
     assert.equal(saved.chairChanged, false, '復原回到第一間');
     assert.ok(saved.spaces.slice(1).every(space => !space.colourways), '其他客廳沒有被復原改到');
+    await openAdd();
+    await button('＋ 立燈').click();
+    await openRoom(1);
+    const downstairs = (await stored(page, home)).draft.edits;
+    assert.ok(downstairs.added.length > 0);
+    await pickPiece('單椅');
+    await button('位置').click();
+    await button('旋轉 90°').click();
+    await button('還原這件的位置').click();
+    saved = (await stored(page, home)).draft;
+    assert.equal(saved.spaces[1].edits.rotations.chair, undefined);
+    assert.deepEqual(saved.edits, downstairs);
+    await button('旋轉 90°').click();
+    await pickPiece('地毯');
+    await button('尺寸').click();
+    await button('寬（左右）減 10 公分').click();
+    await button('還原原本的尺寸').click();
+    saved = (await stored(page, home)).draft;
+    assert.equal(saved.spaces[1].edits.sizes.rug, undefined);
+    assert.ok(saved.spaces[1].edits.rotations.chair);
+    assert.deepEqual(saved.edits, downstairs);
+    const freshTab = await context.newPage();
+    try {
+      await freshTab.goto(base + '#homes');
+      await freshTab.locator('a.home-project-link[href*="project=' + home + '"]').first().click();
+      await freshTab.getByRole('heading', {name:/^編輯/}).waitFor();
+      assert.equal(new URL(freshTab.url()).hash, '#edit?project=' + home);
+    } finally { await freshTab.close(); }
     // Renamed and reopened: the edits and the tick stay with the room, not with its name.
     const record = await stored(page, home);
     await rawStore(page, {put:{...record, draft:{...record.draft, spaces:record.draft.spaces.map((space, index) =>

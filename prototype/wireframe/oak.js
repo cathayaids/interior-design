@@ -1977,7 +1977,9 @@ function thumbWhenReady(id, container, api = () => scene) {
 function resumeHref(id, project) {
   const state = project.draft;
   if (state.pendingSource || !state.spaces || !(state.seen3D || state.unlocked)) return href(resumePage(project), id);
-  const at = state.resumeAt === 'edit' && !state.unlocked ? 'result' : state.resumeAt ?? 'result';
+  // A fresh tab has no resumeAt. A saved edit still reopens the editor.
+  const last = state.resumeAt ?? (project.page === 'edit' ? 'edit' : 'result');
+  const at = last === 'edit' && !state.unlocked ? 'result' : last;
   return href(at, id) + (at === 'result' ? '&view=orbit' : '');
 }
 /** 「上次編輯」: when the design last changed, not when it was last opened (that time decides the seven days). */
@@ -3879,7 +3881,7 @@ function editPage() {
                 const next = cloneEdits(edits);
                 delete next.positions[item.key];
                 delete next.rotations[item.key];
-                (living ? draft : space).edits = next;
+                (onDraft(space) ? draft : space).edits = next;
               });
               draft.editMessage = '已還原' + item.label + '的位置。 ' + message;
               rerender('.tab-body button');
@@ -3928,7 +3930,7 @@ function editPage() {
           const message = commit(space, '還原' + item.label + '的尺寸', 'user', () => {
             const next = cloneEdits(edits);
             delete next.sizes[item.key];
-            (living ? draft : space).edits = next;
+            (onDraft(space) ? draft : space).edits = next;
           });
           draft.editMessage = '已還原' + item.label + '的尺寸。 ' + message;
           rerender('.tab-body button');
