@@ -3220,7 +3220,7 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 
 @media(max-width:720px) {
   .impression {grid-template-rows:auto minmax(0,1fr) auto;height:100dvh;min-height:0}
-  .impression .focus-flow-visual {align-self:center;aspect-ratio:4/3}
+  .impression .focus-flow-visual {align-self:center;aspect-ratio:4/3;max-height:100%}
   #screen .model-controls button {white-space:nowrap;flex-shrink:0}
 }
 @media(max-width:339px) {

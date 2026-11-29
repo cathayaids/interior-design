@@ -303,6 +303,31 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.locator('#entry-title').waitFor();
   });
 
+  if (mobile) await step('風格圖在橫直視窗都能直接進同案尺寸頁', async () => {
+    await say('我想要霧灰的客廳');
+    const impressionUrl = page.url();
+    const projectId = new URLSearchParams(new URL(impressionUrl).hash.split('?')[1]).get('project');
+    assert.ok(projectId);
+    try {
+      for (const [width, height] of [[667,375], [740,360], [844,390], [320,568], [390,844]]) {
+        await page.setViewportSize({width, height});
+        await page.goto(impressionUrl);
+        await feelTitle();
+        const next = link('用我家的尺寸畫');
+        const box = await next.boundingBox();
+        assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height);
+        const x = box.x + box.width / 2, y = box.y + box.height / 2;
+        assert.ok(await next.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [x, y]),
+          width + '×' + height + ' 尺寸入口中心應可點');
+        await page.touchscreen.tap(x, y);
+        await title(/有多大？$/);
+        assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project'), projectId);
+      }
+    } finally {
+      await page.setViewportSize(viewport);
+    }
+  });
+
   await step('新版從想像、單間尺寸到全螢幕 3D', async () => {
     await page.locator('#entry-title').waitFor();
     assert.equal(await main.locator('.idea-rooms, .hero-rooms').count(), 0);
