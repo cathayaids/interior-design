@@ -313,6 +313,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         await page.setViewportSize({width, height});
         await page.goto(impressionUrl);
         await feelTitle();
+        if (width <= 720 && width > height) {
+          const image = await main.locator('.impression-cover').boundingBox();
+          assert.ok(image && image.height > 0 && image.width > 0);
+          assert.ok(Math.abs(image.x + image.width / 2 - width / 2) <= 1, '橫向風格圖應置中');
+        }
         const next = link('用我家的尺寸畫');
         const box = await next.boundingBox();
         assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height);
@@ -325,6 +330,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }
     } finally {
       await page.setViewportSize(viewport);
+      await page.goto(base);
+      await page.locator('#entry-title').waitFor();
     }
   });
 

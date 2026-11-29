@@ -3223,6 +3223,9 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .impression .focus-flow-visual {align-self:center;aspect-ratio:4/3;max-height:100%}
   #screen .model-controls button {white-space:nowrap;flex-shrink:0}
 }
+@media(max-width:720px) and (orientation:landscape) {
+  .impression .focus-flow-visual {justify-self:center;height:100%;max-width:calc(100% - 32px)}
+}
 @media(max-width:339px) {
   .edit-3d .model-controls {max-width:calc(100% - 16px);flex-wrap:wrap;justify-content:flex-end}
   #screen .edit-3d .model-controls button {min-width:44px}
