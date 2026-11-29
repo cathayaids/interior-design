@@ -4681,6 +4681,115 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('interior-design.favorites.v1'))), []);
   });
 
+  await step('房間身分：同案第二個客廳與同名房各自的家具與報價勾選，改名、復原、重開與舊案都不串', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await say('客廳要安靜，白色和木頭');
+    await toSizes();
+    await main.getByLabel('長（公尺）').fill('5.6');
+    await main.getByLabel('寬（公尺）').fill('4.7');
+    await drawPlan();
+    const home = projectOf(page);
+    // The first living room: 地坪 unticked in its estimate, and (after unlocking) its chair changed to 墨綠.
+    const floorTicked = async () => {
+      await main.locator('.focus-result-info > summary').click();
+      await button('看報價明細').click();
+      const ticked = await main.getByRole('dialog', {name:'報價明細'}).getByRole('checkbox', {name:'地坪'}).isChecked();
+      await button('‹ 回 3D').click();
+      await main.locator('.focus-result-info > summary').press('Escape');
+      return ticked;
+    };
+    await main.locator('.focus-result-info > summary').click();
+    await button('看報價明細').click();
+    await main.getByRole('dialog', {name:'報價明細'}).getByRole('checkbox', {name:'地坪'}).uncheck();
+    await button('‹ 回 3D').click();
+    await subscribe();
+    await openPaid();
+    await pickPiece('單椅');
+    await main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).click();
+    let saved = (await stored(page, home)).draft;
+    const firstId = saved.spaces[0].id;
+    assert.ok(firstId, '每個房間有自己的 id');
+    assert.equal(saved.livingRoomId, firstId);
+    assert.equal(saved.chairChanged, true);
+    // Two more living rooms in the same paid home: one under another name, one under the same name 「客廳」.
+    for (const name of ['樓上客廳', '']) {
+      await page.goto(base + '#homes');
+      await button('＋ 建立新空間').click();
+      if (name) await main.getByLabel('空間名稱').fill(name);
+      await main.getByLabel('放在哪個家').selectOption(home);
+      await button('建立，填尺寸').click();
+      await title(/有多大？$/);
+      assert.equal(projectOf(page), home);
+    }
+    saved = (await stored(page, home)).draft;
+    assert.deepEqual(saved.spaces.map(space => space.name), ['客廳', '樓上客廳', '客廳']);
+    assert.equal(new Set(saved.spaces.map(space => space.id)).size, 3, '同名房也有不同的 id');
+    // Each room opened in the editor and on its 3D page: only the first one has the chair change and the unticked floor.
+    const openRoom = async index => {
+      await page.goto(base + '#edit?project=' + home);
+      await title(/^編輯/);
+      await main.getByLabel('換房間').selectOption(String(index));
+      await title(/^編輯/);
+      await settled(page);
+    };
+    const chairChanged = () => main.locator('.edited-rows li').filter({hasText:'單椅'}).count();
+    const roomResult = async () => {
+      await link('看成品頁（3D 與報價）').click();
+      await page.waitForFunction(() => location.hash.startsWith('#result?'));
+      await main.locator('.focus-result-info > summary').waitFor({timeout:15000});
+    };
+    for (const [index, chair, floor] of [[0, 1, false], [1, 0, true], [2, 0, true]]) {
+      await openRoom(index);
+      assert.equal(await chairChanged(), chair, '第 ' + (index + 1) + ' 間的單椅' + (chair ? '有' : '沒有') + '換款');
+      await roomResult();
+      assert.equal(await floorTicked(), floor, '第 ' + (index + 1) + ' 間的地坪' + (floor ? '仍勾選' : '已取消'));
+    }
+    // 復原 in the first room undoes its own step, also after rooms were added after it.
+    await openRoom(0);
+    await button('復原上一步').click();
+    assert.equal(await chairChanged(), 0);
+    saved = (await stored(page, home)).draft;
+    assert.equal(saved.chairChanged, false, '復原回到第一間');
+    assert.ok(saved.spaces.slice(1).every(space => !space.colourways), '其他客廳沒有被復原改到');
+    // Renamed and reopened: the edits and the tick stay with the room, not with its name.
+    const record = await stored(page, home);
+    await rawStore(page, {put:{...record, draft:{...record.draft, spaces:record.draft.spaces.map((space, index) =>
+      index === 0 ? {...space, name:'一樓客廳'} : index === 2 ? {...space, name:'一樓客廳'} : space)}}});
+    await page.goto(base + '#homes');
+    await page.reload();
+    await title('我的家');
+    for (const [index, floor] of [[0, false], [2, true]]) {
+      await openRoom(index);
+      await roomResult();
+      assert.equal(await floorTicked(), floor, '改名重開後第 ' + (index + 1) + ' 間的地坪');
+    }
+
+    // An older draft: rooms without ids, one set of living-room edits on the draft, ticks kept by name. They all go to the
+    // first room of that name; the second 「客廳」 starts clean.
+    const legacy = {...record, id:'demo-legacy-two-living', name:'舊的兩個客廳', draft:{...record.draft,
+      spaces:record.draft.spaces.slice(0, 2).map(({id, colourways, edits, ...space}) => ({...space, name:'客廳'})),
+      activeSpace:1, chairChanged:true, excludedQuoteKeys:{$set:[JSON.stringify(['客廳', 'floor'])]}, history:[], future:[]}};
+    delete legacy.draft.livingRoomId;
+    delete legacy.draft.quoteKeysById;
+    await rawStore(page, {put:legacy});
+    await page.goto(base + '#homes');
+    await page.reload();
+    await title('我的家');
+    const legacyRoom = async index => {
+      await page.goto(base + '#edit?project=demo-legacy-two-living');
+      await title(/^編輯/);
+      await main.getByLabel('換房間').selectOption(String(index));
+      await title(/^編輯/);
+    };
+    for (const [index, chair, floor] of [[0, 1, false], [1, 0, true]]) {
+      await legacyRoom(index);
+      assert.equal(await chairChanged(), chair, '舊案第 ' + (index + 1) + ' 間的單椅');
+      await roomResult();
+      assert.equal(await floorTicked(), floor, '舊案第 ' + (index + 1) + ' 間的地坪');
+    }
+    await rawStore(page, {remove:'demo-legacy-two-living'});
+  });
+
   await step('S5 說一句：放得下的房間，沙發真的往窗邊移 50 公分', async () => {
     await say('客廳要安靜，白色和木頭');
     await toSizes();
