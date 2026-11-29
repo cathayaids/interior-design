@@ -2236,6 +2236,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await liveChoice.inputValue(), '落地窗');
     await liveChoice.focus();
     await liveChoice.selectOption('無窗');
+    await main.locator('.photo-summary').getByText(/屋主指定窗型：無窗/).waitFor();
     const ownerProject = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project');
     const savedRoom = (await storedAll(page)).find(record => record.id === ownerProject).draft.spaces.find(room => room.photos?.length);
     assert.equal(savedRoom.window, '無窗');
@@ -4787,6 +4788,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }));
       const visibleRows = new Set(cards.filter(c => c.hit && c.top >= 0 && c.bottom <= viewport.height).map(c => Math.round(c.top)));
       assert.ok(visibleRows.size >= 2, '直接看得到至少兩列完整選項');
+      await sheet.getByRole('button', {name:'整件商品'}).tap();
+      await sheet.getByRole('group', {name:'試用商品'}).locator('button').first().waitFor();
+      await sheet.getByRole('button', {name:'款式配色'}).tap();
       await sheet.getByRole('button', {name:'完成'}).tap();
       await main.locator('.float-tools').getByRole('button', {name:'更多…'}).tap();
       await main.getByRole('menuitem', {name:'換一款…'}).tap();

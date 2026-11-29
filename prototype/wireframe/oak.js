@@ -3249,10 +3249,16 @@ function editPage() {
     rerender();
     const choices = screen.querySelector('.edit-section[data-section="' + section + '"]');
     if (!choices) return;
+    const sections = [['換一款','款式配色'], ['換一件','整件商品']]
+      .filter(([key]) => screen.querySelector('.edit-section[data-section="' + key + '"]'));
     const anchor = document.createComment('swap options');
     choices.before(anchor);
     const sheet = el('dialog', {class:'swap-sheet', 'aria-label':selected.label + '換款'},
       el('header', {}, el('h2', {}, selected.label), button('完成', () => sheet.close(), null, 'pill-btn')),
+      sections.length > 1 && el('div', {class:'actions', role:'group', 'aria-label':'換款選項'},
+        sections.map(([key, label]) => button(label, () => {
+          if (key !== section) openSwapSheet(key, selected);
+        }, key === section, 'pill-btn'))),
       choices);
     screen.querySelector('.edit-panel').append(sheet);
     sheet.addEventListener('close', () => {
@@ -5572,7 +5578,7 @@ function rejectAppliedPhotoField(space, field) {
   delete space.photoApplied[field];
 }
 
-function photoSummary(space) {
+function photoSummary(space, onWindowChange) {
   const shots = space.photos ?? [];
   const shot = shots.find(p => p.mediaId && p.mediaId === space.activePhotoId) ?? shots.at(-1);
   if (!shot?.analysis) return null;
@@ -5614,8 +5620,10 @@ function photoSummary(space) {
     dialog.addEventListener('close', () => dialog.remove(), {once:true});
     dialog.showModal();
   };
-  return el('div', {class:'photo-summary'}, el('span', {}, '依照片帶入：' + (used.join('、') || '尚無') + '。' + sizes.join('；')),
+  const ownerWindow = !applied.windowType && space.windowChosenByOwner && space.window ? '屋主指定窗型：' + space.window : '';
+  return el('div', {class:'photo-summary'}, el('span', {}, '依照片帶入：' + (used.join('、') || '尚無') + '。' + [...sizes, ownerWindow].filter(Boolean).join('；')),
     observed.length > 0 && el('small', {}, '照片中看到：' + observed.join('、')),
+    roomWindowSelect('空間窗型（即時預覽）', space.window, onWindowChange),
     button('你的照片', openPhoto, null, 'text-link'));
 }
 
@@ -5839,13 +5847,13 @@ function focusedResultPage() {
   const updateWindow = value => {
     if (space.window === value) return;
     rejectAppliedPhotoField(space, 'windowType');
+    space.windowChosenByOwner = Boolean(value);
     space.window = value;
     space.suggestedWindow = undefined;
     saveProjects();
     if (summary) {
-      const updated = photoSummary(space);
-      summary.replaceWith(updated);
-      summary = updated;
+      const updated = photoSummary(space, updateWindow);
+      summary.firstElementChild.replaceWith(updated.firstElementChild);
     }
     previewDesign = undefined;
     syncScene();
@@ -5974,7 +5982,7 @@ function focusedResultPage() {
       ].map(([name,state,copy,tone]) => el('li', {}, el('strong', {}, name),
         el('span', {class:tone}, state), el('p', {}, copy)))),
       el('small', {}, '示範資料・每一條的細節與怎麼改，訂閱後打開'),
-      roomWindowSelect('空間窗型（即時預覽）', space.window, updateWindow),
+      !space.photos?.some(shot => shot.analysis) && roomWindowSelect('空間窗型（即時預覽）', space.window, updateWindow),
       aiPanel, deskQuoteHint,
       draft.spaces.length > 1 && link('看整戶報價', 'whole', 'text-link'),
       planLink('查看平面配置', 'text-link'),
@@ -6096,7 +6104,7 @@ function focusedResultPage() {
       mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size))
         : timeBar,
       !walking && el('div', {class:'focus-result-actions'}, detail)));
-  let summary = !walking && photoSummary(space);
+  const summary = !walking && photoSummary(space, updateWindow);
   return summary ? el('div', {class:'photo-result-layout'}, summary, resultView) : resultView;
 }
 
