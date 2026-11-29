@@ -5382,7 +5382,11 @@ function photoSummary(space) {
     const fields = dimensions.filter(([field]) => sizeSource(space, field) === source);
     return fields.length && (source === 'usual' ? '採用常見值' : label) + '：' + fields.map(([,name]) => name).join('、');
   }).filter(Boolean);
-  const observed = [shot.analysis.floorMaterial, shot.analysis.wallMaterial, ...shot.analysis.largeFurniture.map(entry => entry.label)].filter(Boolean);
+  const observed = [
+    shot.analysis.floorMaterial && '地板：' + shot.analysis.floorMaterial,
+    shot.analysis.wallMaterial && '牆面：' + shot.analysis.wallMaterial,
+    ...(shot.analysis.largeFurniture ?? []).map(entry => entry.label),
+  ].filter(Boolean);
   const openPhoto = () => {
     const dialog = el('dialog', {class:'original-photo'}, el('h2', {}, '你的照片'), draftPhotoImage(shot),
       ...['room','windowType'].filter(field => shot.analysis[field]).map(field => {
@@ -5401,7 +5405,7 @@ function photoSummary(space) {
           render(false);
         };
         return el('p', {}, label + '判讀：' + value + ' ', shot.analysis.review[field] === 'confirmed'
-          ? '已確認' : button('採用' + value, accept, null, 'pill-btn'));
+          ? '已確認' : button((applied[field] === shot.mediaId ? '確認' : '採用') + value, accept, null, 'pill-btn'));
       }),
       observed.length > 0 && el('p', {}, '照片中看到：' + observed.join('、')),
       button('關閉', () => dialog.close(), null, 'button secondary'));
@@ -5634,11 +5638,17 @@ function focusedResultPage() {
     if (space.window === value) return;
     if (space.photoApplied?.windowType) {
       const prior = space.photos?.find(photo => photo.mediaId === space.photoApplied.windowType);
-      if (prior?.analysis.review) prior.analysis.review.windowType = 'rejected';
+      if (prior?.analysis?.review) prior.analysis.review.windowType = 'rejected';
       delete space.photoApplied.windowType;
     }
     space.window = value;
     space.suggestedWindow = undefined;
+    saveProjects();
+    if (summary) {
+      const updated = photoSummary(space);
+      summary.replaceWith(updated);
+      summary = updated;
+    }
     previewDesign = undefined;
     syncScene();
     syncProposal();
@@ -5886,7 +5896,7 @@ function focusedResultPage() {
       mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size))
         : timeBar,
       !walking && el('div', {class:'focus-result-actions'}, detail)));
-  const summary = !walking && photoSummary(space);
+  let summary = !walking && photoSummary(space);
   return summary ? el('div', {class:'photo-result-layout'}, summary, resultView) : resultView;
 }
 

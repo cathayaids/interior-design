@@ -2227,6 +2227,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await liveChoice.inputValue(), '落地窗');
     await liveChoice.focus();
     await liveChoice.selectOption('無窗');
+    const ownerProject = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project');
+    const savedRoom = (await storedAll(page)).find(record => record.id === ownerProject).draft.spaces.find(room => room.photos?.length);
+    assert.equal(savedRoom.window, '無窗');
+    assert.equal(savedRoom.photoApplied?.windowType, undefined);
+    assert.equal(savedRoom.photos.at(-1).analysis.review.windowType, 'rejected');
+    assert.doesNotMatch(await main.locator('.photo-summary > span').innerText(), /落地窗/);
     assert.ok(await liveChoice.evaluate(el => el === document.activeElement));
     await button('看報價明細').click();
     await curtain.waitFor({state:'detached'});
@@ -2268,6 +2274,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '放大 3D');
     await snap('qa-zoom-focus-restored');
     assert.equal(await main.getByLabel('3D 縮放比例').textContent(), '125%');
+    await page.evaluate(() => window.draftStore.idle());
+    await page.reload();
+    await canvas.waitFor({timeout:30000});
+    assert.equal(await liveChoice.inputValue(), '無窗');
+    assert.doesNotMatch(await main.locator('.photo-summary > span').innerText(), /落地窗/);
 
     await toUpload();
     await page.route('**/api/read-plan', route => route.fulfill({json:{error:'notplan'}}), {times:1});
