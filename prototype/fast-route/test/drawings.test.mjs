@@ -62,7 +62,11 @@ test('原型施工圖使用目前房間的實際尺寸和開口', () => {
 test('自建案只列目前房型適用的配置、立面與水電圖', () => {
   const forRoom = space => wireframeDrawingSet({w:4, d:3, h:2.8, name:'我的' + space, space}, STYLES.muji, '2026-11-23');
   const common = ['A-01','A-02','A-03','E-01','M-01','M-03'];
-  assert.deepEqual(forRoom('客廳').map(sheet => sheet.no), common);
+  const living = forRoom('客廳');
+  assert.deepEqual(living.map(sheet => sheet.type), [...Array(3).fill('平面'), ...Array(4).fill('立面'), ...Array(3).fill('水電')]);
+  assert.match(living.find(sheet => sheet.no === 'E-04').svg, /電視出線口/);
+  assert.match(living.find(sheet => sheet.no === 'M-02').svg, /未提供給排水點位/);
+  assert.ok(living.every(sheet => !/主臥衣櫃|玄關櫃/.test(sheet.svg)));
   assert.deepEqual(forRoom('書房').map(sheet => sheet.no), common);
   assert.ok(forRoom('臥室').some(sheet => sheet.no === 'E-02'));
   assert.ok(forRoom('衛浴').some(sheet => sheet.no === 'M-02'));

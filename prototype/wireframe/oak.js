@@ -2046,6 +2046,12 @@ function arrangementStage(selected = draft.editItem) {
   const room = editRoom();
   const plan = svg(roomReferencePlan(room, roomLook(), true, false, selected));
   plan.setAttribute('aria-label', '可編輯的平面配置');
+  const look = roomLook();
+  for (const [key, color] of [['chair', look.chairFabric], ['sofa', look.sofa]]) {
+    const marker = plan.querySelector('[data-piece="' + key + '"]');
+    const frame = marker?.querySelector('rect');
+    if (frame && !marker.dataset.product && color) frame.style.fill = color;
+  }
   const rect = plan.viewBox.baseVal;
   // A margin around the drawing: its dimension labels reach the very edge of the drawn box and were cut by a pixel or two.
   const margin = 12;
@@ -3532,8 +3538,9 @@ function editPage() {
     // The catalogue product on this piece has its own measured size; otherwise the size of the piece as drawn.
     const product = (edits.curatedItems ?? []).find(row => row.slotId === item.key);
     const mm = product?.dimensionsMm;
+    const listed = living && !edits.sizes[item.key] && livingFurniture.find(entry => entry.key === item.key)?.size;
     const sizeLine = mm ? '寬 ' + Math.round(mm.width / 10) + ' × 深 ' + Math.round(mm.depth / 10) + ' × 高 ' + Math.round(mm.height / 10) + ' 公分'
-      : piece?.sx ? '寬 ' + cm(odd ? piece.sz : piece.sx) + ' × 深 ' + cm(odd ? piece.sx : piece.sz) + (piece.h ? ' × 高 ' + cm(piece.h) : '') + ' 公分' : '';
+      : listed || (piece?.sx ? '寬 ' + cm(odd ? piece.sz : piece.sx) + ' × 深 ' + cm(odd ? piece.sx : piece.sz) + (piece.h ? ' × 高 ' + cm(piece.h) : '') + ' 公分' : '');
     return stack(
       picks,
       el('h3', {class:'tab-h piece-head'},
@@ -6568,7 +6575,12 @@ const pages = {
     const shownTeams = locked ? new Set(draft.sentTeams) : draft.teams;
     const spaces = namedProjectSpaces();
     const drawingCount = spaces ? spaces.reduce((count, space) => count + drawingSheets(space).length, 0) : drawingSheets().length;
-    const photo = projectPhoto();
+    const size = referenceRoom();
+    const look = roomLook();
+    const model = el('div', {class:'h-media reference-stage model', role:'group', 'aria-label':activeRoomName() + '・3D 成品'},
+      el('img', {alt:activeRoomName() + '平面預覽', src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(size, look))}));
+    const viewer = modelControls(model, size, look);
+    viewer.restart();
     const planPreviews = () => spaces
       ? spaces.map(space => projectPlanPreview(space))
       : [planDiagram(draft, draft.appliedLayout)];
@@ -6588,9 +6600,9 @@ const pages = {
         el('h2', {}, '團隊一打開就看得懂你要什麼，', el('br'), '不用從頭再講一次。')),
       el('div', {id:'handover-grid', class:'handover-grid'},
         el('div', {class:'handover-card'},
-          el('div', {class:'h-media'}, el('img', {src:photo, alt:'風格參考照'})),
-          el('div', {class:'h-body'}, el('b', {}, '風格參考照'), el('span', {}, (spaces?.length ?? rooms.length) + ' 個空間・' + looks[draft.style]),
-            button('放大風格參考照', () => openHandoverPreview('風格參考照', el('img', {src:photo, alt:'風格參考照'})), null, 'text-link'))),
+          model,
+          el('div', {class:'h-body'}, el('b', {}, '本案 3D 成品'), el('span', {}, (spaces?.length ?? rooms.length) + ' 個空間・' + looks[draft.style]),
+            viewer.controls, link('看本案成品', 'result', 'text-link'))),
         el('div', {class:'handover-card'},
           el('div', {class:'h-media plan-mini'}, el('div', {class:'handover-plans'}, planPreviews())),
           el('div', {class:'h-body'}, el('b', {}, '施工圖 ' + drawingCount + ' 張（示意初稿）'), el('span', {}, '平面・立面・水電'),
@@ -6636,7 +6648,7 @@ const pages = {
               draft.sentTeams = [...draft.teams].sort();
               draft.sentSnapshot = {
                 teams: [...draft.sentTeams], room: activeRoomName(), estimate: estimate(),
-                style: looks[draft.style], drawingCount: drawingSheets().length,
+                style: looks[draft.style], drawingCount,
                 wholeEstimate: estimateRange(projectCostItems()),
                 layoutVersion: draft.layoutVersion, photo: projectPhoto(),
               };
@@ -6710,7 +6722,7 @@ const pages = {
       : ['團隊回覆時', '送出後團隊會從這裡約丈量', '目前尚未送出整份資料；送出後，你選的團隊會在此提現場丈量時段。', '去選團隊', 'team'];
     const notes = [
       ['生成完成時', '範例設計預覽已就緒', '第 ' + ver + ' 版・' + (snap?.room ?? activeRoomName()) + '・' + (snap?.style ?? looks[draft.style]) + '，初步報價 ' + estText + '。', openLabel, 'result'],
-      ['設計師檢查完成時', '可查看 ' + (snap?.drawingCount ?? drawingSheets().length) + ' 張示意施工圖', '圖面為目前房間的示意配置，設計師還在檢查。', drawLabel, 'drawings'],
+      ['設計師檢查完成時', '可查看 ' + (snap?.drawingCount ?? drawingSheets().length) + ' 張示意施工圖', '這是設計師檢查完成後的通知示意，實際施工前仍需現場丈量。', drawLabel, 'drawings'],
       thirdCard,
     ];
     return el('div', {class:'line-wrap'},

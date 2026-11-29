@@ -626,10 +626,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.keyboard.press('Escape');
     await enlargedPlans.waitFor({state:'hidden'});
     assert.ok(await enlarge.evaluate(node => node === document.activeElement));
-    await button('放大風格參考照').click();
-    const enlargedPhoto = main.getByRole('dialog', {name:'風格參考照'});
-    await enlargedPhoto.getByRole('img', {name:'風格參考照',exact:true}).waitFor();
-    await enlargedPhoto.getByRole('button', {name:'關閉預覽'}).click();
+    await main.locator('.handover-card .model[data-ready] canvas').waitFor({timeout:30000});
+    assert.ok((await link('看本案成品').getAttribute('href')).includes('result'));
     await page.goBack();
     await link('回編輯').click();
     assert.notEqual(await bed.getAttribute('data-x'), originalX);
@@ -4563,11 +4561,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await main.locator('.piece-size').textContent(), /^寬 \d+ × 深 \d+(?: × 高 \d+)? 公分・換了之後報價會跟著更新$/);
     assert.match(await main.locator('.edit-tool-hint').textContent(), /・單椅離牆 \d+ 公分$/, '選了單椅，提示說它離牆多遠');
     assert.match(await main.locator('.own-card').innerText(), /放你自己的\s*照片或連結/);
+    const chairFill = () => chair.locator('rect').first().evaluate(node => getComputedStyle(node).fill);
+    const captureChair = async () => {
+      const views = roomViewOf(main);
+      const planGeometry = await chair.evaluate(node => ['x','z','sx','sz','turn'].map(key => node.dataset[key]));
+      await views.getByRole('button', {name:'3D', exact:true}).click();
+      await page.waitForFunction(() => document.querySelector('.edit-3d[data-ready]') && window.roomEditor3D?.bounds('chair'), null, {timeout:30000});
+      const bounds = await page.evaluate(() => window.roomEditor3D.bounds('chair'));
+      const image = await main.locator('.edit-3d canvas').screenshot();
+      await views.getByRole('button', {name:'平面', exact:true}).click();
+      return {planGeometry, bounds, image};
+    };
+    const beforeFill = await chairFill();
+    const beforeChair = await captureChair();
     const quoteBefore = await quote.textContent();
     const looksOfChair = main.getByRole('group', {name:'單椅的款式'});
     await looksOfChair.locator('.option-card[aria-pressed="false"]').first().click();
     await page.waitForFunction(before => document.querySelector('.quote-fold .stage-quote strong')?.textContent !== before, quoteBefore);
     assert.equal(await looksOfChair.locator('.option-card[aria-pressed="true"]').count(), 1);
+    assert.notEqual(await chairFill(), beforeFill, '平面上的單椅必須換色');
+    const afterChair = await captureChair();
+    assert.deepEqual(afterChair.planGeometry, beforeChair.planGeometry);
+    assert.deepEqual(afterChair.bounds, beforeChair.bounds);
+    assert.notDeepEqual(afterChair.image, beforeChair.image, '換布後 3D 畫面更新');
     await looksOfChair.getByText(/放你自己的/).waitFor();
     await button('好了').click();
     assert.equal(await main.getByRole('tab', {name:'說一句', exact:true}).getAttribute('aria-selected'), 'true', '按「好了」回到預設右側');
@@ -4601,6 +4617,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // The counts on the tabs, the list and the sheets that can be shown are the same set.
     const sheetTabs = await main.getByRole('tablist', {name:'圖別'}).getByRole('button').allTextContents();
     const counted = Object.fromEntries(sheetTabs.filter(text => /張$/.test(text)).map(text => { const [, type, count] = text.match(/^(.+) (\d+) 張$/); return [type, Number(count)]; }));
+    assert.deepEqual(counted, {平面:3, 立面:4, 水電:3});
     const rows = main.locator('.sheet-rows li');
     const listed = await rows.evaluateAll(nodes => nodes.map(node => ({type:node.dataset.type, title:node.querySelector('b').textContent, status:node.querySelector('.pill').textContent})));
     assert.equal(listed.length, Object.values(counted).reduce((sum, count) => sum + count, 0), '清單的張數等於各分頁張數的和');
@@ -4623,6 +4640,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // C5: at most three teams; C6: sending leaves the site with nothing.
     await link('交給團隊做出來').click();
     await title('選擇要交接的團隊');
+    if (mobile) await button(/整份資料預覽/).click();
+    const handover = main.locator('.handover-grid');
+    await handover.getByText('施工圖 ' + listed.length + ' 張（示意初稿）', {exact:true}).waitFor();
+    await handover.locator('.model[data-ready] canvas').waitFor({timeout:30000});
+    const resultLink = new URL(await link('看本案成品').getAttribute('href'), page.url());
+    assert.equal(resultLink.hash, '#result?project=' + home);
     for (const name of ['設計師＋工班', '只找統包工班']) await button(name).waitFor();
     assert.deepEqual(await main.locator('.step-strip li').allTextContents(), ['1 送整份資料', '2 現場丈量', '3 正式報價', '4 簽約開工']);
     const team = name => main.getByRole('group', {name:'團隊'}).getByRole('button', {name:new RegExp('^(照片)?\\s*' + name)});
@@ -4643,6 +4666,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('LINE 通知長這樣');
     assert.equal(await main.locator('.notice-list li').count(), 3, '三種通知預覽');
     assert.deepEqual(await main.locator('.notice-list .notice-time').allTextContents(), ['生成完成時', '設計師檢查完成時', '團隊回覆時']);
+    assert.doesNotMatch(await main.locator('.notice-list li').nth(1).innerText(), /還在檢查/);
     await link('回送出完成').click();
     await title('送出了。接下來等團隊回覆。');
     page.off('request', record);
