@@ -306,7 +306,8 @@ try {
     await page.goto(address('edit'));
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'3D', exact:true}).click();
     await page.waitForFunction(() => window.roomEditor3D?.catalog()?.some(item => item.productId === 'mock-chair-05'));
-    assert.ok(await page.evaluate(() => window.roomEditor3D.bounds('chair')));
+    // The catalogue lists the product before its model finishes loading; wait for the model itself.
+    await page.waitForFunction(() => window.roomEditor3D.bounds('chair'), null, {timeout:30000});
     await link('改好了，出施工平面圖').click();
     await checkSheets({平面:3, 立面:4, 水電:3});
     await handover(10, item);
