@@ -4352,6 +4352,7 @@ function spaceFileReader(state) {
   const name = el('small', {class:'upload-filename', hidden:''});
   const inputs = [];
   let selectedFile;
+  let pendingPhoto;
   const retry = button('重試解析', () => submit(selectedFile), null, 'button secondary');
   retry.hidden = true;
   const cancel = button('取消解析', () => {
@@ -4360,6 +4361,7 @@ function spaceFileReader(state) {
     setReading(false);
     name.hidden = true;
     selectedFile = undefined;
+    pendingPhoto = undefined;
   }, null, 'button secondary');
   cancel.hidden = true;
   const feedback = el('div', {class:'space-reading', 'data-upload-state':'idle'}, name, status, error, cancel, retry);
@@ -4373,6 +4375,7 @@ function spaceFileReader(state) {
     if (!file || entryImageRequest) return;
     error.textContent = '';
     retry.hidden = true;
+    if (selectedFile !== file) pendingPhoto = undefined;
     selectedFile = file;
     name.textContent = file.name;
     name.hidden = false;
@@ -4385,12 +4388,13 @@ function spaceFileReader(state) {
     const request = {controller:new AbortController(), hash:location.hash, room};
     entryImageRequest = request;
     setReading(true);
-    const result = await readSpaceImage(file, request.controller.signal);
+    const result = pendingPhoto?.result ?? await readSpaceImage(file, request.controller.signal);
     const current = () => entryImageRequest === request && draft === state && location.hash === request.hash
       && state.spaces[state.activeSpace] === room;
     if (!current()) return;
     if (result.photo) {
-      const id = newId();
+      pendingPhoto ??= {result, id:newId()};
+      const {id} = pendingPhoto;
       try {
         await draftStore.saveMedia({id, blob:file, mime:file.type, size:file.size, at:Date.now()});
       } catch {
@@ -4408,6 +4412,7 @@ function spaceFileReader(state) {
         return;
       }
       result.mediaId = id;
+      pendingPhoto = undefined;
     }
     entryImageRequest = undefined;
     setReading(false);
@@ -5214,7 +5219,7 @@ function focusedSpacePage() {
   const active = shots.find(shot => shot.mediaId && shot.mediaId === selected.activePhotoId) ?? shots.at(-1);
   const hasPhoto = Boolean(active || selected.photo);
   const visual = el('div', {class:'focused-idea-photo focus-flow-visual focus-space-photo', 'data-preview':hasPhoto ? 'photo' : 'feel'},
-    hasPhoto ? draftPhotoImage(active)
+    hasPhoto ? draftPhotoImage(active ?? {src:selected.photo})
       : impressionPicture(feelRoom(named), state.style, 'impression-cover', state.feel === 'warm'),
     el('span', {class:'space-photo-pill'}, hasPhoto ? '你拍的照片' : '你選的感覺・' + looks[state.style]),
     hasPhoto && selected.observations?.length > 0 && el('ul', {class:'space-photo-notes', 'aria-label':'照片上看到的'},

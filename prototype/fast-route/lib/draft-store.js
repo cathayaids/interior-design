@@ -491,15 +491,21 @@ export function indexedDbBackend(name = 'interior-design.drafts', factory = glob
   let opening = null;
   const openDb = () => opening ??= new Promise((resolve, reject) => {
     const request = factory.open(name, 2);
+    let blocked = false;
     request.onupgradeneeded = () => {
       const db = request.result;
       for (const [store,keyPath] of Object.entries({projects:'id',ops:'opId',imports:'key',meta:'key',media:'id'})) {
         if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, {keyPath});
       }
     };
-    request.onsuccess = () => { request.result.onversionchange = () => { request.result.close(); opening = null; }; resolve(request.result); };
+    request.onsuccess = () => {
+      const db = request.result;
+      if (blocked) { db.close(); return; }
+      db.onversionchange = () => { db.close(); opening = null; };
+      resolve(db);
+    };
     request.onerror = () => reject(request.error ?? new Error('indexedDB open failed'));
-    request.onblocked = () => reject(new Error('indexedDB blocked'));
+    request.onblocked = () => { blocked = true; reject(new Error('indexedDB blocked')); };
   }).catch((error) => { opening = null; throw error; });
   const asPromise = (request) => new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
