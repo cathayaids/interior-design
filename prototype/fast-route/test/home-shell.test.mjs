@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 
 const T = await import('three');
 const { buildScene, sceneSpec } = await import('../lib/scene.js');
-const { toFrame, fromFrame, frameShape, usesShape, holesFor, cornerExtensions, cutAway } = await import('../lib/home-shell.js');
+const { frameShape, usesShape, holesFor, cornerExtensions, cutAway } = await import('../lib/home-shell.js');
 const { createPainter, specificity } = await import('../lib/materials3d.js');
-const { roomLayout, ROOM } = await import('../lib/layout.js');
+const { roomLayout, ROOM, toFrame, fromFrame } = await import('../lib/layout.js');
 const { fixture, shapeSize, inscribedRect } = await import('./home-fixtures.mjs');
 
 const LOOK = { name: '測試', floor: '#c9a77c', wall: '#f2efe9', sofa: '#d5c7af', accent: '#a2562d', cabinet: '#d8c3a5', rug: '#e8e0d2' };
