@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { roomsFromPlan, PLAN_SCHEMA } from '../lib/plan.js';
+import { roomsFromPlan, PLAN_SCHEMA, photoFromAnalysis } from '../lib/plan.js';
 import { serialize, restore } from '../lib/persist.js';
 
 const room = (name, length_m, width_m, size_source = 'labeled') => ({ name, length_m, width_m, size_source });
@@ -45,4 +45,16 @@ test('rooms read from a plan survive a reload, with their 請確認 marks', () =
   assert.equal(back.home.read, true);
   assert.deepEqual(back.home.rooms.map((r) => r.unsure ?? false), [false, true]);
   assert.equal(restore(JSON.stringify({ ...JSON.parse(serialize({ ...blank, started: true, home: { rooms: [{ ...rooms[0], unsure: 'x' }] }, room: 'r1' })) }), blank).home, null);
+});
+
+test('room photos only suggest visible facts and never yield measured dimensions', () => {
+  const photo = photoFromAnalysis({room:'客廳',windowType:'無窗',observations:[],w:9,h:3,floorMaterial:'木紋',
+    largeFurniture:[{label:'單椅',confidence:'high'},{label:'單椅',confidence:'high'}],confidence:{room:'high',floorMaterial:'unknown'}});
+  assert.equal(photo.room, '客廳');
+  assert.equal(photo.windowType, undefined);
+  assert.equal(photo.confidence.room, 'high');
+  assert.equal(photo.confidence.floorMaterial, null);
+  assert.equal(photo.w, undefined);
+  assert.deepEqual(photo.largeFurniture,[{label:'單椅',confidence:'high'}]);
+  assert.equal(photoFromAnalysis({room:'空間',observations:[]}).confidence.room, null);
 });

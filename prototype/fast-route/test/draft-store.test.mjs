@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDraftStore, readSources, sourcesOfV1, PENDING_PREFIX, V1_KEY, V2_PREFIX, CONFLICT_SUFFIX, KEEP_MS, sourceCopyId, waitingSourceId } from '../lib/draft-store.js';
 
-const KEY = { projects: 'id', ops: 'opId', imports: 'key', meta: 'key' };
+const KEY = { projects: 'id', ops: 'opId', imports: 'key', meta: 'key', media:'id' };
 const copy = (value) => (value === undefined ? undefined : structuredClone(value));
 function memoryBackend() {
-  let state = { projects: new Map(), ops: new Map(), imports: new Map(), meta: new Map() };
+  let state = { projects: new Map(), ops: new Map(), imports: new Map(), meta: new Map(), media:new Map() };
   let last = Promise.resolve();
   const backend = {
     fail: false, gate: null, committed: 0,
@@ -756,4 +756,18 @@ test('manual backup, FIRST import of a file whose project is still stored but pa
   w.time += 2 * DAY;
   await A.store.importSources([{ id: 'demo-1', name: '客廳', draft: livingRoom({ note: '有效' }), kind: 'file', explicit: true }]);
   assert.deepEqual(w.backend.state.projects.get('demo-1'), before);
+});
+
+test('an interrupted photo save is collected, while a referenced original survives reload and replay', async () => {
+  const w = world();
+  const a = tab(w, 'a', {now:() => 20000});
+  const blob = new Blob(['original bytes'], {type:'image/jpeg'});
+  for (const id of ['kept','interrupted']) await a.store.saveMedia({id, blob, at:0});
+  a.edit('A', {spaces:[{photos:[{mediaId:'kept'}]}]});
+  await a.store.idle();
+  const reopened = tab(w, 'b', {now:() => 20000});
+  await reopened.store.replay();
+  await reopened.store.expire();
+  assert.equal(await (await reopened.store.readMedia('kept')).blob.text(), 'original bytes');
+  assert.equal(await reopened.store.readMedia('interrupted'), undefined);
 });

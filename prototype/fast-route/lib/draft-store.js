@@ -19,7 +19,7 @@
 export const PENDING_PREFIX = 'interior-design.pending.v3:';
 export const V1_KEY = 'interior-design.projects.v1';
 export const V2_PREFIX = 'interior-design.project.v2:';
-export const STORES = ['projects', 'ops', 'imports', 'meta'];
+export const STORES = ['projects', 'ops', 'imports', 'meta', 'media'];
 /** A project nobody signed in for stays on this device for this long after its last activity (SPEC G3). */
 export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const SIGNED_IN = 'signedIn';
@@ -60,6 +60,14 @@ const design = (record) => { const { history, future, ...rest } = record.draft ?
 const sameDesign = (a, b) => design(a) === design(b);
 const withoutHistory = (draft) => ({ ...draft, history: [], future: [] });
 
+function photoIds(draft) {
+  const ids = new Set();
+  for (const space of draft?.spaces ?? []) for (const photo of space.photos ?? []) {
+    if (photo.mediaId) ids.add(photo.mediaId);
+  }
+  return ids;
+}
+
 /**
  * Commit one operation. Runs inside one read-write transaction (tx.get / tx.put only).
  * @returns {{projectId:string, rev:number, conflict?:boolean, repeated?:boolean}|{deferred:true}}
@@ -75,6 +83,10 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
     else if (requireParent) return { deferred: true };
   }
   const main = await tx.get('projects', target);
+  const previousPhotos = photoIds(main?.draft);
+  for (const id of photoIds(op.draft)) {
+    if (!previousPhotos.has(id) && !await tx.get('media', id)) throw new Error('Missing draft photo');
+  }
   // A design change is activity. A project is claimed once this device signed in; it then never expires.
   const claimed = Boolean(main?.claimed || await tx.get('meta', SIGNED_IN));
   const fields = { name: op.name, number: op.number ?? 0, page: op.page ?? 'project', draft: op.draft, at: op.at ?? 0,
@@ -317,6 +329,9 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
   }
 
   return {
+    saveMedia(record) { return backend.tx('readwrite', tx => tx.put('media', record)); },
+    readMedia(id) { return backend.tx('readonly', tx => tx.get('media', id)); },
+    discardMedia(id) { return backend.tx('readwrite', tx => tx.delete('media', id)); },
     /** Accept a design change: pending record now, transaction next. Returns whether the pending record was written. */
     submit(op) {
       const stored = writePending(op);
@@ -394,7 +409,24 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     },
     /** Remove what expired. Run it after replay(), so a change that waits in a pending record counts first. */
     async expire() {
-      try { const gone = await backend.tx('readwrite', (tx) => expireProjects(tx, now())); if (gone.length) onChange(); return gone; } catch { return null; }
+      try {
+        const gone = await backend.tx('readwrite', async tx => {
+          const at = now();
+          const expired = await expireProjects(tx, at);
+          const media = await tx.all('media');
+          if (!media.length) return expired;
+          const referenced = new Set();
+          const drafts = [...await tx.all('projects'), ...this.pending(), ...[...open.values()].map(entry => entry.op)];
+          for (const {draft} of drafts) for (const id of photoIds(draft)) referenced.add(id);
+          // The picker stages its Blob before journalling the design operation.
+          for (const record of media) if (!referenced.has(record.id) && at - record.at >= orphanAfterMs) {
+            await tx.delete('media', record.id);
+          }
+          return expired;
+        });
+        if (gone.length) onChange();
+        return gone;
+      } catch { return null; }
     },
     async signedIn() {
       try { return Boolean(await backend.tx('readonly', (tx) => tx.get('meta', SIGNED_IN))); } catch { return false; }
@@ -458,17 +490,22 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
 export function indexedDbBackend(name = 'interior-design.drafts', factory = globalThis.indexedDB) {
   let opening = null;
   const openDb = () => opening ??= new Promise((resolve, reject) => {
-    const request = factory.open(name, 1);
+    const request = factory.open(name, 2);
+    let blocked = false;
     request.onupgradeneeded = () => {
       const db = request.result;
-      db.createObjectStore('projects', { keyPath: 'id' });
-      db.createObjectStore('ops', { keyPath: 'opId' });
-      db.createObjectStore('imports', { keyPath: 'key' });
-      db.createObjectStore('meta', { keyPath: 'key' });
+      for (const [store,keyPath] of Object.entries({projects:'id',ops:'opId',imports:'key',meta:'key',media:'id'})) {
+        if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, {keyPath});
+      }
     };
-    request.onsuccess = () => { request.result.onversionchange = () => { request.result.close(); opening = null; }; resolve(request.result); };
+    request.onsuccess = () => {
+      const db = request.result;
+      if (blocked) { db.close(); return; }
+      db.onversionchange = () => { db.close(); opening = null; };
+      resolve(db);
+    };
     request.onerror = () => reject(request.error ?? new Error('indexedDB open failed'));
-    request.onblocked = () => reject(new Error('indexedDB blocked'));
+    request.onblocked = () => { blocked = true; reject(new Error('indexedDB blocked')); };
   }).catch((error) => { opening = null; throw error; });
   const asPromise = (request) => new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
