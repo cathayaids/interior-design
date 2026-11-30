@@ -4595,8 +4595,8 @@ function entryForm() {
 let entryImageRequest;
 // Space step (B4): a photo or a plan is read by the image service as soon as it is chosen.
 // `input` makes a file field wired to the reader; `feedback` shows the file name, progress, errors, cancel and retry.
-function spaceFileReader(state) {
-  if (entryImageRequest?.room === state.spaces[state.activeSpace]) return entryImageRequest.reader;
+function spaceFileReader(state, {onApplied, fromStyleCard = false} = {}) {
+  if (entryImageRequest && entryImageRequest.room === state.spaces[state.activeSpace]) return entryImageRequest.reader;
   const status = el('small', {role:'status'});
   const error = el('p', {class:'upload-error', role:'alert'});
   const name = el('small', {class:'upload-filename', hidden:''});
@@ -4635,6 +4635,7 @@ function spaceFileReader(state) {
       return;
     }
 
+    if (fromStyleCard) prepareOwnSpace();
     const room = state.spaces[state.activeSpace];
     const request = {controller:new AbortController(), hash:location.hash, room, reader};
     entryImageRequest = request;
@@ -4671,11 +4672,12 @@ function spaceFileReader(state) {
       feedback.dataset.uploadState = 'failed';
       retry.hidden = result.error === 'notplan' || result.error === 'toobig';
       error.textContent = (result.error === 'notplan' ? '這張圖讀不出室內空間。' : PLAN_ERRORS[result.error] ?? PLAN_ERRORS.failed)
-        + ' 可重選檔案，或直接改下面的尺寸。';
+        + (fromStyleCard ? ' 可重選檔案，或先用預設空間。' : ' 可重選檔案，或直接改下面的尺寸。');
       if (document.activeElement === document.body && !retry.hidden) retry.focus();
       return;
     }
-    applySpaceFile(state, file, result);
+    applySpaceFile(state, file, result, {preferReference:fromStyleCard && !state.seen3D});
+    if (onApplied) return onApplied();
     // A plan is drawn right away: one room goes to its layout, a whole home to the whole-home layout.
     if (result.rooms) {
       state.sceneMode = 'orbit';
@@ -4703,7 +4705,7 @@ function spaceFileReader(state) {
 
 // What a read file means for this project. A photo shows the room being asked about. A plan with one room is that
 // room, whatever the drawing calls it. A plan with several rooms is the whole home, and only then is the whole home laid out.
-function applySpaceFile(state, file, result) {
+function applySpaceFile(state, file, result, {preferReference = false} = {}) {
   const selected = state.spaces[state.activeSpace];
   const rename = name => {
     const {kind, room, defaults} = namedSpace(name);
@@ -4715,11 +4717,11 @@ function applySpaceFile(state, file, result) {
       .map(field => [field, 'suggested']));
     const analysis = {...photo, version:1, source:'photo', review};
     const applied = selected.photoApplied ??= {};
-    if ((!selected.name || selected.assumed) && photo.room && photo.confidence.room === 'high') {
+    if ((!selected.name || selected.assumed || preferReference) && photo.room && photo.confidence.room === 'high') {
       rename(photo.room);
       applied.room = mediaId;
     }
-    if (!selected.window && photo.windowType && photo.confidence.windowType === 'high') {
+    if ((!selected.window || (preferReference && !selected.windowChosenByOwner)) && photo.windowType && photo.confidence.windowType === 'high') {
       selected.window = photo.windowType;
       applied.windowType = mediaId;
     }
@@ -4730,7 +4732,7 @@ function applySpaceFile(state, file, result) {
     if (read.length === 1) {
       const [room] = read;
       if (room !== selected) {
-        if (selected.assumed) rename(room.name);
+        if (selected.assumed || preferReference) rename(room.name);
         const typed = ['w', 'd'].filter(field => selected.manualDimensions?.has(field)
           || (selected.planRoomName === undefined && Boolean(selected[field])));
         if (!typed.includes('w')) selected.w = room.w;
@@ -4844,12 +4846,12 @@ function designNext(style) {
   draft.impressionStyle = style;
   finishFocusedSketch(style, proposedSpaces(draft.idea));
   draft.seenSketch = true;
-  go(designNextPage());
+  go(designNextPage({fromStyleCard:true}));
 }
 
 // Where a project with a chosen look goes next (#80): straight to its 3D. Rooms without sizes use the usual ones and,
 // with no room named by a sentence, photo or plan, the living room. Sizes, room type and window are changed on the 3D page.
-function designNextPage() {
+function designNextPage({fromStyleCard = false} = {}) {
   const named = draft.spaces.filter(space => space.name);
   // A project that has shown its 3D before goes back to it.
   if (named.length && draft.seen3D) {
@@ -4863,44 +4865,42 @@ function designNextPage() {
   } else if (!draft.spaces[draft.activeSpace]?.name) draft.activeSpace = draft.spaces.indexOf(named[0]);
   useSelectedSpace();
   draft.sceneMode = 'orbit';
-  return wholePlanCheck() ? 'layout-preview' : draft.seen3D ? 'result' : 'generating';
+  return !fromStyleCard && wholePlanCheck() ? 'layout-preview' : 'generating';
 }
 
 // The style result card (#79): the look is applied to the user's own room. Before a photo or plan is read the project
 // needs its look and one room to read it into: the room the sentence named, else the living room until a photo says otherwise.
-function prepareOwnSpace(style) {
-  if (draft.style !== style || !draft.seenSketch) {
-    draft.impressionStyle = style;
-    finishFocusedSketch(style, proposedSpaces(draft.idea));
-    draft.seenSketch = true;
-  }
+function prepareOwnSpace() {
+  applyBriefSpaces(proposedSpaces(draft.idea));
   draft.spaces = draft.spaces.filter(space => space.name);
   if (!draft.spaces.length) draft.spaces.push(Object.assign(applySpaceBrief(namedSpace('客廳'), draft.idea), {assumed:true}));
   if (!draft.spaces[draft.activeSpace]) draft.activeSpace = 0;
 }
 
-function ownSpaceUpload(style) {
-  prepareOwnSpace(style);
+function ownSpaceUpload() {
   const selected = draft.spaces[draft.activeSpace];
-  const reader = spaceFileReader(draft);
-  // While a photo is read, 「幫我設計成我的空間」 waits for it.
+  const reader = spaceFileReader(draft, {fromStyleCard:true, onApplied:() => render(false)});
+  // Wait for the reader to apply the reference before the user starts their design.
   reader.onReadingChange = () => {
     const go = screen.querySelector('.own-space-go');
     if (!go) return;
     const reading = reader.feedback.dataset.uploadState === 'reading';
     go.disabled = reading;
-    go.textContent = reading ? '讀照片中…' : '幫我設計成我的空間';
+    go.textContent = reading ? '讀檔案中…' : '幫我設計成我的空間';
   };
-  const shots = selected.photos ?? [];
-  const active = shots.find(shot => shot.mediaId && shot.mediaId === selected.activePhotoId) ?? shots.at(-1);
+  const shots = selected?.photos ?? [];
+  const active = selected?.source === 'photo'
+    ? shots.find(shot => shot.mediaId && shot.mediaId === selected.activePhotoId) ?? shots.at(-1)
+    : undefined;
+  const planName = selected?.source === 'plan' && (draft.wholePlan?.name ?? selected.file);
   const given = active ? '已讀取照片：' + selected.name + (selected.window ? '・' + selected.window : '')
-    : selected.source === 'plan' && selected.file ? '已讀取平面圖：' + selected.file : '';
+    : planName ? '已讀取平面圖：' + planName : '';
   return el('section', {class:'own-space-upload', 'aria-labelledby':'own-space-title'},
     el('h2', {id:'own-space-title'}, '把這個風格放進你的空間'),
     el('div', {class:'own-space-options', role:'group', 'aria-label':'你的空間資料'},
-      el('label', {class:'own-space-option', 'data-selected':String(selected.source === 'photo')},
+      el('label', {class:'own-space-option', 'data-selected':String(selected?.source === 'photo')},
         reader.input('上傳空間照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '上傳空間照片')),
-      el('label', {class:'own-space-option', 'data-selected':String(selected.source === 'plan')},
+      el('label', {class:'own-space-option', 'data-selected':String(selected?.source === 'plan')},
         reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '上傳平面圖'))),
     active && el('div', {class:'own-space-given'}, draftPhotoImage(active), el('small', {}, given)),
     !active && given && el('small', {class:'own-space-given'}, given),
@@ -4944,7 +4944,7 @@ function refinePage() {
           el('img', {src:picture.src, alt:roomName(picture) + '・' + looks[top], draggable:'false'}),
           el('figcaption', {}, el('small', {}, liked.length ? '你的風格' : '還沒有喜歡的，先推薦這個'), el('h1', {}, looks[top]))),
         el('ul', {class:'swipe-features', 'aria-label':looks[top] + '的特徵'}, lookFeatures[top].map(text => el('li', {}, text))),
-        state.spaces && ownSpaceUpload(top),
+        state.spaces && ownSpaceUpload(),
         el('div', {class:'swipe-result-actions'},
           button('幫我設計成我的空間', () => {
             // A sample home keeps its own steps.
@@ -5362,6 +5362,11 @@ function finishFocusedSketch(style, proposed) {
   // The picture just drawn is 「這個」. Warm light stays on once chosen; a grey choice is now the look itself.
   draft.feelBase = style;
   if (draft.feel !== 'warm') draft.feel = 'this';
+  applyBriefSpaces(proposed);
+  if (draft.spaces.length) useSelectedSpace();
+}
+
+function applyBriefSpaces(proposed) {
   if (draft.lastBrief !== draft.idea) {
     const existing = draft.spaces.filter(space => space.name);
     // A room that was only assumed gives way as soon as the user names one.
@@ -5375,7 +5380,6 @@ function finishFocusedSketch(style, proposed) {
     draft.lastBrief = draft.idea;
     draft.activeSpace = 0;
   }
-  if (draft.spaces.length) useSelectedSpace();
 }
 
 // The room the feel picture shows: the first named room, a colour sample for a custom space, the living room when none is named.

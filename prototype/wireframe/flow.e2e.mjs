@@ -2562,17 +2562,47 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }, {times:1});
     await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({name:'房間.jpg', mimeType:'image/jpeg',
       buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))});
-    const waiting = button('讀照片中…');
+    const waiting = button('讀檔案中…');
     await waiting.waitFor();
     assert.equal(await waiting.isDisabled(), true, '判讀中主按鈕等待');
     answer();
     await main.getByText(/已讀取照片：臥室・半窗/).waitFor();
     assert.equal(await main.locator('.own-space-option[data-selected="true"] strong').textContent(), '上傳空間照片');
+    await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{
+      room:'廚房', confidence:{room:'high', windowType:'high'}, observations:[], windowType:'落地窗',
+    }}}), {times:1});
+    await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({name:'新空間.jpg', mimeType:'image/jpeg',
+      buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))});
+    await main.getByText('已讀取照片：廚房・落地窗', {exact:true}).waitFor();
     await button('幫我設計成我的空間').click();
     await title('正在把' + look + '套進你的空間');
-    await title('臥室・' + look, 15000);
+    await title('廚房・' + look, 15000);
     assert.equal(await route(), 'result');
     await page.unrouteAll({behavior:'ignoreErrors'});
+  });
+
+  await step('#79 結果卡上傳整戶平面圖：留在推薦卡，送出後可切換原圖讀到的房間', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.goto(base);
+    await page.locator('#entry-title').waitFor();
+    await button(/^還沒想法？先看幾張圖/).click();
+    for (let i = 0; i < 3; i++) await button('喜歡').click();
+    await button('就選這個風格').click();
+    const look = (await main.locator('.swipe-result-card h1').textContent()).trim();
+    await page.route('**/api/read-plan', route => route.fulfill({json:{rooms:[
+      {name:'臥室', len:'4.5', wid:'3.8'}, {name:'廚房', len:'3.2', wid:'2.8'},
+    ]}}), {times:1});
+    await main.getByLabel('上傳平面圖', {exact:true}).setInputFiles({
+      name:'格局.pdf', mimeType:'application/pdf', buffer:Buffer.from('example-pdf'),
+    });
+    await main.getByText('已讀取平面圖：格局.pdf', {exact:true}).waitFor();
+    assert.equal(await route(), 'refine');
+    await button('幫我設計成我的空間').click();
+    await title('臥室・' + look, 15000);
+    assert.equal(await route(), 'result');
+    await main.locator('.focus-rooms > summary').click();
+    await button('廚房').click();
+    await title('廚房・' + look);
   });
 
   await step('D1 換款連動：成品、編輯、報價、重開都是同一件試用商品', async () => {
