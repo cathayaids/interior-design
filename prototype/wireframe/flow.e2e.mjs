@@ -2593,6 +2593,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({name:'新空間.jpg', mimeType:'image/jpeg',
       buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))});
     await main.getByText('已讀取照片：廚房・落地窗', {exact:true}).waitFor();
+    await main.getByText('新空間.jpg', {exact:true}).waitFor();
     await button('幫我設計成我的空間').click();
     await title('正在把' + look + '套進你的空間');
     await title('廚房・' + look, 15000);
@@ -3180,6 +3181,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await viewMode('走進去').getAttribute('aria-pressed'), 'true');
     await button('離開').click();
     assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
+    await main.getByRole('link', {name:'首頁', exact:true}).click();
+    await page.locator('#entry-title').waitFor();
   });
 
   await step('D4：編輯頁「更多」裡的「修改空間」開同一個面板，選單隨即收起，取消回到「更多」', async () => {

@@ -3511,6 +3511,7 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .own-space-option strong{font-size:15px}
 .own-space-given{display:flex;align-items:center;gap:10px}
 .own-space-given img{width:56px;height:42px;object-fit:cover;border-radius:12px}
+.own-space-file{display:block;overflow-wrap:anywhere;color:rgba(31,29,26,.6)}
 .own-space-upload .space-reading:not([data-upload-state="idle"]),.own-space-upload .space-reading:has(:not([hidden]):not(:empty)){display:grid;gap:6px}
 .own-space-upload>small.muted{color:rgba(31,29,26,.6)}
 @media(max-width:1023px){
@@ -3520,6 +3521,13 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 }
 
 /* D2: 「修改空間」 sits in the view-control pill, before the view tabs. */
+.focus-result-home {
+  display:grid;place-items:center;flex:none;width:var(--scene-control);height:var(--scene-control);
+  border-radius:var(--radius-md);background:var(--scene-glass);box-shadow:var(--scene-shadow);
+}
+@media(max-width:720px) {
+  .focused-result[data-view="orbit"] .focus-room-heading {max-width:calc(100% - 76px)}
+}
 .focus-edit-space {
   display:inline-flex;align-items:center;gap:6px;height:100%;min-height:44px;padding:0 14px 0 12px;
   border:0;border-radius:24px;background:transparent;color:inherit;font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;

@@ -11,6 +11,7 @@ Every change starts from a GitHub issue and ends in a reviewed, tested pull requ
 | QA Engineer | Acceptance on the preview of the same head, then on production. |
 
 ## 1. Issues
+- Before assigning a round, the Lead Developer defines a feasible scope, the user outcome, who owns each part, and how the team will verify acceptance.
 - One issue per user-visible problem or feature, with the product owner's words, acceptance items as checkboxes, and an `owner:*` label.
 - Larger rounds get an `[Epic]` issue with sub-issues and a milestone (for example `M6 · UX 回饋 2026-11-30`).
 - Labels: `type:*` (ux, bug), `area:*` (navigation, onboarding, 3d-page), `priority:P1`, `source:user-feedback`.
@@ -26,7 +27,7 @@ Every change starts from a GitHub issue and ends in a reviewed, tested pull requ
 ## 3. Pull requests
 - Use the PR template: linked issues (`Closes #n`), what changed for users, tests, screenshots at 390 and 1440.
 - Required before merge, all on the same head SHA:
-  1. CI green (unit, flow.e2e shards, s5-handover).
+  1. CI green (unit, browser shards, database integration tests), plus the hand-off test. If GitHub cannot start jobs, run the same checks locally and add commands, results, and the GitHub error to the PR.
   2. Tech Lead: OK TO MERGE.
   3. QA: PASS on the Vercel preview of that SHA.
   4. Product owner approval.
@@ -37,3 +38,4 @@ Every change starts from a GitHub issue and ends in a reviewed, tested pull requ
 - New behaviour covered by an e2e step; changed copy updated in tests.
 - No horizontal overflow at 320/375/390/1440/1920; no console errors.
 - After merge: production assets match the merge commit, short release notes to the product owner, issues closed.
+- The Lead Developer owns the whole round through production verification. Resolve every in-scope issue and review finding before closing the round. Record any real access or approval blocker and continue independent work.
