@@ -1,8 +1,8 @@
 // One Postgres pool per function instance (module scope), shared by every API handler.
-// Production: Neon's pooled DATABASE_URL (PgBouncer, transaction mode). Every write is a single statement, and no
-// query uses a named prepared statement, so the pooler's transaction mode is enough.
-// On Vercel the pool is handed to attachDatabasePool so idle clients are released before an instance is suspended
-// (https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package).
+// Production (AD-056): PostgreSQL on the same server, reached on 127.0.0.1 with the API's own role; no pooler in between.
+// Every write is a single statement and no query uses a named prepared statement, so a transaction-mode pooler would
+// also work if one is ever added. If the code runs on Vercel, the pool is handed to attachDatabasePool so idle clients
+// are released before an instance is suspended (https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package).
 import pg from 'pg';
 
 let pool = null;

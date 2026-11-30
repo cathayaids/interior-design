@@ -6,7 +6,7 @@ Status: agreed contract for the AI room-editing backend, 2026-11-25. The design 
 
 | Topic | Decision |
 | --- | --- |
-| Hosting | AD-004 runs the app and PostgreSQL locally. AD-056 tracks deployment to the team server. |
+| Hosting | One team server runs the API and PostgreSQL side by side. The database accepts connections from that machine only. See [Deployment](#deployment-team-server-ad-056). Neon and Vercel Functions are no longer the production plan. |
 | Ownership | Projects have no accounts. The browser generates an **owner key**: 32 random bytes in base64url, 43 characters. It is kept in `localStorage` and sent as `Authorization: Bearer <ownerKey>`. The server stores only `sha256(ownerKey)`. |
 | Read-only sharing | A separate share token (`?t=`), which can only read. |
 | Undo | Undo is **project-wide**: it reverts the newest edit in any room. It writes a new version and never rewrites history. |
@@ -55,10 +55,10 @@ Status: agreed contract for the AI room-editing backend, 2026-11-25. The design 
 | 502 / 504 | `ai_failed` / `ai_timeout` | The model failed, returned a bad format, or timed out. |
 | 500 | `internal` | Anything else. Logged on the server, not described in the response. |
 
-Rate limits use the existing Upstash counter:
+Rate limits (planned, not enforced yet by `api/projects.js`):
 - 20 project creations or imports per IP per hour.
 - 120 writes per project per minute.
-- The AI quota is unchanged: 12 per minute and 200 per day.
+- The AI quota is unchanged: 12 per minute and 200 per day. It runs on the Upstash counter in `server/design-quota.js`. See [Rate limits on the team server](#rate-limits-on-the-team-server).
 
 ## Endpoints
 
@@ -159,23 +159,96 @@ The server reads the room from the database. It never trusts a brief sent by the
 
 `aiSentence` is `null` once its retention has passed.
 
-## Historical hosted deployment review (2026-11-25)
+## Deployment: team server (AD-056)
 
-AD-056 tracks prerequisites for the current team-server deployment. The notes below describe the previous Vercel and Neon plan.
+Decided 2026-11-29: the backend runs on a colleague's server instead of Neon plus Vercel Functions. The API process and PostgreSQL run on the same machine. The static frontend can stay where it is today.
 
-1. **Region.** Commit `vercel.json` `"regions": ["sin1"]` together with the first endpoint that uses the database, not on its own. It moves every function (`edit-room`, `design-proposal`, `read-plan`), previews included. Before that commit, check the Upstash Redis region: the quota check times out after 800 ms and fails closed, so a cross-Pacific round trip leaves less margin. The owner must confirm before it reaches `main`.
-2. **Retention runs on a schedule.** `purgeExpiredSentences` needs a daily trigger, such as a Vercel Cron calling a protected endpoint, before any endpoint stores AI sentences. Otherwise sentences outlive `AI_SENTENCE_RETENTION_DAYS`. Every write in `room-edit` also calls `trimSnapshots`. Neither has a caller yet, because no endpoint writes yet.
-3. **CI.** The `server` job in `.github/workflows/site.yml` runs `npm run test:server` against a Postgres 17 service. The job fails if the tests were skipped.
-4. **Migrations before code.**
-   - Every migration is backward compatible with the code that is live: add columns and tables, never rename or drop them in the same release.
-   - Order: run `npm run db:migrate` against production with `DATABASE_URL_UNPOOLED`, then deploy the code that needs it.
-   - A later release removes what is no longer used.
-   - Only the project owner, or someone they name, runs production migrations, from their own machine with `vercel env pull`. CI never holds production database credentials.
-5. **Restore window.** Neon Free keeps 6 hours of history. On Launch the default is 1 day and it can be raised to 7 days at $0.20/GB-month ([plans](https://neon.com/docs/introduction/plans)). Check the window in the Neon console after installing, and choose one before real homeowners' data is stored.
+### Shape
+
+| Part | Rule |
+| --- | --- |
+| Node.js | Version 24, the same as CI and the trial server. One process, listening on `127.0.0.1` only. |
+| Ingress | The server's existing HTTPS entry forwards to that process. The space-selection trial already runs this way: `scripts/serve-web01.mjs` on `127.0.0.1:18860`, behind Cloudflare Access or a trial password. Nothing listens on a public interface except that entry. |
+| PostgreSQL | Version 17, the same as `docker-compose.yml` and the CI `server` job. `listen_addresses = 'localhost'`. In `pg_hba.conf`, allow only `local`, `127.0.0.1/32` and `::1/128` with `scram-sha-256`, and keep no `host all all 0.0.0.0/0` line. Do not open port 5432 in the firewall or the router. |
+| Roles | `interior_owner` owns the schema and runs migrations. `interior_app` is used by the API and gets only `select, insert, update, delete` on the tables and `usage` on the sequences, plus default privileges for later tables. Neither role is a superuser. |
+| Connection strings | `DATABASE_URL` is `interior_app` on `127.0.0.1`, used by the API. `DATABASE_URL_UNPOOLED` is `interior_owner`, used only by `npm run db:migrate`. No pooler is needed: the pool in `server/db.js` keeps at most 5 connections. |
+| Credentials | Only in one server-side environment file outside the repository, for example `/etc/interior-design/backend.env`, owned by the service account, mode `600`. The service loads it with `node --env-file=…` or the service manager's environment-file setting. They never go into the repository, chat, the board, CI or a screenshot. |
+
+Which entry serves `/api/projects` on the server is still open. `scripts/dev-server.mjs` serves every `api/` file but is meant for development. Its quota is in memory and it writes the AI log to a local folder. `scripts/serve-web01.mjs` on the trial branch accepts only `POST` on an allow-list and parses the body itself. Serving `GET /api/projects` there needs a code change.
+
+### First deployment, on an empty database
+
+1. Install PostgreSQL 17 and apply the network rules above. Check that port 5432 listens only on `127.0.0.1` or `::1`. Use `ss -ltnp | grep 5432` on Linux, or `lsof -nP -iTCP:5432 -sTCP:LISTEN` on macOS.
+2. Create the two roles and the database as a superuser. Set the passwords with `\password <role>` in `psql`, never in a file or the shell history.
+   ```sql
+   create role interior_owner login;
+   create role interior_app login;
+   create database interior owner interior_owner;
+   \connect interior
+   revoke all on database interior from public;
+   grant connect on database interior to interior_app;
+   revoke create on schema public from public;
+   grant usage on schema public to interior_app;
+   alter default privileges for role interior_owner in schema public grant select, insert, update, delete on tables to interior_app;
+   alter default privileges for role interior_owner in schema public grant usage, select on sequences to interior_app;
+   ```
+   Checked 2026-11-30 on local Postgres 17 with a throwaway database:
+   - Migrations ran as `interior_owner`.
+   - The API answered `POST 201` and `GET 200` as `interior_app`.
+   - `interior_app` was refused `create table` (permission denied for schema public) and `drop table projects` (must be owner).
+3. Write the environment file. Then run `npm ci` and `sh scripts/build-site.sh`, and run `node --env-file=/etc/interior-design/backend.env scripts/db-migrate.mjs` once. The first run prints `applied 0001_init.sql` through the newest file, and the second prints `database is up to date`.
+4. Start the service and smoke-test through the real entry:
+   - `POST /api/projects` with a matching `Origin` answers `201`.
+   - `GET /api/projects?id=…` with the same Bearer key answers `200`.
+   - A wrong key answers `404`.
+5. From another machine, `psql -h <server> -p 5432` must fail to connect.
+
+### Releases: migrations before code
+
+- Every migration stays backward compatible with the code that is live. Add columns and tables, and never rename or drop them in the same release. A later release removes what is no longer used.
+- Order: back up, run `db:migrate` with `DATABASE_URL_UNPOOLED`, then restart the API on the new code.
+- Only the server owner, or someone they name, runs migrations on the server. CI never holds server database credentials.
+- `db-migrate.mjs` stops when an applied migration file has changed. Write a new file instead.
+
+### Backup and restore
+
+The server keeps its own backups. There is no provider restore window anymore.
+
+- **Backup.** Once a day, the service manager (a systemd timer or cron) runs `pg_dump -Fc` as `interior_owner` into a dated file in a folder only the service account can read. Keep 14 daily files, and run one more backup before every migration. Copy each file to a second machine or disk, encrypted. A backup kept only on the same disk is lost with that disk. Use `pg_dump` 17, the same major version as the server.
+- **Restore.** Stop the API. Prepare an empty database as in step 2. Run `pg_restore --exit-on-error --no-owner -d <new db> <file>` as `interior_owner`, so the default privileges apply. Check that `interior_app` can read the tables. Run `db:migrate`, which must print `database is up to date` for a dump of the current schema. Compare row counts with the source, then point `DATABASE_URL` at the restored database and start the API.
+- **Drill (2026-11-30, local Docker Postgres 17.10, throwaway databases).**
+  - Setup: migrated an empty database, then created 3 projects with 2 rooms each through the real `POST /api/projects`.
+  - Dump: `pg_dump -Fc` produced a 22.9 KB file with 7 table-data entries.
+  - Restore: restored into a second empty database with `pg_restore --exit-on-error --no-owner`.
+  - Row counts matched: projects 3, rooms 6, layout_events 6, schema_migrations 3.
+  - `db:migrate` printed `database is up to date`.
+  - `GET /api/projects` on the restored database returned the same body byte for byte with the original owner key, and a wrong key still answered `404`.
+  - Repeat the drill on the server once it is installed, and again whenever the backup method changes.
+
+### Scheduled jobs
+
+- `purgeExpiredSentences` must run at least daily before any endpoint stores AI sentences in `ai_requests`. Otherwise sentences outlive `AI_SENTENCE_RETENTION_DAYS`. On the server this is a timer that runs a small script calling it, not a Vercel Cron. No endpoint stores sentences yet, so the script lands with the first endpoint that does.
+- Every write in `room-edit` also calls `trimSnapshots`. It needs no schedule.
+
+### Rate limits on the team server
+
+- The AI quota keeps the Upstash counter in `server/design-quota.js` for now. It is already shared, counts calendar days in Taiwan and fails closed. The server already needs outbound HTTPS for the model provider. Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` in the same environment file.
+- The project limits above are not built yet. With one process on one machine, a PostgreSQL counter table would remove the Upstash dependency. Decide when the first limit is built.
+- Behind a proxy, a per-IP limit must read the client IP from a header that the entry overwrites, such as `CF-Connecting-IP` behind Cloudflare. A raw `X-Forwarded-For` can be forged by the client. `api/edit-room.js` reads `X-Forwarded-For` today and needs this check before it runs on the server.
+
+### CI
+
+The `server` job in `.github/workflows/site.yml` runs `npm run test:server` against a Postgres 17 service, and the job fails if the tests were skipped. CI never connects to the team server.
+
+### Not decided yet
+
+The server's Postgres version and install method, how the entry forwards requests, who holds the credentials and how they are handed over, and where the second backup copy goes. All are agreed with the colleague through the project owner.
+
+Earlier review: the 2026-11-25 Vercel and Neon plan, covering regions, the Neon restore window and `vercel env pull`, is superseded by this section. It stays in the git history of this file.
 
 ## Local development
 
-AD-004 serves project creation/import and project reads through `scripts/dev-server.mjs`. It accepts RoomState v1 and pins the legacy catalog version from the local editor assets. A supplied HomeModel must also fit the request body limit and the geometry validation budget. The remaining project operations, quota and shared-server deployment are separate work.
+AD-004 serves project creation/import and project reads through `scripts/dev-server.mjs`. It accepts RoomState v1 and pins the legacy catalog version from the local editor assets. A supplied HomeModel must also fit the request body limit and the geometry validation budget. The remaining project operations and quota are separate work. Server deployment is described above.
 
 ```sh
 docker compose up -d db           # Postgres 17 on 127.0.0.1:55432
