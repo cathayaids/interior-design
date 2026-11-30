@@ -1,4 +1,4 @@
-# Local Postgres for the backend (development and tests only; production uses Neon).
+# Local Postgres for the backend (development and tests only; the team server setup is in docs/engineering/backend-api.md).
 #   docker compose up -d db
 #   node scripts/db-test-reset.mjs        # fresh test database with every migration applied
 # Listens on 127.0.0.1:55432 so it never collides with a Postgres already on 5432.
