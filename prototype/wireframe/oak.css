@@ -3557,3 +3557,13 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 }
 @keyframes space-sheet-up {from {transform:translateY(24px);opacity:.6} to {transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce) {.space-edit-panel[open] {animation:none}}
+/* While walking, 「離開」 takes the place of the save/account group at the end of the header. */
+.focused-result .focus-walk-exit {grid-column:3;grid-row:1;justify-self:end}
+.focus-walk-exit button {
+  display:grid;place-items:center;width:var(--scene-control);height:var(--scene-control);padding:0;border:0;border-radius:24px;
+  background:var(--scene-glass);backdrop-filter:blur(14px);box-shadow:var(--scene-shadow);color:var(--ink);cursor:pointer;
+}
+.focus-walk-exit button:focus-visible {outline:2px solid var(--ink);outline-offset:2px}
+@media(max-width:720px) {
+  .focused-result .focus-walk-exit {grid-column:2}
+}

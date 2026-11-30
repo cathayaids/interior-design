@@ -490,10 +490,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.notDeepEqual(await canvas.screenshot(), dark);
     assert.notDeepEqual(await canvas.screenshot(), before);
     const header = main.locator('.focus-scene-header');
-    // The view tabs keep their row; the leading control is 「修改空間」 in orbit and 「離開」 while walking.
-    const headerControls = header.locator('.focus-modes button');
-    const controlBounds = async () => (await Promise.all([header, ...(Array.from({length:3}, (_, index) => headerControls.nth(index)))].map(node => node.boundingBox())))
-      .map(box => ({y:box.y, height:box.height}));
+    // 「修改空間」 and the view tabs keep their exact place in every view (#81 D2); 「離開」 sits at the end while walking.
+    const headerControls = header.locator('.focus-edit-space, .focus-modes button');
+    const controlBounds = () => Promise.all([header, ...(Array.from({length:4}, (_, index) => headerControls.nth(index)))].map(node => node.boundingBox()));
     const orbitControls = await controlBounds();
     const roomHeading = header.getByRole('heading', {level:1});
     assert.ok((await roomHeading.boundingBox()).width > 44, '成果頁看得到目前的房名');
@@ -3089,6 +3088,90 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title(/^書房・靜謐橡木/, 12000);
     assert.equal(await route(), 'result');
     await snap('d3-applied');
+    // 取消 after a photo was read in the panel: the room is as it was, and the photo is gone from this device too.
+    const mediaKeys = () => page.evaluate(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open('interior-design.drafts');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const request = open.result.transaction(['media']).objectStore('media').getAllKeys();
+        request.onsuccess = () => { open.result.close(); resolve(request.result.map(String).sort()); };
+        request.onerror = () => reject(request.error);
+      };
+    }));
+    const mediaBack = async (want, why) => {
+      for (let tries = 0; tries < 50 && JSON.stringify(await mediaKeys()) !== JSON.stringify(want); tries++) await page.waitForTimeout(100);
+      assert.deepEqual(await mediaKeys(), want, why);
+    };
+    const roomPlan = () => main.getByRole('img', {name:/^書房平面配置・/});
+    const appliedHeading = await main.getByRole('heading', {level:1}).textContent();
+    const appliedPlan = (await roomPlan().getAttribute('alt')).split('・')[1];
+    await page.evaluate(() => window.draftStore.idle());
+    const mediaBefore = await mediaKeys();
+    const photo = {name:'房間.jpg', mimeType:'image/jpeg', buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))};
+    await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{room:'餐廳', confidence:{room:'high',windowType:'high'},
+      observations:['圖中可見一面半窗'], windowType:'半窗'}}}), {times:1});
+    await editButton.click();
+    await panel.getByLabel('換照片', {exact:true}).setInputFiles(photo);
+    await page.waitForFunction(() => [...document.querySelectorAll('.space-edit-panel button')].some(node => node.textContent === '套用' && !node.disabled));
+    await page.evaluate(() => window.draftStore.idle());
+    assert.ok((await mediaKeys()).length > mediaBefore.length, '讀照片時照片存進這台裝置');
+    await panel.getByRole('button', {name:'取消', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    assert.equal(await main.getByRole('heading', {level:1}).textContent(), appliedHeading, '讀過照片再取消，房型不變');
+    assert.equal((await roomPlan().getAttribute('alt')).split('・')[1], appliedPlan, '讀過照片再取消，尺寸不變');
+    await mediaBack(mediaBefore, '取消後讀進來的照片也刪掉');
+    // 取消 while a photo is still being read: the read stops, nothing changes, nothing is left behind.
+    await page.route('**/api/read-plan', () => {}, {times:1});
+    await editButton.click();
+    await panel.getByLabel('換照片', {exact:true}).setInputFiles(photo);
+    const busy = panel.getByRole('button', {name:'讀檔中…', exact:true});
+    await busy.waitFor();
+    assert.equal(await busy.isDisabled(), true, '讀檔中不能套用');
+    await panel.getByRole('button', {name:'取消', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    assert.equal(await route(), 'result');
+    assert.equal(await main.getByRole('heading', {level:1}).textContent(), appliedHeading);
+    assert.equal((await roomPlan().getAttribute('alt')).split('・')[1], appliedPlan);
+    await mediaBack(mediaBefore, '讀到一半取消，也不留照片');
+    await page.unrouteAll({behavior:'ignoreErrors'});
+    // While walking, 「修改空間」 is in the same place and opens the same panel; 取消 stays in the walk.
+    await viewMode('走進去').click();
+    await editButton.click();
+    await panel.waitFor();
+    await panel.getByRole('button', {name:'取消', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    assert.equal(await viewMode('走進去').getAttribute('aria-pressed'), 'true');
+    await button('離開').click();
+    assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
+  });
+
+  await step('D4：編輯頁「更多」裡的「修改空間」開同一個面板，選單隨即收起，取消回到「更多」', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await say('想設計書房，白色與木頭');
+    await title(/^書房・/, 12000);
+    await subscribe();
+    await openPaid();
+    const more = main.getByRole('button', {name:'更多', exact:true});
+    const panel = page.locator('.space-edit-panel');
+    await more.click();
+    assert.equal(await main.getByRole('link', {name:/空間條件|修改空間/}).count(), 0, '編輯頁沒有回到空間條件頁的連結');
+    await page.getByRole('menuitem', {name:'修改空間', exact:true}).click();
+    await panel.waitFor();
+    assert.equal(await page.locator('.more-menu').count(), 0, '開面板時「更多」選單已收起');
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
+    await panel.getByRole('button', {name:'取消', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    assert.equal(await route(), 'edit');
+    assert.equal(await page.locator('.more-menu').count(), 0);
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('more-btn')), true, '取消後焦點回到「更多」');
+    // 套用 stays in the editor with the new size.
+    await more.click();
+    await page.getByRole('menuitem', {name:'修改空間', exact:true}).click();
+    await panel.getByLabel('長（公尺）').fill('4.4');
+    await panel.getByRole('button', {name:'套用', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    assert.equal(await route(), 'edit');
+    assert.equal((await stored(page, projectOf(page))).draft.spaces.find(space => space.kind === '書房').w, '4.4');
   });
 
   await step('S3 驗收：常見尺寸、手填尺寸、單間平面圖直通 3D、整戶平面圖仍核對、免費不能拖、訂閱進方案', async () => {
