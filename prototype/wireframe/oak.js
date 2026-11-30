@@ -316,6 +316,8 @@ const IC = {
   folder: () => ic('<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>', 20),
   mic: () => ic('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>', 19),
   home: () => ic('<path d="M4 11l8-7 8 7v9H4z"/><path d="M12 15v2"/>', 18),
+  user: () => ic('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>', 18),
+  menu: () => ic('<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>', 18),
   grid: () => ic('<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>', 18),
   cube: () => ic('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/>', 18),
   heart: () => ic('<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>', 18),
@@ -494,7 +496,7 @@ function continueOnCopy(project, copyId) {
   try { sessionStorage.setItem(VIEW_SESSION + copyId, viewText(project)); } catch { /* the view is a convenience */ }
   if (projectId === from) {
     projectId = copyId;
-    splitNote = '另一個分頁先存了不同的修改。這一頁的版本已另存成「' + project.name + '」，兩份都在「我的家」。';
+    splitNote = '另一個分頁先存了不同的修改。這一頁的版本已另存成「' + project.name + '」，兩份都在「我的空間」。';
     setAddressProject(copyId);
   }
   inBackground(() => refreshFromStore(true));
@@ -667,7 +669,7 @@ async function resolveWaitingAddress() {
     if (record && !(record.projectId === id && shown.gen === record.gen)) {
       const moved = record.projectId && record.projectId !== id ? projects.get(record.projectId) : null;
       addressNote = moved && moved.gen === record.gen
-        ? '這個網址以前是一份舊草稿的暫時連結，那份草稿現在是「' + moved.name + '」（在「我的家」可以打開）。這裡顯示的是另一份作品「' + shown.name + '」。'
+        ? '這個網址以前是一份舊草稿的暫時連結，那份草稿現在是「' + moved.name + '」（在「我的空間」可以打開）。這裡顯示的是另一份作品「' + shown.name + '」。'
         : '這個網址以前是一份舊草稿的暫時連結，那份草稿已經不在了。這裡顯示的是另一份作品「' + shown.name + '」。';
     }
     return;
@@ -767,7 +769,7 @@ function showStorageNotice() {
   if (unsaved.length) {
     const lost = [...new Set(unsaved.map(op => owners.get(op.opId)).filter(Boolean))];
     notes.push(el('div', {class:'storage-notice save-failed', role:'alert'},
-      el('p', {}, '這次的修改還沒有存到這台裝置：瀏覽器的儲存空間滿了，或不允許儲存。關掉或重新整理這一頁，剛才的修改會不見。可以先下載草稿檔，之後在「我的家」匯入。'),
+      el('p', {}, '這次的修改還沒有存到這台裝置：瀏覽器的儲存空間滿了，或不允許儲存。關掉或重新整理這一頁，剛才的修改會不見。可以先下載草稿檔，之後在「我的空間」匯入。'),
       actions(retry('再存一次'), ...lost.map(project => button('下載「' + project.name + '」草稿檔', () => downloadDraft(project), null, 'pill-btn')))));
   }
   if (draftStore.waiting().length || (storeDown && draftStore.pending().length)) {
@@ -782,7 +784,7 @@ function showStorageNotice() {
   }
   if (claimFailed && lastPage !== 'signup') {
     notes.push(el('div', {class:'storage-notice claim-failed', role:'alert'},
-      el('p', {}, '還沒能把這台裝置的作品存進「我的家」（暫時存不進去）。沒存好之前，沒有動過的作品仍會在七天後移除。'),
+      el('p', {}, '還沒能把這台裝置的作品存進「我的空間」（暫時存不進去）。沒存好之前，沒有動過的作品仍會在七天後移除。'),
       actions(button('再存一次', () => { claimHomes().then(() => showStorageNotice()); }, null, 'pill-btn'))));
   }
   if (addressNote && addressNoteFor === addressProject()) notes.push(el('div', {class:'storage-notice address-note', role:'status'},
@@ -2047,20 +2049,63 @@ function newSpaceForm(close) {
     actions(button('取消', close, null, 'button secondary'), el('button', {type:'submit', class:'button primary'}, '建立，填尺寸')));
 }
 
+// #78: one account menu (☰ + avatar, as on mainstream sites) at the top right of every page. The logo always goes home.
+let accountMenuSeq = 0;
+let closeOpenAccountMenu = null;
+function accountMenu() {
+  const signed = [...projects.values()].some(project => project.claimed || project.draft?.signedIn);
+  const id = 'account-menu-' + (++accountMenuSeq);
+  const item = (icon, label, target) => el('a', {href:target, role:'menuitem', class:'account-menu-item'}, icon, el('span', {}, label));
+  const list = el('div', {class:'account-menu-list', id, role:'menu', 'aria-label':'我的帳號', hidden:''},
+    el('div', {class:'account-menu-who'}, el('strong', {}, signed ? '已登入' : '訪客'),
+      el('small', {}, signed ? '作品跟著你的帳號' : '作品先存在這台裝置')),
+    item(IC.home(), '我的空間', '#homes'),
+    item(IC.heart(), '收藏', '#homes?section=favorites'),
+    el('hr', {'aria-hidden':'true'}),
+    item(IC.cube(), '逛範例', '#browse'),
+    item(IC.help(), '說明', '#homes?section=help'));
+  const toggle = el('button', {type:'button', class:'account-menu-btn', 'aria-haspopup':'menu', 'aria-expanded':'false',
+    'aria-controls':id, 'aria-label':'我的帳號選單', title:'我的帳號'},
+    el('span', {class:'account-menu-bars'}, IC.menu()), el('span', {class:'account-avatar'}, IC.user()));
+  const wrap = el('div', {class:'account-menu'}, toggle, list);
+  const outside = event => { if (!wrap.contains(event.target)) close(); };
+  const key = event => { if (event.key === 'Escape') { close(); toggle.focus({preventScroll:true}); } };
+  function close() {
+    if (list.hidden) return;
+    list.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', key, true);
+    if (closeOpenAccountMenu === close) closeOpenAccountMenu = null;
+  }
+  const open = () => {
+    closeOpenAccountMenu?.();
+    list.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', key, true);
+    closeOpenAccountMenu = close;
+    list.querySelector('a')?.focus({preventScroll:true});
+  };
+  toggle.addEventListener('click', () => (list.hidden ? open() : close()));
+  list.addEventListener('click', event => { if (event.target.closest('a')) close(); });
+  return wrap;
+}
+
 function homesPage() {
   const section = new URLSearchParams(location.hash.split('?')[1] ?? '').get('section');
   const tab = section === 'favorites' ? 'favorites' : section === 'help' ? 'help' : 'spaces';
   const own = ownHomes();
   // On a phone the two tabs are shown once, in the page: the bar keeps only the brand, 逛範例 and 說明.
   const nav = (icon, label, target, current, extra = '') => el('a', {href:target, class:'dash-nav-item' + (extra ? ' ' + extra : ''), ...(current ? {'aria-current':'page'} : {})}, icon, label);
-  const aside = el('aside', {class:'dash-aside', 'aria-label':'我的家選單'},
-    el('a', {href:'#entry', class:'dash-brand'}, brandMark(30), '空間設計'),
+  const aside = el('aside', {class:'dash-aside', 'aria-label':'我的空間選單'},
+    el('a', {href:'#entry', class:'dash-brand', title:'回首頁'}, brandMark(30), '空間設計'),
     nav(IC.home(), '我的空間', '#homes', tab === 'spaces', 'dash-nav-tab'),
     nav(IC.heart(), '收藏', '#homes?section=favorites', tab === 'favorites', 'dash-nav-tab'),
     nav(IC.cube(), '逛範例', '#browse', false),
     nav(IC.help(), '說明', '#homes?section=help', tab === 'help'));
-  const tabs = el('nav', {class:'home-tabs', 'aria-label':'我的家分頁'},
-    el('a', {href:'#homes', class:'home-tab', ...(tab === 'spaces' ? {'aria-current':'page'} : {})}, '我的空間', el('small', {}, String(own.length))),
+  const tabs = el('nav', {class:'home-tabs', 'aria-label':'我的空間分頁'},
+    el('a', {href:'#homes', class:'home-tab', ...(tab === 'spaces' ? {'aria-current':'page'} : {})}, '空間', el('small', {}, String(own.length))),
     el('a', {href:'#homes?section=favorites', class:'home-tab', ...(tab === 'favorites' ? {'aria-current':'page'} : {})}, '收藏', el('small', {}, String(favoriteList().length))));
   const openForm = () => { newSpaceOpen = true; render(false); screen.querySelector('.new-space-panel input')?.focus({preventScroll:true}); };
   const closeForm = () => { newSpaceOpen = false; render(false); screen.querySelector('.dash-new-btn')?.focus({preventScroll:true}); };
@@ -2131,7 +2176,7 @@ function homesPage() {
   return el('div', {class:'dash-shell'},
     aside,
     el('div', {class:'dash-main'},
-      el('div', {class:'dash-topbar'}, el('h1', {}, '我的家'), el('div', {class:'dash-tools draft-import'}), newButton),
+      el('div', {class:'dash-topbar'}, el('h1', {}, '我的空間'), el('div', {class:'dash-tools draft-import'}), newButton, accountMenu()),
       tabs,
       body));
 }
@@ -5051,7 +5096,7 @@ function focusedPhases(active) {
 
 function focusedHeader(step) {
   return el('header', {class:'focus-flow-header'},
-    el('a', {href:'#entry','aria-label':'首頁'}, brandMark(30)), focusedPhases(step));
+    el('a', {href:'#entry','aria-label':'首頁', title:'回首頁'}, brandMark(30)), focusedPhases(step), accountMenu());
 }
 
 function focusedFlow(name, step, visual, body, footer) {
@@ -6101,12 +6146,12 @@ function focusedResultPage() {
     const state = draft;
     state.signedIn = true;
     saveProjects();
-    saveStatus.textContent = '正在存到「我的家」…';
+    saveStatus.textContent = '正在存到「我的空間」…';
     loginNote.hidden = false;
-    loginNote.textContent = '正在存到「我的家」…';
+    loginNote.textContent = '正在存到「我的空間」…';
     const stored = await claimHomes();
     if (!stored) {
-      saveStatus.textContent = loginNote.textContent = '現在存不進這台裝置，還沒有存到「我的家」。請再按一次。';
+      saveStatus.textContent = loginNote.textContent = '現在存不進這台裝置，還沒有存到「我的空間」。請再按一次。';
       loginNote.setAttribute('role', 'alert');
       if (!login.open) login.showModal();   // the failure is said where the person is looking
       return;
@@ -6114,14 +6159,14 @@ function focusedResultPage() {
     loginNote.hidden = true;
     state.resultSaved = true;
     saveProjects();
-    saveStatus.textContent = '已存到「我的家」';
+    saveStatus.textContent = '已存到「我的空間」';
     save.textContent = '已存下來';
     if (login.open) login.close();
   };
   const loginNote = el('p', {class:'result-save-note', hidden:''});
   const login = el('dialog', {class:'result-save-dialog','aria-labelledby':'result-save-title'},
     el('h2', {id:'result-save-title'}, '存下來'),
-    el('p', {}, '登入後，這個設計會放在「我的家」，生成好也能用 LINE 通知你'),
+    el('p', {}, '登入後，這個設計會放在「我的空間」，生成好也能用 LINE 通知你'),
     el('small', {}, '示意登入'),
     loginNote,
     button('用 LINE 繼續', saveDesign, null, 'button primary'),
@@ -6165,7 +6210,7 @@ function focusedResultPage() {
           modes.map(([key,label,icon]) => el('button', {
             type:'button','aria-pressed':String(key === mode),onclick:() => switchMode(key),
           }, ic(icon, 16), label)))),
-      !walking && el('div', {class:'focus-header-action'}, save, action, saveStatus)),
+      !walking && el('div', {class:'focus-header-action'}, save, action, saveStatus, accountMenu())),
     !walking && styleConfirm('pendingResultStyle'), aiPanel && aiReview, quoteHost, login,
     map && el('figure', {class:'focus-walk-plan'}, el('div', {class:'focus-walk-map'}, map),
       el('small', {}, size.w + ' × ' + size.d + ' 公尺'),
@@ -6391,9 +6436,8 @@ const pages = {
   entry: () => el('section', {class:'hero', 'aria-labelledby':'entry-title'},
     el('img', {class:'hero-photo', src:photo, alt:'靜謐橡木客廳示意', width:1536, height:1024, fetchpriority:'high'}),
     el('header', {class:'hero-header'},
-      el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
-      el('nav', {'aria-label':'首頁導覽'},
-        el('a', {href:'#homes', class:'entry-home-link'}, '我的家'))),
+      el('a', {href:'#entry', 'aria-label':'首頁', title:'回首頁'}, brandMark(30)),
+      el('nav', {'aria-label':'首頁導覽'}, accountMenu())),
     el('div', {class:'hero-copy'},
       el('h1', {id:'entry-title'}, '把家的想像，', el('br'), '變成真的。'),
       el('p', {id:'entry-description'}, '說說你想要的空間，馬上畫給你看。')),
@@ -6413,8 +6457,8 @@ const pages = {
 
   browse: () => el('div', {class:'browse-shell'},
     el('header', {class:'browse-top'},
-      el('a', {href:'#entry', 'aria-label':'回首頁'}, brandMark(30)),
-      el('a', {href:'#entry', class:'back-link'}, '‹ 回首頁')),
+      el('a', {href:'#entry', 'aria-label':'回首頁', title:'回首頁'}, brandMark(30)),
+      accountMenu()),
     el('div', {class:'browse-head'},
       el('h1', {}, '還沒想法？', el('br'), '先逛幾個家，挑有感覺的。'),
       el('label', {class:'browse-cta'},
@@ -7473,12 +7517,12 @@ function render(focus = true) {
     closeEditorVoice();
     screen.replaceChildren(el('section', {class:'draft-recovery', role:'alert', tabindex:'-1'},
       el('h1', {}, '找不到這個草稿'),
-      el('p', {}, '這個案子沒有從本機草稿中載入，所以沒有改開範例。你可以重試載入，或到「我的家」選擇已保存的案子。'),
+      el('p', {}, '這個案子沒有從本機草稿中載入，所以沒有改開範例。你可以重試載入，或到「我的空間」選擇已保存的案子。'),
       // Older drafts that are readable but not imported yet, and that this address means: the address an earlier build
       // gave the same snapshot ('~s' where it is '~i' now). Offered by name; nothing is opened on a guess.
       ...[...projects.values()].filter(project => project.fromSource && project.id === String(id).replace(/~s([0-9a-z]+)$/, '~i$1'))
         .map(project => el('p', {}, el('a', {href:href(route || 'project', project.id), class:'text-link'}, '開啟待匯入的舊稿「' + project.name + '」'))),
-      actions(button('重試載入草稿', retry, null, 'secondary'), link('查看我的家', 'homes', 'button primary'))));
+      actions(button('重試載入草稿', retry, null, 'secondary'), link('查看我的空間', 'homes', 'button primary'))));
     screen.querySelector('[role=alert]')?.focus({preventScroll:true});
     lastHash = location.hash;
     return;
