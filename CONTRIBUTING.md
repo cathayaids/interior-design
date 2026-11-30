@@ -1,0 +1,41 @@
+# How the Interior Design team works
+
+Every change starts from a GitHub issue and ends in a reviewed, tested pull request.
+
+## Roles
+| Role | Owns |
+|---|---|
+| Lead Developer | Turns product-owner feedback into issues and specs, assigns work, owns the integration branch, merges. |
+| Frontend Developer | Builds and fixes screens, proven on the real flow. |
+| Tech Lead | Architecture, code and security review of every PR head before merge. |
+| QA Engineer | Acceptance on the preview of the same head, then on production. |
+
+## 1. Issues
+- Before assigning a round, the Lead Developer defines a feasible scope, the user outcome, who owns each part, and how the team will verify acceptance.
+- One issue per user-visible problem or feature, with the product owner's words, acceptance items as checkboxes, and an `owner:*` label.
+- Larger rounds get an `[Epic]` issue with sub-issues and a milestone (for example `M6 · UX 回饋 2026-11-30`).
+- Labels: `type:*` (ux, bug), `area:*` (navigation, onboarding, 3d-page), `priority:P1`, `source:user-feedback`.
+- Status labels move in order: `status:in-progress` → `status:in-review` → `status:in-qa` → closed by the merge.
+- Defects found in production but not caused by the current PR go to a new issue, not into the open PR.
+
+## 2. Branches and commits
+- `main` is production (Vercel). Nobody pushes to it outside a merged PR.
+- One integration branch per round (`redesign/v2`), one PR into `main`. Feature branches (`redesign/v2-<topic>`) merge into the integration branch.
+- Commit author `cathayaids` (Vercel Hobby deploys only that author). Messages say what users get and end with `Refs #<issue>`.
+- No force-push or history rewrite on shared branches.
+
+## 3. Pull requests
+- Use the PR template: linked issues (`Closes #n`), what changed for users, tests, screenshots at 390 and 1440.
+- Required before merge, all on the same head SHA:
+  1. CI green (unit, browser shards, database integration tests), plus the hand-off test. If GitHub cannot start jobs, run the same checks locally and add commands, results, and the GitHub error to the PR.
+  2. Tech Lead: OK TO MERGE.
+  3. QA: PASS on the Vercel preview of that SHA.
+  4. Product owner approval.
+- A new commit after a sign-off needs the sign-off again (the Tech Lead may review only the diff).
+
+## 4. Definition of done
+- Every acceptance box ticked with evidence (test name, screenshot or log).
+- New behaviour covered by an e2e step; changed copy updated in tests.
+- No horizontal overflow at 320/375/390/1440/1920; no console errors.
+- After merge: production assets match the merge commit, short release notes to the product owner, issues closed.
+- The Lead Developer owns the whole round through production verification. Resolve every in-scope issue and review finding before closing the round. Record any real access or approval blocker and continue independent work.
