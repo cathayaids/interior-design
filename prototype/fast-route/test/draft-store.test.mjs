@@ -771,3 +771,27 @@ test('an interrupted photo save is collected, while a referenced original surviv
   assert.equal(await (await reopened.store.readMedia('kept')).blob.text(), 'original bytes');
   assert.equal(await reopened.store.readMedia('interrupted'), undefined);
 });
+
+test('confirmation writes a photo and its project together and can retry a failed transaction', async () => {
+  const w = world();
+  const a = tab(w, 'a', {now:() => 20000});
+  const b = tab(w, 'b', {now:() => 40000});
+  const blob = new Blob(['original bytes'], {type:'image/jpeg'});
+  const media = [{id:'photo', blob, at:20000}];
+  const op = {opId:'upload', projectId:'A', at:20000, draft:{spaces:[{photos:[{mediaId:'photo'}]}]}};
+  const next = {...op, opId:'ready', parent:op.opId, draft:{...op.draft, seen3D:true}};
+  w.backend.gate = type => { if (type === 'before-commit') throw new Error('interrupted'); };
+  a.store.submit(op, {media});
+  a.store.submit(next);
+  await a.store.idle();
+  assert.equal(await b.store.read('A'), null);
+  assert.equal(await b.store.readMedia('photo'), undefined);
+  assert.deepEqual(b.store.pending(), []);
+  assert.deepEqual(await b.store.replay(), []);
+  assert.deepEqual(a.store.unsaved(), [op]);
+
+  w.backend.gate = null;
+  await Promise.all([a.store.retry(), b.store.expire()]);
+  assert.deepEqual((await b.store.read('A')).draft, next.draft);
+  assert.equal(await (await b.store.readMedia('photo')).blob.text(), 'original bytes');
+});

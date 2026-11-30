@@ -512,7 +512,7 @@ function saveViews() {
     project.savedView = place;
   }
 }
-function saveProjects() {
+function saveProjects(media = []) {
   saveViews();
   if (syncing) return;
   for (const [id, project] of projects) {
@@ -530,7 +530,7 @@ function saveProjects() {
     project.savedText = text;
     delete project.fromSource;
     owners.set(op.opId, project);
-    draftStore.submit(op);
+    draftStore.submit(op, {media:id === projectId ? media : []});
   }
   inBackground(() => draftStore.idle().then(showStorageNotice));
 }
@@ -4428,11 +4428,12 @@ function projectPage() {
   const area = (space ? floorAreaPing(spaceSize(space)) : roomArea()) + ' 坪';
   return el('div', {class:'hub hub-home'},
     el('header', {class:'hub-head'},
+      el('a', {href:'#entry', class:'brand hub-brand', 'aria-label':'首頁', title:'回首頁'}, brandMark(30)),
       el('a', {href:'#homes', class:'hub-back', 'aria-label':'回我的空間'}, '‹', el('span', {}, '我的空間')),
       el('div', {class:'hub-head-title'},
         el('h1', {}, '你家・' + activeRoomName()),
         pill(status, locked ? 'linen' : 'red')),
-      primary),
+      primary, accountMenu()),
     el('div', {class:'hub-stage'}, stage),
     el('div', {class:'hub-foot'},
       el('p', {class:'hub-meta'}, looks[draft.style] + '・' + area + '・初步報價 ', el('strong', {class:'price'}, estimate()), '（示意）'),
@@ -4603,11 +4604,19 @@ function entryForm() {
 }
 
 let entryImageRequest;
+function abortSpaceRead(request = entryImageRequest) {
+  if (!request || request !== entryImageRequest) return;
+  request.controller.abort();
+  entryImageRequest = undefined;
+}
+
 // Space step (B4): a photo or a plan is read by the image service as soon as it is chosen.
 // `input` makes a file field wired to the reader; `feedback` shows the file name, progress, errors, cancel and retry.
-// `onApplied` replaces the page transition when the reader is embedded in another screen.
-function spaceFileReader(state, {onApplied, fromStyleCard = false} = {}) {
-  if (entryImageRequest && entryImageRequest.room === state.spaces[state.activeSpace]) return entryImageRequest.reader;
+// `onRead` stages a successful result for a screen that confirms before changing its project.
+function spaceFileReader(state, {onRead, fromStyleCard = false} = {}) {
+  if (entryImageRequest && entryImageRequest.state === state && entryImageRequest.room === state.spaces[state.activeSpace]) {
+    return entryImageRequest.reader;
+  }
   const status = el('small', {role:'status'});
   const error = el('p', {class:'upload-error', role:'alert'});
   const name = el('small', {class:'upload-filename', hidden:''});
@@ -4617,8 +4626,7 @@ function spaceFileReader(state, {onApplied, fromStyleCard = false} = {}) {
   const retry = button('重試解析', () => submit(selectedFile), null, 'button secondary');
   retry.hidden = true;
   const cancel = button('取消解析', () => {
-    entryImageRequest?.controller.abort();
-    entryImageRequest = undefined;
+    abortSpaceRead();
     setReading(false);
     name.hidden = true;
     selectedFile = undefined;
@@ -4646,16 +4654,15 @@ function spaceFileReader(state, {onApplied, fromStyleCard = false} = {}) {
       return;
     }
 
-    if (fromStyleCard) prepareOwnSpace();
     const room = state.spaces[state.activeSpace];
-    const request = {controller:new AbortController(), hash:location.hash, room, reader};
+    const request = {controller:new AbortController(), hash:location.hash, state, room, reader};
     entryImageRequest = request;
     setReading(true);
     const result = pendingPhoto?.result ?? await readSpaceImage(file, request.controller.signal);
     const current = () => entryImageRequest === request && draft === state && location.hash === request.hash
       && state.spaces[state.activeSpace] === room;
-    if (!current()) return;
-    if (result.photo) {
+    if (!current()) { abortSpaceRead(request); return; }
+    if (result.photo && !onRead) {
       pendingPhoto ??= {result, id:newId()};
       const {id} = pendingPhoto;
       try {
@@ -4667,10 +4674,11 @@ function spaceFileReader(state, {onApplied, fromStyleCard = false} = {}) {
           feedback.dataset.uploadState = 'failed';
           error.textContent = '照片已判讀，但原圖未存進此裝置。請重試或手填尺寸。';
           retry.hidden = false;
-        }
+        } else abortSpaceRead(request);
         return;
       }
       if (!current()) {
+        abortSpaceRead(request);
         await draftStore.discardMedia(id).catch(() => {});
         return;
       }
@@ -4687,8 +4695,8 @@ function spaceFileReader(state, {onApplied, fromStyleCard = false} = {}) {
       if (document.activeElement === document.body && !retry.hidden) retry.focus();
       return;
     }
-    applySpaceFile(state, file, result, {preferReference:fromStyleCard && !state.seen3D});
-    if (onApplied) { onApplied(result); return; }
+    if (onRead) { onRead(file, result); return; }
+    applySpaceFile(state, file, result);
     // A plan is drawn right away: one room goes to its layout, a whole home to the whole-home layout.
     if (result.rooms) {
       state.sceneMode = 'orbit';
@@ -4716,7 +4724,7 @@ function spaceFileReader(state, {onApplied, fromStyleCard = false} = {}) {
 
 // What a read file means for this project. A photo shows the room being asked about. A plan with one room is that
 // room, whatever the drawing calls it. A plan with several rooms is the whole home, and only then is the whole home laid out.
-function applySpaceFile(state, file, result, {preferReference = false} = {}) {
+function applySpaceFile(state, file, result, {preferReference = false, syncSelection = true} = {}) {
   const selected = state.spaces[state.activeSpace];
   const rename = name => {
     const {kind, room, defaults} = namedSpace(name);
@@ -4763,7 +4771,7 @@ function applySpaceFile(state, file, result, {preferReference = false} = {}) {
       state.activeSpace = Math.max(0, state.spaces.indexOf(selected));
     }
   }
-  useSelectedSpace();
+  if (syncSelection) useSelectedSpace();
 }
 
 function styleRequest(brief) {
@@ -4854,10 +4862,18 @@ const spaceReady = space => Boolean(space?.name && !space.assumed && space.w && 
 // After the look is chosen (swiped, or read from the opening sentence): build the 3D straight away when every named
 // room has its sizes, otherwise ask once for what is missing (B4). Nothing is asked about the look again.
 function designNext(style) {
+  const reference = ownSpaceReferences.get(draft);
+  if (reference) {
+    prepareOwnSpace(draft);
+    applySpaceFile(draft, reference.file, reference.result, {preferReference:!draft.seen3D});
+    ownSpaceReferences.delete(draft);
+  }
   draft.impressionStyle = style;
   finishFocusedSketch(style, proposedSpaces(draft.idea));
   draft.seenSketch = true;
-  go(designNextPage({fromStyleCard:true}));
+  const next = designNextPage({fromStyleCard:true});
+  if (reference?.media) saveProjects([reference.media]);
+  go(next);
 }
 
 // Where a project with a chosen look goes next (#80): straight to its 3D. Rooms without sizes use the usual ones and,
@@ -4881,16 +4897,30 @@ function designNextPage({fromStyleCard = false} = {}) {
 
 // The style result card (#79): the look is applied to the user's own room. Before a photo or plan is read the project
 // needs its look and one room to read it into: the room the sentence named, else the living room until a photo says otherwise.
-function prepareOwnSpace() {
-  applyBriefSpaces(proposedSpaces(draft.idea));
-  draft.spaces = draft.spaces.filter(space => space.name);
-  if (!draft.spaces.length) draft.spaces.push(Object.assign(applySpaceBrief(namedSpace('客廳'), draft.idea), {assumed:true}));
-  if (!draft.spaces[draft.activeSpace]) draft.activeSpace = 0;
+function prepareOwnSpace(state) {
+  applyBriefSpaces(proposedSpaces(state.idea), state);
+  state.spaces = state.spaces.filter(space => space.name);
+  if (!state.spaces.length) state.spaces.push(Object.assign(applySpaceBrief(namedSpace('客廳'), state.idea), {assumed:true}));
+  if (!state.spaces[state.activeSpace]) state.activeSpace = 0;
 }
 
+const ownSpaceReferences = new WeakMap();
+
 function ownSpaceUpload() {
-  const selected = draft.spaces[draft.activeSpace];
-  const reader = spaceFileReader(draft, {fromStyleCard:true, onApplied:() => render(false)});
+  const state = draft;
+  const stage = (file, result) => {
+    const preview = {...state, spaces:structuredClone(state.spaces)};
+    prepareOwnSpace(preview);
+    const media = result.photo ? {id:newId(), blob:file, mime:file.type, size:file.size, at:Date.now()} : null;
+    if (media) result.mediaId = media.id;
+    applySpaceFile(preview, file, result, {preferReference:!state.seen3D, syncSelection:false});
+    ownSpaceReferences.set(state, {file, result, preview, media});
+    render(false);
+  };
+  const reference = ownSpaceReferences.get(state);
+  const preview = reference?.preview ?? state;
+  const selected = preview.spaces[preview.activeSpace];
+  const reader = spaceFileReader(state, {fromStyleCard:true, onRead:stage});
   // Wait for the reader to apply the reference before the user starts their design.
   reader.onReadingChange = () => {
     const go = screen.querySelector('.own-space-go');
@@ -4903,7 +4933,7 @@ function ownSpaceUpload() {
   const active = selected?.source === 'photo'
     ? shots.find(shot => shot.mediaId && shot.mediaId === selected.activePhotoId) ?? shots.at(-1)
     : undefined;
-  const planName = selected?.source === 'plan' && (draft.wholePlan?.name ?? selected.file);
+  const planName = selected?.source === 'plan' && (preview.wholePlan?.name ?? selected.file);
   const given = active ? '已讀取照片：' + selected.name + (selected.window ? '・' + selected.window : '')
     : planName ? '已讀取平面圖：' + planName : '';
   return el('section', {class:'own-space-upload', 'aria-labelledby':'own-space-title'},
@@ -4913,7 +4943,7 @@ function ownSpaceUpload() {
         reader.input('上傳空間照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '上傳空間照片')),
       el('label', {class:'own-space-option', 'data-selected':String(selected?.source === 'plan')},
         reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '上傳平面圖'))),
-    active && el('div', {class:'own-space-given'}, draftPhotoImage(active),
+    active && el('div', {class:'own-space-given'}, draftPhotoImage(active, reference?.media?.blob),
       el('div', {}, el('small', {}, given), el('small', {class:'own-space-file'}, active.name))),
     !active && given && el('small', {class:'own-space-given'}, given),
     reader.feedback,
@@ -4965,6 +4995,8 @@ function refinePage() {
             designNext(top);
           }, null, 'button primary own-space-go'),
           button('再滑一次', refresh(() => {
+            if (entryImageRequest?.state === state) abortSpaceRead();
+            ownSpaceReferences.delete(state);
             state.referenceVotes.clear();
             state.referenceSeen.clear();
             state.referenceHistory = [];
@@ -5378,19 +5410,19 @@ function finishFocusedSketch(style, proposed) {
   if (draft.spaces.length) useSelectedSpace();
 }
 
-function applyBriefSpaces(proposed) {
-  if (draft.lastBrief !== draft.idea) {
-    const existing = draft.spaces.filter(space => space.name);
+function applyBriefSpaces(proposed, state = draft) {
+  if (state.lastBrief !== state.idea) {
+    const existing = state.spaces.filter(space => space.name);
     // A room that was only assumed gives way as soon as the user names one.
     const manual = existing.filter(space => !space.fromBrief && !(space.assumed && proposed.length));
-    draft.spaces = [...proposed.map(space => {
+    state.spaces = [...proposed.map(space => {
       const saved = existing.find(item => item.name === space.name);
       // A later sentence can add a size or a window; it never replaces one the room already has.
       const said = saved && Object.fromEntries(['w', 'd', 'h', 'window'].filter(field => !saved[field] && space[field]).map(field => [field, space[field]]));
       return {...(saved ?? space), ...said, deskByWindow:space.deskByWindow, fromBrief:true, assumed:false};
     }), ...manual.filter(space => !proposed.some(item => item.name === space.name))];
-    draft.lastBrief = draft.idea;
-    draft.activeSpace = 0;
+    state.lastBrief = state.idea;
+    state.activeSpace = 0;
   }
 }
 
@@ -5504,42 +5536,35 @@ function roomWindowSelect(label, value, change) {
       roomWindowTypes.map(type => el('option', {value:type, selected:value === type}, type || '尚未確認'))));
 }
 
-// D3. The room's conditions, edited where the 3D is (desktop: right drawer; phone: full-height sheet). The fields are a
-// working copy: 「套用」 writes them and redraws in place; style, furniture edits and quote ticks are untouched. A replaced
-// photo or plan is read at once, so opening takes a snapshot and 「取消」 puts every room back exactly as it was.
+// D3. The panel keeps room edits and files in memory until 「套用」, then redraws in place.
 const SPACE_KINDS = ['客廳', '臥室', '廚房', '餐廳', '衛浴', '書房', '儲藏室'];
 let closeOpenSpaceEditor = null;
-function snapshotSpaces(state) {
-  const copy = value => value instanceof Set ? new Set(value) : Array.isArray(value) ? [...value]
-    : value && typeof value === 'object' ? {...value} : value;
-  return {spaces:[...state.spaces], activeSpace:state.activeSpace, wholePlan:state.wholePlan, sceneMode:state.sceneMode,
-    room:state.room, zoomIndex:state.zoomIndex,
-    fields:state.spaces.map(space => Object.fromEntries(Object.entries(space).map(([key, value]) => [key, copy(value)]))),
-    media:new Set(state.spaces.flatMap(space => (space.photos ?? []).map(shot => shot.mediaId)))};
-}
-function restoreSpaces(state, snapshot) {
-  // Photos read while the panel was open are dropped from this device too.
-  for (const space of new Set([...state.spaces, ...snapshot.spaces])) for (const shot of space.photos ?? [])
-    if (shot.mediaId && !snapshot.media.has(shot.mediaId)) draftStore.discardMedia(shot.mediaId).catch(() => {});
-  snapshot.spaces.forEach((space, index) => {
-    for (const key of Object.keys(space)) if (!(key in snapshot.fields[index])) delete space[key];
-    Object.assign(space, snapshot.fields[index]);
-  });
-  Object.assign(state, {spaces:snapshot.spaces, activeSpace:snapshot.activeSpace, wholePlan:snapshot.wholePlan, sceneMode:snapshot.sceneMode});
-}
 function openSpaceEditor(onApplied) {
   const state = draft;
-  const snapshot = snapshotSpaces(state);
-  let applied = false;
+  const working = {...state, spaces:structuredClone(state.spaces)};
+  const uploads = new Map();
   const dialog = el('dialog', {class:'space-edit-panel', 'aria-labelledby':'space-edit-title'});
   const build = () => {
-    const selected = state.spaces[state.activeSpace];
-    const reader = spaceFileReader(state, {onApplied:() => { build(); dialog.querySelector('.space-edit-body h3')?.focus?.(); }});
+    const selected = working.spaces[working.activeSpace];
+    const reader = spaceFileReader(state, {onRead:(file, result) => {
+      writeFields();
+      if (result.photo) {
+        const id = newId();
+        result.mediaId = id;
+        uploads.set(id, {id, blob:file, mime:file.type, size:file.size, at:Date.now()});
+      }
+      applySpaceFile(working, file, result, {syncSelection:false});
+      build();
+      dialog.querySelector('.space-edit-body h3')?.focus();
+    }});
     const kinds = SPACE_KINDS.includes(selected.kind) ? SPACE_KINDS : [selected.name, ...SPACE_KINDS];
     const current = SPACE_KINDS.includes(selected.kind) ? selected.kind : selected.name;
     const kindSelect = el('select', {'aria-label':'房型'}, kinds.map(kind => el('option', {value:kind, selected:kind === current}, kind)));
-    const number = (field, label, usual) => el('input', {type:'number', inputmode:'decimal', step:'0.01', min:LIMITS[field][0], max:LIMITS[field][1],
-      'aria-label':label, value:selected[field] || usual, 'data-initial':String(selected[field] || usual), required:''});
+    const number = (field, label, usual) => {
+      const value = selected.manualDimensions?.has(field) ? selected[field] : selected[field] || usual;
+      return el('input', {type:'number', inputmode:'decimal', step:'0.01', min:LIMITS[field][0], max:LIMITS[field][1],
+        'aria-label':label, value, 'data-initial':String(value), required:''});
+    };
     const sizes = {w:number('w', '長（公尺）', selected.defaults[0]), d:number('d', '寬（公尺）', selected.defaults[1]), h:number('h', '天花板高度（公尺）', 2.8)};
     // A box still showing the usual sizes follows the room type, so what is shown is what 套用 draws.
     kindSelect.addEventListener('change', () => {
@@ -5556,15 +5581,7 @@ function openSpaceEditor(onApplied) {
     const reading = () => reader.feedback.dataset.uploadState === 'reading';
     reader.onReadingChange = () => { apply.disabled = reading(); apply.textContent = reading() ? '讀檔中…' : '套用'; };
     reader.onReadingChange();
-    const commit = event => {
-      event.preventDefault();
-      if (reading()) return;
-      const wrong = Object.entries(sizes).find(([, input]) => !input.validity.valid);
-      if (wrong) {
-        note.textContent = (wrong[0] === 'h' ? '天花板高度' : wrong[0] === 'w' ? '長' : '寬') + '要在 ' + LIMITS[wrong[0]].join('–') + ' 公尺之間';
-        wrong[1].focus();
-        return;
-      }
+    const writeFields = () => {
       if (kindSelect.value !== current) {
         const {kind, room, defaults} = namedSpace(kindSelect.value);
         rejectAppliedPhotoField(selected, 'room');
@@ -5581,9 +5598,22 @@ function openSpaceEditor(onApplied) {
         rejectAppliedPhotoField(selected, 'windowType');
         Object.assign(selected, {window:windowSelect.value, windowChosenByOwner:Boolean(windowSelect.value), suggestedWindow:undefined});
       }
-      applied = true;
+    };
+    const commit = event => {
+      event.preventDefault();
+      if (reading()) return;
+      const wrong = Object.entries(sizes).find(([, input]) => !input.validity.valid);
+      if (wrong) {
+        note.textContent = (wrong[0] === 'h' ? '天花板高度' : wrong[0] === 'w' ? '長' : '寬') + '要在 ' + LIMITS[wrong[0]].join('–') + ' 公尺之間';
+        wrong[1].focus();
+        return;
+      }
+      writeFields();
+      Object.assign(state, {spaces:working.spaces, activeSpace:working.activeSpace, wholePlan:working.wholePlan});
+      const referenced = new Set(working.spaces.flatMap(space => (space.photos ?? []).map(photo => photo.mediaId)));
+      const media = [...uploads.values()].filter(record => referenced.has(record.id));
       useSelectedSpace();
-      saveProjects();
+      saveProjects(media);
       dialog.close();
       onApplied();
     };
@@ -5610,13 +5640,7 @@ function openSpaceEditor(onApplied) {
   const close = () => {
     if (closeOpenSpaceEditor !== close) return;
     closeOpenSpaceEditor = null;
-    if (!applied) {
-      entryImageRequest?.controller.abort();
-      entryImageRequest = undefined;
-      restoreSpaces(state, snapshot);
-      if (draft === state) useSelectedSpace();
-      Object.assign(state, {room:snapshot.room, zoomIndex:snapshot.zoomIndex});   // setRoom resets the zoom on a room change
-    }
+    if (entryImageRequest?.state === state) abortSpaceRead();
     dialog.remove();
     screen.querySelector('.focus-edit-space, .more-btn')?.focus({preventScroll:true});
   };
@@ -5856,8 +5880,14 @@ new MutationObserver(() => {
     displayedPhotoUrls.delete(image);
   }
 }).observe(screen, {childList:true, subtree:true});
-function draftPhotoImage(shot) {
+function draftPhotoImage(shot, previewBlob) {
   const unavailable = () => el('small', {}, '請重新選取照片');
+  if (previewBlob) {
+    const url = URL.createObjectURL(previewBlob);
+    const image = el('img', {src:url, alt:'你的照片', onerror:()=>image.replaceWith(unavailable())});
+    displayedPhotoUrls.set(image, url);
+    return image;
+  }
   if (!shot?.mediaId) {
     return shot?.src?.startsWith('blob:') ? el('img', {src:shot.src, alt:'你的照片',
       onerror:event => event.target.replaceWith(unavailable())}) : unavailable();
@@ -7662,6 +7692,7 @@ function updateNavigation(page) {
   }
   document.querySelector('.site-header > .phase-compact')?.remove();
   if (work) rail.before(phaseNav(page, true));
+  document.querySelector('.site-account').replaceChildren(accountMenu());
 }
 
 let lastPage;
@@ -7680,11 +7711,11 @@ function rememberLastHome(id) {
 }
 function render(focus = true) {
   clearInterval(ticker);
+  closeOpenAccountMenu?.();
   closeOpenSpaceEditor?.();
-  if (entryImageRequest && (entryImageRequest.hash !== location.hash || entryImageRequest.room !== draft.spaces?.[draft.activeSpace])) {
-    entryImageRequest.controller.abort();
-    entryImageRequest = undefined;
-  }
+  const currentDraft = projects.get(projectId)?.draft;
+  if (entryImageRequest && (entryImageRequest.hash !== location.hash || entryImageRequest.state !== currentDraft
+      || entryImageRequest.room !== currentDraft?.spaces?.[currentDraft.activeSpace])) abortSpaceRead();
   scene?.dispose();
   scene = undefined;
   const [route, query] = location.hash.slice(1).split('?');

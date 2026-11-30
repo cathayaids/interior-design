@@ -303,21 +303,32 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
   }
   function clearPending(opId) { try { local.removeItem(pendingKey(opId)); } catch { /* it is deduplicated by its id */ } }
 
+  function waitsForPhoto(op) {
+    for (let parent = open.get(op.parent); parent; parent = open.get(parent.op.parent)) {
+      if (parent.media.length) return true;
+    }
+    return false;
+  }
+
   async function commitOwn(opId) {
     const entry = open.get(opId);
     if (!entry) return;
-    const { op } = entry;
+    const { op, media } = entry;
     // A change is committed after the change it was made on, never before.
     if (op.parent && open.has(op.parent)) {
       await commitOwn(op.parent);
       if (open.has(op.parent)) return;
     }
+    if (!entry.stored && !media.length) entry.stored = writePending(op);
     let result;
     try {
-      result = await backend.tx('readwrite', (tx) => commitOp(tx, op));
+      result = await backend.tx('readwrite', async tx => {
+        for (const record of media) await tx.put('media', record);
+        return commitOp(tx, op);
+      });
     } catch {
       // The transaction is not available. Without a pending record the full snapshot may still fit without its history.
-      if (!entry.stored) entry.stored = writePending(op);
+      if (!entry.stored && !media.length) entry.stored = writePending(op);
       entry.failed = true;
       onChange();
       return;
@@ -333,9 +344,10 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     readMedia(id) { return backend.tx('readonly', tx => tx.get('media', id)); },
     discardMedia(id) { return backend.tx('readwrite', tx => tx.delete('media', id)); },
     /** Accept a design change: pending record now, transaction next. Returns whether the pending record was written. */
-    submit(op) {
-      const stored = writePending(op);
-      open.set(op.opId, { op, stored, failed: false });
+    submit(op, {media = []} = {}) {
+      // IndexedDB commits the design and its new photos together. The localStorage fallback cannot carry Blobs.
+      const stored = !media.length && !waitsForPhoto(op) && writePending(op);
+      open.set(op.opId, { op, media, stored, failed: false });
       chain = chain.then(() => commitOwn(op.opId));
       return stored;
     },
