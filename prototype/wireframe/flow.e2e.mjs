@@ -469,8 +469,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.notDeepEqual(await canvas.screenshot(), dark);
     assert.notDeepEqual(await canvas.screenshot(), before);
     const header = main.locator('.focus-scene-header');
-    const headerControls = header.locator('.focus-view-nav, .focus-modes button');
-    const controlBounds = () => Promise.all([header, ...(Array.from({length:4}, (_, index) => headerControls.nth(index)))].map(node => node.boundingBox()));
+    // The view tabs keep their row; the leading control is 「修改空間」 in orbit and 「離開」 while walking.
+    const headerControls = header.locator('.focus-modes button');
+    const controlBounds = async () => (await Promise.all([header, ...(Array.from({length:3}, (_, index) => headerControls.nth(index)))].map(node => node.boundingBox())))
+      .map(box => ({y:box.y, height:box.height}));
     const orbitControls = await controlBounds();
     const roomHeading = header.getByRole('heading', {level:1});
     assert.ok((await roomHeading.boundingBox()).width > 44, '成果頁看得到目前的房名');
@@ -583,9 +585,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('儲藏室').click();
     await title('儲藏室・靜謐橡木');
     await main.getByRole('img', {name:/儲藏室平面配置/}).waitFor();
-    // The plan is a view of the 3D now; leaving it goes back to this room's conditions.
-    await link('‹ 空間條件').click();
-    await title('儲藏室有多大？');
+    // The plan is a view of the 3D; this room's conditions open on the same page (D3), not on #space.
+    await main.getByRole('button', {name:'修改空間'}).click();
+    await page.locator('.space-edit-panel h3').getByText('儲藏室').waitFor();
+    await page.locator('.space-edit-panel').getByRole('button', {name:'取消', exact:true}).click();
+    assert.equal(await route(), 'result');
     // Any room can simply be said, also one that is not on a list.
     await say('想設計一間瑜伽教室');
     await toSizes();
@@ -2881,8 +2885,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       return (await main.getByRole('img', {name:/^客廳平面配置・/}).getAttribute('alt')).split('・')[1];
     };
     const backToSizes = async () => {
-      // The way back is on the 3D page: no browser back button needed. Same home, same look.
-      await main.locator('a.focus-view-nav').click();
+      // The 3D page edits conditions in place (D3); this step checks the first-run size page itself, opened directly.
+      await page.evaluate(home => { location.hash = '#space?project=' + home; }, id);
       await title('客廳有多大？');
       assert.equal(await route(), 'space');
       assert.equal(projectOf(page), id, '回到同一個案子');
@@ -2931,6 +2935,108 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await lengthBox.fill('0.5');
     await button(mobile ? '先用常見尺寸' : '不知道，先用常見尺寸').click();
     assert.equal(await built(), '5600 × 4100 × 2600 mm');
+  });
+
+  await step('D：3D 頁上方有「平面」分頁與「修改空間」，同頁面板套用原地重畫、取消不變、報價面板沒有文字連結', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await say('客廳要安靜，白色和木頭');
+    const id = projectOf(page);
+    await toSizes();
+    await drawPlan();
+    await title(/^客廳・/, 12000);
+    const heading = await main.getByRole('heading', {level:1}).textContent();
+    const editButton = main.getByRole('button', {name:'修改空間'});
+    const panel = page.locator('.space-edit-panel');
+    // D5: both controls are on the first screen, no scrolling.
+    for (const control of [editButton, viewMode('平面')]) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.y >= 0 && box.y + box.height <= viewport.height && box.x >= 0 && box.x + box.width <= viewport.width, '首屏看得到控制項');
+    }
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    // D4: the quote panel holds only the quote and the checks.
+    await main.locator('.focus-result-info > summary').click();
+    const info = main.locator('.focus-info-panel');
+    await info.waitFor();
+    for (const text of ['查看平面配置', '修改空間條件', '查看平面']) assert.equal(await info.getByText(text).count(), 0, '報價面板不放 ' + text);
+    // One quote line is unticked, to be kept through the edits below.
+    await info.getByRole('button', {name:'看報價明細'}).click();
+    const sheet = page.locator('.result-quote-sheet');
+    const boxes = sheet.locator('input[type=checkbox]');
+    await boxes.first().uncheck();
+    const unticked = await boxes.evaluateAll(list => list.map(box => box.checked));
+    await sheet.getByRole('button', {name:'‹ 回 3D'}).click();
+    // D1: 平面 is a view tab; the plan is shown in the same viewer.
+    await viewMode('平面').click();
+    const plan = () => main.getByRole('img', {name:/^客廳平面配置・/});
+    await plan().waitFor();
+    assert.equal(await route(), 'result');
+    const builtBefore = (await plan().getAttribute('alt')).split('・')[1];
+    // D3 cancel: changes are thrown away, nothing is redrawn, the page stays.
+    await editButton.click();
+    await panel.waitFor();
+    const panelBox = await panel.boundingBox();
+    if (mobile) assert.ok(panelBox.height >= viewport.height - 1 && panelBox.width >= viewport.width - 1, '手機為全高底部面板');
+    else assert.ok(panelBox.x > viewport.width / 2 && panelBox.height >= viewport.height - 1, '桌機為右側抽屜');
+    await snap('d3-panel');
+    await panel.getByLabel('長（公尺）').fill('7');
+    await panel.getByLabel('房型').selectOption('書房');
+    await panel.getByRole('button', {name:'取消', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    assert.equal(await main.getByRole('heading', {level:1}).textContent(), heading, '取消不改房型');
+    assert.equal((await plan().getAttribute('alt')).split('・')[1], builtBefore, '取消不改尺寸');
+    // Esc is a cancel too.
+    await editButton.click();
+    await panel.getByLabel('長（公尺）').fill('8');
+    await page.keyboard.press('Escape');
+    await panel.waitFor({state:'detached'});
+    assert.equal((await plan().getAttribute('alt')).split('・')[1], builtBefore);
+    // A replaced floor plan is read inside the panel (no size typed yet, so its sizes are used); 取消 puts everything back.
+    const planImage = {name:'客廳平面圖.jpg', mimeType:'image/jpeg', buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))};
+    const readPlan = () => page.route('**/api/read-plan', route => route.fulfill({json:{rooms:[{name:'工作室',len:'3.9',wid:'3.1'}]}}), {times:1});
+    await readPlan();
+    await editButton.click();
+    await panel.getByLabel('換平面圖').setInputFiles(planImage);
+    await page.waitForFunction(() => document.querySelector('.space-edit-panel input[aria-label="長（公尺）"]')?.value === '3.9');
+    assert.equal(await route(), 'result', '讀平面圖時面板留在 3D 頁');
+    await panel.getByRole('button', {name:'取消', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    assert.equal((await plan().getAttribute('alt')).split('・')[1], builtBefore, '取消後不採用新平面圖');
+    await readPlan();
+    await editButton.click();
+    await panel.getByLabel('換平面圖').setInputFiles(planImage);
+    await page.waitForFunction(() => document.querySelector('.space-edit-panel input[aria-label="長（公尺）"]')?.value === '3.9');
+    await panel.getByRole('button', {name:'套用'}).click();
+    await panel.waitFor({state:'detached'});
+    await plan().waitFor();
+    assert.match((await plan().getAttribute('alt')).split('・')[1], /^3900 × 3100 /, '套用新平面圖的尺寸');
+    assert.equal(await route(), 'result');
+    // A wrong number is said in the panel and nothing is applied.
+    await editButton.click();
+    await panel.getByLabel('寬（公尺）').fill('99');
+    await panel.getByRole('button', {name:'套用'}).click();
+    await panel.getByText('寬要在 2–60 公尺之間').waitFor();
+    // D3 apply: the 3D is redrawn in place with the new size and window; style and quote ticks stay.
+    await panel.getByLabel('寬（公尺）').fill('4.2');
+    await panel.getByLabel('長（公尺）').fill('6.5');
+    await panel.getByLabel('窗型').selectOption('落地窗');
+    await panel.getByRole('button', {name:'套用'}).click();
+    await panel.waitFor({state:'detached'});
+    assert.equal(await route(), 'result', '套用後仍在 3D 頁，不到 #space');
+    assert.equal(projectOf(page), id);
+    await plan().waitFor();
+    assert.match((await plan().getAttribute('alt')).split('・')[1], /^6500 × 4200 /);
+    assert.equal(await main.getByRole('heading', {level:1}).textContent(), heading, '風格與房名不變');
+    await main.locator('.focus-result-info > summary').click();
+    await main.locator('.focus-info-panel').getByRole('button', {name:'看報價明細'}).click();
+    assert.deepEqual(await page.locator('.result-quote-sheet input[type=checkbox]').evaluateAll(list => list.map(box => box.checked)), unticked, '報價勾選保留');
+    await page.locator('.result-quote-sheet').getByRole('button', {name:'‹ 回 3D'}).click();
+    // Changing the room type renames an assumed room and keeps the look.
+    await editButton.click();
+    await panel.getByLabel('房型').selectOption('書房');
+    await panel.getByRole('button', {name:'套用'}).click();
+    await title(/^書房・靜謐橡木/, 12000);
+    assert.equal(await route(), 'result');
+    await snap('d3-applied');
   });
 
   await step('S3 驗收：常見尺寸、手填尺寸、單間平面圖直通 3D、整戶平面圖仍核對、免費不能拖、訂閱進方案', async () => {
