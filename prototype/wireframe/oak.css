@@ -150,11 +150,6 @@ input:focus,textarea:focus{background:#FFFFFF;border-color:var(--ink)}
 }
 .site-header a{text-decoration:none}
 .brand{display:grid;place-items:center;min-width:44px;min-height:44px;margin-left:-7px}
-.home-link{
-  display:inline-flex;align-items:center;min-height:44px;padding:0 10px;
-  font-size:14px;color:var(--muted);font-weight:400;
-}
-.home-link:hover{color:var(--ink)}
 .rail,.project-menu{display:none}
 
 /* Entry / Browse / Tool / Homes standalone pages hide top site-header because each renders its own header inside its frame */
@@ -1168,12 +1163,13 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
     border-radius:24px;background:#FFFFFF;flex-direction:column;justify-content:flex-start;
   }
   .workspace .site-header>.brand,
-  .workspace .site-header>.home-link,
   .workspace .site-header>.phase-compact,
   .workspace .site-header>.project-menu{display:none}
   .workspace .rail{
     display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;height:100%;
   }
+  .workspace .site-account {order:1}
+  .workspace .site-account .account-menu-list {inset-inline:auto auto;inset-inline-start:calc(100% + 8px);top:auto;bottom:0}
   .rail-spacer{flex:1}
   .rail-brand{
     width:58px;min-height:54px;padding:4px 0;display:flex;flex-direction:column;
@@ -1201,7 +1197,6 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
   .workspace .site-header{
     height:52px;padding:0 8px 0 16px;background:var(--paper);
   }
-  .workspace .site-header .home-link{display:none}
   .phase-compact{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;flex:1;min-width:0;max-width:400px}
   .phase-compact a{
     min-width:0;min-height:44px;padding:5px 1px;display:flex;flex-direction:column;
@@ -3421,6 +3416,7 @@ body[data-page="project"] .site-header{display:none}
 body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:column;max-width:none}
 .hub.hub-home{padding:16px clamp(16px,3vw,32px) 12px;gap:12px;min-height:100svh}
 .hub-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.hub-head .hub-brand{flex:none;margin:0}
 .hub-back{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:16px;background:var(--linen);color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
 .hub-head-title{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
 .hub-head-title h1{font-size:22px;font-weight:600;margin:0;overflow-wrap:anywhere}

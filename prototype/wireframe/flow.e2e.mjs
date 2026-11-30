@@ -1069,6 +1069,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await firstScreen('解鎖完整設計');
     assert.equal(new URL(await link('解鎖完整設計').evaluate(node => node.href)).hash.split('?')[0], '#unlock');
     assert.equal(new URL(await link('回我的空間').evaluate(node => node.href)).hash, '#homes');
+    assert.equal(await link('首頁').getAttribute('href'), '#entry');
+    await button('我的帳號選單').click();
+    await main.getByRole('menuitem', {name:'我的空間', exact:true}).waitFor();
+    await page.keyboard.press('Escape');
     assert.deepEqual(await main.locator('.hub-links > a').allTextContents(), ['家具與材質', '毛胚到完成', '整戶']);
     await main.locator('.hub-more summary').click();
     const targets = await main.locator('.hub-more-list a').evaluateAll(nodes => nodes.map(node => node.textContent + ' ' + new URL(node.href).hash.slice(1).split('?')[0]));
@@ -2571,7 +2575,37 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('喜歡這個空間嗎？');
     for (let i = 0; i < 9; i++) await button(i % 3 === 2 ? '略過' : '喜歡').click();
     await main.locator('.own-space-upload').waitFor();
+    const sample = await readFile(new URL('./imagery/iso-living.jpg', import.meta.url));
+    let releaseAbandoned;
+    const abandoned = new Promise(resolve => { releaseAbandoned = resolve; });
+    await page.route('**/api/read-plan', async route => {
+      await abandoned;
+      await route.fulfill({json:{photo:{room:'浴室', confidence:{room:'high'}, observations:[]}}}).catch(() => {});
+    }, {times:1});
+    const readingAbandoned = page.waitForRequest(request => request.url().endsWith('/api/read-plan'));
+    await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({
+      name:'已放棄.jpg', mimeType:'image/jpeg', buffer:sample,
+    });
+    await readingAbandoned;
+    await button('再滑一次').click();
+    releaseAbandoned();
+    for (let i = 0; i < 3; i++) await button('喜歡').click();
+    await button('就選這個風格').click();
+    await main.locator('.own-space-upload').waitFor();
+    assert.equal(await main.getByText('已放棄.jpg', {exact:true}).count(), 0);
     const look = (await main.locator('.swipe-result-card h1').textContent()).trim();
+    await page.route('**/api/read-plan', route => route.fulfill({json:{rooms:[
+      {name:'餐廳', len:'6', wid:'4'}, {name:'書房', len:'3', wid:'2.8'},
+    ]}}), {times:1});
+    await main.getByLabel('上傳平面圖', {exact:true}).setInputFiles({
+      name:'先選的平面.pdf', mimeType:'application/pdf', buffer:Buffer.from('example-pdf'),
+    });
+    await main.getByText('已讀取平面圖：先選的平面.pdf', {exact:true}).waitFor();
+    const staged = await page.evaluate(async id => {
+      await window.draftStore.idle();
+      return (await window.draftStore.read(id))?.draft.spaces.map(room => room.name);
+    }, projectOf(page));
+    assert.ok(!staged?.includes('餐廳'), '按確認前不上傳到草稿');
     let answer;
     const answered = new Promise(resolve => { answer = resolve; });
     await page.route('**/api/read-plan', async route => {
@@ -2580,7 +2614,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await route.fulfill({json:{photo:{room:'臥室', confidence:{room:'high', windowType:'high'}, observations:['圖中可見一張雙人床'], windowType:'半窗'}}});
     }, {times:1});
     await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({name:'房間.jpg', mimeType:'image/jpeg',
-      buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))});
+      buffer:sample});
     const waiting = button('讀檔案中…');
     await waiting.waitFor();
     assert.equal(await waiting.isDisabled(), true, '判讀中主按鈕等待');
@@ -2591,13 +2625,25 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       room:'廚房', confidence:{room:'high', windowType:'high'}, observations:[], windowType:'落地窗',
     }}}), {times:1});
     await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({name:'新空間.jpg', mimeType:'image/jpeg',
-      buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))});
+      buffer:sample});
     await main.getByText('已讀取照片：廚房・落地窗', {exact:true}).waitFor();
     await main.getByText('新空間.jpg', {exact:true}).waitFor();
     await button('幫我設計成我的空間').click();
     await title('正在把' + look + '套進你的空間');
     await title('廚房・' + look, 15000);
     assert.equal(await route(), 'result');
+    assert.equal(await main.locator('.focus-rooms').count(), 0, '上一張整戶圖的房間不會混進照片設計');
+    const savedPhoto = await page.evaluate(async id => {
+      const store = window.draftStore;
+      await store.idle();
+      const {draft} = await store.read(id);
+      const [shot] = draft.spaces[0].photos;
+      return {name:shot.name, count:draft.spaces[0].photos.length};
+    }, projectOf(page));
+    assert.deepEqual(savedPhoto, {name:'新空間.jpg', count:1});
+    await button('你的照片').click();
+    await page.waitForFunction(() => document.querySelector('.original-photo img')?.naturalWidth > 0);
+    await page.locator('.original-photo').getByRole('button', {name:'關閉', exact:true}).click();
     await page.unrouteAll({behavior:'ignoreErrors'});
   });
 
@@ -3077,8 +3123,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const readPlan = () => page.route('**/api/read-plan', route => route.fulfill({json:{rooms:[{name:'工作室',len:'3.9',wid:'3.1'}]}}), {times:1});
     await readPlan();
     await editButton.click();
+    await panel.getByLabel('天花板高度（公尺）').fill('3.47');
+    await panel.getByLabel('窗型').selectOption('落地窗');
     await panel.getByLabel('換平面圖').setInputFiles(planImage);
     await page.waitForFunction(() => document.querySelector('.space-edit-panel input[aria-label="長（公尺）"]')?.value === '3.9');
+    assert.equal(await panel.getByLabel('天花板高度（公尺）').inputValue(), '3.47', '讀圖保留尚未套用的高度');
+    assert.equal(await panel.getByLabel('窗型').inputValue(), '落地窗', '讀圖保留尚未套用的窗型');
     assert.equal(await route(), 'result', '讀平面圖時面板留在 3D 頁');
     await panel.getByRole('button', {name:'取消', exact:true}).click();
     await panel.waitFor({state:'detached'});
@@ -3126,7 +3176,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title(/^書房・靜謐橡木/, 12000);
     assert.equal(await route(), 'result');
     await snap('d3-applied');
-    // 取消 after a photo was read in the panel: the room is as it was, and the photo is gone from this device too.
+    // 取消 after a photo was read in the panel: the room is as it was, and the photo was never saved.
     const mediaKeys = () => page.evaluate(() => new Promise((resolve, reject) => {
       const open = indexedDB.open('interior-design.drafts');
       open.onerror = () => reject(open.error);
@@ -3152,7 +3202,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await panel.getByLabel('換照片', {exact:true}).setInputFiles(photo);
     await page.waitForFunction(() => [...document.querySelectorAll('.space-edit-panel button')].some(node => node.textContent === '套用' && !node.disabled));
     await page.evaluate(() => window.draftStore.idle());
-    assert.ok((await mediaKeys()).length > mediaBefore.length, '讀照片時照片存進這台裝置');
+    assert.deepEqual(await mediaKeys(), mediaBefore, '套用前原圖不寫入儲存');
     await panel.getByRole('button', {name:'取消', exact:true}).click();
     await panel.waitFor({state:'detached'});
     assert.equal(await main.getByRole('heading', {level:1}).textContent(), appliedHeading, '讀過照片再取消，房型不變');
@@ -3172,6 +3222,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal((await roomPlan().getAttribute('alt')).split('・')[1], appliedPlan);
     await mediaBack(mediaBefore, '讀到一半取消，也不留照片');
     await page.unrouteAll({behavior:'ignoreErrors'});
+    await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{room:'書房',
+      confidence:{room:'high',windowType:'high'}, observations:[], windowType:'半窗'}}}), {times:1});
+    await editButton.click();
+    await panel.getByLabel('換照片', {exact:true}).setInputFiles(photo);
+    await panel.getByRole('button', {name:'套用', exact:true}).waitFor();
+    const otherTab = await context.newPage();
+    await otherTab.goto(base);
+    await otherTab.evaluate(() => window.draftStore.idle());
+    await otherTab.close();
+    assert.deepEqual(await mediaKeys(), mediaBefore, '另一個分頁開啟時仍無未套用照片');
+    await panel.getByRole('button', {name:'套用', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    await page.evaluate(() => window.draftStore.idle());
+    assert.equal((await mediaKeys()).length, mediaBefore.length + 1, '套用後才寫入原圖');
+    // In photo layout, the original is available from the result.
+    await button('你的照片').click();
+    await page.waitForFunction(() => document.querySelector('.original-photo img')?.naturalWidth > 0);
+    await page.locator('.original-photo').getByRole('button', {name:'關閉', exact:true}).click();
     // While walking, 「修改空間」 is in the same place and opens the same panel; 取消 stays in the walk.
     await viewMode('走進去').click();
     await editButton.click();
