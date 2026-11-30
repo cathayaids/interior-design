@@ -59,12 +59,18 @@ try {
       await button('送出').click();
       // WP2: the sentence opens the conditions page when a size is missing, or goes straight to the 3D.
       await page.waitForFunction(() => /^#(space|generating|result)\?/.test(location.hash));
+      // #80: the sentence goes straight to the 3D; given sizes are typed on the conditions page afterwards.
+      if (dimensions && !page.url().includes('#space?')) {
+        await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
+        await page.goto(address('space'));
+        await main.getByLabel('長（公尺）').waitFor();
+      }
       if (page.url().includes('#space?')) {
         if (dimensions) {
           await main.getByLabel('長（公尺）').fill(dimensions[0]);
           await main.getByLabel('寬（公尺）').fill(dimensions[1]);
         }
-        await button('畫出我的 3D').click();
+        await button('幫我設計成我的空間').click();
       }
       await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
       await link('解鎖完整設計').click();

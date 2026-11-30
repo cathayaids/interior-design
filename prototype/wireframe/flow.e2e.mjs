@@ -91,6 +91,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const title = (name, timeout = 5000) => main.getByRole('heading', {level:1, name, exact:typeof name === 'string'}).waitFor({timeout});
   const link = name => main.getByRole('link', {name, exact:typeof name === 'string'});
   const button = name => main.getByRole('button', {name, exact:typeof name === 'string'});
+  // #78: 我的空間, 收藏, 逛範例 and 說明 are in the account menu at the top right of every page.
+  const accountGo = async name => {
+    await main.locator('.account-menu-btn:visible').first().click();
+    await main.getByRole('menuitem', {name, exact:true}).click();
+  };
   const sendEdit = () => main.locator('.edit-form').getByRole('button', {name:'送出', exact:true}).click();
   const viewMode = name => main.getByRole('group', {name:'房間檢視'}).getByRole('button', {name, exact:true});
   const route = async () => new URL(page.url()).hash.slice(1).split('?')[0];
@@ -115,11 +120,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   // To the conditions page of the same project, then from it straight to the 3D (B6 → B7); a plan with several rooms
   // still opens its check page (B5′) first.
   const toSizes = async () => {
-    if (await route() !== 'space') await page.goto(base + '#space?project=' + projectOf(page));
+    // Same address (a ?delay= stays), only another page of the same project.
+    if (await route() !== 'space') await page.goto(new URL('#space?project=' + projectOf(page), page.url()).href);
     await title(/有多大？$/);
   };
   const drawPlan = async () => {
-    await button('畫出我的 3D').click();
+    await button('幫我設計成我的空間').click();
     await page.waitForFunction(() => /^#(result|layout-preview)\?/.test(location.hash), null, {timeout:15000});
   };
   // To the plans (C1): from B5′ its subscription card, from the 3D 「解鎖完整設計」 → 「看方案」.
@@ -261,14 +267,20 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('01 入口', async () => {
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
-    await main.getByRole('navigation', {name:'首頁導覽'}).getByRole('link', {name:'我的家'}).waitFor();
+    await main.getByRole('navigation', {name:'首頁導覽'}).getByRole('button', {name:'我的帳號選單'}).waitFor();
+    assert.equal(await main.getByText('我的家', {exact:true}).count(), 0, '#78 不再有「我的家」按鈕');
+    assert.equal(await main.locator('.hero-header a[aria-label="首頁"]').getAttribute('href'), '#entry', '#78 logo 回首頁');
+    await button('我的帳號選單').click();
+    assert.deepEqual(await main.getByRole('menuitem').allTextContents(), ['我的空間', '收藏', '逛範例', '說明']);
+    await page.keyboard.press('Escape');
+    assert.ok(await main.locator('.account-menu-list').first().isHidden(), '#78 Esc 關閉帳號選單');
     // B1: one field with voice and send on its centre line, and one link for people with no idea yet. Nothing else.
     await prompt().waitFor();
     assert.equal(await main.getByRole('textbox').count(), 1, '入口只有一個輸入框');
     assert.equal(await main.locator('select, input[type=file], [role=radio], [role=tab], [role=listbox]').count(), 0, '入口沒有房間類別選單，也沒有上傳');
     assert.equal(await main.locator('.impression-option, .entry-style').count(), 0, '入口沒有風格圖卡');
     assert.deepEqual(await main.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent.trim())),
-      ['用語音輸入', '送出', mobile ? '還沒想法？先看幾張圖' : '還沒想法？先看幾張圖找感覺']);
+      ['我的帳號選單', '用語音輸入', '送出', mobile ? '還沒想法？先看幾張圖' : '還沒想法？先看幾張圖找感覺']);
     const centres = await Promise.all([prompt(), button('用語音輸入'), button('送出')].map(async control => {
       const box = await control.boundingBox();
       return box.y + box.height / 2;
@@ -287,8 +299,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('01b 看設計範例', async () => {
-    await link('我的家').click();
-    await main.locator('a.dash-nav-item', {hasText:'逛範例'}).click();
+    await accountGo('逛範例');
     await title(/先逛幾個家/);
     await snap('page-browse');
     assert.deepEqual(await main.locator('.browse-card strong').allTextContents(), ['靜謐橡木', '霧灰', '暖光木質', '床頭木牆', '整面書牆']);
@@ -298,27 +309,27 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await main.getByText('範例的家 · 示意').waitFor();
       await page.goto(base + '#browse');
     }
-    await link('‹ 回首頁').click();
+    await main.locator('.browse-top a[aria-label="回首頁"]').click();
     await page.locator('#entry-title').waitFor();
   });
 
-  await step('01c 我的家：我的空間與收藏', async () => {
-    await link('我的家').click();
-    await title('我的家');
+  await step('01c 我的空間：空間與收藏', async () => {
+    await accountGo('我的空間');
+    await title('我的空間');
     await snap('page-homes');
     // WP4: a first visit lists none of the built-in examples as the user's own; they are under 逛範例.
     assert.equal(await main.locator('.recent-homes .home-project').count(), 0);
     await main.getByRole('heading', {name:'還沒有自己的空間', exact:true}).waitFor();
     assert.deepEqual(await main.locator('a.dash-nav-item').allTextContents(), ['我的空間', '收藏', '逛範例', '說明']);
-    assert.deepEqual(await main.getByRole('navigation', {name:'我的家分頁'}).getByRole('link').allTextContents(), ['我的空間0', '收藏0']);
+    assert.deepEqual(await main.getByRole('navigation', {name:'我的空間分頁'}).getByRole('link').allTextContents(), ['空間0', '收藏0']);
     for (const gone of ['從哪裡開始', '同一個家，三種看法', '你家用到的家具', '說明與客服']) assert.equal(await main.getByText(gone, {exact:true}).count(), 0, gone + '已拿掉');
     assert.deepEqual(await main.locator('.primary, .dash-new-btn').allTextContents(), ['＋ 建立新空間'], '一個主要動作');
     assert.equal(await page.locator('main > .storage-notice.draft-import').count(), 0, '匯入草稿檔收在「⋯」選單，不浮在版面外');
     await main.locator('.dash-topbar .dash-more summary').click();
     await button('匯入草稿檔').waitFor();
     await main.locator('.dash-topbar .dash-more summary').click();
-    if (mobile) assert.deepEqual(await main.locator('a.dash-nav-item').evaluateAll(nodes => nodes.filter(node => node.offsetParent).map(node => node.textContent)), ['逛範例', '說明'], '手機導覽列只留逛範例、說明；分頁只在頁內出現一次');
-    await main.getByRole('navigation', {name:'我的家分頁'}).getByRole('link', {name:/^收藏/}).click();
+    if (mobile) assert.deepEqual(await main.locator('a.dash-nav-item').evaluateAll(nodes => nodes.filter(node => node.offsetParent).map(node => node.textContent)), [], '手機導覽列只留品牌，其餘在帳號選單、說明；分頁只在頁內出現一次');
+    await main.getByRole('navigation', {name:'我的空間分頁'}).getByRole('link', {name:/^收藏/}).click();
     await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
     assert.equal(await main.locator('.dash-new-btn').count(), 0, '收藏頁不放建立新空間');
     await main.locator('.dash-topbar .dash-more summary').click();
@@ -334,33 +345,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.locator('#entry-title').waitFor();
   });
 
-  if (mobile) await step('舊風格圖網址在橫直視窗都直接開同案空間條件，主按鈕可點', async () => {
+  if (mobile) await step('#80 沒給尺寸的一句話直接進 3D，舊風格圖與空間條件網址仍開同案', async () => {
     await say('我想要霧灰的客廳');
-    assert.equal(await route(), 'space', '沒給尺寸時一句話直接到空間條件');
+    assert.notEqual(await route(), 'space', '#80 沒給尺寸也不停在空間條件頁');
     const projectId = projectOf(page);
     assert.ok(projectId);
-    // The first picture (B3) is no longer a step: its old address opens the same project's conditions page.
-    const impressionUrl = base + '#impression?project=' + projectId;
-    try {
-      for (const [width, height] of [[667,375], [740,360], [844,390], [320,568], [390,844]]) {
-        await page.setViewportSize({width, height});
-        await page.goto(impressionUrl);
-        await title('客廳有多大？');
-        assert.equal(await route(), 'space');
-        assert.equal(projectOf(page), projectId);
-        const next = button('畫出我的 3D');
-        await next.scrollIntoViewIfNeeded();
-        const box = await next.boundingBox();
-        assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, width + '×' + height + ' 主按鈕要在畫面內');
-        const x = box.x + box.width / 2, y = box.y + box.height / 2;
-        assert.ok(await next.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [x, y]),
-          width + '×' + height + ' 主按鈕中心應可點');
-      }
-    } finally {
-      await page.setViewportSize(viewport);
-      await page.goto(base);
-      await page.locator('#entry-title').waitFor();
-    }
+    await title('客廳・霧灰', 15000);
+    // The first picture (B3) is no longer a step: its old address opens the same project's 3D.
+    await page.goto(base + '#impression?project=' + projectId);
+    await page.waitForFunction(() => /^#result\?/.test(location.hash));
+    assert.equal(projectOf(page), projectId);
+    // The conditions page is not a step any more, but its address still opens.
+    await page.goto(base + '#space?project=' + projectId);
+    await title('客廳有多大？');
+    assert.equal(projectOf(page), projectId);
+    await page.goto(base);
+    await page.locator('#entry-title').waitFor();
   });
 
   await step('新版從想像、單間尺寸到全螢幕 3D', async () => {
@@ -371,11 +371,33 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // straight away; there is no first-picture step (B2／B3) any more.
     const brief = '我想把辦公室弄得安靜一點，長4.6公尺、寬3.8公尺，半窗，桌子靠窗，另外也想做儲藏室，保留自然光';
     await prompt().fill(brief);
+    await page.emulateMedia({reducedMotion:'no-preference'});
     await send();
+    // #80: sizes for 辦公室 and none for 儲藏室 no longer stop at a conditions page; the 3D is built straight away.
+    await title('正在把靜謐橡木套進你的空間');
+    assert.equal(await route(), 'generating');
+    const generating = main.locator('.focus-generating');
+    // Only what is really done: no rules check and no market prices, and no extra button while it waits.
+    assert.deepEqual(await generating.locator('.focus-progress-steps li').allTextContents(),
+      ['照你的尺寸蓋出房間', '放進真實尺寸的家具', '套上你選的風格材質', '用尺寸估初步報價']);
+    assert.doesNotMatch(await generating.innerText(), /法規|行情|LINE/);
+    assert.equal(await generating.locator('button:not(.account-menu-btn)').count(), 0);
+    const progress = generating.getByRole('progressbar', {name:'準備進度'});
+    const firstProgress = await progress.evaluate(node => node.value);
+    const firstSeconds = Number((await generating.locator('.progress-eta').textContent()).match(/\d+/)[0]);
+    await page.waitForFunction(({firstProgress, firstSeconds}) => {
+      const progressValue = document.querySelector('.focus-generating progress')?.value;
+      const seconds = document.querySelector('.focus-generating .progress-eta')?.textContent.match(/\d+/)?.[0];
+      return progressValue > firstProgress && seconds && Number(seconds) < firstSeconds;
+    }, {firstProgress, firstSeconds});
+    assert.equal((await generating.innerText()).match(/示範資料|範例|示意/g)?.length, 1);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await title('辦公室・靜謐橡木', 12000);
+    // The conditions are still there to change (moving into the 3D page's 修改空間 panel, #81).
+    await toSizes();
     await title('辦公室有多大？');
-    assert.equal(await route(), 'space');
-    assert.deepEqual(await main.locator('.focused-phases li').allTextContents(), ['選風格', '空間條件', '看 3D']);
-    assert.equal(await main.locator('.focused-phases [aria-current=step]').textContent(), '空間條件');
+    assert.deepEqual(await main.locator('.focused-phases li').allTextContents(), ['選風格', '你的空間', '完成設計']);
+    assert.equal(await main.locator('.focused-phases [aria-current=step]').textContent(), '你的空間');
     assert.equal(await main.locator('.plan-stage').count(), 0);
     await main.getByText('你選的感覺・靜謐橡木', {exact:true}).waitFor();
     const sources = main.getByRole('group', {name:'資料來源'});
@@ -405,24 +427,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await spaces.getByRole('button', {name:'辦公室'}).click();
     await title('辦公室有多大？');
     await ceiling.fill('2.65');
-    await page.emulateMedia({reducedMotion:'no-preference'});
-    await button('畫出我的 3D').click();
-    await title('正在把空間蓋出來');
-    const generating = main.locator('.focus-generating');
-    // Only what is really done: no rules check and no market prices, and no extra button while it waits.
-    assert.deepEqual(await generating.locator('.focus-progress-steps li').allTextContents(),
-      ['照你的尺寸蓋出房間', '放進真實尺寸的家具', '套上你選的風格材質', '用尺寸估初步報價']);
-    assert.doesNotMatch(await generating.innerText(), /法規|行情|LINE/);
-    assert.equal(await generating.getByRole('button').count(), 0);
-    const progress = generating.getByRole('progressbar', {name:'準備進度'});
-    const firstProgress = await progress.evaluate(node => node.value);
-    const firstSeconds = Number((await generating.locator('.progress-eta').textContent()).match(/\d+/)[0]);
-    await page.waitForFunction(({firstProgress, firstSeconds}) => {
-      const progressValue = document.querySelector('.focus-generating progress')?.value;
-      const seconds = document.querySelector('.focus-generating .progress-eta')?.textContent.match(/\d+/)?.[0];
-      return progressValue > firstProgress && seconds && Number(seconds) < firstSeconds;
-    }, {firstProgress, firstSeconds});
-    assert.equal((await generating.innerText()).match(/示範資料|範例|示意/g)?.length, 1);
+    await drawPlan();
     await page.emulateMedia({reducedMotion:'reduce'});
     await title('辦公室・靜謐橡木', 12000);
     const canvas = main.locator('.focus-scene-stage[data-ready] canvas');
@@ -912,7 +917,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.swipe-leaning').textContent(), '目前偏好：靜謐橡木');
     await button('就選這個風格').click();
     await title('靜謐橡木');
-    await button('畫出我的 3D').click();
+    await button('幫我設計成我的空間').click();
     await title('你家的空間');
     await main.getByText('米白橡木，客廳要很安靜').waitFor();
   });
@@ -2147,6 +2152,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('WP2：照片讀取中只有明確按「先用常見尺寸」才略過', async () => {
     await say('想把家弄得安靜一點');
+    await toSizes();
     await title('客廳有多大？');
     // An answer that never comes: the page waits, and only the explicit choice goes on, with the usual sizes.
     await page.route('**/api/read-plan', () => {}, {times:1});
@@ -2194,10 +2200,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const waiting = button('讀照片中…');
     await waiting.waitFor();
     assert.equal(await waiting.isDisabled(), true);
-    assert.equal(await button('畫出我的 3D').count(), 0);
+    assert.equal(await button('幫我設計成我的空間').count(), 0);
     answer();
     await main.getByText('你拍的照片', {exact:true}).waitFor();
-    assert.equal(await button('畫出我的 3D').isDisabled(), false);
+    assert.equal(await button('幫我設計成我的空間').isDisabled(), false);
     await title('客廳有多大？');
     await main.getByText('圖中可見一面落地窗', {exact:true}).waitFor();
     assert.equal(await main.locator('.space-source[data-selected="true"] strong').textContent(), '拍照');
@@ -2440,7 +2446,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.idea-mic, .say-box, textarea, input, .guess-tags, .look-shares').count(), 0, '選風格頁沒有語音、輸入框或標籤');
     assert.equal(await button('用語音輸入').count(), 0);
     assert.doesNotMatch(await main.innerText(), /第 \d 輪|%|我們猜你喜歡|還想補充/);
-    assert.deepEqual(await main.locator('.focused-phases li').allTextContents(), ['選風格', '空間條件', '看 3D']);
+    assert.deepEqual(await main.locator('.focused-phases li').allTextContents(), ['選風格', '你的空間', '完成設計']);
     // The first card teaches the gesture; the look can be chosen after three cards.
     await main.locator('.swipe-teach').getByText('右滑喜歡 ›').waitFor();
     const choose = button('就選這個風格');
@@ -2513,10 +2519,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(saved.draft.referenceVotes.$map, [['s0', 2], ['s1', -1], ['s2', 2]]);
     await snap('s2-swipe');
     await choose.click();
-    // The result card: the look, its picture, three features, 「畫出我的 3D」 and 「再滑一次」.
+    // The result card: the look, its picture, three features, the upload block, 「幫我設計成我的空間」 and 「再滑一次」.
     await title('靜謐橡木');
     assert.equal(await main.locator('.swipe-features li').count(), 3);
-    assert.deepEqual(await main.locator('.button.primary').allTextContents(), ['畫出我的 3D'], '結果卡只有一個主要動作');
+    assert.deepEqual(await main.locator('.button.primary').allTextContents(), ['幫我設計成我的空間'], '結果卡只有一個主要動作');
     await button('再滑一次').click();
     await count(1);
     assert.equal(await choose.isDisabled(), true);
@@ -2525,16 +2531,48 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     for (const dir of ['略過', '喜歡', '略過', '喜歡', '略過', '略過', '喜歡', '略過', '略過']) await button(dir).click();
     await title('霧灰');
     await main.getByText('你的風格', {exact:true}).waitFor();
-    await button('畫出我的 3D').click();
-    // No sizes yet: the one conditions page, with the usual sizes filled in and the look carried.
-    await title('客廳有多大？');
-    assert.equal(await route(), 'space');
-    await main.getByText('你選的感覺・霧灰', {exact:true}).waitFor();
-    assert.equal(await main.getByLabel('房型').inputValue(), '客廳');
-    assert.equal(await main.getByLabel('長（公尺）').inputValue(), '5.6');
-    assert.equal(await main.getByLabel('寬（公尺）').inputValue(), '4.7');
-    await drawPlan();
+    // #79: the card offers the user's own room photo or plan, and says it can go on without one.
+    const upload = main.getByRole('region', {name:'把這個風格放進你的空間'});
+    await upload.getByLabel('上傳空間照片', {exact:true}).waitFor({state:'attached'});
+    await upload.getByLabel('上傳平面圖', {exact:true}).waitFor({state:'attached'});
+    await upload.getByText(/沒有也沒關係，先用範例空間/).waitFor();
+    assert.doesNotMatch(await main.innerText(), /畫出我的 3D|畫 3D|出 3D/, '#79 結果卡不說「畫 3D」');
+    await button('幫我設計成我的空間').click();
+    // #80: no sizes and no file: no conditions page, the living room with usual sizes in the chosen look.
+    await title('正在把霧灰套進你的空間');
     await title('客廳・霧灰', 12000);
+    assert.equal(await route(), 'result');
+  });
+
+  await step('#79 結果卡上傳空間照片：判讀中等待，送出後照片的房型套上選好的風格', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.goto(base);
+    await page.locator('#entry-title').waitFor();
+    await button(/^還沒想法？先看幾張圖/).click();
+    await title('喜歡這個空間嗎？');
+    for (let i = 0; i < 9; i++) await button(i % 3 === 2 ? '略過' : '喜歡').click();
+    await main.locator('.own-space-upload').waitFor();
+    const look = (await main.locator('.swipe-result-card h1').textContent()).trim();
+    let answer;
+    const answered = new Promise(resolve => { answer = resolve; });
+    await page.route('**/api/read-plan', async route => {
+      assert.equal(route.request().postDataJSON().allowPhoto, true);
+      await answered;
+      await route.fulfill({json:{photo:{room:'臥室', confidence:{room:'high', windowType:'high'}, observations:['圖中可見一張雙人床'], windowType:'半窗'}}});
+    }, {times:1});
+    await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({name:'房間.jpg', mimeType:'image/jpeg',
+      buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))});
+    const waiting = button('讀照片中…');
+    await waiting.waitFor();
+    assert.equal(await waiting.isDisabled(), true, '判讀中主按鈕等待');
+    answer();
+    await main.getByText(/已讀取照片：臥室・半窗/).waitFor();
+    assert.equal(await main.locator('.own-space-option[data-selected="true"] strong').textContent(), '上傳空間照片');
+    await button('幫我設計成我的空間').click();
+    await title('正在把' + look + '套進你的空間');
+    await title('臥室・' + look, 15000);
+    assert.equal(await route(), 'result');
+    await page.unrouteAll({behavior:'ignoreErrors'});
   });
 
   await step('D1 換款連動：成品、編輯、報價、重開都是同一件試用商品', async () => {
@@ -2906,7 +2944,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // A wrong number: the row says what is allowed, and the 3D is not built until it is fixed.
     await widthBox.fill('99');
     assert.deepEqual(await notes(), ['寬要在 2–60 公尺之間，改好才能畫', '不知道就先這樣']);
-    await button('畫出我的 3D').click();
+    await button('幫我設計成我的空間').click();
     await page.waitForTimeout(200);
     assert.equal(await route(), 'space', '輸錯時不往下走');
     await heightBox.fill('1');
@@ -3048,13 +3086,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const homes = async () => {
       await tab.goto(base + '#homes');
       await tab.reload();
-      await home.getByRole('heading', {level:1, name:'我的家'}).waitFor();
+      await home.getByRole('heading', {level:1, name:'我的空間'}).waitFor();
       await settled(tab);
     };
     await tab.goto(base);
     await home.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('這台裝置上的客廳');
     await home.getByRole('button', {name:'送出', exact:true}).click();
-    await home.getByRole('heading', {level:1, name:/有多大？$/}).waitFor({timeout:12000});
+    await home.getByRole('heading', {level:1, name:/有多大？$|套進你的空間$|・/}).waitFor({timeout:12000});
     const id = projectOf(tab), homeAddress = tab.url();
     await homes();
     assert.equal(await note.textContent(), '還沒登入：你做的家存在這台裝置 7 天。還剩 7 天。');
@@ -3080,7 +3118,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await tab.goto(base + '#homes');
     await tab.reload();
     await tab.goto(homeAddress);
-    await home.getByRole('heading', {level:1, name:/有多大？$/}).waitFor({timeout:12000});
+    await home.getByRole('heading', {level:1, name:/有多大？$|套進你的空間$|・/}).waitFor({timeout:12000});
     assert.equal((await stored(tab, id)).claimed, true, '登入後這個家被認領');
     await rawStore(tab, {put:{...await stored(tab, id), activeAt:Date.now() - 8 * DAY}});
     await homes();
@@ -3093,7 +3131,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await idle.goto(base);
     await idleMain.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('閒置分頁開著的書房');
     await idleMain.getByRole('button', {name:'送出', exact:true}).click();
-    await idleMain.getByRole('heading', {level:1, name:/有多大？$/}).waitFor({timeout:12000});
+    await idleMain.getByRole('heading', {level:1, name:/有多大？$|套進你的空間$|・/}).waitFor({timeout:12000});
     const idleId = projectOf(idle);
     assert.equal((await stored(idle, idleId)).claimed, true, '登入之後在這台裝置新建的家也算已登入');
     // The same two tabs without a sign-in: a second device.
@@ -3102,14 +3140,16 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await first.goto(base);
     await firstMain.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('閒置分頁開著的書房');
     await firstMain.getByRole('button', {name:'送出', exact:true}).click();
-    await firstMain.getByRole('heading', {level:1, name:/有多大？$/}).waitFor({timeout:12000});
+    await firstMain.getByRole('heading', {level:1, name:/有多大？$|套進你的空間$|・/}).waitFor({timeout:12000});
     const stale = projectOf(first);
+    // #80: the sentence goes straight to the 3D; this tab is left idle on the conditions page.
+    await first.goto(base + '#space?project=' + stale);
     await firstMain.getByLabel('長（公尺）').waitFor();
     await rawStore(first, {put:{...await stored(first, stale), activeAt:Date.now() - 7 * DAY - 1000}});
     const listed = async () => {
       await second.goto(base + '#homes');
       await second.reload();
-      await secondMain.getByRole('heading', {level:1, name:'我的家'}).waitFor();
+      await secondMain.getByRole('heading', {level:1, name:'我的空間'}).waitFor();
       await settled(second);
       return secondMain.locator('.recent-homes a[href*="project=' + stale + '"]').count();
     };
@@ -3119,7 +3159,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await listed(), 0, '閒置分頁重畫不會讓過期的家回來');
     // A real change in the tab that still shows it: what the user typed is stored and can be found.
     await firstMain.getByLabel('長（公尺）').fill('5.73');
-    await firstMain.getByRole('button', {name:'畫出我的 3D'}).click();
+    await firstMain.getByRole('button', {name:'幫我設計成我的空間'}).click();
     await firstMain.getByRole('heading', {level:1, name:/^書房・/}).waitFor({timeout:12000});
     await settled(first);
     assert.ok((await storedAll(second)).some(record => record.draft?.spaces?.some(space => Number(space.w) === 5.73)), '過期後的新尺寸有存下來，可以取回');
@@ -3331,8 +3371,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await spec('範例成品');
     // The homes dashboard. On desktop its sidebar is ink: the section heading is light, not ink on ink.
     await page.goto(base + '#homes');
-    await title('我的家');
-    await spec('我的家');
+    await title('我的空間');
+    await spec('我的空間');
     if (!mobile) assert.equal(await page.locator('a.dash-nav-item:not([aria-current])').first().evaluate(node => getComputedStyle(node).color), 'rgba(255, 255, 255, 0.8)', '墨色側欄上的項目是淺色');
   });
 
@@ -3488,7 +3528,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('alert').getByText('找不到這個草稿', {exact:true}).waitFor();
     assert.equal(await route(), 'edit', 'keep the requested route visible while explaining the missing draft');
     assert.doesNotMatch(await main.innerText(), /範例的家/);
-    await link('查看我的家').waitFor();
+    await link('查看我的空間').waitFor();
   });
 
   await step('用試用商品換沙發：平面、3D、報價一致，擺不下會提示', async () => {
@@ -4351,9 +4391,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         await on.button('送出').click();
         await tab.waitForFunction(() => /^#(space|generating|result)\?/.test(location.hash));
       },
-      toSizes:async () => { await on.title(/有多大？$/); },
+      toSizes:async () => {
+        if (await on.route() !== 'space') await tab.goto(base + '#space?project=' + projectOf(tab));
+        await on.title(/有多大？$/);
+      },
       drawPlan:async () => {
-        await on.button('畫出我的 3D').click();
+        await on.button('幫我設計成我的空間').click();
         await tab.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
       },
       subscribe:async () => { await on.link('解鎖完整設計').click(); await on.link('看方案').click(); },
@@ -4525,7 +4568,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await on.button('重試載入草稿').click();
       await tab.evaluate(() => window.draftStore.idle());
       await stays('重試載入後，');
-      assert.match(new URL(await on.link('查看我的家').evaluate(node => node.href)).hash, /^#homes\b/);
+      assert.match(new URL(await on.link('查看我的空間').evaluate(node => node.href)).hash, /^#homes\b/);
       assert.deepEqual(tabErrors, []);
       await profile.close();
     }
@@ -4673,7 +4716,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('WP4 我的空間：建立具名新空間、點卡回原處、收藏可加可取消且重開還在', async () => {
     await page.goto(base + '#homes');
-    await title('我的家');
+    await title('我的空間');
     const before = await main.locator('.recent-homes .home-project').count();
     await button('＋ 建立新空間').click();
     await main.getByRole('group', {name:'什麼空間'}).getByRole('button', {name:'書房', exact:true}).click();
@@ -4699,7 +4742,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual((await stored(page, paidHome)).draft.spaces.map(space => space.name), [...roomsBefore, '客房']);
     }
     await page.goto(base + '#homes');
-    await title('我的家');
+    await title('我的空間');
     assert.equal(await main.locator('.recent-homes .home-project').count(), before + 1);
     const newest = main.locator('.recent-homes .home-project').filter({has:page.locator('a[href*="project=' + id + '"]')});
     assert.equal(await newest.locator('a.home-project-link').textContent(), '小孩書房');
@@ -4748,7 +4791,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     for (const room of older.spaces) delete room.id;
     await rawStore(page, {put:{...record, draft:older}});
     await page.reload();
-    await title('我的家');
+    await title('我的空間');
     assert.equal(await cardOf(paidHome).locator('.home-project-time').textContent(), '上次編輯 3 天前');
     await page.goto(base + '#project?project=' + paidHome);
     await page.waitForFunction(() => document.body.dataset.page === 'project');
@@ -4761,7 +4804,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       localStorage.setItem('interior-design.thumb.v1:' + kept, 'data:image/jpeg;base64,AAAA');
     }, [id]);
     await page.reload();
-    await title('我的家');
+    await title('我的空間');
     await settled(page);
     assert.deepEqual(await page.evaluate(([kept]) => [localStorage.getItem('interior-design.thumb.v1:demo-gone-0000000000'), Boolean(localStorage.getItem('interior-design.thumb.v1:' + kept))], [id]), [null, true]);
   });
@@ -4870,7 +4913,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       index === 0 ? {...space, name:'一樓客廳'} : index === 2 ? {...space, name:'一樓客廳'} : space)}}});
     await page.goto(base + '#homes');
     await page.reload();
-    await title('我的家');
+    await title('我的空間');
     for (const [index, floor] of [[0, false], [2, true]]) {
       await openRoom(index);
       await roomResult();
@@ -4887,7 +4930,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await rawStore(page, {put:legacy});
     await page.goto(base + '#homes');
     await page.reload();
-    await title('我的家');
+    await title('我的空間');
     const legacyRoom = async index => {
       await page.goto(base + '#edit?project=demo-legacy-two-living');
       await title(/^編輯/);
