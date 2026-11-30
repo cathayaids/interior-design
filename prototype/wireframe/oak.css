@@ -3518,3 +3518,52 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
   .focus-flow-header .account-menu-btn{padding:0;width:40px;height:40px;justify-content:center;border:0;box-shadow:none;background:transparent}
   .focus-flow-header .account-menu-bars{display:none}
 }
+
+/* D2: 「修改空間」 sits in the view-control pill, before the view tabs. */
+.focus-edit-space {
+  display:inline-flex;align-items:center;gap:6px;height:100%;min-height:44px;padding:0 14px 0 12px;
+  border:0;border-radius:24px;background:transparent;color:inherit;font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;
+  border-inline-end:1px solid var(--line);
+}
+.focus-edit-space:hover {background:var(--paper)}
+.focus-edit-space:focus-visible {outline:2px solid var(--ink);outline-offset:-2px}
+@media(max-width:720px) {
+  .focus-edit-space {padding:0 10px 0 8px;gap:4px;font-size:13px}
+  .focus-edit-space svg {width:16px;height:16px}
+}
+
+/* D3: the panel. Desktop: right-side drawer. Phone: full-height bottom sheet. */
+.space-edit-panel {
+  position:fixed;inset:0 0 0 auto;width:min(420px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;margin:0;padding:0;
+  border:0;border-radius:24px 0 0 24px;background:#FFFFFF;color:var(--ink);box-shadow:-12px 0 40px rgba(31,29,26,.16);
+}
+.space-edit-panel::backdrop {background:rgba(31,29,26,.35)}
+.space-edit-form {display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100%}
+.space-edit-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 20px 8px}
+.space-edit-head h2 {margin:0;font-size:22px}
+.space-edit-close {display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:24px;background:var(--paper);color:inherit;cursor:pointer}
+.space-edit-body {display:grid;align-content:start;gap:4px;overflow:auto;padding:0 20px 12px}
+.space-edit-body h3 {margin:4px 0 0;font-size:15px;color:rgba(31,29,26,.62);font-weight:600}
+.space-edit-body h3:focus {outline:0}
+.space-edit-body .space-sources {margin-top:12px}
+.space-edit-body .space-value input {width:3.4em;min-height:44px;padding:0;border:0;border-radius:0;background:transparent;font:inherit;font-weight:600;text-align:center;appearance:textfield}
+.space-edit-body .space-value select {min-height:44px;border:0;background:transparent;font:inherit;font-weight:600}
+.space-edit-note {min-height:18px;color:var(--red);font-size:13px;font-weight:600}
+.space-edit-actions {display:flex;gap:12px;padding:12px 20px calc(16px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+#screen .space-edit-actions .button {flex:1;min-height:48px}
+@media(max-width:720px) {
+  .space-edit-panel {inset:0;width:100vw;border-radius:24px 24px 0 0}
+  .space-edit-panel[open] {animation:space-sheet-up .22s ease-out}
+}
+@keyframes space-sheet-up {from {transform:translateY(24px);opacity:.6} to {transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce) {.space-edit-panel[open] {animation:none}}
+/* While walking, 「離開」 takes the place of the save/account group at the end of the header. */
+.focused-result .focus-walk-exit {grid-column:3;grid-row:1;justify-self:end}
+.focus-walk-exit button {
+  display:grid;place-items:center;width:var(--scene-control);height:var(--scene-control);padding:0;border:0;border-radius:24px;
+  background:var(--scene-glass);backdrop-filter:blur(14px);box-shadow:var(--scene-shadow);color:var(--ink);cursor:pointer;
+}
+.focus-walk-exit button:focus-visible {outline:2px solid var(--ink);outline-offset:2px}
+@media(max-width:720px) {
+  .focused-result .focus-walk-exit {grid-column:2}
+}

@@ -3254,6 +3254,7 @@ function duplicateSelected(space = activeSpace()) {
 document.addEventListener('keydown', event => {
   if (!location.hash.startsWith('#edit') || !(event.metaKey || event.ctrlKey)) return;
   if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (document.querySelector('dialog[open]')) return;   // not behind an open panel (修改空間 keeps its own undo: 取消)
   const key = event.key.toLowerCase();
   if (key !== 'z' && key !== 'd') return;
   event.preventDefault();
@@ -3454,7 +3455,15 @@ function editPage() {
     onclick:() => { draft.panelTab = '檢查'; rerender('.panel-tab-body'); }}, el('i', {'aria-hidden':'true'}), checkText);
   // ⋯ : less frequent actions; 全部重設 last, in red, still confirmed.
   const moreItems = [
-    space && el('a', {href:href('space'), role:'menuitem', class:'ctx-item'}, el('span', {class:'ctx-icon'}, IC.ruler()), el('span', {class:'ctx-label'}, '修改空間條件')),
+    space && el('button', {type:'button', role:'menuitem', class:'ctx-item ctx-edit-space', 'aria-haspopup':'dialog',
+      onclick:() => {
+        // Close the ⋯ menu the way its outside click does, so it is not left open behind or after the panel.
+        draft.moreOpen = false; draft.confirmReset = false;
+        document.querySelector('.more-menu')?.remove();
+        document.querySelector('.more-btn')?.setAttribute('aria-expanded', 'false');
+        openSpaceEditor(() => render(false));
+      }},
+      el('span', {class:'ctx-icon'}, IC.ruler()), el('span', {class:'ctx-label'}, '修改空間')),
     el('div', {class:'ctx-group', role:'group'},
       draft.confirmReset
         ? el('div', {class:'reset-confirm', role:'alert'}, el('small', {}, '確定全部回到系統配置？可以再按復原拿回來。' + (roomEdits().locked.length
@@ -4135,13 +4144,14 @@ function editPage() {
 
   stage.classList.add('focus-flow-visual','focus-room-edit-visual');
   // AD-001: on a desktop the title and room picker share the step bar's row, and the footer keeps only 看報價 and the
-  // main button; the other links move to the end of the panel (查看平面、成品頁、空間條件).
+  // main button; the other links move to the end of the panel (查看平面、成品頁). The room's conditions are changed in
+  // the 修改空間 panel from ⋯ (#81 D4), not on another page.
   const heading = el('div', {class:'room-edit-heading'}, el('h1', {}, '編輯' + space.name), projectSpacePicker());
   const flow = focusedFlow('focus-room-edit edit-panel', 3, stage, [
     ...(wideEdit() ? [] : [heading]),
     ...body,
     el('nav', {class:'edit-more-links', 'aria-label':'其他'},
-      planLink('查看平面', 'text-link'), room3DLink('看成品頁（3D 與報價）', 'text-link'), link('修改空間條件', 'space', 'text-link')),
+      planLink('查看平面', 'text-link'), room3DLink('看成品頁（3D 與報價）', 'text-link')),
   ], [
     quoteFold(),
     link('改好了，出施工平面圖', 'drawings', 'button primary'),
@@ -4595,6 +4605,7 @@ function entryForm() {
 let entryImageRequest;
 // Space step (B4): a photo or a plan is read by the image service as soon as it is chosen.
 // `input` makes a file field wired to the reader; `feedback` shows the file name, progress, errors, cancel and retry.
+// `onApplied` replaces the page transition when the reader is embedded in another screen.
 function spaceFileReader(state, {onApplied, fromStyleCard = false} = {}) {
   if (entryImageRequest && entryImageRequest.room === state.spaces[state.activeSpace]) return entryImageRequest.reader;
   const status = el('small', {role:'status'});
@@ -4677,7 +4688,7 @@ function spaceFileReader(state, {onApplied, fromStyleCard = false} = {}) {
       return;
     }
     applySpaceFile(state, file, result, {preferReference:fromStyleCard && !state.seen3D});
-    if (onApplied) return onApplied();
+    if (onApplied) { onApplied(result); return; }
     // A plan is drawn right away: one room goes to its layout, a whole home to the whole-home layout.
     if (result.rooms) {
       state.sceneMode = 'orbit';
@@ -5492,6 +5503,130 @@ function roomWindowSelect(label, value, change) {
       roomWindowTypes.map(type => el('option', {value:type, selected:value === type}, type || '尚未確認'))));
 }
 
+// D3. The room's conditions, edited where the 3D is (desktop: right drawer; phone: full-height sheet). The fields are a
+// working copy: 「套用」 writes them and redraws in place; style, furniture edits and quote ticks are untouched. A replaced
+// photo or plan is read at once, so opening takes a snapshot and 「取消」 puts every room back exactly as it was.
+const SPACE_KINDS = ['客廳', '臥室', '廚房', '餐廳', '衛浴', '書房', '儲藏室'];
+let closeOpenSpaceEditor = null;
+function snapshotSpaces(state) {
+  const copy = value => value instanceof Set ? new Set(value) : Array.isArray(value) ? [...value]
+    : value && typeof value === 'object' ? {...value} : value;
+  return {spaces:[...state.spaces], activeSpace:state.activeSpace, wholePlan:state.wholePlan, sceneMode:state.sceneMode,
+    room:state.room, zoomIndex:state.zoomIndex,
+    fields:state.spaces.map(space => Object.fromEntries(Object.entries(space).map(([key, value]) => [key, copy(value)]))),
+    media:new Set(state.spaces.flatMap(space => (space.photos ?? []).map(shot => shot.mediaId)))};
+}
+function restoreSpaces(state, snapshot) {
+  // Photos read while the panel was open are dropped from this device too.
+  for (const space of new Set([...state.spaces, ...snapshot.spaces])) for (const shot of space.photos ?? [])
+    if (shot.mediaId && !snapshot.media.has(shot.mediaId)) draftStore.discardMedia(shot.mediaId).catch(() => {});
+  snapshot.spaces.forEach((space, index) => {
+    for (const key of Object.keys(space)) if (!(key in snapshot.fields[index])) delete space[key];
+    Object.assign(space, snapshot.fields[index]);
+  });
+  Object.assign(state, {spaces:snapshot.spaces, activeSpace:snapshot.activeSpace, wholePlan:snapshot.wholePlan, sceneMode:snapshot.sceneMode});
+}
+function openSpaceEditor(onApplied) {
+  const state = draft;
+  const snapshot = snapshotSpaces(state);
+  let applied = false;
+  const dialog = el('dialog', {class:'space-edit-panel', 'aria-labelledby':'space-edit-title'});
+  const build = () => {
+    const selected = state.spaces[state.activeSpace];
+    const reader = spaceFileReader(state, {onApplied:() => { build(); dialog.querySelector('.space-edit-body h3')?.focus?.(); }});
+    const kinds = SPACE_KINDS.includes(selected.kind) ? SPACE_KINDS : [selected.name, ...SPACE_KINDS];
+    const current = SPACE_KINDS.includes(selected.kind) ? selected.kind : selected.name;
+    const kindSelect = el('select', {'aria-label':'房型'}, kinds.map(kind => el('option', {value:kind, selected:kind === current}, kind)));
+    const number = (field, label, usual) => el('input', {type:'number', inputmode:'decimal', step:'0.01', min:LIMITS[field][0], max:LIMITS[field][1],
+      'aria-label':label, value:selected[field] || usual, 'data-initial':String(selected[field] || usual), required:''});
+    const sizes = {w:number('w', '長（公尺）', selected.defaults[0]), d:number('d', '寬（公尺）', selected.defaults[1]), h:number('h', '天花板高度（公尺）', 2.8)};
+    // A box still showing the usual sizes follows the room type, so what is shown is what 套用 draws.
+    kindSelect.addEventListener('change', () => {
+      const usual = namedSpace(kindSelect.value).defaults;
+      ['w', 'd'].forEach((field, index) => {
+        const input = sizes[field];
+        if (selected[field] || input.value !== input.dataset.initial) return;
+        input.value = input.dataset.initial = String(usual[index]);
+      });
+    });
+    const windowSelect = el('select', {'aria-label':'窗型'}, roomWindowTypes.map(type => el('option', {value:type, selected:(selected.window ?? '') === type}, type || '尚未確認')));
+    const note = el('small', {class:'space-edit-note', role:'alert'});
+    const apply = el('button', {type:'submit', class:'button primary'}, '套用');
+    const reading = () => reader.feedback.dataset.uploadState === 'reading';
+    reader.onReadingChange = () => { apply.disabled = reading(); apply.textContent = reading() ? '讀檔中…' : '套用'; };
+    reader.onReadingChange();
+    const commit = event => {
+      event.preventDefault();
+      if (reading()) return;
+      const wrong = Object.entries(sizes).find(([, input]) => !input.validity.valid);
+      if (wrong) {
+        note.textContent = (wrong[0] === 'h' ? '天花板高度' : wrong[0] === 'w' ? '長' : '寬') + '要在 ' + LIMITS[wrong[0]].join('–') + ' 公尺之間';
+        wrong[1].focus();
+        return;
+      }
+      if (kindSelect.value !== current) {
+        const {kind, room, defaults} = namedSpace(kindSelect.value);
+        rejectAppliedPhotoField(selected, 'room');
+        const name = selected.assumed || !selected.name || selected.name === selected.kind ? kind : selected.name;
+        Object.assign(selected, {name, kind, room, defaults, assumed:false});
+      }
+      for (const [field, input] of Object.entries(sizes)) {
+        if (input.value === input.dataset.initial) continue;
+        selected[field] = input.value;
+        selected.approx = false;
+        (selected.manualDimensions ??= new Set()).add(field);
+      }
+      if (windowSelect.value !== (selected.window ?? '')) {
+        rejectAppliedPhotoField(selected, 'windowType');
+        Object.assign(selected, {window:windowSelect.value, windowChosenByOwner:Boolean(windowSelect.value), suggestedWindow:undefined});
+      }
+      applied = true;
+      useSelectedSpace();
+      saveProjects();
+      dialog.close();
+      onApplied();
+    };
+    const row = (label, ...value) => el('div', {class:'space-row'}, el('div', {}, el('strong', {}, label)), el('div', {class:'space-value'}, value));
+    // The panel says what is wrong in its own words (note), so the browser's bubble is off.
+    dialog.replaceChildren(el('form', {class:'space-edit-form', novalidate:'', onsubmit:commit},
+      el('header', {class:'space-edit-head'}, el('h2', {id:'space-edit-title'}, '修改空間'),
+        el('button', {type:'button', class:'space-edit-close', 'aria-label':'取消並關閉', onclick:() => dialog.close()}, ic('<path d="m6 6 12 12M18 6 6 18"/>'))),
+      el('div', {class:'space-edit-body'},
+        el('h3', {tabindex:'-1'}, selected.name),
+        row('房型', kindSelect),
+        row('長 × 寬', sizes.w, el('span', {'aria-hidden':'true'}, '×'), sizes.d, el('span', {}, '公尺')),
+        row('天花板高度', sizes.h, el('span', {}, '公尺')),
+        row('窗型', windowSelect),
+        el('div', {class:'space-sources', role:'group', 'aria-label':'換照片或平面圖'},
+          el('label', {class:'space-source'}, reader.input('換照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '換照片')),
+          el('label', {class:'space-source'}, reader.input('換平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '換平面圖'), el('small', {}, '一間或整戶'))),
+        el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
+        reader.feedback, note),
+      el('footer', {class:'space-edit-actions'},
+        el('button', {type:'button', class:'button secondary', onclick:() => dialog.close()}, '取消'), apply)));
+  };
+  build();
+  const close = () => {
+    if (closeOpenSpaceEditor !== close) return;
+    closeOpenSpaceEditor = null;
+    if (!applied) {
+      entryImageRequest?.controller.abort();
+      entryImageRequest = undefined;
+      restoreSpaces(state, snapshot);
+      if (draft === state) useSelectedSpace();
+      Object.assign(state, {room:snapshot.room, zoomIndex:snapshot.zoomIndex});   // setRoom resets the zoom on a room change
+    }
+    dialog.remove();
+    screen.querySelector('.focus-edit-space, .more-btn')?.focus({preventScroll:true});
+  };
+  closeOpenSpaceEditor = close;
+  dialog.addEventListener('close', close, {once:true});
+  screen.append(dialog);
+  dialog.showModal();
+  dialog.querySelector('select')?.focus();
+  return dialog;
+}
+
 // B4. How big is the room: a photo, a plan (one room or the whole home) or the sizes, whichever the user has.
 // Whatever is left empty uses the usual size for that kind of room.
 function focusedSpacePage() {
@@ -6151,9 +6286,7 @@ function focusedResultPage() {
       el('small', {}, '示範資料・每一條的細節與怎麼改，訂閱後打開'),
       !space.photos?.some(shot => shot.analysis) && roomWindowSelect('空間窗型（即時預覽）', space.window, updateWindow),
       aiPanel, deskQuoteHint,
-      draft.spaces.length > 1 && link('看整戶報價', 'whole', 'text-link'),
-      planLink('查看平面配置', 'text-link'),
-      link('修改空間條件', 'space', 'text-link')));
+      draft.spaces.length > 1 && link('看整戶報價', 'whole', 'text-link')));
 
   const roomsMenu = draft.spaces.filter(item => item.name).length > 1 && el('details', {class:'focus-rooms'},
     el('summary', {},
@@ -6251,16 +6384,18 @@ function focusedResultPage() {
     el('header', {class:'focus-scene-header'},
       !walking && el('div', {class:'focus-room-heading'}, styleMenu, roomsMenu),
       el('div', {class:'focus-view-controls'},
-        walking ? el('button', {type:'button',class:'focus-view-nav','aria-label':'離開',title:'離開走進去',
-          onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'))
-          : wholePlanCheck() ? el('a', {href:href('layout-preview'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 平面配置' : '離開',title:'回到平面配置'},
-            ic('<path d="m6 6 12 12M18 6 6 18"/>'))
-          : el('a', {href:href('space'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 空間條件' : '離開',title:'回到空間條件'},
-            ic('<path d="m6 6 12 12M18 6 6 18"/>')),
+        !walking && wholePlanCheck() && el('a', {href:href('layout-preview'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 平面配置' : '離開',title:'回到平面配置'},
+          ic('<path d="m6 6 12 12M18 6 6 18"/>')),
+        // D2/D3: the room's conditions open on this page; there is no trip back to #space. It stays in every view, so
+        // the view tabs keep their place when switching between them.
+        el('button', {type:'button', class:'focus-edit-space', 'aria-haspopup':'dialog',
+          onclick:() => openSpaceEditor(() => render(false))}, IC.ruler(), el('span', {}, '修改空間')),
         el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
           modes.map(([key,label,icon]) => el('button', {
             type:'button','aria-pressed':String(key === mode),onclick:() => switchMode(key),
           }, ic(icon, 16), label)))),
+      walking && el('div', {class:'focus-walk-exit'}, el('button', {type:'button','aria-label':'離開',title:'離開走進去',
+        onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'))),
       !walking && el('div', {class:'focus-header-action'}, save, action, saveStatus, accountMenu())),
     !walking && styleConfirm('pendingResultStyle'), aiPanel && aiReview, quoteHost, login,
     map && el('figure', {class:'focus-walk-plan'}, el('div', {class:'focus-walk-map'}, map),
@@ -7543,6 +7678,7 @@ function rememberLastHome(id) {
 }
 function render(focus = true) {
   clearInterval(ticker);
+  closeOpenSpaceEditor?.();
   if (entryImageRequest && (entryImageRequest.hash !== location.hash || entryImageRequest.room !== draft.spaces?.[draft.activeSpace])) {
     entryImageRequest.controller.abort();
     entryImageRequest = undefined;
