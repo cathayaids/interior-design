@@ -4847,20 +4847,65 @@ function designNext(style) {
   go(designNextPage());
 }
 
-// Where a project with a chosen look goes next: its 3D when every named room has sizes, else the one conditions page.
+// Where a project with a chosen look goes next (#80): straight to its 3D. Rooms without sizes use the usual ones and,
+// with no room named by a sentence, photo or plan, the living room. Sizes, room type and window are changed on the 3D page.
 function designNextPage() {
   const named = draft.spaces.filter(space => space.name);
-  // A project that has shown its 3D before goes back to it, also with the usual sizes.
+  // A project that has shown its 3D before goes back to it.
   if (named.length && draft.seen3D) {
     if (!draft.spaces[draft.activeSpace]?.name) draft.activeSpace = draft.spaces.indexOf(named[0]);
     useSelectedSpace();
     return 'result';
   }
-  if (!named.length || !named.every(spaceReady)) return 'space';
-  if (!spaceReady(draft.spaces[draft.activeSpace])) draft.activeSpace = draft.spaces.indexOf(named[0]);
+  if (!named.length) {
+    draft.spaces = [Object.assign(applySpaceBrief(namedSpace('客廳'), draft.idea), {assumed:true})];
+    draft.activeSpace = 0;
+  } else if (!draft.spaces[draft.activeSpace]?.name) draft.activeSpace = draft.spaces.indexOf(named[0]);
   useSelectedSpace();
   draft.sceneMode = 'orbit';
-  return draft.seen3D ? 'result' : 'generating';
+  return wholePlanCheck() ? 'layout-preview' : draft.seen3D ? 'result' : 'generating';
+}
+
+// The style result card (#79): the look is applied to the user's own room. Before a photo or plan is read the project
+// needs its look and one room to read it into: the room the sentence named, else the living room until a photo says otherwise.
+function prepareOwnSpace(style) {
+  if (draft.style !== style || !draft.seenSketch) {
+    draft.impressionStyle = style;
+    finishFocusedSketch(style, proposedSpaces(draft.idea));
+    draft.seenSketch = true;
+  }
+  draft.spaces = draft.spaces.filter(space => space.name);
+  if (!draft.spaces.length) draft.spaces.push(Object.assign(applySpaceBrief(namedSpace('客廳'), draft.idea), {assumed:true}));
+  if (!draft.spaces[draft.activeSpace]) draft.activeSpace = 0;
+}
+
+function ownSpaceUpload(style) {
+  prepareOwnSpace(style);
+  const selected = draft.spaces[draft.activeSpace];
+  const reader = spaceFileReader(draft);
+  // While a photo is read, 「幫我設計成我的空間」 waits for it.
+  reader.onReadingChange = () => {
+    const go = screen.querySelector('.own-space-go');
+    if (!go) return;
+    const reading = reader.feedback.dataset.uploadState === 'reading';
+    go.disabled = reading;
+    go.textContent = reading ? '讀照片中…' : '幫我設計成我的空間';
+  };
+  const shots = selected.photos ?? [];
+  const active = shots.find(shot => shot.mediaId && shot.mediaId === selected.activePhotoId) ?? shots.at(-1);
+  const given = active ? '已讀取照片：' + selected.name + (selected.window ? '・' + selected.window : '')
+    : selected.source === 'plan' && selected.file ? '已讀取平面圖：' + selected.file : '';
+  return el('section', {class:'own-space-upload', 'aria-labelledby':'own-space-title'},
+    el('h2', {id:'own-space-title'}, '把這個風格放進你的空間'),
+    el('div', {class:'own-space-options', role:'group', 'aria-label':'你的空間資料'},
+      el('label', {class:'own-space-option', 'data-selected':String(selected.source === 'photo')},
+        reader.input('上傳空間照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '上傳空間照片')),
+      el('label', {class:'own-space-option', 'data-selected':String(selected.source === 'plan')},
+        reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '上傳平面圖'))),
+    active && el('div', {class:'own-space-given'}, draftPhotoImage(active), el('small', {}, given)),
+    !active && given && el('small', {class:'own-space-given'}, given),
+    reader.feedback,
+    el('small', {id:'space-image-privacy', class:'muted'}, '沒有也沒關係，先用範例空間。選檔後會送至 AI 讀圖服務。'));
 }
 
 // ← and → swipe the top card wherever the focus is, except in a field.
@@ -4877,7 +4922,7 @@ const SWIPE_MIN = 3;   // cards swiped before the look can be chosen
 
 // B3′: no idea yet. One deck of distinct rooms: the card follows the finger and tilts, and flies off when let go past
 // the line (right = like, left = skip). The buttons and ←／→ do the same; 上一張 takes the last one back.
-// When the deck is done, or after three cards on 「就選這個風格」, the result card offers 「畫出我的 3D」.
+// When the deck is done, or after three cards on 「就選這個風格」, the result card offers 「幫我設計成我的空間」 (#79).
 function refinePage() {
   const state = draft;
   const history = state.referenceHistory = (state.referenceHistory ?? []).filter(id => styleDeck.some(ref => ref.id === id));
@@ -4899,12 +4944,14 @@ function refinePage() {
           el('img', {src:picture.src, alt:roomName(picture) + '・' + looks[top], draggable:'false'}),
           el('figcaption', {}, el('small', {}, liked.length ? '你的風格' : '還沒有喜歡的，先推薦這個'), el('h1', {}, looks[top]))),
         el('ul', {class:'swipe-features', 'aria-label':looks[top] + '的特徵'}, lookFeatures[top].map(text => el('li', {}, text))),
+        state.spaces && ownSpaceUpload(top),
         el('div', {class:'swipe-result-actions'},
-          button('畫出我的 3D', () => {
+          button('幫我設計成我的空間', () => {
             // A sample home keeps its own steps.
             if (!state.spaces) { go('space'); return; }
+            if (screen.querySelector('.own-space-upload .space-reading')?.dataset.uploadState === 'reading') return;
             designNext(top);
-          }, null, 'button primary'),
+          }, null, 'button primary own-space-go'),
           button('再滑一次', refresh(() => {
             state.referenceVotes.clear();
             state.referenceSeen.clear();
@@ -5085,12 +5132,12 @@ function useSelectedSpace() {
   named.name = (draft.spaces.map(item => item.name).filter(Boolean).join('、') || '新空間') + (named.origin?.kind === 'conflict' ? CONFLICT_SUFFIX : '');
 }
 
-// The first visit has one progress bar: 選風格 → 空間條件 → 看 3D. It ends at the 3D; later pages (unlock, editor,
+// The first visit has one progress bar: 選風格 → 你的空間 → 完成設計. It ends at the 3D; later pages (unlock, editor,
 // drawings, the project page) have none.
 function focusedPhases(active) {
   if (active > 2) return null;
   return el('ol', {class:'focused-phases','aria-label':'設計階段'},
-    ['選風格','空間條件','看 3D'].map((label,index) =>
+    ['選風格','你的空間','完成設計'].map((label,index) =>
       el('li', { ...(index === active ? {'aria-current':'step'} : {}), 'data-done':index < active }, label)));
 }
 
@@ -5415,11 +5462,11 @@ function focusedProgress(sketch) {
     ], [el('small', {}, '示範預覽，畫好會自動出現。'), el('a', {href:'#entry', class:'text-link'}, '離開')]);
   }
   return focusedFlow('focus-progress focus-generating', 2, frame, [
-    el('h1', {}, '正在把空間蓋出來'),
+    el('h1', {}, '正在把' + looks[draft.style] + '套進你的空間'),
     step, el('div', {class:'focus-progress-meta'}, count, remaining),
     el('div', {class:'progress-track'}, progress),
     el('ol', {class:'focus-progress-steps'}, rows),
-  ], [el('small', {}, '示範資料'), link('修改空間條件', 'space', 'text-link')]);
+  ], [el('small', {}, '示範資料')]);
 }
 
 // B3 reads the saved look; revisiting it must preserve changes to the room.
@@ -5500,10 +5547,10 @@ function focusedSpacePage() {
   };
   // While a photo is being read the main button waits; only 「先用常見尺寸」 goes on without it.
   const reading = () => reader.feedback.dataset.uploadState === 'reading';
-  const submit = el('button', {type:'submit', form:'focused-space-form', class:'button primary'}, '畫出我的 3D');
+  const submit = el('button', {type:'submit', form:'focused-space-form', class:'button primary'}, '幫我設計成我的空間');
   const showReading = () => {
     submit.disabled = reading();
-    submit.textContent = reading() ? '讀照片中…' : '畫出我的 3D';
+    submit.textContent = reading() ? '讀照片中…' : '幫我設計成我的空間';
   };
   reader.onReadingChange = showReading;
   showReading();
