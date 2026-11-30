@@ -1,5 +1,5 @@
-// Test-only stand-in for the HomeModel side of import-design.md §5.2a until lib/home-model.js lands:
-// load a fixture and make the `size` the 3D view receives for one room (see home-size.mjs).
+// Test helpers for import-design.md §5.2a: load a fixture and make the `size` the 3D view receives for one room
+// (HomeModel's roomGeometry, see home-size.mjs).
 import { readFileSync } from 'node:fs';
 export { inscribedRect, shapeSize } from './home-size.mjs';
 
