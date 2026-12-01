@@ -1,5 +1,6 @@
 import { usableHomePlan, checkHome, roomGeometry, signedArea } from './home-model.js';
 import { GENERATIVE_ROOM_KINDS, generativeDimensionLimits } from './generative-home.js';
+import { parseHome } from './intake.js';
 
 export const MAX_BRIEF_ROOMS = 12;
 export const ROOM_KINDS = GENERATIVE_ROOM_KINDS;
@@ -28,7 +29,11 @@ export const UNDERSTAND_SCHEMA = record({scope:choice(SCOPES), summary:string,
 export const GENERATE_SCHEMA = record({
   rooms:array(record({...roomName,x:number,z:number,w:number,d:number,h:number})),
   doors,
-  finishes:array(record({id:string,palette:choice(PALETTES),floor:choice(FLOOR_CHOICES),desk:choice(DESK_CHOICES), kitchenIsland:{type:'boolean'}})),
+  finishes:array(record({
+    id:string,palette:choice(PALETTES),floor:choice(FLOOR_CHOICES),desk:choice(DESK_CHOICES),
+    kitchenIsland:{type:'boolean'},
+    tableSeats:{type:['number','null'],enum:[null,4,6]},bunkBed:{type:'boolean'},petPerch:{type:'boolean'},storageWall:{type:'boolean'},
+  })),
   notes:array(string),
 });
 
@@ -79,7 +84,7 @@ function confirmedDoors(input, rooms) {
 }
 
 /** The generator takes this same brief after the homeowner has reviewed and edited it. */
-export function readGenerativeBrief(raw) {
+export function readGenerativeBrief(raw, idea = '') {
   if (!SCOPES.includes(raw?.scope)) return null;
   const rooms = roomList(raw.rooms);
   const summary = clean(raw.summary, 240);
@@ -87,6 +92,14 @@ export function readGenerativeBrief(raw) {
       (raw.scope === 'home' && rooms.length < 2) || (raw.scope === 'unknown' && rooms.length)) return null;
   const requiredDoors = confirmedDoors(raw.requiredDoors, rooms);
   if (!requiredDoors) return null;
+  // Correct a reversed single-room length/width only when both numbers agree with the explicit input.
+  if (raw.scope === 'room' && idea) {
+    const {len,wid} = parseHome(idea);
+    const room = rooms[0];
+    if (len && wid && room.w === Number(wid) && room.d === Number(len)) {
+      [room.w,room.d] = [room.d,room.w];
+    }
+  }
   const allowCorridor = typeof raw.allowCorridor === 'boolean' ? raw.allowCorridor : null;
   return {scope:raw.scope,summary,rooms,requiredDoors,allowCorridor,needs:labels(raw.needs, 16, 100),questions:labels(raw.questions, 8, 120)};
 }
@@ -142,8 +155,9 @@ function finishesFor(raw, ids) {
   for (const finish of raw) {
     if (!ids.has(finish?.id) || finishes.has(finish.id) || !PALETTES.includes(finish.palette) ||
       !FLOOR_CHOICES.includes(finish.floor) || !DESK_CHOICES.includes(finish.desk)) return null;
-    const {palette,floor,desk} = finish;
-    finishes.set(finish.id, {palette,floor,desk,kitchenIsland:finish.kitchenIsland === true});
+    const {palette,floor,desk,kitchenIsland,tableSeats,bunkBed,petPerch,storageWall} = finish;
+    finishes.set(finish.id, {palette,floor,desk,kitchenIsland:kitchenIsland === true,tableSeats:[4,6].includes(tableSeats) ? tableSeats : null,
+      bunkBed:bunkBed === true,petPerch:petPerch === true,storageWall:storageWall === true});
   }
   return finishes;
 }
@@ -169,7 +183,12 @@ export function generatedDesign(raw, input, compile) {
     const suggested = finishes.get(room.id) ?? {palette:'style',floor:'style',desk:'none'};
     const confirmed = room.materials ?? {};
     return {id:room.id,name:room.name,kind:room.kind,w,d,h,window:input.homeModel ? size.windowType || '' : room.window || '',
-      finishes:{...suggested,kitchenIsland:room.kind === '廚房' && w >= 3 && d >= 2.8 && suggested.kitchenIsland === true,
+      finishes:{...suggested,
+        kitchenIsland:room.kind === '廚房' && w >= 3 && d >= 2.8 && suggested.kitchenIsland === true,
+        tableSeats:room.kind === '餐廳' || room.kind === '客廳' ? suggested.tableSeats ?? null : null,
+        bunkBed:room.kind === '臥室' && suggested.bunkBed === true,
+        petPerch:room.kind === '客廳' && suggested.petPerch === true,
+        storageWall:(room.kind === '客廳' || room.kind === '書房' || room.kind === '儲藏室') && suggested.storageWall === true,
         ...(confirmed.floor ? {floor:'style'} : {}),...(confirmed.wall ? {palette:'style'} : {})}};
   });
   return {ok:true,homeModel,rooms,notes:labels(raw?.notes, 12, 150)};
