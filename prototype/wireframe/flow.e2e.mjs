@@ -3355,6 +3355,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.locator('.focus-edit-space').click();
     await panel.getByLabel('換照片', {exact:true}).setInputFiles({name:'書房.jpg', mimeType:'image/jpeg', buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))});
     await page.waitForFunction(() => [...document.querySelectorAll('.space-edit-panel button')].some(node => node.textContent.trim() === '套用' && !node.disabled));
+    // Let account claiming succeed while the original photo or the final saved marker cannot be written.
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      window.resultSaveQuota = 'media';
+      window.restoreResultSavePut = () => { IDBObjectStore.prototype.put = put; };
+      IDBObjectStore.prototype.put = function (record, ...keys) {
+        if ((window.resultSaveQuota === 'media' && this.name === 'media') ||
+            (window.resultSaveQuota === 'marker' && this.name === 'projects' && record.draft?.resultSaved)) {
+          throw new DOMException('Demo storage quota', 'QuotaExceededError');
+        }
+        return put.call(this, record, ...keys);
+      };
+    });
     await panel.getByRole('button', {name:'套用', exact:true}).click();
     await panel.waitFor({state:'detached'});
     const chip = main.locator('.focused-result > .photo-summary');
@@ -3362,12 +3375,30 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // Saving says where the work went, in place, and leads there; 我的空間 lists it and opens the same work again.
     const home = projectOf(page);
     await button('存下來').click();
-    await page.waitForFunction(() => document.querySelector('.result-save-dialog[open], a.result-saved'));
-    if (await page.locator('.result-save-dialog[open]').count()) {
-      await main.getByRole('dialog', {name:'存下來'}).getByRole('button', {name:'用 LINE 繼續', exact:true}).click();
-    }
+    const saveDialog = main.getByRole('dialog', {name:'存下來'});
+    await saveDialog.waitFor();
+    const retrySave = saveDialog.getByRole('button', {name:'用 LINE 繼續', exact:true});
+    const failedSave = saveDialog.locator('.result-save-note[role="alert"]');
+    if (await failedSave.count() === 0 && !await saveDialog.getByText(/正在存到/).isVisible()) await retrySave.click();
     const savedLink = main.getByRole('link', {name:/^已存到我的空間/});
+    await failedSave.waitFor();
+    assert.equal(await savedLink.count(), 0);
+    const incomplete = await stored(page, home);
+    assert.ok(incomplete.claimed && !incomplete.draft.resultSaved, '帳號已認領，但原照未存時不顯示成功');
+    assert.equal(incomplete.draft.spaces.flatMap(room => room.photos ?? []).length, 0);
+
+    await page.evaluate(() => { window.resultSaveQuota = 'marker'; });
+    await retrySave.click();
+    await failedSave.waitFor();
+    assert.equal(await savedLink.count(), 0);
+    const withPhoto = await stored(page, home);
+    assert.equal(withPhoto.draft.spaces.flatMap(room => room.photos ?? []).length, 1);
+    assert.ok(!withPhoto.draft.resultSaved, '確認寫入失敗時仍可重試');
+
+    await page.evaluate(() => window.restoreResultSavePut());
+    await retrySave.click();
     await savedLink.waitFor();
+    assert.equal((await stored(page, home)).draft.resultSaved, true);
     assert.equal(await main.getByRole('dialog').count(), 0);
     assert.equal(new URL(await savedLink.evaluate(node => node.href)).hash, '#homes');
     await savedLink.click();

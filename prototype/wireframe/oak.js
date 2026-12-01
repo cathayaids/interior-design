@@ -6065,6 +6065,28 @@ function photoSummary(space, onWindowChange) {
     button('你的照片', openPhoto, null, 'text-link'));
 }
 
+const savingResults = new WeakSet();
+
+async function persistResultSave(project) {
+  const state = project.draft;
+  state.signedIn = true;
+  saveProjects();
+  // Claiming the account can succeed while this project's draft and photo transaction is still blocked.
+  const claimed = await claimHomes();
+  if (!claimed || draftStore.isOpen(project.lastOp) || projects.get(project.id) !== project) return false;
+
+  const wasSaved = state.resultSaved;
+  state.resultSaved = true;
+  saveProjects();
+  const opId = project.lastOp;
+  await draftStore.idle();
+  if (opId && await draftStore.resultOf(opId)) return true;
+
+  state.resultSaved = wasSaved;
+  saveProjects();
+  return false;
+}
+
 function focusedResultPage() {
   if (!draft.spaces.some(space => space.name)) return focusedSpacePage();
   if (!draft.spaces[draft.activeSpace]?.name) draft.activeSpace = draft.spaces.findIndex(space => space.name);
@@ -6456,37 +6478,43 @@ function focusedResultPage() {
   const action = draft.unlocked ? link('編輯空間', 'edit', 'button primary')
     : link('解鎖完整設計', 'unlock', 'button primary');
   const saveStatus = el('span', {class:'sr-only',role:'status'});
+  const project = projects.get(projectId);
   // #88: once saved, the same place says so and leads straight to 我的空間, where the work is listed.
   const savedLink = () => el('a', {href:'#homes', class:'button secondary result-saved',
     onclick:() => { homeFilter = '全部'; }}, '已存到我的空間',
     el('span', {'aria-hidden':'true'}, ' ›'));
-  let save = draft.resultSaved ? savedLink() : button('存下來', () => {
+  const isSaved = () => project.draft.resultSaved && !project.waitingCopy &&
+    !savingResults.has(project) && !draftStore.isOpen(project.lastOp);
+  const alreadySaved = isSaved();
+  const save = alreadySaved ? savedLink() : button('存下來', () => {
+    if (savingResults.has(project)) return;
     if ([...projects.values()].some(project => project.draft.signedIn)) saveDesign();
     else login.showModal();
   }, null, 'button secondary');
-  // The demo sign-in succeeded: every home on this device becomes the user's, in one transaction (SPEC G3).
-  // "Saved" is shown only after that is stored; when it cannot be stored the dialog stays for another try.
+  if (!alreadySaved && project.draft.resultSaved && draftStore.isOpen(project.lastOp)) {
+    draftStore.idle().then(() => {
+      if (save.isConnected && isSaved()) save.replaceWith(savedLink());
+    });
+  }
   const saveDesign = async () => {
-    const state = draft;
-    state.signedIn = true;
-    saveProjects();
+    if (savingResults.has(project)) return;
+    savingResults.add(project);
     saveStatus.textContent = '正在存到「我的空間」…';
     loginNote.hidden = false;
+    loginNote.removeAttribute('role');
     loginNote.textContent = '正在存到「我的空間」…';
-    const stored = await claimHomes();
+    const stored = await persistResultSave(project).finally(() => savingResults.delete(project));
     if (!stored) {
       saveStatus.textContent = loginNote.textContent = '現在存不進這台裝置，還沒有存到「我的空間」。請再按一次。';
       loginNote.setAttribute('role', 'alert');
-      if (!login.open) login.showModal();   // the failure is said where the person is looking
+      if (login.isConnected && !login.open) login.showModal();
       return;
     }
     loginNote.hidden = true;
-    state.resultSaved = true;
-    saveProjects();
     saveStatus.textContent = '已存到「我的空間」';
     const saved = savedLink();
-    save.replaceWith(saved);
-    save = saved;
+    if (save.isConnected) save.replaceWith(saved);
+    else if (lastPage === 'result' && projects.get(projectId) === project) return render(false);
     if (login.open) login.close();
     saved.focus({preventScroll:true});
   };
