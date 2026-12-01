@@ -3533,8 +3533,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('存下來').click();
     await savedLink.waitFor();
     if (!mobile) {
-      for (const width of [721, 768, 900, 932, 1023, 1024]) {
+      for (const width of [721, 768, 900, 932, 1023, 1024, 1080, 1100, 1101]) {
         await page.setViewportSize({width, height:600});
+        const [walkBox, savedBox] = await Promise.all([viewMode('走進去').boundingBox(), savedLink.boundingBox()]);
+        assert.ok(walkBox.x + walkBox.width <= savedBox.x || walkBox.y + walkBox.height <= savedBox.y,
+          width + 'px：「走進去」和儲存連結互不重疊');
         for (const control of [viewMode('走進去'), savedLink, main.locator('.focus-rooms > summary')]) {
           assert.ok(await control.evaluate(node => {
             const r = node.getBoundingClientRect();
