@@ -4154,7 +4154,9 @@ function editPage() {
   // AD-001: on a desktop the title and room picker share the step bar's row, and the footer keeps only 看報價 and the
   // main button; the other links move to the end of the panel (查看平面、成品頁). The room's conditions are changed in
   // the 修改空間 panel from ⋯ (#81 D4), not on another page.
-  const heading = el('div', {class:'room-edit-heading'}, el('h1', {}, '編輯' + space.name), projectSpacePicker());
+  // #88: on a phone the style moves here from the toolbar, which then fits one row above the 3D view.
+  const heading = el('div', {class:'room-edit-heading'}, el('h1', {}, '編輯' + space.name),
+    lib() && el('small', {class:'room-edit-style'}, '風格・' + styleLabel), projectSpacePicker());
   const flow = focusedFlow('focus-room-edit edit-panel', 3, stage, [
     ...(wideEdit() ? [] : [heading]),
     ...body,
@@ -6054,7 +6056,10 @@ function photoSummary(space, onWindowChange) {
     dialog.showModal();
   };
   const ownerWindow = !applied.windowType && space.windowChosenByOwner && space.window ? '屋主指定窗型：' + space.window : '';
-  return el('div', {class:'photo-summary'}, el('span', {}, '依照片帶入：' + (used.join('、') || '尚無') + '。' + [...sizes, ownerWindow].filter(Boolean).join('；')),
+  // #88: a chip inside the 3D scene that opens into a card, instead of a band that pushed the scene's controls down.
+  return el('details', {class:'photo-summary'},
+    el('summary', {'aria-label':'照片判讀'}, IC.camera(), el('b', {}, '照片判讀'), ic('<path d="m7 10 5 5 5-5"/>', 16)),
+    el('span', {class:'photo-summary-text'}, '依照片帶入：' + (used.join('、') || '尚無') + '。' + [...sizes, ownerWindow].filter(Boolean).join('；')),
     observed.length > 0 && el('small', {}, '照片中看到：' + observed.join('、')),
     roomWindowSelect('空間窗型（即時預覽）', space.window, onWindowChange),
     button('你的照片', openPhoto, null, 'text-link'));
@@ -6286,7 +6291,7 @@ function focusedResultPage() {
     saveProjects();
     if (summary) {
       const updated = photoSummary(space, updateWindow);
-      summary.firstElementChild.replaceWith(updated.firstElementChild);
+      summary.querySelector('.photo-summary-text').replaceWith(updated.querySelector('.photo-summary-text'));
     }
     previewDesign = undefined;
     syncScene();
@@ -6539,7 +6544,12 @@ function focusedResultPage() {
         : timeBar,
       !walking && el('div', {class:'focus-result-actions'}, detail)));
   const summary = !walking && photoSummary(space, updateWindow);
-  return summary ? el('div', {class:'photo-result-layout'}, summary, resultView) : resultView;
+  if (summary) {
+    // Inside the scene, after the header, so it closes like the other result menus (outside press, Esc).
+    resultView.querySelector('.focus-scene-header').after(summary);
+    resultMenus.push(summary);
+  }
+  return resultView;
 }
 
 const planOptions = [

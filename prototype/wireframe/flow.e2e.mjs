@@ -134,6 +134,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   };
   // Where the size boxes are: the open 修改空間 panel, else the conditions page.
   const sizeForm = async () => (await editPanel().count()) ? editPanel() : main;
+  // The photo reading on the 3D page is a chip that opens into a card (#88); its window choice and 你的照片 are inside.
+  const photoCard = async () => {
+    const chip = main.locator('.focused-result > .photo-summary');
+    if (!(await chip.evaluate(node => node.open))) await chip.locator(':scope > summary').click();
+  };
   const drawPlan = async () => {
     if (await editPanel().count()) {
       await editPanel().getByRole('button', {name:'套用', exact:true}).click();
@@ -2273,6 +2278,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.evaluate(() => window.draftStore.idle());
     await page.reload();
     await canvas.waitFor({timeout:30000});
+    await photoCard();
     await button('你的照片').click();
     const original = main.getByRole('dialog').getByRole('img', {name:'你的照片'});
     await page.waitForFunction(() => document.querySelector('.original-photo img')?.naturalWidth > 0);
@@ -2301,6 +2307,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('‹ 回 3D').click();
     const liveChoice = main.getByLabel('空間窗型（即時預覽）');
     assert.equal(await liveChoice.inputValue(), '落地窗');
+    await photoCard();
     await liveChoice.focus();
     await liveChoice.selectOption('無窗');
     await main.locator('.photo-summary').getByText(/屋主指定窗型：無窗/).waitFor();
@@ -2359,6 +2366,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
     // A past confirmation is attached to its photo. After adopting a second photo,
     // the first must offer its own window again, even after a page reload.
+    await photoCard();
     await button('你的照片').click();
     await button('採用落地窗').click();
     const openRoomPage = async routeName => {
@@ -2373,13 +2381,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('照片 2').waitFor();
     await button('採用木地板').click();
     await openRoomPage('result');
+    await photoCard();
     await button('你的照片').click();
     await button('採用半窗').click();
     assert.equal(await liveChoice.inputValue(), '半窗');
     await openRoomPage('space');
     await button('照片 1').click();
     await openRoomPage('result');
-    assert.match(await main.locator('.photo-summary > span').innerText(), /地板材質（照片 2）/);
+    await photoCard();
+    assert.match(await main.locator('.photo-summary-text').innerText(), /地板材質（照片 2）/);
     await button('你的照片').click();
     await button('採用落地窗').click();
     assert.equal(await liveChoice.inputValue(), '落地窗');
@@ -2680,11 +2690,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       return {name:shot.name, count:draft.spaces[0].photos.length};
     }, projectOf(page));
     assert.deepEqual(savedPhoto, {name:'新空間.jpg', count:1});
-    assert.match(await main.locator('.photo-summary > span').innerText(), /依照片帶入：書房、地板材質/);
+    await photoCard();
+    assert.match(await main.locator('.photo-summary-text').innerText(), /依照片帶入：書房、地板材質/);
     await button('平面').click();
     const photoPlan = await main.locator('.focus-scene-stage img').getAttribute('src');
     assert.match(decodeURIComponent(photoPlan), /書桌/);
     assert.match(decodeURIComponent(photoPlan), /窗型待確認/);
+    await photoCard();
     await button('你的照片').click();
     await page.waitForFunction(() => document.querySelector('.original-photo img')?.naturalWidth > 0);
     await page.locator('.original-photo').getByRole('button', {name:'關閉', exact:true}).click();
@@ -3281,6 +3293,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.evaluate(() => window.draftStore.idle());
     assert.equal((await mediaKeys()).length, mediaBefore.length + 1, '套用後才寫入原圖');
     // In photo layout, the original is available from the result.
+    await photoCard();
     await button('你的照片').click();
     await page.waitForFunction(() => document.querySelector('.original-photo img')?.naturalWidth > 0);
     await page.locator('.original-photo').getByRole('button', {name:'關閉', exact:true}).click();
@@ -3324,6 +3337,147 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await panel.waitFor({state:'detached'});
     assert.equal(await route(), 'edit');
     assert.equal((await stored(page, projectOf(page))).draft.spaces.find(space => space.kind === '書房').w, '4.4');
+  });
+
+  await step('#88：手機 320–430 與桌機，3D 頁的控制互不遮住、解鎖在環繞與平面同一位置；編輯頁畫布可見；施工圖報價「萬」不斷行', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await say('想設計書房，白色與木頭');
+    await title(/^書房・/, 12000);
+    // A room read from a photo, as in the user's screenshots: the 3D page also carries the photo reading.
+    await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{room:'書房', confidence:{room:'high', windowType:'low'},
+      floorMaterial:'灰色地毯', wallMaterial:'玻璃隔間', largeFurniture:[{label:'辦公桌'}, {label:'收納櫃'}], observations:['示意']}}}), {times:1});
+    const panel = page.locator('.space-edit-panel');
+    await page.locator('.focus-edit-space').click();
+    await panel.getByLabel('換照片', {exact:true}).setInputFiles({name:'書房.jpg', mimeType:'image/jpeg', buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))});
+    await page.waitForFunction(() => [...document.querySelectorAll('.space-edit-panel button')].some(node => node.textContent.trim() === '套用' && !node.disabled));
+    await panel.getByRole('button', {name:'套用', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    const chip = main.locator('.focused-result > .photo-summary');
+    await chip.waitFor();
+    // Every visible control of the page, as cut by the panels that scroll it; any two that cross, and any cut off
+    // at the screen edge, are named. The main button must be on screen and the top element at its centre.
+    const layout = () => page.evaluate(() => {
+      const pick = 'button, a[href], summary, select, input, [role=slider], .focus-scene-caption, .focus-info-panel, .photo-summary[open]';
+      const shown = node => {
+        const box = node.getBoundingClientRect(), style = getComputedStyle(node);
+        return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && !node.closest('[hidden], details:not([open]) > :not(summary)')
+          && box.bottom > 0 && box.top < innerHeight;
+      };
+      const cut = node => {
+        const r = node.getBoundingClientRect();
+        let box = {l:r.left, t:r.top, r:r.right, b:r.bottom};
+        for (let up = node.parentElement; up && up !== document.body; up = up.parentElement) {
+          if (!/auto|scroll|hidden/.test(getComputedStyle(up).overflowY)) continue;
+          const u = up.getBoundingClientRect();
+          box = {l:Math.max(box.l, u.left), t:Math.max(box.t, u.top), r:Math.min(box.r, u.right), b:Math.min(box.b, u.bottom)};
+        }
+        return box;
+      };
+      const name = node => (node.getAttribute('aria-label') || node.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 20);
+      const nodes = [...document.querySelectorAll('#screen ' + pick.split(', ').join(', #screen '))].filter(shown);
+      const problems = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const p = cut(nodes[i]);
+        if (p.l < -1 || p.r > innerWidth + 1) problems.push('超出畫面：' + name(nodes[i]));
+        for (let j = i + 1; j < nodes.length; j++) {
+          if (nodes[i].contains(nodes[j]) || nodes[j].contains(nodes[i])) continue;
+          const q = cut(nodes[j]);
+          if (Math.min(p.r, q.r) - Math.max(p.l, q.l) > 2 && Math.min(p.b, q.b) - Math.max(p.t, q.t) > 2) problems.push(name(nodes[i]) + ' ✕ ' + name(nodes[j]));
+        }
+      }
+      const main = [...document.querySelectorAll('#screen .focus-header-action .primary')][0];
+      const box = main?.getBoundingClientRect();
+      const top = box && document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return {problems, scrollWidth:document.documentElement.scrollWidth, scrollY,
+        main:box && {text:main.textContent.trim(), x:Math.round(box.x), y:Math.round(box.y), seen:box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth
+          && Boolean(top && main.contains(top))}};
+    });
+    const clear = async (where, size) => {
+      const got = await layout();
+      assert.deepEqual(got.problems, [], size + ' ' + where + '：控制互不遮住');
+      assert.ok(got.scrollWidth <= innerWidthOf(size) && got.scrollY === 0, size + ' ' + where + '：不需要捲動');
+      return got;
+    };
+    const innerWidthOf = size => Number(size.split('×')[0]);
+    const sizes = mobile ? [[viewport.width, viewport.height], [393, 706], [320, 480], [430, 932]] : [[viewport.width, viewport.height]];
+    for (const [width, height] of sizes) {
+      const size = width + '×' + height;
+      await page.setViewportSize({width, height});
+      await viewMode('環繞').click();
+      const orbit = await clear('環繞', size);
+      assert.equal(orbit.main?.text, '解鎖完整設計');
+      assert.ok(orbit.main.seen, size + ' 環繞：看得到也按得到「解鎖完整設計」');
+      // The photo card opens over the scene and leaves the controls alone; the quote sheet the same.
+      await chip.locator(':scope > summary').click();
+      await clear('照片判讀打開', size);
+      await page.keyboard.press('Escape');
+      assert.equal(await chip.evaluate(node => node.open), false, 'Esc 收起照片判讀');
+      const quote = main.locator('.focus-result-info');
+      await quote.locator(':scope > summary').click();
+      await clear('報價打開', size);
+      await quote.locator(':scope > summary').click();
+      await viewMode('平面').click();
+      const plan = await clear('平面', size);
+      assert.ok(plan.main?.seen, size + ' 平面：看得到也按得到「解鎖完整設計」');
+      if (mobile) assert.deepEqual([plan.main.x, plan.main.y], [orbit.main.x, orbit.main.y], size + ' 平面與環繞的解鎖在同一位置');
+      await quote.locator(':scope > summary').click();
+      await clear('平面＋報價打開', size);
+      await quote.locator(':scope > summary').click();
+      await viewMode('走進去').click();
+      await button('離開').click();
+      const back = await clear('走進去後回來', size);
+      assert.ok(back.main?.seen, size + ' 走進去退出後仍看得到解鎖');
+      if (mobile) assert.deepEqual([back.main.x, back.main.y], [orbit.main.x, orbit.main.y]);
+      if (width === 393) await snap('i88-' + width + '-orbit');
+    }
+    await page.setViewportSize({width:viewport.width, height:viewport.height});
+    // Unlocked: the editor's toolbar, tools, 3D view, zoom row and hint each have their own room, and the view shows.
+    await subscribe();
+    await openPaid();
+    // The desktop editor keeps its floating tools over the large 3D view; the phone checks are about the stacked layout.
+    for (const [width, height] of mobile ? sizes : []) {
+      const size = width + '×' + height;
+      await page.setViewportSize({width, height});
+      await page.locator('.edit-3d canvas').waitFor();
+      await page.waitForTimeout(300);
+      const editor = await page.evaluate(() => {
+        const rect = selector => { const node = document.querySelector(selector); if (!node || node.hidden) return null; const r = node.getBoundingClientRect(); return r.height ? r : null; };
+        const canvas = document.querySelector('.edit-3d canvas'), stage = document.querySelector('.edit-stage');
+        const c = canvas.getBoundingClientRect(), s = stage.getBoundingClientRect();
+        const top = Math.max(c.top, s.top, 0), bottom = Math.min(c.bottom, s.bottom, innerHeight);
+        let free = 0, total = 0;
+        for (let x = c.left + 6; x < c.right - 6; x += 14) for (let y = top + 6; y < bottom - 6; y += 14) {
+          total++; if (document.elementFromPoint(x, y) === canvas) free++;
+        }
+        const cross = (a, b) => a && b && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
+        const parts = ['.edit-topbar', '.edit-tool-row', '.edit-3d canvas', '.edit-3d .model-controls', '.edit-3d-hint'].map(rect);
+        const crossing = [];
+        for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) if (cross(parts[i], parts[j])) crossing.push(i + '×' + j);
+        return {seen:Math.round(bottom - top), free:total ? free / total : 0, crossing};
+      });
+      assert.deepEqual(editor.crossing, [], size + ' 編輯頁：工具列、工具、3D、縮放、說明不重疊');
+      assert.ok(editor.seen >= (height < 600 ? 100 : 200), size + ' 編輯頁：不捲動就看得到 3D（' + editor.seen + 'px）');
+      assert.ok(editor.free >= 0.95, size + ' 編輯頁：3D 上沒有東西蓋住（' + Math.round(editor.free * 100) + '%）');
+    }
+    await page.setViewportSize({width:viewport.width, height:viewport.height});
+    // The drawings' quote: the amount keeps 「萬」 with it, and the bottom actions can be reached.
+    await page.goto(base + '#drawings?project=' + projectOf(page));
+    await main.getByRole('button', {name:'估價明細', exact:true}).click();
+    for (const [width, height] of sizes) {
+      const size = width + '×' + height;
+      await page.setViewportSize({width, height});
+      const total = main.locator('.whole-total-box strong');
+      await total.scrollIntoViewIfNeeded();
+      assert.match(await total.textContent(), /萬$/);
+      assert.equal(await total.evaluate(node => new Set([...node.getClientRects()].map(r => Math.round(r.top))).size), 1, size + ' 施工圖報價與「萬」在同一行');
+      for (const name of ['下載 PDF', '交給團隊做出來']) {
+        const target = main.getByRole('button', {name, exact:true}).or(main.getByRole('link', {name, exact:true})).first();
+        assert.ok(await target.evaluate(node => { const r = node.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return r.bottom <= innerHeight && r.top >= 0 && Boolean(top && node.contains(top)); }), size + ' 施工圖底部「' + name + '」按得到');
+      }
+    }
+    await page.setViewportSize({width:viewport.width, height:viewport.height});
+    await page.unrouteAll({behavior:'ignoreErrors'});
   });
 
   await step('S3 驗收：常見尺寸、手填尺寸、單間平面圖直通 3D、整戶平面圖仍核對、免費不能拖、訂閱進方案', async () => {
