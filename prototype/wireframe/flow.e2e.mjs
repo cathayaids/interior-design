@@ -959,7 +959,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('客廳').click();
     await main.getByRole('textbox', {name:'說說你想要的家'}).fill('米白橡木，客廳要很安靜');
     await link(/沒什麼想法？看幾張參考/).click();
-    await title('喜歡這個空間嗎？');
+    await title('挑選室內風格');
+    await main.getByText('用參考圖找出你喜歡的風格。', {exact:true}).waitFor();
+    for (const name of ['略過', '喜歡']) {
+      assert.equal((await button(name).innerText()).trim(), name, '投票按鈕顯示可讀標籤');
+    }
     await snap('page-refine');
     // The same deck for a sample home: a drag moves to the next card, the buttons too, and the sentence counts.
     const firstPhoto = await main.locator('.swipe-card[data-top] img').getAttribute('src');
@@ -972,6 +976,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.swipe-leaning').textContent(), '目前偏好：靜謐橡木');
     await button('就選這個風格').click();
     await title('靜謐橡木');
+    assert.ok(await main.locator('.swipe-result-card h1').evaluate(node => node === document.activeElement),
+      '選定後焦點移到結果的風格標題');
     await button('幫我設計成我的空間').click();
     await title('你家的空間');
     await main.getByText('米白橡木，客廳要很安靜').waitFor();
@@ -2496,7 +2502,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap('p0-whole-quote');
     await page.goto(base + '#refine?project=oak');
     // The same single deck on every width: no text box, no grid of pictures.
-    await title('喜歡這個空間嗎？');
+    await title('挑選室內風格');
     assert.equal(await main.getByRole('textbox').count(), 0);
     assert.equal(await main.locator('.swipe-card[data-top]').count(), 1);
     await snap('p0-refine');
@@ -2509,7 +2515,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
     await button(/^還沒想法？先看幾張圖/).click();
-    await title('喜歡這個空間嗎？');
+    await title('挑選室內風格');
     assert.equal(await route(), 'refine');
     const count = n => main.locator('.swipe-heading .muted').getByText(n + '／9', {exact:true}).waitFor();
     await count(1);
@@ -2620,7 +2626,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
     await button(/^還沒想法？先看幾張圖/).click();
-    await title('喜歡這個空間嗎？');
+    await title('挑選室內風格');
     for (let i = 0; i < 9; i++) await button(i % 3 === 2 ? '略過' : '喜歡').click();
     await main.locator('.own-space-upload').waitFor();
     const sample = await readFile(new URL('./imagery/iso-living.jpg', import.meta.url));
@@ -4155,7 +4161,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
     await button(/^還沒想法？先看幾張圖/).click();
-    await title('喜歡這個空間嗎？');
+    await title('挑選室內風格');
     await button('喜歡').click();
     await spec('先看幾張圖');
     for (let n = 0; n < 2; n++) await button('略過').click();

@@ -5102,7 +5102,7 @@ function refinePage() {
       el('div', {class:'swipe-body swipe-result'},
         el('figure', {class:'swipe-result-card'},
           el('img', {src:picture.src, alt:roomName(picture) + '・' + looks[top], draggable:'false'}),
-          el('figcaption', {}, el('small', {}, liked.length ? '你的風格' : '還沒有喜歡的，先推薦這個'), el('h1', {}, looks[top]))),
+          el('figcaption', {}, el('small', {}, liked.length ? '你的風格' : '還沒有喜歡的，先推薦這個'), el('h1', {tabindex:'-1'}, looks[top]))),
         el('ul', {class:'swipe-features', 'aria-label':looks[top] + '的特徵'}, lookFeatures[top].map(text => el('li', {}, text))),
         state.spaces && ownSpaceUpload(),
         el('div', {class:'swipe-result-actions'},
@@ -5133,6 +5133,10 @@ function refinePage() {
   const skipStamp = topCard.querySelector('[data-dir=skip]');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let flying = false;
+  const focusResult = () => {
+    window.scrollTo(0, 0);
+    screen.querySelector('.swipe-result-card h1')?.focus({preventScroll:true});
+  };
   const record = dir => {
     if (!topCard.isConnected || draft !== state) return;   // the page changed while the card was flying off
     state.referenceVotes.set(current.id, dir === 'like' ? 2 : -1);
@@ -5141,7 +5145,8 @@ function refinePage() {
     const pressed = document.activeElement?.closest?.('.swipe-controls button')?.dataset.dir;
     render(false);
     // Keyboard and button users keep their place on the same control.
-    if (pressed) screen.querySelector('.swipe-controls [data-dir=' + pressed + ']')?.focus({preventScroll:true});
+    if (history.length === styleDeck.length) focusResult();
+    else if (pressed) screen.querySelector('.swipe-controls [data-dir=' + pressed + ']')?.focus({preventScroll:true});
   };
   const fly = (dir, dy = 0) => {
     if (flying || !topCard.isConnected) return;
@@ -5194,7 +5199,8 @@ function refinePage() {
   topCard.addEventListener('pointerup', release);
   topCard.addEventListener('pointercancel', release);
 
-  const control = (dir, name, icon) => el('button', {type:'button', class:'swipe-vote', 'data-dir':dir, 'aria-label':name, onclick:() => fly(dir)}, icon());
+  const control = (dir, name, icon) => el('button', {type:'button', class:'swipe-vote', 'data-dir':dir, 'aria-label':name, onclick:() => fly(dir)},
+    el('span', {'aria-hidden':'true'}, icon()), name);
   const undo = el('button', {type:'button', class:'swipe-undo', 'data-dir':'undo', disabled:!swiped, onclick:refresh(() => {
     const id = history.pop();
     state.referenceVotes.delete(id);
@@ -5204,11 +5210,12 @@ function refinePage() {
   const hint = el('small', {role:'status', class:'swipe-hint'},
     remaining > 0 ? '再滑 ' + remaining + ' 張就能選風格' : leaning === null ? '還沒有喜歡的，再滑幾張看看' : '');
   const choose = el('button', {type:'button', class:'button primary', disabled:remaining > 0 || leaning === null,
-    onclick:refresh(() => { state.referenceChosen = true; })}, '就選這個風格');
+    onclick:() => { state.referenceChosen = true; render(false); focusResult(); }}, '就選這個風格');
   return el('section', {class:'swipe-shell'},
     focusedHeader(0),
     el('div', {class:'swipe-body'},
-      el('header', {class:'swipe-heading'}, el('h1', {}, '喜歡這個空間嗎？'),
+      el('header', {class:'swipe-heading'},
+        el('div', {}, el('h1', {}, '挑選室內風格'), el('p', {class:'swipe-purpose'}, '用參考圖找出你喜歡的風格。')),
         el('span', {class:'muted'}, (swiped + 1) + '／' + styleDeck.length)),
       el('div', {class:'swipe-deck'}, below && card(below, false), topCard),
       el('div', {class:'swipe-controls'}, undo, control('skip', '略過', IC.close), control('like', '喜歡', IC.heart)),
