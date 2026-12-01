@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { reserveWithCount } from '../server/design-quota.js';
 import { fitRoomState } from '../server/furniture-fit.js';
-import { ApiError, bearer, fail, failFor, PROJECT_ID, readBody, sameOrigin, send, startJson } from '../server/api-http.js';
+import { ApiError, bearer, cors, fail, failFor, PROJECT_ID, readBody, sameOrigin, send, startJson } from '../server/api-http.js';
 import { parseOutsideOptions, ProjectInputError, ROOM_STATE_BYTES, SKETCH_LIMIT, SKETCH_URL, validateGeometry } from '../server/project-input.js';
 import { runCommands } from '../server/room-edits.js';
 import { operationReceipt, ownedProject, redoTarget, roomRow, trimSnapshots, undoTarget, writeRoomState } from '../server/rooms-sql.js';
@@ -186,6 +186,7 @@ async function post(req, res, owner) {
 }
 
 export default async function handler(req, res) {
+  if (cors(req, res, 'POST')) return;
   startJson(res);
   if (req.method !== 'POST') {
     res.setHeader('allow', 'POST');
