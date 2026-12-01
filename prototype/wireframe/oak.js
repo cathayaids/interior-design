@@ -7711,8 +7711,8 @@ function focusedResultPage() {
 }
 
 const planOptions = [
-  {name:'免費', description:'先看見你家', features:['初步 3D、剖面與平面圖','說想法、選參考圖','初步報價區間','消防、建築法規與風水摘要']},
-  {name:'進階', description:'把它變成你的', features:['編輯家具、材質與配置','放進自己的家具','逐項法規與風水詳情（示例）','整戶所有房間','施工圖初稿與團隊交接']},
+  {name:'免費', description:'先看見你家', features:['初步 3D、剖面與平面圖','說想法、選擇風格','逐項初步報價','消防、建築法規與風水摘要']},
+  {name:'進階', description:'把它變成你的', features:['編輯家具、材質與配置','放進自己的家具','逐項法規與風水詳情（示例）','多房格局精修','施工圖初稿與團隊交接']},
   {name:'專業', description:'給設計師與多個案子', features:['多專案管理','CAD（DXF）與 PDF 匯出','協作與覆核','品牌交接包']},
 ];
 
