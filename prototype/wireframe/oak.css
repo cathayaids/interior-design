@@ -3503,6 +3503,8 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .own-space-option strong{font-size:15px}
 .own-space-given{display:flex;align-items:center;gap:10px}
 .own-space-given img{width:56px;height:42px;object-fit:cover;border-radius:12px}
+.own-space-given>div{min-width:0}
+.own-space-reading{display:grid;gap:4px;min-width:0}
 .own-space-suggestions{display:flex;flex-wrap:wrap;gap:8px}
 .own-space-file{display:block;overflow-wrap:anywhere;color:rgba(31,29,26,.6)}
 .own-space-upload .space-reading:not([data-upload-state="idle"]),.own-space-upload .space-reading:has(:not([hidden]):not(:empty)){display:grid;gap:6px}

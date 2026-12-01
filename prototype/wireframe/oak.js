@@ -4953,8 +4953,6 @@ function ownSpaceUpload() {
     ? shots.find(shot => shot.mediaId && shot.mediaId === selected.activePhotoId) ?? shots.at(-1)
     : undefined;
   const planName = selected?.source === 'plan' && (preview.wholePlan?.name ?? selected.file);
-  const given = active ? '已讀取照片：' + selected.name + (selected.window ? '・' + selected.window : '')
-    : planName ? '已讀取平面圖：' + planName : '';
   return el('section', {class:'own-space-upload', 'aria-labelledby':'own-space-title'},
     el('h2', {id:'own-space-title'}, '把這個風格放進你的空間'),
     el('div', {class:'own-space-options', role:'group', 'aria-label':'你的空間資料'},
@@ -4962,15 +4960,14 @@ function ownSpaceUpload() {
         reader.input('上傳空間照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '上傳空間照片')),
       el('label', {class:'own-space-option', 'data-selected':String(selected?.source === 'plan')},
         reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '上傳平面圖'))),
-    active && el('div', {class:'own-space-given'}, draftPhotoImage(active, reference?.media?.blob),
-      el('div', {}, el('small', {}, given), el('small', {class:'own-space-file'}, active.name))),
+    active && photoReadPreview(selected, active, preview, reference?.media?.blob),
     reference?.media && photoAdoptionChoices(selected, active, field => {
       if (reader.feedback.dataset.uploadState === 'reading') return;
       reference.confirmed.add(field);
       confirmPhotoField(selected, active.analysis, field, active.mediaId);
       render(false);
     }),
-    !active && given && el('small', {class:'own-space-given'}, given),
+    planName && el('small', {class:'own-space-given'}, '已讀取平面圖：' + planName),
     reader.feedback,
     el('small', {id:'space-image-privacy', class:'muted'}, '沒有也沒關係，先用範例空間。選檔後會送至 AI 讀圖服務。'));
 }
@@ -5952,6 +5949,32 @@ function rejectAppliedPhotoField(space, field) {
 }
 
 const photoFieldLabels = {room:'房型', windowType:'窗型', ...photoFinishFields};
+
+function photoReadPreview(space, shot, state, blob) {
+  const {analysis, mediaId} = shot;
+  const adopted = field => Boolean(mediaId && space.photoApplied?.[field] === mediaId);
+  const roomFromPhoto = adopted('room');
+  const windowFromPhoto = adopted('windowType');
+  const title = '已讀取照片' + (roomFromPhoto ? '：' + space.kind + (windowFromPhoto ? '・' + space.window : '') : '');
+  const finishes = photoFinishLook(space, roomEdits(space, state));
+  const used = [['floorMaterial',finishes.floor], ['wallMaterial',finishes.wall]].flatMap(([field,value]) => {
+    if (!value) return [];
+    const source = space.photos.find(photo => photo.mediaId === space.photoApplied?.[field]);
+    return source?.analysis?.[field] ? [photoFinishFields[field] + '：' + source.analysis[field]] : [];
+  });
+  const pendingFinishes = Object.keys(photoFinishFields).filter(field => analysis?.[field] && !adopted(field))
+    .map(field => photoFinishFields[field] + '待確認：' + analysis[field]);
+  const pendingRoom = !roomFromPhoto && analysis?.room ? '建議房型：' + analysis.room + '（待確認）' : '';
+  const pendingWindow = !space.window ? '窗型待確認' + (analysis?.windowType ? '：' + analysis.windowType : '') :
+    (!windowFromPhoto && space.window !== analysis?.windowType && analysis?.windowType ? '照片建議窗型：' + analysis.windowType + '（待確認）' : '');
+  const currentWindow = !windowFromPhoto && space.window ? '目前窗型：' + space.window : '';
+  return el('div', {class:'own-space-reading'},
+    el('div', {class:'own-space-given'}, draftPhotoImage(shot, blob),
+      el('div', {}, el('small', {}, title), el('small', {class:'own-space-file'}, shot.name))),
+    !roomFromPhoto && el('small', {}, '目前房型：' + space.name + (space.assumed ? '（預設）' : '')),
+    used.length > 0 && el('small', {}, '將帶入設計：' + used.join('、')),
+    [pendingRoom, currentWindow, pendingWindow, ...pendingFinishes].filter(Boolean).map(text => el('small', {}, text)));
+}
 
 function canAdoptPhotoField(analysis, field) {
   return Boolean(analysis[field] && (field === 'room' || field === 'windowType' || photoFinish(field, analysis[field])));
