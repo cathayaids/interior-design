@@ -3625,6 +3625,43 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.unrouteAll({behavior:'ignoreErrors'});
   });
 
+  await step('#94：設計流程頁首的帳號選單四列全寬、單行、可點，Esc 回帳號鈕；我的空間與收藏到得了', async () => {
+    await say('想設計臥室');
+    await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
+    const id = projectOf(page);
+    for (const hash of ['#space?project=' + id, '#refine?project=' + id]) {
+      await page.goto(base + hash);
+      const header = main.locator('.focus-flow-header');
+      const toggle = header.getByRole('button', {name:'我的帳號選單', exact:true});
+      await toggle.click();
+      const rows = await header.locator('.account-menu-list').evaluate(list => {
+        const menu = list.getBoundingClientRect();
+        return {menu:{left:menu.left, right:menu.right}, items:[...list.querySelectorAll('.account-menu-item')].map(item => {
+          const r = item.getBoundingClientRect(), label = item.querySelector('span'), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const text = document.createRange();
+          text.selectNodeContents(label);
+          return {text:label.textContent, width:r.width, lines:new Set([...text.getClientRects()].map(rect => Math.round(rect.top))).size, hit:Boolean(top && item.contains(top))};
+        })};
+      });
+      assert.deepEqual(rows.items.map(item => item.text), ['我的空間', '收藏', '逛範例', '說明']);
+      assert.ok(rows.menu.left >= 0 && rows.menu.right <= viewport.width, hash + ' 選單在畫面內');
+      for (const item of rows.items) {
+        assert.ok(item.width >= rows.menu.right - rows.menu.left - 2, hash + ' ' + item.text + ' 是全寬一列（' + Math.round(item.width) + 'px）');
+        assert.equal(item.lines, 1, hash + ' ' + item.text + ' 標籤在同一行');
+        assert.ok(item.hit, hash + ' ' + item.text + ' 按得到');
+      }
+      assert.equal(await header.locator(':scope > a').evaluate(node => Math.round(node.getBoundingClientRect().width)), 44, '首頁標誌維持 44px');
+      await page.keyboard.press('Escape');
+      assert.ok(await toggle.evaluate(node => node === document.activeElement && node.getAttribute('aria-expanded') === 'false'), 'Esc 關閉並回到帳號鈕');
+    }
+    for (const [name, hash] of [['我的空間', '#homes'], ['收藏', '#homes?section=favorites']]) {
+      await page.goto(base + '#space?project=' + id);
+      await main.locator('.focus-flow-header').getByRole('button', {name:'我的帳號選單', exact:true}).click();
+      await main.locator('.focus-flow-header').getByRole('menuitem', {name, exact:true}).click();
+      await page.waitForFunction(target => location.hash === target, hash);
+    }
+  });
+
   await step('#92：空間評估在成果頁首屏（桌機）或具名入口（手機），三類各一句、報價分開；免費走解鎖；編輯頁有消防／建築法規與風水入口', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     await say('想要一間書房');
