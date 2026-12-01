@@ -4118,3 +4118,6 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
   .flow-heard-panel {padding:16px;border-radius:16px}
   .flow-mix label {grid-template-columns:5.5em minmax(0,1fr) 3em}
 }
+.flow-draft-toggle {position:absolute;top:16px;right:16px;z-index:2}
+.flow-draft-note {position:absolute;bottom:16px;left:16px;right:16px}
+.flow-draft-visual .whole-home-3d {min-height:min(70dvh,560px)}

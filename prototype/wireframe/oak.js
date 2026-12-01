@@ -2,7 +2,7 @@ import { designContext, designProposal, proposedLook, proposalLabels } from './f
 import * as designProposalLib from './fast-route/lib/design-proposal.js';
 import { finishFilter, roomScene, stages } from './room-scenes.js';
 import { roomDims, roomNavigationPlan, roomReferencePlan, roomReferenceSection, wireframeDrawingSet } from './fast-route/lib/drawings.js';
-import { roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
+import { fitToShape, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
 import { PLAN_ERRORS, MEDIA } from './fast-route/lib/plan.js';
@@ -5867,24 +5867,44 @@ function composingPage() {
     el('small', {class:'muted'}, job.status === 'error' ? '問題的答案、風格和照片都還在。' : '模型在雲端運算，好了會自動打開。'));
 }
 
-/** What a generated room asks for and whether the room layout really placed it (never the model's own words). */
-function designItemsOf(room) {
-  const finishes = room.finishes ?? {};
+/** A draft room laid out as the 3D draws it: the home model's own geometry, the room's generated furniture, and
+ *  only the pieces that fit the real outline (fitToShape lists the ones that do not). */
+function draftRoomLayout(room, home) {
   const kind = namedSpace(room.kind || room.name).kind;
-  const size = {w:Number(room.w) || 3.6, d:Number(room.d) || 3, h:Number(room.h) || 2.8};
-  const {layout} = roomLayout({...size, space:kind, openKitchen:finishes.kitchenIsland === true, deskByWindow:finishes.desk === 'window', designFurniture:finishes});
-  const keys = (layout.fixtures ?? []).map(piece => String(piece?.key ?? piece?.id ?? piece)).join(' ');
-  const seats = (layout.fixtures ?? []).filter(piece => /chair|seat/.test(String(piece?.key ?? piece))).length;
+  const finishes = room.finishes ?? {};
+  const modeled = home?.rooms.find(item => item.id === room.id && item.type !== '走道');
+  const geometry = modeled ? roomGeometry(home, modeled.id, {space:kind}) : {w:Number(room.w) || 3.6, d:Number(room.d) || 3, h:2.8, space:kind};
+  const result = roomLayout({...geometry, space:kind, h:Number(room.h) || geometry.h,
+    ...(typeof finishes.kitchenIsland === 'boolean' ? {openKitchen:finishes.kitchenIsland} : {}),
+    deskByWindow:finishes.desk === 'window', designFurniture:finishes});
+  const misfit = new Set((geometry.shape ? fitToShape(geometry, result) : []).map(item => item?.key ?? item));
+  const layout = result.layout;
+  const pieces = [...(layout.fixtures ?? []), ...Object.values(layout).filter(value => value && typeof value === 'object' && !Array.isArray(value))]
+    .filter(piece => !misfit.has(piece.key));
+  return {kind, layout, pieces};
+}
+/** What a generated room asks for and whether it is really in the draft: placed pieces and the home's openings. */
+function designItemsOf(room, home, rooms = []) {
+  const finishes = room.finishes ?? {};
+  const {kind, layout, pieces} = draftRoomLayout(room, home);
+  const has = type => pieces.some(piece => piece.t === type);
+  const seats = pieces.filter(piece => piece.diningSeat || piece.t === 'dchair').length;
+  // An opening between the kitchen and the living or dining room, read from the home's walls.
+  const openTo = other => (home?.openings ?? []).some(opening => opening.kind === 'opening' && (home.walls ?? []).some(wall => wall.id === opening.wall
+    && [wall.left, wall.right].includes(room.id) && [wall.left, wall.right].includes(other.id)));
+  const neighbours = rooms.filter(other => ['客廳', '餐廳'].includes(namedSpace(other.kind || other.name).kind));
   return [
-    finishes.kitchenIsland && {must:'開放式廚房', label:'雙人料理中島', placed:/island/.test(keys)},
-    finishes.desk === 'window' && kind === '書房' && {must:'在家工作', label:'靠窗工作桌', placed:/(^|\s)desk/.test(keys)},
+    finishes.kitchenIsland && {must:'開放式廚房', label:'料理中島', placed:has('island')},
+    finishes.kitchenIsland && kind === '廚房' && neighbours.length > 0 && {must:'開放式廚房', label:'通往客餐廳的開口', placed:neighbours.some(openTo)},
+    finishes.desk === 'window' && kind === '書房' && {must:'在家工作', label:'工作桌', placed:has('desk') || Boolean(layout.desk?.side)},
     finishes.tableSeats && {must:'大餐桌', label:finishes.tableSeats + ' 人餐桌', placed:seats >= finishes.tableSeats},
-    finishes.bunkBed && {label:'上下舖', placed:/bunk/.test(keys)},
-    finishes.petPerch && {must:'養寵物', label:'寵物跳台', placed:/pet/.test(keys)},
-    finishes.storageWall && {must:'收納', label:'整面收納牆', placed:/storage/.test(keys)},
+    finishes.bunkBed && {label:'上下舖', placed:Boolean(layout.bed?.bunk)},
+    finishes.petPerch && {must:'養寵物', label:'寵物跳台', placed:has('petPerch')},
+    finishes.storageWall && {must:'收納', label:'收納牆', placed:has('storageWall')},
   ].filter(Boolean).map(item => ({...item, room:room.name}));
 }
 
+let draftView = '3d';
 // B5 照你說的，先畫一版: the draft says it is a draft; one sentence corrects it; 「用我家的尺寸畫」 goes on to C.
 function firstDraftPage() {
   const state = draft;
@@ -5892,7 +5912,7 @@ function firstDraftPage() {
   if (!draftDesign) { location.replace(href('styles')); return el('div'); }
   const home = draftDesign.homeModel;
   const musts = state.answers?.musts ?? [];
-  const items = draftDesign.rooms.flatMap(designItemsOf);
+  const items = draftDesign.rooms.flatMap(room => designItemsOf(room, home, draftDesign.rooms));
   const placed = items.filter(item => item.placed), missed = items.filter(item => !item.placed);
   const mustPlaced = must => placed.some(item => item.must === must);
   const fix = el('input', {type:'text', maxlength:'80', placeholder:'例如：書房要大一點，廚房加中島', 'aria-label':'想改什麼？'});
@@ -5905,11 +5925,34 @@ function firstDraftPage() {
     designJobs.delete(state);
     go('composing');
   };
+  // The draft in 3D (the shared whole-home component, lazily) with its plan one tap away; no WebGL, the plan stays.
+  const plan = home ? svg(wholeHomePlan(home, null)) : el('ul', {class:'flow-draft-rooms'}, draftDesign.rooms.map(room => el('li', {}, el('strong', {}, room.name),
+    room.w && room.d ? el('small', {}, '約 ' + room.w + ' × ' + room.d + ' 公尺') : el('small', {}, '尺寸待補'))));
+  const holder = home && draftView === '3d' && el('div', {class:'whole-home-3d', role:'group', 'aria-label':'初稿 3D'}, el('p', {role:'status', class:'muted'}, '正在打開初稿 3D…'));
+  const back = message => { homeScene?.dispose?.(); homeScene = undefined; draftView = 'plan'; render(false); if (message) screen.querySelector('.flow-draft-note')?.replaceChildren(message); };
+  if (holder) import('./fast-route/lib/home3d.js').then(module => {
+    if (!holder.isConnected || draftView !== '3d') return;
+    holder.replaceChildren();
+    const byId = new Map(draftDesign.rooms.map(room => [room.id, room]));
+    homeScene = module.mountHome3D(holder, home, {selectableRoomIds:[],
+      lookForRoom:room => roomLookBase(state, {...namedSpace(byId.get(room.id)?.name ?? room.name), generatedFinishes:byId.get(room.id)?.finishes}),
+      // The same geometry and furniture as the list on the right (draftRoomLayout), so the 3D shows what is counted.
+      sizeForRoom:room => {
+        const draftRoom = byId.get(room.id);
+        if (!draftRoom) return null;
+        const kind = namedSpace(draftRoom.kind || draftRoom.name).kind, finishes = draftRoom.finishes ?? {};
+        return {...roomGeometry(home, room.id, {space:kind}), space:kind, designFurniture:finishes, deskByWindow:finishes.desk === 'window',
+          ...(typeof finishes.kitchenIsland === 'boolean' ? {openKitchen:finishes.kitchenIsland} : {})};
+      },
+      onContextLost:() => back('初稿 3D 停止了，先看平面。')});
+  }).catch(() => back('初稿 3D 現在打不開，先看平面。'));
   return focusedFlow('flow-first-draft', 0,
     el('div', {class:'focus-flow-visual flow-visual flow-draft-visual'},
       el('span', {class:'flow-visual-pill'}, '初稿・尺寸是暫估的'),
-      home ? svg(wholeHomePlan(home, null)) : el('ul', {class:'flow-draft-rooms'}, draftDesign.rooms.map(room => el('li', {}, el('strong', {}, room.name),
-        room.w && room.d ? el('small', {}, '約 ' + room.w + ' × ' + room.d + ' 公尺') : el('small', {}, '尺寸待補'))))),
+      home && el('div', {class:'segmented flow-draft-toggle', role:'group', 'aria-label':'初稿檢視'},
+        [['3d', '3D'], ['plan', '平面']].map(([key, label]) => button(label, () => { draftView = key; render(false); }, draftView === key, 'seg-btn'))),
+      holder || plan,
+      el('small', {class:'flow-draft-note', role:'status'})),
     [
       el('h1', {tabindex:'-1'}, '照你說的，先畫一版'),
       el('p', {class:'space-hint'}, '這是初稿：房間大小是暫估的，下一步放進你家的尺寸。'),
