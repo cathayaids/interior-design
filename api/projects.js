@@ -1,6 +1,6 @@
 import { createProject, newProjectId, readProject, undoTarget } from '../server/rooms-sql.js';
 import { parseProject } from '../server/project-input.js';
-import { bearer, fail, failFor, PROJECT_ID, readBody, sameOrigin, send, startJson } from '../server/api-http.js';
+import { bearer, cors, fail, failFor, PROJECT_ID, readBody, sameOrigin, send, startJson } from '../server/api-http.js';
 
 export const readsRequestBody = true;
 
@@ -63,6 +63,7 @@ async function get(req, res, params) {
 }
 
 export default async function handler(req, res) {
+  if (cors(req, res, 'GET, POST')) return;
   startJson(res);
   if (req.method !== 'GET' && req.method !== 'POST') {
     res.setHeader('allow', 'GET, POST');

@@ -18,6 +18,8 @@ Status: agreed contract for the AI room-editing backend, 2026-11-25. The design 
 
 - JSON in and out, `content-type: application/json; charset=utf-8`, `cache-control: no-store`.
 - Project POST requires an `Origin` matching `Host`. Project GET may omit `Origin`, and a supplied value must match `Host`. Both reject cross-site requests.
+  The project routes (`projects`, `room-edit`, `room-history`) and `ai-status` also accept the origins listed in
+  `ALLOWED_ORIGINS`; see [Allowed origins](#allowed-origins-shared-api).
 - Routes are flat files under `api/`, so `scripts/dev-server.mjs` serves them unchanged. Ids go in the query string or the body.
 - Limits:
   - request body ≤ 256 KB
@@ -61,6 +63,30 @@ Rate limits (planned, not enforced yet by `api/projects.js`):
 - 20 project creations or imports per IP per hour.
 - 120 writes per project per minute.
 - The AI quota is unchanged: 12 per minute and 200 per day. It runs on the Upstash counter in `server/design-quota.js`. See [Rate limits on the team server](#rate-limits-on-the-team-server).
+
+### Allowed origins (shared API)
+
+Added 2026-12-02 (AD-004). A teammate's server exposes one API through a tunnel, and each teammate's local editor
+(for example `http://127.0.0.1:5182`) calls it. Those pages are another origin, and often another site.
+
+- `ALLOWED_ORIGINS` is a comma-separated list of exact origins: scheme, host and port, with no path, no trailing slash
+  and no wildcard. For example: `ALLOWED_ORIGINS=http://127.0.0.1:5182,http://localhost:5182`.
+  - An entry that is not exactly an `http(s)` origin is ignored and logged when the server starts.
+  - Unset or empty (the default): only the same host passes, exactly as before.
+- A listed `Origin` passes the origin check on GET and POST, even when `Sec-Fetch-Site` is `cross-site`. Any other
+  origin keeps the strict same-host check, and is 403.
+- CORS: answers to a listed origin carry `Access-Control-Allow-Origin: <that origin>` and `Vary: Origin`, and expose
+  `X-Api-Version`, `X-Catalog-Version` and `Retry-After`.
+  - A preflight (`OPTIONS`) from a listed origin answers 204 and allows the route's methods and the `Authorization`
+    and `Content-Type` headers.
+  - Any other preflight answers 403 with no CORS headers.
+  - No credentials or cookies are involved: the owner key travels in `Authorization`.
+- **This relaxes a security check.** A page on a listed origin can read and write any project whose owner key it holds.
+  - List only origins you control. `127.0.0.1:<port>` means "whatever runs on that port on the visitor's own
+    machine", so only list ports your editor really uses.
+  - The owner key, the share token, the version checks and the write limits still apply.
+  - The AI and other legacy routes (`edit-room`, `design-proposal`, `read-plan`, `edit-log`, `curate-space`) stay
+    same-origin only.
 
 ## Endpoints
 
@@ -338,8 +364,13 @@ AD-004 serves project creation/import and project reads through `scripts/dev-ser
 ```sh
 docker compose up -d db           # Postgres 17 on 127.0.0.1:55432
 npm run db:test-reset             # fresh interior_test database with every migration
-npm run test:server               # integration tests (skipped when the database is not running)
+npm run test:server               # integration tests (skipped when the database is not running; refused when it is not local)
 DATABASE_URL_UNPOOLED=postgres://interior:interior-local-only@127.0.0.1:55432/interior_dev npm run db:migrate
 ```
 
-`scripts/db-test-reset.mjs` refuses to touch anything that is not on localhost or whose database name does not end in `_test`.
+`scripts/db-test-reset.mjs` refuses to touch anything that is not on this machine, or whose database name does not end in `_test`.
+
+`npm run test:server` first runs `scripts/db-local-guard.mjs`. It stops with the reason, naming host and database but
+never the password, when `TEST_DATABASE_URL` (or the default), an inherited `DATABASE_URL` or `DATABASE_URL_UNPOOLED`
+is not local. Local means `127.0.0.1`, `localhost`, `::1`, or a unix socket (an empty host, a socket path, or `host=/path`).
+The check reads the URL only and does not resolve names. Other `127.x` addresses and names that point here are refused too.

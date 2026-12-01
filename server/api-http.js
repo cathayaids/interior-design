@@ -58,8 +58,38 @@ export function fail(res, status, { code: coded, issues, extra } = {}) {
   return send(res, status, { error: { code, message }, ...(issues && { issues }), ...extra });
 }
 
+/**
+ * Origins outside this host that may call the project API (AD-004, shared API): ALLOWED_ORIGINS, a comma-separated list
+ * of exact origins such as `http://127.0.0.1:5182`. No wildcards, paths or trailing slashes: an entry that is not
+ * exactly an http(s) origin is ignored and logged. Empty (the default) keeps the strict same-host check.
+ */
+let parsedFrom, parsedOrigins = new Set();
+export function allowedOrigins(value = process.env.ALLOWED_ORIGINS ?? '') {
+  if (value === parsedFrom) return parsedOrigins;
+  const origins = new Set();
+  for (const entry of value.split(',').map((item) => item.trim()).filter(Boolean)) {
+    let ok = false;
+    try {
+      const url = new URL(entry);
+      ok = ['http:', 'https:'].includes(url.protocol) && url.origin === entry && !entry.includes('*');
+    } catch { /* not a URL */ }
+    if (ok) origins.add(entry);
+    else console.error(`ALLOWED_ORIGINS: ignoring "${entry}" (use exact origins such as http://127.0.0.1:5182)`);
+  }
+  parsedFrom = value;
+  parsedOrigins = origins;
+  return origins;
+}
+
+/** True when the request's Origin is listed in ALLOWED_ORIGINS (and so is not same-host). */
+export function listedOrigin(req) {
+  const { origin } = req.headers;
+  return typeof origin === 'string' && allowedOrigins().has(origin);
+}
+
 export function sameOrigin(req) {
   const { origin, host, 'sec-fetch-site': fetchSite } = req.headers;
+  if (listedOrigin(req)) return true;            // an explicitly allowed origin, even from another site
   if (fetchSite === 'cross-site') return false;
   if (origin === undefined) return req.method === 'GET';
   try {
@@ -68,6 +98,30 @@ export function sameOrigin(req) {
   } catch {
     return false;
   }
+}
+
+/**
+ * CORS for listed origins: every answer to one of them names it, and a preflight (OPTIONS) is answered here.
+ * Returns true when the request was a preflight and has been answered. Other origins get no CORS headers, so browsers
+ * keep blocking them; the same-origin check above still refuses them.
+ */
+export function cors(req, res, methods) {
+  res.setHeader('vary', 'Origin');
+  if (!listedOrigin(req)) {
+    if (req.method !== 'OPTIONS') return false;
+    res.statusCode = 403;
+    res.end();
+    return true;
+  }
+  res.setHeader('access-control-allow-origin', req.headers.origin);
+  res.setHeader('access-control-expose-headers', 'x-api-version, x-catalog-version, retry-after');
+  if (req.method !== 'OPTIONS') return false;
+  res.setHeader('access-control-allow-methods', methods);
+  res.setHeader('access-control-allow-headers', 'authorization, content-type');
+  res.setHeader('access-control-max-age', '600');
+  res.statusCode = 204;
+  res.end();
+  return true;
 }
 
 /** The owner key from `Authorization: Bearer <43 chars>`, null when malformed, undefined when absent. */
