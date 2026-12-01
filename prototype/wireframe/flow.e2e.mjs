@@ -4181,17 +4181,20 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const {fakeUnderstand, fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
     const sent = [];
     let failNext = 0;
+    let briefOverride = null;
     await page.route('**/api/generate-space', route => {
       const body = route.request().postDataJSON();
       sent.push(body);
       // A failed answer (as the service sends it, without a console error from a 5xx status).
       if (failNext > 0) { failNext--; return route.fulfill({json:{error:'設計服務忙碌中'}}); }
       if (body.conditions?.homeModel && !generativeInput(body)) return route.fulfill({json:{error:'input'}});
-      return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)});
+      return route.fulfill({json:body.step === 'understand' ? (briefOverride ?? fakeUnderstand)(body.idea) : fakeGenerate(body)});
     });
     // The whole-home 3D component is built separately: a stand-in records how the page mounts it.
     await page.route('**/fast-route/lib/home3d.js', route => route.fulfill({contentType:'text/javascript', body:`
       export function mountHome3D(container, home, options) {
+        // A device without WebGL: the real component returns null.
+        if (window.noWebGL) return null;
         window.home3dMounts = (window.home3dMounts ?? 0) + 1;
         window.home3dMount = {rooms:home.rooms.length, selected:options.selectedRoomId, selectable:options.selectableRoomIds,
           look:typeof options.lookForRoom, size:typeof options.sizeForRoom, sized:Boolean(options.sizeForRoom(home.rooms[0])), picks:[]};
@@ -4390,8 +4393,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         buffer:await readFile(new URL('../fast-route/test/fixtures/plan/house-a.png', import.meta.url))});
       await main.getByRole('heading', {name:/^平面圖讀到 \d+ 個空間，要做哪些？$/}).waitFor();
     };
+    // Review 6241819 ①: the living room's width is typed, its length taken as an estimate; a plan with the same room
+    // name then replaces the estimate (平面圖讀的, sent as the plan's value) and keeps the typed width.
+    await main.getByLabel('客廳寬（公尺）').fill('3.2');
+    await main.getByLabel('客廳寬（公尺）').press('Tab');
+    await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
+    assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['暫估', '你給的']);
     await uploadPlanForScope();
     assert.ok(page.url().includes('#gather?'), '讀完先留在空間資料');
+    assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['平面圖讀的', '你給的']);
+    assert.deepEqual([await main.getByLabel('客廳長（公尺）').inputValue(), await main.getByLabel('客廳寬（公尺）').inputValue()],
+      [String(original.rooms.find(room => room.name === '客廳').len), '3.2']);
     await button('確認，畫出平面配置').click();
     await main.getByText('先選要做整戶、一間或幾間。').waitFor();
     await button('不知道，先用暫估尺寸').click();
@@ -4406,6 +4418,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(generativeInput(single), '單房請求符合實際 API 規則');
     assert.equal(single.conditions.rooms.length, 1, '只設計所選的一間');
     assert.deepEqual(single.brief.rooms.map(room => room.id), single.conditions.rooms.map(room => room.id));
+    assert.deepEqual([single.conditions.rooms[0].name, single.conditions.rooms[0].w, single.conditions.rooms[0].d],
+      ['客廳', Number(original.rooms.find(room => room.name === '客廳').len), 3.2], '原圖取代暫估，手填的寬保留');
     assert.equal(single.conditions.homeModel.source.kind, 'plan');
     assert.equal(single.conditions.homeModel.openings.length, original.homeModel.openings.length, '仍讀到原圖門窗');
     assert.deepEqual((await stored(page, projectOf(page))).draft.homeModel, single.conditions.homeModel);
@@ -4434,6 +4448,47 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(styleFirst.conditions.rooms.map(room => room.name), [roomNames[0], roomNames[1]]);
     assert.deepEqual(styleFirst.brief.rooms.map(room => room.id), styleFirst.conditions.rooms.map(room => room.id));
     assert.equal(styleFirst.conditions.homeModel?.source?.kind, 'plan', '整戶原圖的幾何照送');
+    // Review 6241819 ②③: sizes in words are bound to their room and axis, and a reading that put a size on the wrong
+    // room does not become the owner's; a device without WebGL shows the same draft's plan in B5.
+    briefOverride = idea => {
+      const answer = fakeUnderstand(idea);
+      for (const room of answer.brief.rooms) {
+        if (room.name === '主臥') room.w = 4;
+        if (room.name === '書房') Object.assign(room, {w:4, d:3});
+      }
+      return answer;
+    };
+    await begin('兩房一廳，書房長四公尺、寬三公尺');
+    await main.locator('[aria-label="要設計的空間"]').waitFor();
+    briefOverride = null;
+    assert.deepEqual(await main.locator('[aria-label="要設計的空間"] li').evaluateAll(list => list.map(li => li.querySelector('span').textContent + '：' + li.querySelector('small').textContent)),
+      ['主臥：尺寸待補', '次臥：尺寸待補', '客廳：尺寸待補', '廚房：尺寸待補', '書房：4 × 3 公尺']);
+    await link('略過，直接挑風格').click();
+    await at('#styles?');
+    await page.evaluate(() => { window.noWebGL = true; });
+    await button('照這些畫一版').click();
+    await at('#first-draft?');
+    if (await main.getByRole('group', {name:'初稿檢視'}).getByRole('button', {name:'3D', pressed:true}).count() === 0) {
+      await main.getByRole('group', {name:'初稿檢視'}).getByRole('button', {name:'3D'}).click();
+    }
+    await main.getByText('這個裝置目前無法打開 3D，先看平面，一樣可以換房間。').waitFor();
+    if (await page.evaluate(() => document.activeElement !== document.body)) {
+      assert.equal(await page.evaluate(() => document.activeElement?.textContent), '平面', '切 3D 失敗後焦點回到檢視切換');
+    }
+    assert.equal(await main.locator('.flow-draft-plan svg').count(), 1, '無 WebGL 時顯示同案平面');
+    await main.getByRole('group', {name:'看哪一間'}).getByRole('button', {name:'書房'}).click();
+    await main.getByRole('group', {name:'看哪一間'}).getByRole('button', {name:'書房', pressed:true}).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '書房');
+    await page.evaluate(() => { window.noWebGL = false; });
+    const wordsAsk = sent.filter(body => body.phase === 'draft').at(-1);
+    assert.deepEqual(wordsAsk.brief.rooms.map(room => [room.name, room.w ?? '-', room.d ?? '-']),
+      [['主臥', '-', '-'], ['次臥', '-', '-'], ['客廳', '-', '-'], ['廚房', '-', '-'], ['書房', 4, 3]], '只送原文綁到該房該軸的尺寸');
+    await button('用我家的尺寸畫').click();
+    await at('#gather?');
+    await main.locator('.flow-rooms').getByRole('button', {name:/^書房/}).click();
+    assert.deepEqual((await main.getByRole('group', {name:'書房的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['你給的', '你給的']);
+    await main.locator('.flow-rooms').getByRole('button', {name:/^主臥/}).click();
+    assert.deepEqual((await main.getByRole('group', {name:'主臥的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['待補', '待補']);
     } finally {
       // Back to the classic flow for the steps after this one, whatever happened here.
       await page.unrouteAll({behavior:'ignoreErrors'});
