@@ -2,6 +2,7 @@ const CONSTRAINTS = {video:{facingMode:{ideal:'environment'}, width:{ideal:1280}
 const SAMPLE_INTERVAL = 120;
 const CAPTURE_INTERVAL = 650;
 const MAX_FILE_BYTES = 12 * 1024 * 1024;
+const CAMERA_TARGET_BYTES = 200 * 1024;
 const STYLE_URL = new URL('./space-capture-panel.css', import.meta.url).href;
 const QUALITY = {
   'awaiting-frame':'相機畫面準備中',
@@ -44,6 +45,18 @@ function drawSized(canvas, image, width, height, limit) {
   const context = canvas.getContext('2d', {willReadFrequently:true});
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
   return context;
+}
+
+/** Adapt JPEG quality to the capture budget without touching a selected photo's original bytes. */
+export async function encodeCaptureStill(canvas) {
+  let bytes = null;
+  for (const quality of [.86,.76,.66,.56]) {
+    const frame = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',quality));
+    if (!frame) break;
+    bytes = frame;
+    if (frame.size <= CAMERA_TARGET_BYTES) break;
+  }
+  return bytes;
 }
 
 const stopTracks = stream => { for (const track of stream?.getTracks() ?? []) track.stop(); };
@@ -266,7 +279,7 @@ export function mountSpaceCapturePanel(container, {capture, onFinish, onCancel, 
         let frame, data;
         try {
           drawSized(still, video, video.videoWidth, video.videoHeight, 1280);
-          frame = await new Promise(resolve => still.toBlob(resolve, 'image/jpeg', .9));
+          frame = await encodeCaptureStill(still);
           if (!frame) throw new Error('No captured image');
           data = await readImage(frame);
         } catch {
