@@ -163,6 +163,32 @@ function finishesFor(raw, ids) {
 
 const doorPair = door => JSON.stringify([door.from,door.to].sort());
 
+/** Keep the reviewed roster exactly; model names alone may only resolve an unambiguous match. */
+export function expectedRooms(proposal, input) {
+  if (!proposal || !Array.isArray(proposal.rooms) || proposal.rooms.length > MAX_BRIEF_ROOMS + 1) return proposal;
+  const byId = new Map(input.rooms.map(room => [room.id,room]));
+  const byName = new Map();
+  for (const room of input.rooms) byName.set(room.name, byName.has(room.name) ? null : room);
+  const aliases = new Map();
+  const rooms = [];
+  let corridor = input.allowCorridor && input.rooms.length > 1 && !input.rooms.some(room => room.kind === '走道');
+  for (const proposed of proposal.rooms) {
+    if (!proposed || typeof proposed.id !== 'string') continue;
+    const expected = byId.get(proposed.id) ?? byName.get(proposed.name);
+    if (expected) {
+      aliases.set(proposed.id,expected.id);
+      rooms.push({...proposed,id:expected.id,name:expected.name,kind:expected.kind});
+    } else if (corridor && proposed.kind === '走道') {
+      corridor = false;
+      rooms.push(proposed);
+    }
+  }
+  const translate = id => aliases.get(id) ?? id;
+  return {...proposal,rooms,
+    doors:Array.isArray(proposal.doors) ? proposal.doors.map(door => door && ({...door,from:translate(door.from),to:translate(door.to)})) : proposal.doors,
+    finishes:Array.isArray(proposal.finishes) ? proposal.finishes.map(finish => finish && ({...finish,id:translate(finish.id)})) : proposal.finishes};
+}
+
 /** Normalize optional AI suggestions. Confirmed links take precedence and always survive. */
 export function suggestedLinks(proposal, input, reduce = false) {
   if (!proposal || !Array.isArray(proposal.rooms) || !Array.isArray(proposal.doors) ||
@@ -192,6 +218,26 @@ export function suggestedLinks(proposal, input, reduce = false) {
   return {...proposal,doors:[...checked.values()]};
 }
 
+function explicitFurniture(input, room, suggested, size) {
+  const requested = [input.idea,...input.preferences].join(' ');
+  const dining = input.rooms.find(item => item.kind === '餐廳') ?? input.rooms.find(item => item.kind === '客廳');
+  const bedrooms = input.rooms.filter(item => item.kind === '臥室');
+  const kids = bedrooms.find(item => /小孩|兒童|孩子/.test(item.name)) ?? bedrooms[1];
+  const work = input.rooms.find(item => item.kind === '書房');
+  const storage = input.rooms.find(item => item.kind === '儲藏室') ?? input.rooms.find(item => item.kind === '客廳');
+  const noIsland = /(?:不要|不放|不用|不做|取消)[^，。\s]{0,4}中島/.test(requested);
+  const noPets = /不(?:需要|要|用)[^，。\s]{0,4}(?:貓跳台|寵物空間)/.test(requested);
+  const window = size.windowType && !['無窗','開放通道'].includes(size.windowType);
+  const desk = room.id === work?.id && /書桌|工作|辦公/.test(requested) ? window ? 'window' : 'side' : suggested.desk;
+  return {...suggested,desk,
+    kitchenIsland:room.kind === '廚房' && size.w >= 3 && size.d >= 2.8 && !noIsland && (suggested.kitchenIsland || /中島/.test(requested)),
+    tableSeats:room.id === dining?.id && /六人|6\s*人|大餐桌/.test(requested) ? 6 : suggested.tableSeats,
+    bunkBed:room.id === kids?.id && /雙層床|上下舖/.test(requested) || suggested.bunkBed,
+    petPerch:room.kind === '客廳' && !noPets && (suggested.petPerch || /養(?:一隻)?貓|一隻貓|貓跳台/.test(requested)),
+    storageWall:room.id === storage?.id && /收納|櫃牆/.test(requested) || suggested.storageWall,
+  };
+}
+
 /** Combine trusted dimensions, checked geometry and the chosen style for the renderers. */
 export function generatedDesign(raw, input, compile) {
   const result = compile(raw, {rooms:input.rooms,requiredDoors:input.requiredDoors,confirmedHome:input.homeModel,allowCorridor:input.allowCorridor});
@@ -208,11 +254,11 @@ export function generatedDesign(raw, input, compile) {
   const rooms = input.rooms.map(room => {
     const size = roomGeometry(homeModel, room.id, {space:room.kind});
     const {w,d,h} = proposed.get(room.id) ?? size;
-    const suggested = finishes.get(room.id) ?? {palette:'style',floor:'style',desk:'none'};
+    const suggested = explicitFurniture(input,room,finishes.get(room.id) ?? {palette:'style',floor:'style',desk:'none'},size);
     const confirmed = room.materials ?? {};
     return {id:room.id,name:room.name,kind:room.kind,w,d,h,window:input.homeModel ? size.windowType || '' : room.window || '',
       finishes:{...suggested,
-        kitchenIsland:room.kind === '廚房' && w >= 3 && d >= 2.8 && suggested.kitchenIsland === true,
+        kitchenIsland:suggested.kitchenIsland === true,
         tableSeats:room.kind === '餐廳' || room.kind === '客廳' ? suggested.tableSeats ?? null : null,
         bunkBed:room.kind === '臥室' && suggested.bunkBed === true,
         petPerch:room.kind === '客廳' && suggested.petPerch === true,

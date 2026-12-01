@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { generatedDesign, generativeInput, readGenerativeBrief } from '../lib/generative-design.js';
+import { generatedDesign, generativeInput, readGenerativeBrief, suggestedLinks } from '../lib/generative-design.js';
 import { compileGenerativeHome } from '../lib/generative-home.js';
 import { checkHome, roomGeometry, usableHomePlan } from '../lib/home-model.js';
 import { generatedRoomLook } from '../lib/design-proposal.js';
@@ -22,6 +22,8 @@ test('interpretation keeps unknown measurements unknown and reports unsupported 
   assert.equal(readGenerativeBrief({...brief,scope:'home'}),null);
   assert.equal(readGenerativeBrief(makeBrief([study,study])),null);
   assert.deepEqual(generativeInput({step:'understand',idea:' 三房兩廳 '}),{step:'understand',idea:'三房兩廳'});
+  assert.deepEqual(readGenerativeBrief(makeBrief([room('study','書房',{w:3.1,d:3.8})]),
+    '書房長3.8公尺、寬3.1公尺').rooms[0],room('study','書房',{w:3.8,d:3.1}));
 });
 
 test('styles, lifestyle conditions and approved direct connections are carried to one generated plan', () => {
@@ -96,4 +98,20 @@ test('mix ratios change real materials; a proposed tile is not recorded as exist
   assert.equal(tile.floorType,'tile');
   assert.equal(tile.existingFloor,undefined);
   assert.equal(generativeInput({step:'generate',styleIndex:0,styles:[{index:1,weight:-70}]}),null);
+});
+
+test('bad optional finish labels do not discard the layout, and normalized doors keep confirmed links', () => {
+  const rooms = [room('living','客廳',{x:0,z:0,w:4,d:4,h:2.8}),room('kitchen','廚房',{x:4,z:0,w:3,d:4,h:2.8})];
+  const requiredDoors = [{from:'living',to:'kitchen',kind:'opening'}];
+  const input = generativeInput({step:'generate',brief:makeBrief(rooms,{requiredDoors}),styleIndex:0});
+  const proposal = {
+    rooms,
+    doors:[{from:'kitchen',to:'living',kind:'door'},{from:'living',to:'does-not-exist',kind:'door'}],
+    finishes:[{id:'does-not-exist',palette:'light',floor:'oak',desk:'none'}],
+  };
+  const cleaned = suggestedLinks(proposal,input);
+  assert.deepEqual(cleaned.doors,requiredDoors);
+  const design = compile(cleaned,input);
+  assert.ok(design.ok);
+  assert.equal(design.rooms[0].finishes.palette,'style');
 });
