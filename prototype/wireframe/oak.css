@@ -2314,6 +2314,10 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .edit-stage:has(>.edit-review-status){grid-template-rows:auto auto minmax(0,1fr)}
 .edit-review-status{flex:none;margin:6px 10px;padding:8px 12px;border-radius:12px;background:var(--paper);font-size:14px;line-height:1.5}
 .edit-review-status:focus{outline-offset:-2px}
+@media (min-width:721px){
+  /* Anchor floating controls to the canvas row when a review result precedes it. */
+  .edit-stage:has(>.edit-review-status)>:is(.room-edit-tools.edit-tools,.edit-replace){grid-area:3 / 1 / 4 / 2;top:12px}
+}
 .edit-stage-3d .edit-3d{position:absolute;inset:0;min-height:0;border-radius:inherit;overflow:hidden}
 .style-confirm{display:grid;gap:6px;padding:12px;border:1px solid rgba(201,167,124,.4);border-radius:16px;background:#F6F4EF}
 @media (max-width:720px){.edit-stage .arrangement-stage>p{display:none}}

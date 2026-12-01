@@ -1588,8 +1588,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await feedback.waitFor();
     assert.ok(await feedback.evaluate(node => {
       const rect = node.getBoundingClientRect();
-      return document.activeElement === node && rect.top >= 0 && rect.bottom <= window.innerHeight;
-    }), '採納後首次回到編輯，結果完整可見且取得焦點');
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const text = [...range.getClientRects()];
+      return document.activeElement === node && rect.top >= 0 && rect.bottom <= window.innerHeight &&
+        text.length && text.every(line => [.1, .5, .9].every(offset =>
+          node.contains(document.elementFromPoint(line.left + line.width * offset, line.top + line.height / 2))));
+    }), '採納後首次回到編輯，工具不遮住結果，且結果取得焦點');
     assert.equal(await rowsChanged(), rowsBeforeFeng + 1, '採納後改動清單多一列');
     await checkLink(1);
     await button('不處理：床頭靠窗').click();

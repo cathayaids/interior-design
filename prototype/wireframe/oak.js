@@ -464,6 +464,16 @@ function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION
   return project;
 }
 
+function updateDraftMediaReferences(project, aliases) {
+  if (!aliases?.length) return false;
+  const updated = remapMediaRefs(project.draft, new Map(aliases));
+  if (updated === project.draft) return false;
+  const wasSaved = projectText(project) === project.savedText;
+  Object.assign(project.draft, updated);
+  if (wasSaved) project.savedText = projectText(project);
+  return true;
+}
+
 const draftStore = createDraftStore({
   backend:indexedDbBackend(),
   local:localStorage,
@@ -475,16 +485,11 @@ const draftStore = createDraftStore({
     const project = owners.get(op.opId);
     owners.delete(op.opId);
     if (!project) return;
-    if (result.mediaAliases?.length) {
-      const wasSaved = projectText(project) === project.savedText;
-      const updated = remapMediaRefs(project.draft, new Map(result.mediaAliases));
-      if (updated !== project.draft) {
-        Object.assign(project.draft, updated);
-        if (wasSaved) project.savedText = projectText(project);
-        inBackground(() => { if (projects.get(projectId) === project) redrawFromOthers(); });
-      }
+    if (updateDraftMediaReferences(project, result.mediaAliases)) {
+      inBackground(() => { if (projects.get(projectId) === project) redrawFromOthers(); });
     }
     project.rev = result.rev;
+    if (result.gen) project.gen = result.gen;
     if (result.projectId !== project.id) continueOnCopy(project, result.projectId);
     announce();
   },
@@ -546,7 +551,7 @@ function saveProjects(media = []) {
     project.draft.editedAt = Date.now();
     // One design change: bound to this project and to the version this tab actually edited.
     const {content} = draftParts(project);
-    const op = {opId:newId(), tab:TAB_ID, at:Date.now(), projectId:id, parent:project.lastOp, baseRev:project.rev ?? 0,
+    const op = {opId:newId(), tab:TAB_ID, at:Date.now(), projectId:id, gen:project.gen ?? null, parent:project.lastOp, baseRev:project.rev ?? 0,
       name:project.name, number:project.number ?? 0, page:project.page,
       draft:{...content, history:lightHistory(content.history), future:lightHistory(content.future)}};
     project.lastOp = op.opId;
@@ -574,6 +579,8 @@ async function refreshFromStore(redraw = false) {
       if (!mine || (mine.waitingCopy && !draftStore.pending().some(op => op.opId === mine.waitingCopy))) { projects.set(record.id, projectFromRecord(record)); changed = true; continue; }
       if (mine.waitingCopy) continue;
       if (mine.isNew) { mine.claimed = Boolean(record.claimed); mine.activeAt = Number(record.activeAt) || mine.activeAt; }
+      // A repair can change an attachment ID while this tab still has edits waiting to be saved.
+      if (mine.gen === record.gen && updateDraftMediaReferences(mine, record.mediaAliases)) changed = true;
       if (!mine.isNew || busy.has(mine) || projectText(mine) !== mine.savedText) continue;   // this tab's own change comes first
       if ((Number(record.rev) || 0) === (mine.rev ?? 0) && !mine.fromSource) continue;
       // The design comes from the other tab; the room, page and selection stay this tab's own.
@@ -765,18 +772,19 @@ function unclaimedHomes(now = Date.now()) {
 
 /* ---- when storing fails: say so, retry, and offer the draft as a file ---- */
 const DRAFT_FILE = 'interior-design.draft';
+const projectMediaScope = project => ({projectId:project?.id, gen:project?.gen, rev:project?.rev});
 const missingSourceNames = list => list.slice(0, 5).map(item => '「' + item.name + '」').join('、') + (list.length > 5 ? '等 ' + list.length + ' 份' : '');
 async function downloadDraft(project, status) {
   status.textContent = '正在準備草稿及原始檔案。';
   const file = {format:DRAFT_FILE, v:2, id:project.id, name:project.name, number:project.number ?? 0, draft:draftParts(project).content};
   let backup;
   try {
-    backup = await draftStore.backupMedia(file.draft);
+    backup = await draftStore.backupMedia(file.draft, projectMediaScope(project));
   } catch {
     status.textContent = '無法準備草稿檔，請再試一次。';
     return;
   }
-  const blob = new Blob([JSON.stringify({...file, media:backup.media})], {type:'application/json'});
+  const blob = new Blob([JSON.stringify({...file, draft:backup.draft, media:backup.media})], {type:'application/json'});
   if (blob.size > MAX_DRAFT_BACKUP_BYTES) {
     status.textContent = '草稿與原始檔案合計過大，無法下載這份備份。';
     return;
@@ -4878,11 +4886,13 @@ function spaceFileReader(state, {onRead, fromStyleCard = false} = {}) {
     const current = () => entryImageRequest === request && draft === state && location.hash === request.hash
       && state.spaces[state.activeSpace] === room;
     if (!current()) { abortSpaceRead(request); return; }
+    let media = null;
     if (result.photo && !onRead) {
       pendingPhoto ??= {result, id:newId()};
       const {id} = pendingPhoto;
+      media = spaceUploadMedia(file, id);
       try {
-        await draftStore.saveMedia({id, blob:file, mime:file.type, size:file.size, at:Date.now()});
+        await draftStore.saveMedia(media);
       } catch {
         if (current()) {
           entryImageRequest = undefined;
@@ -4918,10 +4928,12 @@ function spaceFileReader(state, {onRead, fromStyleCard = false} = {}) {
       return;
     }
     if (onRead) { onRead(file, result); return; }
-    const planMedia = result.rooms?.length > 1 ? spaceUploadMedia(file) : null;
-    if (planMedia) result.mediaId = planMedia.id;
+    if (result.rooms?.length > 1) {
+      media = spaceUploadMedia(file);
+      result.mediaId = media.id;
+    }
     applySpaceFile(state, file, result);
-    if (planMedia) saveProjects([planMedia]);
+    if (media) saveProjects([media]);
     // A plan is drawn right away: one room goes to its layout, a whole home to the whole-home layout.
     if (result.rooms) {
       state.sceneMode = 'orbit';
@@ -4947,7 +4959,7 @@ function spaceFileReader(state, {onRead, fromStyleCard = false} = {}) {
   return reader;
 }
 
-const spaceUploadMedia = file => ({id:newId(), blob:file, mime:file.type || 'application/pdf', size:file.size, at:Date.now()});
+const spaceUploadMedia = (file, id = newId()) => ({id, blob:file, mime:file.type || 'application/pdf', size:file.size, at:Date.now()});
 
 function matchPlanToProject(model, sourceRooms, spaces) {
   if (!model) return undefined;
@@ -5640,7 +5652,8 @@ function planSourceReview(plan) {
   const status = el('small', {role:'status', class:'muted'});
   const preview = el('div', {class:'home-source-preview'});
   const source = el('details', {class:'home-plan-source'}, el('summary', {}, '核對原始平面圖'), preview);
-  const read = () => draftStore.readMedia(plan.mediaId);
+  const owner = projects.get(projectId);
+  const read = () => draftStore.readProjectMedia(plan.mediaId, projectMediaScope(owner));
   source.addEventListener('toggle', async () => {
     if (!source.open || preview.dataset.loaded) return;
     preview.dataset.loaded = 'true';
@@ -6351,7 +6364,7 @@ function draftPhotoImage(shot, previewBlob) {
       onerror:event => event.target.replaceWith(unavailable())}) : unavailable();
   }
   const image = el('img', {alt:'你的照片'});
-  draftStore.readMedia(shot.mediaId).then(record => {
+  draftStore.readProjectMedia(shot.mediaId, projectMediaScope(projects.get(projectId))).then(record => {
     if (!image.isConnected) return;
     if (!record?.blob) { image.replaceWith(unavailable()); return; }
     const url = URL.createObjectURL(record.blob);
