@@ -68,6 +68,18 @@ function photoIds(draft) {
   return ids;
 }
 
+// Ephemeral WebKit IndexedDB rejects Blob and File values. Retry the same
+// transaction with original bytes, while keeping Blob records where supported.
+async function withPhotoFallback(media, write) {
+  try { return await write(media); } catch (error) {
+    if (!media.length || !['DataCloneError', 'UnknownError'].includes(error?.name)) throw error;
+    const encoded = await Promise.all(media.map(async ({blob, ...record}) => ({
+      ...record, mime:record.mime || blob.type, bytes:await blob.arrayBuffer(),
+    })));
+    return write(encoded);
+  }
+}
+
 /**
  * Commit one operation. Runs inside one read-write transaction (tx.get / tx.put only).
  * @returns {{projectId:string, rev:number, conflict?:boolean, repeated?:boolean}|{deferred:true}}
@@ -322,10 +334,10 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     if (!entry.stored && !media.length) entry.stored = writePending(op);
     let result;
     try {
-      result = await backend.tx('readwrite', async tx => {
-        for (const record of media) await tx.put('media', record);
+      result = await withPhotoFallback(media, records => backend.tx('readwrite', async tx => {
+        for (const record of records) await tx.put('media', record);
         return commitOp(tx, op);
-      });
+      }));
     } catch {
       // The transaction is not available. Without a pending record the full snapshot may still fit without its history.
       if (!entry.stored && !media.length) entry.stored = writePending(op);
@@ -340,8 +352,15 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
   }
 
   return {
-    saveMedia(record) { return backend.tx('readwrite', tx => tx.put('media', record)); },
-    readMedia(id) { return backend.tx('readonly', tx => tx.get('media', id)); },
+    saveMedia(record) {
+      return withPhotoFallback([record], ([photo]) => backend.tx('readwrite', tx => tx.put('media', photo)));
+    },
+    async readMedia(id) {
+      const record = await backend.tx('readonly', tx => tx.get('media', id));
+      if (!(record?.bytes instanceof ArrayBuffer)) return record;
+      const {bytes, ...photo} = record;
+      return {...photo, blob:new Blob([bytes], {type:photo.mime})};
+    },
     discardMedia(id) { return backend.tx('readwrite', tx => tx.delete('media', id)); },
     /** Accept a design change: pending record now, transaction next. Returns whether the pending record was written. */
     submit(op, {media = []} = {}) {
@@ -425,14 +444,16 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         const gone = await backend.tx('readwrite', async tx => {
           const at = now();
           const expired = await expireProjects(tx, at);
-          const media = await tx.all('media');
-          if (!media.length) return expired;
+          const mediaIds = await tx.keys('media');
+          if (!mediaIds.length) return expired;
           const referenced = new Set();
           const drafts = [...await tx.all('projects'), ...this.pending(), ...[...open.values()].map(entry => entry.op)];
           for (const {draft} of drafts) for (const id of photoIds(draft)) referenced.add(id);
           // The picker stages its Blob before journalling the design operation.
-          for (const record of media) if (!referenced.has(record.id) && at - record.at >= orphanAfterMs) {
-            await tx.delete('media', record.id);
+          for (const id of mediaIds) {
+            if (referenced.has(id)) continue;
+            const record = await tx.get('media', id);
+            if (record && at - record.at >= orphanAfterMs) await tx.delete('media', id);
           }
           return expired;
         });
@@ -533,10 +554,11 @@ export function indexedDbBackend(name = 'interior-design.drafts', factory = glob
           get: (store, key) => asPromise(t.objectStore(store).get(key)),
           put: (store, value) => asPromise(t.objectStore(store).put(value)),
           all: (store) => asPromise(t.objectStore(store).getAll()),
+          keys: (store) => asPromise(t.objectStore(store).getAllKeys()),
           delete: (store, key) => asPromise(t.objectStore(store).delete(key)),
         };
         t.oncomplete = () => resolve(out);
-        t.onabort = t.onerror = () => reject(t.error ?? new Error('transaction aborted'));
+        t.onabort = t.onerror = event => reject(event.target.error ?? t.error ?? new Error('transaction aborted'));
         Promise.resolve().then(() => fn(api)).then((value) => { out = value; }, (error) => { try { t.abort(); } catch { /* already over */ } reject(error); });
       });
     },
