@@ -5962,6 +5962,7 @@ function photoReadPreview(space, shot, state, blob) {
     const source = space.photos.find(photo => photo.mediaId === space.photoApplied?.[field]);
     return source?.analysis?.[field] ? [photoFinishFields[field] + '：' + source.analysis[field]] : [];
   });
+  if (windowFromPhoto && !roomFromPhoto) used.unshift('窗型：' + space.window);
   const pendingFinishes = Object.keys(photoFinishFields).filter(field => analysis?.[field] && !adopted(field))
     .map(field => photoFinishFields[field] + '待確認：' + analysis[field]);
   const pendingRoom = !roomFromPhoto && analysis?.room ? '建議房型：' + analysis.room + '（待確認）' : '';

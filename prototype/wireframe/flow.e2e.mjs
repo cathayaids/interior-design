@@ -2640,6 +2640,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText(/已讀取照片：臥室・半窗/).waitFor();
     assert.equal(await main.locator('.own-space-option[data-selected="true"] strong').textContent(), '上傳空間照片');
     await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{
+      room:'書房', confidence:{room:'medium', windowType:'high'}, windowType:'落地窗', observations:[],
+    }}}), {times:1});
+    await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({name:'部分確認.jpg', mimeType:'image/jpeg',
+      buffer:sample});
+    await main.getByText('將帶入設計：窗型：落地窗', {exact:true}).waitFor();
+    await main.getByText('建議房型：書房（待確認）', {exact:true}).waitFor();
+    await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{
       room:'書房', confidence:{room:'medium', floorMaterial:'high'}, observations:['玻璃隔間'],
       floorMaterial:'灰色地毯', largeFurniture:[{label:'辦公桌', confidence:'high'}],
     }}}), {times:1});
