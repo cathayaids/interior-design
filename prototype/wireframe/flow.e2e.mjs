@@ -307,14 +307,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const heroPhoto = main.getByRole('img', {name:'靜謐橡木客廳示意'});
     await heroPhoto.evaluate(img => img.decode());
     const image = await heroPhoto.boundingBox();
+    const hero = await main.locator('.hero').boundingBox();
     if (mobile) {
-      const aspect = await heroPhoto.evaluate(img => img.naturalWidth / img.naturalHeight);
+      const frame = await main.locator('.hero-visual').boundingBox();
+      const {aspect, fit, position} = await heroPhoto.evaluate(img => {
+        const {objectFit:fit, objectPosition:position} = getComputedStyle(img);
+        return {aspect:img.naturalWidth / img.naturalHeight, fit, position};
+      });
       const copy = await main.locator('.hero-copy').boundingBox();
       const form = await main.locator('.entry-form').boundingBox();
-      assert.ok(Math.abs(image.height - image.width / aspect) <= 1, '手機首頁照片須按原比例完整顯示');
-      assert.ok(copy.y + copy.height <= image.y && image.y + image.height <= form.y, '手機首頁照片須位於文案和輸入區之間');
+      assert.ok(Math.abs(frame.x - hero.x) <= 1 && Math.abs(frame.width - hero.width) <= 1, '手機首頁照片須延伸到兩側邊緣');
+      assert.ok(image.x === frame.x && image.width === frame.width && image.width / image.height < aspect, '手機首頁照片須填滿取景區寬度並裁切兩側');
+      assert.equal(fit, 'cover', '手機首頁照片須填滿畫面');
+      assert.equal(position, '50% 50%', '手機首頁照片須由中央向兩側平均裁切');
+      assert.ok(copy.y + copy.height <= frame.y && frame.y + frame.height <= form.y, '手機首頁照片須位於文案和輸入區之間');
     } else {
-      const hero = await main.locator('.hero').boundingBox();
       assert.deepEqual(image, hero, '桌機首頁照片仍填滿主視覺');
     }
     // Design B1: the title, the subtitle and the field start on one left line.
