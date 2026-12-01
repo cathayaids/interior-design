@@ -43,9 +43,18 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 async function api(req, res, name) {
   if (!/^[a-z0-9-]+$/.test(name)) { res.statusCode = 404; return res.end(); }
+  // Only a missing route file is a 404. A route that exists but fails to load (a broken import, a syntax error) is a
+  // server fault: log it and answer 500, so it does not look like the route is not there.
+  const file = join(apiDir, `${name}.js`);
+  if (!(await stat(file).catch(() => null))?.isFile()) { res.statusCode = 404; return res.end(); }
   let route;
-  try { route = await import(pathToFileURL(join(apiDir, `${name}.js`)).href); }
-  catch { res.statusCode = 404; return res.end(); }
+  try { route = await import(pathToFileURL(file).href); }
+  catch (error) {
+    console.error(`api/${name}.js failed to load:`, error);
+    res.statusCode = 500;
+    res.setHeader('content-type', 'application/json');
+    return res.end('{"error":{"code":"internal","message":"伺服器錯誤。"}}');
+  }
   if (route.readsRequestBody) return await route.default(req, res);
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
