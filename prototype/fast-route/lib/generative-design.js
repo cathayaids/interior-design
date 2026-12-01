@@ -237,8 +237,25 @@ export function suggestedLinks(proposal, input, reduce = false) {
   return {...proposal,doors:[...checked.values()]};
 }
 
+function furniturePreference(requests, item, room, rooms) {
+  const removal = /(?:不想要|不需要|不要|不用|不放|不做|取消|移除|拿掉|別放)(?=[^，。；]{0,6}$)/;
+  const afterItem = /^\s*(?:先)?(?:不要|不用|移除|拿掉)/;
+  for (const request of requests.toReversed()) {
+    for (const clause of request.split(/[，。；,;\n]|但是|但|改成|換成|、(?=要|想要|希望|[^、]{0,6}(?:不要|不用|不放|不做))/).reverse()) {
+      const match = item.exec(clause);
+      if (!match) continue;
+      if (!clause.includes(room.name) && rooms.some(other => clause.includes(other.name))) continue;
+      const before = clause.slice(0, match.index);
+      const after = clause.slice(match.index + match[0].length);
+      return !removal.test(before) && !afterItem.test(after);
+    }
+  }
+  return null;
+}
+
 function explicitFurniture(input, room, suggested, size) {
-  const requested = [input.idea,...input.preferences].join(' ');
+  const requests = [input.idea,...input.preferences];
+  const requested = requests.join(' ');
   const dining = input.rooms.find(item => item.kind === '餐廳') ?? input.rooms.find(item => item.kind === '客廳');
   const bedrooms = input.rooms.filter(item => item.kind === '臥室');
   const kids = bedrooms.find(item => /小孩|兒童|孩子/.test(item.name)) ?? bedrooms[1];
@@ -246,14 +263,16 @@ function explicitFurniture(input, room, suggested, size) {
   const storage = input.rooms.find(item => item.kind === '儲藏室') ?? input.rooms.find(item => item.kind === '客廳');
   const noIsland = /(?:不要|不放|不用|不做|取消)[^，。\s]{0,4}中島/.test(requested);
   const noPets = /不(?:需要|要|用)[^，。\s]{0,4}(?:貓跳台|寵物空間)/.test(requested);
+  const bunk = furniturePreference(requests, /雙層床|上下[鋪舖]/, room, input.rooms);
+  const storageWall = furniturePreference(requests, /收納(?:牆|櫃)?|櫃牆/, room, input.rooms);
   const window = size.windowType && !['無窗','開放通道'].includes(size.windowType);
   const desk = room.id === work?.id && /書桌|工作|辦公/.test(requested) ? window ? 'window' : 'side' : suggested.desk;
   return {...suggested,desk,
     kitchenIsland:room.kind === '廚房' && size.w >= 3 && size.d >= 2.8 && !noIsland && (suggested.kitchenIsland || /中島/.test(requested)),
     tableSeats:room.id === dining?.id && /六人|6\s*人|大餐桌/.test(requested) ? 6 : suggested.tableSeats,
-    bunkBed:room.id === kids?.id && /雙層床|上下舖/.test(requested) || suggested.bunkBed,
+    bunkBed:bunk !== false && (suggested.bunkBed || bunk === true && room.id === kids?.id),
     petPerch:room.kind === '客廳' && !noPets && (suggested.petPerch || /養(?:一隻)?貓|一隻貓|貓跳台/.test(requested)),
-    storageWall:room.id === storage?.id && /收納|櫃牆/.test(requested) || suggested.storageWall,
+    storageWall:storageWall !== false && (suggested.storageWall || storageWall === true && room.id === storage?.id),
   };
 }
 

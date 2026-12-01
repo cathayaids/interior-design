@@ -74,6 +74,26 @@ test('a single confirmed compact bathroom keeps the observed window and finishes
   assert.deepEqual(unmeasured.homeModel.openings,[]);
 });
 
+test('the latest correction can remove furniture without removing it in a different room', () => {
+  const rooms = [room('living','客廳'),room('study','書房'),room('kids','臥室',{name:'小孩房'})];
+  const proposal = {
+    rooms:rooms.map((space,index) => ({...space,x:index*4,z:0,w:4,d:4,h:2.8})),
+    doors:[{from:'living',to:'study',kind:'door'},{from:'study',to:'kids',kind:'door'}],
+    finishes:[{id:'living',storageWall:true},{id:'study',storageWall:true},{id:'kids',bunkBed:true}]
+      .map(finish => ({palette:'style',floor:'style',desk:'none',...finish})),
+  };
+  const resultFor = (idea, preferences = []) => {
+    const input = generativeInput({step:'generate',idea,brief:makeBrief(rooms),styleIndex:0,conditions:{rooms,preferences}});
+    const result = compile(proposal,input);
+    assert.ok(result.ok,result.message);
+    return result.rooms.map(({finishes}) => [finishes.storageWall,finishes.bunkBed]);
+  };
+  assert.deepEqual(resultFor('不要上下舖、客廳不要收納牆'), [[false,false],[true,false],[false,false]]);
+  assert.deepEqual(resultFor('小孩房要上下舖，客廳多做收納', ['小孩房的上下舖先不要', '拿掉客廳收納牆']),
+    [[false,false],[true,false],[false,false]]);
+  assert.deepEqual(resultFor('不要上下舖', ['還是放上下鋪']), [[true,false],[true,false],[false,true]]);
+});
+
 test('a measured plan stays intact with only a subset receiving finishes', () => {
   const homeModel = planResponseFromAnalysis(houseAAnalysis).homeModel;
   const picked = homeModel.rooms.find(r => r.type === '客廳');
