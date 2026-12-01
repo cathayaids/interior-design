@@ -81,7 +81,7 @@ function corridorFromBrief(text, rooms) {
 }
 
 /** Split collinear rectangle edges at junctions so every shared partition has one wall record. */
-function buildPartitions(rooms, corridorId, linked) {
+export function buildPartitions(rooms, corridorId = null, linked = new Set()) {
   const lines = new Map();
   for (const room of rooms) {
     const [topLeft, topRight, bottomRight, bottomLeft] = room.polygon;

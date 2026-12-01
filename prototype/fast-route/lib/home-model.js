@@ -21,7 +21,7 @@ export function usableHomePlan(home) {
   const point = value => count(value, 2, 2) && inRange(value[0], -60, 2000) && inRange(value[1], -60, 2000);
   const polygon = value => count(value, 3, 16) && value.every(point) && signedArea(value) >= 1 && !selfIntersects(value);
   if (home?.schema !== SCHEMA || home.units !== 'm' || !['brief','plan'].includes(home.source?.kind) ||
-      !label(home.scale?.method) || !count(home.rooms, 2, 36) || !count(home.storeys, 1, 1) ||
+      !label(home.scale?.method) || !count(home.rooms, home.source.converter === 'generative-home/1' ? 1 : 2, 36) || !count(home.storeys, 1, 1) ||
       !count(home.walls, 0, 256) || !count(home.openings, 0, 180) || !count(home.columns, 0, 64) ||
       !count(home.warnings, 0, 256)) return false;
   const storey = home.storeys[0];
@@ -231,7 +231,8 @@ export function roomGeometry(home, roomId, opts = {}) {
   const room = home.rooms.find((r) => r.id === roomId);
   if (!room) throw new Error(`no room ${roomId}`);
   const h = room.ceiling ?? home.storeys?.find((s) => s.id === room.storey)?.height ?? 2.8;
-  const space = SPACES.includes(opts.space) ? opts.space : SPACES.includes(room.type) ? room.type : '書房';
+  const kinds = [...SPACES, '儲藏室', '走道'];
+  const space = kinds.includes(opts.space) ? opts.space : kinds.includes(room.type) ? room.type : '書房';
   const { walls, openings } = roomWalls(home, roomId);
   const columns = (home.columns ?? []).filter((c) => c.polygon.some((p) => pointInPolygon(p, room.polygon) || distanceToPolygon(p, room.polygon) < 0.05));
   if (room.legacy) {

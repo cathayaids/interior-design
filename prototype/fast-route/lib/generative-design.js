@@ -1,0 +1,176 @@
+import { usableHomePlan, checkHome, roomGeometry, signedArea } from './home-model.js';
+import { GENERATIVE_ROOM_KINDS, generativeDimensionLimits } from './generative-home.js';
+
+export const MAX_BRIEF_ROOMS = 12;
+export const ROOM_KINDS = GENERATIVE_ROOM_KINDS;
+export const STYLE_LABELS = Object.freeze(['靜謐橡木', '霧灰極簡', '墨綠復古', '暖光木質', '日式無印', '書牆收納']);
+const WINDOWS = ['', '落地窗', '半窗', '無窗', '開放通道'];
+const MATERIAL_SLOTS = ['floor', 'wall'];
+const PALETTES = ['style', 'warm', 'light', 'sage'];
+const FLOOR_CHOICES = ['style', 'oak', 'walnut', 'tile', 'carpet'];
+const DESK_CHOICES = ['none', 'window', 'side'];
+const SCOPES = ['room', 'home', 'unknown'];
+const string = {type:'string'};
+const number = {type:'number'};
+const optionalNumber = {type:['number', 'null']};
+const optionalBoolean = {type:['boolean', 'null']};
+const choice = values => ({type:'string', enum:values});
+const array = items => ({type:'array', items});
+const record = properties => ({type:'object', additionalProperties:false, required:Object.keys(properties), properties});
+const roomName = {id:string, name:string, kind:choice(ROOM_KINDS)};
+const dimensions = {w:optionalNumber,d:optionalNumber,h:optionalNumber};
+const doors = array(record({from:string,to:string,kind:choice(['door','opening'])}));
+
+export const UNDERSTAND_SCHEMA = record({scope:choice(SCOPES), summary:string,
+  rooms:array(record({...roomName,...dimensions})), needs:array(string), questions:array(string),
+  requiredDoors:doors, allowCorridor:optionalBoolean});
+
+export const GENERATE_SCHEMA = record({
+  rooms:array(record({...roomName,x:number,z:number,w:number,d:number,h:number})),
+  doors,
+  finishes:array(record({id:string,palette:choice(PALETTES),floor:choice(FLOOR_CHOICES),desk:choice(DESK_CHOICES), kitchenIsland:{type:'boolean'}})),
+  notes:array(string),
+});
+
+const clean = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
+const labels = (input, count, limit) => Array.isArray(input)
+  ? [...new Set(input.slice(0, count).map(value => clean(value, limit)).filter(Boolean))] : [];
+const idOf = id => typeof id === 'string' && /^[a-z0-9_-]{1,64}$/i.test(id) ? id : null;
+const sized = (value, field, kind) => {
+  const [low, high] = generativeDimensionLimits(field, kind);
+  return Number.isFinite(value) && value >= low && value <= high && Math.abs(value * 1000 - Math.round(value * 1000)) < 1e-7;
+};
+
+function roomInfo(raw, {conditions = false} = {}) {
+  const id = idOf(raw?.id);
+  const name = clean(raw?.name, 32);
+  if (!id || !name || !ROOM_KINDS.includes(raw.kind)) return null;
+  const room = {id,name,kind:raw.kind};
+  for (const field of ['w','d','h']) {
+    if (raw[field] === null || raw[field] === undefined || raw[field] === '') continue;
+    const value = conditions && typeof raw[field] === 'string' ? Number(raw[field]) : raw[field];
+    if (!sized(value, field, room.kind)) return null;
+    room[field] = value;
+  }
+  if (!conditions) return room;
+  if (WINDOWS.includes(raw.window) && raw.window) room.window = raw.window;
+  if (raw.materials && typeof raw.materials === 'object') {
+    room.materials = Object.fromEntries(MATERIAL_SLOTS.map(slot => [slot,clean(raw.materials[slot],48)]).filter(([,value]) => value));
+  }
+  room.observations = labels(raw.observations, 12, 100);
+  return room;
+}
+
+function roomList(raw, options) {
+  if (!Array.isArray(raw) || raw.length > MAX_BRIEF_ROOMS) return null;
+  const rooms = raw.map(room => roomInfo(room, options));
+  return rooms.every(Boolean) && new Set(rooms.map(room => room.id)).size === rooms.length ? rooms : null;
+}
+
+function confirmedDoors(input, rooms) {
+  if (input == null) return [];
+  if (!Array.isArray(input) || input.length > 24) return null;
+  const ids = new Set(rooms.map(room => room.id));
+  const links = input.map(door => {
+    if (!ids.has(door?.from) || !ids.has(door?.to) || door.from === door.to || !['door','opening'].includes(door.kind)) return null;
+    return {from:door.from,to:door.to,kind:door.kind};
+  });
+  return links.every(Boolean) ? links : null;
+}
+
+/** The generator takes this same brief after the homeowner has reviewed and edited it. */
+export function readGenerativeBrief(raw) {
+  if (!SCOPES.includes(raw?.scope)) return null;
+  const rooms = roomList(raw.rooms);
+  const summary = clean(raw.summary, 240);
+  if (!rooms || !summary || (raw.scope === 'room' && rooms.length !== 1) ||
+      (raw.scope === 'home' && rooms.length < 2) || (raw.scope === 'unknown' && rooms.length)) return null;
+  const requiredDoors = confirmedDoors(raw.requiredDoors, rooms);
+  if (!requiredDoors) return null;
+  const allowCorridor = typeof raw.allowCorridor === 'boolean' ? raw.allowCorridor : null;
+  return {scope:raw.scope,summary,rooms,requiredDoors,allowCorridor,needs:labels(raw.needs, 16, 100),questions:labels(raw.questions, 8, 120)};
+}
+
+function recognizedPlan(home) {
+  // Bound the input before running geometric checks. Full measured input is always kept as a single model.
+  return home?.source?.kind === 'plan' && usableHomePlan(home) && !checkHome(home).errors.length ? home : null;
+}
+
+export function normalizeDesignStyles(raw) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 3) return null;
+  const used = new Set();
+  for (const style of raw) {
+    if (!Number.isInteger(style?.index) || !STYLE_LABELS[style.index] || used.has(style.index) ||
+        !Number.isFinite(style.weight) || style.weight <= 0 || style.weight > 100) return null;
+    used.add(style.index);
+  }
+  const total = raw.reduce((sum, style) => sum + style.weight, 0);
+  return raw.map(({index,weight}) => ({index,weight:weight / total})).sort((a,b) => b.weight - a.weight);
+}
+
+export function generativeInput(raw) {
+  const idea = clean(raw?.idea, 800);
+  if (raw?.step === 'understand') return idea ? {step:'understand',idea} : null;
+  if (raw?.step !== 'generate') return null;
+  const styles = normalizeDesignStyles(raw.styles ?? [{index:raw.styleIndex,weight:100}]);
+  if (!styles) return null;
+  const brief = readGenerativeBrief(raw.brief);
+  if (!brief) return null;
+  const suppliedPlan = raw.conditions?.homeModel;
+  const homeModel = suppliedPlan ? recognizedPlan(suppliedPlan) : null;
+  if (suppliedPlan && !homeModel) return null;
+  const selected = raw.conditions?.rooms == null ? [] : roomList(raw.conditions.rooms, {conditions:true});
+  if (!selected) return null;
+  const fromBrief = new Map(brief.rooms.map(room => [room.id,room]));
+  const rooms = selected.length ? selected.map(room => ({...fromBrief.get(room.id),...room})) : brief.rooms;
+  const plannedIds = homeModel && new Set(homeModel.rooms.map(room => room.id));
+  if (!rooms.length || plannedIds && !rooms.every(({id}) => plannedIds.has(id))) return null;
+  const requiredDoors = confirmedDoors(raw.conditions?.requiredDoors ?? brief.requiredDoors, rooms);
+  if (!requiredDoors) return null;
+  const area = raw.conditions?.areaPing;
+  const areaPing = Number.isFinite(area) && area >= 3 && area <= 300 ? area : null;
+  const allowCorridor = raw.conditions?.allowCorridor ?? brief.allowCorridor ?? true;
+  if (typeof allowCorridor !== 'boolean') return null;
+  return {step:'generate',idea,brief,styles,rooms,requiredDoors,homeModel,areaPing,allowCorridor,
+    household:clean(raw.conditions?.household,60),preferences:labels(raw.conditions?.preferences,16,100),
+    stylePreferences:labels(raw.conditions?.stylePreferences, 12, 60)};
+}
+
+function finishesFor(raw, ids) {
+  if (!Array.isArray(raw) || raw.length > MAX_BRIEF_ROOMS) return null;
+  const finishes = new Map();
+  for (const finish of raw) {
+    if (!ids.has(finish?.id) || finishes.has(finish.id) || !PALETTES.includes(finish.palette) ||
+      !FLOOR_CHOICES.includes(finish.floor) || !DESK_CHOICES.includes(finish.desk)) return null;
+    const {palette,floor,desk} = finish;
+    finishes.set(finish.id, {palette,floor,desk,kitchenIsland:finish.kitchenIsland === true});
+  }
+  return finishes;
+}
+
+/** Combine trusted dimensions, checked geometry and the chosen style for the renderers. */
+export function generatedDesign(raw, input, compile) {
+  const ids = new Set(input.rooms.map(room => room.id));
+  const finishes = finishesFor(raw?.finishes, ids);
+  if (!finishes) return {ok:false,code:'finishes'};
+  const result = compile(raw, {rooms:input.rooms,requiredDoors:input.requiredDoors,confirmedHome:input.homeModel,allowCorridor:input.allowCorridor});
+  if (!result.ok) return result;
+  const homeModel = result.home;
+  if (!input.homeModel && input.areaPing !== null) {
+    const actual = homeModel.rooms.reduce((total, room) => total + signedArea(room.polygon), 0) / 3.3058;
+    if (Math.abs(actual - input.areaPing) > input.areaPing * 0.2) {
+      return {ok:false,code:'area',message:'面積目標約 ' + input.areaPing + ' 坪，目前提案 ' + actual.toFixed(1) + ' 坪，請依活動需求重排。'};
+    }
+  }
+  const proposed = new Map((input.homeModel ? [] : raw.rooms).map(room => [room.id,room]));
+  const rooms = input.rooms.map(room => {
+    const size = roomGeometry(homeModel, room.id, {space:room.kind});
+    const {w,d,h} = proposed.get(room.id) ?? size;
+    const suggested = finishes.get(room.id) ?? {palette:'style',floor:'style',desk:'none'};
+    const confirmed = room.materials ?? {};
+    return {id:room.id,name:room.name,kind:room.kind,w,d,h,window:input.homeModel ? size.windowType || '' : room.window || '',
+      finishes:{...suggested,kitchenIsland:room.kind === '廚房' && w >= 3 && d >= 2.8 && suggested.kitchenIsland === true,
+        ...(confirmed.floor ? {floor:'style'} : {}),...(confirmed.wall ? {palette:'style'} : {})}};
+  });
+  return {ok:true,homeModel,rooms,notes:labels(raw?.notes, 12, 150)};
+}

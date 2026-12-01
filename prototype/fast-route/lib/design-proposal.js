@@ -1,4 +1,6 @@
 import { LIMITS } from './layout.js';
+import { STYLES } from './taste.js';
+import { STYLE_LABELS, normalizeDesignStyles } from './generative-design.js';
 
 const palettes = {
   warm:{label:'暖米色',color:'#eee0cd'},
@@ -38,6 +40,40 @@ export function proposedLook(base, proposal) {
     ...(palette ? {wall:palette.color,wallTex:'plastered_wall',proposalWall:true} : {}),
     ...(floor ? {floor:floor.color,floorTex:floor.texture,floorType:'wood',proposalFloor:true} : {}),
   };
+}
+
+const generatedLooks = [
+  {...STYLES.muji, chairFabric:'#a64c42'},
+  {...STYLES.nordic, sofa:'#919da4', chairFabric:'#a64c42'},
+  {...STYLES.retro, sofa:'#d5c7af', chairFabric:'#515936'},
+  STYLES.warm,
+  STYLES.muji,
+  {...STYLES.nordic, cabinet:'#c5a77e', cabinetWood:true},
+];
+
+export function generatedRoomLook(base, finishes, selectedStyles) {
+  const styles = normalizeDesignStyles(selectedStyles);
+  const look = {...base};
+  if (styles) {
+    const lead = generatedLooks[styles[0].index];
+    const colors = ['wall','floor','cabinet','woodAccent','sofa','rug','accent','chairFabric'];
+    Object.assign(look, lead, {name:STYLE_LABELS[styles[0].index]});
+    if (styles.length > 1) {
+      for (const key of colors) {
+        const values = styles.map(({index,weight}) => ({color:generatedLooks[index][key] ?? lead[key],weight}));
+        if (!values.every(({color}) => /^#[0-9a-f]{6}$/i.test(color))) continue;
+        const parts = [1,3,5].map(offset => Math.round(values.reduce((value, {color,weight}) =>
+          value + parseInt(color.slice(offset,offset + 2),16) * weight, 0)).toString(16).padStart(2,'0'));
+        look[key] = '#' + parts.join('');
+      }
+      // Use the blended colours in the procedural materials, which retain wood grain and fabric texture.
+      Object.assign(look,{floorTex:null,wallTex:null,cabinetTex:null,woodTex:null,sofaTex:null,proposalFloor:true,proposalWall:true});
+    }
+  }
+  const proposed = proposedLook(look, finishes);
+  if (finishes?.floor === 'tile') return {...proposed,floor:'#c6beb1',floorType:'tile',floorTex:null,proposalFloor:true};
+  if (finishes?.floor === 'carpet') return {...proposed,floor:'#817e7a',floorType:'carpet',floorTex:null,proposalFloor:true};
+  return proposed;
 }
 
 export function proposalLabels(proposal, deskFits) {
