@@ -3795,7 +3795,7 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .assessment-headline {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:rgba(31,29,26,.62)}
 .focused-result>.focus-assessment>summary>svg {flex:none;margin-inline-start:auto}
 .focused-result>.focus-assessment[open]>summary>svg {rotate:180deg}
-.focused-result>.focus-assessment>.assessment-body {padding:0 14px 14px}
+.focused-result>.focus-assessment .assessment-body {padding:0 14px 14px}
 .focused-result>.focus-assessment:not([open]) {width:auto;max-width:var(--assess-width)}
 .focused-result[data-view="plan"]:has(>.focus-assessment[open]) .focus-scene-stage[data-mode="plan"] {margin-inline-end:calc(var(--assess-width,clamp(280px,28vw,360px)) + 16px)}
 
@@ -3824,7 +3824,6 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
      step aside; an open quote sheet or photo card hides the chip. */
   .focused-result:has(>.focus-assessment[open]) :is(.focus-zoom,.focus-walk-help),
   .focused-result:has(>.focus-assessment[open])>.photo-summary,
-  .focused-result:has(>.focus-assessment[open]) .focus-header-action .secondary,
   .focused-result:has(.focus-result-info[open])>.focus-assessment,
   .focused-result:has(>.photo-summary[open])>.focus-assessment {visibility:hidden}
 }
@@ -3894,4 +3893,39 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
   /* The style moves next to the 編輯 heading (as on phones), so the toolbar keeps ⋯ on the stage. */
   .edit-stage .edit-topbar .style-badge {display:none}
   .room-edit-style {display:inline;color:rgba(31,29,26,.62);font-size:13px;white-space:nowrap}
+}
+
+/* #93 The assessment sits beside the 3D, not on it: with the panel open on a desktop, the orbit view narrows to the
+   space left of it (the renderer follows its box); closed, the view is full width again. */
+.focused-result {--assess-width:clamp(280px,28vw,360px)}
+@media(min-width:721px) {
+  .focused-result[data-view="orbit"]:has(>.focus-assessment[open]) {background:var(--paper)}
+  .focused-result[data-view="orbit"]:has(>.focus-assessment[open]) .focus-orbit-frame {right:calc(var(--assess-width) + var(--scene-edge) + 16px)}
+}
+@media(max-width:720px) {
+  /* Phone: open, the chip stays on the third row beside 存下來, and the card hangs from the row's lower edge down to
+     the time bar; it scrolls to its last line and its 收起. */
+  .focused-result>.focus-assessment[open] {
+    width:auto;max-width:calc(100% - 2 * var(--scene-edge) - 152px);max-height:none;overflow:visible;
+    border-radius:calc(var(--scene-control) / 2);background:var(--scene-glass);
+  }
+  .focused-result>.focus-assessment[open]>summary {background:transparent}
+  .focused-result>.focus-assessment[open] .assessment-headline {display:none}
+  .focused-result>.focus-assessment[open]>.assessment-card {
+    position:absolute;top:calc(100% + 6px);left:0;width:calc(100cqw - 2 * var(--scene-edge));
+    max-height:calc(100cqh - var(--scene-top) - 3 * var(--scene-control) - 18px - var(--scene-bottom) - 2 * var(--scene-control) - 32px);
+    overflow:auto;overscroll-behavior:contain;padding-top:12px;border-radius:16px;background:#FFFFFF;box-shadow:var(--scene-shadow);
+  }
+}
+/* A finding reached from the 空間評估 summary: its heading takes focus. */
+.check-result h3:focus {outline:2px solid var(--ink);outline-offset:4px}
+@media(min-width:721px) {
+  /* With the panel open, the bottom row shares the 3D view's width: the quote, then the time bar centred in what is
+     left; the zoom row moves up one row at the view's right, and the drag hint above it. */
+  .focused-result[data-view="orbit"]:has(>.focus-assessment[open]) .focus-scene-footer {
+    right:calc(var(--assess-width) + 2 * var(--scene-edge) + 16px);grid-template-columns:auto minmax(0,1fr);
+  }
+  .focused-result[data-view="orbit"]:has(>.focus-assessment[open]) .focus-time {grid-column:2;justify-self:center}
+  .focused-result[data-view="orbit"]:has(>.focus-assessment[open]) .focus-zoom {bottom:calc(var(--scene-bottom) + var(--scene-control) + 12px)}
+  .focused-result[data-view="orbit"]:has(>.focus-assessment[open]) .focus-walk-help {bottom:calc(var(--scene-bottom) + 2 * var(--scene-control) + 24px)}
 }

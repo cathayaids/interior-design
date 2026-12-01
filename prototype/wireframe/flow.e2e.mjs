@@ -476,6 +476,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('辦公室・靜謐橡木', 12000);
     const canvas = main.locator('.focus-scene-stage[data-ready] canvas');
     await canvas.waitFor({timeout:30000});
+    // On a desktop the 空間評估 opens beside the 3D (#93): the view ends left of it; closed, the 3D is the full screen.
+    const assessPanel = main.locator('.focused-result > .focus-assessment');
+    if (!mobile) {
+      const besideRight = await assessPanel.evaluate(node => node.getBoundingClientRect().left);
+      assert.ok((await canvas.boundingBox()).x + (await canvas.boundingBox()).width <= besideRight, '空間評估在 3D 旁邊');
+      await assessPanel.locator(':scope > summary').click();
+      await page.waitForFunction(w => Math.round(document.querySelector('.focus-scene-stage canvas').getBoundingClientRect().width) === w, viewport.width);
+    }
     const orbitBounds = await canvas.boundingBox();
     assert.deepEqual(orbitBounds, {x:0,y:0,width:viewport.width,height:viewport.height});
     assert.equal(await main.getByRole('dialog').count(), 0);
@@ -3647,7 +3655,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const m = tab.locator('main'), size = width + '×' + height;
       const panel = m.locator('.focused-result > .focus-assessment'), entry = panel.locator(':scope > summary');
       const priceBox = m.locator('.focus-result-info');
-      const seen = () => panel.evaluate(node => { const p = node.getBoundingClientRect();
+      // The scroll box that shows the rows: the panel on a desktop, the card that hangs below the chip on a phone.
+      const seen = () => panel.evaluate(node => { const card = node.querySelector('.assessment-card');
+        const p = (getComputedStyle(card).overflowY === 'auto' ? card : node).getBoundingClientRect();
         return [...node.querySelectorAll('.assessment-row')].map(row => { const r = row.getBoundingClientRect(), h = row.querySelector('h3').getBoundingClientRect();
           const inside = box => node.open && box.top >= Math.max(0, p.top) - 1 && box.bottom <= Math.min(innerHeight, p.bottom) + 1 && box.left >= 0 && box.right <= innerWidth;
           return {row:inside(r), heading:inside(h)}; }); });
@@ -3660,13 +3670,28 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         if (width > 720) {
           assert.equal(await panel.evaluate(node => node.open), true, size + ' ' + view + '：桌機預設打開');
           assert.deepEqual((await seen()).map(entry => entry.row), [true, true, true], size + ' ' + view + '：首屏讀得到三類');
+          if (view === '環繞') {
+            // Beside the scene, not on it (#93): the 3D view ends left of the panel, and is full width once it is closed.
+            const sceneBox = () => m.locator('.focus-scene-stage canvas').evaluate(node => { const r = node.getBoundingClientRect(); return {right:r.right, width:r.width}; });
+            const panelLeft = await panel.evaluate(node => node.getBoundingClientRect().left);
+            assert.ok((await sceneBox()).right <= panelLeft, size + ' 環繞：3D 在空間評估旁邊');
+            await entry.click();
+            await tab.waitForFunction(w => Math.round(document.querySelector('.focus-scene-stage canvas').getBoundingClientRect().width) >= w - 1, width);
+            await entry.click();
+            await tab.waitForFunction(() => document.querySelector('.focus-scene-stage canvas').getBoundingClientRect().right <= document.querySelector('.focus-assessment').getBoundingClientRect().left);
+          }
         } else {
           assert.equal(await panel.evaluate(node => node.open), false, size + ' ' + view + '：手機先收著');
           assert.ok(await hit(entry), size + ' ' + view + '：「空間評估」入口看得到也按得到');
           await entry.click();
           const [firstRow] = await seen();
           assert.ok(height < 600 ? firstRow.heading : firstRow.row, size + ' ' + view + '：打開後讀得到第一類（矮螢幕可捲動）');
-          for (const control of [m.locator('.focus-header-action .primary'), priceBox.locator(':scope > summary')]) assert.ok(await hit(control), size + ' ' + view + '：解鎖與報價仍按得到');
+          for (const control of [m.locator('.focus-header-action .primary'), m.locator('.focus-header-action .secondary'), priceBox.locator(':scope > summary'), entry, m.locator('.focus-modes')])
+            assert.ok(await hit(control), size + ' ' + view + '：解鎖、存下來、報價、入口與檢視切換仍按得到');
+          // The card hangs below the third row and scrolls to its last line and 收起.
+          assert.ok(await panel.evaluate(node => { const card = node.querySelector('.assessment-card'); card.scrollTop = card.scrollHeight;
+            const c = card.getBoundingClientRect(), close = card.querySelector('.assessment-close').getBoundingClientRect(), row3 = node.querySelector('summary').getBoundingClientRect();
+            return c.top >= row3.bottom && close.top >= c.top - 1 && close.bottom <= c.bottom + 1; }), size + ' ' + view + '：卡片在第三列下方，捲得到最底');
           await tab.keyboard.press('Escape');
           assert.equal(await panel.evaluate(node => node.open), false);
           assert.ok(await entry.evaluate(node => node === document.activeElement), size + ' Esc 後焦點回入口');
@@ -3674,6 +3699,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
           assert.equal(await panel.evaluate(node => node.open), true, '鍵盤可打開');
           await panel.getByRole('button', {name:'收起空間評估', exact:true}).click();
           assert.ok(await entry.evaluate(node => node === document.activeElement && !node.parentElement.open), '收起後焦點回入口');
+          // Focus on a detail link, then a press on the empty scene: closed, focus back on the entry. A press on another
+          // control instead lets that control take focus.
+          await entry.click();
+          await panel.locator('.assessment-link').first().focus();
+          const below = await panel.evaluate(node => node.querySelector('.assessment-card').getBoundingClientRect().bottom);
+          await tab.mouse.click(30, Math.round(below) + 12);
+          await tab.waitForFunction(() => document.activeElement?.matches('.focus-assessment > summary'));
+          assert.equal(await panel.evaluate(node => node.open), false, size + ' 點場景空白收起');
+          await entry.click();
+          await panel.locator('.assessment-link').first().focus();
+          await priceBox.locator(':scope > summary').click();
+          assert.ok(await priceBox.locator(':scope > summary').evaluate(node => node === document.activeElement), size + ' 點其他控制，焦點交給它');
+          await priceBox.locator(':scope > summary').click();
         }
         await priceBox.locator(':scope > summary').click();
         assert.match(await priceBox.locator('.focus-info-panel').innerText(), /初步報價/);
@@ -3756,6 +3794,58 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByLabel('納入風水').click();
     await page.goto(base + '#result?project=' + home);
     await title(/^書房・/, 12000);
+    // #93: from the summary, each kind lands on its own finding in the same room (廚房 of a five-room home): the
+    // heading has focus, is on screen, and Tab goes on from it. The phone editor's entry does the same.
+    const targetedVisits = async (tab, size) => {
+      const m = tab.locator('main');
+      const panel = m.locator('.focused-result > .focus-assessment');
+      const say = m.getByRole('textbox', {name:'想設計什麼空間？', exact:true});
+      await tab.goto(base);
+      await say.fill('我想要書房、主臥、客廳、衛浴和廚房');
+      await m.getByRole('button', {name:'送出', exact:true}).click();
+      await tab.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:20000});
+      await m.locator('.focus-rooms > summary').click();
+      await m.locator('.focus-rooms').getByRole('button', {name:'廚房', exact:true}).click();
+      await m.getByRole('heading', {level:1, name:/^廚房・/}).waitFor({timeout:12000});
+      const kitchen = new URLSearchParams(tab.url().split('?')[1]).get('project');
+      await tab.evaluate(() => [...document.querySelectorAll('a')].find(a => a.textContent.trim() === '解鎖完整設計')?.click());
+      await m.getByRole('link', {name:'看方案', exact:true}).click();
+      await m.getByRole('button', {name:'試玩進階', exact:true}).click();
+      await tab.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
+      if (tab.url().includes('#signup')) await m.getByRole('button', {name:'用 LINE 繼續', exact:true}).click();
+      await m.getByRole('button', {name:'確認付款，開始編輯', exact:true}).click();
+      await tab.waitForFunction(() => location.hash.startsWith('#edit?'));
+      const landed = async (match, why) => {
+        await tab.waitForFunction(match => document.activeElement?.id?.startsWith(match), match, {timeout:8000});
+        const at = await tab.evaluate(() => { const node = document.activeElement, r = node.getBoundingClientRect();
+          return {id:node.id, text:node.textContent, seen:r.top >= 0 && r.bottom <= innerHeight}; });
+        assert.ok(at.seen, size + ' ' + why + '：標題在畫面內');
+        await tab.keyboard.press('Tab');
+        assert.ok(await tab.evaluate(id => { const from = document.getElementById(id), now = document.activeElement;
+          return now && now !== document.body && Boolean(from.compareDocumentPosition(now) & Node.DOCUMENT_POSITION_FOLLOWING); }, at.id), size + ' ' + why + '：Tab 從這裡繼續');
+        return at;
+      };
+      for (const [name, match, text] of [[/^看消防細節/, 'review-c-alarm', /住宅用火災警報器/], [/^看建築法規細節/, 'review-c-permit', /室內裝修許可/], [/^看風水細節/, 'review-f-', /./]]) {
+        await tab.goto(base + '#result?project=' + kitchen);
+        await m.getByRole('heading', {level:1, name:/^廚房・/}).waitFor({timeout:12000});
+        if (!(await panel.evaluate(node => node.open))) await panel.locator(':scope > summary').click();
+        await panel.getByRole('link', {name}).click();
+        const at = await landed(match, String(name));
+        assert.match(at.text, text);
+        assert.match(at.text, /廚房/, '同一個房間的項目');
+      }
+      if (size.startsWith('320') || size.startsWith('390')) {
+        await tab.goto(base + '#edit?project=' + kitchen);
+        await m.getByRole('button', {name:/^消防／建築法規：/}).click();
+        await landed('review-c-alarm', '手機編輯入口');
+      }
+    };
+    await targetedVisits(page, viewport.width + '×' + viewport.height);
+    if (mobile) {
+      const device = await browser.newContext({viewport:{width:320, height:480}, hasTouch:true, reducedMotion:'reduce'});
+      await targetedVisits(await device.newPage(), '320×480');
+      await device.close();
+    }
   });
 
   await step('S3 驗收：常見尺寸、手填尺寸、單間平面圖直通 3D、整戶平面圖仍核對、免費不能拖、訂閱進方案', async () => {

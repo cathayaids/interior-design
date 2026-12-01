@@ -1686,9 +1686,13 @@ function assessmentGroups() {
     const [first] = pending;
     const sentence = text => /[。！？]$/.test(text) ? text : text + '。';
     const advice = first.status === '要處理' && first.advice ? '建議：' + sentence(first.advice) : '';
-    return {...group, state:first.status, finding:first, line:first.name + '：' + sentence(first.detail) + advice, more:pending.length - 1};
+    const detail = String(first.detail ?? '').trim();
+    return {...group, state:first.status, finding:first, line:(detail ? first.name + '：' + sentence(detail) : sentence(first.name)) + advice, more:pending.length - 1};
   });
 }
+// A visit from the summary (or a phone editor entry) to 法規細評 / 風水評估 that should land on one finding ('c:alarm').
+let findingTarget = null;
+const reviewHeadingId = key => 'review-' + key.replace(':', '-');
 let assessOpenChoice = null;   // the 3D page's 空間評估 open / closed as last chosen in this visit (null: by screen width)
 /** The summary everyone can read. Each row's detail is the existing 法規細評 / 風水評估 page, which asks to unlock first
  *  unless unlocked, and opens on that row's finding. */
@@ -1702,9 +1706,17 @@ function assessmentSummary(idPrefix = 'assess', groups = assessmentGroups()) {
       el('p', {}, group.line, group.more ? '另有 ' + group.more + ' 項待看。' : '', el('small', {}, group.note + '。')),
       group.state !== '沒有項目' && el('a', {href:href(group.page), class:'assessment-link',
         // Unlocked, the detail page opens on this row's finding; locked, the unlock page comes first and nothing is kept.
-        onclick:() => { if (draft.unlocked && group.finding) draft.reviewFollow = group.prefix + group.finding.id; }},
+        onclick:() => { if (draft.unlocked && group.finding) findingTarget = draft.reviewFollow = group.prefix + group.finding.id; }},
         draft.unlocked ? '看' + group.detail : group.detail + '（進階）', el('span', {'aria-hidden':'true'}, ' ›'))))));
 }
+// Until the person opens or closes it, the 3D page's 空間評估 follows the width: open beside the scene, a closed chip
+// on a phone. Crossing 720 px updates it in place.
+matchMedia('(max-width: 720px)').addEventListener?.('change', event => {
+  const box = assessOpenChoice === null && screen.querySelector('.focused-result > .focus-assessment');
+  if (!box || box.open === !event.matches) return;
+  box.dataset.auto = '';
+  box.open = !event.matches;
+});
 /** The closed line: which kinds need something, in words. */
 function assessmentHeadline(groups = assessmentGroups()) {
   const flagged = groups.filter(group => group.state in ASSESS_RANK);
@@ -1757,7 +1769,7 @@ function findingList(findings, prefix, filter = 'all') {
     const article = el('article', {class:'check-result'},
       el('span', {class:'check-num' + (tone === 'green' ? ' ok' : tone === 'linen' ? ' linen' : '')}, String(index + 1)),
       el('div', {class:'check-body'},
-        el('h3', {}, item.name, el('small', {}, item.where)),
+        el('h3', {id:reviewHeadingId(key), tabindex:'-1'}, item.name, el('small', {}, item.where)),
         el('p', {}, item.detail),
         open && item.advice && el('p', {}, el('strong', {}, '建議：'), item.advice, el('small', {}, ' ' + adviceNote)),
         // The clause or item number is not in the data yet: its placeholder stays until it is.
@@ -3514,7 +3526,7 @@ function editPage() {
     if (phone()) {
       const groups = assessmentGroups().filter(group => key === 'feng' ? group.key === 'feng' : group.key !== 'feng');
       const target = groups.filter(group => group.finding).sort((a, b) => ASSESS_RANK[a.state] - ASSESS_RANK[b.state])[0] ?? groups[0];
-      if (target.finding) draft.reviewFollow = target.prefix + target.finding.id;
+      if (target.finding) findingTarget = draft.reviewFollow = target.prefix + target.finding.id;
       go(target.page);
       return;
     }
@@ -6532,20 +6544,21 @@ function focusedResultPage() {
   // Only a person's own open / close is kept: the toggle that the initial `open` fires is not a choice.
   const assessInitiallyOpen = assessOpenChoice ?? !phone();
   const assessment = !walking && el('details', {class:'focus-assessment', open:assessInitiallyOpen ? '' : null,
-    'data-settled':assessInitiallyOpen ? null : '',
+    'data-auto':assessInitiallyOpen ? '' : null,
     ontoggle:event => {
       const box = event.currentTarget;
-      if (!('settled' in box.dataset)) { box.dataset.settled = ''; if (box.open) return; }
+      if ('auto' in box.dataset) { delete box.dataset.auto; return; }
       assessOpenChoice = box.open;
     }},
     el('summary', {'aria-label':'空間評估：' + assessHeadline.textContent}, el('span', {class:'assessment-title'}, '空間評估'),
       assessHeadline, ic('<path d="m7 10 5 5 5-5"/>', 16)),
-    assessBody,
-    el('button', {type:'button', class:'assessment-close', onclick:event => {
-      const box = event.currentTarget.closest('details');
-      box.open = false;
-      box.querySelector('summary').focus({preventScroll:true});
-    }}, '收起空間評估'));
+    // One card for the summary and its 收起: on a phone it hangs below the third row, so the chip and 存下來 stay.
+    el('div', {class:'assessment-card'}, assessBody,
+      el('button', {type:'button', class:'assessment-close', onclick:event => {
+        const box = event.currentTarget.closest('details');
+        box.open = false;
+        box.querySelector('summary').focus({preventScroll:true});
+      }}, '收起空間評估')));
   // A change made in place (the window type) re-reads the findings without redrawing the page.
   const refreshAssessment = () => {
     if (!assessment?.isConnected) return;
@@ -6644,7 +6657,12 @@ function focusedResultPage() {
   const resultView = el('section', {class:'focused-result','data-light':draft.daylight,'data-view':mode,
     onpointerdown:event => {
       if (event.target.closest('dialog')) return;
+      // Closing the phone's assessment card from inside it (keyboard focus on a link) with a press on the empty scene
+      // brings focus back to its 空間評估 entry; a press on another control lets that control take it.
+      const backToEntry = assessment && menuActive(assessment) && assessment.contains(document.activeElement) && !assessment.contains(event.target)
+        && !event.target.closest('a, button, summary, input, select, textarea, [role="slider"]');   // the 3D canvas counts as scene
       resultMenus.forEach(menu => { if (menuActive(menu) && !menu.contains(event.target)) menu.open = false; });
+      if (backToEntry) setTimeout(() => assessment.querySelector('summary')?.focus({preventScroll:true}));
     },
     onkeydown:event => {
       if (event.target.closest('dialog')) return;
@@ -6741,8 +6759,8 @@ function focusedUnlockPage(unlocked) {
     el('h1', {}, unlocked ? '打開了。現在可以把它變成你的。' : '喜歡的話，把它變成你的'),
     !unlocked && el('h2', {class:'unlock-plan-name'}, '進階方案'),
     list,
-    !unlocked && el('p', {class:'plan-scope'}, el('strong', {}, '免費就有：'), '看成品、平面與 3D、示意報價。',
-      el('br'), el('strong', {}, '進階另外開啟：'), '改家具與材質、風水與法規評估、示意施工圖和交接初稿。'),
+    !unlocked && el('p', {class:'plan-scope'}, el('strong', {}, '免費就有：'), '看成品、平面與 3D、示意報價和空間評估摘要。',
+      el('br'), el('strong', {}, '進階另外開啟：'), '改家具與材質、逐項法規與風水詳情、示意施工圖和交接初稿。'),
     unlocked && el('p', {class:'plan-scope'}, '這三項都從編輯頁進去：上方固定有風水、法規和施工圖的入口。'),
     el('small', {}, unlocked ? '試玩已開啟。這次沒有建立訂閱。' : '試玩不收費。實際圖面需現場丈量與專業覆核。'),
   ], unlocked ? [
@@ -8119,6 +8137,15 @@ function render(focus = true) {
   } else if (focus) {
     screen.focus({preventScroll:true});
     window.scrollTo(0, 0);
+  }
+  // #92: after the page is drawn and back at its top, a targeted visit goes to its finding's heading.
+  if (findingTarget) {
+    const heading = ['compliance', 'feng'].includes(page) && document.getElementById(reviewHeadingId(findingTarget));
+    findingTarget = null;
+    if (heading) {
+      heading.scrollIntoView({block:'center'});
+      heading.focus({preventScroll:true});
+    }
   }
 }
 
