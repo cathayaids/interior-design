@@ -547,7 +547,7 @@ function saveViews() {
     project.savedView = place;
   }
 }
-function saveProjects(media = []) {
+function saveProjects(media = [], mediaProject = projects.get(projectId)) {
   saveViews();
   if (syncing) return;
   for (const [id, project] of projects) {
@@ -565,7 +565,7 @@ function saveProjects(media = []) {
     project.savedText = text;
     delete project.fromSource;
     owners.set(op.opId, project);
-    draftStore.submit(op, {media:id === projectId ? media : []});
+    draftStore.submit(op, {media:project === mediaProject ? media : []});
   }
   refreshResultSaveControl?.();
   inBackground(() => draftStore.idle().then(showStorageNotice));
@@ -6397,7 +6397,7 @@ function applyRoomAlbum(state, space, items, mediaIds, {photo, estimate}) {
   const planSource = space.source === 'plan';
   const {file: planFile, observations: planObservations} = space;
   state.activeSpace = index;
-  applySpaceFile(state, items[0].file, {photo, mediaId:mediaIds[0]}, {syncSelection:index === activeSpace,keepPlan:planSource});
+  applySpaceFile(state, items[0].file, {photo, mediaId:mediaIds[0]}, {syncSelection:draft === state && index === activeSpace,keepPlan:planSource});
   state.activeSpace = activeSpace;
   const album = newId();
   const first = space.photos.at(-1);
@@ -6424,7 +6424,6 @@ function applyRoomAlbum(state, space, items, mediaIds, {photo, estimate}) {
     delete space.photoSizeEstimate;
     delete space.photoEstimateDims;
   }
-  saveProjects();
   const kept = ['w', 'd'].filter(field => measuredAxis(space, field)).length;
   const missingSize = ['w','d'].some(field => !space[field]);
   return space.name + '的 ' + items.length + ' 張照片讀好了' + (!estimate ? (missingSize
@@ -6434,6 +6433,7 @@ function applyRoomAlbum(state, space, items, mediaIds, {photo, estimate}) {
 
 function photoAlbumPage() {
   const state = draft;
+  const project = projects.get(projectId);
   const space = state.spaces?.[state.activeSpace];
   if (!space) { location.replace(href('gather')); return el('div'); }
   const album = roomAlbum(state, space);
@@ -6459,7 +6459,6 @@ function photoAlbumPage() {
       album.items.push(...fresh);
       album.notice = [...new Set(notes)].join('；');
       album.error = '';
-      album.pending = undefined;
       if (album.status === 'error') album.status = 'idle';
     });
     (screen.querySelector('.flow-album-add input:not([disabled])') ?? screen.querySelector('.space-actions .button.primary'))?.focus({preventScroll:true});
@@ -6469,7 +6468,6 @@ function photoAlbumPage() {
       URL.revokeObjectURL(item.url);
       album.items = album.items.filter(other => other !== item);
       album.notice = '';
-      album.pending = undefined;
     });
     (screen.querySelector('.flow-album-add input:not([disabled])') ?? screen.querySelector('.space-actions .button.primary'))?.focus({preventScroll:true});
   };
@@ -6478,9 +6476,7 @@ function photoAlbumPage() {
     const items = [...album.items];
     const job = album.job = {controller:new AbortController(), cancelled:false};
     update(() => { album.status = 'reading'; album.error = ''; album.notice = ''; album.retryable = true; });
-    // A reading that came back but could not be kept (the originals did not save) is used again, not re-sent.
-    const result = album.pending?.items.every((item, at) => item === items[at]) && album.pending.items.length === items.length
-      ? album.pending.result : await readRoomPhotos(items.map(item => item.file), job.controller.signal);
+    const result = await readRoomPhotos(items.map(item => item.file), job.controller.signal);
     if (album.job !== job || job.cancelled) return;
     const here = () => draft === state && location.hash.startsWith('#photo-album') && state.spaces[state.activeSpace] === space;
     const fail = (message, retryable = true) => {
@@ -6495,25 +6491,16 @@ function photoAlbumPage() {
       // Mixed rooms or nothing recognisable: the same photos would read the same, so the way on is other photos.
       return fail((ALBUM_ERRORS[result.error] ?? ALBUM_ERRORS.failed) + (result.error === 'notplan' ? '' : ' 照片都還在，可以重試。'), result.error !== 'notplan');
     }
-    album.pending = {items, result};
-    // The originals are kept on this device before the reading is used, so C can show them again.
-    const mediaIds = items.map(() => newId());
-    const discard = () => Promise.all(mediaIds.map(id => draftStore.discardMedia(id).catch(() => {})));
-    try {
-      for (const [at, item] of items.entries()) await draftStore.saveMedia(spaceUploadMedia(item.file, mediaIds[at]));
-    } catch {
-      await discard();
-      if (album.job !== job || job.cancelled) return;
-      return fail('照片已判讀，但原圖存不進這台裝置。照片都還在，可以重試（不會重新判讀）。');
-    }
-    // Cancelled while the originals were being saved, or the room was taken out meanwhile: nothing is kept.
-    if (album.job !== job || job.cancelled || !state.spaces.includes(space)) {
-      await discard();
-      if (!state.spaces.includes(space)) roomAlbums.get(state)?.delete(space.id);
+    if (!project?.isNew || projects.get(project.id) !== project || project.draft !== state || !state.spaces.includes(space)) {
+      items.forEach(item => URL.revokeObjectURL(item.url));
+      roomAlbums.get(state)?.delete(space.id);
       return;
     }
     album.job = undefined;
-    const message = applyRoomAlbum(state, space, items, mediaIds, result);
+    const media = items.map(item => spaceUploadMedia(item.file));
+    const message = applyRoomAlbum(state, space, items, media.map(file => file.id), result);
+    // Save the draft and originals together. Until then recovery and retry can use the owning draft's pending files.
+    saveProjects(media, project);
     items.forEach(item => URL.revokeObjectURL(item.url));
     roomAlbums.get(state)?.delete(space.id);
     if (here()) { gatherNotice = message; location.replace(href('gather')); }

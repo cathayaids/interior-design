@@ -4681,12 +4681,41 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/^照片/}).click();
     assert.equal(await albumCount(), '5／6 張');
     albumReply = async () => ({photo:albumPhoto, estimate:{lengthM:3.2, widthM:5.1, basis:'參考照片中的門', sources:[1, 3]}});
+    await settled(page);
+    await page.evaluate(() => {
+      const storePut = IDBObjectStore.prototype.put;
+      const setItem = Storage.prototype.setItem;
+      window.blockAlbumSave = true;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (window.blockAlbumSave && this.name === 'projects') throw new DOMException('test disk full','QuotaExceededError');
+        return storePut.apply(this,args);
+      };
+      Storage.prototype.setItem = function (key,value) {
+        if (window.blockAlbumSave && key.startsWith('interior-design.pending.v3:')) throw new DOMException('test disk full','QuotaExceededError');
+        return setItem.call(this,key,value);
+      };
+    });
     await button('開始解析').click();
     await at('#gather?');
     await main.getByText('客廳的 5 張照片讀好了，長寬先用照片暫估，量過的尺寸保留。').waitFor();
     const albumAsk = albumAsks.at(-1);
     assert.equal(albumAsk.photos.length, 5);
     assert.ok(albumAsk.photos.every(item => item.media === 'image/jpeg' && Buffer.from(item.data, 'base64').length <= 256000), '每張壓縮到 256000 bytes 內');
+    const storageWarning = main.locator('.save-failed');
+    await storageWarning.waitFor();
+    const download = page.waitForEvent('download');
+    await storageWarning.getByRole('button',{name:/^下載/}).click();
+    const rescue = JSON.parse(await readFile(await (await download).path(),'utf8'));
+    const mediaById = new Map(rescue.media.map(item => [item.id,Buffer.from(item.data,'base64')]));
+    const rescueShots = rescue.draft.spaces.find(space => space.name === '客廳').photos;
+    assert.equal(rescueShots.length, 5);
+    assert.ok(rescueShots.every((shot,index) => mediaById.get(shot.mediaId)?.equals(shots[index].buffer)),
+      '寫入草稿失敗時，救援檔內含完整原圖');
+    const readsBeforeSaveRetry = albumAsks.length;
+    await page.evaluate(() => { window.blockAlbumSave = false; });
+    await storageWarning.getByRole('button',{name:'再存一次',exact:true}).click();
+    await storageWarning.waitFor({state:'detached'});
+    assert.equal(albumAsks.length,readsBeforeSaveRetry,'補存沿用同一份判讀');
     assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['你給的', '照片暫估']);
     assert.deepEqual([await main.getByLabel('客廳長（公尺）').inputValue(), await main.getByLabel('客廳寬（公尺）').inputValue()], ['3.2', '5.1']);
     await main.getByText('照片暫估依據：參考照片中的門（照片 1、3）；不是實際丈量，可以改。').waitFor();
