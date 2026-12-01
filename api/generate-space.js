@@ -102,7 +102,7 @@ export default async function handler(req,res) {
       }
       const proposal = input.homeModel ? data : suggestedLinks(expectedRooms(data,input),input);
       let result = generatedDesign(proposal,input,compileGenerativeHome);
-      if (!result.ok && !input.homeModel && ['geometry','dimension','overlap','shared-wall','adjacency','area','window'].includes(result.code)) {
+      if (!result.ok && !input.homeModel && ['geometry','dimension','overlap','shared-wall','adjacency','area','window','unreachable'].includes(result.code)) {
         const placed = placeGenerativeRooms(proposal,input) ?? placeGenerativeRooms(suggestedLinks(proposal,input,true),input);
         if (placed) result = generatedDesign(placed,input,compileGenerativeHome);
       }

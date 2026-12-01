@@ -1,0 +1,113 @@
+import './three-env.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { compileGenerativeHome } from '../lib/generative-home.js';
+import { fitToShape, roomGeometry } from '../lib/home-model.js';
+import { roomLayout } from '../lib/layout.js';
+import { roomReferencePlan } from '../lib/drawings.js';
+import { apply, validate } from '../lib/edit-commands.js';
+
+const { Box3, Vector3 } = await import('three');
+const { buildScene } = await import('../lib/scene.js');
+const look = {name:'測試',floor:'#c9a77c',wall:'#f2efe9',sofa:'#d5c7af',accent:'#a2562d',cabinet:'#d8c3a5',rug:'#e8e0d2'};
+const seats = size => (roomLayout(size).layout.fixtures ?? []).filter(piece => piece.diningSeat);
+
+test('the family plan fits six actual chairs away from its shared doorway and keeps the same pieces in 2D and 3D', () => {
+  const rooms = [
+    ['living','客廳遊戲區','客廳',3.8,0,4.4,4.2],
+    ['dining','六人餐廳','餐廳',0,0.2,3.8,3.4],
+    ['kids','小孩房','臥室',8.2,0.4,3.3,3.2],
+    ['bed','主臥','臥室',0.3,3.6,3.5,3.4],
+  ].map(([id,name,kind,x,z,w,d]) => ({id,name,kind,x,z,w,d,h:2.8}));
+  const doors = [
+    {from:'living',to:'dining',kind:'opening'},
+    {from:'living',to:'kids',kind:'door'},
+    {from:'dining',to:'bed',kind:'door'},
+  ];
+  const proposal = compileGenerativeHome({rooms,doors},{rooms,allowCorridor:false});
+  assert.ok(proposal.ok, proposal.message);
+  const size = {...roomGeometry(proposal.home,'dining'),designFurniture:{tableSeats:6}};
+  const geometry = roomLayout(size);
+  assert.deepEqual(fitToShape(size,geometry), []);
+  assert.equal(seats(size).length,6);
+  const plan = roomReferencePlan(size,look,false,true);
+  assert.equal([...plan.matchAll(/data-dining-seat=/g)].length,6);
+  const scene = buildScene(look,{size});
+  try {
+    for (const piece of seats(size)) {
+      const chair = scene.pieces.get(piece.key);
+      assert.ok(chair?.children[0].children.length > 1,piece.key);
+      assert.equal(chair.position.x,piece.x);
+      assert.equal(chair.position.z,piece.z);
+    }
+  } finally {
+    scene.dispose();
+  }
+  assert.equal(seats({...size,shape:undefined,designFurniture:{tableSeats:4}}).length,4);
+  assert.ok(seats({...size,shape:undefined,w:2.5,d:2.5}).length < 6);
+  assert.ok(roomLayout({...roomGeometry(proposal.home,'kids'),designFurniture:{bunkBed:true}}).layout.bed?.bunk);
+  assert.equal(roomLayout(roomGeometry(proposal.home,'bed')).layout.bed?.bunk,undefined);
+});
+
+test('bunk option draws two separate mattress levels, a ladder and a matching plan footprint', () => {
+  const size = {space:'臥室',w:3.3,d:3.4,h:2.8,designFurniture:{bunkBed:true}};
+  const {bed} = roomLayout(size).layout;
+  assert.equal(bed.bunk,true);
+  const plan = roomReferencePlan(size,look,false,true);
+  assert.match(plan,/data-bed-layout="bunk"/);
+  assert.match(plan,/上下舖/);
+  const scene = buildScene(look,{size});
+  try {
+    const model = scene.pieces.get('bed'), mattressY = [], rungs = [];
+    model.traverse(mesh => {
+      if (mesh.userData.bunkLevel != null) mattressY[mesh.userData.bunkLevel] = mesh.getWorldPosition(new Vector3()).y;
+      if (mesh.userData.bunkLadderRung) rungs.push(mesh);
+    });
+    assert.ok(mattressY[1] - mattressY[0] > 0.8);
+    assert.equal(rungs.length,5);
+    const extent = new Box3().setFromObject(model).getSize(new Vector3());
+    assert.ok(extent.x <= bed.sx + 0.01 && extent.z <= bed.sz + 0.01);
+    assert.ok(Math.abs(extent.y - bed.h) < 0.01);
+    assert.equal(scene.pieces.has('art'),false);
+  } finally {
+    scene.dispose();
+  }
+  assert.equal(roomLayout({...size,h:2.4}).layout.bed.bunk,undefined);
+  assert.doesNotMatch(roomReferencePlan({...size,h:2.4},look),/data-bed-layout="bunk"/);
+});
+
+test('open dining, pet perch and storage describe real fixtures and leave unchanged rooms in their default layouts', () => {
+  const living = {space:'客廳',w:6,d:5,h:2.8,designFurniture:{tableSeats:6,petPerch:true}};
+  const study = {space:'書房',w:3,d:3,h:2.8,designFurniture:{storageWall:true}};
+  assert.equal(seats(living).length,6);
+  assert.equal(roomLayout({...living,designFurniture:undefined}).layout.fixtures,undefined);
+  for (const [size,key,name] of [[living,'petPerch','寵物跳台'],[study,'storageWall','高身收納櫃']]) {
+    const fixture = roomLayout(size).layout.fixtures.find(piece => piece.key === key);
+    assert.ok(fixture);
+    const plan = roomReferencePlan(size,look,false,true);
+    assert.ok(plan.includes(`data-fixture="${key}"`) && plan.includes(name));
+    const scene = buildScene(look,{size});
+    try {
+      const mesh = scene.pieces.get(key);
+      const extent = new Box3().setFromObject(mesh).getSize(new Vector3());
+      assert.ok(mesh.children[0].children.length > 4);
+      assert.ok(Math.abs(extent.y-fixture.h)<0.01);
+      assert.ok(extent.x <= fixture.sx + 0.025 && extent.z <= fixture.sz + 0.025);
+    } finally {
+      scene.dispose();
+    }
+  }
+});
+
+test('moving AI furniture keeps its six seats or its two levels', () => {
+  const dining = {space:'餐廳',w:3.5,d:3.5,h:2.8,designFurniture:{tableSeats:6}};
+  const bedroom = {space:'臥室',w:3.3,d:3.4,h:2.8,designFurniture:{bunkBed:true}};
+  const moveTable = {op:'move',target:'dtable',x:0,z:-0.4};
+  const moveBed = {op:'move',target:'bed',x:-0.6,z:0.8};
+  for (const [size,cmd] of [[dining,moveTable],[bedroom,moveBed]]) assert.ok(validate(size,cmd).ok);
+  assert.equal(validate(dining,{...moveTable,z:0.5}).ok,false,'the six-chair group still checks the door');
+  assert.equal(seats({...dining,edits:apply({},moveTable,dining)}).length,6);
+  const after = roomLayout({...bedroom,edits:apply({},moveBed,bedroom)}).layout.bed;
+  assert.equal(after.bunk,true);
+  assert.ok(after.z + after.sz/2 + 0.55 <= bedroom.d/2 + 1e-6,'clamp with ladder access inside the room');
+});

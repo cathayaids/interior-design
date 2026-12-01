@@ -303,7 +303,7 @@ export function shapePieces({ layout, cabinet, room }) {
   for (const f of layout.fixtures ?? []) push(f.key ?? f.t, f, f.t === 'upper' ? { hanging: true } : {});
   for (const p of [...(layout.own ?? []), ...(layout.added ?? [])]) push(p.key, p);
   if (!layout.noCabinet && cabinet) push('cabinet', { x: (cabinet.x0 + cabinet.x1) / 2, z: -room.d / 2 + cabinet.depth / 2, sx: cabinet.x1 - cabinet.x0, sz: cabinet.depth, h: room.h });
-  const host = layout.sofa ?? layout.bed;   // the art hangs on the left wall above the sofa or the bed (scene.js pieceItems)
+  const host = layout.sofa ?? (layout.bed?.bunk ? null : layout.bed);   // no wall art behind the upper bunk
   if (host) push('art', { x: -room.w / 2 + 0.03, z: host.z, sx: 0.06, sz: 0.98 }, { hanging: true });
   return out;
 }

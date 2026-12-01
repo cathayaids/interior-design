@@ -215,6 +215,25 @@ export function suggestedLinks(proposal, input, reduce = false) {
     checked.set(key,door);
     parents.set(a,b);
   }
+  if (reduce && new Set([...ids].map(find)).size > 1) {
+    const rooms = proposal.rooms;
+    const common = new Set(['走道','客廳','餐廳']);
+    const alternatives = [];
+    for (let i = 0; i < rooms.length; i++) for (let j = i + 1; j < rooms.length; j++) {
+      const a = rooms[i], b = rooms[j];
+      if (!a || !b || ![a.x,a.z,b.x,b.z].every(Number.isFinite)) continue;
+      // Prefer proposed neighbors that connect through a shared area rather than a bedroom or bathroom.
+      const privacyCost = common.has(a.kind) || common.has(b.kind) ? 0 : 8;
+      alternatives.push({from:a.id,to:b.id,kind:'door',score:Math.hypot(a.x-b.x,a.z-b.z) + privacyCost});
+    }
+    alternatives.sort((a,b) => a.score - b.score);
+    for (const {from,to,kind} of alternatives) {
+      const a = find(from), b = find(to);
+      if (a === b) continue;
+      checked.set(doorPair({from,to}),{from,to,kind});
+      parents.set(a,b);
+    }
+  }
   return {...proposal,doors:[...checked.values()]};
 }
 

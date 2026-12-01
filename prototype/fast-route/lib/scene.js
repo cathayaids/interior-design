@@ -314,7 +314,7 @@ export function pieceItems({ layout, room }) {
   const keys = fixtureKeys(layout.fixtures);
   (layout.fixtures ?? []).forEach((f, i) => take(keys[i], f, f?.t === 'upper' ? { hanging: true } : undefined));
   for (const p of [...(layout.own ?? []), ...(layout.added ?? [])]) take(p.key, p);
-  const host = layout.sofa ?? layout.bed;
+  const host = layout.sofa ?? (layout.bed?.bunk ? null : layout.bed);
   if (host && room) out.art = { key: 'art', x: -room.w / 2 + 0.04, z: host.z, sx: 0.06, sz: 0.98, turn: 0, wall: true };
   return out;
 }
@@ -672,7 +672,10 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   });
   if (B) {
     const linen = std({ map: tex(fabric(mix(look.wall, '#ffffff', 0.55)).map), roughness: 1 });
-    keyed('bed', () => bed(group(B.x - B.sx / 2, 0, B.z), put, { L: B.sx, W: B.sz, head: sofaMat, wood: accentWood, linen, duvet: pillowB, throwMat: pillowA, legs: look.legs, metal }));
+    const buildBed = B.bunk ? bunkBed : bed;
+    keyed('bed', () => buildBed(group(B.x - B.sx / 2, 0, B.z), put, {
+      L: B.sx, W: B.sz, head: sofaMat, wood: accentWood, linen, duvet: pillowB, throwMat: pillowA, legs: look.legs, metal,
+    }));
     for (const [name, n] of [['nightA', LAYOUT.nightA], ['nightB', LAYOUT.nightB]]) keyed(n?.key ?? name, () => {
       if (!n) return;
       let top = 0.5;
@@ -695,6 +698,27 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
       if (f.t === 'dtable') { put(g, soft(f.sx, 0.045, f.sz, 0.015), accentWood, [0, 0.74, 0]); legs(g, f.sx - 0.16, f.sz - 0.16, 0.72); vase((ge, m, p2, o) => put(g, ge, m, p2, o), std({ color: look.accent, roughness: 0.3 }), 0, 0.765, 0, 0.9); }
       else if (f.t === 'dchair') { put(g, soft(0.42, 0.05, 0.42, 0.02), sofaMat, [0, 0.46, 0]); legs(g, 0.4, 0.4, 0.44); put(g, soft(0.42, 0.42, 0.04, 0.02), accentWood, [0, 0.7, -0.2], { rot: [-0.1, 0, 0] }); }
       else if (f.t === 'desk') { const [sx, sz] = f.ry ? [f.sz, f.sx] : [f.sx, f.sz]; put(g, soft(sx, 0.04, sz, 0.012), accentWood, [0, 0.74, 0]); legs(g, sx - 0.1, sz - 0.1, 0.72, metal); put(g, new T.BoxGeometry(0.03, 0.36, 0.56), std({ color: '#1c1c1e', roughness: 0.4 }), [-0.16, 1.02, 0]); put(g, new T.BoxGeometry(0.2, 0.02, 0.2), metal, [-0.16, 0.77, 0]); books(g, (ge, m, p2, o) => put(g, ge, m, p2, o), -0.1, 0.76, sz / 2 - 0.3, 4, look, true); }
+      else if (f.t === 'petPerch') {
+        put(g, soft(f.sx, 0.065, f.sz, 0.024), accentWood, [0, 0.0325, 0]);
+        const post = std({color:'#b6a082',roughness:1});
+        put(g, new T.CylinderGeometry(0.052,0.057,f.h-0.06,20), post, [0.09,(f.h-0.06)/2,0.09]);
+        put(g, new T.CylinderGeometry(0.043,0.046,0.65,18), post, [-0.10,0.325,-0.12]);
+        for (const [x,y,z,sx,sz] of [[-0.08,0.43,0.08,0.34,0.33],[0.07,0.77,-0.07,0.36,0.36],[0.025,f.h-0.025,0.025,0.43,0.42]]) {
+          put(g, soft(sx,0.05,sz,0.02), sofaMat, [x,y,z]);
+        }
+      }
+      else if (f.t === 'storageWall') {
+        const panel = (sx,sy,sz,x,y,z,mat = accentWood) => put(g,new T.BoxGeometry(sx,sy,sz),mat,[x,y,z]);
+        const t = 0.025, rear = f.sx/2-t/2, front = -rear;
+        panel(t,f.h,f.sz,rear,f.h/2,0);
+        for (const z of [-f.sz/2+t/2,0,f.sz/2-t/2]) panel(f.sx,f.h,t,0,f.h/2,z);
+        for (const y of [t/2,0.64,1.07,1.50,f.h-t/2]) panel(f.sx,t,f.sz,0,y,0);
+        for (const side of [-1,1]) {
+          panel(t,0.60,f.sz/2-0.04,front,0.32,side*f.sz/4,doorMat);
+          panel(0.016,0.11,0.018,front-0.012,0.49,side*0.13,handleMat);
+          books(g,(geo,mat,pos,opt) => put(g,geo,mat,pos,opt),0.035,1.085,side*f.sz/4-0.20,4,look);
+        }
+      }
       else if (f.t === 'counter') {
         tag(put(g, new T.BoxGeometry(f.sx - 0.04, 0.78, f.sz), doorMat, [-0.02, 0.49, 0]), 'cabinet:door'); put(g, new T.BoxGeometry(f.sx - 0.1, 0.1, f.sz), std({ color: '#2a2622', roughness: 0.9 }), [-0.05, 0.05, 0]);
         tag(put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), stone, [0, 0.9, 0]), 'cabinet:top');
@@ -771,7 +795,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   });
 
   /* art above the sofa or the bed */
-  if (!glbShell && (S ?? B)) keyed('art', () => {
+  if (!glbShell && (S || (B && !B.bunk))) keyed('art', () => {
     const ax = -w / 2 + 0.02, ay = 1.62;
     add(new T.BoxGeometry(0.035, 0.72, 0.98), std({ color: look.frameArt ?? '#2a2622', roughness: 0.5 }), [ax + 0.0175, ay, (S ?? B).z]);
     add(new T.PlaneGeometry(0.9, 0.64), std({ map: tex(artTexture(look)), roughness: 0.95 }), [ax + 0.037, ay, (S ?? B).z], { rot: [0, Math.PI / 2, 0], cast: false });
@@ -975,6 +999,30 @@ function bed(g, put, { L, W, head, wood, linen, duvet, throwMat, legs = 'wood', 
     p(soft(0.4, 0.15, pw, 0.07), linen, [0.36, y0 + 0.29, z], { rot: [0, 0, 0.32] });
   }
   if (n === 2) p(soft(0.3, 0.13, 0.42, 0.06), throwMat, [0.52, y0 + 0.3, 0.02], { rot: [0, 0.1, 0.38] });
+}
+
+function bunkBed(g, put, { L, W, wood, linen, duvet, throwMat }) {
+  const frame = (x, y, z, sx, sy, sz) => put(g, soft(sx, sy, sz, 0.009), wood, [x, y, z]);
+  const front = W / 2 - 0.125, back = -W / 2 + 0.035;
+  const deckZ = (back + front) / 2, deckWidth = front - back;
+  for (const x of [0.035, L - 0.035]) {
+    for (const z of [back, front]) frame(x, 0.915, z, 0.07, 1.83, 0.07);
+    frame(x, 1.59, deckZ, 0.05, 0.36, deckWidth);
+  }
+  for (const [level, height, blanket] of [[0, 0.25, throwMat], [1, 1.17, duvet]]) {
+    frame(L / 2, height, deckZ, L - 0.07, 0.12, deckWidth);
+    const mattress = put(g, soft(L - 0.15, 0.16, deckWidth - 0.045, 0.04), linen, [L / 2, height + 0.14, deckZ]);
+    mattress.userData.bunkLevel = level;
+    put(g, soft(L - 0.53, 0.055, deckWidth - 0.02, 0.024), blanket, [L / 2 + 0.17, height + 0.245, deckZ]);
+    put(g, soft(0.34, 0.11, 0.48, 0.048), linen, [0.31, height + 0.263, deckZ]);
+  }
+  frame(L / 2, 1.65, back, L - 0.07, 0.24, 0.045);
+  const ladderWidth = 0.44, ladderZ = W / 2 - 0.03;
+  frame((L - ladderWidth - 0.12) / 2, 1.65, front, L - ladderWidth - 0.19, 0.24, 0.045);
+  for (const x of [L - 0.08 - ladderWidth, L - 0.08]) frame(x, 0.66, ladderZ, 0.054, 1.32, 0.06);
+  for (let height = 0.22; height <= 1.24; height += 0.24) {
+    frame(L - 0.08 - ladderWidth / 2, height, ladderZ, ladderWidth, 0.055, 0.06).userData.bunkLadderRung = true;
+  }
 }
 
 const BOOK_COLOURS = ['#e9e2d4', '#c9b79c', '#7d8b74', '#a8643d', '#3d4a52', '#d6cbb8', '#8c7a63', '#efe9df'];
