@@ -6088,10 +6088,27 @@ function gatherPage() {
   const choice = state.planChoice;
   const usesMeasuredPlan = state.homeModel?.source?.kind === 'plan';
   // C1's fourth way: on a phone the walk-through starts here; on a computer a QR code hands it to the phone.
-  const handheld = matchMedia('(pointer: coarse)').matches || matchMedia('(max-width: 767px)').matches;
+  const handheld = matchMedia('(max-width: 767px)').matches;
   const usual = (space, field) => space.draftSize?.[field] ?? (field === 'h' ? 2.8 : space.defaults[field === 'w' ? 0 : 1]);
   const pending = state.spaces.flatMap(space => ['w', 'd'].filter(field => !space[field]).map(field => [space, field]));
   const note = el('small', {class:'flow-gather-note', role:'status'});
+  const localCapture = selected.capture;
+  const capturedFrames = Array.isArray(localCapture?.frames) ? localCapture.frames.length : 0;
+  const openCapture = async () => {
+    if (!handheld) {
+      note.textContent = '掃碼巡拍還在準備中。可以先用平面圖或照片。';
+      return;
+    }
+    const project = projects.get(projectId);
+    saveProjects();
+    await draftStore.idle();
+    if (draft !== state || !note.isConnected) return;
+    if (!project?.gen || draftStore.isOpen(project.lastOp)) {
+      note.textContent = '草稿還沒存好。請確認這台裝置有可用空間，再開啟巡拍。';
+      return;
+    }
+    location.assign('/capture/?' + new URLSearchParams({project:project.id, room:selected.id}));
+  };
   const sizeInput = (field, label) => el('label', {class:'flow-size'}, el('span', {}, label),
     el('input', {type:'number', inputmode:'decimal', step:'0.1', min:LIMITS[field][0], max:LIMITS[field][1], value:selected[field] || '',
       placeholder:'待補（暫估 ' + usual(selected, field) + '）', 'aria-label':selected.name + label + '（公尺）',
@@ -6134,12 +6151,11 @@ function gatherPage() {
         }}, IC.home(), el('strong', {}, '什麼都沒有'), el('small', {}, '先用暫估')),
         el('label', {class:'space-source'}, reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '平面圖'), el('small', {}, '一間或整戶，最準')),
         el('label', {class:'space-source'}, reader.input('上傳照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '照片'), el('small', {}, '這一間')),
-        // [ ] The walk-through itself comes with #99; this entry only says so and never counts as done.
-        el('button', {type:'button', class:'space-source', 'data-pending':'walkthrough', onclick:() => {
-          screen.querySelector('.flow-gather-note')?.replaceChildren(handheld
-            ? '巡拍還在準備中，先用照片或平面圖，尺寸可以填在下面。'
-            : '掃碼巡拍還在準備中，先用照片或平面圖，尺寸可以填在下面。');
-        }}, IC.camera(), el('strong', {}, handheld ? '手機巡拍' : '掃碼用手機巡拍'), el('small', {}, handheld ? '邊走邊拍' : '[ QR ]'))),
+        el('button', {type:'button', class:'space-source', 'data-pending':handheld ? null : 'walkthrough', onclick:openCapture}, IC.camera(),
+          el('strong', {}, handheld ? '手機巡拍' : '掃碼用手機巡拍'), el('small', {}, handheld
+            ? localCapture?.phase === 'complete' && capturedFrames ? '查看已保存的 ' + capturedFrames + ' 張照片'
+              : capturedFrames ? '繼續拍攝' : '邊走邊拍'
+            : '[ QR ]'))),
       el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
       reader.feedback,
       shot && photoCheck(selected, shot, {title:photoReadTitle(selected, shot), onAdopt:field => {

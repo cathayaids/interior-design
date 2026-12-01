@@ -4320,13 +4320,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByLabel('主臥長（公尺）').press('Tab');
     await main.getByLabel('主臥寬（公尺）').fill('3.8');
     await main.getByLabel('主臥寬（公尺）').press('Tab');
-    // C1 four ways in: nothing yet, a plan, a photo, the walk-through (phone) or its QR (computer). The walk-through is
-    // not built yet and never counts as done; typed sizes stay below as 補尺寸. 什麼都沒有 fills this room's estimates.
+    // C1 shows the mobile sweep and the desktop QR placeholder. Merely entering capture never assigns a size.
     const walk = mobile ? '手機巡拍' : '掃碼用手機巡拍';
     assert.deepEqual(await main.getByRole('group', {name:'空間資料'}).locator('strong').allTextContents(), ['什麼都沒有', '平面圖', '照片', walk]);
     await main.locator('.flow-rooms').getByRole('button', {name:/^書房/}).click();
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:new RegExp(walk)}).click();
-    await main.getByText(/巡拍還在準備中/).waitFor();
+    if (mobile) {
+      await page.waitForURL(url => url.pathname === '/capture/');
+      await page.getByRole('button', {name:'開啟相機'}).waitFor();
+      await page.getByRole('button', {name:'離開', exact:true}).click();
+      await at('#gather?');
+    } else await main.getByText(/掃碼巡拍還在準備中/).waitFor();
     assert.equal(await main.getByLabel('書房長（公尺）').inputValue(), '', '巡拍入口不改任何尺寸');
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
     await main.getByText('書房先用暫估尺寸，之後可以改。').waitFor();

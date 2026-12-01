@@ -78,6 +78,7 @@ function mediaRefs(draft) {
   add(draft?.wholePlan, 'plan');
   for (const space of Array.isArray(draft?.spaces) ? draft.spaces : []) {
     for (const photo of Array.isArray(space?.photos) ? space.photos : []) add(photo, 'photo');
+    for (const photo of Array.isArray(space?.capturePhotos) ? space.capturePhotos : []) add(photo, 'photo');
   }
   return refs;
 }
@@ -148,11 +149,16 @@ export function remapMediaRefs(draft, aliases) {
   const remap = id => aliases.get(id) ?? id;
   const wholePlan = draft.wholePlan?.mediaId && aliases.has(draft.wholePlan.mediaId)
     ? {...draft.wholePlan, mediaId:remap(draft.wholePlan.mediaId)} : draft.wholePlan;
+  const remapPhotos = photos => Array.isArray(photos) && photos.some(photo => aliases.has(photo?.mediaId))
+    ? photos.map(photo => aliases.has(photo?.mediaId) ? {...photo, mediaId:remap(photo.mediaId)} : photo) : photos;
   const spaces = Array.isArray(draft.spaces) ? draft.spaces.map(space => {
-    if (!Array.isArray(space?.photos) || !space.photos.some(photo => aliases.has(photo?.mediaId))) return space;
+    const photos = remapPhotos(space?.photos);
+    const capturePhotos = remapPhotos(space?.capturePhotos);
+    if (photos === space?.photos && capturePhotos === space?.capturePhotos) return space;
     return {
       ...space,
-      photos:space.photos.map(photo => aliases.has(photo?.mediaId) ? {...photo, mediaId:remap(photo.mediaId)} : photo),
+      ...(photos ? {photos} : {}),
+      ...(capturePhotos ? {capturePhotos} : {}),
       ...(aliases.has(space.activePhotoId) ? {activePhotoId:remap(space.activePhotoId)} : {}),
       ...(space.photoApplied ? {photoApplied:Object.fromEntries(Object.entries(space.photoApplied).map(([field, id]) => [field, remap(id)]))} : {}),
     };
@@ -605,14 +611,14 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           const rooms = project.draft?.spaces ?? [];
           const room = rooms.find(item => item.id === capturedRoom);
           if (!room || (room.capture?.revision ?? 0) !== previousRevision) return 'conflict';
-          let photos = room.photos;
+          let capturePhotos = room.capturePhotos;
           if (media) {
             if (!validMediaId(media.id) || !allowedMime(media.mime, 'photo') || !hasMediaBytes(media)
               || !capture.frames.some(frame => frame.shotId === media.shotId) || await tx.get('media', media.id)) return 'conflict';
             await tx.put('media', media);
-            photos = [...(photos ?? []), {mediaId:media.id, name:media.name, captureShotId:media.shotId}];
+            capturePhotos = [...(capturePhotos ?? []), {mediaId:media.id, name:media.name, captureShotId:media.shotId}];
           }
-          const updated = {...room, capture, photos};
+          const updated = {...room, capture, ...(capturePhotos ? {capturePhotos} : {})};
           const draft = {...project.draft, editedAt:at, spaces:rooms.map(item => item === room ? updated : item)};
           await tx.put('projects', {...project, draft, activeAt:Math.max(project.activeAt ?? 0, at), rev:project.rev + 1});
           return true;

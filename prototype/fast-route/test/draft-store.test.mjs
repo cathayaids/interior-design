@@ -106,7 +106,9 @@ test('room capture stores the frame atomically and a stale tab cannot append to 
   assert.equal(await second.store.commitRoomCapture({...scope, gen:'other'}, {snapshot:{...update, revision:3}, previousRevision:2}), 'conflict');
   const {draft} = await second.store.read(scope.projectId);
   assert.deepEqual(draft.spaces.map(space => space.name), ['書房','臥室']);
-  assert.deepEqual(draft.spaces[0].photos, [{mediaId:attachment.id, name:attachment.name, captureShotId:attachment.shotId}]);
+  assert.deepEqual(draft.spaces[0].photos, [], '巡拍原檔不能取代原本拿來分析的照片');
+  assert.deepEqual(draft.spaces[0].capturePhotos, [{mediaId:attachment.id, name:attachment.name, captureShotId:attachment.shotId}]);
+  assert.equal(remapMediaRefs(draft, new Map([[attachment.id,'restored-shot']])).spaces[0].capturePhotos[0].mediaId, 'restored-shot');
   assert.equal(await second.store.readRoomCapture({...scope, roomId:'bed'}), null);
   assert.deepEqual(await second.store.readRoomCapture(scope), update);
   assert.equal(await (await second.store.readProjectMedia(attachment.id, scope)).blob.text(), 'sweep photo');
