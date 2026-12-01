@@ -19,11 +19,12 @@ function confirmedDimension(value) {
   return typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN;
 }
 
-function readRooms(proposed, requested, allowCorridor) {
+function readRooms(proposed, requested, allowCorridor, sizeHints) {
   if (!Array.isArray(proposed) || !Array.isArray(requested) || requested.length < 1 || requested.length >= MAX_ROOMS
       || proposed.length < requested.length || proposed.length > MAX_ROOMS || !requested.every(validRoom)
       || !proposed.every(validRoom)) return null;
   const specs = new Map(requested.map(room => [room.id, room]));
+  const hints = new Map(sizeHints.map(hint => [hint.id, hint]));
   if (specs.size !== requested.length) return null;
   const seen = new Set();
   let spareCorridor = allowCorridor && requested.length > 1 && !requested.some(room => room.kind === '走道');
@@ -41,7 +42,7 @@ function readRooms(proposed, requested, allowCorridor) {
     for (const field of fields) {
       const [lower, upper] = generativeDimensionLimits(field, room.kind);
       const hard = confirmedDimension(spec?.[field]);
-      const value = hard ?? room[field];
+      const value = hard ?? hints.get(room.id)?.[field] ?? room[field];
       if (!Number.isFinite(value) || value < lower || value > upper ||
           hard !== null && Math.abs(value * 1000 - mm(value)) >= 1e-7) return null;
       result[field] = mm(value);
@@ -192,7 +193,7 @@ function solvedProposal(proposal, placed, doors, context, translate = true) {
 /** Realign a model's bounded room proposal onto a valid orthogonal plan. Returns null if the bounded search fails. */
 export function placeGenerativeRooms(proposal, context = {}) {
   if (!proposal || !context || context.confirmedHome || context.homeModel) return null;
-  const original = readRooms(proposal.rooms, context.rooms, context.allowCorridor !== false);
+  const original = readRooms(proposal.rooms, context.rooms, context.allowCorridor !== false, context.sizeHints ?? []);
   if (!original) return null;
   const links = readLinks(proposal.doors, context.requiredDoors ?? [], original);
   if (!links) return null;

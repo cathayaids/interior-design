@@ -4365,6 +4365,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const sentRoom = name => confirmedAsk.conditions.rooms.find(room => room.name === name);
     assert.deepEqual([sentRoom('主臥').w, sentRoom('主臥').d], [4.5, 3.8], '手填的尺寸照送');
     assert.deepEqual([sentRoom('書房').w, sentRoom('書房').d, sentRoom('客廳').w], [undefined, undefined, undefined], '暫估的尺寸不當成硬尺寸');
+    assert.deepEqual(confirmedAsk.conditions.sizeHints, [{id:sentRoom('書房').id,w:3.6,d:3.2}], '只有主動選的推薦尺寸引導生成');
     const home = projectOf(page);
     const saved = (await stored(page, home)).draft;
     assert.equal(saved.homeModel.source.converter, 'generative-home/1');
@@ -4450,6 +4451,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual([single.conditions.rooms[0].name, single.conditions.rooms[0].w, single.conditions.rooms[0].d],
       ['客廳', Number(original.rooms.find(room => room.name === '客廳').len), 3.2], '原圖取代暫估，手填的寬保留');
     assert.equal(single.conditions.homeModel.source.kind, 'plan');
+    assert.equal(single.conditions.sizeHints, undefined, '上傳原圖優先，不再送推薦尺寸');
     assert.equal(single.conditions.homeModel.openings.length, original.homeModel.openings.length, '仍讀到原圖門窗');
     assert.deepEqual((await stored(page, projectOf(page))).draft.homeModel, single.conditions.homeModel);
     assert.equal(await main.locator('.focus-scene-stage').getAttribute('data-mode'), 'plan');
@@ -4544,9 +4546,25 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await at('#result?');
     const guessAsk = sent.filter(body => body.phase === 'confirmed').at(-1);
     assert.deepEqual([guessAsk.conditions.rooms[0].w, guessAsk.conditions.rooms[0].d], [undefined, undefined], '推薦尺寸是暫估，不當成實測送出');
+    assert.deepEqual(guessAsk.conditions.sizeHints, [{id:guessAsk.conditions.rooms[0].id,w:4.5,d:3.8}]);
+    const guessedProject = projectOf(page);
+    const planMarkup = async () => decodeURIComponent(await main.locator('.focus-scene-plan').getAttribute('src'));
+    assert.match(await planMarkup(), /4\.5 公尺/);
     await button('報價與重點').click();
     await main.locator('.result-quote-sheet[open]').getByText(/尺寸是暫估的・實際以現場丈量為準/).waitFor();
     await page.keyboard.press('Escape');
+    await main.getByRole('link', {name:'更新空間資料'}).click();
+    await at('#gather?');
+    await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
+    await main.getByRole('group', {name:'推薦尺寸'}).getByRole('button', {name:/^大客廳/}).click();
+    await button('用這個尺寸').click();
+    await at('#gather?');
+    assert.equal(projectOf(page), guessedProject);
+    await button('確認，畫出平面配置').click();
+    await at('#result?');
+    assert.deepEqual(sent.filter(body => body.phase === 'confirmed').at(-1).conditions.sizeHints,
+      [{id:guessAsk.conditions.rooms[0].id,w:6.7,d:5.6}]);
+    assert.match(await planMarkup(), /6\.7 公尺/);
     } finally {
       // Back to the classic flow for the steps after this one, whatever happened here.
       await page.unrouteAll({behavior:'ignoreErrors'});

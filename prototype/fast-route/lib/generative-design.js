@@ -122,6 +122,19 @@ export function normalizeDesignStyles(raw) {
   return raw.map(({index,weight}) => ({index,weight:weight / total})).sort((a,b) => b.weight - a.weight);
 }
 
+function sizeHintsFor(raw, rooms) {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map(rooms.map(room => [room.id, room]));
+  const hints = new Map();
+  for (const hint of raw.slice(0, MAX_BRIEF_ROOMS)) {
+    const room = byId.get(hint?.id);
+    if (!room || hints.has(room.id)) continue;
+    const axes = ['w', 'd'].filter(field => room[field] === undefined && sized(hint[field], field, room.kind));
+    if (axes.length) hints.set(room.id, {id:room.id, ...Object.fromEntries(axes.map(field => [field, hint[field]]))});
+  }
+  return [...hints.values()];
+}
+
 export function generativeInput(raw) {
   const idea = clean(raw?.idea, 800);
   if (raw?.step === 'understand') return idea ? {step:'understand',idea} : null;
@@ -148,7 +161,8 @@ export function generativeInput(raw) {
   const preferences = labels(raw.conditions?.preferences,16,100);
   // The selected rooms and the explicit common priorities govern a measured plan. An older sentence or revision can
   // describe different rooms and must not become a requirement for whichever room the user chose on the plan.
-  return {step:'generate',idea:homeModel ? '' : idea,brief,styles,rooms,requiredDoors,homeModel,areaPing,allowCorridor,
+  const sizeHints = homeModel ? [] : sizeHintsFor(raw.conditions?.sizeHints, rooms);
+  return {step:'generate',idea:homeModel ? '' : idea,brief,styles,rooms,requiredDoors,homeModel,areaPing,allowCorridor,sizeHints,
     household:clean(raw.conditions?.household,60),preferences:homeModel ? preferences.filter(value => DESIGN_PRIORITIES.includes(value)) : preferences,
     stylePreferences:labels(raw.conditions?.stylePreferences, 12, 60)};
 }

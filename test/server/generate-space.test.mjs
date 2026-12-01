@@ -68,8 +68,9 @@ test('measured plan retries an incomplete answer and returns the exact plan on s
   const body = requestFixture();
   body.brief.scope = 'home';
   body.brief.rooms.push({id:'old-master',name:'舊需求的主臥',kind:'臥室'});
-  const original = structuredClone(body);
   const room = body.conditions.rooms[0];
+  body.conditions.sizeHints = [{id:room.id,w:6.7,d:5.6}];
+  const original = structuredClone(body);
   const calls = mockProviders(t,{modelReplies:[incomplete,completed({
     rooms:[],doors:[],notes:['保留原圖隔間。'],finishes:[{id:room.id,palette:'sage',floor:'style',desk:'side'}],
   })]});
@@ -85,9 +86,50 @@ test('measured plan retries an incomplete answer and returns the exact plan on s
   assert.equal(calls[1].input.confirmedPlan,true);
   assert.equal(calls[1].input.homeModel,undefined);
   assert.equal(calls[1].input.brief,undefined, '原始文字房間名單不會跟著已測平面圖送入模型');
+  assert.equal(calls[1].input.sizeHints,undefined, '暫估尺寸不會傳入已測平面圖案');
   assert.deepEqual(calls[1].input.rooms.map(item => item.id),[room.id]);
   assert.equal(calls[1].input.validationFeedback,undefined);
   assert.match(calls[3].input.validationFeedback,/incomplete/);
+});
+
+test('C2 estimates affect the compiled geometry while confirmed axes retain priority', async t => {
+  const room = {id:'living',name:'客廳',kind:'客廳'};
+  const body = {step:'generate',styleIndex:0,
+    brief:{scope:'room',summary:'想設計客廳',rooms:[room]},
+    conditions:{rooms:[room]}};
+  const sameModelAnswer = completed({rooms:[{...room,x:0,z:0,w:5.6,d:4.7,h:2.8}],doors:[],finishes:[],notes:[]});
+  const calls = mockProviders(t,{modelReplies:[sameModelAnswer,sameModelAnswer,sameModelAnswer]});
+  for (const [w,d] of [[4.5,3.8],[6.7,5.6]]) {
+    body.conditions.sizeHints = [{id:room.id,w,d},{id:'unrelated',w:55}];
+    const result = await submit(body);
+    assert.equal(result.status,200);
+    assert.deepEqual(result.data.homeModel.rooms[0].polygon,[[0,0],[w,0],[w,d],[0,d]]);
+    assert.deepEqual(result.data.homeModel.rooms[0].dimensions,{w:'estimated',d:'estimated',h:'estimated'});
+  }
+  const modelCalls = calls.filter(call => call.provider === 'model');
+  assert.deepEqual(modelCalls.map(call => call.input.sizeHints),[[{id:room.id,w:4.5,d:3.8}],[{id:room.id,w:6.7,d:5.6}]]);
+  assert.ok(modelCalls.every(call => !Object.hasOwn(call.input.rooms[0],'w') && !Object.hasOwn(call.input.rooms[0],'d')));
+
+  body.conditions.rooms[0] = {...room,d:3.2};
+  const mixed = await submit(body);
+  assert.equal(mixed.status,200);
+  assert.deepEqual(mixed.data.homeModel.rooms[0].polygon[2],[6.7,3.2]);
+  assert.deepEqual(mixed.data.homeModel.rooms[0].dimensions,{w:'estimated',d:'stated',h:'estimated'});
+  assert.deepEqual(calls.at(-1).input.sizeHints,[{id:room.id,w:6.7}]);
+});
+
+test('C2 estimate may be dropped if it cannot coexist with a confirmed axis and area target', async t => {
+  const room = {id:'living',name:'客廳',kind:'客廳'};
+  const body = {step:'generate',styleIndex:0,
+    brief:{scope:'room',summary:'想設計客廳',rooms:[room]},
+    conditions:{rooms:[{...room,d:2}],areaPing:20,sizeHints:[{id:room.id,w:4.5}]}};
+  const largeEnough = completed({rooms:[{...room,x:0,z:0,w:33,d:2,h:2.8}],doors:[],finishes:[],notes:[]});
+  const calls = mockProviders(t,{modelReplies:[largeEnough]});
+  const result = await submit(body);
+  assert.equal(result.status,200);
+  assert.equal(result.data.rooms[0].d,2);
+  assert.ok(result.data.rooms[0].w * 2 / 3.3058 >= 16);
+  assert.equal(calls.filter(call => call.provider === 'model').length,1);
 });
 
 test('two incomplete replies yield an error without reporting a generated design', async t => {

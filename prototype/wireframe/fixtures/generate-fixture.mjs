@@ -32,6 +32,7 @@ export function fakeUnderstand(idea = '') {
 
 export function fakeGenerate(body) {
   const asked = body?.conditions?.rooms ?? [];
+  const sizeHints = new Map((body?.conditions?.sizeHints ?? []).map(hint => [hint.id, hint]));
   const prefs = [...(body?.conditions?.preferences ?? []), ...(body?.brief?.needs ?? [])].join('、');
   const quietStudy = /安靜/.test(prefs);
   const openKitchen = /開放/.test(prefs) || (body?.conditions?.requiredDoors ?? []).some(door => door.kind === 'opening');
@@ -40,12 +41,13 @@ export function fakeGenerate(body) {
   const palette = ['warm', 'grey', 'green', 'warm', 'warm', 'warm'][body?.styleIndex ?? 0];
   const rooms = asked.map(room => {
     const usual = USUAL[room.name] ?? USUAL[room.kind] ?? [3.6, 3.0];
+    const hint = sizeHints.get(room.id);
     const grow = room.kind === '書房' && quietStudy ? 0.4 : 0;
     const finishes = {palette, floor:'oak', desk:room.kind === '書房' || (work && room.kind === '客廳') ? 'window' : 'none',
       ...(room.kind === '廚房' ? {kitchenIsland:openKitchen} : {}), ...(room.kind === '餐廳' && dining ? {tableSeats:6} : {}),
       ...(room.kind === '客廳' && pets ? {petPerch:true} : {}), ...(room.name === '主臥' && /收納/.test(prefs) ? {storageWall:true} : {})};
-    return {id:room.id, name:room.name, kind:room.kind, w:Number(room.w) || Math.round((usual[0] + grow) * scale * 10) / 10,
-      d:Number(room.d) || Math.round(usual[1] * scale * 10) / 10, h:Number(room.h) || 2.8, finishes, ...(room.window ? {window:room.window} : {})};
+    return {id:room.id, name:room.name, kind:room.kind, w:Number(room.w) || hint?.w || Math.round((usual[0] + grow) * scale * 10) / 10,
+      d:Number(room.d) || hint?.d || Math.round(usual[1] * scale * 10) / 10, h:Number(room.h) || 2.8, finishes, ...(room.window ? {window:room.window} : {})};
   });
   const order = quietStudy ? [...rooms.filter(room => room.kind !== '書房'), ...rooms.filter(room => room.kind === '書房')] : rooms;
   const text = '我想設計整戶' + (body?.conditions?.allowCorridor !== false && order.length > 3 ? '，房間都接到走道' : '');

@@ -5861,7 +5861,7 @@ function composingPage() {
   const base = phase === 'draft' ? plannedRooms(state) : state.spaces.filter(space => space.name).map(space => {
     const finishes = photoFinishLook(space, roomEdits(space, state));
     const shot = (space.photos ?? []).find(item => item.mediaId === space.activePhotoId) ?? space.photos?.at(-1);
-    // Only sizes the owner typed or a plan read are sent as sizes; estimates (usual or from the draft) stay on the page.
+    // Only the owner's sizes and plan readings can constrain the geometry.
     const hard = field => Boolean(space[field]) && (space.manualDimensions?.has(field) || (space.source === 'plan' && !space.estimated?.has(field)));
     return {id:space.id, name:space.name, kind:space.kind, ...(space.use ? {use:space.use} : {}),
       ...Object.fromEntries(['w', 'd', 'h'].filter(hard).map(field => [field, Number(space[field])])), ...(space.window ? {window:space.window} : {}),
@@ -5870,6 +5870,12 @@ function composingPage() {
   });
   const measuredPlan = phase === 'confirmed' && state.homeModel?.source?.kind === 'plan';
   const conditions = {...designConditions(state, base, measuredPlan), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
+  const sizeHints = phase === 'confirmed' && !measuredPlan ? state.spaces.filter(space => space.name).flatMap(space => {
+    const axes = Object.fromEntries(['w', 'd'].filter(field => sizeGuessApplies(space, field))
+      .map(field => [field, Number(space[field])]));
+    return Object.keys(axes).length ? [{id:space.id, ...axes}] : [];
+  }) : [];
+  if (sizeHints.length) conditions.sizeHints = sizeHints;
   // A measured plan scopes the brief to the selected rooms. The style-first entry may have no original brief.
   const brief = !measuredPlan && state.brief ? briefForRequest(state.brief, phase, base) : {scope:base.length > 1 ? 'home' : 'room',
     summary:'先選了' + designStylesOf(state).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '風格，要設計' + base.map(room => room.name).join('、'),
@@ -5890,8 +5896,8 @@ function composingPage() {
       if (!space) continue;
       for (const field of ['w', 'd', 'h']) {
         if (room[field] && !space.manualDimensions?.has(field) && space.source !== 'plan') {
-          // A C2 guess is an estimate, not sent as a size; the generated size replaces it and is the estimate now.
-          if (space.sizeGuess && String(room[field]) !== String(space[field])) delete space.sizeGuess;
+          // Once generation changes an axis, its number comes from the new design.
+          if (space.sizeGuessDimensions && Number(room[field]) !== Number(space[field])) delete space.sizeGuessDimensions[field];
           space[field] = String(room[field]); (space.estimated ??= new Set()).add(field);
         }
       }
@@ -5923,7 +5929,8 @@ function composingPage() {
       job.status === 'error'
         ? designFailure(job, () => { designJobs.delete(state); render(false); }, link(phase === 'draft' ? '回去改風格' : '回去改條件', phase === 'draft' ? 'styles' : 'gather', 'button secondary'))
         : progressList(lines, 1, true),
-      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'), conditionList(state, base, measuredPlan)),
+      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'), conditionList(state, base, measuredPlan),
+        sizeHints.length > 0 && el('p', {class:'muted'}, '依推薦的暫估尺寸排圖，必要時會為動線調整。')),
     ],
     el('small', {class:'muted'}, job.status === 'error' ? '問題的答案、風格和照片都還在。' : '模型在雲端運算，好了會自動打開。'));
 }
@@ -6222,9 +6229,14 @@ const sizeGuessPicks = new WeakMap();
 /** An axis the owner gave or a plan read (typed, said in the sentence, read from a plan): anything but an estimate. */
 const measuredAxis = (space, field) => Boolean(space[field]) && !['usual', 'estimate'].includes(sizeSource(space, field));
 
+function sizeGuessApplies(space, field) {
+  return Boolean(space.sizeGuess) && sizeSource(space, field) === 'estimate'
+    && space.sizeGuessDimensions?.[field] === space[field];
+}
+
 function sizeSourceLabel(space, field) {
   const source = sizeSource(space, field);
-  const id = source === 'estimate' ? space.sizeGuess ?? '' : '';
+  const id = sizeGuessApplies(space, field) ? space.sizeGuess : '';
   const label = SIZE_GUESSES.find(item => item.id === id)?.label ?? (id.startsWith('kind-') ? '常見' + id.slice(5) : '');
   return SIZE_SOURCES[source] + (label ? '（' + label + '）' : '');
 }
@@ -6268,7 +6280,10 @@ function applySizeGuess(state, guess) {
       space[field] = String(size[field === 'w' ? 0 : 1]);
       (space.estimated ??= new Set()).add(field);
     });
-    if (filled.length) space.sizeGuess = guess.id;
+    if (filled.length) {
+      space.sizeGuess = guess.id;
+      space.sizeGuessDimensions = Object.fromEntries(filled.map(field => [field, space[field]]));
+    }
   };
   if (plan.add) {
     state.spaces = plan.rooms.map(({space: kept, name, size}) => {
@@ -6308,8 +6323,9 @@ function sizeGuessPage() {
   const plan = plans.get(picked.id);
   const preview = plan.rooms ? el('ul', {class:'flow-guess-preview'}, plan.rooms.map(({space, name, size}) => {
     const keep = space ? ['w', 'd'].filter(field => measuredAxis(space, field)) : [];
+    const combined = [keep.includes('w') ? space.w : size[0], keep.includes('d') ? space.d : size[1]];
     return el('li', {}, el('strong', {}, name), el('span', {}, keep.length === 2 ? '量過的尺寸保留：' + space.w + ' × ' + space.d + ' 公尺'
-      : '暫估 ' + sizeText(size)), keep.length === 1 && el('small', {}, (keep[0] === 'w' ? '長' : '寬') + '保留量過的 ' + space[keep[0]] + ' 公尺'));
+      : '暫估 ' + sizeText(combined)), keep.length === 1 && el('small', {}, (keep[0] === 'w' ? '長' : '寬') + '保留量過的 ' + space[keep[0]] + ' 公尺'));
   })) : el('p', {class:'muted'}, '這個專案沒有' + plan.missing.join('、') + '，這個選項用不上。');
   return focusedFlow('flow-size-guess', 1,
     el('div', {class:'focus-flow-visual flow-visual flow-rooms', 'aria-label':'會放進的尺寸'},
