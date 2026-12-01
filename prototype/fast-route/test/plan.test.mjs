@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { roomsFromPlan, PLAN_SCHEMA, photoFromAnalysis } from '../lib/plan.js';
 import { serialize, restore } from '../lib/persist.js';
+import { photoFinishLook } from '../lib/photo-finish.js';
 
 const room = (name, length_m, width_m, size_source = 'labeled') => ({ name, length_m, width_m, size_source });
 
@@ -57,4 +58,33 @@ test('room photos only suggest visible facts and never yield measured dimensions
   assert.equal(photo.w, undefined);
   assert.deepEqual(photo.largeFurniture,[{label:'單椅',confidence:'high'}]);
   assert.equal(photoFromAnalysis({room:'空間',observations:[]}).confidence.room, null);
+});
+
+test('photo finishes use the adopted photo rather than the thumbnail being viewed, and explicit edits take precedence', () => {
+  const office = {mediaId:'office', analysis:{floorMaterial:'灰色地毯', wallMaterial:'玻璃隔間、磚牆',
+    confidence:{floorMaterial:'high',wallMaterial:'high'}}};
+  const bedroom = {mediaId:'bedroom', analysis:{floorMaterial:'深色木地板', wallMaterial:'白色漆面牆',
+    confidence:{floorMaterial:'medium',wallMaterial:'high'}, review:{floorMaterial:'confirmed'}}};
+  const space = {source:'photo', activePhotoId:'office', photos:[office,bedroom],
+    photoApplied:{floorMaterial:'office', wallMaterial:'office'}};
+  assert.deepEqual(photoFinishLook(space), {floor:'#817e7a', floorTex:undefined, floorType:'carpet', proposalFloor:true, existingFloor:true});
+  assert.deepEqual(photoFinishLook(space, {materials:{floor:'light'}}), {});
+  assert.deepEqual(photoFinishLook({...space, source:'plan'}), {});
+  assert.deepEqual(photoFinishLook({...space, activePhotoId:'bedroom'}), photoFinishLook(space));
+  const alternate = {...space, photoApplied:{floorMaterial:'bedroom', wallMaterial:'bedroom'}};
+  assert.equal(photoFinishLook(alternate).floor, '#7a5a40');
+  assert.equal(photoFinishLook(alternate).wall, '#f3ece0');
+  bedroom.analysis.review.floorMaterial = 'rejected';
+  assert.equal(photoFinishLook(alternate).floor, undefined);
+  assert.equal(photoFinishLook({source:'photo', photos:[{analysis:{observations:[]}}]}).floor, undefined);
+});
+
+test('clear office furnishings suggest a study for confirmation without asserting the room type', () => {
+  const desk = {label:'辦公桌', confidence:'high'};
+  const monitor = {label:'電腦螢幕', confidence:'high'};
+  const photo = photoFromAnalysis({observations:[], largeFurniture:[desk,monitor]});
+  assert.equal(photo.room, '書房');
+  assert.equal(photo.confidence.room, 'medium');
+  assert.deepEqual(photoFromAnalysis(photo), photo);
+  assert.equal(photoFromAnalysis({observations:[], largeFurniture:[desk]}).room, null);
 });

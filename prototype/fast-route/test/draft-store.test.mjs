@@ -21,8 +21,12 @@ function memoryBackend() {
         const work = Object.fromEntries(Object.entries(state).map(([name, map]) => [name, new Map([...map].map(([k, v]) => [k, copy(v)]))]));
         const out = await fn({
           get: async (store, key) => copy(work[store].get(key)),
-          put: async (store, value) => { work[store].set(value[KEY[store]], copy(value)); },
+          put: async (store, value) => {
+            if (backend.rejectBlobs && store === 'media' && value.blob) throw new DOMException('Could not store Blob', 'UnknownError');
+            work[store].set(value[KEY[store]], copy(value));
+          },
           all: async (store) => [...work[store].values()].map(copy),
+          keys: async (store) => [...work[store].keys()],
           delete: async (store, key) => { work[store].delete(key); },
         });
         if (mode === 'readwrite') {
@@ -794,4 +798,27 @@ test('confirmation writes a photo and its project together and can retry a faile
   await Promise.all([a.store.retry(), b.store.expire()]);
   assert.deepEqual((await b.store.read('A')).draft, next.draft);
   assert.equal(await (await b.store.readMedia('photo')).blob.text(), 'original bytes');
+});
+
+test('a store that rejects Blobs keeps photo bytes, MIME type and draft through both upload paths', async () => {
+  const w = world();
+  const a = tab(w, 'a');
+  const blob = new Blob([new Uint8Array([0,1,255])], {type:'image/jpeg'});
+  await a.store.saveMedia({id:'legacy', blob, at:0});
+  assert.ok(w.backend.state.media.get('legacy').blob instanceof Blob);
+  w.backend.rejectBlobs = true;
+  await a.store.saveMedia({id:'staged', blob, at:0});
+  const draft = {spaces:[{photos:['legacy','staged','confirmed'].map(mediaId => ({mediaId}))}]};
+  const op = {opId:'atomic', projectId:'A', at:20000, draft};
+  a.store.submit(op, {media:[{id:'confirmed', blob, at:20000}]});
+  await a.store.idle();
+  const reopened = tab(w, 'b').store;
+  assert.deepEqual((await reopened.read('A')).draft, draft);
+  for (const id of ['legacy','staged','confirmed']) {
+    const original = (await reopened.readMedia(id)).blob;
+    assert.equal(original.type, 'image/jpeg');
+    assert.deepEqual(await original.arrayBuffer(), await blob.arrayBuffer());
+  }
+  assert.ok(w.backend.state.media.get('confirmed').bytes instanceof ArrayBuffer);
+  assert.deepEqual(reopened.pending(), []);
 });

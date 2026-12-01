@@ -16,6 +16,7 @@ import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fe
 import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState, findFreeSpot,
   findPiece, nameOf, normalizeRoomState, replacementVerdict, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
 import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
+import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/lib/photo-finish.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
@@ -413,6 +414,7 @@ let storeDown = false;      // the transaction store could not be read
 let importWaiting = [];     // snapshots of older sources that are not imported yet
 let splitNote = '';
 const owners = new Map();   // operation id -> the project of this tab it was made on
+let refreshResultSaveControl;
 const readJson = (storage, key) => { try { return JSON.parse(storage.getItem(key) ?? 'null'); } catch { return null; } };
 /** The saved form of a draft, split into the design and this tab's place in it. */
 function draftParts(project) {
@@ -465,6 +467,7 @@ const draftStore = createDraftStore({
     if (result.projectId !== project.id) continueOnCopy(project, result.projectId);
     announce();
   },
+  onChange:() => refreshResultSaveControl?.(),
 });
 globalThis.navigator?.locks?.request?.(TAB_LOCK + TAB_ID, () => new Promise(() => {}))?.catch?.(() => {});
 const channel = globalThis.BroadcastChannel ? new BroadcastChannel('interior-design.drafts') : null;
@@ -532,6 +535,7 @@ function saveProjects(media = []) {
     owners.set(op.opId, project);
     draftStore.submit(op, {media:id === projectId ? media : []});
   }
+  refreshResultSaveControl?.();
   inBackground(() => draftStore.idle().then(showStorageNotice));
 }
 
@@ -944,9 +948,12 @@ function placeLoose(room) {
 }
 
 const activeSpace = (state = draft) => state.spaces?.[state.activeSpace];
-// Style → AI living-room proposal (#44) → the homeowner's own finish and material edits.
-const roomLookBase = (state = draft, space = activeSpace(state)) =>
-  editedLook(proposedLook(baseRoomLook(state, space), space?.aiProposal), roomEdits(space, state), space?.kind ?? '客廳');
+// Style → AI proposal → confirmed existing surfaces → the homeowner's explicit edits.
+function roomLookBase(state = draft, space = activeSpace(state), proposal = space?.aiProposal) {
+  const edits = roomEdits(space, state);
+  const look = proposedLook(baseRoomLook(state, space), proposal);
+  return editedLook({...look, ...photoFinishLook(space, edits)}, edits, space?.kind ?? '客廳');
+}
 // …then the style library's finishes (only once the homeowner picked a style or a library material).
 const roomLook = (state = draft, space = activeSpace(state)) => ({...roomLookBase(state, space),
   ...(window.HB_CATALOG ? libraryLook(window.HB_CATALOG, roomEdits(space, state)) : {})});
@@ -968,6 +975,7 @@ function referenceRoom() {
 function focusedRoomGeometry(space, proposal = space.aiProposal) {
   const living = space.kind === '客廳';
   return placeLoose({...spaceSize(space), space:space.kind, windowType:space.window || undefined, deskByWindow:space.deskByWindow,
+    photoReference:space.source === 'photo',
     proposalDesk:living ? proposal?.desk : undefined, reference:true,
     // The catalogue products chosen in the editor are part of the edits (edits.curatedItems) and only there, so every
     // page, and every simulated edit that passes new edits, builds the room from the same list.
@@ -1152,14 +1160,17 @@ function focusedRoomCosts(space, size = focusedRoomGeometry(space), look = roomL
   if (space.room === null) return [];
   const {layout, window} = roomLayout(size);
   const hasCurtains = !layout.noCurtain && !window.none && !window.passage;
+  const conditions = {space:space.kind, ping:floorAreaPing(size), age:houseAge(),
+    hasSideboard:Boolean(layout.sideboard), hasCurtains};
   if (space.kind === '客廳' && layout.sideboard && hasCurtains) {
-    return roomCostItems(0, draft.changes, {...roomView(space), roomSizes:new Map([[0,size]]), source:null});
+    const items = roomCostItems(0, draft.changes, {...roomView(space), roomSizes:new Map([[0,size]]), source:null});
+    if (!look.existingFloor) return items;
+    const floor = designEstimate(conditions, look).items.find(item => item.key === 'floor');
+    return items.map(item => item.key === 'floor' ? {...item, basis:floor.basis, values:[floor.low, floor.high]} : item);
   }
   const adjustments = space.kind === '客廳' ? roomCostAdjustments(0, draft.changes, roomView(space)) : new Map();
   if (space.kind !== '客廳') editAdjustments(space.kind, roomEdits(space),
     (key, values) => adjustments.set(key, addPrices(adjustments.get(key) ?? [0,0], values)), floorAreaPing(size));
-  const conditions = {space:space.kind, ping:floorAreaPing(size), age:houseAge(),
-    hasSideboard:Boolean(layout.sideboard), hasCurtains};
   return withExtraRows(designEstimate(conditions, {...look, rug:layout.rug && look.rug, ...rugPricing(size)}).items
     .filter(item => item.key !== 'cabinet' || space.kind !== '書房' || !layout.noCabinet)
     .map(({key,name,basis,low,high}) => ({key,name,basis,
@@ -4146,7 +4157,9 @@ function editPage() {
   // AD-001: on a desktop the title and room picker share the step bar's row, and the footer keeps only 看報價 and the
   // main button; the other links move to the end of the panel (查看平面、成品頁). The room's conditions are changed in
   // the 修改空間 panel from ⋯ (#81 D4), not on another page.
-  const heading = el('div', {class:'room-edit-heading'}, el('h1', {}, '編輯' + space.name), projectSpacePicker());
+  // #88: on a phone the style moves here from the toolbar, which then fits one row above the 3D view.
+  const heading = el('div', {class:'room-edit-heading'}, el('h1', {}, '編輯' + space.name),
+    lib() && el('small', {class:'room-edit-style'}, '風格・' + styleLabel), projectSpacePicker());
   const flow = focusedFlow('focus-room-edit edit-panel', 3, stage, [
     ...(wideEdit() ? [] : [heading]),
     ...body,
@@ -4724,7 +4737,7 @@ function spaceFileReader(state, {onRead, fromStyleCard = false} = {}) {
 
 // What a read file means for this project. A photo shows the room being asked about. A plan with one room is that
 // room, whatever the drawing calls it. A plan with several rooms is the whole home, and only then is the whole home laid out.
-function applySpaceFile(state, file, result, {preferReference = false, syncSelection = true} = {}) {
+function applySpaceFile(state, file, result, {preferReference = false, syncSelection = true, confirmedPhoto} = {}) {
   const selected = state.spaces[state.activeSpace];
   const rename = name => {
     const {kind, room, defaults} = namedSpace(name);
@@ -4736,16 +4749,27 @@ function applySpaceFile(state, file, result, {preferReference = false, syncSelec
       .map(field => [field, 'suggested']));
     const analysis = {...photo, version:1, source:'photo', review};
     const applied = selected.photoApplied ??= {};
-    if ((!selected.name || selected.assumed || preferReference) && photo.room && photo.confidence.room === 'high') {
+    const previousReview = field => applied[field] && selected.photos
+      ?.find(shot => shot.mediaId === applied[field])?.analysis?.review?.[field];
+    const canReplaceRoom = !selected.roomChosenByOwner && !selected.fromBrief &&
+      (!selected.name || selected.assumed || preferReference || previousReview('room') === 'suggested');
+    if (canReplaceRoom && photo.room && photo.confidence.room === 'high') {
       rename(photo.room);
       applied.room = mediaId;
     }
-    if ((!selected.window || (preferReference && !selected.windowChosenByOwner)) && photo.windowType && photo.confidence.windowType === 'high') {
+    if (!selected.windowChosenByOwner && (!selected.window || previousReview('windowType') === 'suggested')
+      && photo.windowType && photo.confidence.windowType === 'high') {
       selected.window = photo.windowType;
       applied.windowType = mediaId;
     }
     (selected.photos ??= []).push({mediaId, name:file.name, analysis});
     Object.assign(selected, {source:'photo', activePhotoId:mediaId, file:file.name, observations:photo.observations});
+    for (const field of Object.keys(photoFinishFields)) {
+      if (previousReview(field) !== 'confirmed' && photo.confidence[field] === 'high' && photoFinish(field, photo[field])) {
+        applied[field] = mediaId;
+      }
+    }
+    for (const field of confirmedPhoto ?? []) confirmPhotoField(selected, analysis, field, mediaId);
   } else {
     const read = mergePlanSpaces(state.spaces, result.rooms);
     if (read.length === 1) {
@@ -4865,7 +4889,7 @@ function designNext(style) {
   const reference = ownSpaceReferences.get(draft);
   if (reference) {
     prepareOwnSpace(draft);
-    applySpaceFile(draft, reference.file, reference.result, {preferReference:!draft.seen3D});
+    applySpaceFile(draft, reference.file, reference.result, {preferReference:!draft.seen3D, confirmedPhoto:reference.confirmed});
     ownSpaceReferences.delete(draft);
   }
   draft.impressionStyle = style;
@@ -4914,7 +4938,7 @@ function ownSpaceUpload() {
     const media = result.photo ? {id:newId(), blob:file, mime:file.type, size:file.size, at:Date.now()} : null;
     if (media) result.mediaId = media.id;
     applySpaceFile(preview, file, result, {preferReference:!state.seen3D, syncSelection:false});
-    ownSpaceReferences.set(state, {file, result, preview, media});
+    ownSpaceReferences.set(state, {file, result, preview, media, confirmed:new Set()});
     render(false);
   };
   const reference = ownSpaceReferences.get(state);
@@ -4934,8 +4958,6 @@ function ownSpaceUpload() {
     ? shots.find(shot => shot.mediaId && shot.mediaId === selected.activePhotoId) ?? shots.at(-1)
     : undefined;
   const planName = selected?.source === 'plan' && (preview.wholePlan?.name ?? selected.file);
-  const given = active ? '已讀取照片：' + selected.name + (selected.window ? '・' + selected.window : '')
-    : planName ? '已讀取平面圖：' + planName : '';
   return el('section', {class:'own-space-upload', 'aria-labelledby':'own-space-title'},
     el('h2', {id:'own-space-title'}, '把這個風格放進你的空間'),
     el('div', {class:'own-space-options', role:'group', 'aria-label':'你的空間資料'},
@@ -4943,9 +4965,14 @@ function ownSpaceUpload() {
         reader.input('上傳空間照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '上傳空間照片')),
       el('label', {class:'own-space-option', 'data-selected':String(selected?.source === 'plan')},
         reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '上傳平面圖'))),
-    active && el('div', {class:'own-space-given'}, draftPhotoImage(active, reference?.media?.blob),
-      el('div', {}, el('small', {}, given), el('small', {class:'own-space-file'}, active.name))),
-    !active && given && el('small', {class:'own-space-given'}, given),
+    active && photoReadPreview(selected, active, preview, reference?.media?.blob),
+    reference?.media && photoAdoptionChoices(selected, active, field => {
+      if (reader.feedback.dataset.uploadState === 'reading') return;
+      reference.confirmed.add(field);
+      confirmPhotoField(selected, active.analysis, field, active.mediaId);
+      render(false);
+    }),
+    planName && el('small', {class:'own-space-given'}, '已讀取平面圖：' + planName),
     reader.feedback,
     el('small', {id:'space-image-privacy', class:'muted'}, '沒有也沒關係，先用範例空間。選檔後會送至 AI 讀圖服務。'));
 }
@@ -5586,7 +5613,7 @@ function openSpaceEditor(onApplied) {
         const {kind, room, defaults} = namedSpace(kindSelect.value);
         rejectAppliedPhotoField(selected, 'room');
         const name = selected.assumed || !selected.name || selected.name === selected.kind ? kind : selected.name;
-        Object.assign(selected, {name, kind, room, defaults, assumed:false});
+        Object.assign(selected, {name, kind, room, defaults, assumed:false, roomChosenByOwner:true});
       }
       for (const [field, input] of Object.entries(sizes)) {
         if (input.value === input.dataset.initial) continue;
@@ -5618,6 +5645,7 @@ function openSpaceEditor(onApplied) {
       onApplied();
     };
     const row = (label, ...value) => el('div', {class:'space-row'}, el('div', {}, el('strong', {}, label)), el('div', {class:'space-value'}, value));
+    const shot = selected.source === 'photo' && selected.photos?.find(photo => photo.mediaId === selected.activePhotoId);
     // The panel says what is wrong in its own words (note), so the browser's bubble is off.
     dialog.replaceChildren(el('form', {class:'space-edit-form', novalidate:'', onsubmit:commit},
       el('header', {class:'space-edit-head'}, el('h2', {id:'space-edit-title'}, '修改空間'),
@@ -5632,7 +5660,15 @@ function openSpaceEditor(onApplied) {
           el('label', {class:'space-source'}, reader.input('換照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '換照片')),
           el('label', {class:'space-source'}, reader.input('換平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '換平面圖'), el('small', {}, '一間或整戶'))),
         el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
-        reader.feedback, note),
+        reader.feedback,
+        !reading() && photoAdoptionChoices(selected, shot, field => {
+          if (reading()) return;
+          writeFields();
+          confirmPhotoField(selected, shot.analysis, field, shot.mediaId);
+          build();
+          dialog.querySelector('.space-edit-body h3')?.focus();
+        }),
+        note),
       el('footer', {class:'space-edit-actions'},
         el('button', {type:'button', class:'button secondary', onclick:() => dialog.close()}, '取消'), apply)));
   };
@@ -5724,7 +5760,7 @@ function focusedSpacePage() {
     const {kind, room, defaults} = namedSpace(event.target.value);
     rejectAppliedPhotoField(selected, 'room');
     const name = selected.assumed || !selected.name || selected.name === selected.kind ? kind : selected.name;
-    Object.assign(selected, {name, kind, room, defaults, assumed:false});
+    Object.assign(selected, {name, kind, room, defaults, assumed:false, roomChosenByOwner:true});
     useSelectedSpace();
     render(false);
     screen.querySelector('.space-kind select')?.focus({preventScroll:true});
@@ -5762,6 +5798,12 @@ function focusedSpacePage() {
     sources,
     el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
     reader.feedback,
+    selected.source === 'photo' && !reading() && photoAdoptionChoices(selected, active, field => {
+      if (reading()) return;
+      confirmPhotoField(selected, active.analysis, field, active.mediaId);
+      useSelectedSpace();
+      render(false);
+    }),
     form,
   ], el('div', {class:'space-actions'},
     button(phone ? '先用常見尺寸' : '不知道，先用常見尺寸', () => {
@@ -5911,12 +5953,81 @@ function rejectAppliedPhotoField(space, field) {
   delete space.photoApplied[field];
 }
 
+const photoFieldLabels = {room:'房型', windowType:'窗型', ...photoFinishFields};
+
+function photoReadPreview(space, shot, state, blob) {
+  const {analysis, mediaId} = shot;
+  const adopted = field => Boolean(mediaId && space.photoApplied?.[field] === mediaId);
+  const roomFromPhoto = adopted('room');
+  const windowFromPhoto = adopted('windowType');
+  const title = '已讀取照片' + (roomFromPhoto ? '：' + space.kind + (windowFromPhoto ? '・' + space.window : '') : '');
+  const finishes = photoFinishLook(space, roomEdits(space, state));
+  const used = [['floorMaterial',finishes.floor], ['wallMaterial',finishes.wall]].flatMap(([field,value]) => {
+    if (!value) return [];
+    const source = space.photos.find(photo => photo.mediaId === space.photoApplied?.[field]);
+    return source?.analysis?.[field] ? [photoFinishFields[field] + '：' + source.analysis[field]] : [];
+  });
+  if (windowFromPhoto && !roomFromPhoto) used.unshift('窗型：' + space.window);
+  const pendingFinishes = Object.keys(photoFinishFields).filter(field => analysis?.[field] && !adopted(field))
+    .map(field => photoFinishFields[field] + '待確認：' + analysis[field]);
+  const pendingRoom = !roomFromPhoto && analysis?.room ? '建議房型：' + analysis.room + '（待確認）' : '';
+  const pendingWindow = !space.window ? '窗型待確認' + (analysis?.windowType ? '：' + analysis.windowType : '') :
+    (!windowFromPhoto && space.window !== analysis?.windowType && analysis?.windowType ? '照片建議窗型：' + analysis.windowType + '（待確認）' : '');
+  const currentWindow = !windowFromPhoto && space.window ? '目前窗型：' + space.window : '';
+  return el('div', {class:'own-space-reading'},
+    el('div', {class:'own-space-given'}, draftPhotoImage(shot, blob),
+      el('div', {}, el('small', {}, title), el('small', {class:'own-space-file'}, shot.name))),
+    !roomFromPhoto && el('small', {}, '目前房型：' + space.name + (space.assumed ? '（預設）' : '')),
+    used.length > 0 && el('small', {}, '將帶入設計：' + used.join('、')),
+    [pendingRoom, currentWindow, pendingWindow, ...pendingFinishes].filter(Boolean).map(text => el('small', {}, text)),
+    analysis?.observations?.length > 0 && el('small', {}, '照片觀察（細節待確認）：' + analysis.observations.join('、')));
+}
+
+function canAdoptPhotoField(analysis, field) {
+  return Boolean(analysis[field] && (field === 'room' || field === 'windowType' || photoFinish(field, analysis[field])));
+}
+
+function photoAdoptionChoices(space, shot, onAdopt) {
+  if (!shot?.mediaId || !shot.analysis) return null;
+  const {analysis, mediaId} = shot;
+  const fields = Object.keys(photoFieldLabels).filter(field =>
+    canAdoptPhotoField(analysis, field) && space.photoApplied?.[field] !== mediaId);
+  if (!fields.length) return null;
+  return el('div', {class:'own-space-suggestions', role:'group', 'aria-label':'確認照片判讀'}, fields.map(field => {
+    const value = analysis[field];
+    const repeated = fields.some(other => other !== field && analysis[other] === value);
+    return button('採用' + value + (repeated ? '（' + photoFieldLabels[field] + '）' : ''),
+      () => onAdopt(field), null, 'button secondary');
+  }));
+}
+
+function confirmPhotoField(space, analysis, field, mediaId) {
+  const value = analysis[field];
+  if (field === 'room') {
+    const {kind,room,defaults} = namedSpace(value);
+    if (space.assumed || !space.name || space.name === space.kind) space.name = value;
+    Object.assign(space, {kind,room,defaults,assumed:false});
+  } else if (field === 'windowType') {
+    space.window = value;
+    space.windowChosenByOwner = false;
+  }
+  (space.photoApplied ??= {})[field] = mediaId;
+  (analysis.review ??= {})[field] = 'confirmed';
+}
+
 function photoSummary(space, onWindowChange) {
   const shots = space.photos ?? [];
   const shot = shots.find(p => p.mediaId && p.mediaId === space.activePhotoId) ?? shots.at(-1);
   if (!shot?.analysis) return null;
   const applied = space.photoApplied ?? {};
-  const used = [applied.room && space.kind, applied.windowType && space.window].filter(Boolean);
+  const finishes = photoFinishLook(space, roomEdits(space));
+  const used = [['room',space.kind], ['windowType',space.window],
+    ['floorMaterial',finishes.floor && photoFinishFields.floorMaterial],
+    ['wallMaterial',finishes.wall && photoFinishFields.wallMaterial]].flatMap(([field,label]) => {
+    if (!label || !applied[field]) return [];
+    const index = shots.findIndex(photo => photo.mediaId === applied[field]);
+    return index < 0 ? [] : [shots[index] === shot ? label : label + '（照片 ' + (index + 1) + '）'];
+  });
   const dimensions = [['w','長'],['d','寬'],['h','高']];
   const sizes = Object.entries(SIZE_SOURCES).map(([source,label]) => {
     const fields = dimensions.filter(([field]) => sizeSource(space, field) === source);
@@ -5929,22 +6040,16 @@ function photoSummary(space, onWindowChange) {
   ].filter(Boolean);
   const openPhoto = () => {
     const dialog = el('dialog', {class:'original-photo'}, el('h2', {}, '你的照片'), draftPhotoImage(shot),
-      ...['room','windowType'].filter(field => shot.analysis[field]).map(field => {
-        const label = field === 'room' ? '房型' : '窗型';
+      ...Object.keys(photoFieldLabels).filter(field => canAdoptPhotoField(shot.analysis, field)).map(field => {
+        const label = photoFieldLabels[field];
         const value = shot.analysis[field];
         const accept = () => {
-          if (field === 'room') {
-            const {kind,room,defaults} = namedSpace(value);
-            if (space.assumed || !space.name || space.name === space.kind) space.name = value;
-            Object.assign(space, {kind,room,defaults,assumed:false});
-          } else space.window = value;
-          (space.photoApplied ??= {})[field] = shot.mediaId;
-          shot.analysis.review[field] = 'confirmed';
+          confirmPhotoField(space, shot.analysis, field, shot.mediaId);
           useSelectedSpace();
           dialog.close();
           render(false);
         };
-        return el('p', {}, label + '判讀：' + value + ' ', shot.analysis.review[field] === 'confirmed' && applied[field] === shot.mediaId
+        return el('p', {}, label + '判讀：' + value + ' ', shot.analysis.review?.[field] === 'confirmed' && applied[field] === shot.mediaId
           ? '已確認' : button((applied[field] === shot.mediaId ? '確認' : '採用') + value, accept, null, 'pill-btn'));
       }),
       observed.length > 0 && el('p', {}, '照片中看到：' + observed.join('、')),
@@ -5954,10 +6059,35 @@ function photoSummary(space, onWindowChange) {
     dialog.showModal();
   };
   const ownerWindow = !applied.windowType && space.windowChosenByOwner && space.window ? '屋主指定窗型：' + space.window : '';
-  return el('div', {class:'photo-summary'}, el('span', {}, '依照片帶入：' + (used.join('、') || '尚無') + '。' + [...sizes, ownerWindow].filter(Boolean).join('；')),
+  // #88: a chip inside the 3D scene that opens into a card, instead of a band that pushed the scene's controls down.
+  return el('details', {class:'photo-summary'},
+    el('summary', {'aria-label':'照片判讀'}, IC.camera(), el('b', {}, '照片判讀'), ic('<path d="m7 10 5 5 5-5"/>', 16)),
+    el('span', {class:'photo-summary-text'}, '依照片帶入：' + (used.join('、') || '尚無') + '。' + [...sizes, ownerWindow].filter(Boolean).join('；')),
     observed.length > 0 && el('small', {}, '照片中看到：' + observed.join('、')),
     roomWindowSelect('空間窗型（即時預覽）', space.window, onWindowChange),
     button('你的照片', openPhoto, null, 'text-link'));
+}
+
+const savingResults = new WeakSet();
+
+async function persistResultSave(project) {
+  const state = project.draft;
+  state.signedIn = true;
+  saveProjects();
+  // Claiming the account can succeed while this project's draft and photo transaction is still blocked.
+  const claimed = await claimHomes();
+  if (!claimed || draftStore.isOpen(project.lastOp) || projects.get(project.id) !== project) return false;
+
+  const wasSaved = state.resultSaved;
+  state.resultSaved = true;
+  saveProjects();
+  const opId = project.lastOp;
+  await draftStore.idle();
+  if (opId && await draftStore.resultOf(opId)) return true;
+
+  state.resultSaved = wasSaved;
+  saveProjects();
+  return false;
 }
 
 function focusedResultPage() {
@@ -6186,7 +6316,7 @@ function focusedResultPage() {
     saveProjects();
     if (summary) {
       const updated = photoSummary(space, updateWindow);
-      summary.firstElementChild.replaceWith(updated.firstElementChild);
+      summary.querySelector('.photo-summary-text').replaceWith(updated.querySelector('.photo-summary-text'));
     }
     previewDesign = undefined;
     syncScene();
@@ -6195,7 +6325,7 @@ function focusedResultPage() {
   };
   const syncScene = onFrame => {
     size = focusedRoomGeometry(space, previewDesign ?? space.aiProposal);
-    look = previewDesign ? editedLook(proposedLook(baseRoomLook(), previewDesign), roomEdits(space), space.kind) : roomLook();
+    look = previewDesign ? roomLookBase(draft, space, previewDesign) : roomLook();
     plan.src = planSource();
     if (mode === 'orbit') sceneApi?.update(look, size, onFrame);
   };
@@ -6351,32 +6481,48 @@ function focusedResultPage() {
   const action = draft.unlocked ? link('編輯空間', 'edit', 'button primary')
     : link('解鎖完整設計', 'unlock', 'button primary');
   const saveStatus = el('span', {class:'sr-only',role:'status'});
-  const save = button(draft.resultSaved ? '已存下來' : '存下來', () => {
+  const project = projects.get(projectId);
+  // #88: once saved, the same place says so and leads straight to 我的空間, where the work is listed.
+  const savedLink = el('a', {href:'#homes', class:'button secondary result-saved',
+    onclick:() => { homeFilter = '全部'; }}, '已存到我的空間',
+    el('span', {'aria-hidden':'true'}, ' ›'));
+  const isSaved = () => project.draft.resultSaved && !project.waitingCopy &&
+    !savingResults.has(project) && !draftStore.isOpen(project.lastOp);
+  const saveButton = button('存下來', () => {
+    if (savingResults.has(project)) return;
     if ([...projects.values()].some(project => project.draft.signedIn)) saveDesign();
     else login.showModal();
   }, null, 'button secondary');
-  // The demo sign-in succeeded: every home on this device becomes the user's, in one transaction (SPEC G3).
-  // "Saved" is shown only after that is stored; when it cannot be stored the dialog stays for another try.
+  let save = isSaved() ? savedLink : saveButton;
+  // A render can queue changes after building the header. Keep its control in sync when writes
+  // enter the queue and after they commit, including retries from the storage warning.
+  refreshResultSaveControl = () => {
+    const next = isSaved() ? savedLink : saveButton;
+    if (save === next || !save.isConnected) return;
+    const focused = document.activeElement === save;
+    save.replaceWith(next);
+    save = next;
+    if (focused) save.focus({preventScroll:true});
+  };
   const saveDesign = async () => {
-    const state = draft;
-    state.signedIn = true;
-    saveProjects();
+    if (savingResults.has(project)) return;
+    savingResults.add(project);
     saveStatus.textContent = '正在存到「我的空間」…';
     loginNote.hidden = false;
+    loginNote.removeAttribute('role');
     loginNote.textContent = '正在存到「我的空間」…';
-    const stored = await claimHomes();
+    const stored = await persistResultSave(project).finally(() => savingResults.delete(project));
+    refreshResultSaveControl?.();
     if (!stored) {
       saveStatus.textContent = loginNote.textContent = '現在存不進這台裝置，還沒有存到「我的空間」。請再按一次。';
       loginNote.setAttribute('role', 'alert');
-      if (!login.open) login.showModal();   // the failure is said where the person is looking
+      if (login.isConnected && !login.open) login.showModal();
       return;
     }
     loginNote.hidden = true;
-    state.resultSaved = true;
-    saveProjects();
     saveStatus.textContent = '已存到「我的空間」';
-    save.textContent = '已存下來';
     if (login.open) login.close();
+    if (savedLink.isConnected) savedLink.focus({preventScroll:true});
   };
   const loginNote = el('p', {class:'result-save-note', hidden:''});
   const login = el('dialog', {class:'result-save-dialog','aria-labelledby':'result-save-title'},
@@ -6439,7 +6585,12 @@ function focusedResultPage() {
         : timeBar,
       !walking && el('div', {class:'focus-result-actions'}, detail)));
   const summary = !walking && photoSummary(space, updateWindow);
-  return summary ? el('div', {class:'photo-result-layout'}, summary, resultView) : resultView;
+  if (summary) {
+    // Inside the scene, after the header, so it closes like the other result menus (outside press, Esc).
+    resultView.querySelector('.focus-scene-header').after(summary);
+    resultMenus.push(summary);
+  }
+  return resultView;
 }
 
 const planOptions = [
@@ -6658,7 +6809,8 @@ const pages = {
     el('div', {class:'hero-copy'},
       el('h1', {id:'entry-title'}, '把家的想像，', el('br'), '變成真的。'),
       el('p', {id:'entry-description'}, '說說你想要的空間，馬上畫給你看。')),
-    el('img', {class:'hero-photo', src:photo, alt:'靜謐橡木客廳示意', width:1536, height:1024, fetchpriority:'high'}),
+    el('div', {class:'hero-visual'},
+      el('img', {class:'hero-photo', src:photo, alt:'靜謐橡木客廳示意', width:1536, height:1024, fetchpriority:'high'})),
     entryForm()),
 
   idea: ideaPage,
@@ -7710,6 +7862,7 @@ function rememberLastHome(id) {
   for (const storage of [sessionStorage, localStorage]) try { storage.setItem(LAST_HOME_KEY, id); } catch { /* remembered for this visit only */ }
 }
 function render(focus = true) {
+  refreshResultSaveControl = undefined;
   clearInterval(ticker);
   closeOpenAccountMenu?.();
   closeOpenSpaceEditor?.();

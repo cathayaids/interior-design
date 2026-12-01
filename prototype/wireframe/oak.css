@@ -167,6 +167,7 @@ body[data-page="entry"] main{min-height:100svh;display:flex;flex-direction:colum
   background:var(--paper);isolation:isolate;display:flex;flex-direction:column;justify-content:center;
   padding:104px var(--entry-gutter) 72px;
 }
+.hero-visual{display:contents}
 .hero-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 70%;z-index:-2}
 .hero::before{
   content:"";position:absolute;inset:0;z-index:-1;
@@ -1258,12 +1259,17 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
     --entry-gutter:20px;
     padding:max(8px,env(safe-area-inset-top)) var(--entry-gutter) max(22px,env(safe-area-inset-bottom));
     justify-content:flex-start;
-    gap:20px;
+    gap:12px;
+  }
+  .hero-visual{
+    position:relative;display:block;flex:1 0 auto;overflow:hidden;
+    width:calc(100% + 2 * var(--entry-gutter));margin-inline:calc(-1 * var(--entry-gutter));
+    aspect-ratio:5 / 4;max-height:90vw;
+    mask-image:linear-gradient(to bottom,transparent,var(--ink) 10%,var(--ink) 92%,transparent);
   }
   .hero-photo{
-    position:static;z-index:auto;flex:none;align-self:center;
-    width:min(100%,540px);height:auto;margin-block:auto;object-fit:contain;
-    border-radius:var(--radius-md);
+    /* Anchor the sofa at the bottom while trimming some of the ceiling. */
+    inset:auto 0 0;height:112%;object-position:center;z-index:auto;
   }
   .hero::before{content:none}
   .hero h1{font-size:clamp(38px,12.5vw,52px);line-height:1.12}
@@ -3318,8 +3324,6 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .edit-panel:has(.swap-sheet[open]) .focus-flow-footer {display:none}
 }
 
-.photo-result-layout {display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh}
-.photo-result-layout .focused-result {height:100%;min-height:0}
 .photo-summary {flex-wrap:wrap;padding:8px 12px;border-radius:var(--radius-sm);background:var(--paper);color:var(--ink);display:flex;align-items:center;gap:8px}
 .original-photo {max-width:min(90vw,640px);max-height:90dvh;padding:16px;border:0;border-radius:var(--radius-md);background:var(--paper)}
 .original-photo img {display:block;max-width:100%;max-height:60dvh;object-fit:contain}
@@ -3503,6 +3507,9 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .own-space-option strong{font-size:15px}
 .own-space-given{display:flex;align-items:center;gap:10px}
 .own-space-given img{width:56px;height:42px;object-fit:cover;border-radius:12px}
+.own-space-given>div{min-width:0}
+.own-space-reading{display:grid;gap:4px;min-width:0}
+.own-space-suggestions{display:flex;flex-wrap:wrap;gap:8px}
 .own-space-file{display:block;overflow-wrap:anywhere;color:rgba(31,29,26,.6)}
 .own-space-upload .space-reading:not([data-upload-state="idle"]),.own-space-upload .space-reading:has(:not([hidden]):not(:empty)){display:grid;gap:6px}
 .own-space-upload>small.muted{color:rgba(31,29,26,.6)}
@@ -3566,4 +3573,186 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .focus-walk-exit button:focus-visible {outline:2px solid var(--ink);outline-offset:2px}
 @media(max-width:720px) {
   .focused-result .focus-walk-exit {grid-column:2}
+}
+
+/* #88 The 3D page keeps every control in its own place.
+   The photo reading is a chip under the header that opens into a card; it no longer pushes the scene down. */
+.focused-result>.photo-summary {
+  position:absolute;z-index:3;top:calc(var(--scene-top) + var(--scene-control) + 12px);left:var(--scene-edge);
+  display:block;max-width:calc(100% - 2 * var(--scene-edge));padding:0;border-radius:calc(var(--scene-control) / 2);
+  background:var(--scene-glass);backdrop-filter:blur(14px);box-shadow:var(--scene-shadow);
+}
+.focused-result>.photo-summary>summary {
+  display:flex;align-items:center;gap:6px;height:var(--scene-control);padding:0 14px 0 12px;
+  list-style:none;cursor:pointer;font-size:13px;white-space:nowrap;
+}
+.focused-result>.photo-summary>summary::-webkit-details-marker {display:none}
+.focused-result>.photo-summary>summary svg {width:18px;height:18px}
+.focused-result>.photo-summary[open] {
+  display:grid;gap:8px;width:min(380px,calc(100% - 2 * var(--scene-edge)));padding:0 14px 14px;border-radius:16px;
+  background:#FFFFFF;overflow:auto;font-size:13px;
+  max-height:calc(100dvh - var(--scene-top) - var(--scene-control) - 12px - var(--scene-bottom) - 3 * var(--scene-control) - 24px);
+}
+.focused-result>.photo-summary[open]>summary {padding-inline:0;position:sticky;top:0;background:#FFFFFF}
+.focused-result>.photo-summary[open]>summary svg:last-child {rotate:180deg}
+.focused-result>.photo-summary .text-link {justify-self:start;min-height:44px}
+.focused-result:has(>.photo-summary) .style-confirm {top:calc(var(--scene-top) + 2 * var(--scene-control) + 24px)}
+.focused-result[data-view="plan"]:has(>.photo-summary) .focus-scene-stage[data-mode="plan"] {margin-block-start:calc(var(--scene-control) + 8px)}
+
+@media(max-width:720px) {
+  /* One fixed-height scene in every view, so the bottom row sits at the bottom of the screen in 環繞, 平面 and after 走進去. */
+  .focused-result,.focused-result[data-view="plan"] {container-type:size;height:100dvh;min-height:0}
+  .focused-result[data-view="plan"] {grid-template-rows:auto minmax(0,1fr) auto;padding-bottom:var(--scene-bottom)}
+  /* 存下來 under the account menu, 解鎖完整設計 (or 編輯空間) at the bottom right: the same two places in 環繞 and 平面. */
+  .focused-result:is([data-view="orbit"],[data-view="plan"]) .focus-header-action {display:contents}
+  #screen .focused-result:is([data-view="orbit"],[data-view="plan"]) .focus-header-action .button {
+    position:absolute;right:0;pointer-events:auto;border:0;border-radius:22px;
+    height:var(--scene-control);min-height:var(--scene-control);padding-inline:14px;font-size:12px;box-shadow:var(--scene-shadow);
+  }
+  .focused-result:is([data-view="orbit"],[data-view="plan"]) .focus-header-action .secondary {
+    top:calc(var(--scene-control) + 6px);background:var(--scene-glass);backdrop-filter:blur(14px);
+  }
+  .focused-result:is([data-view="orbit"],[data-view="plan"]) .focus-header-action .primary {
+    top:calc(100cqh - var(--scene-top) - var(--scene-bottom) - var(--scene-control));
+  }
+  /* 平面 has the same top and bottom as padding, and cqh counts only the content box. */
+  .focused-result[data-view="plan"] .focus-header-action .primary {top:calc(100cqh - var(--scene-control))}
+  /* 平面: the plan starts under the second header row (and under the photo chip when there is one); the caption sits
+     above the bottom row, whose right end is the main button. */
+  .focused-result .focus-scene-stage[data-mode="plan"] {margin-block-start:calc(var(--scene-control) + 4px)}
+  .focused-result[data-view="plan"]:has(>.photo-summary) .focus-scene-stage[data-mode="plan"] {margin-block-start:calc(2 * var(--scene-control) + 8px)}
+  .focused-result[data-view="plan"] .focus-scene-footer {display:grid;justify-items:start;gap:8px}
+  .focused-result[data-view="plan"] .focus-result-actions {max-width:calc(100% - 132px)}
+  .focused-result[data-view="plan"] .focus-result-info>summary>.result-review-summary {display:none}
+  .focused-result>.photo-summary {top:calc(var(--scene-top) + 2 * var(--scene-control) + 12px)}
+  .focused-result>.photo-summary[open] {
+    max-height:calc(100cqh - var(--scene-top) - 3 * var(--scene-control) - 12px - var(--scene-bottom) - 3 * var(--scene-control) - 24px);
+  }
+  /* The quote opens as a sheet above the bottom row and stops under the second header row; the scene's own controls
+     under it step aside while it is open. */
+  .focused-result .focus-info-panel {
+    max-height:min(400px,calc(100cqh - var(--scene-top) - var(--scene-bottom) - 4 * var(--scene-control) - 40px));
+  }
+  .focused-result:has(.focus-result-info[open]) :is(.focus-zoom,.focus-walk-help),
+  .focused-result:has(.focus-result-info[open])>.photo-summary {visibility:hidden}
+  .focused-result:has(>.photo-summary[open]) .focus-walk-help {visibility:hidden}
+}
+
+/* #88 Phone editor: the toolbar, the tools, the 3D view, its zoom row and its first-time hint each get their own
+   strip, so nothing sits on the canvas. The renderer sizes itself from .edit-3d, so the zoom row and the hint hang
+   just below it and the stage leaves room for them. */
+.room-edit-style {display:none}
+@media(max-width:720px) {
+  .room-edit-heading {flex-wrap:wrap;justify-content:flex-start;column-gap:8px}
+  .room-edit-style {display:inline;color:rgba(31,29,26,.62);font-size:13px;white-space:nowrap}
+  .room-edit-heading .project-space-picker {margin-inline-start:auto}
+  .edit-stage .edit-topbar .style-badge {display:none}
+  .edit-stage .edit-topbar {padding:6px 8px;min-height:0;row-gap:4px}
+  .edit-stage .edit-topbar .check-light {margin-left:auto}
+  .edit-stage-3d .edit-3d {overflow:visible;margin-bottom:64px}
+  .edit-stage-3d .edit-3d .model-controls {top:calc(100% + 4px);right:8px;left:8px;bottom:auto;max-width:none;justify-content:flex-end;flex-wrap:nowrap}
+  .edit-stage-3d .edit-3d:has(>.edit-3d-hint:not([hidden])) {margin-bottom:104px}
+  .edit-stage-3d .edit-3d>.edit-3d-hint {top:calc(100% + 64px);left:8px;right:8px;max-width:none;padding:6px 10px;box-shadow:none;background:var(--paper)}
+}
+@media(max-width:720px) {
+  .focus-room-edit .focus-flow-footer {padding:6px 12px max(6px,env(safe-area-inset-bottom))}
+}
+/* #88 A total keeps its amount and 「萬」 together; the label next to it wraps instead. */
+.whole-total-box {gap:12px}
+.whole-total-box small {flex:1 1 auto;min-width:0}
+.whole-total-box strong {flex:none;white-space:nowrap;font-size:clamp(22px,6vw,30px)}
+@media(max-width:720px) {
+  .edit-stage .edit-topbar {column-gap:4px}
+  .edit-stage .edit-topbar .check-light {padding-inline:8px}
+}
+/* Short phones scroll the stage: the 3D view comes right under the toolbar and takes the height that is left, so it
+   is on screen without scrolling; the tool rows follow it. */
+@media (max-width:360px), (max-width:720px) and (max-height:700px) {
+  .focus-room-edit .edit-stage>.edit-3d {order:1}
+  .focus-room-edit .edit-stage>.room-edit-tools {order:4}
+  .focus-room-edit .edit-stage-3d .edit-3d {height:max(150px,calc(50dvh - 128px))}
+}
+/* Narrow phones: the 3D page's account button is the 40px avatar alone, so the top row fits 修改空間, the view tabs and it. */
+@media(max-width:374px) {
+  .focused-result .account-menu-btn {width:40px;padding:0;justify-content:center;gap:0}
+  .focused-result .account-menu-bars {display:none}
+  .focused-result .focus-edit-space {padding-inline:6px 8px;gap:3px}
+}
+/* #88 (product owner, 2026-12-01): on phones the top row is the home mark, the room and style, and the account;
+   修改空間 and the view tabs are the second row in every view (also while walking, so they never move); the photo
+   chip and 存下來 share the third row. The bottom keeps the size and the quote on one left edge, the main button
+   at the right. */
+.result-saved {white-space:nowrap}
+@media(max-width:720px) {
+  .focused-result .focus-room-heading {position:static;grid-column:1;grid-row:1;max-width:100%}
+  .focused-result[data-view="orbit"] .focus-room-heading {max-width:100%}
+  .focused-result .focus-view-controls {position:absolute;top:calc(var(--scene-control) + 6px);left:0;grid-column:auto;grid-row:auto}
+  .focused-result:is([data-view="orbit"],[data-view="plan"]) .focus-header-action .secondary {top:calc(2 * var(--scene-control) + 12px)}
+  .focused-result .focus-scene-stage[data-mode="plan"],
+  .focused-result[data-view="plan"]:has(>.photo-summary) .focus-scene-stage[data-mode="plan"] {margin-block-start:calc(2 * var(--scene-control) + 8px)}
+  .focused-result .style-confirm,.focused-result:has(>.photo-summary) .style-confirm {top:calc(var(--scene-top) + 3 * var(--scene-control) + 24px)}
+  .focused-result .focus-walk-plan {top:calc(var(--scene-top) + 2 * var(--scene-control) + 12px)}
+  .focused-result[data-view="walk"] .focus-walk-exit {grid-column:2;grid-row:1}
+}
+/* The zoom row now has its own strip under the 3D view, which leaves the edit panel a shorter scroll strip: its 跳到
+   row stops being sticky there (it would sit on what it jumps to), and the first-time hint makes way as soon as a
+   piece is picked (its tools then take that place). */
+@media(max-width:720px) {
+  .focus-room-edit .section-jump {position:static}
+  .focus-room-edit .edit-stage:has(.float-tools:not([hidden])) .edit-3d>.edit-3d-hint {display:none}
+  .focus-room-edit .edit-stage-3d:has(.float-tools:not([hidden])) .edit-3d {margin-bottom:64px}
+  /* The room and style menus open over the second header row. */
+  .focused-result .focus-scene-header :is(.focus-rooms,.focus-style)>div {z-index:7}
+}
+@media(max-width:720px) {
+  /* The third row (photo chip and 存下來 / 已存到我的空間) steps aside while the photo card or the quote sheet is open. */
+  .focused-result:has(>.photo-summary[open]) .focus-header-action .secondary,
+  .focused-result:has(.focus-result-info[open]) .focus-header-action .secondary {visibility:hidden}
+}
+@media (max-width:360px), (max-width:720px) and (max-height:700px) {
+  .focus-room-edit .edit-stage-3d .edit-3d,
+  .focus-room-edit .edit-stage .edit-3d:has(>.edit-3d-hint:not([hidden])) {height:max(130px,calc(50dvh - 150px))}
+}
+/* The save dialog's rows keep their height from the first press: in WebKit the first tap re-laid the grid, so the
+   press began on 用 LINE 繼續 and ended on 用 Google 繼續. */
+.result-save-dialog[open] {grid-auto-rows:max-content;align-content:start}
+/* At intermediate widths, keep the longer saved link out of the view tabs. */
+@media (min-width:721px) and (max-width:1100px) {
+  .focused-result .focus-scene-header {grid-template-columns:minmax(0,1fr) auto auto}
+  .focused-result .focus-modes svg {display:none}
+  #screen .focused-result .focus-header-action .secondary {
+    position:absolute;top:calc(var(--scene-control) + 8px);right:0;height:44px;
+    background:var(--scene-glass);box-shadow:var(--scene-shadow);
+  }
+  .focused-result .focus-scene-stage[data-mode="plan"] {margin-block-start:calc(var(--scene-control) + 8px)}
+}
+@media (min-width:721px) and (max-width:799px) {
+  .focused-result .focus-modes button {padding-inline:4px}
+  .focused-result .focus-style>summary {padding-inline:10px}
+  .focused-result .account-menu-btn {width:44px;padding:0;justify-content:center;gap:0}
+  .focused-result .account-menu-bars {display:none}
+}
+/* A long room and style name (or a second room's 切換空間) shrinks the first column; the account stays on screen. */
+@media(max-width:720px) {
+  .focused-result .focus-scene-header {grid-template-columns:minmax(0,1fr) auto}
+  .focused-result .focus-room-heading,.focused-result[data-view="orbit"] .focus-room-heading {width:auto;min-width:0;max-width:100%}
+  .focused-result .focus-room-heading .focus-style {flex:0 1 auto;min-width:0}
+  .focused-result .focus-room-heading .focus-style>summary {min-width:0;max-width:100%}
+  .focused-result .focus-room-heading .focus-rooms {flex:none}
+}
+
+@media(max-width:720px) {
+  /* The AI preview bar opens under the third header row. */
+  .focused-result .focus-ai-review {top:calc(var(--scene-top) + 3 * var(--scene-control) + 24px)}
+}
+@media(max-width:339px) {
+  /* Narrowest phones: a loading or refusal note in the editor's zoom row takes its own line under the buttons. */
+  .edit-stage-3d .edit-3d .model-controls {flex-wrap:wrap}
+  .edit-stage-3d .edit-3d .model-controls>small:not(:empty) {order:9;flex-basis:100%;text-align:end}
+  .edit-stage-3d .edit-3d:has(.edit-3d-notice:not(:empty)) {margin-bottom:96px}
+}
+@media(max-width:720px) and (max-height:480px) and (orientation:landscape) {
+  /* Landscape phones: 平面 grows with the page again, so the plan keeps its height; the main button stays on the
+     first screen (cqh falls back to the viewport). */
+  .focused-result[data-view="plan"] {container-type:normal;height:auto;min-height:100dvh;grid-template-rows:auto minmax(230px,1fr) auto}
 }
