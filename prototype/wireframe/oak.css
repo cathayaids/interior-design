@@ -3716,6 +3716,16 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 /* The save dialog's rows keep their height from the first press: in WebKit the first tap re-laid the grid, so the
    press began on 用 LINE 繼續 and ended on 用 Google 繼續. */
 .result-save-dialog[open] {grid-auto-rows:max-content;align-content:start}
+/* At intermediate widths, keep the longer saved link out of the view tabs. */
+@media (min-width:721px) and (max-width:1023px) {
+  .focused-result .focus-scene-header {grid-template-columns:minmax(0,1fr) auto auto}
+  .focused-result .focus-modes svg {display:none}
+  #screen .focused-result .focus-header-action .secondary {
+    position:absolute;top:calc(var(--scene-control) + 8px);right:0;height:44px;
+    background:var(--scene-glass);box-shadow:var(--scene-shadow);
+  }
+  .focused-result .focus-scene-stage[data-mode="plan"] {margin-block-start:calc(var(--scene-control) + 8px)}
+}
 /* A long room and style name (or a second room's 切換空間) shrinks the first column; the account stays on screen. */
 @media(max-width:720px) {
   .focused-result .focus-scene-header {grid-template-columns:minmax(0,1fr) auto}

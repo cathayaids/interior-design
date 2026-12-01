@@ -3523,6 +3523,31 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }
     }
     await page.setViewportSize({width:viewport.width, height:viewport.height});
+    const secondHome = projectOf(page);
+    await accountGo('我的空間');
+    const unlockedOnly = main.getByRole('button', {name:/^已解鎖 \d+$/});
+    await unlockedOnly.click();
+    const savedProject = main.locator('.recent-homes .home-project-link[href*="project=' + secondHome + '"]');
+    assert.equal(await savedProject.count(), 0, '已解鎖篩選不顯示仍在進行的作品');
+    await page.goBack();
+    await button('存下來').click();
+    await savedLink.waitFor();
+    if (!mobile) {
+      for (const width of [721, 768, 900, 932, 1023, 1024]) {
+        await page.setViewportSize({width, height:600});
+        for (const control of [viewMode('走進去'), savedLink, main.locator('.focus-rooms > summary')]) {
+          assert.ok(await control.evaluate(node => {
+            const r = node.getBoundingClientRect();
+            return r.left >= 0 && r.right <= innerWidth && node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+          }), width + 'px：' + (await control.textContent()).trim() + ' 沒有被儲存連結擋住');
+        }
+      }
+    }
+    await page.setViewportSize({width:viewport.width, height:viewport.height});
+    await savedLink.click();
+    await savedProject.waitFor();
+    await savedProject.click();
+    assert.equal(projectOf(page), secondHome, '儲存入口會找到同一作品，即使上一個篩選不同');
     await page.unrouteAll({behavior:'ignoreErrors'});
   });
 

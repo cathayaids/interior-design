@@ -6457,7 +6457,8 @@ function focusedResultPage() {
     : link('解鎖完整設計', 'unlock', 'button primary');
   const saveStatus = el('span', {class:'sr-only',role:'status'});
   // #88: once saved, the same place says so and leads straight to 我的空間, where the work is listed.
-  const savedLink = () => el('a', {href:'#homes', class:'button secondary result-saved'}, '已存到我的空間',
+  const savedLink = () => el('a', {href:'#homes', class:'button secondary result-saved',
+    onclick:() => { homeFilter = '全部'; }}, '已存到我的空間',
     el('span', {'aria-hidden':'true'}, ' ›'));
   let save = draft.resultSaved ? savedLink() : button('存下來', () => {
     if ([...projects.values()].some(project => project.draft.signedIn)) saveDesign();
