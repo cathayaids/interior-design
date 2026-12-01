@@ -1,6 +1,9 @@
 import { MAX_BYTES, MAX_EDGE, photoFromAnalysis, roomsFromPlan } from './plan.js';
 import { usableHomePlan } from './home-model.js';
 
+const MOBILE_PHOTO_EDGE = 1280;
+const MOBILE_PHOTO_TARGET = 200 * 1024;
+
 const base64 = blob => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(String(reader.result).split(',')[1]);
@@ -8,10 +11,11 @@ const base64 = blob => new Promise((resolve, reject) => {
   reader.readAsDataURL(blob);
 });
 
-async function resizeImage(file) {
+async function resizeImage(file, {mobilePhoto = false} = {}) {
   const bitmap = await createImageBitmap(file);
   try {
-    const ratio = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+    const edge = mobilePhoto ? MOBILE_PHOTO_EDGE : MAX_EDGE;
+    const ratio = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
     const canvas = Object.assign(document.createElement('canvas'), {
       width: Math.max(1, Math.round(bitmap.width * ratio)),
       height: Math.max(1, Math.round(bitmap.height * ratio)),
@@ -20,7 +24,14 @@ async function resizeImage(file) {
     context.fillStyle = '#fff';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+    const encode = quality => new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+    let result = await encode(0.88);
+    if (!mobilePhoto) return result;
+    for (const quality of [0.76, 0.64, 0.50, 0.38]) {
+      if (!result || result.size <= MOBILE_PHOTO_TARGET) break;
+      result = await encode(quality);
+    }
+    return result;
   } finally {
     bitmap.close();
   }
@@ -30,14 +41,14 @@ export function readPlan(file, signal) {
   return readImage(file, signal, false);
 }
 
-export function readSpaceImage(file, signal) {
-  return readImage(file, signal, true);
+export function readSpaceImage(file, signal, options) {
+  return readImage(file, signal, true, options);
 }
 
-async function readImage(file, signal, allowPhoto) {
+async function readImage(file, signal, allowPhoto, options) {
   try {
     const pdf = file.type === 'application/pdf' || (!file.type && /\.pdf$/i.test(file.name));
-    const blob = pdf ? file : await resizeImage(file);
+    const blob = pdf ? file : await resizeImage(file, options);
     if (!blob || blob.size > MAX_BYTES) return {error:'toobig'};
     const response = await fetch('/api/read-plan', {
       method:'POST',
