@@ -3350,11 +3350,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title(/^書房・/, 12000);
     // A room read from a photo, as in the user's screenshots: the 3D page also carries the photo reading.
     await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{room:'書房', confidence:{room:'high', windowType:'low'},
-      floorMaterial:'灰色地毯', wallMaterial:'玻璃隔間', largeFurniture:[{label:'辦公桌'}, {label:'收納櫃'}], observations:['示意']}}}), {times:1});
+      floorMaterial:'灰色地毯', wallMaterial:'玻璃隔間', largeFurniture:[{label:'辦公桌'}, {label:'收納櫃'}], observations:['示意']}}}));
     const panel = page.locator('.space-edit-panel');
-    await page.locator('.focus-edit-space').click();
-    await panel.getByLabel('換照片', {exact:true}).setInputFiles({name:'書房.jpg', mimeType:'image/jpeg', buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url))});
-    await page.waitForFunction(() => [...document.querySelectorAll('.space-edit-panel button')].some(node => node.textContent.trim() === '套用' && !node.disabled));
+    const photoBuffer = await readFile(new URL('./imagery/iso-living.jpg', import.meta.url));
+    const selectPhoto = async name => {
+      await page.locator('.focus-edit-space').click();
+      await panel.getByLabel('換照片', {exact:true}).setInputFiles({name, mimeType:'image/jpeg', buffer:photoBuffer});
+      await panel.getByText(name, {exact:true}).waitFor();
+    };
+    await selectPhoto('書房.jpg');
     // Let account claiming succeed while the original photo or the final saved marker cannot be written.
     await page.evaluate(() => {
       const put = IDBObjectStore.prototype.put;
@@ -3362,7 +3366,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       window.restoreResultSavePut = () => { IDBObjectStore.prototype.put = put; };
       IDBObjectStore.prototype.put = function (record, ...keys) {
         if ((window.resultSaveQuota === 'media' && this.name === 'media') ||
-            (window.resultSaveQuota === 'marker' && this.name === 'projects' && record.draft?.resultSaved)) {
+            (window.resultSaveQuota === 'marker' && this.name === 'projects' && record.draft?.resultSaved) ||
+            (window.resultSaveQuota === 'style' && this.name === 'projects' && record.draft?.style === 1)) {
           throw new DOMException('Demo storage quota', 'QuotaExceededError');
         }
         return put.call(this, record, ...keys);
@@ -3395,11 +3400,38 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(withPhoto.draft.spaces.flatMap(room => room.photos ?? []).length, 1);
     assert.ok(!withPhoto.draft.resultSaved, '確認寫入失敗時仍可重試');
 
-    await page.evaluate(() => window.restoreResultSavePut());
+    await page.evaluate(() => { window.resultSaveQuota = null; });
     await retrySave.click();
     await savedLink.waitFor();
     assert.equal((await stored(page, home)).draft.resultSaved, true);
     assert.equal(await main.getByRole('dialog').count(), 0);
+
+    await page.evaluate(() => { window.resultSaveQuota = 'media'; });
+    await selectPhoto('補照.jpg');
+    await panel.getByRole('button', {name:'套用', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    const failedWrite = main.locator('.storage-notice.save-failed');
+    await failedWrite.waitFor();
+    assert.equal(await savedLink.count(), 0, '已存作品的補照遇到配額時，暫不顯示已存');
+    await page.evaluate(() => { window.resultSaveQuota = null; });
+    await failedWrite.getByRole('button', {name:'再存一次', exact:true}).click();
+    await savedLink.waitFor();
+    assert.equal((await stored(page, home)).draft.spaces.flatMap(room => room.photos ?? []).length, 2);
+
+    const oldStyle = (await stored(page, home)).draft.style;
+    await page.evaluate(() => { window.resultSaveQuota = 'style'; });
+    await main.locator('.focus-style > summary').click();
+    await main.locator('.focus-style').getByRole('button', {name:'霧灰', exact:true}).click();
+    await title('書房・霧灰');
+    const waitingWrite = main.locator('.storage-notice.save-waiting');
+    await waitingWrite.waitFor();
+    assert.equal(await savedLink.count(), 0, '重繪後排入的風格修改還沒寫入');
+    assert.equal((await stored(page, home)).draft.style, oldStyle);
+    await page.evaluate(() => window.restoreResultSavePut());
+    await waitingWrite.getByRole('button', {name:'現在補存', exact:true}).click();
+    await savedLink.waitFor();
+    assert.equal((await stored(page, home)).draft.style, 1);
+
     assert.equal(new URL(await savedLink.evaluate(node => node.href)).hash, '#homes');
     await savedLink.click();
     await page.waitForFunction(() => location.hash.startsWith('#homes'));

@@ -414,6 +414,7 @@ let storeDown = false;      // the transaction store could not be read
 let importWaiting = [];     // snapshots of older sources that are not imported yet
 let splitNote = '';
 const owners = new Map();   // operation id -> the project of this tab it was made on
+let refreshResultSaveControl;
 const readJson = (storage, key) => { try { return JSON.parse(storage.getItem(key) ?? 'null'); } catch { return null; } };
 /** The saved form of a draft, split into the design and this tab's place in it. */
 function draftParts(project) {
@@ -466,6 +467,7 @@ const draftStore = createDraftStore({
     if (result.projectId !== project.id) continueOnCopy(project, result.projectId);
     announce();
   },
+  onChange:() => refreshResultSaveControl?.(),
 });
 globalThis.navigator?.locks?.request?.(TAB_LOCK + TAB_ID, () => new Promise(() => {}))?.catch?.(() => {});
 const channel = globalThis.BroadcastChannel ? new BroadcastChannel('interior-design.drafts') : null;
@@ -533,6 +535,7 @@ function saveProjects(media = []) {
     owners.set(op.opId, project);
     draftStore.submit(op, {media:id === projectId ? media : []});
   }
+  refreshResultSaveControl?.();
   inBackground(() => draftStore.idle().then(showStorageNotice));
 }
 
@@ -6480,22 +6483,27 @@ function focusedResultPage() {
   const saveStatus = el('span', {class:'sr-only',role:'status'});
   const project = projects.get(projectId);
   // #88: once saved, the same place says so and leads straight to 我的空間, where the work is listed.
-  const savedLink = () => el('a', {href:'#homes', class:'button secondary result-saved',
+  const savedLink = el('a', {href:'#homes', class:'button secondary result-saved',
     onclick:() => { homeFilter = '全部'; }}, '已存到我的空間',
     el('span', {'aria-hidden':'true'}, ' ›'));
   const isSaved = () => project.draft.resultSaved && !project.waitingCopy &&
     !savingResults.has(project) && !draftStore.isOpen(project.lastOp);
-  const alreadySaved = isSaved();
-  const save = alreadySaved ? savedLink() : button('存下來', () => {
+  const saveButton = button('存下來', () => {
     if (savingResults.has(project)) return;
     if ([...projects.values()].some(project => project.draft.signedIn)) saveDesign();
     else login.showModal();
   }, null, 'button secondary');
-  if (!alreadySaved && project.draft.resultSaved && draftStore.isOpen(project.lastOp)) {
-    draftStore.idle().then(() => {
-      if (save.isConnected && isSaved()) save.replaceWith(savedLink());
-    });
-  }
+  let save = isSaved() ? savedLink : saveButton;
+  // A render can queue changes after building the header. Keep its control in sync when writes
+  // enter the queue and after they commit, including retries from the storage warning.
+  refreshResultSaveControl = () => {
+    const next = isSaved() ? savedLink : saveButton;
+    if (save === next || !save.isConnected) return;
+    const focused = document.activeElement === save;
+    save.replaceWith(next);
+    save = next;
+    if (focused) save.focus({preventScroll:true});
+  };
   const saveDesign = async () => {
     if (savingResults.has(project)) return;
     savingResults.add(project);
@@ -6504,6 +6512,7 @@ function focusedResultPage() {
     loginNote.removeAttribute('role');
     loginNote.textContent = '正在存到「我的空間」…';
     const stored = await persistResultSave(project).finally(() => savingResults.delete(project));
+    refreshResultSaveControl?.();
     if (!stored) {
       saveStatus.textContent = loginNote.textContent = '現在存不進這台裝置，還沒有存到「我的空間」。請再按一次。';
       loginNote.setAttribute('role', 'alert');
@@ -6512,11 +6521,8 @@ function focusedResultPage() {
     }
     loginNote.hidden = true;
     saveStatus.textContent = '已存到「我的空間」';
-    const saved = savedLink();
-    if (save.isConnected) save.replaceWith(saved);
-    else if (lastPage === 'result' && projects.get(projectId) === project) return render(false);
     if (login.open) login.close();
-    saved.focus({preventScroll:true});
+    if (savedLink.isConnected) savedLink.focus({preventScroll:true});
   };
   const loginNote = el('p', {class:'result-save-note', hidden:''});
   const login = el('dialog', {class:'result-save-dialog','aria-labelledby':'result-save-title'},
@@ -7856,6 +7862,7 @@ function rememberLastHome(id) {
   for (const storage of [sessionStorage, localStorage]) try { storage.setItem(LAST_HOME_KEY, id); } catch { /* remembered for this visit only */ }
 }
 function render(focus = true) {
+  refreshResultSaveControl = undefined;
   clearInterval(ticker);
   closeOpenAccountMenu?.();
   closeOpenSpaceEditor?.();
