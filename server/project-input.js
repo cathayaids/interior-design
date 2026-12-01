@@ -1,5 +1,5 @@
 import { normalizeRoomState, STATE_VERSION } from '../prototype/fast-route/lib/edit-commands.js';
-import { ADDABLE } from '../prototype/fast-route/lib/furniture-catalog.js';
+import { ADDABLE } from '../prototype/fast-route/lib/edit-furniture-catalog.js';
 import { checkHome, homeFromLegacy } from '../prototype/fast-route/lib/home-model.js';
 import { LIMITS } from '../prototype/fast-route/lib/layout.js';
 import { OWNER_KEY } from './rooms-sql.js';
