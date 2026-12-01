@@ -10,15 +10,27 @@ import { PLAN_SCHEMA, PLAN_PROMPT, SPACE_IMAGE_SCHEMA, SPACE_IMAGE_PROMPT, ROOM_
 export const config = { maxDuration: 60 };
 
 const send = (res, status, body) => { res.statusCode = status; res.setHeader('content-type', 'application/json; charset=utf-8'); res.setHeader('cache-control', 'no-store'); res.end(JSON.stringify(body)); };
+const MAX_ALBUM_PHOTO_BYTES = 256_000;
+const MAX_ALBUM_PHOTO_BASE64 = 4 * Math.ceil(MAX_ALBUM_PHOTO_BYTES / 3);
 
-/** 兩家各自回 { raw } 或 { stop: true }（被拒答或被截斷）。 */
-async function viaOpenAI(files, {schema, prompt, name = 'floor_plan'}) {
+function fromAlbumOrigin(req) {
+  const {host, origin, 'sec-fetch-site':site} = req.headers;
+  if (typeof host !== 'string' || !/^[a-z0-9.:[\]-]+$/i.test(host) || site && site !== 'same-origin') return false;
+  // Hosted Vercel routes are HTTPS; the local development server uses its actual socket.
+  const environment = process.env.VERCEL_ENV;
+  const hosted = environment === 'preview' || environment === 'production' || (environment !== 'development' && process.env.VERCEL === '1');
+  const scheme = hosted || req.socket?.encrypted ? 'https' : 'http';
+  try { return origin === new URL(scheme + '://' + host).origin; } catch { return false; }
+}
+
+/** 兩家各自回 { text } 或 { stop: true }（被拒答或被截斷）。 */
+async function viaOpenAI(files, {schema, prompt, name = 'floor_plan', album = false}) {
   const content = files.map(({media,data}) => {
     const url = `data:${media};base64,${data}`;
     return media === 'application/pdf' ? { type: 'input_file', filename: 'plan.pdf', file_data: url }
       : { type: 'input_image', image_url: url, detail: 'high' };
   });
-  const response = await new OpenAI().responses.create({
+  const response = await new OpenAI(album ? {maxRetries:0} : {}).responses.create({
     model: process.env.OPENAI_MODEL || 'gpt-5.5',
     store: false,
     input: [{ role: 'user', content: [...content, { type: 'input_text', text: prompt }] }],
@@ -28,16 +40,15 @@ async function viaOpenAI(files, {schema, prompt, name = 'floor_plan'}) {
   return { text: response.output_text };
 }
 
-async function viaClaude(files, {schema, prompt}) {
+async function viaClaude(files, {schema, prompt, album = false}) {
   const content = files.map(({media,data}) => media === 'application/pdf'
     ? { type: 'document', source: { type: 'base64', media_type: media, data } }
     : { type: 'image', source: { type: 'base64', media_type: media, data } });
-  const message = await new Anthropic().beta.messages.stream({
+  const message = await new Anthropic(album ? {maxRetries:0} : {}).beta.messages.stream({
     model: 'claude-opus-5-5',
     max_tokens: 16000,
     thinking: { type: 'adaptive' },
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
+    ...(!album ? {betas:['server-side-fallback-2026-07-01'],fallbacks:'default'} : {}),
     output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
     messages: [{ role: 'user', content: [...content, { type: 'text', text: prompt }] }],
   }).finalMessage();
@@ -50,7 +61,8 @@ export default async function handler(req, res) {
   // 只收自己網站送來的請求
   const batch = req.body?.mode === 'room-photos';
   const origin = req.headers.origin;
-  if (batch || origin) { let host = ''; try { host = new URL(origin).host; } catch { /* 壞掉的 Origin 當成外站 */ } if (host !== req.headers.host) return send(res, 403, { error: 'failed' }); }
+  if (batch && !fromAlbumOrigin(req)) return send(res, 403, {error:'failed'});
+  if (!batch && origin) { let host = ''; try { host = new URL(origin).host; } catch { /* 壞掉的 Origin 當成外站 */ } if (host !== req.headers.host) return send(res, 403, { error: 'failed' }); }
   const read = process.env.OPENAI_API_KEY ? viaOpenAI : process.env.ANTHROPIC_API_KEY ? viaClaude : null;
   if (!read) return send(res, 503, { error: 'nokey' });
 
@@ -58,10 +70,15 @@ export default async function handler(req, res) {
   const files = batch ? photos : [{media,data}];
   if (batch && (!Array.isArray(files) || files.length < 3 || files.length > 6)) return send(res, 400, {error:'failed'});
   if (!files.every(file => MEDIA.includes(file?.media) && typeof file.data === 'string')) return send(res, 400, {error:'failed'});
-  if (files.some(file => file.data.length * .75 > (batch ? 256_000 : MAX_BYTES))) return send(res, 413, {error:'toobig'});
-  if (!files.every(file => /^[A-Za-z0-9+/]+=*$/.test(file.data))) return send(res, 400, {error:'failed'});
-  if (batch && (files.some(file => file.media !== 'image/jpeg' || !file.data.startsWith('/9j/')) ||
-    new Set(files.map(file => file.data)).size !== files.length)) return send(res, 400, {error:'failed'});
+  if (files.some(file => batch ? file.data.length > MAX_ALBUM_PHOTO_BASE64 : file.data.length * .75 > MAX_BYTES)) {
+    return send(res, 413, {error:'toobig'});
+  }
+  if (batch) {
+    if (files.some(({data,media}) => media !== 'image/jpeg' || !data.startsWith('/9j/') ||
+      data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) ||
+      new Set(files.map(file => file.data)).size !== files.length) return send(res, 400, {error:'failed'});
+    if (files.some(file => Buffer.byteLength(file.data, 'base64') > MAX_ALBUM_PHOTO_BYTES)) return send(res, 413, {error:'toobig'});
+  } else if (!/^[A-Za-z0-9+/]+=*$/.test(data)) return send(res, 400, {error:'failed'});
 
   try {
     if (batch) {
@@ -69,7 +86,7 @@ export default async function handler(req, res) {
       if (quota !== 'allowed') return send(res, quota === 'limited' ? 429 : 503, {error:'busy'});
     }
     const readPhoto = allowPhoto === true && media !== 'application/pdf';
-    const got = await read(files, batch ? {schema:ROOM_PHOTOS_SCHEMA,prompt:ROOM_PHOTOS_PROMPT,name:'room_photos'} : readPhoto
+    const got = await read(files, batch ? {schema:ROOM_PHOTOS_SCHEMA,prompt:ROOM_PHOTOS_PROMPT,name:'room_photos',album:true} : readPhoto
       ? {schema:SPACE_IMAGE_SCHEMA, prompt:SPACE_IMAGE_PROMPT}
       : {schema:PLAN_SCHEMA, prompt:PLAN_PROMPT});
     if (got.stop) return send(res, 502, { error: 'failed' });

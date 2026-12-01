@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import readPlan from '../../api/read-plan.js';
+import generateSpace from '../../api/generate-space.js';
 import {setQuotaBackend} from '../../server/design-quota.js';
 import {houseAAnalysis} from '../../prototype/fast-route/test/fixtures/plan/house-a.mjs';
 
@@ -13,18 +14,25 @@ const photo = {room:'客廳',floorMaterial:'木紋地板',wallMaterial:'白漆�
 const dimensions = {length_m:4.51,width_m:3.77,basis:'door',sources:[3,1]};
 const sameRoom = {scene:'same-room',photo,estimate:dimensions};
 
-async function submit(body, origin = 'https://' + hostname) {
+async function submit(body, origin = 'https://' + hostname, {host = hostname, headers = {}, socket, handler = readPlan} = {}) {
   let data;
   const response = {setHeader() {},end(value) {data = JSON.parse(value);}};
-  await readPlan({method:'POST',headers:{host:hostname,origin},body},response);
+  await handler({method:'POST',headers:{host,origin,...headers},socket,body},response);
   return {status:response.statusCode,data};
 }
 
-function model(t, answers, quota = 'allowed') {
-  const env = {OPENAI_API_KEY:process.env.OPENAI_API_KEY,OPENAI_BASE_URL:process.env.OPENAI_BASE_URL};
-  process.env.OPENAI_API_KEY = 'offline-fixture-key';
-  process.env.OPENAI_BASE_URL = 'https://model.example.test/v1';
-  setQuotaBackend(() => quota);
+function model(t, answers, {quota = 'allowed', provider = 'openai'} = {}) {
+  const env = Object.fromEntries(['OPENAI_API_KEY','OPENAI_BASE_URL','ANTHROPIC_API_KEY','ANTHROPIC_BASE_URL','VERCEL','VERCEL_ENV']
+    .map(key => [key,process.env[key]]));
+  const base = 'https://model.example.test';
+  const openai = provider === 'openai';
+  process.env.VERCEL_ENV = 'production';
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  process.env[openai ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY'] = 'offline-fixture-key';
+  process.env[openai ? 'OPENAI_BASE_URL' : 'ANTHROPIC_BASE_URL'] = base + (openai ? '/v1' : '');
+  let reservations = 0;
+  setQuotaBackend(() => { reservations++; return quota; });
   t.after(() => {
     setQuotaBackend(null);
     for (const [key,value] of Object.entries(env)) {
@@ -34,18 +42,22 @@ function model(t, answers, quota = 'allowed') {
   });
   const calls = [];
   t.mock.method(globalThis,'fetch', async (request, init) => {
-    assert.equal(String(request.url ?? request),'https://model.example.test/v1/responses');
+    const url = new URL(String(request.url ?? request));
+    assert.equal(url.origin,base);
+    assert.equal(url.pathname,openai ? '/v1/responses' : '/v1/messages');
     calls.push(JSON.parse(init.body));
     assert.ok(answers.length);
-    return Response.json({status:'completed',output:[],output_text:JSON.stringify(answers.shift())});
+    const answer = answers.shift();
+    if (answer instanceof Response) return answer;
+    return Response.json({status:'completed',output:[],output_text:JSON.stringify(answer)});
   });
-  return calls;
+  return {calls,reservations:() => reservations};
 }
 
 const album = photos => ({mode:'room-photos',photos});
 
 test('an album is read in one vision request, with one rounded, source-linked estimate', async t => {
-  const calls = model(t,[sameRoom,sameRoom]);
+  const {calls} = model(t,[sameRoom,sameRoom]);
   for (const count of [3,6]) {
     const files = shots.slice(0,count);
     const result = await submit(album(files));
@@ -76,7 +88,7 @@ test('unrelated photos give no estimate, and poor scale still leaves usable visu
 });
 
 test('album validation and quota failures do not call the vision service', async t => {
-  const calls = model(t,[],'unavailable');
+  const {calls,reservations} = model(t,[],{quota:'unavailable'});
   for (const files of [shots.slice(0,2), shots, [shots[0],shots[0],shots[1]],
     [shots[0],shots[1],{...shots[2],media:'application/pdf'}]]) {
     assert.equal((await submit(album(files))).status,400);
@@ -86,10 +98,64 @@ test('album validation and quota failures do not call the vision service', async
   assert.equal((await submit(album(shots.slice(0,3)),null)).status,403);
   assert.equal((await submit(album(shots.slice(0,3)))).status,503);
   assert.equal(calls.length,0);
+  assert.equal(reservations(),1);
+});
+
+test('album dimensions keep their named axes through generation when one axis is measured', async t => {
+  const room = {id:'living',name:'客廳',kind:'客廳'};
+  const {calls} = model(t,[{...sameRoom,estimate:{...dimensions,length_m:3.2,width_m:5.1}},
+    {rooms:[{...room,x:0,z:0,w:3.2,d:3.2,h:2.8}],doors:[],finishes:[],notes:[]}]);
+  const estimated = await submit(album(shots.slice(0,3)));
+  assert.deepEqual([estimated.data.estimate.lengthM,estimated.data.estimate.widthM],[3.2,5.1]);
+  const design = await submit({step:'generate',styleIndex:0,brief:{scope:'room',summary:'客廳',rooms:[room]},
+    conditions:{rooms:[{...room,w:3.2}],sizeHints:[{id:room.id,d:estimated.data.estimate.widthM}]}},
+  undefined,{handler:generateSpace});
+  assert.equal(design.status,200);
+  assert.deepEqual(JSON.parse(calls[1].input).sizeHints,[{id:room.id,d:5.1}]);
+  assert.deepEqual(design.data.homeModel.rooms[0].polygon[2],[3.2,5.1]);
+  assert.deepEqual(design.data.homeModel.rooms[0].dimensions,{w:'stated',d:'estimated',h:'estimated'});
+});
+
+test('hosted and local album requests must match the full origin before reserving quota', async t => {
+  const {calls,reservations} = model(t,[sameRoom,sameRoom]);
+  const body = album(shots.slice(0,3));
+  assert.equal((await submit(body,'http://' + hostname)).status,403);
+  assert.equal((await submit(body,'https://' + hostname + ':8443')).status,403);
+  assert.equal((await submit(body,'https://' + hostname,{headers:{'sec-fetch-site':'same-site'}})).status,403);
+  assert.equal(reservations(),0);
+  assert.equal((await submit(body,'https://' + hostname,{headers:{'sec-fetch-site':'same-origin'}})).status,200);
+  process.env.VERCEL_ENV = 'development';
+  process.env.VERCEL = '1';
+  const host = '127.0.0.1:3189';
+  assert.equal((await submit(body,'https://' + host,{host})).status,403);
+  assert.equal((await submit(body,'http://' + host,{host})).status,200);
+  assert.equal(calls.length,2);
+  assert.equal(reservations(),2);
+});
+
+test('the album limit uses decoded bytes even with Base64 padding', async t => {
+  const {calls} = model(t,[sameRoom,sameRoom]);
+  for (const [bytes,status] of [[255_999,200],[256_000,200],[256_001,413]]) {
+    const jpeg = Buffer.alloc(bytes);
+    jpeg.set([255,216,255]);
+    const file = {media:'image/jpeg',data:jpeg.toString('base64')};
+    assert.equal((await submit(album([file,...shots.slice(1,3)]))).status,status);
+  }
+  assert.equal(calls.length,2);
+});
+
+test('each album reserves quota for a single provider attempt when a service is temporarily unavailable', async t => {
+  for (const provider of ['openai','anthropic']) await t.test(provider,async subtest => {
+    const unavailable = () => Response.json({error:{message:'temporarily unavailable'}},{status:503,headers:{'retry-after-ms':'1'}});
+    const {calls,reservations} = model(subtest,[unavailable(),unavailable(),unavailable()],{provider});
+    assert.deepEqual(await submit(album(shots.slice(0,3))),{status:502,data:{error:'busy'}});
+    assert.equal(reservations(),1);
+    assert.equal(calls.length,1);
+  });
 });
 
 test('the existing plan and single-photo endpoints keep their existing response formats', async t => {
-  const calls = model(t,[houseAAnalysis,{is_floor_plan:false,rooms:[],photo}],'unavailable');
+  const {calls} = model(t,[houseAAnalysis,{is_floor_plan:false,rooms:[],photo}],{quota:'unavailable'});
   const plan = await submit(shots[0]);
   assert.equal(plan.status,200);
   assert.equal(plan.data.homeModel.source.kind,'plan');
