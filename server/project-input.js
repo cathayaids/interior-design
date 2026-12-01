@@ -2,6 +2,7 @@ import { normalizeRoomState, STATE_VERSION } from '../prototype/fast-route/lib/e
 import { ADDABLE } from '../prototype/fast-route/lib/edit-furniture-catalog.js';
 import { checkHome, homeFromLegacy } from '../prototype/fast-route/lib/home-model.js';
 import { LIMITS } from '../prototype/fast-route/lib/layout.js';
+import { fitRoomState } from './furniture-fit.js';
 import { OWNER_KEY } from './rooms-sql.js';
 import { projectCatalog } from './project-catalog.js';
 
@@ -21,10 +22,12 @@ const STATE_MAPS = {
 };
 
 export class ProjectInputError extends Error {
-  constructor(status = 400, issues) {
+  constructor(status = 400, issues, { code, extra } = {}) {
     super('Invalid project input');
     this.status = status;
     this.issues = issues;
+    this.code = code;       // overrides the status's default error code (e.g. 422 furniture_outside)
+    this.extra = extra;     // more top-level response fields (e.g. pieces)
   }
 }
 
@@ -126,7 +129,7 @@ function validateHome(home) {
   return { ...home, status: 'confirmed' };
 }
 
-function parseRoom(room, furnitureIds, dropped) {
+function parseRoom(room, furnitureIds, dropped, fit) {
   requireInput(record(room) && typeof room.key === 'string' && ROOM_KEY.test(room.key) && SPACES.includes(room.space));
   const { key, space, name, geometry, state } = room;
   requireInput(name === undefined || string(name, 16));
@@ -194,13 +197,20 @@ function parseRoom(room, furnitureIds, dropped) {
   });
   const normalized = normalizeRoomState({ ...state, added, own });
   limit(jsonBytes(normalized) <= ROOM_BYTES);
-  return { key, space, name, geometry, state: normalized, sketches: Object.fromEntries(sketches) };
+  const fitted = fitRoomState({ key, space, geometry, state: normalized },
+    { remove: fit.remove.get(key) ?? new Set(), clampAll: fit.clampAll });
+  requireInput(!fitted.unknownRemovals.length);
+  fit.adjusted.push(...fitted.adjusted);
+  fit.outside.push(...fitted.outside);
+  for (const removed of fitted.removed) if (removed.startsWith('own:')) sketches.delete(removed.slice(4));
+  return { key, space, name, geometry, state: fitted.state, sketches: Object.fromEntries(sketches) };
 }
 
 export function parseProject(body) {
   requireInput(record(body));
-  const { action, ownerKey, importId, name, clientBuild, catalogVersion, meta = {}, rooms, home } = body;
-  const fields = new Set(['action', 'ownerKey', 'importId', 'name', 'clientBuild', 'catalogVersion', 'meta', 'rooms', 'home']);
+  const { action, ownerKey, importId, name, clientBuild, catalogVersion, meta = {}, rooms, home, removeOutside = [], clampOutside = false } = body;
+  const fields = new Set(['action', 'ownerKey', 'importId', 'name', 'clientBuild', 'catalogVersion', 'meta', 'rooms', 'home',
+    'removeOutside', 'clampOutside']);
   requireInput(Object.keys(body).every((field) => fields.has(field)) && (action === undefined || action === 'create'));
   requireInput(typeof ownerKey === 'string' && ownerKey.length === 43 && OWNER_KEY.test(ownerKey));
   requireInput(importId === undefined || (typeof importId === 'string' && importId.length === 36 && UUID.test(importId)));
@@ -210,11 +220,25 @@ export function parseProject(body) {
 
   const { version, furnitureIds } = projectCatalog();
   requireInput(catalogVersion === undefined || catalogVersion === version);
+  // Furniture outside its room (backend-api.md「家具超出房間」): removeOutside lists pieces the homeowner agreed to
+  // delete, clampOutside pulls every other piece that is more than half outside back in.
+  requireInput(typeof clampOutside === 'boolean' && Array.isArray(removeOutside));
+  limit(removeOutside.length <= 500);
+  const remove = new Map();
+  for (const entry of removeOutside) {
+    requireInput(record(entry) && Object.keys(entry).every((field) => field === 'room' || field === 'id') &&
+      string(entry.room, 16, 1) && string(entry.id, 40, 1));
+    requireInput(rooms.some((room) => record(room) && room.key === entry.room));
+    if (!remove.has(entry.room)) remove.set(entry.room, new Set());
+    remove.get(entry.room).add(entry.id);
+  }
+  const fit = { remove, clampAll: clampOutside, adjusted: [], outside: [] };
   const dropped = [];
-  const parsedRooms = rooms.map((room) => parseRoom(room, furnitureIds, dropped));
+  const parsedRooms = rooms.map((room) => parseRoom(room, furnitureIds, dropped, fit));
   requireInput(new Set(parsedRooms.map((room) => room.key)).size === parsedRooms.length);
+  if (fit.outside.length) throw new ProjectInputError(422, undefined, { code: 'furniture_outside', extra: { pieces: fit.outside } });
   return {
-    name, ownerKey, importId, meta: cleanMeta(meta), catalogVersion: version, rooms: parsedRooms, dropped,
+    name, ownerKey, importId, meta: cleanMeta(meta), catalogVersion: version, rooms: parsedRooms, dropped, adjusted: fit.adjusted,
     home: home === undefined
       ? homeFromLegacy(parsedRooms.map(({ key, space, name, geometry }) => ({ ...geometry, id: key, space, name })))
       : validateHome(home),
