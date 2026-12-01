@@ -4834,9 +4834,10 @@ function sayBox({label, placeholder, state, send, empty}) {
 function entryForm() {
   const phone = matchMedia('(max-width: 720px)').matches;
   return el('div', {class:'hero-start entry-form'},
-    sayBox({label:'想設計什麼空間？', placeholder:phone ? '想設計什麼空間？' : '想設計什麼空間？說說看，或打字',
+    // v120 新作: one field only; the picture-first way stays for older addresses and projects.
+    sayBox({label:'想設計什麼空間？', placeholder:generativeFlow() ? '例如：兩房一廳的房子' : phone ? '想設計什麼空間？' : '想設計什麼空間？說說看，或打字',
       state:entryBrief, empty:'先說一句想設計的空間。', send:idea => beginIdea(generativeFlow() ? 'heard' : 'sketching', idea)}),
-    button(phone ? '還沒想法？先看幾張圖' : '還沒想法？先看幾張圖找感覺', () => beginIdea('refine'), null, 'hero-example text-link'));
+    !generativeFlow() && button(phone ? '還沒想法？先看幾張圖' : '還沒想法？先看幾張圖找感覺', () => beginIdea('refine'), null, 'hero-example text-link'));
 }
 
 let entryImageRequest;
@@ -4849,7 +4850,7 @@ function abortSpaceRead(request = entryImageRequest) {
 // Space step (B4): a photo or a plan is read by the image service as soon as it is chosen.
 // `input` makes a file field wired to the reader; `feedback` shows the file name, progress, errors, cancel and retry.
 // `onRead` stages a successful result for a screen that confirms before changing its project.
-function spaceFileReader(state, {onRead, fromStyleCard = false} = {}) {
+function spaceFileReader(state, {onRead, onPlan, fromStyleCard = false} = {}) {
   if (entryImageRequest && entryImageRequest.state === state && entryImageRequest.room === state.spaces[state.activeSpace]) {
     return entryImageRequest.reader;
   }
@@ -4947,6 +4948,7 @@ function spaceFileReader(state, {onRead, fromStyleCard = false} = {}) {
     applySpaceFile(state, file, result);
     if (media) saveProjects([media]);
     // A plan is drawn right away: one room goes to its layout, a whole home to the whole-home layout.
+    if (result.rooms && onPlan) { onPlan(result); return; }
     if (result.rooms) {
       state.sceneMode = 'orbit';
       go('layout-preview');
@@ -5024,10 +5026,11 @@ function applySpaceFile(state, file, result, {preferReference = false, syncSelec
       const [room] = read;
       if (room !== selected) {
         if (selected.assumed || preferReference) rename(room.name);
+        // An estimate (暫估) is not the owner's size: the plan's value replaces it.
         const typed = ['w', 'd'].filter(field => selected.manualDimensions?.has(field)
-          || (selected.planRoomName === undefined && Boolean(selected[field])));
-        if (!typed.includes('w')) selected.w = room.w;
-        if (!typed.includes('d')) selected.d = room.d;
+          || (selected.planRoomName === undefined && Boolean(selected[field]) && !selected.estimated?.has(field)));
+        if (!typed.includes('w')) { selected.w = room.w; selected.estimated?.delete('w'); }
+        if (!typed.includes('d')) { selected.d = room.d; selected.estimated?.delete('d'); }
         selected.unsure = room.unsure && typed.length < 2;
         selected.planRoomName = room.planRoomName;
       }
@@ -5568,10 +5571,15 @@ function requestDesign(space, input) {
 }
 
 // Where one size of a room comes from: typed or said by the user, read from a plan, or the usual value for that kind of room.
-const SIZE_SOURCES = {typed:'你給的', plan:'平面圖讀的', usual:'常見值'};
+// #98: an estimate (taken on purpose, or a generated home's size the owner never gave) is 暫估, never 你給的.
+const SIZE_SOURCES = {typed:'你給的', plan:'平面圖讀的', estimate:'暫估', usual:'常見值'};
 function sizeSource(space, field) {
   if (!space[field]) return 'usual';
-  return field !== 'h' && space.planRoomName !== undefined && !space.manualDimensions?.has(field) ? 'plan' : 'typed';
+  if (space.manualDimensions?.has(field)) return 'typed';
+  if (space.estimated?.has(field)) return 'estimate';
+  if (field !== 'h' && space.planRoomName !== undefined) return 'plan';
+  if (space.fromBrief && generatedHome()) return 'estimate';
+  return 'typed';
 }
 
 // B5 and B5′. One room is drawn from what the user gave. The whole home is drawn only from a plan with several rooms.
@@ -5609,9 +5617,11 @@ const DESIGN_STYLES = [
   ['靜謐橡木', () => image(0)], ['霧灰極簡', () => './imagery/hq-living-fog.jpg'], ['墨綠復古', () => './imagery/hq-living-green.jpg'],
   ['暖光木質', () => './imagery/hq-dining.jpg'], ['日式無印', () => './imagery/hq-living-2.jpg'], ['書牆收納', () => './imagery/hq-study.jpg'],
 ];
-const HOUSEHOLD = ['1 人', '2 人', '3 人', '4 人', '5 人以上'];
-const SECOND_ROOM = ['書房', '小孩房', '客房', '更衣室', '還不確定'];
-const MUSTS = ['在家工作', '大餐桌', '收納', '養寵物', '開放式廚房'];
+const HOUSEHOLD = ['1 人', '2 人', '2 大 1 小', '2 大 2 小', '有長輩'];
+const SECOND_ROOM = ['小孩房', '書房', '客房', '先不決定'];
+const MUSTS = ['在家工作', '大餐桌', '很多收納', '養寵物', '開放式廚房'];
+const pingText = label => label === '30 以上' ? '30 坪以上' : label + ' 坪';
+const AREAS = [['不知道', undefined], ['20', '20'], ['25', '25'], ['30 以上', '30']];
 const designStylesOf = state => state.designStyles?.length ? state.designStyles : [{index:state.style ?? 0, weight:100}];
 const mainStyle = state => designStylesOf(state).reduce((best, item) => item.weight > best.weight ? item : best).index;
 function setDesignStyles(state, styles) {
@@ -5656,10 +5666,16 @@ const chipGroup = (label, options, isOn, toggle) => el('div', {class:'flow-choic
   options.map(option => el('button', {type:'button', 'aria-pressed':String(isOn(option)), onclick:() => toggle(option)}, option)));
 
 /** The rooms that will be designed, with the second room's use applied (its name and kind). */
+/** The brief already has a room for this use (a 書房 read from the sentence): the answer confirms it, nothing is renamed. */
+function plannedUse(rooms, use) {
+  return rooms.find(room => room.use === use || room.name.includes(use) || (use === '書房' && room.kind === '書房'));
+}
 function plannedRooms(state) {
   const rooms = (state.brief?.rooms ?? []).map(room => ({...room}));
   const use = state.answers?.secondRoom;
-  if (use && use !== '還不確定') {
+  const existing = use && use !== '先不決定' && plannedUse(rooms, use);
+  if (existing) existing.use = use;
+  else if (use && use !== '先不決定') {
     const second = rooms.filter(room => /臥/.test(room.name) || room.kind === '臥室')[1];
     if (second) Object.assign(second, {name:use, kind:use === '書房' ? '書房' : '臥室', use});
   }
@@ -5689,18 +5705,21 @@ function designConditions(state, rooms) {
     ...(typeof state.brief?.allowCorridor === 'boolean' ? {allowCorridor:state.brief.allowCorridor} : {}),
   };
 }
-function conditionList(state) {
+function conditionList(state, rooms = plannedRooms(state)) {
   const answers = state.answers ?? {};
-  const rooms = plannedRooms(state);
   const styles = designStylesOf(state).map(item => DESIGN_STYLES[item.index][0] + ' ' + item.weight + '%').join('、');
+  const uses = rooms.filter(room => room.use).map(room => room.name + (room.name === room.use ? '' : '→' + room.use));
   return el('dl', {class:'flow-conditions'}, [
-    ['空間', rooms.map(room => room.name).join('、') || '待補'],
+    state.idea && ['你說的', state.idea],
+    ['空間', rooms.map(room => room.name + (room.w && room.d ? ' ' + room.w + '×' + room.d : '')).join('、') || '待補'],
+    uses.length > 0 && ['用途', uses.join('、')],
     ['住幾人', answers.household || '略過'],
-    ['約幾坪', answers.areaPing ? answers.areaPing + ' 坪' : '略過'],
+    ['約幾坪', answers.area ? (answers.areaPing ? pingText(answers.area) : '不知道') : '略過'],
     ['一定要有', (answers.musts ?? []).join('、') || '略過'],
     ['風格', styles],
     ['想要的感覺', (state.stylePreferences ?? []).join('；') || '—'],
-  ].flatMap(([term, value]) => [el('dt', {}, term), el('dd', {}, value)]));
+    (state.corrections ?? []).length > 0 && ['補充', state.corrections.join('；')],
+  ].filter(Boolean).flatMap(([term, value]) => [el('dt', {}, term), el('dd', {}, value)]));
 }
 
 /** B2's sketch of what was heard. Set `briefDiagram` (a pure function returning an SVG string) to draw it; it says
@@ -5737,11 +5756,10 @@ function heardPage() {
             brief.rooms.splice(index, 1);
             state.brief = pruneBrief(brief);
           })}, '×')))),
-        el('ul', {class:'flow-heard-facts'}, [state.answers.household && '住 ' + state.answers.household, state.answers.areaPing && '約 ' + state.answers.areaPing + ' 坪',
+        el('ul', {class:'flow-heard-facts'}, [state.answers.household && '住 ' + state.answers.household,
+          state.answers.area && (state.answers.areaPing ? '約 ' + pingText(state.answers.area) : '坪數不知道'),
           ...(state.answers.musts ?? []), ...brief.needs].filter(Boolean).map(text => el('li', {}, text))),
         brief.questions.length > 0 && el('div', {class:'flow-questions'}, el('strong', {}, '還想確認'), el('ul', {}, brief.questions.map(question => el('li', {}, question))))]);
-  const area = el('input', {type:'number', inputmode:'numeric', min:'3', max:'200', step:'1', value:state.answers.areaPing ?? '', placeholder:'例如 28', 'aria-label':'約幾坪',
-    onchange:event => answer(answers => { answers.areaPing = event.target.value ? String(Math.min(200, Math.max(3, Number(event.target.value)))) : undefined; })});
   return focusedFlow('flow-heard', 0, heard, [
     el('h1', {tabindex:'-1'}, '幾個問題，讓格局更準'),
     el('p', {class:'space-hint'}, '每一題都可以跳過。'),
@@ -5749,9 +5767,15 @@ function heardPage() {
       option => answer(answers => { answers.household = answers.household === option ? undefined : option; })),
     el('h2', {class:'flow-q'}, '第二間房做什麼？'), chipGroup('第二間房', SECOND_ROOM, option => state.answers.secondRoom === option,
       option => answer(answers => { answers.secondRoom = answers.secondRoom === option ? undefined : option; })),
+    brief && state.answers.secondRoom && state.answers.secondRoom !== '先不決定' && plannedUse(brief.rooms, state.answers.secondRoom)
+      && el('small', {class:'flow-q-note', role:'status'}, '已規劃' + state.answers.secondRoom + '，保留原本房數'),
     el('h2', {class:'flow-q'}, '一定要有（可複選）'), chipGroup('一定要有', MUSTS, option => (state.answers.musts ?? []).includes(option),
       option => answer(answers => { answers.musts = (answers.musts ?? []).includes(option) ? answers.musts.filter(item => item !== option) : [...(answers.musts ?? []), option]; })),
-    el('h2', {class:'flow-q'}, '大約幾坪？'), el('label', {class:'flow-size flow-area'}, area, el('span', {}, '坪')),
+    el('h2', {class:'flow-q'}, '大約幾坪？'), chipGroup('大約幾坪', AREAS.map(([label]) => label), option => state.answers.area === option,
+      option => answer(answers => {
+        answers.area = answers.area === option ? undefined : option;
+        answers.areaPing = answers.area ? AREAS.find(([label]) => label === answers.area)[1] : undefined;
+      })),
   ], el('div', {class:'space-actions'},
     link('略過，直接挑風格', 'styles', 'text-link'),
     button(brief ? '下一步：挑風格' : '還在整理你說的…', () => { if (brief) go('styles'); }, null, 'button primary')));
@@ -5765,11 +5789,14 @@ function stylesPage() {
   const update = styles => { setDesignStyles(state, styles); saveProjects(); render(false); };
   const toggle = index => {
     const on = chosen.find(item => item.index === index);
-    if (on) { if (chosen.length > 1) update(chosen.filter(item => item !== on)); return; }
-    if (chosen.length >= 3) return;
-    // A new look starts as an even share; the sliders then set the mix.
-    const next = [...chosen, {index, weight:0}];
-    update(next.map(item => ({...item, weight:100 / next.length})));
+    if (on) { if (chosen.length > 1) update(chosen.filter(item => item !== on)); }
+    else if (chosen.length < 3) {
+      // A new look starts as an even share; the sliders then set the mix.
+      const next = [...chosen, {index, weight:0}];
+      update(next.map(item => ({...item, weight:100 / next.length})));
+    }
+    // The page is rebuilt: the keyboard stays on the card that was pressed.
+    screen.querySelector('.flow-look[data-look="' + index + '"]')?.focus({preventScroll:true});
   };
   const taste = el('input', {type:'text', maxlength:'60', placeholder:'例如：再暖一點，不要太灰', 'aria-label':'想要的感覺'});
   const addTaste = () => {
@@ -5780,15 +5807,21 @@ function stylesPage() {
     render(false);
   };
   const main = mainStyle(state);
+  // Ordered for this home by the design service's helper when it is there (design-proposal.js); the first two say 推薦.
+  const order = typeof designProposalLib.recommendGenerativeStyles === 'function'
+    ? designProposalLib.recommendGenerativeStyles({idea:state.idea, household:state.answers?.household, secondRoom:state.answers?.secondRoom,
+      preferences:state.answers?.musts ?? [], needs:state.brief?.needs ?? []}) : DESIGN_STYLES.map((_, index) => index);
   return focusedFlow('flow-styles', 0,
     el('div', {class:'focus-flow-visual flow-visual'}, el('img', {src:DESIGN_STYLES[main][1](), alt:DESIGN_STYLES[main][0] + '（示意）'}),
       el('span', {class:'flow-visual-pill'}, '主風格：' + DESIGN_STYLES[main][0])),
     [
       el('h1', {tabindex:'-1'}, '挑 1–3 個風格'),
       el('p', {class:'space-hint'}, '選了兩三個，可以調各佔多少。'),
-      el('div', {class:'flow-look-row', role:'group', 'aria-label':'推薦風格'}, DESIGN_STYLES.map(([name, picture], index) =>
-        el('button', {type:'button', class:'flow-look', 'aria-pressed':String(chosen.some(item => item.index === index)), onclick:() => toggle(index)},
-          el('img', {src:picture(), alt:''}), el('span', {}, name)))),
+      el('div', {class:'flow-look-row', role:'group', 'aria-label':'推薦風格'}, order.map((index, rank) => {
+        const [name, picture] = DESIGN_STYLES[index];
+        return el('button', {type:'button', class:'flow-look', 'data-look':String(index), 'aria-pressed':String(chosen.some(item => item.index === index)), onclick:() => toggle(index)},
+          el('img', {src:picture(), alt:''}), el('span', {}, name, rank < 2 && el('small', {class:'flow-recommended'}, '推薦')));
+      })),
       chosen.length > 1 && el('div', {class:'flow-mix', role:'group', 'aria-label':'風格比例'}, chosen.map(item => el('label', {},
         el('span', {}, DESIGN_STYLES[item.index][0]),
         el('input', {type:'range', min:'10', max:'90', step:'10', value:String(item.weight), 'aria-label':DESIGN_STYLES[item.index][0] + '比例',
@@ -5812,8 +5845,10 @@ function composingPage() {
   const base = phase === 'draft' ? plannedRooms(state) : state.spaces.filter(space => space.name).map(space => {
     const finishes = photoFinishLook(space, roomEdits(space, state));
     const shot = (space.photos ?? []).find(item => item.mediaId === space.activePhotoId) ?? space.photos?.at(-1);
-    return {id:space.id, name:space.name, kind:space.kind, ...(space.use ? {use:space.use} : {}), ...(space.w ? {w:Number(space.w)} : {}), ...(space.d ? {d:Number(space.d)} : {}),
-      ...(space.h ? {h:Number(space.h)} : {}), ...(space.window ? {window:space.window} : {}),
+    // Only sizes the owner typed or a plan read are sent as sizes; estimates (usual or from the draft) stay on the page.
+    const hard = field => Boolean(space[field]) && (space.manualDimensions?.has(field) || (space.source === 'plan' && !space.estimated?.has(field)));
+    return {id:space.id, name:space.name, kind:space.kind, ...(space.use ? {use:space.use} : {}),
+      ...Object.fromEntries(['w', 'd', 'h'].filter(hard).map(field => [field, Number(space[field])])), ...(space.window ? {window:space.window} : {}),
       ...(finishes.floor || finishes.wall ? {materials:{...(finishes.floor ? {floor:shot?.analysis?.floorMaterial} : {}), ...(finishes.wall ? {wall:shot?.analysis?.wallMaterial} : {})}} : {}),
       ...(shot?.analysis ? {observations:[...(shot.analysis.largeFurniture ?? []).map(piece => piece.label), ...(shot.analysis.observations ?? [])].slice(0, 12)} : {})};
   });
@@ -5844,14 +5879,18 @@ function composingPage() {
       if (room.window && !space.window) space.window = room.window;
     }
     state.generated = {at:Date.now(), styleIndex:state.style, styles, notes:result.notes};
-    state.activeSpace = 0;
-    state.sceneMode = 'orbit';
+    // C7′ only for a whole home read from an uploaded plan; otherwise C7: the room checked in C (its photo or typed
+    // sizes), in plan view, with the other concept rooms still a switch away.
+    const wholePlan = wholePlanChosen(state);
+    const checked = state.spaces.findIndex(space => space.source === 'photo' || space.manualDimensions?.size);
+    state.activeSpace = Math.max(0, checked);
+    state.sceneMode = wholePlan ? 'orbit' : 'plan';
     useSelectedSpace();
-    go(state.homeModel ? 'layout-preview' : 'result');
+    go(wholePlan ? 'layout-preview' : 'result');
   });
   // Opened again after it finished (a reload, the back button): show the result instead of asking again.
   const done = phase === 'draft' ? state.firstDraft : state.generated;
-  if (!job && !state.composeRequested && done) { location.replace(href(phase === 'draft' ? 'first-draft' : state.homeModel ? 'layout-preview' : 'result')); return el('div'); }
+  if (!job && !state.composeRequested && done) { location.replace(href(phase === 'draft' ? 'first-draft' : wholePlanChosen(state) ? 'layout-preview' : 'result')); return el('div'); }
   if (!job) { ask(); return composingPage(); }
   const lines = phase === 'draft' ? ['整理你說的與選的風格', '排出初稿格局', '放進家具與材質'] : ['整理你的尺寸與照片', '排出格局與門窗', '套上你選的風格', '檢查尺寸與動線'];
   return focusedFlow('flow-composing', phase === 'draft' ? 0 : 1,
@@ -5863,8 +5902,14 @@ function composingPage() {
       job.status === 'error'
         ? designFailure(job, () => { designJobs.delete(state); render(false); }, link(phase === 'draft' ? '回去改風格' : '回去改條件', phase === 'draft' ? 'styles' : 'gather', 'button secondary'))
         : progressList(lines, 1, true),
+      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'), conditionList(state, base)),
     ],
     el('small', {class:'muted'}, job.status === 'error' ? '問題的答案、風格和照片都還在。' : '模型在雲端運算，好了會自動打開。'));
+}
+
+/** C7′ is for a plan read from an upload with more than one of its rooms chosen; one chosen room is C7. */
+function wholePlanChosen(state) {
+  return state.homeModel?.source?.kind === 'plan' && state.homeModel.rooms.length > 1 && state.spaces.filter(space => space.source === 'plan').length > 1;
 }
 
 /** A draft room laid out as the 3D draws it: the home model's own geometry, the room's generated furniture, and
@@ -5896,25 +5941,54 @@ function designItemsOf(room, home, rooms = []) {
   return [
     finishes.kitchenIsland && {must:'開放式廚房', label:'料理中島', placed:has('island')},
     finishes.kitchenIsland && kind === '廚房' && neighbours.length > 0 && {must:'開放式廚房', label:'通往客餐廳的開口', placed:neighbours.some(openTo)},
-    finishes.desk === 'window' && kind === '書房' && {must:'在家工作', label:'工作桌', placed:has('desk') || Boolean(layout.desk?.side)},
+    // A work desk is wherever the layout put one: by the window, or at the side (layout.desk.side).
+    finishes.desk && finishes.desk !== 'none' && {must:'在家工作', label:'工作桌', placed:has('desk') || Boolean(layout.desk && pieces.includes(layout.desk))},
     finishes.tableSeats && {must:'大餐桌', label:finishes.tableSeats + ' 人餐桌', placed:seats >= finishes.tableSeats},
     finishes.bunkBed && {label:'上下舖', placed:Boolean(layout.bed?.bunk)},
     finishes.petPerch && {must:'養寵物', label:'寵物跳台', placed:has('petPerch')},
-    finishes.storageWall && {must:'收納', label:'收納牆', placed:has('storageWall')},
+    finishes.storageWall && {must:'很多收納', label:'收納牆', placed:has('storageWall')},
   ].filter(Boolean).map(item => ({...item, room:room.name}));
 }
 
 let draftView = '3d';
-// B5 照你說的，先畫一版: the draft says it is a draft; one sentence corrects it; 「用我家的尺寸畫」 goes on to C.
+// The room on screen, per draft (room ids such as "study" repeat across projects).
+const firstDraftRooms = new WeakMap();
+// B5 照你說的，先畫一版: the draft says it is a draft; the rooms switch (客廳／書房／主臥…); one sentence corrects it;
+// 「用我家的尺寸畫」 goes on to C.
 function firstDraftPage() {
   const state = draft;
   const draftDesign = state.firstDraft;
   if (!draftDesign) { location.replace(href('styles')); return el('div'); }
   const home = draftDesign.homeModel;
   const musts = state.answers?.musts ?? [];
-  const items = draftDesign.rooms.flatMap(room => designItemsOf(room, home, draftDesign.rooms));
-  const placed = items.filter(item => item.placed), missed = items.filter(item => !item.placed);
-  const mustPlaced = must => placed.some(item => item.must === must);
+  const rooms = draftDesign.rooms.filter(room => namedSpace(room.kind || room.name).kind !== '走道');
+  if (!rooms.some(room => room.id === firstDraftRooms.get(draftDesign))) firstDraftRooms.set(draftDesign, rooms[0]?.id ?? null);
+  const firstDraftRoom = firstDraftRooms.get(draftDesign);
+  const allItems = draftDesign.rooms.flatMap(room => designItemsOf(room, home, draftDesign.rooms));
+  const mustPlaced = must => allItems.some(item => item.placed && item.must === must);
+  // The lists speak for the room on screen; the musts are counted over the whole draft.
+  const roomLists = id => {
+    const current = rooms.find(room => room.id === id);
+    const items = current ? designItemsOf(current, home, draftDesign.rooms) : allItems;
+    const placed = items.filter(item => item.placed), missed = items.filter(item => !item.placed);
+    return [
+      current && placed.length + missed.length === 0 && el('p', {class:'muted'}, current.name + '照風格先放基本家具。'),
+      placed.length > 0 && el('section', {class:'flow-sent'}, el('h2', {}, '這版放進了'),
+        el('ul', {class:'flow-notes flow-placed'}, placed.map(item => el('li', {}, item.room + '：' + item.label)))),
+      missed.length > 0 && el('section', {class:'flow-sent flow-missed'}, el('h2', {}, '需要調整'),
+        el('ul', {class:'flow-notes'}, missed.map(item => el('li', {}, item.room + '：' + item.label + '（這個大小還放不下，或目前還畫不出來）')))),
+    ].filter(Boolean);
+  };
+  const listHost = el('div', {class:'flow-room-lists', 'aria-live':'polite'}, ...roomLists(firstDraftRoom));
+  // Switching moves the selection in place: the 3D stays mounted (its camera too), the plan and lists follow.
+  const pick = id => {
+    if (!rooms.some(room => room.id === id)) return;
+    firstDraftRooms.set(draftDesign, id);
+    homeScene?.setSelectedRoom?.(id);
+    screen.querySelectorAll('.flow-room-tabs [data-room]').forEach(tab => tab.setAttribute('aria-pressed', String(tab.dataset.room === id)));
+    screen.querySelector('.flow-draft-plan')?.replaceChildren(svg(wholeHomePlan(home, id)));
+    listHost.replaceChildren(...roomLists(id));
+  };
   const fix = el('input', {type:'text', maxlength:'80', placeholder:'例如：書房要大一點，廚房加中島', 'aria-label':'想改什麼？'});
   const redraw = () => {
     const text = fix.value.trim();
@@ -5926,7 +6000,10 @@ function firstDraftPage() {
     go('composing');
   };
   // The draft in 3D (the shared whole-home component, lazily) with its plan one tap away; no WebGL, the plan stays.
-  const plan = home ? svg(wholeHomePlan(home, null)) : el('ul', {class:'flow-draft-rooms'}, draftDesign.rooms.map(room => el('li', {}, el('strong', {}, room.name),
+  const plan = home ? el('div', {class:'flow-draft-plan', onclick:event => {
+    const id = event.target.closest?.('[data-plan-room]')?.dataset.planRoom;
+    if (id && rooms.some(room => room.id === id)) pick(id);
+  }}, svg(wholeHomePlan(home, firstDraftRoom))) : el('ul', {class:'flow-draft-rooms'}, draftDesign.rooms.map(room => el('li', {}, el('strong', {}, room.name),
     room.w && room.d ? el('small', {}, '約 ' + room.w + ' × ' + room.d + ' 公尺') : el('small', {}, '尺寸待補'))));
   const holder = home && draftView === '3d' && el('div', {class:'whole-home-3d', role:'group', 'aria-label':'初稿 3D'}, el('p', {role:'status', class:'muted'}, '正在打開初稿 3D…'));
   const back = message => { homeScene?.dispose?.(); homeScene = undefined; draftView = 'plan'; render(false); if (message) screen.querySelector('.flow-draft-note')?.replaceChildren(message); };
@@ -5934,7 +6011,8 @@ function firstDraftPage() {
     if (!holder.isConnected || draftView !== '3d') return;
     holder.replaceChildren();
     const byId = new Map(draftDesign.rooms.map(room => [room.id, room]));
-    homeScene = module.mountHome3D(holder, home, {selectableRoomIds:[],
+    homeScene = module.mountHome3D(holder, home, {selectedRoomId:firstDraftRoom, selectableRoomIds:rooms.map(room => room.id),
+      onSelectRoom:id => { if (id && id !== firstDraftRooms.get(draftDesign)) pick(id); },
       lookForRoom:room => roomLookBase(state, {...namedSpace(byId.get(room.id)?.name ?? room.name), generatedFinishes:byId.get(room.id)?.finishes}),
       // The same geometry and furniture as the list on the right (draftRoomLayout), so the 3D shows what is counted.
       sizeForRoom:room => {
@@ -5956,11 +6034,11 @@ function firstDraftPage() {
     [
       el('h1', {tabindex:'-1'}, '照你說的，先畫一版'),
       el('p', {class:'space-hint'}, '這是初稿：房間大小是暫估的，下一步放進你家的尺寸。'),
+      rooms.length > 1 && el('div', {class:'flow-room-tabs', role:'group', 'aria-label':'看哪一間'},
+        rooms.map(room => el('button', {type:'button', class:'pill-btn', 'data-room':room.id, 'aria-pressed':String(room.id === firstDraftRoom),
+          onclick:() => pick(room.id)}, room.name))),
       // Only what the room layout really placed counts as in; the rest is said plainly as needing a change.
-      placed.length > 0 && el('section', {class:'flow-sent'}, el('h2', {}, '這版放進了'),
-        el('ul', {class:'flow-notes flow-placed'}, placed.map(item => el('li', {}, item.room + '：' + item.label)))),
-      missed.length > 0 && el('section', {class:'flow-sent flow-missed'}, el('h2', {}, '需要調整'),
-        el('ul', {class:'flow-notes'}, missed.map(item => el('li', {}, item.room + '：' + item.label + '（這個大小還放不下，或目前還畫不出來）')))),
+      listHost,
       musts.length > 0 && el('section', {class:'flow-sent'}, el('h2', {}, '你說一定要有的'),
         el('ul', {class:'flow-musts'}, musts.map(must => el('li', {'data-found':String(mustPlaced(must))}, must,
           el('small', {}, mustPlaced(must) ? '初稿裡已經放進去' : '初稿裡還沒放進去，可以說一句補上'))))),
@@ -5972,9 +6050,24 @@ function firstDraftPage() {
       button('用我家的尺寸畫', () => {
         // The draft's rooms become the project's rooms; its sizes stay estimates until the owner gives real ones.
         const before = new Map((state.spaces ?? []).map(space => [space.id, space]));
-        state.spaces = draftDesign.rooms.map(room => before.get(room.id) ?? Object.assign(namedSpace(room.name),
-          {id:room.id, kind:namedSpace(room.kind || room.name).kind, w:'', d:'', h:'', fromBrief:true, assumed:false, draftSize:{w:room.w, d:room.d, h:room.h}},
-          room.use ? {use:room.use} : {}));
+        // Only a size the owner said in their own words (the sentence or a correction) is kept as theirs; a size the
+        // reading or the draft filled in stays an estimate (draftSize) so C shows where each one came from.
+        const stated = new Map(plannedRooms(state).map(room => [room.id, room]));
+        const words = [state.idea ?? '', ...(state.corrections ?? [])].join(' ').normalize('NFKC');
+        const saidInWords = value => {
+          if (!value) return false;
+          const number = String(Number(value)).replace('.', '\\.');
+          // 「4.5 公尺」「4.5m」「4.5×3.8」「3.8 x 4.5」: a bare digit (「3房2廳」) is not a size.
+          return new RegExp('(^|[^\\d.])' + number + '\\s*(公尺|米|m(?![a-z])|[×xX*])|[×xX*]\\s*' + number + '(?![\\d.])').test(words);
+        };
+        state.spaces = draftDesign.rooms.map(room => {
+          if (before.has(room.id)) return before.get(room.id);
+          const said = stated.get(room.id) ?? {};
+          const given = ['w', 'd', 'h'].filter(field => saidInWords(said[field]));
+          const sized = Object.fromEntries(['w', 'd', 'h'].map(field => [field, given.includes(field) ? String(said[field]) : '']));
+          return Object.assign(namedSpace(room.name), {id:room.id, kind:namedSpace(room.kind || room.name).kind, ...sized,
+            fromBrief:true, assumed:false, draftSize:{w:room.w, d:room.d, h:room.h}}, given.length ? {manualDimensions:new Set(given)} : {}, room.use ? {use:room.use} : {});
+        });
         state.activeSpace = 0;
         go('gather');
       }, null, 'button primary')));
@@ -5986,7 +6079,15 @@ function gatherPage() {
   if (!state.spaces?.length) state.spaces = [Object.assign(namedSpace('客廳'), {assumed:true})];
   if (!state.spaces[state.activeSpace]) state.activeSpace = 0;
   const selected = state.spaces[state.activeSpace];
-  const reader = spaceFileReader(state);
+  // C3: a whole plan read here is not drawn at once; the owner first says 整戶, 只做一間 or 挑幾間.
+  const reader = spaceFileReader(state, {onPlan:result => {
+    if (result.rooms.length > 1) state.planChoice = {mode:'whole', ids:state.spaces.map(space => space.id)};
+    saveProjects();
+    render(false);
+  }});
+  const choice = state.planChoice;
+  // C1's fourth way: on a phone the walk-through starts here; on a computer a QR code hands it to the phone.
+  const handheld = matchMedia('(pointer: coarse)').matches || matchMedia('(max-width: 767px)').matches;
   const usual = (space, field) => space.draftSize?.[field] ?? (field === 'h' ? 2.8 : space.defaults[field === 'w' ? 0 : 1]);
   const pending = state.spaces.flatMap(space => ['w', 'd'].filter(field => !space[field]).map(field => [space, field]));
   const note = el('small', {class:'flow-gather-note', role:'status'});
@@ -6002,7 +6103,7 @@ function gatherPage() {
         saveProjects();
         render(false);
       }}),
-    el('small', {}, selected[field] ? (selected.manualDimensions?.has(field) ? '你給的' : selected.source === 'plan' ? '平面圖讀的' : selected.estimated?.has(field) ? '暫估' : '已填') : '待補'));
+    el('small', {}, selected[field] ? SIZE_SOURCES[sizeSource(selected, field)] : '待補'));
   const shots = selected.photos ?? [];
   const shot = selected.source === 'photo' ? shots.find(item => item.mediaId === selected.activePhotoId) ?? shots.at(-1) : null;
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));
@@ -6020,10 +6121,24 @@ function gatherPage() {
     [
       el('h1', {tabindex:'-1'}, '你手上有什麼？'),
       el('p', {class:'space-hint'}, '什麼都沒有也沒關係，不知道的先標「待補」。'),
-      el('h2', {class:'flow-room-title'}, selected.name),
+      choice ? planScopeChoice(state, choice) : el('h2', {class:'flow-room-title'}, selected.name),
+      // C1 four ways in: nothing yet (estimates, said as 暫估), a plan, a photo, or sizes the owner knows.
       el('div', {class:'flow-sources', role:'group', 'aria-label':'空間資料'},
+        el('button', {type:'button', class:'space-source', onclick:() => {
+          const missing = ['w', 'd'].filter(field => !selected[field]);
+          for (const field of missing) { selected[field] = String(usual(selected, field)); (selected.estimated ??= new Set()).add(field); }
+          saveProjects();
+          render(false);
+          screen.querySelector('.flow-gather-note')?.replaceChildren(missing.length ? selected.name + '先用暫估尺寸，之後可以改。' : selected.name + '的尺寸已經有了。');
+        }}, IC.home(), el('strong', {}, '什麼都沒有'), el('small', {}, '先用暫估')),
+        el('label', {class:'space-source'}, reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '平面圖'), el('small', {}, '一間或整戶，最準')),
         el('label', {class:'space-source'}, reader.input('上傳照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '照片'), el('small', {}, '這一間')),
-        el('label', {class:'space-source'}, reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '平面圖'), el('small', {}, '一間或整戶，最準'))),
+        // [ ] The walk-through itself comes with #99; this entry only says so and never counts as done.
+        el('button', {type:'button', class:'space-source', 'data-pending':'walkthrough', onclick:() => {
+          screen.querySelector('.flow-gather-note')?.replaceChildren(handheld
+            ? '巡拍還在準備中，先用照片或平面圖，尺寸可以填在下面。'
+            : '掃碼巡拍還在準備中，先用照片或平面圖，尺寸可以填在下面。');
+        }}, IC.camera(), el('strong', {}, handheld ? '手機巡拍' : '掃碼用手機巡拍'), el('small', {}, handheld ? '邊走邊拍' : '[ QR ]'))),
       el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
       reader.feedback,
       shot && photoCheck(selected, shot, {title:photoReadTitle(selected, shot), onAdopt:field => {
@@ -6032,6 +6147,7 @@ function gatherPage() {
         saveProjects();
         render(false);
       }}),
+      el('h3', {class:'flow-q'}, '補尺寸（知道就填）'),
       el('div', {class:'flow-sizes', role:'group', 'aria-label':selected.name + '的尺寸'}, sizeInput('w', '長'), sizeInput('d', '寬'), sizeInput('h', '天花板高度')),
       el('div', {class:'flow-size flow-window'}, roomWindowSelect('窗型', selected.window, value => {
         selected.window = value; selected.windowChosenByOwner = Boolean(value); saveProjects(); render(false);
@@ -6045,15 +6161,48 @@ function gatherPage() {
     ],
     el('div', {class:'space-actions'},
       button('不知道，先用暫估尺寸', () => {
+        if (state.planChoice) { note.textContent = '先選要做整戶、一間或幾間。'; return; }
         // The estimates are taken on purpose: said as 暫估 and kept apart from the owner's own sizes.
         for (const [space, field] of pending) { space[field] = String(usual(space, field)); (space.estimated ??= new Set()).add(field); }
         saveProjects();
         proceed();
       }, null, 'text-link link-button'),
       button('確認，畫出平面配置', () => {
+        if (state.planChoice) { note.textContent = '先選要做整戶、一間或幾間。'; return; }
         if (pending.length) { note.textContent = '還有尺寸待補：填上，或按「不知道，先用暫估尺寸」。'; return; }
         proceed();
       }, null, 'button primary')));
+}
+
+function planScopeChoice(state, choice) {
+  const fromPlan = state.spaces.filter(space => space.source === 'plan').length;
+  const set = change => () => { change(choice); saveProjects(); render(false); };
+  const ids = new Set(choice.ids);
+  const toggle = id => set(current => {
+    if (current.mode === 'one') current.ids = [id];
+    else current.ids = ids.has(id) ? current.ids.filter(item => item !== id) : [...current.ids, id];
+  });
+  const apply = () => {
+    const keep = choice.mode === 'whole' ? state.spaces : state.spaces.filter(space => ids.has(space.id));
+    if (!keep.length) { screen.querySelector('.flow-gather-note')?.replaceChildren('至少選一間。'); return; }
+    state.spaces = keep;
+    // One room: drawn on its own from the plan's sizes, as a one-room plan read is; several keep the whole plan's geometry.
+    if (keep.filter(space => space.source === 'plan').length < 2) { state.homeModel = undefined; state.wholePlan = undefined; }
+    state.activeSpace = 0;
+    state.planChoice = undefined;
+    saveProjects();
+    render(false);
+  };
+  return el('section', {class:'flow-plan-scope', 'aria-labelledby':'flow-plan-scope-title'},
+    el('h2', {id:'flow-plan-scope-title'}, '平面圖讀到 ' + fromPlan + ' 個空間' + (state.spaces.length > fromPlan ? '（另有你說的 ' + (state.spaces.length - fromPlan) + ' 個）' : '') + '，要做哪些？'),
+    el('div', {class:'segmented', role:'group', 'aria-label':'要做的範圍'},
+      [['whole', '整戶'], ['one', '只做一間'], ['some', '挑幾間']].map(([mode, label]) => button(label, set(current => {
+        current.mode = mode;
+        current.ids = mode === 'whole' ? state.spaces.map(space => space.id) : mode === 'one' ? [current.ids[0] ?? state.spaces[0].id].slice(0, 1) : current.ids;
+      }), choice.mode === mode, 'seg-btn'))),
+    choice.mode !== 'whole' && el('div', {class:'flow-room-tabs', role:'group', 'aria-label':choice.mode === 'one' ? '做哪一間' : '做哪幾間'},
+      state.spaces.map(space => button(space.name, toggle(space.id), ids.has(space.id), 'pill-btn'))),
+    button(choice.mode === 'whole' ? '整戶都做' : '就做' + (choice.mode === 'one' ? '這一間' : '這 ' + ids.size + ' 間'), apply, null, 'button secondary'));
 }
 
 function wholeBriefPrompt() {
@@ -6256,9 +6405,9 @@ function layoutPreviewPage() {
     const [lengthFrom, widthFrom, heightFrom] = ['w', 'd', 'h'].map(field => sizeSource(selected, field));
     const fromPlan = selected.planRoomName !== undefined && !['w', 'd'].some(field => selected.manualDimensions?.has(field));
     const mixed = lengthFrom !== widthFrom;
-    const said = {typed:'是你給的', plan:'是平面圖讀到的', usual:'先用常見值'};
+    const said = {typed:'是你給的', plan:'是平面圖讀到的', estimate:'是暫估的', usual:'先用常見值'};
     const basis = mixed ? '長 ' + size.w + ' 公尺' + said[lengthFrom] + '、寬 ' + size.d + ' 公尺' + said[widthFrom]
-      : {typed:'照你給的 ', plan:'照平面圖讀到的 ', usual:'先用常見尺寸 '}[lengthFrom] + size.w + ' × ' + size.d + ' 公尺';
+      : {typed:'照你給的 ', plan:'照平面圖讀到的 ', estimate:'先用暫估尺寸 ', usual:'先用常見尺寸 '}[lengthFrom] + size.w + ' × ' + size.d + ' 公尺';
     const windows = ['落地窗', '半窗'].includes(selected.window) ? '、一面' + selected.window : selected.window === '無窗' ? '、沒有窗' : '';
     const aisle = aisleWidth(roomLayout(size), size.openKitchen);
     visual = el('div', {class:'focused-layout-drawing focus-flow-visual'},
@@ -6663,13 +6812,14 @@ function focusedSpacePage() {
     const range = field => LIMITS[field][0] + '–' + LIMITS[field][1] + ' 公尺之間';
     const [lengthFrom, widthFrom] = ['w', 'd'].map(field => sizeSource(selected, field));
     const wrong = [['w', '長', length], ['d', '寬', width]].find(([, , input]) => input && !input.validity.valid);
-    const part = (from, usual) => ({typed:'是你給的', plan:'是平面圖讀的', usual:'先用常見值 ' + usual})[from];
+    const part = (from, usual) => ({typed:'是你給的', plan:'是平面圖讀的', estimate:'是暫估的', usual:'先用常見值 ' + usual})[from];
     sizeNote.dataset.invalid = String(Boolean(wrong));
     sizeNote.textContent = planSize ? '長寬依整戶圖面，換平面圖可一併更新隔間。'
       : wrong ? wrong[1] + '要在 ' + range(wrong[0]) + '，改好才能畫'
       : lengthFrom !== widthFrom ? '長' + part(lengthFrom, selected.defaults[0]) + '，寬' + part(widthFrom, selected.defaults[1]) + '，可以改'
       : lengthFrom === 'usual' ? (selected.source === 'photo' ? '照片看不出尺寸，先用常見值，可以改' : '常見尺寸，可以改')
       : lengthFrom === 'plan' ? (selected.unsure ? '從平面圖估的，可以改' : '從平面圖讀的，可以改')
+      : lengthFrom === 'estimate' ? '暫估的尺寸，可以改'
       : '照你給的，可以改';
     const tall = height && !height.validity.valid;
     heightNote.dataset.invalid = String(Boolean(tall));
@@ -7000,7 +7150,7 @@ function photoProjection(space, shot, state = draft) {
   const planSize = importedFloorSize(space, state);
   const size = {...spaceSize(space), ...planSize};
   const sourceFor = field => planSize?.[field] ? 'plan' : sizeSource(space, field);
-  const usual = ['w', 'd', 'h'].filter(field => sourceFor(field) === 'usual');
+  const usual = ['w', 'd', 'h'].filter(field => ['usual', 'estimate'].includes(sourceFor(field)));
   const metres = value => String(Math.round(Number(value) * 100) / 100);
   const sizeText = metres(size.w) + ' × ' + metres(size.d) + ' × ' + metres(size.h) + ' 公尺';
   const names = fields => fields.map(field => ({w:'長', d:'寬', h:'高'})[field]).join('、');
