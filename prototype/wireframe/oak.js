@@ -1663,6 +1663,53 @@ function fengFindings() {
       finding.id === 'door' ? {...finding, pin:[52, 10], orientationForm:true} : finding),
   ];
 }
+/* #92 空間評估: the same findings as 法規細評 and 風水評估, for the room on screen, read as one short line per kind
+   (消防, 建築法規, 風水). The kind follows each finding's stable id; the layout checks share one source, so the source
+   cannot tell them apart. All of it is example data, never a pass. */
+const FIRE_FINDINGS = new Set(['alarm', 'sprinkler', 'sprinkler-tall', 'flame-rug', 'aisle']);
+const ASSESS_RANK = {要處理:0, 待補資料:1, 待覆核:2};
+function assessmentGroups() {
+  const compliance = complianceFindings();
+  return [
+    {key:'fire', name:'消防', icon:() => ic('<path d="M12 3c1 3 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5.5C10 10 11 11 12 11c0-2.5-1-5.5 0-8z"/>', 18),
+      findings:compliance.filter(item => FIRE_FINDINGS.has(item.id)), prefix:'c:', page:'compliance', detail:'消防細節', note:'須由專業人員覆核'},
+    {key:'building', name:'建築法規', icon:() => IC.home(), findings:compliance.filter(item => !FIRE_FINDINGS.has(item.id)),
+      prefix:'c:', page:'compliance', detail:'建築法規細節', note:'須由專業人員覆核'},
+    {key:'feng', name:'風水', icon:() => IC.compass(), findings:draft.fengOn ? fengFindings() : null, prefix:'f:', page:'feng', detail:'風水細節', note:'習俗參考'},
+  ].map(group => {
+    if (!group.findings) return {...group, state:'關閉', line:'已關閉，本案未納入風水。', more:0};
+    if (!group.findings.length) return {...group, state:'沒有項目', line:'目前沒有可評估項目。', more:0};
+    // Set aside (不處理) on the detail page: no longer the first thing to do.
+    const pending = group.findings.filter(item => item.status in ASSESS_RANK && !(item.status === '要處理' && draft.dismissed.has(group.prefix + item.id)))
+      .sort((a, b) => ASSESS_RANK[a.status] - ASSESS_RANK[b.status]);
+    if (!pending.length) return {...group, state:'未見提醒', line:'目前配置未見此項提醒。', more:0};
+    const [first] = pending;
+    const sentence = text => /[。！？]$/.test(text) ? text : text + '。';
+    const advice = first.status === '要處理' && first.advice ? '建議：' + sentence(first.advice) : '';
+    return {...group, state:first.status, finding:first, line:first.name + '：' + sentence(first.detail) + advice, more:pending.length - 1};
+  });
+}
+let assessOpenChoice = null;   // the 3D page's 空間評估 open / closed as last chosen in this visit (null: by screen width)
+/** The summary everyone can read. Each row's detail is the existing 法規細評 / 風水評估 page, which asks to unlock first
+ *  unless unlocked, and opens on that row's finding. */
+function assessmentSummary(idPrefix = 'assess', groups = assessmentGroups()) {
+  const room = activeRoomName();
+  return el('div', {class:'assessment-body'},
+    el('p', {class:'assessment-note'}, el('strong', {}, '示意評估・' + room), '提醒，不是合格判定。'),
+    el('ul', {class:'assessment-rows'}, groups.map(group => el('li', {class:'assessment-row', id:idPrefix + '-' + group.key, 'data-state':group.state, tabindex:'-1'},
+      el('h3', {}, el('span', {class:'assessment-icon', 'aria-hidden':'true'}, group.icon()), group.name,
+        el('span', {class:'assessment-state'}, group.state)),
+      el('p', {}, group.line, group.more ? '另有 ' + group.more + ' 項待看。' : '', el('small', {}, group.note + '。')),
+      group.state !== '沒有項目' && el('a', {href:href(group.page), class:'assessment-link',
+        // Unlocked, the detail page opens on this row's finding; locked, the unlock page comes first and nothing is kept.
+        onclick:() => { if (draft.unlocked && group.finding) draft.reviewFollow = group.prefix + group.finding.id; }},
+        draft.unlocked ? '看' + group.detail : group.detail + '（進階）', el('span', {'aria-hidden':'true'}, ' ›'))))));
+}
+/** The closed line: which kinds need something, in words. */
+function assessmentHeadline(groups = assessmentGroups()) {
+  const flagged = groups.filter(group => group.state in ASSESS_RANK);
+  return flagged.length ? flagged.map(group => group.name + ' ' + group.state).join('・') : '目前配置未見提醒';
+}
 const openFindings = (findings, prefix) =>
   findings.filter(item => item.status === '要處理' && !draft.dismissed.has(prefix + item.id)).length;
 function findingBadgeLabel(label, findings, prefix) {
@@ -3461,9 +3508,36 @@ function editPage() {
   const openCount = openFindings(compList, 'c:') + (draft.fengOn ? openFindings(fengList, 'f:') : 0);
   const missingCount = compList.filter(f => f.status === '待補資料').length + (draft.fengOn ? fengList.filter(f => f.status === '待補資料').length : 0);
   const checkText = openCount ? openCount + ' 項要處理' : missingCount ? missingCount + ' 項待補' : '檢查都沒問題';
-  const checkLight = el('button', {type:'button', class:'check-light ' + (openCount ? 'red' : missingCount ? 'amber' : 'green'),
-    'aria-label':'檢查：' + checkText + '（' + compLabel + '；' + fengLabel + '）', title:compLabel + '・' + fengLabel,
-    onclick:() => { draft.panelTab = '檢查'; rerender('.panel-tab-body'); }}, el('i', {'aria-hidden':'true'}), checkText);
+  // #92: two named entries, 法規 (消防 and 建築法規) and 風水, each opening its own part of the 「檢查」 tab.
+  const toCheck = key => {
+    // A phone's edit panel is a short strip: the entry opens the full detail page on its most pressing finding.
+    if (phone()) {
+      const groups = assessmentGroups().filter(group => key === 'feng' ? group.key === 'feng' : group.key !== 'feng');
+      const target = groups.filter(group => group.finding).sort((a, b) => ASSESS_RANK[a.state] - ASSESS_RANK[b.state])[0] ?? groups[0];
+      if (target.finding) draft.reviewFollow = target.prefix + target.finding.id;
+      go(target.page);
+      return;
+    }
+    draft.panelTab = '檢查';
+    render(false);
+    const row = screen.querySelector('#check-' + key);
+    row?.scrollIntoView({block:'nearest'});
+    row?.focus({preventScroll:true});
+  };
+  const assessButton = (name, findings, prefix, key, off) => {
+    const open = off ? 0 : openFindings(findings, prefix);
+    const missing = off ? 0 : findings.filter(item => item.status === '待補資料').length;
+    const review = off ? 0 : findings.filter(item => item.status === '待覆核').length;
+    const state = off ? 'off' : open ? 'open' : missing ? 'missing' : review ? 'review' : 'clear';
+    const short = off ? '關閉' : open ? open + ' 要處理' : missing ? missing + ' 缺資料' : review ? review + ' 待覆核' : '無問題';
+    return el('button', {type:'button', class:'assess-btn', 'data-state':state, 'aria-label':name + '：' + (off ? '已關閉，這一版不看' : short) + '，看' + name + '評估',
+      title:off ? name + ' 已關閉' : (prefix === 'c:' ? compLabel : fengLabel), onclick:() => toCheck(key)},
+      el('span', {class:'assess-btn-name'}, name), name.includes('／') && el('span', {class:'assess-btn-short', 'aria-hidden':'true'}, '消防／法規'),
+      el('span', {class:'assess-btn-state'}, short));
+  };
+  const checkLight = el('div', {class:'assess-entries', role:'group', 'aria-label':'空間評估：' + checkText},
+    assessButton('消防／建築法規', compList, 'c:', 'fire', false),
+    assessButton('風水', fengList, 'f:', 'feng', !draft.fengOn));
   // ⋯ : less frequent actions; 全部重設 last, in red, still confirmed.
   const moreItems = [
     space && el('button', {type:'button', role:'menuitem', class:'ctx-item ctx-edit-space', 'aria-haspopup':'dialog',
@@ -4119,6 +4193,11 @@ function editPage() {
   function checkTab() {
     const modules = Object.entries(MODULES);
     return stack(
+      // #92: first the same 空間評估 as the 3D page (消防、建築法規、風水, each with its detail page), then the checks
+      // that follow this layout with their ready-to-preview suggestions.
+      el('h2', {class:'check-title'}, '空間評估'),
+      assessmentSummary('check'),
+      el('h3', {class:'check-subtitle'}, '依目前配置的檢查與建議'),
       el('div', {class:'module-toggles', role:'group', 'aria-label':'評估模組'},
         modules.map(([key, name]) => el('label', {}, el('input', {type:'checkbox', ...(key !== 'fengshui' || draft.fengOn ? {checked:''} : {}), ...(key === 'fengshui' ? {} : {disabled:''}),
           onchange:() => { if (key === 'fengshui') { draft.fengOn = !draft.fengOn; rerender('.module-toggles input'); } }}), name))),
@@ -6322,6 +6401,7 @@ function focusedResultPage() {
     syncScene();
     syncProposal();
     syncCosts();
+    refreshAssessment();
   };
   const syncScene = onFrame => {
     size = focusedRoomGeometry(space, previewDesign ?? space.aiProposal);
@@ -6429,26 +6509,43 @@ function focusedResultPage() {
   const detail = el('details', {class:'focus-result-info'},
     el('summary', {}, el('span', {}, el('small', {}, canEstimate ? (designSessions.has(space) ? 'AI 提案・初步報價' : '免費・初步報價') : '設計資訊'),
       total),
-      el('span', {class:'result-review-summary'}, el('small', {}, '消防'),
-        el('small', {}, '風水')),
       el('i', {'aria-hidden':'true'}, IC.arrow())),
     el('div', {class:'focus-info-panel'},
-      el('h2', {}, '這個' + space.name + '的重點'),
+      // #92: the quote has its own panel; 消防、建築法規、風水 moved to the 空間評估 next to the scene.
+      el('h2', {}, '這個' + space.name + '的報價'),
       canEstimate ? [el('div', {class:'result-review-price'}, el('span', {}, '初步報價'), detailTotal,
         el('small', {}, '實際以現場丈量為準')),
         button('看報價明細', openQuote, null, 'button secondary')]
         : el('p', {}, '這個空間的工項與報價待補。'),
-      el('ul', {class:'result-review-rows'}, [
-        ['消防','1 項注意','核對主要通道與逃生出口是否暢通。','attention'],
-        ['建築','通過','本配置沿用確認的空間尺寸。','pass'],
-        ['風水','2 個建議','可再檢視座位朝向及入門動線。',''],
-      ].map(([name,state,copy,tone]) => el('li', {}, el('strong', {}, name),
-        el('span', {class:tone}, state), el('p', {}, copy)))),
-      el('small', {}, '示範資料・每一條的細節與怎麼改，訂閱後打開'),
       !space.photos?.some(shot => shot.analysis) && roomWindowSelect('空間窗型（即時預覽）', space.window, updateWindow),
       aiPanel, deskQuoteHint,
       draft.spaces.length > 1 && link('看整戶報價', 'whole', 'text-link')));
 
+  // #92 空間評估: open beside the scene on a desktop; on a phone a chip under the header that opens into a card.
+  // The person's own open / close is kept for this visit.
+  const assessmentParts = () => {
+    const groups = assessmentGroups();
+    return [el('small', {class:'assessment-headline'}, assessmentHeadline(groups)), assessmentSummary('assess', groups)];
+  };
+  const [assessHeadline, assessBody] = assessmentParts();
+  const assessment = !walking && el('details', {class:'focus-assessment', open:(assessOpenChoice ?? !phone()) ? '' : null,
+    ontoggle:event => { assessOpenChoice = event.currentTarget.open; }},
+    el('summary', {'aria-label':'空間評估：' + assessHeadline.textContent}, el('span', {class:'assessment-title'}, '空間評估'),
+      assessHeadline, ic('<path d="m7 10 5 5 5-5"/>', 16)),
+    assessBody,
+    el('button', {type:'button', class:'assessment-close', onclick:event => {
+      const box = event.currentTarget.closest('details');
+      box.open = false;
+      box.querySelector('summary').focus({preventScroll:true});
+    }}, '收起空間評估'));
+  // A change made in place (the window type) re-reads the findings without redrawing the page.
+  const refreshAssessment = () => {
+    if (!assessment?.isConnected) return;
+    const [headline, body] = assessmentParts();
+    assessment.querySelector('.assessment-headline').replaceWith(headline);
+    assessment.querySelector('.assessment-body').replaceWith(body);
+    assessment.querySelector('summary').setAttribute('aria-label', '空間評估：' + headline.textContent);
+  };
   const roomsMenu = draft.spaces.filter(item => item.name).length > 1 && el('details', {class:'focus-rooms'},
     el('summary', {},
       ic('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18M11 4v8"/>', 18),
@@ -6590,12 +6687,17 @@ function focusedResultPage() {
     resultView.querySelector('.focus-scene-header').after(summary);
     resultMenus.push(summary);
   }
+  if (assessment) {
+    resultView.querySelector('.focus-scene-header').after(assessment);
+    // A phone's card closes like the other menus; the desktop panel stays until its own summary closes it.
+    if (phone()) resultMenus.push(assessment);
+  }
   return resultView;
 }
 
 const planOptions = [
-  {name:'免費', description:'先看見你家', features:['初步 3D、剖面與平面圖','說想法、選參考圖','初步報價區間','消防、建築與風水重點']},
-  {name:'進階', description:'把它變成你的', features:['編輯家具、材質與配置','放進自己的家具','詳細法規與風水示例','整戶所有房間','施工圖初稿與團隊交接']},
+  {name:'免費', description:'先看見你家', features:['初步 3D、剖面與平面圖','說想法、選參考圖','初步報價區間','消防、建築法規與風水摘要']},
+  {name:'進階', description:'把它變成你的', features:['編輯家具、材質與配置','放進自己的家具','逐項法規與風水詳情（示例）','整戶所有房間','施工圖初稿與團隊交接']},
   {name:'專業', description:'給設計師與多個案子', features:['多專案管理','CAD（DXF）與 PDF 匯出','協作與覆核','品牌交接包']},
 ];
 
