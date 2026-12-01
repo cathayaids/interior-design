@@ -244,6 +244,9 @@ Idempotency (`operationId`):
 - The same id with the same request (hashed with sorted keys) answers the original 200 receipt, even if the room has
   changed since. A replay older than the room's newest 60 events has no `state`.
 - The same id with a different request answers `409 operation_id_reused`.
+- This holds for retries sent at the same time too. A retry that loses the race answers the winner's receipt, or
+  `operation_id_reused`, never `version_conflict`. A unique index on `(project_id, operation_id)` keeps a second
+  event from ever being written.
 - The id, the request hash and the receipt are written in the same statement as the room (migration `0004`).
 
 Limits:
