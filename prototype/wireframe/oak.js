@@ -4862,8 +4862,9 @@ function spaceFileReader(state, {onRead, onPlan, fromStyleCard = false} = {}) {
   const name = el('small', {class:'upload-filename', hidden:''});
   const inputs = [];
   let selectedFile;
+  let selectedMobilePhoto = false;
   let pendingPhoto;
-  const retry = button('重試解析', () => submit(selectedFile), null, 'button secondary');
+  const retry = button('重試解析', () => submit(selectedFile, selectedMobilePhoto), null, 'button secondary');
   retry.hidden = true;
   const cancel = button('取消解析', () => {
     abortSpaceRead();
@@ -4881,12 +4882,13 @@ function spaceFileReader(state, {onRead, onPlan, fromStyleCard = false} = {}) {
     status.textContent = reading ? '正在解析檔案…' : '';
     reader.onReadingChange?.();
   };
-  const submit = async file => {
+  const submit = async (file, mobilePhoto = false) => {
     if (!file || entryImageRequest) return;
     error.textContent = '';
     retry.hidden = true;
     if (selectedFile !== file) pendingPhoto = undefined;
     selectedFile = file;
+    selectedMobilePhoto = mobilePhoto;
     name.textContent = file.name;
     name.hidden = false;
     if (!MEDIA.includes(file.type) && !(!file.type && /\.pdf$/i.test(file.name))) {
@@ -4898,7 +4900,7 @@ function spaceFileReader(state, {onRead, onPlan, fromStyleCard = false} = {}) {
     const request = {controller:new AbortController(), hash:location.hash, state, room, reader};
     entryImageRequest = request;
     setReading(true);
-    const result = pendingPhoto?.result ?? await readSpaceImage(file, request.controller.signal);
+    const result = pendingPhoto?.result ?? await readSpaceImage(file, request.controller.signal, {mobilePhoto});
     const current = () => entryImageRequest === request && draft === state && location.hash === request.hash
       && state.spaces[state.activeSpace] === room;
     if (!current()) { abortSpaceRead(request); return; }
@@ -4960,13 +4962,13 @@ function spaceFileReader(state, {onRead, onPlan, fromStyleCard = false} = {}) {
     render(false);
     screen.querySelector('.focus-flow-content h1')?.focus?.();
   };
-  const input = (label, accept, more = {}) => {
+  const input = (label, accept, {mobilePhoto = false, ...more} = {}) => {
     const node = el('input', {type:'file', accept, 'aria-label':label, 'aria-describedby':'space-image-privacy', ...more,
       onchange:() => {
         const file = node.files[0];
         if (!file) return;
         node.value = '';
-        submit(file);
+        submit(file, mobilePhoto);
       }});
     node.disabled = feedback.dataset.uploadState === 'reading';
     inputs.push(node);
@@ -6167,7 +6169,7 @@ function gatherPage() {
         // C2: 什麼都沒有 opens the recommended sizes (a page of its own, so back returns here).
         el('button', {type:'button', class:'space-source', onclick:() => go('size-guess')}, IC.home(), el('strong', {}, '什麼都沒有'), el('small', {}, '用推薦尺寸')),
         el('label', {class:'space-source'}, reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '平面圖'), el('small', {}, '一間或整戶，最準')),
-        el('label', {class:'space-source'}, reader.input('上傳照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '照片'), el('small', {}, '這一間')),
+        el('label', {class:'space-source'}, reader.input('上傳照片', 'image/jpeg,image/png,image/webp', {mobilePhoto:handheld}), IC.camera(), el('strong', {}, '照片'), el('small', {}, '這一間')),
         // [ ] The walk-through itself comes with #99; this entry only says so and never counts as done.
         el('button', {type:'button', class:'space-source', 'data-pending':'walkthrough', onclick:() => {
           screen.querySelector('.flow-gather-note')?.replaceChildren(handheld
