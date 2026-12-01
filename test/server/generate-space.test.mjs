@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import generateSpace from '../../api/generate-space.js';
+import { planResponseFromAnalysis } from '../../prototype/fast-route/lib/plan.js';
+import { houseAAnalysis } from '../../prototype/fast-route/test/fixtures/plan/house-a.mjs';
+
+const host = 'design.example.test';
+const quotaURL = 'https://quota.example.test/';
+const modelURL = 'https://model.example.test/v1/responses';
+const incomplete = {status:'incomplete',output:[]};
+const completed = answer => ({status:'completed',output:[],output_text:JSON.stringify(answer)});
+
+function requestFixture() {
+  const {homeModel} = planResponseFromAnalysis(houseAAnalysis);
+  const {id,name,type:kind} = homeModel.rooms.find(room => room.type === '書房');
+  const room = {id,name,kind};
+  return {
+    step:'generate',
+    styleIndex:0,
+    brief:{scope:'room',summary:'想改造書房',rooms:[room],requiredDoors:[],needs:[],questions:[]},
+    conditions:{homeModel,rooms:[room]},
+  };
+}
+
+function mockProviders(t, {modelReplies = [], quotaReplies = [], redis = 'shared'} = {}) {
+  const env = {
+    VERCEL_ENV:'production',
+    OPENAI_API_KEY:'offline-fixture-key',
+    OPENAI_BASE_URL:'https://model.example.test/v1',
+    UPSTASH_REDIS_REST_URL:redis === 'missing' ? undefined : quotaURL,
+    UPSTASH_REDIS_REST_TOKEN:redis === 'shared' ? 'offline-fixture-token' : undefined,
+  };
+  const before = Object.fromEntries(Object.keys(env).map(key => [key,process.env[key]]));
+  const setEnvs = values => {
+    for (const [key,value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+  setEnvs(env);
+  t.after(() => setEnvs(before));
+
+  const calls = [];
+  t.mock.method(globalThis,'fetch', async (request, init) => {
+    const url = String(request.url ?? request);
+    if (url === quotaURL) {
+      const key = JSON.parse(init.body)[3];
+      calls.push({provider:'quota',key});
+      return Response.json({result:quotaReplies.shift() ?? 1});
+    }
+    assert.equal(url,modelURL);
+    const body = JSON.parse(init.body);
+    calls.push({provider:'model',input:JSON.parse(body.input)});
+    assert.ok(modelReplies.length, 'a paid model request must have an expected reply');
+    return Response.json(modelReplies.shift());
+  });
+  return calls;
+}
+
+async function submit(body) {
+  let data;
+  const response = {setHeader() {}, end(value) { data = JSON.parse(value); }};
+  await generateSpace({method:'POST',headers:{host,origin:'https://' + host,'sec-fetch-site':'same-origin'},body},response);
+  return {status:response.statusCode,data};
+}
+
+test('measured plan retries an incomplete answer and returns the exact plan on success', async t => {
+  const body = requestFixture();
+  const original = structuredClone(body);
+  const room = body.conditions.rooms[0];
+  const calls = mockProviders(t,{modelReplies:[incomplete,completed({
+    rooms:[],doors:[],notes:['保留原圖隔間。'],finishes:[{id:room.id,palette:'sage',floor:'style',desk:'side'}],
+  })]});
+
+  const result = await submit(body);
+  assert.equal(result.status,200);
+  assert.deepEqual(result.data.homeModel,original.conditions.homeModel);
+  assert.deepEqual(result.data.rooms.map(room => room.id),[room.id]);
+  assert.equal(result.data.rooms[0].finishes.palette,'sage');
+  assert.deepEqual(result.data.notes,['保留原圖隔間。']);
+  assert.deepEqual(body,original);
+  assert.deepEqual(calls.map(call => call.provider),['quota','model','quota','model']);
+  assert.equal(calls[1].input.confirmedPlan,true);
+  assert.equal(calls[1].input.homeModel,undefined);
+  assert.equal(calls[1].input.validationFeedback,undefined);
+  assert.match(calls[3].input.validationFeedback,/incomplete/);
+});
+
+test('two incomplete replies yield an error without reporting a generated design', async t => {
+  const body = requestFixture();
+  const original = structuredClone(body);
+  const calls = mockProviders(t,{modelReplies:[incomplete,incomplete]});
+
+  assert.deepEqual(await submit(body),{status:502,data:{error:'unavailable'}});
+  assert.deepEqual(body,original);
+  assert.deepEqual(calls.map(call => call.provider),['quota','model','quota','model']);
+});
+
+test('generation never calls the model when production has no shared quota configuration', async t => {
+  const body = requestFixture();
+  for (const redis of ['missing','partial']) {
+    await t.test(redis, async subtest => {
+      const calls = mockProviders(subtest,{redis});
+      assert.deepEqual(await submit(body),{status:503,data:{error:'unavailable'}});
+      assert.deepEqual(calls,[]);
+    });
+  }
+});
+
+test('production reserves a separate quota entry before retrying, and stops when it is full', async t => {
+  const calls = mockProviders(t,{modelReplies:[incomplete],quotaReplies:[1,0]});
+  assert.deepEqual(await submit(requestFixture()),{status:429,data:{error:'busy'}});
+  assert.deepEqual(calls.map(call => call.provider),['quota','model','quota']);
+  assert.equal(calls[0].key,calls[2].key);
+});
