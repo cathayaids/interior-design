@@ -3652,7 +3652,6 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
   .edit-stage .edit-topbar {padding:6px 8px;min-height:0;row-gap:4px}
   .edit-stage .edit-topbar .check-light {margin-left:auto}
   .edit-stage-3d .edit-3d {overflow:visible;margin-bottom:64px}
-  .edit-stage-3d .edit-3d canvas {border-radius:inherit}
   .edit-stage-3d .edit-3d .model-controls {top:calc(100% + 4px);right:8px;left:8px;bottom:auto;max-width:none;justify-content:flex-end;flex-wrap:nowrap}
   .edit-stage-3d .edit-3d:has(>.edit-3d-hint:not([hidden])) {margin-bottom:104px}
   .edit-stage-3d .edit-3d>.edit-3d-hint {top:calc(100% + 64px);left:8px;right:8px;max-width:none;padding:6px 10px;box-shadow:none;background:var(--paper)}
@@ -3680,4 +3679,50 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
   .focused-result .account-menu-btn {width:40px;padding:0;justify-content:center;gap:0}
   .focused-result .account-menu-bars {display:none}
   .focused-result .focus-edit-space {padding-inline:6px 8px;gap:3px}
+}
+/* #88 (product owner, 2026-12-01): on phones the top row is the home mark, the room and style, and the account;
+   修改空間 and the view tabs are the second row in every view (also while walking, so they never move); the photo
+   chip and 存下來 share the third row. The bottom keeps the size and the quote on one left edge, the main button
+   at the right. */
+.result-saved {white-space:nowrap}
+@media(max-width:720px) {
+  .focused-result .focus-room-heading {position:static;grid-column:1;grid-row:1;max-width:100%}
+  .focused-result[data-view="orbit"] .focus-room-heading {max-width:100%}
+  .focused-result .focus-view-controls {position:absolute;top:calc(var(--scene-control) + 6px);left:0;grid-column:auto;grid-row:auto}
+  .focused-result:is([data-view="orbit"],[data-view="plan"]) .focus-header-action .secondary {top:calc(2 * var(--scene-control) + 12px)}
+  .focused-result .focus-scene-stage[data-mode="plan"],
+  .focused-result[data-view="plan"]:has(>.photo-summary) .focus-scene-stage[data-mode="plan"] {margin-block-start:calc(2 * var(--scene-control) + 8px)}
+  .focused-result .style-confirm,.focused-result:has(>.photo-summary) .style-confirm {top:calc(var(--scene-top) + 3 * var(--scene-control) + 24px)}
+  .focused-result .focus-walk-plan {top:calc(var(--scene-top) + 2 * var(--scene-control) + 12px)}
+  .focused-result[data-view="walk"] .focus-walk-exit {grid-column:2;grid-row:1}
+}
+/* The zoom row now has its own strip under the 3D view, which leaves the edit panel a shorter scroll strip: its 跳到
+   row stops being sticky there (it would sit on what it jumps to), and the first-time hint makes way as soon as a
+   piece is picked (its tools then take that place). */
+@media(max-width:720px) {
+  .focus-room-edit .section-jump {position:static}
+  .focus-room-edit .edit-stage:has(.float-tools) .edit-3d>.edit-3d-hint {display:none}
+  .focus-room-edit .edit-stage-3d:has(.float-tools) .edit-3d {margin-bottom:64px}
+  /* The room and style menus open over the second header row. */
+  .focused-result .focus-scene-header :is(.focus-rooms,.focus-style)>div {z-index:7}
+}
+@media(max-width:720px) {
+  /* The third row (photo chip and 存下來 / 已存到我的空間) steps aside while the photo card or the quote sheet is open. */
+  .focused-result:has(>.photo-summary[open]) .focus-header-action .secondary,
+  .focused-result:has(.focus-result-info[open]) .focus-header-action .secondary {visibility:hidden}
+}
+@media (max-width:360px), (max-width:720px) and (max-height:700px) {
+  .focus-room-edit .edit-stage-3d .edit-3d,
+  .focus-room-edit .edit-stage .edit-3d:has(>.edit-3d-hint:not([hidden])) {height:max(130px,calc(50dvh - 150px))}
+}
+/* The save dialog's rows keep their height from the first press: in WebKit the first tap re-laid the grid, so the
+   press began on 用 LINE 繼續 and ended on 用 Google 繼續. */
+.result-save-dialog[open] {grid-auto-rows:max-content;align-content:start}
+/* A long room and style name (or a second room's 切換空間) shrinks the first column; the account stays on screen. */
+@media(max-width:720px) {
+  .focused-result .focus-scene-header {grid-template-columns:minmax(0,1fr) auto}
+  .focused-result .focus-room-heading,.focused-result[data-view="orbit"] .focus-room-heading {width:auto;min-width:0;max-width:100%}
+  .focused-result .focus-room-heading .focus-style {flex:0 1 auto;min-width:0}
+  .focused-result .focus-room-heading .focus-style>summary {min-width:0;max-width:100%}
+  .focused-result .focus-room-heading .focus-rooms {flex:none}
 }

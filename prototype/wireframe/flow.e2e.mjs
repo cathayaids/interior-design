@@ -137,6 +137,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   // The photo reading on the 3D page is a chip that opens into a card (#88); its window choice and 你的照片 are inside.
   const photoCard = async () => {
     const chip = main.locator('.focused-result > .photo-summary');
+    // An open quote sheet hides the chip (they would cross on a phone); close it first.
+    const quote = main.locator('.focus-result-info');
+    if (await quote.count() && await quote.evaluate(node => node.open)) await quote.locator(':scope > summary').click();
     if (!(await chip.evaluate(node => node.open))) await chip.locator(':scope > summary').click();
   };
   const drawPlan = async () => {
@@ -487,7 +490,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await rawStore(page, {put:{...shownHome, id:'demo-other-home', name:'同一台裝置的另一個家', gen:'other'}});
     await button('存下來').click();
     await main.getByRole('dialog', {name:'存下來'}).getByRole('button', {name:'用 LINE 繼續', exact:true}).click();
-    await main.getByRole('button', {name:'已存下來', exact:true}).waitFor();
+    await main.getByRole('link', {name:/^已存到我的空間/}).waitFor();
     assert.equal(await main.getByRole('dialog').count(), 0);
     for (const id of [shownId, 'demo-other-home']) assert.equal((await stored(page, id)).claimed, true, id + ' is claimed by the sign-in');
     // Eight days later the other home is still there, read back from another page.
@@ -2038,9 +2041,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('group', {name:'編輯畫面'}).getByRole('button', {name:'3D', exact:true}).click();
     await page.waitForFunction(() => window.roomEditor3D?.locate('chair'), null, {timeout:30000});
     const tools = main.locator('.float-tools');
-    const canvas = await main.locator('.edit-3d canvas').boundingBox();
     const tap = async (x, y) => mobile ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
-    const empty = () => tap(canvas.x + 8, canvas.y + 8);   // background corner: no piece there
+    // Measured at each tap: scrolling a toast into view can move the 3D view on a phone.
+    const empty = async () => { const canvas = await main.locator('.edit-3d canvas').boundingBox(); await tap(canvas.x + 8, canvas.y + 8); };   // background corner: no piece there
     const chair = async () => {
       const at = await page.evaluate(() => window.roomEditor3D.locate('chair'));
       await tap(at.x, at.y);
@@ -2318,6 +2321,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(savedRoom.photos.at(-1).analysis.review.windowType, 'rejected');
     assert.doesNotMatch(await main.locator('.photo-summary > span').innerText(), /落地窗/);
     assert.ok(await liveChoice.evaluate(el => el === document.activeElement));
+    // The photo card and the quote are separate menus now (#88): opening one closed the other.
+    await resultInfo.locator(':scope > summary').click();
     await button('看報價明細').click();
     await curtain.waitFor({state:'detached'});
     await button('‹ 回 3D').click();
@@ -3354,6 +3359,25 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await panel.waitFor({state:'detached'});
     const chip = main.locator('.focused-result > .photo-summary');
     await chip.waitFor();
+    // Saving says where the work went, in place, and leads there; 我的空間 lists it and opens the same work again.
+    const home = projectOf(page);
+    await button('存下來').click();
+    await page.waitForFunction(() => document.querySelector('.result-save-dialog[open], a.result-saved'));
+    if (await page.locator('.result-save-dialog[open]').count()) {
+      await main.getByRole('dialog', {name:'存下來'}).getByRole('button', {name:'用 LINE 繼續', exact:true}).click();
+    }
+    const savedLink = main.getByRole('link', {name:/^已存到我的空間/});
+    await savedLink.waitFor();
+    assert.equal(await main.getByRole('dialog').count(), 0);
+    assert.equal(new URL(await savedLink.evaluate(node => node.href)).hash, '#homes');
+    await savedLink.click();
+    await page.waitForFunction(() => location.hash.startsWith('#homes'));
+    await main.locator('.recent-homes a[href*="project=' + home + '"]').first().click();
+    await page.waitForFunction(id => new URLSearchParams(location.hash.split('?')[1]).get('project') === id, home);
+    assert.equal(projectOf(page), home, '從「我的空間」重開同一個作品');
+    await page.goto(base + '#result?project=' + home);
+    await title(/^書房・/, 12000);
+    await chip.waitFor();
     // Every visible control of the page, as cut by the panels that scroll it; any two that cross, and any cut off
     // at the screen edge, are named. The main button must be on screen and the top element at its centre.
     const layout = () => page.evaluate(() => {
@@ -3474,6 +3498,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         const target = main.getByRole('button', {name, exact:true}).or(main.getByRole('link', {name, exact:true})).first();
         assert.ok(await target.evaluate(node => { const r = node.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
           return r.bottom <= innerHeight && r.top >= 0 && Boolean(top && node.contains(top)); }), size + ' 施工圖底部「' + name + '」按得到');
+      }
+    }
+    // Two rooms and a long name: the first row shrinks the name, the account and 切換空間 stay on screen and work.
+    await page.setViewportSize({width:viewport.width, height:viewport.height});
+    await say('想設計辦公室和儲藏室，白色與木頭');
+    await page.waitForFunction(() => /^#(result|layout-preview|space)\?/.test(location.hash), null, {timeout:15000});
+    assert.equal(await route(), 'result', '兩個空間也直接到 3D');
+    for (const [width, height] of sizes) {
+      const size = width + '×' + height + '（兩個空間）';
+      await page.setViewportSize({width, height});
+      for (const view of ['環繞', '平面']) {
+        await viewMode(view).click();
+        const got = await clear(view, size);
+        assert.ok(got.main?.seen, size + ' ' + view + '：看得到也按得到「解鎖完整設計」');
+        for (const control of [main.getByRole('button', {name:/帳號/}).first(), main.locator('.focus-rooms > summary')]) {
+          assert.ok(await control.evaluate(node => { const r = node.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return r.left >= 0 && r.right <= innerWidth && Boolean(top && node.contains(top)); }), size + ' ' + view + '：' + (await control.getAttribute('aria-label') ?? '切換空間') + ' 在畫面內可按');
+        }
       }
     }
     await page.setViewportSize({width:viewport.width, height:viewport.height});
