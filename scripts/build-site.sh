@@ -19,5 +19,16 @@ mkdir -p dist/capture
 cp prototype/wireframe/room-capture.html dist/capture/index.html
 cp prototype/wireframe/room-capture.js dist/capture/
 cp -R prototype/wireframe/imagery dist/imagery
+# AD-004: a shared API on another server. Set it for this build only (API_BASE=https://api.example sh scripts/build-site.sh);
+# it goes into dist/index.html, never into the repo. Unset: the page calls this site's own /api.
+if [ -n "${API_BASE:-}" ]; then
+  node -e '
+    const fs = require("fs");
+    const url = new URL(process.env.API_BASE);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("API_BASE must be an http(s) origin");
+    const file = "dist/index.html";
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("<head>", "<head>\n<meta name=\"api-base\" content=\"" + url.origin + "\">"));
+  '
+fi
 cp -R docs/proposal/product-design/. dist/style-studio/
 echo "built dist/: $(find dist -type f | wc -l) files"
