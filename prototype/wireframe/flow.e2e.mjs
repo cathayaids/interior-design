@@ -4324,16 +4324,38 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByLabel('主臥寬（公尺）').fill('3.8');
     await main.getByLabel('主臥寬（公尺）').press('Tab');
     // C1 four ways in: nothing yet, a plan, a photo, the walk-through (phone) or its QR (computer). The walk-through is
-    // not built yet and never counts as done; typed sizes stay below as 補尺寸. 什麼都沒有 fills this room's estimates.
+    // not built yet and never counts as done; typed sizes stay below as 補尺寸. 什麼都沒有 opens C2 (推薦尺寸).
     const walk = mobile ? '手機巡拍' : '掃碼用手機巡拍';
     assert.deepEqual(await main.getByRole('group', {name:'空間資料'}).locator('strong').allTextContents(), ['什麼都沒有', '平面圖', '照片', walk]);
     await main.locator('.flow-rooms').getByRole('button', {name:/^書房/}).click();
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:new RegExp(walk)}).click();
     await main.getByText(/巡拍還在準備中/).waitFor();
     assert.equal(await main.getByLabel('書房長（公尺）').inputValue(), '', '巡拍入口不改任何尺寸');
+    // C2: the text home has several rooms, so 整戶三房 is recommended; it only fills this home's own rooms and keeps
+    // what was measured (主臥 typed). Back returns to C unchanged.
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
-    await main.getByText('書房先用暫估尺寸，之後可以改。').waitFor();
-    assert.equal(await main.getByLabel('書房的尺寸').locator('small').first().innerText(), '暫估');
+    await at('#size-guess?');
+    const guesses = main.getByRole('group', {name:'推薦尺寸'});
+    assert.deepEqual(await guesses.getByRole('button').evaluateAll(list => list.map(b => b.querySelector('strong').firstChild.textContent)),
+      ['小客廳', '一般客廳', '大客廳', '套房', '整戶三房', '常見書房']);
+    assert.match(await guesses.getByRole('button', {pressed:true}).locator('strong').innerText(), /^整戶三房\s*推薦$/);
+    assert.match(await main.locator('.flow-guess-preview').innerText(), /主臥\s*量過的尺寸保留：4\.5 × 3\.8 公尺/);
+    assert.equal(await main.locator('.flow-guess-preview li').count(), 6, '只補本案自己的 6 間，不換成樣板');
+    await link('‹ 回空間資料').click();
+    await at('#gather?');
+    assert.equal(await main.getByLabel('書房長（公尺）').inputValue(), '', '返回不改尺寸');
+    await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
+    await at('#size-guess?');
+    await page.goBack();
+    await at('#gather?');
+    await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
+    await guesses.getByRole('button', {name:/^常見書房/}).click();
+    assert.match(await main.locator('.flow-rooms').innerText(), /出處：書房常見尺寸/);
+    await button('用這個尺寸').click();
+    await at('#gather?');
+    await main.getByText(/^常見書房的暫估尺寸已放進書房，之後可以改。$/).waitFor();
+    assert.deepEqual((await main.getByLabel('書房的尺寸').locator('small').allTextContents()).slice(0, 2), ['暫估（常見書房）', '暫估（常見書房）']);
+    assert.deepEqual([await main.getByLabel('書房長（公尺）').inputValue(), await main.getByLabel('書房寬（公尺）').inputValue()], ['3.6', '3.2']);
     await button('確認，畫出平面配置').click();
     await main.getByText('還有尺寸待補：填上，或按「不知道，先用暫估尺寸」。').waitFor();
     await button('不知道，先用暫估尺寸').click();
@@ -4398,7 +4420,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByLabel('客廳寬（公尺）').fill('3.2');
     await main.getByLabel('客廳寬（公尺）').press('Tab');
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
-    assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['暫估', '你給的']);
+    await at('#size-guess?');
+    // One room of the style-first entry: 一般客廳 is recommended; the typed width is kept.
+    assert.match(await main.getByRole('group', {name:'推薦尺寸'}).getByRole('button', {pressed:true}).innerText(), /^一般客廳/);
+    assert.match(await main.locator('.flow-guess-preview').innerText(), /寬保留量過的 3\.2 公尺/);
+    await button('用這個尺寸').click();
+    await at('#gather?');
+    assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['暫估（一般客廳）', '你給的']);
+    assert.equal(await main.getByLabel('客廳長（公尺）').inputValue(), '5.6');
     await uploadPlanForScope();
     assert.ok(page.url().includes('#gather?'), '讀完先留在空間資料');
     assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['平面圖讀的', '你給的']);
@@ -4495,6 +4524,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual((await main.getByRole('group', {name:'書房的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['你給的', '你給的']);
     await main.locator('.flow-rooms').getByRole('button', {name:/^主臥/}).click();
     assert.deepEqual((await main.getByRole('group', {name:'主臥的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['待補', '待補']);
+    // C2 on one sentence room: 小客廳 is taken as an estimate, and the quote range says the sizes are estimates.
+    await begin('想設計客廳');
+    await main.locator('[aria-label="要設計的空間"]').waitFor();
+    await link('略過，直接挑風格').click();
+    await at('#styles?');
+    await button('照這些畫一版').click();
+    await at('#first-draft?');
+    await button('用我家的尺寸畫').click();
+    await at('#gather?');
+    await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
+    await at('#size-guess?');
+    await main.getByRole('group', {name:'推薦尺寸'}).getByRole('button', {name:/^小客廳/}).click();
+    assert.match(await main.locator('.flow-guess-preview').innerText(), /暫估 4\.5 × 3\.8 公尺/);
+    await button('用這個尺寸').click();
+    await at('#gather?');
+    assert.deepEqual([await main.getByLabel('客廳長（公尺）').inputValue(), await main.getByLabel('客廳寬（公尺）').inputValue()], ['4.5', '3.8']);
+    await button('確認，畫出平面配置').click();
+    await at('#result?');
+    const guessAsk = sent.filter(body => body.phase === 'confirmed').at(-1);
+    assert.deepEqual([guessAsk.conditions.rooms[0].w, guessAsk.conditions.rooms[0].d], [undefined, undefined], '推薦尺寸是暫估，不當成實測送出');
+    await button('報價與重點').click();
+    await main.locator('.result-quote-sheet[open]').getByText(/尺寸是暫估的・實際以現場丈量為準/).waitFor();
+    await page.keyboard.press('Escape');
     } finally {
       // Back to the classic flow for the steps after this one, whatever happened here.
       await page.unrouteAll({behavior:'ignoreErrors'});
