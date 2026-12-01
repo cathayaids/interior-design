@@ -1666,8 +1666,10 @@ function fengFindings() {
         ...(finding.suggestions.length && finding.severity !== '沒問題' ? {advice:describeEdit(finding.suggestions[0], room),
           adopt:() => runCommand(finding.suggestions[0], {space}).message} : {}),
       }));
-    const orientation = orientationFindings(draft.facing, draft.moveInYear, {approx:draft.facingApprox}).map(finding =>
-      finding.id === 'door' ? {...finding, id:'facing', name:'大門方位', where:'本案大門', orientationForm:true} : finding);
+    const orientation = orientationFindings(draft.facing, draft.moveInYear, {approx:draft.facingApprox}).map(finding => ({
+      ...finding, where:space.name + '・本案共用大門',
+      ...(finding.id === 'door' ? {id:'facing', name:'大門方位', orientationForm:true} : {}),
+    }));
     return [...layout, ...orientation];
   }
   const pins = {stove:[80, 22], hall:[25, 12]};
