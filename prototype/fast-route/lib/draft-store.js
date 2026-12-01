@@ -581,6 +581,46 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         return unpackMedia(queued.get(id));
       }
     },
+    /** The saved sweep follows the room when a project is copied or restored. */
+    async readRoomCapture({projectId, gen, roomId}) {
+      try {
+        return await backend.tx('readonly', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!project || project.gen !== gen || isExpired(project, now())) return null;
+          const capture = project.draft?.spaces?.find(room => room.id === roomId)?.capture;
+          return capture ? {...capture, projectId, roomId} : null;
+        });
+      } catch { return null; }
+    },
+    /** Save a capture and its original together, comparing revisions on the current project generation. */
+    async commitRoomCapture({projectId, gen, roomId}, {snapshot, previousRevision, attachment}) {
+      if (!gen || !roomId || snapshot.projectId !== projectId || snapshot.roomId !== roomId || snapshot.revision !== previousRevision + 1) return 'conflict';
+      const {projectId: capturedProject, roomId: capturedRoom, ...capture} = snapshot;
+      const at = now();
+      await chain;
+      try {
+        const result = await withPhotoFallback(attachment ? [attachment] : [], ([media]) => backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', capturedProject);
+          if (!project || project.gen !== gen || isExpired(project, at)) return 'conflict';
+          const rooms = project.draft?.spaces ?? [];
+          const room = rooms.find(item => item.id === capturedRoom);
+          if (!room || (room.capture?.revision ?? 0) !== previousRevision) return 'conflict';
+          let photos = room.photos;
+          if (media) {
+            if (!validMediaId(media.id) || !allowedMime(media.mime, 'photo') || !hasMediaBytes(media)
+              || !capture.frames.some(frame => frame.shotId === media.shotId) || await tx.get('media', media.id)) return 'conflict';
+            await tx.put('media', media);
+            photos = [...(photos ?? []), {mediaId:media.id, name:media.name, captureShotId:media.shotId}];
+          }
+          const updated = {...room, capture, photos};
+          const draft = {...project.draft, editedAt:at, spaces:rooms.map(item => item === room ? updated : item)};
+          await tx.put('projects', {...project, draft, activeAt:Math.max(project.activeAt ?? 0, at), rev:project.rev + 1});
+          return true;
+        }));
+        if (result === true) onChange();
+        return result;
+      } catch { return false; }
+    },
     /** Read all eligible originals and the project's aliases from one consistent snapshot; keep this tab's edits. */
     async backupMedia(draft, scope = {}) {
       const scoped = typeof scope.projectId === 'string' && scope.projectId;

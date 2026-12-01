@@ -82,6 +82,36 @@ async function seed(w) {   // revision R of project demo-1, read by every tab of
 }
 const pendingKeys = (local) => local.keys().filter((key) => key.startsWith(PENDING_PREFIX));
 
+test('room capture stores the frame atomically and a stale tab cannot append to it', async () => {
+  const w = world();
+  const first = tab(w, 'capture-first', {now:() => 1000});
+  const second = tab(w, 'capture-second', {now:() => 1000});
+  const room = {id:'study', name:'書房', photos:[]};
+  first.edit('house-a', livingRoom({spaces:[room, {id:'bed', name:'臥室'}]}));
+  await first.store.idle();
+  const {gen} = await first.store.read('house-a');
+  const scope = {projectId:'house-a', gen, roomId:'study'};
+  const snapshot = {projectId:'house-a', roomId:'study', version:1, revision:1, phase:'capturing', frames:[]};
+  assert.equal(await first.store.commitRoomCapture(scope, {snapshot, previousRevision:0}), true);
+  const blob = new Blob(['sweep photo'], {type:'image/jpeg'});
+  const attachment = {id:'capture-photo', shotId:'shot-a', name:'study.jpg', blob, mime:blob.type, size:blob.size, at:2};
+  const update = {...snapshot, revision:2, frames:[{shotId:attachment.shotId}]};
+  w.backend.mediaQuotaFor = new Set([attachment.id]);
+  assert.equal(await first.store.commitRoomCapture(scope, {snapshot:update, previousRevision:1, attachment}), false);
+  assert.deepEqual(await first.store.readRoomCapture(scope), snapshot);
+  assert.equal(await first.store.readProjectMedia(attachment.id, scope), undefined);
+  w.backend.mediaQuotaFor.clear();
+  assert.equal(await first.store.commitRoomCapture(scope, {snapshot:update, previousRevision:1, attachment}), true);
+  assert.equal(await second.store.commitRoomCapture(scope, {snapshot:update, previousRevision:1, attachment}), 'conflict');
+  assert.equal(await second.store.commitRoomCapture({...scope, gen:'other'}, {snapshot:{...update, revision:3}, previousRevision:2}), 'conflict');
+  const {draft} = await second.store.read(scope.projectId);
+  assert.deepEqual(draft.spaces.map(space => space.name), ['書房','臥室']);
+  assert.deepEqual(draft.spaces[0].photos, [{mediaId:attachment.id, name:attachment.name, captureShotId:attachment.shotId}]);
+  assert.equal(await second.store.readRoomCapture({...scope, roomId:'bed'}), null);
+  assert.deepEqual(await second.store.readRoomCapture(scope), update);
+  assert.equal(await (await second.store.readProjectMedia(attachment.id, scope)).blob.text(), 'sweep photo');
+});
+
 /* ---------- 1. two writers of the same project ---------- */
 for (const order of ['A first', 'B first']) {
   test(`two writers from the same version keep both designs (${order})`, async () => {
