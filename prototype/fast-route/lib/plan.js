@@ -83,7 +83,7 @@ export function photoFromAnalysis(raw) {
   const confidentPieces = largeFurniture.filter(item => item.confidence === 'high');
   const officeSuggestion = !roomTypes.includes(raw.room)
     && confidentPieces.some(item => /辦公桌|工作桌/.test(item.label))
-    && confidentPieces.some(item => /辦公椅|電腦螢幕|顯示器/.test(item.label));
+    && confidentPieces.some(item => /辦公椅|電腦|顯示器/.test(item.label));
   const confidence = Object.fromEntries(photoFields.map(field =>
     [field, confidenceLevels.includes(raw.confidence?.[field]) ? raw.confidence[field] : null]));
   if (officeSuggestion) confidence.room = 'medium';

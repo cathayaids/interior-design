@@ -2216,7 +2216,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.equal(request.media, 'image/jpeg');
       assert.ok(request.data.length > 1000);
       await answered;
-      await route.fulfill({json:{photo:{room:'客廳', confidence:{room:'high',windowType:'high'},floorMaterial:'木地板', observations:['圖中可見一面落地窗'], windowType:'落地窗'}}});
+      await route.fulfill({json:{photo:{room:'客廳', confidence:{room:'high',windowType:'high',floorMaterial:'high'},
+        floorMaterial:'灰色地毯', observations:['圖中可見一面落地窗'], windowType:'落地窗'}}});
     }, {times:1});
     await upload.setInputFiles(photo);
     // While the photo is read, the main button waits in place and cannot be sent.
@@ -2275,6 +2276,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('看報價明細').click();
     const curtain = main.getByRole('dialog', {name:'報價明細'}).getByText('窗簾', {exact:true});
     await curtain.waitFor();
+    await main.getByRole('dialog', {name:'報價明細'}).getByText('保留既有地毯', {exact:true}).waitFor();
     await snap('p0-single-quote');
     await button('‹ 回 3D').click();
     const liveChoice = main.getByLabel('空間窗型（即時預覽）');
@@ -2344,10 +2346,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     };
     await openRoomPage('space');
     await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{
-      room:'客廳', windowType:'半窗', confidence:{windowType:'medium'}, observations:['窗台高於地面'],
+      room:'客廳', windowType:'半窗', confidence:{windowType:'medium',floorMaterial:'medium'},
+      floorMaterial:'木地板', observations:['窗台高於地面'],
     }}}), {times:1});
     await main.getByLabel('再加一張照片').setInputFiles(photo);
     await button('照片 2').waitFor();
+    await button('採用木地板').click();
     await openRoomPage('result');
     await button('你的照片').click();
     await button('採用半窗').click();
@@ -2355,6 +2359,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await openRoomPage('space');
     await button('照片 1').click();
     await openRoomPage('result');
+    assert.match(await main.locator('.photo-summary > span').innerText(), /地板材質（照片 2）/);
     await button('你的照片').click();
     await button('採用落地窗').click();
     assert.equal(await liveChoice.inputValue(), '落地窗');

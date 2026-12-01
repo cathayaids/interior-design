@@ -1157,14 +1157,17 @@ function focusedRoomCosts(space, size = focusedRoomGeometry(space), look = roomL
   if (space.room === null) return [];
   const {layout, window} = roomLayout(size);
   const hasCurtains = !layout.noCurtain && !window.none && !window.passage;
+  const conditions = {space:space.kind, ping:floorAreaPing(size), age:houseAge(),
+    hasSideboard:Boolean(layout.sideboard), hasCurtains};
   if (space.kind === '客廳' && layout.sideboard && hasCurtains) {
-    return roomCostItems(0, draft.changes, {...roomView(space), roomSizes:new Map([[0,size]]), source:null});
+    const items = roomCostItems(0, draft.changes, {...roomView(space), roomSizes:new Map([[0,size]]), source:null});
+    if (!look.existingFloor) return items;
+    const floor = designEstimate(conditions, look).items.find(item => item.key === 'floor');
+    return items.map(item => item.key === 'floor' ? {...item, basis:floor.basis, values:[floor.low, floor.high]} : item);
   }
   const adjustments = space.kind === '客廳' ? roomCostAdjustments(0, draft.changes, roomView(space)) : new Map();
   if (space.kind !== '客廳') editAdjustments(space.kind, roomEdits(space),
     (key, values) => adjustments.set(key, addPrices(adjustments.get(key) ?? [0,0], values)), floorAreaPing(size));
-  const conditions = {space:space.kind, ping:floorAreaPing(size), age:houseAge(),
-    hasSideboard:Boolean(layout.sideboard), hasCurtains};
   return withExtraRows(designEstimate(conditions, {...look, rug:layout.rug && look.rug, ...rugPricing(size)}).items
     .filter(item => item.key !== 'cabinet' || space.kind !== '書房' || !layout.noCabinet)
     .map(({key,name,basis,low,high}) => ({key,name,basis,
@@ -4741,28 +4744,25 @@ function applySpaceFile(state, file, result, {preferReference = false, syncSelec
       .map(field => [field, 'suggested']));
     const analysis = {...photo, version:1, source:'photo', review};
     const applied = selected.photoApplied ??= {};
-    const previousAutomatic = field => Boolean(applied[field] && selected.photos
-      ?.find(shot => shot.mediaId === applied[field])?.analysis?.review?.[field] === 'suggested');
+    const previousReview = field => applied[field] && selected.photos
+      ?.find(shot => shot.mediaId === applied[field])?.analysis?.review?.[field];
     const canReplaceRoom = !selected.roomChosenByOwner && !selected.fromBrief &&
-      (!selected.name || selected.assumed || preferReference || previousAutomatic('room'));
+      (!selected.name || selected.assumed || preferReference || previousReview('room') === 'suggested');
     if (canReplaceRoom && photo.room && photo.confidence.room === 'high') {
       rename(photo.room);
       applied.room = mediaId;
     }
-    const replaceWindow = previousAutomatic('windowType');
-    if (!selected.windowChosenByOwner && (!selected.window || replaceWindow)) {
-      if (photo.windowType && photo.confidence.windowType === 'high') {
-        selected.window = photo.windowType;
-        applied.windowType = mediaId;
-      } else if (replaceWindow) {
-        selected.window = undefined;
-        delete applied.windowType;
-      }
+    if (!selected.windowChosenByOwner && (!selected.window || previousReview('windowType') === 'suggested')
+      && photo.windowType && photo.confidence.windowType === 'high') {
+      selected.window = photo.windowType;
+      applied.windowType = mediaId;
     }
     (selected.photos ??= []).push({mediaId, name:file.name, analysis});
     Object.assign(selected, {source:'photo', activePhotoId:mediaId, file:file.name, observations:photo.observations});
     for (const field of Object.keys(photoFinishFields)) {
-      if (photo.confidence[field] === 'high' && photoFinish(field, photo[field])) applied[field] = mediaId;
+      if (previousReview(field) !== 'confirmed' && photo.confidence[field] === 'high' && photoFinish(field, photo[field])) {
+        applied[field] = mediaId;
+      }
     }
     for (const field of confirmedPhoto ?? []) confirmPhotoField(selected, analysis, field, mediaId);
   } else {
@@ -4955,8 +4955,6 @@ function ownSpaceUpload() {
   const planName = selected?.source === 'plan' && (preview.wholePlan?.name ?? selected.file);
   const given = active ? '已讀取照片：' + selected.name + (selected.window ? '・' + selected.window : '')
     : planName ? '已讀取平面圖：' + planName : '';
-  const suggestions = reference?.media && active && Object.keys(photoFieldLabels).filter(field =>
-    canAdoptPhotoField(active.analysis, field) && selected.photoApplied?.[field] !== active.mediaId);
   return el('section', {class:'own-space-upload', 'aria-labelledby':'own-space-title'},
     el('h2', {id:'own-space-title'}, '把這個風格放進你的空間'),
     el('div', {class:'own-space-options', role:'group', 'aria-label':'你的空間資料'},
@@ -4966,12 +4964,12 @@ function ownSpaceUpload() {
         reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '上傳平面圖'))),
     active && el('div', {class:'own-space-given'}, draftPhotoImage(active, reference?.media?.blob),
       el('div', {}, el('small', {}, given), el('small', {class:'own-space-file'}, active.name))),
-    suggestions?.length > 0 && el('div', {class:'own-space-suggestions', 'aria-label':'確認照片判讀'},
-      suggestions.map(field => button('採用' + active.analysis[field], () => {
-        reference.confirmed.add(field);
-        confirmPhotoField(selected, active.analysis, field, active.mediaId);
-        render(false);
-      }, null, 'button secondary'))),
+    reference?.media && photoAdoptionChoices(selected, active, field => {
+      if (reader.feedback.dataset.uploadState === 'reading') return;
+      reference.confirmed.add(field);
+      confirmPhotoField(selected, active.analysis, field, active.mediaId);
+      render(false);
+    }),
     !active && given && el('small', {class:'own-space-given'}, given),
     reader.feedback,
     el('small', {id:'space-image-privacy', class:'muted'}, '沒有也沒關係，先用範例空間。選檔後會送至 AI 讀圖服務。'));
@@ -5645,6 +5643,7 @@ function openSpaceEditor(onApplied) {
       onApplied();
     };
     const row = (label, ...value) => el('div', {class:'space-row'}, el('div', {}, el('strong', {}, label)), el('div', {class:'space-value'}, value));
+    const shot = selected.source === 'photo' && selected.photos?.find(photo => photo.mediaId === selected.activePhotoId);
     // The panel says what is wrong in its own words (note), so the browser's bubble is off.
     dialog.replaceChildren(el('form', {class:'space-edit-form', novalidate:'', onsubmit:commit},
       el('header', {class:'space-edit-head'}, el('h2', {id:'space-edit-title'}, '修改空間'),
@@ -5659,7 +5658,15 @@ function openSpaceEditor(onApplied) {
           el('label', {class:'space-source'}, reader.input('換照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '換照片')),
           el('label', {class:'space-source'}, reader.input('換平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '換平面圖'), el('small', {}, '一間或整戶'))),
         el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
-        reader.feedback, note),
+        reader.feedback,
+        !reading() && photoAdoptionChoices(selected, shot, field => {
+          if (reading()) return;
+          writeFields();
+          confirmPhotoField(selected, shot.analysis, field, shot.mediaId);
+          build();
+          dialog.querySelector('.space-edit-body h3')?.focus();
+        }),
+        note),
       el('footer', {class:'space-edit-actions'},
         el('button', {type:'button', class:'button secondary', onclick:() => dialog.close()}, '取消'), apply)));
   };
@@ -5789,6 +5796,12 @@ function focusedSpacePage() {
     sources,
     el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
     reader.feedback,
+    selected.source === 'photo' && !reading() && photoAdoptionChoices(selected, active, field => {
+      if (reading()) return;
+      confirmPhotoField(selected, active.analysis, field, active.mediaId);
+      useSelectedSpace();
+      render(false);
+    }),
     form,
   ], el('div', {class:'space-actions'},
     button(phone ? '先用常見尺寸' : '不知道，先用常見尺寸', () => {
@@ -5944,6 +5957,20 @@ function canAdoptPhotoField(analysis, field) {
   return Boolean(analysis[field] && (field === 'room' || field === 'windowType' || photoFinish(field, analysis[field])));
 }
 
+function photoAdoptionChoices(space, shot, onAdopt) {
+  if (!shot?.mediaId || !shot.analysis) return null;
+  const {analysis, mediaId} = shot;
+  const fields = Object.keys(photoFieldLabels).filter(field =>
+    canAdoptPhotoField(analysis, field) && space.photoApplied?.[field] !== mediaId);
+  if (!fields.length) return null;
+  return el('div', {class:'own-space-suggestions', role:'group', 'aria-label':'確認照片判讀'}, fields.map(field => {
+    const value = analysis[field];
+    const repeated = fields.some(other => other !== field && analysis[other] === value);
+    return button('採用' + value + (repeated ? '（' + photoFieldLabels[field] + '）' : ''),
+      () => onAdopt(field), null, 'button secondary');
+  }));
+}
+
 function confirmPhotoField(space, analysis, field, mediaId) {
   const value = analysis[field];
   if (field === 'room') {
@@ -5964,9 +5991,13 @@ function photoSummary(space, onWindowChange) {
   if (!shot?.analysis) return null;
   const applied = space.photoApplied ?? {};
   const finishes = photoFinishLook(space, roomEdits(space));
-  const fromShot = field => Boolean(shot.mediaId && applied[field] === shot.mediaId);
-  const used = [fromShot('room') && space.kind, fromShot('windowType') && space.window,
-    finishes.floor && photoFinishFields.floorMaterial, finishes.wall && photoFinishFields.wallMaterial].filter(Boolean);
+  const used = [['room',space.kind], ['windowType',space.window],
+    ['floorMaterial',finishes.floor && photoFinishFields.floorMaterial],
+    ['wallMaterial',finishes.wall && photoFinishFields.wallMaterial]].flatMap(([field,label]) => {
+    if (!label || !applied[field]) return [];
+    const index = shots.findIndex(photo => photo.mediaId === applied[field]);
+    return index < 0 ? [] : [shots[index] === shot ? label : label + '（照片 ' + (index + 1) + '）'];
+  });
   const dimensions = [['w','長'],['d','寬'],['h','高']];
   const sizes = Object.entries(SIZE_SOURCES).map(([source,label]) => {
     const fields = dimensions.filter(([field]) => sizeSource(space, field) === source);

@@ -60,16 +60,18 @@ test('room photos only suggest visible facts and never yield measured dimensions
   assert.equal(photoFromAnalysis({room:'空間',observations:[]}).confidence.room, null);
 });
 
-test('only supported active-photo finishes enter the model and explicit edits take precedence', () => {
+test('photo finishes use the adopted photo rather than the thumbnail being viewed, and explicit edits take precedence', () => {
   const office = {mediaId:'office', analysis:{floorMaterial:'灰色地毯', wallMaterial:'玻璃隔間、磚牆',
     confidence:{floorMaterial:'high',wallMaterial:'high'}}};
   const bedroom = {mediaId:'bedroom', analysis:{floorMaterial:'深色木地板', wallMaterial:'白色漆面牆',
     confidence:{floorMaterial:'medium',wallMaterial:'high'}, review:{floorMaterial:'confirmed'}}};
-  const space = {source:'photo', activePhotoId:'office', photos:[office,bedroom]};
+  const space = {source:'photo', activePhotoId:'office', photos:[office,bedroom],
+    photoApplied:{floorMaterial:'office', wallMaterial:'office'}};
   assert.deepEqual(photoFinishLook(space), {floor:'#817e7a', floorTex:undefined, floorType:'carpet', proposalFloor:true, existingFloor:true});
   assert.deepEqual(photoFinishLook(space, {materials:{floor:'light'}}), {});
   assert.deepEqual(photoFinishLook({...space, source:'plan'}), {});
-  const alternate = {...space, activePhotoId:'bedroom'};
+  assert.deepEqual(photoFinishLook({...space, activePhotoId:'bedroom'}), photoFinishLook(space));
+  const alternate = {...space, photoApplied:{floorMaterial:'bedroom', wallMaterial:'bedroom'}};
   assert.equal(photoFinishLook(alternate).floor, '#7a5a40');
   assert.equal(photoFinishLook(alternate).wall, '#f3ece0');
   bedroom.analysis.review.floorMaterial = 'rejected';
