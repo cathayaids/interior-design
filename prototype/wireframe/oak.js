@@ -5852,9 +5852,10 @@ function composingPage() {
       ...(finishes.floor || finishes.wall ? {materials:{...(finishes.floor ? {floor:shot?.analysis?.floorMaterial} : {}), ...(finishes.wall ? {wall:shot?.analysis?.wallMaterial} : {})}} : {}),
       ...(shot?.analysis ? {observations:[...(shot.analysis.largeFurniture ?? []).map(piece => piece.label), ...(shot.analysis.observations ?? [])].slice(0, 12)} : {})};
   });
-  const conditions = {...designConditions(state, base), ...(phase === 'confirmed' && state.homeModel?.source?.kind === 'plan' ? {homeModel:state.homeModel} : {})};
-  // The style-first entry has no sentence: its brief says what was chosen, in words the service can read.
-  const brief = state.brief ?? {scope:base.length > 1 ? 'home' : 'room',
+  const measuredPlan = phase === 'confirmed' && state.homeModel?.source?.kind === 'plan';
+  const conditions = {...designConditions(state, base), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
+  // A measured plan scopes the brief to the selected rooms. The style-first entry may have no original brief.
+  const brief = (!measuredPlan && state.brief) || {scope:base.length > 1 ? 'home' : 'room',
     summary:'先選了' + designStylesOf(state).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '風格，要設計' + base.map(room => room.name).join('、'),
     rooms:base.map(({id, name, kind}) => ({id, name, kind})), needs:[], questions:[]};
   const styles = designStylesOf(state);
@@ -6280,6 +6281,9 @@ function wholeLayoutPage() {
   const confirmedArea = !proposed && home.scale.method !== 'estimated';
   const hasHallway = rooms.some(room => room.type === '走道');
   const designRooms = rooms.filter(room => room.type !== '走道' && byId.has(room.id));
+  const partial = Boolean(draft.generated) && home.source.kind === 'plan' && rooms.some(room => room.type !== '走道' && !byId.has(room.id));
+  const areaLabel = value => Math.round(value / 3.3058 * 10) / 10 + ' 坪（' + Math.round(value * 10) / 10 + ' ㎡）';
+  const designArea = partial ? designRooms.reduce((sum, room) => sum + signedArea(room.polygon), 0) : area;
   const holder = wholeView === '3d' && el('div', {class:'whole-home-3d', role:'group', 'aria-label':'整戶 3D'},
     el('p', {role:'status', class:'muted'}, '正在打開整戶 3D…'));
   const backToPlan = message => {
@@ -6303,12 +6307,13 @@ function wholeLayoutPage() {
   const visual = el('div', {class:'focused-layout-drawing focus-flow-visual whole-layout-visual'}, holder || drawn,
     !holder && el('p', {class:'home-plan-legend'}, '深色線是牆，棕色線是通道，藍色線是窗。'));
   return focusedFlow('focused-layout-review whole-layout-review', 1, visual, [
-    el('h1', {}, '整戶的平面配置'),
-    el('strong', {}, generatedHome() ? '依你的需求與' + looks[draft.generated?.styleIndex ?? draft.style] + '生成・尺寸是暫估的，可以改'
+    el('h1', {}, partial ? '所選空間的平面配置' : '整戶的平面配置'),
+    el('strong', {}, generatedHome() ? '依你的需求與' + designStylesOf(draft).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '生成・尺寸是暫估的，可以改'
       : proposed ? '依你的需求繪製・位置待確認' : '依上傳圖面繪製・請核對位置'),
     generatedHome() && draft.generated?.notes?.length > 0 && el('ul', {class:'flow-notes', 'aria-label':'這版格局的安排'},
       draft.generated.notes.map(text => el('li', {}, text))),
-    el('p', {}, designRooms.length + ' 間空間' + (confirmedArea ? '，' + (hasHallway ? '含已讀到的走道' : '已讀到的總面積') + '約 ' + Math.round(area / 3.3058 * 10) / 10 + ' 坪（' + Math.round(area * 10) / 10 + ' ㎡）。' : '。')),
+    el('p', {}, partial ? '本次設計 ' + designRooms.length + ' 間' + (confirmedArea ? '，所選面積約 ' + areaLabel(designArea) : '') + '。其他空間供定位。'
+      : designRooms.length + ' 間空間' + (confirmedArea ? '，' + (hasHallway ? '含已讀到的走道' : '已讀到的總面積') + '約 ' + areaLabel(area) + '。' : '。')),
     el('div', {class:'segmented whole-view-toggle', role:'group', 'aria-label':'整戶檢視'},
       [['plan', '平面'], ['3d', '整戶 3D']].map(([key, label]) => button(label, () => { wholeView = key; render(false); }, wholeView === key, 'seg-btn'))),
     el('small', {class:'whole-view-note', role:'status'}),

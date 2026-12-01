@@ -92,6 +92,8 @@ test('the latest correction can remove furniture without removing it in a differ
   assert.deepEqual(resultFor('小孩房要上下舖，客廳多做收納', ['小孩房的上下舖先不要', '拿掉客廳收納牆']),
     [[false,false],[true,false],[false,false]]);
   assert.deepEqual(resultFor('不要上下舖', ['還是放上下鋪']), [[true,false],[true,false],[false,true]]);
+  assert.deepEqual(resultFor('小孩房不要那種需要爬梯子的上下舖，書房不需要一整面頂天立地的收納牆'),
+    [[true,false],[false,false],[false,false]]);
 });
 
 test('a measured plan stays intact with only a subset receiving finishes', () => {

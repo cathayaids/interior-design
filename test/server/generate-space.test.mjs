@@ -66,6 +66,8 @@ async function submit(body) {
 
 test('measured plan retries an incomplete answer and returns the exact plan on success', async t => {
   const body = requestFixture();
+  body.brief.scope = 'home';
+  body.brief.rooms.push({id:'old-master',name:'舊需求的主臥',kind:'臥室'});
   const original = structuredClone(body);
   const room = body.conditions.rooms[0];
   const calls = mockProviders(t,{modelReplies:[incomplete,completed({
@@ -82,6 +84,8 @@ test('measured plan retries an incomplete answer and returns the exact plan on s
   assert.deepEqual(calls.map(call => call.provider),['quota','model','quota','model']);
   assert.equal(calls[1].input.confirmedPlan,true);
   assert.equal(calls[1].input.homeModel,undefined);
+  assert.equal(calls[1].input.brief,undefined, '原始文字房間名單不會跟著已測平面圖送入模型');
+  assert.deepEqual(calls[1].input.rooms.map(item => item.id),[room.id]);
   assert.equal(calls[1].input.validationFeedback,undefined);
   assert.match(calls[3].input.validationFeedback,/incomplete/);
 });

@@ -238,10 +238,10 @@ export function suggestedLinks(proposal, input, reduce = false) {
 }
 
 function furniturePreference(requests, item, room, rooms) {
-  const removal = /(?:不想要|不需要|不要|不用|不放|不做|取消|移除|拿掉|別放)(?=[^，。；]{0,6}$)/;
+  const removal = /不想要|不需要|不要|不用|不放|不做|取消|移除|拿掉|別放/;
   const afterItem = /^\s*(?:先)?(?:不要|不用|移除|拿掉)/;
   for (const request of requests.toReversed()) {
-    for (const clause of request.split(/[，。；,;\n]|但是|但|改成|換成|、(?=要|想要|希望|[^、]{0,6}(?:不要|不用|不放|不做))/).reverse()) {
+    for (const clause of request.split(/[，。；,;\n]|但是|但|改成|換成|另外|再加上|也想要|同時要|、(?=要|想要|希望|[^、，。；]*(?:不要|不用|不放|不做))/).reverse()) {
       const match = item.exec(clause);
       if (!match) continue;
       if (!clause.includes(room.name) && rooms.some(other => clause.includes(other.name))) continue;

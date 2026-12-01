@@ -4405,6 +4405,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const single = sent.filter(body => body.phase === 'confirmed').at(-1);
     assert.ok(generativeInput(single), '單房請求符合實際 API 規則');
     assert.equal(single.conditions.rooms.length, 1, '只設計所選的一間');
+    assert.deepEqual(single.brief.rooms.map(room => room.id), single.conditions.rooms.map(room => room.id));
     assert.equal(single.conditions.homeModel.source.kind, 'plan');
     assert.equal(single.conditions.homeModel.openings.length, original.homeModel.openings.length, '仍讀到原圖門窗');
     assert.deepEqual((await stored(page, projectOf(page))).draft.homeModel, single.conditions.homeModel);
@@ -4425,10 +4426,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('不知道，先用暫估尺寸').click();
     // Two rooms of a read plan: C7′ with the plan's own geometry.
     await at('#layout-preview?');
+    await title('所選空間的平面配置');
+    await main.getByText(/^本次設計 2 間，所選面積約/).waitFor();
     const styleFirst = sent.filter(body => body.phase === 'confirmed').at(-1);
     assert.equal(styleFirst.styles.length, 1);
     assert.ok(generativeInput(styleFirst), '多房請求符合實際 API 規則');
     assert.deepEqual(styleFirst.conditions.rooms.map(room => room.name), [roomNames[0], roomNames[1]]);
+    assert.deepEqual(styleFirst.brief.rooms.map(room => room.id), styleFirst.conditions.rooms.map(room => room.id));
     assert.equal(styleFirst.conditions.homeModel?.source?.kind, 'plan', '整戶原圖的幾何照送');
     } finally {
       // Back to the classic flow for the steps after this one, whatever happened here.
