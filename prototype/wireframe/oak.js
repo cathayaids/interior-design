@@ -5871,7 +5871,7 @@ function composingPage() {
   const measuredPlan = phase === 'confirmed' && state.homeModel?.source?.kind === 'plan';
   const conditions = {...designConditions(state, base, measuredPlan), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
   const sizeHints = phase === 'confirmed' && !measuredPlan ? state.spaces.filter(space => space.name).flatMap(space => {
-    const axes = Object.fromEntries(['w', 'd'].filter(field => sizeGuessApplies(space, field))
+    const axes = Object.fromEntries(['w', 'd'].filter(field => sizeGuessApplies(space, field) || photoEstimateApplies(space, field))
       .map(field => [field, Number(space[field])]));
     return Object.keys(axes).length ? [{id:space.id, ...axes}] : [];
   }) : [];
@@ -5930,7 +5930,7 @@ function composingPage() {
         ? designFailure(job, () => { designJobs.delete(state); render(false); }, link(phase === 'draft' ? '回去改風格' : '回去改條件', phase === 'draft' ? 'styles' : 'gather', 'button secondary'))
         : progressList(lines, 1, true),
       el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'), conditionList(state, base, measuredPlan),
-        sizeHints.length > 0 && el('p', {class:'muted'}, '依推薦的暫估尺寸排圖，必要時會為動線調整。')),
+        sizeHints.length > 0 && el('p', {class:'muted'}, '依暫估尺寸排圖，必要時會為動線調整。')),
     ],
     el('small', {class:'muted'}, job.status === 'error' ? '問題的答案、風格和照片都還在。' : '模型在雲端運算，好了會自動打開。'));
 }
@@ -6232,6 +6232,12 @@ const measuredAxis = (space, field) => Boolean(space[field]) && !['usual', 'esti
 function sizeGuessApplies(space, field) {
   return Boolean(space.sizeGuess) && sizeSource(space, field) === 'estimate'
     && space.sizeGuessDimensions?.[field] === space[field];
+}
+
+function photoEstimateApplies(space, field) {
+  if (space.source !== 'photo' || sizeSource(space, field) !== 'estimate') return false;
+  const estimate = space.photoSizeEstimate?.[field === 'w' ? 'lengthM' : 'widthM'];
+  return Number.isFinite(estimate) && estimate === Number(space[field]);
 }
 
 function sizeSourceLabel(space, field) {
