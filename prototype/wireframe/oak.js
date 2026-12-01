@@ -6737,7 +6737,7 @@ const resultQuoteKey = (space, item) => (migrateQuoteKeys(), quoteKey(space, ite
 const selectedQuoteItems = (space, items) =>
   items.filter(item => !draft.excludedQuoteKeys.has(resultQuoteKey(space, item)));
 
-function resultQuote(space, size, look, onQuoteChange) {
+function resultQuote(space, size, look, onQuoteChange, assessment) {
   let items;
   const excluded = draft.excludedQuoteKeys;
   const quoteKey = item => resultQuoteKey(space, item);
@@ -6773,8 +6773,8 @@ function resultQuote(space, size, look, onQuoteChange) {
       const rows = items.filter(match);
       const subtotal = sumAmounts(included(rows));
       return el('div', {}, el('strong', {}, name),
-        el('output', {'aria-label':name + '小計'}, rows.length ? subtotal.toLocaleString('zh-TW') + ' 元' : '[ ]'),
-        el('small', {}, rows.length ? (amount ? Math.round(subtotal / amount * 100) : 0) + '%' : '[ ]'));
+        el('output', {'aria-label':name + '小計'}, rows.length ? subtotal.toLocaleString('zh-TW') + ' 元' : (assessment ? '待確認' : '[ ]')),
+        el('small', {}, rows.length ? (amount ? Math.round(subtotal / amount * 100) : 0) + '%' : (assessment ? '' : '[ ]')));
     }));
   };
   const columns = ['項目','數量','單價（元）','小計（元）'];
@@ -6796,7 +6796,7 @@ function resultQuote(space, size, look, onQuoteChange) {
                 saveProjects();
               }}), item.name), item.basis && el('small', {}, item.basis)),
             rowValues(item).slice(1).map(value => el('td', {}, value))))))
-        : el('p', {}, name === '設計' ? '設計費 [ ]' : '工項待補'));
+        : el('p', {}, name === '設計' ? (assessment ? '設計費待確認。' : '設計費 [ ]') : '工項待補'));
     });
     updateTotals();
   };
@@ -6820,14 +6820,31 @@ function resultQuote(space, size, look, onQuoteChange) {
     el('a', {href:url,download:'初步報價單.csv'}).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const sheet = el('dialog', {class:'result-quote-sheet','aria-labelledby':'result-quote-title'},
-    button('‹ 回 3D', () => sheet.close(), null, 'button secondary'),
-    el('h2', {id:'result-quote-title'}, '報價明細'), el('p', {}, description),
+  const title = el('h2', {id:'result-quote-title'}, assessment ? '報價與重點' : '報價明細');
+  const close = button(assessment ? '收起' : '‹ 回 3D', () => sheet.close(), null, 'button secondary');
+  const quoteHeading = assessment && el('h3', {id:'result-report-quote', tabindex:'-1'}, '報價明細');
+  if (assessment) close.setAttribute('autofocus', '');
+  const quote = items.length ? [el('p', {}, description),
     el('div', {class:'result-sheet-actions',role:'group','aria-label':'屋況'}, choices),
     el('div', {class:'result-quote-total'}, el('span', {}, '初步報價・示範資料'), total, range, breakdown),
-    el('p', {}, '勾掉不要的項目，合計會馬上更新'), sections,
+    el('p', {}, '勾掉不要的項目，合計會馬上更新'), ...sections,
     el('div', {class:'result-sheet-actions'}, button('下載報價單', download, null, 'button primary'),
-      el('span', {}, '換材質看價差、整戶一起算・訂閱')));
+      !assessment && el('span', {}, '換材質看價差、整戶一起算・訂閱'))]
+    : [el('p', {}, '這個空間的工項與報價待補。')];
+  const sheet = el('dialog', {class:'result-quote-sheet' + (assessment ? ' result-report-sheet' : ''),
+    'aria-labelledby':'result-quote-title'},
+    assessment ? [
+      el('header', {class:'result-report-header'}, title,
+        el('a', {class:'text-link', href:'#result-report-quote', onclick:event => {
+          event.preventDefault();
+          quoteHeading.scrollIntoView({block:'start'});
+          quoteHeading.focus({preventScroll:true});
+        }}, '看報價明細'), close),
+      el('section', {'aria-labelledby':'result-report-assessment'},
+        el('h3', {id:'result-report-assessment'}, '空間評估重點'), assessment),
+      el('section', {'aria-labelledby':'result-report-quote'},
+        quoteHeading, ...quote),
+    ] : [close, title, ...quote]);
   return sheet;
 }
 
@@ -7059,13 +7076,19 @@ function photoSummary(space, onWindowChange) {
 
 const savingResults = new WeakSet();
 
-async function persistResultSave(project) {
+async function persistResultSave(project, {deviceOnly = false} = {}) {
   const state = project.draft;
-  state.signedIn = true;
-  saveProjects();
-  // Claiming the account can succeed while this project's draft and photo transaction is still blocked.
-  const claimed = await claimHomes();
-  if (!claimed || draftStore.isOpen(project.lastOp) || projects.get(project.id) !== project) return false;
+  if (deviceOnly) {
+    await draftStore.idle();
+    await draftStore.retry();
+    await draftStore.replay();
+  } else {
+    state.signedIn = true;
+    saveProjects();
+    // The account claim can complete while this project's draft and photos are still blocked.
+    if (!(await claimHomes())) return false;
+  }
+  if (draftStore.isOpen(project.lastOp) || projects.get(project.id) !== project) return false;
 
   const wasSaved = state.resultSaved;
   state.resultSaved = true;
@@ -7088,6 +7111,8 @@ function focusedResultPage() {
   let previewDesign;
   let previewPainted = false;
   const mode = draft.sceneMode;
+  const combinedReport = new URLSearchParams(location.search).get('flow') !== 'classic' &&
+    Boolean(generativeFlow() || draft.generated || generatedHome());
   let map;
   let onPose;
   if (mode === 'walk') {
@@ -7283,16 +7308,23 @@ function focusedResultPage() {
   }, {passive:false});
 
   const resultRange = items => price(sumCosts(selectedQuoteItems(space, items)).map(value => Number(value.toFixed(1))));
-  const costs = focusedRoomCosts(space, size, look);
+  const costs = walking || combinedReport ? [] : focusedRoomCosts(space, size, look);
   const canEstimate = costs.length > 0;
   const total = canEstimate && el('strong', {}, resultRange(costs));
   const detailTotal = canEstimate && el('strong', {}, total.textContent);
   const quoteHost = el('div', {class:'result-quote-host'});
   const openQuote = () => {
-    const sheet = resultQuote(space, size, look, syncCosts);
+    const assessment = combinedReport && assessmentSummary();
+    const sheet = resultQuote(space, size, look, syncCosts, assessment);
+    if (combinedReport) sheet.addEventListener('close', () => {
+      if (reportButton.isConnected) reportButton.focus({preventScroll:true});
+    });
     quoteHost.replaceChildren(sheet);
     sheet.showModal();
   };
+  const reportButton = combinedReport && !walking && el('button', {
+    type:'button', class:'button secondary focus-report-button', 'aria-haspopup':'dialog', onclick:openQuote,
+  }, '報價與重點', IC.arrow());
   const deskQuoteHint = el('small', {}, '新增書桌未計入示意報價。');
   const hasDesk = geometry => Boolean(roomLayout(geometry).layout.fixtures?.some(piece => piece.t === 'desk'));
   deskQuoteHint.hidden = !space.aiProposal?.desk || space.aiProposal.desk === 'none' || !hasDesk(size);
@@ -7326,7 +7358,8 @@ function focusedResultPage() {
       total.textContent = detailTotal.textContent = resultRange(updated);
     }
   };
-  const aiPanel = mode === 'orbit' && designInput(space) && el('section', {class:'focus-ai-proposal','aria-label':'AI 設計提案'});
+  const aiPanel = !combinedReport && mode === 'orbit' && designInput(space)
+    && el('section', {class:'focus-ai-proposal','aria-label':'AI 設計提案'});
   const aiStatus = el('p', {role:'status',tabindex:'-1'});
   const aiChoices = el('div', {class:'actions'});
   const aiReview = el('aside',{class:'focus-ai-review',hidden:'','aria-label':'AI 提案預覽'},
@@ -7417,7 +7450,7 @@ function focusedResultPage() {
     syncProposal();
     designSessions.get(space)?.done.then(() => { if (stage.isConnected) syncProposal(); });
   }
-  const detail = el('details', {class:'focus-result-info'},
+  const detail = !combinedReport && !walking && el('details', {class:'focus-result-info'},
     el('summary', {}, el('span', {}, el('small', {}, canEstimate ? (designSessions.has(space) ? 'AI 提案・初步報價' : '免費・初步報價') : '設計資訊'),
       total),
       el('i', {'aria-hidden':'true'}, IC.arrow())),
@@ -7438,10 +7471,10 @@ function focusedResultPage() {
     const groups = assessmentGroups();
     return [el('small', {class:'assessment-headline'}, assessmentHeadline(groups)), assessmentSummary('assess', groups)];
   };
-  const [assessHeadline, assessBody] = assessmentParts();
+  const [assessHeadline, assessBody] = !walking && !combinedReport ? assessmentParts() : [];
   // Only a person's own open / close is kept: the toggle that the initial `open` fires is not a choice.
   const assessInitiallyOpen = assessOpenChoice ?? !phone();
-  const assessment = !walking && el('details', {class:'focus-assessment', open:assessInitiallyOpen ? '' : null,
+  const assessment = assessHeadline && el('details', {class:'focus-assessment', open:assessInitiallyOpen ? '' : null,
     'data-auto':assessInitiallyOpen ? '' : null,
     ontoggle:event => {
       const box = event.currentTarget;
@@ -7511,7 +7544,8 @@ function focusedResultPage() {
     !savingResults.has(project) && !draftStore.isOpen(project.lastOp);
   const saveButton = button('存下來', () => {
     if (savingResults.has(project)) return;
-    if ([...projects.values()].some(project => project.draft.signedIn)) saveDesign();
+    const alreadySignedIn = combinedReport ? project.claimed : [...projects.values()].some(project => project.draft.signedIn);
+    if (alreadySignedIn) saveDesign();
     else login.showModal();
   }, null, 'button secondary');
   let save = isSaved() ? savedLink : saveButton;
@@ -7532,7 +7566,7 @@ function focusedResultPage() {
     loginNote.hidden = false;
     loginNote.removeAttribute('role');
     loginNote.textContent = '正在存到「我的空間」…';
-    const stored = await persistResultSave(project).finally(() => savingResults.delete(project));
+    const stored = await persistResultSave(project, {deviceOnly:combinedReport}).finally(() => savingResults.delete(project));
     refreshResultSaveControl?.();
     if (!stored) {
       saveStatus.textContent = loginNote.textContent = '現在存不進這台裝置，還沒有存到「我的空間」。請再按一次。';
@@ -7548,13 +7582,17 @@ function focusedResultPage() {
   const loginNote = el('p', {class:'result-save-note', hidden:''});
   const login = el('dialog', {class:'result-save-dialog','aria-labelledby':'result-save-title'},
     el('h2', {id:'result-save-title'}, '存下來'),
-    el('p', {}, '登入後，這個設計會放在「我的空間」，生成好也能用 LINE 通知你'),
-    el('small', {}, '示意登入'),
+    combinedReport
+      ? el('p', {}, '設計會放在這台裝置的「我的空間」' + (project.claimed
+        ? '。' : '，最後一次使用後保留 ' + KEEP_MS / 86400000 + ' 天。'))
+      : [el('p', {}, '登入後，這個設計會放在「我的空間」，生成好也能用 LINE 通知你'), el('small', {}, '示意登入')],
     loginNote,
-    button('用 LINE 繼續', saveDesign, null, 'button primary'),
-    button('用 Google 繼續', saveDesign, null, 'button secondary'),
-    button('之後再說', () => login.close(), null, 'button secondary'));
+    combinedReport
+      ? button(project.claimed ? '再存一次' : '只存這台裝置', saveDesign, null, 'button primary')
+      : [button('用 LINE 繼續', saveDesign, null, 'button primary'), button('用 Google 繼續', saveDesign, null, 'button secondary')],
+    button(combinedReport ? '取消' : '之後再說', () => login.close(), null, 'button secondary'));
   const resultView = el('section', {class:'focused-result','data-light':draft.daylight,'data-view':mode,
+    'data-combined-report':combinedReport ? '' : null,
     onpointerdown:event => {
       if (event.target.closest('dialog')) return;
       const waitForBackdropClick = isAssessmentBackdrop(event.target);
@@ -7599,7 +7637,7 @@ function focusedResultPage() {
       walking && el('div', {class:'focus-walk-exit'}, el('button', {type:'button','aria-label':'離開',title:'離開走進去',
         onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'))),
       !walking && el('div', {class:'focus-header-action'}, save, action, saveStatus, accountMenu())),
-    !walking && styleConfirm('pendingResultStyle'), aiPanel && aiReview, quoteHost, login,
+    !walking && styleConfirm('pendingResultStyle'), aiPanel && aiReview, !walking && quoteHost, login,
     map && el('figure', {class:'focus-walk-plan'}, el('div', {class:'focus-walk-map'}, map),
       el('small', {}, size.w + ' × ' + size.d + ' 公尺'),
       el('figcaption', {}, '視點 ' + Math.round(Math.min(1.6, size.h - 0.35) * 100) + ' 公分')),
@@ -7607,7 +7645,7 @@ function focusedResultPage() {
     el('footer', {class:'focus-scene-footer'},
       mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size))
         : timeBar,
-      !walking && el('div', {class:'focus-result-actions'}, detail)));
+      !walking && el('div', {class:'focus-result-actions'}, combinedReport ? reportButton : detail)));
   const summary = !walking && photoSummary(space, updateWindow);
   if (summary) {
     // Inside the scene, after the header, so it closes like the other result menus (outside press, Esc).

@@ -3967,6 +3967,43 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
   .focused-result[data-view="orbit"]:has(>.focus-assessment[open]) .focus-walk-help {bottom:calc(var(--scene-bottom) + 2 * var(--scene-control) + 24px)}
 }
 
+/* D2/D4/D5: the 3D stays full width. One corner button opens a scrollable report over the scene. */
+.focused-result[data-combined-report] .focus-report-button {
+  display:inline-flex;gap:8px;min-height:var(--scene-control);border-radius:calc(var(--scene-control) / 2);
+  background:var(--scene-glass);box-shadow:var(--scene-shadow);white-space:nowrap;
+}
+.focused-result .result-report-sheet {
+  --report-edge:20px;--report-gutter:20px;
+  position:fixed;inset:auto auto max(var(--report-edge),env(safe-area-inset-bottom)) max(var(--report-edge),env(safe-area-inset-left));
+  width:min(680px,calc(100% - 2 * var(--report-edge)));max-width:none;
+  max-height:calc(100dvh - 2 * var(--report-edge) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  margin:0;padding:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block-start:80px;
+}
+.result-report-sheet[open] {grid-auto-rows:max-content;align-content:start}
+.result-report-header {
+  position:sticky;z-index:1;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px var(--report-gutter);background:var(--card);border-bottom:1px solid var(--linen);
+}
+.result-report-header>h2 {font-size:20px}
+.result-report-header>.button {flex:none}
+.result-report-header>.text-link {display:inline-flex;align-items:center;min-height:44px;margin-inline-start:auto}
+.result-report-sheet>section {display:grid;gap:10px;min-width:0;margin-inline:var(--report-gutter)}
+.result-report-sheet>section:last-child {margin-block-end:var(--report-gutter)}
+.result-report-sheet>section>h3 {margin:0;font-size:16px;font-weight:600}
+.result-report-sheet .assessment-body {padding:0}
+.result-report-sheet :is(th,td) {overflow-wrap:anywhere}
+@media(max-width:767px) {
+  .focused-result .result-report-sheet {--report-edge:12px;--report-gutter:12px;width:calc(100% - 2 * var(--report-edge))}
+  .result-report-header {gap:8px}
+}
+@media(max-width:720px) {
+  /* With no separate assessment chip, the photo and save share the third header row again. */
+  .focused-result[data-combined-report]>.photo-summary {top:calc(var(--scene-top) + 2 * var(--scene-control) + 12px)}
+  .focused-result[data-combined-report][data-view="plan"]:has(>.photo-summary) .focus-scene-stage[data-mode="plan"] {
+    margin-block-start:calc(2 * var(--scene-control) + 8px);
+  }
+}
+
 /* #95 照片核對: the photo beside its data where there is room (desktop dialog), the photo first where there is not.
    The same rows in the style card, the 修改空間 panel and the 3D page's 「你的照片」. */
 .photo-check {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;align-items:start;width:100%}
