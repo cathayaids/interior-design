@@ -6287,7 +6287,7 @@ const photoFieldLabels = {room:'房型', windowType:'窗型', ...photoFinishFiel
 /** 已讀取照片：<房型>・<窗型>, naming only what the photo has set in the design. */
 function photoReadTitle(space, shot) {
   const adopted = field => Boolean(shot.mediaId && space.photoApplied?.[field] === shot.mediaId);
-  return '已讀取照片' + (adopted('room') ? '：' + space.kind + (adopted('windowType') ? '・' + space.window : '') : '');
+  return '已讀取照片' + (adopted('room') ? '：' + space.kind + (!modeledSpace(space) && adopted('windowType') ? '・' + space.window : '') : '');
 }
 
 /* #95 照片核對: what one photo read, field by field, and what the design actually uses. The style card, the 修改空間
@@ -6315,6 +6315,11 @@ function photoProjection(space, shot, state = draft) {
       : field === 'windowType' ? space.window || '尚未確認'
       : handEdited ? '你改過的材質' : inUse ? shots.find(photo => photo.mediaId === appliedId)?.analysis?.[field] : '風格預設';
     const row = {field, label, value, confidence, effective, source:appliedId ? sourceOf(appliedId) : ''};
+    if (field === 'windowType' && modeledSpace(space, state)) {
+      if (value) rows.seen.push({...row, note:'窗位依整戶圖面，窗台高度需再核對。'});
+      else rows.missing.push({...row, text:'照片看不出窗型，窗位依整戶圖面。'});
+      continue;
+    }
     if (!value) {
       if (field === 'windowType') rows.missing.push({...row, text:'照片看不出窗型' + (space.window ? '；目前用' + space.window : '，平面先標「窗型待確認」'), action:'window'});
       continue;
@@ -6326,19 +6331,22 @@ function photoProjection(space, shot, state = draft) {
     else rows.pending.push({...row, status:analysis.review?.[field] === 'rejected' ? '未採用' : '待確認', adopt:true});
   }
   const pieces = (analysis?.largeFurniture ?? []).filter(piece => piece?.label);
-  const size = spaceSize(space);
-  const usual = ['w', 'd', 'h'].filter(field => sizeSource(space, field) === 'usual');
+  const planSize = importedFloorSize(space, state);
+  const size = {...spaceSize(space), ...planSize};
+  const sourceFor = field => planSize?.[field] ? 'plan' : sizeSource(space, field);
+  const usual = ['w', 'd', 'h'].filter(field => sourceFor(field) === 'usual');
   const metres = value => String(Math.round(Number(value) * 100) / 100);
   const sizeText = metres(size.w) + ' × ' + metres(size.d) + ' × ' + metres(size.h) + ' 公尺';
   const names = fields => fields.map(field => ({w:'長', d:'寬', h:'高'})[field]).join('、');
   // Where each known size came from, in words: 你給的 or 平面圖讀的 (never the photo).
-  const known = ['typed', 'plan'].map(source => [source, ['w', 'd', 'h'].filter(field => sizeSource(space, field) === source)])
+  const known = ['typed', 'plan'].map(source => [source, ['w', 'd', 'h'].filter(field => sourceFor(field) === source)])
     .filter(([, fields]) => fields.length).map(([source, fields]) => names(fields) + '是' + SIZE_SOURCES[source]).join('，');
   if (usual.length) rows.missing.push({field:'size', label:'尺寸', text:(known ? known + '；' : '') + '照片看不出尺寸，' + names(usual)
     + '先用常見值；目前 ' + sizeText, action:'sizes'});
   else rows.used.push({field:'size', label:'尺寸', value:null, effective:sizeText, status:known, source:''});
-  // A plan read today gives each room's length and width only, so these are said, not offered as a fix.
-  rows.missing.push({field:'position', label:'家具與門的位置', text:'一張照片定不出位置；平面與 3D 先依房型示意擺放，現場丈量時再確認'});
+  rows.missing.push({field:'position', label:'家具與門的位置', action:'plan',
+    text:modeledSpace(space, state) ? '門位依整戶圖面；照片裡的家具是配置參考。'
+      : '一張照片定不出位置。可上傳有比例的平面圖，補上隔間與門位。'});
   const enclosure = pieces.find(piece => /玻璃|隔間|淋浴間/.test(piece.label));
   if (enclosure) rows.missing.push({field:'enclosure', label:enclosure.label, text:'照片看得到，但不知道位置與尺寸，不會畫成隔間，也不列入報價'});
   return {rows, pieces, observations:analysis?.observations ?? []};
@@ -6414,7 +6422,7 @@ function photoSummary(space, onWindowChange) {
   if (!shot?.analysis) return null;
   const applied = space.photoApplied ?? {};
   const finishes = photoFinishLook(space, roomEdits(space));
-  const used = [['room',space.kind], ['windowType',space.window],
+  const used = [['room',space.kind], ['windowType',!modeledSpace(space) && space.window],
     ['floorMaterial',finishes.floor && photoFinishFields.floorMaterial],
     ['wallMaterial',finishes.wall && photoFinishFields.wallMaterial]].flatMap(([field,label]) => {
     if (!label || !applied[field]) return [];
@@ -6443,7 +6451,9 @@ function photoSummary(space, onWindowChange) {
           dialog.close();
           render(false);
         },
-        actions:{sizes:leaveFor(() => openSpaceEditor(() => render(false), {focus:'sizes'})), window:el('small', {}, '在「空間窗型」選擇')}}),
+        actions:{sizes:leaveFor(() => openSpaceEditor(() => render(false), {focus:'sizes'})),
+          plan:leaveFor(() => openSpaceEditor(() => render(false)).querySelector('input[aria-label="換平面圖"]')?.click()),
+          window:el('small', {}, '在「空間窗型」選擇')}}),
       button('關閉', () => dialog.close(), null, 'button secondary'));
     screen.append(dialog);
     dialog.addEventListener('close', () => dialog.remove(), {once:true});
