@@ -31,7 +31,7 @@ import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, prefere
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
-import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX, MAX_DRAFT_BACKUP_BYTES,
+import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, remapMediaRefs, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX, MAX_DRAFT_BACKUP_BYTES,
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
@@ -475,6 +475,15 @@ const draftStore = createDraftStore({
     const project = owners.get(op.opId);
     owners.delete(op.opId);
     if (!project) return;
+    if (result.mediaAliases?.length) {
+      const wasSaved = projectText(project) === project.savedText;
+      const updated = remapMediaRefs(project.draft, new Map(result.mediaAliases));
+      if (updated !== project.draft) {
+        Object.assign(project.draft, updated);
+        if (wasSaved) project.savedText = projectText(project);
+        inBackground(() => { if (projects.get(projectId) === project) redrawFromOthers(); });
+      }
+    }
     project.rev = result.rev;
     if (result.projectId !== project.id) continueOnCopy(project, result.projectId);
     announce();
@@ -818,6 +827,8 @@ function draftImportNotice(report) {
       if (importMessage !== report) return;
       report.status = notices[result] ?? notices.unavailable;
       if (result === 'restored' || result === 'present') {
+        await refreshFromStore(false);
+        if (importMessage !== report) return;
         report.missing = report.missing.filter(missing => missing.id !== item.id);
         announce();
       }

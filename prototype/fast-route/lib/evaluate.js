@@ -106,6 +106,15 @@ function planOpening(opening, wall, roomId) {
     centre:along(wall.a, axis, opening.offset), halfWidth};
 }
 
+// Intersect the source's inward centre ray with the target's opening segment.
+function centreRayHit(source, target) {
+  const between = difference(target.centre, source.centre);
+  const denominator = cross(source.inward, target.axis);
+  const distance = cross(between, target.axis) / denominator;
+  const offset = cross(between, source.inward) / denominator;
+  return distance > 0 && Math.abs(offset) < target.halfWidth ? along(target.centre, target.axis, offset) : null;
+}
+
 function planDoorWindow(shape) {
   const walls = new Map(shape.walls.map(wall => [wall.id, wall]));
   const positions = kind => shape.openings.filter(opening => opening.kind === kind)
@@ -124,25 +133,26 @@ function planDoorWindow(shape) {
     return cross(difference(b, a), difference(c, b)) < -1e-6;
   })) return review('這間空間有轉折，請對照圖面確認門窗間是否有牆面遮擋。');
 
+  let oblique = false;
   for (const door of doors) for (const window of windows) {
-    // Compare openings on opposite, approximately parallel walls. Handles either wall drawing direction.
-    if (dot(door.inward, window.inward) > -0.9998) continue;
-    const between = difference(window.centre, door.centre);
-    if (dot(between, door.inward) <= 0 || dot(between, window.inward) >= 0) continue;
-    const projected = dot(between, door.axis);
-    const projectedAxis = dot(window.axis, door.axis);
-    const windowHalfWidth = Math.abs(projectedAxis) * window.halfWidth;
-    // At least one centre falls inside the other opening when viewed straight across the room.
-    if (Math.abs(projected) >= Math.max(door.halfWidth, windowHalfWidth)) continue;
-    const sharedStart = Math.max(-door.halfWidth, projected - windowHalfWidth);
-    const sharedEnd = Math.min(door.halfWidth, projected + windowHalfWidth);
-    const sharedCentre = (sharedStart + sharedEnd) / 2;
-    const [x, z] = toFrame(along(window.centre, window.axis, (sharedCentre - projected) / projectedAxis), shape.frame);
-    const [fromX, fromZ] = toFrame(along(door.centre, door.axis, sharedCentre), shape.frame);
+    // Each ray must approach the other wall from inside. Perpendicular walls have no such centre ray.
+    const opposition = -dot(door.inward, window.inward);
+    if (opposition <= 1e-9) continue;
+    const windowHit = centreRayHit(door, window);
+    const doorHit = windowHit ? null : centreRayHit(window, door);
+    if (!windowHit && !doorHit) continue;
+    // An oblique hit more nearly along the other wall than across it needs on-site review.
+    if (opposition < Math.SQRT1_2) {
+      oblique = true;
+      continue;
+    }
+    const [x, z] = toFrame(windowHit ?? window.centre, shape.frame);
+    const [fromX, fromZ] = toFrame(doorHit ?? door.centre, shape.frame);
     return {severity:'提醒', message:'門窗正對（穿堂）',
-      detail:'圖面上一組門窗位於相對的牆，開口中心相對。可在現場確認視線與氣流，再決定是否用窗簾或屏風緩衝。',
+      detail:'依圖面，從其中一側開口中央往內可直通另一側開口。可在現場確認視線與氣流，再決定是否用窗簾或屏風緩衝。',
       pin:{x, z, from:{x:fromX, z:fromZ}}};
   }
+  if (oblique) return review('圖面上的牆面斜交，請在現場確認門窗間的視線與氣流。');
   return {severity:'沒問題', message:'圖面未見門窗正對', detail:'以目前圖面標示的門窗位置判讀，實際情況請在現場覆核。'};
 }
 

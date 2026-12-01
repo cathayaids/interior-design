@@ -6,7 +6,7 @@ import { aisleWidth, apply, emptyRoomState, setCatalog, validate } from '../lib/
 import { alternatives, clashes, learn, learnFromCommand, preferenceFit, recommendLooks, roomItems, styleFit, tune, uncertainGroups } from '../lib/style-advisor.js';
 import { effectiveMaterials } from '../lib/style-library.js';
 import { evaluate, pinsOf } from '../lib/evaluate.js';
-import { roomGeometry } from '../lib/home-model.js';
+import { checkHome, roomGeometry, usableHomePlan } from '../lib/home-model.js';
 import { planResponseFromAnalysis } from '../lib/plan.js';
 import { houseAAnalysis } from './fixtures/plan/house-a.mjs';
 
@@ -14,6 +14,8 @@ const { cat, reco } = loadCatalog();
 before(() => setCatalog(cat));
 const living = (edits = emptyRoomState()) => ({ w: 5, d: 4.2, h: 2.8, space: '客廳', edits });
 const bedroom = (edits = emptyRoomState()) => ({ w: 4.2, d: 3.8, h: 2.7, space: '臥室', edits });
+const doorWindow = room =>
+  evaluate(roomLayout(room), {shape:room.shape}).find(finding => finding.id === 'door-window');
 
 test('recommended looks: 3–5 cards with fit, a reason and commands; learning moves them toward what was liked', () => {
   const plain = recommendLooks(cat, reco, reco.fresh(), emptyRoomState(), '無印日式', 4);
@@ -91,8 +93,7 @@ test('evaluate: floor plan door and window use traced openings, including revers
   const assessment = roomId => {
     const {homeModel} = planResponseFromAnalysis(analysis);
     assert.ok(homeModel);
-    const room = roomGeometry(homeModel, roomId);
-    return evaluate(roomLayout(room), {shape:room.shape}).find(finding => finding.id === 'door-window');
+    return doorWindow(roomGeometry(homeModel, roomId));
   };
 
   const aligned = assessment('r1');
@@ -109,6 +110,73 @@ test('evaluate: floor plan door and window use traced openings, including revers
   assert.equal(assessment('r1').severity, '待覆核', 'no door is shown in the living room');
 });
 
+test('evaluate: the measured window wall can be skewed by 2° and still face the door', () => {
+  const analysis = structuredClone(houseAAnalysis);
+  Object.assign(analysis.geometry.openings[1], {start:0.25, end:0.575});
+  const {homeModel} = planResponseFromAnalysis(analysis);
+  const angle = 2 * Math.PI / 180;
+  const rise = 4 * Math.tan(angle);
+  // Reproduce the reviewed import: move the first corner of the window wall, keeping its opening centred in x.
+  const tilt = ([x, z]) => [x, z + (Math.abs(x - 0.6) < 0.001 && Math.abs(z - 0.6) < 0.001 ? rise : 0)];
+  for (const room of homeModel.rooms) room.polygon = room.polygon.map(tilt);
+  for (const wall of homeModel.walls) [wall.a, wall.b] = [tilt(wall.a), tilt(wall.b)];
+  const [window, door] = homeModel.openings;
+  window.offset /= Math.cos(angle);
+  window.width /= Math.cos(angle);
+  assert.deepEqual(checkHome(homeModel).errors, []);
+  assert.ok(usableHomePlan(homeModel));
+
+  const aligned = doorWindow(roomGeometry(homeModel, 'r1'));
+  assert.equal(aligned.severity, '提醒');
+  assert.ok(aligned.pin?.from);
+  assert.ok(Math.abs(aligned.pin.x - aligned.pin.from.x) < 1e-9, 'the plan draws the actual door centre ray');
+
+  door.offset = 2.26;
+  window.width = 0.30;
+  const reverseOnly = doorWindow(roomGeometry(homeModel, 'r1'));
+  assert.equal(reverseOnly.severity, '提醒', 'the inward window centre ray reaches the door');
+  assert.ok(Math.abs(reverseOnly.pin.x - reverseOnly.pin.from.x) > 0.08, 'the reverse ray follows the skewed wall');
+
+  door.offset = 3.3;
+  assert.equal(doorWindow(roomGeometry(homeModel, 'r1')).severity, '沒問題', 'skewed but offset openings stay separate');
+});
+
+test('evaluate: perpendicular walls remain separate and the last of 180 modeled openings is checked', () => {
+  const {homeModel} = planResponseFromAnalysis(houseAAnalysis);
+  const [window, door] = homeModel.openings;
+  const sideWall = homeModel.walls.find(wall => wall.id === 'plan-wall-7');
+  homeModel.openings = [window, {...door, wall:sideWall.id, offset:1.5}];
+  assert.equal(doorWindow(roomGeometry(homeModel, 'r1')).severity, '沒問題', 'an ordinary adjacent wall does not face the window');
+
+  const openingSet = (first, from) => Array.from({length:90}, (_, index) => ({
+    ...first, id:first.kind + '-' + index, offset:from + index * 0.021, width:0.02,
+  }));
+  const doors = openingSet(door, 0.02), windows = openingSet(window, 2.01);
+  homeModel.openings = [...doors, ...windows];
+  assert.ok(usableHomePlan(homeModel));
+  assert.equal(doorWindow(roomGeometry(homeModel, 'r1')).severity, '沒問題');
+  windows.at(-1).offset = doors.at(-1).offset;
+  assert.ok(usableHomePlan(homeModel));
+  assert.equal(doorWindow(roomGeometry(homeModel, 'r1')).severity, '提醒', 'finds a pair late in both opening lists');
+});
+
+test('evaluate: a centre ray crossing a sharply oblique wall remains subject to review', () => {
+  const polygon = [[0, 0], [4, 0], [2, 3], [0, 3]];
+  const roomId = 'r1';
+  const walls = [
+    {id:'top', a:polygon[0], b:polygon[1], right:roomId},
+    {id:'side', a:polygon[1], b:polygon[2], right:roomId},
+  ];
+  const openings = [
+    {kind:'door', wall:'top', offset:2.7, width:1},
+    {kind:'window', wall:'side', offset:Math.hypot(0.4, 0.6), width:1},
+  ];
+  const result = doorWindow({...living(), shape:{roomId, polygon, walls, openings}});
+  assert.equal(result.severity, '待覆核');
+  assert.match(result.detail, /牆面斜交/);
+  assert.equal(result.pin, null);
+});
+
 test('evaluate: a re-entrant wall leaves crossing openings to review', () => {
   const {homeModel} = planResponseFromAnalysis(houseAAnalysis);
   const room = roomGeometry(homeModel, 'r1');
@@ -118,7 +186,7 @@ test('evaluate: a re-entrant wall leaves crossing openings to review', () => {
   room.shape.openings.find(opening => opening.kind === 'door').offset = 1.65;
   room.shape.polygon = [start, top, [right, back + 1], [left + 1, back + 1],
     [left + 1, front - 1], [right, front - 1], end, bottom];
-  const result = evaluate(roomLayout(room), {shape:room.shape}).find(finding => finding.id === 'door-window');
+  const result = doorWindow(room);
   assert.equal(result.severity, '待覆核');
   assert.match(result.detail, /牆面遮擋/);
   assert.equal(result.pin, null);

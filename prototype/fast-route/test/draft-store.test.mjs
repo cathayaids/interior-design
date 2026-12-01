@@ -4,7 +4,7 @@
 //   node --test prototype/fast-route/test/draft-store.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDraftStore, readSources, sourcesOfV1, PENDING_PREFIX, V1_KEY, V2_PREFIX, CONFLICT_SUFFIX, KEEP_MS, sourceCopyId, waitingSourceId } from '../lib/draft-store.js';
+import { createDraftStore, readSources, sourcesOfV1, PENDING_PREFIX, V1_KEY, V2_PREFIX, CONFLICT_SUFFIX, KEEP_MS, sourceCopyId, waitingSourceId, importKeyOf, remapMediaRefs } from '../lib/draft-store.js';
 
 const KEY = { projects: 'id', ops: 'opId', imports: 'key', meta: 'key', media:'id' };
 const copy = (value) => (value === undefined ? undefined : structuredClone(value));
@@ -1024,6 +1024,158 @@ test('relinking legacy originals repairs their same references without overwriti
   assert.ok(w.backend.state.media.get(photo).bytes instanceof ArrayBuffer);
   assert.deepEqual(await b.read(id), old);
   assert.deepEqual((await b.backupMedia(draft)).missingMedia, []);
+});
+
+async function seedLegacyBackups(w, sources) {
+  // The old importer stored references and receipts without checking media collisions or storing aliases.
+  await w.backend.tx('readwrite', async tx => {
+    for (const source of sources) {
+      const key = importKeyOf(waitingSourceId(source));
+      const gen = 'import:' + key + '@1';
+      await tx.put('projects', {id:source.id, name:source.name, draft:source.draft, rev:1, gen, origin:{kind:'file'}, claimed:true});
+      await tx.put('imports', {key, projectId:source.id, gen});
+    }
+  });
+}
+
+const sharedLegacySource = id => backupSource(id, livingRoom({
+  wholePlan:sourcePlan('legacy-common-plan', id + '.png'),
+  homeModel:{schema:'homemodel/1', rooms:[{id:'study', polygon:[[0,0],[3,0],[3,3],[0,3]]}]},
+  spaces:[{id:'study', name:id, photos:[sourcePhoto('legacy-common-photo', id + '.jpg')],
+    activePhotoId:'legacy-common-photo', photoApplied:{room:'legacy-common-photo'}}],
+}));
+
+for (const firstMethod of ['file picker', 'v2 backup']) {
+  test(`after upgrade, ${firstMethod} restores only its own old attachment; another project remains missing`, async () => {
+    const w = world();
+    const left = sharedLegacySource('甲案'), right = sharedLegacySource('乙案');
+    await seedLegacyBackups(w, [left, right]);
+    const a = tab(w, 'a').store, b = tab(w, 'b').store;
+    w.backend.rejectBlobs = true;
+    const contents = [
+      {id:'legacy-common-plan', mime:'image/png', data:'AQI='},
+      {id:'legacy-common-photo', mime:'image/jpeg', data:'AQM='},
+    ];
+    const restoredSource = {...left, media:contents};
+    const legacyBefore = await a.importSources([left]);
+    assert.equal(legacyBefore[0].result.missingMedia.length, 2);
+
+    const restoreLeft = () => firstMethod === 'file picker'
+      ? a.repairMedia(left.id, 'legacy-common-plan', original('ignored', 'image/png', [1,2]).blob)
+      : a.importSources([restoredSource]);
+    w.backend.gate = at => { if (at === 'before-commit') throw new DOMException('Storage quota', 'QuotaExceededError'); };
+    const failed = await restoreLeft();
+    if (firstMethod === 'file picker') assert.equal(failed, 'unavailable');
+    else assert.equal(failed[0].failed, true);
+    w.backend.gate = null;
+    assert.deepEqual((await a.read(left.id)).draft, left.draft);
+    assert.equal(w.backend.state.media.size, 0);
+    const restored = await restoreLeft();
+    if (firstMethod === 'file picker') {
+      assert.equal(restored, 'restored');
+      // The existing-import path independently isolates the still shared, still missing photo.
+      assert.deepEqual((await a.importSources([restoredSource]))[0].result, {projectId:left.id, repeated:true});
+    } else {
+      assert.deepEqual(restored[0].result, {projectId:left.id,repeated:true});
+    }
+
+    const stored = await a.read(left.id);
+    assert.equal(stored.id, left.id);
+    assert.equal(stored.gen, w.backend.state.imports.get(importKeyOf(waitingSourceId(left))).gen);
+    assert.equal(stored.rev, firstMethod === 'file picker' ? 3 : 2, 'one revision for each transaction that rewrites a reference');
+    assert.deepEqual(stored.draft.homeModel, left.draft.homeModel);
+    assert.equal(stored.draft.wholePlan.name, left.draft.wholePlan.name);
+    const storedPlan = stored.draft.wholePlan.mediaId, storedPhoto = stored.draft.spaces[0].photos[0].mediaId;
+    assert.notEqual(storedPlan, 'legacy-common-plan');
+    assert.notEqual(storedPhoto, 'legacy-common-photo');
+    assert.equal(stored.draft.spaces[0].activePhotoId, storedPhoto);
+    assert.equal(stored.draft.spaces[0].photoApplied.room, storedPhoto);
+    assert.deepEqual(await readBytes(b, storedPlan), [1,2]);
+    assert.deepEqual(await readBytes(b, storedPhoto), [1,3]);
+    assert.equal(await b.readMedia('legacy-common-plan'), undefined);
+    assert.equal(await b.readMedia('legacy-common-photo'), undefined);
+    assert.deepEqual((await b.read(right.id)).draft, right.draft, 'the second project still links to its own missing originals');
+    assert.equal((await b.importSources([right]))[0].result.missingMedia.length, 2);
+
+    const completeRight = {...right, media:[{...contents[0],data:'BAI='}, {...contents[1],data:'BAM='}]};
+    assert.deepEqual((await b.importSources([completeRight]))[0].result, {projectId:right.id,repeated:true});
+    assert.deepEqual(await readBytes(b, 'legacy-common-plan'), [4,2]);
+    assert.deepEqual(await readBytes(b, 'legacy-common-photo'), [4,3]);
+    assert.deepEqual((await a.importSources([restoredSource]))[0].result, {projectId:left.id,repeated:true});
+    assert.equal(await a.repairMedia(left.id, 'legacy-common-plan', original('ignored','image/png',[8,8]).blob), 'present');
+    assert.deepEqual(await readBytes(b, storedPlan), [1,2]);
+    assert.deepEqual((await b.read(right.id)).draft, right.draft);
+    assert.equal(w.backend.state.projects.size, 2);
+  });
+}
+
+test('an original backup receipt follows later repairs of an already aliased attachment', async () => {
+  const w = world(), a = tab(w, 'a').store;
+  const file = sharedLegacySource('receipt');
+  const raw = file.draft.wholePlan.mediaId, firstAlias = 'already-aliased';
+  const opened = remapMediaRefs(file.draft, new Map([[raw, firstAlias]]));
+  const key = importKeyOf(waitingSourceId(file));
+  await seedLegacyBackups(w, [file, {...sharedLegacySource('legacy-other'), draft:opened}]);
+  await w.backend.tx('readwrite', async tx => {
+    const receipt = await tx.get('imports', key);
+    await tx.put('imports', {...receipt, mediaAliases:[[raw, firstAlias]]});
+    const project = await tx.get('projects', file.id);
+    await tx.put('projects', {...project, draft:opened});
+  });
+
+  const [completed] = await a.importSources([{...file,media:[{id:raw,mime:'image/png',data:'AP8='}]}]);
+  const newRef = (await a.read(file.id)).draft.wholePlan.mediaId;
+  assert.notEqual(newRef, firstAlias);
+  assert.deepEqual(await readBytes(a, newRef), [0,255]);
+  assert.equal(await a.readMedia(firstAlias), undefined);
+  assert.equal(await a.readMedia(raw), undefined);
+  assert.deepEqual(completed.result.missingMedia.map(({name}) => name), ['receipt.jpg']);
+  const [sameFile] = await a.importSources([file]);
+  assert.deepEqual(sameFile.result.missingMedia, completed.result.missingMedia);
+  assert.equal(sameFile.result.projectId, file.id);
+});
+
+test('repair leaves valid shared originals, conflict copies and their revision readable', async () => {
+  const w = world(), a = tab(w, 'a').store;
+  const main = sharedLegacySource('main');
+  const sibling = {...sharedLegacySource('sibling'), draft:main.draft};
+  await seedLegacyBackups(w, [main, sibling]);
+  await w.backend.tx('readwrite', async tx => {
+    const record = await tx.get('projects', sibling.id);
+    await tx.put('projects', {...record, origin:{kind:'conflict',of:main.id}});
+  });
+  const photo = original('legacy-common-photo','image/jpeg',[91]);
+  await a.saveMedia(photo);
+  assert.equal(await a.repairMedia(main.id, photo.id, original('other','image/jpeg',[92]).blob), 'present');
+  assert.equal((await a.read(main.id)).rev, 1);
+  assert.equal((await a.read(sibling.id)).rev, 1);
+  assert.deepEqual((await a.read(sibling.id)).draft, main.draft);
+  assert.deepEqual(await readBytes(a, photo.id), [91]);
+});
+
+test('queued edits from before a repaired alias keep their own original after creating a conflict copy', async () => {
+  const w = world(), a = tab(w, 'a').store, b = tab(w, 'b').store;
+  const left = sharedLegacySource('left');
+  await seedLegacyBackups(w, [left, sharedLegacySource('right')]);
+  const id = 'legacy-common-plan';
+  const older = await b.read(left.id);
+  assert.equal(await a.repairMedia(left.id, id, original('ignored','image/png',[8,4]).blob), 'restored');
+  const repairedPlan = (await a.read(left.id)).draft.wholePlan.mediaId;
+  assert.notEqual(repairedPlan, id);
+  const first = {opId:'stale-1', projectId:left.id, name:left.name, at:2, baseRev:older.rev, draft:{...older.draft,note:'第一筆'}};
+  const second = {...first, opId:'stale-2', parent:first.opId, draft:{...first.draft,note:'第二筆'}};
+  b.submit(first);
+  b.submit(second);
+  await b.idle();
+  const resolution = await b.resultOf(second.opId);
+  assert.ok(resolution);
+  assert.notEqual(resolution.projectId, left.id);
+  assert.equal(remapMediaRefs(older.draft, new Map(resolution.mediaAliases)).wholePlan.mediaId, repairedPlan);
+  const copy = await b.read(resolution.projectId);
+  assert.equal(copy.draft.note, '第二筆');
+  assert.equal(copy.draft.wholePlan.mediaId, repairedPlan);
+  assert.deepEqual(await readBytes(b, repairedPlan), [8,4]);
+  assert.equal(await b.readMedia(id), undefined);
 });
 
 test('files with unreferenced media, duplicate ids, invalid encoding, non-source MIME or oversized data are rejected', async () => {
