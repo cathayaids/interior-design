@@ -7669,10 +7669,10 @@ function focusedResultPage() {
       el('div', {class:'focus-view-controls'},
         !walking && wholePlanCheck() && el('a', {href:href('layout-preview'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 平面配置' : '離開',title:'回到平面配置'},
           ic('<path d="m6 6 12 12M18 6 6 18"/>')),
-        // D2/D3: the room's conditions open on this page; there is no trip back to #space. It stays in every view, so
-        // the view tabs keep their place when switching between them.
-        el('button', {type:'button', class:'focus-edit-space', 'aria-haspopup':'dialog',
-          onclick:() => openSpaceEditor(() => render(false))}, IC.ruler(), el('span', {}, '修改空間')),
+        combinedReport && (draft.generated || generatedHome())
+          ? !walking && el('a', {href:href('gather'),class:'focus-edit-space'}, IC.ruler(), el('span', {}, '更新空間資料'))
+          : el('button', {type:'button', class:'focus-edit-space','aria-haspopup':'dialog',
+            onclick:() => openSpaceEditor(() => render(false))}, IC.ruler(), el('span', {}, '修改空間')),
         el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
           modes.map(([key,label,icon]) => el('button', {
             type:'button','aria-pressed':String(key === mode),onclick:() => switchMode(key),
