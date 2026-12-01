@@ -3,6 +3,7 @@ import * as designProposalLib from './fast-route/lib/design-proposal.js';
 import { finishFilter, roomScene, stages } from './room-scenes.js';
 import { roomDims, roomNavigationPlan, roomReferencePlan, roomReferenceSection, wireframeDrawingSet } from './fast-route/lib/drawings.js';
 import { fitToShape, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
+import { statedSizes } from './fast-route/lib/stated-sizes.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
 import { PLAN_ERRORS, MEDIA } from './fast-route/lib/plan.js';
@@ -5679,7 +5680,20 @@ function plannedRooms(state) {
     const second = rooms.filter(room => /臥/.test(room.name) || room.kind === '臥室')[1];
     if (second) Object.assign(second, {name:use, kind:use === '書房' ? '書房' : '臥室', use});
   }
-  return rooms;
+  // Sizes are only what the owner said for that room and that axis (「書房長四公尺、寬三公尺」); a size the reading
+  // filled in, or a number it cannot tie to one room and axis, is not kept here (C shows it as 待補 / 暫估).
+  const said = statedSizes([state.idea ?? '', ...(state.corrections ?? [])], rooms);
+  return rooms.map(({w, d, h, ...room}) => ({...room, ...said.get(room.id)}));
+}
+/** The brief as sent: its rooms carry no sizes of their own (the service would take them as the owner's); the draft
+ *  phase sends the stated ones, the confirmed phase only the sizes confirmed in C (in conditions.rooms). */
+function briefForRequest(brief, phase, rooms) {
+  const stated = new Map(rooms.map(room => [room.id, room]));
+  return {...brief, rooms:brief.rooms.map(({w, d, h, ...room}) => {
+    if (phase !== 'draft') return room;
+    const said = stated.get(room.id) ?? {};
+    return {...room, ...Object.fromEntries(['w', 'd', 'h'].filter(field => said[field]).map(field => [field, said[field]]))};
+  })};
 }
 /** Every condition the design service is given, in one place: shown on B3 and B5, sent with each generate. */
 function designConditions(state, rooms) {
@@ -5854,7 +5868,7 @@ function composingPage() {
   });
   const conditions = {...designConditions(state, base), ...(phase === 'confirmed' && state.homeModel?.source?.kind === 'plan' ? {homeModel:state.homeModel} : {})};
   // The style-first entry has no sentence: its brief says what was chosen, in words the service can read.
-  const brief = state.brief ?? {scope:base.length > 1 ? 'home' : 'room',
+  const brief = state.brief ? briefForRequest(state.brief, phase, base) : {scope:base.length > 1 ? 'home' : 'room',
     summary:'先選了' + designStylesOf(state).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '風格，要設計' + base.map(room => room.name).join('、'),
     rooms:base.map(({id, name, kind}) => ({id, name, kind})), needs:[], questions:[]};
   const styles = designStylesOf(state);
@@ -6006,7 +6020,17 @@ function firstDraftPage() {
   }}, svg(wholeHomePlan(home, firstDraftRoom))) : el('ul', {class:'flow-draft-rooms'}, draftDesign.rooms.map(room => el('li', {}, el('strong', {}, room.name),
     room.w && room.d ? el('small', {}, '約 ' + room.w + ' × ' + room.d + ' 公尺') : el('small', {}, '尺寸待補'))));
   const holder = home && draftView === '3d' && el('div', {class:'whole-home-3d', role:'group', 'aria-label':'初稿 3D'}, el('p', {role:'status', class:'muted'}, '正在打開初稿 3D…'));
-  const back = message => { homeScene?.dispose?.(); homeScene = undefined; draftView = 'plan'; render(false); if (message) screen.querySelector('.flow-draft-note')?.replaceChildren(message); };
+  // Back to the plan of the same draft with a short note; the keyboard returns to the room tab or view switch it was on.
+  const back = message => {
+    const active = document.activeElement;
+    const hadFocus = active && active !== document.body && screen.contains(active);
+    const room = active?.dataset?.room;
+    homeScene?.dispose?.(); homeScene = undefined; draftView = 'plan'; render(false);
+    if (message) screen.querySelector('.flow-draft-note')?.replaceChildren(message);
+    if (!hadFocus) return;
+    const target = room ? screen.querySelector('.flow-room-tabs [data-room="' + CSS.escape(room) + '"]') : null;
+    (target ?? screen.querySelector('.flow-draft-toggle [aria-pressed="true"]'))?.focus({preventScroll:true});
+  };
   if (holder) import('./fast-route/lib/home3d.js').then(module => {
     if (!holder.isConnected || draftView !== '3d') return;
     holder.replaceChildren();
@@ -6023,12 +6047,19 @@ function firstDraftPage() {
           ...(typeof finishes.kitchenIsland === 'boolean' ? {openKitchen:finishes.kitchenIsland} : {})};
       },
       onContextLost:() => back('初稿 3D 停止了，先看平面。')});
+    // No WebGL on this device: mountHome3D returns nothing instead of throwing.
+    if (!homeScene) back('這個裝置目前無法打開 3D，先看平面，一樣可以換房間。');
   }).catch(() => back('初稿 3D 現在打不開，先看平面。'));
   return focusedFlow('flow-first-draft', 0,
     el('div', {class:'focus-flow-visual flow-visual flow-draft-visual'},
       el('span', {class:'flow-visual-pill'}, '初稿・尺寸是暫估的'),
       home && el('div', {class:'segmented flow-draft-toggle', role:'group', 'aria-label':'初稿檢視'},
-        [['3d', '3D'], ['plan', '平面']].map(([key, label]) => button(label, () => { draftView = key; render(false); }, draftView === key, 'seg-btn'))),
+        [['3d', '3D'], ['plan', '平面']].map(([key, label]) => button(label, () => {
+          draftView = key;
+          render(false);
+          // The switch is rebuilt: the keyboard stays on it (back() then keeps it there if 3D cannot open).
+          screen.querySelector('.flow-draft-toggle [aria-pressed="true"]')?.focus({preventScroll:true});
+        }, draftView === key, 'seg-btn'))),
       holder || plan,
       el('small', {class:'flow-draft-note', role:'status'})),
     [
@@ -6050,20 +6081,13 @@ function firstDraftPage() {
       button('用我家的尺寸畫', () => {
         // The draft's rooms become the project's rooms; its sizes stay estimates until the owner gives real ones.
         const before = new Map((state.spaces ?? []).map(space => [space.id, space]));
-        // Only a size the owner said in their own words (the sentence or a correction) is kept as theirs; a size the
-        // reading or the draft filled in stays an estimate (draftSize) so C shows where each one came from.
+        // Only a size the owner said for this room and axis (plannedRooms, from their own words) is kept as theirs; a
+        // size the reading or the draft filled in stays an estimate (draftSize) so C shows where each one came from.
         const stated = new Map(plannedRooms(state).map(room => [room.id, room]));
-        const words = [state.idea ?? '', ...(state.corrections ?? [])].join(' ').normalize('NFKC');
-        const saidInWords = value => {
-          if (!value) return false;
-          const number = String(Number(value)).replace('.', '\\.');
-          // 「4.5 公尺」「4.5m」「4.5×3.8」「3.8 x 4.5」: a bare digit (「3房2廳」) is not a size.
-          return new RegExp('(^|[^\\d.])' + number + '\\s*(公尺|米|m(?![a-z])|[×xX*])|[×xX*]\\s*' + number + '(?![\\d.])').test(words);
-        };
         state.spaces = draftDesign.rooms.map(room => {
           if (before.has(room.id)) return before.get(room.id);
           const said = stated.get(room.id) ?? {};
-          const given = ['w', 'd', 'h'].filter(field => saidInWords(said[field]));
+          const given = ['w', 'd', 'h'].filter(field => said[field]);
           const sized = Object.fromEntries(['w', 'd', 'h'].map(field => [field, given.includes(field) ? String(said[field]) : '']));
           return Object.assign(namedSpace(room.name), {id:room.id, kind:namedSpace(room.kind || room.name).kind, ...sized,
             fromBrief:true, assumed:false, draftSize:{w:room.w, d:room.d, h:room.h}}, given.length ? {manualDimensions:new Set(given)} : {}, room.use ? {use:room.use} : {});
@@ -6469,14 +6493,15 @@ function mergePlanSpaces(spaces, recognized) {
   return next.map(incoming => {
     const saved = pairs.get(incoming);
     if (!saved) return incoming;
+    // An estimate (暫估, #98) is not a hand-typed value: the plan's size replaces it and the estimate mark goes.
     const hasManualValue = field => saved.manualDimensions?.has(field)
-      || (saved.planRoomName === undefined && Boolean(saved[field]));
+      || (saved.planRoomName === undefined && Boolean(saved[field]) && !saved.estimated?.has(field));
     const wEdited = hasManualValue('w');
     const dEdited = hasManualValue('d');
     if (wEdited) (saved.manualDimensions ??= new Set()).add('w');
-    else saved.w = incoming.w;
+    else { saved.w = incoming.w; saved.estimated?.delete('w'); }
     if (dEdited) (saved.manualDimensions ??= new Set()).add('d');
-    else saved.d = incoming.d;
+    else { saved.d = incoming.d; saved.estimated?.delete('d'); }
     saved.unsure = incoming.unsure && (!wEdited || !dEdited);
     saved.planRoomName = incoming.planRoomName;
     return saved;
