@@ -476,6 +476,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('辦公室・靜謐橡木', 12000);
     const canvas = main.locator('.focus-scene-stage[data-ready] canvas');
     await canvas.waitFor({timeout:30000});
+    // On a desktop the 空間評估 opens beside the 3D (#93): the view ends left of it; closed, the 3D is the full screen.
+    const assessPanel = main.locator('.focused-result > .focus-assessment');
+    if (!mobile) {
+      const besideRight = await assessPanel.evaluate(node => node.getBoundingClientRect().left);
+      assert.ok((await canvas.boundingBox()).x + (await canvas.boundingBox()).width <= besideRight, '空間評估在 3D 旁邊');
+      await assessPanel.locator(':scope > summary').click();
+      await page.waitForFunction(w => Math.round(document.querySelector('.focus-scene-stage canvas').getBoundingClientRect().width) === w, viewport.width);
+    }
     const orbitBounds = await canvas.boundingBox();
     assert.deepEqual(orbitBounds, {x:0,y:0,width:viewport.width,height:viewport.height});
     assert.equal(await main.getByRole('dialog').count(), 0);
@@ -3615,6 +3623,244 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await savedProject.click();
     assert.equal(projectOf(page), secondHome, '儲存入口會找到同一作品，即使上一個篩選不同');
     await page.unrouteAll({behavior:'ignoreErrors'});
+  });
+
+  await step('#92：空間評估在成果頁首屏（桌機）或具名入口（手機），三類各一句、報價分開；免費走解鎖；編輯頁有消防／建築法規與風水入口', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await say('想要一間書房');
+    await title(/^書房・/, 12000);
+    const home = projectOf(page);
+    const box = main.locator('.focused-result > .focus-assessment');
+    const summary = box.locator(':scope > summary');
+    const rowsNow = () => box.locator('.assessment-row').evaluateAll(list => list.map(row => ({key:row.id.replace('assess-', ''), state:row.dataset.state, text:row.querySelector('p').textContent})));
+    // Seen means: inside the screen and inside the panel's own scroll box, with no page scroll.
+    const rowsSeen = () => box.evaluate(node => {
+      const panel = node.getBoundingClientRect();
+      return [...node.querySelectorAll('.assessment-row')].map(row => { const r = row.getBoundingClientRect();
+        return node.open && r.top >= Math.max(0, panel.top) - 1 && r.bottom <= Math.min(innerHeight, panel.bottom) + 1 && r.left >= 0 && r.right <= innerWidth; });
+    });
+    const onTop = locator => locator.evaluate(node => { const r = node.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && Boolean(top && node.contains(top)); });
+    // The same findings as the detail pages, the most pressing first; words for states, no green pass.
+    const first = await rowsNow();
+    assert.deepEqual(first.map(row => [row.key, row.state]), [['fire', '待補資料'], ['building', '待覆核'], ['feng', '待補資料']]);
+    assert.match(first[0].text, /^住宅用火災警報器：/);
+    assert.match(first[1].text, /^室內裝修許可：/);
+    assert.match(first[2].text, /^大門方位：/);
+    assert.doesNotMatch(await box.innerText(), /通過/);
+    assert.match(await box.locator('.assessment-note').textContent(), /示意評估・書房/);
+    // The first screen at each size, in its own browser (resizing this shared page upset later steps): a new user's
+    // 書房 in 環繞 and 平面, the assessment readable (desktop) or one named chip away (phone), the quote separate.
+    const readAt = async (tab, width, height) => {
+      const m = tab.locator('main'), size = width + '×' + height;
+      const panel = m.locator('.focused-result > .focus-assessment'), entry = panel.locator(':scope > summary');
+      const priceBox = m.locator('.focus-result-info');
+      // The scroll box that shows the rows: the panel on a desktop, the card that hangs below the chip on a phone.
+      const seen = () => panel.evaluate(node => { const card = node.querySelector('.assessment-card');
+        const p = (getComputedStyle(card).overflowY === 'auto' ? card : node).getBoundingClientRect();
+        return [...node.querySelectorAll('.assessment-row')].map(row => { const r = row.getBoundingClientRect(), h = row.querySelector('h3').getBoundingClientRect();
+          const inside = box => node.open && box.top >= Math.max(0, p.top) - 1 && box.bottom <= Math.min(innerHeight, p.bottom) + 1 && box.left >= 0 && box.right <= innerWidth;
+          return {row:inside(r), heading:inside(h)}; }); });
+      const hit = locator => locator.evaluate(node => { const r = node.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && Boolean(top && node.contains(top)); });
+      for (const view of ['環繞', '平面']) {
+        await m.getByRole('group', {name:'房間檢視'}).getByRole('button', {name:view, exact:true}).click();
+        assert.equal(await priceBox.evaluate(node => node.open), false, size + ' ' + view + '：報價不預先展開');
+        assert.equal(await tab.evaluate(() => scrollY), 0);
+        if (width > 720) {
+          assert.equal(await panel.evaluate(node => node.open), true, size + ' ' + view + '：桌機預設打開');
+          assert.deepEqual((await seen()).map(entry => entry.row), [true, true, true], size + ' ' + view + '：首屏讀得到三類');
+          if (view === '環繞') {
+            // Beside the scene, not on it (#93): the 3D view ends left of the panel, and is full width once it is closed.
+            const sceneBox = () => m.locator('.focus-scene-stage canvas').evaluate(node => { const r = node.getBoundingClientRect(); return {right:r.right, width:r.width}; });
+            const panelLeft = await panel.evaluate(node => node.getBoundingClientRect().left);
+            assert.ok((await sceneBox()).right <= panelLeft, size + ' 環繞：3D 在空間評估旁邊');
+            await entry.click();
+            await tab.waitForFunction(w => Math.round(document.querySelector('.focus-scene-stage canvas').getBoundingClientRect().width) >= w - 1, width);
+            await entry.click();
+            await tab.waitForFunction(() => document.querySelector('.focus-scene-stage canvas').getBoundingClientRect().right <= document.querySelector('.focus-assessment').getBoundingClientRect().left);
+          }
+        } else {
+          assert.equal(await panel.evaluate(node => node.open), false, size + ' ' + view + '：手機先收著');
+          assert.ok(await hit(entry), size + ' ' + view + '：「空間評估」入口看得到也按得到');
+          await entry.click();
+          const [firstRow] = await seen();
+          assert.ok(height < 600 ? firstRow.heading : firstRow.row, size + ' ' + view + '：打開後讀得到第一類（矮螢幕可捲動）');
+          for (const control of [m.locator('.focus-header-action .primary'), m.locator('.focus-header-action .secondary'), priceBox.locator(':scope > summary'), entry, m.locator('.focus-modes')])
+            assert.ok(await hit(control), size + ' ' + view + '：解鎖、存下來、報價、入口與檢視切換仍按得到');
+          // The card hangs below the third row and scrolls to its last line and 收起.
+          assert.ok(await panel.evaluate(node => { const card = node.querySelector('.assessment-card'); card.scrollTop = card.scrollHeight;
+            const c = card.getBoundingClientRect(), close = card.querySelector('.assessment-close').getBoundingClientRect(), row3 = node.querySelector('summary').getBoundingClientRect();
+            return c.top >= row3.bottom && close.top >= c.top - 1 && close.bottom <= c.bottom + 1; }), size + ' ' + view + '：卡片在第三列下方，捲得到最底');
+          await tab.keyboard.press('Escape');
+          assert.equal(await panel.evaluate(node => node.open), false);
+          assert.ok(await entry.evaluate(node => node === document.activeElement), size + ' Esc 後焦點回入口');
+          await tab.keyboard.press('Enter');
+          assert.equal(await panel.evaluate(node => node.open), true, '鍵盤可打開');
+          await panel.getByRole('button', {name:'收起空間評估', exact:true}).click();
+          assert.ok(await entry.evaluate(node => node === document.activeElement && !node.parentElement.open), '收起後焦點回入口');
+          // Focus on a detail link, then a press on the empty scene: closed, focus back on the entry. A press on another
+          // control instead lets that control take focus.
+          await entry.click();
+          await panel.locator('.assessment-link').first().focus();
+          const below = await panel.evaluate(node => node.querySelector('.assessment-card').getBoundingClientRect().bottom);
+          await tab.mouse.click(30, Math.round(below) + 12);
+          await tab.waitForFunction(() => document.activeElement?.matches('.focus-assessment > summary'));
+          assert.equal(await panel.evaluate(node => node.open), false, size + ' 點場景空白收起');
+          // Hold briefly before lifting: a compatibility mouse press on release must not steal focus again.
+          await entry.click();
+          await panel.locator('.assessment-link').first().focus();
+          const touchPoint = {x:30, y:Math.round(await panel.locator('.assessment-card').evaluate(node => node.getBoundingClientRect().bottom)) + 12};
+          const tapSession = await tab.context().newCDPSession(tab);
+          try {
+            await tapSession.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[touchPoint]});
+            await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            await tapSession.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+            await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          } finally {
+            await tapSession.detach();
+          }
+          assert.ok(await entry.evaluate(node => !node.parentElement.open && node === document.activeElement),
+            size + ' 觸控放開並處理後續滑鼠事件後，焦點仍在評估入口');
+          await entry.click();
+          await panel.locator('.assessment-link').first().focus();
+          await priceBox.locator(':scope > summary').click();
+          assert.ok(await priceBox.locator(':scope > summary').evaluate(node => node === document.activeElement), size + ' 點其他控制，焦點交給它');
+          await priceBox.locator(':scope > summary').click();
+        }
+        await priceBox.locator(':scope > summary').click();
+        assert.match(await priceBox.locator('.focus-info-panel').innerText(), /初步報價/);
+        assert.doesNotMatch(await priceBox.locator('.focus-info-panel').innerText(), /消防|風水/, '報價面板只放報價');
+        await priceBox.locator(':scope > summary').click();
+      }
+    };
+    await readAt(page, viewport.width, viewport.height);
+    await snap('i92-' + viewport.width + '-assessment');
+    for (const [width, height] of mobile ? [[320, 480], [393, 706], [430, 932]] : [[1280, 800]]) {
+      const device = await browser.newContext({viewport:{width, height}, hasTouch:mobile, reducedMotion:'reduce'});
+      const tab = await device.newPage();
+      await tab.goto(base);
+      await tab.locator('#entry-title').waitFor();
+      await tab.locator('main').getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('想要一間書房');
+      await tab.locator('main').getByRole('button', {name:'送出', exact:true}).click();
+      await tab.locator('main').getByRole('heading', {level:1, name:/^書房・/}).waitFor({timeout:12000});
+      await readAt(tab, width, height);
+      await device.close();
+    }
+    // Free: the summary is readable; its detail (by the link or the address) asks to unlock first.
+    if (mobile) await summary.click();
+    // (The guard draws the unlock page at the detail's own address.)
+    await box.getByRole('link', {name:/^消防細節（進階）/}).click();
+    await title('喜歡的話，把它變成你的');
+    await page.goto(base + '#result?project=' + home);
+    await title(/^書房・/, 12000);
+    await page.goto(base + '#compliance?project=' + home);
+    await title('喜歡的話，把它變成你的');
+    // A known floor (12F) makes the rug a 要處理, which comes first.
+    const record = await stored(page, home);
+    await rawStore(page, {put:{...record, draft:{...record.draft, floor:'12'}}});
+    await page.goto(base + '#result?project=' + home);
+    await page.reload();
+    await title(/^書房・/, 12000);
+    assert.deepEqual((await rowsNow())[0].state, '要處理');
+    assert.match((await rowsNow())[0].text, /^防焰地毯：/);
+    assert.match(await box.locator('.assessment-headline').innerText(), /消防 要處理/);
+    // Unlocked: the editor's first screen names both entries, and each opens its content.
+    await subscribe();
+    await openPaid();
+    const fireEntry = main.getByRole('button', {name:/^消防／建築法規：/});
+    const fengEntry = main.getByRole('button', {name:/^風水：/});
+    for (const entry of [fireEntry, fengEntry]) assert.ok(await onTop(entry), '編輯頁首屏看得到評估入口');
+    if (!mobile) {
+      await fireEntry.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.activeElement?.id === 'check-fire');
+      assert.ok(await onTop(main.locator('#check-fire')), '按入口後看得到消防');
+      assert.match(await main.locator('#check-fire').innerText(), /防焰地毯/);
+      // A narrower desktop keeps the toolbar on one row: both entries and ⋯ stay on the stage.
+      await page.setViewportSize({width:1024, height:768});
+      for (const control of [fireEntry, fengEntry, main.getByRole('button', {name:'更多', exact:true})]) assert.ok(await onTop(control), '1024 寬編輯頁入口與 ⋯ 按得到');
+      await page.setViewportSize({width:viewport.width, height:viewport.height});
+      await page.goto(base + '#compliance?project=' + home);
+    } else {
+      await fireEntry.click();
+      await page.waitForFunction(() => location.hash.startsWith('#compliance?'));
+    }
+    // The detail page opens on the same finding; set aside there, it is no longer first in the summary.
+    await title('逐條檢核，附來源');
+    await main.locator('.check-result h3').filter({hasText:/^防焰地毯/}).waitFor();
+    await button('不處理：防焰地毯').click();
+    await page.goto(base + '#result?project=' + home);
+    await title(/^書房・/, 12000);
+    assert.deepEqual((await rowsNow())[0].state, '待補資料', '不處理的不再列為首要');
+    assert.equal(await box.locator('.assessment-link', {hasText:'看消防細節'}).count(), 1, '已解鎖直接看詳情');
+    // 風水 turned off reads as off, here and in the editor.
+    await page.goto(base + '#feng?project=' + home);
+    await main.getByLabel('納入風水').click();
+    await main.getByText('已略過風水，這一版不檢查。').waitFor();
+    await page.goto(base + '#result?project=' + home);
+    await title(/^書房・/, 12000);
+    const feng = (await rowsNow()).find(row => row.key === 'feng');
+    assert.equal(feng.state, '關閉');
+    assert.match(feng.text, /^已關閉，本案未納入風水。/);
+    await page.goto(base + '#edit?project=' + home);
+    assert.equal(await main.locator('.assess-btn').nth(1).getAttribute('data-state'), 'off');
+    await page.goto(base + '#feng?project=' + home);
+    await main.getByLabel('納入風水').click();
+    await page.goto(base + '#result?project=' + home);
+    await title(/^書房・/, 12000);
+    // #93: from the summary, each kind lands on its own finding in the same room (廚房 of a five-room home): the
+    // heading has focus, is on screen, and Tab goes on from it. The phone editor's entry does the same.
+    const targetedVisits = async (tab, size) => {
+      const m = tab.locator('main');
+      const panel = m.locator('.focused-result > .focus-assessment');
+      const say = m.getByRole('textbox', {name:'想設計什麼空間？', exact:true});
+      await tab.goto(base);
+      await say.fill('我想要書房、主臥、客廳、衛浴和廚房');
+      await m.getByRole('button', {name:'送出', exact:true}).click();
+      await tab.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:20000});
+      await m.locator('.focus-rooms > summary').click();
+      await m.locator('.focus-rooms').getByRole('button', {name:'廚房', exact:true}).click();
+      await m.getByRole('heading', {level:1, name:/^廚房・/}).waitFor({timeout:12000});
+      const kitchen = new URLSearchParams(tab.url().split('?')[1]).get('project');
+      await tab.evaluate(() => [...document.querySelectorAll('a')].find(a => a.textContent.trim() === '解鎖完整設計')?.click());
+      await m.getByRole('link', {name:'看方案', exact:true}).click();
+      await m.getByRole('button', {name:'試玩進階', exact:true}).click();
+      await tab.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
+      if (tab.url().includes('#signup')) await m.getByRole('button', {name:'用 LINE 繼續', exact:true}).click();
+      await m.getByRole('button', {name:'確認付款，開始編輯', exact:true}).click();
+      await tab.waitForFunction(() => location.hash.startsWith('#edit?'));
+      const landed = async (match, why) => {
+        await tab.waitForFunction(match => document.activeElement?.id?.startsWith(match), match, {timeout:8000});
+        const at = await tab.evaluate(() => { const node = document.activeElement, r = node.getBoundingClientRect();
+          return {id:node.id, text:node.textContent, seen:r.top >= 0 && r.bottom <= innerHeight}; });
+        assert.ok(at.seen, size + ' ' + why + '：標題在畫面內');
+        await tab.keyboard.press('Tab');
+        assert.ok(await tab.evaluate(id => { const from = document.getElementById(id), now = document.activeElement;
+          return now && now !== document.body && Boolean(from.compareDocumentPosition(now) & Node.DOCUMENT_POSITION_FOLLOWING); }, at.id), size + ' ' + why + '：Tab 從這裡繼續');
+        return at;
+      };
+      for (const [name, match, text] of [[/^看消防細節/, 'review-c-alarm', /住宅用火災警報器/], [/^看建築法規細節/, 'review-c-permit', /室內裝修許可/], [/^看風水細節/, 'review-f-', /./]]) {
+        await tab.goto(base + '#result?project=' + kitchen);
+        await m.getByRole('heading', {level:1, name:/^廚房・/}).waitFor({timeout:12000});
+        if (!(await panel.evaluate(node => node.open))) await panel.locator(':scope > summary').click();
+        await panel.getByRole('link', {name}).click();
+        const at = await landed(match, String(name));
+        assert.match(at.text, text);
+        assert.match(at.text, /廚房/, '同一個房間的項目');
+      }
+      if (size.startsWith('320') || size.startsWith('390')) {
+        await tab.goto(base + '#edit?project=' + kitchen);
+        await m.getByRole('button', {name:/^消防／建築法規：/}).click();
+        await landed('review-c-alarm', '手機編輯入口');
+      }
+    };
+    await targetedVisits(page, viewport.width + '×' + viewport.height);
+    if (mobile) {
+      const device = await browser.newContext({viewport:{width:320, height:480}, hasTouch:true, reducedMotion:'reduce'});
+      await targetedVisits(await device.newPage(), '320×480');
+      await device.close();
+    }
   });
 
   await step('S3 驗收：常見尺寸、手填尺寸、單間平面圖直通 3D、整戶平面圖仍核對、免費不能拖、訂閱進方案', async () => {
