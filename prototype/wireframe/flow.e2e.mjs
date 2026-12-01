@@ -4448,6 +4448,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(styleFirst.conditions.rooms.map(room => room.name), [roomNames[0], roomNames[1]]);
     assert.deepEqual(styleFirst.brief.rooms.map(room => room.id), styleFirst.conditions.rooms.map(room => room.id));
     assert.equal(styleFirst.conditions.homeModel?.source?.kind, 'plan', '整戶原圖的幾何照送');
+    assert.equal(styleFirst.idea, undefined, '確認原圖後不再用舊原句當本次已選房間的條件');
+    await page.evaluate(() => { window.noWebGL = true; });
+    await button('整戶 3D').click();
+    await main.getByText(/這個裝置目前無法打開整戶 3D/).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '平面', '整戶 3D 失敗時回到平面按鈕');
+    await page.evaluate(() => { window.noWebGL = false; });
     // Review 6241819 ②③: sizes in words are bound to their room and axis, and a reading that put a size on the wrong
     // room does not become the owner's; a device without WebGL shows the same draft's plan in B5.
     briefOverride = idea => {

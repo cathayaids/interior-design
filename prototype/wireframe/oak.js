@@ -4,6 +4,7 @@ import { finishFilter, roomScene, stages } from './room-scenes.js';
 import { roomDims, roomNavigationPlan, roomReferencePlan, roomReferenceSection, wireframeDrawingSet } from './fast-route/lib/drawings.js';
 import { fitToShape, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
 import { statedSizes } from './fast-route/lib/stated-sizes.js';
+import { DESIGN_PRIORITIES } from './fast-route/lib/generative-design.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
 import { PLAN_ERRORS, MEDIA } from './fast-route/lib/plan.js';
@@ -5620,7 +5621,7 @@ const DESIGN_STYLES = [
 ];
 const HOUSEHOLD = ['1 人', '2 人', '2 大 1 小', '2 大 2 小', '有長輩'];
 const SECOND_ROOM = ['小孩房', '書房', '客房', '先不決定'];
-const MUSTS = ['在家工作', '大餐桌', '很多收納', '養寵物', '開放式廚房'];
+const MUSTS = DESIGN_PRIORITIES;
 const pingText = label => label === '30 以上' ? '30 坪以上' : label + ' 坪';
 const AREAS = [['不知道', undefined], ['20', '20'], ['25', '25'], ['30 以上', '30']];
 const designStylesOf = state => state.designStyles?.length ? state.designStyles : [{index:state.style ?? 0, weight:100}];
@@ -5696,7 +5697,7 @@ function briefForRequest(brief, phase, rooms) {
   })};
 }
 /** Every condition the design service is given, in one place: shown on B3 and B5, sent with each generate. */
-function designConditions(state, rooms) {
+function designConditions(state, rooms, scopedPlan = false) {
   const answers = state.answers ?? {};
   const musts = answers.musts ?? [];
   const kitchen = rooms.find(room => room.kind === '廚房' || room.name === '廚房');
@@ -5706,7 +5707,7 @@ function designConditions(state, rooms) {
     ...(answers.areaPing ? {areaPing:Number(answers.areaPing)} : {}),
     ...(answers.household ? {household:answers.household} : {}),
     roomUses:rooms.filter(room => room.use).map(room => ({id:room.id, use:room.use})),
-    preferences:[...musts, ...(state.corrections ?? [])],
+    preferences:scopedPlan ? musts : [...musts, ...(state.corrections ?? [])],
     stylePreferences:state.stylePreferences ?? [],
     // An open kitchen the owner asked for is a real opening, not a suggestion.
     ...(() => {
@@ -5719,12 +5720,12 @@ function designConditions(state, rooms) {
     ...(typeof state.brief?.allowCorridor === 'boolean' ? {allowCorridor:state.brief.allowCorridor} : {}),
   };
 }
-function conditionList(state, rooms = plannedRooms(state)) {
+function conditionList(state, rooms = plannedRooms(state), scopedPlan = false) {
   const answers = state.answers ?? {};
   const styles = designStylesOf(state).map(item => DESIGN_STYLES[item.index][0] + ' ' + item.weight + '%').join('、');
   const uses = rooms.filter(room => room.use).map(room => room.name + (room.name === room.use ? '' : '→' + room.use));
   return el('dl', {class:'flow-conditions'}, [
-    state.idea && ['你說的', state.idea],
+    scopedPlan ? ['空間來源', '所選平面圖'] : state.idea && ['你說的', state.idea],
     ['空間', rooms.map(room => room.name + (room.w && room.d ? ' ' + room.w + '×' + room.d : '')).join('、') || '待補'],
     uses.length > 0 && ['用途', uses.join('、')],
     ['住幾人', answers.household || '略過'],
@@ -5732,7 +5733,7 @@ function conditionList(state, rooms = plannedRooms(state)) {
     ['一定要有', (answers.musts ?? []).join('、') || '略過'],
     ['風格', styles],
     ['想要的感覺', (state.stylePreferences ?? []).join('；') || '—'],
-    (state.corrections ?? []).length > 0 && ['補充', state.corrections.join('；')],
+    !scopedPlan && (state.corrections ?? []).length > 0 && ['補充', state.corrections.join('；')],
   ].filter(Boolean).flatMap(([term, value]) => [el('dt', {}, term), el('dd', {}, value)]));
 }
 
@@ -5867,13 +5868,13 @@ function composingPage() {
       ...(shot?.analysis ? {observations:[...(shot.analysis.largeFurniture ?? []).map(piece => piece.label), ...(shot.analysis.observations ?? [])].slice(0, 12)} : {})};
   });
   const measuredPlan = phase === 'confirmed' && state.homeModel?.source?.kind === 'plan';
-  const conditions = {...designConditions(state, base), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
+  const conditions = {...designConditions(state, base, measuredPlan), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
   // A measured plan scopes the brief to the selected rooms. The style-first entry may have no original brief.
   const brief = !measuredPlan && state.brief ? briefForRequest(state.brief, phase, base) : {scope:base.length > 1 ? 'home' : 'room',
     summary:'先選了' + designStylesOf(state).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '風格，要設計' + base.map(room => room.name).join('、'),
     rooms:base.map(({id, name, kind}) => ({id, name, kind})), needs:[], questions:[]};
   const styles = designStylesOf(state);
-  const ask = () => runDesignStep(state, 'generate', {step:'generate', phase, idea:state.idea ?? '', brief, styleIndex:mainStyle(state), styles, conditions}, result => {
+  const ask = () => runDesignStep(state, 'generate', {step:'generate', phase, ...(!measuredPlan ? {idea:state.idea ?? ''} : {}), brief, styleIndex:mainStyle(state), styles, conditions}, result => {
     state.composeRequested = false;
     if (phase === 'draft') {
       state.firstDraft = {at:Date.now(), rooms:result.rooms, homeModel:result.homeModel, notes:result.notes, styles};
@@ -5917,7 +5918,7 @@ function composingPage() {
       job.status === 'error'
         ? designFailure(job, () => { designJobs.delete(state); render(false); }, link(phase === 'draft' ? '回去改風格' : '回去改條件', phase === 'draft' ? 'styles' : 'gather', 'button secondary'))
         : progressList(lines, 1, true),
-      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'), conditionList(state, base)),
+      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'), conditionList(state, base, measuredPlan)),
     ],
     el('small', {class:'muted'}, job.status === 'error' ? '問題的答案、風格和照片都還在。' : '模型在雲端運算，好了會自動打開。'));
 }
@@ -6310,12 +6311,19 @@ function wholeLayoutPage() {
   const designArea = partial ? designRooms.reduce((sum, room) => sum + signedArea(room.polygon), 0) : area;
   const holder = wholeView === '3d' && el('div', {class:'whole-home-3d', role:'group', 'aria-label':'整戶 3D'},
     el('p', {role:'status', class:'muted'}, '正在打開整戶 3D…'));
+  const focusView = () => screen.querySelector('.whole-view-toggle [aria-pressed="true"]')?.focus({preventScroll:true});
   const backToPlan = message => {
+    const hadFocus = screen.contains(document.activeElement);
+    const roomId = document.activeElement?.dataset?.pickRoom;
     homeScene?.dispose?.();
     homeScene = undefined;
     wholeView = 'plan';
     render(false);
     if (message) screen.querySelector('.whole-view-note')?.replaceChildren(message);
+    if (!hadFocus) return;
+    const room = roomId && [...screen.querySelectorAll('[data-pick-room]')].find(button => button.dataset.pickRoom === roomId);
+    if (room) room.focus({preventScroll:true});
+    else focusView();
   };
   if (holder) import('./fast-route/lib/home3d.js').then(module => {
     if (!holder.isConnected || wholeView !== '3d') return;
@@ -6339,7 +6347,7 @@ function wholeLayoutPage() {
     el('p', {}, partial ? '本次設計 ' + designRooms.length + ' 間' + (confirmedArea ? '，所選面積約 ' + areaLabel(designArea) : '') + '。其他空間供定位。'
       : designRooms.length + ' 間空間' + (confirmedArea ? '，' + (hasHallway ? '含已讀到的走道' : '已讀到的總面積') + '約 ' + areaLabel(area) + '。' : '。')),
     el('div', {class:'segmented whole-view-toggle', role:'group', 'aria-label':'整戶檢視'},
-      [['plan', '平面'], ['3d', '整戶 3D']].map(([key, label]) => button(label, () => { wholeView = key; render(false); }, wholeView === key, 'seg-btn'))),
+      [['plan', '平面'], ['3d', '整戶 3D']].map(([key, label]) => button(label, () => { wholeView = key; render(false); focusView(); }, wholeView === key, 'seg-btn'))),
     el('small', {class:'whole-view-note', role:'status'}),
     el('p', {}, wholeView === '3d' ? '在 3D 或下方點一間，再看那一間的設計。' : '點圖面或從下方選房，再看那一間的設計。'),
     el('div', {class:'home-plan-rooms', role:'group', 'aria-label':'選擇房間'}, designRooms.map(room => el('button', {

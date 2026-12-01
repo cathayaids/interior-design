@@ -44,6 +44,14 @@ test('a room named only to place another does not take the size', () => {
   assert.deepEqual(of('書房在客廳旁邊，長 4 公尺寬 3 公尺'), {study:{w:4, d:3}});
 });
 
+test('only room measurements stated without uncertainty are locked', () => {
+  assert.deepEqual(of('書房的會議桌長三公尺、寬兩公尺，房間尺寸還沒量。'), {});
+  assert.deepEqual(of('客廳的沙發長二點四公尺'), {});
+  assert.deepEqual(of('書房長大約四公尺，麻煩先估，還沒量過'), {});
+  assert.deepEqual(of('想要一間長四公尺、寬三公尺的書房'), {study:{w:4,d:3}});
+  assert.deepEqual(of('小孩房長四公尺、寬三公尺，也要上下舖'), {kid:{w:4,d:3}});
+});
+
 test('a later correction replaces the size instead of erasing it', () => {
   assert.deepEqual(Object.fromEntries(statedSizes(['書房長4米', '書房改成長5米'], rooms)), {study:{w:5}});
   assert.deepEqual(Object.fromEntries(statedSizes(['書房長4米寬3米', '客廳安靜一點'], rooms)), {study:{w:4, d:3}});

@@ -52,7 +52,7 @@ function requestContext(input) {
   if (input.step === 'understand') return {idea:input.idea};
   const {idea,brief,rooms,requiredDoors,homeModel,styles,stylePreferences,areaPing,household,preferences,allowCorridor} = input;
   // A confirmed plan needs finishes, not a second interpretation. No need to send image bytes or the full drawing.
-  return {idea,...(!homeModel ? {brief} : {}),rooms,requiredDoors,confirmedPlan:Boolean(homeModel),styles:styles.map(({index,weight}) => ({
+  return {...(!homeModel ? {idea,brief} : {}),rooms,requiredDoors,confirmedPlan:Boolean(homeModel),styles:styles.map(({index,weight}) => ({
     name:STYLE_LABELS[index], percent:Math.round(weight * 100),
   })),stylePreferences,targetAreaM2:areaPing === null ? null : Math.round(areaPing * 3.3058),household,preferences,allowCorridor};
 }

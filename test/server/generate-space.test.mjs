@@ -100,6 +100,21 @@ test('two incomplete replies yield an error without reporting a generated design
   assert.deepEqual(calls.map(call => call.provider),['quota','model','quota','model']);
 });
 
+test('a measured plan selection does not apply the old request for a different room', async t => {
+  const body = requestFixture();
+  const {id,name,type:kind} = body.conditions.homeModel.rooms.find(room => room.type === '客廳');
+  body.idea = '只有書房要收納牆';
+  body.conditions.rooms = [{id,name,kind}];
+  body.conditions.preferences = ['書房需要收納牆','養寵物'];
+  const calls = mockProviders(t,{modelReplies:[completed({rooms:[],doors:[],notes:[],
+    finishes:[{id,palette:'style',floor:'style',desk:'none',storageWall:false}]})]});
+  const result = await submit(body);
+  assert.equal(result.status,200);
+  assert.equal(calls[1].input.idea,undefined);
+  assert.deepEqual(calls[1].input.preferences,['養寵物']);
+  assert.equal(result.data.rooms[0].finishes.storageWall,false);
+});
+
 test('generation never calls the model when production has no shared quota configuration', async t => {
   const body = requestFixture();
   for (const redis of ['missing','partial']) {

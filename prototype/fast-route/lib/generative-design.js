@@ -5,6 +5,7 @@ import { parseHome } from './intake.js';
 export const MAX_BRIEF_ROOMS = 12;
 export const ROOM_KINDS = GENERATIVE_ROOM_KINDS;
 export const STYLE_LABELS = Object.freeze(['靜謐橡木', '霧灰極簡', '墨綠復古', '暖光木質', '日式無印', '書牆收納']);
+export const DESIGN_PRIORITIES = Object.freeze(['在家工作', '大餐桌', '很多收納', '養寵物', '開放式廚房']);
 const WINDOWS = ['', '落地窗', '半窗', '無窗', '開放通道'];
 const MATERIAL_SLOTS = ['floor', 'wall'];
 const PALETTES = ['style', 'warm', 'light', 'sage'];
@@ -144,8 +145,11 @@ export function generativeInput(raw) {
   const areaPing = Number.isFinite(area) && area >= 3 && area <= 300 ? area : null;
   const allowCorridor = raw.conditions?.allowCorridor ?? brief.allowCorridor ?? true;
   if (typeof allowCorridor !== 'boolean') return null;
-  return {step:'generate',idea,brief,styles,rooms,requiredDoors,homeModel,areaPing,allowCorridor,
-    household:clean(raw.conditions?.household,60),preferences:labels(raw.conditions?.preferences,16,100),
+  const preferences = labels(raw.conditions?.preferences,16,100);
+  // The selected rooms and the explicit common priorities govern a measured plan. An older sentence or revision can
+  // describe different rooms and must not become a requirement for whichever room the user chose on the plan.
+  return {step:'generate',idea:homeModel ? '' : idea,brief,styles,rooms,requiredDoors,homeModel,areaPing,allowCorridor,
+    household:clean(raw.conditions?.household,60),preferences:homeModel ? preferences.filter(value => DESIGN_PRIORITIES.includes(value)) : preferences,
     stylePreferences:labels(raw.conditions?.stylePreferences, 12, 60)};
 }
 
@@ -241,7 +245,7 @@ function furniturePreference(requests, item, room, rooms) {
   const removal = /不想要|不需要|不要|不用|不放|不做|取消|移除|拿掉|別放/;
   const afterItem = /^\s*(?:先)?(?:不要|不用|移除|拿掉)/;
   for (const request of requests.toReversed()) {
-    for (const clause of request.split(/[，。；,;\n]|但是|但|改成|換成|另外|再加上|也想要|同時要|、(?=要|想要|希望|[^、，。；]*(?:不要|不用|不放|不做))/).reverse()) {
+    for (const clause of request.split(/[，。；,;\n]|但是|但|而是|改成|換成|另外|再加上|也想要|同時要|、(?=要|想要|希望|[^、，。；]*(?:不要|不用|不放|不做))/).reverse()) {
       const match = item.exec(clause);
       if (!match) continue;
       if (!clause.includes(room.name) && rooms.some(other => clause.includes(other.name))) continue;
