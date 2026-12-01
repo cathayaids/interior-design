@@ -51,6 +51,21 @@ const generatedLooks = [
   {...STYLES.nordic, cabinet:'#c5a77e', cabinetWood:true},
 ];
 
+/** Match the six available looks to the reviewed brief. All are still offered and can be combined. */
+export function recommendGenerativeStyles({idea = '', household = '', secondRoom = '', preferences = [], needs = []} = {}) {
+  const text = [idea,household,secondRoom,...preferences,...needs].join(' ');
+  const has = pattern => Number(pattern.test(text));
+  const scores = [
+    3 + 4 * has(/靜謐|淺木|米白|安靜/),
+    2 + 5 * has(/霧灰|極簡|灰白|俐落/) + 2 * has(/辦公|在家工作/),
+    1 + 6 * has(/墨綠|深綠|復古|絨布/),
+    2 + 6 * has(/暖|有長輩|\d\s*小|小孩|大餐桌/),
+    1 + 6 * has(/無印|日式|原木|留白/),
+    2 + 5 * has(/書房|收納|工作|書櫃|書牆/),
+  ];
+  return scores.map((score,index) => ({index,score})).sort((a,b) => b.score - a.score).map(({index}) => index);
+}
+
 export function generatedRoomLook(base, finishes, selectedStyles) {
   const styles = normalizeDesignStyles(selectedStyles);
   const look = {...base};
