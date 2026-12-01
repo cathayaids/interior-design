@@ -15,7 +15,8 @@ info:
       Catalog asset references, planned room snapshots and finish selections are typed here. USD composition,
       room layout alternatives and browser asset-loading policy are separate from the HTTP write contract.
     - Only successful catalogue responses (200 or 304) are cacheable. All other responses specify `Cache-Control: no-store`.
-    - Until replaced by health, existing GET /api/ai-status returns 200 with { live: boolean }; other methods return
+    - Until replaced by health, existing GET /api/ai-status returns 200 with { live: boolean, projects: boolean }
+      (projects: a database is configured, so the page may call the project API); other methods return
       405 with { error: failed }. Both send no-store. The standalone route is outside the 12-function target.
     - Requests that write or call a model must be same-origin: the `Origin` header is required and its host must equal `Host`.
   license:
@@ -373,9 +374,13 @@ paths:
     post:
       tags: [rooms]
       operationId: editRoom
-      x-status: planned
+      x-status: local
       summary: Apply commands, undo, redo, or resize a room (version-checked)
       description: |
+        Local subset (AD-004, 2026-12-02): apply, undo, redo and resize on RoomState v1 commands (edit-commands.js), with
+        operationId receipts, the furniture-outside rule (422 furniture_outside, removeOutside, clampOutside, adjusted)
+        and 120 writes per project per minute. Not yet: the RoomState v2 catalog placement commands below, and the living
+        room's sofa and chair swap/material, which the page keeps on the draft (those commands answer ok false).
         Generate and persist operationId before the first submission. After authorization, look up the receipt
         scoped to the owner, project and room, before checking baseVersion. A matching operationId and validated
         payload returns the original 200 receipt, even if the room has since changed. A reused ID with a
@@ -426,7 +431,7 @@ paths:
     get:
       tags: [rooms]
       operationId: getRoomHistory
-      x-status: planned
+      x-status: local
       summary: The edit history of one room, newest first
       security:
         - ownerKey: []
@@ -450,7 +455,10 @@ paths:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/HistoryEntry' }
-                  nextCursor: { type: [string, 'null'] }
+                  nextCursor: { type: [string, 'null'], description: 'pass as cursor for the next, older page' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
 
   /api/room-propose:
@@ -808,6 +816,7 @@ components:
           type: array
           description: 'furniture_outside: pieces more than half outside their room (backend-api.md, Furniture outside the room)'
           items: { $ref: '#/components/schemas/OutsidePiece' }
+        room: { $ref: '#/components/schemas/RoomKey', description: 'version_conflict from room-edit: the room whose currentVersion this is (for undo/redo, the room the undo touches)' }
       if:
         properties:
           error:
@@ -1270,16 +1279,22 @@ components:
         source: { type: string, enum: [owner, ai], default: owner }
         proposalId: { type: string, format: uuid }
         commands: { type: array, minItems: 1, maxItems: 20, items: { $ref: '#/components/schemas/EditCommand' } }
+        removeOutside: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/PieceRef' }, description: 'see ProjectCreate.removeOutside' }
+        clampOutside: { type: boolean, default: false, description: 'see ProjectCreate.clampOutside' }
     UndoRedoRequest:
       type: object
       additionalProperties: false
-      required: [projectId, room, action, operationId, baseVersion]
+      required: [projectId, action, operationId, baseVersion]
+      description: Undo and redo are project-wide. baseVersion is the version of the room the step touches. A room that
+        differs from that room answers 409 version_conflict with currentVersion and room.
       properties:
         projectId: { $ref: '#/components/schemas/ProjectId' }
-        room: { $ref: '#/components/schemas/RoomKey' }
+        room: { $ref: '#/components/schemas/RoomKey', description: 'optional: the room the client expects the step in' }
         action: { type: string, enum: [undo, redo] }
         operationId: { $ref: '#/components/schemas/RoomOperationId' }
         baseVersion: { type: integer, minimum: 1 }
+        removeOutside: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/PieceRef' }, description: 'see ProjectCreate.removeOutside' }
+        clampOutside: { type: boolean, default: false, description: 'see ProjectCreate.clampOutside' }
     ResizeRequest:
       type: object
       additionalProperties: false
@@ -1290,19 +1305,41 @@ components:
         action: { const: resize }
         operationId: { $ref: '#/components/schemas/RoomOperationId' }
         baseVersion: { type: integer, minimum: 1 }
-        geometry: { $ref: '#/components/schemas/RoomGeometry' }
+        geometry:
+          type: object
+          description: Fields to change; merged over the stored geometry, then checked like RoomGeometry.
+          properties:
+            w: { type: number, minimum: 2, maximum: 60 }
+            d: { type: number, minimum: 2, maximum: 60 }
+            h: { type: number, minimum: 2, maximum: 12 }
+        removeOutside: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/PieceRef' }, description: 'see ProjectCreate.removeOutside' }
+        clampOutside: { type: boolean, default: false, description: 'see ProjectCreate.clampOutside' }
     EditResult:
       type: object
       required: [operationId, version, state, eventId]
       properties:
         operationId: { $ref: '#/components/schemas/RoomOperationId' }
+        room: { $ref: '#/components/schemas/RoomKey', description: 'the room written (for undo/redo, the room the step touched)' }
         version: { type: integer }
-        state: { $ref: '#/components/schemas/RoomState' }
+        state:
+          $ref: '#/components/schemas/RoomState'
+          description: A replay of an operation older than the newest 60 events of its room has no state; re-read the project.
         eventId: { type: integer }
-        label: { type: string }
+        label: { type: [string, 'null'] }
         results: { type: array, items: { $ref: '#/components/schemas/CommandResult' } }
         geometry: { $ref: '#/components/schemas/RoomGeometry' }
-        replaced: { type: array, items: { type: string } }
+        replaced: { type: array, items: { type: string }, description: 'resize: pieces moved or removed to fit the new size' }
+        adjusted:
+          type: array
+          description: pieces pulled back inside the room (see ProjectCreated.adjusted)
+          items:
+            type: object
+            required: [room, id, from, to]
+            properties:
+              room: { $ref: '#/components/schemas/RoomKey' }
+              id: { type: string }
+              from: { $ref: '#/components/schemas/FloorPoint' }
+              to: { $ref: '#/components/schemas/FloorPoint' }
     HistoryEntry:
       type: object
       required: [eventId, version, kind, actor, label, createdAt]

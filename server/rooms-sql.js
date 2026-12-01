@@ -84,36 +84,96 @@ export async function readProject(id, key, readOnly) {
 
 /**
  * Write a new room state if the room is still at `baseVersion`, and record the event — one statement.
+ * Optional: `geometry` (resize), `sketches` ({ pieceId: dataUrl } to upsert), and for room-edit idempotency
+ * `operationId`, `requestHash` (32-byte Buffer) and `receipt` (the 200 body without version and eventId).
  * @returns {{ version: number, eventId: number } | { conflict: number | null }} conflict carries the current version (null: no such room)
  */
-export async function writeRoomState({ projectId, roomKey, baseVersion, state, kind, actor, commands = [], label = null, aiRequestId = null, revertsEventId = null }) {
+export async function writeRoomState({ projectId, roomKey, baseVersion, state, kind, actor, commands = [], label = null, aiRequestId = null,
+  revertsEventId = null, geometry = null, sketches = null, operationId = null, requestHash = null, receipt = null }) {
   const rows = await query(`
     with upd as (
-      update rooms set state = $4, version = version + 1, updated_at = now()
+      update rooms set state = $4, version = version + 1, updated_at = now(), geometry = coalesce($11::jsonb, geometry)
       where project_id = $1 and room_key = $2 and version = $3
       returning version
     ), ev as (
-      insert into layout_events (project_id, room_key, version, kind, actor, commands, label, state_after, ai_request_id, reverts_event_id)
-      select $1, $2, upd.version, $5, $6, $7, $8, $4, $9, $10 from upd
+      insert into layout_events (project_id, room_key, version, kind, actor, commands, label, state_after, ai_request_id, reverts_event_id,
+        operation_id, request_sha256, receipt)
+      select $1, $2, upd.version, $5, $6, $7, $8, $4, $9, $10, $13, $14, $15 from upd
       returning id, version
     ), rev as (
       update layout_events set reverted = true where id = $10 and exists (select 1 from ev)
+    ), sk as (
+      insert into room_sketches (project_id, room_key, piece_id, data_url)
+      select $1, $2, sketch.key, sketch.value from jsonb_each_text(coalesce($12::jsonb, '{}'::jsonb)) as sketch
+      where exists (select 1 from ev)
+      on conflict (project_id, room_key, piece_id) do update set data_url = excluded.data_url
     ), touch as (
       update projects set updated_at = now() where id = $1 and exists (select 1 from ev)
     )
     select ev.version, ev.id as event_id, null::integer as current from ev
     union all
     select null, null, version from rooms where project_id = $1 and room_key = $2 and not exists (select 1 from ev)`,
-  [projectId, roomKey, baseVersion, state, kind, actor, JSON.stringify(commands), label, aiRequestId, revertsEventId]);
+  [projectId, roomKey, baseVersion, state, kind, actor, JSON.stringify(commands), label, aiRequestId, revertsEventId,
+    geometry === null ? null : JSON.stringify(geometry), sketches === null ? null : JSON.stringify(sketches),
+    operationId, requestHash, receipt === null ? null : JSON.stringify(receipt)]);
   const row = rows[0];
   if (row?.version != null) return { version: row.version, eventId: Number(row.event_id) };
   return { conflict: row?.current ?? null };
 }
 
+/** The project (owner key checked) and one of its rooms, for room-edit. Null when either is missing or the key is wrong. */
+export async function roomForEdit(projectId, ownerKey, roomKey) {
+  const project = await ownedProject(projectId, ownerKey);
+  if (!project) return null;
+  if (roomKey === undefined) return { project, room: null };
+  const [room] = await query(`select room_key, space, name, geometry, frame, state, version from rooms
+    where project_id = $1 and room_key = $2`, [projectId, roomKey]);
+  return room ? { project, room } : null;
+}
+
+/** A room's current row (after the owner was checked). */
+export async function roomRow(projectId, roomKey) {
+  const [room] = await query(`select room_key, space, name, geometry, frame, state, version from rooms
+    where project_id = $1 and room_key = $2`, [projectId, roomKey]);
+  return room ?? null;
+}
+
+/** The event that committed `operationId` in this project, with what a replay needs. */
+export async function operationReceipt(projectId, operationId) {
+  const [row] = await query(`select id, room_key, version, request_sha256, receipt, state_after from layout_events
+    where project_id = $1 and operation_id = $2`, [projectId, operationId]);
+  return row ?? null;
+}
+
+/**
+ * The newest undo in the project that redo would re-apply (not redone yet), with the state the undone event produced.
+ * `stale` is true when its room has had a new apply or resize since: redo is then refused (undo/redo steps do not count).
+ */
+export async function redoTarget(projectId) {
+  const [row] = await query(`
+    select u.id, u.room_key, u.label, o.state_after as state_redo,
+      exists (select 1 from layout_events n where n.project_id = u.project_id and n.room_key = u.room_key and n.id > u.id
+        and n.kind in ('apply', 'resize')) as stale
+    from layout_events u join layout_events o on o.id = u.reverts_event_id
+    where u.project_id = $1 and u.kind = 'undo' and not u.reverted
+    order by u.id desc limit 1`, [projectId]);
+  return row ?? null;
+}
+
+/** Events of one room, newest first, at most `limit`, older than `before` (an event id) when given. */
+export async function roomHistory(projectId, roomKey, limit, before = null) {
+  const rows = await query(`
+    select e.id, e.version, e.kind, e.actor, e.label, e.created_at, a.sentence
+    from layout_events e left join ai_requests a on a.id = e.ai_request_id
+    where e.project_id = $1 and e.room_key = $2 and ($3::bigint is null or e.id < $3)
+    order by e.id desc limit $4`, [projectId, roomKey, before, limit + 1]);
+  return { rows: rows.slice(0, limit), more: rows.length > limit };
+}
+
 /** Keep full snapshots for the newest `keep` events of a room; older ones keep their commands and label only. */
 export async function trimSnapshots(projectId, roomKey, keep = 60) {
   await query(`
-    update layout_events set state_after = null
+    update layout_events set state_after = null, receipt = receipt - 'state'
     where project_id = $1 and room_key = $2 and state_after is not null
       and id < (select min(id) from (select id from layout_events where project_id = $1 and room_key = $2 order by id desc limit $3) newest)`,
   [projectId, roomKey, keep]);
