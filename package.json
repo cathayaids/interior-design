@@ -19,6 +19,6 @@
     "db:up": "docker compose up -d db",
     "db:migrate": "node scripts/db-migrate.mjs",
     "db:test-reset": "node scripts/db-test-reset.mjs",
-    "test:server": "node --test --test-concurrency=1 test/server/*.test.mjs"
+    "test:server": "node scripts/db-local-guard.mjs && node --test --test-concurrency=1 test/server/*.test.mjs"
   }
 }
