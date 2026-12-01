@@ -46,6 +46,7 @@ Status: agreed contract for the AI room-editing backend, 2026-11-25. The design 
 | 409 | `version_conflict` | `baseVersion` is not the current version. `currentVersion` is a hint: re-read before retrying. |
 | 409 | `nothing_to_undo` / `nothing_to_redo` | There is nothing to undo or redo. |
 | 409 | `already_imported` | The same `importId` was used with a different owner key. |
+| 409 | `operation_id_reused` | A room-edit `operationId` was already used for a different request. |
 | 413 | `too_large` | A limit above was exceeded. |
 | 422 | `no_valid_commands` | No command passed validation. `results` lists the reasons. |
 | 422 | `invalid_home` | `checkHome` failed. `issues` lists them. |
@@ -86,8 +87,9 @@ Rate limits (planned, not enforced yet by `api/projects.js`):
 
 #### Furniture outside the room
 
-Decided by the user on 2026-12-01 (AD-004). Every write of a room state runs `fitRoomState` (`server/furniture-fit.js`).
-Today that is `POST /api/projects`. `room-edit` `resize` and `home-confirm` must run it too when they ship.
+Decided by the user on 2026-12-01 (AD-004). Every write of a room state runs `fitRoomState` (`server/furniture-fit.js`):
+`POST /api/projects` and every `room-edit` action (apply, undo, redo, resize). `home-confirm` must run it too when it
+ships. Each of these takes `removeOutside` and `clampOutside` and answers `adjusted` the same way.
 
 - The footprint of each placed piece comes from the editor's own layout engine: catalogue size, variant, resize and
   rotation. It is compared with the room rectangle `geometry.w × geometry.d`, in room-centred metres.
@@ -172,26 +174,75 @@ The server reads the room from the database. It never trusts a brief sent by the
 
 ### `api/room-edit.js`: apply, undo, redo, resize
 
+Status: implemented locally (AD-004, 2026-12-02), RoomState v1. Owner only: `Authorization: Bearer <ownerKey>`, an
+`Origin` matching `Host`, no share token. Every request carries a client-generated uuid `operationId`.
+
 | `action` | Body | 200 |
 | --- | --- | --- |
-| `apply` | `{ projectId, room, baseVersion, commands, source: 'owner'\|'ai', proposalId? }` | `{ version, state, eventId, results: [{ ok, label, reason, warnings, clamped }] }` |
-| `undo` | `{ projectId, baseVersion }`, where `baseVersion` is the version of the room that undo touches | `{ room, version, state, eventId, label }` |
-| `redo` | `{ projectId, baseVersion }` | `{ room, version, state, eventId, label }`. Only allowed while that room has no newer edit. |
-| `resize` | `{ projectId, room, baseVersion, geometry }` | `{ version, state, geometry, replaced: [] }` |
+| `apply` | `{ projectId, room, operationId, baseVersion, commands, source: 'owner'\|'ai', proposalId? }` | `{ operationId, room, version, state, eventId, label, results: [{ ok, label, reason, warnings, clamped }], adjusted }` |
+| `undo` | `{ projectId, operationId, baseVersion, room? }`, where `baseVersion` is the version of the room that undo touches | `{ operationId, room, version, state, eventId, label, adjusted }` |
+| `redo` | `{ projectId, operationId, baseVersion, room? }` | `{ operationId, room, version, state, eventId, label, adjusted }`. Only allowed while that room has no newer apply or resize. |
+| `resize` | `{ projectId, room, operationId, baseVersion, geometry }` | `{ operationId, room, version, state, eventId, label, geometry, replaced: [], adjusted }` |
 
-`apply` works like the page does today:
+Every action also takes `removeOutside` and `clampOutside` (see [Furniture outside the room](#furniture-outside-the-room)).
+
+`apply` works like the page does today (`oak.js` `runCommand`, through `server/room-edits.js`):
 - Commands are validated one by one against the evolving state, and only the valid ones are applied.
-- At least one valid command writes exactly one event. If none is valid, the answer is `422 no_valid_commands`.
+  - A move the validator slid against a wall keeps the slid position.
+  - A swap or material change on a removed piece puts it back.
+- At least one valid command writes exactly one event. If none is valid, the answer is `422 no_valid_commands` with `results`.
+- `source: 'ai'` records the event's actor as `ai`. `proposalId` must be an existing AI request, otherwise the answer is 400.
+- An `own` piece's `sketch` is stored in `room_sketches`, not in the state.
+- Not covered yet:
+  - RoomState v2 catalogue placement commands.
+  - The living room's sofa and chair `swap`/`material`. The page keeps these colourways on the draft (`meta`), so they answer `ok: false`.
+
+Versions and undo:
+- A write succeeds only while the room is at `baseVersion`: one statement updates the room and records the event.
+  Otherwise the answer is `409 version_conflict` with `currentVersion`, and nothing is written.
+- Undo and redo are project-wide, and each writes a new version and never rewrites history.
+  - Undo restores the state before the newest apply or redo not undone yet, and marks that event reverted.
+  - Redo re-applies the newest undo that is not redone yet.
+  - A `room` that differs from the room the step touches answers `409 version_conflict` with `currentVersion` and `room`.
+  - Nothing left answers `409 nothing_to_undo` / `nothing_to_redo`.
+  - Resize and import are not undone.
+  - A state restored after the room changed size goes through the furniture-outside rule.
+- Resize merges `geometry` over the stored geometry and checks it like `POST /api/projects`.
+  - It moves the room's furniture through the furniture-outside rule.
+  - `replaced` lists the pieces that were moved or removed.
+- Snapshots: each room keeps the full state of its newest 60 events. Older events keep their commands and label, and they
+  can no longer be undone.
+
+Idempotency (`operationId`):
+- After authorization, the server looks up the operation before it checks `baseVersion`.
+- The same id with the same request (hashed with sorted keys) answers the original 200 receipt, even if the room has
+  changed since. A replay older than the room's newest 60 events has no `state`.
+- The same id with a different request answers `409 operation_id_reused`.
+- The id, the request hash and the receipt are written in the same statement as the room (migration `0004`).
+
+Limits:
+- Body ≤ 256 KB.
+- ≤ 20 commands per apply; more answers `413 too_large`.
+- RoomState ≤ 64 KB.
+- 120 writes per project per minute (`429 busy`, `limit: 'project-write'`, `Retry-After: 60`).
+  - The counter is the shared quota counter (`server/design-quota.js`: Upstash, or the dev server's in-memory counter).
+  - When no counter is available, writes are allowed: the limit protects the database, not a paid API.
 
 ### `api/room-history.js`
 
-**`GET ?id=&room=&limit=20&before=<eventId>`**
+Status: implemented locally (AD-004, 2026-12-02). Owner only.
+
+**`GET ?id=&room=&limit=50&cursor=`**: one room's events, newest first. `limit` is 1–100. `cursor` is the previous
+page's `nextCursor`.
 
 ```json
-{ "events": [ { "eventId": 882, "version": 13, "kind": "apply", "actor": "ai", "label": "沙發已移動", "createdAt": "…", "aiSentence": "…" } ] }
+{ "items": [ { "eventId": 882, "version": 13, "kind": "apply", "actor": "ai", "label": "沙發已移動", "createdAt": "…", "aiSentence": "…" } ],
+  "nextCursor": "881" }
 ```
 
-`aiSentence` is `null` once its retention has passed.
+- `aiSentence` is `null` once its retention has passed.
+- `nextCursor` is `null` on the last page.
+- This shape follows `editor-openapi.yaml`. An earlier draft of this note used `{ events }` and `before`.
 
 ### `api/photo-render.js` — room photo restyling
 

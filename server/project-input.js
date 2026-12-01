@@ -129,10 +129,8 @@ function validateHome(home) {
   return { ...home, status: 'confirmed' };
 }
 
-function parseRoom(room, furnitureIds, dropped, fit) {
-  requireInput(record(room) && typeof room.key === 'string' && ROOM_KEY.test(room.key) && SPACES.includes(room.space));
-  const { key, space, name, geometry, state } = room;
-  requireInput(name === undefined || string(name, 16));
+/** Room geometry as stored in rooms.geometry: w, d, h within LIMITS and the optional layout flags. */
+export function validateGeometry(geometry) {
   requireInput(record(geometry));
   for (const [field, [min, max]] of Object.entries(LIMITS)) {
     requireInput(Number.isFinite(geometry[field]) && geometry[field] >= min && geometry[field] <= max);
@@ -143,6 +141,35 @@ function parseRoom(room, furnitureIds, dropped, fit) {
   }
   requireInput(geometry.proposalDesk == null || typeof geometry.proposalDesk === 'string');
   limit(jsonBytes(geometry) <= ROOM_BYTES);
+}
+
+/**
+ * removeOutside / clampOutside from a request body (backend-api.md「Furniture outside the room」).
+ * @returns {{ remove: Map<string, Set<string>>, clampAll: boolean }}
+ */
+export function parseOutsideOptions({ removeOutside = [], clampOutside = false }, roomKeys) {
+  requireInput(typeof clampOutside === 'boolean' && Array.isArray(removeOutside));
+  limit(removeOutside.length <= 500);
+  const remove = new Map();
+  for (const entry of removeOutside) {
+    requireInput(record(entry) && Object.keys(entry).every((field) => field === 'room' || field === 'id') &&
+      string(entry.room, 16, 1) && string(entry.id, 40, 1));
+    requireInput(roomKeys.includes(entry.room));
+    if (!remove.has(entry.room)) remove.set(entry.room, new Set());
+    remove.get(entry.room).add(entry.id);
+  }
+  return { remove, clampAll: clampOutside };
+}
+
+export const ROOM_STATE_BYTES = ROOM_BYTES;
+export const SKETCH_LIMIT = SKETCH_BYTES;
+export const SKETCH_URL = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/i;
+
+function parseRoom(room, furnitureIds, dropped, fit) {
+  requireInput(record(room) && typeof room.key === 'string' && ROOM_KEY.test(room.key) && SPACES.includes(room.space));
+  const { key, space, name, geometry, state } = room;
+  requireInput(name === undefined || string(name, 16));
+  validateGeometry(geometry);
   requireInput(record(state) && state.v === STATE_VERSION);
   for (const [field, valid] of Object.entries(STATE_MAPS)) {
     requireInput(state[field] === undefined || (record(state[field]) && Object.values(state[field]).every(valid)));
@@ -220,19 +247,10 @@ export function parseProject(body) {
 
   const { version, furnitureIds } = projectCatalog();
   requireInput(catalogVersion === undefined || catalogVersion === version);
-  // Furniture outside its room (backend-api.md「家具超出房間」): removeOutside lists pieces the homeowner agreed to
-  // delete, clampOutside pulls every other piece that is more than half outside back in.
-  requireInput(typeof clampOutside === 'boolean' && Array.isArray(removeOutside));
-  limit(removeOutside.length <= 500);
-  const remove = new Map();
-  for (const entry of removeOutside) {
-    requireInput(record(entry) && Object.keys(entry).every((field) => field === 'room' || field === 'id') &&
-      string(entry.room, 16, 1) && string(entry.id, 40, 1));
-    requireInput(rooms.some((room) => record(room) && room.key === entry.room));
-    if (!remove.has(entry.room)) remove.set(entry.room, new Set());
-    remove.get(entry.room).add(entry.id);
-  }
-  const fit = { remove, clampAll: clampOutside, adjusted: [], outside: [] };
+  // Furniture outside its room: removeOutside lists pieces the homeowner agreed to delete, clampOutside pulls every
+  // other piece that is more than half outside back in.
+  const roomKeys = rooms.filter(record).map((room) => room.key);
+  const fit = { ...parseOutsideOptions({ removeOutside, clampOutside }, roomKeys), adjusted: [], outside: [] };
   const dropped = [];
   const parsedRooms = rooms.map((room) => parseRoom(room, furnitureIds, dropped, fit));
   requireInput(new Set(parsedRooms.map((room) => room.key)).size === parsedRooms.length);
