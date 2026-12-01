@@ -214,6 +214,95 @@ describe('projects API with local Postgres', { skip: !url }, () => {
     assert.deepEqual(await counts(), before);
   });
 
+  describe('furniture outside the room', () => {
+    // 客廳 5.6 × 4.7 (walls at x = ±2.8). The coffee table is 0.62 wide: at x = 2.8 exactly half of it is outside.
+    const placed = (state, geometry = {}) => ({ ...room(), geometry: { ...room().geometry, ...geometry }, state: { v: 1, ...state } });
+    const counts = async () => (await query(`select (select count(*) from projects) as projects, (select count(*) from rooms) as rooms,
+      (select count(*) from layout_events) as events, (select count(*) from room_sketches) as sketches`))[0];
+    const stored = async (id) => (await query('select state from rooms where project_id = $1', [id]))[0].state;
+
+    test('at most half outside is pulled back in, written, and listed in adjusted', async () => {
+      const got = await post(body({ rooms: [placed({ positions: { table: { x: 2.8, z: 0 } } })] }));
+      assert.equal(got.status, 201, JSON.stringify(got.data));
+      assert.deepEqual(got.data.adjusted, [{ room: 'living', id: 'table', from: { x: 2.8, z: 0 }, to: { x: 2.49, z: 0 } }]);
+      assert.deepEqual((await stored(got.data.project.id)).positions.table, { x: 2.49, z: 0 });
+    });
+
+    test('more than half outside answers 422 furniture_outside and writes nothing', async () => {
+      const before = await counts();
+      for (const state of [
+        { positions: { table: { x: 2.81, z: 0 } } },                                         // slightly more than half
+        { positions: { table: { x: 999, z: -999 } } },                                       // entirely outside
+        { positions: { chair: { x: 2.9, z: 0 } }, rotations: { chair: Math.PI / 4 } },       // turned 45°
+      ]) {
+        const got = await post(body({ rooms: [placed(state)] }));
+        error(got, 422, 'furniture_outside');
+        const [piece] = got.data.pieces;
+        assert.deepEqual(Object.keys(piece).sort(), ['id', 'label', 'outsideRatio', 'removable', 'room']);
+        assert.equal(piece.room, 'living');
+        assert.ok(piece.outsideRatio > 0.5 && piece.outsideRatio <= 1);
+      }
+      assert.deepEqual(await counts(), before);
+    });
+
+    test('removeOutside deletes the named pieces (and their sketches), then the rest of the rule applies', async () => {
+      const state = { positions: { table: { x: 999, z: 0 }, sofa: { x: -2.6, z: 0 } }, own: [{ id: '7', w: 100, d: 100, h: 50, x: 9, z: 0, sketch }] };
+      const got = await post(body({ rooms: [placed(state)], removeOutside: [{ room: 'living', id: 'table' }, { room: 'living', id: 'own:7' }] }));
+      assert.equal(got.status, 201, JSON.stringify(got.data));
+      assert.deepEqual(got.data.adjusted.map(({ id }) => id), ['sofa']);
+      const saved = await stored(got.data.project.id);
+      assert.ok(saved.removed.includes('table'));
+      assert.equal(saved.positions.table, undefined);
+      assert.deepEqual(saved.own, []);
+      assert.deepEqual(await query('select piece_id from room_sketches where project_id = $1', [got.data.project.id]), []);
+    });
+
+    test('clampOutside pulls pieces that are more than half outside back in', async () => {
+      const got = await post(body({ rooms: [placed({ positions: { table: { x: 999, z: -999 } } })], clampOutside: true }));
+      assert.equal(got.status, 201, JSON.stringify(got.data));
+      assert.deepEqual(got.data.adjusted, [{ room: 'living', id: 'table', from: { x: 999, z: -999 }, to: { x: 2.49, z: -1.825 } }]);
+    });
+
+    test('removeOutside naming no such piece, room, or a piece that is not mostly outside is 400 without writes', async () => {
+      const before = await counts();
+      const outside = placed({ positions: { table: { x: 999, z: 0 } } });
+      for (const extra of [
+        { removeOutside: [{ room: 'living', id: 'nope' }] },
+        { removeOutside: [{ room: 'study', id: 'table' }] },
+        { removeOutside: [{ room: 'living', id: 'sofa' }], clampOutside: true },
+        { removeOutside: ['table'] },
+        { removeOutside: [{ room: 'living', id: 'table', extra: 1 }] },
+        { clampOutside: 'yes' },
+      ]) error(await post(body({ rooms: [outside], ...extra })), 400, 'invalid_request');
+      assert.deepEqual(await counts(), before);
+    });
+
+    test('a retried import returns the same adjusted list', async () => {
+      const importId = randomUUID();
+      const payload = body({ importId, rooms: [placed({ positions: { table: { x: 2.8, z: 0 } } })] });
+      const first = await post(payload);
+      const again = await post(payload);
+      assert.deepEqual([first.status, again.status], [201, 200]);
+      assert.deepEqual(again.data, first.data);
+      assert.equal(first.data.adjusted.length, 1);
+    });
+
+    test('a room made smaller after furnishing is saved after the homeowner chooses', async () => {
+      // The editor keeps positions when the room size changes: an armchair placed at (2.2, 1.8) in 5.6 × 4.7 is
+      // mostly outside a 3.6 × 3.4 room. The first save asks; either answer then saves.
+      const shrunk = placed({ positions: { chair: { x: 2.2, z: 1.8 } } }, { w: 3.6, d: 3.4 });
+      const asked = await post(body({ rooms: [shrunk] }));
+      error(asked, 422, 'furniture_outside');
+      assert.deepEqual(asked.data.pieces.map(({ id }) => id), ['chair']);
+      const kept = await post(body({ rooms: [shrunk], clampOutside: true }));
+      assert.equal(kept.status, 201, JSON.stringify(kept.data));
+      assert.deepEqual((await stored(kept.data.project.id)).positions.chair, { x: 1.375, z: 1.275 });
+      const deleted = await post(body({ rooms: [shrunk], removeOutside: [{ room: 'living', id: 'chair' }] }));
+      assert.equal(deleted.status, 201, JSON.stringify(deleted.data));
+      assert.ok((await stored(deleted.data.project.id)).removed.includes('chair'));
+    });
+  });
+
   test('older imported projects without a receipt can be read and replayed', async () => {
     const importId = randomUUID();
     await query('update projects set import_id = $2 where id = $1', [projectId, importId]);

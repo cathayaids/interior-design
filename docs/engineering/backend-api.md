@@ -49,6 +49,7 @@ Status: agreed contract for the AI room-editing backend, 2026-11-25. The design 
 | 413 | `too_large` | A limit above was exceeded. |
 | 422 | `no_valid_commands` | No command passed validation. `results` lists the reasons. |
 | 422 | `invalid_home` | `checkHome` failed. `issues` lists them. |
+| 422 | `furniture_outside` | A room state places furniture more than half outside its room. `pieces` lists them (see [Furniture outside the room](#furniture-outside-the-room)). |
 | 429 | `busy` | AI per-minute or daily quota, or the write rate limit. Sent with `Retry-After`. |
 | 503 | `ai_unavailable` | `reason` is one of `nokey`, `off`, `unavailable`, `credits`, `unreachable`. These are the existing `edit-room` reasons, so the page's `FALLBACK_REASONS` keep working. |
 | 503 | `db_unavailable` | The database is not configured or not reachable. |
@@ -77,9 +78,42 @@ Rate limits (planned, not enforced yet by `api/projects.js`):
   "clientBuild": "867bc5c" }
 ```
 
-- `201 { project: { id, name, metaVersion, catalogVersion, homeVersion }, rooms: [{ key, version }], dropped: [] }`
+- `201 { project: { id, name, metaVersion, catalogVersion, homeVersion }, rooms: [{ key, version }], dropped: [], adjusted: [] }`
 - Retrying an import with the same `importId` and the same key returns `200` with the original response body. The import receipt is written with the project and its rooms.
 - `dropped` lists catalogue items that no longer exist and were removed during normalisation.
+- `adjusted` lists furniture the server pulled back inside its room: `[{ room, id, from: { x, z }, to: { x, z } }]`.
+- Optional body fields for furniture outside the room: `removeOutside: [{ room, id }]` and `clampOutside: true`. See below.
+
+#### Furniture outside the room
+
+Decided by the user on 2026-12-01 (AD-004). Every write of a room state runs `fitRoomState` (`server/furniture-fit.js`).
+Today that is `POST /api/projects`. `room-edit` `resize` and `home-confirm` must run it too when they ship.
+
+- The footprint of each placed piece comes from the editor's own layout engine: catalogue size, variant, resize and
+  rotation. It is compared with the room rectangle `geometry.w × geometry.d`, in room-centred metres.
+  A piece turned by any angle is measured by its real area, not its bounding box.
+- Checked pieces:
+  - every `positions` key that names a piece in the room;
+  - `own` and `added` pieces that carry their own `x`/`z`.
+  Keys of removed pieces, or of pieces the room does not have, are ignored, as the editor ignores them.
+- **No part outside**: unchanged.
+- **At most half of the footprint outside** (exactly half included): the centre is clamped so the piece sits inside,
+  the same clamp the editor applies when it draws. The state is written and the piece is listed in `adjusted`.
+- **More than half outside**: nothing is written for the whole request. The answer is
+  `422 { error: { code: 'furniture_outside', message }, pieces: [{ room, id, label, outsideRatio, removable }] }`.
+  `outsideRatio` is 0–1, rounded to 0.001. The page asks the homeowner whether to delete these pieces, then sends the
+  same request again with one of:
+  - `removeOutside: [{ room, id }]`: these pieces are deleted (generated pieces go to `removed`; `own`/`added` entries
+    and their sketches are dropped). Every other piece still follows the rule.
+    - An entry that names no room in the request, no such piece, a piece that is not more than half outside, or a piece
+      with `removable: false` makes the request `400 invalid_request`, without writes.
+    - `removeOutside` takes `{ room, id }` pairs, not bare ids, because piece keys such as `sofa` repeat across rooms.
+  - `clampOutside: true`: every piece that is more than half outside is clamped back in and listed in `adjusted`.
+  Both may be sent together: the named pieces are deleted, the rest are clamped.
+- A room made smaller after it was furnished keeps the old positions: the editor does not clear them, and
+  `oak.js` `needsReplacing` only lists them. Such a room follows the same rule. The first save may answer 422.
+  After the homeowner chooses, the save goes through.
+- Positions are metres, rounded to 1 mm like the edit commands.
 
 **`GET /api/projects?id=`**: read a project. Send `Bearer` as the owner, or `&t=<shareToken>` for read-only.
 
