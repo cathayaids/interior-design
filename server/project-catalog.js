@@ -13,6 +13,8 @@ export function projectCatalog() {
   catalog = {
     version: createHash('sha256').update(script).update(library).digest('hex').slice(0, 12),
     furnitureIds: new Set(Object.values(window.HB_CATALOG.FURN).map(({ k }) => `lib:${k}`)),
+    styles: window.HB_CATALOG,                       // for setCatalog in the room-edit route
+    measured: JSON.parse(library.toString('utf8')).items ?? {},
   };
   return catalog;
 }
