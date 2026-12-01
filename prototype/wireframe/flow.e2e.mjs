@@ -2277,7 +2277,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const existingCanvas = await canvas.elementHandle();
     const plan = main.locator('.focus-scene-plan');
     const originalPlan = await plan.getAttribute('src');
-    assert.match(decodeURIComponent(originalPlan), /窗（示意）/);
+    assert.match(decodeURIComponent(originalPlan), /落地窗（位置示意）/);
     const bounds = await canvas.boundingBox();
     const frame = () => page.screenshot({clip:{x:bounds.x + bounds.width * 0.15, y:bounds.y + bounds.height * 0.28,
       width:bounds.width * 0.7, height:bounds.height * 0.44}});
@@ -2313,7 +2313,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await viewMode('平面').click();
     await resultInfo.locator(':scope > summary').click();
     assert.equal(await liveChoice.inputValue(), '無窗');
-    assert.doesNotMatch(decodeURIComponent(await plan.getAttribute('src')), /窗（示意）/);
+    assert.doesNotMatch(decodeURIComponent(await plan.getAttribute('src')), /窗（(?:位置)?示意）/);
     await viewMode('環繞').click();
     await canvas.waitFor({timeout:30000});
     const zoomGroup = main.getByRole('group',{name:'3D 縮放'});
@@ -2635,15 +2635,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText(/已讀取照片：臥室・半窗/).waitFor();
     assert.equal(await main.locator('.own-space-option[data-selected="true"] strong').textContent(), '上傳空間照片');
     await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{
-      room:'廚房', confidence:{room:'high', windowType:'high'}, observations:[], windowType:'落地窗',
+      room:'書房', confidence:{room:'medium', windowType:'high', floorMaterial:'high'}, observations:['玻璃隔間'],
+      windowType:'落地窗', floorMaterial:'灰色地毯', largeFurniture:[{label:'辦公桌', confidence:'high'}],
     }}}), {times:1});
     await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({name:'新空間.jpg', mimeType:'image/jpeg',
       buffer:sample});
-    await main.getByText('已讀取照片：廚房・落地窗', {exact:true}).waitFor();
+    await button('採用書房').click();
+    await main.getByText('已讀取照片：書房・落地窗', {exact:true}).waitFor();
     await main.getByText('新空間.jpg', {exact:true}).waitFor();
     await button('幫我設計成我的空間').click();
     await title('正在把' + look + '套進你的空間');
-    await title('廚房・' + look, 15000);
+    await title('書房・' + look, 15000);
     assert.equal(await route(), 'result');
     assert.equal(await main.locator('.focus-rooms').count(), 0, '上一張整戶圖的房間不會混進照片設計');
     const savedPhoto = await page.evaluate(async id => {
@@ -2654,6 +2656,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       return {name:shot.name, count:draft.spaces[0].photos.length};
     }, projectOf(page));
     assert.deepEqual(savedPhoto, {name:'新空間.jpg', count:1});
+    assert.match(await main.locator('.photo-summary > span').innerText(), /依照片帶入：書房、落地窗、地板材質/);
+    await button('平面').click();
+    const photoPlan = await main.locator('.focus-scene-stage img').getAttribute('src');
+    assert.match(decodeURIComponent(photoPlan), /書桌/);
+    assert.match(decodeURIComponent(photoPlan), /落地窗（位置示意）/);
     await button('你的照片').click();
     await page.waitForFunction(() => document.querySelector('.original-photo img')?.naturalWidth > 0);
     await page.locator('.original-photo').getByRole('button', {name:'關閉', exact:true}).click();

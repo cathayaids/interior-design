@@ -13,6 +13,7 @@ const FLOOR = {
   wood: ['超耐磨木地板', 0.45, 0.8],
   concrete: ['礦物塗料／優的鋼石地坪', 0.8, 1.4],
 };
+const EXISTING_FLOOR = {wood:'木地板', concrete:'水泥地坪', carpet:'地毯', tile:'磁磚'};
 /** 地毯報價的基準面積（m²）：預設地毯 2.0 × 2.6 公尺。 */
 export const RUG_BASE_M2 = 5.2;
 
@@ -52,7 +53,8 @@ export function designEstimate(cond, look) {
   const fabricName = { leather: '皮革', velvet: '絨布', linen: '布面' }[look.fabric] ?? '布面';
   // 地坪：廚房與衛浴用磁磚
   const [floorName, fl, fh] = wet ? ['防滑磁磚', 0.7, 1.2] : FLOOR[look.floorType] ?? FLOOR.wood;
-  add('floor', '地坪', `${floorName} × ${ping} 坪`, fl * ping, fh * ping);
+  if (look.existingFloor) add('floor', '地坪', '保留既有' + EXISTING_FLOOR[look.floorType], 0, 0);
+  else add('floor', '地坪', `${floorName} × ${ping} 坪`, fl * ping, fh * ping);
   const special = look.wallType === 'concrete' || isDark(look.wall);
   if (space === '衛浴') add('wall', '牆面與天花', `壁磚到頂＋防潮天花 × ${ping} 坪`, 1.6 * ping, 2.6 * ping);
   else add('wall', '牆面與天花', `${space === '廚房' ? '防潮漆＋爐台壁面烤漆玻璃' : special ? '特殊塗料／深色需多道' : '乳膠漆'} × ${ping} 坪`, (space === '廚房' ? 0.4 : special ? 0.45 : 0.25) * ping + (space === '廚房' ? 1 : 0), (space === '廚房' ? 0.65 : special ? 0.8 : 0.42) * ping + (space === '廚房' ? 2 : 0));
