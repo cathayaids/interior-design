@@ -7866,6 +7866,77 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(projectOf(page), home, '回到同一個家');
   });
 
+  // AD-004: the local backend, with its API stubbed (CI has no database). A tab of its own: the 422 and 503 answers it asks
+  // for are logged by the browser as failed loads, which belong to this check and not to 「沒有程式錯誤」.
+  if (!mobile) await step('AD-004 專案存到資料庫：匯入一次、家具超出房間先問、資料庫連不上時用本機存檔', async () => {
+    const SERVER = 'p_' + 'e2eStubProject12345678'.slice(0, 22);
+    const open = async (answer) => {
+      const context = await browser.newContext({viewport, reducedMotion:'reduce'});
+      const tab = await context.newPage();
+      const posts = [], failures = [];
+      tab.on('pageerror', error => failures.push(error.message));
+      await tab.route('**/api/ai-status', route => route.fulfill({json:{live:false, projects:true}}));
+      await tab.route('**/api/projects**', async route => {
+        const request = route.request();
+        if (request.method() === 'POST') {
+          posts.push({auth:request.headers().authorization, body:request.postDataJSON()});
+          return route.fulfill(answer(posts.at(-1).body, posts.length));
+        }
+        const rooms = posts.at(-1).body.rooms.map(room => ({...room, state:{...room.state, removed:[...(room.state.removed ?? []), 'sofa']}, version:1}));
+        return route.fulfill({json:{project:{id:SERVER, name:'x', meta:{}, readOnly:false}, rooms, undo:null, redo:null}});
+      });
+      const root = tab.locator('main');
+      await tab.goto(base);
+      await root.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('想設計客廳，白色與木頭');
+      await root.getByRole('button', {name:'送出', exact:true}).click();
+      await tab.waitForFunction(() => /^#(space|generating|result)\?/.test(location.hash));
+      if (!(await tab.evaluate(() => location.hash.startsWith('#result')))) {
+        if (!(await tab.evaluate(() => location.hash.startsWith('#space')))) await tab.goto(base + '#space?project=' + projectOf(tab));
+        await root.getByRole('button', {name:'幫我設計成我的空間', exact:true}).click();
+      }
+      await tab.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
+      return {context, tab, root, posts, failures};
+    };
+
+    // Import once, at the first save after the 3D: the sofa is outside its room, so the homeowner is asked first.
+    const outside = {status:422, json:{error:{code:'furniture_outside', message:'有家具超過一半在房間外，請選擇刪除或移回房間內。'},
+      pieces:[{room:'x', id:'sofa', label:'沙發', outsideRatio:0.75, removable:true}]}};
+    const created = body => ({status:201, json:{project:{id:SERVER, name:body.name, metaVersion:1, catalogVersion:'c', homeVersion:1},
+      rooms:body.rooms.map(room => ({key:room.key, version:1})), dropped:[], adjusted:[]}});
+    const one = await open((body, n) => n === 1 ? {...outside, json:{...outside.json, pieces:[{...outside.json.pieces[0], room:body.rooms[0].key}]}} : created(body));
+    const dialog = one.tab.locator('dialog.outside-dialog');
+    await dialog.getByRole('heading', {name:'這些家具超過一半在房間外，要刪除嗎？'}).waitFor({timeout:15000});
+    assert.match(await dialog.innerText(), /沙發[\s\S]*75% 在房間外/, '列出家具、房間和超出的比例');
+    await dialog.getByRole('button', {name:'刪除', exact:true}).click();
+    await one.root.locator('.backend-note').getByText('已刪除超出房間的家具：沙發。').waitFor();
+    assert.equal(one.posts.length, 2, '問完只再送一次');
+    const [first, second] = one.posts;
+    assert.match(first.auth, /^Bearer [A-Za-z0-9_-]{43}$/, 'owner key 以 Bearer 送出');
+    assert.equal(first.body.ownerKey, first.auth.slice(7));
+    assert.match(first.body.importId, /^[0-9a-f-]{36}$/);
+    assert.equal(second.body.importId, first.body.importId, '重送是同一次匯入');
+    assert.deepEqual(second.body.removeOutside, [{room:first.body.rooms[0].key, id:'sofa'}]);
+    assert.equal(second.body.rooms[0].space, '客廳');
+    assert.ok(second.body.rooms[0].state.v === 1 && second.body.rooms[0].geometry.w >= 2, '房間狀態與尺寸照契約');
+    // Pieces the server removed are gone here too, and later saves do not import again.
+    await one.tab.waitForFunction(() => document.body.dataset.backend === 'saved');
+    await one.tab.goto(base + '#edit?project=' + projectOf(one.tab)).catch(() => {});
+    await one.tab.waitForTimeout(300);
+    assert.equal(one.posts.length, 2, '已匯入的家不會再匯入');
+    assert.deepEqual(one.failures, [], 'no page errors');
+    await one.context.close();
+
+    // The database is set up but down: the page keeps saving here and says so.
+    const two = await open(() => ({status:503, json:{error:{code:'db_unavailable', message:'目前無法連線至資料庫，請稍後再試。'}}}));
+    await two.root.locator('.backend-local').getByText('目前用本機存檔（資料庫暫時連不上）。').waitFor();
+    assert.equal(two.posts.length, 1, '連不上就不再重試');
+    await two.tab.reload();
+    await two.tab.waitForFunction(() => location.hash.startsWith('#result?'));
+    assert.equal(await two.root.locator('.draft-recovery').count(), 0, '本機存檔照常開回');
+    assert.deepEqual(two.failures, [], 'no page errors');
+    await two.context.close();
+  });
+
   // Check the errors collected by every shard, including the first journey.
   group = null;
   await step('沒有程式錯誤', async () => {

@@ -132,15 +132,38 @@ export function importBody({ ownerKey: key, importId, name, meta = {}, rooms, cl
 
 /* ---------- requests ---------- */
 
-/** One answer, read whatever happened: { status, body } with status 0 when the request never got an answer. */
+export const API_BASE_STORAGE = 'interior-design.api-base';
+
+/**
+ * Where the API is: '' (this site, the default), or the origin of a shared API server set locally, never in the repo:
+ * at build time (`API_BASE=… sh scripts/build-site.sh` writes <meta name="api-base">) or in this browser
+ * (localStorage 'interior-design.api-base', which wins). Only an http(s) origin is taken; anything else means this site.
+ */
+export function apiBase({ meta = '', storage = null } = {}) {
+  let local = '';
+  try { local = storage?.getItem(API_BASE_STORAGE) ?? ''; } catch { /* blocked storage: the build setting */ }
+  for (const value of [local, meta]) {
+    if (!value) continue;
+    try {
+      const url = new URL(value);
+      if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.origin;
+    } catch { /* not a URL */ }
+  }
+  return '';
+}
+
+/**
+ * One answer, read whatever happened: { status, body, retryAfter } with status 0 when the request never got an answer
+ * (offline, or a cross-origin API that does not allow this page). No cookies are sent: the owner key is the credential.
+ */
 async function call(fetchFn, url, init) {
   try {
-    const response = await fetchFn(url, { ...init, credentials: 'same-origin', cache: 'no-store' });
+    const response = await fetchFn(url, { ...init, credentials: 'omit', cache: 'no-store' });
     let body = null;
     try { body = await response.json(); } catch { /* not JSON: the dev server without api/ answers HTML */ }
-    return { status: response.status, body };
+    return { status: response.status, body, retryAfter: Number(response.headers?.get?.('retry-after')) || 0 };
   } catch {
-    return { status: 0, body: null };
+    return { status: 0, body: null, retryAfter: 0 };
   }
 }
 
@@ -157,7 +180,7 @@ export async function backendReady({ fetchFn, origin = '' }) {
 /** True when the backend is simply not there (no database, no API on this server, offline): keep saving here only. */
 export function unavailable({ status, body }) {
   return status === 0 || status === 404 && body?.error?.code !== 'not_found' || status === 503 || status === 502 || status === 504 ||
-    (status >= 200 && status < 300 && !record(body));
+    status === 403 || (status >= 200 && status < 300 && !record(body));
 }
 
 /** The homeowner-facing message of an error answer (backend-api.md: `message` is safe to show). */
@@ -216,9 +239,69 @@ export async function readProject({ fetchFn, id, ownerKey: key, origin = '' }) {
 /** The text a room's state is compared by: what the server would be sent for it. */
 export const stateText = (state) => canonical(stateForServer(state));
 
-/** What was sent for each room, so a later read knows which rooms are still as imported. */
-export function syncedRooms(rooms) {
-  return Object.fromEntries(rooms.map(({ key, localId, state }) => [key, { localId, text: canonical(state) }]));
+/**
+ * What was sent for each room, so a later read knows which rooms are still as imported: the state text, the geometry
+ * text (a size change is a resize) and the version from the import receipt.
+ */
+export function syncedRooms(rooms, receipt = []) {
+  const versions = new Map(receipt.map(({ key, version }) => [key, version]));
+  return Object.fromEntries(rooms.map(({ key, localId, state, geometry }) =>
+    [key, { localId, text: canonical(state), geometry: canonical(geometry), version: versions.get(key) ?? 1 }]));
+}
+
+/* ---------- stage 2: room-edit ---------- */
+
+/**
+ * One room-edit write (apply, undo, redo or resize). Each attempt has its own operationId: a request that was not
+ * written can be sent again changed (removeOutside, a later baseVersion) without `operation_id_reused`.
+ * `body`: { action, projectId, room?, baseVersion, commands?, source?, geometry? }.
+ * Returns { kind: 'ok', reply, removed } | { kind: 'unavailable' } | { kind: 'conflict', currentVersion, room } |
+ *   { kind: 'rejected', results } | { kind: 'nothing' } | { kind: 'declined', pieces } | { kind: 'busy' } |
+ *   { kind: 'error', status, code, message }.
+ */
+export async function roomWrite({ fetchFn, ownerKey: key, body, decide, origin = '', newId = () => globalThis.crypto.randomUUID(),
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  let extra = {}, removed = [], waited = false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const answer = await call(fetchFn, origin + '/api/room-edit', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body: JSON.stringify({ ...body, ...extra, operationId: newId() }),
+    });
+    const { status, body: reply } = answer;
+    const code = reply?.error?.code;
+    if (status === 200 && record(reply) && Number.isInteger(reply.version)) return { kind: 'ok', reply, removed };
+    if (unavailable(answer)) return { kind: 'unavailable' };
+    if (status === 422 && code === 'furniture_outside' && Array.isArray(reply.pieces)) {
+      const choice = await decide(reply.pieces);
+      if (choice !== 'remove' && choice !== 'clamp') return { kind: 'declined', pieces: reply.pieces };
+      const removable = choice === 'remove' ? reply.pieces.filter((piece) => piece.removable !== false) : [];
+      removed = removable.map(({ room, id }) => ({ room, id }));
+      extra = { ...(removed.length ? { removeOutside: removed } : {}),
+        ...(choice === 'clamp' || removable.length < reply.pieces.length ? { clampOutside: true } : {}) };
+      continue;
+    }
+    if (status === 422 && code === 'no_valid_commands') return { kind: 'rejected', results: reply.results ?? [] };
+    if (status === 409 && code === 'version_conflict') return { kind: 'conflict', currentVersion: reply.currentVersion ?? null, room: reply.room ?? null };
+    if (status === 409 && (code === 'nothing_to_undo' || code === 'nothing_to_redo')) return { kind: 'nothing' };
+    if (status === 429 && !waited) {
+      waited = true;
+      await wait(Math.min(Math.max(answer.retryAfter, 1), 60) * 1000);
+      continue;
+    }
+    if (status === 429) return { kind: 'busy' };
+    return { kind: 'error', status, code: code ?? 'internal', message: errorMessage(answer) };
+  }
+  return { kind: 'error', status: 422, code: 'furniture_outside', message: '家具位置還是超出房間，請在編輯器裡移回房間內。' };
+}
+
+/**
+ * Whether a local change can go to the server, and how. `before`/`after` are the room's state texts around the change,
+ * `synced` the room's link entry. A change that starts from a state the server does not have (an earlier change that
+ * was not written) is not sent: that room keeps its edits here until it is in step again.
+ */
+export function writable(synced, before, after) {
+  if (!synced || synced.diverged) return false;
+  return synced.text === before && before !== after;
 }
 
 /**
