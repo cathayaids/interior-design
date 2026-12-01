@@ -28,6 +28,8 @@ import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, prefere
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
+import { backendReady as checkBackend, canonical, importBody, importProject, linkOf, ownerKey, readLinks, readProject, roomsForImport,
+  roomsToApply, stateText, syncedRooms, withLocalSketches, writeLink } from './fast-route/lib/project-sync.js';
 import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX,
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
@@ -537,6 +539,7 @@ function saveProjects(media = []) {
   }
   refreshResultSaveControl?.();
   inBackground(() => draftStore.idle().then(showStorageNotice));
+  if (projects.get(projectId)?.draft.seen3D) backendTask(importShown);
 }
 
 /** Read what is committed (and what waits in pending records) into this tab. Never writes. */
@@ -717,6 +720,141 @@ function openedHome(id = projectId) {
     if (await draftStore.touch(id) === false && project.rev > 0) await refreshFromStore(true);
     else project.activeAt = Date.now();
   });
+  backendTask(() => readBack(project));
+}
+
+/* ---------- AD-004 stage 1: the local backend (fast-route/lib/project-sync.js, docs/engineering/backend-api.md) ---------- */
+// This device stays the first place a project is saved (draftStore above). When the server has a database, a project is
+// imported once, at the first save after its 3D was drawn (its rooms and sizes are chosen by then), and read back each
+// time it is opened. Only rooms not changed here since the import take the server copy: writing later edits back needs
+// room-edit (stage 2). Without a database no project request is sent, and nothing changes for the homeowner.
+const backend = {ready:null, busy:new Set(), stop:new Set(), note:null};
+const backendOn = () => backend.ready ??= checkBackend({fetchFn:fetch}).catch(() => false);
+// Network work runs beside the draft store's queue (inBackground), never in it: a slow server must not hold up saving here.
+const backendTask = work => Promise.resolve().then(work).catch(error => console.warn('backend sync', error?.name));
+const backendState = value => { document.body.dataset.backend = value; };
+
+/** The rooms of a project as the server reads them (project-sync.js roomsForImport picks the ones it takes). */
+function backendRooms(state) {
+  return (state.spaces ?? []).filter(space => space?.name).map(space => {
+    const {w, d, h} = spaceSize(space);
+    return {id:spaceKey(space), name:space.name, space:space.kind, state:roomEdits(space, state),
+      geometry:{w, d, h, windowType:space.window || undefined, deskByWindow:Boolean(space.deskByWindow),
+        ...(space.kind === '客廳' && typeof space.aiProposal?.desk === 'string' ? {proposalDesk:space.aiProposal.desk} : {})}};
+  });
+}
+/** Replace a room's edits, the living room's legacy copies on the draft included (as editedRows writes them). */
+function setRoomEdits(space, next, state) {
+  if (onDraft(space, state)) {
+    state.edits = next;
+    state.positions = {...next.positions};
+    state.removed = new Set(next.removed);
+  } else space.edits = next;
+}
+
+/** First save after the 3D: import the shown project once (the same importId on every retry and in every tab). */
+async function importShown() {
+  const project = projects.get(projectId);
+  if (!project?.isNew || project.isExample || !project.draft.seen3D || backend.busy.has(project.id) || backend.stop.has(project.id)) return;
+  if (readLinks(localStorage)[project.id]?.serverId || !(await backendOn())) return;
+  const key = ownerKey(localStorage);
+  const {rooms} = roomsForImport(backendRooms(project.draft));
+  if (!key || !rooms.length || backend.busy.has(project.id)) return;
+  const link = linkOf(localStorage, project.id);
+  const labels = new Map();
+  backend.busy.add(project.id);
+  try {
+    const result = await importProject({fetchFn:fetch,
+      body:importBody({ownerKey:key, importId:link.importId, name:project.name, meta:{style:project.draft.style, page:project.page}, rooms}),
+      decide:pieces => {
+        for (const piece of pieces) labels.set(piece.room + '/' + piece.id, piece.label);
+        return askOutside(pieces, new Map(rooms.map(room => [room.key, room.name])));
+      }});
+    if (result.kind === 'saved') {
+      writeLink(localStorage, project.id, {importId:link.importId, serverId:result.project.id, rooms:syncedRooms(rooms), at:Date.now()});
+      backendState('saved');
+      await readBack(project, {...result, labels});
+    } else if (result.kind === 'unavailable') {
+      backend.ready = Promise.resolve(false);   // configured but not reachable: stop asking until the page is opened again
+      backendState('off');
+    } else {
+      backend.stop.add(project.id);   // asked again next time the page is opened
+      backendState(result.kind);
+      showBackendNote(project, result.kind === 'declined' ? '這個家先存在這台裝置；有家具超出房間，下次打開時會再問一次。' : result.message);
+    }
+  } finally {
+    backend.busy.delete(project.id);
+  }
+}
+
+/**
+ * Read the server copy of a project and take it for the rooms not changed here since they were imported (or last read).
+ * `imported`: the import that just finished, whose removed and pulled-back pieces are told.
+ */
+async function readBack(project, imported = null) {
+  const link = project && readLinks(localStorage)[project.id];
+  const key = ownerKey(localStorage);
+  if (!link?.serverId || !key || !(await backendOn())) return;
+  const read = await readProject({fetchFn:fetch, id:link.serverId, ownerKey:key});
+  if (projects.get(project.id) !== project) return;   // reread from the store meanwhile: the next open reads again
+  if (read.kind === 'error' && read.code === 'not_found') {
+    writeLink(localStorage, project.id, {importId:link.importId});   // not in this database (reset, or another key): import again
+    return;
+  }
+  if (read.kind !== 'read') return;
+  const state = project.draft;
+  const spaces = new Map((state.spaces ?? []).filter(space => space?.name).map(space => [spaceKey(space), space]));
+  const local = {};
+  for (const [roomKey, seen] of Object.entries(link.rooms ?? {})) {
+    const space = spaces.get(seen.localId);
+    if (space) local[roomKey] = stateText(roomEdits(space, state));
+  }
+  const apply = roomsToApply(read.rooms, link.rooms, local);
+  let changed = false;
+  for (const room of apply) {
+    const space = spaces.get(room.localId);
+    const mine = roomEdits(space, state);
+    const next = withLocalSketches(normalizeRoomState(room.state), mine);
+    if (canonical(next) !== canonical(mine)) { setRoomEdits(space, next, state); changed = true; }
+    link.rooms[room.key] = {localId:room.localId, text:stateText(roomEdits(space, state))};
+  }
+  writeLink(localStorage, project.id, link);
+  const nameIn = ({room, id}) => imported?.labels?.get(room + '/' + id) ??
+    nameOf(id, spaces.get(link.rooms?.[room]?.localId)?.kind ?? '客廳');
+  const lines = [];
+  if (imported?.removed?.length) lines.push('已刪除超出房間的家具：' + imported.removed.map(nameIn).join('、') + '。');
+  if (imported?.adjusted?.length) lines.push('已把 ' + imported.adjusted.length + ' 件家具移回房間內：' + imported.adjusted.map(nameIn).join('、') + '。');
+  if (!imported && apply.length) lines.push('已從資料庫載入這個家。');
+  if (!imported) backendState(apply.length ? 'restored' : 'local');
+  if (lines.length) backend.note = {project:project.id, text:lines.join(' ')};
+  if (projects.get(projectId) !== project) return;
+  if (changed) render(false);
+  else showStorageNotice();
+}
+
+function showBackendNote(project, text) {
+  backend.note = {project:project.id, text};
+  if (projects.get(projectId) === project) showStorageNotice();
+}
+
+/** The 422 furniture_outside question. Resolves 'remove', 'clamp' or null (closed: nothing is written now). */
+function askOutside(pieces, roomNames) {
+  return new Promise(resolve => {
+    let answer = null;
+    const choose = value => () => { answer = value; dialog.close(); };
+    const dialog = el('dialog', {class:'result-save-dialog outside-dialog', 'aria-labelledby':'outside-title', 'aria-describedby':'outside-note',
+      onclose:() => { dialog.remove(); resolve(answer); }},
+      el('h2', {id:'outside-title'}, '這些家具超過一半在房間外，要刪除嗎？'),
+      el('ul', {class:'outside-list'}, pieces.map(piece => el('li', {},
+        el('strong', {}, piece.label || '家具'),
+        el('small', {}, [roomNames.get(piece.room), Math.round(Number(piece.outsideRatio) * 100) + '% 在房間外',
+          piece.removable === false && '不能刪除，會移回房內'].filter(Boolean).join('・'))))),
+      el('p', {id:'outside-note'}, '「移回房內」會把每一件放回房間裡最近的位置。'),
+      actions(button('刪除', choose('remove'), null, 'primary'), button('移回房內', choose('clamp'), null, 'secondary')));
+    // On the body, not in #screen: a redraw replaces #screen, and a dialog removed while open never closes.
+    document.body.append(dialog);
+    dialog.showModal();
+  });
 }
 /** The user signed in (存下來／升級／交給團隊): every home on this device is theirs and no longer expires. */
 /** Resolves to true once the claim is committed for the whole device, false when it could not be stored (try again). */
@@ -795,6 +933,7 @@ function showStorageNotice() {
     el('p', {}, addressNote, addressNoteLink && projects.has(addressNoteLink.id)
       && el('a', {href:href(lastPage && lastPage !== 'homes' ? lastPage : 'project', addressNoteLink.id), class:'text-link'}, '開啟「' + addressNoteLink.name + '」'))));
   if (splitNote) notes.push(el('div', {class:'storage-notice split-note', role:'status'}, el('p', {}, splitNote)));
+  if (backend.note?.project === projectId) notes.push(el('div', {class:'storage-notice backend-note', role:'status'}, el('p', {}, backend.note.text)));
   if (lastPage === 'homes') {
     const input = el('input', {type:'file', accept:'.json,application/json', hidden:'', 'aria-label':'選擇草稿檔'});
     input.addEventListener('change', async () => {
@@ -8180,7 +8319,7 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
   window.addEventListener('pageshow', event => { if (event.persisted) inBackground(() => catchUp(true)); });
   let resolvedFor = addressProject();
   window.addEventListener('hashchange', () => {
-    splitNote = ''; importMessage = '';
+    splitNote = ''; importMessage = ''; backend.note = null;
     const id = addressProject();
     if (id !== resolvedFor) { addressNote = ''; addressNoteLink = null; }   // a note belongs to the address it was found for
     render();
