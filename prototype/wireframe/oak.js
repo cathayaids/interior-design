@@ -6652,13 +6652,13 @@ function openedLayer() {
 
 const pages = {
   entry: () => el('section', {class:'hero', 'aria-labelledby':'entry-title'},
-    el('img', {class:'hero-photo', src:photo, alt:'靜謐橡木客廳示意', width:1536, height:1024, fetchpriority:'high'}),
     el('header', {class:'hero-header'},
       el('a', {href:'#entry', 'aria-label':'首頁', title:'回首頁'}, brandMark(30)),
       el('nav', {'aria-label':'首頁導覽'}, accountMenu())),
     el('div', {class:'hero-copy'},
       el('h1', {id:'entry-title'}, '把家的想像，', el('br'), '變成真的。'),
       el('p', {id:'entry-description'}, '說說你想要的空間，馬上畫給你看。')),
+    el('img', {class:'hero-photo', src:photo, alt:'靜謐橡木客廳示意', width:1536, height:1024, fetchpriority:'high'}),
     entryForm()),
 
   idea: ideaPage,

@@ -1256,18 +1256,19 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
   .seg-btn{min-height:44px;padding:0 14px}
   .hero{
     --entry-gutter:20px;
-    padding:84px var(--entry-gutter) max(22px,env(safe-area-inset-bottom));
-    justify-content:space-between;
+    padding:max(8px,env(safe-area-inset-top)) var(--entry-gutter) max(22px,env(safe-area-inset-bottom));
+    justify-content:flex-start;
+    gap:20px;
   }
-  .hero-photo{inset:210px 0 0;height:calc(100% - 210px);object-position:66% 74%}
-  .hero::before{
-    inset:210px 0 0;height:calc(100% - 210px);
-    background:linear-gradient(180deg,#F6F4EF 0%,rgba(246,244,239,0) 26%),
-               linear-gradient(0deg,#F6F4EF 0%,rgba(246,244,239,.9) 18%,rgba(246,244,239,0) 46%);
+  .hero-photo{
+    position:static;z-index:auto;flex:none;align-self:center;
+    width:min(100%,540px);height:auto;margin-block:auto;object-fit:contain;
+    border-radius:var(--radius-md);
   }
+  .hero::before{content:none}
   .hero h1{font-size:clamp(38px,12.5vw,52px);line-height:1.12}
   .hero-copy p{margin-top:12px;font-size:15px}
-  .hero-start{margin-top:auto;flex-direction:column;align-items:stretch;gap:4px;padding-top:120px}
+  .hero-start{margin-top:0;flex-direction:column;align-items:stretch;gap:4px}
   .start-upload{width:100%}
 
   /* Mobile browse (NMS1_Samples) */
@@ -1486,7 +1487,6 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
 .pricing-card button{min-height:46px}
 .pricing-note{margin:0;text-align:center;color:var(--muted);font-size:13px}
 @media(max-width:720px){
-  .hero-start{padding-top:78px;gap:5px}
   .hero-rooms{gap:5px;margin:0 0 4px}
   .hero-primary{width:100%}
   .idea-shell{padding:12px 16px 24px;gap:12px}
@@ -1528,7 +1528,6 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
   border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);font:inherit;
 }
 @media(max-width:720px){
-  .hero-photo{height:calc(100% - 290px)}
   body[data-page="result"] .reference-stage .reference-meta{top:10px;left:10px;right:auto;bottom:auto;border-radius:12px}
   .hero-rooms button,.hero-primary{border-radius:0}
 }
@@ -1723,7 +1722,7 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
 .focus-orbit-help {position:absolute;margin:0;padding:5px 9px;border-radius:12px;background:#FFFFFF;font-size:12px;pointer-events:none}
 .focus-orbit-help {right:clamp(10px,3vw,36px);top:calc(50% + 60px)}
 @media(max-width:720px) {
-  .hero-start {padding-top:44px;justify-items:stretch;margin-top:auto}
+  .hero-start {justify-items:stretch}
   .hero-start .idea-composer {width:100%}
   .refine-heading {display:grid;grid-template-columns:minmax(0,1fr) auto}
   .refine-heading h1 {grid-column:1;grid-row:1}
@@ -1747,9 +1746,6 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
 .hero-start .idea-composer small {grid-column:1/-1;text-align:left;padding:3px 12px}
 .hero-header .entry-home-link {border:0;background:transparent;color:rgba(31,29,26,.62);padding:0;font-weight:400}
 @media(max-width:720px) {
-  .hero-photo,.hero::before {inset:300px 0 0;height:calc(100% - 300px)}
-  .hero-photo {object-position:68% 80%}
-  .hero-start {padding-top:25px}
   .hero-start .idea-input-box {--entry-control:48px}
   .hero-start .idea-composer input {padding:0 6px}
 }
@@ -1975,7 +1971,7 @@ body:has(main>:is(.focus-flow,.refine-shell,.swipe-shell,.impression))>.site-hea
   .hero-copy p {font-size:21px}
 }
 @media(max-width:720px) {
-  .hero-header {inset:max(8px,env(safe-area-inset-top)) 8px auto}
+  .hero-header {position:relative;inset:auto;margin-inline:calc(8px - var(--entry-gutter))}
   .hero-header>a {justify-items:center}
   .hero-header .entry-home-link {padding-inline:8px}
   .focus-flow {height:auto;min-height:100svh;grid-template-columns:minmax(0,1fr);grid-template-rows:52px auto minmax(0,1fr);
