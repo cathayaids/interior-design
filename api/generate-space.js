@@ -69,7 +69,8 @@ async function requestModel(client, input, correction) {
     text:{format:{type:'json_schema',name:isBrief ? 'interior_brief' : 'interior_layout',
       strict:true,schema:isBrief ? UNDERSTAND_SCHEMA : GENERATE_SCHEMA}},
   });
-  return response.status === 'completed' ? JSON.parse(response.output_text || 'null') : null;
+  if (response.status !== 'completed') return null;
+  try { return JSON.parse(response.output_text || 'null'); } catch { return null; }
 }
 
 export default async function handler(req,res) {
@@ -100,6 +101,11 @@ export default async function handler(req,res) {
         const brief = readGenerativeBrief(data,input.idea);
         return brief ? send(res,200,{brief}) : send(res,502,{error:'unavailable'});
       }
+      if (!data || !['rooms','doors','finishes','notes'].every(field => Array.isArray(data[field]))) {
+        lastCode = 'model-output';
+        correction = 'The previous answer was incomplete. Return a complete response with the requested JSON fields.';
+        continue;
+      }
       const proposal = input.homeModel ? data : suggestedLinks(expectedRooms(data,input),input);
       let result = generatedDesign(proposal,input,compileGenerativeHome);
       if (!result.ok && !input.homeModel && ['geometry','dimension','overlap','shared-wall','adjacency','area','window','unreachable'].includes(result.code)) {
@@ -114,6 +120,7 @@ export default async function handler(req,res) {
       correction = 'The previous layout failed its geometry validation. Correct it without changing the requested rooms or fixed dimensions. Validation: ' +
         String(result.message || result.code || 'invalid geometry').slice(0,240);
     }
+    if (lastCode === 'model-output') return send(res,502,{error:'unavailable'});
     return send(res,422,{error:'layout',reason:lastCode,message:'這組條件還沒排出可用的格局。可補充哪些房間要相通，或重試。'});
   } catch (error) {
     if (error instanceof OpenAI.APIConnectionTimeoutError) return send(res,504,{error:'timeout'});
