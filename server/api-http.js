@@ -29,7 +29,8 @@ const DB_CONNECTION_CODES = new Set([
   'NO_DATABASE', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN',
   '57P01', '57P02', '57P03', '53300', '3D000', '28000', '28P01',
 ]);
-const DB_SIZE_CHECKS = new Set(['projects_meta_check', 'rooms_geometry_check', 'rooms_state_check', 'home_versions_model_check']);
+const DB_SIZE_CHECKS = new Set(['projects_meta_check', 'rooms_geometry_check', 'rooms_state_check', 'home_versions_model_check',
+  'layout_events_receipt_check']);
 
 /** An error answer: `code` picks a coded error (version_conflict, …); `extra` adds top-level fields. */
 export class ApiError extends Error {
