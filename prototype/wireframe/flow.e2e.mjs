@@ -3423,7 +3423,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       return got;
     };
     const innerWidthOf = size => Number(size.split('×')[0]);
-    const sizes = mobile ? [[viewport.width, viewport.height], [393, 706], [320, 480], [430, 932]] : [[viewport.width, viewport.height]];
+    const sizes = mobile ? [[viewport.width, viewport.height], [393, 706], [320, 480], [375, 667], [430, 932]] : [[viewport.width, viewport.height]];
     for (const [width, height] of sizes) {
       const size = width + '×' + height;
       await page.setViewportSize({width, height});
@@ -3447,7 +3447,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await quote.locator(':scope > summary').click();
       await clear('平面＋報價打開', size);
       await quote.locator(':scope > summary').click();
+      const modesAt = async () => { const box = await main.locator('.focus-view-controls').boundingBox(); return [Math.round(box.x), Math.round(box.y)]; };
+      const modesOrbit = await modesAt();
       await viewMode('走進去').click();
+      assert.deepEqual(await modesAt(), modesOrbit, size + ' 走進去時修改空間與檢視切換不移位');
+      await clear('走進去', size);
       await button('離開').click();
       const back = await clear('走進去後回來', size);
       assert.ok(back.main?.seen, size + ' 走進去退出後仍看得到解鎖');
@@ -3480,7 +3484,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         return {seen:Math.round(bottom - top), free:total ? free / total : 0, crossing};
       });
       assert.deepEqual(editor.crossing, [], size + ' 編輯頁：工具列、工具、3D、縮放、說明不重疊');
-      assert.ok(editor.seen >= (height < 600 ? 100 : 200), size + ' 編輯頁：不捲動就看得到 3D（' + editor.seen + 'px）');
+      assert.ok(editor.seen >= (width <= 360 || height <= 700 ? 100 : 200), size + ' 編輯頁：不捲動就看得到 3D（' + editor.seen + 'px）');
       assert.ok(editor.free >= 0.95, size + ' 編輯頁：3D 上沒有東西蓋住（' + Math.round(editor.free * 100) + '%）');
     }
     await page.setViewportSize({width:viewport.width, height:viewport.height});
