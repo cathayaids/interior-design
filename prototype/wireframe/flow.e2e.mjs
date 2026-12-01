@@ -4147,6 +4147,128 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
   });
 
+  await step('#98 新作流程（flag）：一句話 → 幾個問題 → 挑風格可合併 → 初稿 → 空間資料 → 生成整戶；API 失敗保留輸入可重試；先挑風格也走同一套', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    const {fakeUnderstand, fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    const sent = [];
+    let failNext = 0;
+    await page.route('**/api/generate-space', route => {
+      const body = route.request().postDataJSON();
+      sent.push(body);
+      // A failed answer (as the service sends it, without a console error from a 5xx status).
+      if (failNext > 0) { failNext--; return route.fulfill({json:{error:'設計服務忙碌中'}}); }
+      return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)});
+    });
+    // The whole-home 3D component is built separately: a stand-in records how the page mounts it.
+    await page.route('**/fast-route/lib/home3d.js', route => route.fulfill({contentType:'text/javascript', body:`
+      export function mountHome3D(container, home, options) {
+        window.home3dMount = {rooms:home.rooms.length, selected:options.selectedRoomId, selectable:options.selectableRoomIds,
+          look:typeof options.lookForRoom, size:typeof options.sizeForRoom, sized:Boolean(options.sizeForRoom(home.rooms[0])), picks:[]};
+        container.append(Object.assign(document.createElement('p'), {textContent:'整戶 3D（測試替身）'}));
+        return {setSelectedRoom:id => window.home3dMount.picks.push(id), dispose:() => { window.home3dMount.disposed = true; }};
+      }`}));
+    const flowBase = base + '?flow=generative';
+    try {
+    const at = prefix => page.waitForFunction(p => location.hash.startsWith(p), prefix, {timeout:15000});
+    const begin = async idea => {
+      await page.goto(flowBase + '#entry');
+      await page.locator('#entry-title').waitFor();
+      await prompt().fill(idea);
+      await send();
+      await at('#heard?');
+    };
+    // An API failure keeps the sentence and offers 重試; nothing becomes a living room.
+    failNext = 1;
+    await begin('我想設計一個三房兩廳');
+    await main.getByText('現在連不上設計服務').waitFor();
+    assert.match(await main.getByRole('textbox', {name:'想設計什麼空間？'}).last().inputValue(), /三房兩廳/);
+    await button('重試').click();
+    await main.locator('[aria-label="要設計的空間"]').waitFor();
+    assert.deepEqual(await main.locator('[aria-label="要設計的空間"] li > span').allTextContents(), ['主臥', '次臥 1', '次臥 2', '客廳', '餐廳', '廚房']);
+    // B2: the answers shape the rooms (the second bedroom becomes the study) and every condition.
+    await main.getByRole('group', {name:'住幾人'}).getByRole('button', {name:'3 人'}).click();
+    await main.getByRole('group', {name:'第二間房'}).getByRole('button', {name:'書房'}).click();
+    for (const must of ['在家工作', '開放式廚房']) await main.getByRole('group', {name:'一定要有'}).getByRole('button', {name:must}).click();
+    await main.getByLabel('約幾坪').fill('28');
+    await main.getByLabel('約幾坪').press('Tab');
+    assert.ok((await main.locator('[aria-label="要設計的空間"] li > span').allTextContents()).includes('書房'));
+    await button('下一步：挑風格').click();
+    await at('#styles?');
+    // B3: two looks mixed, a sentence of taste, the full list of what goes in.
+    await main.getByRole('button', {name:/暖光木質/}).click();
+    await main.getByLabel('想要的感覺').first().fill('再暖一點，不要太灰');
+    await button('加上').click();
+    assert.match(await main.locator('.flow-conditions').innerText(), /靜謐橡木 50%、暖光木質 50%[^]*再暖一點，不要太灰/);
+    await button('照這些畫一版').click();
+    await at('#first-draft?');
+    // B5: a labelled draft; one sentence redraws it.
+    await main.getByText('初稿・尺寸是暫估的').waitFor();
+    assert.deepEqual(await main.locator('.flow-musts li').evaluateAll(list => list.map(li => li.dataset.found)), ['true', 'true'], '工作桌與中島真的放進配置');
+    assert.deepEqual(await main.locator('.flow-placed li').allTextContents(), ['書房：靠窗工作桌', '廚房：雙人料理中島']);
+    await main.getByLabel('想改什麼？').fill('書房要大一點');
+    await button('改這一版').click();
+    await at('#first-draft?');
+    const draftAsk = sent.filter(body => body.phase === 'draft').at(-1);
+    assert.deepEqual(draftAsk.styles, [{index:0, weight:50}, {index:3, weight:50}]);
+    assert.equal(draftAsk.conditions.areaPing, 28);
+    assert.equal(draftAsk.conditions.household, '3 人');
+    assert.ok(draftAsk.conditions.preferences.includes('書房要大一點'));
+    assert.equal(draftAsk.conditions.requiredDoors?.[0]?.kind, 'opening', '明確要開放式廚房時送出必要門洞');
+    assert.ok(draftAsk.conditions.requiredDoors[0].from && draftAsk.conditions.requiredDoors[0].to);
+    // C: typed sizes win; unknown ones are estimates only when asked for.
+    await button('用我家的尺寸畫').click();
+    await at('#gather?');
+    await main.getByLabel('主臥長（公尺）').fill('4.5');
+    await main.getByLabel('主臥長（公尺）').press('Tab');
+    await main.getByLabel('主臥寬（公尺）').fill('3.8');
+    await main.getByLabel('主臥寬（公尺）').press('Tab');
+    await button('確認，畫出平面配置').click();
+    await main.getByText('還有尺寸待補：填上，或按「不知道，先用暫估尺寸」。').waitFor();
+    await button('不知道，先用暫估尺寸').click();
+    await at('#layout-preview?');
+    const home = projectOf(page);
+    const saved = (await stored(page, home)).draft;
+    assert.equal(saved.homeModel.source.converter, 'generative-home/1');
+    assert.deepEqual([saved.spaces.find(space => space.name === '主臥').w, saved.spaces.find(space => space.name === '主臥').d], ['4.5', '3.8']);
+    assert.equal(saved.spaces.find(space => space.kind === '廚房').generatedFinishes.kitchenIsland, true);
+    assert.deepEqual(await main.locator('[data-pick-room]').allTextContents(), ['主臥', '書房', '次臥 2', '客廳', '餐廳', '廚房']);
+    // Reopened, the generated layout is still the project's (the rule-based plan does not replace it).
+    await page.reload();
+    await main.locator('[data-pick-room]').first().waitFor();
+    assert.equal((await stored(page, home)).draft.homeModel.source.converter, 'generative-home/1');
+    // 整戶 3D: mounted with the agreed options; picking from the list moves the selection without a redraw.
+    await button('整戶 3D').click();
+    await main.getByText('整戶 3D（測試替身）').waitFor();
+    const mount = await page.evaluate(() => window.home3dMount);
+    assert.deepEqual([mount.look, mount.size, mount.sized], ['function', 'function', true]);
+    assert.equal(mount.selectable.length, 6);
+    await main.locator('[data-pick-room]').filter({hasText:'書房'}).click();
+    assert.equal((await page.evaluate(() => window.home3dMount.picks)).length, 1);
+    await button('平面').click();
+    await link(/^看書房 3D/).click();
+    await at('#result?');
+    // Style first: the look, then the same conditions page and the same request.
+    await page.goto(flowBase + '#entry');
+    await page.locator('#entry-title').waitFor();
+    await button(/^還沒想法？先看幾張圖/).click();
+    for (let i = 0; i < 3; i++) await button('喜歡').click();
+    await button('就選這個風格').click();
+    await button('幫我設計成我的空間').click();
+    await at('#gather?');
+    await main.getByLabel('要加的空間').selectOption('衛浴');
+    await button('加一個空間').click();
+    await button('不知道，先用暫估尺寸').click();
+    await at('#layout-preview?');
+    const styleFirst = sent.filter(body => body.phase === 'confirmed').at(-1);
+    assert.equal(styleFirst.styles.length, 1);
+    assert.ok(styleFirst.conditions.rooms.some(room => room.kind === '衛浴'));
+    } finally {
+      // Back to the classic flow for the steps after this one, whatever happened here.
+      await page.unrouteAll({behavior:'ignoreErrors'});
+      await page.goto(base + '?flow=classic#entry');
+    }
+  });
+
   await step('S3 驗收：常見尺寸、手填尺寸、單間平面圖直通 3D、整戶平面圖仍核對、免費不能拖、訂閱進方案', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     await say('客廳要安靜，白色和木頭');
