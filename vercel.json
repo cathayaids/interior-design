@@ -20,7 +20,7 @@
       ]
     },
     {
-      "source": "/capture/:path*",
+      "source": "/capture/(.*)",
       "headers": [
         { "key": "Permissions-Policy", "value": "microphone=(), camera=(self), geolocation=(), accelerometer=(), gyroscope=(), magnetometer=()" }
       ]
