@@ -150,16 +150,46 @@ export function generativeInput(raw) {
 }
 
 function finishesFor(raw, ids) {
-  if (!Array.isArray(raw) || raw.length > MAX_BRIEF_ROOMS + 1) return null;
   const finishes = new Map();
-  for (const finish of raw) {
+  for (const finish of (Array.isArray(raw) ? raw : []).slice(0, MAX_BRIEF_ROOMS + 1)) {
     if (!ids.has(finish?.id) || finishes.has(finish.id) || !PALETTES.includes(finish.palette) ||
-      !FLOOR_CHOICES.includes(finish.floor) || !DESK_CHOICES.includes(finish.desk)) return null;
+      !FLOOR_CHOICES.includes(finish.floor) || !DESK_CHOICES.includes(finish.desk)) continue;
     const {palette,floor,desk,kitchenIsland,tableSeats,bunkBed,petPerch,storageWall} = finish;
     finishes.set(finish.id, {palette,floor,desk,kitchenIsland:kitchenIsland === true,tableSeats:[4,6].includes(tableSeats) ? tableSeats : null,
       bunkBed:bunkBed === true,petPerch:petPerch === true,storageWall:storageWall === true});
   }
   return finishes;
+}
+
+const doorPair = door => JSON.stringify([door.from,door.to].sort());
+
+/** Normalize optional AI suggestions. Confirmed links take precedence and always survive. */
+export function suggestedLinks(proposal, input, reduce = false) {
+  if (!proposal || !Array.isArray(proposal.rooms) || !Array.isArray(proposal.doors) ||
+      proposal.rooms.length > MAX_BRIEF_ROOMS + 1 || proposal.doors.length > 180) return proposal;
+  const ids = new Set(proposal.rooms.map(room => room?.id));
+  const parents = new Map([...ids].map(id => [id,id]));
+  const find = id => {
+    while (parents.get(id) !== id) id = parents.get(id);
+    return id;
+  };
+  const checked = new Map();
+  for (const door of input.requiredDoors ?? []) {
+    if (!ids.has(door.from) || !ids.has(door.to)) return proposal;
+    checked.set(doorPair(door),door);
+    parents.set(find(door.from),find(door.to));
+  }
+  for (const door of proposal.doors) {
+    if (!ids.has(door?.from) || !ids.has(door?.to) || door.from === door.to ||
+        !['door','opening'].includes(door.kind)) continue;
+    const key = doorPair(door);
+    if (checked.has(key)) continue;
+    const a = find(door.from), b = find(door.to);
+    if (reduce && a === b) continue;
+    checked.set(key,door);
+    parents.set(a,b);
+  }
+  return {...proposal,doors:[...checked.values()]};
 }
 
 /** Combine trusted dimensions, checked geometry and the chosen style for the renderers. */
@@ -168,7 +198,6 @@ export function generatedDesign(raw, input, compile) {
   if (!result.ok) return result;
   const homeModel = result.home;
   const finishes = finishesFor(raw?.finishes, new Set(homeModel.rooms.map(room => room.id)));
-  if (!finishes) return {ok:false,code:'finishes',message:'Finish selections must use accepted room IDs, without duplicates.'};
   if (!input.homeModel && input.areaPing !== null) {
     const actual = homeModel.rooms.reduce((total, room) => total + signedArea(room.polygon), 0) / 3.3058;
     if (Math.abs(actual - input.areaPing) > input.areaPing * 0.2) {

@@ -4,7 +4,7 @@ import { reserveAiRequest } from '../server/design-quota.js';
 import { compileGenerativeHome } from '../prototype/fast-route/lib/generative-home.js';
 import { placeGenerativeRooms } from '../prototype/fast-route/lib/generative-placement.js';
 import {
-  GENERATE_SCHEMA, UNDERSTAND_SCHEMA, STYLE_LABELS, generativeInput, generatedDesign, readGenerativeBrief,
+  GENERATE_SCHEMA, UNDERSTAND_SCHEMA, STYLE_LABELS, generativeInput, generatedDesign, readGenerativeBrief, suggestedLinks,
 } from '../prototype/fast-route/lib/generative-design.js';
 
 export const config = {maxDuration:60};
@@ -100,9 +100,10 @@ export default async function handler(req,res) {
         const brief = readGenerativeBrief(data,input.idea);
         return brief ? send(res,200,{brief}) : send(res,502,{error:'unavailable'});
       }
-      let result = generatedDesign(data,input,compileGenerativeHome);
+      const proposal = input.homeModel ? data : suggestedLinks(data,input);
+      let result = generatedDesign(proposal,input,compileGenerativeHome);
       if (!result.ok && !input.homeModel && ['geometry','dimension','overlap','shared-wall','adjacency','area','window'].includes(result.code)) {
-        const placed = placeGenerativeRooms(data,input);
+        const placed = placeGenerativeRooms(proposal,input) ?? placeGenerativeRooms(suggestedLinks(proposal,input,true),input);
         if (placed) result = generatedDesign(placed,input,compileGenerativeHome);
       }
       if (result.ok) {

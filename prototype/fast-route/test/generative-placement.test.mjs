@@ -65,6 +65,20 @@ test('repairs two model designs with the same room count and different uses and 
   assert.ok(a.home.openings.some(opening => opening.kind === 'opening' && opening.width === 1.2));
 });
 
+test('fits an omitted mandatory opening without discarding the model links', () => {
+  const rooms = [
+    room('living','客廳','客廳',0,0,4,4),
+    room('kitchen','廚房','廚房',4.02,0,3,4),
+    room('study','書房','書房',1.1,4.05,4.5,3.2),
+  ];
+  const doors = [link('living','kitchen'),link('living','study')];
+  const opening = link('study','kitchen','opening');
+  const {adjusted, home} = assess({rooms,doors},{rooms,requiredDoors:[opening]});
+  assert.deepEqual(adjusted.doors,[...doors, opening]);
+  assert.equal(home.openings.length,3);
+  assert.equal(home.openings.find(item => item.kind === 'opening').width,1.2);
+});
+
 test('adjusts only estimated floor axes toward the target area', () => {
   const proposal = {
     rooms:[room('living','客廳','客廳',0,0,3,3),room('study','書房','書房',3,0,3,3)],
