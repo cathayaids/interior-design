@@ -6244,20 +6244,18 @@ function sizeSourceLabel(space, field) {
 /** What one choice would do to this project: each room, the size it gets, and the axes it keeps. */
 function sizeGuessPlan(state, guess) {
   const selected = state.spaces[state.activeSpace];
-  // Only an empty assumed room (no photo, no size of the owner's) may give way to concept rooms; one with data stays.
+  // Replacing the room type is only possible while the default room has no information from the owner.
   const lone = state.spaces.length === 1 && state.spaces[0].assumed ? state.spaces[0] : null;
-  const onlyAssumed = Boolean(lone) && !lone.photos?.length && !['w', 'd', 'h'].some(field => measuredAxis(lone, field));
+  const emptyAssumed = Boolean(lone) && !lone.photos?.length && !lone.file && !lone.window
+    && !['w', 'd', 'h'].some(field => measuredAxis(lone, field));
   const draftUsual = space => [0, 1].map(index => space.draftSize?.[['w', 'd'][index]] ?? space.defaults[index]);
   if (guess.whole) {
-    // A project with its own rooms (from the sentence or a plan) only gets its missing sizes; a template is never
-    // laid over it. With no rooms yet, the three-bedroom concept rooms are added as estimates.
-    if (onlyAssumed) return {add:true, rooms:HOME_3_ROOMS.map(name => ({space:null, name, size:usualOf(namedSpace(name).kind)}))};
-    // The assumed living room with the owner's data stays as the concept home's 客廳; the other rooms are added.
+    // Keep the initial living room and its choices when expanding a style-first project. Other projects keep their roster.
     if (lone && lone.kind === '客廳') return {add:true, rooms:HOME_3_ROOMS.map(name => ({space:name === '客廳' ? lone : null, name,
       size:usualOf(namedSpace(name).kind)}))};
     return {rooms:state.spaces.map(space => ({space, name:space.name, size:draftUsual(space)}))};
   }
-  if (onlyAssumed && !guess.rooms.some(({kind}) => kind === state.spaces[0].kind)) {
+  if (emptyAssumed && !guess.rooms.some(({kind}) => kind === lone.kind)) {
     return {add:true, rooms:guess.rooms.map(({kind, size}) => ({space:null, name:kind, size}))};
   }
   const used = new Set();

@@ -4579,6 +4579,32 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await at('#gather?');
     await main.getByText('這些空間已有尺寸，已保留原值。',{exact:true}).waitFor();
     assert.deepEqual([await main.getByLabel('客廳長（公尺）').inputValue(), await main.getByLabel('客廳寬（公尺）').inputValue()], ['5.1', '3.2']);
+    // The three-bedroom estimate expands the default style-first project and keeps the living room's selected window.
+    await page.goto(flowBase + '#refine');
+    for (let i = 0; i < 3; i++) await button('喜歡').click();
+    await button('就選這個風格').click();
+    await button('幫我設計成我的空間').click();
+    await at('#gather?');
+    await main.getByLabel('窗型').selectOption('落地窗');
+    const conceptId = projectOf(page);
+    const livingId = (await stored(page, conceptId)).draft.spaces[0].id;
+    await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
+    const presets = main.getByRole('group', {name:'推薦尺寸'});
+    assert.equal(await presets.getByRole('button', {name:/^套房/}).isEnabled(), false, '套房不能替換已有屋主選擇的客廳');
+    await presets.getByRole('button', {name:/^整戶三房/}).click();
+    await button('用這個尺寸').click();
+    await at('#gather?');
+    await page.reload();
+    await main.locator('.flow-rooms').getByRole('button', {name:/^客廳/}).click();
+    assert.equal(await main.getByLabel('窗型').inputValue(), '落地窗');
+    const concept = (await stored(page, conceptId)).draft;
+    assert.equal(concept.spaces.length, 7);
+    assert.equal(concept.spaces.find(room => room.id === livingId).window, '落地窗');
+    assert.equal(concept.homeModel?.source?.kind, undefined);
+    await button('確認，畫出平面配置').click();
+    await at('#result?');
+    const conceptRoom = sent.filter(body => body.phase === 'confirmed').at(-1).conditions.rooms.find(room => room.id === livingId);
+    assert.equal(conceptRoom.window, '落地窗');
     } finally {
       // Back to the classic flow for the steps after this one, whatever happened here.
       await page.unrouteAll({behavior:'ignoreErrors'});
