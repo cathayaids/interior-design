@@ -6580,6 +6580,8 @@ function focusedResultPage() {
   // An open menu that an outside press or Esc closes. The 空間評估 is one on a phone (a card); on a desktop it is a
   // panel that stays (checked at the moment, so turning a phone across 720 px still works).
   const menuActive = menu => menu.open && (menu !== assessment || phone());
+  const isAssessmentBackdrop = target => assessment && menuActive(assessment) && !assessment.contains(target)
+    && !target.closest('dialog, a, button, summary, input, select, textarea, [role="slider"]');
   const modes = [
     ['orbit','環繞','<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>'],
     ['plan','平面','<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h7v8m4-16v6h5"/>'],
@@ -6657,12 +6659,10 @@ function focusedResultPage() {
   const resultView = el('section', {class:'focused-result','data-light':draft.daylight,'data-view':mode,
     onpointerdown:event => {
       if (event.target.closest('dialog')) return;
-      // Closing the phone's assessment card from inside it (keyboard focus on a link) with a press on the empty scene
-      // brings focus back to its 空間評估 entry; a press on another control lets that control take it.
-      const backToEntry = assessment && menuActive(assessment) && assessment.contains(document.activeElement) && !assessment.contains(event.target)
-        && !event.target.closest('a, button, summary, input, select, textarea, [role="slider"]');   // the 3D canvas counts as scene
-      resultMenus.forEach(menu => { if (menuActive(menu) && !menu.contains(event.target)) menu.open = false; });
-      if (backToEntry) setTimeout(() => assessment.querySelector('summary')?.focus({preventScroll:true}));
+      const waitForBackdropClick = isAssessmentBackdrop(event.target);
+      resultMenus.forEach(menu => {
+        if (menuActive(menu) && !menu.contains(event.target) && !(menu === assessment && waitForBackdropClick)) menu.open = false;
+      });
     },
     onkeydown:event => {
       if (event.target.closest('dialog')) return;
@@ -6717,6 +6717,13 @@ function focusedResultPage() {
     resultMenus.push(summary);
   }
   if (assessment) {
+    // A tap on the scene may dispatch a mouse press after touch release. Return focus at click, after that press.
+    // Other controls keep their native focus and close the panel through pointerdown.
+    resultView.addEventListener('click', event => {
+      if (!isAssessmentBackdrop(event.target)) return;
+      assessment.open = false;
+      assessment.querySelector('summary')?.focus({preventScroll:true});
+    }, {capture:true});
     resultView.querySelector('.focus-scene-header').after(assessment);
     // A phone's card closes like the other menus; the desktop panel stays until its own summary closes it.
     resultMenus.push(assessment);

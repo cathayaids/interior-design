@@ -3707,6 +3707,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
           await tab.mouse.click(30, Math.round(below) + 12);
           await tab.waitForFunction(() => document.activeElement?.matches('.focus-assessment > summary'));
           assert.equal(await panel.evaluate(node => node.open), false, size + ' 點場景空白收起');
+          // Hold briefly before lifting: a compatibility mouse press on release must not steal focus again.
+          await entry.click();
+          await panel.locator('.assessment-link').first().focus();
+          const touchPoint = {x:30, y:Math.round(await panel.locator('.assessment-card').evaluate(node => node.getBoundingClientRect().bottom)) + 12};
+          const tapSession = await tab.context().newCDPSession(tab);
+          try {
+            await tapSession.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[touchPoint]});
+            await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            await tapSession.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+            await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          } finally {
+            await tapSession.detach();
+          }
+          assert.ok(await entry.evaluate(node => !node.parentElement.open && node === document.activeElement),
+            size + ' 觸控放開並處理後續滑鼠事件後，焦點仍在評估入口');
           await entry.click();
           await panel.locator('.assessment-link').first().focus();
           await priceBox.locator(':scope > summary').click();
