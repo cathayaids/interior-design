@@ -131,6 +131,10 @@ async function resizeAction(body) {
   };
 }
 
+function receiptOf(body, action) {
+  return { operationId: body.operationId, room: action.room.room_key, state: action.state, label: action.label, ...action.receipt };
+}
+
 function replay(row, operationId) {
   const { state, ...receipt } = row.receipt;
   return { operationId, ...receipt, version: row.version, eventId: Number(row.id), state: state ?? row.state_after ?? null };
@@ -158,31 +162,31 @@ async function post(req, res, owner) {
     return send(res, 429, { error: { code: 'busy', message: '修改太頻繁，請稍後再試。', limit: 'project-write' } });
   }
 
-  const action = body.action === 'apply' ? await applyAction(body)
-    : body.action === 'resize' ? await resizeAction(body) : await undoRedoAction(body);
-  const receipt = { operationId: body.operationId, room: action.room.room_key, state: action.state, label: action.label, ...action.receipt };
-  let written;
+  // A retry of this operation running at the same time may commit first. Then this request can fail anywhere after the
+  // lookup above: reading the room (its version moved on), the write's version check, or the unique operation_id
+  // (which also keeps a second event from ever being written). Whatever failed, if the operation is now committed,
+  // answer its receipt (or operation_id_reused when the request differs); otherwise the error stands.
+  let action, written;
   try {
+    action = body.action === 'apply' ? await applyAction(body)
+      : body.action === 'resize' ? await resizeAction(body) : await undoRedoAction(body);
     written = await writeRoomState({
       projectId: body.projectId, roomKey: action.room.room_key, baseVersion: body.baseVersion, state: action.state,
       kind: action.kind, actor: action.actor, commands: action.commands, label: action.label, aiRequestId: action.aiRequestId ?? null,
       revertsEventId: action.revertsEventId ?? null, geometry: action.geometry ?? null, sketches: action.sketches,
-      operationId: body.operationId, requestHash, receipt,
+      operationId: body.operationId, requestHash, receipt: receiptOf(body, action),
     });
-  } catch (error) {
-    // The same operation committed concurrently: answer its receipt.
-    if (error.code === '23505' && error.constraint === 'layout_events_operation') {
-      return answerReplay(await operationReceipt(body.projectId, body.operationId));
+    if (written.conflict !== undefined) {
+      throw written.conflict === null ? new ApiError(404) : conflict(written.conflict, action.room.room_key);
     }
+  } catch (error) {
+    const committed = await operationReceipt(body.projectId, body.operationId);
+    if (committed) return answerReplay(committed);
     if (error.code === '23503' && error.constraint === 'layout_events_ai_request_id_fkey') throw new ProjectInputError();
     throw error;
   }
-  if (written.conflict !== undefined) {
-    if (written.conflict === null) throw new ApiError(404);
-    throw conflict(written.conflict, action.room.room_key);
-  }
   await trimSnapshots(body.projectId, action.room.room_key).catch((error) => console.error('room-edit trim', error.code ?? error.name));
-  return send(res, 200, { ...receipt, version: written.version, eventId: written.eventId });
+  return send(res, 200, { ...receiptOf(body, action), version: written.version, eventId: written.eventId });
 }
 
 export default async function handler(req, res) {

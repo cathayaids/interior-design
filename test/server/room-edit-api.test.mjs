@@ -114,6 +114,43 @@ describe('room-edit API with local Postgres', { skip: !url }, () => {
     assert.equal((await stored(id, 'living')).version, 3);
   });
 
+  test('concurrent retries of one operation all get its single receipt; a different request with that id never does', async () => {
+    const id = await project();
+    const before = await events(id);
+    // Several rounds: a retry can lose at the write's version check, at the unique operation id, or already when it
+    // reads the room after the winner committed. Each round alternates removing and restoring the table.
+    for (let round = 0; round < 5; round++) {
+      const body = { projectId: id, operationId: randomUUID(), room: 'living', action: 'apply', baseVersion: round + 1,
+        commands: [{ op: round % 2 ? 'restore' : 'remove', target: 'table' }] };
+      const same = await Promise.all(Array.from({ length: 8 }, () => call('/api/room-edit', { payload: body })));
+      assert.deepEqual(same.map(({ status }) => status), Array(8).fill(200), JSON.stringify(same.map(({ data }) => data.error)));
+      for (const { data } of same) assert.deepEqual(data, same[0].data);
+      assert.equal(await events(id), before + round + 1);
+      assert.equal((await stored(id, 'living')).version, round + 2);
+    }
+    // The table is removed again (rounds 0, 2, 4), at version 6.
+    const base = 6;
+
+    // Racing requests that share an id but differ: one commits, every other one is operation_id_reused, never a replay.
+    const operationId = randomUUID();
+    const targets = ['plant', 'lamp', 'sidetable', 'rug', 'chair', 'sofa'];
+    const mixed = await Promise.all(targets.map((target) => call('/api/room-edit', { payload:
+      { projectId: id, operationId, room: 'living', action: 'apply', baseVersion: base, commands: [{ op: 'remove', target }] } })));
+    const statuses = mixed.map(({ status, data }) => (status === 200 ? 200 : data.error.code));
+    assert.equal(statuses.filter((status) => status === 200).length, 1, JSON.stringify(statuses));
+    assert.equal(statuses.filter((status) => status === 'operation_id_reused').length, targets.length - 1, JSON.stringify(statuses));
+    const winner = mixed.find(({ status }) => status === 200).data;
+    assert.deepEqual(winner.state.removed.filter((key) => targets.includes(key)), [targets[mixed.findIndex(({ status }) => status === 200)]]);
+    assert.equal(await events(id), before + 6);
+
+    // Different operations racing on one base version: one wins, the rest are version conflicts.
+    // (Putting the table back is valid whatever the previous race removed.)
+    const racing = await Promise.all([1, 2, 3].map(() => edit(id, { room: 'living', action: 'apply', baseVersion: base + 1,
+      commands: [{ op: 'restore', target: 'table' }] })));
+    const codes = racing.map(({ status, data }) => (status === 200 ? 200 : data.error.code)).sort();
+    assert.deepEqual(codes, [200, 'version_conflict', 'version_conflict'].sort());
+  });
+
   test('only valid commands are applied; none valid is 422 no_valid_commands with every reason', async () => {
     const id = await project();
     const mixed = await edit(id, { room: 'living', action: 'apply', baseVersion: 1,
