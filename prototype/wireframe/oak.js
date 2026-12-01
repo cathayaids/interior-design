@@ -42,9 +42,11 @@ import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, prefere
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/library-thumbnails.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
+import { apiBase, backendReady as checkBackend, canonical, importBody, importProject, linkOf, ownerKey, readLinks, readProject, roomsForImport,
+  roomsToApply, roomWrite, stateText, syncedRooms, withLocalSketches, writable, writeLink } from './fast-route/lib/project-sync.js';
 import { createTeamDemo, TEAM_DEMO_ROUTES } from './fast-route/lib/team-demo.js';
 import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, remapMediaRefs, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX, MAX_DRAFT_BACKUP_BYTES,
-  CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS, LEGACY_COVER_PREFIXES, canonical, textHash } from './fast-route/lib/draft-store.js';
+  CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS, LEGACY_COVER_PREFIXES, canonical as canonicalJson, textHash } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
 const furnitureCatalogCache = new Map(), furnitureCatalogState = new Map(), furnitureCatalogPending = new Set();
@@ -629,6 +631,7 @@ function saveProjects(media = [], mediaProject = projects.get(projectId)) {
   }
   refreshResultSaveControl?.();
   inBackground(() => draftStore.idle().then(showStorageNotice));
+  if (projects.get(projectId)?.draft.seen3D) backendTask(() => { syncSizes(); return importShown(); });
 }
 
 /** Read what is committed (and what waits in pending records) into this tab. Never writes. */
@@ -837,6 +840,308 @@ function openedHome(id = projectId) {
     if (await draftStore.touch(id) === false && project.rev > 0) await refreshFromStore(true);
     else project.activeAt = Date.now();
   });
+  if (project) backendQueue(project.id, () => readBack(project));
+}
+
+/* ---------- AD-004: the local backend (fast-route/lib/project-sync.js, docs/engineering/backend-api.md) ---------- */
+// This device stays the first place a project is saved (draftStore above). When the API has a database, a project is
+// imported once, at the first save after its 3D was drawn (its rooms and sizes are chosen by then), and read back each
+// time it is opened. After that every furniture change made with a command, and its undo and redo, is written to the room
+// with room-edit (stage 2), and a room size change is a resize. A room whose change could not be written (the database
+// was down, or a change made outside the commands) keeps its edits here and stops writing until the page is opened
+// again in step with the server. Without a database no project request is sent, and nothing changes for the homeowner.
+const backend = {ready:null, busy:new Set(), stop:new Set(), note:null, local:false, queues:new Map(), pending:new Map(), told:new Set(),
+  // The API's origin: this site by default; a shared API set locally (build <meta name="api-base"> or this browser's storage).
+  origin:apiBase({meta:document.querySelector('meta[name="api-base"]')?.content ?? '', storage:localStorage})};
+const backendOn = () => backend.ready ??= checkBackend({fetchFn:fetch, origin:backend.origin}).catch(() => false)
+  .then(ready => { if (ready) backend.configured = true; else if (backend.origin) localOnly(); return ready; });
+// Network work runs beside the draft store's queue (inBackground), never in it: a slow server must not hold up saving here.
+const backendTask = work => Promise.resolve().then(work).catch(error => console.warn('backend sync', error?.name));
+const backendState = value => { document.body.dataset.backend = value; };
+/** One queue per project: each write starts from the version the previous one left. */
+function backendQueue(id, work) {
+  const next = (backend.queues.get(id) ?? Promise.resolve()).then(work).catch(error => console.warn('backend sync', error?.name));
+  backend.queues.set(id, next);
+  return next;
+}
+/** The API was set up but cannot be reached (offline, 403, 503): say once that saves stay on this device. */
+function localOnly() {
+  backend.ready = Promise.resolve(false);
+  backendState('off');
+  if (backend.local || (!backend.origin && !backend.configured)) return;
+  backend.local = true;
+  showStorageNotice();
+}
+
+/** The rooms of a project as the server reads them (project-sync.js roomsForImport picks the ones it takes). */
+function backendRooms(state) {
+  return (state.spaces ?? []).filter(space => space?.name).map(space => {
+    const {w, d, h} = spaceSize(space);
+    return {id:spaceKey(space), name:space.name, space:space.kind, state:roomEdits(space, state),
+      geometry:{w, d, h, windowType:space.window || undefined, deskByWindow:Boolean(space.deskByWindow),
+        ...(space.kind === '客廳' && typeof space.aiProposal?.desk === 'string' ? {proposalDesk:space.aiProposal.desk} : {})}};
+  });
+}
+/** Replace a room's edits, the living room's legacy copies on the draft included (as editedRows writes them). */
+function setRoomEdits(space, next, state) {
+  if (onDraft(space, state)) {
+    state.edits = next;
+    state.positions = {...next.positions};
+    state.removed = new Set(next.removed);
+  } else space.edits = next;
+}
+/** The shown project's link and the room entry of a space in it, or null. */
+function linkedRoom(project, space) {
+  const link = project && space && readLinks(localStorage)[project.id];
+  if (!link?.serverId) return null;
+  const localId = spaceKey(space);
+  const entry = Object.entries(link.rooms ?? {}).find(([, room]) => room.localId === localId);
+  return entry ? {link, key:entry[0], room:entry[1]} : null;
+}
+/** The room's state text before a change, when the shown project is linked (null: nothing will be sent). */
+function backendBefore(space) {
+  const project = projects.get(projectId);
+  return space && linkedRoom(project, space) ? stateText(roomEdits(space)) : null;
+}
+/** Names of {room, id} pieces for a note: the server's label when it gave one. */
+function pieceNames(list, labels, roomKind) {
+  return list.map(({room, id}) => labels?.get(room + '/' + id) ?? nameOf(id, roomKind(room) ?? '客廳')).join('、');
+}
+
+/** First save after the 3D: import the shown project once (the same importId on every retry and in every tab). */
+async function importShown() {
+  const project = projects.get(projectId);
+  if (!project?.isNew || project.isExample || !project.draft.seen3D || backend.busy.has(project.id) || backend.stop.has(project.id)) return;
+  if (readLinks(localStorage)[project.id]?.serverId || !(await backendOn())) return;
+  const key = ownerKey(localStorage);
+  const {rooms} = roomsForImport(backendRooms(project.draft));
+  if (!key || !rooms.length || backend.busy.has(project.id)) return;
+  const link = linkOf(localStorage, project.id);
+  const labels = new Map();
+  backend.busy.add(project.id);
+  try {
+    await backendQueue(project.id, async () => {
+      const result = await importProject({fetchFn:fetch, origin:backend.origin,
+        body:importBody({ownerKey:key, importId:link.importId, name:project.name, meta:{style:project.draft.style, page:project.page}, rooms}),
+        decide:pieces => {
+          for (const piece of pieces) labels.set(piece.room + '/' + piece.id, piece.label);
+          return askOutside(pieces, new Map(rooms.map(room => [room.key, room.name])));
+        }});
+      if (result.kind === 'saved') {
+        writeLink(localStorage, project.id, {importId:link.importId, serverId:result.project.id, rooms:syncedRooms(rooms, result.rooms), at:Date.now()});
+        backendState('saved');
+        await readBack(project, {...result, labels});
+      } else if (result.kind === 'unavailable') {
+        localOnly();
+      } else {
+        backend.stop.add(project.id);   // asked again next time the page is opened
+        backendState(result.kind);
+        showBackendNote(project, result.kind === 'declined' ? '這個家先存在這台裝置；有家具超出房間，下次打開時會再問一次。' : result.message);
+      }
+    });
+  } finally {
+    backend.busy.delete(project.id);
+  }
+}
+
+/**
+ * Read the server copy of a project. A room unchanged here since it was last in step with the server takes the server
+ * copy (another tab may have changed it); a room changed here since then keeps its edits and stops writing.
+ * `imported`: the import that just finished, whose removed and pulled-back pieces are told.
+ */
+async function readBack(project, imported = null) {
+  const link = project && readLinks(localStorage)[project.id];
+  const key = ownerKey(localStorage);
+  if (!link?.serverId || !key || !(await backendOn())) return;
+  const read = await readProject({fetchFn:fetch, origin:backend.origin, id:link.serverId, ownerKey:key});
+  if (projects.get(project.id) !== project) return;   // reread from the store meanwhile: the next open reads again
+  if (read.kind === 'error' && read.code === 'not_found') {
+    writeLink(localStorage, project.id, {importId:link.importId});   // not in this database (reset, or another key): import again
+    return;
+  }
+  if (read.kind === 'unavailable') return localOnly();
+  if (read.kind !== 'read') return;
+  const state = project.draft;
+  const spaces = new Map((state.spaces ?? []).filter(space => space?.name).map(space => [spaceKey(space), space]));
+  const local = {};
+  for (const [roomKey, seen] of Object.entries(link.rooms ?? {})) {
+    const space = spaces.get(seen.localId);
+    if (space) local[roomKey] = stateText(roomEdits(space, state));
+  }
+  const apply = roomsToApply(read.rooms, link.rooms, local);
+  const taken = new Set(apply.map(room => room.key));
+  let changed = false;
+  for (const room of apply) {
+    const space = spaces.get(room.localId);
+    const mine = roomEdits(space, state);
+    const next = withLocalSketches(normalizeRoomState(room.state), mine);
+    if (canonical(next) !== canonical(mine)) { setRoomEdits(space, next, state); changed = true; }
+    link.rooms[room.key] = {...link.rooms[room.key], text:stateText(roomEdits(space, state)), version:room.version, diverged:false};
+  }
+  // Links written before stage 2 have no version or size: take them from the server copy.
+  for (const room of read.rooms) {
+    const seen = link.rooms?.[room.key];
+    if (!seen || seen.geometry) continue;
+    const sized = roomsForImport([{id:room.key, space:room.space, geometry:room.geometry, state:{v:1}}]).rooms[0];
+    link.rooms[room.key] = {...seen, geometry:sized ? canonical(sized.geometry) : undefined, version:seen.version ?? room.version};
+  }
+  for (const room of read.rooms) {
+    const seen = link.rooms?.[room.key];
+    if (!seen || taken.has(room.key) || local[room.key] === undefined) continue;
+    // Changed here and not written (offline, or outside the commands): the same as the server now, or kept here.
+    const server = stateText(withLocalSketches(normalizeRoomState(room.state), roomEdits(spaces.get(seen.localId), state)));
+    link.rooms[room.key] = server === local[room.key] ? {...seen, text:server, version:room.version, diverged:false} : {...seen, diverged:true};
+  }
+  writeLink(localStorage, project.id, link);
+  const kind = roomKey => spaces.get(link.rooms?.[roomKey]?.localId)?.kind;
+  const lines = [];
+  if (imported?.removed?.length) lines.push('已刪除超出房間的家具：' + pieceNames(imported.removed, imported.labels, kind) + '。');
+  if (imported?.adjusted?.length) lines.push('已把 ' + imported.adjusted.length + ' 件家具移回房間內：' + pieceNames(imported.adjusted, imported.labels, kind) + '。');
+  if (!imported && apply.length) lines.push('已從資料庫載入這個家。');
+  const kept = Object.values(link.rooms).filter(room => room.diverged).map(room => spaces.get(room.localId)?.name).filter(Boolean);
+  if (kept.length) lines.push('「' + kept.join('」「') + '」有修改只存在這台裝置，沒有寫回資料庫。');
+  if (!imported) backendState(apply.length ? 'restored' : 'local');
+  if (lines.length) backend.note = {project:project.id, text:lines.join(' ')};
+  if (projects.get(projectId) !== project) return;
+  if (changed) render(false);
+  else showStorageNotice();
+}
+
+/**
+ * Write one change of the shown project's room to room-edit, after the ones before it. `before` is the room's state text
+ * before the change (null: the project is not linked); the text after it is read now, right after the change.
+ */
+function backendPush(space, request, before) {
+  if (before == null) return;
+  const project = projects.get(projectId);
+  const after = stateText(roomEdits(space));
+  if (before === after) return;   // nothing in the room changed (a colourway, a refused command)
+  const localId = spaceKey(space);
+  backend.pending.set(localId, (backend.pending.get(localId) ?? 0) + 1);
+  backendQueue(project.id, async () => {
+    try {
+      if (!(await backendOn())) return;
+      const linked = linkedRoom(project, space);
+      if (!linked || linked.room.diverged || !Number.isInteger(linked.room.version)) return;
+      if (!writable(linked.room, before, after)) return diverge(project, linked, space);
+      await writeRoom(project, space, linked, request, before, after);
+    } finally {
+      backend.pending.set(localId, backend.pending.get(localId) - 1);
+    }
+  });
+}
+
+async function writeRoom(project, space, {link, key, room}, request, before, after, retried = false) {
+  const labels = new Map();
+  const result = await roomWrite({fetchFn:fetch, origin:backend.origin, ownerKey:ownerKey(localStorage),
+    body:{...request, projectId:link.serverId, room:key, baseVersion:room.version},
+    decide:pieces => {
+      for (const piece of pieces) labels.set(piece.room + '/' + piece.id, piece.label);
+      return askOutside(pieces, new Map([[key, space.name]]));
+    }});
+  if (result.kind === 'unavailable') return localOnly();
+  if (result.kind === 'conflict' && !retried) {
+    // Another tab wrote first, or the answer to an earlier write was lost: read the room and decide.
+    const read = await readProject({fetchFn:fetch, origin:backend.origin, id:link.serverId, ownerKey:ownerKey(localStorage)});
+    const now = read.kind === 'read' && read.rooms.find(item => item.key === key);
+    if (!now) return diverge(project, {link, key, room}, space);
+    const text = stateText(withLocalSketches(normalizeRoomState(now.state), roomEdits(space)));
+    if (text === after) return keepLink(project, key, {text, version:now.version});
+    if (text === before && request.action === 'apply') return writeRoom(project, space, {link, key, room:{...room, version:now.version}}, request, before, after, true);
+    return diverge(project, {link, key, room}, space);
+  }
+  if (result.kind !== 'ok') {
+    if (result.kind === 'error' || result.kind === 'busy') showBackendNote(project, result.message ?? '資料庫太忙，這次的修改先存在這台裝置。');
+    return diverge(project, {link, key, room}, space);
+  }
+  const {reply} = result;
+  const mine = roomEdits(space);
+  const server = withLocalSketches(normalizeRoomState(reply.state), mine);
+  const text = stateText(server);
+  const moved = result.removed.length || reply.adjusted?.length || reply.replaced?.length;
+  if (text !== after && !(moved && stateText(mine) === after)) return diverge(project, {link, key, room}, space);
+  if (text !== after) {
+    // The server moved or removed furniture that was outside the room: show its result here too.
+    setRoomEdits(space, server, project.draft);
+    const kind = () => space.kind;
+    const lines = [];
+    if (result.removed.length) lines.push('已刪除超出房間的家具：' + pieceNames(result.removed, labels, kind) + '。');
+    if (reply.adjusted?.length) lines.push('已把 ' + reply.adjusted.length + ' 件家具移回房間內：' + pieceNames(reply.adjusted, labels, kind) + '。');
+    if (lines.length) backend.note = {project:project.id, text:lines.join(' ')};
+    if (projects.get(projectId) === project) render(false);
+  }
+  keepLink(project, key, {text, version:reply.version, ...(request.action === 'resize' ? {geometry:canonical(request.geometry)} : {})});
+  backendState('written');
+}
+
+function keepLink(project, key, fields) {
+  const link = readLinks(localStorage)[project.id];
+  if (!link?.rooms?.[key]) return;
+  link.rooms[key] = {...link.rooms[key], ...fields, diverged:false};
+  writeLink(localStorage, project.id, link);
+}
+
+/** This room keeps its edits here and stops writing until the page is opened again in step with the server. */
+function diverge(project, {key}, space) {
+  const link = readLinks(localStorage)[project.id];
+  if (link?.rooms?.[key]) {
+    link.rooms[key] = {...link.rooms[key], diverged:true};
+    writeLink(localStorage, project.id, link);
+  }
+  backendState('diverged');
+  if (backend.told.has(project.id + '/' + key)) return;
+  backend.told.add(project.id + '/' + key);
+  showBackendNote(project, '「' + (space.name ?? '這個房間') + '」有修改沒寫回資料庫，先存在這台裝置。');
+}
+
+/** A room size changed here: resize the server room once its earlier writes are done. */
+function syncSizes() {
+  const project = projects.get(projectId);
+  const link = project && readLinks(localStorage)[project.id];
+  if (!link?.serverId) return;
+  for (const room of roomsForImport(backendRooms(project.draft)).rooms) {
+    const entry = Object.entries(link.rooms ?? {}).find(([, item]) => item.localId === room.localId);
+    if (!entry || entry[1].diverged || !entry[1].geometry || entry[1].geometry === canonical(room.geometry) || backend.pending.get(room.localId)) continue;
+    const space = project.draft.spaces.find(item => item && spaceKey(item) === room.localId);
+    const before = stateText(roomEdits(space, project.draft));
+    backend.pending.set(room.localId, (backend.pending.get(room.localId) ?? 0) + 1);
+    backendQueue(project.id, async () => {
+      try {
+        const linked = linkedRoom(project, space);
+        if (!linked || linked.room.diverged || linked.room.geometry === canonical(room.geometry)) return;
+        if (linked.room.text !== before) return diverge(project, linked, space);
+        // A resize may move furniture (the server's outside rule); the text after it is whatever the server left.
+        await writeRoom(project, space, linked, {action:'resize', geometry:room.geometry}, before, before);
+      } finally {
+        backend.pending.set(room.localId, backend.pending.get(room.localId) - 1);
+      }
+    });
+  }
+}
+
+function showBackendNote(project, text) {
+  backend.note = {project:project.id, text};
+  if (projects.get(projectId) === project) showStorageNotice();
+}
+
+/** The 422 furniture_outside question. Resolves 'remove', 'clamp' or null (closed: nothing is written now). */
+function askOutside(pieces, roomNames) {
+  return new Promise(resolve => {
+    let answer = null;
+    const choose = value => () => { answer = value; dialog.close(); };
+    const dialog = el('dialog', {class:'result-save-dialog outside-dialog', 'aria-labelledby':'outside-title', 'aria-describedby':'outside-note',
+      onclose:() => { dialog.remove(); resolve(answer); }},
+      el('h2', {id:'outside-title'}, '這些家具超過一半在房間外，要刪除嗎？'),
+      el('ul', {class:'outside-list'}, pieces.map(piece => el('li', {},
+        el('strong', {}, piece.label || '家具'),
+        el('small', {}, [roomNames.get(piece.room), Math.round(Number(piece.outsideRatio) * 100) + '% 在房間外',
+          piece.removable === false && '不能刪除，會移回房內'].filter(Boolean).join('・'))))),
+      el('p', {id:'outside-note'}, '「移回房內」會把每一件放回房間裡最近的位置。'),
+      actions(button('刪除', choose('remove'), null, 'primary'), button('移回房內', choose('clamp'), null, 'secondary')));
+    // On the body, not in #screen: a redraw replaces #screen, and a dialog removed while open never closes.
+    document.body.append(dialog);
+    dialog.showModal();
+  });
 }
 /** The user signed in (存下來／升級／交給團隊): every home on this device is theirs and no longer expires. */
 /** Resolves to true once the claim is committed for the whole device, false when it could not be stored (try again). */
@@ -976,6 +1281,8 @@ function showStorageNotice() {
     el('p', {}, addressNote, addressNoteLink && projects.has(addressNoteLink.id)
       && el('a', {href:href(lastPage && lastPage !== 'homes' ? lastPage : 'project', addressNoteLink.id), class:'text-link'}, '開啟「' + addressNoteLink.name + '」'))));
   if (splitNote) notes.push(el('div', {class:'storage-notice split-note', role:'status'}, el('p', {}, splitNote)));
+  if (backend.local) notes.push(el('div', {class:'storage-notice backend-local', role:'status'}, el('p', {}, '目前用本機存檔（資料庫暫時連不上）。')));
+  if (backend.note?.project === projectId) notes.push(el('div', {class:'storage-notice backend-note', role:'status'}, el('p', {}, backend.note.text)));
   if (lastPage === 'homes') {
     const input = el('input', {type:'file', accept:'.json,application/json', hidden:'', 'aria-label':'選擇草稿檔'});
     input.addEventListener('change', async () => {
@@ -2971,6 +3278,7 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
   if (!verdict.ok) return {ok:false, message:verdict.reason};
   const final = cmd.op === 'move' && verdict.clamped ? {...cmd, ...verdict.clamped} : cmd;
   const label = cmd.op === 'move' ? nameOf(cmd.target, room.space) + '已移動' : describeEdit(cmd, room);
+  const before = backendBefore(space);
   const note = commit(space, label, source, () => {
     const edits = roomEdits(space);
     if (legacyPiece(space, cmd.target) && (cmd.op === 'swap' || cmd.op === 'material')) {
@@ -2993,6 +3301,8 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
     if ((cmd.op === 'swap' || cmd.op === 'material') && next.removed.includes(cmd.target)) next = applyEdit(next, {op:'restore', target:cmd.target});
     (onDraft(space) ? draft : space).edits = next;
   });
+  // The same command goes to room-edit (AD-004 stage 2), in the background, right after it is applied here.
+  backendPush(space, {action:'apply', commands:[final], source:source === 'ai' ? 'ai' : 'owner'}, before);
   return {ok:true, message:[label + '。', ...verdict.warnings, note].join(' ')};
 }
 function undoEdit(redo = false) {
@@ -3001,7 +3311,10 @@ function undoEdit(redo = false) {
   if (!entry) return '';
   // The room the step was made in, found by its id when rooms were added or reordered since.
   const space = (entry.spaceId && draft.spaces?.find(item => item?.id === entry.spaceId)) || spaceAt(entry.space);
+  const before = backendBefore(space);
   restoreSnapshot(space, redo ? entry.after : entry.before);
+  // Undo and redo are project-wide on the server too; a step that changed no furniture (a colourway) is not sent.
+  backendPush(space, {action:redo ? 'redo' : 'undo'}, before);
   if (redo) { draft.future = draft.future.slice(0, -1); draft.history = [...draft.history, entry]; }
   else { draft.history = draft.history.slice(0, -1); draft.future = [...(draft.future ?? []), entry]; }
   draft.layoutVersion++;
@@ -6828,7 +7141,7 @@ const unsentHere = new Set();   // attempts of this page whose dispatch the stor
 
 /** SHA-256 of the request as sent (canonical JSON); a shorter digest where the browser offers no SubtleCrypto. */
 async function requestDigest(body) {
-  const text = canonical(body);
+  const text = canonicalJson(body);
   try {
     const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
     return [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
@@ -7713,7 +8026,7 @@ async function confirmedMergeCheck(id) {
 }
 const confirmedDigests = new Map();   // canonical request → its digest (worked out once, then the page redraws)
 function confirmedDigest(body) {
-  const text = canonical(body);
+  const text = canonicalJson(body);
   if (!confirmedDigests.has(text)) {
     confirmedDigests.set(text, null);
     requestDigest(body).then(digest => { confirmedDigests.set(text, digest); if (location.hash.startsWith('#composing')) render(false); });
@@ -10438,7 +10751,7 @@ function quickDesignTune(state) {
       for (const item of event.currentTarget.parentElement.children) {
         item.setAttribute('aria-pressed', String(field === 'musts' ? answers.musts.includes(item.textContent) : answers[field] === item.textContent));
       }
-      apply.disabled = canonical(initial) === canonical(answers);
+      apply.disabled = canonicalJson(initial) === canonicalJson(answers);
     }, field === 'musts' ? answers.musts.includes(value) : answers[field] === value, 'seg-btn'))));
   const apply = el('button', {type:'submit', class:'button primary', disabled:''}, '照這樣重排');
   const dialog = el('dialog', {class:'quick-tune-dialog','aria-labelledby':'quick-tune-title'},
@@ -13344,7 +13657,7 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
   window.addEventListener('pageshow', event => { if (event.persisted) inBackground(() => catchUp(true)); });
   let resolvedFor = addressProject();
   window.addEventListener('hashchange', () => {
-    splitNote = ''; importMessage = '';
+    splitNote = ''; importMessage = ''; backend.note = null;
     const id = addressProject();
     if (id !== resolvedFor) { addressNote = ''; addressNoteLink = null; }   // a note belongs to the address it was found for
     render();
