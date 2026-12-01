@@ -113,7 +113,7 @@ try {
         const start = performance.now();
         while (performance.now() - start < 4000) { /* stall */ }
       }, {once:true}));
-      await button('確認付款，開始編輯').click();
+      await button('開啟進階試玩，開始編輯').click();
       const layer = main.getByRole('dialog', {name:'已打開', exact:true});
       await layer.waitFor({timeout:8000}).catch(() => { throw new Error('「已打開」沒有出現（編輯頁準備較慢時）'); });
       const shownAt = Date.now();

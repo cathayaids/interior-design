@@ -1642,11 +1642,15 @@ function fengFindings() {
   if (space) {
     const room = editRoom(space);
     const status = {要處理:'要處理', 提醒:'要處理', 待補資料:'待補資料', 待覆核:'待覆核', 沒問題:'沒問題'};
-    return evaluate(roomLayout(room), {on:{budget:false, compliance:false, fengshui:true}, openKitchen:room.openKitchen}).map(f => ({
-      ...f, name:f.message, where:space.name, status:status[f.severity],
-      ...(f.suggestions.length && f.severity !== '沒問題' ? {advice:describeEdit(f.suggestions[0], room),
-        adopt:() => { const result = runCommand(f.suggestions[0], {space}); draft.editMessage = result.message; }} : {}),
-    }));
+    const layout = evaluate(roomLayout(room), {on:{budget:false, compliance:false, fengshui:true}, openKitchen:room.openKitchen})
+      .filter(finding => finding.id !== 'facing').map(finding => ({
+        ...finding, name:finding.message, where:space.name, status:status[finding.severity],
+        ...(finding.suggestions.length && finding.severity !== '沒問題' ? {advice:describeEdit(finding.suggestions[0], room),
+          adopt:() => runCommand(finding.suggestions[0], {space}).message} : {}),
+      }));
+    const orientation = orientationFindings(draft.facing, draft.moveInYear, {approx:draft.facingApprox}).map(finding =>
+      finding.id === 'door' ? {...finding, id:'facing', name:'大門方位', where:'本案大門', orientationForm:true} : finding);
+    return [...layout, ...orientation];
   }
   const pins = {stove:[80, 22], hall:[25, 12]};
   const [stove, ...layout] = homeFindings(draft.fengAnswers, draft.changes).map(({remedy, ...finding}) => ({...finding,
@@ -1813,41 +1817,51 @@ function findingList(findings, prefix, filter = 'all') {
 // 大門朝向與入住年份：理氣（八宅、飛星）唯一需要的輸入，不收生日等個資。
 // 朝向可以手動輸入、用手機指南針量，或選八個大約方位。
 let stopCompass = () => {};
-async function measureFacing(say) {
+async function measureFacing(status) {
   stopCompass();
+  const address = location.hash;
+  const state = draft;
+  const isCurrent = () => stopCompass === stop && status.isConnected && location.hash === address && draft === state;
+  const say = message => { status.textContent = message; };
+  let cleanup;
+  const stop = () => { cleanup?.(); stopCompass = () => {}; };
+  stopCompass = stop;
   const fallback = '請手動輸入度數，或選大約方位。';
   const Orientation = window.DeviceOrientationEvent;
-  if (!Orientation) return say('這個瀏覽器讀不到指南針。' + fallback);
+  const unavailable = message => { stop(); say(message + fallback); };
+  if (!Orientation) return unavailable('這個瀏覽器讀不到指南針。');
   if (typeof Orientation.requestPermission === 'function') {
     // iOS: must be asked from the tap itself.
     const answer = await Orientation.requestPermission().catch(() => 'denied');
-    if (answer !== 'granted') return say('沒有取得指南針權限，可以到瀏覽器設定允許。' + fallback);
+    if (!isCurrent()) return;
+    if (answer !== 'granted') return unavailable('沒有取得指南針權限，可以到瀏覽器設定允許。');
   }
   const type = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
   const push = steadyReader();
   let heard = false;
   const onReading = event => {
-    const heading = headingFrom(event, screen.orientation?.angle ?? 0);
+    if (!isCurrent()) return stop();
+    const heading = headingFrom(event, window.screen.orientation?.angle ?? 0);
     if (heading === null) return;
     heard = true;
     const {current, value} = push(heading, event.timeStamp);
     if (value === null) return say(`目前 ${Math.round(current)}°，手機平放、上緣朝門外，請拿穩…`);
     stopCompass();
-    Object.assign(draft, {facing:value, facingApprox:false, facingMessage:`已量到 ${value}°（磁北，同羅盤）。`});
+    Object.assign(state, {facing:value, facingApprox:false, facingMessage:`已量到 ${value}°（磁北，同羅盤）。`});
     render(false);
+    screen.querySelector('.feng-orientation .compass-status')?.focus({preventScroll:true});
   };
   const timer = setTimeout(() => {
-    if (!heard) { stopCompass(); say('這支手機讀不到指南針。' + fallback); }
+    if (isCurrent() && !heard) unavailable('這支手機讀不到指南針。');
   }, 3000);
   window.addEventListener(type, onReading);
-  stopCompass = () => { clearTimeout(timer); window.removeEventListener(type, onReading); stopCompass = () => {}; };
+  cleanup = () => { clearTimeout(timer); window.removeEventListener(type, onReading); };
   say('量測中：站在大門內往外看，手機平放、上緣朝門外。');
 }
 function orientationForm() {
   const field = (label, name, value, attrs) => el('label', {},
     label, el('input', {type:'number', name, inputmode:'decimal', value:value ?? '', ...attrs}));
-  const status = el('small', {class:'compass-status', 'aria-live':'polite'}, draft.facingMessage);
-  const say = text => { status.textContent = text; };
+  const status = el('small', {class:'compass-status', tabindex:'-1', 'aria-live':'polite'}, draft.facingMessage);
   const year = form => {
     const value = new FormData(form).get('year');
     return value === '' ? null : Number(value);
@@ -1859,14 +1873,15 @@ function orientationForm() {
     const typed = new FormData(event.target).get('facing');
     // A blank field keeps a rough direction chosen from the list.
     if (typed !== '' || !draft.facingApprox) Object.assign(draft, {facing:typed === '' ? null : Number(typed), facingApprox:false});
-    Object.assign(draft, {moveInYear:year(event.target), facingMessage:''});
+    Object.assign(draft, {moveInYear:year(event.target), facingMessage:'已儲存，已更新方位評估。'});
     render(false);
+    screen.querySelector('.feng-orientation .compass-status')?.focus({preventScroll:true});
   }},
   field('大門朝向（度）', 'facing', draft.facingApprox ? null : draft.facing,
     {min:'0', max:'359.9', step:'0.1', placeholder:rough ? '約朝' + rough : '例 180'}),
   field('入住或大修年份', 'year', draft.moveInYear, {min:'1900', max:'2100', step:'1', placeholder:'例 2025'}),
   el('div', {class:'compass-row'},
-    el('button', {type:'button', onclick:() => measureFacing(say)}, '用手機量'),
+    el('button', {type:'button', onclick:() => measureFacing(status)}, '用手機量'),
     el('label', {}, '或選大約方位',
       el('select', {name:'rough', onchange:event => {
         if (!event.target.value) return;
@@ -1875,6 +1890,7 @@ function orientationForm() {
         Object.assign(draft, {facing:deg, facingApprox:true, moveInYear:year(event.target.form),
           facingMessage:`已選大約方位：${name}。飛星要量到度數。`});
         render(false);
+        screen.querySelector('.feng-orientation select[name="rough"]')?.focus({preventScroll:true});
       }},
       el('option', {value:''}, '—'),
       ...ROUGH_DIRECTIONS.map(([name], i) => el('option', {value:String(i), ...(rough === name ? {selected:''} : {})}, name))))),
@@ -3286,7 +3302,8 @@ const findingsFor = (space = activeSpace()) => {
     .flatMap(([t]) => alternatives(lib(), roomEdits(space), style, t, 3).filter(a => a.tier < 3).slice(0, 1)
       .map(a => ({command:{...a.command, target:t.startsWith('wall:') ? 'wall:all' : t}}))) : [];
   return evaluate(geometry, {costs, baseline, expensive, space:room.space, aisle:aisleWidth(geometry, room.openKitchen),
-    unitFloor:draft.floor, openKitchen:room.openKitchen, on:{fengshui:draft.fengOn}});
+    unitFloor:draft.floor, openKitchen:room.openKitchen, facing:draft.facing == null ? null : draft.facing + '°',
+    on:{fengshui:draft.fengOn}});
 };
 function showToast(message, undoable = true) {
   draft.toast = {message, undoable, at:Date.now()};
@@ -4240,7 +4257,7 @@ function editPage() {
     homeLinks(),
   ];
   if (!space) return workspaceGrid(stage, workPanel({
-    page:'edit', extraClass:'edit-panel', eyebrowText:'03 編輯你的家・' + activeRoomName(), titleText:item.label, body,
+    page:'edit', extraClass:'edit-panel', eyebrowText:'03 編輯你的家・' + activeRoomName(), titleText:item.label, titleId:'editor-title', body,
     footer:[quoteFold(), link('回這個家', 'project', 'button secondary'), link('改好了，出施工平面圖', 'drawings', 'button primary')],
   }));
 
@@ -4249,7 +4266,7 @@ function editPage() {
   // main button; the other links move to the end of the panel (查看平面、成品頁). The room's conditions are changed in
   // the 修改空間 panel from ⋯ (#81 D4), not on another page.
   // #88: on a phone the style moves here from the toolbar, which then fits one row above the 3D view.
-  const heading = el('div', {class:'room-edit-heading'}, el('h1', {}, '編輯' + space.name),
+  const heading = el('div', {class:'room-edit-heading'}, el('h1', {id:'editor-title',tabindex:'-1'}, '編輯' + space.name),
     lib() && el('small', {class:'room-edit-style'}, '風格・' + styleLabel), projectSpacePicker());
   const flow = focusedFlow('focus-room-edit edit-panel', 3, stage, [
     ...(wideEdit() ? [] : [heading]),
@@ -6900,30 +6917,34 @@ function checkoutPage() {
     go('edit');
   };
   return paidStep(2, '結帳', [
+    el('p', {class:'paid-step-demo'}, '這是進階試玩，無需付款，也不會寄發票。'),
     el('dl', {class:'paid-step-summary'},
       el('dt', {}, '方案'), el('dd', {}, tier.name + '・' + (annual ? '年繳' : '月繳')),
       el('dt', {}, '金額'), el('dd', {}, '定價中（示意）'),
       el('dt', {}, '這個設計'), el('dd', {}, designSummary())),
-    el('fieldset', {class:'paid-step-methods'}, el('legend', {}, '付款方式'),
+    el('fieldset', {class:'paid-step-methods'}, el('legend', {}, '示意付款方式'),
       PAY_METHODS.map(name => el('label', {},
         el('input', {type:'radio', name:'pay-method', value:name, ...(name === method ? {checked:''} : {}),
           onchange:() => { draft.payMethod = name; saveProjects(); }}), name))),
     el('label', {class:'paid-step-invoice'},
       el('input', {type:'checkbox', ...(draft.payInvoice !== false ? {checked:''} : {}),
         onchange:event => { draft.payInvoice = event.target.checked; saveProjects(); }}),
-      '電子發票寄到帳號的信箱'),
+      '電子發票（示意）'),
   ], [link('回上一步', draft.paidFrom === 'signup' ? 'signup' : 'pricing', 'button secondary'),
-    button('確認付款，開始編輯', pay, null, 'button primary')]);
+    button('開啟進階試玩，開始編輯', pay, null, 'button primary')]);
 }
 /** C2: laid over the editor once, right after the plan opened. Goes by itself after three seconds, or on the button. */
 function openedLayer() {
-  const layer = el('div', {class:'opened-layer', role:'dialog', 'aria-modal':'false', 'aria-labelledby':'opened-layer-title'});
+  const layer = el('dialog', {class:'opened-layer', 'aria-labelledby':'opened-layer-title'});
   const close = () => {
     clearTimeout(timer);
     if (!layer.isConnected) return;
     justOpened = null;
+    layer.close();
     layer.remove();
+    screen.querySelector('#editor-title')?.focus();
   };
+  layer.addEventListener('cancel', event => { event.preventDefault(); close(); });
   // Three seconds on screen, counted from the first frame that shows the layer: a slow editor setup (3D on a
   // weak device) must not use them up before the user sees it. Redraws keep the deadline once it is set.
   let timer;
@@ -7680,18 +7701,19 @@ const pages = {
   feng: () => {
     const findings = fengFindings();
     const pins = draft.fengOn
-      ? findings.filter(item => item.pin).slice(0, 3).map((item, idx) => [item.pin[0], item.pin[1], String(idx + 1),
+      ? findings.map((item, idx) => Array.isArray(item.pin) && [item.pin[0], item.pin[1], String(idx + 1),
         item.status === '沒問題' ? 'green' : item.status === '要處理' && !draft.dismissed.has('f:' + item.id) ? 'red' : 'linen'])
+        .filter(Boolean).slice(0, 3)
       : [];
     const openN = openFindings(findings, 'f:');
     const okN = findings.filter(i => i.status === '沒問題').length;
-    const missN = findings.filter(i => i.status === '待補資料').length;
-    const groups = [['open', '要處理', openN], ['ok', '沒問題', okN], ['missing', '待補', missN]];
+    const missN = findings.filter(i => ['待補資料', '待覆核'].includes(i.status)).length;
+    const groups = [['open', '要處理', openN], ['ok', '沒問題', okN], ['missing', activeSpace() ? '待補／覆核' : '待補', missN]];
     const shown = draft.fengFilter = reviewGroup(groups, draft.fengFilter, findings, 'f:');
     return workspaceGrid(
       projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes,
         // Single spaces: number each finding on the room plan, red while it still needs handling.
-        notes:draft.fengOn ? findings.map((item, index) => item.mark && {...item.mark, n:index + 1,
+        notes:draft.fengOn ? findings.map((item, index) => item.pin && !Array.isArray(item.pin) && {...item.pin, n:index + 1,
           ok:item.status !== '要處理' || draft.dismissed.has('f:' + item.id)}).filter(Boolean) : []}),
       workPanel({
         page:'feng', addon:true, back:'edit', titleText:'逐項檢查與建議',
@@ -8008,6 +8030,7 @@ function rememberLastHome(id) {
 }
 function render(focus = true) {
   refreshResultSaveControl = undefined;
+  stopCompass();
   clearInterval(ticker);
   closeOpenAccountMenu?.();
   closeOpenSpaceEditor?.();
@@ -8138,13 +8161,17 @@ function render(focus = true) {
     screen.replaceChildren(layout);
   }
   if (stageScroll) { const stage = screen.querySelector('.focus-room-edit .edit-stage'); if (stage) stage.scrollTop = stageScroll; }
-  if (page === 'edit' && justOpened?.project === projectId) screen.append(openedLayer());
+  const opened = page === 'edit' && justOpened?.project === projectId ? openedLayer() : null;
+  if (opened) { screen.append(opened); opened.showModal(); }
   else if (page !== 'checkout' || justOpened?.project !== projectId) justOpened = null;
   saveProjects();
   showStorageNotice();
   const section = page === 'homes' ? new URLSearchParams(query).get('section') : null;
   const dashTarget = ['favorites', 'help'].includes(section) ? screen.querySelector('#dash-' + section) : null;
-  if (dashTarget) {
+  if (opened) {
+    window.scrollTo(0, 0);
+    opened.querySelector('button')?.focus({preventScroll:true});
+  } else if (dashTarget) {
     dashTarget.focus();
   } else if (focus && page === 'profile') {
     screen.querySelector('#profile-title')?.focus();

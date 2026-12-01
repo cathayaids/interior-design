@@ -165,7 +165,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('試玩進階').click();
     await page.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
     if (new URL(page.url()).hash.startsWith('#signup')) await button('用 LINE 繼續').click();
-    await button('確認付款，開始編輯').click();
+    await button('開啟進階試玩，開始編輯').click();
     await page.waitForFunction(() => location.hash.startsWith('#edit?'));
     const layer = page.locator('.opened-layer');
     if (closeLayer) {
@@ -743,6 +743,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(fit.inside, '平面圖須留在畫布內');
     assert.ok(Math.max(fit.across, fit.down) > .98, '平面圖須縮放到畫布可用範圍的寬或高，實際 ' + JSON.stringify(fit));
     if (!mobile) assert.ok(fit.canvas >= .6, '桌機平面圖須至少佔畫布寬度 60%，實際 ' + fit.canvas.toFixed(2));
+    await main.getByRole('group', {name:'風水篩選'}).getByRole('button', {name:/^待補／覆核/}).click();
+    await main.getByLabel('大門朝向（度）').fill('0');
+    await main.getByLabel('入住或大修年份').fill('2025');
+    await button('儲存並重算').click();
+    await main.getByText(/大門朝北，0°/).waitFor();
+    await page.evaluate(() => draftStore.idle());
+    await page.reload();
+    assert.equal(await main.getByLabel('大門朝向（度）').inputValue(), '0');
     await link('回編輯').click();
   });
 
@@ -753,7 +761,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await subscribe();
     await openPaid({closeLayer:false});
     assert.equal(await page.locator('.opened-layer a').count(), 0, '已開啟的項目是說明，不是第二組入口');
-    await page.locator('.opened-layer').getByRole('button', {name:'開始編輯', exact:true}).click();
+    const start = page.locator('.opened-layer').getByRole('button', {name:'開始編輯', exact:true});
+    assert.ok(await start.evaluate(node => node === document.activeElement), '解鎖後焦點進入開啟浮層');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await page.locator('.opened-layer').evaluate(node =>
+      node.contains(document.activeElement) || document.activeElement === document.body), '浮層開啟時背景不能取得焦點');
+    await start.focus();
+    await page.keyboard.press('Enter');
+    assert.ok(await main.locator('.room-edit-heading h1').evaluate(node => node === document.activeElement),
+      '開始編輯後焦點移到編輯標題');
     await link('改好了，出施工平面圖').click();
     for (const label of ['儲藏室', '辦公室']) {
       await main.getByLabel('換房間').selectOption({label});
@@ -5366,14 +5382,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await m.getByText('進階方案・第 2 步／2', {exact:true}).waitFor();
     await m.getByText('進階・年繳', {exact:true}).waitFor();
     await m.getByRole('radio', {name:'LINE Pay'}).check();
-    await m.getByRole('checkbox', {name:'電子發票寄到帳號的信箱'}).uncheck();
+    await m.getByRole('checkbox', {name:'電子發票（示意）'}).uncheck();
     await on.link('回上一步').click();
     await on.title('先建立帳號');
     assert.equal(projectOf(tab), home);
     await tab.goBack();
     await on.title('結帳');
     assert.equal(await m.getByRole('radio', {name:'LINE Pay'}).isChecked(), true, '付款方式保留');
-    assert.equal(await m.getByRole('checkbox', {name:'電子發票寄到帳號的信箱'}).isChecked(), false, '發票設定保留');
+    assert.equal(await m.getByRole('checkbox', {name:'電子發票（示意）'}).isChecked(), false, '發票設定保留');
     await tab.reload();
     await on.title('結帳');
     assert.equal(await m.getByRole('radio', {name:'LINE Pay'}).isChecked(), true, '重新整理後付款方式仍保留');
@@ -5395,7 +5411,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const posts = [];
     const watchPosts = request => { if (request.method() !== 'GET') posts.push(request.method() + ' ' + request.url()); };
     tab.on('request', watch); tab.on('request', watchPosts);
-    await on.button('確認付款，開始編輯').click();
+    await on.button('開啟進階試玩，開始編輯').click();
     // C2: the address is the editor of the same home, with the "opened" layer on top.
     await tab.waitForFunction(() => location.hash.startsWith('#edit?'));
     assert.equal(projectOf(tab), home);
@@ -6299,7 +6315,7 @@ for (const viewport of [{width:320,height:720}, {width:375,height:812}, {width:7
       await page.getByRole('button', {name:'試玩進階', exact:true}).click();
       await page.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
       if (new URL(page.url()).hash.startsWith('#signup')) await page.getByRole('button', {name:'用 LINE 繼續', exact:true}).click();
-      await page.getByRole('button', {name:'確認付款，開始編輯', exact:true}).click();
+      await page.getByRole('button', {name:'開啟進階試玩，開始編輯', exact:true}).click();
       await page.waitForFunction(() => location.hash.startsWith('#edit?'));
       await page.goto(base + '#feng?project=oak');
       const plan = page.locator('.workspace-grid>.plan-stage .plan');
