@@ -4992,7 +4992,7 @@ function matchPlanToProject(model, sourceRooms, spaces) {
 
 // What a read file means for this project. A photo shows the room being asked about. A plan with one room is that
 // room, whatever the drawing calls it. A plan with several rooms is the whole home, and only then is the whole home laid out.
-function applySpaceFile(state, file, result, {preferReference = false, syncSelection = true, confirmedPhoto} = {}) {
+function applySpaceFile(state, file, result, {preferReference = false, syncSelection = true, confirmedPhoto, keepPlan = false} = {}) {
   const selected = state.spaces[state.activeSpace];
   const rename = name => {
     const {kind, room, defaults} = namedSpace(name);
@@ -5006,13 +5006,13 @@ function applySpaceFile(state, file, result, {preferReference = false, syncSelec
     const applied = selected.photoApplied ??= {};
     const previousReview = field => applied[field] && selected.photos
       ?.find(shot => shot.mediaId === applied[field])?.analysis?.review?.[field];
-    const canReplaceRoom = !selected.roomChosenByOwner && !selected.fromBrief &&
+    const canReplaceRoom = !keepPlan && !selected.roomChosenByOwner && !selected.fromBrief &&
       (!selected.name || selected.assumed || preferReference || previousReview('room') === 'suggested');
     if (canReplaceRoom && photo.room && photo.confidence.room === 'high') {
       rename(photo.room);
       applied.room = mediaId;
     }
-    if (!selected.windowChosenByOwner && (!selected.window || previousReview('windowType') === 'suggested')
+    if (!keepPlan && !selected.windowChosenByOwner && (!selected.window || previousReview('windowType') === 'suggested')
       && photo.windowType && photo.confidence.windowType === 'high') {
       selected.window = photo.windowType;
       applied.windowType = mediaId;
@@ -6149,6 +6149,8 @@ function gatherPage() {
   const shots = selected.photos ?? [];
   // A plan-read room that also got an album keeps its plan as the source; its photo reading is still shown.
   const shot = selected.source === 'photo' || shots.some(item => item.album) ? shots.find(item => item.mediaId === selected.activePhotoId) ?? shots.at(-1) : null;
+  const albumShots = shot?.album ? shots.filter(item => item.album === shot.album) : [];
+  const readingShot = albumShots[0] ?? shot;
   const photoBasis = ['w', 'd'].some(field => photoEstimateApplies(selected, field)) && selected.photoSizeEstimate;
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));
   const proceed = () => { designJobs.delete(state); state.composePhase = 'confirmed'; state.composeRequested = true; go('composing'); };
@@ -6179,10 +6181,17 @@ function gatherPage() {
             ? '巡拍還在準備中，先用照片或平面圖，尺寸可以填在下面。'
             : '掃碼巡拍還在準備中，先用照片或平面圖，尺寸可以填在下面。');
         }}, IC.camera(), el('strong', {}, handheld ? '手機巡拍' : '掃碼用手機巡拍'), el('small', {}, handheld ? '邊走邊拍' : '[ QR ]'))),
-      el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
+      el('small', {id:'space-image-privacy', class:'muted'}, '選擇平面圖後會送至 AI 讀圖服務。'),
       reader.feedback,
-      shot && photoCheck(selected, shot, {title:photoReadTitle(selected, shot), onAdopt:field => {
-        confirmPhotoField(selected, shot.analysis, field, shot.mediaId);
+      albumShots.length > 1 && el('div', {class:'flow-album-review', role:'group', 'aria-label':'這次判讀的照片'},
+        albumShots.map((item, index) => button('照片 ' + (index + 1), () => {
+          selected.activePhotoId = item.mediaId;
+          saveProjects();
+          render(false);
+          screen.querySelector('.flow-album-review [aria-pressed="true"]')?.focus({preventScroll:true});
+        }, item === shot, 'pill-btn'))),
+      readingShot && photoCheck(selected, readingShot, {displayShot:shot, title:photoReadTitle(selected, readingShot), onAdopt:field => {
+        confirmPhotoField(selected, readingShot.analysis, field, readingShot.mediaId);
         useSelectedSpace();
         saveProjects();
         render(false);
@@ -6242,7 +6251,8 @@ function sizeGuessApplies(space, field) {
 
 /** A size the album estimated from the photos (and not changed since): said as 照片暫估, never as measured. */
 function photoEstimateApplies(space, field) {
-  return sizeSource(space, field) === 'estimate' && space.photoEstimateDims?.[field] !== undefined && space.photoEstimateDims[field] === space[field];
+  return space.source === 'photo' && sizeSource(space, field) === 'estimate'
+    && space.photoEstimateDims?.[field] !== undefined && space.photoEstimateDims[field] === space[field];
 }
 
 function sizeSourceLabel(space, field) {
@@ -6291,6 +6301,7 @@ function applySizeGuess(state, guess) {
     filled.forEach(field => {
       space[field] = String(size[field === 'w' ? 0 : 1]);
       (space.estimated ??= new Set()).add(field);
+      if (space.photoEstimateDims) delete space.photoEstimateDims[field];
     });
     if (filled.length) {
       space.sizeGuess = guess.id;
@@ -6386,7 +6397,7 @@ function applyRoomAlbum(state, space, items, mediaIds, {photo, estimate}) {
   const planSource = space.source === 'plan';
   const {file: planFile, observations: planObservations} = space;
   state.activeSpace = index;
-  applySpaceFile(state, items[0].file, {photo, mediaId:mediaIds[0]}, {syncSelection:index === activeSpace});
+  applySpaceFile(state, items[0].file, {photo, mediaId:mediaIds[0]}, {syncSelection:index === activeSpace,keepPlan:planSource});
   state.activeSpace = activeSpace;
   const album = newId();
   const first = space.photos.at(-1);
@@ -6398,9 +6409,13 @@ function applyRoomAlbum(state, space, items, mediaIds, {photo, estimate}) {
   if (estimate) {
     // The service's estimate is kept as it came (space.photoSizeEstimate, read when the design is made); only axes
     // nobody typed and no plan read get its numbers, as 照片暫估 (photoEstimateDims says which, and what they were).
-    filled = [['w', estimate.lengthM], ['d', estimate.widthM]]
+    filled = planSource ? [] : [['w', estimate.lengthM], ['d', estimate.widthM]]
       .filter(([field, value]) => !measuredAxis(space, field) && value >= LIMITS[field][0] && value <= LIMITS[field][1]);
-    for (const [field, value] of filled) { space[field] = String(value); (space.estimated ??= new Set()).add(field); }
+    for (const [field, value] of filled) {
+      space[field] = String(value);
+      (space.estimated ??= new Set()).add(field);
+      if (space.sizeGuessDimensions) delete space.sizeGuessDimensions[field];
+    }
     space.photoSizeEstimate = {lengthM:estimate.lengthM, widthM:estimate.widthM, basis:estimate.basis, sources:estimate.sources};
     space.photoEstimateDims = Object.fromEntries(filled.map(([field]) => [field, space[field]]));
   } else {
@@ -6411,7 +6426,9 @@ function applyRoomAlbum(state, space, items, mediaIds, {photo, estimate}) {
   }
   saveProjects();
   const kept = ['w', 'd'].filter(field => measuredAxis(space, field)).length;
-  return space.name + '的 ' + items.length + ' 張照片讀好了' + (!estimate ? '；尺寸看不準，先標待補，可以手填。'
+  const missingSize = ['w','d'].some(field => !space[field]);
+  return space.name + '的 ' + items.length + ' 張照片讀好了' + (!estimate ? (missingSize
+    ? '；尺寸看不準，先標待補，可以手填。' : '；這組照片沒提供暫估，已有尺寸已保留。')
     : filled.length ? '，長寬先用照片暫估' + (kept ? '，量過的尺寸保留' : '') + '。' : '，量過的尺寸保留。');
 }
 
@@ -6486,6 +6503,7 @@ function photoAlbumPage() {
       for (const [at, item] of items.entries()) await draftStore.saveMedia(spaceUploadMedia(item.file, mediaIds[at]));
     } catch {
       await discard();
+      if (album.job !== job || job.cancelled) return;
       return fail('照片已判讀，但原圖存不進這台裝置。照片都還在，可以重試（不會重新判讀）。');
     }
     // Cancelled while the originals were being saved, or the room was taken out meanwhile: nothing is kept.
@@ -7486,6 +7504,7 @@ const photoFieldLabels = {room:'房型', windowType:'窗型', ...photoFinishFiel
 /** 已讀取照片：<房型>・<窗型>, naming only what the photo has set in the design. */
 function photoReadTitle(space, shot) {
   const adopted = field => Boolean(shot.mediaId && space.photoApplied?.[field] === shot.mediaId);
+  if (shot.album) return '已讀取 ' + space.photos.filter(item => item.album === shot.album).length + ' 張照片';
   return '已讀取照片' + (adopted('room') ? '：' + space.kind + (!modeledSpace(space) && adopted('windowType') ? '・' + space.window : '') : '');
 }
 
@@ -7514,6 +7533,10 @@ function photoProjection(space, shot, state = draft) {
       : field === 'windowType' ? space.window || '尚未確認'
       : handEdited ? '你改過的材質' : inUse ? shots.find(photo => photo.mediaId === appliedId)?.analysis?.[field] : '風格預設';
     const row = {field, label, value, confidence, effective, source:appliedId ? sourceOf(appliedId) : ''};
+    if (shot.album && space.source === 'plan' && field !== 'windowType') {
+      if (value) rows.seen.push({...row,note:field === 'room' ? '房型依原平面圖。' : '保留為照片參考。'});
+      continue;
+    }
     if (field === 'windowType' && modeledSpace(space, state)) {
       if (value) rows.seen.push({...row, note:'窗位依整戶圖面，窗台高度需再核對。'});
       else rows.missing.push({...row, text:'照片看不出窗型，窗位依整戶圖面。'});
@@ -7533,26 +7556,29 @@ function photoProjection(space, shot, state = draft) {
   const planSize = importedFloorSize(space, state);
   const size = {...spaceSize(space), ...planSize};
   const sourceFor = field => planSize?.[field] ? 'plan' : sizeSource(space, field);
-  const usual = ['w', 'd', 'h'].filter(field => ['usual', 'estimate'].includes(sourceFor(field)));
+  const albumAxes = ['w','d'].filter(field => sourceFor(field) === 'estimate' && photoEstimateApplies(space, field));
+  const usual = ['w', 'd', 'h'].filter(field => !albumAxes.includes(field) && ['usual', 'estimate'].includes(sourceFor(field)));
   const metres = value => String(Math.round(Number(value) * 100) / 100);
   const sizeText = metres(size.w) + ' × ' + metres(size.d) + ' × ' + metres(size.h) + ' 公尺';
   const names = fields => fields.map(field => ({w:'長', d:'寬', h:'高'})[field]).join('、');
   // Where each known size came from, in words: 你給的 or 平面圖讀的 (never the photo).
   const known = ['typed', 'plan'].map(source => [source, ['w', 'd', 'h'].filter(field => sourceFor(field) === source)])
-    .filter(([, fields]) => fields.length).map(([source, fields]) => names(fields) + '是' + SIZE_SOURCES[source]).join('，');
-  if (usual.length) rows.missing.push({field:'size', label:'尺寸', text:(known ? known + '；' : '') + '照片看不出尺寸，' + names(usual)
-    + '先用常見值；目前 ' + sizeText, action:'sizes'});
-  else rows.used.push({field:'size', label:'尺寸', value:null, effective:sizeText, status:known, source:''});
+    .filter(([, fields]) => fields.length).map(([source, fields]) => names(fields) + '是' + SIZE_SOURCES[source]);
+  if (albumAxes.length) known.push(names(albumAxes) + '是照片暫估');
+  const sizeSources = known.join('，');
+  if (usual.length) rows.missing.push({field:'size', label:'尺寸', text:(sizeSources ? sizeSources + '；' : '') + (shot.album ? '這組照片未提供' : '照片看不出尺寸，') + names(usual)
+    + (shot.album ? '，' : '') + '先用常見值；目前 ' + sizeText, action:'sizes'});
+  else rows.used.push({field:'size', label:'尺寸', value:null, effective:sizeText, status:sizeSources, source:''});
   rows.missing.push({field:'position', label:'家具與門的位置', action:'plan',
     text:modeledSpace(space, state) ? '門位依整戶圖面；照片裡的家具是配置參考。'
-      : '一張照片定不出位置。可上傳有比例的平面圖，補上隔間與門位。'});
+      : (shot.album ? '這組照片仍無法確認家具與門的位置。' : '一張照片定不出位置。') + '可上傳有比例的平面圖，補上隔間與門位。'});
   const enclosure = pieces.find(piece => /玻璃|隔間|淋浴間/.test(piece.label));
   if (enclosure) rows.missing.push({field:'enclosure', label:enclosure.label, text:'照片看得到，但不知道位置與尺寸，不會畫成隔間，也不列入報價'});
   return {rows, pieces, observations:analysis?.observations ?? []};
 }
 /** The projection on screen. `onAdopt(field)` adopts a pending value; `actions` are where 補尺寸, 上傳平面圖 and the
  *  window choice lead on this page (left out where the page has no such control). */
-function photoCheck(space, shot, {state = draft, blob, title, onAdopt, actions = {}} = {}) {
+function photoCheck(space, shot, {state = draft, blob, title, onAdopt, actions = {}, displayShot = shot} = {}) {
   if (!shot?.analysis) return null;
   const {rows, pieces, observations} = photoProjection(space, shot, state);
   const read = row => row.value ? el('span', {class:'photo-check-read'}, '照片：' + row.value + '・' + confidenceText(row.confidence)) : null;
@@ -7562,8 +7588,8 @@ function photoCheck(space, shot, {state = draft, blob, title, onAdopt, actions =
     : row.action === 'sizes' && actions.sizes ? button('補尺寸', actions.sizes, null, 'pill-btn')
     : row.action === 'plan' && actions.plan ? button('上傳平面圖', actions.plan, null, 'pill-btn') : null;
   return el('div', {class:'photo-check'},
-    el('figure', {class:'photo-check-photo'}, draftPhotoImage(shot, blob),
-      el('figcaption', {}, title && el('small', {}, title), el('small', {class:'own-space-file'}, shot.name))),
+    el('figure', {class:'photo-check-photo'}, draftPhotoImage(displayShot, blob),
+      el('figcaption', {}, title && el('small', {}, title), el('small', {class:'own-space-file'}, displayShot.name))),
     el('div', {class:'photo-check-data'},
       group('已用於設計', null, rows.used.map(row => el('li', {'data-field':row.field},
         el('strong', {}, row.label), el('span', {class:'photo-check-value'}, row.effective), read(row),

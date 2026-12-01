@@ -4415,7 +4415,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await page.route('**/api/read-plan', route => route.fulfill({json:original}), {times:1});
       await main.getByLabel('上傳平面圖', {exact:true}).setInputFiles({name:'house-a.png', mimeType:'image/png',
         buffer:await readFile(new URL('../fast-route/test/fixtures/plan/house-a.png', import.meta.url))});
-      await main.getByRole('heading', {name:/^平面圖讀到 \d+ 個空間，要做哪些？$/}).waitFor();
+      await main.getByRole('heading', {name:/^平面圖讀到 \d+ 個空間(?:（另有你說的 \d+ 個）)?，要做哪些？$/}).waitFor();
     };
     // Review 6241819 ①: the living room's width is typed, its length taken as an estimate; a plan with the same room
     // name then replaces the estimate (平面圖讀的, sent as the plan's value) and keeps the typed width.
@@ -4638,8 +4638,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('用我家的尺寸畫').click();
     await at('#gather?');
     await main.locator('.flow-rooms').getByRole('button', {name:/^客廳/}).click();
-    await main.getByLabel('客廳寬（公尺）').fill('3.5');
-    await main.getByLabel('客廳寬（公尺）').press('Tab');
+    await main.getByLabel('客廳長（公尺）').fill('3.2');
+    await main.getByLabel('客廳長（公尺）').press('Tab');
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/^照片/}).click();
     await at('#photo-album?');
     await title('客廳的照片');
@@ -4680,21 +4680,35 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('.flow-rooms').getByRole('button', {name:/^客廳/}).click();
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/^照片/}).click();
     assert.equal(await albumCount(), '5／6 張');
-    albumReply = async () => ({photo:albumPhoto, estimate:{lengthM:4.5, widthM:3.8, basis:'參考照片中的門', sources:[1, 3]}});
+    albumReply = async () => ({photo:albumPhoto, estimate:{lengthM:3.2, widthM:5.1, basis:'參考照片中的門', sources:[1, 3]}});
     await button('開始解析').click();
     await at('#gather?');
     await main.getByText('客廳的 5 張照片讀好了，長寬先用照片暫估，量過的尺寸保留。').waitFor();
     const albumAsk = albumAsks.at(-1);
     assert.equal(albumAsk.photos.length, 5);
     assert.ok(albumAsk.photos.every(item => item.media === 'image/jpeg' && Buffer.from(item.data, 'base64').length <= 256000), '每張壓縮到 256000 bytes 內');
-    assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['照片暫估', '你給的']);
-    assert.deepEqual([await main.getByLabel('客廳長（公尺）').inputValue(), await main.getByLabel('客廳寬（公尺）').inputValue()], ['4.5', '3.5']);
+    assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['你給的', '照片暫估']);
+    assert.deepEqual([await main.getByLabel('客廳長（公尺）').inputValue(), await main.getByLabel('客廳寬（公尺）').inputValue()], ['3.2', '5.1']);
     await main.getByText('照片暫估依據：參考照片中的門（照片 1、3）；不是實際丈量，可以改。').waitFor();
     const albumSaved = (await stored(page, projectOf(page))).draft.spaces.find(space => space.name === '客廳');
     assert.equal(albumSaved.photos.length, 5, '五張原圖都記在同一間');
-    assert.deepEqual(albumSaved.photoSizeEstimate, {lengthM:4.5, widthM:3.8, basis:'參考照片中的門', sources:[1, 3]}, '保留 API 的估值');
-    assert.deepEqual(albumSaved.photoEstimateDims, {w:'4.5'}, '只有沒手填的長寫入暫估');
+    assert.deepEqual(albumSaved.photoSizeEstimate, {lengthM:3.2, widthM:5.1, basis:'參考照片中的門', sources:[1, 3]}, '保留 API 的估值');
+    assert.deepEqual(albumSaved.photoEstimateDims, {d:'5.1'}, '只有沒手填的寬寫入暫估');
     assert.equal(new Set(albumSaved.photos.map(shot => shot.album)).size, 1);
+    const albumProject = projectOf(page);
+    await page.reload();
+    await main.locator('.flow-rooms').getByRole('button', {name:/^客廳/}).click();
+    assert.equal(await main.getByLabel('客廳寬（公尺）').inputValue(), '5.1');
+    const albumReview = main.getByRole('group', {name:'這次判讀的照片'});
+    const savedOriginalSizes = [];
+    for (let index = 1; index <= 5; index++) {
+      await albumReview.getByRole('button', {name:'照片 ' + index,exact:true}).click();
+      const image = main.locator('.photo-check-photo img[src^="blob:"]');
+      await image.waitFor();
+      savedOriginalSizes.push(await image.evaluate(async item => (await (await fetch(item.src)).blob()).size));
+    }
+    assert.match(await main.locator('.photo-check [data-field="size"]').textContent(), /寬是照片暫估/);
+    assert.deepEqual(savedOriginalSizes, [shots[0],shots[1],shots[2],shots[3],shots[4]].map(shot => shot.buffer.length), '重開同案仍可讀回原圖');
     // Too little to measure by: the clues stay, the sizes stay 待補.
     await main.locator('.flow-rooms').getByRole('button', {name:/^主臥/}).click();
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/^照片/}).click();
@@ -4710,21 +4724,66 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('主臥的 3 張照片讀好了；尺寸看不準，先標待補，可以手填。').waitFor();
     assert.deepEqual((await main.getByRole('group', {name:'主臥的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['待補', '待補']);
     assert.equal((await stored(page, projectOf(page))).draft.spaces.find(space => space.name === '主臥').photoSizeEstimate, undefined);
-    // A re-shoot with no estimate drops the old one: its length goes back to 待補, the typed width stays.
+    await button('不知道，先用暫估尺寸').click();
+    await at('#result?');
+    const albumDesign = sent.filter(body => body.phase === 'confirmed').at(-1).conditions;
+    assert.deepEqual(albumDesign.sizeHints, [{id:albumSaved.id,d:5.1}], '相簿暫估引導平面圖');
+    const designedLiving = albumDesign.rooms.find(room => room.id === albumSaved.id);
+    assert.deepEqual([designedLiving.w,designedLiving.d],[3.2,undefined], '手填長度在原欄位，暫估寬只作參考');
+    if (!(await main.locator('.focus-scene-plan').getAttribute('alt')).startsWith('客廳')) {
+      await main.locator('.focus-rooms summary').click();
+      await main.locator('.focus-rooms').getByRole('button',{name:'客廳',exact:true}).click();
+    }
+    const albumPlanLabel = await main.locator('.focus-scene-plan').getAttribute('alt');
+    const [, planW, planD] = albumPlanLabel.match(/(\d+) × (\d+) × \d+ mm/);
+    // The multi-room replay may rotate its room box. The request above checks the named axes.
+    assert.deepEqual([Number(planW),Number(planD)].sort((a,b) => a - b),[3200,5100]);
+    await main.getByRole('link', {name:'更新空間資料'}).click();
+    await at('#gather?');
+    // A re-shoot with no estimate drops the old one: its width goes back to 待補, the typed length stays.
     await main.locator('.flow-rooms').getByRole('button', {name:/^客廳/}).click();
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/^照片/}).click();
     await main.getByLabel('選客廳的照片').setInputFiles(shots.slice(0, 3));
     albumReply = async () => ({photo:albumPhoto, estimate:null});
     await button('開始解析').click();
     await at('#gather?');
-    assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['待補', '你給的']);
+    assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['你給的', '待補']);
     assert.equal((await stored(page, projectOf(page))).draft.spaces.find(space => space.name === '客廳').photoSizeEstimate, undefined, '過時的照片估值清掉');
     // The photo estimate is not a measurement: it is not sent as a size.
     await button('不知道，先用暫估尺寸').click();
     await at('#result?');
     const albumConfirmed = sent.filter(body => body.phase === 'confirmed').at(-1);
     const albumRoom = albumConfirmed.conditions.rooms.find(room => room.name === '客廳');
-    assert.deepEqual([albumRoom.w, albumRoom.d], [undefined, 3.5], '照片暫估不當成實測送出，手填的寬照送');
+    assert.deepEqual([albumRoom.w, albumRoom.d], [3.2, undefined], '照片暫估不當成實測送出，手填的長照送');
+    assert.equal(albumConfirmed.conditions.sizeHints, undefined, '沒有把上次照片的寬度送回生成');
+    // An album added to a room on a measured plan keeps that room's size, openings and original attachment.
+    await main.getByRole('link', {name:'更新空間資料'}).click();
+    await at('#gather?');
+    await uploadPlanForScope();
+    await main.getByRole('group', {name:'要做的範圍'}).getByRole('button', {name:'只做一間'}).click();
+    await main.getByRole('group', {name:'做哪一間'}).getByRole('button', {name:'客廳',exact:true}).click();
+    await button('就做這一間').click();
+    await at('#gather?');
+    const beforePlanAlbum = (await stored(page, albumProject)).draft;
+    await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/^照片/}).click();
+    await main.getByLabel('選客廳的照片').setInputFiles(shots.slice(0, 3));
+    albumReply = async () => ({photo:{...albumPhoto,room:'書房',windowType:'落地窗',
+      confidence:{...albumPhoto.confidence,windowType:'high'}},estimate:{lengthM:5.3,widthM:6.1,basis:'參考照片中的門',sources:[1,3]}});
+    await button('開始解析').click();
+    await at('#gather?');
+    await main.getByText('客廳的 3 張照片讀好了，量過的尺寸保留。').waitFor();
+    const afterPlanAlbum = (await stored(page, albumProject)).draft;
+    assert.deepEqual(afterPlanAlbum.homeModel,beforePlanAlbum.homeModel);
+    const planLiving = beforePlanAlbum.spaces[0];
+    const planWithAlbum = afterPlanAlbum.spaces.find(room => room.id === planLiving.id);
+    for (const field of ['id','name','kind','w','d','window','file']) assert.equal(planWithAlbum[field],planLiving[field],field);
+    assert.equal(planWithAlbum.source,'plan');
+    assert.deepEqual(planWithAlbum.photoEstimateDims,{});
+    await button('不知道，先用暫估尺寸').click();
+    await at('#result?');
+    const albumPlanDesign = sent.filter(body => body.phase === 'confirmed').at(-1).conditions;
+    assert.deepEqual(albumPlanDesign.homeModel,beforePlanAlbum.homeModel);
+    assert.equal(albumPlanDesign.sizeHints,undefined);
     } finally {
       // Back to the classic flow for the steps after this one, whatever happened here.
       await page.unrouteAll({behavior:'ignoreErrors'});

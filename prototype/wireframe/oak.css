@@ -4173,7 +4173,7 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .flow-album-grid li {position:relative;border-radius:12px;overflow:hidden;background:#FFFFFF}
 .flow-album-grid img {display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
 .flow-album-number {position:absolute;top:6px;left:6px;min-width:24px;padding:2px 8px;border-radius:12px;background:#FFFFFF;color:var(--ink);font-size:12px;font-weight:600;text-align:center}
-#screen .flow-album-remove {position:absolute;top:4px;right:4px;display:grid;place-items:center;width:36px;height:36px;min-height:0;padding:0;border-radius:24px;background:#FFFFFF;color:var(--ink);font-size:18px}
+#screen .flow-album-remove {position:absolute;top:4px;right:4px;display:grid;place-items:center;width:44px;height:44px;min-height:0;padding:0;border-radius:24px;background:#FFFFFF;color:var(--ink);font-size:18px}
 .flow-album-empty {place-self:center;margin:auto;color:rgba(31,29,26,.62)}
 .flow-album-add {position:relative;display:inline-flex;align-items:center;gap:8px;align-self:start;cursor:pointer}
 .flow-album-add:has(input:focus-visible) {outline:2px solid var(--ink);outline-offset:2px}
@@ -4181,5 +4181,6 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .flow-album-notice {margin:0;color:var(--red);font-size:13px}
 .flow-album-reading {display:grid;gap:10px;padding:12px;border-radius:16px;background:var(--paper)}
 .flow-album-reading .button {justify-self:start}
+.flow-album-review {display:flex;flex-wrap:wrap;gap:8px}
 .flow-photo-basis {color:rgba(31,29,26,.62)}
 @media (max-width:767px) {.flow-album .focus-flow-visual {height:auto;min-height:160px;max-height:46svh}}
