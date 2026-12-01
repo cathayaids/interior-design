@@ -60,8 +60,9 @@ const design = (record) => { const { history, future, ...rest } = record.draft ?
 const sameDesign = (a, b) => design(a) === design(b);
 const withoutHistory = (draft) => ({ ...draft, history: [], future: [] });
 
-function photoIds(draft) {
+function mediaIds(draft) {
   const ids = new Set();
+  if (draft?.wholePlan?.mediaId) ids.add(draft.wholePlan.mediaId);
   for (const space of draft?.spaces ?? []) for (const photo of space.photos ?? []) {
     if (photo.mediaId) ids.add(photo.mediaId);
   }
@@ -95,9 +96,9 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
     else if (requireParent) return { deferred: true };
   }
   const main = await tx.get('projects', target);
-  const previousPhotos = photoIds(main?.draft);
-  for (const id of photoIds(op.draft)) {
-    if (!previousPhotos.has(id) && !await tx.get('media', id)) throw new Error('Missing draft photo');
+  const previousMedia = mediaIds(main?.draft);
+  for (const id of mediaIds(op.draft)) {
+    if (!previousMedia.has(id) && !await tx.get('media', id)) throw new Error('Missing draft media');
   }
   // A design change is activity. A project is claimed once this device signed in; it then never expires.
   const claimed = Boolean(main?.claimed || await tx.get('meta', SIGNED_IN));
@@ -444,13 +445,13 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         const gone = await backend.tx('readwrite', async tx => {
           const at = now();
           const expired = await expireProjects(tx, at);
-          const mediaIds = await tx.keys('media');
-          if (!mediaIds.length) return expired;
+          const storedIds = await tx.keys('media');
+          if (!storedIds.length) return expired;
           const referenced = new Set();
           const drafts = [...await tx.all('projects'), ...this.pending(), ...[...open.values()].map(entry => entry.op)];
-          for (const {draft} of drafts) for (const id of photoIds(draft)) referenced.add(id);
+          for (const {draft} of drafts) for (const id of mediaIds(draft)) referenced.add(id);
           // The picker stages its Blob before journalling the design operation.
-          for (const id of mediaIds) {
+          for (const id of storedIds) {
             if (referenced.has(id)) continue;
             const record = await tx.get('media', id);
             if (record && at - record.at >= orphanAfterMs) await tx.delete('media', id);

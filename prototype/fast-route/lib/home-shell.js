@@ -60,7 +60,7 @@ export function snapToShape({ x, z }, { sx, sz }, fs, snap = 0.12) {
 }
 
 /** Does a shape mean "draw it the new way"? No shape, or shape.legacy, keeps the rectangle path exactly. */
-export const usesShape = (size) => Boolean(size?.shape && !size.shape.legacy && size.shape.walls?.length);
+export const usesShape = (size) => Boolean(size?.shape && !size.shape.legacy && size.shape.polygon?.length >= 3);
 
 /**
  * The shape in frame coordinates: polygon (signed area > 0), walls with a/b, the side the room is on, the inward

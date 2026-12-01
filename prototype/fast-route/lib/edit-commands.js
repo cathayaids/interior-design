@@ -31,6 +31,7 @@
 // A "room" below is the roomLayout() argument: { w, d, h, space, windowType?, openKitchen?, deskByWindow?, edits }.
 
 import { halfExtents, isQuarter, normAngle, quarter, roomEntry, roomLayout } from './layout.js';
+import { fitToShape } from './home-model.js';
 import { ADDABLE, FINISHES, RESIZE, bedSize, pieceInfo, piecesFor } from './edit-furniture-catalog.js';
 import { STYLE_PARTS, SURFACES, SURFACE_NAMES, effectiveMaterials, fits, libraryItems, material as libMaterial, surfaceOptions } from './style-library.js';
 
@@ -413,7 +414,8 @@ export function aisleWidth(geometry, openKitchen = false) {
 export function findFreeSpot(room, sx, sz) {
   const geometry = roomLayout(room);
   const { w, d } = geometry.room;
-  const solids = solidPieces(geometry), door = doorZone(geometry, room.openKitchen);
+  const shaped = room.shape && !room.shape.legacy;
+  const solids = solidPieces(geometry), door = shaped ? null : doorZone(geometry, room.openKitchen);
   const aisleBefore = aisleWidth(geometry, room.openKitchen);
   const fits = (p) => !solids.some((s) => overlap(p, s) > 1e-4) && !(door && overlap(p, door) > 1e-4);
   const candidates = [];
@@ -427,10 +429,22 @@ export function findFreeSpot(room, sx, sz) {
     if (!fits(c)) continue;
     if (++tried > 40) break;
     const probe = { ...geometry, layout: { ...geometry.layout, added: [...(geometry.layout.added ?? []), { key: 'probe', ...c }] } };
+    if (shaped && fitToShape(room, probe).some(issue => issue.key === 'probe')) continue;
     const after = aisleWidth(probe, room.openKitchen);
     if (after >= AISLE.min || after >= aisleBefore) return { x: c.x, z: c.z };
   }
   return null;
+}
+
+const SHAPE_ERRORS = {outside:'會超出圖面上的房間', column:'會碰到柱子', door:'會擋到門或通道',
+  'no-wall':'需要靠著可用的牆面', window:'會擋到窗'};
+
+function shapeChangeProblem(room, before, after, key) {
+  if (!room.shape || room.shape.legacy) return null;
+  const affected = new Set([key, ...solidPieces(after).filter(piece => piece.group === key).map(piece => piece.key)]);
+  const past = new Map(fitToShape(room, before).map(issue => [issue.key, issue.reason]));
+  const issue = fitToShape(room, after).find(issue => affected.has(issue.key) && past.get(issue.key) !== issue.reason);
+  return issue ? nameOf(issue.key, room.space) + SHAPE_ERRORS[issue.reason] + '。' : null;
 }
 
 /**
@@ -548,7 +562,9 @@ export function validate(room, cmd, pre = null) {
     const was = beforeGroup.reduce((sum, b) => sum + overlap(b, beforeOthers.find((x) => x.key === o.key) ?? o), 0);
     if (now > was + 1e-4) return no(`這個位置會和${nameOf(o.key, space)}重疊。`);
   }
-  const door = doorZone(after, room.openKitchen);
+  const shapeProblem = shapeChangeProblem(room, before, after, movedKey);
+  if (shapeProblem) return no('放不下：' + shapeProblem);
+  const door = room.shape && !room.shape.legacy ? null : doorZone(after, room.openKitchen);
   if (door) {
     const blocking = (g) => group(g).reduce((sum, m) => sum + overlap(m, door), 0);
     if (blocking(after) > blocking(before) + 1e-4) return no('這個位置會擋到門口。');
@@ -580,7 +596,9 @@ export function replacementVerdict(room, nextEdits, key) {
     const was = beforeGroup.reduce((sum, b) => sum + overlap(b, beforeOthers.find((x) => x.key === o.key) ?? o), 0);
     if (now > was + 1e-4) return { ok: false, reason: `放不下：會和${nameOf(o.key, space)}重疊。` };
   }
-  const door = doorZone(after, room.openKitchen);
+  const shapeProblem = shapeChangeProblem(room, before, after, key);
+  if (shapeProblem) return { ok: false, reason: '放不下：' + shapeProblem };
+  const door = room.shape && !room.shape.legacy ? null : doorZone(after, room.openKitchen);
   if (door) {
     const blocking = (g) => group(g).reduce((sum, m) => sum + overlap(m, door), 0);
     if (blocking(after) > blocking(before) + 1e-4) return { ok: false, reason: '放不下：會擋到門口。' };

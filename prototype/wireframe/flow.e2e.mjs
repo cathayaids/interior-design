@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { listFurniture } from '../../api/curate-space.js';
 import { createDemoCatalog } from '../../catalog/demo-catalog.mjs';
+import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
+import { houseAAnalysis } from '../fast-route/test/fixtures/plan/house-a.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
 // Without a shard argument, local callers run the original suite in order.
@@ -115,7 +117,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.locator('#entry-title').waitFor();
     await prompt().fill(sentence);
     await send();
-    await page.waitForFunction(() => /^#(space|generating|result)\?/.test(location.hash));
+    await page.waitForFunction(() => /^#(space|generating|result|layout-preview)\?/.test(location.hash));
   };
   // The conditions page itself (B4 → B6), for the steps about that page: its title, notes, photo and plan uploads.
   // The first-run flow no longer opens it (C1), so this goes there by address (a ?delay= stays).
@@ -964,6 +966,48 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('整戶的平面配置');
     await link('看整戶 3D').click();
     await title('廚房・靜謐橡木');
+  });
+
+  await step('#95：文字規劃整戶或上傳圖，從共用隔間和走道選房，重開保留原圖', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await say('我想規劃整戶：客廳 4 × 3 公尺、書房 3 × 3 公尺、廚房 3 × 3 公尺。三間都接走道。');
+    await title('整戶的平面配置');
+    const home = projectOf(page);
+    const overview = main.locator('.whole-home-plan');
+    const roomChoices = main.getByRole('group', {name:'選擇房間'});
+    assert.equal(await overview.locator('[data-plan-room]').count(), 3);
+    assert.equal(await overview.locator('[data-opening]').count(), 3);
+    await main.getByText('依你的需求繪製・位置待確認', {exact:true}).waitFor();
+    await roomChoices.getByRole('button', {name:'書房',exact:true}).click();
+    await link('看書房 3D').click();
+    await title(/^書房・/);
+    assert.equal(projectOf(page), home);
+    await viewMode('平面').click();
+    const roomPlan = () => main.locator('img.focus-scene-plan').getAttribute('src').then(decodeURIComponent);
+    assert.match(await roomPlan(), /data-opening="brief-opening-/);
+    await main.getByRole('link', {name:'‹ 平面配置',exact:true}).click();
+    assert.equal(await roomChoices.getByRole('button', {name:'書房',exact:true}).getAttribute('aria-pressed'), 'true');
+
+    await link('修改空間條件或換平面圖').click();
+    const buffer = await readFile(new URL('../fast-route/test/fixtures/plan/house-a.png', import.meta.url));
+    await page.route('**/api/read-plan', route => route.fulfill({json:planResponseFromAnalysis(houseAAnalysis)}), {times:1});
+    await planFile().setInputFiles({name:'house-a.png', mimeType:'image/png', buffer});
+    await main.getByText('3 間空間，含已讀到的走道約 12.1 坪（40 ㎡）。', {exact:true}).waitFor();
+    assert.equal(await overview.locator('[data-opening]').count(), 4);
+    await page.evaluate(() => draftStore.idle());
+    await page.reload();
+    await main.locator('.home-plan-source summary').click();
+    await main.getByRole('img', {name:'你上傳的原始平面圖',exact:true}).waitFor();
+    const original = await main.getByRole('img', {name:'你上傳的原始平面圖',exact:true}).evaluate(async image =>
+      Array.from(new Uint8Array(await fetch(image.src).then(response => response.arrayBuffer()))));
+    assert.deepEqual(Buffer.from(original), buffer);
+
+    await say('我想規劃整戶');
+    await title('你想規劃哪些房間？');
+    await main.getByRole('textbox', {name:'哪些空間要一起規劃？',exact:true}).fill('兩間臥室、客廳');
+    await button('畫整戶平面').click();
+    await title('整戶的平面配置');
+    assert.deepEqual(await roomChoices.getByRole('button').allTextContents(), ['臥室 1', '臥室 2', '客廳']);
   });
 
   await step('01d 既有範例的風格與資料流程', async () => {

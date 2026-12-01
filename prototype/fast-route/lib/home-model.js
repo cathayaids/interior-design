@@ -13,6 +13,45 @@ export const SCHEMA = 'homemodel/1';
 const SPACES = ['客廳', '臥室', '餐廳', '廚房', '衛浴', '書房'];
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
+/** Bound and type-check plan data before hydrating a saved draft or reading a wire response. */
+export function usableHomePlan(home) {
+  const inRange = (number, min, max) => Number.isFinite(number) && number >= min && number <= max;
+  const count = (value, min, max) => Array.isArray(value) && inRange(value.length, min, max);
+  const label = value => typeof value === 'string' && value.length > 0 && value.length <= 200;
+  const point = value => count(value, 2, 2) && inRange(value[0], -60, 2000) && inRange(value[1], -60, 2000);
+  const polygon = value => count(value, 3, 16) && value.every(point) && signedArea(value) >= 1 && !selfIntersects(value);
+  if (home?.schema !== SCHEMA || home.units !== 'm' || !['brief','plan'].includes(home.source?.kind) ||
+      !label(home.scale?.method) || !count(home.rooms, 2, 36) || !count(home.storeys, 1, 1) ||
+      !count(home.walls, 0, 256) || !count(home.openings, 0, 180) || !count(home.columns, 0, 64) ||
+      !count(home.warnings, 0, 256)) return false;
+  const storey = home.storeys[0];
+  if (!label(storey?.id) || !inRange(storey.height, 2, 12)) return false;
+  if (!home.rooms.every(room => {
+    if (!label(room?.id) || !label(room.name) || !label(room.type) || room.storey !== storey.id || !polygon(room.polygon) ||
+      (room.ceiling != null && !inRange(room.ceiling, 2, 12))) return false;
+    const {x0, x1, z0, z1} = bbox(room.polygon);
+    const maxDepth = room.type === '走道' && home.source.kind === 'brief' ? 1800 : 60;
+    const axisAligned = edges(room.polygon).every(([a,b]) => a[0] === b[0] || a[1] === b[1]);
+    return x1 - x0 <= maxDepth && z1 - z0 <= 60 && (axisAligned || (x1 - x0) * (z1 - z0) <= 45);
+  })) return false;
+  const rooms = new Set(home.rooms.map(room => room.id)), knowsRoom = value => value == null || rooms.has(value);
+  if (rooms.size !== home.rooms.length || !home.walls.every(wall =>
+    label(wall?.id) && point(wall.a) && point(wall.b) && len(wall.a,wall.b) >= .02 &&
+    knowsRoom(wall.left) && knowsRoom(wall.right) && inRange(wall.thickness, .01, 1) &&
+    (wall.height == null || inRange(wall.height, .1, 12)))) return false;
+  const walls = new Map(home.walls.map(wall => [wall.id, wall]));
+  if (walls.size !== home.walls.length) return false;
+  if (!home.openings.every(opening => {
+    const wall = walls.get(opening?.wall);
+    return wall && label(opening.id) && ['door','window','opening'].includes(opening.kind) &&
+      inRange(opening.width, .02, 60) && inRange(opening.height, .1, 6) && inRange(opening.sill ?? 0, 0, 6) &&
+      inRange(opening.offset - opening.width / 2, -1e-5, len(wall.a,wall.b)) &&
+      inRange(opening.offset + opening.width / 2, 0, len(wall.a,wall.b) + 1e-5) && Number.isFinite(opening.offset);
+  }) || new Set(home.openings.map(opening => opening.id)).size !== home.openings.length) return false;
+  return home.columns.every(column => label(column?.id) && count(column.polygon, 3, 16) && column.polygon.every(point)) &&
+    home.warnings.every(warning => label(warning?.message));
+}
+
 /* ---------- geometry helpers ---------- */
 
 export function signedArea(p) {
