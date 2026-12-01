@@ -2666,19 +2666,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }}}), {times:1});
     await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({name:'部分確認.jpg', mimeType:'image/jpeg',
       buffer:sample});
-    await main.getByText('將帶入設計：窗型：落地窗', {exact:true}).waitFor();
-    await main.getByText('建議房型：書房（待確認）', {exact:true}).waitFor();
+    // #95: one row per field, grouped by what the design uses, what waits for 採用, what was seen and what is missing.
+    const checkRow = (group, field) => main.locator('.photo-check-group[aria-label="' + group + '"] li[data-field="' + field + '"]');
+    await checkRow('已用於設計', 'windowType').filter({hasText:'落地窗'}).waitFor();
+    await checkRow('待確認', 'room').filter({hasText:'照片：書房・信心中'}).waitFor();
     await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{
       room:'書房', confidence:{room:'medium', floorMaterial:'high'}, observations:['玻璃隔間'],
       floorMaterial:'灰色地毯', largeFurniture:[{label:'辦公桌', confidence:'high'}],
     }}}), {times:1});
     await main.getByLabel('上傳空間照片', {exact:true}).setInputFiles({name:'新空間.jpg', mimeType:'image/jpeg',
       buffer:sample});
-    await main.getByText('目前房型：客廳（預設）', {exact:true}).waitFor();
-    await main.getByText('建議房型：書房（待確認）', {exact:true}).waitFor();
-    await main.getByText('窗型待確認', {exact:true}).waitFor();
-    await main.getByText('將帶入設計：地板材質：灰色地毯', {exact:true}).waitFor();
-    await main.getByText('照片觀察（細節待確認）：玻璃隔間', {exact:true}).waitFor();
+    await checkRow('待確認', 'room').filter({hasText:'目前：客廳'}).waitFor();
+    await checkRow('待確認', 'room').getByRole('button', {name:'採用書房', exact:true}).waitFor();
+    await checkRow('請補充', 'windowType').filter({hasText:'照片看不出窗型'}).waitFor();
+    await checkRow('已用於設計', 'floorMaterial').filter({hasText:'灰色地毯'}).waitFor();
+    await checkRow('照片中看到', 'observations').filter({hasText:'玻璃隔間'}).waitFor();
+    await checkRow('照片中看到', 'piece').filter({hasText:'辦公桌'}).filter({hasText:'信心高'}).waitFor();
     await button('採用書房').click();
     await main.getByText('已讀取照片：書房', {exact:true}).waitFor();
     await main.getByText('新空間.jpg', {exact:true}).waitFor();
@@ -2705,6 +2708,116 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('你的照片').click();
     await page.waitForFunction(() => document.querySelector('.original-photo img')?.naturalWidth > 0);
     await page.locator('.original-photo').getByRole('button', {name:'關閉', exact:true}).click();
+    await page.unrouteAll({behavior:'ignoreErrors'});
+  });
+
+  await step('#95 照片核對：書房與衛浴（同一風格）逐欄列出已用於設計、待確認、照片中看到、請補充；採用中信心窗型才改平面；換照取消不變；手填尺寸重開仍在；免費守門', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    // The official read-plan answers for the repo's hq-study.jpg and hq-bath.jpg (TECH-DESIGN-95), replayed.
+    const reads = {
+      'hq-study':{photo:{room:'書房', floorMaterial:'淺色木地板', wallMaterial:'米白色塗裝牆面',
+        largeFurniture:[{label:'書桌', confidence:'high'}, {label:'椅子', confidence:'high'}, {label:'書櫃', confidence:'high'}, {label:'收納櫃', confidence:'high'}],
+        confidence:{room:'high', windowType:'medium', floorMaterial:'high', wallMaterial:'medium'}, windowType:'落地窗',
+        observations:['右側有大面積窗戶並搭配透光簾。', '室內採光明亮。', '左側有整面木質開放書櫃與下方櫃體。', '天花板可見嵌燈。']}},
+      'hq-bath':{photo:{room:'衛浴', floorMaterial:'米色石紋磁磚', wallMaterial:'米色石紋磁磚',
+        largeFurniture:[{label:'浴櫃', confidence:'high'}, {label:'洗手台', confidence:'high'}, {label:'玻璃淋浴間', confidence:'high'}, {label:'鏡櫃', confidence:'medium'}],
+        confidence:{room:'high', windowType:null, floorMaterial:'high', wallMaterial:'high'},
+        observations:['可見乾濕分離玻璃淋浴間', '淋浴區後方有窗帶來採光', '有壁掛木質浴櫃與檯上盆', '天花與鏡櫃周邊有間接照明']}},
+    };
+    const picture = async name => ({name:name + '.jpg', mimeType:'image/jpeg', buffer:await readFile(new URL('./imagery/' + name + '.jpg', import.meta.url))});
+    const read = async (name, label, root = main) => {
+      await page.route('**/api/read-plan', route => route.fulfill({json:reads[name]}), {times:1});
+      await root.getByLabel(label, {exact:true}).setInputFiles(await picture(name));
+    };
+    const row = (group, field, root = main) => root.locator('.photo-check-group[aria-label="' + group + '"] li[data-field="' + field + '"]');
+    const toCard = async () => {
+      await page.goto(base);
+      await page.locator('#entry-title').waitFor();
+      await button(/^還沒想法？先看幾張圖/).click();
+      for (let i = 0; i < 3; i++) await button('喜歡').click();
+      await button('就選這個風格').click();
+      return (await main.locator('.swipe-result-card h1').textContent()).trim();
+    };
+    const stored = async id => page.evaluate(async key => { await window.draftStore.idle(); return (await window.draftStore.read(key))?.draft.spaces[0]; }, id);
+    // 書房 on the style card: high-confidence room and floor are used, the medium-confidence window and wall wait.
+    const look = await toCard();
+    await read('hq-study', '上傳空間照片');
+    await row('已用於設計', 'room').filter({hasText:'照片：書房・信心高'}).waitFor();
+    await row('已用於設計', 'floorMaterial').filter({hasText:'淺色木地板'}).waitFor();
+    await row('待確認', 'windowType').filter({hasText:'照片：落地窗・信心中'}).filter({hasText:'目前：尚未確認'}).waitFor();
+    await row('待確認', 'wallMaterial').filter({hasText:'米白色塗裝牆面'}).waitFor();
+    for (const piece of ['書桌', '椅子', '書櫃', '收納櫃']) await row('照片中看到', 'piece').filter({hasText:piece}).filter({hasText:'信心高'}).waitFor();
+    await row('照片中看到', 'observations').filter({hasText:'左右以拍攝方向為準'}).waitFor();
+    await row('請補充', 'size').filter({hasText:'先用常見值'}).waitFor();
+    await row('請補充', 'position').waitFor();
+    assert.equal(await main.locator('.photo-check-group li[data-field="enclosure"]').count(), 0, '書房沒有玻璃隔間項目');
+    assert.ok(await main.locator('.photo-check-photo img').evaluate(img => img.complete && img.naturalWidth > 0), '原照在欄位旁');
+    await button('採用落地窗').click();
+    await row('已用於設計', 'windowType').filter({hasText:'落地窗'}).waitFor();
+    await button('幫我設計成我的空間').click();
+    await title('書房・' + look, 15000);
+    const study = projectOf(page);
+    assert.equal((await stored(study)).window, '落地窗');
+    await viewMode('平面').click();
+    const plan = decodeURIComponent(await main.locator('.focus-scene-plan').getAttribute('src'));
+    assert.match(plan, /落地窗/, '採用後平面標出落地窗');
+    assert.match(plan, /書桌/);
+    await viewMode('環繞').click();
+    // The 3D page's 「你的照片」: the same check, with its 補尺寸 leading to 修改空間.
+    await photoCard();
+    await button('你的照片').click();
+    const dialog = page.locator('.original-photo');
+    await row('已用於設計', 'windowType', dialog).filter({hasText:'落地窗'}).waitFor();
+    await row('請補充', 'size', dialog).getByRole('button', {name:'補尺寸', exact:true}).click();
+    const panel = page.locator('.space-edit-panel');
+    await panel.waitFor();
+    // Swapping in another photo shows its own check in the panel; 取消 leaves the room as it was.
+    await read('hq-bath', '換照片', panel);
+    await row('請補充', 'enclosure', panel).filter({hasText:'不會畫成隔間'}).waitFor();
+    await row('請補充', 'windowType', panel).filter({hasText:'目前用落地窗'}).waitFor();
+    await panel.getByRole('button', {name:'取消', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    assert.deepEqual(await stored(study).then(space => [space.kind, space.window, space.photos.length]), ['書房', '落地窗', 1]);
+    // Typed sizes win and stay after a reload; the check says which ones are the owner's.
+    await page.locator('.focus-edit-space').click();
+    await panel.getByLabel('長（公尺）').fill('4.8');
+    await panel.getByLabel('天花板高度（公尺）').fill('3.1');
+    await panel.getByRole('button', {name:'套用', exact:true}).click();
+    await panel.waitFor({state:'detached'});
+    await page.reload();
+    await title('書房・' + look, 15000);
+    await photoCard();
+    await button('你的照片').click();
+    await row('請補充', 'size', dialog).filter({hasText:'長、高是你給的'}).filter({hasText:'4.8 × 3.2 × 3.1'}).waitFor();
+    await row('已用於設計', 'windowType', dialog).filter({hasText:'落地窗'}).waitFor();
+    // Adopting in 「你的照片」 is a design change that is kept after a reload.
+    await row('待確認', 'wallMaterial', dialog).getByRole('button', {name:'採用米白色塗裝牆面', exact:true}).click();
+    await page.reload();
+    await title('書房・' + look, 15000);
+    await photoCard();
+    await button('你的照片').click();
+    await row('已用於設計', 'wallMaterial', dialog).filter({hasText:'米白色塗裝牆面'}).waitFor();
+    assert.equal(await row('請補充', 'position', dialog).getByRole('button').count(), 0, '位置只說明，不給做不到的按鈕');
+    await dialog.getByRole('button', {name:'關閉', exact:true}).click();
+    // Free: the check is for everyone; editing still asks to unlock.
+    await page.goto(base + '#edit?project=' + study);
+    await title('喜歡的話，把它變成你的');
+    // 衛浴 with the same style: tiles used, the window and the glass shower are asked for, nothing is drawn as known.
+    assert.equal(await toCard(), look, '同一個風格');
+    await read('hq-bath', '上傳空間照片');
+    await row('已用於設計', 'floorMaterial').filter({hasText:'米色石紋磁磚'}).waitFor();
+    await row('已用於設計', 'wallMaterial').filter({hasText:'米色石紋磁磚'}).waitFor();
+    await row('請補充', 'windowType').filter({hasText:'照片看不出窗型'}).waitFor();
+    await row('請補充', 'enclosure').filter({hasText:'玻璃淋浴間'}).waitFor();
+    await row('照片中看到', 'piece').filter({hasText:'洗手台'}).waitFor();
+    await row('照片中看到', 'piece').filter({hasText:'鏡櫃'}).filter({hasText:'信心中'}).waitFor();
+    await button('幫我設計成我的空間').click();
+    await title('衛浴・' + look, 15000);
+    await viewMode('平面').click();
+    const bathPlan = decodeURIComponent(await main.locator('.focus-scene-plan').getAttribute('src'));
+    assert.match(bathPlan, /洗手台/);
+    assert.match(bathPlan, /窗型待確認/);
+    await viewMode('環繞').click();
     await page.unrouteAll({behavior:'ignoreErrors'});
   });
 

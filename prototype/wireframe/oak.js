@@ -4965,13 +4965,14 @@ function ownSpaceUpload() {
         reader.input('上傳空間照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '上傳空間照片')),
       el('label', {class:'own-space-option', 'data-selected':String(selected?.source === 'plan')},
         reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '上傳平面圖'))),
-    active && photoReadPreview(selected, active, preview, reference?.media?.blob),
-    reference?.media && photoAdoptionChoices(selected, active, field => {
-      if (reader.feedback.dataset.uploadState === 'reading') return;
-      reference.confirmed.add(field);
-      confirmPhotoField(selected, active.analysis, field, active.mediaId);
-      render(false);
-    }),
+    // #95: the same photo check as the 修改空間 panel and the 3D page; sizes and positions are asked for there.
+    active && photoCheck(selected, active, {state:preview, blob:reference?.media?.blob, title:photoReadTitle(selected, active),
+      onAdopt:reference?.media ? field => {
+        if (reader.feedback.dataset.uploadState === 'reading') return;
+        reference.confirmed.add(field);
+        confirmPhotoField(selected, active.analysis, field, active.mediaId);
+        render(false);
+      } : null}),
     planName && el('small', {class:'own-space-given'}, '已讀取平面圖：' + planName),
     reader.feedback,
     el('small', {id:'space-image-privacy', class:'muted'}, '沒有也沒關係，先用範例空間。選檔後會送至 AI 讀圖服務。'));
@@ -5566,7 +5567,7 @@ function roomWindowSelect(label, value, change) {
 // D3. The panel keeps room edits and files in memory until 「套用」, then redraws in place.
 const SPACE_KINDS = ['客廳', '臥室', '廚房', '餐廳', '衛浴', '書房', '儲藏室'];
 let closeOpenSpaceEditor = null;
-function openSpaceEditor(onApplied) {
+function openSpaceEditor(onApplied, {focus} = {}) {
   const state = draft;
   const working = {...state, spaces:structuredClone(state.spaces)};
   const uploads = new Map();
@@ -5661,13 +5662,15 @@ function openSpaceEditor(onApplied) {
           el('label', {class:'space-source'}, reader.input('換平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '換平面圖'), el('small', {}, '一間或整戶'))),
         el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
         reader.feedback,
-        !reading() && photoAdoptionChoices(selected, shot, field => {
-          if (reading()) return;
-          writeFields();
-          confirmPhotoField(selected, shot.analysis, field, shot.mediaId);
-          build();
-          dialog.querySelector('.space-edit-body h3')?.focus();
-        }),
+        !reading() && shot && photoCheck(selected, shot, {state:working, blob:uploads.get(shot.mediaId)?.blob, title:photoReadTitle(selected, shot),
+          onAdopt:field => {
+            if (reading()) return;
+            writeFields();
+            confirmPhotoField(selected, shot.analysis, field, shot.mediaId);
+            build();
+            dialog.querySelector('.space-edit-body h3')?.focus();
+          },
+          actions:{sizes:() => sizes.w.focus(), window:el('small', {}, '在上方「窗型」選擇')}}),
         note),
       el('footer', {class:'space-edit-actions'},
         el('button', {type:'button', class:'button secondary', onclick:() => dialog.close()}, '取消'), apply)));
@@ -5684,7 +5687,7 @@ function openSpaceEditor(onApplied) {
   dialog.addEventListener('close', close, {once:true});
   screen.append(dialog);
   dialog.showModal();
-  dialog.querySelector('select')?.focus();
+  dialog.querySelector(focus === 'sizes' ? 'input[aria-label="長（公尺）"]' : 'select')?.focus();
   return dialog;
 }
 
@@ -5955,32 +5958,96 @@ function rejectAppliedPhotoField(space, field) {
 
 const photoFieldLabels = {room:'房型', windowType:'窗型', ...photoFinishFields};
 
-function photoReadPreview(space, shot, state, blob) {
+/** 已讀取照片：<房型>・<窗型>, naming only what the photo has set in the design. */
+function photoReadTitle(space, shot) {
+  const adopted = field => Boolean(shot.mediaId && space.photoApplied?.[field] === shot.mediaId);
+  return '已讀取照片' + (adopted('room') ? '：' + space.kind + (adopted('windowType') ? '・' + space.window : '') : '');
+}
+
+/* #95 照片核對: what one photo read, field by field, and what the design actually uses. The style card, the 修改空間
+   panel and the 3D page's 「你的照片」 show this same projection. Only supported values with an explicit (or high
+   confidence) adoption change the design; furniture and notes are listed as seen, and what a single photo cannot
+   tell (sizes, where things stand, a glass enclosure's place) is asked for, never drawn as if known. */
+const PHOTO_CONFIDENCE = {high:'信心高', medium:'信心中', low:'信心低'};
+const confidenceText = level => PHOTO_CONFIDENCE[level] ?? '未提供信心';
+function photoProjection(space, shot, state = draft) {
   const {analysis, mediaId} = shot;
-  const adopted = field => Boolean(mediaId && space.photoApplied?.[field] === mediaId);
-  const roomFromPhoto = adopted('room');
-  const windowFromPhoto = adopted('windowType');
-  const title = '已讀取照片' + (roomFromPhoto ? '：' + space.kind + (windowFromPhoto ? '・' + space.window : '') : '');
-  const finishes = photoFinishLook(space, roomEdits(space, state));
-  const used = [['floorMaterial',finishes.floor], ['wallMaterial',finishes.wall]].flatMap(([field,value]) => {
-    if (!value) return [];
-    const source = space.photos.find(photo => photo.mediaId === space.photoApplied?.[field]);
-    return source?.analysis?.[field] ? [photoFinishFields[field] + '：' + source.analysis[field]] : [];
-  });
-  if (windowFromPhoto && !roomFromPhoto) used.unshift('窗型：' + space.window);
-  const pendingFinishes = Object.keys(photoFinishFields).filter(field => analysis?.[field] && !adopted(field))
-    .map(field => photoFinishFields[field] + '待確認：' + analysis[field]);
-  const pendingRoom = !roomFromPhoto && analysis?.room ? '建議房型：' + analysis.room + '（待確認）' : '';
-  const pendingWindow = !space.window ? '窗型待確認' + (analysis?.windowType ? '：' + analysis.windowType : '') :
-    (!windowFromPhoto && space.window !== analysis?.windowType && analysis?.windowType ? '照片建議窗型：' + analysis.windowType + '（待確認）' : '');
-  const currentWindow = !windowFromPhoto && space.window ? '目前窗型：' + space.window : '';
-  return el('div', {class:'own-space-reading'},
-    el('div', {class:'own-space-given'}, draftPhotoImage(shot, blob),
-      el('div', {}, el('small', {}, title), el('small', {class:'own-space-file'}, shot.name))),
-    !roomFromPhoto && el('small', {}, '目前房型：' + space.name + (space.assumed ? '（預設）' : '')),
-    used.length > 0 && el('small', {}, '將帶入設計：' + used.join('、')),
-    [pendingRoom, currentWindow, pendingWindow, ...pendingFinishes].filter(Boolean).map(text => el('small', {}, text)),
-    analysis?.observations?.length > 0 && el('small', {}, '照片觀察（細節待確認）：' + analysis.observations.join('、')));
+  const shots = space.photos ?? [];
+  const sourceOf = id => { const index = shots.findIndex(photo => photo.mediaId === id); return index < 0 ? '' : shots[index] === shot ? '這張照片' : '照片 ' + (index + 1); };
+  const edits = roomEdits(space, state);
+  const finishes = photoFinishLook(space, edits);
+  const rows = {used:[], pending:[], seen:[], missing:[]};
+  for (const field of ['room', 'windowType', 'floorMaterial', 'wallMaterial']) {
+    const value = analysis?.[field] ?? null;
+    const confidence = analysis?.confidence?.[field] ?? null;
+    const appliedId = space.photoApplied?.[field];
+    const label = photoFieldLabels[field];
+    const surface = field === 'floorMaterial' ? 'floor' : field === 'wallMaterial' ? 'wall' : null;
+    const handEdited = surface && (edits?.style?.name || edits?.materials?.[surface] != null || (surface === 'wall' && edits?.materials?.['wall:north'] != null));
+    const inUse = surface ? Boolean(appliedId && finishes[surface]) : Boolean(appliedId);
+    const effective = field === 'room' ? space.kind || space.name
+      : field === 'windowType' ? space.window || '尚未確認'
+      : handEdited ? '你改過的材質' : inUse ? shots.find(photo => photo.mediaId === appliedId)?.analysis?.[field] : '風格預設';
+    const row = {field, label, value, confidence, effective, source:appliedId ? sourceOf(appliedId) : ''};
+    if (!value) {
+      if (field === 'windowType') rows.missing.push({...row, text:'照片看不出窗型' + (space.window ? '；目前用' + space.window : '，平面先標「窗型待確認」'), action:'window'});
+      continue;
+    }
+    if (appliedId === mediaId && inUse) rows.used.push({...row, status:'已用於設計'});
+    else if (!canAdoptPhotoField(analysis, field)) rows.seen.push({...row, note:'材質庫沒有對應的材質，只記錄不套用'});
+    else if (handEdited) rows.pending.push({...row, status:'手改優先'});
+    else if ((field === 'room' && value === space.kind) || (field === 'windowType' && value === space.window)) rows.pending.push({...row, status:'與目前相同'});
+    else rows.pending.push({...row, status:analysis.review?.[field] === 'rejected' ? '未採用' : '待確認', adopt:true});
+  }
+  const pieces = (analysis?.largeFurniture ?? []).filter(piece => piece?.label);
+  const size = spaceSize(space);
+  const usual = ['w', 'd', 'h'].filter(field => sizeSource(space, field) === 'usual');
+  const metres = value => String(Math.round(Number(value) * 100) / 100);
+  const sizeText = metres(size.w) + ' × ' + metres(size.d) + ' × ' + metres(size.h) + ' 公尺';
+  const names = fields => fields.map(field => ({w:'長', d:'寬', h:'高'})[field]).join('、');
+  // Where each known size came from, in words: 你給的 or 平面圖讀的 (never the photo).
+  const known = ['typed', 'plan'].map(source => [source, ['w', 'd', 'h'].filter(field => sizeSource(space, field) === source)])
+    .filter(([, fields]) => fields.length).map(([source, fields]) => names(fields) + '是' + SIZE_SOURCES[source]).join('，');
+  if (usual.length) rows.missing.push({field:'size', label:'尺寸', text:(known ? known + '；' : '') + '照片看不出尺寸，' + names(usual)
+    + '先用常見值；目前 ' + sizeText, action:'sizes'});
+  else rows.used.push({field:'size', label:'尺寸', value:null, effective:sizeText, status:known, source:''});
+  // A plan read today gives each room's length and width only, so these are said, not offered as a fix.
+  rows.missing.push({field:'position', label:'家具與門的位置', text:'一張照片定不出位置；平面與 3D 先依房型示意擺放，現場丈量時再確認'});
+  const enclosure = pieces.find(piece => /玻璃|隔間|淋浴間/.test(piece.label));
+  if (enclosure) rows.missing.push({field:'enclosure', label:enclosure.label, text:'照片看得到，但不知道位置與尺寸，不會畫成隔間，也不列入報價'});
+  return {rows, pieces, observations:analysis?.observations ?? []};
+}
+/** The projection on screen. `onAdopt(field)` adopts a pending value; `actions` are where 補尺寸, 上傳平面圖 and the
+ *  window choice lead on this page (left out where the page has no such control). */
+function photoCheck(space, shot, {state = draft, blob, title, onAdopt, actions = {}} = {}) {
+  if (!shot?.analysis) return null;
+  const {rows, pieces, observations} = photoProjection(space, shot, state);
+  const read = row => row.value ? el('span', {class:'photo-check-read'}, '照片：' + row.value + '・' + confidenceText(row.confidence)) : null;
+  const group = (name, hint, items) => items.length > 0 && el('section', {class:'photo-check-group', 'aria-label':name},
+    el('h3', {}, name, hint && el('small', {}, hint)), el('ul', {}, items));
+  const actionFor = row => row.action === 'window' ? actions.window ?? null
+    : row.action === 'sizes' && actions.sizes ? button('補尺寸', actions.sizes, null, 'pill-btn')
+    : row.action === 'plan' && actions.plan ? button('上傳平面圖', actions.plan, null, 'pill-btn') : null;
+  return el('div', {class:'photo-check'},
+    el('figure', {class:'photo-check-photo'}, draftPhotoImage(shot, blob),
+      el('figcaption', {}, title && el('small', {}, title), el('small', {class:'own-space-file'}, shot.name))),
+    el('div', {class:'photo-check-data'},
+      group('已用於設計', null, rows.used.map(row => el('li', {'data-field':row.field},
+        el('strong', {}, row.label), el('span', {class:'photo-check-value'}, row.effective), read(row),
+        // The group already says it is in use: only where it comes from when that is another photo, or who gave it.
+        (row.field === 'size' || (row.source && row.source !== '這張照片')) && el('small', {}, row.field === 'size' ? row.status : '來自' + row.source)))),
+      group('待確認', '採用後才會改設計', rows.pending.map(row => el('li', {'data-field':row.field},
+        el('strong', {}, row.label), read(row), el('span', {class:'photo-check-value'}, '目前：' + row.effective + (row.source ? '（' + row.source + '）' : '')),
+        row.adopt && onAdopt ? button('採用' + row.value + (rows.pending.some(other => other !== row && other.value === row.value) ? '（' + row.label + '）' : ''),
+          () => onAdopt(row.field), null, 'button secondary') : el('small', {}, row.status)))),
+      group('照片中看到', '只作參考，不改變配置', [
+        ...pieces.map(piece => el('li', {'data-field':'piece'}, el('strong', {}, piece.label), el('small', {}, confidenceText(piece.confidence)))),
+        ...rows.seen.map(row => el('li', {'data-field':row.field}, el('strong', {}, row.label), read(row), el('small', {}, row.note))),
+        observations.length > 0 && el('li', {class:'photo-check-notes', 'data-field':'observations'}, el('strong', {}, '觀察'),
+          el('span', {}, observations.join('；')), el('small', {}, '左右以拍攝方向為準；這些句子沒有個別信心')),
+      ].filter(Boolean)),
+      group('請補充', null, rows.missing.map(row => el('li', {'data-field':row.field},
+        el('strong', {}, row.label), el('span', {}, row.text), actionFor(row))))));
 }
 
 function canAdoptPhotoField(analysis, field) {
@@ -6038,21 +6105,19 @@ function photoSummary(space, onWindowChange) {
     shot.analysis.wallMaterial && '牆面：' + shot.analysis.wallMaterial,
     ...(shot.analysis.largeFurniture ?? []).map(entry => entry.label),
   ].filter(Boolean);
+  // #95: the original and the same photo check as the style card and the 修改空間 panel.
   const openPhoto = () => {
-    const dialog = el('dialog', {class:'original-photo'}, el('h2', {}, '你的照片'), draftPhotoImage(shot),
-      ...Object.keys(photoFieldLabels).filter(field => canAdoptPhotoField(shot.analysis, field)).map(field => {
-        const label = photoFieldLabels[field];
-        const value = shot.analysis[field];
-        const accept = () => {
+    const leaveFor = act => () => { dialog.close(); act(); };
+    const dialog = el('dialog', {class:'original-photo', 'aria-labelledby':'original-photo-title'}, el('h2', {id:'original-photo-title'}, '你的照片'),
+      photoCheck(space, shot, {title:photoReadTitle(space, shot),
+        onAdopt:field => {
           confirmPhotoField(space, shot.analysis, field, shot.mediaId);
           useSelectedSpace();
+          saveProjects();   // an adoption here is a design change: written now, kept after a reload
           dialog.close();
           render(false);
-        };
-        return el('p', {}, label + '判讀：' + value + ' ', shot.analysis.review?.[field] === 'confirmed' && applied[field] === shot.mediaId
-          ? '已確認' : button((applied[field] === shot.mediaId ? '確認' : '採用') + value, accept, null, 'pill-btn'));
-      }),
-      observed.length > 0 && el('p', {}, '照片中看到：' + observed.join('、')),
+        },
+        actions:{sizes:leaveFor(() => openSpaceEditor(() => render(false), {focus:'sizes'})), window:el('small', {}, '在「空間窗型」選擇')}}),
       button('關閉', () => dialog.close(), null, 'button secondary'));
     screen.append(dialog);
     dialog.addEventListener('close', () => dialog.remove(), {once:true});
