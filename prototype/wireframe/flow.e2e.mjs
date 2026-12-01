@@ -304,6 +304,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(Math.max(...centres) - Math.min(...centres) <= 1, '輸入框、語音鍵、送出鍵須在同一條中線：' + centres);
     const sendBox = await button('送出').boundingBox();
     assert.ok(sendBox.y >= 0 && sendBox.y + sendBox.height <= viewport.height, '送出鍵須在第一屏');
+    const heroPhoto = main.getByRole('img', {name:'靜謐橡木客廳示意'});
+    await heroPhoto.evaluate(img => img.decode());
+    const image = await heroPhoto.boundingBox();
+    if (mobile) {
+      const aspect = await heroPhoto.evaluate(img => img.naturalWidth / img.naturalHeight);
+      const copy = await main.locator('.hero-copy').boundingBox();
+      const form = await main.locator('.entry-form').boundingBox();
+      assert.ok(Math.abs(image.height - image.width / aspect) <= 1, '手機首頁照片須按原比例完整顯示');
+      assert.ok(copy.y + copy.height <= image.y && image.y + image.height <= form.y, '手機首頁照片須位於文案和輸入區之間');
+    } else {
+      const hero = await main.locator('.hero').boundingBox();
+      assert.deepEqual(image, hero, '桌機首頁照片仍填滿主視覺');
+    }
     // Design B1: the title, the subtitle and the field start on one left line.
     const lefts = await page.evaluate(() => ['#entry-title', '#entry-description', '.entry-form .idea-input-box']
       .map(selector => Math.round(document.querySelector(selector).getBoundingClientRect().left)));
