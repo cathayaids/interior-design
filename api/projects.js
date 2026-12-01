@@ -27,9 +27,13 @@ function send(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-function fail(res, status, issues) {
-  const [code, message] = ERRORS[status];
-  return send(res, status, { error: { code, message }, ...(issues && { issues }) });
+const CODED_ERRORS = {
+  furniture_outside: '有家具超過一半在房間外，請選擇刪除或移回房間內。',
+};
+
+function fail(res, status, issues, { code: coded, extra } = {}) {
+  const [code, message] = coded ? [coded, CODED_ERRORS[coded]] : ERRORS[status];
+  return send(res, status, { error: { code, message }, ...(issues && { issues }), ...extra });
 }
 
 function sameOrigin(req) {
@@ -63,17 +67,17 @@ async function readBody(req) {
   return body;
 }
 
-function postResponse(project, rooms, dropped = []) {
+function postResponse(project, rooms, dropped = [], adjusted = []) {
   const { id, name, metaVersion, catalogVersion, homeVersion } = project;
-  return { project: { id, name, metaVersion, catalogVersion, homeVersion }, rooms, dropped };
+  return { project: { id, name, metaVersion, catalogVersion, homeVersion }, rooms, dropped, adjusted };
 }
 
 async function post(req, res) {
-  const { dropped, ...input } = parseProject(await readBody(req));
+  const { dropped, adjusted, ...input } = parseProject(await readBody(req));
   const id = newProjectId();
   const { name, catalogVersion } = input;
   const receipt = postResponse({ id, name, catalogVersion, metaVersion: 1, homeVersion: 1 },
-    input.rooms.map(({ key }) => ({ key, version: 1 })), dropped);
+    input.rooms.map(({ key }) => ({ key, version: 1 })), dropped, adjusted);
   const result = await createProject({ ...input, id, importReceipt: input.importId ? receipt : null });
   if (result.conflict) return fail(res, 409);
 
@@ -140,7 +144,7 @@ export default async function handler(req, res) {
   } catch (error) {
     if (error instanceof ProjectInputError) {
       if (error.status === 413 && !req.complete) res.setHeader('connection', 'close');
-      return fail(res, error.status, error.issues);
+      return fail(res, error.status, error.issues, error);
     }
     if (error.code === '23514' && DB_SIZE_CHECKS.has(error.constraint)) return fail(res, 413);
     if (DB_CONNECTION_CODES.has(error.code) || /^08[0-9A-Z]{3}$/.test(error.code) ||

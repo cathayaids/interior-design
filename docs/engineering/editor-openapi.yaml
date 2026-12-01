@@ -791,7 +791,7 @@ components:
             code:
               type: string
               enum: [invalid_request, unauthorized, forbidden, not_found, version_conflict, operation_id_reused, nothing_to_undo, nothing_to_redo,
-                     already_imported, too_large, no_valid_commands, invalid_home, busy, ai_unavailable, ai_failed, ai_timeout, db_unavailable, internal]
+                     already_imported, too_large, no_valid_commands, invalid_home, furniture_outside, busy, ai_unavailable, ai_failed, ai_timeout, db_unavailable, internal]
             message: { type: string, description: 'Traditional Chinese, safe to show to the homeowner, no internals' }
             limit: { type: string, enum: [minute, hour, day, provider, ip-create, project-write, catalog-read] }
             reason: { type: string, enum: [nokey, off, unavailable, credits, unreachable], description: 'for ai_unavailable (the page''s FALLBACK_REASONS keys)' }
@@ -804,6 +804,10 @@ components:
           type: array
           description: 'invalid_home: checkHome errors'
           items: { $ref: '#/components/schemas/HomeIssue' }
+        pieces:
+          type: array
+          description: 'furniture_outside: pieces more than half outside their room (backend-api.md, Furniture outside the room)'
+          items: { $ref: '#/components/schemas/OutsidePiece' }
       if:
         properties:
           error:
@@ -1057,6 +1061,15 @@ components:
               sketches: { type: object, additionalProperties: { type: string, maxLength: 204800 } }
         home: { $ref: '#/components/schemas/HomeModel' }
         clientBuild: { type: string, maxLength: 40 }
+        removeOutside:
+          type: array
+          maxItems: 500
+          description: 'Pieces from a furniture_outside answer that the homeowner agreed to delete. Each must be more than half outside its room and removable; otherwise 400.'
+          items: { $ref: '#/components/schemas/PieceRef' }
+        clampOutside:
+          type: boolean
+          default: false
+          description: 'Pull every piece that is more than half outside back into its room instead of answering 422 furniture_outside.'
       if:
         properties:
           rooms:
@@ -1098,6 +1111,39 @@ components:
           type: array
           description: 'catalogue entries the server could not resolve (normally empty, AD-045 §6)'
           items: { type: object, properties: { room: { type: string }, id: { type: string } } }
+        adjusted:
+          type: array
+          description: 'pieces the server pulled back inside their room (at most half outside, or clampOutside)'
+          items:
+            type: object
+            required: [room, id, from, to]
+            properties:
+              room: { $ref: '#/components/schemas/RoomKey' }
+              id: { type: string, description: 'piece key, e.g. sofa, dchair:0, own:3, added:2' }
+              from: { $ref: '#/components/schemas/FloorPoint' }
+              to: { $ref: '#/components/schemas/FloorPoint' }
+    PieceRef:
+      type: object
+      additionalProperties: false
+      required: [room, id]
+      properties:
+        room: { $ref: '#/components/schemas/RoomKey' }
+        id: { type: string, minLength: 1, maxLength: 40, description: 'piece key, e.g. sofa, dchair:0, own:3, added:2' }
+    OutsidePiece:
+      type: object
+      required: [room, id, label, outsideRatio, removable]
+      properties:
+        room: { $ref: '#/components/schemas/RoomKey' }
+        id: { type: string }
+        label: { type: string, description: 'Traditional Chinese name to show the homeowner' }
+        outsideRatio: { type: number, minimum: 0, maximum: 1, description: 'share of the footprint outside the room, rounded to 0.001' }
+        removable: { type: boolean, description: 'false: removeOutside may not name it (fixed or required piece); keep it with clampOutside' }
+    FloorPoint:
+      type: object
+      required: [x, z]
+      properties:
+        x: { type: number, description: 'metres, room-centred frame' }
+        z: { type: number }
     ProjectView:
       type: object
       required: [project, rooms]
