@@ -178,9 +178,22 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
     // 一字型：流理台沿左牆，上面是吊櫃，前端放冰箱。不放地毯和窗簾
     const fridge = d >= 2.6, cl = Math.max(1.2, d - 0.1 - (fridge ? 0.78 : 0)), cz = B + 0.05 + cl / 2;
     const anchor = box('counter', L + 0.31, cz, 0.62, cl);
-    const island = openKitchen && w >= 3 ? [box('island', R - 0.7, 0, 0.62, Math.min(d - 0.8, 1.5))] : [];
-    return done({ ...empty, sideboard: null, plant: null, rug: null, pendant: { x: Math.min(L + 1.5, R - 0.5), z: 0 }, anchor, noCabinet: true, noCurtain: true,
-      fixtures: [anchor, box('upper', L + 0.18, cz, 0.36, cl), ...island, ...(fridge ? [box('fridge', L + 0.36, F - 0.41, 0.72, 0.7)] : [])] });
+    const island = openKitchen && w >= 3 ? box('island', R - 0.7, 0, 0.62, Math.min(d - 0.8, 1.5)) : null;
+    const result = done({ ...empty, sideboard: null, plant: null, rug: null, pendant: { x: Math.min(L + 1.5, R - 0.5), z: 0 }, anchor, noCabinet: true, noCurtain: true,
+      fixtures: [anchor, box('upper', L + 0.18, cz, 0.36, cl), ...(island && !designFurniture ? [island] : []),
+        ...(fridge ? [box('fridge', L + 0.36, F - 0.41, 0.72, 0.7)] : [])] });
+    if (!island || !designFurniture) return result;
+    const options = [[R-.8,0],[R-1.05,-d*.18],[0,0],[0,d*.2],[0,-d*.2]];
+    for (const [x,z] of options) {
+      const piece = {...island,key:'island',x,z};
+      const fixtures = [...result.layout.fixtures,piece];
+      if (optionFits({w,d,h,shape,openKitchen}, {...result,layout:{...result.layout,fixtures}},
+        [piece],[{...piece,x:x-.6,sx:.58}],.22,result.layout.fixtures)) {
+        result.layout.fixtures = fixtures;
+        break;
+      }
+    }
+    return result;
   }
   if (space === '衛浴') {
     // 乾濕分離：洗手台與馬桶沿左牆，淋浴間在右後角。不放地毯和窗簾
@@ -265,7 +278,7 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   }
   const result = finish(current, st, space);
   if (space === '客廳' && [4,6].includes(designFurniture?.tableSeats)) {
-    addOpenDining(geometry, result, designFurniture.tableSeats, place, st.variants.dtable);
+    addOpenDining(geometry, result, designFurniture.tableSeats, place, st);
   }
   return result;
 }
@@ -338,10 +351,14 @@ function addStorageWall(size, result) {
   const {w,d,h} = size, {layout} = result;
   if (h < 2.18) return;
   const occupied = occupiedRoomFurniture(layout);
-  for (const [side,z] of [[1,-d/2+0.82],[1,0],[-1,d/2-0.82]]) {
-    const storage = {t:'storageWall',key:'storageWall',x:side*(w/2-0.24),z,sx:0.42,sz:1.5,h:1.94,
-      turn:side > 0 ? 0 : Math.PI};
-    const front = {...storage,x:storage.x-side*0.51,sx:0.60};
+  const locations = [
+    [w/2-.24,-d/2+.82,0], [w/2-.24,0,0], [-w/2+.24,d/2-.82,Math.PI],
+    [-w/2+.86,-d/2+.24,Math.PI/2], [0,-d/2+.24,Math.PI/2], [w/2-.86,d/2-.24,-Math.PI/2],
+  ];
+  for (const [x,z,turn] of locations) {
+    const base = {t:'storageWall',key:'storageWall',x,z,sx:0.42,sz:1.5,h:1.94};
+    const storage = turnBy(base,base,turn);
+    const front = turnBy({...base,x:x-.51,sx:0.60},base,turn);
     const fixtures = [...(layout.fixtures ?? []),storage];
     if (optionFits(size,{...result,layout:{...layout,fixtures}},[storage],[front],0.018,occupied)) {
       layout.fixtures = fixtures;
@@ -368,27 +385,41 @@ function addPetPerch(size, result) {
   }
 }
 
-function addOpenDining(size, result, count, place, variant) {
+function addOpenDining(size, result, count, place, state) {
   const {w,d} = size, layout = result.layout;
   const existing = layout.fixtures ?? [];
-  const occupied = occupiedRoomFurniture(layout);
-  for (const [x,z] of [[w*0.18,d*0.2],[w*0.15,-d*0.1],[0,d*0.25]]) {
-    const meal = diningGroup(count,x,z,variant);
-    if (!meal) return;
-    const placement = ignorePose => place('dtable',meal.table,meal.chairs,[],{prepared:true,ignorePose});
-    const groupFrom = ({item,companions}) => [item,...companions].map((piece,i) => ({
-      ...piece,key:i ? 'dchair:'+(i-1) : 'dtable',
-    }));
-    const placed = placement(true);
-    if (!placed.item) return;
-    const group = groupFrom(placed);
-    const proposed = {...result,layout:{...layout,fixtures:[...existing,...group]}};
-    if (optionFits(size, proposed, group, [], 0.48, occupied)) {
-      const edited = groupFrom(placement(false));
-      layout.fixtures = [...existing,...edited];
-      layout.anchor = edited[0];
-      return;
+  const variant = state.variants.dtable;
+  const centre = diningGroup(count,0,0,variant);
+  if (!centre) return;
+  // An explicitly requested dining group outranks untweaked sample accents. Keep pieces the owner has edited.
+  const removable = ['chair','table','plant','sidetable'].filter(key =>
+    layout[key] && !layout[key].curated && !state.positions[key] && state.rotations[key] == null && state.variants[key] == null);
+  for (const cleared of [[],removable]) {
+    const background = {...layout,...Object.fromEntries(cleared.map(key => [key,null]))};
+    const occupied = occupiedRoomFurniture(background);
+    for (const angle of [0, Math.PI / 2]) {
+      const locations = [[w*.18,d*.2],[w*.15,-d*.1],[0,d*.25],...diningCentres(w,d,centre,angle)];
+      for (const [x,z] of locations) {
+        const meal = diningGroup(count,x,z,variant);
+        const align = piece => angle ? turnBy(piece,meal.table,angle) : piece;
+        const placement = ignorePose => place('dtable',align(meal.table),meal.chairs.map(align),[],{prepared:true,ignorePose});
+        const groupFrom = ({item,companions}) => [item,...companions].map((piece,i) => ({
+          ...piece,key:i ? 'dchair:'+(i-1) : 'dtable',
+        }));
+        const placed = placement(true);
+        if (!placed.item) return;
+        const group = groupFrom(placed);
+        const proposed = {...result,layout:{...background,fixtures:[...existing,...group]}};
+        if (optionFits(size,proposed,group,[],0.48,occupied)) {
+          const edited = groupFrom(placement(false));
+          for (const key of cleared) layout[key] = null;
+          layout.fixtures = [...existing,...edited];
+          layout.anchor = edited[0];
+          return;
+        }
+      }
     }
+    if (!removable.length) return;
   }
 }
 
