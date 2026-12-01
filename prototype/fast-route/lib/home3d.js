@@ -5,6 +5,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { slabGeometry } from './home-shell.js';
 import { STYLES } from './taste.js';
+import { roomLayout, fromFrame } from './layout.js';
+import { fitToShape, shapePieces } from './home-model.js';
 
 // Compress the vertical axis of the cutaway so the rooms stay visible, including the wall above a doorway.
 const WALL_RISE = 0.42;
@@ -40,8 +42,43 @@ function wallParts(length, height, openings) {
 const color = (value, fallback) => new T.Color(value ?? fallback);
 const matte = value => new T.MeshStandardMaterial({color: value, roughness: 0.87});
 
+const overviewPieces = {
+  bed:[.55,'sofa'], sofa:[.75,'sofa'], chair:[.7,'chairFabric'],
+  table:[.46,'woodAccent'], dtable:[.75,'woodAccent'], dchair:[.55,'chairFabric'],
+  desk:[.75,'woodAccent'], sideboard:[.5,'cabinet'], cabinet:[1.85,'cabinet'],
+  counter:[.9,'cabinet'], island:[.9,'cabinet'], fridge:[1.7,'metal'],
+  vanity:[.85,'cabinet'], toilet:[.55,'wall'], shower:[.1,'accent'],
+  petPerch:[.86,'cabinet'], storageWall:[1.85,'cabinet'],
+};
+
+function furnishRoom(model, room, size, look) {
+  if (!size?.shape || size.shape.roomId !== room.id) return;
+  const geometry = roomLayout(size);
+  const excluded = new Set(fitToShape(size, geometry).map(issue => issue.key));
+  const pieces = shapePieces(geometry);
+  const furnished = new T.Group();
+  furnished.name = `furniture:${room.id}`;
+  const frame = size.shape.frame;
+  for (const piece of pieces) {
+    const type = piece.key.split(':')[0];
+    const definition = overviewPieces[type];
+    if (!definition || excluded.has(piece.key) || piece.hanging) continue;
+    const height = piece.h ?? definition[0];
+    const quarter = Math.abs(Math.round(piece.turn / (Math.PI / 2))) % 2;
+    const sizes = quarter ? [piece.sz,piece.sx] : [piece.sx,piece.sz];
+    const [x,z] = fromFrame([piece.x,piece.z],frame);
+    const base = new T.Mesh(new T.BoxGeometry(sizes[0],height * WALL_RISE,sizes[1]),
+      matte(color(look[definition[1]],STYLES.muji.cabinet)));
+    base.position.set(x,height / 2 * WALL_RISE,z);
+    base.rotation.y = frame.rotation + (frame.mirror ? -piece.turn : piece.turn);
+    base.name = piece.key;
+    furnished.add(base);
+  }
+  model.add(furnished);
+}
+
 /** Build the scene without a renderer, so the geometry and pointer behaviour are independently testable. */
-export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, lookForRoom = () => STYLES.muji} = {}) {
+export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, lookForRoom = () => STYLES.muji, sizeForRoom} = {}) {
   const model = new T.Group();
   const rooms = new Map();
   const looks = new Map();
@@ -63,6 +100,7 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
     model.add(floor);
     targets.push(floor);
     if (!selectable) continue;
+    if (sizeForRoom) furnishRoom(model,room,sizeForRoom(room),look);
 
     const outline = new T.LineLoop(
       new T.BufferGeometry().setFromPoints(room.polygon.map(([x, z]) => new T.Vector3(x, 0.015, z))),

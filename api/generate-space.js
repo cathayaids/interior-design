@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import { createHash } from 'node:crypto';
 import { reserveAiRequest } from '../server/design-quota.js';
 import { compileGenerativeHome } from '../prototype/fast-route/lib/generative-home.js';
+import { placeGenerativeRooms } from '../prototype/fast-route/lib/generative-placement.js';
 import {
   GENERATE_SCHEMA, UNDERSTAND_SCHEMA, STYLE_LABELS, generativeInput, generatedDesign, readGenerativeBrief,
 } from '../prototype/fast-route/lib/generative-design.js';
@@ -99,7 +100,11 @@ export default async function handler(req,res) {
         const brief = readGenerativeBrief(data,input.idea);
         return brief ? send(res,200,{brief}) : send(res,502,{error:'unavailable'});
       }
-      const result = generatedDesign(data,input,compileGenerativeHome);
+      let result = generatedDesign(data,input,compileGenerativeHome);
+      if (!result.ok && !input.homeModel && ['geometry','dimension','overlap','shared-wall','adjacency','area','window'].includes(result.code)) {
+        const placed = placeGenerativeRooms(data,input);
+        if (placed) result = generatedDesign(placed,input,compileGenerativeHome);
+      }
       if (result.ok) {
         const {homeModel,rooms,notes} = result;
         return send(res,200,{homeModel,rooms,notes});

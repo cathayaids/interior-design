@@ -150,7 +150,7 @@ export function generativeInput(raw) {
 }
 
 function finishesFor(raw, ids) {
-  if (!Array.isArray(raw) || raw.length > MAX_BRIEF_ROOMS) return null;
+  if (!Array.isArray(raw) || raw.length > MAX_BRIEF_ROOMS + 1) return null;
   const finishes = new Map();
   for (const finish of raw) {
     if (!ids.has(finish?.id) || finishes.has(finish.id) || !PALETTES.includes(finish.palette) ||
@@ -164,12 +164,11 @@ function finishesFor(raw, ids) {
 
 /** Combine trusted dimensions, checked geometry and the chosen style for the renderers. */
 export function generatedDesign(raw, input, compile) {
-  const ids = new Set(input.rooms.map(room => room.id));
-  const finishes = finishesFor(raw?.finishes, ids);
-  if (!finishes) return {ok:false,code:'finishes'};
   const result = compile(raw, {rooms:input.rooms,requiredDoors:input.requiredDoors,confirmedHome:input.homeModel,allowCorridor:input.allowCorridor});
   if (!result.ok) return result;
   const homeModel = result.home;
+  const finishes = finishesFor(raw?.finishes, new Set(homeModel.rooms.map(room => room.id)));
+  if (!finishes) return {ok:false,code:'finishes',message:'Finish selections must use accepted room IDs, without duplicates.'};
   if (!input.homeModel && input.areaPing !== null) {
     const actual = homeModel.rooms.reduce((total, room) => total + signedArea(room.polygon), 0) / 3.3058;
     if (Math.abs(actual - input.areaPing) > input.areaPing * 0.2) {
