@@ -4580,7 +4580,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('這些空間已有尺寸，已保留原值。',{exact:true}).waitFor();
     assert.deepEqual([await main.getByLabel('客廳長（公尺）').inputValue(), await main.getByLabel('客廳寬（公尺）').inputValue()], ['5.1', '3.2']);
     // The three-bedroom estimate expands the default style-first project and keeps the living room's selected window.
-    await page.goto(flowBase + '#refine');
+    await page.goto(base + '?flow=classic#entry');
+    await page.locator('#entry-title').waitFor();
+    await button(/^還沒想法？先看幾張圖/).click();
+    await at('#refine?');
+    await page.goto(flowBase + new URL(page.url()).hash);
     for (let i = 0; i < 3; i++) await button('喜歡').click();
     await button('就選這個風格').click();
     await button('幫我設計成我的空間').click();
@@ -4594,6 +4598,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await presets.getByRole('button', {name:/^整戶三房/}).click();
     await button('用這個尺寸').click();
     await at('#gather?');
+    await main.getByText(/^整戶三房的暫估尺寸已放進 7 個空間/).waitFor();
+    await settled(page);
     await page.reload();
     await main.locator('.flow-rooms').getByRole('button', {name:/^客廳/}).click();
     assert.equal(await main.getByLabel('窗型').inputValue(), '落地窗');
