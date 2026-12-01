@@ -94,6 +94,18 @@ function plaster(base, size = 512) {
   blotches(x, size, [60, 50, 40], 60, 20, 140, 0.025);
   return toTexture(c);
 }
+function tiles(base) {
+  const size = 512, c = canvas(size), x = c.getContext('2d');
+  x.fillStyle = base;
+  x.fillRect(0, 0, size, size);
+  blotches(x, size, [255, 255, 255], 45, 15, 100, 0.07);
+  x.fillStyle = 'rgba(54,45,36,.24)';
+  x.fillRect(0, 0, 2, size);
+  x.fillRect(0, 0, size, 2);
+  x.fillRect(size / 2, 0, 2, size);
+  x.fillRect(0, size / 2, size, 2);
+  return toTexture(c);
+}
 function fabric(base, kind = 'linen', size = 256) {
   const c = canvas(size), b = canvas(size), x = c.getContext('2d'), y = b.getContext('2d');
   x.fillStyle = base; x.fillRect(0, 0, size, size);
@@ -389,9 +401,16 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     const oak = planks('#dfc8a6', {rows:4, vary:0.042, seam:0.15});
     floorMat = std({map:tex(oak.map), bumpMap:tex(oak.bump), bumpScale:0.025, roughness:0.68});
   } else if (has(look.floorTex)) floorMat = pbr(look.floorTex, look.floor, { envMapIntensity: 0.6 });
+  else if (look.floorType === 'carpet') {
+    const carpet = fabric(look.floor);
+    floorMat = std({map:tex(carpet.map), bumpMap:tex(carpet.bump), bumpScale:0.05, roughness:0.98});
+  }
+  else if (look.floorType === 'tile') floorMat = std({map:tex(tiles(look.floor)), roughness:0.58});
   else if (look.floorType === 'concrete') floorMat = std({ map: tex(concrete(look.floor)), roughness: 0.45, metalness: 0 });
   else { const p = planks(look.floor); floorMat = std({ map: tex(p.map), bumpMap: tex(p.bump), bumpScale: 0.6, roughness: 0.42 }); }
-  const wallMat = quietOak && !look.proposalWall ? std({color:'#f2efe9', roughness:0.98}) : has(look.wallTex) ? pbr(look.wallTex, look.wall) : std({ map: tex(look.wallType === 'concrete' ? concrete(look.wall, 512) : plaster(look.wall)), roughness: 0.92 });
+  const wallTexture = () => look.wallType === 'tile' ? tiles(look.wall)
+    : look.wallType === 'concrete' ? concrete(look.wall, 512) : plaster(look.wall);
+  const wallMat = quietOak && !look.proposalWall ? std({color:'#f2efe9', roughness:0.98}) : has(look.wallTex) ? pbr(look.wallTex, look.wall) : std({map:tex(wallTexture()), roughness:0.92});
   const woodTone = (hex) => { const p = planks(hex, { rows: 2, size: 512, vary: 0.04, joints: false }); p.bump.dispose(); p.map.rotation = Math.PI / 2; return std({ map: tex(p.map), roughness: 0.5 }); };
   const cabinetMat = quietOak ? woodTone('#dcc5a5') : has(look.cabinetTex) ? pbr(look.cabinetTex, null, { roughness: 0.75 }) : look.cabinetWood ? woodTone(look.cabinet) : std({ color: look.cabinet, roughness: 0.55 });
   const accentWood = quietOak ? woodTone('#c09c74') : has(look.woodTex) ? pbr(look.woodTex, null, { roughness: 0.8 }) : has(look.cabinetTex) ? cabinetMat : woodTone(look.woodAccent ?? look.cabinet);

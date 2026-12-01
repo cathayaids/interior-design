@@ -16,6 +16,7 @@ import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fe
 import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState, findFreeSpot,
   findPiece, nameOf, normalizeRoomState, replacementVerdict, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
 import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
+import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/lib/photo-finish.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
@@ -944,9 +945,12 @@ function placeLoose(room) {
 }
 
 const activeSpace = (state = draft) => state.spaces?.[state.activeSpace];
-// Style → AI living-room proposal (#44) → the homeowner's own finish and material edits.
-const roomLookBase = (state = draft, space = activeSpace(state)) =>
-  editedLook(proposedLook(baseRoomLook(state, space), space?.aiProposal), roomEdits(space, state), space?.kind ?? '客廳');
+// Style → AI proposal → confirmed existing surfaces → the homeowner's explicit edits.
+function roomLookBase(state = draft, space = activeSpace(state), proposal = space?.aiProposal) {
+  const edits = roomEdits(space, state);
+  const look = proposedLook(baseRoomLook(state, space), proposal);
+  return editedLook({...look, ...photoFinishLook(space, edits)}, edits, space?.kind ?? '客廳');
+}
 // …then the style library's finishes (only once the homeowner picked a style or a library material).
 const roomLook = (state = draft, space = activeSpace(state)) => ({...roomLookBase(state, space),
   ...(window.HB_CATALOG ? libraryLook(window.HB_CATALOG, roomEdits(space, state)) : {})});
@@ -968,6 +972,7 @@ function referenceRoom() {
 function focusedRoomGeometry(space, proposal = space.aiProposal) {
   const living = space.kind === '客廳';
   return placeLoose({...spaceSize(space), space:space.kind, windowType:space.window || undefined, deskByWindow:space.deskByWindow,
+    photoReference:space.source === 'photo',
     proposalDesk:living ? proposal?.desk : undefined, reference:true,
     // The catalogue products chosen in the editor are part of the edits (edits.curatedItems) and only there, so every
     // page, and every simulated edit that passes new edits, builds the room from the same list.
@@ -4724,7 +4729,7 @@ function spaceFileReader(state, {onRead, fromStyleCard = false} = {}) {
 
 // What a read file means for this project. A photo shows the room being asked about. A plan with one room is that
 // room, whatever the drawing calls it. A plan with several rooms is the whole home, and only then is the whole home laid out.
-function applySpaceFile(state, file, result, {preferReference = false, syncSelection = true} = {}) {
+function applySpaceFile(state, file, result, {preferReference = false, syncSelection = true, confirmedPhoto} = {}) {
   const selected = state.spaces[state.activeSpace];
   const rename = name => {
     const {kind, room, defaults} = namedSpace(name);
@@ -4736,16 +4741,30 @@ function applySpaceFile(state, file, result, {preferReference = false, syncSelec
       .map(field => [field, 'suggested']));
     const analysis = {...photo, version:1, source:'photo', review};
     const applied = selected.photoApplied ??= {};
-    if ((!selected.name || selected.assumed || preferReference) && photo.room && photo.confidence.room === 'high') {
+    const previousAutomatic = field => Boolean(applied[field] && selected.photos
+      ?.find(shot => shot.mediaId === applied[field])?.analysis?.review?.[field] === 'suggested');
+    const canReplaceRoom = !selected.roomChosenByOwner && !selected.fromBrief &&
+      (!selected.name || selected.assumed || preferReference || previousAutomatic('room'));
+    if (canReplaceRoom && photo.room && photo.confidence.room === 'high') {
       rename(photo.room);
       applied.room = mediaId;
     }
-    if ((!selected.window || (preferReference && !selected.windowChosenByOwner)) && photo.windowType && photo.confidence.windowType === 'high') {
-      selected.window = photo.windowType;
-      applied.windowType = mediaId;
+    const replaceWindow = previousAutomatic('windowType');
+    if (!selected.windowChosenByOwner && (!selected.window || replaceWindow)) {
+      if (photo.windowType && photo.confidence.windowType === 'high') {
+        selected.window = photo.windowType;
+        applied.windowType = mediaId;
+      } else if (replaceWindow) {
+        selected.window = undefined;
+        delete applied.windowType;
+      }
     }
     (selected.photos ??= []).push({mediaId, name:file.name, analysis});
     Object.assign(selected, {source:'photo', activePhotoId:mediaId, file:file.name, observations:photo.observations});
+    for (const field of Object.keys(photoFinishFields)) {
+      if (photo.confidence[field] === 'high' && photoFinish(field, photo[field])) applied[field] = mediaId;
+    }
+    for (const field of confirmedPhoto ?? []) confirmPhotoField(selected, analysis, field, mediaId);
   } else {
     const read = mergePlanSpaces(state.spaces, result.rooms);
     if (read.length === 1) {
@@ -4865,7 +4884,7 @@ function designNext(style) {
   const reference = ownSpaceReferences.get(draft);
   if (reference) {
     prepareOwnSpace(draft);
-    applySpaceFile(draft, reference.file, reference.result, {preferReference:!draft.seen3D});
+    applySpaceFile(draft, reference.file, reference.result, {preferReference:!draft.seen3D, confirmedPhoto:reference.confirmed});
     ownSpaceReferences.delete(draft);
   }
   draft.impressionStyle = style;
@@ -4914,7 +4933,7 @@ function ownSpaceUpload() {
     const media = result.photo ? {id:newId(), blob:file, mime:file.type, size:file.size, at:Date.now()} : null;
     if (media) result.mediaId = media.id;
     applySpaceFile(preview, file, result, {preferReference:!state.seen3D, syncSelection:false});
-    ownSpaceReferences.set(state, {file, result, preview, media});
+    ownSpaceReferences.set(state, {file, result, preview, media, confirmed:new Set()});
     render(false);
   };
   const reference = ownSpaceReferences.get(state);
@@ -4936,6 +4955,8 @@ function ownSpaceUpload() {
   const planName = selected?.source === 'plan' && (preview.wholePlan?.name ?? selected.file);
   const given = active ? '已讀取照片：' + selected.name + (selected.window ? '・' + selected.window : '')
     : planName ? '已讀取平面圖：' + planName : '';
+  const suggestions = reference?.media && active && Object.keys(photoFieldLabels).filter(field =>
+    canAdoptPhotoField(active.analysis, field) && selected.photoApplied?.[field] !== active.mediaId);
   return el('section', {class:'own-space-upload', 'aria-labelledby':'own-space-title'},
     el('h2', {id:'own-space-title'}, '把這個風格放進你的空間'),
     el('div', {class:'own-space-options', role:'group', 'aria-label':'你的空間資料'},
@@ -4945,6 +4966,12 @@ function ownSpaceUpload() {
         reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '上傳平面圖'))),
     active && el('div', {class:'own-space-given'}, draftPhotoImage(active, reference?.media?.blob),
       el('div', {}, el('small', {}, given), el('small', {class:'own-space-file'}, active.name))),
+    suggestions?.length > 0 && el('div', {class:'own-space-suggestions', 'aria-label':'確認照片判讀'},
+      suggestions.map(field => button('採用' + active.analysis[field], () => {
+        reference.confirmed.add(field);
+        confirmPhotoField(selected, active.analysis, field, active.mediaId);
+        render(false);
+      }, null, 'button secondary'))),
     !active && given && el('small', {class:'own-space-given'}, given),
     reader.feedback,
     el('small', {id:'space-image-privacy', class:'muted'}, '沒有也沒關係，先用範例空間。選檔後會送至 AI 讀圖服務。'));
@@ -5586,7 +5613,7 @@ function openSpaceEditor(onApplied) {
         const {kind, room, defaults} = namedSpace(kindSelect.value);
         rejectAppliedPhotoField(selected, 'room');
         const name = selected.assumed || !selected.name || selected.name === selected.kind ? kind : selected.name;
-        Object.assign(selected, {name, kind, room, defaults, assumed:false});
+        Object.assign(selected, {name, kind, room, defaults, assumed:false, roomChosenByOwner:true});
       }
       for (const [field, input] of Object.entries(sizes)) {
         if (input.value === input.dataset.initial) continue;
@@ -5724,7 +5751,7 @@ function focusedSpacePage() {
     const {kind, room, defaults} = namedSpace(event.target.value);
     rejectAppliedPhotoField(selected, 'room');
     const name = selected.assumed || !selected.name || selected.name === selected.kind ? kind : selected.name;
-    Object.assign(selected, {name, kind, room, defaults, assumed:false});
+    Object.assign(selected, {name, kind, room, defaults, assumed:false, roomChosenByOwner:true});
     useSelectedSpace();
     render(false);
     screen.querySelector('.space-kind select')?.focus({preventScroll:true});
@@ -5911,12 +5938,35 @@ function rejectAppliedPhotoField(space, field) {
   delete space.photoApplied[field];
 }
 
+const photoFieldLabels = {room:'房型', windowType:'窗型', ...photoFinishFields};
+
+function canAdoptPhotoField(analysis, field) {
+  return Boolean(analysis[field] && (field === 'room' || field === 'windowType' || photoFinish(field, analysis[field])));
+}
+
+function confirmPhotoField(space, analysis, field, mediaId) {
+  const value = analysis[field];
+  if (field === 'room') {
+    const {kind,room,defaults} = namedSpace(value);
+    if (space.assumed || !space.name || space.name === space.kind) space.name = value;
+    Object.assign(space, {kind,room,defaults,assumed:false});
+  } else if (field === 'windowType') {
+    space.window = value;
+    space.windowChosenByOwner = false;
+  }
+  (space.photoApplied ??= {})[field] = mediaId;
+  (analysis.review ??= {})[field] = 'confirmed';
+}
+
 function photoSummary(space, onWindowChange) {
   const shots = space.photos ?? [];
   const shot = shots.find(p => p.mediaId && p.mediaId === space.activePhotoId) ?? shots.at(-1);
   if (!shot?.analysis) return null;
   const applied = space.photoApplied ?? {};
-  const used = [applied.room && space.kind, applied.windowType && space.window].filter(Boolean);
+  const finishes = photoFinishLook(space, roomEdits(space));
+  const fromShot = field => Boolean(shot.mediaId && applied[field] === shot.mediaId);
+  const used = [fromShot('room') && space.kind, fromShot('windowType') && space.window,
+    finishes.floor && photoFinishFields.floorMaterial, finishes.wall && photoFinishFields.wallMaterial].filter(Boolean);
   const dimensions = [['w','長'],['d','寬'],['h','高']];
   const sizes = Object.entries(SIZE_SOURCES).map(([source,label]) => {
     const fields = dimensions.filter(([field]) => sizeSource(space, field) === source);
@@ -5929,22 +5979,16 @@ function photoSummary(space, onWindowChange) {
   ].filter(Boolean);
   const openPhoto = () => {
     const dialog = el('dialog', {class:'original-photo'}, el('h2', {}, '你的照片'), draftPhotoImage(shot),
-      ...['room','windowType'].filter(field => shot.analysis[field]).map(field => {
-        const label = field === 'room' ? '房型' : '窗型';
+      ...Object.keys(photoFieldLabels).filter(field => canAdoptPhotoField(shot.analysis, field)).map(field => {
+        const label = photoFieldLabels[field];
         const value = shot.analysis[field];
         const accept = () => {
-          if (field === 'room') {
-            const {kind,room,defaults} = namedSpace(value);
-            if (space.assumed || !space.name || space.name === space.kind) space.name = value;
-            Object.assign(space, {kind,room,defaults,assumed:false});
-          } else space.window = value;
-          (space.photoApplied ??= {})[field] = shot.mediaId;
-          shot.analysis.review[field] = 'confirmed';
+          confirmPhotoField(space, shot.analysis, field, shot.mediaId);
           useSelectedSpace();
           dialog.close();
           render(false);
         };
-        return el('p', {}, label + '判讀：' + value + ' ', shot.analysis.review[field] === 'confirmed' && applied[field] === shot.mediaId
+        return el('p', {}, label + '判讀：' + value + ' ', shot.analysis.review?.[field] === 'confirmed' && applied[field] === shot.mediaId
           ? '已確認' : button((applied[field] === shot.mediaId ? '確認' : '採用') + value, accept, null, 'pill-btn'));
       }),
       observed.length > 0 && el('p', {}, '照片中看到：' + observed.join('、')),
@@ -6195,7 +6239,7 @@ function focusedResultPage() {
   };
   const syncScene = onFrame => {
     size = focusedRoomGeometry(space, previewDesign ?? space.aiProposal);
-    look = previewDesign ? editedLook(proposedLook(baseRoomLook(), previewDesign), roomEdits(space), space.kind) : roomLook();
+    look = previewDesign ? roomLookBase(draft, space, previewDesign) : roomLook();
     plan.src = planSource();
     if (mode === 'orbit') sceneApi?.update(look, size, onFrame);
   };

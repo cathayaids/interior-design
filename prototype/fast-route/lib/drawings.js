@@ -50,7 +50,7 @@ ${text(24, H - 22, demo ? '示意圖面・現場丈量後由設計師檢查' : '
 }
 
 /* ---------- shared plan pieces ---------- */
-function shell(openKitchen = OPEN_KITCHEN) {
+function shell(openKitchen = OPEN_KITCHEN, photoWindow) {
   if (SHELL) {
     const points = polygon => polygon.map(([x,z]) => `${px(x)},${pz(z)}`).join(' ');
     const walls = SHELL.walls.map((wall,i) => {
@@ -72,7 +72,7 @@ function shell(openKitchen = OPEN_KITCHEN) {
   const wx0 = px(WINDOW.x0), wx1 = px(WINDOW.x1), door = 0.9 * S;
   const entry = roomEntry(ROOM.d, openKitchen);
   const openingTop = pz(entry.start), openingBottom = pz(entry.end);
-  const windowLabel = WINDOW.passage ? '通道' : '窗';
+  const windowLabel = WINDOW.passage ? '通道（示意）' : photoWindow || '窗（示意）';
   const topWall = WINDOW.none
     ? `<rect class="wall" x="${x0 - t}" y="${z0 - t}" width="${x1 - x0 + 2 * t}" height="${t}"/>`
     : `<rect class="wall" x="${x0 - t}" y="${z0 - t}" width="${wx0 - x0 + t}" height="${t}"/><rect class="wall" x="${wx1}" y="${z0 - t}" width="${x1 - wx1 + t}" height="${t}"/>`;
@@ -84,7 +84,7 @@ ${topWall}
 <rect class="wall" x="${x1}" y="${openingBottom}" width="${t}" height="${z1 - openingBottom + t}"/><rect class="wall" x="${x0}" y="${z1}" width="${x1 - x0}" height="${t}"/>
 <g class="thin">${WINDOW.passage || WINDOW.none ? '' : `<rect x="${wx0}" y="${z0 - t}" width="${wx1 - wx0}" height="${t}"/><path d="M${wx0} ${z0 - t / 2}H${wx1}M${(wx0 + wx1) / 2} ${z0 - t}v${t}"/>`}
 ${doorSwing}</g>
-${text(x1 + t + 6, (openingTop + openingBottom) / 2, openKitchen ? '開口（示意）' : '門（示意）', 'style="font-size:9px"')}${WINDOW.none ? '' : text(wx1 + 6, z0 - t - 4, windowLabel + '（示意）', 'style="font-size:9px"')}</g>`;
+${text(x1 + t + 6, (openingTop + openingBottom) / 2, openKitchen ? '開口（示意）' : '門（示意）', 'style="font-size:9px"')}${WINDOW.none ? '' : text(wx1 + 6, z0 - t - 4, windowLabel, 'style="font-size:9px"')}</g>`;
 }
 /** The same piece before its turn: `sx` is its own width, `sz` its own depth. */
 const unturned = p => (p?.turn && Math.round(p.turn / (Math.PI / 2)) % 2 ? { ...p, sx:p.sz, sz:p.sx } : p);
@@ -177,6 +177,9 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
   ].filter(([,item]) => item).map(([label,item]) =>
     text(px(item.x), pz(item.z) + 4, label, 'class="plan-furniture-label" text-anchor="middle"')).join('');
   const viewBox = [OX - w / 2 - 51, OZ - d / 2 - 49, w + 158, d + 69].join(' ');
+  const photoWindow = size.photoReference
+    ? (size.windowType ? size.windowType + '（位置示意）' : '窗型待確認')
+    : undefined;
   return `<svg class="room-reference-plan" xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" ${edit ? `data-scale="${S}"` : ''}>
     <style>
       .room-reference-plan text{fill:#29251f;font:12px sans-serif}
@@ -190,7 +193,7 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
       .room-reference-plan .move-piece:focus rect{stroke:#a04937;stroke-width:3}
       .room-reference-plan .plan-furniture-label{font-size:10px;paint-order:stroke;stroke:#f2e8d9;stroke-width:3px}
     </style>
-    ${shell()}${furniture()}${roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}${reviewNotes(notes)}
+    ${shell(OPEN_KITCHEN, photoWindow)}${furniture()}${roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}${reviewNotes(notes)}
   </svg>`;
 }
 
@@ -365,15 +368,21 @@ ${sb ? `${rect(sb.x - sb.sx / 2, 0.11, sb.x + sb.sx / 2, 0.47)}<path d="M${ex(sb
 function floorSheet(meta, dm) {
   const x0 = px(-ROOM.w / 2), x1 = px(ROOM.w / 2), z0 = pz(-ROOM.d / 2), z1 = pz(ROOM.d / 2);
   const lines = [], pw = Math.max(0.2 * S, 4), pl = pw * 6;   // plank hatch, never finer than 4 px
-  if (meta.floorType === 'concrete') { for (let x = x0 + 1.2 * S; x < x1; x += 1.2 * S) lines.push(`M${x.toFixed(1)} ${z0}V${z1}`); for (let z = z0 + 1.2 * S; z < z1; z += 1.2 * S) lines.push(`M${x0} ${z.toFixed(1)}H${x1}`); } else {
+  const existing = meta.existingFloor;
+  if (meta.floorType === 'concrete' || meta.floorType === 'tile') {
+    const seam = (meta.floorType === 'tile' ? .6 : 1.2) * S;
+    for (let x = x0 + seam; x < x1; x += seam) lines.push(`M${x.toFixed(1)} ${z0}V${z1}`);
+    for (let z = z0 + seam; z < z1; z += seam) lines.push(`M${x0} ${z.toFixed(1)}H${x1}`);
+  } else if (meta.floorType !== 'carpet') {
     let row = 0;
     for (let z = z0 + pw; z < z1; z += pw, row++) { lines.push(`M${x0} ${z.toFixed(1)}H${x1}`); for (let x = x0 + ((row * 37) % 100) / 100 * pl; x < x1; x += pl) lines.push(`M${x.toFixed(1)} ${(z - pw).toFixed(1)}v${pw.toFixed(1)}`); }
   }
   const area = ((dm.w / 1000) * (dm.d / 1000)).toFixed(1);
   return sheet({ ...meta, no: 'A-03', title: '地坪材料計畫圖' }, `<g class="hatch"><path d="${lines.join('')}"/></g>` + shell() + roomDimsSVG(dm)
     + `<rect x="${px(0) - 95}" y="${pz(0) - 31}" width="190" height="62" style="fill:#fdfdfb"/>` + text(px(0) - 85, pz(0) - 11, `FL-01　${meta.floorName}`, 'style="font-weight:700"')
-    + text(px(0) - 85, pz(0) + 5, `面積 ${area} m²（${meta.ping} 坪）損耗 8%`) + text(px(0) - 85, pz(0) + 21, meta.floorType === 'concrete' ? '分割縫 1200×1200，收邊留 5mm' : '鋪設方向：平行長邊；起鋪點：' + (WINDOW.none || WINDOW.passage ? '待現場確認' : '窗側'))
-    + `<path style="stroke-width:1.4" d="M${px(-ROOM.w / 4)} ${pz(ROOM.d / 2) - 22}h${Math.min(1.4, ROOM.w / 3) * S}m-9 -5l9 5l-9 5"/>`
+    + text(px(0) - 85, pz(0) + 5, `面積 ${area} m²（${meta.ping} 坪）` + (existing ? '' : '損耗 8%'))
+    + text(px(0) - 85, pz(0) + 21, existing ? '既有地坪示意・實際規格待現場確認' : meta.floorType === 'concrete' ? '分割縫 1200×1200，收邊留 5mm' : '鋪設方向：平行長邊；起鋪點：' + (WINDOW.none || WINDOW.passage ? '待現場確認' : '窗側'))
+    + (existing ? '' : `<path style="stroke-width:1.4" d="M${px(-ROOM.w / 4)} ${pz(ROOM.d / 2) - 22}h${Math.min(1.4, ROOM.w / 3) * S}m-9 -5l9 5l-9 5"/>`)
     + legend([['<path d="M-10 0h20M-10 5h20M-2 0v5"/>', meta.floorName], ['<path d="M-10 -4h20v8h-20z" class="fill"/>', '既有 RC 牆'], ['<path class="dash" d="M-10 0h20"/>', '門檻／收邊條']]));
 }
 function costSheet(meta, est) {
@@ -446,7 +455,9 @@ export function wireframeDrawingSet(room, look, date) {
   const dm = roomDims(room);
   const meta = { project: (room.name ?? room.space) + '・' + look.name, date, kind: room.space,
     bedroom: room.space === '臥室', ping: Math.round(room.w * room.d / 3.3058 * 10) / 10, floorType: look.floorType,
-    floorName: '示意地板', cabinet: '示意櫃體', demo: true };
+    existingFloor: look.existingFloor, floorName: look.existingFloor
+      ? ({wood:'既有木地板', concrete:'既有水泥地坪', carpet:'既有地毯', tile:'既有磁磚'})[look.floorType] : '示意地板',
+    cabinet: '示意櫃體', demo: true };
   const outline = shell() + roomDimsSVG(dm);
   const elevation = (label, width, x) => {
     const floor = 425;
