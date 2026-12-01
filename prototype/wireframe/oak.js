@@ -9,7 +9,7 @@ import { pingFromDims } from './fast-route/lib/context.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
 import { PLAN_ERRORS, MEDIA } from './fast-route/lib/plan.js';
-import { readSpaceImage } from './fast-route/lib/plan-client.js';
+import { ALBUM_MAX, ALBUM_MIN, ALBUM_TYPES, photoDigest, readRoomPhotos, readSpaceImage } from './fast-route/lib/plan-client.js';
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
@@ -270,7 +270,7 @@ let projectCount = 0;
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices'];
-const standalone = ['entry', 'homes', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'styles', 'first-draft', 'gather', 'size-guess', 'composing'];
+const standalone = ['entry', 'homes', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing'];
 
 // Keep Chinese words and measurements together while preserving the original copy.
 const proseSegmenter = typeof Intl.Segmenter === 'function'
@@ -1377,7 +1377,7 @@ function projectPhoto(stage = stages.length - 1, projectDraft = draft) {
 
 const phaseDefs = [
   ['你的想像', 'idea', ['entry','idea','refine','brief','sketching','impression','heard','styles','first-draft']],
-  ['你家的空間', 'space', ['space','camera','scanning','conditions','read','style','layout-preview','gather','size-guess','composing']],
+  ['你家的空間', 'space', ['space','camera','scanning','conditions','read','style','layout-preview','gather','size-guess','photo-album','composing']],
   ['看見成品', 'result', ['generating','result','project','whole','materials','compare']],
   ['完整設計', 'pricing', ['pricing','unlock', ...premium]],
 ];
@@ -6147,7 +6147,9 @@ function gatherPage() {
       }}),
     el('small', {}, selected[field] ? sizeSourceLabel(selected, field) : '待補'));
   const shots = selected.photos ?? [];
-  const shot = selected.source === 'photo' ? shots.find(item => item.mediaId === selected.activePhotoId) ?? shots.at(-1) : null;
+  // A plan-read room that also got an album keeps its plan as the source; its photo reading is still shown.
+  const shot = selected.source === 'photo' || shots.some(item => item.album) ? shots.find(item => item.mediaId === selected.activePhotoId) ?? shots.at(-1) : null;
+  const photoBasis = ['w', 'd'].some(field => photoEstimateApplies(selected, field)) && selected.photoSizeEstimate;
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));
   const proceed = () => { designJobs.delete(state); state.composePhase = 'confirmed'; state.composeRequested = true; go('composing'); };
   return focusedFlow('flow-gather', 1,
@@ -6169,7 +6171,8 @@ function gatherPage() {
         // C2: 什麼都沒有 opens the recommended sizes (a page of its own, so back returns here).
         el('button', {type:'button', class:'space-source', onclick:() => go('size-guess')}, IC.home(), el('strong', {}, '什麼都沒有'), el('small', {}, '用推薦尺寸')),
         el('label', {class:'space-source'}, reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '平面圖'), el('small', {}, '一間或整戶，最準')),
-        el('label', {class:'space-source'}, reader.input('上傳照片', 'image/jpeg,image/png,image/webp', {mobilePhoto:handheld}), IC.camera(), el('strong', {}, '照片'), el('small', {}, '這一間')),
+        // C4: the photo way in opens this room's album (3–6 photos read together); the classic single photo stays elsewhere.
+        el('button', {type:'button', class:'space-source', onclick:() => go('photo-album')}, IC.camera(), el('strong', {}, '照片'), el('small', {}, '這一間 3–6 張')),
         // [ ] The walk-through itself comes with #99; this entry only says so and never counts as done.
         el('button', {type:'button', class:'space-source', 'data-pending':'walkthrough', onclick:() => {
           screen.querySelector('.flow-gather-note')?.replaceChildren(handheld
@@ -6186,6 +6189,7 @@ function gatherPage() {
       }}),
       el('h3', {class:'flow-q'}, '補尺寸（知道就填）'),
       el('div', {class:'flow-sizes', role:'group', 'aria-label':selected.name + '的尺寸'}, sizeInput('w', '長'), sizeInput('d', '寬'), sizeInput('h', '天花板高度')),
+      photoBasis && el('small', {class:'flow-photo-basis'}, '照片暫估依據：' + photoBasis.basis + '（照片 ' + photoBasis.sources.join('、') + '）；不是實際丈量，可以改。'),
       el('div', {class:'flow-size flow-window'}, roomWindowSelect('窗型', selected.window, value => {
         selected.window = value; selected.windowChosenByOwner = Boolean(value); saveProjects(); render(false);
       })),
@@ -6236,13 +6240,13 @@ function sizeGuessApplies(space, field) {
     && space.sizeGuessDimensions?.[field] === space[field];
 }
 
+/** A size the album estimated from the photos (and not changed since): said as 照片暫估, never as measured. */
 function photoEstimateApplies(space, field) {
-  if (space.source !== 'photo' || sizeSource(space, field) !== 'estimate') return false;
-  const estimate = space.photoSizeEstimate?.[field === 'w' ? 'lengthM' : 'widthM'];
-  return Number.isFinite(estimate) && estimate === Number(space[field]);
+  return sizeSource(space, field) === 'estimate' && space.photoEstimateDims?.[field] !== undefined && space.photoEstimateDims[field] === space[field];
 }
 
 function sizeSourceLabel(space, field) {
+  if (photoEstimateApplies(space, field)) return '照片暫估';
   const source = sizeSource(space, field);
   const id = sizeGuessApplies(space, field) ? space.sizeGuess : '';
   const label = SIZE_GUESSES.find(item => item.id === id)?.label ?? (id.startsWith('kind-') ? '常見' + id.slice(5) : '');
@@ -6359,6 +6363,184 @@ function sizeGuessPage() {
         // Back to C in place of C2, so the browser's back does not reopen the choice just made.
         location.replace(href('gather'));
       }, null, 'button primary'), {disabled:!plan.rooms})));
+}
+
+/* ---------------- C4 相簿：同一間挑 3–6 張照片一起判讀 ----------------
+   The photos stay in memory per project and room until they are read (two rooms never share an album). Reading
+   starts only when asked; it can be cancelled or retried with the same photos. When it works, the originals are
+   kept on this device, the reading joins the room's photos, and an estimate fills only axes nobody measured. */
+const roomAlbums = new WeakMap();
+const ALBUM_ERRORS = {...PLAN_ERRORS, notplan:'這些照片看起來不是同一間，或認不出是什麼空間。請換成同一間的照片。',
+  toobig:'有照片壓縮後還是太大，請換一張。'};
+function roomAlbum(state, space) {
+  if (!roomAlbums.has(state)) roomAlbums.set(state, new Map());
+  const albums = roomAlbums.get(state);
+  if (!albums.has(space.id)) albums.set(space.id, {items:[], status:'idle', notice:'', error:''});
+  return albums.get(space.id);
+}
+
+function applyRoomAlbum(state, space, items, mediaIds, {photo, estimate}) {
+  const index = state.spaces.indexOf(space);
+  if (index < 0) return '';
+  const {activeSpace} = state;
+  const planSource = space.source === 'plan';
+  const {file: planFile, observations: planObservations} = space;
+  state.activeSpace = index;
+  applySpaceFile(state, items[0].file, {photo, mediaId:mediaIds[0]}, {syncSelection:index === activeSpace});
+  state.activeSpace = activeSpace;
+  const album = newId();
+  const first = space.photos.at(-1);
+  first.album = album;
+  items.slice(1).forEach((item, at) => space.photos.push({mediaId:mediaIds[at + 1], name:item.file.name, analysis:first.analysis, album}));
+  // A room read from a plan stays a plan room (its geometry, sizes and file name are the plan's).
+  if (planSource) Object.assign(space, {source:'plan', file:planFile, observations:planObservations});
+  let filled = [];
+  if (estimate) {
+    // The service's estimate is kept as it came (space.photoSizeEstimate, read when the design is made); only axes
+    // nobody typed and no plan read get its numbers, as 照片暫估 (photoEstimateDims says which, and what they were).
+    filled = [['w', estimate.lengthM], ['d', estimate.widthM]]
+      .filter(([field, value]) => !measuredAxis(space, field) && value >= LIMITS[field][0] && value <= LIMITS[field][1]);
+    for (const [field, value] of filled) { space[field] = String(value); (space.estimated ??= new Set()).add(field); }
+    space.photoSizeEstimate = {lengthM:estimate.lengthM, widthM:estimate.widthM, basis:estimate.basis, sources:estimate.sources};
+    space.photoEstimateDims = Object.fromEntries(filled.map(([field]) => [field, space[field]]));
+  } else {
+    // No estimate for these photos: an older photo estimate does not belong to them; its axes go back to 待補.
+    for (const field of ['w', 'd']) if (photoEstimateApplies(space, field)) { space[field] = ''; space.estimated?.delete(field); }
+    delete space.photoSizeEstimate;
+    delete space.photoEstimateDims;
+  }
+  saveProjects();
+  const kept = ['w', 'd'].filter(field => measuredAxis(space, field)).length;
+  return space.name + '的 ' + items.length + ' 張照片讀好了' + (!estimate ? '；尺寸看不準，先標待補，可以手填。'
+    : filled.length ? '，長寬先用照片暫估' + (kept ? '，量過的尺寸保留' : '') + '。' : '，量過的尺寸保留。');
+}
+
+function photoAlbumPage() {
+  const state = draft;
+  const space = state.spaces?.[state.activeSpace];
+  if (!space) { location.replace(href('gather')); return el('div'); }
+  const album = roomAlbum(state, space);
+  const reading = album.status === 'reading';
+  const update = change => { change(); if (draft === state && location.hash.startsWith('#photo-album')) render(false); };
+  const add = async files => {
+    if (album.status === 'reading') return;
+    const notes = [];
+    const read = [];
+    for (const file of files) {
+      if (!ALBUM_TYPES.includes(file.type)) { notes.push('只能選 JPG、PNG 或 WebP'); continue; }
+      read.push({file, digest:await photoDigest(file)});
+    }
+    // Checked against the album as it is now (another pick may have finished meanwhile).
+    if (album.status === 'reading') return;
+    const fresh = [];
+    for (const {file, digest} of read) {
+      if ([...album.items, ...fresh].some(item => item.digest === digest)) { notes.push('重複的照片只算一張'); continue; }
+      if (album.items.length + fresh.length >= ALBUM_MAX) { notes.push('最多 ' + ALBUM_MAX + ' 張，多的沒有加入'); continue; }
+      fresh.push({id:newId(), file, digest, url:URL.createObjectURL(file)});
+    }
+    update(() => {
+      album.items.push(...fresh);
+      album.notice = [...new Set(notes)].join('；');
+      album.error = '';
+      album.pending = undefined;
+      if (album.status === 'error') album.status = 'idle';
+    });
+    (screen.querySelector('.flow-album-add input:not([disabled])') ?? screen.querySelector('.space-actions .button.primary'))?.focus({preventScroll:true});
+  };
+  const remove = item => {
+    update(() => {
+      URL.revokeObjectURL(item.url);
+      album.items = album.items.filter(other => other !== item);
+      album.notice = '';
+      album.pending = undefined;
+    });
+    (screen.querySelector('.flow-album-add input:not([disabled])') ?? screen.querySelector('.space-actions .button.primary'))?.focus({preventScroll:true});
+  };
+  const start = async () => {
+    if (album.items.length < ALBUM_MIN || album.status === 'reading') return;
+    const items = [...album.items];
+    const job = album.job = {controller:new AbortController(), cancelled:false};
+    update(() => { album.status = 'reading'; album.error = ''; album.notice = ''; album.retryable = true; });
+    // A reading that came back but could not be kept (the originals did not save) is used again, not re-sent.
+    const result = album.pending?.items.every((item, at) => item === items[at]) && album.pending.items.length === items.length
+      ? album.pending.result : await readRoomPhotos(items.map(item => item.file), job.controller.signal);
+    if (album.job !== job || job.cancelled) return;
+    const here = () => draft === state && location.hash.startsWith('#photo-album') && state.spaces[state.activeSpace] === space;
+    const fail = (message, retryable = true) => {
+      album.job = undefined;
+      album.status = 'error';
+      album.error = message;
+      album.retryable = retryable;
+      if (here()) render(false);
+    };
+    if (result.error) {
+      if (result.error === 'aborted') return;
+      // Mixed rooms or nothing recognisable: the same photos would read the same, so the way on is other photos.
+      return fail((ALBUM_ERRORS[result.error] ?? ALBUM_ERRORS.failed) + (result.error === 'notplan' ? '' : ' 照片都還在，可以重試。'), result.error !== 'notplan');
+    }
+    album.pending = {items, result};
+    // The originals are kept on this device before the reading is used, so C can show them again.
+    const mediaIds = items.map(() => newId());
+    const discard = () => Promise.all(mediaIds.map(id => draftStore.discardMedia(id).catch(() => {})));
+    try {
+      for (const [at, item] of items.entries()) await draftStore.saveMedia(spaceUploadMedia(item.file, mediaIds[at]));
+    } catch {
+      await discard();
+      return fail('照片已判讀，但原圖存不進這台裝置。照片都還在，可以重試（不會重新判讀）。');
+    }
+    // Cancelled while the originals were being saved, or the room was taken out meanwhile: nothing is kept.
+    if (album.job !== job || job.cancelled || !state.spaces.includes(space)) {
+      await discard();
+      if (!state.spaces.includes(space)) roomAlbums.get(state)?.delete(space.id);
+      return;
+    }
+    album.job = undefined;
+    const message = applyRoomAlbum(state, space, items, mediaIds, result);
+    items.forEach(item => URL.revokeObjectURL(item.url));
+    roomAlbums.get(state)?.delete(space.id);
+    if (here()) { gatherNotice = message; location.replace(href('gather')); }
+    else if (draft === state && location.hash.startsWith('#gather')) { gatherNotice = message; render(false); }
+  };
+  // Cancel answers at once (the request may take a moment to stop); a late answer is then ignored.
+  const cancel = () => {
+    const job = album.job;
+    album.job = undefined;
+    if (job) { job.cancelled = true; job.controller.abort(); }
+    update(() => { album.status = 'idle'; album.error = ''; album.notice = '已取消解析，照片都還在。'; });
+    screen.querySelector('.space-actions .button.primary')?.focus({preventScroll:true});
+  };
+  const count = album.items.length;
+  const full = count >= ALBUM_MAX;
+  const picker = el('input', {type:'file', accept:ALBUM_TYPES.join(','), multiple:'', class:'sr-only', 'aria-label':'選' + space.name + '的照片',
+    'aria-describedby':'album-privacy', disabled:reading || full ? '' : null, onchange:event => {
+      const files = [...event.target.files];
+      event.target.value = '';
+      if (files.length) add(files);
+    }});
+  const read = (space.photos ?? []).length;
+  return focusedFlow('flow-album', 1,
+    el('div', {class:'focus-flow-visual flow-visual flow-album-visual', 'aria-label':space.name + '已選的照片'},
+      count ? el('ol', {class:'flow-album-grid'}, album.items.map((item, at) => el('li', {},
+        el('img', {src:item.url, alt:space.name + '照片 ' + (at + 1)}),
+        el('span', {class:'flow-album-number'}, String(at + 1)),
+        !reading && el('button', {type:'button', class:'flow-album-remove', 'aria-label':'移除照片 ' + (at + 1), onclick:() => remove(item)}, '×'))))
+        : el('p', {class:'flow-album-empty'}, '還沒有選照片')),
+    [
+      el('h1', {tabindex:'-1'}, space.name + '的照片'),
+      el('p', {class:'space-hint'}, '挑 ' + ALBUM_MIN + '–' + ALBUM_MAX + ' 張這一間的照片，從不同角落拍，判讀會更準。'),
+      read > 0 && el('small', {class:'muted'}, '這一間已有 ' + read + ' 張照片判讀過，原圖都還在；再選會加上新的判讀。'),
+      el('label', {class:'button secondary flow-album-add', 'aria-disabled':reading || full ? 'true' : null}, picker, IC.camera(),
+        full ? '已選滿 ' + ALBUM_MAX + ' 張' : count ? '再加照片' : '選照片'),
+      el('p', {class:'flow-album-count', role:'status'}, count + '／' + ALBUM_MAX + ' 張'
+        + (count < ALBUM_MIN ? '，再加 ' + (ALBUM_MIN - count) + ' 張就能開始解析' : '')),
+      album.notice && el('p', {class:'flow-album-notice', role:'status'}, album.notice),
+      reading && el('div', {class:'flow-album-reading', role:'status'}, progressList(['壓縮照片', '判讀 ' + count + ' 張照片', '整理材質與尺寸線索'], 1, true),
+        button('取消解析', cancel, null, 'button secondary')),
+      album.error && el('div', {class:'flow-failure', role:'alert'}, el('p', {}, album.error), album.retryable !== false && button('重試', start, null, 'button secondary')),
+      el('small', {id:'album-privacy', class:'muted'}, '開始解析後，照片會壓縮再送至 AI 讀圖服務；判讀出的尺寸只是暫估。'),
+    ],
+    el('div', {class:'space-actions'}, link('‹ 回空間資料', 'gather', 'text-link'),
+      Object.assign(button(reading ? '解析中…' : '開始解析', start, null, 'button primary'), {disabled:reading || count < ALBUM_MIN})));
 }
 
 function planScopeChoice(state, choice) {
@@ -8323,6 +8505,7 @@ const pages = {
   'first-draft': firstDraftPage,
   gather: gatherPage,
   'size-guess': sizeGuessPage,
+  'photo-album': photoAlbumPage,
   composing: composingPage,
   impression: impressionPage,
   'layout-preview': layoutPreviewPage,
@@ -9334,7 +9517,7 @@ const railSections = {
 function updateNavigation(page) {
   // A home's own page belongs to the account side (WP6): no rail and no progress of the first visit.
   const immersed = Boolean(draft.spaces) && page !== 'project' && (scopedPages.includes(page) ||
-    ['idea','refine','space','impression','sketching','layout-preview','generating','result','edit','unlock','unlocked','heard','styles','first-draft','gather','size-guess','composing'].includes(page));
+    ['idea','refine','space','impression','sketching','layout-preview','generating','result','edit','unlock','unlocked','heard','styles','first-draft','gather','size-guess','photo-album','composing'].includes(page));
   document.body.classList.toggle('focused-design', immersed);
   const work = !immersed && !standalone.includes(page) && page !== 'unlock' && page !== 'project';
   document.body.dataset.page = page;

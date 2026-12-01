@@ -4134,11 +4134,11 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .flow-draft-plan [data-plan-room] {cursor:pointer}
 /* #98: the new-project pages switch to the two-column layout from 768 px (767 stays one column). */
 @media (min-width:768px) and (max-width:1023px) {
-  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess) {height:100svh;min-height:510px;grid-template-columns:minmax(0,1fr) minmax(340px,420px);grid-template-rows:56px minmax(0,1fr);column-gap:12px;row-gap:0;padding:12px}
-  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess)>.focus-flow-header {grid-area:1 / 2;background:#FFFFFF;border-radius:24px 24px 0 0}
-  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess)>.focus-flow-visual {grid-area:1 / 1 / 3 / 2;height:auto;margin:0}
-  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess)>.focus-flow-panel {grid-area:2 / 2;border-radius:0 0 24px 24px}
-  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess) .focus-flow-content {overflow:auto}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess,.flow-album) {height:100svh;min-height:510px;grid-template-columns:minmax(0,1fr) minmax(340px,420px);grid-template-rows:56px minmax(0,1fr);column-gap:12px;row-gap:0;padding:12px}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess,.flow-album)>.focus-flow-header {grid-area:1 / 2;background:#FFFFFF;border-radius:24px 24px 0 0}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess,.flow-album)>.focus-flow-visual {grid-area:1 / 1 / 3 / 2;height:auto;margin:0}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess,.flow-album)>.focus-flow-panel {grid-area:2 / 2;border-radius:0 0 24px 24px}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess,.flow-album) .focus-flow-content {overflow:auto}
 }
 /* #98 B5 on a phone: a taller stage, and the 3D fills it instead of overflowing it. */
 .flow-draft-visual .whole-home-3d {height:100%}
@@ -4167,3 +4167,19 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 #screen .flow-guesses .flow-guess[aria-pressed="true"] {background:#FFFFFF;color:var(--ink);border-color:var(--ink)}
 #screen .flow-guesses .flow-guess:disabled {background:var(--disabled-fill);color:var(--disabled-ink)}
 #screen .flow-guesses .flow-guess small.flow-recommended {color:#FFFFFF}
+/* #99 C4 相簿 */
+.flow-album-visual {display:grid;align-content:start;padding:16px;overflow:auto}
+.flow-album-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.flow-album-grid li {position:relative;border-radius:12px;overflow:hidden;background:#FFFFFF}
+.flow-album-grid img {display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
+.flow-album-number {position:absolute;top:6px;left:6px;min-width:24px;padding:2px 8px;border-radius:12px;background:#FFFFFF;color:var(--ink);font-size:12px;font-weight:600;text-align:center}
+#screen .flow-album-remove {position:absolute;top:4px;right:4px;display:grid;place-items:center;width:36px;height:36px;min-height:0;padding:0;border-radius:24px;background:#FFFFFF;color:var(--ink);font-size:18px}
+.flow-album-empty {place-self:center;margin:auto;color:rgba(31,29,26,.62)}
+.flow-album-add {position:relative;display:inline-flex;align-items:center;gap:8px;align-self:start;cursor:pointer}
+.flow-album-add:has(input:focus-visible) {outline:2px solid var(--ink);outline-offset:2px}
+.flow-album-count {margin:0;font-weight:600}
+.flow-album-notice {margin:0;color:var(--red);font-size:13px}
+.flow-album-reading {display:grid;gap:10px;padding:12px;border-radius:16px;background:var(--paper)}
+.flow-album-reading .button {justify-self:start}
+.flow-photo-basis {color:rgba(31,29,26,.62)}
+@media (max-width:767px) {.flow-album .focus-flow-visual {height:auto;min-height:160px;max-height:46svh}}
