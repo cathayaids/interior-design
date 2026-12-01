@@ -5974,7 +5974,8 @@ function photoReadPreview(space, shot, state, blob) {
       el('div', {}, el('small', {}, title), el('small', {class:'own-space-file'}, shot.name))),
     !roomFromPhoto && el('small', {}, '目前房型：' + space.name + (space.assumed ? '（預設）' : '')),
     used.length > 0 && el('small', {}, '將帶入設計：' + used.join('、')),
-    [pendingRoom, currentWindow, pendingWindow, ...pendingFinishes].filter(Boolean).map(text => el('small', {}, text)));
+    [pendingRoom, currentWindow, pendingWindow, ...pendingFinishes].filter(Boolean).map(text => el('small', {}, text)),
+    analysis?.observations?.length > 0 && el('small', {}, '照片觀察（細節待確認）：' + analysis.observations.join('、')));
 }
 
 function canAdoptPhotoField(analysis, field) {

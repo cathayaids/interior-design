@@ -2663,6 +2663,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('建議房型：書房（待確認）', {exact:true}).waitFor();
     await main.getByText('窗型待確認', {exact:true}).waitFor();
     await main.getByText('將帶入設計：地板材質：灰色地毯', {exact:true}).waitFor();
+    await main.getByText('照片觀察（細節待確認）：玻璃隔間', {exact:true}).waitFor();
     await button('採用書房').click();
     await main.getByText('已讀取照片：書房', {exact:true}).waitFor();
     await main.getByText('新空間.jpg', {exact:true}).waitFor();
