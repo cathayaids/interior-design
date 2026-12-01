@@ -54,7 +54,8 @@ async function readImage(file, signal, allowPhoto) {
     }) : null;
     if (rooms) {
       const homeModel = body.homeModel?.source?.kind === 'plan' && usableHomePlan(body.homeModel) ? body.homeModel : undefined;
-      return {rooms, homeModel};
+      const layoutStatus = ['no-trace','scale','rooms','walls','openings','topology'].includes(body.layoutStatus) ? body.layoutStatus : undefined;
+      return {rooms, homeModel, layoutStatus};
     }
     const photo = response.ok && allowPhoto && !pdf && photoFromAnalysis(body.photo);
     return photo ? {photo} : {error:body.error ?? 'failed'};

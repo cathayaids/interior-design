@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { checkHome, roomGeometry, signedArea, usableHomePlan } from '../lib/home-model.js';
 import { roomReferencePlan, wireframeDrawingSet } from '../lib/drawings.js';
 import { planResponseFromAnalysis, PLAN_SCHEMA, roomsFromPlan, SPACE_IMAGE_SCHEMA } from '../lib/plan.js';
+import { homeModelFromPlan } from '../lib/plan-geometry.js';
 import { houseAAnalysis } from './fixtures/plan/house-a.mjs';
 
 const tolerance = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.001, `${actual} ≈ ${expected}`);
@@ -70,6 +71,87 @@ test('scaled whole-home response preserves the room list, corridor, shared walls
   assert.deepEqual(hall.shape.openings.map(opening => opening.id), ['plan-opening-2', 'plan-opening-3', 'plan-opening-4']);
   tolerance(study.shape.openings[0].offset, 1.07);
   assert.ok(home.warnings.some(warning => warning.code === 'plan-vertical-unknown'));
+});
+
+function mergedWallTrace() {
+  const candidate = structuredClone(houseAAnalysis);
+  const {walls, openings} = candidate.geometry;
+  const top = {a:walls[0].a, b:walls[4].b};
+  const hall = {a:walls[1].a, b:walls[5].b};
+  candidate.geometry.walls = [top, hall, ...walls.slice(6)];
+  openings[0] = {...openings[0], start:0.1, end:0.23};
+  for (const [index, base] of [0, 4, 7].entries()) {
+    const door = openings[index + 1];
+    const originalSpan = index === 0 ? 4 : 3;
+    door.start = (base + door.start * originalSpan) / 10;
+    door.end = (base + door.end * originalSpan) / 10;
+    door.wall_number = 2;
+  }
+  return candidate;
+}
+
+test('a long recognized wall is split at its actual junctions and openings stay at their source positions', () => {
+  const candidate = mergedWallTrace();
+  const {homeModel:home} = planResponseFromAnalysis(candidate);
+  assert.ok(home);
+  assert.deepEqual(checkHome(home).errors, []);
+  const hall = home.walls.filter(wall => wall.sourceWall === 'plan-wall-2');
+  assert.deepEqual(hall.map(wall => [wall.left, wall.right]), [
+    ['r1', 'circulation-1'], ['r2', 'circulation-1'], ['r3', 'circulation-1'],
+  ]);
+  assert.deepEqual(hall.slice(1).map(wall => wall.a), hall.slice(0, -1).map(wall => wall.b));
+  assert.deepEqual(home.openings.map(opening => opening.wall), [
+    'plan-wall-1-part-1', 'plan-wall-2-part-1', 'plan-wall-2-part-2', 'plan-wall-2-part-3',
+  ]);
+  const studies = roomGeometry(home, 'r2').shape.openings;
+  assert.deepEqual(studies.map(opening => opening.id), ['plan-opening-3']);
+  tolerance(studies[0].offset, 1.07);
+  for (const [index, absoluteX] of [2.25, 1.47, 5.67, 8.82].entries()) {
+    const opening = home.openings[index];
+    const nextWall = home.walls.find(wall => wall.id === opening.wall);
+    tolerance(nextWall.a[0] + opening.offset, absoluteX);
+  }
+});
+
+test('small junction rounding is tolerated only on a recognized wall', () => {
+  const candidate = mergedWallTrace();
+  const sourceStudy = candidate.geometry.rooms[1];
+  sourceStudy.polygon[0].x += 1;
+  sourceStudy.polygon[3].x += 1;
+  const {homeModel:home} = planResponseFromAnalysis(candidate);
+  assert.ok(home);
+  assert.deepEqual(home.walls.filter(wall => wall.sourceWall === 'plan-wall-2').map(wall => wall.left), ['r1','r2','r3']);
+  const opening = home.openings[2], wall = home.walls.find(item => item.id === opening.wall);
+  tolerance(wall.a[0] + opening.offset, 5.67);
+  assert.equal(home.walls.length, 13);
+});
+
+test('reports reasons without moving an opening that spans a wall junction', () => {
+  const sources = new Map(roomsFromPlan(houseAAnalysis).map((room, index) => [index + 1, room]));
+  const reasonFor = geometry => {
+    const reasons = [];
+    assert.equal(homeModelFromPlan(geometry, sources, reason => reasons.push(reason)), null);
+    return reasons;
+  };
+  assert.deepEqual(reasonFor(null), ['no-trace']);
+  for (const [reason, mutate] of [
+    ['scale', trace => { trace.scale.label = '5.0'; }],
+    ['rooms', trace => { trace.rooms[0].room_number = 9; }],
+    ['walls', trace => { trace.walls = []; }],
+    ['openings', trace => { Object.assign(trace.openings[1], {start:0.37,end:0.43}); }],
+    ['topology', trace => {
+      trace.rooms[2].polygon = trace.rooms[1].polygon;
+      trace.walls = trace.walls.slice(-1);
+      trace.openings = [];
+    }],
+  ]) {
+    const {geometry:trace} = mergedWallTrace();
+    mutate(trace);
+    assert.deepEqual(reasonFor(trace), [reason]);
+  }
+  const reasons = [];
+  assert.ok(homeModelFromPlan(houseAAnalysis.geometry, sources, reason => reasons.push(reason)));
+  assert.deepEqual(reasons, []);
 });
 
 test('normalized room IDs follow source positions through filtering, renumbered duplicates and order changes', () => {

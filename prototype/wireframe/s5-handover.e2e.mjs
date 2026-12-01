@@ -57,11 +57,11 @@ try {
       await page.goto(base.href);
       await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill(brief);
       await button('送出').click();
-      // WP2: the sentence opens the conditions page when a size is missing, or goes straight to the 3D.
-      await page.waitForFunction(() => /^#(space|generating|result)\?/.test(location.hash));
+      // A single room can go straight to 3D; a multi-room brief first opens the whole-home plan.
+      await page.waitForFunction(() => /^#(space|generating|result|layout-preview)\?/.test(location.hash));
       // #80: the sentence goes straight to the 3D; given sizes are typed on the conditions page afterwards.
       if (dimensions && !page.url().includes('#space?')) {
-        await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
+        await page.waitForFunction(() => /^#(result|layout-preview)\?/.test(location.hash), null, {timeout:15000});
         await page.goto(address('space'));
         await main.getByLabel('長（公尺）').waitFor();
       }
@@ -72,9 +72,12 @@ try {
         }
         await button('幫我設計成我的空間').click();
       }
-      await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
-      await link('解鎖完整設計').click();
-      await link('看方案').click();
+      await page.waitForFunction(() => /^#(result|layout-preview)\?/.test(location.hash), null, {timeout:15000});
+      if (page.url().includes('#layout-preview?')) await main.locator('a.plan-upgrade').click();
+      else {
+        await link('解鎖完整設計').click();
+        await link('看方案').click();
+      }
       await title('選一個方案');
     }
 

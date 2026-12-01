@@ -2871,8 +2871,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await photoCard();
     await button('你的照片').click();
     await row('已用於設計', 'wallMaterial', dialog).filter({hasText:'米白色塗裝牆面'}).waitFor();
-    assert.equal(await row('請補充', 'position', dialog).getByRole('button').count(), 0, '位置只說明，不給做不到的按鈕');
-    await dialog.getByRole('button', {name:'關閉', exact:true}).click();
+    const planChooser = page.waitForEvent('filechooser');
+    await row('請補充', 'position', dialog).getByRole('button', {name:'上傳平面圖', exact:true}).click();
+    const fileInput = (await planChooser).element();
+    assert.equal(await fileInput.getAttribute('aria-label'), '換平面圖');
+    await editPanel().getByRole('button', {name:'取消', exact:true}).click();
     // Free: the check is for everyone; editing still asks to unlock.
     await page.goto(base + '#edit?project=' + study);
     await title('喜歡的話，把它變成你的');
@@ -3758,7 +3761,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.setViewportSize({width:viewport.width, height:viewport.height});
     await say('想設計辦公室和儲藏室，白色與木頭');
     await page.waitForFunction(() => /^#(result|layout-preview|space)\?/.test(location.hash), null, {timeout:15000});
-    assert.equal(await route(), 'result', '兩個空間也直接到 3D');
+    assert.equal(await route(), 'layout-preview', '先確認整戶範圍');
+    await link('看辦公室 3D').click();
+    await title(/^辦公室・/);
     for (const [width, height] of sizes) {
       const size = width + '×' + height + '（兩個空間）';
       await page.setViewportSize({width, height});
@@ -4044,7 +4049,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await m.getByRole('button', {name:'試玩進階', exact:true}).click();
       await tab.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
       if (tab.url().includes('#signup')) await m.getByRole('button', {name:'用 LINE 繼續', exact:true}).click();
-      await m.getByRole('button', {name:'確認付款，開始編輯', exact:true}).click();
+      await m.getByRole('button', {name:'開啟進階試玩，開始編輯', exact:true}).click();
       await tab.waitForFunction(() => location.hash.startsWith('#edit?'));
       const landed = async (match, why) => {
         await tab.waitForFunction(match => document.activeElement?.id?.startsWith(match), match, {timeout:8000});

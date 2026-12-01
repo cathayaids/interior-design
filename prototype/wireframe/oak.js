@@ -4939,7 +4939,7 @@ function applySpaceFile(state, file, result, {preferReference = false, syncSelec
         && !read.includes(space) && !read.some(item => item.name === space.name));
       read.forEach(room => Object.assign(room, {source:'plan', assumed:false}));
       state.spaces = [...read, ...own];
-      state.wholePlan = {name:file.name, rooms:read.length, mediaId:result.mediaId};
+      state.wholePlan = {name:file.name, rooms:read.length, mediaId:result.mediaId, layoutStatus:result.layoutStatus};
       state.homeModel = matchPlanToProject(result.homeModel, result.rooms, read);
       state.activeSpace = Math.max(0, state.spaces.indexOf(selected));
     }
@@ -5601,6 +5601,14 @@ function layoutPreviewPage() {
   const size = referenceRoom();
   let visual, about;
   if (whole) {
+    const fallback = {
+      'no-trace':'隔間與相對位置還未讀出。',
+      scale:'格局缺少可核對的尺寸或比例。',
+      rooms:'讀到的房間邊界需要再核對。',
+      walls:'隔間與相鄰房間的位置需要再核對。',
+      openings:'門窗與隔間的相對位置需要再核對。',
+      topology:'整戶房間之間的連接需要再核對。',
+    };
     const ping = Math.round(planRooms.reduce((sum, space) => {
       const {w, d} = spaceSize(space);
       return sum + w * d;
@@ -5617,7 +5625,8 @@ function layoutPreviewPage() {
     about = [
       el('p', {}, phone ? '照你的平面圖，' + planRooms.length + ' 間、約 ' + ping + ' 坪'
         : '讀到 ' + planRooms.length + ' 間、室內約 ' + ping + ' 坪。每一間都照你的尺寸擺好了。'),
-      el('small', {class:'muted'}, '圖面上的隔間及相對位置待確認。各間先按讀到的尺寸分開畫。' + (unsure ? '有 ' + unsure + ' 間的尺寸是估的。' : '')),
+      el('small', {class:'muted'}, (fallback[draft.wholePlan.layoutStatus] || fallback['no-trace']) +
+        '各間先按讀到的尺寸分開畫。' + (unsure ? '有 ' + unsure + ' 間的尺寸是估的。' : '')),
       draft.wholePlan?.mediaId && planSourceReview(draft.wholePlan),
     ];
   } else {

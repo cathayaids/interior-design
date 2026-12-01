@@ -63,8 +63,10 @@ export default async function handler(req, res) {
       const photo = readPhoto && photoFromAnalysis(raw.photo);
       return send(res, 200, photo ? {photo} : {error:'notplan'});
     }
-    const plan = planResponseFromAnalysis(raw);
-    return plan ? send(res, 200, plan) : send(res, 502, { error: 'failed' });
+    let layoutStatus;
+    const plan = planResponseFromAnalysis(raw, reason => { layoutStatus = reason; });
+    if (!plan) return send(res, 502, { error: 'failed' });
+    return send(res, 200, layoutStatus && plan.rooms.length > 1 ? {...plan, layoutStatus} : plan);
   } catch (error) {
     if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError || error instanceof OpenAI.AuthenticationError || error instanceof OpenAI.PermissionDeniedError) return send(res, 503, { error: 'nokey' });
     if (error instanceof Anthropic.RateLimitError || error instanceof OpenAI.RateLimitError) return send(res, 429, { error: 'busy' });

@@ -137,11 +137,11 @@ export function roomsFromPlan(raw, sourceRooms) {
 }
 
 // The room list is still usable when the source does not support a coherent measured outline.
-export function planResponseFromAnalysis(raw) {
+export function planResponseFromAnalysis(raw, onGeometryRejected) {
   const sourceRooms = new Map();
   const rooms = roomsFromPlan(raw, sourceRooms);
   if (!rooms) return null;
-  const homeModel = homeModelFromPlan(raw.geometry, sourceRooms);
+  const homeModel = homeModelFromPlan(raw.geometry, sourceRooms, onGeometryRejected);
   return homeModel ? {rooms, homeModel} : {rooms};
 }
 
