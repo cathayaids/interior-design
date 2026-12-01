@@ -766,6 +766,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const start = page.locator('.opened-layer').getByRole('button', {name:'開始編輯', exact:true});
     assert.ok(await start.evaluate(node => node === document.activeElement), '解鎖後焦點進入開啟浮層');
     await page.keyboard.press('Shift+Tab');
+    // Starting keyboard navigation pauses the three-second advance until the person is ready.
+    await page.waitForTimeout(3100);
     assert.ok(await page.locator('.opened-layer').evaluate(node =>
       node.contains(document.activeElement) || document.activeElement === document.body), '浮層開啟時背景不能取得焦點');
     await start.focus();
@@ -991,9 +993,59 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('修改空間條件或換平面圖').click();
     const buffer = await readFile(new URL('../fast-route/test/fixtures/plan/house-a.png', import.meta.url));
     await page.route('**/api/read-plan', route => route.fulfill({json:planResponseFromAnalysis(houseAAnalysis)}), {times:1});
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === 'media') throw new DOMException('模擬原圖無法儲存', 'QuotaExceededError');
+        return put.apply(this, args);
+      };
+      window.restorePlanWrites = () => { IDBObjectStore.prototype.put = put; };
+    });
     await planFile().setInputFiles({name:'house-a.png', mimeType:'image/png', buffer});
     await main.getByText('3 間空間，含已讀到的走道約 12.1 坪（40 ㎡）。', {exact:true}).waitFor();
     assert.equal(await overview.locator('[data-opening]').count(), 4);
+    const backupButton = page.getByRole('button', {name:/下載「.+」草稿檔/});
+    await backupButton.waitFor();
+    const [download] = await Promise.all([page.waitForEvent('download'), backupButton.click()]);
+    const backup = JSON.parse(await readFile(await download.path(), 'utf8'));
+    const restored = await browser.newContext({viewport});
+    try {
+      const tab = await restored.newPage();
+      const openHomes = () => tab.goto(base + '#homes');
+      const upload = data => tab.getByLabel('選擇草稿檔').setInputFiles({
+        name:'整戶草稿.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(data)),
+      });
+      await openHomes();
+      await upload({...backup, v:1, id:'old-format-plan', media:undefined});
+      await tab.getByText(/原始檔需要補上：「house-a\.png」/).waitFor();
+      await tab.getByLabel('補上「house-a.png」', {exact:true}).setInputFiles({name:'house-a.png', mimeType:'image/png', buffer});
+      await tab.getByRole('status').filter({hasText:'已補上原始檔。'}).waitFor();
+      await tab.getByRole('link', {name:'開啟匯入的草稿'}).click();
+      await tab.locator('.home-plan-source summary').click();
+      await tab.getByRole('img', {name:'你上傳的原始平面圖', exact:true}).waitFor();
+      assert.equal(await tab.locator('.whole-home-plan [data-opening]').count(), 4, '舊稿補圖後沿用原格局');
+      await openHomes();
+      await upload(backup);
+      await tab.getByText(/已匯入「/).filter({hasNotText:'原始檔需要補上'}).waitFor();
+      await tab.goto(base + '#layout-preview?project=' + backup.id);
+      await tab.locator('.home-plan-source summary').click();
+      const source = tab.getByRole('img', {name:'你上傳的原始平面圖', exact:true});
+      await source.waitFor();
+      const bytes = await source.evaluate(async image => Array.from(new Uint8Array(await fetch(image.src).then(response => response.arrayBuffer()))));
+      assert.deepEqual(Buffer.from(bytes), buffer, '儲存失敗時下載的草稿可在另一個資料區還原原圖');
+      const invalid = structuredClone(backup);
+      invalid.id = 'overlapping-plan';
+      const [first, second] = invalid.draft.homeModel.openings.filter(opening => opening.kind === 'door');
+      Object.assign(second, {wall:first.wall, offset:first.offset, width:first.width});
+      await openHomes();
+      await upload(invalid);
+      await tab.getByText('這個草稿的整戶圖面格式有誤，沒有匯入。', {exact:true}).waitFor();
+      assert.equal(await tab.evaluate(async id => Boolean(await draftStore.read(id)), invalid.id), false);
+    } finally {
+      await restored.close();
+      await page.evaluate(() => window.restorePlanWrites());
+    }
+    await page.getByRole('button', {name:'再存一次', exact:true}).click();
     await page.evaluate(() => draftStore.idle());
     await page.reload();
     await main.locator('.home-plan-source summary').click();
@@ -1532,6 +1584,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       nodes.map(node => new URL(node.href).hash.slice(1).split('?')[0])), ['edit', 'edit', 'edit'], '返回鍵都回編輯');
     await button('採納，回編輯套用：玄關加屏風櫃').click();
     assert.equal(await route(), 'edit');
+    const feedback = main.locator('.edit-review-status');
+    await feedback.waitFor();
+    assert.ok(await feedback.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return document.activeElement === node && rect.top >= 0 && rect.bottom <= window.innerHeight;
+    }), '採納後首次回到編輯，結果完整可見且取得焦點');
     assert.equal(await rowsChanged(), rowsBeforeFeng + 1, '採納後改動清單多一列');
     await checkLink(1);
     await button('不處理：床頭靠窗').click();

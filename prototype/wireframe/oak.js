@@ -31,7 +31,7 @@ import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, prefere
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
-import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX,
+import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX, MAX_DRAFT_BACKUP_BYTES,
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
@@ -756,38 +756,96 @@ function unclaimedHomes(now = Date.now()) {
 
 /* ---- when storing fails: say so, retry, and offer the draft as a file ---- */
 const DRAFT_FILE = 'interior-design.draft';
-function downloadDraft(project) {
-  const file = {format:DRAFT_FILE, v:1, id:project.id, name:project.name, number:project.number ?? 0, draft:draftParts(project).content};
-  const url = URL.createObjectURL(new Blob([JSON.stringify(file)], {type:'application/json'}));
+const missingSourceNames = list => list.slice(0, 5).map(item => '「' + item.name + '」').join('、') + (list.length > 5 ? '等 ' + list.length + ' 份' : '');
+async function downloadDraft(project, status) {
+  status.textContent = '正在準備草稿及原始檔案。';
+  const file = {format:DRAFT_FILE, v:2, id:project.id, name:project.name, number:project.number ?? 0, draft:draftParts(project).content};
+  let backup;
+  try {
+    backup = await draftStore.backupMedia(file.draft);
+  } catch {
+    status.textContent = '無法準備草稿檔，請再試一次。';
+    return;
+  }
+  const blob = new Blob([JSON.stringify({...file, media:backup.media})], {type:'application/json'});
+  if (blob.size > MAX_DRAFT_BACKUP_BYTES) {
+    status.textContent = '草稿與原始檔案合計過大，無法下載這份備份。';
+    return;
+  }
+  const url = URL.createObjectURL(blob);
   const anchor = el('a', {href:url, download:(project.name || '草稿').replace(/[\\/:*?"<>|]/g, '') + '.draft.json'});
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  status.textContent = backup.missingMedia.length
+    ? '草稿已備妥。這些原始檔未包含在備份中：' + missingSourceNames(backup.missingMedia) + '。' : '草稿備份已備妥。';
 }
 async function importDraftFile(file) {
+  if (file.size > MAX_DRAFT_BACKUP_BYTES) return '這份草稿檔超過可匯入的大小。';
   let data;
   try { data = JSON.parse(await file.text()); } catch { data = null; }
-  if (data?.format !== DRAFT_FILE || typeof data.id !== 'string' || !data.draft || typeof data.draft !== 'object') return '這個檔案不是可匯入的草稿檔。';
+  if (data?.format !== DRAFT_FILE || ![1, 2].includes(data.v) || typeof data.id !== 'string' || !data.draft || typeof data.draft !== 'object' || Array.isArray(data.draft)) return '這個檔案不是可匯入的草稿檔。';
   if (data.draft.homeModel && !usableHomePlan(data.draft.homeModel)) return '這個草稿的整戶圖面格式有誤，沒有匯入。';
-  const [entry] = await draftStore.importSources([{id:data.id.slice(0, 80), name:String(data.name ?? '草稿').slice(0, 120), number:Number(data.number) || 0, draft:data.draft, kind:'file', explicit:true}]);
+  const [entry] = await draftStore.importSources([{id:data.id.slice(0, 80), name:String(data.name ?? '草稿').slice(0, 120),
+    number:Number(data.number) || 0, draft:data.draft, kind:'file', explicit:true, media:data.media}]);
+  if (entry.invalidMedia) return '草稿內的原始檔資料有誤，沒有匯入。請重新下載原草稿檔。';
   if (entry.failed) return '現在存不進這台裝置，草稿檔沒有匯入。請清出空間後再試一次。';
   await refreshFromStore(false);
   announce();
   const name = projects.get(entry.result.projectId)?.name ?? '草稿';
-  return entry.result.repeated ? '這份草稿已經匯入過了：「' + name + '」。' : '已匯入「' + name + '」。和現有設計不同的內容會另存一份，不會蓋掉原本的。';
+  const message = entry.result.repeated ? '這份草稿已經匯入過了：「' + name + '」。' : '已匯入「' + name + '」。和現有設計不同的內容會另存一份，不會蓋掉原本的。';
+  const missing = entry.result.missingMedia ?? [];
+  return missing.length ? {message, missing, id:entry.result.projectId, plan:Boolean(data.draft.wholePlan)} : message;
 }
 let importMessage = '';
+function draftImportNotice(report) {
+  if (typeof report === 'string') return el('p', {role:'status'}, report);
+  const notices = {restored:'已補上原始檔。', present:'這份原始檔已經補上。', invalid:'請選擇支援的原始檔案，檔案須小於 32 MB。',
+    unavailable:'目前無法儲存這份原始檔，請清出空間後再試。'};
+  const sources = report.missing.map(item => {
+    const label = '補上「' + item.name + '」';
+    const input = el('input', {type:'file', hidden:'', 'aria-label':label,
+      accept:MEDIA.filter(type => item.kind === 'plan' || type.startsWith('image/')).join(',')});
+    const pick = button(label, () => input.click(), null, 'pill-btn');
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      pick.disabled = true;
+      let result;
+      try { result = await draftStore.repairMedia(report.id, item.id, file); }
+      catch { result = 'unavailable'; }
+      if (importMessage !== report) return;
+      report.status = notices[result] ?? notices.unavailable;
+      if (result === 'restored' || result === 'present') {
+        report.missing = report.missing.filter(missing => missing.id !== item.id);
+        announce();
+      }
+      showStorageNotice();
+    });
+    return el('li', {}, pick, input);
+  });
+  return el('div', {class:'draft-import-status'}, el('p', {role:'status'}, report.message,
+    report.status && ' ' + report.status,
+    sources.length > 0 && ' 原始檔需要補上：' + missingSourceNames(report.missing) + '。'),
+    sources.length > 0 && el('ul', {class:'draft-import-files'}, sources),
+    el('a', {href:href(report.plan ? 'layout-preview' : 'space', encodeURIComponent(report.id)), class:'text-link'}, '開啟匯入的草稿'));
+}
 function showStorageNotice() {
   for (const old of screen.querySelectorAll(':scope > .storage-notice')) old.remove();
   const retry = text => button(text, () => inBackground(() => catchUp(true)), null, 'pill-btn');
   const notes = [];
   const unsaved = draftStore.unsaved();
+  const backupActions = (label, matches) => {
+    const status = el('p', {role:'status'});
+    return [actions(retry(label), ...matches.map(project => button('下載「' + project.name + '」草稿檔',
+      () => downloadDraft(project, status), null, 'pill-btn'))), status];
+  };
   if (unsaved.length) {
     const lost = [...new Set(unsaved.map(op => owners.get(op.opId)).filter(Boolean))];
     notes.push(el('div', {class:'storage-notice save-failed', role:'alert'},
       el('p', {}, '這次的修改還沒有存到這台裝置：瀏覽器的儲存空間滿了，或不允許儲存。關掉或重新整理這一頁，剛才的修改會不見。可以先下載草稿檔，之後在「我的空間」匯入。'),
-      actions(retry('再存一次'), ...lost.map(project => button('下載「' + project.name + '」草稿檔', () => downloadDraft(project), null, 'pill-btn')))));
+      backupActions('再存一次', lost)));
   }
   if (draftStore.waiting().length || (storeDown && draftStore.pending().length)) {
     notes.push(el('div', {class:'storage-notice save-waiting', role:'status'},
@@ -796,8 +854,7 @@ function showStorageNotice() {
   if (importWaiting.length) {
     notes.push(el('div', {class:'storage-notice move-failed', role:'status'},
       el('p', {}, '有 ' + importWaiting.length + ' 份舊版草稿還沒匯入（儲存空間不足或暫時不能儲存）。草稿都還在，可以照常打開，也可以先下載；清出空間後再匯入一次。'),
-      actions(retry('再匯入一次'), ...[...projects.values()].filter(project => project.fromSource)
-        .map(project => button('下載「' + project.name + '」草稿檔', () => downloadDraft(project), null, 'pill-btn')))));
+      backupActions('再匯入一次', [...projects.values()].filter(project => project.fromSource))));
   }
   if (claimFailed && lastPage !== 'signup') {
     notes.push(el('div', {class:'storage-notice claim-failed', role:'alert'},
@@ -818,7 +875,7 @@ function showStorageNotice() {
     // On 「我的家」 the import sits in the 「⋯」 menu beside the title, not floating above the page.
     const menu = el('details', {class:'dash-more'}, el('summary', {'aria-label':'更多操作', title:'更多操作'}, IC.more()),
       el('div', {class:'dash-more-list'}, input, button('匯入草稿檔', () => { menu.open = false; input.click(); }, null, 'pill-btn')));
-    const said = importMessage ? [el('p', {role:'status'}, importMessage)] : [];
+    const said = importMessage ? [draftImportNotice(importMessage)] : [];
     const tools = screen.querySelector('.dash-tools');
     if (tools) tools.replaceChildren(menu, ...said);
     else notes.push(el('div', {class:'storage-notice draft-import'}, menu, ...said));
@@ -1660,7 +1717,7 @@ function fengFindings() {
   if (space) {
     const room = editRoom(space);
     const status = {要處理:'要處理', 提醒:'要處理', 待補資料:'待補資料', 待覆核:'待覆核', 沒問題:'沒問題'};
-    const layout = evaluate(roomLayout(room), {on:{budget:false, compliance:false, fengshui:true}, openKitchen:room.openKitchen})
+    const layout = evaluate(roomLayout(room), {on:{budget:false, compliance:false, fengshui:true}, openKitchen:room.openKitchen, shape:room.shape})
       .filter(finding => finding.id !== 'facing').map(finding => ({
         ...finding, name:finding.message, where:space.name, status:status[finding.severity],
         ...(finding.suggestions.length && finding.severity !== '沒問題' ? {advice:describeEdit(finding.suggestions[0], room),
@@ -1716,6 +1773,7 @@ function assessmentGroups() {
 }
 // A visit from the summary (or a phone editor entry) to 法規細評 / 風水評估 that should land on one finding ('c:alarm').
 let findingTarget = null;
+let reviewAdoption = null;
 const reviewHeadingId = key => 'review-' + key.replace(':', '-');
 let assessOpenChoice = null;   // the 3D page's 空間評估 open / closed as last chosen in this visit (null: by screen width)
 /** The summary everyone can read. Each row's detail is the existing 法規細評 / 風水評估 page, which asks to unlock first
@@ -1822,7 +1880,11 @@ function findingList(findings, prefix, filter = 'all') {
         open && actions(
           item.adopt && el('button', {type:'button', class:'primary', style:'min-height:44px;border-radius:16px;font-size:13px',
             'aria-label':'採納，回編輯套用：' + item.advice,
-            onclick:() => { draft.editMessage = item.adopt() || '已採納「' + item.advice + '」。'; go('edit'); }}, '採納，回編輯套用'),
+            onclick:() => {
+              draft.editMessage = item.adopt() || '已採納「' + item.advice + '」。';
+              reviewAdoption = {project:projectId, space:activeSpace()?.id, message:draft.editMessage};
+              go('edit');
+            }}, '採納，回編輯套用'),
           el('button', {type:'button', 'aria-label':'不處理：' + item.name, onclick:refresh(() => draft.dismissed.add(key))}, '不處理')),
         dismissed && actions(el('button', {type:'button', 'aria-label':'改回要處理：' + item.name,
           onclick:refresh(() => draft.dismissed.delete(key))}, '改回要處理'))),
@@ -3322,7 +3384,7 @@ const findingsFor = (space = activeSpace()) => {
     .flatMap(([t]) => alternatives(lib(), roomEdits(space), style, t, 3).filter(a => a.tier < 3).slice(0, 1)
       .map(a => ({command:{...a.command, target:t.startsWith('wall:') ? 'wall:all' : t}}))) : [];
   return evaluate(geometry, {costs, baseline, expensive, space:room.space, aisle:aisleWidth(geometry, room.openKitchen),
-    unitFloor:draft.floor, openKitchen:room.openKitchen, facing:draft.facing == null ? null : draft.facing + '°',
+    unitFloor:draft.floor, openKitchen:room.openKitchen, shape:room.shape, facing:draft.facing == null ? null : draft.facing + '°',
     on:{fengshui:draft.fengOn}});
 };
 function showToast(message, undoable = true) {
@@ -3632,8 +3694,10 @@ function editPage() {
     el('span', {}, draft.toast.message.split(' ')[0]),
     draft.toast.undoable && button('復原這一步', () => { draft.toast = null; draft.editMessage = undoEdit(); rerender('.undo-bar button'); }, null, 'pill-btn'));
   if (toast) setTimeout(() => { if (toast.isConnected) { toast.remove(); draft.toast = null; } }, Math.max(0, 6000 - (Date.now() - draft.toast.at)));
+  const showReviewAdoption = reviewAdoption?.project === projectId && reviewAdoption.space === space?.id && reviewAdoption.message === draft.editMessage;
+  if (!showReviewAdoption) reviewAdoption = null;
   const stage = el('div', {class:'media edit-stage edit-stage-' + draft.editMode},
-    topBar, visual,
+    topBar, showReviewAdoption && el('p', {class:'edit-message edit-review-status', role:'status', tabindex:'-1'}, draft.editMessage), visual,
     replace.length > 0 && el('div', {class:'edit-replace', role:'alert'}, '房間尺寸變了，這幾件需要重新擺：' + replace.join('、'),
       button('還原家具位置', () => run({op:'reset', scope:'positions'}, '.edit-views button'), null, 'secondary')),
     floating, contextMenu(), historyPopover(), toast,
@@ -4270,7 +4334,7 @@ function editPage() {
   const saying = draft.panelTab === PANEL_TABS[0];
   const body = [
     el('div', {class:'panel-tab-body', role:'tabpanel', tabindex:'-1', 'aria-label':draft.panelTab}, content),
-    draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
+    !showReviewAdoption && draft.editMessage && el('p', {role:'status', class:'edit-message', tabindex:'-1'}, draft.editMessage),
     phone() && !saying && aiDock(styleLabel, true),
     historyPanel(),
     advanced,
@@ -5536,13 +5600,14 @@ function wholeLayoutPage() {
   });
   const area = home.rooms.reduce((sum, room) => sum + signedArea(room.polygon), 0);
   const confirmedArea = !proposed && home.scale.method !== 'estimated';
+  const hasHallway = rooms.some(room => room.type === '走道');
   const designRooms = rooms.filter(room => room.type !== '走道' && byId.has(room.id));
   const visual = el('div', {class:'focused-layout-drawing focus-flow-visual whole-layout-visual'}, drawn,
     el('p', {class:'home-plan-legend'}, '深色線是牆，棕色線是通道，藍色線是窗。'));
   return focusedFlow('focused-layout-review whole-layout-review', 1, visual, [
     el('h1', {}, '整戶的平面配置'),
     el('strong', {}, proposed ? '依你的需求繪製・位置待確認' : '依上傳圖面繪製・請核對位置'),
-    el('p', {}, designRooms.length + ' 間空間' + (confirmedArea ? '，含已讀到的走道約 ' + Math.round(area / 3.3058 * 10) / 10 + ' 坪（' + Math.round(area * 10) / 10 + ' ㎡）。' : '。')),
+    el('p', {}, designRooms.length + ' 間空間' + (confirmedArea ? '，' + (hasHallway ? '含已讀到的走道' : '已讀到的總面積') + '約 ' + Math.round(area / 3.3058 * 10) / 10 + ' 坪（' + Math.round(area * 10) / 10 + ' ㎡）。' : '。')),
     el('p', {}, '點圖面或從下方選房，再看那一間的設計。'),
     el('div', {class:'home-plan-rooms', role:'group', 'aria-label':'選擇房間'}, designRooms.map(room => el('button', {
         type:'button', 'data-pick-room':room.id, 'aria-pressed':String(room.id === selected?.id), onclick:() => choose(room.id),
@@ -7230,7 +7295,7 @@ function checkoutPage() {
   ], [link('回上一步', draft.paidFrom === 'signup' ? 'signup' : 'pricing', 'button secondary'),
     button('開啟進階試玩，開始編輯', pay, null, 'button primary')]);
 }
-/** C2: laid over the editor once, right after the plan opened. Goes by itself after three seconds, or on the button. */
+/** C2: advance after three seconds unless the user starts navigating the dialog. */
 function openedLayer() {
   const layer = el('dialog', {class:'opened-layer', 'aria-labelledby':'opened-layer-title'});
   const close = () => {
@@ -7246,12 +7311,19 @@ function openedLayer() {
   // weak device) must not use them up before the user sees it. Redraws keep the deadline once it is set.
   let timer;
   const countdown = () => { timer = setTimeout(close, Math.max(0, justOpened.until - performance.now())); };
-  if (justOpened.until != null) countdown();
-  else requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (!layer.isConnected || !justOpened) return;
-    justOpened.until = performance.now() + 3000;
-    countdown();
-  }));
+  layer.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    justOpened.paused = true;
+    clearTimeout(timer);
+  });
+  if (!justOpened.paused) {
+    if (justOpened.until != null) countdown();
+    else requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!layer.isConnected || !justOpened || justOpened.paused) return;
+      justOpened.until = performance.now() + 3000;
+      countdown();
+    }));
+  }
   if (phone()) layer.append(el('div', {class:'opened-layer-visual'},
     el('img', {src:projectPhoto(), alt:activeRoomName() + '風格參考照'}),
     pill('已打開', 'linen')));
@@ -8419,7 +8491,7 @@ function render(focus = true) {
   // Where 「我的空間」 resumes this home: its 3D or the editor, never a drawing or a review page browsed after them.
   const resumeKind = {result:'result', project:'project', edit:'edit', own:'edit'}[page];
   if (resumeKind && draft.spaces && draft.resumeAt !== resumeKind) draft.resumeAt = resumeKind;
-  if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; }
+  if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; reviewAdoption = null; }
   // The furniture list goes back to where it was opened from: the editor, or this home.
   if (page === 'materials' && lastPage && lastPage !== 'materials' && lastProjectId === projectId) draft.materialsReturn = lastPage === 'edit' ? 'edit' : null;
   // Opening a home: another home than before, a reload, or going into a home from 「我的家」 (the same one included).
@@ -8472,6 +8544,10 @@ function render(focus = true) {
     dashTarget.focus();
   } else if (focus && page === 'profile') {
     screen.querySelector('#profile-title')?.focus();
+  } else if (focus && page === 'edit' && reviewAdoption) {
+    const status = screen.querySelector('.edit-review-status');
+    status?.scrollIntoView({block:'nearest'});
+    status?.focus({preventScroll:true});
   } else if (focus) {
     screen.focus({preventScroll:true});
     window.scrollTo(0, 0);

@@ -2311,6 +2311,9 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .edit-history button{min-height:44px}
 .reset-confirm{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .edit-message:focus{outline:2px solid var(--ink);outline-offset:2px}
+.edit-stage:has(>.edit-review-status){grid-template-rows:auto auto minmax(0,1fr)}
+.edit-review-status{flex:none;margin:6px 10px;padding:8px 12px;border-radius:12px;background:var(--paper);font-size:14px;line-height:1.5}
+.edit-review-status:focus{outline-offset:-2px}
 .edit-stage-3d .edit-3d{position:absolute;inset:0;min-height:0;border-radius:inherit;overflow:hidden}
 .style-confirm{display:grid;gap:6px;padding:12px;border:1px solid rgba(201,167,124,.4);border-radius:16px;background:#F6F4EF}
 @media (max-width:720px){.edit-stage .arrangement-stage>p{display:none}}
@@ -3469,6 +3472,9 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .hub-home .hub-rooms button[aria-pressed="true"]{background:var(--ink);color:#FFFFFF}
 .dash-tools{display:contents}
 .dash-tools [role=status]{order:5;flex-basis:100%;margin:0;font-size:13px;color:var(--muted)}
+.draft-import-status{order:5;flex-basis:100%;display:grid;justify-items:start;gap:8px;min-width:0}
+.draft-import-files{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0}
+.draft-import-files .pill-btn{max-width:100%;overflow-wrap:anywhere;text-align:left}
 .dash-more{position:relative;order:2}
 .dash-more summary{list-style:none;cursor:pointer;display:grid;place-items:center;width:44px;height:44px;border-radius:16px;background:var(--linen);color:var(--ink)}
 .dash-more summary::-webkit-details-marker{display:none}

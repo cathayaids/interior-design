@@ -60,13 +60,117 @@ const design = (record) => { const { history, future, ...rest } = record.draft ?
 const sameDesign = (a, b) => design(a) === design(b);
 const withoutHistory = (draft) => ({ ...draft, history: [], future: [] });
 
-function mediaIds(draft) {
-  const ids = new Set();
-  if (draft?.wholePlan?.mediaId) ids.add(draft.wholePlan.mediaId);
-  for (const space of draft?.spaces ?? []) for (const photo of space.photos ?? []) {
-    if (photo.mediaId) ids.add(photo.mediaId);
+/** The file cap includes base64 expansion and project JSON. Incomplete downloads keep a usable draft. */
+export const MAX_DRAFT_BACKUP_BYTES = 48 * 1024 * 1024;
+const MAX_BACKUP_MEDIA_BYTES = 32 * 1024 * 1024;
+const MAX_BACKUP_MEDIA_ITEMS = 128;
+const BACKUP_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf']);
+const validMediaId = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(id);
+
+function mediaRefs(draft) {
+  const refs = new Map();
+  const add = (item, kind) => {
+    const id = item?.mediaId;
+    if (typeof id !== 'string' || !id || refs.has(id)) return;
+    const name = typeof item.name === 'string' && item.name.trim().slice(0, 120);
+    refs.set(id, {id, name:name || (kind === 'plan' ? '整戶原圖' : '空間照片'), kind});
+  };
+  add(draft?.wholePlan, 'plan');
+  for (const space of Array.isArray(draft?.spaces) ? draft.spaces : []) {
+    for (const photo of Array.isArray(space?.photos) ? space.photos : []) add(photo, 'photo');
   }
-  return ids;
+  return refs;
+}
+
+const mediaIds = draft => new Set(mediaRefs(draft).keys());
+const allowedMime = (mime, kind) => BACKUP_MEDIA_TYPES.has(mime) && (kind !== 'photo' || mime.startsWith('image/'));
+const hasMediaBytes = record => Boolean(record?.blob?.size || record?.bytes?.byteLength);
+
+async function encodeBackupMedia(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+function decodeBackupMedia(draft, entries, at) {
+  if (entries === undefined) return [];
+  if (!Array.isArray(entries) || entries.length > MAX_BACKUP_MEDIA_ITEMS) return null;
+  const refs = mediaRefs(draft), seen = new Set(), records = [];
+  let total = 0;
+  for (const entry of entries) {
+    const {id, mime, data} = entry ?? {};
+    const ref = refs.get(id);
+    if (!ref || !validMediaId(id) || seen.has(id) || !allowedMime(mime, ref.kind) || typeof data !== 'string'
+      || data.length < 4 || data.length % 4 !== 0 || data.length > Math.ceil(MAX_BACKUP_MEDIA_BYTES / 3) * 4) return null;
+    const size = data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+    total += size;
+    if (total > MAX_BACKUP_MEDIA_BYTES || !/^[a-zA-Z0-9+/]+={0,2}$/.test(data)) return null;
+    const text = atob(data);
+    const bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    records.push({id, blob:new Blob([bytes], {type:mime}), mime, size, at});
+    seen.add(id);
+  }
+  return records;
+}
+
+function remapMediaRefs(draft, aliases) {
+  if (!aliases.size) return draft;
+  const remap = id => aliases.get(id) ?? id;
+  const wholePlan = draft.wholePlan?.mediaId && aliases.has(draft.wholePlan.mediaId)
+    ? {...draft.wholePlan, mediaId:remap(draft.wholePlan.mediaId)} : draft.wholePlan;
+  const spaces = Array.isArray(draft.spaces) ? draft.spaces.map(space => {
+    if (!Array.isArray(space?.photos) || !space.photos.some(photo => aliases.has(photo?.mediaId))) return space;
+    return {
+      ...space,
+      photos:space.photos.map(photo => aliases.has(photo?.mediaId) ? {...photo, mediaId:remap(photo.mediaId)} : photo),
+      ...(aliases.has(space.activePhotoId) ? {activePhotoId:remap(space.activePhotoId)} : {}),
+      ...(space.photoApplied ? {photoApplied:Object.fromEntries(Object.entries(space.photoApplied).map(([field, id]) => [field, remap(id)]))} : {}),
+    };
+  }) : draft.spaces;
+  return {
+    ...draft,
+    ...(draft.wholePlan ? {wholePlan} : {}),
+    ...(Array.isArray(draft.spaces) ? {spaces} : {}),
+  };
+}
+
+/** Writes only attachments referenced by this imported draft, within the same transaction as its project. */
+async function restoreBackupMedia(tx, source, records, {target, key, aliases = new Map(), existing = false} = {}) {
+  const refs = mediaRefs(target), originals = new Map([...aliases].map(([from, to]) => [to, from]));
+  const incoming = new Map(records.map(record => [record.id, record]));
+  const usedByOtherProjects = new Set();
+  if (!existing && refs.size) {
+    for (const project of await tx.all('projects')) {
+      for (const id of mediaIds(project.draft)) usedByOtherProjects.add(id);
+    }
+  }
+  const missingMedia = [], reserved = new Set([...refs.keys(), ...usedByOtherProjects]);
+  for (const ref of refs.values()) {
+    const record = incoming.get(originals.get(ref.id) ?? ref.id);
+    const stored = await tx.get('media', ref.id);
+    if (existing && stored) {
+      if (!hasMediaBytes(stored)) missingMedia.push(ref);
+      continue;
+    }
+
+    // Other projects reserve their references even when the original bytes are absent. A different file using
+    // the same id gets a new one; only a same-work re-import can restore the reserved original.
+    let id = ref.id;
+    if (!existing && (stored || usedByOtherProjects.has(id))) {
+      const prefix = 'backup-' + textHash(source.id + '|' + key + '|' + ref.id);
+      for (let index = 1; ; index++) {
+        id = prefix + '-' + index;
+        if (!reserved.has(id) && !await tx.get('media', id)) break;
+      }
+      reserved.add(id);
+      aliases.set(ref.id, id);
+    }
+    if (record) await tx.put('media', record.id === id ? record : {...record, id});
+    else missingMedia.push({...ref, id});
+  }
+  return {draft:existing ? target : remapMediaRefs(target, aliases), aliases, missingMedia};
 }
 
 // Ephemeral WebKit IndexedDB rejects Blob and File values. Retry the same
@@ -140,7 +244,7 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
  *  - A file the user imports (explicit): brought back when its project no longer exists; saved next to the current
  *    project when the id now holds another work; sending the same file again adds nothing.
  */
-export async function importSource(tx, source, now = 0) {
+export async function importSource(tx, source, now = 0, media = []) {
   const hash = textHash(design(source));
   const key = source.id + '|' + hash;
   const seen = await tx.get('imports', key);
@@ -155,8 +259,14 @@ export async function importSource(tx, source, now = 0) {
     activeAt, ...(claimed ? { claimed: true } : {}) };
   const gen = 'import:' + key + '@' + now;
   const suffix = SOURCE_SUFFIX[source.kind] ?? SOURCE_SUFFIX.v1;
-  const asCopy = async (id) => tx.put('projects', { id, ...fields, name: fields.name + suffix, rev: await firstRev(tx, id), gen, origin: { kind: source.kind, of: source.id } });
-  const asMain = async () => tx.put('projects', { id: source.id, ...fields, rev: await firstRev(tx, source.id), gen, origin: { kind: source.kind } });
+  const addMedia = (target, options = {}) => source.explicit && source.kind === 'file'
+    ? restoreBackupMedia(tx, source, media, {target:target.draft, key, ...options})
+    : {draft:target.draft, aliases:new Map(), missingMedia:[]};
+  const missingFields = list => list.length ? {missingMedia:list} : {};
+  const imported = placed => ({
+    key, projectId:placed.projectId, gen:placed.gen,
+    ...(placed.aliases?.size ? {mediaAliases:[...placed.aliases]} : {}),
+  });
 
   // Where this content goes when it has no project yet: its own id if that is free, else the first copy id that is
   // free. An id that holds the same content is that content (nothing is written); an id that holds any other work is
@@ -169,9 +279,15 @@ export async function importSource(tx, source, now = 0) {
       // The same content is already there. For a file the user imports, "there" must also still be valid: one whose
       // seven days are over (and that nothing has cleaned up yet) is expired here, by the same rule, and written anew.
       if (there && source.explicit && isExpired(there, now)) await removeExpired(tx, there, now);
-      else if (there) return { projectId: id, gen: there.gen };
-      if (id === source.id) await asMain(); else await asCopy(id);
-      return { projectId: id, gen, made: true };
+      else if (there) {
+        const {missingMedia} = await addMedia(there, {existing:true});
+        return {projectId:id, gen:there.gen, missingMedia};
+      }
+      const {draft, aliases, missingMedia} = await addMedia(fields);
+      const copy = id !== source.id;
+      await tx.put('projects', {id, ...fields, draft, name:copy ? fields.name + suffix : fields.name, rev:await firstRev(tx, id), gen,
+        origin:copy ? {kind:source.kind, of:source.id} : {kind:source.kind}});
+      return {projectId:id, gen, made:true, aliases, missingMedia};
     }
   };
 
@@ -188,10 +304,13 @@ export async function importSource(tx, source, now = 0) {
     // The user imports this file again. Still there and still valid: nothing to do. Its seven days are over but
     // nothing has cleaned up yet: it is expired now, by the same rule, and then brought back like any expired work.
     if (sameWork && isExpired(target, now)) { await removeExpired(tx, target, now); target = null; sameWork = false; }
-    if (sameWork) return { projectId: seen.projectId, repeated: true };
+    if (sameWork) {
+      const {missingMedia} = await addMedia(target, {existing:true, aliases:new Map(seen.mediaAliases)});
+      return {projectId:seen.projectId, repeated:true, ...missingFields(missingMedia)};
+    }
     const placed = await place();
-    await tx.put('imports', { key, projectId: placed.projectId, gen: placed.gen });
-    return { projectId: placed.projectId, ...(placed.made ? { restored: true } : { repeated: true }) };
+    await tx.put('imports', imported(placed));
+    return {projectId:placed.projectId, ...(placed.made ? {restored:true} : {repeated:true}), ...missingFields(placed.missingMedia)};
   }
   // First time this content is seen. A dated draft nobody signed in for whose seven days are over stays out.
   if (!source.explicit && isExpired({ activeAt, claimed }, now)) {
@@ -199,8 +318,8 @@ export async function importSource(tx, source, now = 0) {
     return { projectId: null, expired: true };
   }
   const placed = await place();
-  await tx.put('imports', { key, projectId: placed.projectId, gen: placed.gen });
-  return { projectId: placed.projectId };
+  await tx.put('imports', imported(placed));
+  return {projectId:placed.projectId, ...missingFields(placed.missingMedia)};
 }
 /**
  * The address of a snapshot that is not imported yet: '<project>~i<content id>'. It is not the id of any stored
@@ -362,6 +481,50 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
       const {bytes, ...photo} = record;
       return {...photo, blob:new Blob([bytes], {type:photo.mime})};
     },
+    /** Include originals still in the failed save queue as well as media already stored on this device. */
+    async backupMedia(draft) {
+      const queued = new Map([...open.values()].flatMap(entry => entry.media.map(record => [record.id, record])));
+      const media = [], missingMedia = [];
+      let total = 0;
+      for (const {id, name, kind} of mediaRefs(draft).values()) {
+        try {
+          const record = queued.get(id) ?? await this.readMedia(id);
+          const blob = record?.blob;
+          const mime = record?.mime || blob?.type;
+          if (validMediaId(id) && allowedMime(mime, kind) && blob?.size > 0
+            && media.length < MAX_BACKUP_MEDIA_ITEMS && total + blob.size <= MAX_BACKUP_MEDIA_BYTES) {
+            media.push({id, mime, data:await encodeBackupMedia(blob)});
+            total += blob.size;
+            continue;
+          }
+        } catch { /* The remaining originals can still be included. */ }
+        missingMedia.push({id, name, kind});
+      }
+      return {media, missingMedia};
+    },
+    /** Relink an unavailable original without changing the room, photo analysis or floor plan from its draft. */
+    async repairMedia(projectId, id, file) {
+      if (typeof projectId !== 'string' || !projectId || !validMediaId(id) || !(file instanceof Blob)
+        || !file.size || file.size > MAX_BACKUP_MEDIA_BYTES) return 'invalid';
+      const mime = file.type || (/\.pdf$/i.test(file.name ?? '') ? 'application/pdf' : '');
+      const at = now();
+      const blob = file.type === mime ? file : file.slice(0, file.size, mime);
+      const record = {id, blob, mime, size:file.size, at};
+      try {
+        const result = await withPhotoFallback([record], ([media]) => backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', projectId);
+          const ref = mediaRefs(project?.draft).get(id);
+          if (!ref || isExpired(project, at) || !allowedMime(mime, ref.kind)) return 'invalid';
+          if (hasMediaBytes(await tx.get('media', id))) return 'present';
+          await tx.put('media', media);
+          return 'restored';
+        }));
+        if (result === 'restored') onChange();
+        return result;
+      } catch {
+        return 'unavailable';
+      }
+    },
     discardMedia(id) { return backend.tx('readwrite', tx => tx.delete('media', id)); },
     /** Accept a design change: pending record now, transaction next. Returns whether the pending record was written. */
     submit(op, {media = []} = {}) {
@@ -425,8 +588,15 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     async importSources(sources) {
       const results = [];
       for (const source of sources) {
-        try { results.push({ source, result: await backend.tx('readwrite', (tx) => importSource(tx, source, now())) }); }
-        catch { results.push({ source, failed: true }); }
+        const at = now();
+        let media;
+        try { media = source.kind === 'file' && source.explicit ? decodeBackupMedia(source.draft, source.media, at) : []; }
+        catch { media = null; }
+        if (!media) { results.push({source, invalidMedia:true}); continue; }
+        try {
+          const result = await withPhotoFallback(media, records => backend.tx('readwrite', tx => importSource(tx, source, at, records)));
+          results.push({source, result});
+        } catch { results.push({source, failed:true}); }
       }
       if (results.some((entry) => entry.result && !entry.result.repeated)) onChange();
       return results;

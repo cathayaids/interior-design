@@ -6,6 +6,9 @@ import { aisleWidth, apply, emptyRoomState, setCatalog, validate } from '../lib/
 import { alternatives, clashes, learn, learnFromCommand, preferenceFit, recommendLooks, roomItems, styleFit, tune, uncertainGroups } from '../lib/style-advisor.js';
 import { effectiveMaterials } from '../lib/style-library.js';
 import { evaluate, pinsOf } from '../lib/evaluate.js';
+import { roomGeometry } from '../lib/home-model.js';
+import { planResponseFromAnalysis } from '../lib/plan.js';
+import { houseAAnalysis } from './fixtures/plan/house-a.mjs';
 
 const { cat, reco } = loadCatalog();
 before(() => setCatalog(cat));
@@ -76,4 +79,61 @@ test('evaluate: one findings format; feng shui follows the bed; suggestions are 
   assert.ok(pinsOf(fs).some((p) => p.id === 'bed-window'));
   assert.deepEqual(byWindow.suggestions, [{ op: 'rotate', target: 'bed', ry: 0 }]);
   assert.equal(evaluate(g, { on: { fengshui: false } }).some((f) => f.module === 'fengshui'), false, 'module switch');
+});
+
+test('evaluate: floor plan door and window use traced openings, including reversed wall direction', () => {
+  const analysis = structuredClone(houseAAnalysis);
+  const {walls, openings} = analysis.geometry;
+  const [window, door] = openings;
+  const wall = walls[door.wall_number - 1];
+  [wall.a, wall.b] = [wall.b, wall.a];
+  [door.start, door.end] = [1 - window.end, 1 - window.start];
+  const assessment = roomId => {
+    const {homeModel} = planResponseFromAnalysis(analysis);
+    assert.ok(homeModel);
+    const room = roomGeometry(homeModel, roomId);
+    return evaluate(roomLayout(room), {shape:room.shape}).find(finding => finding.id === 'door-window');
+  };
+
+  const aligned = assessment('r1');
+  assert.equal(aligned.severity, '提醒');
+  assert.match(aligned.message, /門窗正對/);
+  assert.match(aligned.detail, /圖面/);
+  assert.ok(aligned.pin?.from, 'both ends of the aligned view are located on the plan');
+  assert.ok(Math.abs(aligned.pin.x - aligned.pin.from.x) < 1e-9, 'the markers share a centreline in the room frame');
+
+  [door.start, door.end] = [0.05, 0.275];
+  assert.equal(assessment('r1').severity, '沒問題', 'door and window are offset');
+  assert.equal(assessment('r2').severity, '待覆核', 'no window is shown in the study');
+  openings.splice(1, 1);
+  assert.equal(assessment('r1').severity, '待覆核', 'no door is shown in the living room');
+});
+
+test('evaluate: a re-entrant wall leaves crossing openings to review', () => {
+  const {homeModel} = planResponseFromAnalysis(houseAAnalysis);
+  const room = roomGeometry(homeModel, 'r1');
+  const [start, top, end, bottom] = room.shape.polygon;
+  const [left, back] = start;
+  const [right, front] = end;
+  room.shape.openings.find(opening => opening.kind === 'door').offset = 1.65;
+  room.shape.polygon = [start, top, [right, back + 1], [left + 1, back + 1],
+    [left + 1, front - 1], [right, front - 1], end, bottom];
+  const result = evaluate(roomLayout(room), {shape:room.shape}).find(finding => finding.id === 'door-window');
+  assert.equal(result.severity, '待覆核');
+  assert.match(result.detail, /牆面遮擋/);
+  assert.equal(result.pin, null);
+});
+
+test('evaluate: imported rooms defer furniture checks that depend on template boundaries', () => {
+  const {homeModel} = planResponseFromAnalysis(houseAAnalysis);
+  const modeled = roomGeometry(homeModel, 'r1', {space:'臥室'});
+  const affected = evaluate(roomLayout(modeled), {shape:modeled.shape})
+    .filter(finding => ['bed-window', 'bed-door'].includes(finding.id));
+  assert.deepEqual(affected.map(finding => [finding.id, finding.severity, finding.suggestions]), [
+    ['bed-window', '待覆核', []], ['bed-door', '待覆核', []],
+  ]);
+
+  const template = evaluate(roomLayout(modeled), {shape:{...modeled.shape, legacy:true}});
+  assert.equal(template.find(finding => finding.id === 'door-window').severity, '沒問題');
+  assert.equal(template.find(finding => finding.id === 'bed-window').severity, '沒問題');
 });

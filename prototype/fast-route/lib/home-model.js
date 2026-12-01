@@ -50,6 +50,7 @@ export function usableHomePlan(home) {
       inRange(opening.offset - opening.width / 2, -1e-5, len(wall.a,wall.b)) &&
       inRange(opening.offset + opening.width / 2, 0, len(wall.a,wall.b) + 1e-5) && Number.isFinite(opening.offset);
   }) || new Set(home.openings.map(opening => opening.id)).size !== home.openings.length) return false;
+  if (!overlappingOpenings(home.openings).next().done) return false;
   return home.columns.every(column => label(column?.id) && count(column.polygon, 3, 16) && column.polygon.every(point)) &&
     home.warnings.every(warning => label(warning?.message));
 }
@@ -390,6 +391,26 @@ export function surfaceKeys(shape) {
 
 /* ---------- checkHome: H1–H8 ---------- */
 
+function* overlappingOpenings(openings) {
+  const byWall = new Map();
+  for (const opening of openings) {
+    if (!byWall.has(opening.wall)) byWall.set(opening.wall, []);
+    byWall.get(opening.wall).push({
+      opening,
+      start: opening.offset - opening.width / 2,
+      end: opening.offset + opening.width / 2,
+    });
+  }
+  for (const intervals of byWall.values()) {
+    intervals.sort((a, b) => a.start - b.start);
+    let furthest = null;
+    for (const interval of intervals) {
+      if (furthest && interval.start < furthest.end - 1e-6) yield [furthest.opening, interval.opening];
+      if (!furthest || interval.end > furthest.end) furthest = interval;
+    }
+  }
+}
+
 /**
  * The shared checks (import-design.md §1.3). Converters' output and every save on 確認你家 must have no errors.
  * @returns {{ errors: {code, target, message}[], warnings: {code, target, message}[] }}
@@ -432,14 +453,8 @@ export function checkHome(home) {
     if ((o.sill ?? 0) + o.height > wh + 1e-6) err('H3', o.id, `開口 ${o.id} 比牆還高。`);
     if (o.kind === 'door' && (o.width < 0.6 || o.width > 2.4)) warn('H5', o.id, `門寬 ${o.width} 公尺看起來不太對。`);
   }
-  const byWall = new Map();
-  for (const o of home.openings ?? []) byWall.set(o.wall, [...(byWall.get(o.wall) ?? []), o]);
-  for (const [wallId, list] of byWall) {
-    const sorted = list.slice().sort((p, q) => p.offset - q.offset);
-    for (let i = 1; i < sorted.length; i++) {
-      const p = sorted[i - 1], q = sorted[i];
-      if (q.offset - q.width / 2 < p.offset + p.width / 2 - 1e-6) err('H4', `${p.id},${q.id}`, `牆 ${wallId} 上的開口 ${p.id} 和 ${q.id} 重疊。`);
-    }
+  for (const [first, second] of overlappingOpenings(home.openings ?? [])) {
+    err('H4', `${first.id},${second.id}`, `牆 ${first.wall} 上的開口 ${first.id} 和 ${second.id} 重疊。`);
   }
   for (const r of rooms) {
     const mine = (home.walls ?? []).filter((w) => w.left === r.id || w.right === r.id).map((w) => w.id);
