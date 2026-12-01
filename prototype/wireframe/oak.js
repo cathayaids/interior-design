@@ -6356,7 +6356,10 @@ function focusedResultPage() {
   const action = draft.unlocked ? link('編輯空間', 'edit', 'button primary')
     : link('解鎖完整設計', 'unlock', 'button primary');
   const saveStatus = el('span', {class:'sr-only',role:'status'});
-  const save = button(draft.resultSaved ? '已存下來' : '存下來', () => {
+  // #88: once saved, the same place says so and leads straight to 我的空間, where the work is listed.
+  const savedLink = () => el('a', {href:'#homes', class:'button secondary result-saved'}, '已存到我的空間',
+    el('span', {'aria-hidden':'true'}, ' ›'));
+  let save = draft.resultSaved ? savedLink() : button('存下來', () => {
     if ([...projects.values()].some(project => project.draft.signedIn)) saveDesign();
     else login.showModal();
   }, null, 'button secondary');
@@ -6380,8 +6383,11 @@ function focusedResultPage() {
     state.resultSaved = true;
     saveProjects();
     saveStatus.textContent = '已存到「我的空間」';
-    save.textContent = '已存下來';
+    const saved = savedLink();
+    save.replaceWith(saved);
+    save = saved;
     if (login.open) login.close();
+    saved.focus({preventScroll:true});
   };
   const loginNote = el('p', {class:'result-save-note', hidden:''});
   const login = el('dialog', {class:'result-save-dialog','aria-labelledby':'result-save-title'},
