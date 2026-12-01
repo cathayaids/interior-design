@@ -2919,6 +2919,10 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .result-save-dialog :is(h2,p),.result-quote-sheet :is(h2,p) {margin:0}
 .result-save-dialog h2,.result-quote-sheet h2 {font-weight:600}
 .result-save-dialog .button,.result-quote-sheet .button {border-radius:16px}
+/* AD-004: furniture more than half outside its room (POST /api/projects, room-edit): one row per piece, its room and share outside. */
+.outside-dialog .outside-list {display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.outside-dialog .outside-list li {display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}
+.outside-dialog .outside-list small {color:var(--muted)}
 .result-quote-sheet {width:min(800px,calc(100% - 24px));font-variant-numeric:tabular-nums}
 /* Its dialog opens as a modal; the empty host must not add a fourth row (and a 12px gap) to the plan view's grid. */
 .result-quote-host {display:contents}
