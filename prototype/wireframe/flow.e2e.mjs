@@ -4425,6 +4425,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // One room of the style-first entry: 一般客廳 is recommended; the typed width is kept.
     assert.match(await main.getByRole('group', {name:'推薦尺寸'}).getByRole('button', {pressed:true}).innerText(), /^一般客廳/);
     assert.match(await main.locator('.flow-guess-preview').innerText(), /寬保留量過的 3\.2 公尺/);
+    assert.match(await main.locator('.flow-guess-preview').innerText(), /暫估 5\.6 × 3\.2 公尺・約 5\.4 坪/);
     await button('用這個尺寸').click();
     await at('#gather?');
     assert.deepEqual((await main.getByRole('group', {name:'客廳的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['暫估（一般客廳）', '你給的']);
@@ -4565,6 +4566,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(sent.filter(body => body.phase === 'confirmed').at(-1).conditions.sizeHints,
       [{id:guessAsk.conditions.rooms[0].id,w:6.7,d:5.6}]);
     assert.match(await planMarkup(), /6\.7 公尺/);
+    await main.getByRole('link', {name:'更新空間資料'}).click();
+    await at('#gather?');
+    for (const [axis, value] of [['長','5.1'],['寬','3.2']]) {
+      const input = main.getByLabel('客廳' + axis + '（公尺）');
+      await input.fill(value);
+      await input.press('Tab');
+    }
+    await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
+    await main.getByRole('group', {name:'推薦尺寸'}).getByRole('button', {name:/^小客廳/}).click();
+    await button('用這個尺寸').click();
+    await at('#gather?');
+    await main.getByText('這些空間已有尺寸，已保留原值。',{exact:true}).waitFor();
+    assert.deepEqual([await main.getByLabel('客廳長（公尺）').inputValue(), await main.getByLabel('客廳寬（公尺）').inputValue()], ['5.1', '3.2']);
     } finally {
       // Back to the classic flow for the steps after this one, whatever happened here.
       await page.unrouteAll({behavior:'ignoreErrors'});

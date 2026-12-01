@@ -6274,6 +6274,8 @@ function sizeGuessPlan(state, guess) {
 function applySizeGuess(state, guess) {
   const plan = sizeGuessPlan(state, guess);
   if (!plan.rooms) return '';
+  const fillable = plan.rooms.filter(({space}) => !space || ['w', 'd'].some(field => !measuredAxis(space, field)));
+  if (!fillable.length) return '這些空間已有尺寸，已保留原值。';
   const estimate = (space, size) => {
     const filled = ['w', 'd'].filter(field => !measuredAxis(space, field));
     filled.forEach(field => {
@@ -6293,10 +6295,10 @@ function applySizeGuess(state, guess) {
       return space;
     });
     state.activeSpace = 0;
-  } else plan.rooms.forEach(({space, size}) => estimate(space, size));
+  } else fillable.forEach(({space, size}) => estimate(space, size));
   saveProjects();
   const kept = plan.rooms.filter(({space}) => space && ['w', 'd'].some(field => measuredAxis(space, field))).map(({name}) => name);
-  return guess.label + '的暫估尺寸已放進' + (plan.add ? ' ' + plan.rooms.length + ' 個空間' : plan.rooms.map(({name}) => name).join('、'))
+  return guess.label + '的暫估尺寸已放進' + (plan.add ? ' ' + fillable.length + ' 個空間' : fillable.map(({name}) => name).join('、'))
     + (kept.length ? '；' + kept.join('、') + '量過的尺寸保留' : '') + '，之後可以改。';
 }
 
