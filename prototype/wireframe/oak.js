@@ -5036,7 +5036,7 @@ function applySpaceFile(state, file, result, {preferReference = false, syncSelec
       }
       Object.assign(selected, {source:'plan', file:file.name, assumed:false});
       state.wholePlan = undefined;
-      state.homeModel = undefined;
+      state.homeModel = matchPlanToProject(result.homeModel, result.rooms, [selected]);
     } else {
       // Rooms the user named that are not on the drawing stay in the project.
       const own = state.spaces.filter(space => space.name && !space.assumed && space.planRoomName === undefined
@@ -6081,11 +6081,12 @@ function gatherPage() {
   const selected = state.spaces[state.activeSpace];
   // C3: a whole plan read here is not drawn at once; the owner first says 整戶, 只做一間 or 挑幾間.
   const reader = spaceFileReader(state, {onPlan:result => {
-    if (result.rooms.length > 1) state.planChoice = {mode:'whole', ids:state.spaces.map(space => space.id)};
+    if (result.rooms.length > 1) state.planChoice = {mode:'whole', ids:state.spaces.filter(space => space.source === 'plan').map(space => space.id)};
     saveProjects();
     render(false);
   }});
   const choice = state.planChoice;
+  const usesMeasuredPlan = state.homeModel?.source?.kind === 'plan';
   // C1's fourth way: on a phone the walk-through starts here; on a computer a QR code hands it to the phone.
   const handheld = matchMedia('(pointer: coarse)').matches || matchMedia('(max-width: 767px)').matches;
   const usual = (space, field) => space.draftSize?.[field] ?? (field === 'h' ? 2.8 : space.defaults[field === 'w' ? 0 : 1]);
@@ -6114,7 +6115,7 @@ function gatherPage() {
         el('button', {type:'button', 'aria-pressed':String(index === state.activeSpace), onclick:refresh(() => { state.activeSpace = index; })},
           el('strong', {}, space.name), el('small', {}, space.w && space.d ? space.w + ' × ' + space.d + ' 公尺' : '尺寸待補'),
           el('small', {}, space.source === 'photo' ? '有照片' : space.source === 'plan' ? '平面圖' : space.assumed ? '先用客廳，可以改' : ''))))),
-      el('div', {class:'flow-add-room'}, addKind, button('加一個空間', refresh(() => {
+      !usesMeasuredPlan && !choice && el('div', {class:'flow-add-room'}, addKind, button('加一個空間', refresh(() => {
         state.spaces.push(namedSpace(addKind.value));
         state.activeSpace = state.spaces.length - 1;
       }), null, 'pill-btn'))),
@@ -6175,7 +6176,8 @@ function gatherPage() {
 }
 
 function planScopeChoice(state, choice) {
-  const fromPlan = state.spaces.filter(space => space.source === 'plan').length;
+  const planRooms = state.spaces.filter(space => space.source === 'plan');
+  const fromPlan = planRooms.length;
   const set = change => () => { change(choice); saveProjects(); render(false); };
   const ids = new Set(choice.ids);
   const toggle = id => set(current => {
@@ -6183,11 +6185,10 @@ function planScopeChoice(state, choice) {
     else current.ids = ids.has(id) ? current.ids.filter(item => item !== id) : [...current.ids, id];
   });
   const apply = () => {
-    const keep = choice.mode === 'whole' ? state.spaces : state.spaces.filter(space => ids.has(space.id));
+    const keep = choice.mode === 'whole' ? planRooms : planRooms.filter(space => ids.has(space.id));
     if (!keep.length) { screen.querySelector('.flow-gather-note')?.replaceChildren('至少選一間。'); return; }
     state.spaces = keep;
-    // One room: drawn on its own from the plan's sizes, as a one-room plan read is; several keep the whole plan's geometry.
-    if (keep.filter(space => space.source === 'plan').length < 2) { state.homeModel = undefined; state.wholePlan = undefined; }
+    // Even when showing one room, the result uses its existing walls and openings from the measured plan.
     state.activeSpace = 0;
     state.planChoice = undefined;
     saveProjects();
@@ -6195,13 +6196,14 @@ function planScopeChoice(state, choice) {
   };
   return el('section', {class:'flow-plan-scope', 'aria-labelledby':'flow-plan-scope-title'},
     el('h2', {id:'flow-plan-scope-title'}, '平面圖讀到 ' + fromPlan + ' 個空間' + (state.spaces.length > fromPlan ? '（另有你說的 ' + (state.spaces.length - fromPlan) + ' 個）' : '') + '，要做哪些？'),
+    state.spaces.length > fromPlan && el('p', {}, '這次先設計圖中讀到的空間。要一起設計其他房間，請上傳有標出它們的平面圖。'),
     el('div', {class:'segmented', role:'group', 'aria-label':'要做的範圍'},
       [['whole', '整戶'], ['one', '只做一間'], ['some', '挑幾間']].map(([mode, label]) => button(label, set(current => {
         current.mode = mode;
-        current.ids = mode === 'whole' ? state.spaces.map(space => space.id) : mode === 'one' ? [current.ids[0] ?? state.spaces[0].id].slice(0, 1) : current.ids;
+        current.ids = mode === 'whole' ? planRooms.map(space => space.id) : mode === 'one' ? [planRooms.find(space => ids.has(space.id))?.id ?? planRooms[0]?.id].filter(Boolean) : current.ids;
       }), choice.mode === mode, 'seg-btn'))),
     choice.mode !== 'whole' && el('div', {class:'flow-room-tabs', role:'group', 'aria-label':choice.mode === 'one' ? '做哪一間' : '做哪幾間'},
-      state.spaces.map(space => button(space.name, toggle(space.id), ids.has(space.id), 'pill-btn'))),
+      planRooms.map(space => button(space.name, toggle(space.id), ids.has(space.id), 'pill-btn'))),
     button(choice.mode === 'whole' ? '整戶都做' : '就做' + (choice.mode === 'one' ? '這一間' : '這 ' + ids.size + ' 間'), apply, null, 'button secondary'));
 }
 
@@ -7835,7 +7837,8 @@ function focusedResultPage() {
       !walking && el('div', {class:'focus-room-heading'},
         el('a', {href:'#entry', class:'focus-result-home', 'aria-label':'首頁', title:'回首頁'}, brandMark(28)), styleMenu, roomsMenu),
       el('div', {class:'focus-view-controls'},
-        !walking && wholePlanCheck() && el('a', {href:href('layout-preview'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 平面配置' : '離開',title:'回到平面配置'},
+        !walking && (draft.generated && draft.homeModel?.source?.kind === 'plan' ? wholePlanChosen(draft) : wholePlanCheck())
+          && el('a', {href:href('layout-preview'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 平面配置' : '離開',title:'回到平面配置'},
           ic('<path d="m6 6 12 12M18 6 6 18"/>')),
         combinedReport && (draft.generated || generatedHome())
           ? !walking && el('a', {href:href('gather'),class:'focus-edit-space'}, IC.ruler(), el('span', {}, '更新空間資料'))

@@ -233,8 +233,8 @@ try {
       await card.getByRole('button', {name:'試玩專業'}).waitFor();
       await button('進階').click();
     } else assert.equal(await card.count(), 3);
-    // Board C1/F9: the advanced plan says it covers every room of the home.
-    await main.locator('.pricing-card.featured').getByText('整戶所有房間', {exact:true}).waitFor();
+    // v120 E1: the advanced plan lists editing the layout across rooms as a paid feature.
+    await main.locator('.pricing-card.featured').getByRole('listitem').filter({hasText:'多房格局精修'}).waitFor();
     await button('年繳・省 [N]%').click();
     await main.locator('.pricing-card.featured').getByText('NT$[ ]', {exact:true}).waitFor();
     await button('月繳').click();

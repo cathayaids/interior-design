@@ -10,6 +10,7 @@ import { chromium } from 'playwright';
 import { listFurniture } from '../../api/curate-space.js';
 import { createDemoCatalog } from '../../catalog/demo-catalog.mjs';
 import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
+import { generativeInput } from '../fast-route/lib/generative-design.js';
 import { houseAAnalysis } from '../fast-route/test/fixtures/plan/house-a.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
@@ -4185,6 +4186,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       sent.push(body);
       // A failed answer (as the service sends it, without a console error from a 5xx status).
       if (failNext > 0) { failNext--; return route.fulfill({json:{error:'設計服務忙碌中'}}); }
+      if (body.conditions?.homeModel && !generativeInput(body)) return route.fulfill({json:{error:'input'}});
       return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)});
     });
     // The whole-home 3D component is built separately: a stand-in records how the page mounts it.
@@ -4381,10 +4383,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('幫我設計成我的空間').click();
     await at('#gather?');
     // C3: a whole plan read here asks first: 整戶, 只做一間 or 挑幾間 (the plan's own geometry is kept).
-    await page.route('**/api/read-plan', route => route.fulfill({json:planResponseFromAnalysis(houseAAnalysis)}), {times:1});
-    await main.getByLabel('上傳平面圖', {exact:true}).setInputFiles({name:'house-a.png', mimeType:'image/png',
-      buffer:await readFile(new URL('../fast-route/test/fixtures/plan/house-a.png', import.meta.url))});
-    await main.getByRole('heading', {name:/^平面圖讀到 \d+ 個空間，要做哪些？$/}).waitFor();
+    const original = planResponseFromAnalysis(houseAAnalysis);
+    const uploadPlanForScope = async () => {
+      await page.route('**/api/read-plan', route => route.fulfill({json:original}), {times:1});
+      await main.getByLabel('上傳平面圖', {exact:true}).setInputFiles({name:'house-a.png', mimeType:'image/png',
+        buffer:await readFile(new URL('../fast-route/test/fixtures/plan/house-a.png', import.meta.url))});
+      await main.getByRole('heading', {name:/^平面圖讀到 \d+ 個空間，要做哪些？$/}).waitFor();
+    };
+    await uploadPlanForScope();
     assert.ok(page.url().includes('#gather?'), '讀完先留在空間資料');
     await button('確認，畫出平面配置').click();
     await main.getByText('先選要做整戶、一間或幾間。').waitFor();
@@ -4392,6 +4398,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('先選要做整戶、一間或幾間。').waitFor();
     await main.getByRole('group', {name:'要做的範圍'}).getByRole('button', {name:'只做一間'}).click();
     assert.equal(await main.getByRole('group', {name:'做哪一間'}).getByRole('button', {pressed:true}).count(), 1);
+    await button('就做這一間').click();
+    assert.equal(await button('加一個空間').count(), 0, '已讀平面圖不能選未畫在原圖上的房間');
+    await button('不知道，先用暫估尺寸').click();
+    await at('#result?');
+    const single = sent.filter(body => body.phase === 'confirmed').at(-1);
+    assert.ok(generativeInput(single), '單房請求符合實際 API 規則');
+    assert.equal(single.conditions.rooms.length, 1, '只設計所選的一間');
+    assert.equal(single.conditions.homeModel.source.kind, 'plan');
+    assert.equal(single.conditions.homeModel.openings.length, original.homeModel.openings.length, '仍讀到原圖門窗');
+    assert.deepEqual((await stored(page, projectOf(page))).draft.homeModel, single.conditions.homeModel);
+    assert.equal(await main.locator('.focus-scene-stage').getAttribute('data-mode'), 'plan');
+    await main.getByRole('link', {name:'更新空間資料'}).click();
+    await at('#gather?');
+    await uploadPlanForScope();
+    await main.getByRole('group', {name:'要做的範圍'}).getByRole('button', {name:'只做一間'}).click();
     await main.getByRole('group', {name:'要做的範圍'}).getByRole('button', {name:'挑幾間'}).click();
     const somePick = main.getByRole('group', {name:'做哪幾間'}).getByRole('button');
     const roomNames = await somePick.allTextContents();
@@ -4401,14 +4422,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.getByRole('group', {name:'做哪幾間'}).getByRole('button', {pressed:true}).count(), 2);
     await button('就做這 2 間').click();
     await main.getByRole('heading', {name:/要做哪些/}).waitFor({state:'detached'});
-    await main.getByLabel('要加的空間').selectOption('衛浴');
-    await button('加一個空間').click();
     await button('不知道，先用暫估尺寸').click();
     // Two rooms of a read plan: C7′ with the plan's own geometry.
     await at('#layout-preview?');
     const styleFirst = sent.filter(body => body.phase === 'confirmed').at(-1);
     assert.equal(styleFirst.styles.length, 1);
-    assert.deepEqual(styleFirst.conditions.rooms.map(room => room.name), [roomNames[0], roomNames[1], '衛浴']);
+    assert.ok(generativeInput(styleFirst), '多房請求符合實際 API 規則');
+    assert.deepEqual(styleFirst.conditions.rooms.map(room => room.name), [roomNames[0], roomNames[1]]);
     assert.equal(styleFirst.conditions.homeModel?.source?.kind, 'plan', '整戶原圖的幾何照送');
     } finally {
       // Back to the classic flow for the steps after this one, whatever happened here.
