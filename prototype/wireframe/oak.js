@@ -3529,7 +3529,7 @@ function editPage() {
     const missing = off ? 0 : findings.filter(item => item.status === '待補資料').length;
     const review = off ? 0 : findings.filter(item => item.status === '待覆核').length;
     const state = off ? 'off' : open ? 'open' : missing ? 'missing' : review ? 'review' : 'clear';
-    const short = off ? '關閉' : open ? open + ' 要處理' : missing ? missing + ' 缺資料' : review ? review + ' 待覆核' : '無問題';
+    const short = off ? '關閉' : open ? open + ' 要處理' : missing ? missing + ' 待補資料' : review ? review + ' 待覆核' : '未見提醒';
     return el('button', {type:'button', class:'assess-btn', 'data-state':state, 'aria-label':name + '：' + (off ? '已關閉，這一版不看' : short) + '，看' + name + '評估',
       title:off ? name + ' 已關閉' : (prefix === 'c:' ? compLabel : fengLabel), onclick:() => toCheck(key)},
       el('span', {class:'assess-btn-name'}, name), name.includes('／') && el('span', {class:'assess-btn-short', 'aria-hidden':'true'}, '消防／法規'),
@@ -6466,6 +6466,7 @@ function focusedResultPage() {
           syncScene();
           syncCosts();
           syncProposal();
+          refreshAssessment();   // the proposal's furniture is what the walkway and sprinkler checks read
         },null,'button primary');
         if (!previewPainted) apply.setAttribute('aria-disabled','true');
         aiChoices.append(apply,button('取消預覽', () => {
@@ -6528,8 +6529,15 @@ function focusedResultPage() {
     return [el('small', {class:'assessment-headline'}, assessmentHeadline(groups)), assessmentSummary('assess', groups)];
   };
   const [assessHeadline, assessBody] = assessmentParts();
-  const assessment = !walking && el('details', {class:'focus-assessment', open:(assessOpenChoice ?? !phone()) ? '' : null,
-    ontoggle:event => { assessOpenChoice = event.currentTarget.open; }},
+  // Only a person's own open / close is kept: the toggle that the initial `open` fires is not a choice.
+  const assessInitiallyOpen = assessOpenChoice ?? !phone();
+  const assessment = !walking && el('details', {class:'focus-assessment', open:assessInitiallyOpen ? '' : null,
+    'data-settled':assessInitiallyOpen ? null : '',
+    ontoggle:event => {
+      const box = event.currentTarget;
+      if (!('settled' in box.dataset)) { box.dataset.settled = ''; if (box.open) return; }
+      assessOpenChoice = box.open;
+    }},
     el('summary', {'aria-label':'空間評估：' + assessHeadline.textContent}, el('span', {class:'assessment-title'}, '空間評估'),
       assessHeadline, ic('<path d="m7 10 5 5 5-5"/>', 16)),
     assessBody,
@@ -6556,6 +6564,9 @@ function focusedResultPage() {
     el('summary', {'aria-label':'變更風格'}, el('h1', {}, space.name + '・' + looks[draft.style]), ic('<path d="m7 10 5 5 5-5"/>', 16)),
     el('div', {}, looks.map((label, index) => button(label, chooseStyle(index, undefined, 'pendingResultStyle'), index === draft.style, 'button secondary'))));
   const resultMenus = [detail, roomsMenu, styleMenu].filter(Boolean);
+  // An open menu that an outside press or Esc closes. The 空間評估 is one on a phone (a card); on a desktop it is a
+  // panel that stays (checked at the moment, so turning a phone across 720 px still works).
+  const menuActive = menu => menu.open && (menu !== assessment || phone());
   const modes = [
     ['orbit','環繞','<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>'],
     ['plan','平面','<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h7v8m4-16v6h5"/>'],
@@ -6633,15 +6644,15 @@ function focusedResultPage() {
   const resultView = el('section', {class:'focused-result','data-light':draft.daylight,'data-view':mode,
     onpointerdown:event => {
       if (event.target.closest('dialog')) return;
-      resultMenus.forEach(menu => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
+      resultMenus.forEach(menu => { if (menuActive(menu) && !menu.contains(event.target)) menu.open = false; });
     },
     onkeydown:event => {
       if (event.target.closest('dialog')) return;
       if (event.key === 'Escape') {
-        const openMenu = resultMenus.find(menu => menu.open);
+        const openMenu = resultMenus.find(menuActive);
         if (openMenu) {
           event.preventDefault();
-          resultMenus.forEach(menu => { menu.open = false; });
+          resultMenus.forEach(menu => { if (menuActive(menu)) menu.open = false; });
           openMenu.querySelector('summary').focus({preventScroll:true});
         }
       }
@@ -6690,7 +6701,7 @@ function focusedResultPage() {
   if (assessment) {
     resultView.querySelector('.focus-scene-header').after(assessment);
     // A phone's card closes like the other menus; the desktop panel stays until its own summary closes it.
-    if (phone()) resultMenus.push(assessment);
+    resultMenus.push(assessment);
   }
   return resultView;
 }

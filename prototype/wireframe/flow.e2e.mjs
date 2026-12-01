@@ -3724,6 +3724,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await page.waitForFunction(() => document.activeElement?.id === 'check-fire');
       assert.ok(await onTop(main.locator('#check-fire')), '按入口後看得到消防');
       assert.match(await main.locator('#check-fire').innerText(), /防焰地毯/);
+      // A narrower desktop keeps the toolbar on one row: both entries and ⋯ stay on the stage.
+      await page.setViewportSize({width:1024, height:768});
+      for (const control of [fireEntry, fengEntry, main.getByRole('button', {name:'更多', exact:true})]) assert.ok(await onTop(control), '1024 寬編輯頁入口與 ⋯ 按得到');
+      await page.setViewportSize({width:viewport.width, height:viewport.height});
       await page.goto(base + '#compliance?project=' + home);
     } else {
       await fireEntry.click();

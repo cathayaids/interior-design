@@ -3881,3 +3881,17 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
     max-height:calc(100cqh - 2 * var(--scene-control) - 12px - var(--scene-bottom) - 2 * var(--scene-control) - 32px);
   }
 }
+@media(min-width:721px) and (max-width:1279px) {
+  /* Tablet and small-desktop editor toolbars: the compact entries (消防／法規, 風水 with a state dot), so the
+     view tabs and ⋯ keep their one row. */
+  .edit-topbar .edit-views {flex:none}
+  .assess-btn .assess-btn-name:has(+ .assess-btn-short) {display:none}
+  .assess-btn .assess-btn-short {display:inline}
+  .assess-btn .assess-btn-state {width:10px;height:10px;padding:0;overflow:hidden;font-size:0;border-radius:12px}
+  .assess-btn:is([data-state="clear"],[data-state="off"]) .assess-btn-state {border-color:var(--ink)}
+}
+@media(min-width:721px) and (max-width:1279px) {
+  /* The style moves next to the 編輯 heading (as on phones), so the toolbar keeps ⋯ on the stage. */
+  .edit-stage .edit-topbar .style-badge {display:none}
+  .room-edit-style {display:inline;color:rgba(31,29,26,.62);font-size:13px;white-space:nowrap}
+}
