@@ -4,6 +4,7 @@ import { finishFilter, roomScene, stages } from './room-scenes.js';
 import { roomDims, roomNavigationPlan, roomReferencePlan, roomReferenceSection, wireframeDrawingSet } from './fast-route/lib/drawings.js';
 import { fitToShape, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
 import { statedSizes } from './fast-route/lib/stated-sizes.js';
+import { pingFromDims } from './fast-route/lib/context.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
 import { PLAN_ERRORS, MEDIA } from './fast-route/lib/plan.js';
@@ -268,7 +269,7 @@ let projectCount = 0;
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices'];
-const standalone = ['entry', 'homes', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'styles', 'first-draft', 'gather', 'composing'];
+const standalone = ['entry', 'homes', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'styles', 'first-draft', 'gather', 'size-guess', 'composing'];
 
 // Keep Chinese words and measurements together while preserving the original copy.
 const proseSegmenter = typeof Intl.Segmenter === 'function'
@@ -1375,7 +1376,7 @@ function projectPhoto(stage = stages.length - 1, projectDraft = draft) {
 
 const phaseDefs = [
   ['你的想像', 'idea', ['entry','idea','refine','brief','sketching','impression','heard','styles','first-draft']],
-  ['你家的空間', 'space', ['space','camera','scanning','conditions','read','style','layout-preview','gather','composing']],
+  ['你家的空間', 'space', ['space','camera','scanning','conditions','read','style','layout-preview','gather','size-guess','composing']],
   ['看見成品', 'result', ['generating','result','project','whole','materials','compare']],
   ['完整設計', 'pricing', ['pricing','unlock', ...premium]],
 ];
@@ -5887,7 +5888,11 @@ function composingPage() {
       const space = byId.get(room.id);
       if (!space) continue;
       for (const field of ['w', 'd', 'h']) {
-        if (room[field] && !space.manualDimensions?.has(field) && space.source !== 'plan') { space[field] = String(room[field]); (space.estimated ??= new Set()).add(field); }
+        if (room[field] && !space.manualDimensions?.has(field) && space.source !== 'plan') {
+          // A C2 guess is an estimate, not sent as a size; the generated size replaces it and is the estimate now.
+          if (space.sizeGuess && String(room[field]) !== String(space[field])) delete space.sizeGuess;
+          space[field] = String(room[field]); (space.estimated ??= new Set()).add(field);
+        }
       }
       // Its own finishes, kept apart from the editor's AI proposal (space.aiProposal).
       if (room.finishes) space.generatedFinishes = room.finishes;
@@ -6116,7 +6121,8 @@ function gatherPage() {
   const handheld = matchMedia('(pointer: coarse)').matches || matchMedia('(max-width: 767px)').matches;
   const usual = (space, field) => space.draftSize?.[field] ?? (field === 'h' ? 2.8 : space.defaults[field === 'w' ? 0 : 1]);
   const pending = state.spaces.flatMap(space => ['w', 'd'].filter(field => !space[field]).map(field => [space, field]));
-  const note = el('small', {class:'flow-gather-note', role:'status'});
+  const note = el('small', {class:'flow-gather-note', role:'status'}, gatherNotice);
+  gatherNotice = '';
   const sizeInput = (field, label) => el('label', {class:'flow-size'}, el('span', {}, label),
     el('input', {type:'number', inputmode:'decimal', step:'0.1', min:LIMITS[field][0], max:LIMITS[field][1], value:selected[field] || '',
       placeholder:'待補（暫估 ' + usual(selected, field) + '）', 'aria-label':selected.name + label + '（公尺）',
@@ -6129,7 +6135,7 @@ function gatherPage() {
         saveProjects();
         render(false);
       }}),
-    el('small', {}, selected[field] ? SIZE_SOURCES[sizeSource(selected, field)] : '待補'));
+    el('small', {}, selected[field] ? sizeSourceLabel(selected, field) : '待補'));
   const shots = selected.photos ?? [];
   const shot = selected.source === 'photo' ? shots.find(item => item.mediaId === selected.activePhotoId) ?? shots.at(-1) : null;
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));
@@ -6150,13 +6156,8 @@ function gatherPage() {
       choice ? planScopeChoice(state, choice) : el('h2', {class:'flow-room-title'}, selected.name),
       // C1 four ways in: nothing yet (estimates, said as 暫估), a plan, a photo, or sizes the owner knows.
       el('div', {class:'flow-sources', role:'group', 'aria-label':'空間資料'},
-        el('button', {type:'button', class:'space-source', onclick:() => {
-          const missing = ['w', 'd'].filter(field => !selected[field]);
-          for (const field of missing) { selected[field] = String(usual(selected, field)); (selected.estimated ??= new Set()).add(field); }
-          saveProjects();
-          render(false);
-          screen.querySelector('.flow-gather-note')?.replaceChildren(missing.length ? selected.name + '先用暫估尺寸，之後可以改。' : selected.name + '的尺寸已經有了。');
-        }}, IC.home(), el('strong', {}, '什麼都沒有'), el('small', {}, '先用暫估')),
+        // C2: 什麼都沒有 opens the recommended sizes (a page of its own, so back returns here).
+        el('button', {type:'button', class:'space-source', onclick:() => go('size-guess')}, IC.home(), el('strong', {}, '什麼都沒有'), el('small', {}, '用推薦尺寸')),
         el('label', {class:'space-source'}, reader.input('上傳平面圖', MEDIA.join(',')), IC.upload(), el('strong', {}, '平面圖'), el('small', {}, '一間或整戶，最準')),
         el('label', {class:'space-source'}, reader.input('上傳照片', 'image/jpeg,image/png,image/webp'), IC.camera(), el('strong', {}, '照片'), el('small', {}, '這一間')),
         // [ ] The walk-through itself comes with #99; this entry only says so and never counts as done.
@@ -6198,6 +6199,141 @@ function gatherPage() {
         if (pending.length) { note.textContent = '還有尺寸待補：填上，或按「不知道，先用暫估尺寸」。'; return; }
         proceed();
       }, null, 'button primary')));
+}
+
+/* ---------------- C2 什麼都沒有：推薦尺寸 ----------------
+   Each choice is built from the common sizes already used by 「先用常見尺寸」 (spaceKinds). Its numbers are said as
+   暫估 with where they came from; an axis that was measured (typed, or read from a plan) is never replaced. */
+let gatherNotice = '';
+const usualOf = kind => spaceKinds.find(([, name]) => name === kind)?.[3] ?? [4, 3.4];
+const scaledSize = (size, factor) => size.map(value => Math.round(value * factor * 10) / 10);
+const SIZE_GUESSES = [
+  {id:'living-small', label:'小客廳', rooms:[{kind:'客廳', size:scaledSize(usualOf('客廳'), 0.8)}], from:'一般客廳的 0.8 倍'},
+  {id:'living', label:'一般客廳', rooms:[{kind:'客廳', size:usualOf('客廳')}], from:'客廳常見尺寸（同「先用常見尺寸」）'},
+  {id:'living-large', label:'大客廳', rooms:[{kind:'客廳', size:scaledSize(usualOf('客廳'), 1.2)}], from:'一般客廳的 1.2 倍'},
+  {id:'suite', label:'套房', rooms:[{kind:'臥室', size:usualOf('臥室')}, {kind:'衛浴', size:usualOf('衛浴')}], from:'臥室與衛浴的常見尺寸'},
+  {id:'home-3', label:'整戶三房', whole:true, from:'每間房的初稿暫估，沒有的用該類常見尺寸'},
+];
+// The concept rooms of 整戶三房, only for a project that has no rooms of its own yet (one assumed 客廳).
+const HOME_3_ROOMS = ['主臥', '次臥 1', '次臥 2', '客廳', '餐廳', '廚房', '衛浴'];
+const sizeGuessPicks = new WeakMap();
+
+/** An axis the owner gave or a plan read (typed, said in the sentence, read from a plan): anything but an estimate. */
+const measuredAxis = (space, field) => Boolean(space[field]) && !['usual', 'estimate'].includes(sizeSource(space, field));
+
+function sizeSourceLabel(space, field) {
+  const source = sizeSource(space, field);
+  const id = source === 'estimate' ? space.sizeGuess ?? '' : '';
+  const label = SIZE_GUESSES.find(item => item.id === id)?.label ?? (id.startsWith('kind-') ? '常見' + id.slice(5) : '');
+  return SIZE_SOURCES[source] + (label ? '（' + label + '）' : '');
+}
+
+/** What one choice would do to this project: each room, the size it gets, and the axes it keeps. */
+function sizeGuessPlan(state, guess) {
+  const selected = state.spaces[state.activeSpace];
+  // Only an empty assumed room (no photo, no size of the owner's) may give way to concept rooms; one with data stays.
+  const lone = state.spaces.length === 1 && state.spaces[0].assumed ? state.spaces[0] : null;
+  const onlyAssumed = Boolean(lone) && !lone.photos?.length && !['w', 'd', 'h'].some(field => measuredAxis(lone, field));
+  const draftUsual = space => [0, 1].map(index => space.draftSize?.[['w', 'd'][index]] ?? space.defaults[index]);
+  if (guess.whole) {
+    // A project with its own rooms (from the sentence or a plan) only gets its missing sizes; a template is never
+    // laid over it. With no rooms yet, the three-bedroom concept rooms are added as estimates.
+    if (onlyAssumed) return {add:true, rooms:HOME_3_ROOMS.map(name => ({space:null, name, size:usualOf(namedSpace(name).kind)}))};
+    // The assumed living room with the owner's data stays as the concept home's 客廳; the other rooms are added.
+    if (lone && lone.kind === '客廳') return {add:true, rooms:HOME_3_ROOMS.map(name => ({space:name === '客廳' ? lone : null, name,
+      size:usualOf(namedSpace(name).kind)}))};
+    return {rooms:state.spaces.map(space => ({space, name:space.name, size:draftUsual(space)}))};
+  }
+  if (onlyAssumed && !guess.rooms.some(({kind}) => kind === state.spaces[0].kind)) {
+    return {add:true, rooms:guess.rooms.map(({kind, size}) => ({space:null, name:kind, size}))};
+  }
+  const used = new Set();
+  const rooms = guess.rooms.map(({kind, size}) => {
+    const fits = space => space.kind === kind && !used.has(space);
+    const space = fits(selected) ? selected : state.spaces.find(item => fits(item) && !['w', 'd'].every(field => measuredAxis(item, field)))
+      ?? state.spaces.find(fits);
+    if (space) used.add(space);
+    return space && {space, name:space.name, size};
+  });
+  return rooms.every(Boolean) ? {rooms} : {missing:guess.rooms.filter((_, index) => !rooms[index]).map(({kind}) => kind)};
+}
+
+function applySizeGuess(state, guess) {
+  const plan = sizeGuessPlan(state, guess);
+  if (!plan.rooms) return '';
+  const estimate = (space, size) => {
+    const filled = ['w', 'd'].filter(field => !measuredAxis(space, field));
+    filled.forEach(field => {
+      space[field] = String(size[field === 'w' ? 0 : 1]);
+      (space.estimated ??= new Set()).add(field);
+    });
+    if (filled.length) space.sizeGuess = guess.id;
+  };
+  if (plan.add) {
+    state.spaces = plan.rooms.map(({space: kept, name, size}) => {
+      const space = kept ?? namedSpace(name);
+      space.assumed = false;
+      estimate(space, size);
+      return space;
+    });
+    state.activeSpace = 0;
+  } else plan.rooms.forEach(({space, size}) => estimate(space, size));
+  saveProjects();
+  const kept = plan.rooms.filter(({space}) => space && ['w', 'd'].some(field => measuredAxis(space, field))).map(({name}) => name);
+  return guess.label + '的暫估尺寸已放進' + (plan.add ? ' ' + plan.rooms.length + ' 個空間' : plan.rooms.map(({name}) => name).join('、'))
+    + (kept.length ? '；' + kept.join('、') + '量過的尺寸保留' : '') + '，之後可以改。';
+}
+
+function sizeGuessPage() {
+  const state = draft;
+  if (!state.spaces?.length) state.spaces = [Object.assign(namedSpace('客廳'), {assumed:true})];
+  if (!state.spaces[state.activeSpace]) state.activeSpace = 0;
+  const selected = state.spaces[state.activeSpace];
+  // Recommended: a project with several rooms of its own (from the sentence or a plan) gets 整戶三房, which only
+  // fills those rooms; one bedroom or bathroom gets 套房; another single room its own common size; else 一般客廳.
+  const ownRooms = state.spaces.filter(space => !space.assumed);
+  // A room of another kind (書房, 臥室, 廚房…) gets its own common size as one more choice.
+  const own = selected.kind !== '客廳' && {id:'kind-' + selected.kind, label:'常見' + selected.kind,
+    rooms:[{kind:selected.kind, size:usualOf(selected.kind)}], from:selected.kind + '常見尺寸（同「先用常見尺寸」）'};
+  const guesses = [...SIZE_GUESSES, ...(own ? [own] : [])];
+  const plans = new Map(guesses.map(guess => [guess.id, sizeGuessPlan(state, guess)]));
+  // Recommended is always one that can be used: several rooms → 整戶三房; a bedroom with a bathroom → 套房; another
+  // single room → its own common size; else 一般客廳.
+  const first = [ownRooms.length > 1 && 'home-3', ['臥室', '衛浴'].includes(selected.kind) && 'suite', own?.id, 'living']
+    .find(id => id && plans.get(id)?.rooms) ?? guesses.find(guess => plans.get(guess.id).rooms)?.id;
+  const picked = guesses.find(item => item.id === sizeGuessPicks.get(state) && plans.get(item.id).rooms) ?? guesses.find(item => item.id === first);
+  const sizeText = size => size[0] + ' × ' + size[1] + ' 公尺・約 ' + pingFromDims(size[0], size[1]) + ' 坪';
+  const pick = id => { sizeGuessPicks.set(state, id); render(false); screen.querySelector('.flow-guess[data-guess="' + id + '"]')?.focus({preventScroll:true}); };
+  const plan = plans.get(picked.id);
+  const preview = plan.rooms ? el('ul', {class:'flow-guess-preview'}, plan.rooms.map(({space, name, size}) => {
+    const keep = space ? ['w', 'd'].filter(field => measuredAxis(space, field)) : [];
+    return el('li', {}, el('strong', {}, name), el('span', {}, keep.length === 2 ? '量過的尺寸保留：' + space.w + ' × ' + space.d + ' 公尺'
+      : '暫估 ' + sizeText(size)), keep.length === 1 && el('small', {}, (keep[0] === 'w' ? '長' : '寬') + '保留量過的 ' + space[keep[0]] + ' 公尺'));
+  })) : el('p', {class:'muted'}, '這個專案沒有' + plan.missing.join('、') + '，這個選項用不上。');
+  return focusedFlow('flow-size-guess', 1,
+    el('div', {class:'focus-flow-visual flow-visual flow-rooms', 'aria-label':'會放進的尺寸'},
+      el('h2', {}, picked.label), preview, el('small', {class:'muted'}, '出處：' + picked.from)),
+    [
+      el('h1', {tabindex:'-1'}, '先用推薦尺寸'),
+      el('p', {class:'space-hint'}, '不知道尺寸也沒關係。選最接近的，會標成「暫估」，之後可以改；量過的尺寸不會被換掉。'),
+      el('div', {class:'flow-guesses', role:'group', 'aria-label':'推薦尺寸'}, guesses.map(guess => {
+        const result = plans.get(guess.id);
+        const sizes = guess.whole ? (result.add ? '加上 ' + result.rooms.length + ' 個概念空間' : '補上 ' + result.rooms.length + ' 個空間的暫估')
+          : guess.rooms.map(({kind, size}) => (guess.rooms.length > 1 ? kind + ' ' : '') + sizeText(size)).join('；');
+        return el('button', {type:'button', class:'flow-guess', 'data-guess':guess.id, 'aria-pressed':String(guess.id === picked.id),
+          disabled:result.rooms ? null : '', onclick:() => pick(guess.id)},
+          el('strong', {}, guess.label, guess.id === first && el('small', {class:'flow-recommended'}, '推薦')),
+          el('span', {}, sizes), el('small', {}, result.rooms ? '出處：' + guess.from : '本案沒有' + result.missing.join('、')));
+      })),
+    ],
+    el('div', {class:'space-actions'}, link('‹ 回空間資料', 'gather', 'text-link'),
+      Object.assign(button('用這個尺寸', () => {
+        if (!plan.rooms) return;
+        gatherNotice = applySizeGuess(state, picked);
+        sizeGuessPicks.delete(state);
+        // Back to C in place of C2, so the browser's back does not reopen the choice just made.
+        location.replace(href('gather'));
+      }, null, 'button primary'), {disabled:!plan.rooms})));
 }
 
 function planScopeChoice(state, choice) {
@@ -6993,7 +7129,8 @@ function resultQuote(space, size, look, onQuoteChange, assessment) {
     const values = sumCosts(activeItems);
     const amount = sumAmounts(activeItems);
     total.textContent = '約 ' + amount.toLocaleString('zh-TW') + ' 元';
-    range.textContent = quoteRange(values) + '・實際以現場丈量為準';
+    // #98 C2: a room on estimated sizes says so next to its range.
+    range.textContent = quoteRange(values) + (['w', 'd'].some(field => sizeSource(space, field) === 'estimate') ? '・尺寸是暫估的' : '') + '・實際以現場丈量為準';
     breakdown.replaceChildren(...categories.map(([name, match]) => {
       const rows = items.filter(match);
       const subtotal = sumAmounts(included(rows));
@@ -8153,6 +8290,7 @@ const pages = {
   styles: stylesPage,
   'first-draft': firstDraftPage,
   gather: gatherPage,
+  'size-guess': sizeGuessPage,
   composing: composingPage,
   impression: impressionPage,
   'layout-preview': layoutPreviewPage,
@@ -9164,7 +9302,7 @@ const railSections = {
 function updateNavigation(page) {
   // A home's own page belongs to the account side (WP6): no rail and no progress of the first visit.
   const immersed = Boolean(draft.spaces) && page !== 'project' && (scopedPages.includes(page) ||
-    ['idea','refine','space','impression','sketching','layout-preview','generating','result','edit','unlock','unlocked','heard','styles','first-draft','gather','composing'].includes(page));
+    ['idea','refine','space','impression','sketching','layout-preview','generating','result','edit','unlock','unlocked','heard','styles','first-draft','gather','size-guess','composing'].includes(page));
   document.body.classList.toggle('focused-design', immersed);
   const work = !immersed && !standalone.includes(page) && page !== 'unlock' && page !== 'project';
   document.body.dataset.page = page;
