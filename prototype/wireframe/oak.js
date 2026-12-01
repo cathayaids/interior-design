@@ -24,6 +24,7 @@ import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/li
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { GENERATIVE_CONVERTER, generateSpace, pruneBrief } from './fast-route/lib/generate-client.js';
+import { briefDiagram } from './fast-route/lib/brief-diagram.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
 import { buildEditReport, chooseProvider, providerFromParam, sendEditReport } from './fast-route/lib/edit-log.js';
 import { setCatalog } from './fast-route/lib/edit-commands.js';
@@ -5704,9 +5705,7 @@ function conditionList(state) {
 
 /** B2's sketch of what was heard. Set `briefDiagram` (a pure function returning an SVG string) to draw it; it says
  *  plainly that the real layout comes later (B4). */
-let briefDiagram = null;
 function briefDiagramView(rooms, answers = {}) {
-  if (typeof briefDiagram !== 'function') return null;
   const drawing = briefDiagram(rooms, {household:answers.household, areaPing:answers.areaPing ? Number(answers.areaPing) : undefined, preferences:answers.musts ?? []});
   return drawing && el('figure', {class:'flow-brief-diagram'}, svg(drawing), el('figcaption', {}, '示意：格局在下一步才會畫出來'));
 }
@@ -6060,6 +6059,8 @@ function wholeLayoutPage() {
   const rooms = home.rooms.map(room => ({...room, name:byId.get(room.id)?.name || room.name}));
   const drawn = svg(wholeHomePlan({...home, rooms}, selected?.id));
   const proposed = home.source.kind === 'brief';
+  const roomLink = selected && room3DLink('看' + selected.name + ' 3D','button primary');
+  const editLink = selected && draft.unlocked && link('編輯' + selected.name,'edit','button secondary');
   const choose = id => {
     const index = draft.spaces.findIndex(space => space.id === id);
     if (index < 0) return;
@@ -6069,6 +6070,8 @@ function wholeLayoutPage() {
       // The 3D stays mounted: only the selection moves, here and in the room list.
       homeScene.setSelectedRoom?.(id);
       screen.querySelectorAll('[data-pick-room]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.pickRoom === id)));
+      if (roomLink) roomLink.textContent = '看' + activeSpace().name + ' 3D';
+      if (editLink) editLink.textContent = '編輯' + activeSpace().name;
       saveProjects();
       return;
     }
@@ -6101,6 +6104,7 @@ function wholeLayoutPage() {
       sizeForRoom:room => { const space = byId.get(room.id); return space ? focusedRoomGeometry(space) : null; },
       onSelectRoom:id => choose(id),
       onContextLost:() => backToPlan('整戶 3D 停止了（顯示卡資源不足），先看平面；房間清單一樣可以選。')});
+    if (!homeScene) backToPlan('這個裝置目前無法打開整戶 3D，仍可看平面與房間清單。');
   }).catch(() => backToPlan('整戶 3D 現在打不開，先看平面；也可以選房看那一間的 3D。'));
   const visual = el('div', {class:'focused-layout-drawing focus-flow-visual whole-layout-visual'}, holder || drawn,
     !holder && el('p', {class:'home-plan-legend'}, '深色線是牆，棕色線是通道，藍色線是窗。'));
@@ -6128,8 +6132,7 @@ function wholeLayoutPage() {
       el('span', {class:'plan-upgrade-icon'}, IC.lock()),
       el('strong', {}, '解鎖完整設計'), el('b', {}, '看方案')),
   ], [
-    selected && room3DLink('看' + selected.name + ' 3D', 'button primary'),
-    selected && draft.unlocked && link('編輯' + selected.name, 'edit', 'button secondary'),
+    roomLink, editLink,
   ]);
 }
 
@@ -6166,7 +6169,7 @@ function planSourceReview(plan) {
 
 function layoutPreviewPage() {
   if (draft.homeModel?.source.kind === 'brief' && new URLSearchParams(location.hash.split('?')[1]).get('brief') === '1') return wholeBriefPrompt();
-  if (draft.homeModel) return wholeLayoutPage();
+  if (draft.homeModel?.rooms.length > 1) return wholeLayoutPage();
   if (!draft.wholePlan && isWholeHomeBrief(draft.idea)) return wholeBriefPrompt();
   const selected = draft.spaces[draft.activeSpace];
   if (!selected?.name) return focusedSpacePage();
@@ -6217,7 +6220,7 @@ function layoutPreviewPage() {
     const aisle = aisleWidth(roomLayout(size), size.openKitchen);
     visual = el('div', {class:'focused-layout-drawing focus-flow-visual'},
       el('img', {alt:selected.name + '平面配置・' + dimensionLabel(size), draggable:'false', src:drawn(size, roomLook())}),
-      el('small', {}, fromPlan ? '照你上傳的平面圖畫的' : '照你給的條件畫的'));
+      el('small', {}, fromPlan ? '照你上傳的平面圖畫的' : generatedHome() ? '依你確認的條件生成' : '照你給的條件畫的'));
     about = [
       el('p', {}, phone ? basis + (mixed ? '。' : '畫的')
         : basis + (mixed ? (windows ? '，' + windows.slice(1) : '') + '。' : windows + '畫的。') + (Number.isFinite(aisle) && aisle >= 0.9 ? '走道都留了 90 公分以上。' : '')),
@@ -6231,7 +6234,7 @@ function layoutPreviewPage() {
       el('h1', {}, whole ? '整戶的平面配置' : selected.name + '的平面配置'),
       ...[about].flat(),
       // Back to the sizes of this same home; what was filled in, and the look, are still there.
-      link('修改尺寸', 'space', 'text-link size-edit'),
+      link('修改尺寸', generatedHome() ? 'gather' : 'space', 'text-link size-edit'),
       !draft.unlocked && el('a', {class:'plan-upgrade', href:href('pricing') + '&from=layout-preview'},
         el('span', {class:'plan-upgrade-icon'}, IC.lock()),
         el('span', {}, el('strong', {}, whole ? '想改隔間、換擺法？' : '想換擺法、移家具？'),
