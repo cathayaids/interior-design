@@ -32,7 +32,9 @@ export function usableHomePlan(home) {
     const {x0, x1, z0, z1} = bbox(room.polygon);
     const maxDepth = room.type === '走道' && home.source.kind === 'brief' ? 1800 : 60;
     const axisAligned = edges(room.polygon).every(([a,b]) => a[0] === b[0] || a[1] === b[1]);
-    return x1 - x0 <= maxDepth && z1 - z0 <= 60 && (axisAligned || (x1 - x0) * (z1 - z0) <= 45);
+    if (x1 - x0 > maxDepth || z1 - z0 > 60) return false;
+    if (axisAligned || room.type === '走道') return true;
+    return (x1 - x0) * (z1 - z0) <= 45 && Boolean(inscribedRect(room.polygon));
   })) return false;
   const rooms = new Set(home.rooms.map(room => room.id)), knowsRoom = value => value == null || rooms.has(value);
   if (rooms.size !== home.rooms.length || !home.walls.every(wall =>

@@ -17,6 +17,9 @@ test('rejects untyped and incomplete persisted geometry before any drawing is ge
   thickness.walls[0].thickness = '0.12';
   assert.equal(usableHomePlan(thickness), false);
   assert.equal(usableHomePlan({...homeModel, openings:undefined}), false);
+  const thinDiagonal = structuredClone(homeModel);
+  thinDiagonal.rooms[0].polygon = [[0,0],[6.4,6.4],[6.4,6.6],[0,0.2]];
+  assert.equal(usableHomePlan(thinDiagonal), false);
 });
 
 test('the room plan and its handover drawing use the same opening on the same shared wall', () => {
