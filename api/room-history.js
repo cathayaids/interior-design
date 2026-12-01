@@ -1,5 +1,5 @@
 // GET /api/room-history?id=&room=&limit=&cursor=: one room's events, newest first (owner only).
-import { ApiError, bearer, fail, failFor, PROJECT_ID, sameOrigin, send, startJson } from '../server/api-http.js';
+import { ApiError, bearer, cors, fail, failFor, PROJECT_ID, sameOrigin, send, startJson } from '../server/api-http.js';
 import { roomForEdit, roomHistory } from '../server/rooms-sql.js';
 
 const ROOM_KEY = /^[a-z0-9-]{1,16}$/;
@@ -29,6 +29,7 @@ async function get(req, res, params) {
 }
 
 export default async function handler(req, res) {
+  if (cors(req, res, 'GET')) return;
   startJson(res);
   if (req.method !== 'GET') {
     res.setHeader('allow', 'GET');

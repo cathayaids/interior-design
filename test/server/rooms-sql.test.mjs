@@ -6,7 +6,10 @@ import { resetTestDatabase } from '../../scripts/db-test-reset.mjs';
 import { migrate } from '../../scripts/db-migrate.mjs';
 
 let url = null;
-try { url = await resetTestDatabase(); } catch (error) { console.log(`# skipped: no local test database (${error.code ?? error.message})`); }
+try { url = await resetTestDatabase(); } catch (error) {
+  if (error.code === 'NON_LOCAL_DATABASE') throw error;   // never skip quietly past the guard
+  console.log(`# skipped: no local test database (${error.code ?? error.message})`);
+}
 
 describe('rooms-sql against Postgres', { skip: !url }, () => {
   let sql, closeDb, query;
