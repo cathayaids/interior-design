@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canonical, importBody, importProject, linkOf, newOwnerKey, ownerKey, readLinks, readProject, roomsForImport, roomsToApply,
-  stateForServer, stateText, syncedRooms, unavailable, withLocalSketches, OWNER_KEY_STORAGE } from '../lib/project-sync.js';
+import { apiBase, backendReady, canonical, importBody, importProject, linkOf, newOwnerKey, ownerKey, readLinks, readProject, roomsForImport, roomsToApply,
+  roomWrite, stateForServer, stateText, syncedRooms, unavailable, withLocalSketches, writable, API_BASE_STORAGE, OWNER_KEY_STORAGE } from '../lib/project-sync.js';
 import { emptyRoomState } from '../lib/edit-commands.js';
 
 const memory = () => {
@@ -12,7 +12,7 @@ const KEY = 'A'.repeat(43);
 const SERVER = 'p_' + 'b'.repeat(22);
 const IMPORT = '123e4567-e89b-42d3-a456-426614174000';
 const room = (over = {}) => ({ id: 'sabc123', name: '客廳', space: '客廳', geometry: { w: 5.6, d: 4.7, h: 2.8 }, state: emptyRoomState(), ...over });
-const reply = (status, body) => ({ status, json: async () => body });
+const reply = (status, body, headers = {}) => ({ status, json: async () => body, headers: { get: (name) => headers[name] ?? null } });
 const fetchSeq = (...answers) => {
   const calls = [];
   const fn = async (url, init) => {
@@ -193,4 +193,92 @@ test('unavailable() tells a missing backend from a real answer', () => {
   assert.equal(unavailable({ status: 404, body: { error: { code: 'not_found' } } }), false);
   assert.equal(unavailable({ status: 400, body: { error: { code: 'invalid_request' } } }), false);
   assert.equal(unavailable({ status: 0, body: null }), true);
+});
+
+test('the API origin: this site by default, a local setting (browser first, then the build) when it is an http(s) origin', () => {
+  assert.equal(apiBase(), '');
+  assert.equal(apiBase({ meta: 'https://api.example.test/some/path' }), 'https://api.example.test');
+  const storage = memory();
+  storage.setItem(API_BASE_STORAGE, 'http://10.0.0.5:5195');
+  assert.equal(apiBase({ meta: 'https://api.example.test', storage }), 'http://10.0.0.5:5195', 'this browser wins');
+  for (const bad of ['javascript:alert(1)', 'ftp://x.test', 'https://user:pw@x.test', 'not a url']) {
+    assert.equal(apiBase({ meta: bad }), '', bad);
+  }
+});
+
+test('requests go to the API origin with no cookies; the probe reads projects from ai-status', async () => {
+  const fetchFn = fetchSeq(reply(200, { live: false, projects: true }), reply(200, { live: false }), new TypeError('CORS'));
+  assert.equal(await backendReady({ fetchFn, origin: 'https://api.example.test' }), true);
+  assert.equal(fetchFn.calls[0].url, 'https://api.example.test/api/ai-status');
+  assert.equal(fetchFn.calls[0].init.credentials, 'omit');
+  assert.equal(await backendReady({ fetchFn }), false, 'an older server without the field');
+  assert.equal(await backendReady({ fetchFn }), false, 'a cross-origin API that does not allow this page');
+});
+
+test('403 (a page not allowed, a share token) is treated like a missing backend: keep saving here', () => {
+  assert.equal(unavailable({ status: 403, body: { error: { code: 'forbidden' } } }), true);
+});
+
+test('the import keeps each room\'s receipt version and geometry, so a later size change is a resize', () => {
+  const sent = roomsForImport([room(), room({ id: 'sb', space: '臥室' })]).rooms;
+  const synced = syncedRooms(sent, [{ key: 'sabc123', version: 1 }, { key: 'sb', version: 3 }]);
+  assert.equal(synced.sb.version, 3);
+  assert.equal(synced.sabc123.geometry, canonical({ w: 5.6, d: 4.7, h: 2.8 }));
+});
+
+const edit = (body) => ({ action: 'apply', projectId: SERVER, room: 'sabc123', baseVersion: 2, commands: [{ op: 'move', target: 'sofa', x: 0.4, z: 0 }], source: 'owner', ...body });
+const ids = () => { let n = 0; return () => '00000000-0000-4000-8000-00000000000' + n++; };
+
+test('room-edit: a write carries the key, baseVersion and a fresh operationId; 200 gives the new version and state', async () => {
+  const fetchFn = fetchSeq(reply(200, { operationId: 'x', room: 'sabc123', version: 3, state: emptyRoomState(), adjusted: [] }));
+  const result = await roomWrite({ fetchFn, ownerKey: KEY, body: edit(), decide: () => null, newId: ids(), origin: 'https://api.example.test' });
+  assert.equal(result.kind, 'ok');
+  assert.equal(result.reply.version, 3);
+  const [call] = fetchFn.calls;
+  assert.equal(call.url, 'https://api.example.test/api/room-edit');
+  assert.equal(call.init.headers.authorization, 'Bearer ' + KEY);
+  assert.equal(call.init.headers['content-type'], 'application/json');
+  assert.equal(call.body.baseVersion, 2);
+  assert.match(call.body.operationId, /^[0-9a-f-]{36}$/);
+});
+
+test('room-edit: furniture outside asks, then sends again with a new operationId and the choice', async () => {
+  const fetchFn = fetchSeq(outside(pieces), reply(200, { version: 3, state: emptyRoomState(), adjusted: [] }));
+  const result = await roomWrite({ fetchFn, ownerKey: KEY, body: edit({ action: 'resize', geometry: { w: 2.2, d: 2.2, h: 2.8 } }), decide: () => 'remove', newId: ids() });
+  assert.equal(result.kind, 'ok');
+  assert.notEqual(fetchFn.calls[0].body.operationId, fetchFn.calls[1].body.operationId);
+  assert.deepEqual(fetchFn.calls[1].body.removeOutside, [{ room: 'sabc123', id: 'sofa' }, { room: 'sabc123', id: 'own:1' }]);
+  assert.equal(fetchFn.calls[1].body.clampOutside, true);
+  assert.equal((await roomWrite({ fetchFn: fetchSeq(outside(pieces)), ownerKey: KEY, body: edit(), decide: () => null, newId: ids() })).kind, 'declined');
+});
+
+test('room-edit: conflicts, refused commands, nothing to undo and a missing backend each have their own answer', async () => {
+  const one = (answer, body = edit()) => roomWrite({ fetchFn: fetchSeq(answer), ownerKey: KEY, body, decide: () => null, newId: ids() });
+  assert.deepEqual(await one(reply(409, { error: { code: 'version_conflict' }, currentVersion: 5 })), { kind: 'conflict', currentVersion: 5, room: null });
+  assert.deepEqual(await one(reply(409, { error: { code: 'version_conflict' }, currentVersion: 5, room: 'other' }), edit({ action: 'undo' })),
+    { kind: 'conflict', currentVersion: 5, room: 'other' });
+  assert.equal((await one(reply(422, { error: { code: 'no_valid_commands' }, results: [{ ok: false, reason: 'x' }] }))).kind, 'rejected');
+  assert.equal((await one(reply(409, { error: { code: 'nothing_to_undo' } }), edit({ action: 'undo' }))).kind, 'nothing');
+  for (const answer of [reply(503, {}), reply(403, { error: { code: 'forbidden' } }), new TypeError('offline')]) assert.equal((await one(answer)).kind, 'unavailable');
+  const failed = await one(reply(400, { error: { code: 'invalid_request', message: '專案資料格式不正確。' } }));
+  assert.equal(failed.message, '專案資料格式不正確。');
+});
+
+test('room-edit: 429 waits Retry-After once (at most 60 s), then gives up', async () => {
+  const waits = [];
+  const busy = reply(429, { error: { code: 'busy' } }, { 'retry-after': '90' });
+  const ok = await roomWrite({ fetchFn: fetchSeq(busy, reply(200, { version: 3, state: emptyRoomState() })), ownerKey: KEY, body: edit(),
+    decide: () => null, newId: ids(), wait: async (ms) => { waits.push(ms); } });
+  assert.equal(ok.kind, 'ok');
+  assert.deepEqual(waits, [60000]);
+  const gaveUp = await roomWrite({ fetchFn: fetchSeq(busy, busy), ownerKey: KEY, body: edit(), decide: () => null, newId: ids(), wait: async () => {} });
+  assert.equal(gaveUp.kind, 'busy');
+});
+
+test('a change is written only when the room was in step with the server before it', () => {
+  assert.equal(writable({ text: 'a' }, 'a', 'b'), true);
+  assert.equal(writable({ text: 'a' }, 'x', 'b'), false, 'an earlier change was not written');
+  assert.equal(writable({ text: 'a' }, 'a', 'a'), false, 'nothing changed');
+  assert.equal(writable({ text: 'a', diverged: true }, 'a', 'b'), false);
+  assert.equal(writable(undefined, 'a', 'b'), false);
 });
