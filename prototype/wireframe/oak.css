@@ -1876,7 +1876,8 @@ body:has(main>:is(.focus-flow,.refine-shell,.swipe-shell,.impression))>.site-hea
 .focus-flow-header {
   display:flex;gap:18px;align-items:center;padding:12px 28px 0;border-radius:24px 24px 0 0;
 }
-.focus-flow-header a {display:grid;flex:none;place-items:center;width:44px;height:44px;margin-inline-start:-7px}
+/* The home mark is the header's own link; the account menu's links inside the header keep their own layout (#94). */
+.focus-flow-header > a {display:grid;flex:none;place-items:center;width:44px;height:44px;margin-inline-start:-7px}
 .focus-flow-header .focused-phases {flex:1;min-width:0}
 .focus-flow-panel {display:flex;flex-direction:column;min-height:0;border-radius:0 0 24px 24px;overflow:hidden}
 .focus-flow-content {flex:1;display:flex;flex-direction:column;align-items:stretch;gap:14px;overflow:auto;padding:20px 28px}
@@ -1984,7 +1985,7 @@ body:has(main>:is(.focus-flow,.refine-shell,.swipe-shell,.impression))>.site-hea
     padding:0}
   .focus-flow-header {grid-area:1 / 1;display:grid;grid-template-columns:44px minmax(0,1fr) 44px;
     gap:8px;padding:0 8px;border-radius:0;background:transparent}
-  .focus-flow-header a {margin-inline-start:0}
+  .focus-flow-header > a {margin-inline-start:0}
   .focus-flow-header .focused-phases {justify-self:center;display:flex;gap:4px;width:auto}
   .focus-flow-header .focused-phases li {width:22px;height:3px;overflow:hidden;white-space:nowrap;padding:0;
     border-top-width:3px;border-radius:0;text-indent:40px}
@@ -2121,7 +2122,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 @media(max-width:1023px) {
   .focus-flow {height:auto;min-height:100svh;grid-template-columns:minmax(0,1fr);grid-template-rows:52px auto minmax(0,1fr);padding:0}
   .focus-flow-header {grid-area:1 / 1;display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px;padding:0 8px;border-radius:0;background:transparent}
-  .focus-flow-header a {margin-inline-start:0}
+  .focus-flow-header > a {margin-inline-start:0}
   .focus-flow-header .focused-phases {justify-self:center;display:flex;gap:4px;width:auto}
   .focus-flow-header .focused-phases li {width:22px;height:3px;overflow:hidden;white-space:nowrap;padding:0;border-top-width:3px;border-radius:0;text-indent:40px}
   .focus-flow-visual {grid-area:2 / 1;margin:0 12px 12px;min-height:0;height:clamp(220px,39.1svh,420px);border-radius:24px}
