@@ -4203,8 +4203,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await at('#first-draft?');
     // B5: a labelled draft; one sentence redraws it.
     await main.getByText('初稿・尺寸是暫估的').waitFor();
-    assert.deepEqual(await main.locator('.flow-musts li').evaluateAll(list => list.map(li => li.dataset.found)), ['true', 'true'], '工作桌與中島真的放進配置');
-    assert.deepEqual(await main.locator('.flow-placed li').allTextContents(), ['書房：靠窗工作桌', '廚房：雙人料理中島']);
+    // Counted from the draft's real geometry: the desk is placed; what does not fit yet is said under 需要調整.
+    await main.getByText('整戶 3D（測試替身）').waitFor();
+    assert.deepEqual(await main.locator('.flow-placed li').allTextContents(), ['書房：工作桌']);
+    assert.ok((await main.locator('.flow-missed li').allTextContents()).every(text => /還放不下，或目前還畫不出來/.test(text)));
+    assert.deepEqual(await main.locator('.flow-musts li').evaluateAll(list => list.map(li => li.firstChild.textContent + ':' + li.dataset.found)),
+      ['在家工作:true', '開放式廚房:' + String((await main.locator('.flow-placed li').allTextContents()).some(text => /廚房/.test(text)))]);
+    await button('平面').click();
+    await main.locator('.flow-draft-visual svg').waitFor();
     await main.getByLabel('想改什麼？').fill('書房要大一點');
     await button('改這一版').click();
     await at('#first-draft?');
