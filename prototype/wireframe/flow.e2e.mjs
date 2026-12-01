@@ -4147,6 +4147,34 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
   });
 
+  await step('v120：點報價與重點外側收起，放開後回到入口', async () => {
+    if (!touch) return;
+    await say('想要一間書房', base + '?flow=classic#entry');
+    await title(/^書房・/, 12000);
+    const home = projectOf(page);
+    try {
+      for (const view of ['plan', 'orbit']) {
+        await page.goto(base + '?flow=generative#result?project=' + home + '&view=' + view);
+        const report = main.getByRole('dialog', {name:'報價與重點'});
+        await button('報價與重點').tap();
+        const {y} = await report.boundingBox();
+        const point = {x:viewport.width / 2, y:Math.floor(y / 2)};
+        assert.ok(point.y > 0, '報告上方留有可觸控的外側');
+        await touch.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
+        try {
+          await page.waitForTimeout(160);
+          assert.ok(await report.isVisible(), '尚未放開時維持展開');
+        } finally {
+          await touch.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+        }
+        await report.waitFor({state:'hidden'});
+        await page.waitForFunction(() => document.activeElement?.matches('.focus-report-button'));
+      }
+    } finally {
+      await page.goto(base + '?flow=classic#entry');
+    }
+  });
+
   await step('#98 新作流程（flag）：一句話 → 幾個問題 → 挑風格可合併 → 初稿 → 空間資料 → 生成整戶；API 失敗保留輸入可重試；先挑風格也走同一套', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     const {fakeUnderstand, fakeGenerate} = await import('./fixtures/generate-fixture.mjs');

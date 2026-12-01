@@ -6888,6 +6888,24 @@ function resultQuote(space, size, look, onQuoteChange, assessment) {
       el('section', {'aria-labelledby':'result-report-quote'},
         quoteHeading, ...quote),
     ] : [close, title, ...quote]);
+  if (assessment) {
+    const onBackdrop = event => {
+      if (event.target !== sheet) return false;
+      const {left, top, right, bottom} = sheet.getBoundingClientRect();
+      return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
+    };
+    let backdropPressed = false;
+    sheet.addEventListener('pointerdown', event => {
+      backdropPressed = event.isPrimary && event.button === 0 && onBackdrop(event);
+    });
+    sheet.addEventListener('pointercancel', () => { backdropPressed = false; });
+    sheet.addEventListener('click', event => {
+      // Wait for the click so the touch's compatibility mouse press cannot take back focus.
+      // A gesture that began inside the report should only scroll or interact with the report.
+      if (backdropPressed && onBackdrop(event)) sheet.close();
+      backdropPressed = false;
+    });
+  }
   return sheet;
 }
 
