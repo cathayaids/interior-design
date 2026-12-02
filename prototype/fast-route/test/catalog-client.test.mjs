@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { catalogCache, loadEditorCatalogue } from '../lib/catalog-client.js';
+import { DOCUMENT_FORMAT, catalogCache, loadEditorCatalogue } from '../lib/catalog-client.js';
 
 const makeDocument = revision => ({ revision, editor: {} });
 const adapt = document => {
@@ -59,4 +59,14 @@ test('an unusable update leaves the last usable catalogue in the cache', async (
   await ready;
   assert.deepEqual(await load('r4', { revision: 'r4' }), { revision: 'r3' });
   assert.equal((await cache.read()).document.revision, 'r3');
+});
+
+test('a cached copy in an older document format is refreshed online, but still used offline', async () => {
+  const { cache, calls, load, ready } = setup('r3');
+  await ready;
+  delete (await cache.read()).format;   // as written by a build before DOCUMENT_FORMAT
+  assert.deepEqual(await load(), { revision: 'r3' }, 'offline: the old copy still draws the editor');
+  assert.deepEqual(await load('r3'), { revision: 'r3' });
+  assert.deepEqual(calls, ['/api/catalog', '/api/catalog', '/api/catalog-document']);
+  assert.equal((await cache.read()).format, DOCUMENT_FORMAT);
 });
