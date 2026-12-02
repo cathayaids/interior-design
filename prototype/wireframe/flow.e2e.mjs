@@ -3905,6 +3905,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const {createPhotoRenderFixture, routePhotoRender} = await import('./fixtures/photo-render-fixture.mjs');
     const renderService = createPhotoRenderFixture({image:await readFile(new URL('./imagery/hq-living-fog.jpg', import.meta.url))});
     await routePhotoRender(page, renderService);
+    await page.addInitScript(() => {
+      const fetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url ?? input, location.href);
+        if (window.__failNextPhotoResult && url.pathname === '/api/photo-render' && url.searchParams.get('action') === 'result') {
+          window.__failNextPhotoResult = false;
+          return Promise.resolve(new Response(null, {status:503}));
+        }
+        return fetch(input, init);
+      };
+    });
     await say('想設計辦公室和儲藏室，白色與木頭');
     await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
     await page.evaluate(() => { window.__photoRenderPollMs = 200; });
@@ -4026,11 +4037,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await dialog().getByText('這張效果圖的結果待確認，會繼續查詢。').waitFor();
     await page.waitForTimeout(800);
     assert.equal(generates().length, before + 1, '不明時不重送');
-    await dialog().getByRole('button', {name:'關閉'}).click();
+    // Let the first download fail while the dialog is still open. After the
+    // warning appears, closing must retry the known image without another status or generation request.
+    await page.evaluate(() => { window.__failNextPhotoResult = true; });
     renderService.finish('succeeded');
+    await dialog().getByRole('alert').getByText(/這台裝置還沒存好/).waitFor();
+    const statusReads = renderService.calls.filter(call => call.action === 'status').length;
+    const imageReads = renderService.calls.filter(call => call.action === 'result').length;
+    await dialog().getByRole('button', {name:'關閉'}).click();
     await officeImages(2);
     await dialog().waitFor({state:'detached'});
-    assert.equal(await dialog().count(), 0, '待確認完成後在背景存圖');
+    assert.equal(await dialog().count(), 0, '關閉後在原房補存，視窗維持關閉');
+    assert.equal(renderService.calls.filter(call => call.action === 'status').length, statusReads, '成圖已完成，只重取圖片');
+    assert.equal(renderService.calls.filter(call => call.action === 'result').length, imageReads + 1, '只重取一次圖片');
     // With new generation disabled, the saved images still open without using an old action ticket.
     renderService.enabled = false;
     await page.reload();

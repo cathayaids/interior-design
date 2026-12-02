@@ -6181,7 +6181,7 @@ const PHOTO_RENDER_CHANGED = 'interior-design.photo-render.changed';
 let photoRenderOpen = null;
 let photoRenderEntry = null;
 const photoRenderImageWrites = new Map();
-const photoRenderFollowups = new Set();
+const photoRenderFollowups = new Map();
 const pendingPhotoRender = request => ['dispatching', 'uncertain'].includes(request.state);
 const photoRenderScopeKey = ({localId, gen, roomId}) => JSON.stringify([localId, gen, roomId]);
 function renderRoom({localId, gen, roomId}) {
@@ -6239,12 +6239,17 @@ function keepPhotoRender(scope, request) {
   return job;
 }
 
-// Close stops the view's timers. Follow a submitted request via status only,
-// during a bounded follow-up window. Reopening can recover it later.
-function followClosedPhotoRender(scope, mediaId, requestId) {
+// Follow an already submitted request without starting a new generation.
+// Once it succeeds, only download and local storage may need another try.
+function followClosedPhotoRender(scope, mediaId, {requestId, image} = {}) {
   const key = JSON.stringify([photoRenderScopeKey(scope), mediaId, requestId]);
-  if (photoRenderFollowups.has(key)) return;
-  photoRenderFollowups.add(key);
+  const existing = photoRenderFollowups.get(key);
+  if (existing) {
+    if (image) existing.image = image;
+    return;
+  }
+  const job = {image};
+  photoRenderFollowups.set(key, job);
   const until = Date.now() + 120_000;
   const pollInterval = globalThis.__photoRenderPollMs ?? 4000;
   let retryDelay = pollInterval;
@@ -6252,12 +6257,15 @@ function followClosedPhotoRender(scope, mediaId, requestId) {
   const check = async () => {
     const stored = await photoRenderRoomRecord(scope).catch(() => null);
     if (!stored?.space.photos?.some(shot => shot.mediaId === mediaId)) return stop();
-    const status = await photoRenders().status(scope);
-    const requests = (status.requests ?? []).filter(item => item.mediaId === mediaId && (!requestId || item.requestId === requestId));
-    if (status.error === 'auth' || status.error === 'identity') return stop();
+    const status = job.image ? null : await photoRenders().status(scope);
+    // Another view may have learned the result while this status lookup was in flight.
+    const requests = job.image ? [job.image] : (status?.requests ?? []).filter(item =>
+      item.mediaId === mediaId && (!requestId || item.requestId === requestId));
+    if (!job.image && (status?.error === 'auth' || status?.error === 'identity')) return stop();
     const images = requests.filter(item => item.state === 'succeeded');
+    if (requestId && images.length) job.image = images[0];
     const saved = await Promise.all(images.map(item => keepPhotoRender(scope, item)));
-    const retry = status.error || saved.includes('storage');
+    const retry = (!job.image && status?.error) || saved.includes('storage');
     if (Date.now() < until && (retry || requests.some(pendingPhotoRender))) {
       retryDelay = retry ? Math.min(retryDelay * 2, 20_000) : pollInterval;
       setTimeout(check, retryDelay);
@@ -6296,6 +6304,7 @@ function openPhotoRender(space, expectedGen = projects.get(projectId)?.gen) {
   const styleId = roomStyleLabel(space);
   let poll, refreshing = false, refreshAgain = false, disposed = false;
   let kept = [];
+  const pendingSaves = new Map();
   const urls = new Map();
   const status = el('p', {class:'photo-render-count', role:'status'});
   const progress = el('div', {class:'photo-render-progress', role:'status', hidden:''}, el('span', {'aria-hidden':'true'}), el('span', {}));
@@ -6358,6 +6367,17 @@ function openPhotoRender(space, expectedGen = projects.get(projectId)?.gen) {
       el('small', {}, '示意・' + (request.styleId || '') + '・第 ' + (index + 1) + ' 張'))));
     gallery.hidden = !finished.length;
   };
+  const retrySave = request => followClosedPhotoRender(ids, request.mediaId, {requestId:request.requestId, image:request});
+  const saveResult = async request => {
+    const error = await keepPhotoRender(ids, request);
+    if (error === 'storage') {
+      pendingSaves.set(request.requestId, request);
+      if (disposed) retrySave(request);
+    } else {
+      pendingSaves.delete(request.requestId);
+    }
+    return error;
+  };
   const answer = async (result, {full = false} = {}) => {
     if (result.remaining !== null && result.remaining !== undefined) room.remaining = result.remaining;
     if ('actionToken' in result) room.actionToken = result.actionToken;
@@ -6370,8 +6390,7 @@ function openPhotoRender(space, expectedGen = projects.get(projectId)?.gen) {
     }
     paint();
     for (const request of done()) {
-      const error = await keepPhotoRender(ids, request);
-      if (error === 'storage' && disposed) followClosedPhotoRender(ids, request.mediaId, request.requestId);
+      const error = await saveResult(request);
       if (error && (error !== 'moved' || request.mediaId === shot?.mediaId)) room.error = error;
     }
     await readRoom();
@@ -6440,9 +6459,8 @@ function openPhotoRender(space, expectedGen = projects.get(projectId)?.gen) {
     if (disposed) {
       // A direct success can be saved immediately. A possibly accepted request
       // must only be looked up, including while this tab shows another room.
-      if (result.request?.state === 'succeeded') {
-        if (await keepPhotoRender(ids, result.request) === 'storage') followClosedPhotoRender(ids, shot.mediaId, result.request.requestId);
-      } else if (result.request && pendingPhotoRender(result.request)) followClosedPhotoRender(ids, shot.mediaId, result.request.requestId);
+      if (result.request?.state === 'succeeded') await saveResult(result.request);
+      else if (result.request && pendingPhotoRender(result.request)) followClosedPhotoRender(ids, shot.mediaId, {requestId:result.request.requestId});
       else if (['changed', 'network', 'interrupted', 'failed'].includes(result.error)) followClosedPhotoRender(ids, shot.mediaId);
       room.status = 'idle';
       room.actionToken = null;
@@ -6480,7 +6498,8 @@ function openPhotoRender(space, expectedGen = projects.get(projectId)?.gen) {
     disposed = true;
     clearTimeout(poll);
     const pending = open();
-    if (pending) followClosedPhotoRender(ids, pending.mediaId, pending.requestId);
+    if (pending) followClosedPhotoRender(ids, pending.mediaId, {requestId:pending.requestId});
+    for (const request of pendingSaves.values()) retrySave(request);
     for (const url of urls.values()) URL.revokeObjectURL(url);
   };
   const dialogScope = {projectId, roomId:space.id, gen:ids.gen, dispose, refresh};
