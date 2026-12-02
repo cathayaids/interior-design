@@ -1,0 +1,508 @@
+{
+ "schema": "measured-pieces/1",
+ "units": "mm",
+ "convention": "w × d = catalogue footprint in the piece's unturned frame (w along x); h = floor to the top of what is drawn, decorations excluded; mountedAt_mm = height of the underside for wall-hung pieces",
+ "drawnAs": "oak.js rooms: reference mode, style models loaded",
+ "generatedBy": "node scripts/measure-pieces.mjs",
+ "pieces": [
+  {
+   "id": "piece:bed",
+   "key": "bed",
+   "label": "床",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "目前的床",
+     "w_mm": 2000,
+     "d_mm": 1500,
+     "h_mm": 1020,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 2000,
+      "d_mm": 1616,
+      "h_mm": 1020,
+      "withDecor_h_mm": 1020
+     }
+    },
+    {
+     "idx": 1,
+     "name": "單人床 105×200",
+     "w_mm": 2000,
+     "d_mm": 1050,
+     "h_mm": 1020,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 2000,
+      "d_mm": 1166,
+      "h_mm": 1020,
+      "withDecor_h_mm": 1020
+     }
+    },
+    {
+     "idx": 2,
+     "name": "加大雙人床 180×200",
+     "w_mm": 2000,
+     "d_mm": 1800,
+     "h_mm": 1020,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 2000,
+      "d_mm": 1916,
+      "h_mm": 1020,
+      "withDecor_h_mm": 1020
+     }
+    },
+    {
+     "idx": 3,
+     "name": "雙人床 150×200",
+     "w_mm": 2000,
+     "d_mm": 1500,
+     "h_mm": 1020,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 2000,
+      "d_mm": 1616,
+      "h_mm": 1020,
+      "withDecor_h_mm": 1020
+     }
+    },
+    {
+     "idx": 4,
+     "name": "特大雙人床 190×200",
+     "w_mm": 2000,
+     "d_mm": 1900,
+     "h_mm": 1020,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 2000,
+      "d_mm": 2016,
+      "h_mm": 1020,
+      "withDecor_h_mm": 1020
+     }
+    }
+   ],
+   "decision": {
+    "status": "proposed",
+    "rule": "footprint = the standard mattress size of each variant; the drawing is 116 mm wider (duvet, headboard), a 3D card fixes it",
+    "size": "layout+drawn-height"
+   }
+  },
+  {
+   "id": "piece:chair",
+   "key": "chair",
+   "label": "單椅",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "磚紅休閒椅",
+     "w_mm": 850,
+     "d_mm": 850,
+     "h_mm": 921,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 1090,
+      "d_mm": 1090,
+      "h_mm": 921,
+      "withDecor_h_mm": 921
+     },
+     "perLook": {
+      "muji": {
+       "w_mm": 1090,
+       "d_mm": 1090,
+       "h_mm": 851
+      }
+     }
+    },
+    {
+     "idx": 1,
+     "name": "墨綠休閒椅",
+     "w_mm": 850,
+     "d_mm": 850,
+     "h_mm": 921,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 1090,
+      "d_mm": 1090,
+      "h_mm": 921,
+      "withDecor_h_mm": 921
+     },
+     "perLook": {
+      "muji": {
+       "w_mm": 1090,
+       "d_mm": 1090,
+       "h_mm": 851
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "piece:dchair",
+   "key": "dchair",
+   "label": "餐桌",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "餐椅",
+     "w_mm": 440,
+     "d_mm": 460,
+     "h_mm": 911,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 420,
+      "d_mm": 451,
+      "h_mm": 911,
+      "withDecor_h_mm": 911
+     }
+    }
+   ]
+  },
+  {
+   "id": "piece:fridge",
+   "key": "fridge",
+   "label": "冰箱",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "單門冰箱（示意位置）",
+     "w_mm": 720,
+     "d_mm": 700,
+     "h_mm": 1820,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 720,
+      "d_mm": 700,
+      "h_mm": 1820,
+      "withDecor_h_mm": 1820
+     }
+    }
+   ]
+  },
+  {
+   "id": "piece:lamp",
+   "key": "lamp",
+   "label": "立燈",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "立燈",
+     "w_mm": 440,
+     "d_mm": 440,
+     "h_mm": 1710,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 440,
+      "d_mm": 440,
+      "h_mm": 1710,
+      "withDecor_h_mm": 1710
+     }
+    }
+   ],
+   "decision": {
+    "status": "proposed",
+    "rule": "footprint = what is drawn (shade Ø 440); ADDABLE.lamp says 400 × 400",
+    "size": "drawn"
+   }
+  },
+  {
+   "id": "piece:nightA",
+   "key": "nightA",
+   "label": "床頭櫃（窗側）",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "床頭櫃（窗側）",
+     "w_mm": 420,
+     "d_mm": 420,
+     "h_mm": 500,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 420,
+      "d_mm": 420,
+      "h_mm": 500,
+      "withDecor_h_mm": 845
+     }
+    }
+   ]
+  },
+  {
+   "id": "piece:nightB",
+   "key": "nightB",
+   "label": "床頭櫃（門側）",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "床頭櫃（門側）",
+     "w_mm": 420,
+     "d_mm": 420,
+     "h_mm": 500,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 420,
+      "d_mm": 420,
+      "h_mm": 500,
+      "withDecor_h_mm": 845
+     }
+    }
+   ]
+  },
+  {
+   "id": "piece:pendant",
+   "key": "pendant",
+   "label": null,
+   "variants": [
+    {
+     "idx": 0,
+     "name": "吊燈",
+     "w_mm": 432,
+     "d_mm": 432,
+     "h_mm": 951,
+     "source": "model:modern_ceiling_lamp_01",
+     "drawn": {
+      "w_mm": 432,
+      "d_mm": 432,
+      "h_mm": 951
+     },
+     "perLook": {
+      "indus": {
+       "model": "hanging_industrial_lamp",
+       "w_mm": 550,
+       "d_mm": 550,
+       "h_mm": 1355
+      }
+     }
+    }
+   ],
+   "decision": {
+    "status": "proposed",
+    "rule": "the model 5 of 6 looks use (modern_ceiling_lamp_01); 工業風 hangs hanging_industrial_lamp (1355 mm) — listed in perLook",
+    "size": "model:modern_ceiling_lamp_01"
+   }
+  },
+  {
+   "id": "piece:plant",
+   "key": "plant",
+   "label": "盆栽",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "盆栽",
+     "w_mm": 500,
+     "d_mm": 500,
+     "h_mm": 1304,
+     "source": "model:potted_plant_02×1.55",
+     "drawn": {
+      "w_mm": 1086,
+      "d_mm": 1019,
+      "h_mm": 1304
+     }
+    }
+   ],
+   "decision": {
+    "status": "proposed",
+    "rule": "footprint = the pot as ADDABLE.plant (500 × 500), leaves may overhang; height = drawn model",
+    "size": "addable+drawn-height"
+   }
+  },
+  {
+   "id": "piece:sideboard",
+   "key": "sideboard",
+   "label": "窗下低櫃",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "窗下低櫃",
+     "w_mm": 1600,
+     "d_mm": 400,
+     "h_mm": 470,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 1600,
+      "d_mm": 403,
+      "h_mm": 470,
+      "withDecor_h_mm": 1269
+     }
+    }
+   ]
+  },
+  {
+   "id": "piece:sidetable",
+   "key": "sidetable",
+   "label": "邊几",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "邊几",
+     "w_mm": 450,
+     "d_mm": 450,
+     "h_mm": 468,
+     "source": "model:side_table_01×0.85",
+     "drawn": {
+      "w_mm": 467,
+      "d_mm": 383,
+      "h_mm": 468
+     }
+    }
+   ],
+   "decision": {
+    "status": "proposed",
+    "rule": "footprint = ADDABLE.sidetable (450 × 450); the model draws 467 × 383, a 3D card fits it; height = drawn model",
+    "size": "addable+drawn-height"
+   }
+  },
+  {
+   "id": "piece:table",
+   "key": "table",
+   "label": "茶几",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "橢圓茶几",
+     "w_mm": 620,
+     "d_mm": 1050,
+     "h_mm": 420,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 620,
+      "d_mm": 1050,
+      "h_mm": 420,
+      "withDecor_h_mm": 420
+     }
+    },
+    {
+     "idx": 1,
+     "name": "小圓茶几 50×80",
+     "w_mm": 500,
+     "d_mm": 800,
+     "h_mm": 420,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 500,
+      "d_mm": 800,
+      "h_mm": 420,
+      "withDecor_h_mm": 420
+     }
+    },
+    {
+     "idx": 2,
+     "name": "長茶几 60×120",
+     "w_mm": 600,
+     "d_mm": 1200,
+     "h_mm": 420,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 600,
+      "d_mm": 1200,
+      "h_mm": 420,
+      "withDecor_h_mm": 420
+     }
+    }
+   ]
+  },
+  {
+   "id": "piece:toilet",
+   "key": "toilet",
+   "label": "馬桶",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "單體馬桶",
+     "w_mm": 700,
+     "d_mm": 400,
+     "h_mm": 800,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 670,
+      "d_mm": 380,
+      "h_mm": 800,
+      "withDecor_h_mm": 800
+     }
+    },
+    {
+     "idx": 1,
+     "name": "壁掛馬桶",
+     "w_mm": 700,
+     "d_mm": 400,
+     "h_mm": 800,
+     "source": "program",
+     "mountedAt_mm": 0,
+     "drawn": {
+      "w_mm": 670,
+      "d_mm": 380,
+      "h_mm": 800,
+      "withDecor_h_mm": 800
+     }
+    }
+   ]
+  },
+  {
+   "id": "piece:vanity",
+   "key": "vanity",
+   "label": "洗手台",
+   "variants": [
+    {
+     "idx": 0,
+     "name": "浴櫃 80 公分",
+     "w_mm": 520,
+     "d_mm": 800,
+     "h_mm": 830,
+     "source": "program",
+     "mountedAt_mm": 300,
+     "drawn": {
+      "w_mm": 520,
+      "d_mm": 800,
+      "h_mm": 830,
+      "withDecor_h_mm": 1950
+     }
+    },
+    {
+     "idx": 1,
+     "name": "浴櫃 60 公分",
+     "w_mm": 520,
+     "d_mm": 600,
+     "h_mm": 830,
+     "source": "program",
+     "mountedAt_mm": 300,
+     "drawn": {
+      "w_mm": 520,
+      "d_mm": 600,
+      "h_mm": 830,
+      "withDecor_h_mm": 1950
+     }
+    },
+    {
+     "idx": 2,
+     "name": "浴櫃 100 公分",
+     "w_mm": 520,
+     "d_mm": 1000,
+     "h_mm": 830,
+     "source": "program",
+     "mountedAt_mm": 300,
+     "drawn": {
+      "w_mm": 520,
+      "d_mm": 1000,
+      "h_mm": 830,
+      "withDecor_h_mm": 1950
+     }
+    }
+   ]
+  }
+ ]
+}

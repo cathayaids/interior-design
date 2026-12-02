@@ -1,0 +1,150 @@
+// Width, depth and height of the system pieces (layout pieces) as the product draws them (AD-065).
+//   node scripts/measure-pieces.mjs           write catalog/measured-pieces.json (whole millimetres)
+//   node scripts/measure-pieces.mjs --check   exit 1 when the committed file differs from a fresh measurement
+// The product (oak.js) builds rooms with `reference: true` and loads the style's models, so: chair, table, sideboard,
+// nightstands, bed, fixtures and the floor lamp are drawn by scene.js's builders (measured here from sceneSpec), while
+// the pendant, the side table and the plant are model files (measured with asset-measure.js).
+// Width × depth is the piece's catalogue footprint (layout.js, the size collisions, walkways and quotes use), in the
+// piece's own unturned frame; height is what is drawn, floor to top. Decorations on top (vases, books, lamps) are not
+// part of the piece. Where the catalogue had no footprint, or the drawing disagrees with it, `decision` says what was
+// chosen and by whom.
+import '../prototype/fast-route/test/three-env.mjs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+
+const root = new URL('../', import.meta.url);
+const at = (p) => new URL(p, root);
+const { sceneSpec } = await import('../prototype/fast-route/lib/scene.js');
+const { ROOM, roomLayout } = await import('../prototype/fast-route/lib/layout.js');
+const { STYLES } = await import('../prototype/fast-route/lib/taste.js');
+const { pieceInfo, ADDABLE } = await import('../prototype/fast-route/lib/edit-furniture-catalog.js');
+const { emptyRoomState } = await import('../prototype/fast-route/lib/edit-commands.js');
+const { normalisedSize, glbJson } = await import('../prototype/fast-route/lib/asset-measure.js');
+const { mToMm } = await import('../prototype/fast-route/lib/units.js');
+
+const OUT = 'catalog/measured-pieces.json';
+const LOOKS = Object.keys(STYLES);   // every look is measured; a piece whose drawing differs by look lists perLook
+
+/** Program-drawn pieces: where they appear, and which meshes are the piece itself (not what stands on it). */
+const DRAWN = {
+  chair: { space: '客廳' }, table: { space: '客廳' },
+  sideboard: { space: '客廳', body: 'largest' }, nightA: { space: '臥室', body: 'largest' }, nightB: { space: '臥室', body: 'largest' },
+  bed: { space: '臥室' }, fridge: { space: '廚房', body: 'largestOnly' }, toilet: { space: '衛浴' },
+  vanity: { space: '衛浴', body: 'cabinet' }, dchair: { space: '餐廳', key: 'dchair:0', single: '餐椅' }, lamp: { space: '客廳' },
+};
+/** Model-drawn pieces: the file and scale scene.js places (pendant: per look). */
+const MODEL = {
+  sidetable: { file: 'side_table_01', scale: 0.85 },
+  plant: { file: 'potted_plant_02', scale: 1.55 },
+  pendant: { perLook: true, single: '吊燈' },
+};
+/**
+ * Where the catalogue had no footprint, or the drawing is off by more than the tolerance: what the catalogue stores.
+ * status 'proposed' until PO decides (AD-065); then 'decided' with who and when.
+ */
+const DECISIONS = {
+  pendant: { status: 'proposed', rule: 'the model 5 of 6 looks use (modern_ceiling_lamp_01); 工業風 hangs hanging_industrial_lamp (1355 mm) — listed in perLook', size: 'model:modern_ceiling_lamp_01' },
+  plant: { status: 'proposed', rule: 'footprint = the pot as ADDABLE.plant (500 × 500), leaves may overhang; height = drawn model', size: 'addable+drawn-height' },
+  sidetable: { status: 'proposed', rule: 'footprint = ADDABLE.sidetable (450 × 450); the model draws 467 × 383, a 3D card fits it; height = drawn model', size: 'addable+drawn-height' },
+  lamp: { status: 'proposed', rule: 'footprint = what is drawn (shade Ø 440); ADDABLE.lamp says 400 × 400', size: 'drawn' },
+  bed: { status: 'proposed', rule: 'footprint = the standard mattress size of each variant; the drawing is 116 mm wider (duvet, headboard), a 3D card fixes it', size: 'layout+drawn-height' },
+};
+
+/** How each piece stands (AD-062 import, item.wall): wall-bound pieces get the strict tolerance. */
+export const WALL = { bed: 'prefer', chair: 'none', dchair: 'none', fridge: 'require', lamp: 'none', nightA: 'none', nightB: 'none',
+  pendant: 'ceiling', plant: 'none', sideboard: 'require', sidetable: 'none', table: 'none', toilet: 'require', vanity: 'require' };
+/** Pieces drawn at a slant (scene.js turns the armchair by chairRy): their world box is not their footprint, so only h is compared. */
+export const TURNED = new Set(['chair']);
+/**
+ * Known differences between the catalogue size and the drawing, over the tolerance. The tolerance itself is never
+ * widened (PO, AD-065): each entry says by how much (catalogue − drawn, mm) and which card removes it; when that card
+ * is done the entry goes, and the test fails if an entry is no longer needed. `look` limits an entry to one look.
+ */
+export const KNOWN_EXCEPTIONS = [
+  { piece: 'sidetable', side: 'd', diff: 67, card: 'AD-066', why: 'side_table_01 is drawn 467 × 383; the catalogue (ADDABLE) is 450 × 450' },
+  ...[0, 1, 2, 3, 4].map((idx) => ({ piece: 'bed', idx, side: 'd', diff: -116, card: 'AD-067', why: 'the bed is drawn 116 mm wider than its mattress (duvet, headboard)' })),
+  ...['w', 'd'].map((side) => ({ piece: 'plant', side, diff: side === 'w' ? -586 : -519, card: 'decided', why: 'PO AD-065: footprint is the pot (500 × 500), leaves overhang' })),
+  ...[['w', 118], ['d', 118], ['h', 404]].map(([side, d]) => ({ piece: 'pendant', look: 'indus', side, diff: -d, card: 'decided', why: 'PO AD-065: 工業風 hangs hanging_industrial_lamp; split per look later' })),
+  { piece: 'chair', look: 'muji', side: 'h', diff: 70, card: 'pending', why: '無印日式 draws the armchair on block legs (851 mm); the other five looks 921 mm' },
+  { piece: 'toilet', idx: 0, side: 'w', diff: 30, card: 'pending', why: 'drawn 670 × 380; the catalogue footprint is 700 × 400 (wall-bound, ±10 mm)' },
+  { piece: 'toilet', idx: 0, side: 'd', diff: 20, card: 'pending', why: 'see above' },
+  { piece: 'toilet', idx: 1, side: 'w', diff: 30, card: 'pending', why: 'see above' },
+  { piece: 'toilet', idx: 1, side: 'd', diff: 20, card: 'pending', why: 'see above' },
+];
+
+const mmBox = (list) => {
+  const b = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+  for (const m of list) for (let i = 0; i < 3; i++) { b.min[i] = Math.min(b.min[i], m.min[i]); b.max[i] = Math.max(b.max[i], m.max[i]); }
+  return { x: b.max[0] - b.min[0], z: b.max[2] - b.min[2], top: b.max[1], bottom: b.min[1] };
+};
+const volume = (m) => (m.max[0] - m.min[0]) * (m.max[1] - m.min[1]) * (m.max[2] - m.min[2]);
+const pickBody = (meshes, rule) => {
+  if (rule === 'cabinet') return meshes.filter((m) => String(m.surface ?? '').startsWith('cabinet:'));
+  if (rule === 'largestOnly') return [meshes.reduce((a, b) => (volume(b) > volume(a) ? b : a))];   // the carcass, not the handle
+  if (rule === 'largest') { const big = meshes.reduce((a, b) => (volume(b) > volume(a) ? b : a)); return meshes.filter((m) => m.max[1] <= big.max[1] + 5); }
+  return meshes;
+};
+const footprintOf = (lp) => (lp?.sx > 0 && lp?.sz > 0 ? { w: mToMm(lp.sx), d: mToMm(lp.sz) } : null);
+const modelSize = (file, scale = 1) => normalisedSize(glbJson(readFileSync(at(`prototype/fast-route/assets/models/${file}.glb`))), { scale }).bboxMm;
+
+/** One program-drawn piece in one variant and look: catalogue footprint and the drawn box (whole millimetres). */
+export function drawnPiece(key, idx = 0, look = 'muji') {
+  const spec = DRAWN[key], edits = { ...emptyRoomState(), variants: idx ? { [key]: idx } : {} };
+  const size = { ...ROOM, space: spec.space, edits, reference: true };
+  const layout = roomLayout(size).layout, k = spec.key ?? key;
+  const lp = layout[k] ?? (layout.fixtures ?? []).find((f) => (f.key ?? f.t) === k);
+  const meshes = sceneSpec(size, STYLES[look]).filter((m) => m.min && m.piece === k);
+  if (!meshes.length) throw new Error(`${key}: nothing drawn in ${spec.space}`);
+  const body = mmBox(pickBody(meshes, spec.body)), all = mmBox(meshes);
+  return { footprint: footprintOf(lp), body, all };
+}
+
+/** The look whose drawing most looks share (ties: the first in STYLES order): the catalogue stores that one. */
+function majorityLook(byLook) {
+  const sig = (m) => `${m.body.x}×${m.body.z}×${m.body.top}`, count = {};
+  for (const m of Object.values(byLook)) count[sig(m)] = (count[sig(m)] ?? 0) + 1;
+  return Object.keys(byLook).reduce((best, look) => (count[sig(byLook[look])] > count[sig(byLook[best])] ? look : best));
+}
+
+export function measurePieces() {
+  const pieces = [];
+  for (const key of [...Object.keys(DRAWN), ...Object.keys(MODEL)].sort()) {
+    const info = pieceInfo(key), decision = DECISIONS[key] ?? null;
+    const names = (DRAWN[key] ?? MODEL[key])?.single ? [(DRAWN[key] ?? MODEL[key]).single] : (info?.variants?.length ? info.variants : [{ name: info?.label ?? key }]).map((v) => v.name);
+    const variants = names.map((name, idx) => {
+      if (DRAWN[key]) {
+        const byLook = Object.fromEntries(LOOKS.map((look) => [look, drawnPiece(key, idx, look)]));
+        const { footprint, body, all } = byLook[majorityLook(byLook)];
+        const fp = decision?.size === 'drawn' || !footprint ? { w: body.x, d: body.z } : footprint;
+        const perLook = Object.fromEntries(Object.entries(byLook).filter(([, m]) => m.body.top !== body.top || m.body.x !== body.x || m.body.z !== body.z)
+          .map(([look, m]) => [look, { w_mm: m.body.x, d_mm: m.body.z, h_mm: m.body.top }]));
+        return { idx, name, w_mm: fp.w, d_mm: fp.d, h_mm: body.top, source: 'program', mountedAt_mm: body.bottom > 50 ? body.bottom : 0,
+          drawn: { w_mm: body.x, d_mm: body.z, h_mm: body.top, withDecor_h_mm: all.top }, ...(Object.keys(perLook).length ? { perLook } : {}) };
+      }
+      if (key === 'pendant') {
+        const perLook = Object.fromEntries(Object.entries(STYLES).map(([look, l]) => { const s = modelSize(l.pendantModel); return [look, { model: l.pendantModel, w_mm: s.w, d_mm: s.d, h_mm: s.h }]; }));
+        const s = modelSize('modern_ceiling_lamp_01');
+        const differs = Object.fromEntries(Object.entries(perLook).filter(([, v]) => v.w_mm !== s.w || v.d_mm !== s.d || v.h_mm !== s.h));
+        return { idx, name, w_mm: s.w, d_mm: s.d, h_mm: s.h, source: 'model:modern_ceiling_lamp_01', drawn: { w_mm: s.w, d_mm: s.d, h_mm: s.h }, perLook: differs };
+      }
+      const { file, scale } = MODEL[key], s = modelSize(file, scale), add = ADDABLE[key].size;
+      return { idx, name, w_mm: mToMm(add[0]), d_mm: mToMm(add[1]), h_mm: s.h, source: `model:${file}×${scale}`, drawn: { w_mm: s.w, d_mm: s.d, h_mm: s.h } };
+    });
+    pieces.push({ id: `piece:${key}`, key, label: info?.label ?? null, variants, ...(decision ? { decision } : {}) });
+  }
+  return {
+    schema: 'measured-pieces/1', units: 'mm',
+    convention: 'w × d = catalogue footprint in the piece\'s unturned frame (w along x); h = floor to the top of what is drawn, decorations excluded; mountedAt_mm = height of the underside for wall-hung pieces',
+    drawnAs: 'oak.js rooms: reference mode, style models loaded',
+    generatedBy: 'node scripts/measure-pieces.mjs',
+    pieces,
+  };
+}
+
+if (import.meta.url === new URL(process.argv[1], 'file:').href) {
+  const text = JSON.stringify(measurePieces(), null, 1) + '\n';
+  if (process.argv.includes('--check')) {
+    const now = existsSync(at(OUT)) ? readFileSync(at(OUT), 'utf8') : '';
+    if (now !== text) { console.error(`${OUT} is out of date: run node scripts/measure-pieces.mjs`); process.exitCode = 1; }
+    else console.log(`${OUT} is up to date`);
+  } else { writeFileSync(at(OUT), text); console.log(`wrote ${OUT}`); }
+}
