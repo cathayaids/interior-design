@@ -12,8 +12,7 @@ import { catalogDocumentHandler, catalogInfoHandler } from '../../server/catalog
 import { catalogAssetHandler } from '../../server/catalog-asset.js';
 import { TEST_CATALOG, catalogReadConfig } from '../../server/catalog-db.js';
 import catalogRoute from '../../api/catalog.js';
-import catalogDocumentRoute from '../../api/catalog-document.js';
-import catalogAssetRoute from '../../api/catalog-asset.js';
+import { assetPath } from '../../server/catalog-document.js';
 
 let dir, dbPath;
 before(() => {
@@ -44,19 +43,37 @@ describe('the read API with no catalogue configured', () => {
     assert.equal(catalogReadConfig(env), env);
   });
 
-  test('the routes as deployed (api/*.js, default settings) answer 200: info, document, a model and a texture', { skip: process.env.CATALOG_DB_PATH && 'CATALOG_DB_PATH is set' }, async () => {
-    const routes = { '/api/catalog': catalogRoute, '/api/catalog-document': catalogDocumentRoute, '/api/catalog-asset': catalogAssetRoute };
-    const server = createServer((req, res) => routes[new URL(req.url, 'http://x').pathname](req, res));
+  test('the deployed function (api/catalog.js, default settings): the public paths, with or without a trailing slash, and the Vercel rewrite form all answer 200', { skip: process.env.CATALOG_DB_PATH && 'CATALOG_DB_PATH is set' }, async () => {
+    const server = createServer(catalogRoute);
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
     try {
-      const info = await fetch(`${base}/api/catalog`);
+      const info = await fetch(`${base}/api/catalog/`);
       assert.equal(info.status, 200);
-      const doc = await (await fetch(`${base}/api/catalog-document?rev=${(await info.json()).revision}`)).json();
+      const rev = (await info.json()).revision;
+      for (const path of [`/api/catalog-document?rev=${rev}`, `/api/catalog-document/?rev=${rev}`, `/api/catalog?resource=document&rev=${rev}`]) {
+        assert.equal((await fetch(base + path)).status, 200, path);
+      }
+      const doc = await (await fetch(`${base}/api/catalog-document/?rev=${rev}`)).json();
       const model = doc.assets.find((a) => a.file).file;
       const texture = doc.finishes.find((f) => f.appearance?.baseColorTexture).appearance.baseColorTexture;
-      for (const rel of [model, texture]) assert.equal((await fetch(new URL(rel, `${base}/api/catalog-document`))).status, 200, rel);
+      for (const rel of [model, texture]) {
+        // The final document URL may carry a trailing slash (Vercel): a root path resolves the same either way.
+        const a = new URL(rel, `${base}/api/catalog-document/`), b = new URL(rel, `${base}/api/catalog-document`);
+        assert.equal(a.href, b.href);
+        assert.equal(a.pathname, '/api/catalog-asset');
+        assert.equal((await fetch(a)).status, 200, rel);
+        assert.equal((await fetch(`${base}/api/catalog-asset/${a.search}`)).status, 200, `${rel} with a trailing slash`);
+        assert.equal((await fetch(`${base}/api/catalog?resource=asset&${a.search.slice(1)}`)).status, 200, `${rel} as rewritten`);
+      }
+      assert.equal((await fetch(`${base}/api/catalog?resource=nope`)).status, 404);
     } finally { await new Promise((r) => server.close(r)); }
+  });
+
+  test('on Vercel (trailingSlash: true) asset URLs use the deployment\'s canonical path, so no redirect', () => {
+    assert.equal(assetPath({ VERCEL: '1' }), '/api/catalog-asset/');
+    assert.equal(assetPath({}), '/api/catalog-asset');
+    assert.equal(assetPath({ VERCEL: '1', CATALOG_ASSET_PATH: 'https://cdn.example/api/catalog-asset' }), 'https://cdn.example/api/catalog-asset');
   });
 });
 
@@ -108,14 +125,14 @@ describe('GET /api/catalog and /api/catalog-document', () => {
     const rug = doc.items.find((i) => i.sizeMode === 'range');
     assert.deepEqual(rug.resize, { w: { minMm: 1200, maxMm: 3500, stepMm: 100 }, d: { minMm: 1200, maxMm: 3500, stepMm: 100 }, h: null });
     assert.ok(doc.items.filter((i) => i.sizeMode === 'room').every((i) => typeof i.roomRule.rule === 'string' && Object.keys(i.roomRule).every((k) => ['rule', 'minMm'].includes(k))));
-    assert.ok(doc.assets.every((a) => a.kind === 'procedural' || /^catalog-asset\?model=.+-[0-9a-f]{12}\.glb$/.test(a.file)));
+    assert.ok(doc.assets.every((a) => a.kind === 'procedural' || /^\/api\/catalog-asset\?model=.+-[0-9a-f]{12}\.glb$/.test(a.file)));
     // Textures the page drew from catalog.js (tex, rep, fab) are in the finishes' appearance.
     const floor = doc.finishes.find((f) => f.id === 'floor/原木地板');
     assert.equal(floor.textureAssetId, 'polyhaven:oak_wood_planks');
-    assert.deepEqual(floor.appearance, { baseColor: '#a77b4f', baseColorTexture: 'catalog-asset?texture=oak_wood_planks&map=diff',
-      normalTexture: 'catalog-asset?texture=oak_wood_planks&map=nor', roughnessTexture: 'catalog-asset?texture=oak_wood_planks&map=rough', textureRepeat: 3 });
+    assert.deepEqual(floor.appearance, { baseColor: '#a77b4f', baseColorTexture: '/api/catalog-asset?texture=oak_wood_planks&map=diff',
+      normalTexture: '/api/catalog-asset?texture=oak_wood_planks&map=nor', roughnessTexture: '/api/catalog-asset?texture=oak_wood_planks&map=rough', textureRepeat: 3 });
     assert.deepEqual(doc.finishes.find((f) => f.id === 'sofa/米色布').appearance, { baseColor: '#e2d6c2',
-      normalTexture: 'catalog-asset?texture=rough_linen&map=nor', roughnessTexture: 'catalog-asset?texture=rough_linen&map=rough' });
+      normalTexture: '/api/catalog-asset?texture=rough_linen&map=nor', roughnessTexture: '/api/catalog-asset?texture=rough_linen&map=rough' });
     assert.equal(doc.finishes.filter((f) => f.appearance?.baseColorTexture).length, 11);
     assert.equal(doc.styles.reduce((n, s) => n + s.looks.length, 0), 80);
     assert.ok(doc.styles.every((s) => s.looks.every((l) => [0, 1, 2].includes(l.camera))));
