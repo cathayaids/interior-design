@@ -4,7 +4,7 @@ Status: design record for review. The baseline is the AD-018 integration commit.
 
 - [OpenAPI 3.1 contract v2.2 (current draft)](editor-openapi-v2.yaml), [what changed from v1](api-v2-changes.md)
 - [OpenAPI 3.1 contract v1 (AD-046, old version)](editor-openapi.yaml)
-- [Shared conventions for every module](module-conventions.md), [furniture catalogue tables](catalog-tables.md)
+- [Shared conventions for every module](module-conventions.md), [furniture catalogue tables](catalog-tables.md), [catalogue management API](catalog-admin.md)
 - [Base PostgreSQL tables](../../db/migrations/0001_init.sql)
 - [RoomState validation migration](../../db/migrations/0002_room_state_shape.sql)
 - [Current room-state implementation](../../prototype/fast-route/lib/edit-commands.js)
