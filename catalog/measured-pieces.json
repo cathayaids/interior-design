@@ -1,7 +1,7 @@
 {
  "schema": "measured-pieces/2",
  "units": "mm",
- "convention": "catalogue frame: front +z, w = width across the front (x), d = depth front to back (z); h = floor to the top of what is drawn, decorations excluded; mountedAt_mm = height of the underside for wall-hung pieces. layoutTurnDeg: catalogue turn = layout turn + this (a 90 piece has w and d exchanged against layout.js sx / sz)",
+ "convention": "catalogue frame: front +z, w = width across the front (x), d = depth front to back (z); h = height of the piece itself, decorations excluded (floor to top, or for a wall-hung piece underside to top); mountedAt_mm = height of the underside (0 on the floor); top_mm = mountedAt_mm + h_mm. layoutTurnDeg: catalogue turn = layout turn + this (a 90 piece has w and d exchanged against layout.js sx / sz)",
  "frontPlusXInLayout": [
   "bed",
   "sofa",
@@ -30,6 +30,7 @@
      "h_mm": 1020,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 1020,
      "drawn": {
       "w_mm": 1616,
       "d_mm": 2000,
@@ -45,6 +46,7 @@
      "h_mm": 1020,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 1020,
      "drawn": {
       "w_mm": 1166,
       "d_mm": 2000,
@@ -60,6 +62,7 @@
      "h_mm": 1020,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 1020,
      "drawn": {
       "w_mm": 1916,
       "d_mm": 2000,
@@ -75,6 +78,7 @@
      "h_mm": 1020,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 1020,
      "drawn": {
       "w_mm": 1616,
       "d_mm": 2000,
@@ -90,6 +94,7 @@
      "h_mm": 1020,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 1020,
      "drawn": {
       "w_mm": 2016,
       "d_mm": 2000,
@@ -120,6 +125,7 @@
      "h_mm": 921,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 921,
      "drawn": {
       "w_mm": 1090,
       "d_mm": 1090,
@@ -142,6 +148,7 @@
      "h_mm": 921,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 921,
      "drawn": {
       "w_mm": 1090,
       "d_mm": 1090,
@@ -179,6 +186,7 @@
      "h_mm": 911,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 911,
      "drawn": {
       "w_mm": 420,
       "d_mm": 451,
@@ -203,6 +211,7 @@
      "h_mm": 1820,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 1820,
      "drawn": {
       "w_mm": 700,
       "d_mm": 720,
@@ -227,6 +236,7 @@
      "h_mm": 1710,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 1710,
      "drawn": {
       "w_mm": 440,
       "d_mm": 440,
@@ -257,6 +267,7 @@
      "h_mm": 500,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 500,
      "drawn": {
       "w_mm": 420,
       "d_mm": 420,
@@ -281,6 +292,7 @@
      "h_mm": 500,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 500,
      "drawn": {
       "w_mm": 420,
       "d_mm": 420,
@@ -369,6 +381,7 @@
      "h_mm": 470,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 470,
      "drawn": {
       "w_mm": 1600,
       "d_mm": 403,
@@ -421,6 +434,7 @@
      "h_mm": 420,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 420,
      "drawn": {
       "w_mm": 620,
       "d_mm": 1050,
@@ -436,6 +450,7 @@
      "h_mm": 420,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 420,
      "drawn": {
       "w_mm": 500,
       "d_mm": 800,
@@ -451,6 +466,7 @@
      "h_mm": 420,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 420,
      "drawn": {
       "w_mm": 600,
       "d_mm": 1200,
@@ -475,6 +491,7 @@
      "h_mm": 800,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 800,
      "drawn": {
       "w_mm": 380,
       "d_mm": 670,
@@ -490,6 +507,7 @@
      "h_mm": 800,
      "source": "program",
      "mountedAt_mm": 0,
+     "top_mm": 800,
      "drawn": {
       "w_mm": 380,
       "d_mm": 670,
@@ -511,13 +529,14 @@
      "name": "浴櫃 80 公分",
      "w_mm": 800,
      "d_mm": 520,
-     "h_mm": 830,
+     "h_mm": 530,
      "source": "program",
      "mountedAt_mm": 300,
+     "top_mm": 830,
      "drawn": {
       "w_mm": 800,
       "d_mm": 520,
-      "h_mm": 830,
+      "h_mm": 530,
       "withDecor_h_mm": 1950
      }
     },
@@ -526,13 +545,14 @@
      "name": "浴櫃 60 公分",
      "w_mm": 600,
      "d_mm": 520,
-     "h_mm": 830,
+     "h_mm": 530,
      "source": "program",
      "mountedAt_mm": 300,
+     "top_mm": 830,
      "drawn": {
       "w_mm": 600,
       "d_mm": 520,
-      "h_mm": 830,
+      "h_mm": 530,
       "withDecor_h_mm": 1950
      }
     },
@@ -541,17 +561,105 @@
      "name": "浴櫃 100 公分",
      "w_mm": 1000,
      "d_mm": 520,
-     "h_mm": 830,
+     "h_mm": 530,
      "source": "program",
      "mountedAt_mm": 300,
+     "top_mm": 830,
      "drawn": {
       "w_mm": 1000,
       "d_mm": 520,
-      "h_mm": 830,
+      "h_mm": 530,
       "withDecor_h_mm": 1950
      }
     }
    ]
+  }
+ ],
+ "roomSizedNote": "size_mode room: layout.js sizes the footprint from the room; h_mm is the piece itself (mountedAt_mm to top_mm for wall-hung pieces), accessories on it excluded",
+ "roomSized": [
+  {
+   "id": "piece:counter",
+   "key": "counter",
+   "front": "+z",
+   "layoutTurnDeg": 90,
+   "h_mm": 920,
+   "mountedAt_mm": 0,
+   "top_mm": 920,
+   "withAccessories_top_mm": 1160,
+   "source": "program"
+  },
+  {
+   "id": "piece:desk",
+   "key": "desk",
+   "front": "+z",
+   "layoutTurnDeg": 90,
+   "h_mm": 760,
+   "mountedAt_mm": 0,
+   "top_mm": 760,
+   "withAccessories_top_mm": 1200,
+   "source": "program"
+  },
+  {
+   "id": "piece:dtable",
+   "key": "dtable",
+   "front": "none",
+   "layoutTurnDeg": 0,
+   "h_mm": 763,
+   "mountedAt_mm": 0,
+   "top_mm": 763,
+   "withAccessories_top_mm": 1008,
+   "source": "program"
+  },
+  {
+   "id": "piece:island",
+   "key": "island",
+   "front": "none",
+   "layoutTurnDeg": 0,
+   "h_mm": 910,
+   "mountedAt_mm": 0,
+   "top_mm": 910,
+   "withAccessories_top_mm": 910,
+   "source": "program"
+  },
+  {
+   "id": "piece:shower",
+   "key": "shower",
+   "front": "none",
+   "layoutTurnDeg": 0,
+   "h_mm": 1975,
+   "mountedAt_mm": 0,
+   "top_mm": 1975,
+   "withAccessories_top_mm": 2050,
+   "source": "program"
+  },
+  {
+   "id": "piece:sofa",
+   "key": "sofa",
+   "front": "+z",
+   "layoutTurnDeg": 90,
+   "h_mm": 921,
+   "mountedAt_mm": 0,
+   "top_mm": 921,
+   "withAccessories_top_mm": 921,
+   "source": "program",
+   "perLook": {
+    "muji": {
+     "h_mm": 851,
+     "mountedAt_mm": 0,
+     "top_mm": 851
+    }
+   }
+  },
+  {
+   "id": "piece:upper",
+   "key": "upper",
+   "front": "+z",
+   "layoutTurnDeg": 90,
+   "h_mm": 700,
+   "mountedAt_mm": 1500,
+   "top_mm": 2200,
+   "withAccessories_top_mm": 2200,
+   "source": "program"
   }
  ]
 }

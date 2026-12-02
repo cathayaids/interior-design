@@ -21,10 +21,12 @@ test('14 項系統家具（床、洗手台每一款）都有整數毫米的寬�
     for (const k of ['w_mm', 'd_mm', 'h_mm']) assert.ok(Number.isSafeInteger(v[k]) && v[k] > 0, `${p.id} ${v.name} ${k}`);
     assert.match(v.source, /^(program|model:)/, p.id);
   }
+  // one height convention for every piece (AD-070): h is the piece itself, top = underside + h
+  for (const p of data.pieces) for (const v of p.variants) if (v.source === 'program') assert.equal(v.top_mm, v.mountedAt_mm + v.h_mm, `${p.id} ${v.name}`);
   const bed = data.pieces.find((p) => p.key === 'bed').variants;
   assert.deepEqual(bed.map((v) => [v.w_mm, v.d_mm, v.h_mm]), [[1500, 2000, 1020], [1050, 2000, 1020], [1800, 2000, 1020], [1500, 2000, 1020], [1900, 2000, 1020]]);
   const vanity = data.pieces.find((p) => p.key === 'vanity').variants;
-  assert.deepEqual(vanity.map((v) => [v.w_mm, v.d_mm, v.h_mm, v.mountedAt_mm]), [[800, 520, 830, 300], [600, 520, 830, 300], [1000, 520, 830, 300]]);
+  assert.deepEqual(vanity.map((v) => [v.w_mm, v.d_mm, v.h_mm, v.mountedAt_mm]), [[800, 520, 530, 300], [600, 520, 530, 300], [1000, 520, 530, 300]]);
   assert.equal(data.schema, 'measured-pieces/2');
 });
 
@@ -108,4 +110,21 @@ test('畫面證明朝向：layout 裡朝 +x 的家具，背面的高處元件在
     }
   }
   for (const k of [...FRONT_PLUS_X, 'dchair']) assert.ok(checked.includes(k), `${k} was checked in some default room`);
+});
+
+test('依房間算尺寸的 7 件（AD-070）：都有整數毫米高度；吊櫃掛牆 1500–2200；沙發依風格列出；配件不算進高度', () => {
+  const rs = Object.fromEntries(data.roomSized.map((p) => [p.key, p]));
+  assert.deepEqual(Object.keys(rs).sort(), ['counter', 'desk', 'dtable', 'island', 'shower', 'sofa', 'upper']);
+  for (const p of data.roomSized) {
+    for (const k of ['h_mm', 'mountedAt_mm', 'top_mm']) assert.ok(Number.isSafeInteger(p[k]) && p[k] >= 0, `${p.id} ${k}`);
+    assert.equal(p.top_mm, p.mountedAt_mm + p.h_mm, p.id);
+    assert.equal(p.layoutTurnDeg, FRONT_PLUS_X.includes(p.key) ? 90 : 0, p.id);
+  }
+  assert.deepEqual([rs.upper.mountedAt_mm, rs.upper.h_mm, rs.upper.top_mm], [1500, 700, 2200]);
+  assert.deepEqual([rs.counter.mountedAt_mm, rs.counter.top_mm], [0, 920]);        // worktop, not the faucet (1160)
+  assert.ok(rs.counter.withAccessories_top_mm > rs.counter.top_mm);
+  assert.deepEqual([rs.island.top_mm, rs.desk.top_mm, rs.dtable.top_mm, rs.shower.top_mm], [910, 760, 763, 1975]);
+  assert.deepEqual([rs.sofa.h_mm, rs.sofa.perLook], [921, { muji: { h_mm: 851, mountedAt_mm: 0, top_mm: 851 } }]);
+  // the wall cabinet hangs above the worktop, so the placement engine can check them against each other
+  assert.ok(rs.upper.mountedAt_mm > rs.counter.top_mm);
 });
