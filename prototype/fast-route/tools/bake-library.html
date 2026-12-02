@@ -1,14 +1,16 @@
 <!doctype html><meta charset="utf-8"><title>bake library thumbnails</title>
 <!-- Opened by tools/bake-library.mjs from the repo root: loads every catalog GLB, fits it, measures it and renders a thumbnail. -->
 <script type="importmap">{"imports":{"three":"../vendor/three.module.min.js","three/addons/":"../vendor/addons/"}}</script>
-<script src="/docs/proposal/product-design/prototype/catalog.js"></script>
+
 <script type="module">
+import { models, atlas as previous } from '../lib/asset-records.generated.js';
 import { createModelLibrary } from '../lib/model-library.js';
 import { createThumbnailBaker } from '../lib/thumbnail-baker.js';
 window.bake = async ({ size = 160, cols = 8 } = {}) => {
-  const models = window.HB_CATALOG.MODELS;
   const library = createModelLibrary({ models, base: '/docs/proposal/product-design/prototype/' });
-  const ids = Object.keys(models).filter(library.has);
+  // Keep existing cells stable and append newly published models.
+  const existing = Object.keys(previous.items).sort((a, b) => previous.items[a].cell - previous.items[b].cell);
+  const ids = [...new Set([...existing, ...Object.keys(models)])].filter(library.has);
   const fitted = [];
   const failed = [];
   for (const id of ids) {

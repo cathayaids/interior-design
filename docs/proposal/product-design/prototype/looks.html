@@ -68,7 +68,7 @@
 <script src="catalog.js"></script>
 <script type="module">
 import { createRoom } from './room3d.js';
-const { STYLES, PARTS, LOOKS, LOOK_CAMS, MODELS, lookX } = window.HB_CATALOG;
+const { STYLES, PARTS, LOOKS, LOOK_CAMS, lookX } = window.HB_CATALOG;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const names = Object.keys(STYLES);
 // One colour per style, picked by hand so neighbours on the map stay distinguishable on white.
@@ -104,7 +104,7 @@ document.body.append(room.canvas);
 for (const [i, lk] of LOOKS.entries()) {
   // Each look carries its own pieces (catalog.js LOOK_FURN) on top of the style's defaults, as in the A/B rounds.
   const parts = partsOf(lk), style = { ...STYLES[lk.style], furn: { ...(STYLES[lk.style].furn || {}), ...(lk.furn || {}) } };
-  const need = [parts.sofa.m, parts.lamp.m, ...Object.values(style.furn || {})].filter(k => k && MODELS[k]);
+  const need = [parts.sofa.m, parts.lamp.m, ...Object.values(style.furn || {})].filter(k => k && room.hasModel(k));
   const spec = { parts, style, light: lk.light, ...LOOK_CAMS[i % 3], w: 960, h: 720 };
   // A model is fitted only once a snapshot has placed it, so shoot, wait for the stragglers, then shoot again.
   let url = room.snapshot(spec);
