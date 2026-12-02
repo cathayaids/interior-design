@@ -91,6 +91,40 @@ describe('catalogue first import', () => {
     assert.deepEqual({ ...rows("SELECT a.kind FROM item i JOIN asset a ON a.id = i.asset_id WHERE i.id = 'piece:rug'")[0] }, { kind: 'procedural' });
   });
 
+  test('PO judgments of 2026-12-02 are applied (AD-062-judgment-proposals.md)', () => {
+    const roomsOf = (id) => rows('SELECT space FROM item_room WHERE item_id = ? ORDER BY space', id).map((r) => r.space).sort();
+    const sorted = (a) => [...a].sort();
+    // part 1: rooms adjusted for five groups; everything else as derived, now confirmed
+    assert.deepEqual(roomsOf('lib:console'), sorted(['客廳', '餐廳']));
+    assert.deepEqual(roomsOf('lib:cnConsole'), sorted(['客廳', '餐廳']));
+    for (const id of ['lib:cnCabinet', 'lib:bust']) assert.equal(roomsOf(id).includes('廚房'), false, id);
+    for (const id of ['lib:bigPlant', 'lib:planterBox']) assert.equal(roomsOf(id).includes('衛浴'), false, id);
+    for (const id of ['lib:cnStool', 'lib:paintChair', 'lib:woodChair']) assert.equal(roomsOf(id).includes('餐廳'), true, id);
+    assert.deepEqual(roomsOf('lib:coffee'), sorted(['客廳', '書房']));   // an unadjusted one keeps the slot rule
+    assert.equal(one("SELECT count(*) FROM item WHERE id GLOB 'lib:*' AND (rooms_source <> 'stated' OR wall_source <> 'stated')"), 0);
+    // tiers: the 10 decorations and the succulent are tier 1, tall cabinets 3, the rest 2
+    const tier1 = rows("SELECT id FROM item WHERE id GLOB 'lib:*' AND json_extract(price_json, '$.tier') = 1 ORDER BY id").map((r) => r.id);
+    assert.equal(tier1.length, 11);
+    assert.ok(tier1.includes('lib:succulent') && tier1.includes('lib:teaSet'));
+    assert.equal(one("SELECT count(*) FROM item WHERE id GLOB 'lib:*' AND json_extract(price_json, '$.tier') = 3"), 6);
+    // part 2: the island only goes in the kitchen
+    assert.deepEqual(roomsOf('piece:island'), ['廚房']);
+    // part 3: one style per trial product, exactly as the proposal lists them; style words are no longer tags
+    const expected = {
+      'style:NO': ['sofa-01', 'table-03', 'table-08', 'chair-01', 'chair-05'],
+      'style:JP': ['sofa-02', 'sofa-06', 'table-01', 'table-06', 'chair-02', 'chair-06'],
+      'style:RE': ['sofa-04', 'sofa-08', 'table-02', 'table-05', 'chair-03', 'chair-08'],
+      'style:MO': ['sofa-03', 'sofa-07', 'table-04', 'table-07', 'chair-04', 'chair-07', 'sofa-05'],
+    };
+    for (const [style, ids] of Object.entries(expected)) {
+      const got = rows("SELECT item_id FROM item_style WHERE style_id = ? AND item_id GLOB 'mock-*' ORDER BY item_id", style).map((r) => r.item_id);
+      assert.deepEqual(got, ids.map((id) => `mock-${id}`).sort(), style);
+    }
+    assert.equal(one("SELECT count(*) FROM (SELECT item_id FROM item_style WHERE item_id GLOB 'mock-*' GROUP BY item_id HAVING count(*) = 1)"), 24);
+    assert.equal(one("SELECT count(*) FROM item_tag WHERE item_id GLOB 'mock-*' AND tag IN ('日式', '北歐', '復古', '現代', '極簡')"), 0);
+    assert.ok(one("SELECT count(*) FROM item_tag WHERE item_id GLOB 'mock-*' AND tag IN ('自然', '小宅')") > 0);
+  });
+
   test('asset normalisation settings match the AD-063 measurement file, record by record', () => {
     const measured = JSON.parse(readFileSync(new URL('../../catalog/measured-assets.json', import.meta.url), 'utf8')).assets;
     assert.equal(measured.length, 90);
