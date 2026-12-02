@@ -158,11 +158,13 @@ try {
       if (mobile) {
         const summary = button(/整份資料預覽/);
         assert.match(await summary.innerText(), new RegExp('施工圖 ' + count + ' 張'));
-        await main.locator('.handover-card .model[data-ready] canvas').waitFor({timeout:30000});
+        // v120 E7m: the finished room is the picture until the preview is opened.
+        await main.locator('.handover-hero').waitFor();
         const previewBox = await summary.boundingBox(), firstTeam = await button(/^示意團隊 A/).boundingBox();
         assert.ok(previewBox && firstTeam && previewBox.y < firstTeam.y);
         if (item) await shot('F13');
         await summary.click();
+        await main.locator('.handover-card .model[data-ready] canvas').waitFor({timeout:30000});
       }
       await main.getByText('施工圖 ' + count + ' 張（示意初稿）', {exact:true}).waitFor();
       if (item) {
