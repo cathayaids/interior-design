@@ -4166,6 +4166,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       };
     });
     await say('想設計辦公室和儲藏室，白色與木頭');
+    await link('看辦公室 3D').click();
     await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
     await page.evaluate(() => { window.__photoRenderPollMs = 200; });
     const entry = () => main.getByRole('button', {name:'看我的照片換成這個風格'});
