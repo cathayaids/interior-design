@@ -1152,7 +1152,7 @@ components:
         nextInstance:
           type: integer
           minimum: 1
-          description: Room counter for new instance IDs (p<N>). Always above every p<N> in use; IDs are never reused.
+          description: Room counter for new instance IDs (p<N>). Always above every p<N> in use; it only grows, undo never turns it back, so an ID is never reused.
         placements:
           type: array
           maxItems: 500
@@ -1160,7 +1160,7 @@ components:
         removedDefaults:
           type: array
           maxItems: 500
-          description: Default pieces the homeowner took out, kept so they can be put back where they were (D5 a). Not drawn, not quoted.
+          description: Default pieces the homeowner took out, kept so they can be put back where they were (D5 a), with whom they followed (attachedTo, a placed or removed piece). Not drawn, not quoted.
           items: { $ref: '#/components/schemas/RemovedPlacement' }
         surfaceFinishes:
           type: object
@@ -1210,11 +1210,11 @@ components:
       additionalProperties: false
       required: [itemId, variantIndex]
       properties:
-        itemId: { $ref: '#/components/schemas/CatalogRef' }
+        itemId: { $ref: '#/components/schemas/CatalogRef', description: 'Canonical item id; normalising with the catalogue rewrites a legacy short id.' }
         variantIndex: { type: integer, minimum: 0, description: 'Stable index within the item; use 0 for a single variant.' }
         finishOptionId:
           $ref: '#/components/schemas/CatalogRef'
-          description: One of the item's finishIds, or color/#rrggbb for a custom colour (D1 a). Omit to use the variant default or the original asset materials.
+          description: One of the item's finishIds (canonical id), or color/#rrggbb in lower case for a custom colour (D1 a). Omit to use the variant default or the original asset materials.
         variantRef:
           type: string
           pattern: '^user:'
@@ -1276,6 +1276,7 @@ components:
           unevaluatedProperties: false
         rotationY: { type: number, minimum: 0, exclusiveMaximum: 6.283185307179586 }
         sizeMm: { $ref: '#/components/schemas/PlacementSizeMm' }
+        attachedTo: { $ref: '#/components/schemas/FurnitureInstanceId' }
     EditCommand:
       oneOf:
         - $ref: '#/components/schemas/MoveCommand'
