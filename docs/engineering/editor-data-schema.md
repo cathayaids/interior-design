@@ -99,7 +99,7 @@ The planned OpenAPI write contract requires `target` and numeric room-local `x` 
 
 The OpenAPI contract separates catalog definitions from room placements. One catalog variant supplies physical dimensions in metres, a shared asset ID, editable material slots, and curated finish options. Each option maps slot IDs to shared finish IDs. The published release contains the referenced assets and finishes and stays available by version. Imported asset rotation is in degrees; placed rotation is in room-local radians.
 
-RoomState v2 references the project catalog version. Each placement contains a room-unique instance ID, an item ID and stable variant index, optional finish option, position and orientation. Omitting the finish option selects the pinned release's default, or the asset materials if no default is declared. No custom dimensions or free-form furniture materials are accepted in v2. Floors and walls can retain a separate map of catalog finish IDs.
+RoomState v2 references the project catalog version. Each placement contains a room-unique instance ID, an item ID and stable variant index, optional finish option, position and orientation. Omitting the finish option selects the pinned release's default, or the asset materials if no default is declared. Sizes are the catalogue's, except that range items (the rug) and room-sized pieces keep their own `sizeMm`, and the homeowner's own pieces are `custom` placements with their measured size (AD-081, decisions D1, D3, D15). Floors and walls keep a separate map of catalog finish IDs. The normaliser is `normalizeRoomStateV2` in `prototype/fast-route/lib/room-state-v2.js`; the schema is `RoomStateV2` in `editor-openapi-v2.yaml`.
 
 ```json
 {
