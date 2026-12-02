@@ -1248,7 +1248,7 @@ components:
         rotationY: { type: number, minimum: 0, exclusiveMaximum: 6.283185307179586, description: 'Room-local radians about Y in [0, 2π); zero faces local +Z.' }
         sizeMm:
           $ref: '#/components/schemas/PlacementSizeMm'
-          description: Only for items with sizeMode range (within resize, on the step) or room (frozen when placed or converted, D15 d); refused on other items.
+          description: Only for items with sizeMode range (within resize; on the step when origin is user, a default keeps the size the layout computed) or room (frozen when placed or converted, D15 d); refused on other items.
         attachedTo:
           $ref: '#/components/schemas/FurnitureInstanceId'
           description: The main piece this companion moves and turns with (D4 a); a placement of the same room that follows nobody.
