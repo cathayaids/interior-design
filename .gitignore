@@ -2,6 +2,7 @@ dist/
 .data/
 /catalog/*.sqlite*
 /catalog/.demo-*/
+/catalog/.seed-*/
 node_modules/
 # AD-073: generated from the furniture catalogue (npm run catalog:generate); the files as they were before the switch
 # are kept in catalog/legacy/baseline/ for the comparison test

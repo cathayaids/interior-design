@@ -16,6 +16,9 @@ CATALOG_GENERATE_DB=<家具庫> sh scripts/build-site.sh   # 建置網站時從�
 ```
 
 - 程式在 [server/catalog-legacy.js](../../server/catalog-legacy.js)。
+- 不帶 `--db` 時，會把測試型錄存成 `catalog/test-catalog.sqlite`（不進 git）。
+  - 伺服器沒設 `CATALOG_DB_PATH` 時，讀取 API（`/api/catalog`、`/api/catalog-document`、`/api/catalog-asset`）就讀這一份，CI、Vercel 和本機預設都一樣。
+  - 檔案是整個換掉的，正在讀舊檔的請求不受影響。
 - 來源一定要明講：殼層裡留著的 `CATALOG_DB_PATH` 不會改變測試和建置產生的內容。
 - 檔案會寫進 repo 的原位置。如果 `dist/` 裡有建好的網站，也會一起更新。
 - 下面這些都會先自動產生：
@@ -41,7 +44,7 @@ CATALOG_GENERATE_DB=<家具庫> sh scripts/build-site.sh   # 建置網站時從�
 | `legacyCatalog` | 風格代碼的順序、每個部位選項的順序和標籤位置、地毯的 `round`、FURN／MODELS／LOOKS 的順序、每件家具風格的書寫順序、程式產生模型的 `slot` | 過渡期用，AD-075 之後移除 |
 | `libraryAtlas` | 3D 烘焙的 `library.json` 原樣，加上 `atlasSha256` | 3D |
 
-- 新增的列如果不在 `legacyCatalog` 的清單裡，依 id 排在最後。所以既有的索引不會移動：造型、風格預設值、存檔的專案都靠這些索引。
+- 新增的列如果不在 `legacyCatalog` 的清單裡，排在最後：先依第一次發布的修訂號，再依 id。所以既有的索引不會移動，連續發布好幾次也一樣：造型、風格預設值、存檔的專案都靠這些索引。公開文件的造型也用同樣的順序。
 - 下架或隱藏的列照樣輸出，因為舊專案用索引指到它們。
 - 頁面上的函式照切換前的原文保留在 [catalog/legacy/catalog.template.js](../../catalog/legacy/catalog.template.js)，例如 `designX`、`lookX`、`axesOf`、`lookItems` 和各項檢查。
 - `library.json` 產生時會比對 `library-thumbs.webp` 的雜湊和 `atlasSha256`，不同就拒絕產生。

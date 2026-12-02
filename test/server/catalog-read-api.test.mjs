@@ -9,6 +9,11 @@ import { after, before, describe, test } from 'node:test';
 import { FIXTURE, exportFixture, fixtureHeader, seedCatalog } from '../../scripts/catalog-fixture.mjs';
 import { admin, openCatalogWriter } from '../../server/catalog-admin.js';
 import { catalogDocumentHandler, catalogInfoHandler } from '../../server/catalog-http.js';
+import { catalogAssetHandler } from '../../server/catalog-asset.js';
+import { TEST_CATALOG, catalogReadConfig } from '../../server/catalog-db.js';
+import catalogRoute from '../../api/catalog.js';
+import catalogDocumentRoute from '../../api/catalog-document.js';
+import catalogAssetRoute from '../../api/catalog-asset.js';
 
 let dir, dbPath;
 before(() => {
@@ -31,11 +36,36 @@ describe('the test catalogue (catalog/fixtures/catalog.sql)', () => {
   });
 });
 
+describe('the read API with no catalogue configured', () => {
+  test('reads the test catalogue that catalog:generate keeps (the old demo seed has no revisions)', async () => {
+    assert.deepEqual(catalogReadConfig({ dbPath: '/x/asset-catalog.sqlite', modelsDir: null, source: 'repo-seed' }),
+      { dbPath: TEST_CATALOG, modelsDir: null, source: 'test-catalogue' });
+    const env = { dbPath: '/srv/preview/catalog.sqlite', modelsDir: '/srv/preview/models', source: 'env' };
+    assert.equal(catalogReadConfig(env), env);
+  });
+
+  test('the routes as deployed (api/*.js, default settings) answer 200: info, document, a model and a texture', { skip: process.env.CATALOG_DB_PATH && 'CATALOG_DB_PATH is set' }, async () => {
+    const routes = { '/api/catalog': catalogRoute, '/api/catalog-document': catalogDocumentRoute, '/api/catalog-asset': catalogAssetRoute };
+    const server = createServer((req, res) => routes[new URL(req.url, 'http://x').pathname](req, res));
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const info = await fetch(`${base}/api/catalog`);
+      assert.equal(info.status, 200);
+      const doc = await (await fetch(`${base}/api/catalog-document?rev=${(await info.json()).revision}`)).json();
+      const model = doc.assets.find((a) => a.file).file;
+      const texture = doc.finishes.find((f) => f.appearance?.baseColorTexture).appearance.baseColorTexture;
+      for (const rel of [model, texture]) assert.equal((await fetch(new URL(rel, `${base}/api/catalog-document`))).status, 200, rel);
+    } finally { await new Promise((r) => server.close(r)); }
+  });
+});
+
 describe('GET /api/catalog and /api/catalog-document', () => {
   let server, base;
   before(async () => {
     const config = () => ({ dbPath });
-    const routes = { '/api/catalog': catalogInfoHandler({ config }), '/api/catalog-document': catalogDocumentHandler({ config }) };
+    const routes = { '/api/catalog': catalogInfoHandler({ config }), '/api/catalog-document': catalogDocumentHandler({ config }),
+      '/api/catalog-asset': catalogAssetHandler({ config }) };
     server = createServer((req, res) => routes[new URL(req.url, 'http://x').pathname](req, res));
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     base = `http://127.0.0.1:${server.address().port}`;
@@ -43,6 +73,7 @@ describe('GET /api/catalog and /api/catalog-document', () => {
   after(() => new Promise((r) => server.close(r)));
   const get = async (path, { method = 'GET', headers = {} } = {}) => {
     const r = await fetch(base + path, { method, headers });
+    if (/^(model|image)\//.test(r.headers.get('content-type') ?? '')) return { status: r.status, headers: r.headers, bytes: Buffer.from(await r.arrayBuffer()) };
     const text = await r.text();
     return { status: r.status, headers: r.headers, body: text ? JSON.parse(text) : null };
   };
@@ -77,10 +108,44 @@ describe('GET /api/catalog and /api/catalog-document', () => {
     const rug = doc.items.find((i) => i.sizeMode === 'range');
     assert.deepEqual(rug.resize, { w: { minMm: 1200, maxMm: 3500, stepMm: 100 }, d: { minMm: 1200, maxMm: 3500, stepMm: 100 }, h: null });
     assert.ok(doc.items.filter((i) => i.sizeMode === 'room').every((i) => typeof i.roomRule.rule === 'string' && Object.keys(i.roomRule).every((k) => ['rule', 'minMm'].includes(k))));
-    assert.ok(doc.assets.every((a) => a.kind === 'procedural' || /^models\/.+-[0-9a-f]{12}\.glb$/.test(a.file)));
+    assert.ok(doc.assets.every((a) => a.kind === 'procedural' || /^catalog-asset\?model=.+-[0-9a-f]{12}\.glb$/.test(a.file)));
+    // Textures the page drew from catalog.js (tex, rep, fab) are in the finishes' appearance.
+    const floor = doc.finishes.find((f) => f.id === 'floor/原木地板');
+    assert.equal(floor.textureAssetId, 'polyhaven:oak_wood_planks');
+    assert.deepEqual(floor.appearance, { baseColor: '#a77b4f', baseColorTexture: 'catalog-asset?texture=oak_wood_planks&map=diff',
+      normalTexture: 'catalog-asset?texture=oak_wood_planks&map=nor', roughnessTexture: 'catalog-asset?texture=oak_wood_planks&map=rough', textureRepeat: 3 });
+    assert.deepEqual(doc.finishes.find((f) => f.id === 'sofa/米色布').appearance, { baseColor: '#e2d6c2',
+      normalTexture: 'catalog-asset?texture=rough_linen&map=nor', roughnessTexture: 'catalog-asset?texture=rough_linen&map=rough' });
+    assert.equal(doc.finishes.filter((f) => f.appearance?.baseColorTexture).length, 11);
     assert.equal(doc.styles.reduce((n, s) => n + s.looks.length, 0), 80);
     assert.ok(doc.styles.every((s) => s.looks.every((l) => [0, 1, 2].includes(l.camera))));
     assert.deepEqual(doc.priceTiers.floor, [24000, 40000, 64000]);
+  });
+
+  test('every model and texture the document points to loads from its URL (resolved against the document URL), with CORS', async () => {
+    const docUrl = new URL('/api/catalog-document', base);
+    const doc = (await get('/api/catalog-document')).body;
+    const urls = [...new Set([...doc.assets.filter((a) => a.file).map((a) => a.file),
+      ...doc.finishes.flatMap((f) => ['baseColorTexture', 'normalTexture', 'roughnessTexture'].map((k) => f.appearance?.[k]).filter(Boolean))])];
+    assert.equal(doc.assets.filter((a) => a.file).length, 88);
+    for (const rel of urls) {
+      const url = new URL(rel, docUrl);
+      const r = await get(url.pathname + url.search);
+      assert.equal(r.status, 200, rel);
+      cors(r);
+      assert.ok(r.bytes.length > 100, rel);
+      if (rel.includes('model=')) {
+        assert.equal(r.bytes.subarray(0, 4).toString(), 'glTF', rel);
+        assert.equal(r.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+      }
+    }
+    for (const bad of ['/api/catalog-asset?model=nope-000000000000.glb', '/api/catalog-asset?texture=nope&map=diff']) assert.equal((await get(bad)).status, 404, bad);
+    for (const bad of ['/api/catalog-asset', '/api/catalog-asset?model=../x.glb', '/api/catalog-asset?texture=oak_wood_planks&map=x',
+      '/api/catalog-asset?model=a-000000000000.glb&texture=b&map=diff']) {
+      const r = await get(bad);
+      assert.equal(r.status, 400, bad);
+      cors(r);
+    }
   });
 
   test('If-None-Match with the current revision: 304, still with CORS; any rev is served the newest', async () => {

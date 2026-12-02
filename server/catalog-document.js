@@ -4,8 +4,17 @@
 // Everything the team edits is served, including hidden and discontinued rows: old projects must still render them
 // (the page hides them from pickers). Page constants (designX, lookX, axesOf, lookItems, AX_*, LOOK_LIGHT, LOOK_CAMS,
 // the two-letter style shortcuts) stay in the front end and are not served.
-// Model files are served from the same host under models/ (CATALOG_MODELS_DIR), so `file` is relative:
-// "models/<content-addressed name>", resolved against the document URL.
+// Model files and finish textures are served by GET /api/catalog-asset on the same host (server/catalog-asset.js), so
+// their URLs are relative to the document URL: "catalog-asset?model=<content-addressed name>" and
+// "catalog-asset?texture=<id>&map=diff|nor|rough". Routes stay flat /api/<name> (dev server and Vercel).
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+export const TEXTURES_DIR = fileURLToPath(new URL('../docs/proposal/product-design/prototype/textures/', import.meta.url));
+export const TEXTURE_MAPS = ['diff', 'nor', 'rough'];
+export const modelUrl = (file) => `catalog-asset?model=${encodeURIComponent(file)}`;
+export const textureUrl = (id, map) => `catalog-asset?texture=${encodeURIComponent(id)}&map=${map}`;
+const hasTexture = (id) => typeof id === 'string' && /^[a-z0-9_]+$/.test(id) && existsSync(`${TEXTURES_DIR}${id}/diff.webp`);
 
 const rev = (n) => `r${n}`;
 const json = (text) => (text == null ? null : JSON.parse(text));
@@ -18,6 +27,18 @@ const group = (rows, key, value) => {
   return map;
 };
 const axis = (a) => (a ? { minMm: a.min_mm, maxMm: a.max_mm, stepMm: a.step_mm } : null);
+
+/**
+ * row key → the revision that first inserted the row (from the revision log). Rows written before the log existed, or
+ * outside a publish, count as 0: they are older than anything published since. New rows sort by this, then by id, so
+ * a row added later never moves in front of an existing one (editor-openapi-v2.yaml CatalogStyle.looks).
+ */
+export function firstRevisions(db, table) {
+  const rows = db.prepare(`SELECT row_key, min(revision) AS revision FROM catalog_change WHERE tbl = ? AND op = 'insert' GROUP BY row_key`).all(table);
+  return new Map(rows.map((r) => [r.row_key, r.revision ?? 0]));
+}
+/** Compare ids by first revision, then id. */
+export const byFirstRevision = (first) => (a, b) => (first.get(a) ?? 0) - (first.get(b) ?? 0) || (a < b ? -1 : a > b ? 1 : 0);
 
 /** { revision, publishedAt, schemaVersion } of the newest published revision, or null when there is none. */
 export function catalogRevision(db) {
@@ -73,17 +94,31 @@ export function catalogDocument(db) {
     };
   });
 
+  const materialAssets = new Set(all("SELECT id FROM asset WHERE kind = 'material'").map((r) => r.id));
   const surfaces = group(all('SELECT finish_id, applies_to FROM finish_surface ORDER BY finish_id, rowid'), 'finish_id', (r) => r.applies_to);
   const finishes = all('SELECT * FROM finish ORDER BY id').map((f) => {
     const data = json(f.data_json) ?? {};
+    const texture = data.texture?.id, appearance = {};
+    if (f.color) appearance.baseColor = f.color;
+    if (hasTexture(texture)) {
+      Object.assign(appearance, { baseColorTexture: textureUrl(texture, 'diff'), normalTexture: textureUrl(texture, 'nor'), roughnessTexture: textureUrl(texture, 'rough') });
+      if (data.texture.repeat != null) appearance.textureRepeat = data.texture.repeat;
+    } else if (hasTexture(data.fabric)) {
+      // A fabric: its weave (normal and roughness) over the finish colour.
+      Object.assign(appearance, { normalTexture: textureUrl(data.fabric, 'nor'), roughnessTexture: textureUrl(data.fabric, 'rough') });
+    }
+    const textureAsset = f.texture_asset_id ?? (texture && materialAssets.has(`polyhaven:${texture}`) ? `polyhaven:${texture}` : null);
     return {
-      id: f.id, name: f.name, appliesTo: surfaces.get(f.id) ?? [], color: f.color, textureAssetId: f.texture_asset_id,
+      id: f.id, name: f.name, appliesTo: surfaces.get(f.id) ?? [], color: f.color, textureAssetId: textureAsset,
       modelAssetId: f.model_asset_id, styles: data.styles ?? [], tags: data.tags ?? [], price: json(f.price_json),
       status: f.status, replacedBy: f.replaced_by, legacyIds: legacy.get(f.id) ?? [],
+      ...(Object.keys(appearance).length && { appearance }),
     };
   });
 
-  const looks = group(all('SELECT * FROM look ORDER BY style_id, id'), 'style_id', (l) => {
+  const lookFirst = firstRevisions(db, 'look');
+  const lookRows = all('SELECT * FROM look').sort((a, b) => (a.style_id < b.style_id ? -1 : a.style_id > b.style_id ? 1 : 0) || byFirstRevision(lookFirst)(a.id, b.id));
+  const looks = group(lookRows, 'style_id', (l) => {
     const data = json(l.data_json) ?? {};
     return { id: l.id, name: l.name, picks: data.picks ?? {}, camera: data.camera, ...(data.furniture && { furniture: data.furniture }),
       ...(data.light && { light: data.light }) };
@@ -99,7 +134,7 @@ export function catalogDocument(db) {
   const assets = all(`SELECT * FROM asset WHERE kind = 'procedural' OR (kind = 'model' AND file IS NOT NULL) ORDER BY id`).map((a) => {
     const transform = json(a.transform_json), fit = json(a.fit_json);
     return {
-      id: a.id, kind: a.kind, ...(a.file && { file: `models/${a.file}` }),
+      id: a.id, kind: a.kind, ...(a.file && { file: modelUrl(a.file) }),
       ...(transform && { transform }),
       ...(fit && { fit: Object.fromEntries([['maxWMm', fit.maxW_mm], ['maxHMm', fit.maxH_mm]].filter(([, v]) => v != null)) }),
       ...(a.bbox_w_mm != null && { bboxMm: { w: a.bbox_w_mm, d: a.bbox_d_mm, h: a.bbox_h_mm } }),

@@ -15,6 +15,7 @@ import { adminKeys, createCatalogAdminHandler } from '../../api/catalog-admin.js
 import { seedCatalog } from '../../scripts/catalog-fixture.mjs';
 import { admin, openCatalogWriter } from '../../server/catalog-admin.js';
 import { LEGACY_FILES, legacyCatalogJs, libraryJson, writeLegacyFiles } from '../../server/catalog-legacy.js';
+import { catalogDocument } from '../../server/catalog-document.js';
 import { catalogueFootprint } from '../../prototype/fast-route/lib/catalog-frame.js';
 import { ADDABLE, RESIZE, piecesFor, variantSize } from '../../prototype/fast-route/lib/edit-furniture-catalog.js';
 
@@ -245,5 +246,41 @@ describe('after a publish', () => {
       console.error = quiet;
       await new Promise((r) => server.close(r));
     }
+  });
+});
+
+describe('new looks published one after another', () => {
+  test('keep their place: catalog.js indices 80, 81 and the document order (first revision, then id) never change', () => {
+    const copy = join(dir, 'looks.sqlite');
+    seedCatalog({ db: copy });
+    const look = (name) => ({ op: 'insert', table: 'look', key: { id: `look:JP/${name}` }, values: { style_id: 'style:JP', name,
+      data_json: { picks: { floor: 'floor/淺橡木', wall: 'wall/暖白', sofa: 'sofa/米色布', rug: 'rug/燕麥圈絨', curtain: 'curtain/亞麻', lamp: 'lamp/和紙吊燈' }, light: 'day', camera: 1 } } });
+    const publish = (name, when) => {
+      const w = openCatalogWriter({ dbPath: copy });
+      try {
+        const { id } = admin.create(w, { actor: '3D', now: 'now', title: name, ops: [look(name)] });
+        admin.submit(w, { actor: '3D', now: 'now', id });
+        admin.approve(w, { actor: 'PO', now: 'now', id });
+        return admin.publish(w, { actor: 'PO', now: when, id }).revision;
+      } finally { w.close(); }
+    };
+    const read = () => {
+      const r = new DatabaseSync(copy, { readOnly: true });
+      try {
+        const names = load(legacyCatalogJs(r)).cat.LOOKS.map((lk) => lk.name);
+        const jp = catalogDocument(r).styles.find((s) => s.id === 'style:JP').looks.map((l) => l.name);
+        return { names: [...names], jp };
+      } finally { r.close(); }
+    };
+    const start = read();
+    assert.equal(publish('zzz', '2026-12-02T15:00:00.000Z'), 'r3');
+    const afterOne = read();
+    assert.equal(publish('000', '2026-12-02T16:00:00.000Z'), 'r4');
+    const afterTwo = read();
+    assert.deepEqual(afterTwo.names.slice(0, 80), start.names);
+    assert.equal(afterOne.names.indexOf('zzz'), 80);
+    assert.equal(afterTwo.names.indexOf('zzz'), 80);
+    assert.equal(afterTwo.names.indexOf('000'), 81);
+    assert.deepEqual(afterTwo.jp, [...start.jp, 'zzz', '000']);
   });
 });

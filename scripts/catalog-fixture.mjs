@@ -94,6 +94,9 @@ export function seedCatalog({ db: dbPath, fixture = FIXTURE }) {
     db.exec('COMMIT; PRAGMA foreign_keys = ON');
     const integrity = Object.values(db.prepare('PRAGMA integrity_check').get())[0];
     if (integrity !== 'ok') throw new Error(`integrity_check: ${integrity}`);
+    // A plain file with no -wal/-shm: read-only readers (a Vercel function) can open it in a read-only folder.
+    // A writer (server/catalog-admin.js) switches it back to WAL.
+    db.exec('PRAGMA journal_mode = DELETE');
     return header;
   } catch (error) {
     if (db.isTransaction) db.exec('ROLLBACK');
