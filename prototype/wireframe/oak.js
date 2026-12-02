@@ -1564,10 +1564,13 @@ function projectRoomLike(index, spaces) {
 function reviewHomePlan(spaces, {current, shaded = current, notes = []}) {
   const home = draft.homeModel;
   const room = home?.rooms.find(item => item.id === current);
-  const names = new Map(spaces.map(item => [item.id, item.name]));
-  if (!room || !spaces.every(item => home.rooms.some(area => area.id === item.id))) {
-    return {markup:projectWholePlan(spaces, {current, shaded, notes}), label:'整戶示意平面（不是實際格局）'};
+  if (!room) {
+    return {markup:projectWholePlan(spaces, {current, shaded, notes}), label:'整戶示意平面（不是實際格局）',
+      description:'整戶示意：只表示有哪些房間、大概多大。'};
   }
+  const names = new Map(spaces.map(item => [item.id, item.name]));
+  const placedIds = new Set(home.rooms.map(item => item.id));
+  const unplaced = spaces.filter(item => !placedIds.has(item.id)).map(item => item.name);
   const floor = home.rooms.filter(item => item.storey === room.storey);
   const floorIds = new Set(floor.map(item => item.id));
   const walls = home.walls.filter(wall => floorIds.has(wall.left) || floorIds.has(wall.right) || !(wall.left || wall.right));
@@ -1576,7 +1579,8 @@ function reviewHomePlan(spaces, {current, shaded = current, notes = []}) {
   const pins = notes.filter(note => Number.isFinite(note.x) && Number.isFinite(note.z))
     .map(note => ({...note, point:fromFrame([note.x,note.z], frame)}));
   const label = home.storeys.length > 1 ? '目前樓層平面' : '整戶平面';
-  return {markup:wholeHomePlan({...home, rooms:floorRooms, walls}, shaded, pins), label:label + '・本案設計'};
+  return {markup:wholeHomePlan({...home, rooms:floorRooms, walls}, shaded, pins), label:label + '・本案設計',
+    description:unplaced.length ? '尚未在平面上定位：' + unplaced.join('、') : ''};
 }
 
 function projectReviewPlan(options) {
@@ -1589,7 +1593,7 @@ function projectReviewPlan(options) {
     return el('div', {class:'plan-stage scoped-review-plan whole-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
       el('div', {class:'project-plan-preview'}, el('img', {alt:plan.label + '・目前在看' + current.name,
         src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(plan.markup)})),
-      plan.label.startsWith('整戶示意') && el('small', {class:'whole-review-note'}, '整戶示意：只表示有哪些房間、大概多大，不是實際格局。'));
+      plan.description && el('small', {class:'whole-review-note'}, plan.description));
   }
   return activeSpace()
     ? el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
@@ -10062,7 +10066,10 @@ const pages = {
     wholeDrawing?.removeAttribute('aria-hidden');
     wholeDrawing?.setAttribute('role', 'img');
     if (wholeDrawing) wholeDrawing.setAttribute('aria-label', drawnHome.label);
-    const wholeFigure = wholeDrawing && el('figure', {class:'cad-whole'}, wholeDrawing, el('figcaption', {class:'cad-whole-stamp'}, '先畫好・等設計師檢查'));
+    const wholeFigure = wholeDrawing && el('figure', {class:'cad-whole'}, wholeDrawing,
+      el('figcaption', {},
+        drawnHome.description && el('small', {class:'whole-review-note'}, drawnHome.description),
+        el('span', {class:'cad-whole-stamp'}, '先畫好・等設計師檢查')));
     const leftStage = el('div', {class:'cad-stage'},
       wholeFigure,
       el('div', {class:'cad-tabs', role:'tablist', 'aria-label':'圖別'},
