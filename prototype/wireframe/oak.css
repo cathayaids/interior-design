@@ -2080,6 +2080,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .handover-preview-content .plan {width:100%;min-height:220px}
 .work-panel .rows li>span {overflow-wrap:anywhere}
 .work-panel .rows li>strong {flex:none;white-space:nowrap}
+.work-panel[data-panel="profile"] .rows li>strong {flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}
 .project-space-picker {width:auto;max-width:48%;min-height:44px;text-overflow:ellipsis}
 .room-edit-heading {display:flex;align-items:center;justify-content:space-between;gap:8px}
 .room-edit-heading h1 {overflow-wrap:anywhere}

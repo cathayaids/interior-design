@@ -1666,6 +1666,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await button('分享人格').count(), 1);
     await main.locator('.trait-bar').first().waitFor();   // count() does not wait for the render
     assert.equal(await main.locator('.trait-bar').count(), 4);
+    const cookingAnswer = main.getByText(/需要大檯面，兩個人站得開/);
+    assert.ok(await cookingAnswer.evaluate(answer => {
+      const row = answer.closest('li').getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(answer);
+      return Array.from(text.getClientRects()).every(line => line.right <= Math.min(row.right, innerWidth) + 1);
+    }), '長答案應完整留在結果卡內');
     await button('把偏好帶去編輯').click();
     assert.equal(await route(), 'edit');
     assert.equal(await rowsChanged(), rows);
