@@ -3963,3 +3963,32 @@ dialog.photo-render .button {width:100%}
   .focused-result:has(>.photo-summary[open])>.photo-render-chip,.focused-result:has(.focus-result-info[open])>.photo-render-chip,
   .focused-result:has(.focus-assessment[open])>.photo-render-chip {visibility:hidden}
 }
+/* v120 phone boards F2m 毛胚到完成 (compare), F6m 生活測驗 (quiz), F5m 風水評估 (feng), E6m 施工圖 (drawings),
+   E7m 交給團隊 (team): the phase bar as four dashes, the picture first, the panel's information in the boards' order
+   and one bottom action where the board has one. Wide screens keep their layout. */
+.quiz-eyebrow {display:none}
+@media(max-width:720px) {
+  body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"],[data-page="team"]) .phase-compact {max-width:100px;gap:4px}
+  body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"],[data-page="team"]) .phase-compact a {font-size:0}
+  /* The way back stays (a quiet link); the 加值 tag is not on the boards. */
+  body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"]) .addon-bar>.pill {display:none}
+  body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"]) #screen .work-panel>.addon-bar>a.back-link {font-size:13px;font-weight:400;color:rgba(31,29,26,.62)}
+  /* The plan says nothing on top of itself: the step or the checked version is read in the panel. */
+  body:is([data-page="quiz"],[data-page="feng"]) .stage-pill {display:none}
+  /* F2m: title, the five steps, 看初步報價. */
+  body:is([data-page="compare"],[data-page="feng"]) .panel-footer>.button.secondary {display:none}
+  body:is([data-page="compare"],[data-page="feng"]) .panel-footer>.button.primary {grid-column:1 / -1;width:100%}
+  /* F6m: 「生活測驗・第 N 關 / 5」, the question, the choices, a plain note, 上一關／下一關. */
+  body[data-page="quiz"] .quiz-circles {display:none}
+  body[data-page="quiz"] .quiz-eyebrow {display:block;font-size:13px;color:rgba(31,29,26,.62)}
+  body:is([data-page="compare"],[data-page="quiz"],[data-page="drawings"]) .work-panel .panel-body>.liang-bubble {padding:0;background:transparent;font-size:13px;color:rgba(31,29,26,.62)}
+  body:is([data-page="compare"],[data-page="quiz"],[data-page="drawings"]) .work-panel .panel-body>.liang-bubble svg {display:none}
+  /* F5m: title with 納入, what is checked as one line, the findings, 回編輯. */
+  body[data-page="feng"] .work-panel .panel-note {padding:0;background:transparent;font-size:13px;color:rgba(31,29,26,.62)}
+  body[data-page="feng"] .work-panel .panel-note svg {display:none}
+  body[data-page="feng"] .work-panel .feng-counts {display:none}
+  /* E6m / E7m: the title opens the panel. */
+  body:is([data-page="drawings"],[data-page="team"]) .work-panel .panel-body>.eyebrow {display:none}
+}
+/* E7m: picked teams are checked boxes. */
+.team-card .team-check {border-radius:0}
