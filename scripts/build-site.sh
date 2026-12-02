@@ -2,6 +2,9 @@
 # Assemble the full-site prototype and its two interactive studios.
 # Only allow-listed files are copied. The deck is published separately on GitHub Pages.
 set -eu
+# AD-073: catalog.js and library.json are generated from the furniture catalogue before anything copies them: the test
+# catalogue, or CATALOG_GENERATE_DB when set (e.g. a preview server's copy).
+node --no-warnings scripts/catalog-generate.mjs --no-dist ${CATALOG_GENERATE_DB:+--db "$CATALOG_GENERATE_DB"}
 rm -rf dist
 mkdir -p dist
 cp prototype/fast-route/index.html prototype/fast-route/app.js dist/

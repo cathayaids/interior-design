@@ -3,6 +3,10 @@ dist/
 /catalog/*.sqlite*
 /catalog/.demo-*/
 node_modules/
+# AD-073: generated from the furniture catalogue (npm run catalog:generate); the files as they were before the switch
+# are kept in catalog/legacy/baseline/ for the comparison test
+/docs/proposal/product-design/prototype/catalog.js
+/prototype/fast-route/assets/library/library.json
 .vercel/
 .DS_Store
 prototype/fast-route/tools/out/
