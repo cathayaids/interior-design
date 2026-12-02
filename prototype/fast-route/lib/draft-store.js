@@ -23,6 +23,7 @@ export const STORES = ['projects', 'ops', 'imports', 'meta', 'media'];
 /** A project nobody signed in for stays on this device for this long after its last activity (SPEC G3). */
 export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const SIGNED_IN = 'signedIn';
+const photoRenderKey = (id, gen) => 'photo-render|' + id + '|' + gen;
 export const OPENED_PREFIX = 'interior-design.opened.v1:';   // last-opened times written by an earlier S6 build (read-only)
 /** Seven full days after the last activity the project is over: at that instant, not one millisecond later. */
 const isExpired = (project, now) => !project.claimed && project.activeAt != null && now - project.activeAt >= KEEP_MS;
@@ -36,6 +37,7 @@ async function firstRev(tx, id) {
 }
 async function removeExpired(tx, project, now) {
   await tx.delete('projects', project.id);
+  if (project.gen) await tx.delete('meta', photoRenderKey(project.id, project.gen));
   await tx.put('meta', { key: 'expired|' + project.id, at: now, rev: project.rev });
 }
 export const CONFLICT_SUFFIX = '（另一個分頁的版本）';
@@ -67,6 +69,12 @@ function photoIds(draft) {
     if (photo.mediaId) ids.add(photo.mediaId);
   }
   return ids;
+}
+
+function retainedPhotoRenders(project, draft = project.draft) {
+  if (!Array.isArray(project.photoRenders) || !project.photoRenders.length || !Array.isArray(draft?.spaces)) return [];
+  const rooms = new Set(draft.spaces.map(room => room?.id));
+  return project.photoRenders.filter(render => rooms.has(render.roomId));
 }
 
 // Ephemeral WebKit IndexedDB rejects Blob and File values. Retry the same
@@ -112,7 +120,8 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
   } else if (main.rev === base) {
     // A change queued before its tab learnt that it continues on a copy still carries the plain name: the copy keeps its own.
     const name = main.origin?.of && main.name !== fields.name && main.name.startsWith(fields.name) ? main.name : fields.name;
-    await tx.put('projects', { ...main, ...fields, name, rev: base + 1 });
+    const renders = main.photoRenders && { photoRenders: retainedPhotoRenders(main, fields.draft) };
+    await tx.put('projects', { ...main, ...fields, ...renders, name, rev: base + 1 });
     result = { projectId: target, rev: base + 1 };
   } else if (sameDesign(main, op)) {
     result = { projectId: target, rev: main.rev };
@@ -368,11 +377,11 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
      * made at most once in one transaction, so two tabs opening it together get the same one. Null when the project is
      * not committed yet. `make` returns the new {secret, importId} synchronously.
      */
-    photoRenderIdentity(projectId, make) {
+    photoRenderIdentity(projectId, make, expectedGen) {
       return backend.tx('readwrite', async tx => {
         const project = await tx.get('projects', projectId);
-        if (!project?.gen) return null;
-        const key = 'photo-render|' + projectId + '|' + project.gen;
+        if (!project?.gen || isExpired(project, now()) || (expectedGen !== undefined && project.gen !== expectedGen)) return null;
+        const key = photoRenderKey(projectId, project.gen);
         const known = await tx.get('meta', key);
         if (known?.secret) return { ...known, gen: project.gen };
         const made = { key, ...make(), registered: {} };
@@ -384,12 +393,44 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     updatePhotoRenderIdentity(projectId, gen, change) {
       return backend.tx('readwrite', async tx => {
         const project = await tx.get('projects', projectId);
-        const known = project?.gen === gen ? await tx.get('meta', 'photo-render|' + projectId + '|' + gen) : null;
+        if (!gen || project?.gen !== gen || isExpired(project, now())) return null;
+        const known = await tx.get('meta', photoRenderKey(projectId, gen));
         if (!known) return null;
         const next = { ...known, ...change(known), key: known.key };
         await tx.put('meta', next);
         return { ...next, gen };
       });
+    },
+    /**
+     * #102: save the finished image beside the latest design. Its attachment and bytes commit together, without
+     * advancing the design revision or sending another tab through the design conflict path.
+     */
+    async attachPhotoRender(projectId, gen, roomId, entry, media) {
+      const {requestId, sourceMediaId, styleId, createdAt, mediaId} = entry ?? {};
+      if (!gen || !roomId || !requestId || !sourceMediaId || !mediaId || media?.id !== mediaId) return null;
+      return withPhotoFallback([media], ([record]) => backend.tx('readwrite', async tx => {
+        const project = await tx.get('projects', projectId);
+        if (!project || project.gen !== gen || isExpired(project, now())) return null;
+        const room = project.draft?.spaces?.find(space => space.id === roomId);
+        if (!room?.photos?.some(photo => photo.mediaId === sourceMediaId)) return null;
+
+        const renders = project.photoRenders ?? [];
+        const existing = renders.find(render => render.requestId === requestId);
+        if (existing) {
+          if (existing.roomId !== roomId || existing.sourceMediaId !== sourceMediaId) return null;
+          const saved = await tx.get('media', existing.mediaId);
+          if (!(saved?.blob?.size > 0 || saved?.bytes?.byteLength > 0)) {
+            await tx.put('media', { ...record, id: existing.mediaId });
+          }
+          return existing;
+        }
+
+        if (await tx.get('media', mediaId)) return null;
+        const attachment = { roomId, requestId, sourceMediaId, styleId, createdAt, mediaId };
+        await tx.put('media', record);
+        await tx.put('projects', { ...project, photoRenders: [...renders, attachment] });
+        return attachment;
+      }));
     },
     /** Accept a design change: pending record now, transaction next. Returns whether the pending record was written. */
     submit(op, {media = []} = {}) {
@@ -477,7 +518,10 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           if (!mediaIds.length) return expired;
           const referenced = new Set();
           const drafts = [...await tx.all('projects'), ...this.pending(), ...[...open.values()].map(entry => entry.op)];
-          for (const {draft} of drafts) for (const id of photoIds(draft)) referenced.add(id);
+          for (const project of drafts) {
+            for (const id of photoIds(project.draft)) referenced.add(id);
+            for (const attachment of retainedPhotoRenders(project)) referenced.add(attachment.mediaId);
+          }
           // The picker stages its Blob before journalling the design operation.
           for (const id of mediaIds) {
             if (referenced.has(id)) continue;

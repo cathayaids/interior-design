@@ -6166,23 +6166,31 @@ function photoSummary(space, onWindowChange) {
    (/api/photo-render, photo-render-client.js); the page shows only what the last answer said. A request in doubt
    is only looked up again (status), never sent twice. Finished images are kept on this device with the room. */
 let photoRenderClient;
+let photoRenderAvailability;
 const photoRenders = () => photoRenderClient ??= createPhotoRenderClient({identity:{
   // One identity per project generation, made in one IndexedDB transaction (two tabs share it); none → nothing sent.
-  get:async localId => { await draftStore.idle(); return draftStore.photoRenderIdentity(localId, () => ({secret:newProjectKey(), importId:crypto.randomUUID(), at:Date.now()})); },
+  get:async (localId, gen) => {
+    await draftStore.idle();
+    return draftStore.photoRenderIdentity(localId, () => ({secret:newProjectKey(), importId:crypto.randomUUID()}), gen);
+  },
   update:(localId, gen, change) => draftStore.updatePhotoRenderIdentity(localId, gen, change),
 }});
 const photoRenderRooms = new Map();
-// The dialog that is open ({projectId, roomId}). A redraw of the page (another tab saved this project, so its
-// images arrive here too) opens it again for the same project and room; only 關閉 or leaving the page ends it.
+const PHOTO_RENDER_CHANGED = 'interior-design.photo-render.changed';
+// A design redraw can restore the dialog for the same generation and room.
 let photoRenderOpen = null;
-let repaintPhotoRender = null;
-// Images fetched in this tab, shown at once while they are being written (keyed by request id).
-const photoRenderFetched = new Map();
-const renderRoomKey = space => projectId + '/' + space.id;
-function renderRoom(space) {
-  const key = renderRoomKey(space);
+function renderRoom({localId, gen, roomId}) {
+  const key = JSON.stringify([localId, gen, roomId]);
   if (!photoRenderRooms.has(key)) photoRenderRooms.set(key, {remaining:null, actionToken:null, requests:[], status:'idle', error:'', paused:false});
   return photoRenderRooms.get(key);
+}
+function announcePhotoRender(scope) {
+  if (channel) channel.postMessage({from:TAB_ID, photoRender:scope});
+  else try { localStorage.setItem(PHOTO_RENDER_CHANGED, JSON.stringify({...scope,at:Date.now()})); } catch { /* reopen also fetches status */ }
+}
+function refreshPhotoRender(scope) {
+  const open = photoRenderOpen;
+  if (open && scope && open.projectId === scope.localId && open.gen === scope.gen && open.roomId === scope.roomId) open.refresh();
 }
 const savedPhotoOf = space => {
   const shots = space.photos ?? [];
@@ -6204,18 +6212,20 @@ const RENDER_ERRORS = {
   auth:'這台裝置的效果圖憑證不符，請重新整理後再試。',
   identity:'這份草稿還沒存好，存好後再試。',
   photo:'這間的原照讀不到，請在「修改空間」重新選一次照片。',
+  storage:'效果圖已生成，但這台裝置還沒存好。可以重試存檔，次數不會再扣。',
+  expired:'這張效果圖的線上保存期限已到。',
   moved:'這份草稿已在別處更新，請重新打開這間的效果圖。',
 };
 
-function openPhotoRender(space) {
-  const state = draft;
+function openPhotoRender(space, expectedGen = projects.get(projectId)?.gen) {
   const shot = savedPhotoOf(space);
   if (!shot) return;
-  const room = renderRoom(space);
-  const ids = {localId:projectId, roomId:space.id};
+  const ids = {localId:projectId, roomId:space.id, gen:expectedGen ?? null};
+  let room = renderRoom(ids);
   const styleId = roomStyleLabel(space);
-  let poll, gen = null;
-  const urls = [];
+  let poll, refreshing = false, refreshAgain = false, disposed = false;
+  let kept = [];
+  const urls = new Map();
   const status = el('p', {class:'photo-render-count', role:'status'});
   const progress = el('div', {class:'photo-render-progress', role:'status', hidden:''}, el('span', {'aria-hidden':'true'}), el('span', {}));
   const failure = el('div', {class:'flow-failure photo-render-error', role:'alert', hidden:''});
@@ -6223,56 +6233,80 @@ function openPhotoRender(space) {
   const renderButton = el('button', {type:'button', class:'button primary photo-render-go', onclick:() => start()}, '產生效果圖');
   const open = () => room.requests.find(item => ['dispatching', 'uncertain'].includes(item.state));
   const done = () => room.requests.filter(item => item.state === 'succeeded').sort((a, b) => a.createdAt - b.createdAt);
-  // The room as it is now in this page's draft: the same project, generation and room id. A redraw (another tab saved)
-  // may have replaced the draft object; writes go to the live room, never to an older copy of the draft.
-  const liveSpace = async () => {
-    if (projectId !== ids.localId || gen === null) return null;
-    const live = draft?.spaces?.find(item => item.id === space.id);
-    return live && (await draftStore.read(projectId))?.gen === gen ? live : null;
+  const unavailable = () => ['identity', 'moved', 'photo', 'off'].includes(room.error);
+  const readRoom = async () => {
+    const project = await draftStore.read(ids.localId);
+    if (disposed || projectId !== ids.localId || !project?.gen || (ids.gen && project.gen !== ids.gen)) return null;
+    const stored = project.draft?.spaces?.find(item => item.id === ids.roomId);
+    if (!stored) return null;
+    if (!ids.gen) {
+      ids.gen = project.gen;
+      dialogScope.gen = project.gen;
+      room = renderRoom(ids);
+    }
+    kept = (project.photoRenders ?? []).filter(item => item.roomId === ids.roomId)
+      .sort((a, b) => a.createdAt - b.createdAt);
+    return stored;
   };
-  const current = async () => Boolean(await liveSpace());
-  const shownSpace = () => (projectId === ids.localId && draft?.spaces?.find(item => item.id === space.id)) || space;
-  const kept = requestId => (shownSpace().photoRenders ?? []).find(item => item.requestId === requestId);
-  // A finished image is fetched once, by its own request id, and kept on this device with the room's reference.
+  const readSource = async () => {
+    const stored = await readRoom();
+    if (!stored) return {error:ids.gen ? 'moved' : 'identity'};
+    if (savedPhotoOf(stored)?.mediaId !== shot.mediaId) return {error:'moved'};
+    const record = await draftStore.readMedia(shot.mediaId).catch(() => null);
+    return record?.blob ? {blob:record.blob} : {error:'photo'};
+  };
+  // A result only changes the attachments of the latest committed room. It
+  // never writes the design shown by this tab or competes with design saves.
   const keepImage = async request => {
-    if (kept(request.requestId)?.mediaId) return;
+    const existing = kept.find(item => item.requestId === request.requestId);
+    if (existing && (urls.has(existing.mediaId) || (await draftStore.readMedia(existing.mediaId).catch(() => null))?.blob)) return;
+    if (disposed) return;
     const answer = await photoRenders().result({...ids, requestId:request.requestId});
-    const live = answer.blob && await liveSpace();
-    if (!live || (live.photoRenders ?? []).some(item => item.requestId === request.requestId && item.mediaId)) return;
+    if (disposed) return;
+    if (!answer.blob) { room.error = answer.error === 'expired' ? 'expired' : 'storage'; return; }
     const media = {id:newId(), blob:answer.blob, mime:answer.blob.type || 'image/jpeg', size:answer.blob.size, at:Date.now()};
-    photoRenderFetched.set(request.requestId, answer.blob);
-    live.photoRenders = [...(live.photoRenders ?? []).filter(item => item.requestId !== request.requestId),
-      {requestId:request.requestId, styleId:request.styleId, createdAt:request.createdAt, mediaId:media.id}].sort((a, b) => a.createdAt - b.createdAt);
-    saveProjects([media]);
-    // Whichever dialog shows this room now (this one, or the one reopened after a redraw) shows the image.
-    repaintPhotoRender?.();
+    try {
+      const result = await draftStore.attachPhotoRender(ids.localId, ids.gen, ids.roomId, {
+        requestId:request.requestId, sourceMediaId:request.mediaId, styleId:request.styleId,
+        createdAt:request.createdAt, mediaId:media.id,
+      }, media);
+      if (!result) { room.error = 'moved'; return; }
+      await readRoom();
+      if (result.mediaId === media.id) announcePhotoRender(ids);
+    } catch {
+      room.error = 'storage';
+    }
   };
   const imageOf = request => {
     const image = el('img', {alt:space.name + '效果圖（示意）', loading:'lazy'});
-    const show = blob => { const url = URL.createObjectURL(blob); urls.push(url); image.src = url; };
-    // Just fetched: shown at once (it is still being written); otherwise read from this device.
-    if (photoRenderFetched.has(request.requestId)) show(photoRenderFetched.get(request.requestId));
-    else if (kept(request.requestId)?.mediaId) draftStore.readMedia(kept(request.requestId).mediaId).then(record => {
-      if (record?.blob) show(record.blob); else image.replaceWith(el('small', {}, '這張效果圖暫時讀不到'));
+    const currentUrl = urls.get(request.mediaId);
+    if (currentUrl) image.src = currentUrl;
+    else draftStore.readMedia(request.mediaId).then(record => {
+      if (disposed || !image.isConnected) return;
+      if (!record?.blob) { image.replaceWith(el('small', {}, '這張效果圖暫時讀不到')); return; }
+      const url = urls.get(request.mediaId) ?? URL.createObjectURL(record.blob);
+      urls.set(request.mediaId, url);
+      image.src = url;
     }).catch(() => {});
     return image;
   };
   const paint = () => {
     if (!dialog.isConnected) return;
     const busy = room.status !== 'idle';
-    const waiting = room.status === 'pending' || Boolean(open());
+    const waiting = !unavailable() && (room.status === 'pending' || Boolean(open()));
     status.textContent = room.remaining === null ? (room.status === 'loading' ? '正在查這個空間還能產生幾張…' : '還不知道這個空間剩幾次。')
       : room.remaining === 0 ? '這個空間的效果圖已用完（每個空間 3 張）。' : '這個空間還能產生 ' + room.remaining + ' 張（每個空間 3 張）。';
-    renderButton.disabled = busy || waiting || room.paused || !room.actionToken || !room.remaining;
+    renderButton.disabled = busy || waiting || unavailable() || room.paused || room.error === 'storage' || !room.actionToken || !room.remaining;
     renderButton.textContent = waiting ? '產生中…' : '產生效果圖';
     progress.hidden = !waiting;
-    progress.lastChild.textContent = '正在用你的照片換成「' + (open()?.styleId || styleId) + '」…';
+    progress.lastChild.textContent = open()?.state === 'uncertain' ? '這張效果圖的結果待確認，會繼續查詢。'
+      : '正在用你的照片換成「' + (open()?.styleId || styleId) + '」…';
     const error = room.error || (room.paused ? 'paused' : '');
     failure.hidden = !error || waiting;
     failure.replaceChildren(...(error ? [el('p', {}, RENDER_ERRORS[error] ?? RENDER_ERRORS.failed),
-      !['exhausted', 'off', 'paused', 'toobig', 'type', 'photo', 'moved'].includes(error) && button('重試', () => refresh(), null, 'button secondary')] : []));
+      !['exhausted', 'off', 'paused', 'toobig', 'type', 'photo', 'moved', 'expired'].includes(error) && button('重試', () => refresh(), null, 'button secondary')] : []));
     // What this room keeps on the device shows even when the service cannot be reached.
-    const finished = (shownSpace().photoRenders ?? []).filter(item => item.mediaId).sort((a, b) => a.createdAt - b.createdAt);
+    const finished = kept;
     gallery.replaceChildren(...finished.map((request, index) => el('li', {}, imageOf(request),
       el('small', {}, '示意・' + (request.styleId || '') + '・第 ' + (index + 1) + ' 張'))));
     gallery.hidden = !finished.length;
@@ -6288,36 +6322,51 @@ function openPhotoRender(space) {
       room.requests = [...known.values()];
     }
     paint();
-    // Only for this page's own, current draft: the images go to the room they belong to.
-    if (await current()) for (const request of done()) await keepImage(request);
+    if (await readRoom()) for (const request of done()) await keepImage(request);
+    paint();
   };
   // A request in doubt is looked up every few seconds while this is open (status only; nothing is sent again).
   const watch = () => {
     clearTimeout(poll);
-    if (open() && dialog.isConnected) poll = setTimeout(() => refresh(), globalThis.__photoRenderPollMs ?? 4000);
+    if (!unavailable() && open() && dialog.isConnected) poll = setTimeout(() => refresh(), globalThis.__photoRenderPollMs ?? 4000);
   };
-  const stop = error => { room.status = 'idle'; room.error = error; paint(); };
-  const refresh = async () => {
-    room.status = 'loading'; room.error = ''; paint();
-    const client = photoRenders();
-    const available = await client.availability();
-    if (!available.enabled && !available.paused) return stop(available.error ? 'busy' : 'off');
-    room.paused = Boolean(available.paused);
-    const me = await draftStore.idle().then(() => draftStore.read(projectId)).catch(() => null);
-    gen = me?.gen ?? null;
-    // Another generation of this project (made anew under the same id) starts from nothing here.
-    if (room.gen !== gen) Object.assign(room, {gen, remaining:null, actionToken:null, requests:[]});
-    if (!(await current())) return stop(gen ? 'moved' : 'identity');
-    const record = await draftStore.readMedia(shot.mediaId).catch(() => null);
-    if (!record?.blob) return stop('photo');
-    const registered = await client.register({...ids, mediaId:shot.mediaId, blob:record.blob});
-    if (registered.error) return stop(registered.error);
-    if (registered.gen !== gen) return stop('moved');
-    const result = await client.status(ids);
+  const stop = error => {
     room.status = 'idle';
-    if (result.error) return stop(result.error);
-    await answer(result, {full:true});
-    watch();
+    room.error = error;
+    if (unavailable()) room.actionToken = null;
+    paint();
+  };
+  const refresh = async () => {
+    if (disposed || room.status === 'pending') return;
+    if (refreshing) { refreshAgain = true; return; }
+    refreshing = true;
+    room.status = 'loading'; room.error = ''; paint();
+    try {
+      await draftStore.idle();
+      const source = await readSource();
+      if (disposed) return;
+      if (source.error) return stop(source.error);
+      room.status = 'loading'; paint();
+      const client = photoRenders();
+      const available = await client.availability();
+      if (disposed) return;
+      if (!available.enabled) return stop(available.error ? 'busy' : 'off');
+      room.paused = Boolean(available.paused);
+      const registered = await client.register({...ids, mediaId:shot.mediaId, blob:source.blob});
+      if (disposed) return;
+      if (registered.error) return stop(registered.error);
+      if (registered.gen !== ids.gen) return stop('moved');
+      const result = await client.status(ids);
+      if (disposed) return;
+      if (result.error) return stop(result.error);
+      await answer(result, {full:true});
+      room.status = 'idle';
+      paint();
+    } finally {
+      refreshing = false;
+      if (!disposed && refreshAgain) { refreshAgain = false; queueMicrotask(refresh); }
+      else if (!disposed) watch();
+    }
   };
   const start = async () => {
     const client = photoRenders();
@@ -6325,10 +6374,17 @@ function openPhotoRender(space) {
     // Taken at once, so a second press cannot get past while the photo is read.
     room.status = 'pending'; room.error = ''; paint();
     const actionToken = room.actionToken;
-    if (!(await current())) return stop('moved');
-    const record = await draftStore.readMedia(shot.mediaId).catch(() => null);
-    if (!record?.blob) return stop('photo');
-    const result = await client.generate({...ids, actionToken, mediaId:shot.mediaId, styleId, blob:record.blob});
+    const source = await readSource();
+    if (source.error) return stop(source.error);
+    if (disposed) { room.status = 'idle'; refreshPhotoRender(ids); return; }
+    const result = await client.generate({...ids, actionToken, mediaId:shot.mediaId, styleId, blob:source.blob});
+    // A design redraw may have reopened this dialog while generation was in flight.
+    if (disposed) {
+      room.status = 'idle';
+      refreshPhotoRender(ids);
+      announcePhotoRender(ids);
+      return;
+    }
     if (result.error) {
       // The ticket was spent (or may have been): only a fresh status answer gives the next one.
       if (result.error !== 'busy') room.actionToken = null;
@@ -6338,10 +6394,13 @@ function openPhotoRender(space) {
       if (['changed', 'network', 'interrupted', 'failed'].includes(result.error)) { const error = result.error; await refresh(); if (!room.error) { room.error = error; paint(); } }
       return;
     }
-    room.status = 'idle';
     // The answer to this press (the room's list also keeps its latest earlier failure).
     if (result.request?.state === 'failed_no_image') room.error = 'failed_no_image';
     await answer(result);
+    room.status = 'idle';
+    if (disposed) refreshPhotoRender(ids);
+    paint();
+    announcePhotoRender(ids);
     watch();
   };
   const dialog = el('dialog', {class:'photo-render', 'aria-labelledby':'photo-render-title'},
@@ -6352,12 +6411,17 @@ function openPhotoRender(space) {
     status, progress, failure, renderButton, gallery,
     button('關閉', () => dialog.close(), null, 'button secondary'));
   screen.append(dialog);
-  photoRenderOpen = {projectId, roomId:space.id};
-  repaintPhotoRender = paint;
+  const dispose = () => {
+    disposed = true;
+    clearTimeout(poll);
+    for (const url of urls.values()) URL.revokeObjectURL(url);
+  };
+  const dialogScope = {projectId, roomId:space.id, gen:ids.gen, dispose, refresh};
+  photoRenderOpen = dialogScope;
   dialog.addEventListener('close', () => {
-    photoRenderOpen = null;
-    if (repaintPhotoRender === paint) repaintPhotoRender = null;
-    clearTimeout(poll); urls.forEach(url => URL.revokeObjectURL(url)); dialog.remove();
+    if (!disposed && photoRenderOpen === dialogScope) photoRenderOpen = null;
+    dispose();
+    dialog.remove();
   }, {once:true});
   paint();
   dialog.showModal();
@@ -6916,13 +6980,19 @@ function focusedResultPage() {
         : timeBar,
       !walking && el('div', {class:'focus-result-actions'},
         // #102: only for a room whose own photo is kept; the chosen look carries over.
-        savedPhotoOf(space) && el('button', {type:'button', class:'button secondary photo-render-entry', 'aria-haspopup':'dialog',
+        savedPhotoOf(space) && el('button', {type:'button', class:'button secondary photo-render-entry', 'aria-haspopup':'dialog', hidden:'',
           onclick:() => openPhotoRender(space)}, IC.camera(), el('span', {}, '看我的照片換成這個風格')),
         detail)));
   const summary = !walking && photoSummary(space, updateWindow);
   // #102: redrawn while its photo-render dialog was open (a sync from another tab): the same room's dialog comes back.
   if (photoRenderOpen?.projectId === projectId) {
-    if (photoRenderOpen.roomId === space.id && !walking && savedPhotoOf(space)) queueMicrotask(() => { if (!screen.querySelector('dialog.photo-render')) openPhotoRender(space); });
+    const previous = photoRenderOpen;
+    const storedGen = projects.get(projectId)?.gen;
+    if (previous.roomId === space.id && (!previous.gen || !storedGen || previous.gen === storedGen) && !walking && savedPhotoOf(space)) {
+      queueMicrotask(() => {
+        if (photoRenderOpen === previous && !screen.querySelector('dialog.photo-render')) openPhotoRender(space, previous.gen);
+      });
+    }
     else photoRenderOpen = null;
   }
   if (summary) {
@@ -6931,7 +7001,7 @@ function focusedResultPage() {
     resultMenus.push(summary);
     // #102 on a phone: the same entry as a chip on the photo chip's row (the footer has no room there).
     if (savedPhotoOf(space)) {
-      const chip = el('button', {type:'button', class:'photo-render-chip', 'aria-haspopup':'dialog', 'aria-label':'看我的照片換成這個風格',
+      const chip = el('button', {type:'button', class:'photo-render-chip', 'aria-haspopup':'dialog', 'aria-label':'看我的照片換成這個風格', hidden:'',
         onclick:() => openPhotoRender(space)}, IC.camera(), el('span', {}, '照片換風格'));
       summary.after(chip);
       // It sits on the photo chip's row on every layout (that row moves with the header and with the plan view).
@@ -6947,6 +7017,14 @@ function focusedResultPage() {
       requestAnimationFrame(align);
       observer.observe(resultView);
     }
+  }
+  const photoRenderEntries = resultView.querySelectorAll('.photo-render-entry, .photo-render-chip');
+  if (photoRenderEntries.length) {
+    photoRenderAvailability ??= photoRenders().availability();
+    photoRenderAvailability.then(({enabled, error}) => {
+      if (error) photoRenderAvailability = null;
+      for (const entry of photoRenderEntries) entry.hidden = !enabled;
+    });
   }
   if (assessment) {
     // A tap on the scene may dispatch a mouse press after touch release. Return focus at click, after that press.
@@ -8233,6 +8311,7 @@ function rememberLastHome(id) {
 }
 function render(focus = true) {
   refreshResultSaveControl = undefined;
+  photoRenderOpen?.dispose();
   if (photoRenderOpen && (!location.hash.startsWith('#result') || photoRenderOpen.projectId !== projectId)) photoRenderOpen = null;
   clearInterval(ticker);
   closeOpenAccountMenu?.();
@@ -8397,8 +8476,16 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
     all:() => draftStore.readAll(), read:id => draftStore.read(id), pending:() => draftStore.pending(), tab:TAB_ID,
     unclaimed:() => unclaimedHomes()};
   const fromOthers = () => inBackground(async () => { await draftStore.replay(); await refreshFromStore(true); });
-  channel?.addEventListener('message', event => { if (event.data?.from !== TAB_ID) fromOthers(); });
+  channel?.addEventListener('message', ({data}) => {
+    if (data?.from === TAB_ID) return;
+    if (data?.photoRender) refreshPhotoRender(data.photoRender);
+    else fromOthers();
+  });
   window.addEventListener('storage', event => {
+    if (event.key === PHOTO_RENDER_CHANGED) {
+      refreshPhotoRender(readJson(localStorage, PHOTO_RENDER_CHANGED));
+      return;
+    }
     if (event.key === null || event.key === CHANGED_KEY || event.key.startsWith(PENDING_PREFIX)) { fromOthers(); return; }
     // A page of an earlier version saved: import the snapshot the event carries, then whatever is there now.
     // The snapshot the event carries and a scan go through the same reader: content, plus the last-opened time the
@@ -8408,7 +8495,11 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
     if (carried) inBackground(async () => { await importOlder(carried.map(source => withOpened(localStorage, source))); await importOlder(); await catchUp(true); });
   });
   // A notice can be missed (a sleeping tab, a restored page): check again whenever this tab is looked at.
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') inBackground(() => catchUp(true)); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    inBackground(() => catchUp(true));
+    photoRenderOpen?.refresh();
+  });
   window.addEventListener('pagehide', saveViews);   // the view only: design changes were written when they were made
   window.addEventListener('pageshow', event => { if (event.persisted) inBackground(() => catchUp(true)); });
   let resolvedFor = addressProject();

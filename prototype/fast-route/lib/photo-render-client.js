@@ -74,7 +74,7 @@ export function errorKind(status, body) {
 }
 
 /**
- * @param {{fetchImpl?:typeof fetch, identity:{get:(localId:string) => Promise<object|null>, update:(localId:string, gen:string, change:(item:object) => object) => Promise<object|null>}, shrink?:(blob:Blob) => Promise<Blob|null>}} options
+ * @param {{fetchImpl?:typeof fetch, identity:{get:(localId:string, gen?:string) => Promise<object|null>, update:(localId:string, gen:string, change:(item:object) => object) => Promise<object|null>}, shrink?:(blob:Blob) => Promise<Blob|null>}} options
  */
 export function createPhotoRenderClient({fetchImpl = (...args) => globalThis.fetch(...args), identity, shrink = shrinkPhoto} = {}) {
   // The bytes that are sent for a photo, made once per original (the same copy is registered and generated).
@@ -90,7 +90,10 @@ export function createPhotoRenderClient({fetchImpl = (...args) => globalThis.fet
     })());
     return uploads.get(key);
   };
-  const who = async localId => (await identity.get(localId).catch(() => null)) ?? null;
+  const who = async (localId, gen) => {
+    const entry = await identity.get(localId, gen).catch(() => null);
+    return entry && (!gen || entry.gen === gen) ? entry : null;
+  };
   const call = async (secret, action, {method = 'GET', query = {}, body} = {}) => {
     const url = ENDPOINT + '?' + new URLSearchParams({action, ...query});
     const response = await fetchImpl(url, {method, headers:{authorization:'Bearer ' + secret, ...(body ? {'content-type':'application/json'} : {})},
@@ -116,9 +119,9 @@ export function createPhotoRenderClient({fetchImpl = (...args) => globalThis.fet
       } catch { return {error:'network'}; }
     },
     /** Make sure this room's current photo is known to the service (again when the photo changed). */
-    register:({localId, roomId, mediaId, blob}) => safe(async () => {
+    register:({localId, gen, roomId, mediaId, blob}) => safe(async () => {
       if (!ID.test(roomId) || !ID.test(mediaId)) return {error:'failed'};
-      const me = await who(localId);
+      const me = await who(localId, gen);
       if (!me) return {error:'identity'};
       const upload = await uploadOf(blob, mediaId);
       if (upload.error) return upload;
@@ -135,15 +138,15 @@ export function createPhotoRenderClient({fetchImpl = (...args) => globalThis.fet
       if (!saved) return {error:'identity'};
       return {projectId:answer.json.projectId, gen:me.gen};
     }),
-    status:({localId, roomId}) => safe(async () => {
-      const me = await who(localId);
+    status:({localId, gen, roomId}) => safe(async () => {
+      const me = await who(localId, gen);
       if (!me?.projectId) return {error:me ? 'failed' : 'identity'};
       const answer = await call(me.secret, 'status', {query:{projectId:me.projectId, roomId}});
       return answer.error ? answer : cleanRoomAnswer(answer.json);
     }),
     /** One press is one ticket: a second press for the same room while it runs gets the same answer. */
-    generate:({localId, roomId, actionToken, mediaId, styleId, blob}) => once(localId + '\u0000' + roomId, () => safe(async () => {
-      const me = await who(localId);
+    generate:({localId, gen, roomId, actionToken, mediaId, styleId, blob}) => once(JSON.stringify([localId, gen, roomId]), () => safe(async () => {
+      const me = await who(localId, gen);
       if (!me?.projectId) return {error:me ? 'failed' : 'identity'};
       if (!actionToken) return {error:'changed'};
       const upload = await uploadOf(blob, mediaId);
@@ -155,14 +158,14 @@ export function createPhotoRenderClient({fetchImpl = (...args) => globalThis.fet
       // Accepted but unreadable: the request may exist, so it is looked up, never sent again.
       return room.request ? room : {error:'interrupted'};
     })),
-    busy:({localId, roomId}) => inflight.has(localId + '\u0000' + roomId),
+    busy:({localId, gen, roomId}) => inflight.has(JSON.stringify([localId, gen, roomId])),
     /** The image of a finished request, as a blob (the service keeps it private). */
-    result:({localId, roomId, requestId}) => safe(async () => {
-      const me = await who(localId);
+    result:({localId, gen, roomId, requestId}) => safe(async () => {
+      const me = await who(localId, gen);
       if (!me?.projectId) return {error:me ? 'failed' : 'identity'};
       const response = await fetchImpl(ENDPOINT + '?' + new URLSearchParams({action:'result', projectId:me.projectId, roomId, requestId}),
         {headers:{authorization:'Bearer ' + me.secret}});
-      if (!response.ok) return {error:errorKind(response.status, null)};
+      if (!response.ok) return {error:response.status === 410 ? 'expired' : errorKind(response.status, null)};
       return {blob:await response.blob()};
     }),
   };

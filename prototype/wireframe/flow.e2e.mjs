@@ -3921,10 +3921,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await panel.getByRole('button', {name:'套用', exact:true}).click();
       await panel.waitFor({state:'detached'});
     };
-    const toRoom = async name => {
+    const toRoom = async (name, style = '靜謐橡木') => {
       await main.locator('.focus-rooms > summary').click();
       await button(name).click();
-      await title(name + '・靜謐橡木');
+      await title(name + '・' + style);
     };
     await addPhoto('iso-living.jpg');
     await toRoom('儲藏室');
@@ -3967,6 +3967,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // 辦公室 has its own three. A failure gives the try back; a request in doubt is only looked up until it settles.
     // (Busy, 409 and 503 answers are covered by test/photo-render.test.mjs: a non-2xx answer is a console error here.)
     await toRoom('辦公室');
+    await main.locator('.focus-style > summary').click();
+    await main.locator('.focus-style').getByRole('button', {name:'霧灰', exact:true}).click();
+    await title('辦公室・霧灰');
     await main.locator('.focus-result-info > summary').click();
     await button('看報價明細').click();
     await page.getByRole('dialog', {name:'報價明細'}).waitFor();
@@ -3981,11 +3984,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     renderService.plan = () => 'succeeded';
     await go().click();
     await left(2).waitFor();
+    const officePhoto = (await roomsOf()).find(room => room.name === '辦公室');
+    assert.deepEqual([generates().at(-1).body.roomId, generates().at(-1).body.styleId, generates().at(-1).body.mediaId],
+      [officePhoto.id, '霧灰', officePhoto.photos.at(-1).mediaId], '交給模型的是辦公室的原照及新風格');
     assert.equal(await dialog().locator('.photo-render-error').isHidden(), true, '成功後不再顯示上一次的失敗');
     renderService.plan = () => 'uncertain';
     const before = generates().length;
     await go().click();
-    await dialog().getByText(/正在用你的照片換成/).waitFor();
+    await dialog().getByText('這張效果圖的結果待確認，會繼續查詢。').waitFor();
     await page.waitForTimeout(800);
     assert.equal(generates().length, before + 1, '不明時不重送');
     renderService.finish('succeeded');
@@ -4002,15 +4008,20 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await dialog().locator('.photo-render-gallery img').count(), 2);
     await dialog().getByRole('img', {name:'你的照片'}).waitFor();
     await dialog().getByRole('button', {name:'關閉'}).click();
-    await toRoom('儲藏室');
+    await toRoom('儲藏室', '霧灰');
     await entry().click();
     await left(0).waitFor();
     await dialog().locator('.photo-render-gallery img').nth(2).waitFor();
     assert.equal(await dialog().locator('.photo-render-gallery img').count(), 3);
+    assert.equal(await dialog().locator('.photo-render-gallery small').first().innerText(), '示意・靜謐橡木・第 1 張');
     await dialog().getByRole('button', {name:'關閉'}).click();
-    assert.deepEqual((await roomsOf()).map(room => [room.name, room.photoRenders?.length ?? 0]), [['辦公室', 2], ['儲藏室', 3]]);
+    const countsByRoom = async () => {
+      const storedHome = await stored(page, home);
+      return storedHome.draft.spaces.map(room => [room.name, storedHome.photoRenders.filter(item => item.roomId === room.id).length]);
+    };
+    assert.deepEqual(await countsByRoom(), [['辦公室', 2], ['儲藏室', 3]]);
     // Two tabs on the same room: one press, one render, and both dialogs stay open and show it after the sync.
-    await toRoom('辦公室');
+    await toRoom('辦公室', '霧灰');
     const other = await context.newPage();
     await routePhotoRender(other, renderService);
     await other.addInitScript(() => { window.__photoRenderPollMs = 200; });
@@ -4021,17 +4032,37 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await otherDialog().getByText('這個空間還能產生 1 張（每個空間 3 張）。').waitFor();
     await entry().click();
     await left(1).waitFor();
-    renderService.plan = () => 'succeeded';
+    renderService.plan = () => 'dispatching';
     const beforeBoth = generates().length;
     await go().click();
+    await dialog().getByText(/正在用你的照片換成/).waitFor();
+    await left(0).waitFor();
+    // Commit the other tab's size while the first tab has not received a
+    // notification. The result must merge into that record without a new rev.
+    const changedHome = await stored(other, home);
+    const office = changedHome.draft.spaces.find(room => room.name === '辦公室');
+    office.w = '5.91';
+    changedHome.rev += 1;
+    await rawStore(other, {put:changedHome});
+    renderService.finish('succeeded');
     await left(0).waitFor();
     await otherDialog().getByText('這個空間的效果圖已用完（每個空間 3 張）。').waitFor({timeout:10000});
     await otherDialog().locator('.photo-render-gallery img').nth(2).waitFor({timeout:10000});
     assert.equal(generates().length, beforeBoth + 1, '兩頁同房只送一次');
+    const afterBoth = await stored(page, home);
+    assert.equal(afterBoth.rev, changedHome.rev, '成圖不能佔用設計版本');
+    assert.equal(afterBoth.draft.spaces.find(room => room.id === office.id).w, '5.91', '保留另一頁剛存的尺寸');
+    assert.deepEqual(await countsByRoom(), [['辦公室', 3], ['儲藏室', 3]]);
+    assert.equal((await storedAll(page)).filter(record => record.origin?.of === home).length, 0, '成圖與並行設計存檔不產生副本');
     assert.equal(await dialog().isVisible(), true);
     await otherDialog().getByRole('button', {name:'關閉'}).click();
     await other.close();
     await dialog().getByRole('button', {name:'關閉'}).click();
+    // Let the normal draft listener receive the intentionally delayed design update.
+    await page.evaluate(async () => {
+      window.dispatchEvent(new StorageEvent('storage', {key:'interior-design.changed.v3'}));
+      await window.draftStore.idle();
+    });
     await snap('wp3b-result');
     // The demo checkout still opens the editor from this result page.
     await subscribe();

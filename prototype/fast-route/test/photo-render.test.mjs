@@ -111,3 +111,20 @@ test('an accepted answer that cannot be read is looked up, not resent', async ()
   assert.equal((await client.generate({...room, actionToken, styleId:'霧灰', blob})).error, 'interrupted');
   assert.equal((await client.status(room)).remaining, 2, '已占位，查狀態就看得到');
 });
+
+test('a stale dialog cannot use another generation of the same local project', async () => {
+  const {fixture, client} = setup();
+  const stale = {...room, gen:'old-generation'};
+  const blob = photo();
+  const registered = await client.register({...room, gen:'g1', blob});
+  assert.match(registered.projectId, /^p_/);
+  const {actionToken} = await client.status({...room, gen:'g1'});
+  const sent = fixture.calls.length;
+  const results = await Promise.all([
+    client.register({...stale, blob}), client.status(stale),
+    client.generate({...stale, actionToken, styleId:'霧灰', blob}),
+    client.result({...stale, requestId:crypto.randomUUID()}),
+  ]);
+  assert.deepEqual(results.map(result => result.error), ['identity', 'identity', 'identity', 'identity']);
+  assert.equal(fixture.calls.length, sent);
+});
