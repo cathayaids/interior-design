@@ -4063,6 +4063,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       window.dispatchEvent(new StorageEvent('storage', {key:'interior-design.changed.v3'}));
       await window.draftStore.idle();
     });
+    await dialog().waitFor({state:'detached'});
     await snap('wp3b-result');
     // The demo checkout still opens the editor from this result page.
     await subscribe();

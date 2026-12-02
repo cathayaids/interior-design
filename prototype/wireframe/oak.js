@@ -6409,7 +6409,7 @@ function openPhotoRender(space, expectedGen = projects.get(projectId)?.gen) {
     el('p', {class:'muted'}, '用這間的原照和目前的風格「' + styleId + '」產生一張示意圖。它和可以編輯的 3D 分開，不會改到尺寸和報價。'),
     el('figure', {class:'photo-render-original'}, draftPhotoImage(shot), el('figcaption', {}, '你的原照')),
     status, progress, failure, renderButton, gallery,
-    button('關閉', () => dialog.close(), null, 'button secondary'));
+    button('關閉', () => { close(); dialog.close(); }, null, 'button secondary'));
   screen.append(dialog);
   const dispose = () => {
     disposed = true;
@@ -6418,11 +6418,12 @@ function openPhotoRender(space, expectedGen = projects.get(projectId)?.gen) {
   };
   const dialogScope = {projectId, roomId:space.id, gen:ids.gen, dispose, refresh};
   photoRenderOpen = dialogScope;
-  dialog.addEventListener('close', () => {
+  const close = () => {
     if (!disposed && photoRenderOpen === dialogScope) photoRenderOpen = null;
     dispose();
-    dialog.remove();
-  }, {once:true});
+  };
+  dialog.addEventListener('cancel', close, {once:true});
+  dialog.addEventListener('close', () => { close(); dialog.remove(); }, {once:true});
   paint();
   dialog.showModal();
   refresh();
