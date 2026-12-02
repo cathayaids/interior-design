@@ -10,8 +10,19 @@
       "source": "/(.*)",
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      ]
+    },
+    {
+      "source": "/((?!capture(?:/|$)).*)",
+      "headers": [
         { "key": "Permissions-Policy", "value": "microphone=(self), camera=(), geolocation=(), accelerometer=(self), gyroscope=(self), magnetometer=(self)" }
+      ]
+    },
+    {
+      "source": "/capture/(.*)",
+      "headers": [
+        { "key": "Permissions-Policy", "value": "microphone=(), camera=(self), geolocation=(), accelerometer=(), gyroscope=(), magnetometer=()" }
       ]
     }
   ],

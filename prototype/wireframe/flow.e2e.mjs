@@ -4553,17 +4553,37 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // C: typed sizes win; unknown ones are estimates only when asked for.
     await button('用我家的尺寸畫').click();
     await at('#gather?');
+    if (mobile) {
+      const cards = main.getByRole('group', {name:'空間資料'}).locator('.flow-source-card');
+      const bounds = await cards.evaluateAll(nodes => nodes.map(node => {
+        const {top,left,width} = node.getBoundingClientRect();
+        return {top,left,width};
+      }));
+      assert.equal(bounds.length, 4, 'C1 手機呈現四個來源');
+      assert.ok(bounds[0].top === bounds[1].top && bounds[2].top === bounds[3].top && bounds[0].top < bounds[2].top,
+        'C1 每列兩張來源卡');
+      assert.ok(bounds[0].left === bounds[2].left && bounds[1].left === bounds[3].left && bounds[0].left + bounds[0].width < bounds[1].left,
+        'C1 左右欄對齊且卡片不相疊');
+      await page.waitForFunction(() => [...document.querySelectorAll('.flow-source-thumbnail img')].every(image => image.complete && image.naturalWidth > 0));
+      if (shots) await page.screenshot({path:join(shots, 'c1-mobile-source-cards.png')});
+      await button('我知道尺寸，直接打字').click();
+      assert.ok(await main.locator('.flow-sizes input').first().evaluate(input => input === document.activeElement), '點直接打字後聚焦在長度');
+    }
     await main.getByLabel('主臥長（公尺）').fill('4.5');
     await main.getByLabel('主臥長（公尺）').press('Tab');
     await main.getByLabel('主臥寬（公尺）').fill('3.8');
     await main.getByLabel('主臥寬（公尺）').press('Tab');
-    // C1 four ways in: nothing yet, a plan, a photo, the walk-through (phone) or its QR (computer). The walk-through is
-    // not built yet and never counts as done; typed sizes stay below as 補尺寸. 什麼都沒有 opens C2 (推薦尺寸).
-    const walk = mobile ? '手機巡拍' : '掃碼用手機巡拍';
+    // Entering mobile capture or opening the desktop QR placeholder does not assign a size.
+    const walk = mobile ? '拍一圈' : '掃碼用手機巡拍';
     assert.deepEqual(await main.getByRole('group', {name:'空間資料'}).locator('strong').allTextContents(), ['什麼都沒有', '平面圖', '照片', walk]);
     await main.locator('.flow-rooms').getByRole('button', {name:/^書房/}).click();
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:new RegExp(walk)}).click();
-    await main.getByText(/巡拍還在準備中/).waitFor();
+    if (mobile) {
+      await page.waitForURL(url => url.pathname === '/capture/');
+      await page.getByRole('button', {name:'開啟相機'}).waitFor();
+      await page.getByRole('button', {name:'離開', exact:true}).click();
+      await at('#gather?');
+    } else await main.getByText(/掃碼巡拍還在準備中/).waitFor();
     assert.equal(await main.getByLabel('書房長（公尺）').inputValue(), '', '巡拍入口不改任何尺寸');
     // C2: the text home has several rooms, so 整戶三房 is recommended; it only fills this home's own rooms and keeps
     // what was measured (主臥 typed). Back returns to C unchanged.

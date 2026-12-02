@@ -82,6 +82,182 @@ async function seed(w) {   // revision R of project demo-1, read by every tab of
 }
 const pendingKeys = (local) => local.keys().filter((key) => key.startsWith(PENDING_PREFIX));
 
+test('room capture stores the frame atomically and a stale tab cannot append to it', async () => {
+  const w = world();
+  const first = tab(w, 'capture-first', {now:() => 1000});
+  const second = tab(w, 'capture-second', {now:() => 1000});
+  const room = {id:'study', name:'書房', photos:[]};
+  first.edit('house-a', livingRoom({spaces:[room, {id:'bed', name:'臥室'}]}));
+  await first.store.idle();
+  const {gen} = await first.store.read('house-a');
+  const scope = {projectId:'house-a', gen, roomId:'study'};
+  const snapshot = {projectId:'house-a', roomId:'study', version:1, revision:1, phase:'capturing', frames:[]};
+  assert.equal(await first.store.commitRoomCapture(scope, {snapshot, previousRevision:0}), true);
+  const blob = new Blob(['sweep photo'], {type:'image/jpeg'});
+  const attachment = {id:'capture-photo', shotId:'shot-a', name:'study.jpg', blob, mime:blob.type, size:blob.size, at:2};
+  const update = {...snapshot, revision:2, frames:[{shotId:attachment.shotId}]};
+  w.backend.mediaQuotaFor = new Set([attachment.id]);
+  assert.equal(await first.store.commitRoomCapture(scope, {snapshot:update, previousRevision:1, attachment}), false);
+  assert.deepEqual(await first.store.readRoomCapture(scope), snapshot);
+  assert.equal(await first.store.readProjectMedia(attachment.id, scope), undefined);
+  w.backend.mediaQuotaFor.clear();
+  assert.equal(await first.store.commitRoomCapture(scope, {snapshot:update, previousRevision:1, attachment}), true);
+  assert.equal(await second.store.commitRoomCapture(scope, {snapshot:update, previousRevision:1, attachment}), 'conflict');
+  assert.equal(await second.store.commitRoomCapture({...scope, gen:'other'}, {snapshot:{...update, revision:3}, previousRevision:2}), 'conflict');
+  const {draft} = await second.store.read(scope.projectId);
+  assert.deepEqual(draft.spaces.map(space => space.name), ['書房','臥室']);
+  assert.deepEqual(draft.spaces[0].photos, [], '巡拍原檔不能取代原本拿來分析的照片');
+  assert.deepEqual(draft.spaces[0].capturePhotos, [{mediaId:attachment.id, name:attachment.name, captureShotId:attachment.shotId}]);
+  assert.equal(remapMediaRefs(draft, new Map([[attachment.id,'restored-shot']])).spaces[0].capturePhotos[0].mediaId, 'restored-shot');
+  assert.equal(await second.store.readRoomCapture({...scope, roomId:'bed'}), null);
+  assert.deepEqual(await second.store.readRoomCapture(scope), update);
+  assert.equal(await (await second.store.readProjectMedia(attachment.id, scope)).blob.text(), 'sweep photo');
+});
+
+async function seedSharedCapture() {
+  const w = world();
+  const album = tab(w, 'album-page', {now:() => 1000});
+  const camera = tab(w, 'capture-page', {now:() => 2000});
+  const projectId = 'shared-capture';
+  const draft = livingRoom({spaces:[{id:'living', name:'客廳', w:3.2, photos:[]}, {id:'study', name:'書房', photos:[]}]});
+  album.edit(projectId, draft);
+  await album.store.idle();
+  const {rev, gen} = await album.store.read(projectId);
+  const capture = async (roomId, ids) => {
+    const scope = {projectId, gen, roomId};
+    const frames = [];
+    for (const [i, id] of ids.entries()) {
+      frames.push({shotId:id});
+      const blob = new Blob(['sweep ' + id], {type:'image/jpeg'});
+      const snapshot = {projectId, roomId, revision:i + 1, phase:'capturing', frames:[...frames]};
+      const attachment = {id, shotId:id, name:id + '.jpg', mime:blob.type, blob, size:blob.size, at:2000};
+      assert.equal(await camera.store.commitRoomCapture(scope, {snapshot, previousRevision:i, attachment}), true);
+    }
+  };
+  const rowsForAlbum = ids => ids.map(id => ({
+    id, name:id + '.jpg', mime:'image/jpeg', blob:new Blob(['album ' + id], {type:'image/jpeg'}), at:1000,
+  }));
+  const albumSave = (opId, ids) => album.store.submit({projectId, gen, baseRev:rev, opId, name:'客廳', at:3000,
+    draft:{...draft, spaces:[{...draft.spaces[0], photos:ids.map(mediaId => ({mediaId}))}, draft.spaces[1]]}},
+  {media:rowsForAlbum(ids)});
+  return {w, album, camera, projectId, draft, rev, gen, capture, albumSave};
+}
+
+for (const capturedRoom of ['living', 'study']) {
+  test('a pending album and a sweep of ' + capturedRoom + ' keep all originals in the same project', async () => {
+    const {w, album, camera, projectId, gen, capture, albumSave} = await seedSharedCapture();
+    const sweepIds = ['sweep-first', 'sweep-second', 'sweep-third'];
+    const albumIds = ['album-first', 'album-second', 'album-third'];
+    await capture(capturedRoom, sweepIds);
+    albumSave('late-album', albumIds);
+    await album.store.idle();
+
+    assert.equal(w.backend.state.projects.size, 1);
+    const committed = await camera.store.read(projectId);
+    assert.equal(committed.draft.spaces[0].w, 3.2);
+    assert.deepEqual(committed.draft.spaces[0].photos.map(photo => photo.mediaId), albumIds);
+    const captured = committed.draft.spaces.find(room => room.id === capturedRoom);
+    assert.deepEqual(captured.capturePhotos.map(photo => photo.mediaId), sweepIds);
+    assert.deepEqual((await album.store.resultOf('late-album')).roomCaptures,
+      [{roomId:captured.id, capture:captured.capture, capturePhotos:captured.capturePhotos}]);
+    for (const id of [...sweepIds, ...albumIds]) {
+      const {blob} = await album.store.readProjectMedia(id, {projectId, gen});
+      const prefix = sweepIds.includes(id) ? 'sweep ' : 'album ';
+      assert.equal(await blob.text(), prefix + id);
+    }
+  });
+}
+
+test('a stale deletion that would remove a new sweep leaves the original and a conflict copy', async () => {
+  const {w, album, camera, projectId, draft, gen, rev, capture} = await seedSharedCapture();
+  await capture('living', ['new-sweep']);
+  album.store.submit({opId:'stale-delete', projectId, gen, baseRev:rev, name:'客廳', at:3000,
+    draft:{...draft, spaces:[draft.spaces[1]]}});
+  await album.store.idle();
+
+  const result = await album.store.resultOf('stale-delete');
+  assert.equal(result.conflict, true);
+  assert.equal(w.backend.state.projects.size, 2);
+  assert.deepEqual((await album.store.read(result.projectId)).draft.spaces.map(room => room.id), ['study']);
+  assert.deepEqual((await camera.store.read(projectId)).draft.spaces[0].capturePhotos.map(photo => photo.mediaId), ['new-sweep']);
+  assert.equal(await (await camera.store.readProjectMedia('new-sweep', {projectId, gen})).blob.text(), 'sweep new-sweep');
+});
+
+test('a deletion can remove an already seen sweep while carrying a new sweep of another room', async () => {
+  const {w, album, camera, projectId, gen, capture} = await seedSharedCapture();
+  await capture('study', ['known-sweep']);
+  const seen = await album.store.read(projectId);
+  await capture('living', ['other-sweep']);
+  album.store.submit({opId:'delete-seen-room', projectId, gen, baseRev:seen.rev, name:'客廳', at:3000,
+    draft:{...seen.draft, spaces:[seen.draft.spaces[0]]}});
+  await album.store.idle();
+
+  assert.equal(w.backend.state.projects.size, 1);
+  const {draft} = await camera.store.read(projectId);
+  assert.deepEqual(draft.spaces.map(room => room.id), ['living']);
+  assert.deepEqual(draft.spaces[0].capturePhotos.map(photo => photo.mediaId), ['other-sweep']);
+});
+
+test('capture-only writes do not hide an intervening real design conflict', async () => {
+  const {w, album, camera, projectId, gen, capture, albumSave} = await seedSharedCapture();
+  await capture('living', ['kept-sweep']);
+  const seen = await camera.store.read(projectId);
+  const living = {...seen.draft.spaces[0], w:4.1};
+  camera.store.submit({opId:'change-length', projectId, gen, baseRev:seen.rev, name:'客廳', at:3000,
+    draft:{...seen.draft, spaces:[living, seen.draft.spaces[1]]}});
+  await camera.store.idle();
+  albumSave('late-conflict-album', ['conflicting-album']);
+  await album.store.idle();
+
+  assert.equal(w.backend.state.projects.size, 2);
+  const result = await album.store.resultOf('late-conflict-album');
+  const originalRoom = (await camera.store.read(projectId)).draft.spaces[0];
+  const copyRoom = (await camera.store.read(result.projectId)).draft.spaces[0];
+  assert.equal(originalRoom.w, 4.1);
+  assert.deepEqual(originalRoom.capturePhotos.map(photo => photo.mediaId), ['kept-sweep']);
+  assert.equal(copyRoom.w, 3.2);
+  assert.deepEqual(copyRoom.photos.map(photo => photo.mediaId), ['conflicting-album']);
+});
+
+test('an album retry gets the carried sweep receipt even after a lost commit acknowledgement', async () => {
+  const {w, album, projectId, capture, albumSave} = await seedSharedCapture();
+  await capture('living', ['sweep-receipt']);
+  w.backend.gate = (event, result) => {
+    if (event === 'after-commit' && result?.projectId === projectId) throw new Error('acknowledgement lost');
+  };
+  albumSave('album-receipt', ['album-photo']);
+  await album.store.idle();
+  assert.equal(album.store.unsaved().length, 1);
+  w.backend.gate = null;
+  await album.store.retry();
+
+  assert.equal(w.backend.state.projects.size, 1);
+  const result = album.committed.at(-1).result;
+  assert.equal(result.repeated, true);
+  assert.equal(result.roomCaptures[0].capturePhotos[0].mediaId, 'sweep-receipt');
+  assert.equal((await album.store.read(projectId)).draft.spaces[0].photos[0].mediaId, 'album-photo');
+});
+
+test('rescue backup takes current sweep originals without replacing the tab’s unsaved measurements', async () => {
+  const {w, album, projectId, gen, rev, capture, albumSave} = await seedSharedCapture();
+  await capture('living', ['rescue-sweep']);
+  albumSave('rescue-album', ['rescue-album-photo']);
+  await album.store.idle();
+  const record = await album.store.read(projectId);
+  const {capture:ignoredCapture, capturePhotos:ignoredPhotos, ...withoutCapture} = record.draft.spaces[0];
+  const dirty = {...record.draft, spaces:[{...withoutCapture, w:4.7}, record.draft.spaces[1]]};
+  w.backend.gate = event => { if (event === 'before-commit') throw new Error('quota'); };
+  album.store.submit({opId:'unsaved-dimensions', projectId, gen, baseRev:record.rev, name:'客廳', at:3000, draft:dirty});
+  await album.store.idle();
+  const {draft, media, missingMedia} = await album.store.backupMedia(dirty, {projectId, gen, rev});
+  assert.equal(draft.spaces[0].w, 4.7);
+  assert.deepEqual(draft.spaces[0].capturePhotos.map(photo => photo.mediaId), ['rescue-sweep']);
+  assert.deepEqual(draft.spaces[0].photos.map(photo => photo.mediaId), ['rescue-album-photo']);
+  assert.deepEqual(media.map(({id, data}) => [id, atob(data)]),
+    [['rescue-album-photo', 'album rescue-album-photo'], ['rescue-sweep', 'sweep rescue-sweep']]);
+  assert.deepEqual(missingMedia, []);
+});
+
 /* ---------- 1. two writers of the same project ---------- */
 for (const order of ['A first', 'B first']) {
   test(`two writers from the same version keep both designs (${order})`, async () => {

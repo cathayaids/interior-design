@@ -80,6 +80,7 @@ function mediaRefs(draft) {
   add(draft?.wholePlan, 'plan');
   for (const space of Array.isArray(draft?.spaces) ? draft.spaces : []) {
     for (const photo of Array.isArray(space?.photos) ? space.photos : []) add(photo, 'photo');
+    for (const photo of Array.isArray(space?.capturePhotos) ? space.capturePhotos : []) add(photo, 'photo');
   }
   return refs;
 }
@@ -159,11 +160,16 @@ export function remapMediaRefs(draft, aliases) {
   const remap = id => aliases.get(id) ?? id;
   const wholePlan = draft.wholePlan?.mediaId && aliases.has(draft.wholePlan.mediaId)
     ? {...draft.wholePlan, mediaId:remap(draft.wholePlan.mediaId)} : draft.wholePlan;
+  const remapPhotos = photos => Array.isArray(photos) && photos.some(photo => aliases.has(photo?.mediaId))
+    ? photos.map(photo => aliases.has(photo?.mediaId) ? {...photo, mediaId:remap(photo.mediaId)} : photo) : photos;
   const spaces = Array.isArray(draft.spaces) ? draft.spaces.map(space => {
-    if (!Array.isArray(space?.photos) || !space.photos.some(photo => aliases.has(photo?.mediaId))) return space;
+    const photos = remapPhotos(space?.photos);
+    const capturePhotos = remapPhotos(space?.capturePhotos);
+    if (photos === space?.photos && capturePhotos === space?.capturePhotos) return space;
     return {
       ...space,
-      photos:space.photos.map(photo => aliases.has(photo?.mediaId) ? {...photo, mediaId:remap(photo.mediaId)} : photo),
+      ...(photos ? {photos} : {}),
+      ...(capturePhotos ? {capturePhotos} : {}),
       ...(aliases.has(space.activePhotoId) ? {activePhotoId:remap(space.activePhotoId)} : {}),
       ...(space.photoApplied ? {photoApplied:Object.fromEntries(Object.entries(space.photoApplied).map(([field, id]) => [field, remap(id)]))} : {}),
     };
@@ -247,6 +253,22 @@ function retainedPhotoRenders(project, draft = project.draft) {
   return project.photoRenders.filter(render => rooms.has(render.roomId));
 }
 
+/** Only the capture page advances a room's sweep. Keep that state beside a new design of the same room. */
+function carryRoomCaptures(draft, storedDraft) {
+  const roomCaptures = [];
+  if (!Array.isArray(draft?.spaces) || !Array.isArray(storedDraft?.spaces)) return {draft, roomCaptures};
+  const captured = new Map(storedDraft.spaces.filter(room => room?.id && room.capture).map(room => [room.id, room]));
+  const spaces = draft.spaces.map(room => {
+    const latest = captured.get(room?.id);
+    if (!latest) return room;
+    const capture = latest.capture, capturePhotos = latest.capturePhotos ?? [];
+    if (canonical([room.capture, room.capturePhotos ?? []]) === canonical([capture, capturePhotos])) return room;
+    roomCaptures.push({roomId:room.id, capture, capturePhotos});
+    return {...room, capture, capturePhotos};
+  });
+  return {draft:roomCaptures.length ? {...draft, spaces} : draft, roomCaptures};
+}
+
 // Ephemeral WebKit IndexedDB rejects Blob and File values. Retry the same
 // transaction with original bytes, while keeping Blob records where supported.
 async function withPhotoFallback(media, write) {
@@ -261,21 +283,34 @@ async function withPhotoFallback(media, write) {
 
 /**
  * Commit one operation. Runs inside one read-write transaction (tx.get / tx.put only).
- * @returns {{projectId:string, rev:number, gen?:string|null, conflict?:boolean, repeated?:boolean, mediaAliases?:[string,string][]}|{deferred:true}}
+ * @returns {{projectId:string, rev:number, gen?:string|null, conflict?:boolean, repeated?:boolean, mediaAliases?:[string,string][],
+ *   roomCaptures?:{roomId:string, capture:object, capturePhotos:object[]}[]}|{deferred:true}}
  */
 export async function commitOp(tx, op, { requireParent = false } = {}) {
   const done = await tx.get('ops', op.opId);
   if (done) return { projectId: done.projectId, rev: done.rev, ...(done.conflict ? { conflict: true } : {}),
-    gen:done.gen ?? null, ...(done.mediaAliases ? {mediaAliases:done.mediaAliases} : {}), repeated: true };
-  let target = op.projectId, base = op.baseRev ?? 0;
+    gen:done.gen ?? null, ...(done.mediaAliases ? {mediaAliases:done.mediaAliases} : {}),
+    ...(done.roomCaptures ? {roomCaptures:done.roomCaptures} : {}), repeated:true };
+  let target = op.projectId, base = op.baseRev ?? 0, gen = op.gen;
   if (op.parent) {
     const parent = await tx.get('ops', op.parent);
     // Later changes of a tab continue on whatever its previous change became (the project, or its conflict copy).
-    if (parent) { target = parent.projectId; base = parent.rev; }
+    if (parent) { target = parent.projectId; base = parent.rev; gen = parent.gen ?? gen; }
     else if (requireParent) return { deferred: true };
   }
   const main = await tx.get('projects', target);
-  const draft = main?.mediaAliases ? remapMediaRefs(op.draft, new Map(main.mediaAliases)) : op.draft;
+  const sameGeneration = gen == null || main?.gen === gen;
+  const aliasedDraft = main?.mediaAliases && sameGeneration ? remapMediaRefs(op.draft, new Map(main.mediaAliases)) : op.draft;
+  const captureWrites = main?.captureWrites;
+  const onlyCapturesChanged = gen != null && sameGeneration && Number.isInteger(captureWrites?.baseRev)
+    && base >= captureWrites.baseRev && base < main.rev;
+  const roomIds = new Set(Array.isArray(aliasedDraft?.spaces) ? aliasedDraft.spaces.map(room => room?.id) : []);
+  const removesNewCapture = onlyCapturesChanged && Object.entries(captureWrites.rooms)
+    .some(([roomId, rev]) => rev > base && !roomIds.has(roomId));
+  // A capture can be carried forward without changing the design. An older removal that would discard
+  // a newly captured room is a conflict, so the current project keeps the room and its photos.
+  const canAdvance = main && sameGeneration && (main.rev === base || (onlyCapturesChanged && !removesNewCapture));
+  const {draft, roomCaptures} = canAdvance ? carryRoomCaptures(aliasedDraft, main.draft) : {draft:aliasedDraft, roomCaptures:[]};
   const previousMedia = mediaIds(main?.draft);
   for (const id of mediaIds(draft)) {
     if (!previousMedia.has(id) && !await tx.get('media', id)) throw new Error('Missing draft media');
@@ -289,22 +324,25 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
     const rev = await firstRev(tx, target);
     await tx.put('projects', { id: target, ...fields, rev, gen: op.opId });
     result = { projectId: target, rev };
-  } else if (main.rev === base) {
+  } else if (canAdvance) {
     // A change queued before its tab learnt that it continues on a copy still carries the plain name: the copy keeps its own.
     const name = main.origin?.of && main.name !== fields.name && main.name.startsWith(fields.name) ? main.name : fields.name;
-    const renders = main.photoRenders && { photoRenders: retainedPhotoRenders(main, fields.draft) };
-    await tx.put('projects', { ...main, ...fields, ...renders, name, rev: base + 1 });
-    result = { projectId: target, rev: base + 1 };
-  } else if (sameDesign(main, {...op, draft})) {
+    const renders = main.photoRenders && {photoRenders:retainedPhotoRenders(main, draft)};
+    const rev = main.rev + 1;
+    const next = {...main, ...fields, ...renders, name, rev};
+    delete next.captureWrites;
+    await tx.put('projects', next);
+    result = {projectId:target, rev, ...(roomCaptures.length ? {roomCaptures} : {})};
+  } else if (sameGeneration && sameDesign(main, {...op, draft})) {
     result = { projectId: target, rev: main.rev };
   } else {
     const copyId = target.split('~')[0] + '~c' + textHash(op.opId);
     await tx.put('projects', { id: copyId, ...fields, name: (op.name ?? '草稿').replace(CONFLICT_SUFFIX, '') + CONFLICT_SUFFIX, rev: 1,
       gen: op.opId, origin: { kind: 'conflict', of: target },
-      ...(main.mediaAliases ? {mediaAliases:main.mediaAliases} : {}) });
+      ...(sameGeneration && main.mediaAliases ? {mediaAliases:main.mediaAliases} : {}) });
     result = { projectId: copyId, rev: 1, conflict: true };
   }
-  if (draft !== op.draft) result.mediaAliases = main.mediaAliases;
+  if (aliasedDraft !== op.draft) result.mediaAliases = main.mediaAliases;
   result.gen = (await tx.get('projects', result.projectId))?.gen ?? null;
   await tx.put('ops', { opId: op.opId, ...result });
   return result;
@@ -599,6 +637,49 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         return unpackMedia(queued.get(id));
       }
     },
+    /** The saved sweep follows the room when a project is copied or restored. */
+    async readRoomCapture({projectId, gen, roomId}) {
+      try {
+        return await backend.tx('readonly', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!project || project.gen !== gen || isExpired(project, now())) return null;
+          const capture = project.draft?.spaces?.find(room => room.id === roomId)?.capture;
+          return capture ? {...capture, projectId, roomId} : null;
+        });
+      } catch { return null; }
+    },
+    /** Save a capture and its original together, comparing revisions on the current project generation. */
+    async commitRoomCapture({projectId, gen, roomId}, {snapshot, previousRevision, attachment}) {
+      if (!gen || !roomId || snapshot.projectId !== projectId || snapshot.roomId !== roomId || snapshot.revision !== previousRevision + 1) return 'conflict';
+      const {projectId: capturedProject, roomId: capturedRoom, ...capture} = snapshot;
+      const at = now();
+      await chain;
+      try {
+        const result = await withPhotoFallback(attachment ? [attachment] : [], ([media]) => backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', capturedProject);
+          if (!project || project.gen !== gen || isExpired(project, at)) return 'conflict';
+          const rooms = project.draft?.spaces ?? [];
+          const room = rooms.find(item => item.id === capturedRoom);
+          if (!room || (room.capture?.revision ?? 0) !== previousRevision) return 'conflict';
+          let capturePhotos = room.capturePhotos;
+          if (media) {
+            if (!validMediaId(media.id) || !allowedMime(media.mime, 'photo') || !hasMediaBytes(media)
+              || !capture.frames.some(frame => frame.shotId === media.shotId) || await tx.get('media', media.id)) return 'conflict';
+            await tx.put('media', media);
+            capturePhotos = [...(capturePhotos ?? []), {mediaId:media.id, name:media.name, captureShotId:media.shotId}];
+          }
+          const updated = {...room, capture, ...(capturePhotos ? {capturePhotos} : {})};
+          const draft = {...project.draft, editedAt:at, spaces:rooms.map(item => item === room ? updated : item)};
+          const rev = project.rev + 1;
+          const captureWrites = {baseRev:project.captureWrites?.baseRev ?? project.rev,
+            rooms:{...project.captureWrites?.rooms, [capturedRoom]:rev}};
+          await tx.put('projects', {...project, draft, activeAt:Math.max(project.activeAt ?? 0, at), rev, captureWrites});
+          return true;
+        }));
+        if (result === true) onChange();
+        return result;
+      } catch { return false; }
+    },
     /** Read all eligible originals and the project's aliases from one consistent snapshot; keep this tab's edits. */
     async backupMedia(draft, scope = {}) {
       const scoped = typeof scope.projectId === 'string' && scope.projectId;
@@ -610,7 +691,8 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           const project = await projectForMedia(tx, scope);
           if (!project) return queuedOnly();
           const aliases = new Map(project.mediaAliases);
-          const currentDraft = remapMediaRefs(draft, aliases);
+          const localDraft = remapMediaRefs(draft, aliases);
+          const {draft:currentDraft} = carryRoomCaptures(localDraft, project.draft);
           const owned = mediaIds(project.draft);
           const pending = new Map([...queued].map(([id, record]) => [aliases.get(id) ?? id, record]));
           return backupRecords(currentDraft, id => pending.get(id) ?? (owned.has(id) ? tx.get('media', id) : undefined));

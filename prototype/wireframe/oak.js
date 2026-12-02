@@ -483,6 +483,20 @@ function updateDraftMediaReferences(project, aliases) {
   return true;
 }
 
+function updateCommittedCaptures(project, result) {
+  if (!result.roomCaptures?.length || result.projectId !== project.id || result.gen !== project.gen) return false;
+  const wasSaved = projectText(project) === project.savedText;
+  let changed = false;
+  for (const {roomId, capture, capturePhotos} of result.roomCaptures) {
+    const room = project.draft.spaces?.find(space => space.id === roomId);
+    if (!room || (room.capture?.revision ?? 0) >= capture.revision) continue;
+    Object.assign(room, {capture, capturePhotos});
+    changed = true;
+  }
+  if (changed && wasSaved) project.savedText = projectText(project);
+  return changed;
+}
+
 const draftStore = createDraftStore({
   backend:indexedDbBackend(),
   local:localStorage,
@@ -494,8 +508,12 @@ const draftStore = createDraftStore({
     const project = owners.get(op.opId);
     owners.delete(op.opId);
     if (!project) return;
-    if (updateDraftMediaReferences(project, result.mediaAliases)) {
-      inBackground(() => { if (projects.get(projectId) === project) redrawFromOthers(); });
+    const aliasesChanged = updateDraftMediaReferences(project, result.mediaAliases);
+    const capturesChanged = updateCommittedCaptures(project, result);
+    if (aliasesChanged || capturesChanged) {
+      inBackground(() => {
+        if (projects.get(projectId) === project && !hasPendingAlbum(project.draft) && projectText(project) === project.savedText) redrawFromOthers();
+      });
     }
     project.rev = result.rev;
     if (result.gen) project.gen = result.gen;
@@ -588,6 +606,7 @@ async function refreshFromStore(redraw = false) {
       if (!mine || (mine.waitingCopy && !draftStore.pending().some(op => op.opId === mine.waitingCopy))) { projects.set(record.id, projectFromRecord(record)); changed = true; continue; }
       if (mine.waitingCopy) continue;
       if (mine.isNew) { mine.claimed = Boolean(record.claimed); mine.activeAt = Number(record.activeAt) || mine.activeAt; }
+      if (hasPendingAlbum(mine.draft)) continue;
       // A repair can change an attachment ID while this tab still has edits waiting to be saved.
       if (mine.gen === record.gen && updateDraftMediaReferences(mine, record.mediaAliases)) changed = true;
       if (!mine.isNew || busy.has(mine) || projectText(mine) !== mine.savedText) continue;   // this tab's own change comes first
@@ -603,7 +622,7 @@ async function refreshFromStore(redraw = false) {
   }
   // A project this tab read from the store and has not changed, and that is no longer stored, expired (SPEC G3).
   if (records) for (const [id, project] of [...projects]) {
-    if (!project.isNew || !(project.rev > 0) || project.waitingCopy || project.fromSource || busy.has(project)) continue;
+    if (!project.isNew || !(project.rev > 0) || project.waitingCopy || project.fromSource || busy.has(project) || hasPendingAlbum(project.draft)) continue;
     if (records.some(record => record.id === id) || projectText(project) !== project.savedText) continue;
     projects.delete(id);
     changed = true;
@@ -6224,6 +6243,23 @@ function gatherPage() {
   const roomSizes = new Map(state.spaces.map(space => [space, el('small', {}, roomSizeText(space))]));
   const note = el('small', {class:'flow-gather-note', role:'status'}, gatherNotice);
   gatherNotice = '';
+  const localCapture = selected.capture;
+  const capturedFrames = Array.isArray(localCapture?.frames) ? localCapture.frames.length : 0;
+  const openCapture = async () => {
+    if (!handheld) {
+      note.textContent = '掃碼巡拍還在準備中。可以先用平面圖或照片。';
+      return;
+    }
+    const project = projects.get(projectId);
+    saveProjects();
+    await draftStore.idle();
+    if (draft !== state || !note.isConnected) return;
+    if (!project?.gen || draftStore.isOpen(project.lastOp)) {
+      note.textContent = '草稿還沒存好。請確認這台裝置有可用空間，再開啟巡拍。';
+      return;
+    }
+    location.assign('/capture/?' + new URLSearchParams({project:project.id, room:selected.id}));
+  };
   const recordSize = (field, value) => {
     selected[field] = value;
     (selected.manualDimensions ??= new Set())[value ? 'add' : 'delete'](field);
@@ -6326,12 +6362,10 @@ function gatherPage() {
           sourceCard('平面圖', IC.grid, '一間或整戶', '最準', 'top-living.jpg')),
         el('button', {type:'button', class:'space-source flow-source-card', onclick:() => go('photo-album')},
           sourceCard('照片', IC.camera, '相簿裡的 3–6 張', '最方便', 'hq-living-bare.jpg')),
-        // [ ] The walk-through itself comes with #99; this entry only says so and never counts as done.
-        el('button', {type:'button', class:'space-source flow-source-card', 'data-pending':'walkthrough', onclick:() => {
-          screen.querySelector('.flow-gather-note')?.replaceChildren(handheld
-            ? '巡拍還在準備中，先用照片或平面圖，尺寸可以填在下面。'
-            : '掃碼巡拍還在準備中，先用照片或平面圖，尺寸可以填在下面。');
-        }}, sourceCard(handheld ? '拍一圈' : '掃碼用手機巡拍', IC.resize, handheld ? '人在現場轉一圈' : '用手機拍攝', '最完整', 'iso-living.jpg', handheld ? '不用裝 App' : null))),
+        el('button', {type:'button', class:'space-source flow-source-card', 'data-pending':handheld ? null : 'walkthrough', onclick:openCapture},
+          sourceCard(handheld ? '拍一圈' : '掃碼用手機巡拍', IC.resize,
+            handheld && capturedFrames ? (localCapture.phase === 'complete' ? '查看已保存的 ' + capturedFrames + ' 張照片' : '繼續拍攝') : handheld ? '人在現場轉一圈' : '用手機拍攝',
+            '最完整', 'iso-living.jpg', handheld ? '不用裝 App' : null))),
       handheld && button('我知道尺寸，直接打字', quickSize, null, 'text-link link-button flow-source-own-size'),
       el('small', {id:'space-image-privacy', class:'muted'}, '選擇平面圖後會送至 AI 讀圖服務。'),
       reader.feedback,
@@ -6537,6 +6571,9 @@ function sizeGuessPage() {
    starts only when asked; it can be cancelled or retried with the same photos. When it works, the originals are
    kept on this device, the reading joins the room's photos, and an estimate fills only axes nobody measured. */
 const roomAlbums = new WeakMap();
+function hasPendingAlbum(state) {
+  return [...(roomAlbums.get(state)?.values() ?? [])].some(album => Boolean(album.job));
+}
 const ALBUM_ERRORS = {...PLAN_ERRORS, notplan:'這些照片看起來不是同一間，或認不出是什麼空間。請換成同一間的照片。',
   toobig:'有照片壓縮後還是太大，請換一張。'};
 function roomAlbum(state, space) {
