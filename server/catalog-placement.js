@@ -5,7 +5,9 @@
 // whole number of centimetres is rejected here instead of being rounded.
 // Rule category: item.placement_category when set (finer than the catalogue category, e.g. drawer-cabinet),
 // otherwise item.category_id — the catalogue categories use the same keys as the rule table (bed, sofa, dtable, …).
-// A NULL size (room-sized layout pieces) leaves the size to the caller's placement.size, as the engine expects.
+// A NULL size (room-sized layout pieces) leaves the footprint to the caller's placement.size, as the engine expects;
+// item.height (cm) gives their measured height (AD-070). item.mountedAt (cm) is the underside of a wall-hung piece:
+// pass it as the placement's y (metres).
 import { validatePlacementFields } from '../prototype/fast-route/lib/placement-catalog.js';
 
 const ENGINE_SOURCE = { measured: 'measured', stated: 'written', derived: 'derived' };
@@ -40,8 +42,12 @@ export function placementRecords(db, itemId, idx = 0) {
   const variant = db.prepare('SELECT * FROM variant WHERE item_id = ? AND idx = ?').get(itemId, idx);
   if (!variant) throw new RangeError(`unknown catalogue variant ${itemId}#${idx}`);
   const where = `${itemId}#${idx}`;
+  const data = JSON.parse(item.data_json);
   return {
-    item: { id: item.id, category: item.placement_category ?? item.category_id, wall: item.wall, ...placementFields(item, item.id) },
+    item: { id: item.id, category: item.placement_category ?? item.category_id, wall: item.wall,
+      ...(Number.isFinite(data.heightMm) && { height: data.heightMm / 10 }),
+      ...(Number.isFinite(data.mountedAtMm) && { mountedAt: data.mountedAtMm / 10 }),
+      ...placementFields(item, item.id) },
     variant: {
       id: where, index: idx,
       ...(variant.w_mm != null && {
