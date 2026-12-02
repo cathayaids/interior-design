@@ -131,12 +131,17 @@ describe('convertV1ToV2', () => {
       assert.equal(out.state.catalogRevision, catalog.revision);
       assert.equal(out.state.layoutRev, V1_LAYOUT_REV);
       assertDrawsLikeV1(id, room, out);
+      assert.deepEqual(out.losses.filter((l) => l.kind === 'size_snapped'), [], id);   // no default size moves
     }
   });
 
   test('AD-085 golden rooms draw like v1 too', { skip: !existsSync(GOLDEN) && 'AD-085 is not on this branch yet' }, async () => {
     const { goldenRooms } = await import(pathToFileURL(GOLDEN));
-    for (const [id, room] of Object.entries(goldenRooms())) assertDrawsLikeV1(id, room, convert(room));
+    for (const [id, room] of Object.entries(goldenRooms())) {
+      const out = convert(room);
+      assertDrawsLikeV1(id, room, out);
+      assert.deepEqual(out.losses.filter((l) => l.kind === 'size_snapped'), [], id);
+    }
   });
 
   test('edits carry over: selections, finishes, sizes, flags, companions, quote, own pieces, surfaces', () => {
@@ -193,6 +198,17 @@ describe('convertV1ToV2', () => {
     const bed = state.placements.find((p) => p.instanceId === keyMap.bed);
     assert.equal(catalog.item(bed.selection).sizeMm.w, mm(piece(room, 'bed').sz));
     assert.ok(!losses.some((l) => l.key === 'bed'), JSON.stringify(losses));
+  });
+
+  test('a default rug keeps the size the room gave it, off the catalogue step; a resized one goes onto the step (PO 2026-12-03)', () => {
+    const room = plain('臥室', [2.6, 2.8]);
+    const { state, keyMap, losses } = convert(room);
+    const rug = state.placements.find((p) => p.instanceId === keyMap.rug);
+    const was = piece(room, 'rug');
+    assert.equal(rug.origin, 'default');
+    assert.deepEqual(rug.sizeMm, { w: mm(was.sx), d: mm(was.sz) });
+    assert.ok(rug.sizeMm.w % 100 !== 0 || rug.sizeMm.d % 100 !== 0, 'this room\'s rug is off the step');
+    assert.deepEqual(losses, []);
   });
 
   test('losses: nothing disappears silently', () => {

@@ -13,7 +13,8 @@
 //               unresolved        the piece's item (or variant) is not in the catalogue: not placed
 //               finish_unresolved the finish is not one of the item's: placed without it
 //               size_changed      a fixed-size item whose v1 size differs from the catalogue's: the catalogue wins
-//               size_snapped      a range item (the rug) off the catalogue's grid: the nearest allowed size
+//               size_snapped      a range item (the rug) outside its range, or one the homeowner edited off the
+//                                 catalogue's step: the nearest allowed size below
 //               not_drawn         a piece in v1's data that v1 did not draw (it did not fit the room's shell, or an
 //                                 edited piece the layout no longer had room for): not placed
 //               edit_dropped      a v1 edit that belongs to no piece (a material or move for something not in the room)
@@ -81,16 +82,18 @@ export function convertV1ToV2(room, stateV1, catalog, { layoutRev = V1_LAYOUT_RE
   };
 
   /** sizeMm of a range or room item; the loss when a fixed-size item's v1 size is not the catalogue's. */
-  const sizeFor = (key, found, size) => {
+  const sizeFor = (key, found, size, origin) => {
     if (!size) return undefined;
     if (found.sizeMode === 'room') return size;
     if (found.sizeMode === 'range') {
+      // Inside the range always; on the step only when the homeowner edited the piece (a default keeps the size the
+      // layout computed, so the room draws like v1: PO 2026-12-03). Down, never bigger than v1 drew it.
       const snapped = { ...size };
       for (const side of ['w', 'd']) {
         const axis = found.resize?.[side];
         if (!axis) continue;
         const v = Math.min(axis.maxMm, Math.max(axis.minMm, size[side]));
-        snapped[side] = axis.minMm + Math.floor((v - axis.minMm) / axis.stepMm) * axis.stepMm;
+        snapped[side] = origin === 'user' ? axis.minMm + Math.floor((v - axis.minMm) / axis.stepMm) * axis.stepMm : v;
       }
       if (snapped.w !== size.w || snapped.d !== size.d) lose('size_snapped', key, { itemId: found.itemId, from: size, to: snapped });
       return snapped;
@@ -133,7 +136,7 @@ export function convertV1ToV2(room, stateV1, catalog, { layoutRev = V1_LAYOUT_RE
   ];
 
   /** A system piece or fixture as a placement (without instanceId/attachedTo), or null. */
-  const systemPlacement = (key, p, kind) => {
+  const systemPlacement = (key, p, kind, removing = false) => {
     const curated = p.curated ? curatedRows.find((row) => row.slotId === key) : null;
     const itemKey = kind === 'fixture' ? p.t : key;
     const resolved = curated
@@ -152,11 +155,12 @@ export function convertV1ToV2(room, stateV1, catalog, { layoutRev = V1_LAYOUT_RE
         found = match;
       }
     }
-    const sizeMm = sizeFor(key, found, size);
+    const origin = curated || edited(key) ? 'user' : 'default';
+    const sizeMm = sizeFor(key, found, size, removing ? 'default' : origin);
     return {
       selection, position: { x: metres(p.x), z: metres(p.z) }, rotationY, ...(sizeMm && { sizeMm }),
       ...(curated && { quote: { unitPriceTwd: curated.unitPriceTwd, name: curated.name, variant: curated.variant } }),
-      origin: curated || edited(key) ? 'user' : 'default',
+      origin,
     };
   };
 
@@ -231,7 +235,7 @@ export function convertV1ToV2(room, stateV1, catalog, { layoutRev = V1_LAYOUT_RE
       if (!removed.has(key) && !(leader && removed.has(leader))) continue;
       drawn.add(key);
       take(key);
-      const out = systemPlacement(key, p, kind);
+      const out = systemPlacement(key, p, kind, true);
       if (!out) continue;
       const { selection, position, rotationY, sizeMm } = out;
       removedDefaults.push({ key, leader, placement: { instanceId: idOf(key), selection, position, rotationY, ...(sizeMm && { sizeMm }) } });
