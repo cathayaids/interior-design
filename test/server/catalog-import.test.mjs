@@ -125,6 +125,20 @@ describe('catalogue first import', () => {
     assert.ok(one("SELECT count(*) FROM item_tag WHERE item_id GLOB 'mock-*' AND tag IN ('自然', '小宅')") > 0);
   });
 
+  test('the five ADDABLE pieces fit every style (PO 2026-12-02) and a style filter finds them', () => {
+    const addable = ['addable:lamp', 'addable:plant', 'addable:sidetable', 'addable:bookshelf', 'addable:armchair'];
+    const styles = rows('SELECT id FROM style ORDER BY id').map((r) => r.id);
+    assert.equal(styles.length, 20);
+    for (const style of styles) {
+      const found = rows('SELECT item_id FROM item_style WHERE style_id = ? AND item_id GLOB ? ORDER BY item_id', style, 'addable:*').map((r) => r.item_id);
+      assert.deepEqual(found, [...addable].sort(), style);
+    }
+    for (const id of addable) assert.equal(JSON.parse(one('SELECT data_json FROM item WHERE id = ?', id)).allStyles, true, id);
+    // nothing else is marked universal; the library pieces keep their own styles
+    assert.equal(one("SELECT count(*) FROM item WHERE json_extract(data_json, '$.allStyles') = 1"), 5);
+    assert.deepEqual(result.notes.filter((n) => n.level === 'missing'), []);
+  });
+
   test('asset normalisation settings match the AD-063 measurement file, record by record', () => {
     const measured = JSON.parse(readFileSync(new URL('../../catalog/measured-assets.json', import.meta.url), 'utf8')).assets;
     assert.equal(measured.length, 90);
