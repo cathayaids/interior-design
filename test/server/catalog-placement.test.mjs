@@ -81,8 +81,9 @@ describe('placement engine on the furniture catalogue', () => {
     try {
       const drawer = place('drawer', 'lib:drawer', 0, 0);
       assert.equal(drawer.item.category, 'drawer-cabinet');
-      // lib:drawer is 68 cm deep, so its front is at z = 0.34; the bed starts 50 cm further.
-      const bed = place('bed', 'piece:bed', 0, 0.34 + 0.5 + 0.75, { idx: 3 });
+      // lib:drawer is 68 cm deep, so its front is at z = 0.34; the bed starts 50 cm further. The bed is in the catalogue
+      // frame (AD-069: 150 wide × 200 deep, headboard at −z), so its centre is 1.0 m past its back edge.
+      const bed = place('bed', 'piece:bed', 0, 0.34 + 0.5 + 1.0, { idx: 3 });
       const conflict = evaluate([drawer, bed]).findings.find((f) => f.ruleId === 'placement.access' && f.objects[0] === 'drawer');
       assert.deepEqual([conflict.severity, conflict.objects, conflict.direction, conflict.deficitCm], ['conflict', ['drawer', 'bed'], 'front', 26]);
       assert.equal(conflict.data, 'derived');    // the frozen category default is a derived value (AD-054 §6-5)
