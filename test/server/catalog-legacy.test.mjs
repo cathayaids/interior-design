@@ -310,3 +310,22 @@ test('render records follow catalogue transforms, product asset links and the ba
   assert.equal(Object.keys(trials).length, 24);
   assert.equal(trials['mock-chair-01'].file, 'mock-chair-01.glb');
 });
+
+test('a product is a furniture item with an offer: a new item without one is not a trial product', () => {
+  const path = join(dir, 'products.sqlite');
+  seedCatalog({ db: path });
+  const w = new DatabaseSync(path);
+  try {
+    const atlas = JSON.parse(libraryJson(w));
+    const before = renderAssetRecords(w, atlas);
+    w.prepare(`INSERT INTO item (id, kind, name, category_id, wall, wall_source, rooms_source, asset_id, price_json, introduced_in, data_json)
+      VALUES ('oak-stool', 'furniture', '橡木凳', 'chair', 'none', 'stated', 'stated', 'asset:mock-chair-01', ?, 1, '{}')`)
+      .run(JSON.stringify({ currency: 'TWD', illustrative: true, kind: 'list', amount: 1 }));
+    const added = renderAssetRecords(w, atlas);
+    assert.ok(!('oak-stool' in added.trials), 'no offer, so not a product');
+    assert.deepEqual(added, before, 'nothing else moves');
+    w.prepare(`INSERT INTO variant SELECT 'oak-stool', idx, name, w_mm, d_mm, h_mm, size_source, asset_id, price_json, status, clearance_json, clearance_source, specs_json, needs_json, knockdown, footprint_json FROM variant WHERE item_id = 'mock-chair-01' AND idx = 0`).run();
+    w.prepare(`INSERT INTO offer (item_id, variant_idx, supplier_id, sku, price_twd, illustrative, updated_utc) VALUES ('oak-stool', 0, 'mock', 'oak-stool', 1, 1, 'now')`).run();
+    assert.equal(renderAssetRecords(w, atlas).trials['oak-stool'].file, 'mock-chair-01.glb', 'with an offer it is placed by its product id');
+  } finally { w.close(); }
+});
