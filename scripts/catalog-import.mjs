@@ -21,6 +21,9 @@ const MIGRATIONS = join(REPO, 'catalog/migrations');
 const MOCK_CATEGORY = { sofa: 'sofa', coffee_table: 'table', armchair: 'chair' };
 const MOCK_WALL = { sofa: 'prefer', coffee_table: 'none', armchair: 'none' };
 const STYLE_ALIASES = { muji: 'style:JP' };   // user decision 2026-12-02
+// PO decision 2026-12-02 (AD-062-judgment-proposals.md part 3): the trial products' style words map to styles by name;
+// every other word (colours, materials, 自然, 小宅) stays a tag.
+const MOCK_STYLE_WORDS = { 日式: '無印日式', 北歐: '日光北歐', 復古: '暖調復古', 現代: '現代簡約', 極簡: '現代簡約' };
 
 export function isMasterPath(path) {
   const real = existsSync(path) ? realpathSync(path) : resolve(path);
@@ -167,6 +170,7 @@ export async function importCatalog({ db: dbPath, modelsDir = null, allowMaster 
     const CATEGORY_NAMES = { sofa: '沙發', table: '桌几', chair: '椅子', cabinet: '櫃子', plant: '植栽', decor: '擺飾', lamp: '燈具' };
     for (const c of [...categories].sort()) run('INSERT INTO category VALUES (?, ?, NULL)', c, CATEGORY_NAMES[c] ?? legacy.items[`piece:${c}`]?.name ?? c);
     for (const s of Object.values(legacy.styles)) run('INSERT INTO style VALUES (?, ?, ?, ?)', s.id, s.name, s.legacyName, j(s.data));
+    const styleByName = new Map(Object.values(legacy.styles).map((s) => [s.legacyName, s.id]));
     for (const l of Object.values(legacy.looks)) run('INSERT INTO look VALUES (?, ?, ?, ?)', l.id, l.style, l.name, j(l.data));
     for (const [key, value] of Object.entries(legacy.settings)) run('INSERT INTO catalog_setting VALUES (?, ?)', key, j(value));
 
@@ -200,10 +204,13 @@ export async function importCatalog({ db: dbPath, modelsDir = null, allowMaster 
     // trial products: one item, variant 0 at the stated size, the price as an illustrative offer
     run("INSERT INTO supplier VALUES ('mock', '試用商品（示意）', NULL)");
     for (const p of mocks) {
-      const tags = JSON.parse(p.style_tags);
+      const words = JSON.parse(p.style_tags);
+      const styles = words.filter((w) => MOCK_STYLE_WORDS[w]).map((w) => styleByName.get(MOCK_STYLE_WORDS[w]));
+      if (styles.some((s) => !s)) throw new Error(`${p.id}: a style word maps to no style`);
+      const tags = words.filter((w) => !MOCK_STYLE_WORDS[w]);
       addItem({ id: p.id, kind: 'furniture', name: p.name, category: MOCK_CATEGORY[p.category],
         status: p.available === 1 ? 'active' : 'discontinued',   // user decision: available = 0 means 已下架
-        wall: MOCK_WALL[p.category], wallSource: 'derived', roomsSource: 'derived', rooms: ['客廳'], styles: [], tags,
+        wall: MOCK_WALL[p.category], wallSource: 'derived', roomsSource: 'derived', rooms: ['客廳'], styles, tags,
         sizeMode: 'fixed', resize: null, asset: `asset:${p.id}`, price: { currency: 'TWD', illustrative: true, kind: 'list', amount: p.price_twd },
         variants: [{ index: 0, name: p.variant, size: { w: p.width_mm, d: p.depth_mm, h: p.height_mm }, sizeSource: 'stated' }],
         data: { source: 'catalog/snapshots/asset-catalog-20261126.sqlite mock_quote_product', legacyCategory: p.category } });
@@ -214,7 +221,7 @@ export async function importCatalog({ db: dbPath, modelsDir = null, allowMaster 
     note('decided', 'mock-* status', `available = 0 → discontinued：${discontinued.length ? discontinued.join('、') : '快照裡 24 件都是 available = 1，沒有要下架的'}`);
     note('derived', 'mock-*', '試用商品可放的房間（客廳）和靠牆方式由分類推算');
     const mockTags = [...new Set(mocks.flatMap((p) => JSON.parse(p.style_tags)))].sort();
-    note('manual', 'mock-* tags', `style_tags 原樣存成標籤，色調和風格混在一起，要人工拆成標籤和風格：${mockTags.join('、')}`);
+    note('decided', 'mock-* tags', `原本的 ${mockTags.length} 個詞拆開（PO 2026-12-02）：風格詞 ${Object.entries(MOCK_STYLE_WORDS).map(([w, n]) => `${w}→${n}`).join('、')}；其餘存成標籤`);
 
     /* aliases (legacy ids, categories, the curated-set style code) */
     const insertAlias = db.prepare('INSERT INTO alias VALUES (?, ?, ?, ?)');
