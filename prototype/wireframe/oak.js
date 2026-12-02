@@ -59,6 +59,14 @@ const loadStudioScript = name => new Promise((resolve, reject) => {
   script.onerror = reject;
   document.head.append(script);
 });
+// The end-to-end hook exists before the catalogue loads, so a test can await it right after the page loads. Until the
+// store is set up below, each call waits for the real hook and then forwards to it.
+let storeHookReady;
+if (!shareLink) {
+  const ready = new Promise(resolve => { storeHookReady = resolve; });
+  const later = name => async (...args) => (await ready)[name](...args);
+  window.draftStore = {idle:later('idle'), all:later('all'), read:later('read'), pending:later('pending'), unclaimed:later('unclaimed')};
+}
 const editorCatalogue = shareLink ? null : await loadEditorCatalogue({origin:catalogueOrigin,
   cache:catalogCache(catalogueBackend, catalogueOrigin || location.origin), adapt:adaptCatalogDocument});
 if (!shareLink) {
@@ -10956,6 +10964,7 @@ if (shareLink) {
   window.draftStore = {idle:async () => { let seen; do { seen = background; await draftStore.idle(); await background; } while (seen !== background); },
     all:() => draftStore.readAll(), read:id => draftStore.read(id), pending:() => draftStore.pending(), tab:TAB_ID,
     unclaimed:() => unclaimedHomes()};
+  storeHookReady(window.draftStore);
   const fromOthers = () => inBackground(async () => { await draftStore.replay(); await refreshFromStore(true); });
   channel?.addEventListener('message', ({data}) => {
     if (data?.from === TAB_ID) return;
