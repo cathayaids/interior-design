@@ -1889,7 +1889,19 @@ components:
         sizeMm:
           oneOf:
             - { $ref: '#/components/schemas/SizeMm' }
-            - { type: 'null', description: 'Only for sizeMode room: the layout computes the size from the room' }
+            - { type: 'null', description: 'Only for sizeMode room (the layout computes the size from the room) and range (the size is chosen within the range)' }
+        footprintMm:
+          type: object
+          additionalProperties: false
+          minProperties: 1
+          description: >-
+            Only when sizeMm is null (sizeMode room or range): the footprint this variant stands for, in the catalogue
+            frame (front faces +z, w is the front width), without a height. A side that is absent stays as the layout
+            computes it, for example a desk variant that only sets its depth. Within the item's resize range for range
+            items. Once given it never changes.
+          properties:
+            w: { type: integer, minimum: 1 }
+            d: { type: integer, minimum: 1 }
         status: { $ref: '#/components/schemas/CatalogStatus' }
         assetId: { $ref: '#/components/schemas/CatalogRef' }
         materialSlots:
