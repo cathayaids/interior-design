@@ -1,7 +1,8 @@
 name: site
 
 # CI/CD for the 快速找風格 prototype.
-#   test       every pull request and every push to main: unit tests, build, end-to-end (desktop + phone)
+#   drafts     unit tests, build and Postgres tests
+#   ready      the same checks plus all six browser shards
 #   automerge  pull requests from claude/* branches of this repository merge themselves once `test` and `server`
 #              pass AND a person with write access has approved the exact commit that was tested (AD-008). Approving
 #              starts the workflow again (pull_request_review), so no re-run is needed. A new push needs a new approval;
@@ -9,6 +10,7 @@ name: site
 #   deploy     Vercel's Git integration builds main (production) and every pull request (preview); see vercel.json
 on:
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
     paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "catalog/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
   push:
     branches: [main]
@@ -17,15 +19,33 @@ on:
     types: [submitted]
   workflow_dispatch:
 
+concurrency:
+  # An eligible review queues behind the PR event run. Other reviews and
+  # manual retries of old event snapshots leave that run alone.
+  group: >-
+    ${{ github.workflow }}-${{
+      github.run_attempt == '1' &&
+      (github.event_name == 'pull_request' ||
+       (github.event_name == 'pull_request_review' &&
+        github.event.review.state == 'approved' &&
+        !github.event.pull_request.draft &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        startsWith(github.event.pull_request.head.ref, 'claude/'))) &&
+      format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.run_attempt == '1' && github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
   browser:
-    # A review only matters for an approved claude/* pull request (automerge below); skip the tests for other reviews.
+    # A review only matters for an approved, ready claude/* pull request in this repository.
     if: >-
-      github.event_name != 'pull_request_review' ||
-      (github.event.review.state == 'approved' && startsWith(github.event.pull_request.head.ref, 'claude/'))
+      !github.event.pull_request.draft &&
+      (github.event_name != 'pull_request_review' ||
+       (github.event.review.state == 'approved' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        startsWith(github.event.pull_request.head.ref, 'claude/')))
     strategy:
       fail-fast: false
       matrix:
@@ -58,20 +78,54 @@ jobs:
             node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/ "${{ matrix.suite }}"
           fi
 
-  # Keep the existing test check name for branch protection and automerge.
+  # Keep the existing test check name. Drafts run the fast checks here.
+  # Every other eligible event requires all six browser shards before passing.
   test:
     needs: browser
-    if: always() && needs.browser.result != 'skipped'
+    if: >-
+      ${{ !cancelled() &&
+        (github.event_name != 'pull_request_review' ||
+        (!github.event.pull_request.draft &&
+         github.event.review.state == 'approved' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         startsWith(github.event.pull_request.head.ref, 'claude/'))) }}
     runs-on: ubuntu-latest
+    env:
+      DRAFT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
     steps:
-      - name: Require every browser job to pass
-        run: test "${{ needs.browser.result }}" = success
+      - name: Require every browser job when eligible
+        env:
+          BROWSER_RESULT: ${{ needs.browser.result }}
+        run: |
+          if [[ "$DRAFT_PR" == true ]]; then
+            test "$BROWSER_RESULT" = skipped
+          else
+            test "$BROWSER_RESULT" = success
+          fi
+      - uses: actions/checkout@v4
+        if: env.DRAFT_PR == 'true'
+      - uses: actions/setup-node@v4
+        if: env.DRAFT_PR == 'true'
+        with:
+          node-version: 22
+      - run: npm ci
+        if: env.DRAFT_PR == 'true'
+      - name: Unit tests
+        if: env.DRAFT_PR == 'true'
+        working-directory: prototype/fast-route
+        run: npm test
+      - name: Build site
+        if: env.DRAFT_PR == 'true'
+        run: sh scripts/build-site.sh
 
   server:
     # Backend integration tests against a throwaway Postgres 17 (same image as docker-compose.yml).
     if: >-
       github.event_name != 'pull_request_review' ||
-      (github.event.review.state == 'approved' && startsWith(github.event.pull_request.head.ref, 'claude/'))
+      (!github.event.pull_request.draft &&
+       github.event.review.state == 'approved' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.event.pull_request.head.ref, 'claude/'))
     runs-on: ubuntu-latest
     services:
       db:
@@ -101,6 +155,7 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' ||
        (github.event_name == 'pull_request_review' && github.event.review.state == 'approved')) &&
+      !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'claude/') &&
       !contains(github.event.pull_request.labels.*.name, 'hold')
@@ -137,16 +192,15 @@ jobs:
             esac
           done
           echo "Tests passed; waiting for a person with write access to approve ${SHA:0:7}. Approving merges it." | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Mark ready and merge the commit that was tested
+      - name: Merge the ready commit that was tested
         if: steps.approval.outputs.approved == 'true'
         run: |
-          # The job condition above only sees the labels the pull request had when this run started.
-          # Read them again here, so a "hold" label added right after opening still stops the merge.
-          if gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name' | grep -qx hold; then
-            echo "This pull request has the hold label: tests passed, not merging."
+          # The event snapshot cannot see a newly added hold or a conversion to draft.
+          block_merge="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels,isDraft --jq '.isDraft or any(.labels[]; .name == "hold")')"
+          if [[ "$block_merge" != false ]]; then
+            echo "The pull request is on hold or is a draft."
             exit 0
           fi
-          gh pr ready "$PR" --repo "$GITHUB_REPOSITORY"
           gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$SHA"
       # A merge made with the workflow token does not start other workflows, so publish the deck by hand if it changed.
       - name: Publish the deck if this pull request changed it
