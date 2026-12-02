@@ -15,20 +15,23 @@
 //               size_changed      a fixed-size item whose v1 size differs from the catalogue's: the catalogue wins
 //               size_snapped      a range item (the rug) outside its range, or one the homeowner edited off the
 //                                 catalogue's step: the nearest allowed size below
-//               not_drawn         a piece in v1's data that v1 did not draw (it did not fit the room's shell, or an
-//                                 edited piece the layout no longer had room for): not placed
+//               not_drawn         a piece v1 did not draw: one this kind of room has but this room is too small for
+//                                 (reason room_size), one the room's shell does not fit (reason shell), or a v1
+//                                 edit for a piece the layout no longer had room for: not placed
 //               edit_dropped      a v1 edit that belongs to no piece (a material or move for something not in the room)
 //   keyMap    { v1 key → instanceId } for placements and removed defaults; re-keys room_sketches (own:<id>) and
 //             anything else that named v1 keys
 //   sketches  { instanceId → data URL } for own pieces that carried their sketch inline
 import { normAngle, quarter, roomLayout } from './layout.js';
 import { placementFromLayout } from './catalog-frame.js';
-import { normalizeRoomState } from './edit-commands.js';
+import { emptyRoomState, normalizeRoomState } from './edit-commands.js';
 import { STATE_V2, normalizeRoomStateV2 } from './room-state-v2.js';
 
 /** The layout version a v1 room's placements come from (D12): today's roomLayout(). */
 export const V1_LAYOUT_REV = 'layout-v1';
 
+/** A room big enough for every piece of its kind (layout.js stops adding pieces well below 12 m). */
+const ROOMY = 12;
 const KEYED = ['sofa', 'table', 'chair', 'rug', 'sideboard', 'lamp', 'sidetable', 'plant', 'pendant', 'bed', 'nightA', 'nightB'];
 const SURFACE = /^(wall|floor|ceiling|cabinet|curtain)(:[a-z0-9_-]{1,16})?$/;
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -98,9 +101,11 @@ export function convertV1ToV2(room, stateV1, catalog, { layoutRev = V1_LAYOUT_RE
       if (snapped.w !== size.w || snapped.d !== size.d) lose('size_snapped', key, { itemId: found.itemId, from: size, to: snapped });
       return snapped;
     }
+    // Heights count where v1 had its own (a catalogue product's dimensionsMm): a taller or lower piece is a change too.
     const cat = found.sizeMm ?? found.footprintMm;
-    if (cat && ['w', 'd'].some((s) => cat[s] !== undefined && Math.abs(cat[s] - size[s]) > 1)) {
-      lose('size_changed', key, { itemId: found.itemId, from: size, to: { w: cat.w, d: cat.d } });
+    const sides = ['w', 'd', ...(size.h !== undefined ? ['h'] : [])];
+    if (cat && sides.some((s) => cat[s] !== undefined && Math.abs(cat[s] - size[s]) > 1)) {
+      lose('size_changed', key, { itemId: found.itemId, from: size, to: Object.fromEntries(sides.filter((s) => cat[s] !== undefined).map((s) => [s, cat[s]])) });
     }
     return undefined;
   };
@@ -156,7 +161,8 @@ export function convertV1ToV2(room, stateV1, catalog, { layoutRev = V1_LAYOUT_RE
       }
     }
     const origin = curated || edited(key) ? 'user' : 'default';
-    const sizeMm = sizeFor(key, found, size, removing ? 'default' : origin);
+    const v1Size = curated && size ? { ...size, h: curated.dimensionsMm.height } : size;
+    const sizeMm = sizeFor(key, found, v1Size, removing ? 'default' : origin);
     return {
       selection, position: { x: metres(p.x), z: metres(p.z) }, rotationY, ...(sizeMm && { sizeMm }),
       ...(curated && { quote: { unitPriceTwd: curated.unitPriceTwd, name: curated.name, variant: curated.variant } }),
@@ -251,6 +257,18 @@ export function convertV1ToV2(room, stateV1, catalog, { layoutRev = V1_LAYOUT_RE
   if (bare.roomRef) {
     const open = roomLayout({ ...bare, roomRef: undefined, edits: st }).layout;
     for (const [key] of piecesOf(open)) if (!drawn.has(key)) { lose('not_drawn', key, { reason: 'shell' }); take(key); drawn.add(key); }
+  }
+
+  // A piece this kind of room has (what it draws when nothing is short of space) that v1 left out because this room
+  // is too small for it: not placed now either, and reported. The room kind, window and options stay; only the size
+  // and the shell go.
+  const roomy = roomLayout({ ...bare, roomRef: undefined, w: ROOMY, d: ROOMY, edits: emptyRoomState() }).layout;
+  const drawnTypes = new Set(piecesOf(now).map(([key, p, kind]) => (kind === 'fixture' ? p.t : key)));
+  for (const [key, p, kind] of piecesOf(roomy)) {
+    const type = kind === 'fixture' ? p.t : key;
+    if (drawnTypes.has(type) || drawn.has(type) || drawn.has(key) || st.removed.includes(type)) continue;
+    drawnTypes.add(type);
+    lose('not_drawn', type, { reason: 'room_size' });
   }
 
   // 4. Room surfaces: walls, floor, ceiling, cabinet and curtain finishes.
