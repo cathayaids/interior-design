@@ -6586,6 +6586,7 @@ function carryRoomAlbums(previous, current) {
   if (!albums) return;
   const sameDraft = previous.id === current.id && previous.gen === current.gen;
   const roomIds = new Set(current.draft.spaces?.map(space => space.id));
+  const shownRoom = previous.draft.spaces?.[previous.draft.activeSpace];
   const kept = new Map();
   for (const [roomId, album] of albums) {
     if (sameDraft && roomIds.has(roomId)) {
@@ -6593,7 +6594,7 @@ function carryRoomAlbums(previous, current) {
       continue;
     }
     for (const item of album.items) URL.revokeObjectURL(item.url);
-    if (album.items.length && previous.id === projectId && location.hash.startsWith('#photo-album')) {
+    if (album.items.length && roomId === shownRoom?.id && previous.id === projectId && location.hash.startsWith('#photo-album')) {
       splitNote = '原本選照片的空間已在另一個分頁變更，請確認空間後重新選照片。';
     }
   }
@@ -7554,7 +7555,7 @@ function resultQuote(space, size, look, onQuoteChange, assessment) {
   ];
   const sections = categories.map(() => el('details', {open:''}));
   const total = el('output', {'aria-label':'報價合計'});
-  const range = el('p', {role:'status'});
+  const range = el('p', {role:'status', class:assessment ? 'result-report-range' : null});
   const breakdown = el('div', {class:'result-quote-totals'});
   const included = rows => selectedQuoteItems(space, rows);
   const amountOf = ([low, high]) => Math.round((low + high) * 5000);
@@ -7633,7 +7634,7 @@ function resultQuote(space, size, look, onQuoteChange, assessment) {
   if (assessment) close.setAttribute('autofocus', '');
   const quote = items.length ? [el('p', {}, description),
     el('div', {class:'result-sheet-actions',role:'group','aria-label':'屋況'}, choices),
-    el('div', {class:'result-quote-total'}, el('span', {}, '初步報價・示範資料'), total, range, breakdown),
+    el('div', {class:'result-quote-total'}, el('span', {}, '初步報價・示範資料'), total, !assessment && range, breakdown),
     el('p', {}, '勾掉不要的項目，合計會馬上更新'), ...sections,
     el('div', {class:'result-sheet-actions'}, button('下載報價單', download, null, 'button primary'),
       !assessment && el('span', {}, '換材質看價差、整戶一起算・訂閱'))]
@@ -7647,6 +7648,7 @@ function resultQuote(space, size, look, onQuoteChange, assessment) {
           quoteHeading.scrollIntoView({block:'start'});
           quoteHeading.focus({preventScroll:true});
         }}, '看報價明細'), close),
+      items.length > 0 && range,
       el('section', {'aria-labelledby':'result-report-assessment'},
         el('h3', {id:'result-report-assessment'}, '空間評估重點'), assessment),
       el('section', {'aria-labelledby':'result-report-quote'},

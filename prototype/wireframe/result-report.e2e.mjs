@@ -70,6 +70,9 @@ for (const engine of [chromium, webkit]) {
         assert.equal(await report.evaluate(node => node.scrollWidth <= node.clientWidth + 1),true);
         if (viewport.width < 768) assert.ok(panelRect.width >= viewport.width - 30, 'phone-width sheet: ' + panelRect.width);
         else assert.ok(panelRect.width <= 680, 'desktop-width corner panel');
+        const range = report.locator('.result-report-range');
+        assert.match(await range.innerText(), /萬.*實際以現場丈量為準/);
+        assert.ok((await range.boundingBox()).y < (await report.locator('.assessment-note').boundingBox()).y);
         assert.match(await report.locator('.assessment-note').innerText(), /書房/);
         assert.deepEqual(await report.locator('.assessment-row').evaluateAll(rows => rows.map(row => row.dataset.state)), ['待補資料','待覆核','待補資料']);
         const quoteHeading = report.getByRole('heading', {name:'報價明細',exact:true});
@@ -81,8 +84,10 @@ for (const engine of [chromium, webkit]) {
         const floor = report.getByRole('checkbox', {name:'地坪',exact:true});
         const total = report.getByLabel('報價合計');
         const before = await total.textContent();
+        const beforeRange = await range.textContent();
         await floor.uncheck();
         assert.notEqual(await total.textContent(), before, 'item selection updates the estimate');
+        assert.notEqual(await range.textContent(), beforeRange, 'the summary range follows the itemised estimate');
         await report.evaluate(panel => { panel.scrollTop = 0; });
         await screenshot('report');
         await page.keyboard.press('Escape');

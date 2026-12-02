@@ -4021,13 +4021,14 @@ dialog.photo-render .button {width:100%}
 .result-report-header>h2 {font-size:20px}
 .result-report-header>.button {flex:none}
 .result-report-header>.text-link {display:inline-flex;align-items:center;min-height:44px;margin-inline-start:auto}
+.result-report-range {margin:0 var(--report-gutter);font-size:16px;font-weight:600}
 .result-report-sheet>section {display:grid;gap:10px;min-width:0;margin-inline:var(--report-gutter)}
 .result-report-sheet>section:last-child {margin-block-end:var(--report-gutter)}
 .result-report-sheet>section>h3 {margin:0;font-size:16px;font-weight:600}
 .result-report-sheet .assessment-body {padding:0}
 .result-report-sheet :is(th,td) {overflow-wrap:anywhere}
 @media(max-width:767px) {
-  .focused-result .result-report-sheet {--report-edge:12px;--report-gutter:12px;width:calc(100% - 2 * var(--report-edge))}
+  .focused-result .result-report-sheet {--report-edge:12px;--report-gutter:12px;width:calc(100% - 2 * var(--report-edge));max-height:68dvh}
   .result-report-header {gap:8px}
 }
 @media(max-width:720px) {
