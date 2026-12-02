@@ -252,8 +252,8 @@ export function backupCatalogue(db, { dir, revision, date = new Date() }) {
   const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
   const base = `catalog-${stamp}-publish-r${revision}`;
   const tmp = join(dir, `.${base}.${process.pid}.${randomUUID()}.tmp`);
-  db.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);   // a consistent snapshot, recent writes in -wal included
   try {
+    db.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);   // a consistent snapshot, recent writes in -wal included
     const copy = new DatabaseSync(tmp, { readOnly: true });
     let ok;
     try { ok = Object.values(copy.prepare('PRAGMA integrity_check').get())[0]; } finally { copy.close(); }
