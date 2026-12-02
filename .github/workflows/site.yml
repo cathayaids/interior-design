@@ -20,10 +20,11 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # An eligible review queues behind the PR event run. Other reviews use a
-  # separate group and leave that run alone.
+  # An eligible review queues behind the PR event run. Other reviews and
+  # manual retries of old event snapshots leave that run alone.
   group: >-
     ${{ github.workflow }}-${{
+      github.run_attempt == '1' &&
       (github.event_name == 'pull_request' ||
        (github.event_name == 'pull_request_review' &&
         github.event.review.state == 'approved' &&
@@ -31,7 +32,7 @@ concurrency:
         github.event.pull_request.head.repo.full_name == github.repository &&
         startsWith(github.event.pull_request.head.ref, 'claude/'))) &&
       format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.run_attempt == '1' && github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

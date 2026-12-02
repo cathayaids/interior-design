@@ -37,7 +37,8 @@ test('AD-008: automerge waits for both test jobs and a person\'s approval of the
 
 test('draft PRs skip only browser shards and ready PRs still require the full matrix', () => {
   assert.match(workflow, /pull_request:\n\s+types: \[opened, reopened, synchronize, ready_for_review, converted_to_draft\]/);
-  assert.match(workflow, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
+  assert.match(workflow, /github\.run_attempt == '1' &&\s+\(github\.event_name == 'pull_request'/);
+  assert.match(workflow, /cancel-in-progress: \$\{\{ github\.run_attempt == '1' && github\.event_name == 'pull_request' \}\}/);
   const browser = job('browser');
   assert.match(browser, /!github\.event\.pull_request\.draft/);
   assert.match(browser, /suite: \[fast-route, desktop-journey, phone-journey, desktop-scenarios, phone-scenarios, overflow\]/);
