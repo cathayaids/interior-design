@@ -8,6 +8,7 @@ await build({
   entryPoints: ['prototype/fast-route/lib/room3d.js'],
   outfile: 'dist/lib/room3d-retry.js',
   bundle: true,
+  external: ['./asset-records.generated.js'],
   minify: true,
   target: 'es2022',
   format: 'esm',

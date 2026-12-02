@@ -2,6 +2,7 @@
  * Furniture uses free-licence models (see models/CREDITS.md); floor, walls, rug and curtains are generated so they
  * can follow the shared element schema. Every object is named after its schema key (floor, wall, sofa, rug, curtain,
  * lamp, table, plant, wall_tv), the same names a voice tool call would target in the real product. */
+import { models as records } from './asset-records.generated.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -284,16 +285,15 @@ export async function createRoom({ onProgress, models = './models/', textures = 
   ['rough_linen', 'velour_velvet', 'wool_boucle'].forEach(id => { tex(id, 'nor', 6); tex(id, 'rough', 6); });
 
   // ---------- furniture: one model per slot, fitted to the room by its real size ----------
-  const MODELS = (window.HB_CATALOG && window.HB_CATALOG.MODELS) || {};
   const manager = new THREE.LoadingManager();
   manager.onProgress = (_, loaded, total) => onProgress && onProgress(loaded / total);
   // Several Poly Haven models ship meshopt-compressed (EXT_meshopt_compression).
   const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder), raw = {};
-  const load = file => raw[file] || (raw[file] = file.startsWith('proc:') ? Promise.resolve(procSofa(file.slice(5))) : loader.loadAsync(models + file).then(g => { g.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); return g.scene; }));
+  const load = ({file, url}) => raw[url ?? file] || (raw[url ?? file] = file.startsWith('proc:') ? Promise.resolve(procSofa(file.slice(5))) : loader.loadAsync(url ?? models + file).then(g => { g.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); return g.scene; }));
   const slots = { sofa: null, table: null, lamp: null, plant: null, chair: null, side: null, screen: null, accent: null }, slotKey = {}, fitted = {}, fitWaiters = {};
   const bx = new THREE.Box3(), sz = new THREE.Vector3(), ctr = new THREE.Vector3();
   function fit(key, model) {
-    const cfg = MODELS[key], g = new THREE.Group(); g.add(model);
+    const cfg = records[key], g = new THREE.Group(); g.add(model);
     if (cfg.rotY) model.rotation.y = THREE.MathUtils.degToRad(cfg.rotY);
     if (cfg.scale) model.scale.multiplyScalar(cfg.scale);
     const measure = () => { g.updateMatrixWorld(true); bx.setFromObject(model); bx.getSize(sz); bx.getCenter(ctr); };
@@ -319,7 +319,7 @@ export async function createRoom({ onProgress, models = './models/', textures = 
     if (slot === 'side') { g.rotation.y = Math.PI / 2; g.position.set(-W + s.z / 2 + .04, 0, .75); }
     if (slot === 'screen') { g.position.set(-W + .55, 0, -D + .45); g.rotation.y = .9; }
     if (slot === 'plant' || slot === 'accent') {
-      const cfg = MODELS[slotKey[slot]];
+      const cfg = records[slotKey[slot]];
       if (cfg && cfg.at === 'table') g.position.set(slot === 'plant' ? -.12 : -.68, slots.table ? slots.table.userData.size.y : .4, slot === 'plant' ? -.18 : -.32);
       else g.position.set(1.05, 0, -D + .45);
     }
@@ -344,12 +344,12 @@ export async function createRoom({ onProgress, models = './models/', textures = 
     };
     const jobs = Object.entries(keys).filter(([slot, k]) => k !== undefined && slotKey[slot] !== k).map(([slot, k]) => {
       slotKey[slot] = k;
-      if (!k || !MODELS[k]) { if (slots[slot]) slots[slot].visible = false; slots[slot] = null; return null; }
+      if (!k || !records[k]) { if (slots[slot]) slots[slot].visible = false; slots[slot] = null; return null; }
       // An already-fitted model swaps in synchronously, so a snapshot taken right after paint() sees it.
       if (fitted[k]) { show(slot, fitted[k]); return null; }
       // A snapshot must not photograph the previous design's furniture while the new model streams in.
       if (strict && slots[slot]) { slots[slot].visible = false; slots[slot] = null; }
-      return load(MODELS[k].file).then(m => {
+      return load(records[k]).then(m => {
         if (!fitted[k]) { fitted[k] = named(slot, fit(k, m)); (fitWaiters[k] || []).forEach(f => f()); delete fitWaiters[k]; }
         if (slotKey[slot] === k) show(slot, fitted[k]);
       });
@@ -650,10 +650,11 @@ export async function createRoom({ onProgress, models = './models/', textures = 
     get quality() { return ['高', '中', '低'][tier]; },
     get frameMs() { return frameMs; }, get live() { return running; },
     // For callers that photograph options whose model may still be loading.
+    hasModel: k => Object.hasOwn(records, k),
     modelReady: k => !!fitted[k],
     get texturesLoading() { return texPending > 0; },
     texturesReady: () => texPending ? new Promise(r => texWaiters.push(r)) : Promise.resolve(),
-    whenModel: k => !MODELS[k] || fitted[k] ? Promise.resolve() : load(MODELS[k].file).then(() => fitted[k] ? undefined : new Promise(res => { (fitWaiters[k] = fitWaiters[k] || []).push(res); })),
+    whenModel: k => !records[k] || fitted[k] ? Promise.resolve() : load(records[k]).then(() => fitted[k] ? undefined : new Promise(res => { (fitWaiters[k] = fitWaiters[k] || []).push(res); })),
     keyScope(el) { keyScope = el; }, setView, turn, pick, toggleGyro, enterVR, vrSupported, start, stop,
     views: Object.entries(VIEWS).map(([k, v]) => [k, v.label]),
     // Dragging grabs the scene: drag right and the view swings left, like a photo sphere.
