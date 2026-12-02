@@ -107,8 +107,15 @@ describe('createCatalogResolver', () => {
     const chair = catalog.item({ itemId: 'piece:chair', finishOptionId: 'brick' });
     assert.equal(chair.finish.id, 'piece/chair/brick');
     assert.ok(chair.finishes.includes('piece/chair/brick'));
-    assert.equal(catalog.item({ itemId: 'piece:chair', finishOptionId: 'floor/淺橡木' }), null);   // a finish, but not this item's
-    assert.equal(catalog.item({ itemId: 'piece:chair', finishOptionId: 'nope' }), null);
+    assert.deepEqual([...chair.unresolved], []);
+    // A finish the catalogue does not know (an offline cache older than the finish), or one that is not this item's:
+    // the piece still resolves and draws, without that finish, and says so (plan §8.3).
+    for (const finishOptionId of ['floor/淺橡木', 'nope', 'piece/chair/new-in-r9']) {
+      const r = catalog.item({ itemId: 'piece:chair', finishOptionId });
+      assert.equal(r.itemId, 'piece:chair', finishOptionId);
+      assert.equal(r.finish, null);
+      assert.deepEqual([...r.unresolved], ['finish']);
+    }
     assert.deepEqual({ ...catalog.item({ itemId: 'piece:sofa', finishOptionId: 'color/#C9D3C3' }).finish }, { id: 'color/#C9D3C3', color: '#c9d3c3' });
     assert.deepEqual({ ...catalog.finish('materials.wall:west', 'color/#c9d3c3') }, { id: 'color/#c9d3c3', color: '#c9d3c3' });
   });
@@ -128,6 +135,10 @@ describe('createCatalogResolver', () => {
     const before_ = JSON.stringify(doc);
     catalog.item({ itemId: 'piece:chair', finishOptionId: 'brick' });
     catalog.item({ itemId: 'piece:rug' }).resize.w.minMm = 1;   // a copy, not the document's
+    const finish = catalog.item({ itemId: 'piece:chair', finishOptionId: 'brick' }).finish;
+    assert.ok(Object.isFrozen(finish));
+    assert.throws(() => { 'use strict'; finish.name = 'x'; }, TypeError);
+    assert.ok(Object.isFrozen(catalog.finish('materials.chair', 'brick')));
     assert.equal(JSON.stringify(doc), before_);
   });
 
