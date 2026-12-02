@@ -8,6 +8,7 @@
 |---|---|---|
 | **伺服器**（`api/`、`server/`、`scripts/`） | 用 [server/catalog-db.js](../../server/catalog-db.js) 的 `openCatalog()` 開唯讀連線，直接查表 | 同左 |
 | **瀏覽器**（`prototype/fast-route/`） | 讀 `window.HB_CATALOG`，由 `catalog.js` 載入；瀏覽器不讀 SQLite | 改用 `GET /api/catalog`，規格是 [editor-openapi-v2.yaml](editor-openapi-v2.yaml) 裡的 `x-status: planned`，AD-073 起陸續實作 |
+| **查品項、款式、材質、舊 id**（兩邊都能用） | [prototype/fast-route/lib/catalog-resolver.js](../../prototype/fast-route/lib/catalog-resolver.js) 的 `createCatalogResolver(doc)`（AD-082）：輸入一份 `CatalogDocument`，提供 `resolveId(scope, id)`、`item({ itemId, variantIndex, finishOptionId, variantRef })`、`finish(scope, id)`。找不到一律回 `null`，不丟例外；下架的照常解析。尺寸是型錄座標的整數毫米 | 瀏覽器由 AD-075 載入文件後建立；伺服器用 `catalogDocument(db)` |
 | **擺位檢查** | `server/catalog-placement.js` 的 `placementRecords(db, itemId, idx)`，取得擺位引擎要的品項和款式資料 | 同左 |
 
 - 規格裡標 `planned` 的端點還不存在，標 `deferred` 的要等加上 PostgreSQL 才做。不要先寫程式去呼叫它們。
