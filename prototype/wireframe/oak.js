@@ -614,6 +614,7 @@ async function refreshFromStore(redraw = false) {
       // The design comes from the other tab; the room, page and selection stay this tab's own.
       const taken = projectFromRecord(record, {page:mine.page, view:draftParts(mine).view});
       taken.savedView = mine.savedView;   // what this tab last wrote to its session, not what it shows now
+      carryRoomAlbums(mine, taken);
       projects.set(record.id, taken);
       changed = true;
     } catch (error) {
@@ -6580,6 +6581,25 @@ const roomAlbums = new WeakMap();
 function hasPendingAlbum(state) {
   return [...(roomAlbums.get(state)?.values() ?? [])].some(album => Boolean(album.job));
 }
+function carryRoomAlbums(previous, current) {
+  const albums = roomAlbums.get(previous.draft);
+  if (!albums) return;
+  const sameDraft = previous.id === current.id && previous.gen === current.gen;
+  const roomIds = new Set(current.draft.spaces?.map(space => space.id));
+  const kept = new Map();
+  for (const [roomId, album] of albums) {
+    if (sameDraft && roomIds.has(roomId)) {
+      kept.set(roomId, album);
+      continue;
+    }
+    for (const item of album.items) URL.revokeObjectURL(item.url);
+    if (album.items.length && previous.id === projectId && location.hash.startsWith('#photo-album')) {
+      splitNote = '原本選照片的空間已在另一個分頁變更，請確認空間後重新選照片。';
+    }
+  }
+  roomAlbums.delete(previous.draft);
+  if (kept.size) roomAlbums.set(current.draft, kept);
+}
 const ALBUM_ERRORS = {...PLAN_ERRORS, notplan:'這些照片看起來不是同一間，或認不出是什麼空間。請換成同一間的照片。',
   toobig:'有照片壓縮後還是太大，請換一張。'};
 function roomAlbum(state, space) {
@@ -6638,7 +6658,10 @@ function photoAlbumPage() {
   if (!space) { location.replace(href('gather')); return el('div'); }
   const album = roomAlbum(state, space);
   const reading = album.status === 'reading';
-  const update = change => { change(); if (draft === state && location.hash.startsWith('#photo-album')) render(false); };
+  const update = change => {
+    change();
+    if (location.hash.startsWith('#photo-album') && roomAlbums.get(draft)?.get(draft.spaces?.[draft.activeSpace]?.id) === album) render(false);
+  };
   const add = async files => {
     if (album.status === 'reading') return;
     const notes = [];
@@ -6648,7 +6671,8 @@ function photoAlbumPage() {
       read.push({file, digest:await photoDigest(file)});
     }
     // Checked against the album as it is now (another pick may have finished meanwhile).
-    if (album.status === 'reading') return;
+    const current = projects.get(project?.id);
+    if (album.status === 'reading' || roomAlbums.get(current?.draft)?.get(space.id) !== album) return;
     const fresh = [];
     for (const {file, digest} of read) {
       if ([...album.items, ...fresh].some(item => item.digest === digest)) { notes.push('重複的照片只算一張'); continue; }
@@ -6672,7 +6696,7 @@ function photoAlbumPage() {
     (screen.querySelector('.flow-album-add input:not([disabled])') ?? screen.querySelector('.space-actions .button.primary'))?.focus({preventScroll:true});
   };
   const start = async () => {
-    if (album.items.length < ALBUM_MIN || album.status === 'reading') return;
+    if (album.items.length < ALBUM_MIN || album.status === 'reading' || projects.get(project?.id) !== project) return;
     const items = [...album.items];
     const job = album.job = {controller:new AbortController(), cancelled:false};
     update(() => { album.status = 'reading'; album.error = ''; album.notice = ''; album.retryable = true; });

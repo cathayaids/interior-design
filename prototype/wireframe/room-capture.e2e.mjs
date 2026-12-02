@@ -71,6 +71,25 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await saved.count(), 3);
     assert.deepEqual(requests, [], '相機和選檔的本機流程沒有外送資料');
 
+    await button('離開').click();
+    await onGather();
+    const sourcesURL = page.url();
+    await button(/^照片/).click();
+    await page.getByLabel('選書房的照片').setInputFiles(photos);
+    const selected = page.getByText('3／6 張', {exact:true});
+    await selected.waitFor();
+    const editor = await context.newPage();
+    await editor.goto(sourcesURL);
+    const length = editor.getByLabel('書房長（公尺）');
+    await length.fill('4.1');
+    await length.press('Tab');
+    await editor.evaluate(() => window.draftStore.idle());
+    await page.bringToFront();
+    await page.evaluate(() => window.draftStore.idle());
+    assert.equal(await selected.count(), 1, '同案另一分頁儲存後，尚未送出的相簿選取仍在');
+    assert.equal(await button('開始解析').isEnabled(), true);
+    assert.deepEqual(requests, [], '照片仍待確認，尚未開始判讀');
+
     const anotherDevice = await browser.newContext();
     const unrelated = await anotherDevice.newPage();
     await unrelated.goto(captureURL);
