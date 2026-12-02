@@ -55,8 +55,21 @@ export function textHash(text) {
   for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 + c) >>> 0; }
   return a.toString(36) + b.toString(36) + text.length.toString(36);
 }
-/** The undo history is not part of what makes two designs the same or different. */
-const design = (record) => { const { history, future, ...rest } = record.draft ?? {}; return canonical([record.name ?? '', rest]); };
+/** The undo history is not part of what makes two designs the same or different, nor are photo-render images
+ *  (#102): they are attached to a room by their own transaction, not by a design change. */
+const withoutRenders = (draft) => draft?.spaces ? { ...draft, spaces: draft.spaces.map(({ photoRenders, ...space }) => space) } : draft;
+const design = (record) => { const { history, future, ...rest } = withoutRenders(record.draft ?? {}); return canonical([record.name ?? '', rest]); };
+/** A design change keeps the images already attached to its rooms (a tab that has not seen them yet does not drop them). */
+function keepRenders(next, stored) {
+  const attached = new Map((stored?.spaces ?? []).map(space => [space.id, space.photoRenders ?? []]));
+  if (!next?.spaces || ![...attached.values()].some(list => list.length)) return next;
+  return { ...next, spaces: next.spaces.map(space => {
+    const old = attached.get(space.id) ?? [];
+    if (!old.length) return space;
+    const byRequest = new Map([...(space.photoRenders ?? []), ...old].map(render => [render.requestId, render]));
+    return { ...space, photoRenders: [...byRequest.values()].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0)) };
+  }) };
+}
 const sameDesign = (a, b) => design(a) === design(b);
 const withoutHistory = (draft) => ({ ...draft, history: [], future: [] });
 
@@ -102,7 +115,7 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
   }
   // A design change is activity. A project is claimed once this device signed in; it then never expires.
   const claimed = Boolean(main?.claimed || await tx.get('meta', SIGNED_IN));
-  const fields = { name: op.name, number: op.number ?? 0, page: op.page ?? 'project', draft: op.draft, at: op.at ?? 0,
+  const fields = { name: op.name, number: op.number ?? 0, page: op.page ?? 'project', draft: keepRenders(op.draft, main?.draft), at: op.at ?? 0,
     activeAt: Math.max(main?.activeAt ?? 0, op.at ?? 0), ...(claimed ? { claimed: true } : {}) };
   let result;
   if (!main) {
@@ -118,7 +131,8 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
     result = { projectId: target, rev: main.rev };
   } else {
     const copyId = target.split('~')[0] + '~c' + textHash(op.opId);
-    await tx.put('projects', { id: copyId, ...fields, name: (op.name ?? '草稿').replace(CONFLICT_SUFFIX, '') + CONFLICT_SUFFIX, rev: 1,
+    // The copy is another work: the images attached to the original stay with the original.
+    await tx.put('projects', { id: copyId, ...fields, draft: op.draft, name: (op.name ?? '草稿').replace(CONFLICT_SUFFIX, '') + CONFLICT_SUFFIX, rev: 1,
       gen: op.opId, origin: { kind: 'conflict', of: target } });
     result = { projectId: copyId, rev: 1, conflict: true };
   }
@@ -381,6 +395,26 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
       });
     },
     /** Change that identity (the service's project id, registered photos); nothing when the generation moved on. */
+    /**
+     * Attach one finished photo-render image to its room, in one transaction with the room as stored now (the same
+     * project generation and room id). Once per request id: a second fetch of the same request keeps the first image
+     * and writes nothing. The design's revision stays: this is not a design change. Returns 'attached', 'kept' or
+     * null (the project, its generation or the room is gone).
+     */
+    attachPhotoRender(projectId, gen, roomId, render, media) {
+      return withPhotoFallback([media], ([photo]) => backend.tx('readwrite', async tx => {
+        const project = await tx.get('projects', projectId);
+        const room = project?.gen === gen ? project.draft?.spaces?.find(space => space.id === roomId) : null;
+        if (!room) return null;
+        if ((room.photoRenders ?? []).some(item => item.requestId === render.requestId && item.mediaId)) return 'kept';
+        await tx.put('media', photo);
+        room.photoRenders = [...(room.photoRenders ?? []).filter(item => item.requestId !== render.requestId),
+          { requestId: render.requestId, styleId: render.styleId, createdAt: render.createdAt, mediaId: photo.id }]
+          .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+        await tx.put('projects', project);
+        return 'attached';
+      }));
+    },
     updatePhotoRenderIdentity(projectId, gen, change) {
       return backend.tx('readwrite', async tx => {
         const project = await tx.get('projects', projectId);

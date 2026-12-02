@@ -850,3 +850,29 @@ test('#102 photo-render images are referenced media: kept by expiry, required by
   assert.ok(await a.store.readMedia('render-img'), '有引用的效果圖不會被清掉');
   assert.equal(await a.store.readMedia('orphan-img'), undefined, '沒有引用的才清掉');
 });
+
+test('#102 a photo-render image is attached to the room as stored now, once per request, and design changes keep it', async () => {
+  const w = world();
+  const a = tab(w, 'attach-a'), b = tab(w, 'attach-b');
+  const room = (extra = {}) => ({ id: 'r1', name: '客廳', w: '4', photos: [], ...extra });
+  a.edit('attach-1', livingRoom({ spaces: [room()] }));
+  await a.store.idle();
+  const { gen, rev } = await a.store.read('attach-1');
+  // Another tab changes the length; this tab has not seen it yet when its image arrives.
+  b.edit('attach-1', livingRoom({ spaces: [room({ w: '5.91' })] }), rev);
+  await b.store.idle();
+  const image = id => ({ id, blob: new Blob([id], { type: 'image/jpeg' }), mime: 'image/jpeg', size: 1, at: 1 });
+  assert.equal(await a.store.attachPhotoRender('attach-1', gen, 'r1', { requestId: 'q1', styleId: '霧灰', createdAt: 5 }, image('m1')), 'attached');
+  assert.equal(await b.store.attachPhotoRender('attach-1', gen, 'r1', { requestId: 'q1', styleId: '霧灰', createdAt: 5 }, image('m2')), 'kept', '同一請求只附一次');
+  let stored = await a.store.read('attach-1');
+  assert.deepEqual([stored.rev, stored.draft.spaces[0].w, stored.draft.spaces[0].photoRenders.map(item => item.mediaId)], [rev + 1, '5.91', ['m1']], '用最新的房、不改版次');
+  assert.equal(await a.store.readMedia('m2'), undefined, '第二份附件沒有寫入');
+  assert.equal((await a.store.readAll()).length, 1, '沒有衝突副本');
+  // A later change from a tab that never saw the image keeps it.
+  b.edit('attach-1', livingRoom({ spaces: [room({ w: '6' })] }));
+  await b.store.idle();
+  stored = await a.store.read('attach-1');
+  assert.deepEqual([stored.draft.spaces[0].w, stored.draft.spaces[0].photoRenders.length], ['6', 1]);
+  assert.equal(await a.store.attachPhotoRender('attach-1', 'old-gen', 'r1', { requestId: 'q2' }, image('m3')), null, '舊世代不附');
+  assert.equal(await a.store.attachPhotoRender('attach-1', gen, 'gone', { requestId: 'q3' }, image('m4')), null, '房間不在不附');
+});

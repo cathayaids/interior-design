@@ -4009,7 +4009,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await dialog().locator('.photo-render-gallery img').count(), 3);
     await dialog().getByRole('button', {name:'關閉'}).click();
     assert.deepEqual((await roomsOf()).map(room => [room.name, room.photoRenders?.length ?? 0]), [['辦公室', 2], ['儲藏室', 3]]);
-    // Two tabs on the same room: one press, one render, and both dialogs stay open and show it after the sync.
+    // Two tabs on the same room (review dce99aa): B changes the length while A's request runs. The image is attached
+    // to the room as stored now: B's length stays, there is no conflict copy, and B's reopen fetches nothing again.
     await toRoom('辦公室');
     const other = await context.newPage();
     await routePhotoRender(other, renderService);
@@ -4017,18 +4018,36 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await other.goto(page.url());
     await other.getByRole('heading', {level:1, name:/^辦公室・/}).waitFor({timeout:15000});
     const otherDialog = () => other.getByRole('dialog', {name:/照片換風格/});
-    await other.locator('main').getByRole('button', {name:'看我的照片換成這個風格'}).click();
+    const otherEntry = () => other.locator('main').getByRole('button', {name:'看我的照片換成這個風格'});
+    await otherEntry().click();
     await otherDialog().getByText('這個空間還能產生 1 張（每個空間 3 張）。').waitFor();
+    await otherDialog().getByRole('button', {name:'關閉'}).click();
     await entry().click();
     await left(1).waitFor();
-    renderService.plan = () => 'succeeded';
+    renderService.plan = () => 'dispatching';
     const beforeBoth = generates().length;
     await go().click();
-    await left(0).waitFor();
+    await dialog().getByText(/正在用你的照片換成/).waitFor();
+    await other.locator('.focus-edit-space').click();
+    const otherPanel = other.locator('.space-edit-panel');
+    await otherPanel.getByLabel('長（公尺）').fill('5.91');
+    await otherPanel.getByRole('button', {name:'套用', exact:true}).click();
+    await otherPanel.waitFor({state:'detached'});
+    await other.evaluate(() => window.draftStore.idle());
+    renderService.finish('succeeded');
+    await left(0).waitFor({timeout:10000});
+    await dialog().locator('.photo-render-gallery img').nth(2).waitFor({timeout:10000});
+    assert.equal(generates().length, beforeBoth + 1, '兩頁同房只送一次');
+    assert.equal(projectOf(page), home, '這頁沒有被送到衝突副本');
+    const afterBoth = await storedAll(page);
+    assert.equal(afterBoth.filter(record => record.id.startsWith(home)).length, 1, '沒有衝突副本');
+    const office = afterBoth.find(record => record.id === home).draft.spaces.find(room => room.name === '辦公室');
+    assert.deepEqual([Number(office.w), office.photoRenders.length], [5.91, 3], '另一頁的長度和這張效果圖都在');
+    const fetchedBefore = renderService.calls.filter(call => call.action === 'result').length;
+    await otherEntry().click();
     await otherDialog().getByText('這個空間的效果圖已用完（每個空間 3 張）。').waitFor({timeout:10000});
     await otherDialog().locator('.photo-render-gallery img').nth(2).waitFor({timeout:10000});
-    assert.equal(generates().length, beforeBoth + 1, '兩頁同房只送一次');
-    assert.equal(await dialog().isVisible(), true);
+    assert.equal(renderService.calls.filter(call => call.action === 'result').length, fetchedBefore, '重開不再抓同一張、不寫第二份');
     await otherDialog().getByRole('button', {name:'關閉'}).click();
     await other.close();
     await dialog().getByRole('button', {name:'關閉'}).click();
