@@ -27,6 +27,7 @@ function mockProviders(t, {modelReplies = [], quotaReplies = [], redis = 'shared
     VERCEL_ENV:'production',
     OPENAI_API_KEY:'offline-fixture-key',
     OPENAI_BASE_URL:'https://model.example.test/v1',
+    DATABASE_URL:undefined,
     UPSTASH_REDIS_REST_URL:redis === 'missing' ? undefined : quotaURL,
     UPSTASH_REDIS_REST_TOKEN:redis === 'shared' ? 'offline-fixture-token' : undefined,
   };

@@ -82,7 +82,7 @@ export default async function handler(req, res) {
 
   try {
     if (batch) {
-      const quota = await reserveAiRequest('interior-design:room-photo-album:v1', 200);
+      const quota = await reserveAiRequest('interior-design:room-photo-album:v1', 200, undefined, {postgresIfNoRedis:true});
       if (quota !== 'allowed') return send(res, quota === 'limited' ? 429 : 503, {error:'busy'});
     }
     const readPhoto = allowPhoto === true && media !== 'application/pdf';

@@ -12,9 +12,10 @@ const previewWindow = 60 * 60 * 1000;
 const previewCalls = [];
 
 async function reserveLayout(req, step) {
-  // Preview keys are separate. Without shared Redis, cap each warm preview instance for model validation.
-  // Production always needs the shared quota, which also stays effective if instances restart or scale out.
-  if (process.env.VERCEL_ENV === 'preview' && !process.env.UPSTASH_REDIS_REST_URL && !process.env.UPSTASH_REDIS_REST_TOKEN) {
+  // Keep existing preview-only model validation when no shared quota store has been configured.
+  const {VERCEL_ENV, DATABASE_URL, UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN} = process.env;
+  if (VERCEL_ENV === 'preview' && DATABASE_URL === undefined &&
+    UPSTASH_REDIS_REST_URL === undefined && UPSTASH_REDIS_REST_TOKEN === undefined) {
     const now = Date.now();
     while (previewCalls.length && now - previewCalls[0].at >= previewWindow) previewCalls.shift();
     const ip = String(req.headers['x-forwarded-for'] ?? req.socket?.remoteAddress ?? '').split(',')[0].trim();
@@ -23,7 +24,7 @@ async function reserveLayout(req, step) {
     previewCalls.push({at:now,client});
     return 'allowed';
   }
-  return reserveAiRequest('interior-design:generative-layout:' + step + ':v1', 200);
+  return reserveAiRequest('interior-design:generative-layout:' + step + ':v1', 200, undefined, {postgresIfNoRedis:true});
 }
 
 const understand = `You turn the homeowner's original sentence into a brief they can review. Use Traditional Chinese (Taiwan).
