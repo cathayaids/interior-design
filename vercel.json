@@ -5,6 +5,12 @@
   "buildCommand": "node scripts/seed-demo-catalog.mjs && sh scripts/build-site.sh",
   "outputDirectory": "dist",
   "trailingSlash": true,
+  "rewrites": [
+    { "source": "/api/catalog-document", "destination": "/api/catalog?resource=document" },
+    { "source": "/api/catalog-document/", "destination": "/api/catalog?resource=document" },
+    { "source": "/api/catalog-asset", "destination": "/api/catalog?resource=asset" },
+    { "source": "/api/catalog-asset/", "destination": "/api/catalog?resource=asset" }
+  ],
   "headers": [
     {
       "source": "/(.*)",
@@ -17,8 +23,6 @@
   ],
   "functions": {
     "api/curate-space.js": { "includeFiles": "catalog/asset-catalog.sqlite" },
-    "api/catalog.js": { "includeFiles": "catalog/test-catalog.sqlite" },
-    "api/catalog-document.js": { "includeFiles": "{catalog/test-catalog.sqlite,docs/proposal/product-design/prototype/textures/**}" },
-    "api/catalog-asset.js": { "includeFiles": "{catalog/test-catalog.sqlite,docs/proposal/product-design/prototype/models/**,docs/proposal/product-design/prototype/textures/**,prototype/fast-route/assets/models/**}" }
+    "api/catalog.js": { "includeFiles": "{catalog/test-catalog.sqlite,docs/proposal/product-design/prototype/models/**,docs/proposal/product-design/prototype/textures/**,prototype/fast-route/assets/models/**}" }
   }
 }

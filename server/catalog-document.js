@@ -4,16 +4,19 @@
 // Everything the team edits is served, including hidden and discontinued rows: old projects must still render them
 // (the page hides them from pickers). Page constants (designX, lookX, axesOf, lookItems, AX_*, LOOK_LIGHT, LOOK_CAMS,
 // the two-letter style shortcuts) stay in the front end and are not served.
-// Model files and finish textures are served by GET /api/catalog-asset on the same host (server/catalog-asset.js), so
-// their URLs are relative to the document URL: "catalog-asset?model=<content-addressed name>" and
-// "catalog-asset?texture=<id>&map=diff|nor|rough". Routes stay flat /api/<name> (dev server and Vercel).
+// Model files and finish textures are served by GET /api/catalog-asset on the same host (server/catalog-asset.js). Their
+// URLs are root paths, "/api/catalog-asset?model=<content-addressed name>" and
+// "/api/catalog-asset?texture=<id>&map=diff|nor|rough", so they resolve the same against "/api/catalog-document" and
+// "/api/catalog-document/". A deployment with trailing slashes (Vercel, trailingSlash: true) gets its own canonical
+// form "/api/catalog-asset/?…" and no redirect; CATALOG_ASSET_PATH overrides.
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const TEXTURES_DIR = fileURLToPath(new URL('../docs/proposal/product-design/prototype/textures/', import.meta.url));
 export const TEXTURE_MAPS = ['diff', 'nor', 'rough'];
-export const modelUrl = (file) => `catalog-asset?model=${encodeURIComponent(file)}`;
-export const textureUrl = (id, map) => `catalog-asset?texture=${encodeURIComponent(id)}&map=${map}`;
+export const assetPath = (env = process.env) => env.CATALOG_ASSET_PATH?.trim() || (env.VERCEL === '1' ? '/api/catalog-asset/' : '/api/catalog-asset');
+export const modelUrl = (file, env) => `${assetPath(env)}?model=${encodeURIComponent(file)}`;
+export const textureUrl = (id, map, env) => `${assetPath(env)}?texture=${encodeURIComponent(id)}&map=${map}`;
 const hasTexture = (id) => typeof id === 'string' && /^[a-z0-9_]+$/.test(id) && existsSync(`${TEXTURES_DIR}${id}/diff.webp`);
 
 const rev = (n) => `r${n}`;

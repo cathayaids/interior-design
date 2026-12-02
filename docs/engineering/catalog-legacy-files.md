@@ -18,6 +18,7 @@ CATALOG_GENERATE_DB=<家具庫> sh scripts/build-site.sh   # 建置網站時從�
 - 程式在 [server/catalog-legacy.js](../../server/catalog-legacy.js)。
 - 不帶 `--db` 時，會把測試型錄存成 `catalog/test-catalog.sqlite`（不進 git）。
   - 伺服器沒設 `CATALOG_DB_PATH` 時，讀取 API（`/api/catalog`、`/api/catalog-document`、`/api/catalog-asset`）就讀這一份，CI、Vercel 和本機預設都一樣。
+  - 三支 API 是同一個函式 `api/catalog.js`。`vercel.json` 用 rewrite 保留公開路徑，dev-server 也照同一份 rewrite 處理。`test/server/deploy-limits.test.mjs` 會檢查 Vercel 函式不超過 12 個。
   - 檔案是整個換掉的，正在讀舊檔的請求不受影響。
 - 來源一定要明講：殼層裡留著的 `CATALOG_DB_PATH` 不會改變測試和建置產生的內容。
 - 檔案會寫進 repo 的原位置。如果 `dist/` 裡有建好的網站，也會一起更新。
