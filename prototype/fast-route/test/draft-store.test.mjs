@@ -822,3 +822,31 @@ test('a store that rejects Blobs keeps photo bytes, MIME type and draft through 
   assert.ok(w.backend.state.media.get('confirmed').bytes instanceof ArrayBuffer);
   assert.deepEqual(reopened.pending(), []);
 });
+
+test('#102 photo-render identity: one per project generation, shared by two tabs, none before the project is stored', async () => {
+  const w = world();
+  const a = tab(w, 'render-a'), b = tab(w, 'render-b');
+  const made = () => ({ secret: 'k'.repeat(43) + Math.random(), importId: 'i-' + Math.random() });
+  assert.equal(await a.store.photoRenderIdentity('render-1', made), null, '還沒存好的草稿沒有身分');
+  a.edit('render-1', livingRoom());
+  await a.store.idle();
+  const [one, two] = await Promise.all([a.store.photoRenderIdentity('render-1', made), b.store.photoRenderIdentity('render-1', made)]);
+  assert.deepEqual([one.secret, one.importId], [two.secret, two.importId], '兩個分頁拿到同一把');
+  const saved = await b.store.updatePhotoRenderIdentity('render-1', one.gen, () => ({ projectId: 'p_' + 'a'.repeat(22) }));
+  assert.equal((await a.store.photoRenderIdentity('render-1', made)).projectId, saved.projectId);
+  assert.equal(await a.store.updatePhotoRenderIdentity('render-1', 'old-gen', () => ({ projectId: 'x' })), null, '舊世代不能改');
+});
+
+test('#102 photo-render images are referenced media: kept by expiry, required by a commit', async () => {
+  const w = world();
+  const a = tab(w, 'render-media', { orphanAfterMs: 0, now: () => 1000 });
+  await a.store.saveMedia({ id: 'render-img', blob: new Blob(['x'], { type: 'image/jpeg' }), mime: 'image/jpeg', size: 1, at: 0 });
+  a.edit('render-2', livingRoom({ spaces: [{ id: 'r1', name: '客廳', photos: [], photoRenders: [{ requestId: 'q', mediaId: 'render-img' }] }] }));
+  await a.store.idle();
+  assert.ok(await a.store.readMedia('render-img'), 'saved');
+  assert.ok(await a.store.read('render-2'), 'committed');
+  await a.store.saveMedia({ id: 'orphan-img', blob: new Blob(['y'], { type: 'image/jpeg' }), mime: 'image/jpeg', size: 1, at: 0 });
+  await a.store.expire();
+  assert.ok(await a.store.readMedia('render-img'), '有引用的效果圖不會被清掉');
+  assert.equal(await a.store.readMedia('orphan-img'), undefined, '沒有引用的才清掉');
+});

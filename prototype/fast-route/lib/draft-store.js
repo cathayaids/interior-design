@@ -62,7 +62,8 @@ const withoutHistory = (draft) => ({ ...draft, history: [], future: [] });
 
 function photoIds(draft) {
   const ids = new Set();
-  for (const space of draft?.spaces ?? []) for (const photo of space.photos ?? []) {
+  // A room's own photos and its photo-render images (#102) are kept on this device with the design.
+  for (const space of draft?.spaces ?? []) for (const photo of [...(space.photos ?? []), ...(space.photoRenders ?? [])]) {
     if (photo.mediaId) ids.add(photo.mediaId);
   }
   return ids;
@@ -362,6 +363,34 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
       return {...photo, blob:new Blob([bytes], {type:photo.mime})};
     },
     discardMedia(id) { return backend.tx('readwrite', tx => tx.delete('media', id)); },
+    /**
+     * #102: the photo-render identity (secret key, import id, the service's project id) of this project's generation,
+     * made at most once in one transaction, so two tabs opening it together get the same one. Null when the project is
+     * not committed yet. `make` returns the new {secret, importId} synchronously.
+     */
+    photoRenderIdentity(projectId, make) {
+      return backend.tx('readwrite', async tx => {
+        const project = await tx.get('projects', projectId);
+        if (!project?.gen) return null;
+        const key = 'photo-render|' + projectId + '|' + project.gen;
+        const known = await tx.get('meta', key);
+        if (known?.secret) return { ...known, gen: project.gen };
+        const made = { key, ...make(), registered: {} };
+        await tx.put('meta', made);
+        return { ...made, gen: project.gen };
+      });
+    },
+    /** Change that identity (the service's project id, registered photos); nothing when the generation moved on. */
+    updatePhotoRenderIdentity(projectId, gen, change) {
+      return backend.tx('readwrite', async tx => {
+        const project = await tx.get('projects', projectId);
+        const known = project?.gen === gen ? await tx.get('meta', 'photo-render|' + projectId + '|' + gen) : null;
+        if (!known) return null;
+        const next = { ...known, ...change(known), key: known.key };
+        await tx.put('meta', next);
+        return { ...next, gen };
+      });
+    },
     /** Accept a design change: pending record now, transaction next. Returns whether the pending record was written. */
     submit(op, {media = []} = {}) {
       // IndexedDB commits the design and its new photos together. The localStorage fallback cannot carry Blobs.
