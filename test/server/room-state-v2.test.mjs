@@ -101,6 +101,14 @@ describe('normalizeRoomStateV2', () => {
     const rug = room();
     rug.placements[2].sizeMm = { w: 1650, d: 3600 };
     assert.deepEqual(paths(issues(rug, { catalog })), ['.placements[2].sizeMm.w', '.placements[2].sizeMm.d']);
+    // a size the layout computed (origin default, and removed defaults) only has to be in range (PO 2026-12-03)
+    rug.placements[2].origin = 'default';
+    assert.deepEqual(paths(issues(rug, { catalog })), ['.placements[2].sizeMm.d']);
+    rug.placements[2].sizeMm = { w: 1650, d: 1950 };
+    assert.deepEqual(normalizeRoomStateV2(rug, { catalog }).placements[2].sizeMm, { w: 1650, d: 1950 });
+    const removedRug = room();
+    removedRug.removedDefaults.push({ instanceId: 'p8', selection: { itemId: 'piece:rug', variantIndex: 0 }, position: { x: 0, z: 0 }, rotationY: 0, sizeMm: { w: 2350, d: 2400 } });
+    assert.deepEqual(normalizeRoomStateV2(removedRug, { catalog }).removedDefaults[1].sizeMm, { w: 2350, d: 2400 });
   });
 
   test('catalogue checks: unknown items, finishes that are not the item\'s, unknown surface finishes', () => {
