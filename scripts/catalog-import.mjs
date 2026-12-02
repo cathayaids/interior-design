@@ -1,5 +1,7 @@
 // AD-062: the first import of today's catalogue into the furniture catalogue SQLite (catalog-schema-assessment.md §4).
-//   node scripts/catalog-import.mjs --db <new file> [--report <markdown file>]
+//   node scripts/catalog-import.mjs --db <new file> [--models-dir <dir>] [--report <markdown file>] [--allow-master]
+// --models-dir copies the model files under content-addressed names (never overwriting); --allow-master is for SRE only,
+// after a backup, when the master copy (…/interior-design/prod/) is created.
 // Writes one published change set (revision r1) into a NEW database built from catalog/migrations/*.sql:
 //   - the editor catalogue (scripts/catalog/legacy-catalog.mjs: library, finishes, styles, looks, layout pieces, aliases);
 //   - the trial products, curated sets and the CC0 asset index from catalog/snapshots/asset-catalog-20261126.sqlite.
@@ -7,7 +9,7 @@
 // style_set.style muji → style:JP (無印日式). Everything else that needs a person is listed in the report, not guessed.
 // It never writes the master copy: a --db under …/interior-design/prod/ is refused (local-catalog-sqlite.md).
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -25,8 +27,36 @@ export function isMasterPath(path) {
   return /\/interior-design\/prod(\/|$)/.test(real) || /\/interior-design\/prod(\/|$)/.test(resolve(path));
 }
 
-export async function importCatalog({ db: dbPath, now = new Date().toISOString(), actor = 'dev-backend (AD-062 import)' }) {
-  if (isMasterPath(dbPath)) throw new Error(`refusing to write the master catalogue (${dbPath}); import into a copy`);
+/** Model files are content-addressed and never overwritten (SRE rule, backend-design 9.5): <asset key>-<sha256 first 12>.glb. */
+export const storedModelName = (assetId, sha256) => `${assetId.replace(/^asset:/, '')}-${sha256.slice(0, 12)}.glb`;
+
+/**
+ * Copy model files into a models directory under their content-addressed names. A file that is already there with the
+ * same hash is kept; a different file under the same name is an error (never overwrite).
+ */
+export function copyModels(modelsDir, copies) {
+  mkdirSync(modelsDir, { recursive: true });
+  let copied = 0, kept = 0;
+  for (const { src, name, sha256 } of copies) {
+    const dest = join(modelsDir, name);
+    if (existsSync(dest)) {
+      const have = createHash('sha256').update(readFileSync(dest)).digest('hex');
+      if (have !== sha256) throw new Error(`${dest} exists with different content; model files are never overwritten`);
+      kept++;
+      continue;
+    }
+    copyFileSync(src, dest, constants.COPYFILE_EXCL);
+    copied++;
+  }
+  return { copied, kept };
+}
+
+export async function importCatalog({ db: dbPath, modelsDir = null, allowMaster = false, now = new Date().toISOString(), actor = 'dev-backend (AD-062 import)' }) {
+  // The master copy (…/interior-design/prod/) is written only by SRE after a backup (local-catalog-sqlite.md rule 4).
+  for (const path of [dbPath, modelsDir].filter(Boolean)) {
+    if (isMasterPath(path) && !allowMaster) throw new Error(`refusing to write the master catalogue (${path}); import into a copy, or let SRE run it with --allow-master after a backup`);
+  }
+  const copies = [];
   if (existsSync(dbPath)) throw new Error(`${dbPath} exists; the first import only creates a new database`);
   const legacy = await loadLegacyCatalog(REPO);
   const notes = [...legacy.notes];
@@ -57,10 +87,16 @@ export async function importCatalog({ db: dbPath, now = new Date().toISOString()
     const grandfathered = 'in use before AD-062 (grandfathered)';
     for (const a of Object.values(legacy.assets)) {
       insertAsset.run(a.id, a.kind, a.name, a.reviewState, a.reviewState === 'approved' ? grandfathered : null, a.reviewState === 'approved' ? now : null,
-        a.file ?? null, a.sha256 ?? null, a.bytes ?? null, j(a.transform), j(a.fit), a.tint == null ? null : j(a.tint), a.placeOn ?? null, 0,
+        a.sha256 ? storedModelName(a.id, a.sha256) : null, a.sha256 ?? null, a.bytes ?? null, j(a.transform), j(a.fit), a.tint == null ? null : j(a.tint), a.placeOn ?? null, 0,
         a.bbox?.w ?? null, a.bbox?.d ?? null, a.bbox?.h ?? null, a.bboxSource ?? null, a.source, a.sourceId ?? null, a.sourceUrl ?? null,
         a.licence ?? 'project-owned', a.author ?? null, null, null, null, null, null, null, null, null, null, null, '[]', null);
     }
+    const recordFile = (assetId, sha256, bytes, src) => {
+      const name = storedModelName(assetId, sha256);
+      run('INSERT INTO asset_file VALUES (?, ?, ?, ?, ?)', assetId, name, 'GLB', sha256, bytes);
+      copies.push({ src, name, sha256 });
+    };
+    for (const a of Object.values(legacy.assets)) if (a.sha256) recordFile(a.id, a.sha256, a.bytes, a.sourcePath);
     // AD-063: bbox measured after normalisation (catalog/measured-assets.json); file hashes must agree with the files we read
     const measuredPath = join(REPO, 'catalog/measured-assets.json');
     const measured = existsSync(measuredPath) ? new Map(JSON.parse(readFileSync(measuredPath, 'utf8')).assets.map((a) => [a.id, a])) : new Map();
@@ -81,12 +117,18 @@ export async function importCatalog({ db: dbPath, now = new Date().toISOString()
       const path = mockFile(p.id), buf = existsSync(path) ? readFileSync(path) : null;
       if (!buf) note('missing', `asset:${p.id}`, `模型檔 ${p.id}.glb 不在 repo`);
       // normalised (not approved): 3D measures the bbox in AD-063; until then the size is the stated product size
+      const sha = buf ? createHash('sha256').update(buf).digest('hex') : null;
       insertAsset.run(`asset:${p.id}`, 'model', p.name, buf ? 'normalised' : 'source_indexed', null, null,
-        buf ? `models/${p.id}.glb` : null, buf ? createHash('sha256').update(buf).digest('hex') : null, buf?.length ?? null,
-        j({ rotY: 0, scale: 1 }), j({}), null, null, 0, r?.width_mm ?? p.width_mm, r?.depth_mm ?? p.depth_mm, r?.height_mm ?? p.height_mm, 'stated',
+        sha ? storedModelName(`asset:${p.id}`, sha) : null, sha, buf?.length ?? null,
+        j(measured.get(`asset:${p.id}`)?.transform ?? { rotY: 0, scale: 1 }), j(measured.get(`asset:${p.id}`)?.fit ?? { maxW_mm: null, maxH_mm: null }), null, null, 0, r?.width_mm ?? p.width_mm, r?.depth_mm ?? p.depth_mm, r?.height_mm ?? p.height_mm, 'stated',
         'project', `mock:${p.id}`, null, 'self-made-illustrative', null, null, null, null, null, null, null, null, null, null, null, '[]', null);
     }
     for (const p of mocks) applyMeasured(`asset:${p.id}`);
+    for (const p of mocks) {
+      const row = db.prepare('SELECT file_sha256, bytes FROM asset WHERE id = ?').get(`asset:${p.id}`);
+      if (row?.file_sha256) recordFile(`asset:${p.id}`, row.file_sha256, row.bytes, mockFile(p.id));
+    }
+    note('decided', 'model files', '模型檔名用內容雜湊（<品項>-<sha256 前 12 碼>.glb），asset.file 和 asset_file 記檔名和 sha256，只新增不覆寫（SRE 規則，backend-design 9.5）');
     note('decided', 'asset:mock-*', `${mocks.length} 個試用商品模型授權記成 self-made-illustrative；外框用 AD-063 的實測值；review_state 先放 normalised，要有人看圖確認後才能 approved`);
 
     const index = snap.prepare('SELECT * FROM public_asset ORDER BY id').all();
@@ -193,10 +235,11 @@ export async function importCatalog({ db: dbPath, now = new Date().toISOString()
 
     db.exec('COMMIT');
     inTransaction = false;
+    const models = modelsDir ? copyModels(modelsDir, copies) : null;
     const fk = db.prepare('PRAGMA foreign_key_check').all();
     if (fk.length) throw new Error(`foreign key check failed: ${JSON.stringify(fk.slice(0, 5))}`);
     const integrity = db.prepare('PRAGMA integrity_check').get();
-    return { notes, counts: counts(db), legacyIds: legacy.legacyIds, integrity: Object.values(integrity)[0] };
+    return { notes, counts: counts(db), legacyIds: legacy.legacyIds, integrity: Object.values(integrity)[0], models, modelFiles: copies.length };
   } catch (error) {
     if (inTransaction) db.exec('ROLLBACK');
     throw error;
@@ -261,9 +304,9 @@ ${derived.map(([detail, whats]) => `- ${detail}：${whats.length} 項${whats.len
 if (import.meta.url === `file://${process.argv[1]}`) {
   const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
   const dbPath = arg('--db');
-  if (!dbPath) { console.error('usage: node scripts/catalog-import.mjs --db <new file> [--report <file>]'); process.exit(2); }
+  if (!dbPath) { console.error('usage: node scripts/catalog-import.mjs --db <new file> [--models-dir <dir>] [--report <file>] [--allow-master]'); process.exit(2); }
   try {
-    const result = await importCatalog({ db: dbPath });
+    const result = await importCatalog({ db: dbPath, modelsDir: arg('--models-dir') ?? null, allowMaster: process.argv.includes('--allow-master') });
     const db = new DatabaseSync(dbPath, { readOnly: true });
     const unresolved = result.legacyIds.filter(([scope, id, expected]) => {
       const got = resolveId(db, scope, id);
