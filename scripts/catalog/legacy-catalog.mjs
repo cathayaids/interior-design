@@ -18,12 +18,15 @@ export const mm = (m) => (Number.isFinite(m) ? mToMm(m) : null);   // shared con
 const wan = (pair) => (Array.isArray(pair) ? { min: Math.round(pair[0] * 10000), max: Math.round(pair[1] * 10000) } : null);   // 萬 → TWD
 
 // Layout pieces whose size the layout computes from the room (AD-061 D15 (d), sizeMode room).
+// A room-mode piece whose chosen variant has its own size (e.g. 六人餐桌 180×90) uses that size; a variant without a size
+// (a colourway) keeps the size the rule computed from the room (3D review of AD-062; AD-045 8.2).
 const ROOM_RULE = { sofa: 'living.sofa', dtable: 'dining.table', desk: 'study.desk', counter: 'kitchen.counter', upper: 'kitchen.upper',
   island: 'kitchen.island', shower: 'bath.shower' };
 // The only homeowner-resizable piece today (edit-furniture-catalog.js RESIZE.rug, user decision 2026-12-02).
 const RANGE = { rug: { w: { min_mm: 1200, max_mm: 3500, step_mm: 100 }, d: { min_mm: 1200, max_mm: 3500, step_mm: 100 }, h: null } };
 // Pieces that only change size by switching variants (the bed; the vanity's three widths).
-const VARIANTS = new Set(['bed', 'vanity']);
+// (3D review: `variants` means a drag snaps to a variant's size; only the bed does that. The vanity is fixed per variant.)
+const VARIANTS = new Set(['bed']);
 // Pieces layout.js draws that are not in PIECES (AD-061 review): dining chairs, kitchen upper cabinets, the pendant light.
 const EXTRA_PIECES = {
   dchair: { label: '餐椅', movable: true, removable: true, size: [0.44, 0.46] },
@@ -81,10 +84,11 @@ export async function loadLegacyCatalog(repo) {
     const c = creditOf.get(it.file);
     if (!c?.licence) note('cannot', `asset ${model}`, `${it.file} 在 CREDITS.md 找不到授權`);
     const m = cat.MODELS[model] ?? {};
-    const file = fileHash(join(repo, 'docs/proposal/product-design/prototype/models', it.file));
+    const sourcePath = join(repo, 'docs/proposal/product-design/prototype/models', it.file);
+    const file = fileHash(sourcePath);
     if (!file) note('missing', `asset:${model}`, `模型檔 ${it.file} 不在 repo`);
-    assets[`asset:${model}`] = { id: `asset:${model}`, kind: 'model', name: c?.title ?? model, file: it.file, ...file,
-      transform: { rotY: m.rotY ?? 0, scale: m.scale ?? 1 }, fit: { maxWMm: m.maxW ? mm(m.maxW) : null, maxHMm: m.maxH ? mm(m.maxH) : null },
+    assets[`asset:${model}`] = { id: `asset:${model}`, kind: 'model', name: c?.title ?? model, file: it.file, sourcePath, ...file,
+      transform: { rotY: m.rotY ?? 0, scale: m.scale ?? 1 }, fit: { maxW_mm: m.maxW ? mm(m.maxW) : null, maxH_mm: m.maxH ? mm(m.maxH) : null },   // same keys as catalog/measured-assets.json
       tint: m.tint ?? null, placeOn: m.at ?? null,
       bbox: { w: mm(it.sx), d: mm(it.sz), h: mm(it.sy) }, bboxSource: 'measured-normalised',
       licence: c?.licence ?? null, author: c?.author ?? null, sourceUrl: c?.sourceUrl ?? null, ...sourceOf(c?.sourceUrl),
@@ -93,7 +97,7 @@ export async function loadLegacyCatalog(repo) {
   const PROC_SIZE = { blockSofa: { w: 2140, d: 900, h: 660 }, cloudSofa: { w: 2200, d: 1000, h: 850 } };   // 3D measured (AD-045 review)
   for (const [model, m] of Object.entries(cat.MODELS)) {
     if (!String(m.file).startsWith('proc:') || assets[`asset:${model}`]) continue;
-    assets[`asset:${model}`] = { id: `asset:${model}`, kind: 'procedural', name: model, file: null, transform: { rotY: 0, scale: 1 }, fit: {},
+    assets[`asset:${model}`] = { id: `asset:${model}`, kind: 'procedural', name: model, file: null, transform: { rotY: 0, scale: 1 }, fit: { maxW_mm: null, maxH_mm: null },
       tint: m.tint ?? null, placeOn: null, bbox: PROC_SIZE[model] ?? null, bboxSource: PROC_SIZE[model] ? 'measured-normalised' : null,
       licence: 'project-owned', source: 'project', sourceId: `proc:${m.file.slice(5)}`, reviewState: 'approved', inUse: true };
     if (!PROC_SIZE[model]) note('missing', `asset:${model}`, '程式產生的模型，沒有量測尺寸');
@@ -190,7 +194,7 @@ export async function loadLegacyCatalog(repo) {
   }
   for (const [k, a] of Object.entries(fc.ADDABLE)) {
     const id = `addable:${k}`;
-    assets[`asset:addable-${k}`] = { id: `asset:addable-${k}`, kind: 'procedural', name: a.label, file: null, transform: { rotY: 0, scale: 1 }, fit: {},
+    assets[`asset:addable-${k}`] = { id: `asset:addable-${k}`, kind: 'procedural', name: a.label, file: null, transform: { rotY: 0, scale: 1 }, fit: { maxW_mm: null, maxH_mm: null },
       tint: null, placeOn: null, bbox: null, bboxSource: null, licence: 'project-owned', source: 'project', sourceId: `addable:${k}`, reviewState: 'approved', inUse: true };
     const size = { w: mm(a.size[0]), d: mm(a.size[1]), h: mm(a.h) };
     items[id] = { id, kind: 'addable', name: a.label, category: k === 'bookshelf' ? 'cabinet' : k === 'armchair' ? 'chair' : k === 'sidetable' ? 'table' : k,
@@ -211,9 +215,15 @@ export async function loadLegacyCatalog(repo) {
     return null;
   };
   const pieceEntries = [...Object.entries(PIECES), ...Object.entries(EXTRA_PIECES)];
+  // A homeowner-resizable piece needs an asset that may stretch: the rug is drawn by code (3D review of AD-062).
+  for (const key of Object.keys(RANGE)) {
+    assets[`asset:piece-${key}`] = { id: `asset:piece-${key}`, kind: 'procedural', name: PIECES[key]?.label ?? key, file: null, transform: { rotY: 0, scale: 1 },
+      fit: { maxW_mm: null, maxH_mm: null }, tint: null, placeOn: null, bbox: null, bboxSource: null, licence: 'project-owned', source: 'project',
+      sourceId: `piece:${key}`, reviewState: 'approved', inUse: true };
+  }
   for (const [key, p] of pieceEntries) {
     const sizeMode = RANGE[key] ? 'range' : ROOM_RULE[key] ? 'room' : VARIANTS.has(key) ? 'variants' : 'fixed';
-    const resize = RANGE[key] ?? (ROOM_RULE[key] ? { rule: ROOM_RULE[key] } : null);
+    const resize = RANGE[key] ?? (ROOM_RULE[key] ? { rule: ROOM_RULE[key], variantSizeWins: true } : null);
     let variants = (p.variants ?? []).map((v, i) => ({ index: i, name: v.name, size: null, sizeSource: null, asset: null,
       price: v.delta ? { currency: 'TWD', illustrative: true, kind: 'delta', range: wan(v.delta) } : null,
       partial: v.size ? { w: mm(v.size[0]), d: mm(v.size[1]) } : v.depth ? { d: mm(v.depth) } : null }));
@@ -232,7 +242,7 @@ export async function loadLegacyCatalog(repo) {
     }
     items[`piece:${key}`] = { id: `piece:${key}`, kind: 'layout-piece', name: p.label, category: key,
       rooms: spacesWith(key), roomsSource: 'derived', wall: PIECE_WALL[key] ?? 'none', wallSource: 'derived',
-      styles: [], tags: [], asset: null, sizeMode, resize,
+      styles: [], tags: [], asset: sizeMode === 'range' ? `asset:piece-${key}` : null, sizeMode, resize,
       price: p.cut ? { currency: 'TWD', illustrative: true, kind: 'removal-credit', range: wan(p.cut), estimateItem: p.cost } : { currency: 'TWD', illustrative: true, kind: 'included' },
       variants, finishes: pieceMaterials.get(key) ?? [],
       data: { movable: Boolean(p.movable), removable: Boolean(p.removable), fixed: Boolean(p.fixed), source: EXTRA_PIECES[key] ? 'layout.js (AD-061 review)' : 'edit-furniture-catalog.js PIECES' } };
