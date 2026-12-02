@@ -107,6 +107,7 @@ describe('createCatalogResolver', () => {
     const chair = catalog.item({ itemId: 'piece:chair', finishOptionId: 'brick' });
     assert.equal(chair.finish.id, 'piece/chair/brick');
     assert.ok(chair.finishes.includes('piece/chair/brick'));
+    assert.deepEqual([...chair.finishes], [...chair.finishes].sort());   // by id: the same in every copy of a revision
     assert.deepEqual([...chair.unresolved], []);
     // A finish the catalogue does not know (an offline cache older than the finish), or one that is not this item's:
     // the piece still resolves and draws, without that finish, and says so (plan §8.3).
