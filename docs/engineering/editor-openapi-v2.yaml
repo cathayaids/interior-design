@@ -1836,7 +1836,7 @@ components:
         finishIds:
           type: array
           items: { $ref: '#/components/schemas/CatalogRef' }
-          description: 'Finishes the homeowner can choose for this item (system pieces: wood, fabric, stone), in catalogue order. Absent when the item has no finish choice.'
+          description: 'Finishes the homeowner can choose for this item (system pieces: wood, fabric, stone), sorted by id so every copy of a revision lists them alike. A set, not a display order. Absent when the item has no finish choice.'
         assetId: { type: [string, 'null'] }
         price: { $ref: '#/components/schemas/CatalogPrice' }
         legacyIds: { type: array, items: { type: string }, description: 'Old ids that alias to this item' }
