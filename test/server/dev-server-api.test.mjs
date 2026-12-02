@@ -3,6 +3,7 @@
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { connect } from 'node:net';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -61,4 +62,28 @@ test('a route that throws while loading is 500 and logged', async () => {
   const response = await fetch(`${base}/api/throws`);
   assert.equal(response.status, 500);
   assert.match(output, /api\/throws\.js failed to load[\s\S]*boom on load/);
+});
+
+// AD-079: a request target the URL parser cannot take used to throw outside the handler and stop the dev server.
+const raw = (target, host = '127.0.0.1') => new Promise((ok, fail) => {
+  const { port } = new URL(base);
+  const socket = connect(Number(port), '127.0.0.1', () => {
+    socket.write(`GET ${target} HTTP/1.1\r\n${host === null ? '' : `Host: ${host}\r\n`}Connection: close\r\n\r\n`);
+  });
+  let text = '';
+  socket.on('data', (chunk) => { text += chunk; });
+  socket.on('end', () => ok(Number(text.match(/^HTTP\/1\.1 (\d{3})/)?.[1])));
+  socket.on('error', fail);
+});
+
+test('odd request targets get an answer and the server keeps running', async () => {
+  await mkdir(join(dir, 'dist'), { recursive: true });
+  await writeFile(join(dir, 'dist', 'index.html'), 'home');
+  assert.equal(await raw('//'), 200);                       // the site's root page, not a crash
+  assert.equal(await raw('//index.html'), 200);             // a path, never read as the host "index.html"
+  assert.equal(await raw('/%E0%A4%A'), 400);                 // malformed %-escape
+  assert.equal(await raw('/api/ok', 'bad host[]'), 200);     // the Host header is not used to parse the path
+  assert.equal(await raw('*'), 400);                         // not a URL
+  assert.equal(child.exitCode, null);
+  assert.equal((await fetch(`${base}/api/ok`)).status, 200);
 });
