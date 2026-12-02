@@ -553,5 +553,92 @@
     }
    ]
   }
+ ],
+ "roomSizedNote": "size_mode room: layout.js sizes the footprint from the room; h_mm is the piece itself (mountedAt_mm to top_mm for wall-hung pieces), accessories on it excluded",
+ "roomSized": [
+  {
+   "id": "piece:counter",
+   "key": "counter",
+   "front": "+z",
+   "layoutTurnDeg": 90,
+   "h_mm": 920,
+   "mountedAt_mm": 0,
+   "top_mm": 920,
+   "withAccessories_top_mm": 1160,
+   "source": "program"
+  },
+  {
+   "id": "piece:desk",
+   "key": "desk",
+   "front": "+z",
+   "layoutTurnDeg": 90,
+   "h_mm": 760,
+   "mountedAt_mm": 0,
+   "top_mm": 760,
+   "withAccessories_top_mm": 1200,
+   "source": "program"
+  },
+  {
+   "id": "piece:dtable",
+   "key": "dtable",
+   "front": "none",
+   "layoutTurnDeg": 0,
+   "h_mm": 763,
+   "mountedAt_mm": 0,
+   "top_mm": 763,
+   "withAccessories_top_mm": 1008,
+   "source": "program"
+  },
+  {
+   "id": "piece:island",
+   "key": "island",
+   "front": "none",
+   "layoutTurnDeg": 0,
+   "h_mm": 910,
+   "mountedAt_mm": 0,
+   "top_mm": 910,
+   "withAccessories_top_mm": 910,
+   "source": "program"
+  },
+  {
+   "id": "piece:shower",
+   "key": "shower",
+   "front": "none",
+   "layoutTurnDeg": 0,
+   "h_mm": 1975,
+   "mountedAt_mm": 0,
+   "top_mm": 1975,
+   "withAccessories_top_mm": 2050,
+   "source": "program"
+  },
+  {
+   "id": "piece:sofa",
+   "key": "sofa",
+   "front": "+z",
+   "layoutTurnDeg": 90,
+   "h_mm": 921,
+   "mountedAt_mm": 0,
+   "top_mm": 921,
+   "withAccessories_top_mm": 921,
+   "source": "program",
+   "perLook": {
+    "muji": {
+     "h_mm": 851,
+     "mountedAt_mm": 0,
+     "top_mm": 851
+    }
+   }
+  },
+  {
+   "id": "piece:upper",
+   "key": "upper",
+   "front": "+z",
+   "layoutTurnDeg": 90,
+   "h_mm": 700,
+   "mountedAt_mm": 1500,
+   "top_mm": 2200,
+   "withAccessories_top_mm": 2200,
+   "source": "program"
+  }
  ]
 }

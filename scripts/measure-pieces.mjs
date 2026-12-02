@@ -34,6 +34,21 @@ const DRAWN = {
   bed: { space: '臥室' }, fridge: { space: '廚房', body: 'largestOnly' }, toilet: { space: '衛浴' },
   vanity: { space: '衛浴', body: 'cabinet' }, dchair: { space: '餐廳', key: 'dchair:0', single: '餐椅' }, lamp: { space: '客廳' },
 };
+/**
+ * Room-sized pieces (size_mode room, AD-070): layout.js sizes their footprint from the room, so only the height (and,
+ * for wall-hung ones, the underside) is measured. `body` says which meshes are the piece: the cabinet for counters and
+ * the wall cabinet (not the faucet, sink or the light strip under it), the top and legs for tables and desks (not the
+ * monitor, books or vase), the tray and glass for the shower (not the riser and head).
+ */
+const ROOM_SIZED = {
+  sofa: { space: '客廳' },
+  desk: { space: '書房', body: 'largest' },
+  counter: { space: '廚房', body: 'cabinet' },
+  upper: { space: '廚房', body: 'cabinet' },
+  island: { space: '廚房', body: 'cabinet', extra: { openKitchen: true } },
+  shower: { space: '衛浴', body: 'floor' },
+  dtable: { space: '餐廳', body: 'largest' },
+};
 /** Model-drawn pieces: the file and scale scene.js places (pendant: per look). */
 const MODEL = {
   sidetable: { file: 'side_table_01', scale: 0.85 },
@@ -91,7 +106,9 @@ const mmBox = (list) => {
 };
 const volume = (m) => (m.max[0] - m.min[0]) * (m.max[1] - m.min[1]) * (m.max[2] - m.min[2]);
 const pickBody = (meshes, rule) => {
-  if (rule === 'cabinet') return meshes.filter((m) => String(m.surface ?? '').startsWith('cabinet:'));
+  // the carcass (doors, top) and its plinth on the floor; not handles, sink, faucet or the light strip under a wall cabinet
+  if (rule === 'cabinet') return meshes.filter((m) => /^cabinet:(door|top)$/.test(String(m.surface ?? '')) || m.min[1] <= 5);
+  if (rule === 'floor') return meshes.filter((m) => m.min[1] <= 50);   // stands on the floor: not the riser or head
   if (rule === 'largestOnly') return [meshes.reduce((a, b) => (volume(b) > volume(a) ? b : a))];   // the carcass, not the handle
   if (rule === 'largest') { const big = meshes.reduce((a, b) => (volume(b) > volume(a) ? b : a)); return meshes.filter((m) => m.max[1] <= big.max[1] + 5); }
   return meshes;
@@ -101,8 +118,8 @@ const modelSize = (file, scale = 1) => normalisedSize(glbJson(readFileSync(at(`p
 
 /** One program-drawn piece in one variant and look: catalogue footprint and the drawn box (whole millimetres). */
 export function drawnPiece(key, idx = 0, look = 'muji') {
-  const spec = DRAWN[key], edits = { ...emptyRoomState(), variants: idx ? { [key]: idx } : {} };
-  const size = { ...ROOM, space: spec.space, edits, reference: true };
+  const spec = DRAWN[key] ?? ROOM_SIZED[key], edits = { ...emptyRoomState(), variants: idx ? { [key]: idx } : {} };
+  const size = { ...ROOM, space: spec.space, edits, reference: true, ...(spec.extra ?? {}) };
   const layout = roomLayout(size).layout, k = spec.key ?? key;
   const lp = layout[k] ?? (layout.fixtures ?? []).find((f) => (f.key ?? f.t) === k);
   const meshes = sceneSpec(size, STYLES[look]).filter((m) => m.min && m.piece === k);
@@ -149,6 +166,17 @@ export function measurePieces() {
       ...(v.perLook && { perLook: Object.fromEntries(Object.entries(v.perLook).map(([l, x]) => [l, swap(x)])) }) })) : variants;
     pieces.push({ id: `piece:${key}`, key, label: info?.label ?? null, front: NO_FRONT.has(key) ? 'none' : '+z', layoutTurnDeg: turn, variants: framed, ...(decision ? { decision } : {}) });
   }
+  // AD-070: room-sized pieces — height (and underside for wall-hung pieces), per look where the drawing differs
+  const roomSized = Object.keys(ROOM_SIZED).sort().map((key) => {
+    const byLook = Object.fromEntries(LOOKS.map((look) => [look, drawnPiece(key, 0, look)]));
+    const mount = (m) => (m.body.bottom > 50 ? m.body.bottom : 0);   // on the floor, or hung with its underside this high
+    const { body, all } = byLook[majorityLook(byLook)], mountedAt = mount(byLook[majorityLook(byLook)]);
+    const perLook = Object.fromEntries(Object.entries(byLook).filter(([, m]) => m.body.top !== body.top || mount(m) !== mountedAt)
+      .map(([look, m]) => [look, { h_mm: m.body.top - mount(m), mountedAt_mm: mount(m), top_mm: m.body.top }]));
+    return { id: `piece:${key}`, key, front: NO_FRONT.has(key) ? 'none' : '+z', layoutTurnDeg: layoutTurnDeg(key),
+      h_mm: body.top - mountedAt, mountedAt_mm: mountedAt, top_mm: body.top, withAccessories_top_mm: all.top, source: 'program',
+      ...(Object.keys(perLook).length ? { perLook } : {}) };
+  });
   return {
     schema: 'measured-pieces/2', units: 'mm',
     convention: 'catalogue frame: front +z, w = width across the front (x), d = depth front to back (z); h = floor to the top of what is drawn, decorations excluded; mountedAt_mm = height of the underside for wall-hung pieces. layoutTurnDeg: catalogue turn = layout turn + this (a 90 piece has w and d exchanged against layout.js sx / sz)',
@@ -156,6 +184,8 @@ export function measurePieces() {
     drawnAs: 'oak.js rooms: reference mode, style models loaded',
     generatedBy: 'node scripts/measure-pieces.mjs',
     pieces,
+    roomSizedNote: 'size_mode room: layout.js sizes the footprint from the room; h_mm is the piece itself (mountedAt_mm to top_mm for wall-hung pieces), accessories on it excluded',
+    roomSized,
   };
 }
 
