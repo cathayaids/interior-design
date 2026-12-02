@@ -26,7 +26,7 @@ import { hasSpaceRules, homeFindings, orientationFindings, spaceFindings } from 
 import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fengshui/compass.js';
 import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState, findFreeSpot,
   findPiece, nameOf, normalizeRoomState, replacementVerdict, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
-import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
+import { ADDABLE, editedLook, FINISHES, installEditFurniture, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
 import { addPrices, addedCost, curatedAdjustments, editAdjustments, rugPricing } from './fast-route/lib/room-quote.js';
 import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/lib/photo-finish.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
@@ -42,7 +42,7 @@ import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libr
   searchLibrary, styleNames, surfaceOptions } from './fast-route/lib/style-library.js';
 import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, preferenceFit, recommendLooks, tune } from './fast-route/lib/style-advisor.js';
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
-import { loadLibraryData, thumbnailStyle } from './fast-route/lib/library-thumbnails.js';
+import { LIBRARY_DATA, loadLibraryData, thumbnailStyle } from './fast-route/lib/library-thumbnails.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
 import { apiBase, backendReady as checkBackend, canonical, importBody, importProject, linkOf, ownerKey, readLinks, readProject, roomsForImport,
   roomsToApply, roomWrite, stateText, syncedRooms, withLocalSketches, writable, writeLink } from './fast-route/lib/project-sync.js';
@@ -50,7 +50,40 @@ import { createTeamDemo, TEAM_DEMO_ROUTES } from './fast-route/lib/team-demo.js'
 import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, remapMediaRefs, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX, MAX_DRAFT_BACKUP_BYTES,
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS, LEGACY_COVER_PREFIXES, canonical as canonicalJson, textHash } from './fast-route/lib/draft-store.js';
 
+import { adaptCatalogDocument } from './fast-route/lib/catalog-adapter.js';
+import { catalogCache, loadEditorCatalogue } from './fast-route/lib/catalog-client.js';
+
 const screen = document.querySelector('#screen');
+const catalogueBackend = indexedDbBackend('interior-design.catalogue');
+const catalogueOrigin = apiBase({meta:document.querySelector('meta[name="api-base"]')?.content, storage:localStorage});
+const shareLink = /^#r=[A-Za-z0-9_-]+$/.test(location.hash);
+const loadStudioScript = name => new Promise((resolve, reject) => {
+  const script = document.createElement('script');
+  script.src = './style-studio/prototype/' + name;
+  script.onload = resolve;
+  script.onerror = reject;
+  document.head.append(script);
+});
+// The end-to-end hook exists before the catalogue loads, so a test can await it right after the page loads. Until the
+// store is set up below, each call waits for the real hook and then forwards to it.
+let storeHookReady;
+if (!shareLink) {
+  const ready = new Promise(resolve => { storeHookReady = resolve; });
+  const later = name => async (...args) => (await ready)[name](...args);
+  window.draftStore = {idle:later('idle'), all:later('all'), read:later('read'), pending:later('pending'), unclaimed:later('unclaimed')};
+}
+const editorCatalogue = shareLink ? null : await loadEditorCatalogue({origin:catalogueOrigin,
+  cache:catalogCache(catalogueBackend, catalogueOrigin || location.origin), adapt:adaptCatalogDocument});
+if (!shareLink) {
+  if (editorCatalogue) {
+    installEditFurniture(editorCatalogue.furniture);
+    window.HB_CATALOG = editorCatalogue.catalogue;
+  } else {
+    await loadStudioScript('catalog.js').catch(() => {});
+  }
+  if (window.HB_CATALOG) await loadStudioScript('reco.js').catch(() => {});
+}
+
 const furnitureCatalogCache = new Map(), furnitureCatalogState = new Map(), furnitureCatalogPending = new Set();
 async function loadFurnitureCatalog(slotId, retry = false) {
   if (furnitureCatalogPending.has(slotId)) return;
@@ -1270,6 +1303,7 @@ function showStorageNotice() {
   for (const old of screen.querySelectorAll(':scope > .storage-notice')) old.remove();
   const retry = text => button(text, () => inBackground(() => catchUp(true)), null, 'pill-btn');
   const notes = [];
+  if (!editorCatalogue && lastPage === 'edit') notes.push(el('p', {class:'storage-notice', role:'status'}, '家具資料可能不是最新'));
   const unsaved = draftStore.unsaved();
   const backupActions = (label, matches) => {
     const status = el('p', {role:'status'});
@@ -4226,10 +4260,10 @@ const shownStyleName = (space = activeSpace(), {applied = false} = {}) => (appli
   ?? ((space?.generatedFinishes || draft.quickDesign) && draft.designStyles?.length ? DESIGN_STYLES[mainStyle(draft)][0] : null)
   ?? (applied ? roomStyleLabel(space) : looks[draft.style]);
 const lib = () => catalogue ?? null;
-let libraryData = null;
+let libraryData = editorCatalogue ? {...editorCatalogue.library, atlasUrl:new URL(editorCatalogue.library.atlas, LIBRARY_DATA).href} : null;
 if (catalogue) {
-  setCatalog(catalogue);
-  loadLibraryData().then(data => {
+  setCatalog(catalogue, libraryData?.items ?? {});
+  if (!libraryData) loadLibraryData().then(data => {
     if (!data) return;
     libraryData = data;
     setCatalog(catalogue, data.items ?? {});
@@ -14281,13 +14315,14 @@ function render(focus = true) {
   }
 }
 
-if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
+if (shareLink) {
   location.replace('./fast-route/' + location.hash);
 } else {
   // Read-only hook for the end-to-end test: wait until storage is at rest, read what is committed.
   window.draftStore = {idle:async () => { let seen; do { seen = background; await draftStore.idle(); await background; } while (seen !== background); },
     all:() => draftStore.readAll(), read:id => draftStore.read(id), readPlanRead:id => draftStore.readPlanRead(id), pending:() => draftStore.pending(), tab:TAB_ID,
     unclaimed:() => unclaimedHomes()};
+  storeHookReady(window.draftStore);
   const fromOthers = () => inBackground(async () => { await draftStore.replay(); await refreshFromStore(true); });
   channel?.addEventListener('message', ({data}) => {
     if (data?.from === TAB_ID) return;

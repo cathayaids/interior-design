@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { byFirstRevision, firstRevisions } from './catalog-document.js';
+import { byFirstRevision, firstRevisions } from './catalog-order.js';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const LEGACY_FILES = {
