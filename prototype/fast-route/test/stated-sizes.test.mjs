@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readNumber, statedSizes } from '../lib/stated-sizes.js';
+import { legacyStatedSizes, readNumber, statedSizes } from '../lib/stated-sizes.js';
 
 const rooms = [{id:'master', name:'主臥', kind:'臥室'}, {id:'study', name:'書房', kind:'書房'}, {id:'living', name:'客廳', kind:'客廳'},
   {id:'kid', name:'小孩房', kind:'臥室'}];
@@ -27,6 +27,7 @@ test('numbers that are not one room\'s size are not taken', () => {
   assert.deepEqual(of('我想設計一個3房2廳，要有安靜的書房'), {});
   assert.deepEqual(of('長4公尺寬3公尺，有主臥和書房'), {}, 'a size before any room name');
   assert.deepEqual(of('書房長4公尺，後來想想書房長5公尺'), {}, 'two values for one axis');
+  assert.deepEqual(of('主臥和書房 4×3 公尺'), {}, 'a shared number without a specific room');
   assert.deepEqual(of('次臥長4公尺', [{id:'a', name:'次臥'}, {id:'b', name:'次臥'}]), {}, 'a name two rooms share');
   assert.deepEqual(of('次臥 1 長 4 公尺，次臥長 5 公尺', [{id:'a', name:'次臥 1'}, {id:'b', name:'次臥'}]), {a:{w:4}, b:{w:5}});
 });
@@ -42,17 +43,46 @@ test('furniture, vague words, other units and grades are not room sizes', () => 
 
 test('a room named only to place another does not take the size', () => {
   assert.deepEqual(of('書房在客廳旁邊，長 4 公尺寬 3 公尺'), {study:{w:4, d:3}});
+  assert.deepEqual(of('主臥長4米。書房旁的桌剛送到，長3米左右'), {master:{w:4}});
+  assert.deepEqual(of('書房在客廳旁有一張桌，長3米左右'), {});
 });
 
-test('only room measurements stated without uncertainty are locked', () => {
+test('attributed room numbers become suggestions even when the wording is approximate', () => {
   assert.deepEqual(of('書房的會議桌長三公尺、寬兩公尺，房間尺寸還沒量。'), {});
   assert.deepEqual(of('客廳的沙發長二點四公尺'), {});
-  assert.deepEqual(of('書房長大約四公尺，麻煩先估，還沒量過'), {});
+  assert.deepEqual(of('主臥長2.4公尺左右的沙發'), {});
+  assert.deepEqual(of('書房長大約四公尺，麻煩先估，還沒量過'), {study:{w:4}});
+  assert.deepEqual(of('書房先估長4米、寬3米左右'), {study:{w:4,d:3}});
+  assert.deepEqual(of('書房尺寸大約 4×3 公尺，還沒量過'), {study:{w:4,d:3}});
   assert.deepEqual(of('想要一間長四公尺、寬三公尺的書房'), {study:{w:4,d:3}});
+  assert.deepEqual(of('想設計一間長四公尺、寬三公尺的書房，這是暫估，還沒量過。'), {study:{w:4,d:3}});
+  assert.deepEqual(of('書房長四公尺、寬三公尺，已經量過。另買一張大約兩公尺的桌子。'), {study:{w:4,d:3}});
   assert.deepEqual(of('小孩房長四公尺、寬三公尺，也要上下舖'), {kid:{w:4,d:3}});
+});
+
+test('alternative dimensions do not suggest one side of the choice', () => {
+  assert.deepEqual(of('書房 4×3 或 5×4 公尺'), {});
+  assert.deepEqual(of('主臥長四公尺到五公尺'), {});
+  assert.deepEqual(of('書房長四公尺、寬三公尺，或是寬四公尺'), {study:{w:4}});
+  assert.deepEqual(of(['書房長4公尺寬3公尺', '書房長4公尺或5公尺']), {study:{d:3}});
 });
 
 test('a later correction replaces the size instead of erasing it', () => {
   assert.deepEqual(Object.fromEntries(statedSizes(['書房長4米', '書房改成長5米'], rooms)), {study:{w:5}});
   assert.deepEqual(Object.fromEntries(statedSizes(['書房長4米寬3米', '客廳安靜一點'], rooms)), {study:{w:4, d:3}});
+});
+
+test('migration can identify sizes attached by the original preview parser', () => {
+  const legacy = text => Object.fromEntries(legacyStatedSizes(text, rooms));
+  const locative = '書房就在客廳旁，長 4 公尺寬 3 公尺';
+  const coordinated = '書房和主臥 4×3 公尺';
+  const approximate = '書房長大約四公尺、寬三公尺，還沒量過';
+
+  assert.deepEqual(legacy(locative), {study:{w:4,d:3}});
+  assert.deepEqual(legacy(coordinated), {master:{w:4,d:3}});
+  assert.deepEqual(legacy(approximate), {});
+  assert.deepEqual(of(locative), {});
+  assert.deepEqual(of(coordinated), {});
+  assert.deepEqual(of(approximate), {study:{w:4,d:3}});
+  assert.deepEqual(legacy(['書房長4米寬3米', '書房改成長5米']), {study:{w:5,d:3}});
 });

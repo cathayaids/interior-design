@@ -129,7 +129,7 @@ function sizeHintsFor(raw, rooms) {
   for (const hint of raw.slice(0, MAX_BRIEF_ROOMS)) {
     const room = byId.get(hint?.id);
     if (!room || hints.has(room.id)) continue;
-    const axes = ['w', 'd'].filter(field => room[field] === undefined && sized(hint[field], field, room.kind));
+    const axes = ['w', 'd', 'h'].filter(field => room[field] === undefined && sized(hint[field], field, room.kind));
     if (axes.length) hints.set(room.id, {id:room.id, ...Object.fromEntries(axes.map(field => [field, hint[field]]))});
   }
   return [...hints.values()];

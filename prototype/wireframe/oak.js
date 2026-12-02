@@ -3,7 +3,7 @@ import * as designProposalLib from './fast-route/lib/design-proposal.js';
 import { finishFilter, roomScene, stages } from './room-scenes.js';
 import { roomDims, roomNavigationPlan, roomReferencePlan, roomReferenceSection, wireframeDrawingSet } from './fast-route/lib/drawings.js';
 import { fitToShape, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
-import { statedSizes } from './fast-route/lib/stated-sizes.js';
+import { legacyStatedSizes, statedSizes } from './fast-route/lib/stated-sizes.js';
 import { DESIGN_PRIORITIES } from './fast-route/lib/generative-design.js';
 import { pingFromDims } from './fast-route/lib/context.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
@@ -27,6 +27,7 @@ import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/li
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { GENERATIVE_CONVERTER, generateSpace, pruneBrief } from './fast-route/lib/generate-client.js';
+import { generativeDimensionLimits } from './fast-route/lib/generative-home.js';
 import { briefDiagram } from './fast-route/lib/brief-diagram.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
 import { buildEditReport, chooseProvider, providerFromParam, sendEditReport } from './fast-route/lib/edit-log.js';
@@ -465,6 +466,7 @@ function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION
     number:Number(record.number) || 0, rev:Number(record.rev) || 0, lastOp:null, ...(record.origin ? {origin:record.origin} : {}),
     activeAt:Number(record.activeAt) || null, claimed:Boolean(record.claimed), gen:record.gen ?? null, ...flags};
   migrateQuoteKeys(restored);  // Upgrading stored selections is not a homeowner edit.
+  reviewSavedTextSizes(restored);
   project.savedText = projectText(project);
   project.savedView = viewText(project);
   return project;
@@ -5034,6 +5036,7 @@ function applySpaceFile(state, file, result, {preferReference = false, syncSelec
           || (selected.planRoomName === undefined && Boolean(selected[field]) && !selected.estimated?.has(field)));
         if (!typed.includes('w')) { selected.w = room.w; selected.estimated?.delete('w'); }
         if (!typed.includes('d')) { selected.d = room.d; selected.estimated?.delete('d'); }
+        if (selected.sizeText) for (const field of ['w', 'd']) delete selected.sizeText[field];
         selected.unsure = room.unsure && typed.length < 2;
         selected.planRoomName = room.planRoomName;
       }
@@ -5682,20 +5685,40 @@ function plannedRooms(state) {
     const second = rooms.filter(room => /臥/.test(room.name) || room.kind === '臥室')[1];
     if (second) Object.assign(second, {name:use, kind:use === '書房' ? '書房' : '臥室', use});
   }
-  // Sizes are only what the owner said for that room and that axis (「書房長四公尺、寬三公尺」); a size the reading
-  // filled in, or a number it cannot tie to one room and axis, is not kept here (C shows it as 待補 / 暫估).
+  // Use sizes found in the owner's words as suggestions. The model's interpretation alone cannot supply a size.
   const said = statedSizes([state.idea ?? '', ...(state.corrections ?? [])], rooms);
   return rooms.map(({w, d, h, ...room}) => ({...room, ...said.get(room.id)}));
 }
-/** The brief as sent: its rooms carry no sizes of their own (the service would take them as the owner's); the draft
- *  phase sends the stated ones, the confirmed phase only the sizes confirmed in C (in conditions.rooms). */
-function briefForRequest(brief, phase, rooms) {
-  const stated = new Map(rooms.map(room => [room.id, room]));
-  return {...brief, rooms:brief.rooms.map(({w, d, h, ...room}) => {
-    if (phase !== 'draft') return room;
-    const said = stated.get(room.id) ?? {};
-    return {...room, ...Object.fromEntries(['w', 'd', 'h'].filter(field => said[field]).map(field => [field, said[field]]))};
-  })};
+
+const dimensionFields = ['w', 'd', 'h'];
+const pendingTextSize = (space, field) => space.estimated?.has(field) && space.sizeText?.[field] === Number(space[field]);
+const textSizeValues = room => Object.fromEntries(dimensionFields.filter(field => room[field] !== undefined).map(field => [field, room[field]]));
+
+// Earlier previews saved text suggestions as if they were hand-entered. Recheck matching values on returning to C.
+function reviewSavedTextSizes(state) {
+  let legacy, suggestions;
+  for (const space of state.spaces ?? []) {
+    if (!space.fromBrief || !space.draftSize || space.sizeText || space.source === 'plan') continue;
+    if (!legacy) {
+      const rooms = plannedRooms(state);
+      legacy = legacyStatedSizes([state.idea ?? '', ...(state.corrections ?? [])], rooms);
+      suggestions = new Map(rooms.map(room => [room.id, room]));
+    }
+    space.sizeText = {};
+    for (const field of dimensionFields) {
+      if (!space.manualDimensions?.has(field) || legacy.get(space.id)?.[field] !== Number(space[field])) continue;
+      space.manualDimensions.delete(field);
+      const value = suggestions.get(space.id)?.[field];
+      if (value !== undefined) {
+        space[field] = String(value);
+        (space.estimated ??= new Set()).add(field);
+        space.sizeText[field] = value;
+      } else {
+        space[field] = '';
+        space.estimated?.delete(field);
+      }
+    }
+  }
 }
 /** Every condition the design service is given, in one place: shown on B3 and B5, sent with each generate. */
 function designConditions(state, rooms, scopedPlan = false) {
@@ -5721,13 +5744,13 @@ function designConditions(state, rooms, scopedPlan = false) {
     ...(typeof state.brief?.allowCorridor === 'boolean' ? {allowCorridor:state.brief.allowCorridor} : {}),
   };
 }
-function conditionList(state, rooms = plannedRooms(state), scopedPlan = false) {
+function conditionList(state, rooms = plannedRooms(state), scopedPlan = false, draftPhase = true) {
   const answers = state.answers ?? {};
   const styles = designStylesOf(state).map(item => DESIGN_STYLES[item.index][0] + ' ' + item.weight + '%').join('、');
   const uses = rooms.filter(room => room.use).map(room => room.name + (room.name === room.use ? '' : '→' + room.use));
   return el('dl', {class:'flow-conditions'}, [
     scopedPlan ? ['空間來源', '所選平面圖'] : state.idea && ['你說的', state.idea],
-    ['空間', rooms.map(room => room.name + (room.w && room.d ? ' ' + room.w + '×' + room.d : '')).join('、') || '待補'],
+    ['空間', rooms.map(room => room.name + (room.w && room.d ? ' ' + room.w + '×' + room.d + (draftPhase ? '（暫估）' : '') : '')).join('、') || '待補'],
     uses.length > 0 && ['用途', uses.join('、')],
     ['住幾人', answers.household || '略過'],
     ['約幾坪', answers.area ? (answers.areaPing ? pingText(answers.area) : '不知道') : '略過'],
@@ -5767,7 +5790,7 @@ function heardPage() {
         // Slot for the brief diagram (Owner: briefDiagram(rooms, {household, areaPing, preferences}) → SVG string).
         briefDiagramView(rooms, state.answers),
         el('ul', {class:'flow-chips', 'aria-label':'要設計的空間'}, rooms.map((room, index) => el('li', {}, el('span', {}, room.name),
-          room.w && room.d ? el('small', {}, room.w + ' × ' + room.d + ' 公尺') : el('small', {}, '尺寸待補'),
+          room.w && room.d ? el('small', {}, room.w + ' × ' + room.d + ' 公尺（到空間資料核對）') : el('small', {}, '尺寸待補'),
           brief.rooms.length > 1 && el('button', {type:'button', 'aria-label':'拿掉' + room.name, onclick:() => answer(() => {
             brief.rooms.splice(index, 1);
             state.brief = pruneBrief(brief);
@@ -5858,26 +5881,28 @@ function composingPage() {
   const state = draft;
   const phase = state.composePhase === 'draft' ? 'draft' : 'confirmed';
   const job = designJobs.get(state);
-  const base = phase === 'draft' ? plannedRooms(state) : state.spaces.filter(space => space.name).map(space => {
+  const preliminaryRooms = phase === 'draft' ? plannedRooms(state) : [];
+  const base = phase === 'draft' ? preliminaryRooms.map(({w, d, h, ...room}) => room) : state.spaces.filter(space => space.name).map(space => {
     const finishes = photoFinishLook(space, roomEdits(space, state));
     const shot = (space.photos ?? []).find(item => item.mediaId === space.activePhotoId) ?? space.photos?.at(-1);
     // Only the owner's sizes and plan readings can constrain the geometry.
     const hard = field => Boolean(space[field]) && (space.manualDimensions?.has(field) || (space.source === 'plan' && !space.estimated?.has(field)));
     return {id:space.id, name:space.name, kind:space.kind, ...(space.use ? {use:space.use} : {}),
-      ...Object.fromEntries(['w', 'd', 'h'].filter(hard).map(field => [field, Number(space[field])])), ...(space.window ? {window:space.window} : {}),
+      ...Object.fromEntries(dimensionFields.filter(hard).map(field => [field, Number(space[field])])), ...(space.window ? {window:space.window} : {}),
       ...(finishes.floor || finishes.wall ? {materials:{...(finishes.floor ? {floor:shot?.analysis?.floorMaterial} : {}), ...(finishes.wall ? {wall:shot?.analysis?.wallMaterial} : {})}} : {}),
       ...(shot?.analysis ? {observations:[...(shot.analysis.largeFurniture ?? []).map(piece => piece.label), ...(shot.analysis.observations ?? [])].slice(0, 12)} : {})};
   });
   const measuredPlan = phase === 'confirmed' && state.homeModel?.source?.kind === 'plan';
   const conditions = {...designConditions(state, base, measuredPlan), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
-  const sizeHints = phase === 'confirmed' && !measuredPlan ? state.spaces.filter(space => space.name).flatMap(space => {
-    const axes = Object.fromEntries(['w', 'd'].filter(field => sizeGuessApplies(space, field))
-      .map(field => [field, Number(space[field])]));
+  const sizeHints = measuredPlan ? [] : (phase === 'draft' ? preliminaryRooms : state.spaces.filter(space => space.name)).flatMap(space => {
+    const axes = phase === 'draft' ? textSizeValues(space)
+      : Object.fromEntries(dimensionFields.filter(field => pendingTextSize(space, field) || sizeGuessApplies(space, field))
+        .map(field => [field, Number(space[field])]));
     return Object.keys(axes).length ? [{id:space.id, ...axes}] : [];
-  }) : [];
+  });
   if (sizeHints.length) conditions.sizeHints = sizeHints;
   // A measured plan scopes the brief to the selected rooms. The style-first entry may have no original brief.
-  const brief = !measuredPlan && state.brief ? briefForRequest(state.brief, phase, base) : {scope:base.length > 1 ? 'home' : 'room',
+  const brief = !measuredPlan && state.brief ? {...state.brief, rooms:state.brief.rooms.map(({w, d, h, ...room}) => room)} : {scope:base.length > 1 ? 'home' : 'room',
     summary:'先選了' + designStylesOf(state).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '風格，要設計' + base.map(room => room.name).join('、'),
     rooms:base.map(({id, name, kind}) => ({id, name, kind})), needs:[], questions:[]};
   const styles = designStylesOf(state);
@@ -5894,10 +5919,13 @@ function composingPage() {
     for (const room of result.rooms) {
       const space = byId.get(room.id);
       if (!space) continue;
-      for (const field of ['w', 'd', 'h']) {
+      for (const field of dimensionFields) {
         if (room[field] && !space.manualDimensions?.has(field) && space.source !== 'plan') {
           // Once generation changes an axis, its number comes from the new design.
-          if (space.sizeGuessDimensions && Number(room[field]) !== Number(space[field])) delete space.sizeGuessDimensions[field];
+          if (Number(room[field]) !== Number(space[field])) {
+            if (space.sizeGuessDimensions) delete space.sizeGuessDimensions[field];
+            if (space.sizeText) delete space.sizeText[field];
+          }
           space[field] = String(room[field]); (space.estimated ??= new Set()).add(field);
         }
       }
@@ -5929,8 +5957,9 @@ function composingPage() {
       job.status === 'error'
         ? designFailure(job, () => { designJobs.delete(state); render(false); }, link(phase === 'draft' ? '回去改風格' : '回去改條件', phase === 'draft' ? 'styles' : 'gather', 'button secondary'))
         : progressList(lines, 1, true),
-      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'), conditionList(state, base, measuredPlan),
-        sizeHints.length > 0 && el('p', {class:'muted'}, '依推薦的暫估尺寸排圖，必要時會為動線調整。')),
+      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'),
+        conditionList(state, phase === 'draft' ? preliminaryRooms : base, measuredPlan, phase === 'draft'),
+        sizeHints.length > 0 && el('p', {class:'muted'}, '暫估尺寸會用在排圖，可能隨格局與動線調整。')),
     ],
     el('small', {class:'muted'}, job.status === 'error' ? '問題的答案、風格和照片都還在。' : '模型在雲端運算，好了會自動打開。'));
 }
@@ -6095,17 +6124,32 @@ function firstDraftPage() {
       button('用我家的尺寸畫', () => {
         // The draft's rooms become the project's rooms; its sizes stay estimates until the owner gives real ones.
         const before = new Map((state.spaces ?? []).map(space => [space.id, space]));
-        // Only a size the owner said for this room and axis (plannedRooms, from their own words) is kept as theirs; a
-        // size the reading or the draft filled in stays an estimate (draftSize) so C shows where each one came from.
         const stated = new Map(plannedRooms(state).map(room => [room.id, room]));
+        const redrawn = state.textSizeDraftAt !== draftDesign.at;
         state.spaces = draftDesign.rooms.map(room => {
-          if (before.has(room.id)) return before.get(room.id);
-          const said = stated.get(room.id) ?? {};
-          const given = ['w', 'd', 'h'].filter(field => said[field]);
-          const sized = Object.fromEntries(['w', 'd', 'h'].map(field => [field, given.includes(field) ? String(said[field]) : '']));
-          return Object.assign(namedSpace(room.name), {id:room.id, kind:namedSpace(room.kind || room.name).kind, ...sized,
-            fromBrief:true, assumed:false, draftSize:{w:room.w, d:room.d, h:room.h}}, given.length ? {manualDimensions:new Set(given)} : {}, room.use ? {use:room.use} : {});
+          const previous = before.get(room.id);
+          const space = previous ?? {...namedSpace(room.name), id:room.id, kind:namedSpace(room.kind || room.name).kind,
+            fromBrief:true, assumed:false, ...(room.use ? {use:room.use} : {})};
+          if (!previous || redrawn) {
+            space.draftSize = {w:room.w, d:room.d, h:room.h};
+            const suggestions = stated.get(room.id);
+            space.sizeText ??= {};
+            for (const field of dimensionFields) {
+              if (space.source === 'plan' || measuredAxis(space, field) || sizeGuessApplies(space, field)) continue;
+              if (suggestions?.[field] !== undefined) {
+                space.sizeText[field] = suggestions[field];
+                space[field] = String(suggestions[field]);
+                (space.estimated ??= new Set()).add(field);
+              } else if (pendingTextSize(space, field)) {
+                space[field] = '';
+                space.estimated.delete(field);
+                delete space.sizeText[field];
+              }
+            }
+          }
+          return space;
         });
+        state.textSizeDraftAt = draftDesign.at;
         state.activeSpace = 0;
         go('gather');
       }, null, 'button primary')));
@@ -6128,22 +6172,62 @@ function gatherPage() {
   // C1's fourth way: on a phone the walk-through starts here; on a computer a QR code hands it to the phone.
   const handheld = matchMedia('(pointer: coarse)').matches || matchMedia('(max-width: 767px)').matches;
   const usual = (space, field) => space.draftSize?.[field] ?? (field === 'h' ? 2.8 : space.defaults[field === 'w' ? 0 : 1]);
-  const pending = state.spaces.flatMap(space => ['w', 'd'].filter(field => !space[field]).map(field => [space, field]));
+  const pendingSizes = () => state.spaces.flatMap(space => ['w', 'd'].filter(field => !space[field]).map(field => [space, field]));
+  const pendingMessage = el('p', {class:'flow-pending'});
+  const updatePendingMessage = () => {
+    const pending = pendingSizes();
+    pendingMessage.hidden = !pending.length;
+    pendingMessage.textContent = pending.length ? '還有 ' + pending.length + ' 個尺寸待補：' + [...new Set(pending.map(([space]) => space.name))].join('、') : '';
+  };
+  updatePendingMessage();
+  const roomSizeText = space => space.w && space.d ? space.w + ' × ' + space.d + ' 公尺' : '尺寸待補';
+  const roomSizes = new Map(state.spaces.map(space => [space, el('small', {}, roomSizeText(space))]));
   const note = el('small', {class:'flow-gather-note', role:'status'}, gatherNotice);
   gatherNotice = '';
-  const sizeInput = (field, label) => el('label', {class:'flow-size'}, el('span', {}, label),
-    el('input', {type:'number', inputmode:'decimal', step:'0.1', min:LIMITS[field][0], max:LIMITS[field][1], value:selected[field] || '',
+  const recordSize = (field, value) => {
+    selected[field] = value;
+    (selected.manualDimensions ??= new Set())[value ? 'add' : 'delete'](field);
+    selected.estimated?.delete(field);
+    if (selected.sizeText) delete selected.sizeText[field];
+  };
+  const sourceLabel = field => pendingTextSize(selected, field) ? '文字讀到，待確認' : selected[field] ? sizeSourceLabel(selected, field) : '待補';
+  const sizeInput = (field, label) => {
+    const bounds = generativeDimensionLimits(field, selected.kind);
+    const source = el('small', {}, sourceLabel(field));
+    return el('label', {class:'flow-size'}, el('span', {}, label),
+    el('input', {type:'number', inputmode:'decimal', step:'0.001', min:bounds[0], max:bounds[1], value:selected[field] || '',
+      'data-dimension':field,
       placeholder:'待補（暫估 ' + usual(selected, field) + '）', 'aria-label':selected.name + label + '（公尺）',
       onchange:event => {
         const value = event.target.value;
-        if (value && (Number(value) < LIMITS[field][0] || Number(value) > LIMITS[field][1])) { note.textContent = label + '要在 ' + LIMITS[field].join('–') + ' 公尺之間'; return; }
-        selected[field] = value;
-        (selected.manualDimensions ??= new Set())[value ? 'add' : 'delete'](field);
-        selected.estimated?.delete(field);
+        if (!event.target.validity.valid) {
+          event.target.value = selected[field] || '';
+          note.textContent = label + '請填 ' + bounds.join('–') + ' 公尺，最多三位小數。';
+          return;
+        }
+        recordSize(field, value);
+        source.textContent = sourceLabel(field);
+        sizeReview.hidden = !textAxes().length;
+        roomSizes.get(selected).textContent = roomSizeText(selected);
+        note.textContent = '';
+        updatePendingMessage();
         saveProjects();
-        render(false);
       }}),
-    el('small', {}, selected[field] ? sizeSourceLabel(selected, field) : '待補'));
+    source);
+  };
+  const textAxes = () => dimensionFields.filter(field => pendingTextSize(selected, field));
+  const adoptTextSizes = () => {
+    const axes = textAxes();
+    for (const field of axes) recordSize(field, selected[field]);
+    gatherNotice = '已採用' + selected.name + '的文字尺寸。';
+    saveProjects();
+    render(false);
+    screen.querySelector('[data-dimension="' + axes[0] + '"]')?.focus({preventScroll:true});
+  };
+  const sizeReview = el('div', {}, el('div', {class:'flow-size'},
+    el('small', {}, '核對後可採用或改填。直接畫圖會先用暫估。'),
+    button('採用文字尺寸', adoptTextSizes, null, 'pill-btn')));
+  sizeReview.hidden = !textAxes().length;
   const shots = selected.photos ?? [];
   const shot = selected.source === 'photo' ? shots.find(item => item.mediaId === selected.activePhotoId) ?? shots.at(-1) : null;
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));
@@ -6152,7 +6236,7 @@ function gatherPage() {
     el('div', {class:'focus-flow-visual flow-visual flow-rooms', 'aria-label':'你家的空間'},
       el('ul', {}, state.spaces.map((space, index) => el('li', {},
         el('button', {type:'button', 'aria-pressed':String(index === state.activeSpace), onclick:refresh(() => { state.activeSpace = index; })},
-          el('strong', {}, space.name), el('small', {}, space.w && space.d ? space.w + ' × ' + space.d + ' 公尺' : '尺寸待補'),
+          el('strong', {}, space.name), roomSizes.get(space),
           el('small', {}, space.source === 'photo' ? '有照片' : space.source === 'plan' ? '平面圖' : space.assumed ? '先用客廳，可以改' : ''))))),
       !usesMeasuredPlan && !choice && el('div', {class:'flow-add-room'}, addKind, button('加一個空間', refresh(() => {
         state.spaces.push(namedSpace(addKind.value));
@@ -6184,6 +6268,7 @@ function gatherPage() {
       }}),
       el('h3', {class:'flow-q'}, '補尺寸（知道就填）'),
       el('div', {class:'flow-sizes', role:'group', 'aria-label':selected.name + '的尺寸'}, sizeInput('w', '長'), sizeInput('d', '寬'), sizeInput('h', '天花板高度')),
+      sizeReview,
       el('div', {class:'flow-size flow-window'}, roomWindowSelect('窗型', selected.window, value => {
         selected.window = value; selected.windowChosenByOwner = Boolean(value); saveProjects(); render(false);
       })),
@@ -6192,19 +6277,19 @@ function gatherPage() {
         state.activeSpace = 0;
       }), null, 'text-link link-button'),
       note,
-      pending.length > 0 && el('p', {class:'flow-pending'}, '還有 ' + pending.length + ' 個尺寸待補：' + [...new Set(pending.map(([space]) => space.name))].join('、')),
+      pendingMessage,
     ],
     el('div', {class:'space-actions'},
       button('不知道，先用暫估尺寸', () => {
         if (state.planChoice) { note.textContent = '先選要做整戶、一間或幾間。'; return; }
         // The estimates are taken on purpose: said as 暫估 and kept apart from the owner's own sizes.
-        for (const [space, field] of pending) { space[field] = String(usual(space, field)); (space.estimated ??= new Set()).add(field); }
+        for (const [space, field] of pendingSizes()) { space[field] = String(usual(space, field)); (space.estimated ??= new Set()).add(field); }
         saveProjects();
         proceed();
       }, null, 'text-link link-button'),
       button('確認，畫出平面配置', () => {
         if (state.planChoice) { note.textContent = '先選要做整戶、一間或幾間。'; return; }
-        if (pending.length) { note.textContent = '還有尺寸待補：填上，或按「不知道，先用暫估尺寸」。'; return; }
+        if (pendingSizes().length) { note.textContent = '還有尺寸待補：填上，或按「不知道，先用暫估尺寸」。'; return; }
         proceed();
       }, null, 'button primary')));
 }
@@ -6279,6 +6364,7 @@ function applySizeGuess(state, guess) {
     filled.forEach(field => {
       space[field] = String(size[field === 'w' ? 0 : 1]);
       (space.estimated ??= new Set()).add(field);
+      if (space.sizeText) delete space.sizeText[field];
     });
     if (filled.length) {
       space.sizeGuess = guess.id;
@@ -6667,6 +6753,7 @@ function mergePlanSpaces(spaces, recognized) {
     else { saved.w = incoming.w; saved.estimated?.delete('w'); }
     if (dEdited) (saved.manualDimensions ??= new Set()).add('d');
     else { saved.d = incoming.d; saved.estimated?.delete('d'); }
+    if (saved.sizeText) for (const field of ['w', 'd']) delete saved.sizeText[field];
     saved.unsure = incoming.unsure && (!wEdited || !dEdited);
     saved.planRoomName = incoming.planRoomName;
     return saved;

@@ -4486,8 +4486,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText(/這個裝置目前無法打開整戶 3D/).waitFor();
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), '平面', '整戶 3D 失敗時回到平面按鈕');
     await page.evaluate(() => { window.noWebGL = false; });
-    // Review 6241819 ②③: sizes in words are bound to their room and axis, and a reading that put a size on the wrong
-    // room does not become the owner's; a device without WebGL shows the same draft's plan in B5.
+    // B previews use room-specific size hints. A number the reader assigned to the wrong room is dropped,
+    // and a device without WebGL still shows the same draft's plan in B5.
     briefOverride = idea => {
       const answer = fakeUnderstand(idea);
       for (const room of answer.brief.rooms) {
@@ -4499,8 +4499,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await begin('兩房一廳，書房長四公尺、寬三公尺');
     await main.locator('[aria-label="要設計的空間"]').waitFor();
     briefOverride = null;
-    assert.deepEqual(await main.locator('[aria-label="要設計的空間"] li').evaluateAll(list => list.map(li => li.querySelector('span').textContent + '：' + li.querySelector('small').textContent)),
-      ['主臥：尺寸待補', '次臥：尺寸待補', '客廳：尺寸待補', '廚房：尺寸待補', '書房：4 × 3 公尺']);
+    const heardSizes = await main.locator('[aria-label="要設計的空間"] li').evaluateAll(list => list.map(li => li.querySelector('span').textContent + '：' + li.querySelector('small').textContent));
+    assert.deepEqual(heardSizes.slice(0, 4), ['主臥：尺寸待補', '次臥：尺寸待補', '客廳：尺寸待補', '廚房：尺寸待補']);
+    assert.match(heardSizes[4], /^書房：.*4 × 3 公尺/);
     await link('略過，直接挑風格').click();
     await at('#styles?');
     await page.evaluate(() => { window.noWebGL = true; });
@@ -4519,23 +4520,108 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), '書房');
     await page.evaluate(() => { window.noWebGL = false; });
     const wordsAsk = sent.filter(body => body.phase === 'draft').at(-1);
-    assert.deepEqual(wordsAsk.brief.rooms.map(room => [room.name, room.w ?? '-', room.d ?? '-']),
-      [['主臥', '-', '-'], ['次臥', '-', '-'], ['客廳', '-', '-'], ['廚房', '-', '-'], ['書房', 4, 3]], '只送原文綁到該房該軸的尺寸');
+    const draftStudy = wordsAsk.conditions.rooms.find(room => room.name === '書房');
+    const hardAxes = room => [room.w, room.d, room.h];
+    const unsetAxes = [undefined, undefined, undefined];
+    for (const room of [...wordsAsk.brief.rooms, ...wordsAsk.conditions.rooms, ...generativeInput(wordsAsk).rooms]) {
+      assert.deepEqual(hardAxes(room), unsetAxes, 'B 的初稿不鎖定任何文字尺寸：' + room.name);
+    }
+    assert.deepEqual(wordsAsk.conditions.sizeHints, [{id:draftStudy.id,w:4,d:3}], '只有能綁定的文字才作為暫估參考');
     await button('用我家的尺寸畫').click();
     await at('#gather?');
     await main.locator('.flow-rooms').getByRole('button', {name:/^書房/}).click();
-    assert.deepEqual((await main.getByRole('group', {name:'書房的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['你給的', '你給的']);
+    const sizeLabels = room => main.getByRole('group', {name:room + '的尺寸'}).locator('small').allTextContents();
+    const sizeInput = (room, axis) => main.getByLabel(room + axis + '（公尺）', {exact:true});
+    const dimensions = async room => [await sizeInput(room, '長').inputValue(), await sizeInput(room, '寬').inputValue()];
+    const pendingSource = '文字讀到，待確認';
+    assert.deepEqual((await sizeLabels('書房')).slice(0, 2), [pendingSource, pendingSource]);
+    assert.deepEqual(await dimensions('書房'), ['4', '3']);
     await main.locator('.flow-rooms').getByRole('button', {name:/^主臥/}).click();
-    assert.deepEqual((await main.getByRole('group', {name:'主臥的尺寸'}).locator('small').allTextContents()).slice(0, 2), ['待補', '待補']);
-    // C2 on one sentence room: 小客廳 is taken as an estimate, and the quote range says the sizes are estimates.
-    await begin('想設計客廳');
-    await main.locator('[aria-label="要設計的空間"]').waitFor();
-    await link('略過，直接挑風格').click();
-    await at('#styles?');
-    await button('照這些畫一版').click();
+    assert.deepEqual((await sizeLabels('主臥')).slice(0, 2), ['待補', '待補']);
+
+    const gatherFromWords = async idea => {
+      await begin(idea);
+      await main.locator('[aria-label="要設計的空間"]').waitFor();
+      await link('略過，直接挑風格').click();
+      await at('#styles?');
+      await button('照這些畫一版').click();
+      await at('#first-draft?');
+      await button('用我家的尺寸畫').click();
+      await at('#gather?');
+    };
+    // Review c52dd98: provisional dimensions before the room name belong to that room without becoming measured.
+    await gatherFromWords('想設計一間長四公尺、寬三公尺的書房，這是暫估，還沒量過。');
+    assert.deepEqual((await sizeLabels('書房')).slice(0, 2), [pendingSource, pendingSource]);
+    assert.deepEqual(await dimensions('書房'), ['4', '3']);
+    await button('不知道，先用暫估尺寸').click();
+    await at('#result?');
+    const skippedWords = sent.filter(body => body.phase === 'confirmed').at(-1);
+    assert.deepEqual(hardAxes(generativeInput(skippedWords).rooms[0]), unsetAxes, '略過文字核對後，實際 API 仍沒有硬尺寸');
+    assert.deepEqual(skippedWords.conditions.sizeHints, [{id:skippedWords.conditions.rooms[0].id,w:4,d:3}]);
+    await button('報價與重點').click();
+    await main.locator('.result-quote-sheet[open]').getByText(/尺寸是暫估的・實際以現場丈量為準/).waitFor();
+    await page.keyboard.press('Escape');
+    await main.getByRole('link', {name:'更新空間資料'}).click();
+    await at('#gather?');
+    assert.deepEqual((await sizeLabels('書房')).slice(0, 2), [pendingSource, pendingSource], '回 C 區還能採用這組未確認的尺寸');
+
+    // An approximate desk in the following sentence does not affect the room's 4 × 3 suggestion.
+    await gatherFromWords('書房長四公尺、寬三公尺，已經量過。另買一張大約兩公尺的桌子。');
+    await settled(page);
+    await page.reload();
+    await main.getByRole('group', {name:'書房的尺寸'}).waitFor();
+    assert.deepEqual((await sizeLabels('書房')).slice(0, 2), [pendingSource, pendingSource]);
+    assert.deepEqual(await dimensions('書房'), ['4', '3']);
+    await button('採用文字尺寸').click();
+    assert.deepEqual((await sizeLabels('書房')).slice(0, 2), ['你給的', '你給的']);
+    assert.deepEqual(await dimensions('書房'), ['4', '3']);
+    await button('確認，畫出平面配置').click();
+    await at('#result?');
+    const adoptedWords = sent.filter(body => body.phase === 'confirmed').at(-1);
+    assert.deepEqual(hardAxes(generativeInput(adoptedWords).rooms[0]), [4, 3, undefined], 'C 區採用後才鎖定文字尺寸');
+    assert.equal(adoptedWords.conditions.sizeHints, undefined);
+
+    // A subsequent B5 redraw updates a pending text axis, while keeping the width the owner entered in C.
+    await gatherFromWords('書房長四公尺、寬三公尺');
+    const redrawnProject = projectOf(page);
+    assert.deepEqual(await dimensions('書房'), ['4', '3']);
+    await sizeInput('書房', '寬').fill('3.2');
+    await sizeInput('書房', '寬').press('Tab');
+    await page.goBack();
+    await at('#first-draft?');
+    await main.getByLabel('想改什麼？').fill('書房長四點八公尺、寬四公尺');
+    await button('改這一版').click();
     await at('#first-draft?');
     await button('用我家的尺寸畫').click();
     await at('#gather?');
+    assert.equal(projectOf(page), redrawnProject);
+    assert.deepEqual(await dimensions('書房'), ['4.8', '3.2']);
+    assert.deepEqual((await sizeLabels('書房')).slice(0, 2), [pendingSource, '你給的']);
+
+    // The button must submit the just-edited field on the same click that blurs it.
+    await sizeInput('書房', '長').fill('5.1');
+    const beforeClick = sent.filter(body => body.phase === 'confirmed').length;
+    await button('確認，畫出平面配置').click();
+    await at('#result?');
+    const afterClick = sent.filter(body => body.phase === 'confirmed');
+    assert.equal(afterClick.length, beforeClick + 1, '改完尺寸直接按一次就畫圖');
+    const directEdit = afterClick.at(-1);
+    assert.deepEqual(hardAxes(generativeInput(directEdit).rooms[0]), [5.1, 3.2, undefined]);
+    assert.equal(directEdit.conditions.sizeHints, undefined);
+
+    // Uploading a plan replaces a pending text axis, while typing the other axis preserves the owner's value.
+    await gatherFromWords('想設計客廳，客廳長六公尺、寬五公尺');
+    assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), [pendingSource, pendingSource]);
+    await sizeInput('客廳', '寬').fill('3.2');
+    await sizeInput('客廳', '寬').press('Tab');
+    assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), [pendingSource, '你給的']);
+    await uploadPlanForScope();
+    assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), ['平面圖讀的', '你給的']);
+    assert.deepEqual(await dimensions('客廳'), [String(original.rooms.find(room => room.name === '客廳').len), '3.2']);
+    assert.equal(await button('採用文字尺寸').count(), 0);
+    // C2 can replace pending text dimensions with 小客廳, which stays an estimate in the price range.
+    await gatherFromWords('客廳長四點五公尺、寬三點八公尺');
+    assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), [pendingSource, pendingSource]);
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:/什麼都沒有/}).click();
     await at('#size-guess?');
     await main.getByRole('group', {name:'推薦尺寸'}).getByRole('button', {name:/^小客廳/}).click();
@@ -4543,6 +4629,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('用這個尺寸').click();
     await at('#gather?');
     assert.deepEqual([await main.getByLabel('客廳長（公尺）').inputValue(), await main.getByLabel('客廳寬（公尺）').inputValue()], ['4.5', '3.8']);
+    assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), ['暫估（小客廳）', '暫估（小客廳）']);
+    assert.equal(await button('採用文字尺寸').count(), 0, '即使數值相同，推薦尺寸也取代文字來源');
     await button('確認，畫出平面配置').click();
     await at('#result?');
     const guessAsk = sent.filter(body => body.phase === 'confirmed').at(-1);

@@ -132,6 +132,30 @@ test('C2 estimate may be dropped if it cannot coexist with a confirmed axis and 
   assert.equal(calls.filter(call => call.provider === 'model').length,1);
 });
 
+test('a suggested ceiling height guides the draft but only an adopted height is locked', async t => {
+  const room = {id:'study',name:'書房',kind:'書房'};
+  const body = {step:'generate',phase:'draft',styleIndex:0,idea:'書房天花板高約三公尺',
+    brief:{scope:'room',summary:'設計書房',rooms:[room]},
+    conditions:{rooms:[room],sizeHints:[{id:room.id,h:3}]}};
+  const answer = completed({rooms:[{...room,x:0,z:0,w:4,d:3,h:2.8}],doors:[],finishes:[],notes:[]});
+  const calls = mockProviders(t,{modelReplies:[answer,answer]});
+
+  const draft = await submit(body);
+  assert.equal(draft.status,200);
+  assert.equal(draft.data.rooms[0].h,3);
+  assert.equal(draft.data.homeModel.rooms[0].dimensions.h,'estimated');
+  assert.deepEqual(calls[1].input.sizeHints,[{id:room.id,h:3}]);
+  assert.equal(calls[1].input.rooms[0].h,undefined);
+
+  body.phase = 'confirmed';
+  body.conditions.rooms = [{...room,h:3}];
+  const confirmed = await submit(body);
+  assert.equal(confirmed.status,200);
+  assert.equal(confirmed.data.rooms[0].h,3);
+  assert.equal(confirmed.data.homeModel.rooms[0].dimensions.h,'stated');
+  assert.equal(calls[3].input.sizeHints,undefined);
+});
+
 test('two incomplete replies yield an error without reporting a generated design', async t => {
   const body = requestFixture();
   const original = structuredClone(body);

@@ -47,7 +47,7 @@ export function fakeGenerate(body) {
       ...(room.kind === '廚房' ? {kitchenIsland:openKitchen} : {}), ...(room.kind === '餐廳' && dining ? {tableSeats:6} : {}),
       ...(room.kind === '客廳' && pets ? {petPerch:true} : {}), ...(room.name === '主臥' && /收納/.test(prefs) ? {storageWall:true} : {})};
     return {id:room.id, name:room.name, kind:room.kind, w:Number(room.w) || hint?.w || Math.round((usual[0] + grow) * scale * 10) / 10,
-      d:Number(room.d) || hint?.d || Math.round(usual[1] * scale * 10) / 10, h:Number(room.h) || 2.8, finishes, ...(room.window ? {window:room.window} : {})};
+      d:Number(room.d) || hint?.d || Math.round(usual[1] * scale * 10) / 10, h:Number(room.h) || hint?.h || 2.8, finishes, ...(room.window ? {window:room.window} : {})};
   });
   const order = quietStudy ? [...rooms.filter(room => room.kind !== '書房'), ...rooms.filter(room => room.kind === '書房')] : rooms;
   const text = '我想設計整戶' + (body?.conditions?.allowCorridor !== false && order.length > 3 ? '，房間都接到走道' : '');
