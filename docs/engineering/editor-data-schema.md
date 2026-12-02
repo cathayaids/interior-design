@@ -2,7 +2,9 @@
 
 Status: design record for review. The baseline is the AD-018 integration commit. The migrations linked below define the current tables and the new RoomState write constraint. The OpenAPI draft defines planned behavior where an operation is marked `x-status: planned`. The construction records and receipt storage described here are proposals.
 
-- [OpenAPI 3.1 contract (AD-046 draft)](editor-openapi.yaml)
+- [OpenAPI 3.1 contract v2.2 (current draft)](editor-openapi-v2.yaml), [what changed from v1](api-v2-changes.md)
+- [OpenAPI 3.1 contract v1 (AD-046, old version)](editor-openapi.yaml)
+- [Shared conventions for every module](module-conventions.md), [furniture catalogue tables](catalog-tables.md)
 - [Base PostgreSQL tables](../../db/migrations/0001_init.sql)
 - [RoomState validation migration](../../db/migrations/0002_room_state_shape.sql)
 - [Current room-state implementation](../../prototype/fast-route/lib/edit-commands.js)
