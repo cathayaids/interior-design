@@ -1,10 +1,11 @@
 // AD-062: today's catalogue sources as one consistent set of records, sizes in integer millimetres.
 // Based on the AD-045 trial conversion (Shared/interior-design/AD-045-trial/convert.mjs), updated for this branch:
 // ADDABLE, PIECES and FINISHES now live in edit-furniture-catalog.js; units are millimetres (AD-045 v4).
-// Sources:
-//   docs/proposal/product-design/prototype/catalog.js (window.HB_CATALOG), its models/CREDITS.md,
+// Sources (AD-073: catalog.js and library.json are now generated from the catalogue, so this first import reads the
+// files as they were before the switch, catalog/legacy/baseline/):
+//   catalog/legacy/baseline/catalog.js (window.HB_CATALOG), docs/proposal/product-design/prototype/models/CREDITS.md,
 //   prototype/fast-route/lib/edit-furniture-catalog.js, prototype/fast-route/lib/style-library.js,
-//   prototype/fast-route/assets/library/library.json (3D-measured sizes of the normalised models).
+//   catalog/legacy/baseline/library.json (3D-measured sizes of the normalised models).
 // Read-only: returns plain objects; scripts/catalog-import.mjs writes them to SQLite.
 import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
@@ -38,9 +39,9 @@ export async function loadLegacyCatalog(repo) {
   const read = (p) => readFileSync(join(repo, p), 'utf8');
   const lib = (p) => import(pathToFileURL(join(repo, p)).href);
   const window = {};
-  vm.runInContext(read('docs/proposal/product-design/prototype/catalog.js'), vm.createContext({ window, console: { assert() {}, log() {} } }));
+  vm.runInContext(read('catalog/legacy/baseline/catalog.js'), vm.createContext({ window, console: { assert() {}, log() {} } }));
   const cat = window.HB_CATALOG;
-  const measured = JSON.parse(read('prototype/fast-route/assets/library/library.json')).items;
+  const measured = JSON.parse(read('catalog/legacy/baseline/library.json')).items;
   // AD-065: the system pieces as the product draws them (catalog/measured-pieces.json), whole millimetres per variant
   // AD-069: sizes are in the catalogue frame (front +z, w = front width); a file in the old layout frame is refused.
   const measuredPiecesFile = existsSync(join(repo, 'catalog/measured-pieces.json')) ? JSON.parse(read('catalog/measured-pieces.json')) : null;

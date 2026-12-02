@@ -21,9 +21,17 @@
 //
 // One writer at a time: WAL, BEGIN IMMEDIATE and a 5 s busy timeout, so two publishes queue instead of failing or
 // corrupting (readers are never blocked). Only this module opens the catalogue for writing.
-import { readdirSync } from 'node:fs';
+//
+// Every publish to the master is backed up first (user decision 2026-12-02, AD-073): a consistent copy (VACUUM INTO)
+// in backups/before-publish/ next to the master (CATALOG_BACKUP_DIR to choose another, also for a copy), checked with
+// integrity_check, named catalog-<date>-<time>-publish-r<N>.sqlite, never pruned. Its own folder, so
+// catalog-backup.sh (newest backups/catalog-*.sqlite → preview/) never mistakes it for the newest state. No backup,
+// no publish. Model files are not copied: they are only ever added, never overwritten.
+import { randomUUID } from 'node:crypto';
+import { chmodSync, linkSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { catalogDb } from './catalog-db.js';
+import { catalogDb, isMasterPath, prodDir } from './catalog-db.js';
 import { DELETABLE_TABLES, LOGGED_TABLES, tableColumns } from '../scripts/catalog/log-triggers.mjs';
 
 const MIGRATION_COUNT = readdirSync(new URL('../catalog/migrations/', import.meta.url)).filter((f) => /^\d{4}_.*\.sql$/.test(f)).length;
@@ -224,10 +232,54 @@ function mustBe(row, ...states) {
  * Apply a change set's operations as revision r<N+1> inside one IMMEDIATE transaction and run the checks.
  * `keep` commits (publish); otherwise everything is rolled back (the checks of submit and of a dry run).
  */
-function trial(db, row, { actor, now, keep }) {
+const headRevision = (db) => db.prepare('SELECT max(revision) AS r FROM catalog_revision').get().r ?? 0;
+
+/** Where a publish backs up first: CATALOG_BACKUP_DIR, or backups/before-publish/ next to the master; null for a copy. */
+export function backupDirFor(dbPath, env = process.env) {
+  if (env.CATALOG_BACKUP_DIR?.trim()) return resolve(env.CATALOG_BACKUP_DIR.trim());
+  return isMasterPath(dbPath, env) ? join(dirname(prodDir(env)), 'backups', 'before-publish') : null;
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+/**
+ * A checked copy of the catalogue as it is now, in `dir`. Each call gets a file of its own: the copy is made under a
+ * per-call temporary name and then hard-linked to the first free final name (a link never replaces an existing file,
+ * so two publishes in the same minute for the same revision never share or overwrite a backup). Throws, leaving only
+ * failed-* behind, on failure.
+ */
+export function backupCatalogue(db, { dir, revision, date = new Date() }) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
+  const base = `catalog-${stamp}-publish-r${revision}`;
+  const tmp = join(dir, `.${base}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    db.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);   // a consistent snapshot, recent writes in -wal included
+    const copy = new DatabaseSync(tmp, { readOnly: true });
+    let ok;
+    try { ok = Object.values(copy.prepare('PRAGMA integrity_check').get())[0]; } finally { copy.close(); }
+    if (ok !== 'ok') {
+      linkSync(tmp, join(dir, `failed-${base}.${randomUUID()}.sqlite`));
+      throw new Error(`the backup did not pass integrity_check: ${ok}`);
+    }
+    chmodSync(tmp, 0o600);
+    for (let i = 1; ; i++) {
+      const path = join(dir, `${i === 1 ? base : `${base}-${i}`}.sqlite`);
+      try { linkSync(tmp, path); return path; } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+function trial(db, row, { actor, now, keep, expectHead }) {
   db.exec('BEGIN IMMEDIATE');
   try {
-    const revision = (db.prepare('SELECT max(revision) AS r FROM catalog_revision').get().r ?? 0) + 1;
+    const head = headRevision(db);
+    if (expectHead !== undefined && head !== expectHead) {
+      // Another publish came in after this one's backup: the backup would not hold it. Nothing written; try again.
+      throw new AdminError(503, 'busy', 'another publish came first; try again');
+    }
+    const revision = head + 1;
     db.prepare('INSERT INTO catalog_revision (revision, change_set_id, published_by, published_utc) VALUES (?, ?, ?, ?)').run(revision, row.id, actor, now);
     db.prepare('UPDATE catalog_writer SET revision = ? WHERE id = 1').run(revision);
     const ops = JSON.parse(row.pending_json);
@@ -323,13 +375,33 @@ export const admin = {
     return view(getRow(db, id));
   },
 
-  /** approved → published: revision r<N+1>. The checks run again on the catalogue as it is now. */
-  publish(db, { actor, now, id }) {
+  /**
+   * approved → published: revision r<N+1>. The checks run again on the catalogue as it is now. A publish to the master
+   * (or with a backup folder set) backs up first and stops when the backup fails. The third argument is never from a
+   * request body: `backupDir` overrides where, `afterBackup` runs between the backup and the write (tests).
+   */
+  publish(db, { actor, now, id }, { backupDir = backupDirFor(db.location()), afterBackup } = {}) {
     const row = mustGet(db, id);
     mustBe(row, 'approved');
-    const { revision, problems } = trial(db, row, { actor, now, keep: true });
-    if (problems.length) throw new AdminError(422, 'checks-failed', problems[0], problems);
-    return { ...view(getRow(db, id)), revision: `r${revision}` };
+    let backup = null, expectHead;
+    if (backupDir) {
+      expectHead = headRevision(db);
+      try { backup = backupCatalogue(db, { dir: backupDir, revision: expectHead + 1 }); } catch (error) {
+        throw new AdminError(503, 'backup-failed', `nothing was published: the backup before publishing failed (${error.message})`);
+      }
+      afterBackup?.(backup);   // tests: another publish can run here
+    }
+    let result;
+    try { result = trial(db, row, { actor, now, keep: true, expectHead }); } catch (error) {
+      if (backup) rmSync(backup, { force: true });   // nothing changed, so this call's own backup is not needed
+      throw error;
+    }
+    if (result.problems.length) {
+      if (backup) rmSync(backup, { force: true });
+      throw new AdminError(422, 'checks-failed', result.problems[0], result.problems);
+    }
+    if (backup) console.log(`catalog-admin: r${result.revision} published after backup ${backup}`);
+    return { ...view(getRow(db, id)), revision: `r${result.revision}` };
   },
 
   /** The logged changes of one revision, in order. */
