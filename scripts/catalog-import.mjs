@@ -184,12 +184,13 @@ export async function importCatalog({ db: dbPath, modelsDir = null, allowMaster 
 
     /* items */
     const insertItem = db.prepare(`INSERT INTO item (id, kind, name, category_id, status, replaced_by, wall, wall_source, rooms_source,
-        size_mode, resize_json, asset_id, price_json, introduced_in, data_json) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 1, ?)`);
+        size_mode, resize_json, asset_id, price_json, introduced_in, data_json, placement_category)
+        VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`);
     const insertVariant = db.prepare(`INSERT INTO variant (item_id, idx, name, w_mm, d_mm, h_mm, size_source, asset_id, price_json, status)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`);
     const addItem = (it) => {
       insertItem.run(it.id, it.kind, it.name, it.category, it.status ?? 'active', it.wall, it.wallSource, it.roomsSource,
-        it.sizeMode, it.resize ? j(it.resize) : null, it.asset, j(it.price), j(it.data));
+        it.sizeMode, it.resize ? j(it.resize) : null, it.asset, j(it.price), j(it.data), it.placementCategory ?? null);
       for (const v of it.variants) {
         insertVariant.run(it.id, v.index, v.name, v.size?.w ?? null, v.size?.d ?? null, v.size?.h ?? null, v.size ? v.sizeSource : null, v.asset ?? null,
           v.price ? j(v.price) : null);
