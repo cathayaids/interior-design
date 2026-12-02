@@ -1,0 +1,110 @@
+// AD-062: the first import of today's catalogue into the furniture catalogue SQLite. Pure files, no PostgreSQL.
+import { strict as assert } from 'node:assert';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir, homedir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { after, before, describe, test } from 'node:test';
+import { counts, importCatalog, isMasterPath, resolveId } from '../../scripts/catalog-import.mjs';
+
+describe('catalogue first import', () => {
+  let dir, dbPath, db, result;
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'catalog-import-'));
+    dbPath = join(dir, 'catalog.sqlite');
+    result = await importCatalog({ db: dbPath, now: '2026-12-02T00:00:00.000Z' });
+    db = new DatabaseSync(dbPath, { readOnly: true });
+  });
+  after(() => { db?.close(); rmSync(dir, { recursive: true, force: true }); });
+  const rows = (sql, ...args) => db.prepare(sql).all(...args);
+  const one = (sql, ...args) => Object.values(db.prepare(sql).get(...args))[0];
+
+  test('everything converts: the AD-045 trial counts plus the trial products, curated sets and the CC0 index', () => {
+    assert.equal(result.integrity, 'ok');
+    assert.deepEqual(result.notes.filter((n) => n.level === 'cannot'), []);
+    const c = counts(db);
+    // 49 library + 15 part models + 5 addable + 22 layout pieces (19 + dchair, upper, pendant) + 24 trial products
+    assert.equal(c.items, 115);
+    assert.equal(one("SELECT count(*) FROM item WHERE kind = 'furniture' AND id GLOB 'lib:*'"), 49);
+    assert.equal(one("SELECT count(*) FROM item WHERE id GLOB 'mock-*'"), 24);
+    assert.equal(one("SELECT count(*) FROM item WHERE kind = 'layout-piece'"), 22);
+    assert.deepEqual([c.finishes, c.styles, c.looks, c.curatedSets, c.offers, c.revision], [115, 20, 80, 2, 24, 1]);
+    assert.equal(one("SELECT count(*) FROM asset WHERE kind = 'model' AND source_tags_json <> '[]' OR id GLOB 'polyhaven:*' OR id GLOB 'ambientcg:*'") > 0, true);
+    // 64 editor models + 7 procedural + 24 trial models, and the index rows that were not already editor models
+    assert.equal(one("SELECT count(*) FROM asset WHERE id GLOB 'asset:*'"), 71 + 24);
+    assert.equal(c.assets, 71 + 24 + 1611 - one("SELECT count(*) FROM asset WHERE id GLOB 'asset:*' AND indexed_utc IS NOT NULL"));
+    assert.equal(one('PRAGMA user_version'), 1);
+  });
+
+  test('every legacy id resolves (saved projects, AI prompts, e2e)', () => {
+    assert.equal(result.legacyIds.length, 272);
+    const unresolved = result.legacyIds.filter(([scope, id, expected]) => {
+      const got = resolveId(db, scope, id);
+      return got === null || (expected !== undefined && got !== expected);
+    });
+    assert.deepEqual(unresolved, []);
+    for (const k of ['lamp', 'plant', 'sidetable', 'bookshelf', 'armchair']) assert.equal(resolveId(db, 'added.item', k), `addable:${k}`);
+    assert.equal(resolveId(db, 'materials.chair', 'brick'), 'piece/chair/brick');
+    assert.equal(resolveId(db, 'nowhere', 'nothing'), null);
+  });
+
+  test('sizes are integer millimetres', () => {
+    for (const table of ['variant', 'offer']) {
+      const cols = table === 'variant' ? ['w_mm', 'd_mm', 'h_mm'] : ['stated_w_mm', 'stated_d_mm', 'stated_h_mm'];
+      for (const col of cols) assert.equal(one(`SELECT count(*) FROM ${table} WHERE ${col} IS NOT NULL AND typeof(${col}) <> 'integer'`), 0, `${table}.${col}`);
+    }
+    assert.equal(one("SELECT count(*) FROM asset WHERE bbox_w_mm IS NOT NULL AND typeof(bbox_w_mm) <> 'integer'"), 0);
+    // mock-chair-04 keeps the sizes that are not whole centimetres (3D, catalog-schema-assessment 3.1)
+    const chair = { ...rows("SELECT w_mm, d_mm, h_mm FROM variant WHERE item_id = 'mock-chair-04'")[0] };
+    assert.deepEqual([chair.d_mm, chair.h_mm], [987, 1023]);
+    assert.equal(chair.w_mm, one("SELECT stated_w_mm FROM offer WHERE item_id = 'mock-chair-04'"));
+    // a library model: library.json metres × 1000 (rockChair 0.71 × 0.83 × 0.99)
+    assert.deepEqual({ ...rows("SELECT w_mm, d_mm, h_mm FROM variant WHERE item_id = 'lib:rockChair'")[0] }, { w_mm: 710, d_mm: 830, h_mm: 990 });
+  });
+
+  test('the three decisions of 2026-12-02 are applied', () => {
+    // available = 0 → discontinued (every trial product in the snapshot is available, so all are active)
+    assert.equal(one("SELECT count(*) FROM item WHERE id GLOB 'mock-*' AND status = 'active'"), 24);
+    // mock models are self-made and illustrative
+    assert.deepEqual(rows("SELECT DISTINCT licence_id FROM asset WHERE id GLOB 'asset:mock-*'").map((r) => r.licence_id), ['self-made-illustrative']);
+    // muji → style:JP, and the curated sets use it
+    assert.equal(resolveId(db, 'style', 'muji'), 'style:JP');
+    assert.equal(one("SELECT name FROM style WHERE id = 'style:JP'"), '無印日式');
+    assert.deepEqual(rows('SELECT DISTINCT style_id FROM curated_set').map((r) => r.style_id), ['style:JP']);
+  });
+
+  test('size modes follow the inventory: only the rug resizes, the bed changes by variant, room-derived pieces are room', () => {
+    const modes = Object.fromEntries(rows("SELECT id, size_mode FROM item WHERE kind = 'layout-piece'").map((r) => [r.id, r.size_mode]));
+    assert.equal(modes['piece:rug'], 'range');
+    assert.deepEqual(JSON.parse(one("SELECT resize_json FROM item WHERE id = 'piece:rug'")).w, { min_mm: 1200, max_mm: 3500, step_mm: 100 });
+    assert.equal(modes['piece:bed'], 'variants');
+    for (const key of ['sofa', 'dtable', 'desk', 'counter', 'upper', 'island', 'shower']) assert.equal(modes[`piece:${key}`], 'room', key);
+    assert.equal(one("SELECT count(*) FROM item WHERE size_mode = 'range'"), 1);
+  });
+
+  test('looks keep their thumbnail camera and the page data the editor reads today', () => {
+    const cams = rows('SELECT data_json FROM look ORDER BY rowid').map((r) => JSON.parse(r.data_json).camera);
+    assert.deepEqual(cams.slice(0, 6), [0, 1, 2, 0, 1, 2]);
+    const keys = rows('SELECT key FROM catalog_setting ORDER BY key').map((r) => r.key);
+    assert.deepEqual(keys, ['clashes', 'parts', 'priceTiers', 'slots', 'tagGroups']);
+    assert.deepEqual(JSON.parse(one("SELECT value_json FROM catalog_setting WHERE key = 'priceTiers'")).floor, [24000, 40000, 64000]);
+  });
+
+  test('the database enforces the master-copy rules: no deletes, published geometry is frozen, changes are logged', () => {
+    const rw = new DatabaseSync(dbPath);
+    try {
+      assert.throws(() => rw.exec("DELETE FROM variant WHERE item_id = 'lib:rockChair'"), /never deleted/);
+      assert.throws(() => rw.exec("UPDATE variant SET w_mm = 711 WHERE item_id = 'lib:rockChair'"), /immutable/);
+      const before = Object.values(rw.prepare('SELECT count(*) FROM catalog_change').get())[0];
+      rw.exec("UPDATE variant SET name = '木搖椅（改名）' WHERE item_id = 'lib:rockChair'");
+      assert.equal(Object.values(rw.prepare('SELECT count(*) FROM catalog_change').get())[0], before + 1);
+    } finally { rw.close(); }
+  });
+
+  test('it never writes the master copy, and never overwrites an existing database', async () => {
+    assert.equal(isMasterPath(join(homedir(), '.local/share/interior-design/prod/catalog.sqlite')), true);
+    assert.equal(isMasterPath(join(homedir(), '.local/share/interior-design/preview/catalog.sqlite')), false);
+    await assert.rejects(importCatalog({ db: join(homedir(), '.local/share/interior-design/prod/catalog.sqlite') }), /master/);
+    await assert.rejects(importCatalog({ db: dbPath }), /exists/);
+  });
+});
