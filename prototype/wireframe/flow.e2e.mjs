@@ -3900,6 +3900,145 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
   });
 
+  await step('#102 WP3-B：有原照的房間能看照片換成所選風格的示意圖；每間 3 次、跨房不串、重開還原、連點只送一次，3D 與報價照常', async () => {
+    // The service is the Owner's: a stand-in with the agreed contract answers /api/photo-render (no model is called).
+    const {createPhotoRenderFixture, routePhotoRender} = await import('./fixtures/photo-render-fixture.mjs');
+    const renderService = createPhotoRenderFixture({image:await readFile(new URL('./imagery/hq-living-fog.jpg', import.meta.url))});
+    await routePhotoRender(page, renderService);
+    await say('想設計辦公室和儲藏室，白色與木頭');
+    await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
+    await page.evaluate(() => { window.__photoRenderPollMs = 200; });
+    const entry = () => main.getByRole('button', {name:'看我的照片換成這個風格'});
+    assert.equal(await entry().count(), 0, '沒有原照的房間不顯示入口');
+    const panel = page.locator('.space-edit-panel');
+    const addPhoto = async name => {
+      await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{room:'書房', confidence:{room:'low'}, observations:['示意照片'],
+        floorMaterial:'淺色木地板'}}}), {times:1});
+      await page.locator('.focus-edit-space').click();
+      await panel.getByLabel('換照片', {exact:true}).setInputFiles({name, mimeType:'image/jpeg',
+        buffer:await readFile(new URL('./imagery/' + name, import.meta.url))});
+      await page.waitForFunction(() => [...document.querySelectorAll('.space-edit-panel button')].some(node => node.textContent === '套用' && !node.disabled), null, {timeout:15000});
+      await panel.getByRole('button', {name:'套用', exact:true}).click();
+      await panel.waitFor({state:'detached'});
+    };
+    const toRoom = async name => {
+      await main.locator('.focus-rooms > summary').click();
+      await button(name).click();
+      await title(name + '・靜謐橡木');
+    };
+    await addPhoto('iso-living.jpg');
+    await toRoom('儲藏室');
+    assert.equal(await entry().count(), 0, '另一間沒有原照就沒有入口');
+    await addPhoto('hq-study.jpg');
+    const home = projectOf(page);
+    const roomsOf = async () => (await stored(page, home)).draft.spaces;
+    const dialog = () => page.getByRole('dialog', {name:/照片換風格/});
+    const count = () => dialog().locator('.photo-render-count').innerText();
+    const generates = () => renderService.calls.filter(call => call.action === 'generate');
+    const go = () => dialog().locator('.photo-render-go');
+    const left = n => dialog().getByText(n ? '這個空間還能產生 ' + n + ' 張（每個空間 3 張）。' : '這個空間的效果圖已用完（每個空間 3 張）。');
+    // 儲藏室: a double press is one request; it waits while the service works, then shows the render.
+    await entry().click();
+    await dialog().getByRole('heading', {name:'儲藏室・照片換風格'}).waitFor();
+    await left(3).waitFor();
+    await dialog().getByText('2D 示意圖').waitFor();
+    renderService.plan = () => 'dispatching';
+    await go().dblclick();
+    await dialog().getByText('正在用你的照片換成「靜謐橡木」…').waitFor();
+    assert.equal(await go().isDisabled(), true, '產生中不能再按');
+    await page.waitForTimeout(700);
+    assert.equal(generates().length, 1, '連點只送同一個動作，等待中只查狀態');
+    renderService.finish('succeeded');
+    await left(2).waitFor();
+    await dialog().locator('.photo-render-gallery img[src^="blob:"]').first().waitFor();
+    const storeRoom = (await roomsOf()).find(room => room.name === '儲藏室');
+    assert.deepEqual([generates()[0].body.roomId, generates()[0].body.styleId, generates()[0].body.mediaId],
+      [storeRoom.id, '靜謐橡木', storeRoom.photos.at(-1).mediaId], '送的是這間的原照與目前風格');
+    renderService.plan = () => 'succeeded';
+    for (const n of [1, 0]) { await go().click(); await left(n).waitFor(); }
+    assert.equal(await go().isDisabled(), true, '用完就停用');
+    await dialog().locator('.photo-render-gallery img').nth(2).waitFor();
+    assert.equal(await dialog().locator('.photo-render-gallery img').count(), 3);
+    assert.equal(await dialog().locator('.photo-render-gallery small').first().innerText(), '示意・靜謐橡木・第 1 張');
+    assert.equal(generates().length, 3, '服務端只被呼叫 3 次');
+    await dialog().getByRole('button', {name:'關閉'}).click();
+    // The 3D, the sizes and the quote are as they were.
+    assert.equal(await main.getByLabel('3D 縮放比例').textContent(), '100%');
+    // 辦公室 has its own three. A failure gives the try back; a request in doubt is only looked up until it settles.
+    // (Busy, 409 and 503 answers are covered by test/photo-render.test.mjs: a non-2xx answer is a console error here.)
+    await toRoom('辦公室');
+    await main.locator('.focus-result-info > summary').click();
+    await button('看報價明細').click();
+    await page.getByRole('dialog', {name:'報價明細'}).waitFor();
+    await button('‹ 回 3D').click();
+    if (await main.locator('.focus-result-info[open]').count()) await main.locator('.focus-result-info > summary').click();
+    await entry().click();
+    await left(3).waitFor();
+    renderService.plan = () => 'failed_no_image';
+    await go().click();
+    await dialog().getByRole('alert').getByText('這次沒有產生效果圖，次數已退回，可以再試。').waitFor();
+    assert.equal(await count(), '這個空間還能產生 3 張（每個空間 3 張）。');
+    renderService.plan = () => 'succeeded';
+    await go().click();
+    await left(2).waitFor();
+    assert.equal(await dialog().locator('.photo-render-error').isHidden(), true, '成功後不再顯示上一次的失敗');
+    renderService.plan = () => 'uncertain';
+    const before = generates().length;
+    await go().click();
+    await dialog().getByText(/正在用你的照片換成/).waitFor();
+    await page.waitForTimeout(800);
+    assert.equal(generates().length, before + 1, '不明時不重送');
+    renderService.finish('succeeded');
+    await left(1).waitFor();
+    await dialog().locator('.photo-render-gallery img').nth(1).waitFor();
+    await dialog().getByRole('button', {name:'關閉'}).click();
+    // Reopened: each room shows its own renders and the service's count.
+    await page.evaluate(() => window.draftStore.idle());
+    await page.reload();
+    await title(/^辦公室・/, 15000);
+    await entry().click();
+    await left(1).waitFor();
+    await dialog().locator('.photo-render-gallery img').nth(1).waitFor();
+    assert.equal(await dialog().locator('.photo-render-gallery img').count(), 2);
+    await dialog().getByRole('img', {name:'你的照片'}).waitFor();
+    await dialog().getByRole('button', {name:'關閉'}).click();
+    await toRoom('儲藏室');
+    await entry().click();
+    await left(0).waitFor();
+    await dialog().locator('.photo-render-gallery img').nth(2).waitFor();
+    assert.equal(await dialog().locator('.photo-render-gallery img').count(), 3);
+    await dialog().getByRole('button', {name:'關閉'}).click();
+    assert.deepEqual((await roomsOf()).map(room => [room.name, room.photoRenders?.length ?? 0]), [['辦公室', 2], ['儲藏室', 3]]);
+    // Two tabs on the same room: one press, one render, and both dialogs stay open and show it after the sync.
+    await toRoom('辦公室');
+    const other = await context.newPage();
+    await routePhotoRender(other, renderService);
+    await other.addInitScript(() => { window.__photoRenderPollMs = 200; });
+    await other.goto(page.url());
+    await other.getByRole('heading', {level:1, name:/^辦公室・/}).waitFor({timeout:15000});
+    const otherDialog = () => other.getByRole('dialog', {name:/照片換風格/});
+    await other.locator('main').getByRole('button', {name:'看我的照片換成這個風格'}).click();
+    await otherDialog().getByText('這個空間還能產生 1 張（每個空間 3 張）。').waitFor();
+    await entry().click();
+    await left(1).waitFor();
+    renderService.plan = () => 'succeeded';
+    const beforeBoth = generates().length;
+    await go().click();
+    await left(0).waitFor();
+    await otherDialog().getByText('這個空間的效果圖已用完（每個空間 3 張）。').waitFor({timeout:10000});
+    await otherDialog().locator('.photo-render-gallery img').nth(2).waitFor({timeout:10000});
+    assert.equal(generates().length, beforeBoth + 1, '兩頁同房只送一次');
+    assert.equal(await dialog().isVisible(), true);
+    await otherDialog().getByRole('button', {name:'關閉'}).click();
+    await other.close();
+    await dialog().getByRole('button', {name:'關閉'}).click();
+    await snap('wp3b-result');
+    // The demo checkout still opens the editor from this result page.
+    await subscribe();
+    await openPaid();
+    await page.unroute(/\/api\/photo-render(\?|$)/);
+  });
+
   await step('S3 驗收：常見尺寸、手填尺寸、單間平面圖直通 3D、整戶平面圖仍核對、免費不能拖、訂閱進方案', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     await say('客廳要安靜，白色和木頭');
