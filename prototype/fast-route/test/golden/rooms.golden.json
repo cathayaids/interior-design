@@ -1,0 +1,4181 @@
+{
+ "living-small": {
+  "layout": {
+   "pendant": {
+    "x": 150,
+    "z": 150,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": 300,
+    "z": 150,
+    "sx": 2000,
+    "sz": 2100,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sofa": {
+    "x": -1020,
+    "z": 150,
+    "sx": 960,
+    "sz": 2100,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "table": {
+    "x": 150,
+    "z": 150,
+    "sx": 620,
+    "sz": 1050,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:1fab1a50662bd51b",
+   "art": "2:f4e72826da79f676",
+   "pendant": "3:4f80506c832abce5",
+   "rug": "1:f0538102a46528f8",
+   "sofa": "17:d7d1bba473702d01",
+   "table": "10:8cc596ac216be076"
+  },
+  "drawings": {
+   "A-01": "f46c05ec3de19da5",
+   "A-02": "5ebb0c66d1decff4",
+   "A-03": "c9ba64c71b1a37e7",
+   "E-01": "198ec675aa59fd75",
+   "E-02": "64298befe19c2957",
+   "E-03": "a67661cdd9a83e92",
+   "E-04": "4ac02cd1145a1f07",
+   "M-01": "14d9bbd66222d115",
+   "M-02": "4bf34a85a8310da3",
+   "M-03": "bb4fe1f1d29ae3ff"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺",
+    "values": [
+     4,
+     8
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、立燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "布面沙發、單椅、茶几、地毯",
+    "values": [
+     10,
+     18
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 90 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "sofa-back",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "living-medium": {
+  "layout": {
+   "chair": {
+    "x": 1050,
+    "z": -650,
+    "sx": 850,
+    "sz": 850,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "lamp": {
+    "x": -1450,
+    "z": 1300,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": -150,
+    "z": 150,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": 0,
+    "z": 150,
+    "sx": 2000,
+    "sz": 2600,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sofa": {
+    "x": -1320,
+    "z": 150,
+    "sx": 960,
+    "sz": 2300,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "table": {
+    "x": -150,
+    "z": 150,
+    "sx": 620,
+    "sz": 1050,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:5637fd4dd99abe4b",
+   "art": "2:a7dac2375e9d3f23",
+   "chair": "11:a55df0dba4d64ba6",
+   "lamp": "5:957305171c14ef2f",
+   "pendant": "3:dddda44c04d0c772",
+   "rug": "1:8f50bfcedbd19b71",
+   "sofa": "17:f0076f9211da7780",
+   "table": "10:1af2ac1c04a6f008"
+  },
+  "drawings": {
+   "A-01": "3cf4952b85d02ded",
+   "A-02": "f15bda5b01d448cd",
+   "A-03": "3d769cc21153d058",
+   "E-01": "f19e5bb1b8ae510c",
+   "E-02": "64298befe19c2957",
+   "E-03": "a67661cdd9a83e92",
+   "E-04": "4ac02cd1145a1f07",
+   "M-01": "9bdbdf499d12a0ac",
+   "M-02": "fa299d52950c614a",
+   "M-03": "61d46c0832a66937"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺",
+    "values": [
+     4,
+     8
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、立燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "布面沙發、單椅、茶几、地毯",
+    "values": [
+     10,
+     18
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "conflict",
+    "title": "走道與逃生動線",
+    "detail": "目前最窄的走道只剩 40 公分，不到 60 公分，從門口走不到每件家具。請移開擋路的家具。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "sofa-back",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "living-large": {
+  "layout": {
+   "chair": {
+    "x": 550,
+    "z": -518,
+    "sx": 850,
+    "sz": 850,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "lamp": {
+    "x": -2450,
+    "z": 1782,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": -1150,
+    "z": 282,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "plant": {
+    "x": 2400,
+    "z": -1800,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": -1000,
+    "z": 282,
+    "sx": 2000,
+    "sz": 2600,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sideboard": {
+    "x": 1006,
+    "z": -2150,
+    "sx": 1600,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sidetable": {
+    "x": -2500,
+    "z": -1218,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sofa": {
+    "x": -2320,
+    "z": 282,
+    "sx": 960,
+    "sz": 2300,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "table": {
+    "x": -1150,
+    "z": 282,
+    "sx": 620,
+    "sz": 1050,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:88034ec834a343ac",
+   "art": "2:8f6c5a5af67c504a",
+   "chair": "11:4ecb112969a1bf40",
+   "lamp": "5:8d0b86f141caad86",
+   "pendant": "3:13d28d1efff01d74",
+   "plant": "38:aad0f97a1722ffb0",
+   "rug": "1:e8f1f9a3c2f9d713",
+   "sideboard": "21:f4dbda6cef5cf11f",
+   "sidetable": "4:95109782b89731fd",
+   "sofa": "17:16fa8a7c6a15a9b8",
+   "table": "10:b107b282a1a28c99"
+  },
+  "drawings": {
+   "A-01": "0783b83348fc217f",
+   "A-02": "44b01c9bb7a6b501",
+   "A-03": "ceb7242418f6bcf6",
+   "E-01": "f6ed03b2e724337f",
+   "E-02": "dd39bd843a04d54e",
+   "E-03": "8a65774c0729bcc0",
+   "E-04": "fba1201059caa82a",
+   "M-01": "1f2902719f2dd797",
+   "M-02": "00500b761b7113ac",
+   "M-03": "d6fa243d461fb177"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺＋窗下低櫃 5.3 尺",
+    "values": [
+     6,
+     11
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、立燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "布面沙發、單椅、茶几、地毯",
+    "values": [
+     10,
+     18
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 95 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "sofa-back",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "bedroom-small": {
+  "layout": {
+   "bed": {
+    "x": -300,
+    "z": 168,
+    "sx": 2000,
+    "sz": 1050,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "nightA": {
+    "x": -1060,
+    "z": -627,
+    "sx": 420,
+    "sz": 420,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "nightB": {
+    "x": -1060,
+    "z": 963,
+    "sx": 420,
+    "sz": 420,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": -300,
+    "z": 168,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": 425,
+    "z": 168,
+    "sx": 1650,
+    "sz": 1950,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:c175ba6464a6cc75",
+   "art": "2:7224e6a1ef2b3728",
+   "bed": "11:d44ac1355c91d92f",
+   "nightA": "8:7385b144d4516c46",
+   "nightB": "8:2547ea504fc6216e",
+   "pendant": "3:bb552abfa069d1c7",
+   "rug": "1:ce1254c7159f6dbe"
+  },
+  "drawings": {
+   "A-01": "2e4a3faaf49f0fa3",
+   "A-02": "5cd88fc5c9c59cc5",
+   "A-03": "7884fb444849cfea",
+   "E-01": "0cba6ed94ca8771e",
+   "E-02": "a3bd6a1712d2b52a",
+   "E-03": "bba9c4c458b8cc19",
+   "E-04": "cbbd00fac8af433c",
+   "M-01": "3cd98f75c89f5d3a",
+   "M-02": "a07297e7e09672e8",
+   "M-03": "5f18bd1b02d68110"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統衣櫃 5.8 尺（含吊桿、抽屜）",
+    "values": [
+     5,
+     9
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、床頭燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "遮光簾＋紗簾＋軌道",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "布面床頭雙人床架、床墊、床頭櫃、單椅、地毯",
+    "values": [
+     8,
+     15
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "conflict",
+    "title": "走道與逃生動線",
+    "detail": "目前最窄的走道只剩 55 公分，不到 60 公分，從門口走不到每件家具。請移開擋路的家具。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "bed-door",
+    "module": "fengshui",
+    "severity": "提醒",
+    "title": null,
+    "detail": "習俗上不建議床尾直對門；轉個方向或用床尾櫃擋一下。"
+   },
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "bed-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": "床頭靠實牆。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "bedroom-medium": {
+  "layout": {
+   "bed": {
+    "x": -700,
+    "z": 216,
+    "sx": 2000,
+    "sz": 1500,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "nightA": {
+    "x": -1460,
+    "z": -804,
+    "sx": 420,
+    "sz": 420,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "nightB": {
+    "x": -1460,
+    "z": 1236,
+    "sx": 420,
+    "sz": 420,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": -700,
+    "z": 216,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "plant": {
+    "x": 1300,
+    "z": -1250,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": 200,
+    "z": 216,
+    "sx": 2000,
+    "sz": 2400,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:9a46146192c3ad79",
+   "art": "2:856ff6177a30f426",
+   "bed": "13:c7730bbe0f9bddee",
+   "nightA": "8:16f1d15297a17c13",
+   "nightB": "8:c02559c7ac4369ce",
+   "pendant": "3:b5310e6de0f3bc2b",
+   "plant": "38:d304d2979b4faae9",
+   "rug": "1:1af4c5528df05d77"
+  },
+  "drawings": {
+   "A-01": "d9c873699c576536",
+   "A-02": "5d67660f67bd6c11",
+   "A-03": "265cac7486beb53a",
+   "E-01": "619c458eab81e90f",
+   "E-02": "a3bd6a1712d2b52a",
+   "E-03": "bba9c4c458b8cc19",
+   "E-04": "cbbd00fac8af433c",
+   "M-01": "93094eaa2aaaa3bb",
+   "M-02": "40ed3a1eed3648b6",
+   "M-03": "e555bf2e6371315a"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統衣櫃 5.8 尺（含吊桿、抽屜）",
+    "values": [
+     5,
+     9
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、床頭燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "遮光簾＋紗簾＋軌道",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "布面床頭雙人床架、床墊、床頭櫃、單椅、地毯",
+    "values": [
+     8,
+     15
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 80 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "bed-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": "床頭靠實牆。"
+   },
+   {
+    "id": "bed-door",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "bedroom-large": {
+  "layout": {
+   "bed": {
+    "x": -1100,
+    "z": 228,
+    "sx": 2000,
+    "sz": 1500,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "chair": {
+    "x": 1200,
+    "z": -800,
+    "sx": 850,
+    "sz": 850,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "nightA": {
+    "x": -1860,
+    "z": -792,
+    "sx": 420,
+    "sz": 420,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "nightB": {
+    "x": -1860,
+    "z": 1248,
+    "sx": 420,
+    "sz": 420,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": -1100,
+    "z": 228,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": -200,
+    "z": 228,
+    "sx": 2000,
+    "sz": 2400,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sideboard": {
+    "x": 681,
+    "z": -1700,
+    "sx": 1600,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:8748916f3e49a99c",
+   "art": "2:085ce2231b621b3d",
+   "bed": "13:4262c97bfa8e0526",
+   "chair": "11:a0bcb4d98c3881c2",
+   "nightA": "8:00328dc5c9a3636e",
+   "nightB": "8:3afd0105fb679ba5",
+   "pendant": "3:9d841ec98b09e475",
+   "rug": "1:75b56e6f0749cc5c",
+   "sideboard": "21:502028128952f926"
+  },
+  "drawings": {
+   "A-01": "ddea73d77a0d55a4",
+   "A-02": "334400a70a86b303",
+   "A-03": "ef1084649daf9499",
+   "E-01": "b09b00f69347af71",
+   "E-02": "e28dd959ae2443cb",
+   "E-03": "8fb47ade417ca77c",
+   "E-04": "f8771d97072ac7a7",
+   "M-01": "e8001548e20b7926",
+   "M-02": "a3544931964e7953",
+   "M-03": "6925a97d691275b4"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統衣櫃 5.8 尺（含吊桿、抽屜）＋窗下斗櫃 5.3 尺",
+    "values": [
+     7,
+     12
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、床頭燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "遮光簾＋紗簾＋軌道",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "布面床頭雙人床架、床墊、床頭櫃、單椅、地毯",
+    "values": [
+     8,
+     15
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 85 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "bed-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": "床頭靠實牆。"
+   },
+   {
+    "id": "bed-door",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "dining-small": {
+  "layout": {
+   "dchair:0": {
+    "x": 0,
+    "z": -450,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 0,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dchair:1": {
+    "x": 0,
+    "z": 650,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 3142,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dtable": {
+    "x": 0,
+    "z": 100,
+    "sx": 1000,
+    "sz": 700,
+    "h": null,
+    "ry": 0,
+    "t": "dtable",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 0,
+    "z": 100,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": 0,
+    "z": 100,
+    "sx": 1900,
+    "sz": 1900,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:20ef96c470dbbc65",
+   "dchair:0": "6:ca72ffe5902eb28c",
+   "dchair:1": "6:3b06e250d5f9c379",
+   "dtable": "6:f5fd3c0ce6b00164",
+   "pendant": "3:d91bf880aa979e73",
+   "rug": "1:453105af46d982bb"
+  },
+  "drawings": {
+   "A-01": "90a2c6ea26c7dd62",
+   "A-02": "d1f6b29d9dcd9d20",
+   "A-03": "e51dcc3190ed127c",
+   "E-01": "52c4a9da1b966c3f",
+   "E-02": "10b5d3bb10891b6a",
+   "E-03": "a4fbb6962cf26694",
+   "E-04": "7c591c6d38783f35",
+   "M-01": "0f789d080e0928db",
+   "M-02": "4eb90fcb748683ca",
+   "M-03": "434a1c0d863b984c"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺",
+    "values": [
+     4,
+     8
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、餐桌吊燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "實木餐桌、布面餐椅四張、地毯",
+    "values": [
+     5,
+     10
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "conflict",
+    "title": "走道與逃生動線",
+    "detail": "目前最窄的走道只剩 45 公分，不到 60 公分，從門口走不到每件家具。請移開擋路的家具。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "dining-medium": {
+  "layout": {
+   "dchair:0": {
+    "x": -380,
+    "z": -445,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 0,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dchair:1": {
+    "x": -380,
+    "z": 805,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 3142,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dchair:2": {
+    "x": 380,
+    "z": -445,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 0,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dchair:3": {
+    "x": 380,
+    "z": 805,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 3142,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dtable": {
+    "x": 0,
+    "z": 180,
+    "sx": 1500,
+    "sz": 850,
+    "h": null,
+    "ry": 0,
+    "t": "dtable",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 0,
+    "z": 180,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "plant": {
+    "x": 1300,
+    "z": -950,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": 0,
+    "z": 180,
+    "sx": 2400,
+    "sz": 2350,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:bf1448250e8c4a73",
+   "dchair:0": "6:bf5f12e43d87d601",
+   "dchair:1": "6:84a9d5ff39e2744b",
+   "dchair:2": "6:1f1aac3c441aac50",
+   "dchair:3": "6:16434f5536878d70",
+   "dtable": "6:0267dac29ffe5422",
+   "pendant": "3:0bdc6aba8110c4f6",
+   "plant": "38:4322cf1f92205438",
+   "rug": "1:b83f8579b1db98f3"
+  },
+  "drawings": {
+   "A-01": "a14775321c37fc31",
+   "A-02": "aae59cc872686c6a",
+   "A-03": "8fd32f238fe92a93",
+   "E-01": "ee36b7349ac66803",
+   "E-02": "10b5d3bb10891b6a",
+   "E-03": "a4fbb6962cf26694",
+   "E-04": "7c591c6d38783f35",
+   "M-01": "d163ecdf7a89566c",
+   "M-02": "b4bc161101aa28a5",
+   "M-03": "cd825b03d4d44585"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺",
+    "values": [
+     4,
+     8
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、餐桌吊燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "實木餐桌、布面餐椅四張、地毯",
+    "values": [
+     5,
+     10
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "conflict",
+    "title": "走道與逃生動線",
+    "detail": "目前最窄的走道只剩 45 公分，不到 60 公分，從門口走不到每件家具。請移開擋路的家具。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "dining-large": {
+  "layout": {
+   "dchair:0": {
+    "x": -380,
+    "z": -385,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 0,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dchair:1": {
+    "x": -380,
+    "z": 865,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 3142,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dchair:2": {
+    "x": 380,
+    "z": -385,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 0,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dchair:3": {
+    "x": 380,
+    "z": 865,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 3142,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dtable": {
+    "x": 0,
+    "z": 240,
+    "sx": 1500,
+    "sz": 850,
+    "h": null,
+    "ry": 0,
+    "t": "dtable",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 0,
+    "z": 240,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "plant": {
+    "x": 1850,
+    "z": -1450,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": 0,
+    "z": 240,
+    "sx": 2400,
+    "sz": 2350,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sideboard": {
+    "x": 735,
+    "z": -1800,
+    "sx": 1600,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:6c7c8dfc1d343044",
+   "dchair:0": "6:3282e5bcdd14bf2e",
+   "dchair:1": "6:7be10f58ba5118ab",
+   "dchair:2": "6:ab6a82d16601e89f",
+   "dchair:3": "6:ef079fc006b2da83",
+   "dtable": "6:0aab47afffbacd0d",
+   "pendant": "3:c0c8f27a49511d56",
+   "plant": "38:2ba9030962e12aa4",
+   "rug": "1:82701d02d1bfa8e5",
+   "sideboard": "21:10a93245cb500597"
+  },
+  "drawings": {
+   "A-01": "d3f850d2e940de03",
+   "A-02": "7cfbdb103bb09bfa",
+   "A-03": "1f81562dd0e4d375",
+   "E-01": "6ed5ee0545dc0fa4",
+   "E-02": "1db8f36f79adc60b",
+   "E-03": "26174fd55a0c16e9",
+   "E-04": "16aa5d437ad495a6",
+   "M-01": "cc2d4373d4ae9763",
+   "M-02": "14ebfca8ce8b56cf",
+   "M-03": "b104fdac54c8e3c5"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺＋窗下低櫃 5.3 尺",
+    "values": [
+     6,
+     11
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、餐桌吊燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "實木餐桌、布面餐椅四張、地毯",
+    "values": [
+     5,
+     10
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 95 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "kitchen-small": {
+  "layout": {
+   "counter": {
+    "x": -690,
+    "z": 0,
+    "sx": 620,
+    "sz": 2100,
+    "h": null,
+    "ry": 0,
+    "t": "counter",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 500,
+    "z": 0,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "upper": {
+    "x": -820,
+    "z": 0,
+    "sx": 360,
+    "sz": 2100,
+    "h": null,
+    "ry": 0,
+    "t": "upper",
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "22:2378fefd8ff1ff0c",
+   "counter": "12:dbde1da8035fbc39",
+   "pendant": "3:61bfcb7853368d31",
+   "upper": "5:c1ddfd67612c1509"
+  },
+  "drawings": {
+   "A-01": "8fa210dfa55b40cf",
+   "A-02": "6159a747a89e6211",
+   "A-03": "4016f492db099113",
+   "E-01": "23183c88630a97b8",
+   "E-02": "09308e0fe65c2458",
+   "E-03": "0e7a479469288550",
+   "E-04": "d6344402827120f3",
+   "M-01": "9590d9910194a57f",
+   "M-02": "2a367f039fea5b76",
+   "M-03": "6d138cde89782d3c"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "防滑磁磚 × 8 坪",
+    "values": [
+     6,
+     10
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "防潮漆＋爐台壁面烤漆玻璃 × 8 坪",
+    "values": [
+     4,
+     7
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "一字型廚具約 240 公分：木皮門片、人造石檯面、吊櫃（不含家電）",
+    "values": [
+     9,
+     16
+    ]
+   },
+   {
+    "key": "water",
+    "basis": "水槽給排水、瓦斯管與排油煙風管",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊櫃下燈條、家電專用迴路 × 8 坪",
+    "values": [
+     4,
+     9
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 135 公分。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "kitchen-medium": {
+  "layout": {
+   "counter": {
+    "x": -1190,
+    "z": -390,
+    "sx": 620,
+    "sz": 2120,
+    "h": null,
+    "ry": 0,
+    "t": "counter",
+    "variant": null,
+    "material": null
+   },
+   "fridge": {
+    "x": -1140,
+    "z": 1090,
+    "sx": 720,
+    "sz": 700,
+    "h": null,
+    "ry": 0,
+    "t": "fridge",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 0,
+    "z": 0,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "upper": {
+    "x": -1320,
+    "z": -390,
+    "sx": 360,
+    "sz": 2120,
+    "h": null,
+    "ry": 0,
+    "t": "upper",
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "22:7940c82d7db5bb7b",
+   "counter": "12:155f7c8efd41b4ed",
+   "fridge": "2:b9146d775d733ca7",
+   "pendant": "3:f2202a98d1caa224",
+   "upper": "5:7fe3a46e86eed2e6"
+  },
+  "drawings": {
+   "A-01": "1f7b153bc5607fc8",
+   "A-02": "ba9478b46578e7a0",
+   "A-03": "6df7b6d16068a5fb",
+   "E-01": "a0f5504569739725",
+   "E-02": "09308e0fe65c2458",
+   "E-03": "0e7a479469288550",
+   "E-04": "d6344402827120f3",
+   "M-01": "75197315c12d36f1",
+   "M-02": "665c19a5be30128f",
+   "M-03": "d4265015152b6c58"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "防滑磁磚 × 8 坪",
+    "values": [
+     6,
+     10
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "防潮漆＋爐台壁面烤漆玻璃 × 8 坪",
+    "values": [
+     4,
+     7
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "一字型廚具約 240 公分：木皮門片、人造石檯面、吊櫃（不含家電）",
+    "values": [
+     9,
+     16
+    ]
+   },
+   {
+    "key": "water",
+    "basis": "水槽給排水、瓦斯管與排油煙風管",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊櫃下燈條、家電專用迴路 × 8 坪",
+    "values": [
+     4,
+     9
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 150 公分。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "kitchen-large": {
+  "layout": {
+   "counter": {
+    "x": -1790,
+    "z": -390,
+    "sx": 620,
+    "sz": 2720,
+    "h": null,
+    "ry": 0,
+    "t": "counter",
+    "variant": null,
+    "material": null
+   },
+   "fridge": {
+    "x": -1740,
+    "z": 1390,
+    "sx": 720,
+    "sz": 700,
+    "h": null,
+    "ry": 0,
+    "t": "fridge",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": -600,
+    "z": 0,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "upper": {
+    "x": -1920,
+    "z": -390,
+    "sx": 360,
+    "sz": 2720,
+    "h": null,
+    "ry": 0,
+    "t": "upper",
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "22:7172f94c673f2c39",
+   "counter": "14:fba3fa5517ceba7d",
+   "fridge": "2:ea7a726456be9129",
+   "pendant": "3:817a501dec78dcea",
+   "upper": "6:642251fd520ea8cd"
+  },
+  "drawings": {
+   "A-01": "5b1db9638a80ce43",
+   "A-02": "0e5fd4f6c380031e",
+   "A-03": "b6e9554a7dd998ed",
+   "E-01": "7f360e42f1f0316d",
+   "E-02": "09308e0fe65c2458",
+   "E-03": "0e7a479469288550",
+   "E-04": "d6344402827120f3",
+   "M-01": "0ead8b658265f8ca",
+   "M-02": "c4f53b49c7fc4b00",
+   "M-03": "347c817cc70b5b9c"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "防滑磁磚 × 8 坪",
+    "values": [
+     6,
+     10
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "防潮漆＋爐台壁面烤漆玻璃 × 8 坪",
+    "values": [
+     4,
+     7
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "一字型廚具約 240 公分：木皮門片、人造石檯面、吊櫃（不含家電）",
+    "values": [
+     9,
+     16
+    ]
+   },
+   {
+    "key": "water",
+    "basis": "水槽給排水、瓦斯管與排油煙風管",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊櫃下燈條、家電專用迴路 × 8 坪",
+    "values": [
+     4,
+     9
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 150 公分。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "bath-small": {
+  "layout": {
+   "pendant": {
+    "x": 0,
+    "z": 200,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "toilet": {
+    "x": -390,
+    "z": 450,
+    "sx": 700,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": "toilet",
+    "variant": null,
+    "material": null
+   },
+   "vanity": {
+    "x": -490,
+    "z": -350,
+    "sx": 520,
+    "sz": 800,
+    "h": null,
+    "ry": 0,
+    "t": "vanity",
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "22:9976bb1b6f39f557",
+   "pendant": "3:be744d01df541b1b",
+   "toilet": "3:f2903dbba89f967c",
+   "vanity": "5:e0cc3c0df5318914"
+  },
+  "drawings": {
+   "A-01": "337ad38c6dd55849",
+   "A-02": "273fade0c53b5147",
+   "A-03": "cb00b6868ec94ebb",
+   "E-01": "9b4a1c3f3104ed88",
+   "E-02": "f0128e1dd3615699",
+   "E-03": "3d32b264a6318597",
+   "E-04": "e9d3fcb70c10e3da",
+   "M-01": "aedcaf9cab29741a",
+   "M-02": "3af22a6bafcb52be",
+   "M-03": "6f53d3262fa29589"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "防滑磁磚 × 8 坪",
+    "values": [
+     6,
+     10
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "壁磚到頂＋防潮天花 × 8 坪",
+    "values": [
+     13,
+     21
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "防水發泡板浴櫃 80 公分＋鏡櫃",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "fixture",
+    "basis": "馬桶、面盆龍頭、淋浴龍頭、淋浴拉門",
+    "values": [
+     5,
+     10
+    ]
+   },
+   {
+    "key": "water",
+    "basis": "地面與牆面防水（淋浴區到頂）、給排水配管 × 8 坪",
+    "values": [
+     19,
+     32
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "防潮嵌燈、暖風乾燥機與迴路",
+    "values": [
+     2,
+     3
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 95 公分。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "bath-medium": {
+  "layout": {
+   "pendant": {
+    "x": 0,
+    "z": 240,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "shower": {
+    "x": 505,
+    "z": -705,
+    "sx": 950,
+    "sz": 950,
+    "h": null,
+    "ry": 0,
+    "t": "shower",
+    "variant": null,
+    "material": null
+   },
+   "toilet": {
+    "x": -640,
+    "z": 250,
+    "sx": 700,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": "toilet",
+    "variant": null,
+    "material": null
+   },
+   "vanity": {
+    "x": -740,
+    "z": -550,
+    "sx": 520,
+    "sz": 800,
+    "h": null,
+    "ry": 0,
+    "t": "vanity",
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "22:b29e01f72164ea61",
+   "pendant": "3:c0c8f27a49511d56",
+   "shower": "5:5ade2fbc7c4feda8",
+   "toilet": "3:fb6e274900052717",
+   "vanity": "5:8ca6d81b59aee490"
+  },
+  "drawings": {
+   "A-01": "496c39e3f5335339",
+   "A-02": "039b49b85369e17a",
+   "A-03": "d730cdc9e818da16",
+   "E-01": "bda3451bd85927fa",
+   "E-02": "f0128e1dd3615699",
+   "E-03": "3d32b264a6318597",
+   "E-04": "e9d3fcb70c10e3da",
+   "M-01": "9605ab00433932ae",
+   "M-02": "4178666e7fb48acf",
+   "M-03": "7d26929e0c90acad"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "防滑磁磚 × 8 坪",
+    "values": [
+     6,
+     10
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "壁磚到頂＋防潮天花 × 8 坪",
+    "values": [
+     13,
+     21
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "防水發泡板浴櫃 80 公分＋鏡櫃",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "fixture",
+    "basis": "馬桶、面盆龍頭、淋浴龍頭、淋浴拉門",
+    "values": [
+     5,
+     10
+    ]
+   },
+   {
+    "key": "water",
+    "basis": "地面與牆面防水（淋浴區到頂）、給排水配管 × 8 坪",
+    "values": [
+     19,
+     32
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "防潮嵌燈、暖風乾燥機與迴路",
+    "values": [
+     2,
+     3
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "conflict",
+    "title": "走道與逃生動線",
+    "detail": "目前最窄的走道只剩 35 公分，不到 60 公分，從門口走不到每件家具。請移開擋路的家具。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "bath-large": {
+  "layout": {
+   "pendant": {
+    "x": 0,
+    "z": 300,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "shower": {
+    "x": 905,
+    "z": -1005,
+    "sx": 950,
+    "sz": 950,
+    "h": null,
+    "ry": 0,
+    "t": "shower",
+    "variant": null,
+    "material": null
+   },
+   "toilet": {
+    "x": -1040,
+    "z": -50,
+    "sx": 700,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": "toilet",
+    "variant": null,
+    "material": null
+   },
+   "vanity": {
+    "x": -1140,
+    "z": -850,
+    "sx": 520,
+    "sz": 800,
+    "h": null,
+    "ry": 0,
+    "t": "vanity",
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "22:2e256080993fb161",
+   "pendant": "3:e4a46bc4535180cd",
+   "shower": "5:b3e920d504471550",
+   "toilet": "3:c7b3169d7e3eb518",
+   "vanity": "5:5ab0bca53404146a"
+  },
+  "drawings": {
+   "A-01": "875f8b4d2ae9faef",
+   "A-02": "45d3d20c50f7da4c",
+   "A-03": "a165c944e9749f14",
+   "E-01": "0a520909886d4ca1",
+   "E-02": "f0128e1dd3615699",
+   "E-03": "3d32b264a6318597",
+   "E-04": "e9d3fcb70c10e3da",
+   "M-01": "f8ae0ca7fea5224b",
+   "M-02": "9f6eea4af52008c1",
+   "M-03": "0a361ce95b4247e6"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "防滑磁磚 × 8 坪",
+    "values": [
+     6,
+     10
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "壁磚到頂＋防潮天花 × 8 坪",
+    "values": [
+     13,
+     21
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "防水發泡板浴櫃 80 公分＋鏡櫃",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "fixture",
+    "basis": "馬桶、面盆龍頭、淋浴龍頭、淋浴拉門",
+    "values": [
+     5,
+     10
+    ]
+   },
+   {
+    "key": "water",
+    "basis": "地面與牆面防水（淋浴區到頂）、給排水配管 × 8 坪",
+    "values": [
+     19,
+     32
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "防潮嵌燈、暖風乾燥機與迴路",
+    "values": [
+     2,
+     3
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 110 公分。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "study-small": {
+  "layout": {
+   "dchair:0": {
+    "x": -150,
+    "z": 220,
+    "sx": 460,
+    "sz": 440,
+    "h": null,
+    "ry": 1571,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "desk": {
+    "x": -760,
+    "z": 220,
+    "sx": 640,
+    "sz": 1200,
+    "h": null,
+    "ry": 0,
+    "t": "desk",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 0,
+    "z": 220,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": 250,
+    "z": 220,
+    "sx": 1300,
+    "sz": 1800,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:278c01fdd8258632",
+   "dchair:0": "6:fef6868392cc9dfe",
+   "desk": "11:47c747a0cd7b0d51",
+   "pendant": "3:c5a1b5981621e7eb",
+   "rug": "1:4479a3bf87b8bb49"
+  },
+  "drawings": {
+   "A-01": "3a949084fa3ebfcb",
+   "A-02": "6e5fe3e106fe8493",
+   "A-03": "6dca06311ebc25ed",
+   "E-01": "b69d0631529044ba",
+   "E-02": "c1f3d61289f804ee",
+   "E-03": "462e843b7943aec7",
+   "E-04": "e86771589772703f",
+   "M-01": "6a990bb3be578f1c",
+   "M-02": "6127cf3e76acd097",
+   "M-03": "04d63f3227d73bd3"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺",
+    "values": [
+     4,
+     8
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、書桌燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "書桌、布面工作椅、地毯",
+    "values": [
+     4,
+     8
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 95 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "study-medium": {
+  "layout": {
+   "dchair:0": {
+    "x": -550,
+    "z": 256,
+    "sx": 460,
+    "sz": 440,
+    "h": null,
+    "ry": 1571,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "desk": {
+    "x": -1160,
+    "z": 256,
+    "sx": 640,
+    "sz": 1500,
+    "h": null,
+    "ry": 0,
+    "t": "desk",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 0,
+    "z": 256,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": 100,
+    "z": 256,
+    "sx": 1800,
+    "sz": 2100,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:45ade7a41e454459",
+   "dchair:0": "6:a4bbfe8a125c60e5",
+   "desk": "11:301aef0909a7a0e7",
+   "pendant": "3:7be2eeab46abee65",
+   "rug": "1:4301638cf5e64f93"
+  },
+  "drawings": {
+   "A-01": "0898b1764928289f",
+   "A-02": "7ce9353e5165c518",
+   "A-03": "59a8f2c2bb25ba67",
+   "E-01": "42f56daa2e9a8b66",
+   "E-02": "c1f3d61289f804ee",
+   "E-03": "462e843b7943aec7",
+   "E-04": "e86771589772703f",
+   "M-01": "126f330133299f0f",
+   "M-02": "eafef5f310b6049b",
+   "M-03": "6bcbf981fa3cf0b2"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺",
+    "values": [
+     4,
+     8
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、書桌燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "書桌、布面工作椅、地毯",
+    "values": [
+     4,
+     8
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 150 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "study-large": {
+  "layout": {
+   "chair": {
+    "x": 1200,
+    "z": -650,
+    "sx": 850,
+    "sz": 850,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "dchair:0": {
+    "x": -1050,
+    "z": 288,
+    "sx": 460,
+    "sz": 440,
+    "h": null,
+    "ry": 1571,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "desk": {
+    "x": -1660,
+    "z": 288,
+    "sx": 640,
+    "sz": 1500,
+    "h": null,
+    "ry": 0,
+    "t": "desk",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 0,
+    "z": 288,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": -400,
+    "z": 288,
+    "sx": 1800,
+    "sz": 2100,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sideboard": {
+    "x": 645,
+    "z": -1600,
+    "sx": 1600,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:a559f461dd7ac862",
+   "chair": "11:e06209d84cba311b",
+   "dchair:0": "6:d57ceca691184352",
+   "desk": "11:e9909060cee26d69",
+   "pendant": "3:79ea4451ce9a32c7",
+   "rug": "1:d4dcb77267634a2f",
+   "sideboard": "21:f663b05b603a56bc"
+  },
+  "drawings": {
+   "A-01": "c21e411eeb41b393",
+   "A-02": "3b8e04014ac06141",
+   "A-03": "16b6ae63d62be4ee",
+   "E-01": "204a4d70f1608d50",
+   "E-02": "c1f3d61289f804ee",
+   "E-03": "462e843b7943aec7",
+   "E-04": "e86771589772703f",
+   "M-01": "226b47164f97accc",
+   "M-02": "e1358fc04624fc23",
+   "M-03": "0763e80b776818bf"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺＋窗下低櫃 5.3 尺",
+    "values": [
+     6,
+     11
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、書桌燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "書桌、布面工作椅、地毯",
+    "values": [
+     4,
+     8
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 150 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "kitchen-open": {
+  "layout": {
+   "counter": {
+    "x": -1190,
+    "z": -390,
+    "sx": 620,
+    "sz": 2120,
+    "h": null,
+    "ry": 0,
+    "t": "counter",
+    "variant": null,
+    "material": null
+   },
+   "fridge": {
+    "x": -1140,
+    "z": 1090,
+    "sx": 720,
+    "sz": 700,
+    "h": null,
+    "ry": 0,
+    "t": "fridge",
+    "variant": null,
+    "material": null
+   },
+   "island": {
+    "x": 800,
+    "z": 0,
+    "sx": 620,
+    "sz": 1500,
+    "h": null,
+    "ry": 0,
+    "t": "island",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 0,
+    "z": 0,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "upper": {
+    "x": -1320,
+    "z": -390,
+    "sx": 360,
+    "sz": 2120,
+    "h": null,
+    "ry": 0,
+    "t": "upper",
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "22:7940c82d7db5bb7b",
+   "counter": "12:155f7c8efd41b4ed",
+   "fridge": "2:b9146d775d733ca7",
+   "island": "2:49cb780c478a3a5d",
+   "pendant": "3:f2202a98d1caa224",
+   "upper": "5:7fe3a46e86eed2e6"
+  },
+  "drawings": {
+   "A-01": "caaf2ac9033bfd7f",
+   "A-02": "a067a45534fd04d5",
+   "A-03": "ce8be39c0ddf7888",
+   "E-01": "a0f5504569739725",
+   "E-02": "09308e0fe65c2458",
+   "E-03": "0e7a479469288550",
+   "E-04": "d6344402827120f3",
+   "M-01": "d70e597b5dc0568f",
+   "M-02": "808feb2326c6391f",
+   "M-03": "2afe974d90610a65"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "防滑磁磚 × 8 坪",
+    "values": [
+     6,
+     10
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "防潮漆＋爐台壁面烤漆玻璃 × 8 坪",
+    "values": [
+     4,
+     7
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "一字型廚具約 240 公分：木皮門片、人造石檯面、吊櫃（不含家電）",
+    "values": [
+     9,
+     16
+    ]
+   },
+   {
+    "key": "water",
+    "basis": "水槽給排水、瓦斯管與排油煙風管",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊櫃下燈條、家電專用迴路 × 8 坪",
+    "values": [
+     4,
+     9
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 75 公分。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "living-edited": {
+  "layout": {
+   "added:1": {
+    "x": 2400,
+    "z": 25,
+    "sx": 800,
+    "sz": 350,
+    "h": 2400,
+    "ry": 0,
+    "t": "bookshelf",
+    "variant": null,
+    "material": null
+   },
+   "chair": {
+    "x": 550,
+    "z": -518,
+    "sx": 850,
+    "sz": 850,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "lamp": {
+    "x": -2330,
+    "z": 1782,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null,
+    "hidden": true
+   },
+   "own:2": {
+    "x": 2500,
+    "z": -350,
+    "sx": 600,
+    "sz": 400,
+    "h": 450,
+    "ry": 0,
+    "t": "own",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": -1150,
+    "z": 282,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": -1000,
+    "z": 282,
+    "sx": 2400,
+    "sz": 3000,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sideboard": {
+    "x": 1006,
+    "z": -2150,
+    "sx": 1600,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sidetable": {
+    "x": -2380,
+    "z": -1218,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sofa": {
+    "x": -2200,
+    "z": 282,
+    "sx": 960,
+    "sz": 2300,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null,
+    "locked": true
+   },
+   "table": {
+    "x": -1150,
+    "z": 282,
+    "sx": 600,
+    "sz": 600,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:88034ec834a343ac",
+   "added:1": "28:a61c1ad96e8895ab",
+   "art": "2:8f6c5a5af67c504a",
+   "chair": "11:a2264f68e11a6fae",
+   "lamp": "5:5de07afb93511467",
+   "own:2": "2:191c07d12638f7a6",
+   "pendant": "3:13d28d1efff01d74",
+   "rug": "1:b832a221e7844d8e",
+   "sideboard": "21:f4dbda6cef5cf11f",
+   "sidetable": "4:28785f11ea4fa7e4",
+   "sofa": "17:60b19e5b259967a4",
+   "table": "5:11fb4e2c2f1b531d"
+  },
+  "drawings": {
+   "A-01": "785a6bb40e2571e6",
+   "A-02": "44b01c9bb7a6b501",
+   "A-03": "ceb7242418f6bcf6",
+   "E-01": "f6ed03b2e724337f",
+   "E-02": "dd39bd843a04d54e",
+   "E-03": "8a65774c0729bcc0",
+   "E-04": "fba1201059caa82a",
+   "M-01": "a762e1d9e47c66d3",
+   "M-02": "00500b761b7113ac",
+   "M-03": "02be7e8ee23229da"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺＋窗下低櫃 5.3 尺",
+    "values": [
+     7,
+     13
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、立燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "布面沙發、單椅、茶几、地毯 7.2 m²",
+    "values": [
+     11.28,
+     20.68
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 95 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   },
+   {
+    "id": "sprinkler-tall",
+    "state": "review",
+    "title": "撒水頭淨空（高家具）",
+    "detail": "高書櫃高 240 公分，頂端離天花板不到 45 公分。若上方有撒水頭，迴水板下方 45 公分、水平 30 公分內要淨空，請換矮一點或移開。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "sofa-back",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "bedroom-edited": {
+  "layout": {
+   "bed": {
+    "x": -950,
+    "z": 228,
+    "sx": 1050,
+    "sz": 2000,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "chair": {
+    "x": 1200,
+    "z": -800,
+    "sx": 850,
+    "sz": 850,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "nightA": {
+    "x": -1745,
+    "z": 988,
+    "sx": 420,
+    "sz": 420,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "nightB": {
+    "x": -155,
+    "z": 988,
+    "sx": 420,
+    "sz": 420,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": -950,
+    "z": 228,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": -950,
+    "z": -672,
+    "sx": 2400,
+    "sz": 2000,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sideboard": {
+    "x": 681,
+    "z": -1700,
+    "sx": 1600,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:8748916f3e49a99c",
+   "art": "2:085ce2231b621b3d",
+   "bed": "11:f1a2499a84baf5aa",
+   "chair": "11:a0bcb4d98c3881c2",
+   "nightA": "8:4d76014705dff705",
+   "nightB": "8:db10b7d1b2bcf9de",
+   "pendant": "3:e16a637cbd15e439",
+   "rug": "1:b62e16411c35b14d",
+   "sideboard": "21:502028128952f926"
+  },
+  "drawings": {
+   "A-01": "5e866af8bd2c3919",
+   "A-02": "334400a70a86b303",
+   "A-03": "ef1084649daf9499",
+   "E-01": "b09b00f69347af71",
+   "E-02": "e28dd959ae2443cb",
+   "E-03": "8fb47ade417ca77c",
+   "E-04": "f8771d97072ac7a7",
+   "M-01": "4e0b3bf2b0f1b612",
+   "M-02": "a3544931964e7953",
+   "M-03": "b70e6fec74b91d33"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統衣櫃 5.8 尺（含吊桿、抽屜）＋窗下斗櫃 5.3 尺",
+    "values": [
+     7,
+     12
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、床頭燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "遮光簾＋紗簾＋軌道",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "布面床頭雙人床架、床墊、床頭櫃、單椅、地毯",
+    "values": [
+     7,
+     13
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 75 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "bed-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": "床頭靠實牆。"
+   },
+   {
+    "id": "bed-door",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "dining-edited": {
+  "layout": {
+   "dchair:0": {
+    "x": -280,
+    "z": -385,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 0,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dchair:1": {
+    "x": -280,
+    "z": 865,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 3142,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dchair:2": {
+    "x": 480,
+    "z": -385,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 0,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dchair:3": {
+    "x": 480,
+    "z": 865,
+    "sx": 440,
+    "sz": 460,
+    "h": null,
+    "ry": 3142,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "dtable": {
+    "x": 100,
+    "z": 240,
+    "sx": 1500,
+    "sz": 850,
+    "h": null,
+    "ry": 0,
+    "t": "dtable",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 100,
+    "z": 240,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "plant": {
+    "x": 1850,
+    "z": -1450,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": 100,
+    "z": 240,
+    "sx": 2400,
+    "sz": 2350,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sideboard": {
+    "x": 735,
+    "z": -1800,
+    "sx": 1600,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:6c7c8dfc1d343044",
+   "dchair:0": "6:f08b8d8c4a6c63f3",
+   "dchair:1": "6:92f148af30698d68",
+   "dchair:2": "6:3fbedfdad26e592b",
+   "dchair:3": "6:bac3d258f0ff95a7",
+   "dtable": "6:ce116c819275085b",
+   "pendant": "3:03502a9bebf8824c",
+   "plant": "38:2ba9030962e12aa4",
+   "rug": "1:caf732d103d15aa7",
+   "sideboard": "21:10a93245cb500597"
+  },
+  "drawings": {
+   "A-01": "74ff40ac6e8e5405",
+   "A-02": "7cfbdb103bb09bfa",
+   "A-03": "1f81562dd0e4d375",
+   "E-01": "6ed5ee0545dc0fa4",
+   "E-02": "1db8f36f79adc60b",
+   "E-03": "26174fd55a0c16e9",
+   "E-04": "16aa5d437ad495a6",
+   "M-01": "676ffad21acd836b",
+   "M-02": "14ebfca8ce8b56cf",
+   "M-03": "0630c601299feeaf"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺＋窗下低櫃 5.3 尺",
+    "values": [
+     6,
+     11
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、餐桌吊燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "實木餐桌、布面餐椅四張、地毯",
+    "values": [
+     5,
+     10
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 95 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "bath-edited": {
+  "layout": {
+   "pendant": {
+    "x": 0,
+    "z": 300,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "shower": {
+    "x": 905,
+    "z": -1005,
+    "sx": 950,
+    "sz": 950,
+    "h": null,
+    "ry": 0,
+    "t": "shower",
+    "variant": null,
+    "material": null
+   },
+   "toilet": {
+    "x": -1040,
+    "z": 50,
+    "sx": 700,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": "toilet",
+    "variant": null,
+    "material": null
+   },
+   "vanity": {
+    "x": -1140,
+    "z": -850,
+    "sx": 520,
+    "sz": 1000,
+    "h": null,
+    "ry": 0,
+    "t": "vanity",
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "22:2e256080993fb161",
+   "pendant": "3:e4a46bc4535180cd",
+   "shower": "5:b3e920d504471550",
+   "toilet": "3:621444fa8af17a65",
+   "vanity": "5:631782a34c1c0d31"
+  },
+  "drawings": {
+   "A-01": "f5bdd5220e897dc7",
+   "A-02": "45d3d20c50f7da4c",
+   "A-03": "a165c944e9749f14",
+   "E-01": "0a520909886d4ca1",
+   "E-02": "f0128e1dd3615699",
+   "E-03": "3d32b264a6318597",
+   "E-04": "e9d3fcb70c10e3da",
+   "M-01": "9132149eeb3a733a",
+   "M-02": "9f6eea4af52008c1",
+   "M-03": "54f8a47285824bf8"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "防滑磁磚 × 8 坪",
+    "values": [
+     6,
+     10
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "壁磚到頂＋防潮天花 × 8 坪",
+    "values": [
+     13,
+     21
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "防水發泡板浴櫃 80 公分＋鏡櫃",
+    "values": [
+     2.9,
+     5.8
+    ]
+   },
+   {
+    "key": "fixture",
+    "basis": "馬桶、面盆龍頭、淋浴龍頭、淋浴拉門",
+    "values": [
+     5,
+     10
+    ]
+   },
+   {
+    "key": "water",
+    "basis": "地面與牆面防水（淋浴區到頂）、給排水配管 × 8 坪",
+    "values": [
+     19,
+     32
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "防潮嵌燈、暖風乾燥機與迴路",
+    "values": [
+     2,
+     3
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 110 公分。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "kitchen-edited": {
+  "layout": {
+   "counter": {
+    "x": -1790,
+    "z": -390,
+    "sx": 620,
+    "sz": 2720,
+    "h": null,
+    "ry": 0,
+    "t": "counter",
+    "variant": null,
+    "material": null
+   },
+   "fridge": {
+    "x": -1740,
+    "z": 1390,
+    "sx": 720,
+    "sz": 700,
+    "h": null,
+    "ry": 0,
+    "t": "fridge",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": -600,
+    "z": 0,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "upper": {
+    "x": -1920,
+    "z": -390,
+    "sx": 360,
+    "sz": 2720,
+    "h": null,
+    "ry": 0,
+    "t": "upper",
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "22:7172f94c673f2c39",
+   "counter": "14:fba3fa5517ceba7d",
+   "fridge": "2:ea7a726456be9129",
+   "pendant": "3:817a501dec78dcea",
+   "upper": "6:642251fd520ea8cd"
+  },
+  "drawings": {
+   "A-01": "5b1db9638a80ce43",
+   "A-02": "0e5fd4f6c380031e",
+   "A-03": "b6e9554a7dd998ed",
+   "E-01": "7f360e42f1f0316d",
+   "E-02": "09308e0fe65c2458",
+   "E-03": "0e7a479469288550",
+   "E-04": "d6344402827120f3",
+   "M-01": "0ead8b658265f8ca",
+   "M-02": "c4f53b49c7fc4b00",
+   "M-03": "347c817cc70b5b9c"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "防滑磁磚 × 8 坪",
+    "values": [
+     6,
+     10
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "防潮漆＋爐台壁面烤漆玻璃 × 8 坪",
+    "values": [
+     4,
+     7
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "一字型廚具約 240 公分：木皮門片、人造石檯面、吊櫃（不含家電）",
+    "values": [
+     10,
+     18
+    ]
+   },
+   {
+    "key": "water",
+    "basis": "水槽給排水、瓦斯管與排油煙風管",
+    "values": [
+     2,
+     4
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊櫃下燈條、家電專用迴路 × 8 坪",
+    "values": [
+     4,
+     9
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 150 公分。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ },
+ "study-edited": {
+  "layout": {
+   "added:1": {
+    "x": 1600,
+    "z": -25,
+    "sx": 800,
+    "sz": 350,
+    "h": 2400,
+    "ry": 0,
+    "t": "bookshelf",
+    "variant": null,
+    "material": null
+   },
+   "chair": {
+    "x": 1200,
+    "z": -650,
+    "sx": 850,
+    "sz": 850,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "dchair:0": {
+    "x": -1050,
+    "z": 288,
+    "sx": 460,
+    "sz": 440,
+    "h": null,
+    "ry": 1571,
+    "t": "dchair",
+    "variant": null,
+    "material": null
+   },
+   "desk": {
+    "x": -1660,
+    "z": 288,
+    "sx": 640,
+    "sz": 1500,
+    "h": null,
+    "ry": 0,
+    "t": "desk",
+    "variant": null,
+    "material": null
+   },
+   "pendant": {
+    "x": 0,
+    "z": 288,
+    "sx": null,
+    "sz": null,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "rug": {
+    "x": -400,
+    "z": 288,
+    "sx": 1800,
+    "sz": 2100,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   },
+   "sideboard": {
+    "x": 645,
+    "z": -1600,
+    "sx": 1600,
+    "sz": 400,
+    "h": null,
+    "ry": 0,
+    "t": null,
+    "variant": null,
+    "material": null
+   }
+  },
+  "scene": {
+   "(room)": "50:a559f461dd7ac862",
+   "added:1": "28:d6d218f352e4b48f",
+   "chair": "11:e06209d84cba311b",
+   "dchair:0": "6:d57ceca691184352",
+   "desk": "11:e9909060cee26d69",
+   "pendant": "3:79ea4451ce9a32c7",
+   "rug": "1:d4dcb77267634a2f",
+   "sideboard": "21:f663b05b603a56bc"
+  },
+  "drawings": {
+   "A-01": "0dd8089fcdae3fa3",
+   "A-02": "3b8e04014ac06141",
+   "A-03": "16b6ae63d62be4ee",
+   "E-01": "204a4d70f1608d50",
+   "E-02": "c1f3d61289f804ee",
+   "E-03": "462e843b7943aec7",
+   "E-04": "e86771589772703f",
+   "M-01": "0c54cc577f356767",
+   "M-02": "e1358fc04624fc23",
+   "M-03": "cb27c4f0c924fbf1"
+  },
+  "quote": [
+   {
+    "key": "floor",
+    "basis": "超耐磨木地板 × 8 坪",
+    "values": [
+     4,
+     6
+    ]
+   },
+   {
+    "key": "wall",
+    "basis": "乳膠漆 × 8 坪",
+    "values": [
+     2,
+     3
+    ]
+   },
+   {
+    "key": "cabinet",
+    "basis": "木皮系統高櫃 5.8 尺＋窗下低櫃 5.3 尺",
+    "values": [
+     7,
+     13
+    ]
+   },
+   {
+    "key": "light",
+    "basis": "嵌燈、吊燈、書桌燈與迴路 × 8 坪",
+    "values": [
+     3,
+     7
+    ]
+   },
+   {
+    "key": "curtain",
+    "basis": "落地窗紗簾＋軌道",
+    "values": [
+     1,
+     3
+    ]
+   },
+   {
+    "key": "furniture",
+    "basis": "書桌、布面工作椅、地毯",
+    "values": [
+     4,
+     8
+    ]
+   }
+  ],
+  "compliance": [
+   {
+    "id": "aisle",
+    "state": "ok",
+    "title": "走道與逃生動線",
+    "detail": "從門口到每件家具，走道至少 150 公分。"
+   },
+   {
+    "id": "flame-rug",
+    "state": "missing",
+    "title": "防焰地毯",
+    "detail": "設計裡有地毯：建物地面樓層達十一層以上時，地毯要選附有防焰標示的產品。需要建物總樓層才能判斷。"
+   },
+   {
+    "id": "sprinkler-tall",
+    "state": "review",
+    "title": "撒水頭淨空（高家具）",
+    "detail": "高書櫃高 240 公分，頂端離天花板不到 45 公分。若上方有撒水頭，迴水板下方 45 公分、水平 30 公分內要淨空，請換矮一點或移開。"
+   }
+  ],
+  "fengshui": [
+   {
+    "id": "facing",
+    "module": "fengshui",
+    "severity": "待補資料",
+    "title": null,
+    "detail": "需要大門朝向才能判斷。"
+   },
+   {
+    "id": "door-window",
+    "module": "fengshui",
+    "severity": "沒問題",
+    "title": null,
+    "detail": ""
+   }
+  ]
+ }
+}
