@@ -87,7 +87,9 @@
 - `finish`：牆、地板、天花板、家具表面的材質，id 是 `<表面>/<名稱>`。`color` 是小寫 `#rrggbb`，可以指到材質圖（`texture_asset_id`）或模型（`model_asset_id`），有價格和狀態。`finish_surface` 記可以用在哪些表面。
 - `style`、`look`：風格和造型，id 是 `style:<代碼>`、`look:<代碼>/<名稱>`。`style.legacy_name` 是舊名稱。
 - `category`：分類，可以有上層分類（`parent_id`）。
-- `catalog_setting`：型錄層級的設定，值是 JSON。現有 `tagGroups`、`clashes`、`priceTiers`、`parts`、`slots`，對應規格裡的 `CatalogDocument`。
+- `catalog_setting`：型錄層級的設定，值是 JSON。
+  - `tagGroups`、`clashes`、`priceTiers`、`parts`、`slots` 對應規格裡的 `CatalogDocument`。
+  - `legacyCatalog`、`libraryAtlas` 只給過渡期的 `catalog.js`、`library.json` 用，不在 API 文件裡（AD-073，見 [catalog-legacy-files.md](catalog-legacy-files.md)）。
 - `alias`：舊 id 對照，主鍵是 `(scope, legacy)`，`target_kind` 指出要去哪張表找。
 
 ## 報價與套組

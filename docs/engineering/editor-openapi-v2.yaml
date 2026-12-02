@@ -191,6 +191,37 @@ paths:
         '400': { $ref: '#/components/responses/CatalogError' }
         '503': { $ref: '#/components/responses/CatalogError' }
 
+  /api/catalog-asset:
+    get:
+      tags: [catalog]
+      operationId: getCatalogAsset
+      x-status: local
+      summary: A model or texture file the catalogue document points to
+      description: |
+        `CatalogAsset.file` and the finish textures in `CatalogMaterialAppearance` are root paths to this route on the
+        catalogue host (`/api/catalog-asset?model=…`, `/api/catalog-asset?texture=…&map=…`), so they resolve the same
+        whether the final document URL has a trailing slash or not. A deployment that adds trailing slashes (Vercel,
+        `trailingSlash: true`) answers with its canonical `/api/catalog-asset/?…`, so no redirect is followed. Served by
+        the same function as `/api/catalog` (a rewrite), to stay within the host's function limit. Only files the catalogue lists are served. Model names carry their sha256 prefix and never change, so they
+        are cached for a year; the bytes are checked against the catalogue's sha256 before they are sent (AD-073).
+      parameters:
+        - { name: model, in: query, schema: { type: string, pattern: '^[A-Za-z0-9_.-]+-[0-9a-f]{12}\.glb$' }, description: 'asset.file of a model; give either model or texture' }
+        - { name: texture, in: query, schema: { type: string, pattern: '^[a-z0-9_]+$' }, description: 'texture id a finish uses' }
+        - { name: map, in: query, schema: { type: string, enum: [diff, nor, rough] }, description: 'with texture: colour, normal or roughness map' }
+      responses:
+        '200':
+          description: The file (model/gltf-binary or image/webp)
+          headers:
+            Access-Control-Allow-Origin: { $ref: '#/components/headers/CorsAnyOrigin' }
+            ETag: { schema: { type: string }, description: 'sha256 of the file' }
+          content:
+            model/gltf-binary: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        '304': { description: 'Not modified (model, If-None-Match with its sha256)' }
+        '400': { $ref: '#/components/responses/CatalogError' }
+        '404': { $ref: '#/components/responses/CatalogError' }
+        '503': { $ref: '#/components/responses/CatalogError' }
+
   /api/catalog-items:
     get:
       tags: [catalog]
@@ -1824,7 +1855,7 @@ components:
         file:
           type: string
           format: uri-reference
-          description: GLB asset URI, resolved against the catalog document URL when relative.
+          description: 'GLB asset URI, resolved against the catalog document URL: the root path /api/catalog-asset?model=<name> (GET /api/catalog-asset)'
         transform:
           type: object
           properties:
@@ -1906,6 +1937,7 @@ components:
         roughnessTexture: { type: string, format: uri-reference }
         roughness: { type: number, minimum: 0, maximum: 1 }
         metalness: { type: number, minimum: 0, maximum: 1 }
+        textureRepeat: { type: number, exclusiveMinimum: 0, description: 'How many times the texture repeats across the room (was catalog.js rep)' }
     CatalogPage:
       type: object
       required: [revision, items, nextCursor]

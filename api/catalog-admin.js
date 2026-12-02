@@ -11,9 +11,13 @@
 // Without CATALOG_ADMIN_KEYS the API is off (503): previews and the public site never get it.
 // No key or a wrong key: 401. The catalogue it writes is the one server/catalog-db.js chose (never prod/ outside
 // production).
+// AD-073: after a publish the transitional catalog.js and library.json are generated again from that catalogue
+// (server/catalog-legacy.js), so the pages show the new revision. A failure there is logged and does not undo the
+// publish; `npm run catalog:generate -- --db <catalogue>` writes them again.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { AdminError, admin, openCatalogWriter } from '../server/catalog-admin.js';
 import { catalogDb } from '../server/catalog-db.js';
+import { writeLegacyFiles } from '../server/catalog-legacy.js';
 import { readBody } from '../server/api-http.js';
 import { ProjectInputError } from '../server/project-input.js';
 
@@ -52,7 +56,8 @@ function reply(res, status, body) {
 const failure = (res, status, code, message, problems) => reply(res, status, { error: { code, message }, ...(problems && { problems }) });
 
 /** The handler, with its settings passed in (tests); the default export reads them from the environment. */
-export function createCatalogAdminHandler({ keys = () => adminKeys(), config = () => catalogDb(), now = () => new Date().toISOString() } = {}) {
+export function createCatalogAdminHandler({ keys = () => adminKeys(), config = () => catalogDb(), now = () => new Date().toISOString(),
+  afterPublish = () => {} } = {}) {
   return async function catalogAdmin(req, res) {
     if (req.method !== 'POST') {
       res.setHeader('allow', 'POST');
@@ -79,7 +84,11 @@ export function createCatalogAdminHandler({ keys = () => adminKeys(), config = (
     let db;
     try {
       db = openCatalogWriter(config());
-      return reply(res, 200, { result: admin[action](db, { ...fields, actor, now: now() }) });
+      const result = admin[action](db, { ...fields, actor, now: now() });
+      if (action === 'publish') {
+        try { afterPublish(db, result); } catch (error) { console.error(`catalog-admin: ${result.revision} published, but catalog.js/library.json were not generated:`, error.message); }
+      }
+      return reply(res, 200, { result });
     } catch (error) {
       if (error instanceof AdminError) return failure(res, error.status, error.code, error.message, error.problems);
       if (error.errcode === 5 || /database is locked|SQLITE_BUSY/.test(error.message)) return failure(res, 503, 'busy', 'another publish is running; try again');
@@ -91,4 +100,10 @@ export function createCatalogAdminHandler({ keys = () => adminKeys(), config = (
   };
 }
 
-export default createCatalogAdminHandler();
+/** After a publish: catalog.js and library.json from the catalogue just published. */
+export const regenerateLegacyFiles = (db, result) => {
+  const written = writeLegacyFiles(db);
+  console.log(`catalog-admin: ${result.revision} published; wrote ${written.join(', ')}`);
+};
+
+export default createCatalogAdminHandler({ afterPublish: regenerateLegacyFiles });

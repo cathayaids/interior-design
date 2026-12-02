@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "pretest": "node --no-warnings ../../scripts/catalog-generate.mjs --no-dist",
     "test": "node --test test/*.test.mjs",
+    "predev": "node --no-warnings ../../scripts/catalog-generate.mjs --no-dist",
     "dev": "python3 -m http.server 5173"
   }
 }

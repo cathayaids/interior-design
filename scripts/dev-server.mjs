@@ -13,6 +13,7 @@
 // PORT (default 5182) and HOST (default 127.0.0.1) can be changed. Nothing paid is called unless you set a key yourself.
 // The daily AI quota is counted in memory here (same limits as production); on Vercel it is the shared Redis counter.
 import { createServer } from 'node:http';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -37,6 +38,19 @@ setAiLogBackend(fileBackend(aiLogDir));
 const root = resolve('dist');
 assertCatalogConfig();   // AD-071: refuse to start on a wrong catalogue setting (e.g. 5181 pointed at prod/)
 const apiDir = resolve('api');
+// AD-073: the same /api rewrites as vercel.json (several public routes served by one function), so both serve the
+// same paths. A trailing slash on an /api path is accepted, as on Vercel (trailingSlash: true).
+const vercelJson = new URL('../vercel.json', import.meta.url);
+const apiRewrites = (existsSync(vercelJson) ? JSON.parse(readFileSync(vercelJson, 'utf8')).rewrites ?? [] : []).filter((r) => r.source.startsWith('/api/'));
+function rewriteApi(req, url) {
+  const path = url.pathname.replace(/\/+$/, '');
+  const rule = apiRewrites.find((r) => r.source.replace(/\/+$/, '') === path);
+  if (!rule) return path.slice(5);
+  const dest = new URL(rule.destination, url);
+  for (const [k, v] of url.searchParams) if (!dest.searchParams.has(k)) dest.searchParams.append(k, v);
+  req.url = `${dest.pathname}${dest.search}`;
+  return dest.pathname.slice(5);
+}
 const port = process.env.PORT === '0' ? 0 : Number(process.env.PORT) || 5182;
 const host = process.env.HOST || '127.0.0.1';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -68,7 +82,7 @@ async function api(req, res, name) {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   try {
-    if (url.pathname.startsWith('/api/')) return await api(req, res, url.pathname.slice(5));
+    if (url.pathname.startsWith('/api/')) return await api(req, res, rewriteApi(req, url));
     let file = normalize(join(root, decodeURIComponent(url.pathname)));
     if (file !== root && !file.startsWith(root + sep)) { res.statusCode = 403; return res.end(); }
     if ((await stat(file).catch(() => null))?.isDirectory()) file = join(file, 'index.html');

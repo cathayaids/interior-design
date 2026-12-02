@@ -17,6 +17,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 export const REPO_SEED = fileURLToPath(new URL('../catalog/asset-catalog.sqlite', import.meta.url));
+// AD-073: the test catalogue (catalog/fixtures/catalog.sql) as SQLite, written by `npm run catalog:generate`, so by
+// build-site (CI, Vercel) and test:server. The public read API reads it when CATALOG_DB_PATH is not set.
+export const TEST_CATALOG = fileURLToPath(new URL('../catalog/test-catalog.sqlite', import.meta.url));
 
 export class CatalogConfigError extends Error {}
 
@@ -70,6 +73,14 @@ let cached;
 export function catalogDb() {
   cached ??= catalogConfig();
   return cached;
+}
+
+/**
+ * The catalogue the public read API serves: the configured one, or the test catalogue when none is configured (the
+ * old demo seed has no revisions). Model files come from its models folder when it has one, else from the repo.
+ */
+export function catalogReadConfig(config = catalogDb()) {
+  return config.source === 'repo-seed' ? { ...config, dbPath: TEST_CATALOG, modelsDir: null, source: 'test-catalogue' } : config;
 }
 
 /** A read-only connection to the configured catalogue. The caller closes it. */
