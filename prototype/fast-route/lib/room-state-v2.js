@@ -240,8 +240,11 @@ function checkAgainstCatalog(catalog, placements, removedDefaults, surfaceFinish
         const axis = found.resize?.[side], v = p.sizeMm[side];
         if (v === undefined) continue;
         if (!axis) bad(`${path}.sizeMm.${side}`, `${found.itemId} cannot change ${side}`);
-        else if (v < axis.minMm || v > axis.maxMm || (v - axis.minMm) % axis.stepMm !== 0) {
-          bad(`${path}.sizeMm.${side}`, `${v} is outside ${axis.minMm}–${axis.maxMm} in steps of ${axis.stepMm}`);
+        // A size the layout computed for the room (origin default, removed defaults too) only has to be in range;
+        // the step applies to sizes the homeowner chose (PO 2026-12-03, AD-083: converted rooms draw like v1).
+        else if (v < axis.minMm || v > axis.maxMm || (p.origin === 'user' && (v - axis.minMm) % axis.stepMm !== 0)) {
+          bad(`${path}.sizeMm.${side}`, p.origin === 'user' ? `${v} is outside ${axis.minMm}–${axis.maxMm} in steps of ${axis.stepMm}`
+            : `${v} is outside ${axis.minMm}–${axis.maxMm}`);
         }
       }
     }
