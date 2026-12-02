@@ -145,10 +145,12 @@ export function measurePieces() {
         const byLook = Object.fromEntries(LOOKS.map((look) => [look, drawnPiece(key, idx, look)]));
         const { footprint, body, all } = byLook[majorityLook(byLook)];
         const fp = decision?.size === 'drawn' || !footprint ? { w: body.x, d: body.z } : footprint;
+        // h is the piece itself: floor to top, or for a wall-hung piece its underside to its top (AD-070, the same as roomSized)
+        const mount = (b) => (b.bottom > 50 ? b.bottom : 0), at = mount(body);
         const perLook = Object.fromEntries(Object.entries(byLook).filter(([, m]) => m.body.top !== body.top || m.body.x !== body.x || m.body.z !== body.z)
-          .map(([look, m]) => [look, { w_mm: m.body.x, d_mm: m.body.z, h_mm: m.body.top }]));
-        return { idx, name, w_mm: fp.w, d_mm: fp.d, h_mm: body.top, source: 'program', mountedAt_mm: body.bottom > 50 ? body.bottom : 0,
-          drawn: { w_mm: body.x, d_mm: body.z, h_mm: body.top, withDecor_h_mm: all.top }, ...(Object.keys(perLook).length ? { perLook } : {}) };
+          .map(([look, m]) => [look, { w_mm: m.body.x, d_mm: m.body.z, h_mm: m.body.top - mount(m.body) }]));
+        return { idx, name, w_mm: fp.w, d_mm: fp.d, h_mm: body.top - at, source: 'program', mountedAt_mm: at, top_mm: body.top,
+          drawn: { w_mm: body.x, d_mm: body.z, h_mm: body.top - at, withDecor_h_mm: all.top }, ...(Object.keys(perLook).length ? { perLook } : {}) };
       }
       if (key === 'pendant') {
         const perLook = Object.fromEntries(Object.entries(STYLES).map(([look, l]) => { const s = modelSize(l.pendantModel); return [look, { model: l.pendantModel, w_mm: s.w, d_mm: s.d, h_mm: s.h }]; }));
@@ -179,7 +181,7 @@ export function measurePieces() {
   });
   return {
     schema: 'measured-pieces/2', units: 'mm',
-    convention: 'catalogue frame: front +z, w = width across the front (x), d = depth front to back (z); h = floor to the top of what is drawn, decorations excluded; mountedAt_mm = height of the underside for wall-hung pieces. layoutTurnDeg: catalogue turn = layout turn + this (a 90 piece has w and d exchanged against layout.js sx / sz)',
+    convention: 'catalogue frame: front +z, w = width across the front (x), d = depth front to back (z); h = height of the piece itself, decorations excluded (floor to top, or for a wall-hung piece underside to top); mountedAt_mm = height of the underside (0 on the floor); top_mm = mountedAt_mm + h_mm. layoutTurnDeg: catalogue turn = layout turn + this (a 90 piece has w and d exchanged against layout.js sx / sz)',
     frontPlusXInLayout: FRONT_PLUS_X,
     drawnAs: 'oak.js rooms: reference mode, style models loaded',
     generatedBy: 'node scripts/measure-pieces.mjs',

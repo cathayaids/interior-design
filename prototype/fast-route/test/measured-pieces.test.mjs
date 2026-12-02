@@ -21,10 +21,12 @@ test('14 項系統家具（床、洗手台每一款）都有整數毫米的寬�
     for (const k of ['w_mm', 'd_mm', 'h_mm']) assert.ok(Number.isSafeInteger(v[k]) && v[k] > 0, `${p.id} ${v.name} ${k}`);
     assert.match(v.source, /^(program|model:)/, p.id);
   }
+  // one height convention for every piece (AD-070): h is the piece itself, top = underside + h
+  for (const p of data.pieces) for (const v of p.variants) if (v.source === 'program') assert.equal(v.top_mm, v.mountedAt_mm + v.h_mm, `${p.id} ${v.name}`);
   const bed = data.pieces.find((p) => p.key === 'bed').variants;
   assert.deepEqual(bed.map((v) => [v.w_mm, v.d_mm, v.h_mm]), [[1500, 2000, 1020], [1050, 2000, 1020], [1800, 2000, 1020], [1500, 2000, 1020], [1900, 2000, 1020]]);
   const vanity = data.pieces.find((p) => p.key === 'vanity').variants;
-  assert.deepEqual(vanity.map((v) => [v.w_mm, v.d_mm, v.h_mm, v.mountedAt_mm]), [[800, 520, 830, 300], [600, 520, 830, 300], [1000, 520, 830, 300]]);
+  assert.deepEqual(vanity.map((v) => [v.w_mm, v.d_mm, v.h_mm, v.mountedAt_mm]), [[800, 520, 530, 300], [600, 520, 530, 300], [1000, 520, 530, 300]]);
   assert.equal(data.schema, 'measured-pieces/2');
 });
 
