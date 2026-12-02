@@ -41,6 +41,8 @@ export async function loadLegacyCatalog(repo) {
   vm.runInContext(read('docs/proposal/product-design/prototype/catalog.js'), vm.createContext({ window, console: { assert() {}, log() {} } }));
   const cat = window.HB_CATALOG;
   const measured = JSON.parse(read('prototype/fast-route/assets/library/library.json')).items;
+  // AD-065: the system pieces as the product draws them (catalog/measured-pieces.json), whole millimetres per variant
+  const measuredPieces = new Map(existsSync(join(repo, 'catalog/measured-pieces.json')) ? JSON.parse(read('catalog/measured-pieces.json')).pieces.map((x) => [x.id, x]) : []);
   const fc = await lib('prototype/fast-route/lib/edit-furniture-catalog.js');
   const sl = await lib('prototype/fast-route/lib/style-library.js');
   const { roomLayout } = await lib('prototype/fast-route/lib/layout.js');
@@ -245,14 +247,21 @@ export async function loadLegacyCatalog(repo) {
       price: v.delta ? { currency: 'TWD', illustrative: true, kind: 'delta', range: wan(v.delta) } : null,
       partial: v.size ? { w: mm(v.size[0]), d: mm(v.size[1]) } : v.depth ? { d: mm(v.depth) } : null }));
     if (!variants.length) variants = [{ index: 0, name: p.label, size: null, sizeSource: null, asset: null, price: null, partial: p.size ? { w: mm(p.size[0]), d: mm(p.size[1]) } : null }];
-    if (sizeMode === 'fixed') {
+    const drawn = measuredPieces.get(`piece:${key}`);
+    if (drawn && (sizeMode === 'fixed' || sizeMode === 'variants')) for (const v of variants) {
+      const m = drawn.variants[v.index];
+      if (!m) note('missing', `piece:${key}`, `measured-pieces.json 沒有第 ${v.index} 款（${v.name}）`);
+      else { v.size = { w: m.w_mm, d: m.d_mm, h: m.h_mm }; v.sizeSource = 'measured'; }
+    }
+    if (drawn?.decision) note('decided', `piece:${key}`, `尺寸依 AD-065 量測，PO 決定：${drawn.decision.rule}`);
+    if (sizeMode === 'fixed' && variants.some((v) => !v.size)) {
       const fp = footprint(key);
       for (const v of variants) {
         const base = { ...(fp ?? {}), ...(v.partial ?? {}) };
         if (base.w && base.d && base.h) { v.size = base; v.sizeSource = 'derived'; }
       }
       if (variants.some((v) => !v.size)) note('missing', `piece:${key}`, `固定尺寸的系統家具缺${fp?.w ? '高度' : '寬深高'}（layout.js 只有平面外框${fp?.w ? `：${fp.w}×${fp.d} mm` : ''}），款式尺寸先存 null，要 3D 補`);
-    } else if (sizeMode === 'variants') {
+    } else if (sizeMode === 'variants' && variants.some((v) => !v.size)) {
       note('missing', `piece:${key}`, `只能換款的品項，款式的寬深已知（${variants.map((v) => v.partial ? `${v.name} ${v.partial.w ?? '?'}×${v.partial.d ?? '?'}` : v.name).join('、')}），高度不知道，款式尺寸先存 null，要 3D 補`);
     } else if (sizeMode === 'room') {
       note('decided', `piece:${key}`, `size_mode room（${ROOM_RULE[key]}）：尺寸由 layout 依房間算，擺放時凍結`);
