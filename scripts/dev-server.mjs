@@ -79,11 +79,24 @@ async function api(req, res, name) {
   await route.default(req, res);
 }
 
+/**
+ * The request path as a URL. A path is never read as a host: `new URL('//x', base)` would make "x" the host, and
+ * `//` alone, or a missing or odd Host header, made it throw outside any handler and stopped the server (AD-079).
+ * Returns null for a request target that is not a URL.
+ */
+function requestUrl(target) {
+  try { return target.startsWith('/') ? new URL(`http://dev-server${target}`) : new URL(target); }
+  catch { return null; }
+}
+
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
   try {
+    const url = requestUrl(req.url ?? '');
+    let path = null;
+    try { path = url && decodeURIComponent(url.pathname); } catch { /* malformed %-escape */ }
+    if (path === null) { res.statusCode = 400; return res.end(); }
     if (url.pathname.startsWith('/api/')) return await api(req, res, rewriteApi(req, url));
-    let file = normalize(join(root, decodeURIComponent(url.pathname)));
+    let file = normalize(join(root, path));
     if (file !== root && !file.startsWith(root + sep)) { res.statusCode = 403; return res.end(); }
     if ((await stat(file).catch(() => null))?.isDirectory()) file = join(file, 'index.html');
     const body = await readFile(file);
