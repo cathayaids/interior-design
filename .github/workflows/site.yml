@@ -54,6 +54,7 @@ jobs:
           until curl -fsS -o /dev/null http://127.0.0.1:5173/; do sleep 1; done
           if [[ "${{ matrix.suite }}" == fast-route ]]; then
             node prototype/fast-route/e2e/flow.e2e.mjs http://127.0.0.1:5173/fast-route/
+            node prototype/wireframe/catalog.e2e.mjs http://127.0.0.1:5173/
           else
             node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/ "${{ matrix.suite }}"
           fi

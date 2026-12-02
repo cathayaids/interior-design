@@ -49,10 +49,10 @@
       </nav>
     </details>
   </header>
-  <main id="screen" tabindex="-1"></main>
+  <main id="screen" tabindex="-1"><p class="storage-notice" role="status">家具資料載入中</p></main>
   <script type="importmap">{"imports":{"three":"./fast-route/vendor/three.module.min.js","three/addons/":"./fast-route/vendor/addons/"}}</script>
-  <script src="./style-studio/prototype/catalog.js"></script>
-  <script src="./style-studio/prototype/reco.js"></script>
+  <link rel="preload" as="script" href="./style-studio/prototype/catalog.js">
+  <link rel="preload" as="script" href="./style-studio/prototype/reco.js">
   <script type="module" src="./oak.js?v=20261125"></script>
 </body>
 </html>

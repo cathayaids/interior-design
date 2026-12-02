@@ -15,7 +15,7 @@ import { hasSpaceRules, homeFindings, orientationFindings, spaceFindings } from 
 import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fengshui/compass.js';
 import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState, findFreeSpot,
   findPiece, nameOf, normalizeRoomState, replacementVerdict, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
-import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
+import { ADDABLE, editedLook, FINISHES, installEditFurniture, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
 import { addPrices, addedCost, curatedAdjustments, editAdjustments, rugPricing } from './fast-route/lib/room-quote.js';
 import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/lib/photo-finish.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
@@ -27,14 +27,39 @@ import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libr
   searchLibrary, styleNames, surfaceOptions } from './fast-route/lib/style-library.js';
 import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, preferenceFit, recommendLooks, tune } from './fast-route/lib/style-advisor.js';
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
-import { loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
+import { LIBRARY_DATA, loadLibraryData, thumbnailStyle } from './fast-route/lib/model-library.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
 import { apiBase, backendReady as checkBackend, canonical, importBody, importProject, linkOf, ownerKey, readLinks, readProject, roomsForImport,
   roomsToApply, roomWrite, stateText, syncedRooms, withLocalSketches, writable, writeLink } from './fast-route/lib/project-sync.js';
 import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX,
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
+import { adaptCatalogDocument } from './fast-route/lib/catalog-adapter.js';
+import { catalogCache, loadEditorCatalogue } from './fast-route/lib/catalog-client.js';
+
 const screen = document.querySelector('#screen');
+const catalogueBackend = indexedDbBackend('interior-design.catalogue');
+const catalogueOrigin = apiBase({meta:document.querySelector('meta[name="api-base"]')?.content, storage:localStorage});
+const shareLink = /^#r=[A-Za-z0-9_-]+$/.test(location.hash);
+const loadStudioScript = name => new Promise((resolve, reject) => {
+  const script = document.createElement('script');
+  script.src = './style-studio/prototype/' + name;
+  script.onload = resolve;
+  script.onerror = reject;
+  document.head.append(script);
+});
+const editorCatalogue = shareLink ? null : await loadEditorCatalogue({origin:catalogueOrigin,
+  cache:catalogCache(catalogueBackend, catalogueOrigin || location.origin), adapt:adaptCatalogDocument});
+if (!shareLink) {
+  if (editorCatalogue) {
+    installEditFurniture(editorCatalogue.furniture);
+    window.HB_CATALOG = editorCatalogue.catalogue;
+  } else {
+    await loadStudioScript('catalog.js').catch(() => {});
+  }
+  if (window.HB_CATALOG) await loadStudioScript('reco.js').catch(() => {});
+}
+
 const furnitureCatalogCache = new Map(), furnitureCatalogState = new Map(), furnitureCatalogPending = new Set();
 async function loadFurnitureCatalog(slotId, retry = false) {
   if (furnitureCatalogPending.has(slotId)) return;
@@ -1075,6 +1100,7 @@ function showStorageNotice() {
   for (const old of screen.querySelectorAll(':scope > .storage-notice')) old.remove();
   const retry = text => button(text, () => inBackground(() => catchUp(true)), null, 'pill-btn');
   const notes = [];
+  if (!editorCatalogue && lastPage === 'edit') notes.push(el('p', {class:'storage-notice', role:'status'}, '家具資料可能不是最新'));
   const unsaved = draftStore.unsaved();
   if (unsaved.length) {
     const lost = [...new Set(unsaved.map(op => owners.get(op.opId)).filter(Boolean))];
@@ -3526,10 +3552,10 @@ const roomStyleName = (space = activeSpace()) => roomEdits(space).style?.name ??
 /** The style as the homeowner knows it: the look they chose (靜謐橡木…) until they apply a style of the library in the editor. */
 const roomStyleLabel = (space = activeSpace()) => roomEdits(space).style?.name ?? looks[draft.style] ?? roomStyleName(space);
 const lib = () => catalogue ?? null;
-let libraryData = null;
+let libraryData = editorCatalogue ? {...editorCatalogue.library, atlasUrl:new URL(editorCatalogue.library.atlas, LIBRARY_DATA).href} : null;
 if (catalogue) {
-  setCatalog(catalogue);
-  loadLibraryData().then(data => {
+  setCatalog(catalogue, libraryData?.items ?? {});
+  if (!libraryData) loadLibraryData().then(data => {
     if (!data) return;
     libraryData = data;
     setCatalog(catalogue, data.items ?? {});
@@ -8452,7 +8478,7 @@ function render(focus = true) {
   }
 }
 
-if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
+if (shareLink) {
   location.replace('./fast-route/' + location.hash);
 } else {
   // Read-only hook for the end-to-end test: wait until storage is at rest, read what is committed.
