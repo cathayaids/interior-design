@@ -218,11 +218,14 @@ export async function loadLegacyCatalog(repo) {
     const size = { w: mm(a.size[0]), d: mm(a.size[1]), h: mm(a.h) };
     items[id] = { id, kind: 'addable', name: a.label, category: k === 'bookshelf' ? 'cabinet' : k === 'armchair' ? 'chair' : k === 'sidetable' ? 'table' : k,
       rooms: SPACES, roomsSource: 'stated', wall: a.tall ? 'require' : 'none', wallSource: a.tall ? 'stated' : 'derived',
-      styles: [], tags: [], asset: `asset:addable-${k}`, sizeMode: 'fixed', resize: null,
+      // PO decision 2026-12-02: drawn by code, no per-style look, so it fits every style. Written explicitly: linked to all
+      // styles (a style filter finds it with the ordinary join) and marked allStyles, so publishing a new style links it too.
+      // An empty style list would read as "not tagged yet", not "all".
+      styles: Object.keys(styles), tags: [], asset: `asset:addable-${k}`, sizeMode: 'fixed', resize: null,
       price: { currency: 'TWD', illustrative: true, kind: 'delta', range: wan(a.delta), estimateItem: a.cost },
-      variants: [variant0(a.label, size, 'stated')], finishes: [], data: { source: 'edit-furniture-catalog.js ADDABLE' } };
+      variants: [variant0(a.label, size, 'stated')], finishes: [], data: { source: 'edit-furniture-catalog.js ADDABLE', allStyles: true } };
     aliases.push({ scope: 'added.item', legacy: k, kind: 'item', target: id });
-    note('missing', id, '沒有風格標籤（3D 由程式畫，資產記為程式產生）');
+    note('decided', id, '通用：適用全部風格（PO 2026-12-02）。連到全部風格，並標 data.allStyles = true');
   }
   // Default-room footprint of a layout piece (5 × 4.2 m living room or the space that has it), for fixed pieces only.
   const footprint = (key) => {
