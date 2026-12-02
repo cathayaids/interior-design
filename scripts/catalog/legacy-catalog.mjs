@@ -42,7 +42,14 @@ export async function loadLegacyCatalog(repo) {
   const cat = window.HB_CATALOG;
   const measured = JSON.parse(read('prototype/fast-route/assets/library/library.json')).items;
   // AD-065: the system pieces as the product draws them (catalog/measured-pieces.json), whole millimetres per variant
-  const measuredPieces = new Map(existsSync(join(repo, 'catalog/measured-pieces.json')) ? JSON.parse(read('catalog/measured-pieces.json')).pieces.map((x) => [x.id, x]) : []);
+  // AD-069: sizes are in the catalogue frame (front +z, w = front width); a file in the old layout frame is refused.
+  const measuredPiecesFile = existsSync(join(repo, 'catalog/measured-pieces.json')) ? JSON.parse(read('catalog/measured-pieces.json')) : null;
+  if (measuredPiecesFile && measuredPiecesFile.schema !== 'measured-pieces/2') {
+    throw new Error(`catalog/measured-pieces.json is ${measuredPiecesFile.schema}; the import needs measured-pieces/2 (catalogue frame, AD-069)`);
+  }
+  const measuredPieces = new Map((measuredPiecesFile?.pieces ?? []).map((x) => [x.id, x]));
+  // AD-069: layout.js sizes are in its own frame; catalogue-frame.js is the one conversion.
+  const { catalogueFootprint, placementFromLayout } = await lib('prototype/fast-route/lib/catalog-frame.js');
   const fc = await lib('prototype/fast-route/lib/edit-furniture-catalog.js');
   const sl = await lib('prototype/fast-route/lib/style-library.js');
   const { roomLayout } = await lib('prototype/fast-route/lib/layout.js');
@@ -232,7 +239,10 @@ export async function loadLegacyCatalog(repo) {
     for (const space of SPACES) {
       const g = roomLayout({ w: 5, d: 4.2, h: 2.8, space }).layout;
       const p = g[key] ?? (g.fixtures ?? []).find((f) => String(f.key).split(':')[0] === key || f.t === key);
-      if (p?.sx && p?.sz) return { w: mm(p.sx), d: mm(p.sz), h: Number.isFinite(p.h) ? mm(p.h) : null };
+      if (p?.sx && p?.sz) {
+        const { size } = placementFromLayout(key, p);
+        return { w: mm(size.w), d: mm(size.d), h: Number.isFinite(p.h) ? mm(p.h) : null };
+      }
     }
     return null;
   };
@@ -248,8 +258,9 @@ export async function loadLegacyCatalog(repo) {
     const resize = RANGE[key] ?? (ROOM_RULE[key] ? { rule: ROOM_RULE[key], variantSizeWins: true } : null);
     let variants = (p.variants ?? []).map((v, i) => ({ index: i, name: v.name, size: null, sizeSource: null, asset: null,
       price: v.delta ? { currency: 'TWD', illustrative: true, kind: 'delta', range: wan(v.delta) } : null,
-      partial: v.size ? { w: mm(v.size[0]), d: mm(v.size[1]) } : v.depth ? { d: mm(v.depth) } : null }));
-    if (!variants.length) variants = [{ index: 0, name: p.label, size: null, sizeSource: null, asset: null, price: null, partial: p.size ? { w: mm(p.size[0]), d: mm(p.size[1]) } : null }];
+      // v.size is [along x, along z] in the layout frame; v.depth is already front-to-back depth.
+      partial: v.size ? catalogueFootprint(key, { w: mm(v.size[0]), d: mm(v.size[1]) }) : v.depth ? { d: mm(v.depth) } : null }));
+    if (!variants.length) variants = [{ index: 0, name: p.label, size: null, sizeSource: null, asset: null, price: null, partial: p.size ? catalogueFootprint(key, { w: mm(p.size[0]), d: mm(p.size[1]) }) : null }];
     const drawn = measuredPieces.get(`piece:${key}`);
     // Match each variant by index AND name (AD-065 review): a reordered or renamed variant is reported, never given
     // another variant's size.
