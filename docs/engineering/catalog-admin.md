@@ -108,6 +108,9 @@ create → draft ──submit──▶ in_review ──approve──▶ approved
 - 每次發布，`catalog_revision` 多一列，`r<N>` 加 1。這一次的每一筆新增、修改、刪除，都以 `revision = N` 記在 `catalog_change`，包含修改前後的整列資料。
 - 不是透過發布寫入的修改，例如 migration 或手動修正，也會記錄，但 `revision` 是空的。`npm run catalog:check` 會列出有幾筆（只列資訊，不算失敗）。
 - 發布後才發現錯誤：建一個新的變更集改回來。不提供「刪掉某次發布」，因為專案可能已經用了那次的新品項。
+- 發布成功後，伺服器會從同一個家具庫重新產生過渡期的 `catalog.js` 和 `library.json`（AD-073，見 [catalog-legacy-files.md](catalog-legacy-files.md)）。
+  - 產生失敗只會寫進日誌，不會撤回發布。
+  - 補產生的指令：`npm run catalog:generate -- --db <家具庫>`。
 
 ## 6. 同時寫入
 
