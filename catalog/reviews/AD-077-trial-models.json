@@ -1,0 +1,631 @@
+{
+ "card": "AD-077",
+ "reviewedBy": "3D",
+ "reviewedAt": "2026-12-02",
+ "method": "尺寸：資產外框（正規化後實測）對供應商標示尺寸；朝向：縮圖相機在 +x+z，椅面／座面朝 +z；材質：glTF PBR 參數與商品款式名；面數：三角形數與檔案大小。",
+ "models": [
+  {
+   "asset": "asset:mock-chair-01",
+   "item": "mock-chair-01",
+   "name": "窄版休閒椅",
+   "sizeMm": [
+    600,
+    650,
+    830
+   ],
+   "statedMm": [
+    600,
+    650,
+    830
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 1740,
+   "kb": 175,
+   "materials": [
+    "oak",
+    "sage"
+   ],
+   "verdict": "approve",
+   "file": "mock-chair-01-52419d54077b.glb",
+   "sha256": "52419d54077bc5c7bc9f44fa68ceb19bb58a4a9d0d36e40142712ded72aee80c"
+  },
+  {
+   "asset": "asset:mock-chair-02",
+   "item": "mock-chair-02",
+   "name": "木框扶手椅",
+   "sizeMm": [
+    730,
+    790,
+    850
+   ],
+   "statedMm": [
+    730,
+    790,
+    850
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 1740,
+   "kb": 175,
+   "materials": [
+    "oak",
+    "ivory"
+   ],
+   "verdict": "approve",
+   "file": "mock-chair-02-497910648232.glb",
+   "sha256": "49791064823237b5ff7ca9ad5be3d573b51d0d7d5161ec3415977a8d575005cd"
+  },
+  {
+   "asset": "asset:mock-chair-03",
+   "item": "mock-chair-03",
+   "name": "軟墊單椅",
+   "sizeMm": [
+    760,
+    820,
+    860
+   ],
+   "statedMm": [
+    760,
+    820,
+    860
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 1660,
+   "kb": 170,
+   "materials": [
+    "walnut",
+    "caramel"
+   ],
+   "verdict": "approve",
+   "file": "mock-chair-03-c892b196e790.glb",
+   "sha256": "c892b196e7902c64ab8b20563902729d62293a20166cd62c6410f724746305c9"
+  },
+  {
+   "asset": "asset:mock-chair-04",
+   "item": "mock-chair-04",
+   "name": "寬座扶手椅",
+   "sizeMm": [
+    820,
+    987,
+    1023
+   ],
+   "statedMm": [
+    820,
+    987,
+    1023
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 1660,
+   "kb": 170,
+   "materials": [
+    "oak",
+    "steel"
+   ],
+   "verdict": "approve",
+   "note": "材質：椅墊用了 steel（metalness 0.45、roughness 0.42），商品是「黑色軟墊」，看起來像半金屬亮面皮；布或軟墊應是 metalness 0。不影響尺寸與擺放。",
+   "file": "mock-chair-04-c978734cbfa6.glb",
+   "sha256": "c978734cbfa65bad85fe10c2ccc3ca06e310bd905edb5cab743cdb34e14b9fda",
+   "followUp": "AD-080"
+  },
+  {
+   "asset": "asset:mock-chair-05",
+   "item": "mock-chair-05",
+   "name": "無扶手休閒椅",
+   "sizeMm": [
+    520,
+    590,
+    740
+   ],
+   "statedMm": [
+    520,
+    590,
+    740
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 1060,
+   "kb": 107,
+   "materials": [
+    "oak",
+    "ivory"
+   ],
+   "verdict": "approve",
+   "file": "mock-chair-05-f35d91d7c696.glb",
+   "sha256": "f35d91d7c696142efd7ec1a55831f86bff826737eea555f1124a0510deca9d78"
+  },
+  {
+   "asset": "asset:mock-chair-06",
+   "item": "mock-chair-06",
+   "name": "藤編休閒椅",
+   "sizeMm": [
+    630,
+    700,
+    810
+   ],
+   "statedMm": [
+    630,
+    700,
+    810
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 27520,
+   "kb": 2883,
+   "materials": [
+    "oak",
+    "cane",
+    "oat"
+   ],
+   "verdict": "approve",
+   "note": "面數：27,520 面、2.9 MB，其他 23 件約 300–2,900 面、18–302 KB。藤編兩個網格沒有共用頂點（79,200 個頂點、各自獨立），焊接頂點加 meshopt 壓縮可大幅變小。手機只在放進這件時才下載。",
+   "file": "mock-chair-06-d29863946f3e.glb",
+   "sha256": "d29863946f3ee1ba1294ac4d611578b6db4a9e9d9184b54da7d2b6fd8dd57579",
+   "followUp": "AD-080"
+  },
+  {
+   "asset": "asset:mock-chair-07",
+   "item": "mock-chair-07",
+   "name": "低背單椅",
+   "sizeMm": [
+    720,
+    730,
+    680
+   ],
+   "statedMm": [
+    720,
+    730,
+    680
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 1060,
+   "kb": 107,
+   "materials": [
+    "walnut",
+    "grey"
+   ],
+   "verdict": "approve",
+   "file": "mock-chair-07-04803f6bf984.glb",
+   "sha256": "04803f6bf98433dabf9d8d11f655bd4143400c4b9701c14b3d25dc323e4c75f0"
+  },
+  {
+   "asset": "asset:mock-chair-08",
+   "item": "mock-chair-08",
+   "name": "高背閱讀椅",
+   "sizeMm": [
+    790,
+    840,
+    1120
+   ],
+   "statedMm": [
+    790,
+    840,
+    1120
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 1660,
+   "kb": 170,
+   "materials": [
+    "walnut",
+    "caramel"
+   ],
+   "verdict": "approve",
+   "file": "mock-chair-08-ce7d8b5581cb.glb",
+   "sha256": "ce7d8b5581cba77b05786f37c5ca42ca11872a7f29d6f2ab7d793712093021fc"
+  },
+  {
+   "asset": "asset:mock-sofa-01",
+   "item": "mock-sofa-01",
+   "name": "小宅雙人沙發",
+   "sizeMm": [
+    1500,
+    800,
+    800
+   ],
+   "statedMm": [
+    1500,
+    800,
+    800
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 2260,
+   "kb": 233,
+   "materials": [
+    "oak",
+    "ivory"
+   ],
+   "verdict": "approve",
+   "file": "mock-sofa-01-46b2767371a6.glb",
+   "sha256": "46b2767371a6bfd6e7167af159a9bcfaa27605f819db58e3d73b04fde08959fa"
+  },
+  {
+   "asset": "asset:mock-sofa-02",
+   "item": "mock-sofa-02",
+   "name": "橡木雙人沙發",
+   "sizeMm": [
+    1780,
+    860,
+    810
+   ],
+   "statedMm": [
+    1780,
+    860,
+    810
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 2340,
+   "kb": 238,
+   "materials": [
+    "oak",
+    "oat"
+   ],
+   "verdict": "approve",
+   "file": "mock-sofa-02-57eb07be50e3.glb",
+   "sha256": "57eb07be50e3e9444a07300031dd9f5b377c948ca2eacaca7c64b2dfac28d72e"
+  },
+  {
+   "asset": "asset:mock-sofa-03",
+   "item": "mock-sofa-03",
+   "name": "布面三人沙發",
+   "sizeMm": [
+    2150,
+    930,
+    850
+   ],
+   "statedMm": [
+    2150,
+    930,
+    850
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 2860,
+   "kb": 297,
+   "materials": [
+    "steel",
+    "grey"
+   ],
+   "verdict": "approve",
+   "file": "mock-sofa-03-d339c990f76d.glb",
+   "sha256": "d339c990f76d5d4e31a7bbe7d3162a7e4bdc34c73ac4de9196c80878cc59ce41"
+  },
+  {
+   "asset": "asset:mock-sofa-04",
+   "item": "mock-sofa-04",
+   "name": "寬扶手三人沙發",
+   "sizeMm": [
+    2520,
+    1010,
+    880
+   ],
+   "statedMm": [
+    2520,
+    1010,
+    880
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 2860,
+   "kb": 297,
+   "materials": [
+    "walnut",
+    "green"
+   ],
+   "verdict": "approve",
+   "file": "mock-sofa-04-28efc770e91c.glb",
+   "sha256": "28efc770e91c4e5c60471021a9f4d827355b3e3c69f2a25bf6bdb0f244487935"
+  },
+  {
+   "asset": "asset:mock-sofa-05",
+   "item": "mock-sofa-05",
+   "name": "無扶手雙人沙發",
+   "sizeMm": [
+    1260,
+    710,
+    740
+   ],
+   "statedMm": [
+    1260,
+    710,
+    740
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 1660,
+   "kb": 170,
+   "materials": [
+    "steel",
+    "warmGrey"
+   ],
+   "verdict": "approve",
+   "file": "mock-sofa-05-f5e301b667b2.glb",
+   "sha256": "f5e301b667b2eb46b18e4e7e3e6f4ed6c1ec63d89b05d5eede83e9a68f6b61e3"
+  },
+  {
+   "asset": "asset:mock-sofa-06",
+   "item": "mock-sofa-06",
+   "name": "低背橡木沙發",
+   "sizeMm": [
+    1620,
+    780,
+    690
+   ],
+   "statedMm": [
+    1620,
+    780,
+    690
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 2340,
+   "kb": 238,
+   "materials": [
+    "oak",
+    "ivory"
+   ],
+   "verdict": "approve",
+   "file": "mock-sofa-06-a7276923dc82.glb",
+   "sha256": "a7276923dc8217020458985100c398ee51c5e08af1ffc544007c9ef62197a0ed"
+  },
+  {
+   "asset": "asset:mock-sofa-07",
+   "item": "mock-sofa-07",
+   "name": "窄深度三人沙發",
+   "sizeMm": [
+    1960,
+    790,
+    840
+   ],
+   "statedMm": [
+    1960,
+    790,
+    840
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 2940,
+   "kb": 302,
+   "materials": [
+    "steel",
+    "navy"
+   ],
+   "verdict": "approve",
+   "file": "mock-sofa-07-70ca8ddc95be.glb",
+   "sha256": "70ca8ddc95bec79885378317e80426a61122497796c973f67602cf60b4aacdf7"
+  },
+  {
+   "asset": "asset:mock-sofa-08",
+   "item": "mock-sofa-08",
+   "name": "模組轉角沙發",
+   "sizeMm": [
+    2400,
+    1550,
+    790
+   ],
+   "statedMm": [
+    2400,
+    1550,
+    790
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 2860,
+   "kb": 297,
+   "materials": [
+    "walnut",
+    "caramel"
+   ],
+   "verdict": "approve",
+   "file": "mock-sofa-08-5124942b7b7c.glb",
+   "sha256": "5124942b7b7c23c7d1f2ec85a260b08c40163f0c8516a9d8a45cde203d8bdd7f"
+  },
+  {
+   "asset": "asset:mock-table-01",
+   "item": "mock-table-01",
+   "name": "矮方茶几",
+   "sizeMm": [
+    680,
+    450,
+    380
+   ],
+   "statedMm": [
+    680,
+    450,
+    380
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 460,
+   "kb": 43,
+   "materials": [
+    "oak"
+   ],
+   "verdict": "approve",
+   "file": "mock-table-01-12298eea3959.glb",
+   "sha256": "12298eea395920a511450ee50c69b912dc9d5faadf23616a09bc7aa64d1b942d"
+  },
+  {
+   "asset": "asset:mock-table-02",
+   "item": "mock-table-02",
+   "name": "橢圓茶几",
+   "sizeMm": [
+    950,
+    510,
+    410
+   ],
+   "statedMm": [
+    950,
+    510,
+    410
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 304,
+   "kb": 20,
+   "materials": [
+    "walnut"
+   ],
+   "verdict": "approve",
+   "file": "mock-table-02-d6b1632d455a.glb",
+   "sha256": "d6b1632d455aac9350a6295e4ac88f3fd5ef2c83c5942ad7e5e06641236ace92"
+  },
+  {
+   "asset": "asset:mock-table-03",
+   "item": "mock-table-03",
+   "name": "圓茶几",
+   "sizeMm": [
+    560,
+    560,
+    400
+   ],
+   "statedMm": [
+    560,
+    560,
+    400
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 288,
+   "kb": 18,
+   "materials": [
+    "white"
+   ],
+   "verdict": "approve",
+   "file": "mock-table-03-99431090a81f.glb",
+   "sha256": "99431090a81f4c26ae5493d1d2047650799d19ae7a2f19cfe42637acb135037b"
+  },
+  {
+   "asset": "asset:mock-table-04",
+   "item": "mock-table-04",
+   "name": "大方茶几",
+   "sizeMm": [
+    1150,
+    800,
+    420
+   ],
+   "statedMm": [
+    1150,
+    800,
+    420
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 900,
+   "kb": 97,
+   "materials": [
+    "stone",
+    "steel"
+   ],
+   "verdict": "approve",
+   "file": "mock-table-04-b91d14659939.glb",
+   "sha256": "b91d14659939e690fe02f49243c2456cfa6a0f235b6571f3cfaa8be535829a80"
+  },
+  {
+   "asset": "asset:mock-table-05",
+   "item": "mock-table-05",
+   "name": "窄版長形茶几",
+   "sizeMm": [
+    850,
+    340,
+    390
+   ],
+   "statedMm": [
+    850,
+    340,
+    390
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 760,
+   "kb": 74,
+   "materials": [
+    "walnut"
+   ],
+   "verdict": "approve",
+   "file": "mock-table-05-f5eb183474b6.glb",
+   "sha256": "f5eb183474b608034996e165171d3dcb39e9c4c4390acdce65d08f5bc50e9a20"
+  },
+  {
+   "asset": "asset:mock-table-06",
+   "item": "mock-table-06",
+   "name": "矮圓實木茶几",
+   "sizeMm": [
+    540,
+    540,
+    320
+   ],
+   "statedMm": [
+    540,
+    540,
+    320
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 304,
+   "kb": 20,
+   "materials": [
+    "oak"
+   ],
+   "verdict": "approve",
+   "file": "mock-table-06-ab93f10b3ccc.glb",
+   "sha256": "ab93f10b3ccc739b892e7916dfa4ff23796d80cf11d0d0e8000a5acb71c44480"
+  },
+  {
+   "asset": "asset:mock-table-07",
+   "item": "mock-table-07",
+   "name": "細腳方茶几",
+   "sizeMm": [
+    780,
+    500,
+    430
+   ],
+   "statedMm": [
+    780,
+    500,
+    430
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 460,
+   "kb": 43,
+   "materials": [
+    "steel"
+   ],
+   "verdict": "approve",
+   "file": "mock-table-07-d79194edb067.glb",
+   "sha256": "d79194edb067243beca79d5279077d031608a202e8634f0e0cda796123c4aec2"
+  },
+  {
+   "asset": "asset:mock-table-08",
+   "item": "mock-table-08",
+   "name": "寬面橢圓茶几",
+   "sizeMm": [
+    1080,
+    650,
+    360
+   ],
+   "statedMm": [
+    1080,
+    650,
+    360
+   ],
+   "sizeOk": true,
+   "front": "+z",
+   "triangles": 288,
+   "kb": 18,
+   "materials": [
+    "white"
+   ],
+   "verdict": "approve",
+   "file": "mock-table-08-fd0bba013f7b.glb",
+   "sha256": "fd0bba013f7bfeaf976d72d54ad143e51d0614a5d8590d9cb7c0e08885f0ad88"
+  }
+ ],
+ "decision": "PO 2026-12-02 選 (a)：24 件全核准，畫面不變；mock-chair-04、mock-chair-06 的問題由 AD-080 用新資產＋新品項取代。"
+}
