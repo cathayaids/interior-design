@@ -811,7 +811,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('往下捲，家一步一步長出來');
     await link('‹ 回你的家').click();
     await link(/^生活測驗/).click();
-    await main.getByRole('img', {name:/^(辦公室平面配置|整戶示意平面（不是實際格局）・目前在看辦公室)$/}).waitFor();
+    const homePlan = main.getByRole('img', {name:'整戶平面・本案設計・目前在看辦公室',exact:true});
+    await homePlan.waitFor();
+    const planMarkup = decodeURIComponent((await homePlan.getAttribute('src')).split(',')[1]);
+    assert.match(planMarkup, /class="home-plan-wall"/, '測驗使用有牆線的本案圖面');
+    assert.match(planMarkup, />辦公室<\/text>/);
+    assert.match(planMarkup, />儲藏室<\/text>/);
     assert.equal(await main.locator('.plan-room').count(), 0);
     for (const label of ['下一關：怎麼煮','下一關：怎麼收','下一關：怎麼睡','下一關：誰會來']) {
       await main.locator('.quiz-radio-btn').first().click();
