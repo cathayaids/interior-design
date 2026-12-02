@@ -8,6 +8,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 import { ROOM as DEFAULT_ROOM, roomEntry, roomLayout } from './layout.js';
 import { usesShape, frameShape, buildShell, shapeRoomId } from './home-shell.js';
+import { fitModel } from './model-library.js';
+import { trials } from './asset-records.generated.js';
 import { roomRegistry } from './room-registry.js';
 
 // The room being built. buildScene sets these from the requested size before it places anything
@@ -246,10 +248,17 @@ export function loadRoomShell(ref) {
   return once('room:' + ref, () => gltf.loadAsync(`${ASSETS}models/${record.path}`).then(({scene}) => scene));
 }
 export async function loadCatalogModels(items = []) {
-  const ids = [...new Set(items.map(item => item.productId).filter(id => typeof id === 'string' && /^mock-(sofa|table|chair)-0[1-8]$/.test(id)))];
+  const ids = [...new Set(items.map(item => item.productId).filter(id => Object.hasOwn(trials, id)))];
   const models = await Promise.all(ids.map(async id => {
-    try { return [id, await loadModel(id)]; }
-    catch { cache.delete('m:' + id); return [id, null]; }
+    const record = trials[id];
+    const key = 'trial:' + id;
+    try {
+      const fitted = await once(key, async () => {
+        const { scene } = await gltf.loadAsync(record.url ?? ASSETS + 'models/' + record.file);
+        return fitModel(id, scene, record);
+      });
+      return [id, fitted];
+    } catch { cache.delete(key); return [id, null]; }
   }));
   return Object.fromEntries(models);
 }
@@ -634,12 +643,12 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     // The keyed() pivot owns the item's world turn; keep the model local to avoid rotating twice.
     const root = group(item.x, 0, item.z);
     const model = A?.models?.[item.productId];
-    const dimensions = item.dimensionsMm;
+    const dimensions = model?.userData?.extent;
     // LAYOUT already holds the piece before its turn (`unturned`): sx is the product's own width, sz its own depth.
     const localWidth = item.sx, localDepth = item.sz;
-    if (model && dimensions?.width > 0 && dimensions.height > 0 && dimensions.depth > 0) {
+    if (model && dimensions?.x > 0 && dimensions.y > 0 && dimensions.z > 0) {
       const clone = model.clone(true);
-      clone.scale.set(localWidth * 1000 / dimensions.width, item.height * 1000 / dimensions.height, localDepth * 1000 / dimensions.depth);
+      clone.scale.set(localWidth / dimensions.x, item.height / dimensions.y, localDepth / dimensions.z);
       clone.traverse(part => { if (part.isMesh) { part.castShadow = part.receiveShadow = true; part.userData.shared = true; } });
       root.add(clone);
       return;

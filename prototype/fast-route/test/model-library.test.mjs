@@ -67,6 +67,7 @@ test('烘焙的物件庫：每個家具庫 GLB 都有尺寸和縮圖，首次打
   assert.ok(bytes < 400 * 1024, `${bytes} bytes`);
   const style = thumbnailStyle({ ...data, atlasUrl: 'a.webp' }, 'sofa02', 80);
   assert.equal(style.backgroundPosition, '-80px -0px');
-  const fetched = await loadLibraryData('/lib/', async (url) => ({ ok: true, json: async () => ({ ...data, url }) }));
+  const fetched = await loadLibraryData('/lib/');
+  assert.deepEqual(fetched.items, data.items);
   assert.equal(fetched.atlasUrl, '/lib/library-thumbs.webp');
 });

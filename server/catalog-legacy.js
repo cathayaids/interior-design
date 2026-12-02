@@ -11,8 +11,9 @@
 // style defaults, saved projects) ever moves, not even across several publishes. Hidden and discontinued rows stay: old projects refer to them by index.
 // The page's functions (designX, lookX, axesOf, lookItems, the checks) are copied unchanged from the file as it was,
 // in catalog/legacy/catalog.template.js.
+import { assetModule, renderAssetRecords } from './catalog-asset-records.js';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { byFirstRevision, firstRevisions } from './catalog-document.js';
@@ -20,10 +21,12 @@ import { byFirstRevision, firstRevisions } from './catalog-document.js';
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const LEGACY_FILES = {
   catalogJs: 'docs/proposal/product-design/prototype/catalog.js',
+  records: 'prototype/fast-route/lib/asset-records.generated.js',
+  studioRecords: 'docs/proposal/product-design/prototype/asset-records.generated.js',
   libraryJson: 'prototype/fast-route/assets/library/library.json',
 };
 // Where a built site (scripts/build-site.sh) keeps the same two files.
-const DIST_FILES = { catalogJs: 'dist/style-studio/prototype/catalog.js', libraryJson: 'dist/fast-route/assets/library/library.json' };
+const DIST_FILES = { records: 'dist/fast-route/lib/asset-records.generated.js', studioRecords: 'dist/style-studio/prototype/asset-records.generated.js', catalogJs: 'dist/style-studio/prototype/catalog.js', libraryJson: 'dist/fast-route/assets/library/library.json' };
 const TEMPLATE = join(REPO, 'catalog/legacy/catalog.template.js');
 const ATLAS_DIR = join(REPO, 'prototype/fast-route/assets/library');
 const LIST_NAMES = { floor: 'FLOORS', wall: 'WALLS', sofa: 'SOFAS', rug: 'RUGS', curtain: 'CURTAINS', lamp: 'LAMPS' };
@@ -199,13 +202,19 @@ const writeAtomic = (path, text) => {
  * is written, so a failure leaves the old pair in place.
  */
 export function writeLegacyFiles(db, { root = REPO, dist = true } = {}) {
-  const texts = { catalogJs: legacyCatalogJs(db), libraryJson: libraryJson(db) };
+  const baked = libraryJson(db);
+  const records = renderAssetRecords(db, JSON.parse(baked));
+  const texts = {
+    catalogJs: legacyCatalogJs(db), libraryJson: baked,
+    records: assetModule(records), studioRecords: assetModule({ models: records.models }),
+  };
   const written = [];
   for (const [kind, rel] of Object.entries(LEGACY_FILES)) { writeAtomic(join(root, rel), texts[kind]); written.push(rel); }
   if (dist) {
     for (const [kind, rel] of Object.entries(DIST_FILES)) {
       const dir = dirname(join(root, rel));
-      try { readFileSync(join(dir, kind === 'catalogJs' ? 'index.html' : 'library-thumbs.webp')); } catch { continue; }
+      const marker = { libraryJson: 'library-thumbs.webp', records: 'room3d.js' }[kind] ?? 'index.html';
+      if (!existsSync(join(dir, marker))) continue;
       writeAtomic(join(root, rel), texts[kind]);
       written.push(rel);
     }

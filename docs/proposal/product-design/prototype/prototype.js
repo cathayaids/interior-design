@@ -28,7 +28,7 @@ const DIMS = [
   { name: '裝飾', lo: '極簡', hi: '豐富' },
   { name: '光線', lo: '沉穩', hi: '明亮' },
 ];
-const { JP, NO, RE, IN, MO, FR, LX, KR, MC, WB, LOOKS, LOOK_CAMS, TAG_GROUPS, FURN, SLOT_N, AX_CURVE, AX_NATURE, designX, lookX, MODELS, FLOORS, WALLS, SOFAS, RUGS, CURTAINS, LAMPS, PARTS, PART, CLASH, COST, STYLES } = window.HB_CATALOG;
+const { JP, NO, RE, IN, MO, FR, LX, KR, MC, WB, LOOKS, LOOK_CAMS, TAG_GROUPS, FURN, SLOT_N, AX_CURVE, AX_NATURE, designX, lookX, FLOORS, WALLS, SOFAS, RUGS, CURTAINS, LAMPS, PARTS, PART, CLASH, COST, STYLES } = window.HB_CATALOG;
 const PERSONAS = {
   'solo-few-tidy-am': ['晨光窩居者', '週六七點，窗邊已有一杯咖啡', ['獨處角落', '窗邊座位']],
   'solo-few-tidy-pm': ['深夜極簡師', '半夜擦桌子是我的冥想', ['精簡收納', '分區調光']],
@@ -654,7 +654,7 @@ function roomShot(i, prefix = '', mod = null, small = false) {
     if (shotCache.size >= SHOT_CAP) shotCache.delete(shotCache.keys().next().value);
     shotCache.set(key, gl3d.ctl.snapshot({ parts: sc.parts, style: sc.style, light: sc.light, ...sc.cam, w, h }));
     // Furniture still streaming in is missing from this first shot; retake once everything lands.
-    const needed = [sc.parts.sofa.m, sc.parts.lamp.m, ...Object.values(sc.style.furn || {})].filter(k => k && MODELS[k] && !gl3d.ctl.modelReady(k));
+    const needed = [sc.parts.sofa.m, sc.parts.lamp.m, ...Object.values(sc.style.furn || {})].filter(k => k && gl3d.ctl.hasModel(k) && !gl3d.ctl.modelReady(k));
     if ((needed.length || gl3d.ctl.texturesLoading) && !shotWaiting.has(key)) {
       shotWaiting.add(key);
       Promise.all([...needed.map(k => gl3d.ctl.whenModel(k)), gl3d.ctl.texturesReady()]).then(() => { shotWaiting.delete(key); shotCache.delete(key); if (S.cur === 'ab' || S.cur === 'swipe' || S.cur === 'guess') render(false); });

@@ -1,3 +1,4 @@
+import { models as libraryAssets } from './asset-records.generated.js';
 // The editor's view of the style-studio furniture library (docs/proposal/product-design/prototype/catalog.js, loaded in
 // the page as window.HB_CATALOG). Pure functions over that catalogue: object-library items, surface options, what a
 // style puts on each surface, which surfaces the homeowner changed by hand, and illustrative (示意) price deltas.
@@ -169,8 +170,8 @@ export function libraryItems(cat, measured = {}) {
   const furniture = Object.values(cat.FURN).map((f) => {
     const [sx, sz, h] = SLOT_SIZE[f.slot] ?? [0.6, 0.6, 0.8];
     const size = measured[f.k] ? { sx: measured[f.k].sx, sz: measured[f.k].sz, h: measured[f.k].sy } : { sx, sz, h: TALL[f.k] ?? h };
-    return { id: `lib:${f.k}`, kind: 'furniture', category: SLOT_CAT[f.slot] ?? 'decor', name: f.n, model: f.k, file: cat.MODELS[f.k]?.file ?? null,
-      styles: f.s, tags: f.tags, tier: TALL[f.k] ? 3 : 2, ...size, sizeKnown: Boolean(measured[f.k]), onTable: cat.MODELS[f.k]?.at === 'table' };
+    return { id: `lib:${f.k}`, kind: 'furniture', category: SLOT_CAT[f.slot] ?? 'decor', name: f.n, model: f.k, file: libraryAssets[f.k]?.file ?? null,
+      styles: f.s, tags: f.tags, tier: TALL[f.k] ? 3 : 2, ...size, sizeKnown: Boolean(measured[f.k]), onTable: libraryAssets[f.k]?.at === 'table' };
   });
   const surfaces = [['floor', 'floor'], ['wall', 'wall:north']].flatMap(([category, target]) =>
     surfaceOptions(cat, target).map((o) => ({ ...o, kind: 'surface', category, target })));
