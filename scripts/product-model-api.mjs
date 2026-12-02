@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { catalogDb } from '../server/catalog-db.js';
 
 const ID = /^mock-(?:chair|sofa|table)-\d{2}$/;
 const FIVE_MINUTES = 300;
@@ -35,7 +36,7 @@ export async function createModelApi({ app, local = false, port = 18860 }) {
     throw new Error('Invalid model CORS origin');
   }
 
-  const catalog = resolve(app, 'catalog/asset-catalog.sqlite');
+  const catalog = catalogDb().dbPath;   // AD-071: CATALOG_DB_PATH (server/catalog-db.js)
   const manifest = JSON.parse(await readFile(resolve(app, 'catalog/render-assets.json'), 'utf8'));
   const db = new DatabaseSync(catalog, { readOnly: true });
   const rows = db.prepare('SELECT id, name, category, width_mm, depth_mm, height_mm, available FROM mock_quote_product').all();
