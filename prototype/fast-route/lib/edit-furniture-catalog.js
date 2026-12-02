@@ -3,6 +3,9 @@
 // Sizes are metres in the piece's base orientation (sx along x, sz along z, h height).
 // Price deltas are [low, high] in 萬 against the default design, added to the estimate item named by `cost`.
 
+import { catalogueFootprint } from './catalog-frame.js';
+import { mmToM } from './units.js';
+
 const LIVING_FABRICS = [
   { id: 'linen', name: '米白布', color: '#d5c7af' },
   { id: 'fog', name: '霧灰布', color: '#919da4', delta: [1, 2] },
@@ -23,7 +26,7 @@ const WOODS = [
 ];
 
 /** One entry per editable piece. `fixed` pieces cannot be moved, rotated or removed (plumbing). */
-const PIECES = {
+const BUILTIN_PIECES = {
   sofa: { label: '沙發', cost: 'furniture', movable: true, removable: true, cut: [4, 7],
     variants: [{ name: '米白模組沙發' }, { name: '霧灰模組沙發', delta: [1, 2] }], materials: LIVING_FABRICS, legacy: true },
   chair: { label: '單椅', cost: 'furniture', movable: true, removable: true, cut: [1, 2],
@@ -68,7 +71,7 @@ const PIECES = {
  * The rug takes any size in `step`s between min and max; the bed only snaps to standard mattress widths
  * (it stays a variant swap underneath, so price and drawings follow the variant).
  */
-export const RESIZE = {
+const BUILTIN_RESIZE = {
   rug: { min: 1.2, max: 3.5, step: 0.1 },
   bed: { length: 2.0, widths: [[1.05, 1], [1.5, 3], [1.8, 2], [1.9, 4]] },   // [width, variant index]
 };
@@ -79,7 +82,7 @@ export function bedSize(w) {
 }
 
 /** Finishes: walls, floor and built-in cabinets. Each option is a partial look override. */
-export const FINISHES = {
+const BUILTIN_FINISHES = {
   wall: { label: '牆面', cost: 'wall', options: [
     { id: 'style', name: '風格原色' },
     { id: 'warm', name: '暖白乳膠漆', look: { wall: '#f3ece0', wallType: 'paint' } },
@@ -104,13 +107,83 @@ export const FINISHES = {
 };
 
 /** Things the homeowner can add with 「加一樣」. Size in metres; h for the sprinkler-clearance check. */
-export const ADDABLE = {
+const BUILTIN_ADDABLE = {
   lamp: { label: '立燈', size: [0.4, 0.4], h: 1.6, delta: [0.3, 0.6], cost: 'furniture' },
   plant: { label: '盆栽', size: [0.5, 0.5], h: 1.4, delta: [0.1, 0.2], cost: 'furniture' },
   sidetable: { label: '邊几', size: [0.45, 0.45], h: 0.55, delta: [0.2, 0.4], cost: 'furniture' },
   bookshelf: { label: '高書櫃', size: [0.8, 0.35], h: 2.4, delta: [1, 2], cost: 'cabinet', tall: true },
   armchair: { label: '單椅', size: [0.8, 0.8], h: 0.8, delta: [1, 2], cost: 'furniture' },
 };
+
+let PIECES = BUILTIN_PIECES;
+export let RESIZE = BUILTIN_RESIZE;
+export let FINISHES = BUILTIN_FINISHES;
+export let ADDABLE = BUILTIN_ADDABLE;
+
+const isSize = value => Number.isSafeInteger(value) && value > 0;
+const variantByIndex = (item, index) => item?.variants?.find(variant => variant.index === index);
+const entriesOf = (values, map) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, map(key, value)]));
+
+function applyVariant(key, original, variant) {
+  if (!variant) return original;
+  const next = { ...original, name: variant.name };
+  const size = variant.footprintMm ?? (original.size ? variant.sizeMm : null);
+  if (size && isSize(size.w) && isSize(size.d)) {
+    const base = catalogueFootprint(key, size);
+    return { ...next, size: [mmToM(base.w), mmToM(base.d)] };
+  }
+  if (size && isSize(size.d) && original.depth !== undefined) return { ...next, depth: mmToM(size.d) };
+  return next;
+}
+
+/** Resolve the catalogue data that the v1 editor can apply without changing room-generated sizes. */
+export function adaptEditFurniture(document) {
+  const items = new Map(document.items.map(item => [item.id, item]));
+  const finishes = new Map(document.finishes.map(finish => [finish.id, finish]));
+  const requiredFootprints = [['dtable', 1], ['dtable', 2], ['desk', 1], ['rug', 1]];
+  // AD-078: a document before these four footprints is not ready to drive the editor.
+  for (const [key, index] of requiredFootprints) {
+    const footprint = variantByIndex(items.get(`piece:${key}`), index)?.footprintMm;
+    if (!isSize(footprint?.d) || (key !== 'desk' && !isSize(footprint?.w))) throw new TypeError('Missing variant footprint');
+  }
+  const pieces = entriesOf(BUILTIN_PIECES, (key, original) => {
+    const row = items.get(`piece:${key}`);
+    if (!row) return original;
+    const variants = original.variants?.map((variant, index) => applyVariant(key, variant, variantByIndex(row, index)));
+    return { ...original, label: row.name, ...(variants && { variants }) };
+  });
+  const addable = entriesOf(BUILTIN_ADDABLE, (key, original) => {
+    const row = items.get(`addable:${key}`);
+    const size = variantByIndex(row, 0)?.sizeMm;
+    if (!size) return original;
+    return { ...original, label: row.name, size: [mmToM(size.w), mmToM(size.d)], h: mmToM(size.h) };
+  });
+  const mappedFinishes = entriesOf(BUILTIN_FINISHES, (key, original) => ({ ...original, options: original.options.map(option => {
+    const finish = finishes.get(`phase1/${key}/${option.id}`);
+    if (!finish) return option;
+    return { ...option, name: finish.name, look: { ...option.look, ...(finish.color && { [key]: finish.color }) } };
+  }) }));
+  const rug = items.get('piece:rug')?.resize;
+  if (!rug?.w || !rug.d || ['minMm', 'maxMm', 'stepMm'].some(key => !isSize(rug.w[key]) || rug.w[key] !== rug.d[key])) {
+    throw new TypeError('Unsupported rug resize range');
+  }
+  const bed = items.get('piece:bed');
+  const bedSizes = BUILTIN_RESIZE.bed.widths.map(([, index]) => [variantByIndex(bed, index)?.sizeMm, index]);
+  const length = bedSizes[0][0]?.d;
+  if (!isSize(length) || bedSizes.some(([size]) => !isSize(size?.w) || size.d !== length)) throw new TypeError('Invalid bed sizes');
+  const resize = {
+    rug: { min: mmToM(rug.w.minMm), max: mmToM(rug.w.maxMm), step: mmToM(rug.w.stepMm) },
+    bed: { length: mmToM(length), widths: bedSizes.map(([size, index]) => [mmToM(size.w), index]).sort(([a], [b]) => a - b) },
+  };
+  return { pieces, resize, addable, finishes: mappedFinishes };
+}
+
+export function installEditFurniture(data) {
+  PIECES = data?.pieces ?? BUILTIN_PIECES;
+  RESIZE = data?.resize ?? BUILTIN_RESIZE;
+  ADDABLE = data?.addable ?? BUILTIN_ADDABLE;
+  FINISHES = data?.finishes ?? BUILTIN_FINISHES;
+}
 
 const KEY_ALIAS = { 'dchair': 'dtable' };
 /** Catalogue entry for a layout key such as 'sofa', 'dchair:0', 'own:abc' or 'added:3'. */

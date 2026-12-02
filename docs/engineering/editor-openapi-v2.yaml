@@ -1914,6 +1914,11 @@ components:
         finishes: { type: array, items: { $ref: '#/components/schemas/CatalogFinish' } }
         styles: { type: array, items: { $ref: '#/components/schemas/CatalogStyle' } }
         assets: { type: array, items: { $ref: '#/components/schemas/CatalogAsset' } }
+        editor:
+          type: object
+          description: Transitional Wireframe view with stable option indexes and baked thumbnail coordinates. Calculations remain in the client.
+          required: [codes, lists, PARTS, CLASH, COST, MODELS, STYLES, TAG_GROUPS, FURN, SLOT_N, LOOKS, LOOK_FURN, library]
+          additionalProperties: true
         tagGroups:
           type: object
           description: 'Tag taxonomy shown in filters (was TAG_GROUPS): group name → tags'
