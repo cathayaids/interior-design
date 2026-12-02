@@ -94,10 +94,13 @@ export function createPhotoRenderClient({fetchImpl = (...args) => globalThis.fet
     const entry = await identity.get(localId, gen).catch(() => null);
     return entry && (!gen || entry.gen === gen) ? entry : null;
   };
-  const call = async (secret, action, {method = 'GET', query = {}, body} = {}) => {
+  // Only cap lookups and downloads. A submitted generation must be allowed
+  // to run up to the service's longer deadline.
+  const readSignal = () => AbortSignal.timeout?.(20_000);
+  const call = async (secret, action, {method = 'GET', query = {}, body, signal} = {}) => {
     const url = ENDPOINT + '?' + new URLSearchParams({action, ...query});
     const response = await fetchImpl(url, {method, headers:{authorization:'Bearer ' + secret, ...(body ? {'content-type':'application/json'} : {})},
-      ...(body ? {body:JSON.stringify(body)} : {})});
+      ...(body ? {body:JSON.stringify(body)} : {}), signal});
     const json = await response.json().catch(() => null);
     if (!response.ok && response.status !== 202) return {error:errorKind(response.status, json), status:response.status};
     return {status:response.status, json};
@@ -113,7 +116,7 @@ export function createPhotoRenderClient({fetchImpl = (...args) => globalThis.fet
   return {
     async availability() {
       try {
-        const response = await fetchImpl(ENDPOINT + '?action=availability');
+        const response = await fetchImpl(ENDPOINT + '?action=availability', {signal:readSignal()});
         const json = await response.json().catch(() => null);
         return response.ok && typeof json?.enabled === 'boolean' ? {enabled:json.enabled, paused:json.paused === true} : {error:'busy'};
       } catch { return {error:'network'}; }
@@ -141,8 +144,9 @@ export function createPhotoRenderClient({fetchImpl = (...args) => globalThis.fet
     status:({localId, gen, roomId}) => safe(async () => {
       const me = await who(localId, gen);
       if (!me?.projectId) return {error:me ? 'failed' : 'identity'};
-      const answer = await call(me.secret, 'status', {query:{projectId:me.projectId, roomId}});
-      return answer.error ? answer : cleanRoomAnswer(answer.json);
+      const answer = await call(me.secret, 'status', {query:{projectId:me.projectId, roomId}, signal:readSignal()});
+      if (answer.error) return answer;
+      return answer.json ? cleanRoomAnswer(answer.json) : {error:'interrupted'};
     }),
     /** One press is one ticket: a second press for the same room while it runs gets the same answer. */
     generate:({localId, gen, roomId, actionToken, mediaId, styleId, blob}) => once(JSON.stringify([localId, gen, roomId]), () => safe(async () => {
@@ -164,7 +168,7 @@ export function createPhotoRenderClient({fetchImpl = (...args) => globalThis.fet
       const me = await who(localId, gen);
       if (!me?.projectId) return {error:me ? 'failed' : 'identity'};
       const response = await fetchImpl(ENDPOINT + '?' + new URLSearchParams({action:'result', projectId:me.projectId, roomId, requestId}),
-        {headers:{authorization:'Bearer ' + me.secret}});
+        {headers:{authorization:'Bearer ' + me.secret}, signal:readSignal()});
       if (!response.ok) return {error:response.status === 410 ? 'expired' : errorKind(response.status, null)};
       return {blob:await response.blob()};
     }),

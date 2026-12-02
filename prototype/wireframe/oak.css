@@ -3955,7 +3955,7 @@ dialog.photo-render .button {width:100%}
 .focused-result>.photo-render-chip {display:none}
 @media(max-width:720px) {
   .focus-result-actions>.photo-render-entry {display:none}
-  .focused-result>.photo-render-chip {position:absolute;z-index:3;top:var(--photo-row-top,calc(var(--scene-top) + var(--scene-control) + 12px));right:var(--scene-edge);
+  .focused-result>.photo-render-chip {position:absolute;z-index:3;top:var(--photo-row-top,calc(var(--scene-top) + 3 * var(--scene-control) + 18px));right:var(--scene-edge);
     display:inline-flex;align-items:center;gap:6px;height:var(--scene-control);min-height:0;padding:0 14px 0 12px;border-radius:calc(var(--scene-control) / 2);
     background:var(--scene-glass);backdrop-filter:blur(14px);box-shadow:var(--scene-shadow);color:var(--ink);font-size:13px;font-weight:600;white-space:nowrap}
   .focused-result>.photo-render-chip svg {width:18px;height:18px}

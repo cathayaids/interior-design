@@ -6,7 +6,7 @@ import { randomUUID, createHash } from 'node:crypto';
 export function createPhotoRenderFixture({image, plan = () => 'succeeded'} = {}) {
   const projects = new Map();   // projectId → {key, rooms:Map(roomId → room)}
   const calls = [];
-  const fixture = {calls, plan, settle:null};
+  const fixture = {calls, plan, enabled:true};
   const roomOf = (project, roomId) => {
     if (!project.rooms.has(roomId)) project.rooms.set(roomId, {mediaId:null, sha:null, requests:[], token:randomUUID()});
     return project.rooms.get(roomId);
@@ -20,7 +20,7 @@ export function createPhotoRenderFixture({image, plan = () => 'succeeded'} = {})
     const query = new URL(url, 'http://local').searchParams;
     const action = query.get('action');
     calls.push({action, method, query:Object.fromEntries(query), body:body && {...body, data:body.data ? body.data.length : undefined}});
-    if (action === 'availability') return {status:200, json:{enabled:true}};
+    if (action === 'availability') return {status:200, json:{enabled:fixture.enabled}};
     const key = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(headers.authorization ?? '')?.[1];
     if (!key) return {status:401, json:{error:'auth'}};
     if (action === 'register') {
@@ -69,6 +69,7 @@ export async function routePhotoRender(page, fixture) {
     let body;
     try { body = request.postDataJSON(); } catch { body = undefined; }
     const answer = fixture.handle({method:request.method(), url:request.url(), headers:await request.allHeaders(), body});
+    await fixture.beforeRespond?.(new URL(request.url()).searchParams.get('action'));
     await route.fulfill(answer.body ? {status:answer.status, body:answer.body, contentType:answer.contentType} : {status:answer.status, json:answer.json});
   });
 }

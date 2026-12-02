@@ -3982,7 +3982,39 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await dialog().getByRole('alert').getByText('這次沒有產生效果圖，次數已退回，可以再試。').waitFor();
     assert.equal(await count(), '這個空間還能產生 3 張（每個空間 3 張）。');
     renderService.plan = () => 'succeeded';
-    await go().click();
+    const officeStart = generates().length;
+    const {promise:delayed, resolve:finishResponse} = Promise.withResolvers();
+    const {promise:ready, resolve:reachedResponse} = Promise.withResolvers();
+    renderService.beforeRespond = action => {
+      if (action !== 'generate') return;
+      reachedResponse();
+      return delayed;
+    };
+    const officeImages = async expected => {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const latest = await stored(page, home);
+        const room = latest.draft.spaces.find(item => item.name === '辦公室');
+        if ((latest.photoRenders ?? []).filter(item => item.roomId === room.id).length === expected) return;
+        await page.waitForTimeout(100);
+      }
+      assert.fail('關閉視窗後，辦公室應保存 ' + expected + ' 張效果圖');
+    };
+    try {
+      const sent = page.waitForRequest(request => new URL(request.url()).searchParams.get('action') === 'generate');
+      await go().click();
+      await sent;
+      await ready;
+      await dialog().getByRole('button', {name:'關閉'}).click();
+      await dialog().waitFor({state:'detached'});
+      assert.equal(generates().length, officeStart + 1);
+      assert.equal((await stored(page, home)).photoRenders.length, 3, '回應未放行時只存了儲藏室的三張');
+    } finally {
+      finishResponse();
+      delete renderService.beforeRespond;
+    }
+    await officeImages(1);
+    assert.equal(await dialog().count(), 0, '成圖已存，使用者關閉的視窗不自行重開');
+    await entry().click();
     await left(2).waitFor();
     const officePhoto = (await roomsOf()).find(room => room.name === '辦公室');
     assert.deepEqual([generates().at(-1).body.roomId, generates().at(-1).body.styleId, generates().at(-1).body.mediaId],
@@ -3994,10 +4026,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await dialog().getByText('這張效果圖的結果待確認，會繼續查詢。').waitFor();
     await page.waitForTimeout(800);
     assert.equal(generates().length, before + 1, '不明時不重送');
-    renderService.finish('succeeded');
-    await left(1).waitFor();
-    await dialog().locator('.photo-render-gallery img').nth(1).waitFor();
     await dialog().getByRole('button', {name:'關閉'}).click();
+    renderService.finish('succeeded');
+    await officeImages(2);
+    await dialog().waitFor({state:'detached'});
+    assert.equal(await dialog().count(), 0, '待確認完成後在背景存圖');
+    // With new generation disabled, the saved images still open without using an old action ticket.
+    renderService.enabled = false;
+    await page.reload();
+    await title(/^辦公室・/, 15000);
+    await main.getByRole('button', {name:'查看已存效果圖'}).click();
+    await dialog().locator('.photo-render-gallery img[src^="blob:"]').nth(1).waitFor();
+    await dialog().getByRole('alert').getByText('效果圖服務還沒開放。').waitFor();
+    assert.equal(await go().isDisabled(), true);
+    assert.equal(generates().length, before + 1, '關閉服務仍能看已存圖，沒有再扣一次');
+    renderService.enabled = true;
     // Reopened: each room shows its own renders and the service's count.
     await page.evaluate(() => window.draftStore.idle());
     await page.reload();
