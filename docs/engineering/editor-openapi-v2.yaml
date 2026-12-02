@@ -1133,21 +1133,70 @@ components:
     RoomStateV2:
       type: object
       additionalProperties: false
-      description: Planned catalog-backed snapshot. Instance IDs must be unique within the room. Maximum serialized size is 64 KiB.
-      required: [v, catalogRevision, placements]
+      description: >-
+        The room as explicit placements (AD-061, AD-081). Normalised by normalizeRoomStateV2
+        (prototype/fast-route/lib/room-state-v2.js) on every write: instance IDs are unique across placements and
+        removedDefaults, attachedTo names another placement that follows nobody, and with a catalogue every selection
+        resolves. Maximum serialized size is 64 KiB (413 room_state_too_large).
+      required: [v, catalogRevision, layoutRev, placements]
       properties:
         v: { type: integer, const: 2 }
         catalogRevision:
           type: string
           pattern: '^r[1-9][0-9]*$'
           description: Catalogue revision this room's placements were last written against (set on create, conversion and every write). Kept per room so a room can be exported, imported or synced on its own; the project also keeps the revision it was created with.
+        layoutRev:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,39}$'
+          description: Version of the default layout the placements with origin default were computed with (D12); filled on create and conversion.
+        nextInstance:
+          type: integer
+          minimum: 1
+          description: Room counter for new instance IDs (p<N>). Always above every p<N> in use; it only grows, undo never turns it back, so an ID is never reused.
         placements:
           type: array
+          maxItems: 500
           items: { $ref: '#/components/schemas/FurniturePlacement' }
+        removedDefaults:
+          type: array
+          maxItems: 500
+          description: Default pieces the homeowner took out, kept so they can be put back where they were (D5 a), with whom they followed (attachedTo, a placed or removed piece). Not drawn, not quoted.
+          items: { $ref: '#/components/schemas/RemovedPlacement' }
         surfaceFinishes:
           type: object
-          description: 'Room finish IDs keyed by surface, e.g. floor, ceiling or wall:w1.'
+          description: 'Room finish IDs (or color/#rrggbb) keyed by surface: floor, wall, cabinet or wall:<side>.'
+          propertyNames: { pattern: '^[a-z]+(:[a-z0-9_-]{1,16})?$' }
           additionalProperties: { $ref: '#/components/schemas/CatalogRef' }
+        style:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 40 }
+                look: { type: string, minLength: 1, maxLength: 80 }
+            - type: 'null'
+    SizeAdjusted:
+      type: array
+      description: Placement sizes the catalogue corrected on a write (D3); the response reports each one.
+      items:
+        type: object
+        additionalProperties: false
+        required: [room, instanceId, from, to]
+        properties:
+          room: { type: string }
+          instanceId: { $ref: '#/components/schemas/FurnitureInstanceId' }
+          from: { $ref: '#/components/schemas/PlacementSizeMm' }
+          to: { $ref: '#/components/schemas/PlacementSizeMm' }
+    PlacementSizeMm:
+      type: object
+      additionalProperties: false
+      required: [w, d]
+      description: 'Integer millimetres in the catalogue frame. h is optional: a rug keeps none, a room-sized piece may freeze it.'
+      properties:
+        w: { type: integer, minimum: 1, maximum: 60000 }
+        d: { type: integer, minimum: 1, maximum: 60000 }
+        h: { type: integer, minimum: 1, maximum: 60000 }
     CatalogRef:
       type: string
       minLength: 1
@@ -1161,12 +1210,61 @@ components:
       additionalProperties: false
       required: [itemId, variantIndex]
       properties:
-        itemId: { $ref: '#/components/schemas/CatalogRef' }
+        itemId: { $ref: '#/components/schemas/CatalogRef', description: 'Canonical item id; normalising with the catalogue rewrites a legacy short id.' }
         variantIndex: { type: integer, minimum: 0, description: 'Stable index within the item; use 0 for a single variant.' }
         finishOptionId:
           $ref: '#/components/schemas/CatalogRef'
-          description: Omit to use the variant default or the original asset materials.
+          description: One of the item's finishIds (canonical id), or color/#rrggbb in lower case for a custom colour (D1 a). Omit to use the variant default or the original asset materials.
+        variantRef:
+          type: string
+          pattern: '^user:'
+          description: Reserved for homeowner variants (D6). Refused in v2's first version.
     FurniturePlacement:
+      type: object
+      additionalProperties: false
+      required: [instanceId, position, rotationY, origin]
+      description: A catalogue selection, or (D1 a) the homeowner's own piece in custom; exactly one of the two.
+      oneOf:
+        - required: [selection]
+          not: { required: [custom] }
+        - required: [custom]
+          not: { anyOf: [{ required: [selection] }, { required: [sizeMm] }] }
+      properties:
+        instanceId: { $ref: '#/components/schemas/FurnitureInstanceId' }
+        selection: { $ref: '#/components/schemas/FurnitureSelection' }
+        custom:
+          type: object
+          additionalProperties: false
+          required: [kind, sizeMm]
+          description: The homeowner's own piece (v1 own); not a catalogue size, quoted separately.
+          properties:
+            kind: { type: string, const: own }
+            sizeMm: { allOf: [{ $ref: '#/components/schemas/PlacementSizeMm' }], required: [h] }
+            label: { type: string, minLength: 1, maxLength: 40 }
+            color: { type: string, pattern: '^color/#[0-9a-f]{6}$' }
+        position:
+          $ref: '#/components/schemas/RoomPosition'
+          unevaluatedProperties: false
+        rotationY: { type: number, minimum: 0, exclusiveMaximum: 6.283185307179586, description: 'Room-local radians about Y in [0, 2π); zero faces local +Z.' }
+        sizeMm:
+          $ref: '#/components/schemas/PlacementSizeMm'
+          description: Only for items with sizeMode range (within resize, on the step) or room (frozen when placed or converted, D15 d); refused on other items.
+        attachedTo:
+          $ref: '#/components/schemas/FurnitureInstanceId'
+          description: The main piece this companion moves and turns with (D4 a); a placement of the same room that follows nobody.
+        quote:
+          type: object
+          additionalProperties: false
+          required: [unitPriceTwd, name]
+          description: Price snapshot of a catalogue product chosen in the editor (D7 a); undo restores it with the placement.
+          properties:
+            unitPriceTwd: { type: integer, minimum: 1 }
+            name: { type: string, minLength: 1, maxLength: 120 }
+            variant: { type: string, minLength: 1, maxLength: 120 }
+        origin: { type: string, enum: [default, user], description: 'default: placed by the layout (layoutRev); user: placed or changed by the homeowner (D9 a, D12).' }
+        locked: { type: boolean, const: true, description: 'Written only when true.' }
+        hidden: { type: boolean, const: true, description: 'Written only when true.' }
+    RemovedPlacement:
       type: object
       additionalProperties: false
       required: [instanceId, selection, position, rotationY]
@@ -1176,12 +1274,9 @@ components:
         position:
           $ref: '#/components/schemas/RoomPosition'
           unevaluatedProperties: false
-        rotationY: { type: number, description: 'Room-local radians about Y; zero faces local +Z.' }
-        sizeMm:
-          $ref: '#/components/schemas/SizeMm'
-          description: Only for items with sizeMode range (within resize, on the step) or room (frozen when placed or converted). Ignored and reported as sizeAdjusted otherwise.
-        locked: { type: boolean, default: false }
-        hidden: { type: boolean, default: false }
+        rotationY: { type: number, minimum: 0, exclusiveMaximum: 6.283185307179586 }
+        sizeMm: { $ref: '#/components/schemas/PlacementSizeMm' }
+        attachedTo: { $ref: '#/components/schemas/FurnitureInstanceId' }
     EditCommand:
       oneOf:
         - $ref: '#/components/schemas/MoveCommand'
@@ -1539,6 +1634,9 @@ components:
         results: { type: array, items: { $ref: '#/components/schemas/CommandResult' } }
         geometry: { $ref: '#/components/schemas/RoomGeometry' }
         replaced: { type: array, items: { type: string }, description: 'resize: pieces moved or removed to fit the new size' }
+        sizeAdjusted:
+          $ref: '#/components/schemas/SizeAdjusted'
+          description: 'v2 rooms: placement sizes the catalogue corrected (keyed by instanceId; v1 answers use adjusted with piece keys)'
         adjusted:
           type: array
           description: pieces pulled back inside the room (see ProjectCreated.adjusted)
