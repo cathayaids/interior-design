@@ -251,11 +251,19 @@ export async function loadLegacyCatalog(repo) {
       partial: v.size ? { w: mm(v.size[0]), d: mm(v.size[1]) } : v.depth ? { d: mm(v.depth) } : null }));
     if (!variants.length) variants = [{ index: 0, name: p.label, size: null, sizeSource: null, asset: null, price: null, partial: p.size ? { w: mm(p.size[0]), d: mm(p.size[1]) } : null }];
     const drawn = measuredPieces.get(`piece:${key}`);
+    // Match each variant by index AND name (AD-065 review): a reordered or renamed variant is reported, never given
+    // another variant's size.
+    const mountedAt = new Set();
     if (drawn && (sizeMode === 'fixed' || sizeMode === 'variants')) for (const v of variants) {
-      const m = drawn.variants[v.index];
+      const m = drawn.variants.find((x) => (x.idx ?? x.index) === v.index);
       if (!m) note('missing', `piece:${key}`, `measured-pieces.json 沒有第 ${v.index} 款（${v.name}）`);
-      else { v.size = { w: m.w_mm, d: m.d_mm, h: m.h_mm }; v.sizeSource = 'measured'; }
+      else if (m.name !== undefined && m.name !== v.name) note('missing', `piece:${key}`, `measured-pieces.json 第 ${v.index} 款叫「${m.name}」，型錄是「${v.name}」，尺寸沒有採用`);
+      else {
+        v.size = { w: m.w_mm, d: m.d_mm, h: m.h_mm }; v.sizeSource = 'measured';
+        mountedAt.add(Number.isFinite(m.mountedAt_mm) ? m.mountedAt_mm : 0);   // 0 = stands on the floor
+      }
     }
+    if (mountedAt.size > 1) note('missing', `piece:${key}`, `各款掛牆高度不同（${[...mountedAt].join('、')} mm），還沒有存放方式`);
     if (drawn?.decision) note('decided', `piece:${key}`, `尺寸依 AD-065 量測，PO 決定：${drawn.decision.rule}`);
     if (sizeMode === 'fixed' && variants.some((v) => !v.size)) {
       const fp = footprint(key);
@@ -274,7 +282,9 @@ export async function loadLegacyCatalog(repo) {
       styles: [], tags: [], asset: sizeMode === 'range' ? `asset:piece-${key}` : null, sizeMode, resize,
       price: p.cut ? { currency: 'TWD', illustrative: true, kind: 'removal-credit', range: wan(p.cut), estimateItem: p.cost } : { currency: 'TWD', illustrative: true, kind: 'included' },
       variants, finishes: pieceMaterials.get(key) ?? [],
-      data: { movable: Boolean(p.movable), removable: Boolean(p.removable), fixed: Boolean(p.fixed), source: EXTRA_PIECES[key] ? 'layout.js (AD-061 review)' : 'edit-furniture-catalog.js PIECES' } };
+      data: { movable: Boolean(p.movable), removable: Boolean(p.removable), fixed: Boolean(p.fixed),
+        ...(mountedAt.size === 1 && [...mountedAt][0] > 0 && { mountedAtMm: [...mountedAt][0] }),   // wall-hung: underside above the floor (AD-065)
+        source: EXTRA_PIECES[key] ? 'layout.js (AD-061 review)' : 'edit-furniture-catalog.js PIECES' } };
     if (!items[`piece:${key}`].rooms.length) note('missing', `piece:${key}`, '在 5 × 4.2 公尺的預設配置裡沒有出現，可放的房間要人工寫');
     if (key === 'island') note('decided', 'piece:island', '可放的房間：只放廚房（PO 2026-12-02）');
   }
