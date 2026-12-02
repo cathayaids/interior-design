@@ -45,7 +45,7 @@ function labelPosition(polygon) {
 }
 
 /** Interactive pointer targets reflect the room polygons. An adjacent HTML list provides all keyboard actions. */
-export function wholeHomePlan(home, selected) {
+export function wholeHomePlan(home, selected, notes = []) {
   const roomPoints = home.rooms.flatMap(room => room.polygon);
   const bounds = planBounds([...roomPoints, ...home.walls.flatMap(wall => [wall.a, wall.b])], .55);
   const roomShapes = home.rooms.map(room => {
@@ -59,5 +59,7 @@ export function wholeHomePlan(home, selected) {
     return `<text x="${escape(x)}" y="${escape(z)}" font-size="${Math.min(.44, Math.max(.27, bounds[2] / 27))}" text-anchor="middle" dominant-baseline="central" fill="#302b24">${escape(room.name)}</text>`;
   });
   const walls = home.walls.map(wall => wallDiagram(wall, home.openings));
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="whole-home-plan" viewBox="${bounds.join(' ')}" aria-hidden="true">${roomShapes.join('')}<g pointer-events="none">${walls.join('')}${labels.join('')}</g></svg>`;
+  const radius = bounds[2] / 45;
+  const pins = notes.map(({point:[x,z], n, ok}) => `<g class="home-plan-review-pin"><circle cx="${x}" cy="${z}" r="${radius}" fill="${ok ? '#6f7f68' : '#a04937'}" stroke="#fff" stroke-width="${radius / 5}"/><text x="${x}" y="${z}" text-anchor="middle" dominant-baseline="central" font-size="${radius}" fill="#fff">${escape(n)}</text></g>`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="whole-home-plan" viewBox="${bounds.join(' ')}" aria-hidden="true">${roomShapes.join('')}<g pointer-events="none">${walls.join('')}${labels.join('')}${pins.join('')}</g></svg>`;
 }

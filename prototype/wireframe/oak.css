@@ -4273,6 +4273,7 @@ dialog.photo-render .button {width:100%}
 @media(max-width:720px) {
   body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"],[data-page="team"]) .phase-compact {max-width:100px;gap:4px}
   body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"],[data-page="team"]) .phase-compact a {font-size:0}
+  .scoped-workspace>.focus-flow-header .focused-phases li {border-radius:12px}
   /* The way back stays (a quiet link); the 加值 tag is not on the boards. */
   body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"]) .addon-bar>.pill {display:none}
   body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"]) #screen .work-panel>.addon-bar>a.back-link {font-size:13px;font-weight:400;color:rgba(31,29,26,.62)}

@@ -14,7 +14,7 @@ import { createPhotoRenderClient, newProjectKey } from './fast-route/lib/photo-r
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
-import { LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
+import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
 import { curationRequest } from './fast-route/lib/curation.js';
 import { heardTags, guessMark } from './fast-route/lib/feel.js';
@@ -357,10 +357,12 @@ const liangBubble = (...content) => el('div', {class:'liang-bubble'}, liangSvg(3
 const actions = (...children) => el('div', {class:'actions'}, ...children);
 const stack = (...children) => el('div', {class:'stack'}, ...children);
 const scopedPages = ['own','drawings','team','sent','notices','compliance','feng','quiz','profile','materials','compare','project','whole'];
+const phoneBoardPhase = new Map([['compare', 2], ['quiz', 3], ['feng', 3], ['drawings', 3], ['team', 3]]);
 const workspaceGrid = (left, right, extra = '') => {
   const scoped = draft.spaces && scopedPages.includes(right.dataset.panel);
+  const phase = phoneBoardPhase.get(right.dataset.panel);
   return el('div', {class:'workspace-grid ' + extra + (scoped ? ' scoped-workspace' : '')},
-    scoped && focusedHeader(3), left, right);
+    scoped && focusedHeader(phase ?? 3, phase === undefined ? undefined : phaseDefs.map(([label]) => label)), left, right);
 };
 const href = (page, id = projectId) => '#' + page + '?project=' + id;
 const room3DLink = (label, className) => el('a', {
@@ -1559,15 +1561,35 @@ function projectRoomLike(index, spaces) {
     ?? spaces.find(space => namedSpace(name).kind === space.kind && (!/主/.test(name) || /主/.test(space.name)))?.id ?? null;
 }
 
+function reviewHomePlan(spaces, {current, shaded = current, notes = []}) {
+  const home = draft.homeModel;
+  const room = home?.rooms.find(item => item.id === current);
+  const names = new Map(spaces.map(item => [item.id, item.name]));
+  if (!room || !spaces.every(item => home.rooms.some(area => area.id === item.id))) {
+    return {markup:projectWholePlan(spaces, {current, shaded, notes}), label:'整戶示意平面（不是實際格局）'};
+  }
+  const floor = home.rooms.filter(item => item.storey === room.storey);
+  const floorIds = new Set(floor.map(item => item.id));
+  const walls = home.walls.filter(wall => floorIds.has(wall.left) || floorIds.has(wall.right) || !(wall.left || wall.right));
+  const floorRooms = floor.map(item => ({...item, name:names.get(item.id) ?? item.name}));
+  const frame = notes.length ? roomGeometry(home, current).shape.frame : null;
+  const pins = notes.filter(note => Number.isFinite(note.x) && Number.isFinite(note.z))
+    .map(note => ({...note, point:fromFrame([note.x,note.z], frame)}));
+  const label = home.storeys.length > 1 ? '目前樓層平面' : '整戶平面';
+  return {markup:wholeHomePlan({...home, rooms:floorRooms, walls}, shaded, pins), label:label + '・本案設計'};
+}
+
 function projectReviewPlan(options) {
   const spaces = draft.spaces?.filter(space => space.name) ?? [];
   // Only the pages that ask for it (風水, 生活測驗) show the whole home; the others keep the room on screen.
   if (options.whole && spaces.length > 1) {
-    const shaded = options.highlightRoom != null ? projectRoomLike(options.highlightRoom, spaces) : null;
+    const current = activeSpace();
+    const shaded = options.highlightRoom != null ? projectRoomLike(options.highlightRoom, spaces) : current.id;
+    const plan = reviewHomePlan(spaces, {current:current.id, shaded, notes:options.notes});
     return el('div', {class:'plan-stage scoped-review-plan whole-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
-      el('div', {class:'project-plan-preview'}, el('img', {alt:'整戶示意平面（不是實際格局）・目前在看' + activeSpace().name,
-        src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(projectWholePlan(spaces, {current:activeSpace().id, shaded, notes:options.notes ?? []}))})),
-      el('small', {class:'whole-review-note'}, '整戶示意：只表示有哪些房間、大概多大，不是實際格局。'));
+      el('div', {class:'project-plan-preview'}, el('img', {alt:plan.label + '・目前在看' + current.name,
+        src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(plan.markup)})),
+      plan.label.startsWith('整戶示意') && el('small', {class:'whole-review-note'}, '整戶示意：只表示有哪些房間、大概多大，不是實際格局。'));
   }
   return activeSpace()
     ? el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
@@ -5583,7 +5605,7 @@ function useSelectedSpace() {
 // The first visit has one progress bar: 選風格 → 你的空間 → 完成設計. It ends at the 3D; later pages (unlock, editor,
 // drawings, the project page) have none.
 function focusedPhases(active, labels = ['選風格','你的空間','完成設計']) {
-  if (active > 2) return null;
+  if (active >= labels.length) return null;
   return el('ol', {class:'focused-phases','aria-label':'設計階段'},
     labels.map((label,index) =>
       el('li', { ...(index === active ? {'aria-current':'step'} : {}), 'data-done':index < active }, label)));
@@ -10034,9 +10056,12 @@ const pages = {
     // schematic); the sheets of the room picked below follow.
     // The example's eight rooms by their own areas; a project's rooms by their sizes.
     const wholeRooms = spaces ?? rooms.map((name, index) => { const side = Math.sqrt(roomArea(index) * 3.3058); return {id:'example-' + index, name, w:side, d:side}; });
-    const wholeDrawing = spaces?.length > 1 || !spaces ? svg(projectWholePlan(wholeRooms, {current:spaces ? activeSpace().id : 'example-' + draft.room})) : null;
+    const drawnHome = spaces?.length > 1 || !spaces
+      ? reviewHomePlan(wholeRooms, {current:spaces ? activeSpace().id : 'example-' + draft.room}) : null;
+    const wholeDrawing = drawnHome && svg(drawnHome.markup);
+    wholeDrawing?.removeAttribute('aria-hidden');
     wholeDrawing?.setAttribute('role', 'img');
-    wholeDrawing?.setAttribute('aria-label', '整戶示意平面（不是實際格局）');
+    if (wholeDrawing) wholeDrawing.setAttribute('aria-label', drawnHome.label);
     const wholeFigure = wholeDrawing && el('figure', {class:'cad-whole'}, wholeDrawing, el('figcaption', {class:'cad-whole-stamp'}, '先畫好・等設計師檢查'));
     const leftStage = el('div', {class:'cad-stage'},
       wholeFigure,
