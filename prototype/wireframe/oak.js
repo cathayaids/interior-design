@@ -8,7 +8,7 @@ import { DESIGN_PRIORITIES } from './fast-route/lib/generative-design.js';
 import { pingFromDims } from './fast-route/lib/context.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
-import { PLAN_ERRORS, MEDIA } from './fast-route/lib/plan.js';
+import { PLAN_ERRORS, MEDIA, savedPlanRoomSize } from './fast-route/lib/plan.js';
 import { readSpaceImage } from './fast-route/lib/plan-client.js';
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
@@ -5579,11 +5579,12 @@ function requestDesign(space, input) {
 // Where one size of a room comes from: typed or said by the user, read from a plan, or the usual value for that kind of room.
 // #98: an estimate (taken on purpose, or a generated home's size the owner never gave) is 暫估, never 你給的.
 const SIZE_SOURCES = {typed:'你給的', plan:'平面圖讀的', estimate:'暫估', usual:'常見值'};
+const hasPlanRoom = space => space.source === 'plan' || space.planRoomName !== undefined;
 function sizeSource(space, field) {
   if (!space[field]) return 'usual';
   if (space.manualDimensions?.has(field)) return 'typed';
   if (space.estimated?.has(field)) return 'estimate';
-  if (field !== 'h' && space.planRoomName !== undefined) return 'plan';
+  if (field !== 'h' && hasPlanRoom(space)) return 'plan';
   if (space.fromBrief && generatedHome()) return 'estimate';
   return 'typed';
 }
@@ -5691,28 +5692,59 @@ function plannedRooms(state) {
 }
 
 const dimensionFields = ['w', 'd', 'h'];
-const pendingTextSize = (space, field) => space.estimated?.has(field) && space.sizeText?.[field] === Number(space[field]);
+const maxDesignCorrections = 6;
+const pendingSizeReview = (space, field) => space.estimated?.has(field) && Boolean(space[field])
+  && (space.sizeText?.[field] === null || space.sizeText?.[field] === Number(space[field]));
 const textSizeValues = room => Object.fromEntries(dimensionFields.filter(field => room[field] !== undefined).map(field => [field, room[field]]));
 
 // Earlier previews saved text suggestions as if they were hand-entered. Recheck matching values on returning to C.
 function reviewSavedTextSizes(state) {
-  let legacy, suggestions;
-  for (const space of state.spaces ?? []) {
-    if (!space.fromBrief || !space.draftSize || space.sizeText || space.source === 'plan') continue;
-    if (!legacy) {
-      const rooms = plannedRooms(state);
-      legacy = legacyStatedSizes([state.idea ?? '', ...(state.corrections ?? [])], rooms);
-      suggestions = new Map(rooms.map(room => [room.id, room]));
-    }
+  const originalSpaces = (state.spaces ?? []).filter(space => space.fromBrief && space.draftSize);
+  const legacySpaces = originalSpaces.filter(space => !space.sizeText);
+  if (!legacySpaces.length) return;
+  const suggestions = new Map(plannedRooms(state).map(room => [room.id, room]));
+  const originalRooms = new Map(suggestions);
+  for (const {id, name, kind} of originalSpaces) originalRooms.set(id, {id, name, kind});
+  const corrections = (state.corrections ?? []).slice(-maxDesignCorrections);
+  const texts = [state.idea ?? '', ...corrections];
+  // The first visit to C could be after any of these revisions. Old B5 kept that first geometry on later visits.
+  const roomHistory = [...originalRooms.values()];
+  const legacy = texts.map((_, index) => legacyStatedSizes(texts.slice(0, index + 1), roomHistory));
+  for (const space of legacySpaces) {
     space.sizeText = {};
+    const fromPlan = hasPlanRoom(space);
+    const planSizes = fromPlan ? savedPlanRoomSize(state.homeModel, space.id) : undefined;
     for (const field of dimensionFields) {
-      if (!space.manualDimensions?.has(field) || legacy.get(space.id)?.[field] !== Number(space[field])) continue;
+      if (!space.manualDimensions?.has(field) || !space[field]) continue;
+      const saved = Number(space[field]);
+      const initial = Number(space.draftSize[field]);
+      const hasInitial = Number.isFinite(initial) && initial > 0;
+      if (hasInitial && initial !== saved) continue; // An edit to the field, even if a later sentence repeats it.
+      const previousValues = legacy.map(sizes => sizes.get(space.id)?.[field]);
+      const found = previousValues.includes(saved);
+      // Once the correction list is full, the sentence that supplied the first draft may have been dropped.
+      const historyMayBeIncomplete = corrections.length === maxDesignCorrections;
+      if (!found && !(hasInitial && historyMayBeIncomplete)) continue;
+      const followsFirstText = previousValues[0] === saved && !historyMayBeIncomplete && previousValues.every(Number.isFinite);
       space.manualDimensions.delete(field);
-      const value = suggestions.get(space.id)?.[field];
+      const planValue = planSizes?.[field];
+      const [min, max] = generativeDimensionLimits(field, space.kind);
+      if (followsFirstText && hasInitial && planValue >= min && planValue <= max) {
+        space[field] = String(planValue);
+        space.estimated?.delete(field);
+        continue;
+      }
+      const suggestion = suggestions.get(space.id);
+      const latest = suggestion?.[field];
+      // A correction can repeat a model estimate the owner had already typed. Keep that older number if the order is unclear.
+      const canRefreshText = !fromPlan && hasInitial && Boolean(suggestion)
+        && (followsFirstText || found && latest === saved);
+      const value = canRefreshText ? latest : saved;
       if (value !== undefined) {
         space[field] = String(value);
         (space.estimated ??= new Set()).add(field);
-        space.sizeText[field] = value;
+        // Null marks a retained old value whose source could not be recovered.
+        space.sizeText[field] = canRefreshText ? value : null;
       } else {
         space[field] = '';
         space.estimated?.delete(field);
@@ -5886,7 +5918,8 @@ function composingPage() {
     const finishes = photoFinishLook(space, roomEdits(space, state));
     const shot = (space.photos ?? []).find(item => item.mediaId === space.activePhotoId) ?? space.photos?.at(-1);
     // Only the owner's sizes and plan readings can constrain the geometry.
-    const hard = field => Boolean(space[field]) && (space.manualDimensions?.has(field) || (space.source === 'plan' && !space.estimated?.has(field)));
+    const hard = field => Boolean(space[field]) && (space.manualDimensions?.has(field) ||
+      (field !== 'h' && hasPlanRoom(space) && !space.estimated?.has(field)));
     return {id:space.id, name:space.name, kind:space.kind, ...(space.use ? {use:space.use} : {}),
       ...Object.fromEntries(dimensionFields.filter(hard).map(field => [field, Number(space[field])])), ...(space.window ? {window:space.window} : {}),
       ...(finishes.floor || finishes.wall ? {materials:{...(finishes.floor ? {floor:shot?.analysis?.floorMaterial} : {}), ...(finishes.wall ? {wall:shot?.analysis?.wallMaterial} : {})}} : {}),
@@ -5896,7 +5929,7 @@ function composingPage() {
   const conditions = {...designConditions(state, base, measuredPlan), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
   const sizeHints = measuredPlan ? [] : (phase === 'draft' ? preliminaryRooms : state.spaces.filter(space => space.name)).flatMap(space => {
     const axes = phase === 'draft' ? textSizeValues(space)
-      : Object.fromEntries(dimensionFields.filter(field => pendingTextSize(space, field) || sizeGuessApplies(space, field))
+      : Object.fromEntries(dimensionFields.filter(field => pendingSizeReview(space, field) || sizeGuessApplies(space, field))
         .map(field => [field, Number(space[field])]));
     return Object.keys(axes).length ? [{id:space.id, ...axes}] : [];
   });
@@ -5920,7 +5953,7 @@ function composingPage() {
       const space = byId.get(room.id);
       if (!space) continue;
       for (const field of dimensionFields) {
-        if (room[field] && !space.manualDimensions?.has(field) && space.source !== 'plan') {
+        if (room[field] && !space.manualDimensions?.has(field) && !hasPlanRoom(space)) {
           // Once generation changes an axis, its number comes from the new design.
           if (Number(room[field]) !== Number(space[field])) {
             if (space.sizeGuessDimensions) delete space.sizeGuessDimensions[field];
@@ -6050,7 +6083,7 @@ function firstDraftPage() {
   const redraw = () => {
     const text = fix.value.trim();
     if (!text) { fix.focus(); return; }
-    state.corrections = [...(state.corrections ?? []), text].slice(-6);
+    state.corrections = [...(state.corrections ?? []), text].slice(-maxDesignCorrections);
     state.composePhase = 'draft';
     state.composeRequested = true;
     designJobs.delete(state);
@@ -6135,12 +6168,12 @@ function firstDraftPage() {
             const suggestions = stated.get(room.id);
             space.sizeText ??= {};
             for (const field of dimensionFields) {
-              if (space.source === 'plan' || measuredAxis(space, field) || sizeGuessApplies(space, field)) continue;
+              if (hasPlanRoom(space) || measuredAxis(space, field) || sizeGuessApplies(space, field)) continue;
               if (suggestions?.[field] !== undefined) {
                 space.sizeText[field] = suggestions[field];
                 space[field] = String(suggestions[field]);
                 (space.estimated ??= new Set()).add(field);
-              } else if (pendingTextSize(space, field)) {
+              } else if (pendingSizeReview(space, field) && space.sizeText[field] !== null) {
                 space[field] = '';
                 space.estimated.delete(field);
                 delete space.sizeText[field];
@@ -6190,7 +6223,10 @@ function gatherPage() {
     selected.estimated?.delete(field);
     if (selected.sizeText) delete selected.sizeText[field];
   };
-  const sourceLabel = field => pendingTextSize(selected, field) ? '文字讀到，待確認' : selected[field] ? sizeSourceLabel(selected, field) : '待補';
+  const sourceLabel = field => {
+    if (pendingSizeReview(selected, field)) return selected.sizeText[field] === null ? '舊草稿尺寸，待確認' : '文字讀到，待確認';
+    return selected[field] ? sizeSourceLabel(selected, field) : '待補';
+  };
   const sizeInput = (field, label) => {
     const bounds = generativeDimensionLimits(field, selected.kind);
     const source = el('small', {}, sourceLabel(field));
@@ -6207,7 +6243,7 @@ function gatherPage() {
         }
         recordSize(field, value);
         source.textContent = sourceLabel(field);
-        sizeReview.hidden = !textAxes().length;
+        updateSizeReview();
         roomSizes.get(selected).textContent = roomSizeText(selected);
         note.textContent = '';
         updatePendingMessage();
@@ -6215,19 +6251,24 @@ function gatherPage() {
       }}),
     source);
   };
-  const textAxes = () => dimensionFields.filter(field => pendingTextSize(selected, field));
-  const adoptTextSizes = () => {
-    const axes = textAxes();
+  const reviewAxes = () => dimensionFields.filter(field => pendingSizeReview(selected, field));
+  const adoptSizes = () => {
+    const axes = reviewAxes();
     for (const field of axes) recordSize(field, selected[field]);
-    gatherNotice = '已採用' + selected.name + '的文字尺寸。';
+    gatherNotice = '已採用' + selected.name + '的尺寸。';
     saveProjects();
     render(false);
     screen.querySelector('[data-dimension="' + axes[0] + '"]')?.focus({preventScroll:true});
   };
+  const adopt = button('採用文字尺寸', adoptSizes, null, 'pill-btn');
   const sizeReview = el('div', {}, el('div', {class:'flow-size'},
-    el('small', {}, '核對後可採用或改填。直接畫圖會先用暫估。'),
-    button('採用文字尺寸', adoptTextSizes, null, 'pill-btn')));
-  sizeReview.hidden = !textAxes().length;
+    el('small', {}, '核對後可採用或改填。直接畫圖會先用暫估。'), adopt));
+  const updateSizeReview = () => {
+    const fields = reviewAxes();
+    sizeReview.hidden = !fields.length;
+    adopt.textContent = fields.some(field => selected.sizeText[field] === null) ? '採用待確認尺寸' : '採用文字尺寸';
+  };
+  updateSizeReview();
   const shots = selected.photos ?? [];
   const shot = selected.source === 'photo' ? shots.find(item => item.mediaId === selected.activePhotoId) ?? shots.at(-1) : null;
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));

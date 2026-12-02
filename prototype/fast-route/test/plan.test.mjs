@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { roomsFromPlan, PLAN_SCHEMA, photoFromAnalysis } from '../lib/plan.js';
+import { roomsFromPlan, PLAN_SCHEMA, photoFromAnalysis, planResponseFromAnalysis, savedPlanRoomSize } from '../lib/plan.js';
 import { serialize, restore } from '../lib/persist.js';
 import { photoFinishLook } from '../lib/photo-finish.js';
+import { houseAAnalysis } from './fixtures/plan/house-a.mjs';
 
 const room = (name, length_m, width_m, size_source = 'labeled') => ({ name, length_m, width_m, size_source });
 
@@ -16,6 +17,27 @@ test('sizes outside what a room can be are pulled into range and marked', () => 
   const [bath, hall] = roomsFromPlan({ is_floor_plan: true, rooms: [room('客衛', 1.8, 1.5), room('客廳', 420, 380)] });
   assert.deepEqual([bath.len, bath.wid, bath.unsure], ['2', '2', true]);
   assert.deepEqual([hall.len, hall.wid, hall.unsure], ['60', '60', true]);
+});
+
+test('a saved measured plan recovers long and short wall lengths by project room ID', () => {
+  const {homeModel} = planResponseFromAnalysis(houseAAnalysis);
+  const living = homeModel.rooms.find(room => room.name === '客廳');
+  living.id = 'living-project-id';
+  assert.deepEqual(savedPlanRoomSize(homeModel, living.id), {w:4,d:3});
+  assert.equal(savedPlanRoomSize(homeModel, living.roomRef), undefined);
+  living.polygon = living.polygon.map(([x,z]) => [(x-z) / Math.SQRT2, (x+z) / Math.SQRT2]).reverse();
+  assert.deepEqual(savedPlanRoomSize(homeModel, living.id), {w:4,d:3});
+});
+
+test('a saved plan never recovers precise sizes from irregular outlines or an unknown scale', () => {
+  const {homeModel} = planResponseFromAnalysis(houseAAnalysis);
+  const living = homeModel.rooms.find(room => room.name === '客廳');
+  assert.equal(savedPlanRoomSize({...homeModel, scale:{method:'dimension'}}, living.id), undefined);
+  assert.equal(savedPlanRoomSize({...homeModel, scale:{method:'guess',metres:4}}, living.id), undefined);
+  living.polygon = [[0,0],[4,0],[4,2],[2,2],[2,3],[0,3]];
+  assert.equal(savedPlanRoomSize(homeModel, living.id), undefined);
+  living.polygon = [[0,0],[4,0],[3.5,3],[0,3]];
+  assert.equal(savedPlanRoomSize(homeModel, living.id), undefined);
 });
 
 test('bad rows are dropped, long names cut, repeated names numbered', () => {

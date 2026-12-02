@@ -4609,6 +4609,54 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(hardAxes(generativeInput(directEdit).rooms[0]), [5.1, 3.2, undefined]);
     assert.equal(directEdit.conditions.sizeHints, undefined);
 
+    // A 49b9d94 record uses the same flags for text-prefilled and hand-typed dimensions.
+    const reopenLegacySizeDraft = async (room, values, corrected) => {
+      const record = await stored(page, projectOf(page));
+      const space = record.draft.spaces.find(item => item.name === room);
+      if (corrected) {
+        record.draft.corrections = corrected.texts;
+        Object.assign(record.draft.firstDraft.rooms.find(item => item.id === space.id), corrected.dimensions);
+      }
+      delete record.draft.textSizeDraftAt;
+      delete space.sizeText;
+      delete space.estimated;
+      Object.assign(space, values, {manualDimensions:{$set:['w', 'd']}});
+      await rawStore(page, {put:record});
+      await page.reload();
+      await main.getByRole('group', {name:room + '的尺寸'}).waitFor();
+      assert.equal((await stored(page, record.id)).rev, record.rev, '開啟舊稿不會當成新的編輯存檔');
+      return space.id;
+    };
+    const legacyDrafts = [
+      // The saved length came from the first B draft. The homeowner entered the width before requesting a redraw.
+      {text:'書房長四點八公尺、寬四公尺', original:{w:4,d:3}, current:{w:4.8,d:4},
+        recorded:{w:'4',d:'3.2'}, displayed:['4.8','3.2'], labels:[pendingSource,'你給的'], hard:[undefined,3.2,undefined], hint:{w:4.8}},
+      // A later correction can repeat a width already entered in C. Its value differs from the first draft.
+      {text:'書房寬三點二公尺', original:{w:4,d:3}, current:{w:4,d:3.2},
+        recorded:{w:'4',d:'3.2'}, displayed:['4','3.2'], labels:[pendingSource,'你給的'], hard:[undefined,3.2,undefined], hint:{w:4}},
+      // Here the redraw happened before ever entering C. The length was later typed to match the original sentence.
+      {text:'書房長四點八公尺、寬四公尺', original:{w:4.8,d:4}, current:{w:4.8,d:4},
+        recorded:{w:'4',d:'4'}, displayed:['4','4'], labels:['你給的',pendingSource], hard:[4,undefined,undefined], hint:{d:4}},
+      // If the first draft did not preserve the length, keep the recorded value for review.
+      {text:'書房長四點八公尺、寬四公尺', original:{d:3}, current:{w:4.8,d:4},
+        recorded:{w:'4',d:'3.2'}, displayed:['4','3.2'], labels:['舊草稿尺寸，待確認','你給的'], hard:[undefined,3.2,undefined], hint:{w:4}},
+      // The model's first guess may match a hand edit. Later wording cannot establish the original source.
+      {idea:'想設計書房', text:'書房長四點八公尺', earlier:['書房長四公尺'], original:{w:4,d:3}, current:{w:4.8,d:3.2},
+        recorded:{w:'4',d:'3.2'}, displayed:['4','3.2'], labels:['舊草稿尺寸，待確認','你給的'], hard:[undefined,3.2,undefined], hint:{w:4}},
+    ];
+    for (const test of legacyDrafts) {
+      await gatherFromWords(test.idea ?? '書房長四公尺、寬三公尺');
+      const id = await reopenLegacySizeDraft('書房', {...test.recorded, draftSize:{...test.original,h:2.8}},
+        {texts:[...(test.earlier ?? []), test.text], dimensions:test.current});
+      assert.deepEqual(await dimensions('書房'), test.displayed, test.text);
+      assert.deepEqual((await sizeLabels('書房')).slice(0, 2), test.labels, test.text);
+      await button('確認，畫出平面配置').click();
+      await at('#result?');
+      const request = generativeInput(sent.filter(body => body.phase === 'confirmed').at(-1));
+      assert.deepEqual(hardAxes(request.rooms[0]), test.hard, test.text);
+      assert.deepEqual(request.sizeHints, [{id,...test.hint}], test.text);
+    }
+
     // Uploading a plan replaces a pending text axis, while typing the other axis preserves the owner's value.
     await gatherFromWords('想設計客廳，客廳長六公尺、寬五公尺');
     assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), [pendingSource, pendingSource]);
@@ -4619,6 +4667,30 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), ['平面圖讀的', '你給的']);
     assert.deepEqual(await dimensions('客廳'), [String(original.rooms.find(room => room.name === '客廳').len), '3.2']);
     assert.equal(await button('採用文字尺寸').count(), 0);
+    // An old plan room can still have a text-prefilled length incorrectly marked as manual.
+    const oldPlanRoom = await reopenLegacySizeDraft('客廳', {w:'6',d:'3.2'});
+    const planLength = Number(original.rooms.find(room => room.name === '客廳').len);
+    assert.deepEqual(await dimensions('客廳'), [String(planLength), '3.2']);
+    assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), ['平面圖讀的', '你給的']);
+    assert.equal(await button('採用文字尺寸').count(), 0);
+    await main.getByRole('group', {name:'要做的範圍'}).getByRole('button', {name:'只做一間'}).click();
+    await main.getByRole('group', {name:'做哪一間'}).getByRole('button', {name:/客廳/}).click();
+    await button('就做這一間').click();
+    const drawRestoredPlan = async () => {
+      await button('確認，畫出平面配置').click();
+      await at('#result?');
+      const request = generativeInput(sent.filter(body => body.phase === 'confirmed').at(-1));
+      assert.deepEqual([request.rooms[0].id, ...hardAxes(request.rooms[0])], [oldPlanRoom, planLength, 3.2, undefined]);
+      assert.equal(request.homeModel.source.kind, 'plan');
+    };
+    await drawRestoredPlan();
+    // Adding a photo changes the room's source in an old record while its read plan remains linked.
+    await main.getByRole('link', {name:'更新空間資料'}).click();
+    await at('#gather?');
+    await reopenLegacySizeDraft('客廳', {w:'6',d:'3.2',source:'photo'});
+    assert.deepEqual(await dimensions('客廳'), [String(planLength), '3.2']);
+    assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), ['平面圖讀的', '你給的']);
+    await drawRestoredPlan();
     // C2 can replace pending text dimensions with 小客廳, which stays an estimate in the price range.
     await gatherFromWords('客廳長四點五公尺、寬三點八公尺');
     assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), [pendingSource, pendingSource]);
