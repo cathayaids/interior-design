@@ -12,7 +12,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isMasterPath } from './catalog-import.mjs';
+import { isMasterPath } from '../server/catalog-db.js';
 
 const MIGRATIONS = fileURLToPath(new URL('../catalog/migrations/', import.meta.url));
 
@@ -21,8 +21,8 @@ export function migrationFiles() {
 }
 
 /** Returns { from, to, applied, pending } (file names; a dry run applies nothing). Throws for an unknown newer version or a master path without allowMaster. */
-export function migrateCatalog({ db: dbPath, dryRun = false, allowMaster = false }) {
-  if (isMasterPath(dbPath) && !allowMaster) throw new Error(`${dbPath} is the master copy; only SRE may migrate it, after a backup (--allow-master)`);
+export function migrateCatalog({ db: dbPath, dryRun = false, allowMaster = false, env = process.env }) {
+  if (isMasterPath(dbPath, env) && !allowMaster) throw new Error(`${dbPath} is the master copy; only SRE may migrate it, after a backup (--allow-master)`);
   if (!existsSync(dbPath)) throw new Error(`no database at ${dbPath}`);
   const files = migrationFiles();
   const db = new DatabaseSync(dbPath, { readOnly: dryRun });
