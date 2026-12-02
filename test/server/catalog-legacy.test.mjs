@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, before, describe, test } from 'node:test';
 import vm from 'node:vm';
 import { adminKeys, createCatalogAdminHandler } from '../../api/catalog-admin.js';
-import { seedCatalog } from '../../scripts/catalog-fixture.mjs';
+import { FIXTURE, fixtureHeader, seedCatalog } from '../../scripts/catalog-fixture.mjs';
 import { admin, openCatalogWriter } from '../../server/catalog-admin.js';
 import { LEGACY_FILES, legacyCatalogJs, libraryJson, writeLegacyFiles } from '../../server/catalog-legacy.js';
 import { catalogDocument } from '../../server/catalog-document.js';
@@ -25,6 +25,9 @@ const BASELINE = { js: read('catalog/legacy/baseline/catalog.js'), lib: read('ca
 const RECO = read('docs/proposal/product-design/prototype/reco.js');
 const SPACES = ['客廳', '臥室', '餐廳', '廚房', '衛浴', '書房'];
 const mm = (m) => Math.round(m * 1000);
+// The test catalogue's revision; publishes here make the next ones.
+const BASE = fixtureHeader(readFileSync(FIXTURE, 'utf8')).revision;
+const rev = (n = 0) => `r${BASE + n}`;
 
 /** HB_CATALOG and HB_RECO of a catalog.js text, loaded the way the page loads them; any failed check throws. */
 function load(js) {
@@ -147,13 +150,17 @@ describe('sizes the page keeps in edit-furniture-catalog.js agree with the catal
     assert.equal(variantSize('臥室', 'bed', 0), null);
   });
 
-  // Variant sizes the page sets that the catalogue does not have: room-sized pieces and the rug keep their variants'
-  // footprints only in edit-furniture-catalog.js (the catalogue stores a variant's size as w, d and h together, and
-  // their height comes from the room). Reported in AD-073; a new gap fails here.
-  const NOT_IN_CATALOGUE = ['dtable 1 {"sx":1,"sz":0.7}', 'dtable 2 {"sx":1.8,"sz":0.9}', 'desk 1 {"depth":0.8}', 'rug 1 {"sx":1.6,"sz":2.3}'];
+  // A variant's size is w, d and h together, or, for room-sized pieces and the rug (their height comes from the room),
+  // only its footprint (footprint_json, AD-078). Every size the page sets is one or the other: none is page-only.
+  const footprint = (v) => {
+    if (v?.w_mm != null) return { w: v.w_mm, d: v.d_mm };
+    const f = v?.footprint_json && JSON.parse(v.footprint_json);
+    return f && { ...(f.w_mm != null && { w: f.w_mm }), ...(f.d_mm != null && { d: f.d_mm }) };
+  };
 
   test('PIECES: names, and every variant size override in every room, are the catalogue\'s', () => {
     const gaps = new Set();
+    const viaFootprint = new Set();
     for (const space of SPACES) {
       for (const [key, p] of Object.entries(piecesFor(space))) {
         const row = item(`piece:${key}`);
@@ -162,14 +169,18 @@ describe('sizes the page keeps in edit-furniture-catalog.js agree with the catal
           const v = variant(`piece:${key}`, idx);
           if (key !== 'chair' || space === '客廳') assert.equal(v?.name, pv.name, `${key} ${idx}`);
           const size = variantSize(space, key, idx);
-          if (!size) return;
-          if (v?.w_mm == null) return gaps.add(`${key} ${idx} ${JSON.stringify(size)}`);
-          if (size.depth !== undefined) assert.equal(v.d_mm, mm(size.depth), `${key} ${idx} depth`);
-          else assert.deepEqual({ w: v.w_mm, d: v.d_mm }, catalogueFootprint(key, { w: mm(size.sx), d: mm(size.sz) }), `${key} ${idx}`);
+          const fp = footprint(v);
+          if (!size) return assert.equal(v?.footprint_json ?? null, null, `${key} ${idx}: a footprint the page does not use`);
+          if (!fp) return gaps.add(`${key} ${idx} ${JSON.stringify(size)}`);
+          if (v.footprint_json) viaFootprint.add(`${key} ${idx}`);
+          // The page's { depth } override is the piece's front-to-back size: the catalogue's d, whichever way it is drawn.
+          if (size.depth !== undefined) assert.deepEqual(fp, { ...(v.w_mm != null && { w: v.w_mm }), d: mm(size.depth) }, `${key} ${idx} depth`);
+          else assert.deepEqual(fp, catalogueFootprint(key, { w: mm(size.sx), d: mm(size.sz) }), `${key} ${idx}`);
         });
       }
     }
-    assert.deepEqual([...gaps].sort(), [...NOT_IN_CATALOGUE].sort());
+    assert.deepEqual([...gaps], [], 'variant sizes only the page has');
+    assert.deepEqual([...viaFootprint].sort(), ['desk 1', 'dtable 1', 'dtable 2', 'rug 1']);
   });
 
   test('ADDABLE: every piece is an addable item of the same name and size', () => {
@@ -208,7 +219,7 @@ describe('after a publish', () => {
       assert.deepStrictEqual(plain(cat.FLOORS.slice(0, -1).map((o) => o.n)), plain(before_.cat.FLOORS.map((o) => o.n)));
       assert.deepEqual(plain(cat.FLOORS.at(-1)), { n: '竹地板', c: '#c8b27a', p: 2, s: ['無印日式'], tags: ['暖調', '淺色', '木', '直線', '素面', '自然'] });
       assert.deepStrictEqual(plain(cat.LOOKS), plain(before_.cat.LOOKS));
-      assert.match(legacyCatalogJs(r), /^\/\/ Catalogue r3 \(published 2026-12-02T14:00:00.000Z\)\.$/m);
+      assert.ok(legacyCatalogJs(r).split('\n').includes(`// Catalogue ${rev(1)} (published 2026-12-02T14:00:00.000Z).`));
     } finally { r.close(); }
   });
 
@@ -240,8 +251,8 @@ describe('after a publish', () => {
       await call({ action: 'submit', id }, key);
       await call({ action: 'approve', id }, 'p'.repeat(40));
       const published = await call({ action: 'publish', id }, 'p'.repeat(40));
-      assert.equal(published.result.revision, 'r4');
-      assert.deepEqual(calls, ['r4']);
+      assert.equal(published.result.revision, rev(2));
+      assert.deepEqual(calls, [rev(2)]);
     } finally {
       console.error = quiet;
       await new Promise((r) => server.close(r));
@@ -273,9 +284,9 @@ describe('new looks published one after another', () => {
       } finally { r.close(); }
     };
     const start = read();
-    assert.equal(publish('zzz', '2026-12-02T15:00:00.000Z'), 'r3');
+    assert.equal(publish('zzz', '2026-12-02T15:00:00.000Z'), rev(1));
     const afterOne = read();
-    assert.equal(publish('000', '2026-12-02T16:00:00.000Z'), 'r4');
+    assert.equal(publish('000', '2026-12-02T16:00:00.000Z'), rev(2));
     const afterTwo = read();
     assert.deepEqual(afterTwo.names.slice(0, 80), start.names);
     assert.equal(afterOne.names.indexOf('zzz'), 80);
