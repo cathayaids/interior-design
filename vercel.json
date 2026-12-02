@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "npm ci --include=dev --no-audit --no-fund",
-  "buildCommand": "node scripts/seed-demo-catalog.mjs && sh scripts/build-site.sh",
+  "buildCommand": "node scripts/seed-demo-catalog.mjs && V120_PUBLIC_DEFAULT=1 sh scripts/build-site.sh",
   "outputDirectory": "dist",
   "trailingSlash": true,
   "headers": [
