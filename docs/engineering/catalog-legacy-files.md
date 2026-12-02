@@ -5,7 +5,9 @@
 | 檔案 | 給誰用 |
 |---|---|
 | `docs/proposal/product-design/prototype/catalog.js` | 風格工作室頁面、`window.HB_CATALOG`、`reco.js`、`server/project-catalog.js`、fast-route 的單元測試 |
-| `prototype/fast-route/assets/library/library.json` | 物件庫面板（`lib/model-library.js`）、`scripts/measure-assets.mjs`、單元測試 |
+| `prototype/fast-route/assets/library/library.json` | `scripts/measure-assets.mjs`、單元測試 |
+| `prototype/fast-route/lib/asset-records.generated.js` | 編輯器的模型、試用商品與圖集資料 |
+| `docs/proposal/product-design/prototype/asset-records.generated.js` | 獨立風格工作室的模型資料 |
 
 ## 1. 怎麼產生
 
@@ -90,3 +92,7 @@ CATALOG_GENERATE_DB=<家具庫> sh scripts/build-site.sh   # 建置網站時從�
 3. 在正本上執行同一個指令，加上 `CATALOG_ALLOW_MASTER=1`。
 4. 跑 `catalog:check`，然後再備份一次，並更新副本。
 5. 想讓測試型錄和正本的發布時間一致，可以從正本副本重新匯出測試型錄。
+
+### 重新烘焙物件庫縮圖
+
+先用要烘焙的家具庫副本執行 `npm run catalog:generate -- --db <副本>`，再執行 `node prototype/fast-route/tools/bake-library.mjs`。若有模型僅存在資產 API，在烘焙指令設定 `CATALOG_ASSET_ORIGIN` 指向同一版預覽服務。工具會印出新的暫存目錄，內含 WebP 圖集和更新 `libraryAtlas` 的 `changeset.json`。兩者一起送審，由 SRE 備份後依發布程序套用。
