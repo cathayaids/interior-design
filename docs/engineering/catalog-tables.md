@@ -7,8 +7,9 @@
 | [0001_catalog.sql](../../catalog/migrations/0001_catalog.sql) | 所有表、索引，以及款式的不刪除、幾何不可變觸發器 | AD-062 |
 | [0002_placement.sql](../../catalog/migrations/0002_placement.sql) | 擺位欄位（淨空、規格說明、需求、可拆）和它們的檢查、修訂紀錄觸發器 | AD-054 |
 | [0003_compat_views.sql](../../catalog/migrations/0003_compat_views.sql) | 舊示範資料庫表名的唯讀視圖，讓舊程式照常運作 | AD-071 |
+| [0004_catalog_rules.sql](../../catalog/migrations/0004_catalog_rules.sql) | 所有表的不刪除、id 不變、已發布幾何不變、全表修訂紀錄的觸發器；`catalog_writer`；`catalog_change` 加上刪除操作 | AD-072 |
 
-- `PRAGMA user_version` 等於已套用的 migration 數，目前是 3。
+- `PRAGMA user_version` 等於已套用的 migration 數，目前是 4。
 - 現有資料庫用 `npm run catalog:migrate -- --db <檔案>` 升級，用 `npm run catalog:check -- --db <檔案> --models-dir <資料夾>` 檢查。
 - 表都是 `STRICT`；尺寸一律是整數毫米，欄位名以 `_mm` 結尾；JSON 欄位都有 `json_valid` 檢查。
 - 2026-12-02 正本 r1 的筆數：品項 115、款式 132、資產 1659、材質 115、風格 20、造型 80、報價 24、套組 2、舊 id 對照 44。
@@ -19,9 +20,10 @@
 |---|---|---|
 | `catalog_revision` | 每發布一次加一列，修訂號 `r<N>` | `revision`（≥ 1，只增）、`change_set_id`、`published_by`、`published_utc` |
 | `change_set` | 一批改動：草稿 → 送審 → 核准 → 發布 | `state`（draft、in_review、approved、published、rejected）、`pending_json`（待寫入的列）、`created_by`、`reviewed_by`（不能等於 `created_by`） |
-| `catalog_change` | 只新增的修訂紀錄，由觸發器寫入 | `tbl`、`row_key`（款式是 `<品項 id>#<索引>`）、`op`、`before_json`、`after_json`、`revision` |
+| `catalog_change` | 只新增的修訂紀錄，由觸發器寫入，不能改也不能刪 | `tbl`、`row_key`（主鍵以 `#` 串起來，例如款式是 `<品項 id>#<索引>`）、`op`（insert、update、delete）、`before_json`、`after_json`（整列）、`revision`（不是發布寫入的是空的） |
+| `catalog_writer` | 一列：正在發布的修訂號，只在發布的交易裡有值，觸發器用它填 `catalog_change.revision` | `revision` |
 
-送審、核准、發布的流程和管理 API 由 AD-072 實作。
+送審、核准、發布的流程見 [catalog-admin.md](catalog-admin.md)。
 
 ## 品項與款式
 
@@ -53,7 +55,7 @@
 | `asset_id`、`price_json`、`status` | 這個款式自己的模型、價格、狀態；`asset_id`、`price_json` 是 NULL 時沿用品項的。r1 的款式全部沒有自己的 `asset_id` |
 | `clearance_json`、`specs_json`、`needs_json`、`knockdown` | 同品項；款式的值優先於品項，品項優先於分類預設（0002） |
 
-- 觸發器：款式不能刪除；發布過的品項，它的款式不能改 `w_mm`、`d_mm`、`h_mm`、`asset_id`；每次修改都寫進 `catalog_change`。
+- 觸發器：款式不能刪除；發布過的款式不能改 `w_mm`、`d_mm`、`h_mm`、`asset_id`；品項不能改 `size_mode`、`resize_json`、`asset_id`（0004）；每次修改都寫進 `catalog_change`。
 - 相關表：
   - `item_room`：可以放在哪些空間（客廳、臥室、餐廳、廚房、衛浴、書房）；
   - `item_style`：屬於哪些風格；

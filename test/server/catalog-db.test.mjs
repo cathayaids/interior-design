@@ -9,7 +9,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { after, before, describe, test } from 'node:test';
 import { importCatalog } from '../../scripts/catalog-import.mjs';
-import { CatalogConfigError, REPO_SEED, catalogConfig } from '../../server/catalog-db.js';
+import { CatalogConfigError, REPO_SEED, catalogConfig, isMasterPath } from '../../server/catalog-db.js';
+import { isMasterPath as importMasterTest } from '../../scripts/catalog-import.mjs';
+import { migrateCatalog } from '../../scripts/catalog-migrate.mjs';
 import { createDemoCatalog } from '../../catalog/demo-catalog.mjs';
 import { curateSpace } from '../../catalog/space-curator.mjs';
 import { listFurniture, parseCurationInput } from '../../api/curate-space.js';
@@ -53,6 +55,16 @@ describe('catalogue database setting (CATALOG_DB_PATH)', () => {
     assert.throws(() => config({ CATALOG_DB_PATH: join(dir, 'sneaky.sqlite') }), /only APP_ENV=production/);
     assert.throws(() => config({ CATALOG_DB_PATH: join(preview, 'catalog.sqlite'), CATALOG_MODELS_DIR: join(prod, 'models') }), /only APP_ENV=production/);
     assert.equal(config({ APP_ENV: 'production', CATALOG_DB_PATH: master }).source, 'env');
+  });
+
+  test('one master-copy test for the server, catalog:import and catalog:migrate, also for a CATALOG_PROD_DIR elsewhere', () => {
+    const env = { CATALOG_PROD_DIR: prod };
+    assert.equal(isMasterPath(join(prod, 'catalog.sqlite'), env), true);
+    assert.equal(isMasterPath(join(dir, 'sneaky.sqlite'), env), true);      // a symbolic link into it
+    assert.equal(isMasterPath(join(preview, 'catalog.sqlite'), env), false);
+    assert.equal(isMasterPath('/var/lib/interior-design/prod/catalog.sqlite', env), true);   // the usual layout, wherever
+    assert.equal(importMasterTest, isMasterPath);
+    assert.throws(() => migrateCatalog({ db: join(dir, 'sneaky.sqlite'), env }), /master copy/);
   });
 
   test('the local server refuses to start on a wrong setting (exit 78) instead of failing later', () => {
