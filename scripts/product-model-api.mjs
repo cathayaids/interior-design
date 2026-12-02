@@ -36,7 +36,12 @@ export async function createModelApi({ app, local = false, port = 18860 }) {
     throw new Error('Invalid model CORS origin');
   }
 
-  const catalog = catalogDb().dbPath;   // AD-071: CATALOG_DB_PATH (server/catalog-db.js)
+  let catalog;
+  try {
+    catalog = catalogDb().dbPath;   // AD-071: CATALOG_DB_PATH (server/catalog-db.js)
+  } catch (error) {
+    throw new Error(`model API: catalogue setting: ${error.message}`, { cause: error });
+  }
   const manifest = JSON.parse(await readFile(resolve(app, 'catalog/render-assets.json'), 'utf8'));
   const db = new DatabaseSync(catalog, { readOnly: true });
   const rows = db.prepare('SELECT id, name, category, width_mm, depth_mm, height_mm, available FROM mock_quote_product').all();

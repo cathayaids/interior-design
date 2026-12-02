@@ -35,7 +35,7 @@ describe('catalogue first import', () => {
     // already editor models
     assert.equal(one("SELECT count(*) FROM asset WHERE id GLOB 'asset:*'"), 71 + 24 + 1);
     assert.equal(c.assets, 71 + 24 + 1 + 1611 - one("SELECT count(*) FROM asset WHERE id GLOB 'asset:*' AND indexed_utc IS NOT NULL"));
-    assert.equal(one('PRAGMA user_version'), 3);   // 0001 catalogue + 0002 placement fields (AD-054) + 0003 compatibility views (AD-071)
+    assert.equal(one('PRAGMA user_version'), 4);   // 0001 catalogue, 0002 placement fields (AD-054), 0003 compatibility views (AD-071), 0004 rules (AD-072)
   });
 
   test('every legacy id resolves (saved projects, AI prompts, e2e)', () => {

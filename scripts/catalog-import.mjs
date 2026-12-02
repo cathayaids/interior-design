@@ -9,7 +9,7 @@
 // style_set.style muji → style:JP (無印日式). Everything else that needs a person is listed in the report, not guessed.
 // It never writes the master copy: a --db under …/interior-design/prod/ is refused (local-catalog-sqlite.md).
 import { createHash } from 'node:crypto';
-import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -25,10 +25,9 @@ const STYLE_ALIASES = { muji: 'style:JP' };   // user decision 2026-12-02
 // every other word (colours, materials, 自然, 小宅) stays a tag.
 const MOCK_STYLE_WORDS = { 日式: '無印日式', 北歐: '日光北歐', 復古: '暖調復古', 現代: '現代簡約', 極簡: '現代簡約' };
 
-export function isMasterPath(path) {
-  const real = existsSync(path) ? realpathSync(path) : resolve(path);
-  return /\/interior-design\/prod(\/|$)/.test(real) || /\/interior-design\/prod(\/|$)/.test(resolve(path));
-}
+// The master-copy test lives in server/catalog-db.js, shared with the server and catalog:migrate (AD-072).
+import { isMasterPath } from '../server/catalog-db.js';
+export { isMasterPath };
 
 /** Model files are content-addressed and never overwritten (SRE rule, backend-design 9.5): <asset key>-<sha256 first 12>.glb. */
 export const storedModelName = (assetId, sha256) => `${assetId.replace(/^asset:/, '')}-${sha256.slice(0, 12)}.glb`;
@@ -78,6 +77,7 @@ export async function importCatalog({ db: dbPath, modelsDir = null, allowMaster 
     run(`INSERT INTO change_set (id, title, state, created_by, pending_json, created_utc, updated_utc)
          VALUES (1, 'First import of the existing catalogue (AD-062)', 'published', ?, '[]', ?, ?)`, actor, now, now);
     run('INSERT INTO catalog_revision (revision, change_set_id, published_by, published_utc) VALUES (1, 1, ?, ?)', actor, now);
+    run('UPDATE catalog_writer SET revision = 1 WHERE id = 1');   // every row below is logged as part of r1 (0004)
 
     for (const l of Object.values(legacy.licences)) run('INSERT INTO licence VALUES (?, ?, ?, ?)', l.id, l.name, l.url, l.attribution);
 
@@ -241,6 +241,7 @@ export async function importCatalog({ db: dbPath, modelsDir = null, allowMaster 
       run('INSERT INTO curated_set_item VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)', i.set_id, i.set_version, i.slot, i.product_id, i.quantity, i.left_mm, i.center_z_mm, i.rotation);
     }
 
+    run('UPDATE catalog_writer SET revision = NULL WHERE id = 1');
     db.exec('COMMIT');
     inTransaction = false;
     const models = modelsDir ? copyModels(modelsDir, copies) : null;
