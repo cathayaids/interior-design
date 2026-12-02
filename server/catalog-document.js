@@ -21,6 +21,8 @@ const hasTexture = (id) => typeof id === 'string' && /^[a-z0-9_]+$/.test(id) && 
 
 const rev = (n) => `r${n}`;
 const json = (text) => (text == null ? null : JSON.parse(text));
+/** variant.footprint_json { w_mm?, d_mm? } → { w?, d? } (AD-078). */
+const footprintMm = ({ w_mm, d_mm }) => ({ ...(w_mm != null && { w: w_mm }), ...(d_mm != null && { d: d_mm }) });
 const group = (rows, key, value) => {
   const map = new Map();
   for (const r of rows) {
@@ -79,6 +81,8 @@ export function catalogDocument(db) {
   const variants = group(all('SELECT * FROM variant ORDER BY item_id, idx'), 'item_id', (v) => ({
     index: v.idx, name: v.name, sizeMm: v.w_mm == null ? null : { w: v.w_mm, d: v.d_mm, h: v.h_mm }, status: v.status,
     ...(v.asset_id && { assetId: v.asset_id }), ...(v.price_json && { price: json(v.price_json) }),
+    // AD-078: room-sized and range items state a variant's footprint without a height (catalogue frame).
+    ...(v.footprint_json && { footprintMm: footprintMm(json(v.footprint_json)) }),
   }));
 
   const items = all('SELECT * FROM item ORDER BY id').map((i) => {

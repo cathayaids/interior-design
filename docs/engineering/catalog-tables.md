@@ -51,11 +51,12 @@
 | 欄位 | 意思 |
 |---|---|
 | `w_mm`、`d_mm`、`h_mm` | **擺放尺寸**（正面寬、深、高）。三個要同時有值或同時是 NULL；只有版面家具是 NULL，尺寸由房間算 |
+| `footprint_json` | **款式的佔地**（0005，AD-078）：`{ "w_mm"?, "d_mm"? }`，型錄座標（正面朝 +z，w 是正面寬），沒有高度。只給 `w_mm` 是 NULL、而且品項的 `size_mode` 是 `room` 或 `range` 的款式，例如餐桌「小餐桌 100×70」、書桌「加寬書桌 80 深」（只有深）、地毯「小地毯 160×230」。只給一邊時，另一邊照房間算。整數毫米；`range` 的品項要落在可調範圍和格距上。API 回 `footprintMm: { w?, d? }` |
 | `size_source` | `measured`、`stated`、`derived` |
 | `asset_id`、`price_json`、`status` | 這個款式自己的模型、價格、狀態；`asset_id`、`price_json` 是 NULL 時沿用品項的。r1 的款式全部沒有自己的 `asset_id` |
 | `clearance_json`、`specs_json`、`needs_json`、`knockdown` | 同品項；款式的值優先於品項，品項優先於分類預設（0002） |
 
-- 觸發器：款式不能刪除；發布過的款式不能改 `w_mm`、`d_mm`、`h_mm`、`asset_id`；品項不能改 `size_mode`、`resize_json`、`asset_id`（0004）；每次修改都寫進 `catalog_change`。
+- 觸發器：款式不能刪除；發布過的款式不能改 `w_mm`、`d_mm`、`h_mm`、`asset_id`；品項不能改 `size_mode`、`resize_json`、`asset_id`（0004）；`footprint_json` 空的可以補一次，補了就不能改或清掉（0005，同一次發布新增的款式除外）；每次修改都寫進 `catalog_change`。
 - 相關表：
   - `item_room`：可以放在哪些空間（客廳、臥室、餐廳、廚房、衛浴、書房）；
   - `item_style`：屬於哪些風格；
