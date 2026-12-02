@@ -1326,7 +1326,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await pressed(), 1);
     assert.equal(await main.locator('.compare-tag-r').textContent(), '地坪與牆面');
     await steps.nth(4).click();
-    await link('回你的家').click();
+    await link(mobile ? '‹ 回你的家' : '回你的家').click();
     await title('你家・客廳');
   });
 
@@ -1371,7 +1371,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         await page.mouse.up();
       }
       assert.ok(Math.abs(Number(await slider.inputValue()) - start) > 15, room + ' 拉桿應隨拖曳移動');
-      await link('回你的家').click();
+      await link(mobile ? '‹ 回你的家' : '回你的家').click();
     }
     await main.getByRole('group', {name:'房間', exact:true}).getByRole('button', {name:'客廳', exact:true}).click();
 
@@ -1692,7 +1692,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('13 交給團隊', async () => {
     await link('交給團隊做出來').click();
-    await title('選擇要交接的團隊');
+    await title('找人把它做出來');
     if (mobile) {
       const firstTeam = await button(/^示意團隊 A/).boundingBox();
       assert.ok(firstTeam && firstTeam.y + firstTeam.height <= viewport.height, '選團隊須在首屏');
@@ -7687,7 +7687,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('下載 PDF').waitFor();
     // C5: at most three teams; C6: sending leaves the site with nothing.
     await link('交給團隊做出來').click();
-    await title('選擇要交接的團隊');
+    await title('找人把它做出來');
     if (mobile) await button(/整份資料預覽/).click();
     const handover = main.locator('.handover-grid');
     await handover.getByText('施工圖 ' + listed.length + ' 張（示意初稿）', {exact:true}).waitFor();

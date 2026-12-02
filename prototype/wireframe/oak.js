@@ -9845,6 +9845,8 @@ const pages = {
             return el('li', {...(i === step ? {'aria-current':'step'} : {}), ...(done ? {'data-done':'true'} : {})},
               el('span', {class:'dot'}, done ? '✓' : String(i + 1)), name);
           })),
+          // v120 F6m: on a phone the step reads as one line above the question (the circles are for wide screens).
+          el('span', {class:'quiz-eyebrow'}, '生活測驗・第 ' + (step + 1) + ' 關 / 5'),
           el('h1', {id:'layout-question', tabindex:'-1'}, prompt),
           el('div', {class:'quiz-choices', role:'group', 'aria-label':prompt}, choices.map(([name, note], i) =>
             el('button', {type:'button', class:'quiz-radio-btn choice-card', 'aria-pressed':String(draft.quizAnswers[step] === i),
@@ -9915,10 +9917,11 @@ const pages = {
           el('input', {type:'checkbox', ...(draft.fengOn ? {checked:''} : {}), onchange:() => { draft.fengOn = !draft.fengOn; render(false); }}),
           '納入風水'),
         body:[
-          el('div', {class:'panel-note'}, IC.compass(), '風水只檢查目前的設計、不改格局。採納的建議會交回編輯。'),
+          el('div', {class:'panel-note'}, IC.compass(), '檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）。只檢查，不改格局；採納的建議會交回編輯。'),
           draft.fengOn && el('div', {class:'segmented', role:'group', 'aria-label':'風水篩選'}, groups.map(([k, t, n]) =>
             button(t + ' ' + n, refresh(() => { draft.fengFilter = k; }), shown === k, 'seg-btn'))),
-          el('small', {role:'status'}, draft.fengOn ? findingCounts(findings, 'f:') : '已略過風水，這一版不檢查。'),
+          // The counts repeat the filter (hidden on a phone, as on the board); 已略過 stays.
+          el('small', {role:'status', class:draft.fengOn ? 'feng-counts' : null}, draft.fengOn ? findingCounts(findings, 'f:') : '已略過風水，這一版不檢查。'),
           ...(draft.fengOn ? findingList(findings, 'f:', shown) : []),
           el('small', {}, '風水是傳統習俗的參考，不是安全或法規判定。採納後會出新的一版，法規會重查。'),
         ],
@@ -10044,7 +10047,7 @@ const pages = {
           el('div', {class:'h-body'}, el('b', {}, '空間條件與法規'), el('span', {}, '尺寸、屋況、待補項目、要辦的許可')))));
 
     return workspaceGrid(handoverLeft, workPanel({
-      page:'team', eyebrowText:'03 交給團隊', titleText:'選擇要交接的團隊',
+      page:'team', eyebrowText:'03 交給團隊', titleText:'找人把它做出來',
       body:[
         el('div', {class:'segmented', role:'group', 'aria-label':'合作方式'},
           ['設計師＋工班', '只找統包工班'].map(name => button(name, refresh(() => { draft.teamType = name; }), draft.teamType === name, 'seg-btn'))),

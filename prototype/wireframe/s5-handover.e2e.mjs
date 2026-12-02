@@ -156,7 +156,7 @@ try {
 
     async function handover(count, item) {
       await link('交給團隊做出來').click();
-      await title('選擇要交接的團隊');
+      await title('找人把它做出來');
       const id = project();
       if (mobile) {
         const summary = button(/整份資料預覽/);
