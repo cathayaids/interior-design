@@ -2,9 +2,9 @@
 // v2.2). The page and the catalogue host can be different origins, so every answer — errors and 304 included — carries
 // Access-Control-Allow-Origin: * (public data, no credentials) and exposes ETag, X-Catalog-Revision and X-Api-Version;
 // a preflight OPTIONS answers 204 allowing GET and If-None-Match.
-// The database is the one server/catalog-db.js chose, opened read-only per request. The document of a revision never
+// The database is the one server/catalog-db.js chose (the test catalogue when none is set), opened read-only per request. The document of a revision never
 // changes, so it is built once per revision and kept in memory.
-import { catalogDb, openCatalog } from './catalog-db.js';
+import { catalogReadConfig, openCatalog } from './catalog-db.js';
 import { catalogDocument, catalogInfo, catalogRevision } from './catalog-document.js';
 
 const EXPOSE = 'ETag, X-Catalog-Revision, X-Api-Version';
@@ -37,7 +37,7 @@ function notModified(req, revision) {
  * A GET handler for one catalogue resource. `build(db)` makes the body; `withEtag` adds ETag and 304 handling
  * (the document); `query` validates the query string (returns an error message or null).
  */
-export function catalogReadHandler({ build, withEtag = false, query = () => null, config = () => catalogDb() }) {
+export function catalogReadHandler({ build, withEtag = false, query = () => null, config = () => catalogReadConfig() }) {
   const cache = { revision: null, body: null };
   return async function catalogRead(req, res) {
     if (req.method === 'OPTIONS') {

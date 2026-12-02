@@ -7,14 +7,15 @@
 // tags, model normalisation, style defaults, looks and their pieces, tag groups, clashes, price tiers, parts, slots.
 // Two settings hold what the columns do not (scripts/catalog/legacy-settings.mjs): legacyCatalog (order and page-only
 // fields) and libraryAtlas (3D's bake, checked against library-thumbs.webp by hash). Rows added after the switch that
-// legacyCatalog does not list are appended in id order, so existing indices (looks, style defaults, saved projects)
-// never move. Hidden and discontinued rows stay: old projects refer to them by index.
+// legacyCatalog does not list are appended by the revision that first published them, then id, so no index (looks,
+// style defaults, saved projects) ever moves, not even across several publishes. Hidden and discontinued rows stay: old projects refer to them by index.
 // The page's functions (designX, lookX, axesOf, lookItems, the checks) are copied unchanged from the file as it was,
 // in catalog/legacy/catalog.template.js.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { byFirstRevision, firstRevisions } from './catalog-document.js';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const LEGACY_FILES = {
@@ -31,12 +32,16 @@ const PART_DEFAULT = { wall: 'wall:north' };   // a style's default wall paint i
 const json = (text) => (text == null ? null : JSON.parse(text));
 const lit = (v) => JSON.stringify(v);
 const byId = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-/** `known` in its order (only those that exist), then the rest in id order. */
-const ordered = (known, all) => {
+/**
+ * `known` in its order (only those that exist), then the rest by the revision that first published them, then id.
+ * `prefix` turns a key into its row id (e.g. 'lib:' + key) for the revision log.
+ */
+const orderedBy = (db) => (table, known, all, prefix = '') => {
   const set = new Set(all);
   const kept = known.filter((k) => set.has(k));
   const seen = new Set(kept);
-  return [...kept, ...all.filter((k) => !seen.has(k)).sort(byId)];
+  const later = byFirstRevision(firstRevisions(db, table));
+  return [...kept, ...all.filter((k) => !seen.has(k)).sort((a, b) => later(prefix + a, prefix + b))];
 };
 
 function settings(db) {
@@ -52,9 +57,10 @@ export function legacyCatalogData(db) {
   const s = settings(db);
   const L = s.legacyCatalog;
   const all = (sql, ...a) => db.prepare(sql).all(...a);
+  const ordered = orderedBy(db);
 
   const styleRows = new Map(all('SELECT * FROM style').map((r) => [r.id, r]));
-  const codes = ordered(L.styles.map((c) => `style:${c}`), [...styleRows.keys()]).map((id) => id.slice('style:'.length));
+  const codes = ordered('style', L.styles.map((c) => `style:${c}`), [...styleRows.keys()]).map((id) => id.slice('style:'.length));
   const nameOf = (styleId) => { const r = styleRows.get(styleId); return r.legacy_name ?? r.name; };
   const strip = (id, prefix) => (id == null ? null : id.startsWith(prefix) ? id.slice(prefix.length) : id);
 
@@ -63,7 +69,7 @@ export function legacyCatalogData(db) {
   const lists = {}, indexOf = {};
   for (const { key } of s.parts) {
     if (!LIST_NAMES[key]) throw new Error(`part ${key} has no list in catalog.js`);
-    const ids = ordered(L.parts[key]?.options ?? [], [...finishes.keys()].filter((id) => id.startsWith(`${key}/`)));
+    const ids = ordered('finish', L.parts[key]?.options ?? [], [...finishes.keys()].filter((id) => id.startsWith(`${key}/`)));
     indexOf[key] = new Map(ids.map((id, i) => [id, i]));
     lists[key] = ids.map((id) => {
       const f = finishes.get(id), data = json(f.data_json) ?? {}, price = json(f.price_json) ?? {};
@@ -87,7 +93,7 @@ export function legacyCatalogData(db) {
   const atlas = s.libraryAtlas.items;
   const assets = new Map(all("SELECT * FROM asset WHERE id LIKE 'asset:%'").map((r) => [r.id.slice('asset:'.length), r]));
   const drawnInCode = [...assets].filter(([, a]) => a.kind === 'procedural' && a.source_id?.startsWith('proc:')).map(([k]) => k);
-  const modelKeys = ordered(Object.keys(L.models), [...Object.keys(atlas).filter((k) => assets.has(k)), ...drawnInCode]);
+  const modelKeys = ordered('asset', Object.keys(L.models), [...Object.keys(atlas).filter((k) => assets.has(k)), ...drawnInCode], 'asset:');
   const MODELS = {};
   for (const k of modelKeys) {
     const a = assets.get(k);
@@ -110,7 +116,7 @@ export function legacyCatalogData(db) {
   for (const r of all('SELECT item_id, style_id FROM item_style')) (itemStyles.get(r.item_id) ?? itemStyles.set(r.item_id, []).get(r.item_id)).push(r.style_id.slice('style:'.length));
   for (const r of all('SELECT item_id, tag FROM item_tag')) (itemTags.get(r.item_id) ?? itemTags.set(r.item_id, []).get(r.item_id)).push(r.tag);
   const FURN = {};
-  for (const k of ordered(Object.keys(L.furniture), [...furnRows.keys()])) {
+  for (const k of ordered('item', Object.keys(L.furniture), [...furnRows.keys()], 'lib:')) {
     const r = furnRows.get(k), data = json(r.data_json) ?? {};
     const has = new Set(itemStyles.get(r.id) ?? []);
     const written = (L.furniture[k] ?? []).filter((c) => has.has(c));
@@ -133,7 +139,7 @@ export function legacyCatalogData(db) {
 
   const lookRows = new Map(all('SELECT * FROM look').map((r) => [r.id, r]));
   const LOOKS = [], LOOK_FURN = {};
-  const lookIds = ordered(L.looks, [...lookRows.keys()]);
+  const lookIds = ordered('look', L.looks, [...lookRows.keys()]);
   for (const id of lookIds) {
     const r = lookRows.get(id), data = json(r.data_json) ?? {};
     const style = nameOf(r.style_id);

@@ -27,6 +27,9 @@
     }
   ],
   "functions": {
-    "api/curate-space.js": { "includeFiles": "catalog/asset-catalog.sqlite" }
+    "api/curate-space.js": { "includeFiles": "catalog/asset-catalog.sqlite" },
+    "api/catalog.js": { "includeFiles": "catalog/test-catalog.sqlite" },
+    "api/catalog-document.js": { "includeFiles": "{catalog/test-catalog.sqlite,docs/proposal/product-design/prototype/textures/**}" },
+    "api/catalog-asset.js": { "includeFiles": "{catalog/test-catalog.sqlite,docs/proposal/product-design/prototype/models/**,docs/proposal/product-design/prototype/textures/**,prototype/fast-route/assets/models/**}" }
   }
 }
