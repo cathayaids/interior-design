@@ -1,6 +1,9 @@
 // AD-083 (B-061-4): convertV1ToV2 and its loss report.
-// Every room is checked against today's roomLayout(): each placement, projected back to the layout's frame, stands
-// where v1 drew the piece, turned the same way, with the same footprint, unless a loss says why not.
+// Every room is checked twice against v1: each placement, projected back to the layout's frame, stands where v1 drew
+// the piece (position, turn, footprint); and the whole 3D scene drawn from the v2 state alone (helpers/draw-v2.mjs,
+// the room plus placements and the catalogue) equals v1's sceneSpec piece by piece. The only pieces allowed to differ
+// are the ones a size loss names.
+import '../../prototype/fast-route/test/three-env.mjs';
 import { strict as assert } from 'node:assert';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,6 +19,10 @@ import { apply, emptyRoomState, findFreeSpot, normalizeRoomState, validate } fro
 import { normAngle, quarter, roomLayout, roomSize } from '../../prototype/fast-route/lib/layout.js';
 import { V1_LAYOUT_REV, convertV1ToV2 } from '../../prototype/fast-route/lib/room-convert.js';
 import { normalizeRoomStateV2 } from '../../prototype/fast-route/lib/room-state-v2.js';
+import { drawV2 } from './helpers/draw-v2.mjs';
+
+const { sceneSpec } = await import('../../prototype/fast-route/lib/scene.js');
+const { STYLES } = await import('../../prototype/fast-route/lib/taste.js');
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const GOLDEN = join(REPO, 'prototype/fast-route/test/golden/rooms.mjs');   // AD-085; used once it is on the branch
@@ -123,6 +130,18 @@ function assertDrawsLikeV1(id, room, { state, losses, keyMap }) {
 
 const convert = (room) => { const { edits, ...bare } = room; return convertV1ToV2(bare, edits, catalog); };
 
+/** Pieces whose sceneSpec nodes differ between v1 and the v2 state drawn on its own. */
+function sceneDiff(room, out) {
+  const byPiece = (spec) => {
+    const groups = {};
+    for (const node of spec) (groups[node.piece ?? '(room)'] ??= []).push(node);
+    return groups;
+  };
+  const v1 = byPiece(sceneSpec(room, STYLES.muji)), v2 = byPiece(sceneSpec(room, STYLES.muji, { geometry: drawV2(room, out, catalog) }));
+  return [...new Set([...Object.keys(v1), ...Object.keys(v2)])].filter((k) => JSON.stringify(v1[k]) !== JSON.stringify(v2[k])).sort();
+}
+const sizeLosses = (losses) => [...new Set(losses.filter((l) => l.kind.startsWith('size_')).map((l) => l.key))].sort();
+
 describe('convertV1ToV2', () => {
   test('every test room converts to a valid v2 state that draws like v1', () => {
     for (const [id, room] of Object.entries(rooms())) {
@@ -135,12 +154,20 @@ describe('convertV1ToV2', () => {
     }
   });
 
+  test('AC1: the 3D scene drawn from the v2 state equals v1\'s, except exactly the pieces a size loss names', () => {
+    for (const [id, room] of Object.entries(rooms())) {
+      const out = convert(room);
+      assert.deepEqual(sceneDiff(room, out), sizeLosses(out.losses), id);
+    }
+  });
+
   test('AD-085 golden rooms draw like v1 too', { skip: !existsSync(GOLDEN) && 'AD-085 is not on this branch yet' }, async () => {
     const { goldenRooms } = await import(pathToFileURL(GOLDEN));
     for (const [id, room] of Object.entries(goldenRooms())) {
       const out = convert(room);
       assertDrawsLikeV1(id, room, out);
       assert.deepEqual(out.losses.filter((l) => l.kind === 'size_snapped'), [], id);
+      assert.deepEqual(sceneDiff(room, out), sizeLosses(out.losses), `${id} sceneSpec`);
     }
   });
 
@@ -208,7 +235,41 @@ describe('convertV1ToV2', () => {
     assert.equal(rug.origin, 'default');
     assert.deepEqual(rug.sizeMm, { w: mm(was.sx), d: mm(was.sz) });
     assert.ok(rug.sizeMm.w % 100 !== 0 || rug.sizeMm.d % 100 !== 0, 'this room\'s rug is off the step');
-    assert.deepEqual(losses, []);
+    assert.deepEqual(sizeLosses(losses), []);
+  });
+
+  test('AC2: a piece this kind of room has but v1 left out (the room is too small) is reported', () => {
+    const small = { space: '客廳', w: 3, d: 2.6, h: H };
+    assert.equal(roomLayout({ ...small, edits: emptyRoomState() }).layout.chair, null);
+    const { losses } = convertV1ToV2(small, emptyRoomState(), catalog);
+    assert.deepEqual(losses.map((l) => `${l.kind} ${l.key} ${l.reason}`).sort(),
+      ['chair', 'lamp', 'plant', 'sideboard', 'sidetable'].map((k) => `not_drawn ${k} room_size`));
+    // only the room kind's own pieces: a bathroom too small for a shower misses the shower, not a sofa
+    assert.deepEqual(convertV1ToV2({ space: '衛浴', w: 1.5, d: 2, h: H }, emptyRoomState(), catalog).losses,
+      [{ kind: 'not_drawn', key: 'shower', reason: 'room_size' }]);
+    // a removed piece is not reported again
+    assert.ok(!convertV1ToV2(small, { ...emptyRoomState(), removed: ['chair'] }, catalog).losses.some((l) => l.reason === 'room_size' && l.key === 'chair'));
+  });
+
+  test('a catalogue product whose saved size is not the catalogue\'s (height too) is reported, and only it draws differently', () => {
+    const living = plain('客廳', [5.6, 4.7]);
+    const at = piece(living, 'table');
+    const product = (width, depth, height) => ({ ...living, edits: normalizeRoomState({ ...emptyRoomState(), curatedItems: [{
+      slotId: 'table', productId: 'mock-table-03', name: '測試商品', variant: '合成', unitPriceTwd: 23800, dimensionsMm: { width, depth, height },
+      placement: { x: at.x, z: at.z, sx: width / 1000, sz: depth / 1000, height: height / 1000, rotationDegrees: 0 } }] }) });
+    const cases = [
+      [560, 560, 400, []],                                                   // the catalogue's own size
+      [560, 560, 450, [{ w: 560, d: 560, h: 450 }, { w: 560, d: 560, h: 400 }]],   // only the height differs
+      [600, 600, 450, [{ w: 600, d: 600, h: 450 }, { w: 560, d: 560, h: 400 }]],   // AD-085's first synthetic size
+    ];
+    for (const [w, d, h, change] of cases) {
+      const room = product(w, d, h);
+      const out = convert(room);
+      const lost = out.losses.filter((l) => l.kind === 'size_changed');
+      assert.deepEqual(lost.map(({ key, itemId, from, to }) => ({ key, itemId, from, to })),
+        change.length ? [{ key: 'table', itemId: 'mock-table-03', from: change[0], to: change[1] }] : [], `${w}×${d}×${h}`);
+      assert.deepEqual(sceneDiff(room, out), change.length ? ['table'] : [], `${w}×${d}×${h} sceneSpec`);
+    }
   });
 
   test('losses: nothing disappears silently', () => {
