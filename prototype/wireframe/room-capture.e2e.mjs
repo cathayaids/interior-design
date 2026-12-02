@@ -13,10 +13,10 @@ for (const engine of [chromium, webkit]) {
     const context = await browser.newContext({viewport:{width:390,height:844}, hasTouch:true, isMobile:true, reducedMotion:'reduce'});
     await context.addInitScript(() => {
       window.cameraRequests = 0;
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {value:async () => {
+      Object.defineProperty(navigator, 'mediaDevices', {value:{getUserMedia:async () => {
         window.cameraRequests++;
         throw new DOMException('Test permission was denied', 'NotAllowedError');
-      }});
+      }}});
     });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
@@ -39,7 +39,7 @@ for (const engine of [chromium, webkit]) {
     await onGather();
     page.on('request', request => { if (request.method() !== 'GET') requests.push(request.url()); });
     const projectId = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project');
-    await button(/^手機巡拍/).click();
+    await button(/^拍一圈/).click();
     await onCapture();
     const captureURL = page.url();
     assert.equal(new URL(captureURL).searchParams.get('project'), projectId);
@@ -53,7 +53,7 @@ for (const engine of [chromium, webkit]) {
     await count(1);
     await button('離開').click();
     await onGather();
-    await button(/手機巡拍.*繼續拍攝/).click();
+    await button(/拍一圈.*繼續拍攝/).click();
     await onCapture();
     await count(1);
     await files.setInputFiles(photos[0]);
@@ -64,7 +64,7 @@ for (const engine of [chromium, webkit]) {
     await button('拍好了').click();
     await onGather();
     assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project'), projectId);
-    await button(/手機巡拍.*查看已保存的 3 張照片/).click();
+    await button(/拍一圈.*查看已保存的 3 張照片/).click();
     await onCapture();
     const saved = page.getByRole('region', {name:'已保存的巡拍照片'}).getByRole('img');
     await saved.nth(2).waitFor();
