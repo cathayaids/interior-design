@@ -172,16 +172,33 @@ export async function loadLegacyCatalog(repo) {
     dchair: 'none', upper: 'mounted', pendant: 'ceiling' };
   const TALL = new Set(['tallCab', 'cnCabinet', 'wornShelf', 'steelShelf', 'dispShelf', 'lightShelf']);
   const variant0 = (name, size, sizeSource, asset = null) => ({ index: 0, name, size, sizeSource, asset, price: null });
+  // PO decision 2026-12-02 (AD-062-judgment-proposals.md part 1): the slot-derived rooms and walls are approved as they
+  // are, with these adjustments; small decorations price at tier 1. Prices stay illustrative.
+  const ROOM_EDITS = {
+    console: { only: ['客廳', '餐廳'] }, cnConsole: { only: ['客廳', '餐廳'] },   // entrance pieces; there is no 玄關 room
+    cnCabinet: { drop: ['廚房'] }, bust: { drop: ['廚房'] },                    // display pieces stay out of the kitchen
+    bigPlant: { drop: ['衛浴'] }, planterBox: { drop: ['衛浴'] },               // too big or damp-sensitive for a bathroom
+    cnStool: { add: ['餐廳'] }, paintChair: { add: ['餐廳'] }, woodChair: { add: ['餐廳'] },   // can serve as dining chairs
+  };
+  const roomsFor = (f) => {
+    const base = ROOMS_BY_SLOT[f.slot] ?? SPACES, e = ROOM_EDITS[f.k];
+    if (!e) return base;
+    const set = new Set(e.only ?? base);
+    for (const s of e.drop ?? []) set.delete(s);
+    for (const s of e.add ?? []) set.add(s);
+    return SPACES.filter((s) => set.has(s));
+  };
+  const tierFor = (f) => (TALL.has(f.k) ? 3 : f.slot === 'accent' || f.k === 'succulent' ? 1 : 2);
   for (const f of Object.values(cat.FURN)) {
     const a = assets[`asset:${f.k}`];
     if (!a) { note('cannot', `lib:${f.k}`, '沒有 3D 模型'); continue; }
     items[`lib:${f.k}`] = { id: `lib:${f.k}`, kind: 'furniture', name: f.n, category: SLOT_CATEGORY[f.slot] ?? 'decor',
-      rooms: ROOMS_BY_SLOT[f.slot] ?? SPACES, roomsSource: 'derived',
-      wall: TALL.has(f.k) ? 'require' : cat.MODELS[f.k]?.at === 'table' ? 'on-surface' : WALL_BY_SLOT[f.slot] ?? 'none', wallSource: 'derived',
+      rooms: roomsFor(f), roomsSource: 'stated',
+      wall: TALL.has(f.k) ? 'require' : cat.MODELS[f.k]?.at === 'table' ? 'on-surface' : WALL_BY_SLOT[f.slot] ?? 'none', wallSource: 'stated',
       styles: f.s.map(styleId), tags: f.tags ?? [], asset: a.id, sizeMode: 'fixed', resize: null,
-      price: { currency: 'TWD', illustrative: true, kind: 'tier', tier: TALL.has(f.k) ? 3 : 2 },
+      price: { currency: 'TWD', illustrative: true, kind: 'tier', tier: tierFor(f) },
       variants: [variant0(f.n, a.bbox, 'measured', null)], finishes: [], data: { slot: f.slot, source: 'catalog.js FURN' } };
-    note('derived', `lib:${f.k}`, '可放的房間、靠牆方式由分類推算；價格只有等級（示意）');
+    note('decided', `lib:${f.k}`, 'PO 2026-12-02 核准房間、靠牆、價格等級（AD-062-judgment-proposals.md 第一部分）；價格是示意');
   }
   for (const [k, it] of Object.entries(measured).filter(([k]) => !items[`lib:${k}`])) {
     const usedBy = Object.values(finishes).filter((f) => f.model === `asset:${k}`).map((f) => f.id);
@@ -241,12 +258,13 @@ export async function loadLegacyCatalog(repo) {
       note('decided', `piece:${key}`, `size_mode room（${ROOM_RULE[key]}）：尺寸由 layout 依房間算，擺放時凍結`);
     }
     items[`piece:${key}`] = { id: `piece:${key}`, kind: 'layout-piece', name: p.label, category: key,
-      rooms: spacesWith(key), roomsSource: 'derived', wall: PIECE_WALL[key] ?? 'none', wallSource: 'derived',
+      rooms: key === 'island' ? ['廚房'] : spacesWith(key), roomsSource: key === 'island' ? 'stated' : 'derived', wall: PIECE_WALL[key] ?? 'none', wallSource: 'derived',
       styles: [], tags: [], asset: sizeMode === 'range' ? `asset:piece-${key}` : null, sizeMode, resize,
       price: p.cut ? { currency: 'TWD', illustrative: true, kind: 'removal-credit', range: wan(p.cut), estimateItem: p.cost } : { currency: 'TWD', illustrative: true, kind: 'included' },
       variants, finishes: pieceMaterials.get(key) ?? [],
       data: { movable: Boolean(p.movable), removable: Boolean(p.removable), fixed: Boolean(p.fixed), source: EXTRA_PIECES[key] ? 'layout.js (AD-061 review)' : 'edit-furniture-catalog.js PIECES' } };
     if (!items[`piece:${key}`].rooms.length) note('missing', `piece:${key}`, '在 5 × 4.2 公尺的預設配置裡沒有出現，可放的房間要人工寫');
+    if (key === 'island') note('decided', 'piece:island', '可放的房間：只放廚房（PO 2026-12-02）');
   }
   note('derived', 'piece:*', '系統家具的靠牆方式由 AD-045 試算的對照表推算；可放的房間取自 layout.js 的 5 × 4.2 m 預設配置');
 
