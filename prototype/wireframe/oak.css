@@ -3967,6 +3967,43 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
   .focused-result[data-view="orbit"]:has(>.focus-assessment[open]) .focus-walk-help {bottom:calc(var(--scene-bottom) + 2 * var(--scene-control) + 24px)}
 }
 
+/* D2/D4/D5: the 3D stays full width. One corner button opens a scrollable report over the scene. */
+.focused-result[data-combined-report] .focus-report-button {
+  display:inline-flex;gap:8px;min-height:var(--scene-control);border-radius:calc(var(--scene-control) / 2);
+  background:var(--scene-glass);box-shadow:var(--scene-shadow);white-space:nowrap;
+}
+.focused-result .result-report-sheet {
+  --report-edge:20px;--report-gutter:20px;
+  position:fixed;inset:auto auto max(var(--report-edge),env(safe-area-inset-bottom)) max(var(--report-edge),env(safe-area-inset-left));
+  width:min(680px,calc(100% - 2 * var(--report-edge)));max-width:none;
+  max-height:calc(100dvh - 2 * var(--report-edge) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  margin:0;padding:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block-start:80px;
+}
+.result-report-sheet[open] {grid-auto-rows:max-content;align-content:start}
+.result-report-header {
+  position:sticky;z-index:1;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px var(--report-gutter);background:var(--card);border-bottom:1px solid var(--linen);
+}
+.result-report-header>h2 {font-size:20px}
+.result-report-header>.button {flex:none}
+.result-report-header>.text-link {display:inline-flex;align-items:center;min-height:44px;margin-inline-start:auto}
+.result-report-sheet>section {display:grid;gap:10px;min-width:0;margin-inline:var(--report-gutter)}
+.result-report-sheet>section:last-child {margin-block-end:var(--report-gutter)}
+.result-report-sheet>section>h3 {margin:0;font-size:16px;font-weight:600}
+.result-report-sheet .assessment-body {padding:0}
+.result-report-sheet :is(th,td) {overflow-wrap:anywhere}
+@media(max-width:767px) {
+  .focused-result .result-report-sheet {--report-edge:12px;--report-gutter:12px;width:calc(100% - 2 * var(--report-edge))}
+  .result-report-header {gap:8px}
+}
+@media(max-width:720px) {
+  /* With no separate assessment chip, the photo and save share the third header row again. */
+  .focused-result[data-combined-report]>.photo-summary {top:calc(var(--scene-top) + 2 * var(--scene-control) + 12px)}
+  .focused-result[data-combined-report][data-view="plan"]:has(>.photo-summary) .focus-scene-stage[data-mode="plan"] {
+    margin-block-start:calc(2 * var(--scene-control) + 8px);
+  }
+}
+
 /* #95 照片核對: the photo beside its data where there is room (desktop dialog), the photo first where there is not.
    The same rows in the style card, the 修改空間 panel and the 3D page's 「你的照片」. */
 .photo-check {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;align-items:start;width:100%}
@@ -3988,3 +4025,145 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .original-photo {max-width:min(92vw,880px);width:100%;max-height:90dvh;overflow:auto}
 .original-photo .photo-check-photo img {max-height:min(56dvh,520px)}
 .original-photo .photo-check-group li {background:#FFFFFF}
+
+/* #98 新作流程: #heard (B2/B3), #gather (B4/F4), #composing (B6), in the same split layout as the other focused pages. */
+.flow-visual {position:relative;overflow:hidden;border-radius:24px;background:var(--paper)}
+.flow-visual>img {display:block;width:100%;height:100%;object-fit:cover}
+.flow-visual-wait>img {filter:blur(18px) saturate(.9);transform:scale(1.08)}
+.flow-wait-card {position:absolute;inset:50% auto auto 50%;translate:-50% -50%;display:grid;gap:6px;justify-items:center;padding:20px 28px;border-radius:16px;background:#FFFFFF;box-shadow:0 6px 24px rgba(31,29,26,.14);text-align:center}
+.flow-visual-pill,.flow-visual-note {position:absolute;padding:8px 14px;border-radius:24px;background:rgba(255,255,255,.92);font-size:13px;font-weight:600}
+.flow-visual-pill {top:16px;left:16px}
+.flow-visual-note {bottom:16px;left:16px;font-weight:400}
+.flow-said {justify-self:end;max-width:min(100%,420px);margin:0;padding:12px 16px;border-radius:16px;background:var(--ink);color:#FFFFFF;line-height:1.6}
+.flow-heard,.flow-looks {display:grid;gap:10px}
+.flow-heard h2,.flow-looks h2 {display:flex;align-items:baseline;gap:8px;margin:0;font-size:16px;font-weight:600}
+.flow-heard h2 small {font-size:13px;font-weight:400;color:rgba(31,29,26,.62)}
+.flow-summary {margin:0;line-height:1.6}
+.flow-chips {display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none}
+.flow-chips li {display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 6px 0 14px;border-radius:24px;background:var(--paper)}
+.flow-chips li small {color:rgba(31,29,26,.62)}
+.flow-chips button {display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:24px;background:#FFFFFF;color:var(--ink);font-size:16px;cursor:pointer}
+.flow-needs li {background:var(--linen)}
+.flow-add-room {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.flow-add-room select {min-height:44px;border-radius:12px;padding:0 10px}
+.flow-questions {display:grid;gap:4px;padding:10px 12px;border-radius:12px;background:var(--paper)}
+.flow-questions ul {margin:0;padding-left:18px}
+.flow-look-row {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.flow-look {display:grid;gap:6px;padding:4px;border:2px solid transparent;border-radius:16px;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.flow-look img {width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
+.flow-look[aria-pressed="true"] {border-color:var(--ink)}
+.flow-look span {font-weight:600;padding:0 4px 4px}
+.flow-steps {display:grid;gap:10px;margin:0;padding:0;list-style:none}
+.flow-steps li {display:flex;align-items:center;gap:10px}
+.flow-steps li>span {width:18px;height:18px;border-radius:24px;border:2px solid var(--line)}
+.flow-steps li[data-state="done"]>span {background:var(--ink);border-color:var(--ink)}
+.flow-steps li[data-state="busy"]>span {border-color:var(--ink);border-right-color:transparent;animation:flow-spin 1s linear infinite}
+@keyframes flow-spin {to {rotate:360deg}}
+@media (prefers-reduced-motion:reduce) {.flow-steps li[data-state="busy"]>span {animation:none}}
+.flow-failure {display:grid;gap:8px;padding:14px;border-radius:16px;border:1px solid var(--red);background:#FFFFFF}
+.flow-failure p {margin:0}
+.flow-failure-actions {display:flex;flex-wrap:wrap;gap:8px}
+.flow-edit-idea {display:grid;gap:6px;font-size:14px}
+.flow-edit-idea textarea {min-height:88px;padding:10px;border-radius:12px;border:1px solid var(--line);font:inherit}
+.flow-rooms {display:grid;align-content:start;gap:12px;padding:16px;background:var(--paper)}
+.flow-rooms ul {display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:0;padding:0;list-style:none}
+.flow-rooms li button {display:grid;gap:2px;width:100%;min-height:84px;padding:12px;border:2px solid transparent;border-radius:16px;background:#FFFFFF;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.flow-rooms li button[aria-pressed="true"] {border-color:var(--ink)}
+.flow-rooms li small {color:rgba(31,29,26,.62)}
+.flow-room-title {margin:0;font-size:18px;font-weight:600}
+.flow-sources {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.flow-sizes {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.flow-size {display:grid;gap:4px;font-size:13px}
+.flow-size input,.flow-size select {min-height:44px;width:100%;padding:0 10px;border-radius:12px;border:1px solid var(--line);font:inherit}
+.flow-size small {color:rgba(31,29,26,.62)}
+.flow-pending {margin:0;color:var(--red);font-size:13px}
+.flow-gather-note {color:var(--red)}
+.flow-notes {margin:0;padding-left:18px;line-height:1.6}
+@media (max-width:720px) {
+  .flow-sizes {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .flow-look-row {gap:6px}
+  .flow-rooms ul {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.whole-home-3d {position:relative;display:grid;place-items:center;width:100%;height:100%;min-height:320px;border-radius:16px;background:var(--paper)}
+.whole-view-toggle {justify-self:start}
+/* #98 B2 / B3 / B5 (revised boards). */
+.flow-heard-panel {display:grid;align-content:start;gap:12px;padding:24px;border-radius:24px;background:var(--paper);overflow:auto}
+.flow-heard-panel h2 {margin:0;font-size:18px;font-weight:600}
+.flow-heard-facts {display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.flow-heard-facts li {padding:6px 12px;border-radius:24px;background:#FFFFFF;font-size:13px}
+.flow-q {margin:8px 0 0;font-size:15px;font-weight:600}
+.flow-choice {display:flex;flex-wrap:wrap;gap:8px}
+.flow-choice button {min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:24px;background:#FFFFFF;color:var(--ink);font:inherit;cursor:pointer}
+.flow-choice button[aria-pressed="true"] {background:var(--ink);border-color:var(--ink);color:#FFFFFF}
+.flow-area {display:flex;align-items:center;gap:8px;max-width:200px}
+.flow-mix {display:grid;gap:8px}
+.flow-mix label {display:grid;grid-template-columns:7em minmax(0,1fr) 3.5em;align-items:center;gap:8px;font-size:14px}
+.flow-mix input[type=range] {accent-color:var(--ink);min-height:44px}
+.flow-taste {display:flex;gap:8px}
+.flow-taste input {flex:1;min-width:0;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;font:inherit}
+.flow-sent {display:grid;gap:6px;padding:12px;border-radius:16px;background:var(--paper)}
+.flow-sent h2 {margin:0;font-size:15px;font-weight:600}
+.flow-conditions {display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:14px}
+.flow-conditions dt {color:rgba(31,29,26,.62)}
+.flow-conditions dd {margin:0}
+.flow-musts {display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.flow-musts li {display:grid;gap:2px;padding:8px 10px;border-radius:12px;background:#FFFFFF}
+.flow-musts li[data-found="false"] {border:1px solid var(--oak)}
+.flow-musts small {color:rgba(31,29,26,.62)}
+.flow-draft-visual {display:grid;place-items:center;padding:56px 24px 24px}
+.flow-draft-visual>svg {width:100%;height:100%;max-height:72dvh}
+.flow-draft-rooms {display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.flow-look-row {grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:720px) {
+  .flow-heard-panel {padding:16px;border-radius:16px}
+  .flow-mix label {grid-template-columns:5.5em minmax(0,1fr) 3em}
+}
+.flow-draft-toggle {position:absolute;top:16px;right:16px;z-index:2}
+.flow-draft-note {position:absolute;bottom:16px;left:16px;right:16px}
+.flow-draft-visual .whole-home-3d {min-height:min(70dvh,560px)}
+/* #98 v120: B3 推薦 tag, B5 room tabs, C four ways in */
+.flow-recommended {display:inline-block;margin-left:6px;padding:1px 8px;border-radius:12px;background:var(--ink);color:#FFFFFF;font-size:11px;font-weight:600;vertical-align:middle}
+.flow-room-tabs {display:flex;flex-wrap:wrap;gap:8px}
+#screen button.space-source {font-family:inherit}
+.flow-q-note {color:rgba(31,29,26,.62);font-size:13px}
+.flow-plan-scope {display:grid;gap:10px;padding:12px;border-radius:16px;background:var(--paper)}
+.flow-plan-scope h2 {margin:0;font-size:16px;font-weight:600}
+.flow-plan-scope .button {justify-self:start}
+.flow-draft-plan {display:grid;place-items:center;width:100%;height:100%}
+.flow-draft-plan svg {width:100%;height:100%;max-height:72dvh}
+.flow-draft-plan [data-plan-room] {cursor:pointer}
+/* #98: the new-project pages switch to the two-column layout from 768 px (767 stays one column). */
+@media (min-width:768px) and (max-width:1023px) {
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess) {height:100svh;min-height:510px;grid-template-columns:minmax(0,1fr) minmax(340px,420px);grid-template-rows:56px minmax(0,1fr);column-gap:12px;row-gap:0;padding:12px}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess)>.focus-flow-header {grid-area:1 / 2;background:#FFFFFF;border-radius:24px 24px 0 0}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess)>.focus-flow-visual {grid-area:1 / 1 / 3 / 2;height:auto;margin:0}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess)>.focus-flow-panel {grid-area:2 / 2;border-radius:0 0 24px 24px}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess) .focus-flow-content {overflow:auto}
+}
+/* #98 B5 on a phone: a taller stage, and the 3D fills it instead of overflowing it. */
+.flow-draft-visual .whole-home-3d {height:100%}
+@media (max-width:767px) {
+  .flow-first-draft>.focus-flow-visual {height:clamp(320px,56svh,520px)}
+  .flow-draft-visual {padding:56px 8px 8px}
+  .flow-draft-visual .whole-home-3d {min-height:0}
+}
+#screen .flow-rooms li button[aria-pressed="true"] {background:#FFFFFF;color:var(--ink);border-color:var(--ink)}
+/* #98 C2 什麼都沒有：推薦尺寸 */
+.flow-guesses {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.flow-guess {display:grid;gap:4px;min-height:84px;padding:12px;border:2px solid transparent;border-radius:16px;background:var(--paper);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.flow-guess[aria-pressed="true"] {border-color:var(--ink);background:#FFFFFF}
+.flow-guess:disabled {cursor:not-allowed;opacity:.55}
+.flow-guess strong {font-weight:600}
+.flow-guess span {font-size:13px}
+.flow-guess small {font-size:12px;color:rgba(31,29,26,.62)}
+.flow-size-guess .flow-rooms h2 {margin:0;font-size:18px;font-weight:600}
+.flow-guess-preview {display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.flow-guess-preview li {display:grid;gap:2px;padding:12px;border-radius:16px;background:#FFFFFF}
+.flow-guess-preview small {color:rgba(31,29,26,.62)}
+@media (max-width:420px) {.flow-guesses {grid-template-columns:minmax(0,1fr)}}
+.flow-size-guess .flow-rooms .flow-guess-preview {grid-template-columns:minmax(0,1fr)}
+/* C2 cards are choices, not buttons: left-aligned, light, with a dark edge when chosen (over the shared button rules). */
+#screen .flow-guesses .flow-guess {display:grid;justify-content:start;justify-items:start;align-content:start;text-align:left;background:var(--paper);color:var(--ink);border:2px solid transparent;border-radius:16px;min-height:84px;padding:12px}
+#screen .flow-guesses .flow-guess[aria-pressed="true"] {background:#FFFFFF;color:var(--ink);border-color:var(--ink)}
+#screen .flow-guesses .flow-guess:disabled {background:var(--disabled-fill);color:var(--disabled-ink)}
+#screen .flow-guesses .flow-guess small.flow-recommended {color:#FFFFFF}

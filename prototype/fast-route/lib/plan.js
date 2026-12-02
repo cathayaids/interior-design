@@ -145,6 +145,32 @@ export function planResponseFromAnalysis(raw, onGeometryRejected) {
   return homeModel ? {rooms, homeModel} : {rooms};
 }
 
+/** Recover the long and short sides of a rectangular room in a calibrated saved plan. */
+export function savedPlanRoomSize(home, roomId) {
+  const scale = home?.scale;
+  const point = value => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
+  if (home?.source?.kind !== 'plan' || home.units !== 'm' || !['dimension', 'scale-bar'].includes(scale?.method)
+      || !Number.isFinite(scale.metres) || scale.metres <= 0 || !point(scale.a) || !point(scale.b)
+      || scale.a.every((value, i) => value === scale.b[i]) || !roomId || !Array.isArray(home.rooms)) return;
+  const polygon = home.rooms.find(room => room?.id === roomId)?.polygon;
+  if (!Array.isArray(polygon) || polygon.length !== 4 || !polygon.every(point)) return;
+  const sides = polygon.map(([x, z], i) => {
+    const [nextX, nextZ] = polygon[(i + 1) % 4];
+    return [nextX - x, nextZ - z];
+  });
+  const lengths = sides.map(([x, z]) => Math.hypot(x, z));
+  // Leave a small tolerance for the traced corners, but never substitute an enclosing or furniture rectangle.
+  const tolerance = 0.02;
+  if (!lengths.every(length => length > 0) || !sides.every(([x, z], i) => {
+    const next = (i + 1) % 4;
+    return Math.abs(x * sides[next][0] + z * sides[next][1]) < lengths[i] * lengths[next] * tolerance;
+  })) return;
+  const spans = lengths.slice(0, 2).map((length, i) => (length + lengths[i + 2]) / 2);
+  if (spans.some((span, i) => Math.abs(lengths[i] - lengths[i + 2]) > span * tolerance)) return;
+  const w = Number(fmt(Math.max(...spans))), d = Number(fmt(Math.min(...spans)));
+  if (d > 0 && w <= MAX) return {w, d};
+}
+
 /** 圖片送出前縮到這個邊長（像素）：夠模型看清標註，檔案也小。 */
 export const MAX_EDGE = 2000;
 /** 送出的檔案上限（base64 之前的位元組）。Vercel 的請求上限是 4.5MB，base64 會多三分之一。 */

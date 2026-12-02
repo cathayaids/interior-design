@@ -8,8 +8,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 /** Where the site build puts the style studio (dist/style-studio/prototype/), relative to this file in dist/fast-route/lib/. */
 export const STUDIO_BASE = new URL('../../style-studio/prototype/', import.meta.url).href;
-/** Baked library data (sizes + thumbnail atlas), shipped with the live view. */
-export const LIBRARY_DATA = new URL('../assets/library/', import.meta.url).href;
+export { LIBRARY_DATA, loadLibraryData, thumbnailStyle } from './library-thumbnails.js';
 
 /**
  * Scale that brings a model to real-world size, given its measured size after `cfg.rotY` and `cfg.scale`:
@@ -112,29 +111,5 @@ export function createModelLibrary({ models = globalThis.HB_CATALOG?.MODELS ?? {
     /** Ids already downloaded (for tests and the perf check). */
     loaded: () => [...templates.keys()],
     dispose() { disposed = true; release(); templates.clear(); },
-  };
-}
-
-/* ---------------- baked library data ---------------- */
-let dataJob = null;
-/**
- * library.json from the bake: { cell, cols, atlas:'library-thumbs.webp', items: { id: {sx, sy, sz, slot, cell} } }.
- * Fetched once; resolves to null when the bake is not shipped.
- */
-export function loadLibraryData(base = LIBRARY_DATA, fetchImpl = globalThis.fetch) {
-  dataJob ??= fetchImpl(`${base}library.json`).then((r) => (r.ok ? r.json() : null)).then((data) => data && { ...data, atlasUrl: `${base}${data.atlas}` }).catch(() => null);
-  return dataJob;
-}
-/** CSS background for one baked thumbnail, drawn at `px` pixels. */
-export function thumbnailStyle(data, id, px = 96) {
-  const item = data?.items?.[id];
-  if (!item) return null;
-  const rows = Math.ceil(Object.keys(data.items).length / data.cols);
-  const col = item.cell % data.cols, row = Math.floor(item.cell / data.cols);
-  return {
-    backgroundImage: `url("${data.atlasUrl}")`,
-    backgroundSize: `${data.cols * px}px ${rows * px}px`,
-    backgroundPosition: `-${col * px}px -${row * px}px`,
-    width: `${px}px`, height: `${px}px`,
   };
 }

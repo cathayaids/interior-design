@@ -133,13 +133,28 @@ function extras() {
   };
   // 床：床頭板、枕頭、被子反摺線
   const bedSVG = () => {
+    if (bed.bunk) {
+      const top = unturned(bed), head = top.x - top.sx / 2, front = top.z + top.sz / 2;
+      const ladder = Array.from({length:4}, (_, i) => {
+        const x = head + top.sx - 0.52 + i * 0.13;
+        return `M${px(x)} ${pz(front - 0.12)}V${pz(front)}`;
+      }).join('');
+      const turn = bed.turn ? ` transform="rotate(${svgTurn(bed)} ${px(bed.x)} ${pz(bed.z)})"` : '';
+      return `<g data-bed-layout="bunk"${turn}>${r(top,3)}
+        ${r({x:top.x,z:top.z-0.045,sx:top.sx-0.14,sz:top.sz-0.20},3)}
+        ${r({x:head+0.31,z:top.z-0.045,sx:0.34,sz:0.48},5)}
+        <path d="M${px(head+0.58)} ${pz(front-0.125)}V${pz(front-top.sz+0.065)}${ladder}"/></g>`;
+    }
     const bx = bed.x - bed.sx / 2, n = bed.sz >= 1.3 ? 2 : 1, pw = bed.sz / n - 0.16;
     const pillows = Array.from({ length: n }, (_, i) => r({ x: bx + 0.4, z: bed.z - bed.sz / 2 + (bed.sz / n) * (i + 0.5), sx: 0.4, sz: pw }, 5)).join('');
     return `${r(bed, 3)}${r({ x: bx + 0.04, z: bed.z, sx: 0.08, sz: bed.sz }, 0)}${pillows}<path d="M${px(bx + 0.78)} ${pz(bed.z - bed.sz / 2)}v${bed.sz * S}M${px(bx + 0.95)} ${pz(bed.z - bed.sz / 2)}v${bed.sz * S}"/>${[nightA, nightB].filter(Boolean).map((t) => r(t, 2)).join('')}`;
   };
   // 餐廳、書房、廚房、衛浴的家具與設備
   const FIX = { dtable: 6, dchair: 6, desk: 2, counter: 0, upper: 0, fridge: 2, vanity: 2, toilet: 10, shower: 0 };
-  const fixSVG = (LAYOUT.fixtures ?? []).map((f) => (f.t === 'upper' ? `<g class="dash">${r(f, 0)}</g>`
+  const fixSVG = (LAYOUT.fixtures ?? []).map((f) => (f.diningSeat ? `<g data-dining-seat="${esc(f.key)}">${r(f,6)}</g>`
+    : f.t === 'petPerch' ? `<g data-fixture="petPerch">${r(f,5)}<circle cx="${px(f.x)}" cy="${pz(f.z)}" r="${0.17*S}"/></g>`
+    : f.t === 'storageWall' ? `<g data-fixture="storageWall">${r(f,0)}<path d="M${px(f.x-f.sx/2)} ${pz(f.z)}H${px(f.x+f.sx/2)}"/></g>`
+    : f.t === 'upper' ? `<g class="dash">${r(f, 0)}</g>`
     : r(f, FIX[f.t]) + (f.t === 'counter' ? `<circle cx="${px(f.x)}" cy="${pz(f.z - f.sz / 2 + 0.55)}" r="${0.18 * S}"/><rect x="${px(f.x - 0.22)}" y="${pz(f.z + f.sz / 2 - 0.8)}" width="${0.44 * S}" height="${0.5 * S}"/>`
       : f.t === 'vanity' ? `<circle cx="${px(f.x)}" cy="${pz(f.z)}" r="${0.17 * S}"/>` : f.t === 'shower' ? `<path d="M${px(f.x - f.sx / 2)} ${pz(f.z - f.sz / 2)}L${px(f.x + f.sx / 2)} ${pz(f.z + f.sz / 2)}"/>` : ''))).join('');
   return `<g class="thin">${RUG && rug ? `<g class="dash">${r(rug, 0)}</g>` : ''}${fixSVG}
@@ -186,12 +201,14 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
   }).join('') : '';
   const anchorName = {desk:'書桌',dtable:'餐桌',vanity:'洗手台',counter:'流理台'}[LAYOUT.anchor?.t];
   const labels = !labelFurniture ? '' : [
-    ['沙發', LAYOUT.sofa], ['茶几', LAYOUT.table], ['單椅', LAYOUT.chair], ['床', LAYOUT.bed],
+    ['沙發', LAYOUT.sofa], ['茶几', LAYOUT.table], ['單椅', LAYOUT.chair], [LAYOUT.bed?.bunk ? '上下舖' : '床', LAYOUT.bed],
     ['收納櫃', LAYOUT.noCabinet ? null : {
       x:(CABINET.x0 + CABINET.x1) / 2, z:-ROOM.d / 2 + CABINET.depth / 2,
     }],
     [anchorName, anchorName ? LAYOUT.anchor : null],
     ['書桌', size.proposalDesk ? LAYOUT.fixtures?.find(item => item.t === 'desk') : null],
+    ['寵物跳台', LAYOUT.fixtures?.find(item => item.t === 'petPerch')],
+    ['高身收納櫃', LAYOUT.fixtures?.find(item => item.t === 'storageWall')],
   ].filter(([,item]) => item).map(([label,item]) =>
     text(px(item.x), pz(item.z) + 4, label, 'class="plan-furniture-label" text-anchor="middle"')).join('');
   const viewBox = shape ? measuredBounds(shape, 24) : [OX - w / 2 - 51, OZ - d / 2 - 49, w + 158, d + 69].join(' ');
@@ -277,13 +294,17 @@ const tag = (n, x, z) => `<g transform="translate(${px(x)} ${pz(z)})">${tagSym(n
 function planSheet(meta, dm, openKitchen = OPEN_KITCHEN) {
   const { sofa, table, chair, sideboard, bed, anchor } = LAYOUT, back = pz(-ROOM.d / 2), fx = LAYOUT.fixtures ?? [], k = meta.kind;
   const TALL = { 臥室: '衣櫃（高櫃）', 餐廳: '餐櫃（高櫃）', 書房: '書櫃（高櫃）' }, LOW = { 臥室: '窗下斗櫃', 餐廳: '窗下備餐櫃' };
-  const MAIN = { dtable: '餐桌', desk: '書桌', counter: '流理台（水槽、爐具）', vanity: '洗手台浴櫃' }, OTHER = { fridge: '冰箱', toilet: '馬桶', shower: '淋浴間', upper: '吊櫃（虛線）', island: '中島（示意）' };
+  const MAIN = { dtable: '餐桌', desk: '書桌', counter: '流理台（水槽、爐具）', vanity: '洗手台浴櫃' }, OTHER = { fridge: '冰箱', toilet: '馬桶', shower: '淋浴間', upper: '吊櫃（虛線）', island: '中島（示意）', petPerch:'寵物跳台', storageWall:'高身收納櫃' };
+  const seats = fx.filter(f => k === '餐廳' ? f.t === 'dchair' : f.diningSeat);
+  const deskChair = fx.find(f => f.t === 'dchair' && !f.diningSeat);
   // 編號標在家具裡面，名稱放圖例：不會壓到旁邊的家具或尺寸線
   const named = [...(LAYOUT.noCabinet ? [] : [[TALL[k] ?? '收納高櫃', (CABINET.x0 + CABINET.x1) / 2, -ROOM.d / 2 + CABINET.depth / 2]]),
     ...(sideboard ? [[LOW[k] ?? '窗下低櫃', sideboard.x, sideboard.z]] : []),
-    ...(bed ? [[bed.sz >= 1.3 ? '雙人床 150×200' : '單人床 105×200', bed.x + 0.35, bed.z]] : sofa ? [[sofa.sz < 1.9 ? '雙人沙發' : '三人沙發', sofa.x + 0.12, sofa.z - sofa.sz / 2 + 0.3]] : anchor ? [[MAIN[anchor.t], anchor.x, anchor.z]] : []),
+    ...(bed ? [[bed.bunk ? '上下舖' : bed.sz >= 1.3 ? '雙人床 150×200' : '單人床 105×200', bed.x + 0.35, bed.z]] : sofa ? [[sofa.sz < 1.9 ? '雙人沙發' : '三人沙發', sofa.x + 0.12, sofa.z - sofa.sz / 2 + 0.3]] : anchor ? [[MAIN[anchor.t], anchor.x, anchor.z]] : []),
+    ...(sofa && anchor?.t === 'dtable' ? [[MAIN.dtable, anchor.x, anchor.z]] : []),
     ...Object.keys(OTHER).filter((t) => fx.some((f) => f.t === t)).map((t) => { const f = fx.find((x) => x.t === t); return [OTHER[t], f.x, f.t === 'upper' ? f.z + f.sz / 2 - 0.2 : f.z]; }),
-    ...(fx.some((f) => f.t === 'dchair') ? [[k === '餐廳' ? `餐椅 ×${fx.filter((f) => f.t === 'dchair').length}` : '工作椅', fx.find((f) => f.t === 'dchair').x, fx.find((f) => f.t === 'dchair').z]] : []),
+    ...(seats.length ? [[`餐椅 ×${seats.length}`, seats[0].x, seats[0].z]] : []),
+    ...(deskChair && k !== '餐廳' ? [['工作椅', deskChair.x, deskChair.z]] : []),
     ...(table?.curated ? [['茶几', table.x, table.z]] : []),
     ...(chair ? [[k === '書房' ? '閱讀椅' : '單椅', chair.x, chair.z]] : []),
     ...(LAYOUT.own ?? []).map(p => [`屋主自備 ${Math.round(p.sx * 100)}×${Math.round(p.sz * 100)}（不計入報價）`, p.x, p.z]),
