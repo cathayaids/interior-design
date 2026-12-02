@@ -15,6 +15,7 @@ import { adminKeys, createCatalogAdminHandler } from '../../api/catalog-admin.js
 import { FIXTURE, fixtureHeader, seedCatalog } from '../../scripts/catalog-fixture.mjs';
 import { admin, openCatalogWriter } from '../../server/catalog-admin.js';
 import { LEGACY_FILES, legacyCatalogJs, libraryJson, writeLegacyFiles } from '../../server/catalog-legacy.js';
+import { renderAssetRecords } from '../../server/catalog-asset-records.js';
 import { catalogDocument } from '../../server/catalog-document.js';
 import { catalogueFootprint } from '../../prototype/fast-route/lib/catalog-frame.js';
 import { ADDABLE, RESIZE, piecesFor, variantSize } from '../../prototype/fast-route/lib/edit-furniture-catalog.js';
@@ -228,7 +229,7 @@ describe('after a publish', () => {
     mkdirSync(join(root, 'dist/style-studio/prototype'), { recursive: true });
     writeFileSync(join(root, 'dist/style-studio/prototype/index.html'), '');
     const written = writeLegacyFiles(db, { root });
-    assert.deepEqual(written, [LEGACY_FILES.catalogJs, LEGACY_FILES.libraryJson, 'dist/style-studio/prototype/catalog.js']);
+    assert.deepEqual(written, [LEGACY_FILES.catalogJs, LEGACY_FILES.records, LEGACY_FILES.studioRecords, LEGACY_FILES.libraryJson, 'dist/style-studio/prototype/asset-records.generated.js', 'dist/style-studio/prototype/catalog.js']);
     assert.equal(readFileSync(join(root, LEGACY_FILES.catalogJs), 'utf8'), generated.js);
     assert.equal(readFileSync(join(root, LEGACY_FILES.libraryJson), 'utf8'), generated.lib);
     assert.ok(!existsSync(join(root, 'dist/fast-route/assets/library/library.json')));
@@ -294,4 +295,18 @@ describe('new looks published one after another', () => {
     assert.equal(afterTwo.names.indexOf('000'), 81);
     assert.deepEqual(afterTwo.jp, [...start.jp, 'zzz', '000']);
   });
+});
+
+test('render records follow catalogue transforms, product asset links and the baked cells', () => {
+  const atlas = JSON.parse(generated.lib);
+  const { models, trials } = renderAssetRecords(db, atlas);
+  assert.deepEqual(Object.keys(models).sort(), Object.keys(before_.cat.MODELS).sort());
+  for (const [key, old] of Object.entries(before_.cat.MODELS)) {
+    const record = models[key];
+    for (const field of ['file', 'tint', 'at', 'maxW', 'maxH']) assert.equal(record[field], old[field], key + '.' + field);
+    assert.equal(record.scale, old.scale ?? 1);
+    assert.equal(record.rotY, old.rotY ?? 0);
+  }
+  assert.equal(Object.keys(trials).length, 24);
+  assert.equal(trials['mock-chair-01'].file, 'mock-chair-01.glb');
 });
