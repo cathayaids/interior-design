@@ -1,8 +1,9 @@
 // 讀平面圖：把模型讀出來的結果整理成房間清單。純函式，瀏覽器和伺服器共用。
+import { homeModelFromPlan, PLAN_GEOMETRY_PROMPT, PLAN_GEOMETRY_SCHEMA } from './plan-geometry.js';
 
 /** 模型要照這個格式回答。 */
 export const PLAN_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['is_floor_plan', 'rooms'],
+  type: 'object', additionalProperties: false, required: ['is_floor_plan', 'rooms', 'geometry'],
   properties: {
     is_floor_plan: { type: 'boolean', description: '這張圖是不是住宅平面圖' },
     rooms: {
@@ -17,12 +18,13 @@ export const PLAN_SCHEMA = {
         },
       },
     },
+    geometry: PLAN_GEOMETRY_SCHEMA,
   },
 };
 
 export const PLAN_PROMPT = `這是一張住宅平面圖。請讀出每一個室內空間，給屋主確認。
 
-要列的：客廳、餐廳、廚房、每一間臥室、書房、每一間衛浴，以及其他有門或有名字的室內房間（和室、儲藏室、更衣室…）。
+rooms 清單要列的：客廳、餐廳、廚房、每一間臥室、書房、每一間衛浴，以及其他有門或有名字的室內房間（和室、儲藏室、更衣室…）。
 不要列的：陽台、露台、玄關走道、樓梯間、電梯、管道間、公共區域。
 客餐廳沒有隔間時，仍然分成「客廳」「餐廳」兩筆，各給自己那一塊的大小。
 
@@ -33,7 +35,9 @@ export const PLAN_PROMPT = `這是一張住宅平面圖。請讀出每一個室�
 - 沒直接標，但能用其他標註、比例尺或總坪數換算（1 坪＝3.3058 平方公尺）：換算後填 scaled。
 - 完全沒有依據：照這種房間的常見大小估，填 guessed。不要為了看起來確定而填 labeled。
 
-不規則的房間，給面積相近的長方形。這張圖如果不是住宅平面圖，is_floor_plan 填 false、rooms 給空陣列。`;
+上面的房間清單裡，不規則的房間給面積相近的長方形。這張圖如果不是住宅平面圖，is_floor_plan 填 false、rooms 給空陣列。
+
+${PLAN_GEOMETRY_PROMPT}`;
 
 const photoFields = ['room', 'windowType', 'floorMaterial', 'wallMaterial'];
 const roomTypes = ['客廳','餐廳','廚房','臥室','衛浴','書房','儲藏室'];
@@ -102,12 +106,13 @@ const fmt = (n) => String(Math.round(n * 10) / 10);
 
 /**
  * @param {unknown} raw 模型回的 JSON（已 parse）
+ * @param {Map<number, object>} [sourceRooms] 需要對照幾何時，記下房間清單原本的順序（從 1 起算）
  * @returns {{id:string,name:string,len:string,wid:string,on:boolean,edits:number[],unsure?:boolean,identityAmbiguous?:boolean}[]|null} 讀不出房間時回 null
  */
-export function roomsFromPlan(raw) {
+export function roomsFromPlan(raw, sourceRooms) {
   if (!raw || typeof raw !== 'object' || raw.is_floor_plan !== true || !Array.isArray(raw.rooms)) return null;
   const seen = new Map(), out = [];
-  for (const r of raw.rooms.slice(0, 30)) {
+  for (const [index, r] of raw.rooms.slice(0, 30).entries()) {
     if (!r || typeof r.name !== 'string') continue;
     let name = r.name.replace(/[<>&"'\s]+/g, ' ').trim().slice(0, 8);
     if (!name) continue;
@@ -123,10 +128,47 @@ export function roomsFromPlan(raw) {
       out[entry.first].identityAmbiguous = true;
       name = `${name.slice(0, 6)} ${entry.count}`;
     }
-    out.push({ id: 'r' + (out.length + 1), name, len: fmt(len), wid: fmt(wid), on: true, edits: [],
-      ...(unsure ? { unsure: true } : {}), ...(identityAmbiguous ? {identityAmbiguous:true} : {}) });
+    const room = { id: 'r' + (out.length + 1), name, len: fmt(len), wid: fmt(wid), on: true, edits: [],
+      ...(unsure ? { unsure: true } : {}), ...(identityAmbiguous ? {identityAmbiguous:true} : {}) };
+    out.push(room);
+    sourceRooms?.set(index + 1, room);
   }
   return out.length ? out : null;
+}
+
+// The room list is still usable when the source does not support a coherent measured outline.
+export function planResponseFromAnalysis(raw, onGeometryRejected) {
+  const sourceRooms = new Map();
+  const rooms = roomsFromPlan(raw, sourceRooms);
+  if (!rooms) return null;
+  const homeModel = homeModelFromPlan(raw.geometry, sourceRooms, onGeometryRejected);
+  return homeModel ? {rooms, homeModel} : {rooms};
+}
+
+/** Recover the long and short sides of a rectangular room in a calibrated saved plan. */
+export function savedPlanRoomSize(home, roomId) {
+  const scale = home?.scale;
+  const point = value => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
+  if (home?.source?.kind !== 'plan' || home.units !== 'm' || !['dimension', 'scale-bar'].includes(scale?.method)
+      || !Number.isFinite(scale.metres) || scale.metres <= 0 || !point(scale.a) || !point(scale.b)
+      || scale.a.every((value, i) => value === scale.b[i]) || !roomId || !Array.isArray(home.rooms)) return;
+  const polygon = home.rooms.find(room => room?.id === roomId)?.polygon;
+  if (!Array.isArray(polygon) || polygon.length !== 4 || !polygon.every(point)) return;
+  const sides = polygon.map(([x, z], i) => {
+    const [nextX, nextZ] = polygon[(i + 1) % 4];
+    return [nextX - x, nextZ - z];
+  });
+  const lengths = sides.map(([x, z]) => Math.hypot(x, z));
+  // Leave a small tolerance for the traced corners, but never substitute an enclosing or furniture rectangle.
+  const tolerance = 0.02;
+  if (!lengths.every(length => length > 0) || !sides.every(([x, z], i) => {
+    const next = (i + 1) % 4;
+    return Math.abs(x * sides[next][0] + z * sides[next][1]) < lengths[i] * lengths[next] * tolerance;
+  })) return;
+  const spans = lengths.slice(0, 2).map((length, i) => (length + lengths[i + 2]) / 2);
+  if (spans.some((span, i) => Math.abs(lengths[i] - lengths[i + 2]) > span * tolerance)) return;
+  const w = Number(fmt(Math.max(...spans))), d = Number(fmt(Math.min(...spans)));
+  if (d > 0 && w <= MAX) return {w, d};
 }
 
 /** 圖片送出前縮到這個邊長（像素）：夠模型看清標註，檔案也小。 */

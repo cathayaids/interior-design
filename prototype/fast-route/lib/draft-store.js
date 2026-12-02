@@ -62,13 +62,183 @@ const design = (record) => { const { history, future, ...rest } = record.draft ?
 const sameDesign = (a, b) => design(a) === design(b);
 const withoutHistory = (draft) => ({ ...draft, history: [], future: [] });
 
-function photoIds(draft) {
-  const ids = new Set();
-  // A room's own photos and its photo-render images (#102) are kept on this device with the design.
-  for (const space of draft?.spaces ?? []) for (const photo of [...(space.photos ?? []), ...(space.photoRenders ?? [])]) {
-    if (photo.mediaId) ids.add(photo.mediaId);
+/** The file cap includes base64 expansion and project JSON. Incomplete downloads keep a usable draft. */
+export const MAX_DRAFT_BACKUP_BYTES = 48 * 1024 * 1024;
+const MAX_BACKUP_MEDIA_BYTES = 32 * 1024 * 1024;
+const MAX_BACKUP_MEDIA_ITEMS = 128;
+const BACKUP_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf']);
+const validMediaId = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(id);
+
+function mediaRefs(draft) {
+  const refs = new Map();
+  const add = (item, kind) => {
+    const id = item?.mediaId;
+    if (typeof id !== 'string' || !id || refs.has(id)) return;
+    const name = typeof item.name === 'string' && item.name.trim().slice(0, 120);
+    refs.set(id, {id, name:name || (kind === 'plan' ? '整戶原圖' : '空間照片'), kind});
+  };
+  add(draft?.wholePlan, 'plan');
+  for (const space of Array.isArray(draft?.spaces) ? draft.spaces : []) {
+    for (const photo of Array.isArray(space?.photos) ? space.photos : []) add(photo, 'photo');
+  }
+  return refs;
+}
+
+function mediaIds(draft) {
+  const ids = new Set(mediaRefs(draft).keys());
+  // Older drafts put results inline. Keep their bytes locally without treating results as original photos for backup.
+  for (const space of Array.isArray(draft?.spaces) ? draft.spaces : []) {
+    for (const render of Array.isArray(space?.photoRenders) ? space.photoRenders : []) {
+      if (typeof render?.mediaId === 'string' && render.mediaId) ids.add(render.mediaId);
+    }
   }
   return ids;
+}
+const allowedMime = (mime, kind) => BACKUP_MEDIA_TYPES.has(mime) && (kind !== 'photo' || mime.startsWith('image/'));
+const hasMediaBytes = record => Boolean(record?.blob?.size || record?.bytes?.byteLength);
+
+function unpackMedia(record) {
+  if (!(record?.bytes instanceof ArrayBuffer)) return record;
+  const {bytes, ...media} = record;
+  return {...media, blob:new Blob([bytes], {type:media.mime})};
+}
+
+async function projectForMedia(tx, {projectId, gen, rev}) {
+  const project = await tx.get('projects', projectId);
+  // For a tab that has not learnt the generation, require its exact committed (nonzero) revision. Recreated
+  // projects start above the revision of the previous generation. Never fall back from a known mismatching gen.
+  return project && (gen != null ? project.gen === gen : rev > 0 && project.rev === rev) ? project : null;
+}
+
+async function backupRecords(draft, read) {
+  const refs = mediaRefs(draft), records = new Map();
+  let total = 0;
+  for (const ref of refs.values()) {
+    if (!validMediaId(ref.id) || records.size >= MAX_BACKUP_MEDIA_ITEMS) continue;
+    const record = await read(ref.id);
+    const size = record?.bytes?.byteLength ?? record?.blob?.size;
+    const mime = record?.mime || record?.blob?.type;
+    if (!size || !allowedMime(mime, ref.kind) || total + size > MAX_BACKUP_MEDIA_BYTES) continue;
+    records.set(ref.id, {record, mime});
+    total += size;
+  }
+  return {draft, refs, records};
+}
+
+async function encodeBackupMedia(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+function decodeBackupMedia(draft, entries, at) {
+  if (entries === undefined) return [];
+  if (!Array.isArray(entries) || entries.length > MAX_BACKUP_MEDIA_ITEMS) return null;
+  const refs = mediaRefs(draft), seen = new Set(), records = [];
+  let total = 0;
+  for (const entry of entries) {
+    const {id, mime, data} = entry ?? {};
+    const ref = refs.get(id);
+    if (!ref || !validMediaId(id) || seen.has(id) || !allowedMime(mime, ref.kind) || typeof data !== 'string'
+      || data.length < 4 || data.length % 4 !== 0 || data.length > Math.ceil(MAX_BACKUP_MEDIA_BYTES / 3) * 4) return null;
+    const size = data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+    total += size;
+    if (total > MAX_BACKUP_MEDIA_BYTES || !/^[a-zA-Z0-9+/]+={0,2}$/.test(data)) return null;
+    const text = atob(data);
+    const bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    records.push({id, blob:new Blob([bytes], {type:mime}), mime, size, at});
+    seen.add(id);
+  }
+  return records;
+}
+
+export function remapMediaRefs(draft, aliases) {
+  if (!draft || !aliases.size) return draft;
+  const remap = id => aliases.get(id) ?? id;
+  const wholePlan = draft.wholePlan?.mediaId && aliases.has(draft.wholePlan.mediaId)
+    ? {...draft.wholePlan, mediaId:remap(draft.wholePlan.mediaId)} : draft.wholePlan;
+  const spaces = Array.isArray(draft.spaces) ? draft.spaces.map(space => {
+    if (!Array.isArray(space?.photos) || !space.photos.some(photo => aliases.has(photo?.mediaId))) return space;
+    return {
+      ...space,
+      photos:space.photos.map(photo => aliases.has(photo?.mediaId) ? {...photo, mediaId:remap(photo.mediaId)} : photo),
+      ...(aliases.has(space.activePhotoId) ? {activePhotoId:remap(space.activePhotoId)} : {}),
+      ...(space.photoApplied ? {photoApplied:Object.fromEntries(Object.entries(space.photoApplied).map(([field, id]) => [field, remap(id)]))} : {}),
+    };
+  }) : draft.spaces;
+  const changedSpaces = Array.isArray(spaces) && spaces.some((space, index) => space !== draft.spaces[index]);
+  if (wholePlan === draft.wholePlan && !changedSpaces) return draft;
+  return {
+    ...draft,
+    ...(draft.wholePlan ? {wholePlan} : {}),
+    ...(Array.isArray(draft.spaces) ? {spaces} : {}),
+  };
+}
+
+/**
+ * A file may reuse an ID mentioned by other projects. Even a missing attachment reserves its ID until this project
+ * is isolated. Usable shared originals stay in place; only a new placement or a missing original can be reassigned.
+ */
+function draftMediaWriter(tx, draft, projectId, key) {
+  const refs = mediaRefs(draft), aliases = new Map(), assigned = new Set(refs.keys());
+  let otherRefs;
+  async function write(id, record) {
+    const existing = projectId !== null;
+    const stored = await tx.get('media', id);
+    if (existing && hasMediaBytes(stored)) return 'present';
+    if (existing && !record) return 'missing';
+    if (!otherRefs) {
+      otherRefs = new Set();
+      for (const project of await tx.all('projects')) {
+        if (project.id !== projectId) for (const ref of mediaIds(project.draft)) otherRefs.add(ref);
+        for (const attachment of retainedPhotoRenders(project)) otherRefs.add(attachment.mediaId);
+      }
+    }
+    let target = id;
+    if ((!existing && stored) || otherRefs.has(id)) {
+      const prefix = 'backup-' + textHash(key + '|' + id);
+      for (let index = 1; ; index++) {
+        target = prefix + '-' + index;
+        if (!assigned.has(target) && !otherRefs.has(target) && !await tx.get('media', target)) break;
+      }
+      assigned.add(target);
+      aliases.set(id, target);
+    }
+    if (!record) return 'missing';
+    await tx.put('media', record.id === target ? record : {...record, id:target});
+    return 'restored';
+  }
+  return {refs, aliases, write};
+}
+
+async function saveMediaAliases(tx, project, aliases) {
+  if (!aliases.size) return;
+  const previous = new Map(project.mediaAliases);
+  // Keep past references usable by an old picker and queued snapshots. Import receipts refer to those same IDs,
+  // so the original receipt continues to resolve to this project and its newest media.
+  const mediaAliases = new Map([...previous].map(([from, current]) => [from, aliases.get(current) ?? current]));
+  for (const [from, current] of aliases) mediaAliases.set(from, current);
+  await tx.put('projects', {...project, rev:(Number(project.rev) || 0) + 1,
+    draft:remapMediaRefs(project.draft, aliases), mediaAliases:[...mediaAliases]});
+}
+
+/** Writes only attachments referenced by this imported draft, within the same transaction as its project. */
+async function restoreBackupMedia(tx, target, records, {key, aliases = new Map(), existing = false} = {}) {
+  const current = new Map(target.mediaAliases);
+  const writer = draftMediaWriter(tx, target.draft, existing ? target.id : null, key);
+  const incoming = new Map(records.map(record => {
+    const initiallyStored = aliases.get(record.id) ?? record.id;
+    return [current.get(initiallyStored) ?? initiallyStored, record];
+  }));
+  const missingMedia = [];
+  for (const ref of writer.refs.values()) {
+    const result = await writer.write(ref.id, incoming.get(ref.id));
+    if (result === 'missing') missingMedia.push({...ref, id:writer.aliases.get(ref.id) ?? ref.id});
+  }
+  if (existing) await saveMediaAliases(tx, target, writer.aliases);
+  return {draft:remapMediaRefs(target.draft, writer.aliases), aliases:writer.aliases, missingMedia};
 }
 
 function retainedPhotoRenders(project, draft = project.draft) {
@@ -91,11 +261,12 @@ async function withPhotoFallback(media, write) {
 
 /**
  * Commit one operation. Runs inside one read-write transaction (tx.get / tx.put only).
- * @returns {{projectId:string, rev:number, conflict?:boolean, repeated?:boolean}|{deferred:true}}
+ * @returns {{projectId:string, rev:number, gen?:string|null, conflict?:boolean, repeated?:boolean, mediaAliases?:[string,string][]}|{deferred:true}}
  */
 export async function commitOp(tx, op, { requireParent = false } = {}) {
   const done = await tx.get('ops', op.opId);
-  if (done) return { projectId: done.projectId, rev: done.rev, ...(done.conflict ? { conflict: true } : {}), repeated: true };
+  if (done) return { projectId: done.projectId, rev: done.rev, ...(done.conflict ? { conflict: true } : {}),
+    gen:done.gen ?? null, ...(done.mediaAliases ? {mediaAliases:done.mediaAliases} : {}), repeated: true };
   let target = op.projectId, base = op.baseRev ?? 0;
   if (op.parent) {
     const parent = await tx.get('ops', op.parent);
@@ -104,13 +275,14 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
     else if (requireParent) return { deferred: true };
   }
   const main = await tx.get('projects', target);
-  const previousPhotos = photoIds(main?.draft);
-  for (const id of photoIds(op.draft)) {
-    if (!previousPhotos.has(id) && !await tx.get('media', id)) throw new Error('Missing draft photo');
+  const draft = main?.mediaAliases ? remapMediaRefs(op.draft, new Map(main.mediaAliases)) : op.draft;
+  const previousMedia = mediaIds(main?.draft);
+  for (const id of mediaIds(draft)) {
+    if (!previousMedia.has(id) && !await tx.get('media', id)) throw new Error('Missing draft media');
   }
   // A design change is activity. A project is claimed once this device signed in; it then never expires.
   const claimed = Boolean(main?.claimed || await tx.get('meta', SIGNED_IN));
-  const fields = { name: op.name, number: op.number ?? 0, page: op.page ?? 'project', draft: op.draft, at: op.at ?? 0,
+  const fields = { name: op.name, number: op.number ?? 0, page: op.page ?? 'project', draft, at: op.at ?? 0,
     activeAt: Math.max(main?.activeAt ?? 0, op.at ?? 0), ...(claimed ? { claimed: true } : {}) };
   let result;
   if (!main) {
@@ -123,15 +295,18 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
     const renders = main.photoRenders && { photoRenders: retainedPhotoRenders(main, fields.draft) };
     await tx.put('projects', { ...main, ...fields, ...renders, name, rev: base + 1 });
     result = { projectId: target, rev: base + 1 };
-  } else if (sameDesign(main, op)) {
+  } else if (sameDesign(main, {...op, draft})) {
     result = { projectId: target, rev: main.rev };
   } else {
     const copyId = target.split('~')[0] + '~c' + textHash(op.opId);
     await tx.put('projects', { id: copyId, ...fields, name: (op.name ?? '草稿').replace(CONFLICT_SUFFIX, '') + CONFLICT_SUFFIX, rev: 1,
-      gen: op.opId, origin: { kind: 'conflict', of: target } });
+      gen: op.opId, origin: { kind: 'conflict', of: target },
+      ...(main.mediaAliases ? {mediaAliases:main.mediaAliases} : {}) });
     result = { projectId: copyId, rev: 1, conflict: true };
   }
-  await tx.put('ops', { opId: op.opId, ...result, gen: (await tx.get('projects', result.projectId))?.gen ?? null });
+  if (draft !== op.draft) result.mediaAliases = main.mediaAliases;
+  result.gen = (await tx.get('projects', result.projectId))?.gen ?? null;
+  await tx.put('ops', { opId: op.opId, ...result });
   return result;
 }
 
@@ -149,7 +324,7 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
  *  - A file the user imports (explicit): brought back when its project no longer exists; saved next to the current
  *    project when the id now holds another work; sending the same file again adds nothing.
  */
-export async function importSource(tx, source, now = 0) {
+export async function importSource(tx, source, now = 0, media = []) {
   const hash = textHash(design(source));
   const key = source.id + '|' + hash;
   const seen = await tx.get('imports', key);
@@ -164,8 +339,14 @@ export async function importSource(tx, source, now = 0) {
     activeAt, ...(claimed ? { claimed: true } : {}) };
   const gen = 'import:' + key + '@' + now;
   const suffix = SOURCE_SUFFIX[source.kind] ?? SOURCE_SUFFIX.v1;
-  const asCopy = async (id) => tx.put('projects', { id, ...fields, name: fields.name + suffix, rev: await firstRev(tx, id), gen, origin: { kind: source.kind, of: source.id } });
-  const asMain = async () => tx.put('projects', { id: source.id, ...fields, rev: await firstRev(tx, source.id), gen, origin: { kind: source.kind } });
+  const addMedia = (target, options = {}) => source.explicit && source.kind === 'file'
+    ? restoreBackupMedia(tx, target, media, {key, ...options})
+    : {draft:target.draft, aliases:new Map(), missingMedia:[]};
+  const missingFields = list => list.length ? {missingMedia:list} : {};
+  const imported = placed => ({
+    key, projectId:placed.projectId, gen:placed.gen,
+    ...(placed.aliases?.size ? {mediaAliases:[...placed.aliases]} : {}),
+  });
 
   // Where this content goes when it has no project yet: its own id if that is free, else the first copy id that is
   // free. An id that holds the same content is that content (nothing is written); an id that holds any other work is
@@ -178,9 +359,15 @@ export async function importSource(tx, source, now = 0) {
       // The same content is already there. For a file the user imports, "there" must also still be valid: one whose
       // seven days are over (and that nothing has cleaned up yet) is expired here, by the same rule, and written anew.
       if (there && source.explicit && isExpired(there, now)) await removeExpired(tx, there, now);
-      else if (there) return { projectId: id, gen: there.gen };
-      if (id === source.id) await asMain(); else await asCopy(id);
-      return { projectId: id, gen, made: true };
+      else if (there) {
+        const {missingMedia} = await addMedia(there, {existing:true});
+        return {projectId:id, gen:there.gen, missingMedia};
+      }
+      const {draft, aliases, missingMedia} = await addMedia(fields);
+      const copy = id !== source.id;
+      await tx.put('projects', {id, ...fields, draft, name:copy ? fields.name + suffix : fields.name, rev:await firstRev(tx, id), gen,
+        origin:copy ? {kind:source.kind, of:source.id} : {kind:source.kind}});
+      return {projectId:id, gen, made:true, aliases, missingMedia};
     }
   };
 
@@ -197,10 +384,13 @@ export async function importSource(tx, source, now = 0) {
     // The user imports this file again. Still there and still valid: nothing to do. Its seven days are over but
     // nothing has cleaned up yet: it is expired now, by the same rule, and then brought back like any expired work.
     if (sameWork && isExpired(target, now)) { await removeExpired(tx, target, now); target = null; sameWork = false; }
-    if (sameWork) return { projectId: seen.projectId, repeated: true };
+    if (sameWork) {
+      const {missingMedia} = await addMedia(target, {existing:true, aliases:new Map(seen.mediaAliases)});
+      return {projectId:seen.projectId, repeated:true, ...missingFields(missingMedia)};
+    }
     const placed = await place();
-    await tx.put('imports', { key, projectId: placed.projectId, gen: placed.gen });
-    return { projectId: placed.projectId, ...(placed.made ? { restored: true } : { repeated: true }) };
+    await tx.put('imports', imported(placed));
+    return {projectId:placed.projectId, ...(placed.made ? {restored:true} : {repeated:true}), ...missingFields(placed.missingMedia)};
   }
   // First time this content is seen. A dated draft nobody signed in for whose seven days are over stays out.
   if (!source.explicit && isExpired({ activeAt, claimed }, now)) {
@@ -208,8 +398,8 @@ export async function importSource(tx, source, now = 0) {
     return { projectId: null, expired: true };
   }
   const placed = await place();
-  await tx.put('imports', { key, projectId: placed.projectId, gen: placed.gen });
-  return { projectId: placed.projectId };
+  await tx.put('imports', imported(placed));
+  return {projectId:placed.projectId, ...missingFields(placed.missingMedia)};
 }
 /**
  * The address of a snapshot that is not imported yet: '<project>~i<content id>'. It is not the id of any stored
@@ -332,6 +522,25 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     return false;
   }
 
+  function scopedPendingMedia({projectId, gen, rev}) {
+    const records = new Map();
+    if (!projectId) return records;
+    for (const entry of open.values()) {
+      if (!entry.media.length) continue;
+      let lead = entry;
+      const visited = new Set([lead.op.opId]);
+      while (open.has(lead.op.parent) && !visited.has(lead.op.parent)) {
+        lead = open.get(lead.op.parent);
+        visited.add(lead.op.opId);
+      }
+      const owner = lead.committedParent ?? {projectId:lead.op.projectId, gen:lead.op.gen, rev:lead.op.baseRev ?? 0};
+      if (owner.projectId !== projectId || (gen != null ? owner.gen !== gen : owner.gen != null || owner.rev !== rev)) continue;
+      const refs = mediaIds(entry.op.draft);
+      for (const record of entry.media) if (refs.has(record.id)) records.set(record.id, record);
+    }
+    return records;
+  }
+
   async function commitOwn(opId) {
     const entry = open.get(opId);
     if (!entry) return;
@@ -356,6 +565,10 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
       return;
     }
     open.delete(opId);
+    for (const pending of open.values()) if (pending.op.parent === opId) {
+      // A child belongs to the committed destination, including when its parent made a conflict copy.
+      pending.committedParent = {projectId:result.projectId, gen:result.gen, rev:result.rev};
+    }
     clearPending(opId);
     onCommitted(op, result);
     onChange();
@@ -366,10 +579,81 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
       return withPhotoFallback([record], ([photo]) => backend.tx('readwrite', tx => tx.put('media', photo)));
     },
     async readMedia(id) {
-      const record = await backend.tx('readonly', tx => tx.get('media', id));
-      if (!(record?.bytes instanceof ArrayBuffer)) return record;
-      const {bytes, ...photo} = record;
-      return {...photo, blob:new Blob([bytes], {type:photo.mime})};
+      return unpackMedia(await backend.tx('readonly', tx => tx.get('media', id)));
+    },
+    /** Read a source only through a verified project snapshot or a matching upload still queued by this tab. */
+    async readProjectMedia(id, scope = {}) {
+      if (typeof scope.projectId !== 'string' || !scope.projectId || !validMediaId(id)) return undefined;
+      const queued = scopedPendingMedia(scope);
+      try {
+        const record = await backend.tx('readonly', async tx => {
+          const project = await projectForMedia(tx, scope);
+          if (!project) return queued.get(id);
+          const currentId = new Map(project.mediaAliases).get(id) ?? id;
+          const original = queued.get(currentId) ?? queued.get(id);
+          if (original) return original;
+          return mediaRefs(project.draft).has(currentId) ? tx.get('media', currentId) : undefined;
+        });
+        return unpackMedia(record);
+      } catch {
+        return unpackMedia(queued.get(id));
+      }
+    },
+    /** Read all eligible originals and the project's aliases from one consistent snapshot; keep this tab's edits. */
+    async backupMedia(draft, scope = {}) {
+      const scoped = typeof scope.projectId === 'string' && scope.projectId;
+      const queued = scopedPendingMedia(scope);
+      const queuedOnly = () => backupRecords(draft, id => queued.get(id));
+      let snapshot;
+      try {
+        snapshot = scoped && await backend.tx('readonly', async tx => {
+          const project = await projectForMedia(tx, scope);
+          if (!project) return queuedOnly();
+          const aliases = new Map(project.mediaAliases);
+          const currentDraft = remapMediaRefs(draft, aliases);
+          const owned = mediaIds(project.draft);
+          const pending = new Map([...queued].map(([id, record]) => [aliases.get(id) ?? id, record]));
+          return backupRecords(currentDraft, id => pending.get(id) ?? (owned.has(id) ? tx.get('media', id) : undefined));
+        });
+      } catch { /* With no consistent durable snapshot, only use known pending files. */ }
+      snapshot ||= await queuedOnly();
+
+      const media = [], missingMedia = [];
+      for (const ref of snapshot.refs.values()) {
+        const matched = snapshot.records.get(ref.id);
+        if (matched) try {
+          media.push({id:ref.id, mime:matched.mime, data:await encodeBackupMedia(unpackMedia(matched.record).blob)});
+          continue;
+        } catch { /* The remaining originals can still be included. */ }
+        missingMedia.push(ref);
+      }
+      return {draft:snapshot.draft, media, missingMedia};
+    },
+    /** Relink an unavailable original without changing the room, photo analysis or floor plan from its draft. */
+    async repairMedia(projectId, id, file) {
+      if (typeof projectId !== 'string' || !projectId || !validMediaId(id) || !(file instanceof Blob)
+        || !file.size || file.size > MAX_BACKUP_MEDIA_BYTES) return 'invalid';
+      const mime = file.type || (/\.pdf$/i.test(file.name ?? '') ? 'application/pdf' : '');
+      const at = now();
+      const blob = file.type === mime ? file : file.slice(0, file.size, mime);
+      const record = {id, blob, mime, size:file.size, at};
+      try {
+        const result = await withPhotoFallback([record], ([media]) => backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!project || isExpired(project, at)) return 'invalid';
+          const currentId = new Map(project.mediaAliases).get(id) ?? id;
+          const writer = draftMediaWriter(tx, project.draft, project.id, 'repair:' + project.gen);
+          const ref = writer.refs.get(currentId);
+          if (!ref || !allowedMime(mime, ref.kind)) return 'invalid';
+          const result = await writer.write(currentId, media);
+          await saveMediaAliases(tx, project, writer.aliases);
+          return result;
+        }));
+        if (result === 'restored') onChange();
+        return result;
+      } catch {
+        return 'unavailable';
+      }
     },
     discardMedia(id) { return backend.tx('readwrite', tx => tx.delete('media', id)); },
     /**
@@ -494,8 +778,15 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     async importSources(sources) {
       const results = [];
       for (const source of sources) {
-        try { results.push({ source, result: await backend.tx('readwrite', (tx) => importSource(tx, source, now())) }); }
-        catch { results.push({ source, failed: true }); }
+        const at = now();
+        let media;
+        try { media = source.kind === 'file' && source.explicit ? decodeBackupMedia(source.draft, source.media, at) : []; }
+        catch { media = null; }
+        if (!media) { results.push({source, invalidMedia:true}); continue; }
+        try {
+          const result = await withPhotoFallback(media, records => backend.tx('readwrite', tx => importSource(tx, source, at, records)));
+          results.push({source, result});
+        } catch { results.push({source, failed:true}); }
       }
       if (results.some((entry) => entry.result && !entry.result.repeated)) onChange();
       return results;
@@ -514,16 +805,16 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         const gone = await backend.tx('readwrite', async tx => {
           const at = now();
           const expired = await expireProjects(tx, at);
-          const mediaIds = await tx.keys('media');
-          if (!mediaIds.length) return expired;
+          const storedIds = await tx.keys('media');
+          if (!storedIds.length) return expired;
           const referenced = new Set();
           const drafts = [...await tx.all('projects'), ...this.pending(), ...[...open.values()].map(entry => entry.op)];
           for (const project of drafts) {
-            for (const id of photoIds(project.draft)) referenced.add(id);
+            for (const id of mediaIds(project.draft)) referenced.add(id);
             for (const attachment of retainedPhotoRenders(project)) referenced.add(attachment.mediaId);
           }
           // The picker stages its Blob before journalling the design operation.
-          for (const id of mediaIds) {
+          for (const id of storedIds) {
             if (referenced.has(id)) continue;
             const record = await tx.get('media', id);
             if (record && at - record.at >= orphanAfterMs) await tx.delete('media', id);

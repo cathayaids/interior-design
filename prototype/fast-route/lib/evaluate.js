@@ -6,9 +6,8 @@
 //            target:<piece key | surface | 'room'>, pin:{x, z}|null (metres, room centre), message, detail, source,
 //            suggestions: EditCommand[] (previewed and validated like any edit) }
 
-import { roomEntry } from './layout.js';
+import { quarter, roomEntry, toFrame } from './layout.js';
 import { layoutFindings } from './rules.js';
-import { quarter } from './layout.js';
 
 export const MODULES = { budget: '預算', compliance: '法規', fengshui: '風水' };
 export const SEVERITIES = ['要處理', '提醒', '待補資料', '待覆核', '沒問題'];
@@ -52,14 +51,9 @@ export function complianceFindings(geometry, { space, aisle, unitFloor } = {}) {
   });
 }
 
-/**
- * 風水（規則示例）：rules that can be read from the geometry are; the rest say what is missing.
- * Not a professional judgement; every item is labelled 風水規則示例.
- */
-export function fengshuiFindings(geometry, { openKitchen = false, facing = null } = {}) {
+function templateFengshuiFindings(geometry, openKitchen, src) {
   const { layout, room, window } = geometry;
   const out = [];
-  const src = '風水規則示例';
   const B = -room.d / 2, L = -room.w / 2;
   const bed = layout.bed;
   if (bed) {
@@ -91,6 +85,98 @@ export function fengshuiFindings(geometry, { openKitchen = false, facing = null 
   // The entrance is on the right wall and the window on the back wall: they never face each other straight here.
   out.push({ id: 'door-window', module: 'fengshui', severity: window.passage ? '待覆核' : '沒問題', target: 'room', pin: null,
     message: window.passage ? '開放通道與門的相對位置待現場確認' : '門沒有直對窗（不穿堂）', detail: '', source: src, suggestions: [] });
+  return out;
+}
+
+const dot = ([x, z], [u, v]) => x * u + z * v;
+const cross = ([x, z], [u, v]) => x * v - z * u;
+const difference = ([x, z], [u, v]) => [x - u, z - v];
+const along = ([x, z], [u, v], length) => [x + u * length, z + v * length];
+
+function planOpening(opening, wall, roomId) {
+  if (!wall || (wall.left === roomId) === (wall.right === roomId)) return null;
+  const [dx, dz] = difference(wall.b, wall.a);
+  const length = Math.hypot(dx, dz);
+  if (!(length > 0) || !Number.isFinite(opening.offset) || !(opening.width > 0)) return null;
+  const axis = [dx / length, dz / length];
+  const [x, z] = axis;
+  const halfWidth = opening.width / 2;
+  if (opening.offset - halfWidth < -1e-6 || opening.offset + halfWidth > length + 1e-6) return null;
+  return {axis, inward:wall.left === roomId ? [z, -x] : [-z, x],
+    centre:along(wall.a, axis, opening.offset), halfWidth};
+}
+
+// Intersect the source's inward centre ray with the target's opening segment.
+function centreRayHit(source, target) {
+  const between = difference(target.centre, source.centre);
+  const denominator = cross(source.inward, target.axis);
+  const distance = cross(between, target.axis) / denominator;
+  const offset = cross(between, source.inward) / denominator;
+  return distance > 0 && Math.abs(offset) < target.halfWidth ? along(target.centre, target.axis, offset) : null;
+}
+
+function planDoorWindow(shape) {
+  const walls = new Map(shape.walls.map(wall => [wall.id, wall]));
+  const positions = kind => shape.openings.filter(opening => opening.kind === kind)
+    .map(opening => planOpening(opening, walls.get(opening.wall), shape.roomId));
+  const doors = positions('door');
+  const windows = positions('window');
+  const review = detail => ({severity:'待覆核', message:'門窗的相對位置待確認', detail});
+  if (!doors.length || !windows.length || [...doors, ...windows].includes(null)) {
+    return review('圖面未完整標出此空間的門窗位置，請對照原圖或現場確認。');
+  }
+  // The shared HomeModel stores clockwise polygons. In a concave room a partition may block an apparently
+  // aligned pair, so this centreline check stays pending there.
+  const polygon = shape.polygon;
+  if (polygon.some((a, index) => {
+    const b = polygon[(index + 1) % polygon.length], c = polygon[(index + 2) % polygon.length];
+    return cross(difference(b, a), difference(c, b)) < -1e-6;
+  })) return review('這間空間有轉折，請對照圖面確認門窗間是否有牆面遮擋。');
+
+  let oblique = false;
+  for (const door of doors) for (const window of windows) {
+    // Each ray must approach the other wall from inside. Perpendicular walls have no such centre ray.
+    const opposition = -dot(door.inward, window.inward);
+    if (opposition <= 1e-9) continue;
+    const windowHit = centreRayHit(door, window);
+    const doorHit = windowHit ? null : centreRayHit(window, door);
+    if (!windowHit && !doorHit) continue;
+    // An oblique hit more nearly along the other wall than across it needs on-site review.
+    if (opposition < Math.SQRT1_2) {
+      oblique = true;
+      continue;
+    }
+    const [x, z] = toFrame(windowHit ?? window.centre, shape.frame);
+    const [fromX, fromZ] = toFrame(doorHit ?? door.centre, shape.frame);
+    return {severity:'提醒', message:'門窗正對（穿堂）',
+      detail:'依圖面，從其中一側開口中央往內可直通另一側開口。可在現場確認視線與氣流，再決定是否用窗簾或屏風緩衝。',
+      pin:{x, z, from:{x:fromX, z:fromZ}}};
+  }
+  if (oblique) return review('圖面上的牆面斜交，請在現場確認門窗間的視線與氣流。');
+  return {severity:'沒問題', message:'圖面未見門窗正對', detail:'以目前圖面標示的門窗位置判讀，實際情況請在現場覆核。'};
+}
+
+function planFengshuiFindings(layout, shape, source) {
+  const finding = (id, target, fields) => ({id, module:'fengshui', target, source, pin:null, suggestions:[], ...fields});
+  const review = (id, target, message) => finding(id, target, {severity:'待覆核', message,
+    detail:'請對照此空間的實際牆和開口，以及家具擺放位置。'});
+  return [
+    ...(layout.bed ? [
+      review('bed-window', 'bed', '床頭是否靠窗待確認'),
+      review('bed-door', 'bed', '床尾是否正對房門待確認'),
+    ] : []),
+    ...(layout.sofa ? [review('sofa-back', 'sofa', '沙發背後是否靠實牆待確認')] : []),
+    finding('door-window', 'room', planDoorWindow(shape)),
+  ];
+}
+
+/**
+ * 風水（規則示例）：use traced openings when the shared HomeModel supplies them. Other rooms keep their layout rules.
+ */
+export function fengshuiFindings(geometry, { openKitchen = false, facing = null, shape } = {}) {
+  const src = '風水規則示例';
+  const out = shape && !shape.legacy ? planFengshuiFindings(geometry.layout, shape, src)
+    : templateFengshuiFindings(geometry, openKitchen, src);
   out.push(facing
     ? { id: 'facing', module: 'fengshui', severity: '待覆核', target: 'room', pin: null, message: `大門朝${facing}`, detail: '方位吉凶依流派不同，需專業判讀。', source: src, suggestions: [] }
     : { id: 'facing', module: 'fengshui', severity: '待補資料', target: 'room', pin: null, message: '大門方位', detail: '需要大門朝向才能判斷。', source: src, suggestions: [] });
@@ -101,12 +187,12 @@ export function fengshuiFindings(geometry, { openKitchen = false, facing = null 
  * Run the enabled modules. `on` switches modules off (e.g. {fengshui:false} when 風水 is not included).
  * @returns {object[]} findings, most urgent first
  */
-export function evaluate(geometry, { costs, baseline, expensive, space, aisle, unitFloor, openKitchen, facing, on = {} } = {}) {
+export function evaluate(geometry, { costs, baseline, expensive, space, aisle, unitFloor, openKitchen, facing, shape, on = {} } = {}) {
   const enabled = (m) => on[m] !== false;
   const all = [
     ...(enabled('budget') ? budgetFindings({ costs, baseline, expensive }) : []),
     ...(enabled('compliance') ? complianceFindings(geometry, { space, aisle, unitFloor }) : []),
-    ...(enabled('fengshui') ? fengshuiFindings(geometry, { openKitchen, facing }) : []),
+    ...(enabled('fengshui') ? fengshuiFindings(geometry, { openKitchen, facing, shape }) : []),
   ];
   return all.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
 }

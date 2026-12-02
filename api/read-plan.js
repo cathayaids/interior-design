@@ -1,9 +1,9 @@
-// 讀平面圖：瀏覽器把圖片或 PDF 送來，這裡請模型讀出房間與尺寸再回傳。
+// 讀平面圖：瀏覽器把圖片或 PDF 送來，這裡請模型讀出房間與尺寸，有可核對比例時也回傳格局草案。
 // 金鑰只放在伺服器（Vercel 環境變數），不會到瀏覽器。檔案不留存。
 // 有 OPENAI_API_KEY 就用 OpenAI（模型可用 OPENAI_MODEL 換）；否則有 ANTHROPIC_API_KEY 就用 Claude。
 import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
-import { PLAN_SCHEMA, PLAN_PROMPT, SPACE_IMAGE_SCHEMA, SPACE_IMAGE_PROMPT, roomsFromPlan, photoFromAnalysis, MAX_BYTES, MEDIA } from '../prototype/fast-route/lib/plan.js';
+import { PLAN_SCHEMA, PLAN_PROMPT, SPACE_IMAGE_SCHEMA, SPACE_IMAGE_PROMPT, planResponseFromAnalysis, photoFromAnalysis, MAX_BYTES, MEDIA } from '../prototype/fast-route/lib/plan.js';
 
 export const config = { maxDuration: 60 };
 
@@ -63,8 +63,10 @@ export default async function handler(req, res) {
       const photo = readPhoto && photoFromAnalysis(raw.photo);
       return send(res, 200, photo ? {photo} : {error:'notplan'});
     }
-    const rooms = roomsFromPlan(raw);
-    return rooms ? send(res, 200, { rooms }) : send(res, 502, { error: 'failed' });
+    let layoutStatus;
+    const plan = planResponseFromAnalysis(raw, reason => { layoutStatus = reason; });
+    if (!plan) return send(res, 502, { error: 'failed' });
+    return send(res, 200, layoutStatus && plan.rooms.length > 1 ? {...plan, layoutStatus} : plan);
   } catch (error) {
     if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError || error instanceof OpenAI.AuthenticationError || error instanceof OpenAI.PermissionDeniedError) return send(res, 503, { error: 'nokey' });
     if (error instanceof Anthropic.RateLimitError || error instanceof OpenAI.RateLimitError) return send(res, 429, { error: 'busy' });

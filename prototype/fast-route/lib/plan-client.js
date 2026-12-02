@@ -1,4 +1,5 @@
 import { MAX_BYTES, MAX_EDGE, photoFromAnalysis, roomsFromPlan } from './plan.js';
+import { usableHomePlan } from './home-model.js';
 
 const base64 = blob => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -51,7 +52,11 @@ async function readImage(file, signal, allowPhoto) {
         name:room.name, identityAmbiguous:room.identityAmbiguous, length_m:Number(room.len), width_m:Number(room.wid), size_source:room.unsure ? 'scaled' : 'labeled',
       })),
     }) : null;
-    if (rooms) return {rooms};
+    if (rooms) {
+      const homeModel = body.homeModel?.source?.kind === 'plan' && usableHomePlan(body.homeModel) ? body.homeModel : undefined;
+      const layoutStatus = ['no-trace','scale','rooms','walls','openings','topology'].includes(body.layoutStatus) ? body.layoutStatus : undefined;
+      return {rooms, homeModel, layoutStatus};
+    }
     const photo = response.ok && allowPhoto && !pdf && photoFromAnalysis(body.photo);
     return photo ? {photo} : {error:body.error ?? 'failed'};
   } catch {
