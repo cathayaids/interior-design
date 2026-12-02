@@ -6,7 +6,8 @@
 //   normalizeRoomStateV2(raw)                         shape only
 //   normalizeRoomStateV2(raw, { catalog })            and every selection against the catalogue (lib/catalog-resolver.js)
 //
-// Returns a new canonical document: fixed key order, defaults dropped, so normalising twice gives identical JSON.
+// Returns a new canonical document: fixed key order, defaults dropped, colours in lower case and, with a catalogue,
+// legacy short ids rewritten to canonical ones, so normalising twice gives identical JSON.
 // Throws RoomStateError: status 400 with every problem in `issues`, or 413 above 64 KiB.
 //
 // Units (D2): position in metres, rotationY in room-local radians, every size in whole millimetres (`sizeMm`).
@@ -87,7 +88,8 @@ export function normalizeRoomStateV2(raw, { catalog = null } = {}) {
     if (s.finishOptionId !== undefined && !text(s.finishOptionId, 80)) bad(`${path}.finishOptionId`, 'must be a finish id or color/#rrggbb');
     if (s.variantRef !== undefined) bad(`${path}.variantRef`, typeof s.variantRef === 'string' && USER_VARIANT.test(s.variantRef)
       ? 'homeowner variants (user:) are not supported in v2\'s first version (D6)' : 'is reserved for homeowner variants');
-    return { itemId: s.itemId, variantIndex: s.variantIndex, ...(s.finishOptionId !== undefined && { finishOptionId: s.finishOptionId }) };
+    const finish = typeof s.finishOptionId === 'string' && COLOR.test(s.finishOptionId) ? s.finishOptionId.toLowerCase() : s.finishOptionId;
+    return { itemId: s.itemId, variantIndex: s.variantIndex, ...(finish !== undefined && { finishOptionId: finish }) };
   };
   const sizeOf = (z, path, needHeight) => {
     if (!record(z)) return bad(path, 'must be { w, d, h } in whole millimetres');
@@ -100,7 +102,7 @@ export function normalizeRoomStateV2(raw, { catalog = null } = {}) {
   const placementOf = (p, path, { removed = false } = {}) => {
     if (!record(p)) return bad(path, 'must be an object');
     only(p, path, removed
-      ? ['instanceId', 'selection', 'position', 'rotationY', 'sizeMm']
+      ? ['instanceId', 'selection', 'position', 'rotationY', 'sizeMm', 'attachedTo']
       : ['instanceId', 'selection', 'custom', 'position', 'rotationY', 'sizeMm', 'attachedTo', 'quote', 'origin', 'locked', 'hidden']);
     if (typeof p.instanceId !== 'string' || !INSTANCE_ID.test(p.instanceId)) bad(`${path}.instanceId`, 'is required');
     else if (ids.has(p.instanceId)) bad(`${path}.instanceId`, `${p.instanceId} is already used by ${ids.get(p.instanceId)}`);
@@ -129,11 +131,11 @@ export function normalizeRoomStateV2(raw, { catalog = null } = {}) {
     if (typeof p.rotationY !== 'number' || !Number.isFinite(p.rotationY)) bad(`${path}.rotationY`, 'must be radians');
     out.rotationY = Number.isFinite(p.rotationY) ? angle(p.rotationY) : p.rotationY;
     if (p.sizeMm !== undefined && !out.custom) out.sizeMm = sizeOf(p.sizeMm, `${path}.sizeMm`, false);
-    if (removed) return out;
     if (p.attachedTo !== undefined) {
       if (typeof p.attachedTo !== 'string' || !INSTANCE_ID.test(p.attachedTo)) bad(`${path}.attachedTo`, 'must be an instanceId');
       else out.attachedTo = p.attachedTo;
     }
+    if (removed) return out;
     if (p.quote !== undefined) {
       const q = p.quote;
       if (!record(q)) bad(`${path}.quote`, 'must be an object');
@@ -164,14 +166,19 @@ export function normalizeRoomStateV2(raw, { catalog = null } = {}) {
     .map((p, i) => placementOf(p, `.removedDefaults[${i}]`, { removed: true }));
 
   // D4 a: a companion follows one main piece in the room; the main piece follows nobody (no chains, no cycles).
+  // A removed default keeps whom it followed (D5 a), so putting it back can follow again; its main piece may be placed
+  // or removed itself. A placed companion must follow a placed piece.
   const byId = new Map();
-  for (const p of placements) if (p && !byId.has(p.instanceId)) byId.set(p.instanceId, p);   // the first use owns the id
-  placements.forEach((p, i) => {
+  for (const p of [...placements, ...removedDefaults]) if (p && !byId.has(p.instanceId)) byId.set(p.instanceId, p);   // the first use owns the id
+  const placed = new Set(placements);
+  const follows = (list, name, mustBePlaced) => list.forEach((p, i) => {
     if (!p?.attachedTo) return;
     const main = byId.get(p.attachedTo);
-    if (!main || main === p) bad(`.placements[${i}].attachedTo`, 'must name another placement in this room');
-    else if (main.attachedTo) bad(`.placements[${i}].attachedTo`, `${main.instanceId} follows another piece itself`);
+    if (!main || main === p || (mustBePlaced && !placed.has(main))) bad(`.${name}[${i}].attachedTo`, `must name another ${mustBePlaced ? 'placement' : 'piece'} in this room`);
+    else if (main.attachedTo) bad(`.${name}[${i}].attachedTo`, `${main.instanceId} follows another piece itself`);
   });
+  follows(placements, 'placements', true);
+  follows(removedDefaults, 'removedDefaults', false);
 
   const surfaceFinishes = {};
   if (raw.surfaceFinishes !== undefined) {
@@ -217,8 +224,12 @@ function checkAgainstCatalog(catalog, placements, removedDefaults, surfaceFinish
     const { itemId, variantIndex, finishOptionId } = p.selection;
     const found = catalog.item({ itemId, variantIndex });
     if (!found) return bad(`${path}.selection`, `${itemId} #${variantIndex} is not in catalogue ${catalog.revision}`);
-    if (finishOptionId !== undefined && catalog.item({ itemId, variantIndex, finishOptionId }).unresolved.includes('finish')) {
-      bad(`${path}.selection.finishOptionId`, `${finishOptionId} is not a finish of ${found.itemId}`);
+    // A saved room is compared selection by selection (D9 a): always the canonical ids, never a legacy short one.
+    p.selection.itemId = found.itemId;
+    if (finishOptionId !== undefined) {
+      const withFinish = catalog.item({ itemId, variantIndex, finishOptionId });
+      if (withFinish.unresolved.includes('finish')) bad(`${path}.selection.finishOptionId`, `${finishOptionId} is not a finish of ${found.itemId}`);
+      else p.selection.finishOptionId = withFinish.finish.id;
     }
     if (p.sizeMm === undefined) return;
     if (found.sizeMode !== 'range' && found.sizeMode !== 'room') {
@@ -238,7 +249,9 @@ function checkAgainstCatalog(catalog, placements, removedDefaults, surfaceFinish
   placements.forEach((p, i) => check(p, `.placements[${i}]`));
   removedDefaults.forEach((p, i) => check(p, `.removedDefaults[${i}]`));
   for (const [surface, id] of Object.entries(surfaceFinishes)) {
-    if (!catalog.finish(`materials.${surface.split(':')[0]}`, id)) bad(`.surfaceFinishes.${surface}`, `${id} is not in catalogue ${catalog.revision}`);
+    const finish = catalog.finish(`materials.${surface.split(':')[0]}`, id);
+    if (!finish) bad(`.surfaceFinishes.${surface}`, `${id} is not in catalogue ${catalog.revision}`);
+    else surfaceFinishes[surface] = finish.id;
   }
 }
 
