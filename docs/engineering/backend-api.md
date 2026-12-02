@@ -159,6 +159,22 @@ The server reads the room from the database. It never trusts a brief sent by the
 
 `aiSentence` is `null` once its retention has passed.
 
+### `api/photo-render.js` — room photo restyling
+
+This route manages private illustrative images independently of room design data. It uses the saved browser project's owner key and a stable room ID. It stores generated images and their quota records in PostgreSQL. The original photo is processed in memory.
+
+| Action | Request |
+| --- | --- |
+| `availability` | GET returns the feature state. |
+| `register` | POST registers a room and verifies subsequent uses of the same original and prepared upload digests. |
+| `status` | GET returns remaining uses, a ticket for the next action when available, and existing request summaries. |
+| `generate` | POST accepts a ticket, a registered photo upload, and an existing room style. Repeating a ticket with the same input returns its known outcome. |
+| `result` | GET with the result ID returns the saved image to the owner. |
+
+Apply migration `0003_photo_renders.sql` to the environment's shared database before enabling `PHOTO_RENDER_ENABLED`. Set both daily limits and verify the configured image model, Vercel Fluid Compute, and the photo and backup retention policy before accepting live photos. Keep Preview separate from Production. The site uses its existing server-side `OPENAI_API_KEY`. Set `PHOTO_RENDER_PAUSED=1` to pause new work while retaining access to previously registered requests and results.
+
+For an uncertain request, use its app request ID sent as `X-Client-Request-Id` and the upstream request ID when available to investigate the original operation. Keep the slot reserved until the provider can confirm the outcome. Record the reviewer and provider evidence before any manual disposition. When the approved retention policy requires removing an image, preserve the request and its counted state and record the purge time. Close expired projects while keeping their import identity so an old device cannot recreate the same quota.
+
 ## Before this reaches production (SRE review, 2026-11-25)
 
 1. **Region.** Commit `vercel.json` `"regions": ["sin1"]` together with the first endpoint that uses the database, not on its own. It moves every function (`edit-room`, `design-proposal`, `read-plan`), previews included. Before that commit, check the Upstash Redis region: the quota check times out after 800 ms and fails closed, so a cross-Pacific round trip leaves less margin. The owner must confirm before it reaches `main`.

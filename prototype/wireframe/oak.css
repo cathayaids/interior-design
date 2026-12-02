@@ -3930,3 +3930,36 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
   .focused-result[data-view="orbit"]:has(>.focus-assessment[open]) .focus-zoom {bottom:calc(var(--scene-bottom) + var(--scene-control) + 12px)}
   .focused-result[data-view="orbit"]:has(>.focus-assessment[open]) .focus-walk-help {bottom:calc(var(--scene-bottom) + 2 * var(--scene-control) + 24px)}
 }
+/* #102 WP3-B 照片換風格示意圖 */
+.focus-result-actions>.photo-render-entry {display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:24px;white-space:nowrap}
+@media(min-width:721px) {.focus-result-actions>.photo-render-entry {display:inline-flex}}
+@media(max-width:720px) {.focus-result-actions>.photo-render-entry {min-width:0;padding:0 10px;font-size:13px;white-space:normal;text-align:left;line-height:1.25}}
+dialog.photo-render {width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:20px;border:0;border-radius:24px;background:#FFFFFF;color:var(--ink);overflow:auto}
+dialog.photo-render::backdrop {background:rgba(31,29,26,.42)}
+dialog.photo-render>* + * {margin-top:12px}
+dialog.photo-render header {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+dialog.photo-render h2 {margin:0;font-size:20px;font-weight:600}
+.photo-render-tag {padding:2px 10px;border-radius:12px;background:var(--linen);font-size:12px;font-weight:600}
+.photo-render-original {margin:12px 0 0}
+.photo-render-original img {display:block;width:100%;max-height:220px;object-fit:cover;border-radius:16px}
+.photo-render-original figcaption {margin-top:4px;font-size:12px;color:rgba(31,29,26,.62)}
+.photo-render-count {margin:12px 0 0;font-weight:600}
+.photo-render-progress {display:flex;align-items:center;gap:10px}
+.photo-render-progress>span {width:18px;height:18px;border-radius:24px;border:2px solid var(--ink);border-right-color:transparent;animation:photo-render-spin 1s linear infinite}
+@media (prefers-reduced-motion:reduce) {.photo-render-progress>span {animation:none}}
+dialog.photo-render .button {width:100%}
+.photo-render-gallery {display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:12px 0 0;padding:0;list-style:none}
+.photo-render-gallery img {display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
+.photo-render-gallery small {font-size:12px;color:rgba(31,29,26,.62)}
+@keyframes photo-render-spin {to {rotate:360deg}}
+.focused-result>.photo-render-chip {display:none}
+@media(max-width:720px) {
+  .focus-result-actions>.photo-render-entry {display:none}
+  .focused-result>.photo-render-chip {position:absolute;z-index:3;top:var(--photo-row-top,calc(var(--scene-top) + 3 * var(--scene-control) + 18px));right:var(--scene-edge);
+    display:inline-flex;align-items:center;gap:6px;height:var(--scene-control);min-height:0;padding:0 14px 0 12px;border-radius:calc(var(--scene-control) / 2);
+    background:var(--scene-glass);backdrop-filter:blur(14px);box-shadow:var(--scene-shadow);color:var(--ink);font-size:13px;font-weight:600;white-space:nowrap}
+  .focused-result>.photo-render-chip svg {width:18px;height:18px}
+  .focused-result>.photo-render-chip:not([data-aligned]) {visibility:hidden}
+  .focused-result:has(>.photo-summary[open])>.photo-render-chip,.focused-result:has(.focus-result-info[open])>.photo-render-chip,
+  .focused-result:has(.focus-assessment[open])>.photo-render-chip {visibility:hidden}
+}

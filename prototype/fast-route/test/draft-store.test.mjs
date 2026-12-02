@@ -822,3 +822,136 @@ test('a store that rejects Blobs keeps photo bytes, MIME type and draft through 
   assert.ok(w.backend.state.media.get('confirmed').bytes instanceof ArrayBuffer);
   assert.deepEqual(reopened.pending(), []);
 });
+
+test('#102 photo-render identity: one per project generation, shared by two tabs, none before the project is stored', async () => {
+  const w = clockWorld();
+  const a = w.tab('render-a'), b = w.tab('render-b');
+  const made = () => ({ secret: 'k'.repeat(43) + Math.random(), importId: 'i-' + Math.random() });
+  assert.equal(await a.store.photoRenderIdentity('render-1', made), null, '還沒存好的草稿沒有身分');
+  a.edit('render-1', livingRoom());
+  await a.store.idle();
+  const [one, two] = await Promise.all([a.store.photoRenderIdentity('render-1', made), b.store.photoRenderIdentity('render-1', made)]);
+  assert.deepEqual([one.secret, one.importId], [two.secret, two.importId], '兩個分頁拿到同一把');
+  const saved = await b.store.updatePhotoRenderIdentity('render-1', one.gen, () => ({ projectId: 'p_' + 'a'.repeat(22) }));
+  assert.equal((await a.store.photoRenderIdentity('render-1', made)).projectId, saved.projectId);
+  assert.equal(await a.store.updatePhotoRenderIdentity('render-1', 'old-gen', () => ({ projectId: 'x' })), null, '舊世代不能改');
+  assert.equal(await a.store.photoRenderIdentity('render-1', made, 'old-gen'), null, '舊世代不能讀新案身分');
+});
+
+test('#102 photo-render images are referenced media: kept by expiry, required by a commit', async () => {
+  const w = world();
+  const a = tab(w, 'render-media', { orphanAfterMs: 0, now: () => 1000 });
+  await a.store.saveMedia({ id: 'render-img', blob: new Blob(['x'], { type: 'image/jpeg' }), mime: 'image/jpeg', size: 1, at: 0 });
+  a.edit('render-2', livingRoom({ spaces: [{ id: 'r1', name: '客廳', photos: [], photoRenders: [{ requestId: 'q', mediaId: 'render-img' }] }] }));
+  await a.store.idle();
+  assert.ok(await a.store.readMedia('render-img'), 'saved');
+  assert.ok(await a.store.read('render-2'), 'committed');
+  await a.store.saveMedia({ id: 'orphan-img', blob: new Blob(['y'], { type: 'image/jpeg' }), mime: 'image/jpeg', size: 1, at: 0 });
+  await a.store.expire();
+  assert.ok(await a.store.readMedia('render-img'), '有引用的效果圖不會被清掉');
+  assert.equal(await a.store.readMedia('orphan-img'), undefined, '沒有引用的才清掉');
+});
+
+const renderSource = {id: 'source-photo', blob: new Blob(['original'], {type:'image/jpeg'}), at:0};
+const finishedRender = (mediaId) => ({requestId: 'done', sourceMediaId: renderSource.id, styleId: '霧灰', createdAt: 20, mediaId});
+const resultMedia = (id) => ({id, blob: new Blob(['rendered'], {type:'image/jpeg'}), at:0});
+const photoDesign = (w = 4) => ({spaces:[{id:'living', w, photos:[{mediaId:renderSource.id}]}]});
+async function seedPhotoDesign() {
+  const w = clockWorld();
+  const a = w.tab('render-A'), b = w.tab('render-B');
+  await a.store.saveMedia(renderSource);
+  a.edit('photo-home', photoDesign());
+  await a.store.idle();
+  const {gen, rev} = await a.store.read('photo-home');
+  return {w, a, b, gen, rev};
+}
+
+for (const order of ['edit first', 'render first']) {
+  test(`#102 photo attachment and a second tab's design edit share one project (${order})`, async () => {
+    const {w, a, b, gen, rev} = await seedPhotoDesign();
+    const edit = async () => { b.edit('photo-home', photoDesign(5.91), rev); await b.store.idle(); };
+    const attach = () => a.store.attachPhotoRender('photo-home', gen, 'living', finishedRender('rendered'), resultMedia('rendered'));
+    if (order === 'edit first') await edit();
+    const attached = await attach();
+    assert.equal((await b.store.read('photo-home')).rev, order === 'edit first' ? rev + 1 : rev);
+    if (order === 'render first') await edit();
+
+    assert.equal(w.backend.state.projects.size, 1);
+    const committed = await b.store.read('photo-home');
+    assert.equal(committed.rev, rev + 1);
+    assert.deepEqual(committed.draft, photoDesign(5.91));
+    assert.deepEqual(committed.photoRenders, [attached]);
+    assert.equal(await (await b.store.readMedia('rendered')).blob.text(), 'rendered');
+    assert.equal(await (await b.store.readMedia(renderSource.id)).blob.text(), 'original');
+  });
+}
+
+test('#102 simultaneous saves of one result keep one media record and can repair its missing bytes', async () => {
+  const {w, a, b, gen} = await seedPhotoDesign();
+  const attach = (tab, id) => tab.store.attachPhotoRender('photo-home', gen, 'living', finishedRender(id), resultMedia(id));
+  w.backend.rejectBlobs = true;
+  const [one, two] = await Promise.all([attach(a, 'result-a'), attach(b, 'result-b')]);
+  assert.deepEqual(two, one);
+  assert.equal(w.backend.state.media.size, 2, 'original and only one generated image');
+  assert.deepEqual((await b.store.read('photo-home')).photoRenders, [one]);
+  await a.store.discardMedia(one.mediaId);
+  assert.deepEqual(await attach(b, 'replacement'), one, 'the old reference is repaired in place');
+  assert.equal(await (await b.store.readMedia(one.mediaId)).blob.text(), 'rendered');
+  assert.equal(await b.store.readMedia('replacement'), undefined);
+  await b.store.expire();
+  assert.ok(await b.store.readMedia(one.mediaId), 'the sidecar retains its media through cleanup');
+});
+
+test('#102 the result transaction rolls back fully and can be retried after a lost acknowledgment', async () => {
+  const {w, a, b, gen, rev} = await seedPhotoDesign();
+  const attach = (tab, id) => tab.store.attachPhotoRender('photo-home', gen, 'living', finishedRender(id), resultMedia(id));
+  w.backend.gate = event => { if (event === 'before-commit') throw new Error('no storage'); };
+  await assert.rejects(attach(a, 'unsaved'), /no storage/);
+  assert.equal((await b.store.read('photo-home')).photoRenders, undefined);
+  assert.equal(await b.store.readMedia('unsaved'), undefined);
+
+  w.backend.gate = event => { if (event === 'after-commit') throw new Error('lost response'); };
+  await assert.rejects(attach(a, 'committed'), /lost response/);
+  w.backend.gate = null;
+  const retried = await attach(b, 'duplicate');
+  assert.equal(retried.mediaId, 'committed');
+  assert.equal((await b.store.read('photo-home')).rev, rev);
+  assert.deepEqual((await b.store.read('photo-home')).photoRenders, [retried]);
+  assert.equal(await b.store.readMedia('duplicate'), undefined);
+});
+
+test('#102 removed rooms and expired generations cannot receive results, and deleted credentials are not recreated', async () => {
+  const {w, a, b, gen, rev} = await seedPhotoDesign();
+  const make = () => ({secret: 'test-only-secret', importId:'test-import'});
+  const identity = await a.store.photoRenderIdentity('photo-home', make, gen);
+  const attach = (observedGen, room, entry = finishedRender('result-img')) =>
+    a.store.attachPhotoRender('photo-home', observedGen, room, entry, resultMedia(entry.mediaId));
+
+  assert.equal(await attach('wrong-gen', 'living'), null);
+  assert.equal(await attach(gen, 'other-room'), null);
+  assert.equal(await attach(gen, 'living', {...finishedRender('result-img'), sourceMediaId:'unrelated-photo'}), null);
+  assert.equal(await attach(gen, 'living', finishedRender(renderSource.id)), null, 'a colliding media id cannot overwrite the original');
+  assert.equal(await (await a.store.readMedia(renderSource.id)).blob.text(), 'original');
+  assert.ok(await attach(gen, 'living'));
+  b.edit('photo-home', {spaces:[]}, rev);
+  await b.store.idle();
+  assert.deepEqual((await a.store.read('photo-home')).photoRenders, []);
+  assert.equal(await attach(gen, 'living'), null);
+  await b.store.expire();
+  assert.equal(await b.store.readMedia('result-img'), undefined);
+
+  w.time += KEEP_MS;
+  assert.equal(await a.store.photoRenderIdentity('photo-home', make, gen), null);
+  assert.equal(await a.store.updatePhotoRenderIdentity('photo-home', gen, () => ({projectId:'not-saved'})), null);
+  assert.deepEqual(await b.store.expire(), ['photo-home']);
+  assert.equal(w.backend.state.meta.has(identity.key), false);
+  assert.equal(await attach(gen, 'living'), null);
+  const next = w.tab('render-next');
+  next.edit('photo-home', photoDesign(7));
+  await next.store.saveMedia(renderSource);
+  await next.store.retry();
+  const reloaded = await next.store.read('photo-home');
+  assert.notEqual(reloaded.gen, gen);
+  assert.equal(await next.store.photoRenderIdentity('photo-home', make, gen), null);
+  assert.equal(await attach(gen, 'living'), null);
+});
