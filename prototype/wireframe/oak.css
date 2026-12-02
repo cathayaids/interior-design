@@ -4281,6 +4281,7 @@ dialog.photo-render .button {width:100%}
   /* F2m: title, the five steps, 看初步報價. */
   body:is([data-page="compare"],[data-page="feng"]) .panel-footer>.button.secondary {display:none}
   body:is([data-page="compare"],[data-page="feng"]) .panel-footer>.button.primary {grid-column:1 / -1;width:100%}
+  body:is([data-page="compare"],[data-page="feng"]) .panel-footer:not(:has(>.primary)) {display:none}
   /* F6m: 「生活測驗・第 N 關 / 5」, the question, the choices, a plain note, 上一關／下一關. */
   body[data-page="quiz"] .quiz-circles {display:none}
   body[data-page="quiz"] .quiz-eyebrow {display:block;font-size:13px;color:rgba(31,29,26,.62)}
@@ -4295,3 +4296,18 @@ dialog.photo-render .button {width:100%}
 }
 /* E7m: picked teams are checked boxes. */
 .team-card .team-check {border-radius:0}
+/* v120 F5 / F6 / E6: the whole home of a project with several rooms (a schematic, said under it). */
+.whole-review-plan .project-plan-preview img {width:100%;height:auto}
+.whole-review-note {display:block;margin-top:6px;font-size:12px;color:rgba(31,29,26,.62);text-align:center}
+.cad-whole {position:relative;margin:0 0 10px;padding:10px 10px 44px;border-radius:16px;background:#FFFFFF}
+.cad-whole>svg {display:block;width:100%;height:clamp(140px,22svh,240px)}
+.cad-whole-stamp {position:absolute;right:16px;bottom:10px;padding:4px 10px;border:1.5px solid var(--red);color:var(--red);background:#FFFFFF;font-size:12px;font-weight:600}
+/* v120 E7m: the finished room is the phone's picture; the team cards come right after the title and note. */
+.handover-hero {display:none}
+@media(max-width:720px) {
+  .handover-summary[aria-expanded="false"]~.handover-hero {display:block;width:100%;height:clamp(180px,26svh,240px);object-fit:cover;border-radius:24px}
+  .handover-summary[aria-expanded="false"]~.handover-grid {display:none}
+  body[data-page="team"] .work-panel .panel-body {display:flex;flex-direction:column}
+  body[data-page="team"] .work-panel .panel-body>.segmented {order:3}
+  body[data-page="team"] .work-panel .panel-body>.step-strip {order:4}
+}

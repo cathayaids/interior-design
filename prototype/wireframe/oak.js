@@ -1511,7 +1511,64 @@ function openHandoverPreview(title, content) {
   dialog.showModal();
 }
 
+/**
+ * v120 F5 / F6 / E6: a home with several rooms is shown whole. The rooms of this project as blocks by their sizes
+ * (a schematic: it says which rooms there are and about how big, not the real walls), the room on screen outlined,
+ * a room to look at shaded, and numbered review notes placed in the room they belong to.
+ */
+function projectWholePlan(spaces, {current = null, shaded = null, notes = []} = {}) {
+  const W = 600, H = 420, pad = 10;
+  const list = spaces.map(space => {
+    const w = Number(space.w) || space.defaults?.[0] || 3, d = Number(space.d) || space.defaults?.[1] || 3;
+    return {space, w, d, a:Math.max(1, w * d)};
+  });
+  const total = list.reduce((sum, item) => sum + item.a, 0);
+  let acc = 0, cut = list.length;
+  for (let i = 0; i < list.length; i++) { acc += list[i].a; if (acc >= total / 2) { cut = i + 1; break; } }
+  const rows = list.length < 3 ? [list] : [list.slice(0, cut), list.slice(cut)].filter(row => row.length);
+  const escape = text => String(text).replace(/[&<>"]/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'})[char]);
+  const out = [], marks = [];
+  let y = pad;
+  for (const row of rows) {
+    const rowArea = row.reduce((sum, item) => sum + item.a, 0), h = (H - pad * 2) * (rowArea / total);
+    let x = pad;
+    for (const {space, w: roomW, d: roomD, a} of row) {
+      const w = (W - pad * 2) * (a / rowArea), on = space.id === current, shade = space.id === shaded;
+      const size = Math.max(11, Math.min(17, w / (space.name.length + 1)));
+      const ping = pingFromDims(roomW, roomD);
+      out.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${shade ? '#E8DFD3' : '#FFFFFF'}" stroke="#1F1D1A" stroke-width="${on ? 5 : 2.5}"/>`
+        + `<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2).toFixed(1)}" text-anchor="middle" font-size="${size.toFixed(1)}" font-weight="600" fill="#1F1D1A">${escape(space.name)}</text>`
+        + (ping ? `<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + size + 2).toFixed(1)}" text-anchor="middle" font-size="${(size - 3).toFixed(1)}" fill="#6B655C">${ping} 坪</text>` : ''));
+      // A note is in metres from the room's centre: it keeps its place in the room's block.
+      if (on) for (const note of notes) {
+        const cx = x + w * Math.min(.92, Math.max(.08, .5 + note.x / roomW)), cy = y + h * Math.min(.9, Math.max(.1, .5 + note.z / roomD));
+        marks.push(`<g><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="15" fill="${note.ok ? '#6F7F68' : '#A04937'}" stroke="#FFFFFF" stroke-width="3"/>`
+          + `<text x="${cx.toFixed(1)}" y="${(cy + 5).toFixed(1)}" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">${note.n}</text></g>`);
+      }
+      x += w;
+    }
+    y += h;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" style="font-family:-apple-system,'PingFang TC','Noto Sans TC',sans-serif">${out.join('')}${marks.join('')}</svg>`;
+}
+
+/** The room of this project that a question of the example's eight rooms is about (by kind: 廚房, 主臥…). */
+function projectRoomLike(index, spaces) {
+  const name = rooms[index];
+  return spaces.find(space => space.name === name)?.id
+    ?? spaces.find(space => namedSpace(name).kind === space.kind && (!/主/.test(name) || /主/.test(space.name)))?.id ?? null;
+}
+
 function projectReviewPlan(options) {
+  const spaces = draft.spaces?.filter(space => space.name) ?? [];
+  // Only the pages that ask for it (風水, 生活測驗) show the whole home; the others keep the room on screen.
+  if (options.whole && spaces.length > 1) {
+    const shaded = options.highlightRoom != null ? projectRoomLike(options.highlightRoom, spaces) : null;
+    return el('div', {class:'plan-stage scoped-review-plan whole-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
+      el('div', {class:'project-plan-preview'}, el('img', {alt:'整戶示意平面（不是實際格局）・目前在看' + activeSpace().name,
+        src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(projectWholePlan(spaces, {current:activeSpace().id, shaded, notes:options.notes ?? []}))})),
+      el('small', {class:'whole-review-note'}, '整戶示意：只表示有哪些房間、大概多大，不是實際格局。'));
+  }
   return activeSpace()
     ? el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
       projectPlanPreview(activeSpace(), options.notes))
@@ -8278,6 +8335,8 @@ function openPhotoRender(space, expectedGen = projects.get(projectId)?.gen) {
 }
 
 const savingResults = new WeakSet();
+// Set by #result?…&quote=1 (v120 F2 「看初步報價」): the result opens with its quote.
+let quoteOnArrival = false;
 
 async function persistResultSave(project, {deviceOnly = false} = {}) {
   const state = project.draft;
@@ -8528,6 +8587,13 @@ function focusedResultPage() {
   const reportButton = combinedReport && !walking && el('button', {
     type:'button', class:'button secondary focus-report-button', 'aria-haspopup':'dialog', onclick:openQuote,
   }, '報價與重點', IC.arrow());
+  // Kept until a drawn page really opens it (the result may be drawn twice on arrival).
+  if (quoteOnArrival && !walking && (canEstimate || combinedReport)) queueMicrotask(() => {
+    if (!quoteOnArrival || !quoteHost.isConnected) return;
+    quoteOnArrival = false;
+    openQuote();
+  });
+  else quoteOnArrival = false;
   const deskQuoteHint = el('small', {}, '新增書桌未計入示意報價。');
   const hasDesk = geometry => Boolean(roomLayout(geometry).layout.fixtures?.some(piece => piece.t === 'desk'));
   deskQuoteHint.hidden = !space.aiProposal?.desk || space.aiProposal.desk === 'none' || !hasDesk(size);
@@ -9485,6 +9551,17 @@ const pages = {
 
   result: () => {
     if (draft.spaces) return focusedResultPage();
+    // The example's result (v120 F2 「看初步報價」): its cost details open and in view.
+    if (quoteOnArrival) {
+      queueMicrotask(() => {
+        const details = screen.querySelector('[data-panel="result"] .cost-details');
+        if (!quoteOnArrival || !details) return;
+        quoteOnArrival = false;
+        details.open = true;
+        details.scrollIntoView({block:'center'});
+        details.querySelector('summary')?.focus({preventScroll:true});
+      });
+    }
     const sample = projects.get(projectId).sample;
     const sampleTitle = sample?.room === draft.room && sample.style === draft.style ? sample.title : null;
     const costs = roomCostItems();
@@ -9764,7 +9841,8 @@ const pages = {
         ],
         footer:[
           link('回你的家', 'project', 'button secondary'),
-          link('看初步報價', 'result', 'button primary'),
+          // v120 F2: lands on the result with its quote open, not just on the result.
+          el('a', {href:href('result') + '&view=orbit&quote=1', class:'button primary'}, '看初步報價'),
         ],
       }));
     // Scrolling down walks through the five steps in order.
@@ -9836,7 +9914,7 @@ const pages = {
     const answered = draft.quizAnswers[step] != null;
     const info = quizRoomMap[step];
     return workspaceGrid(
-      projectReviewPlan({topPill:'生活測驗・第 ' + (step + 1) + ' 關／5・這一題跟' + info.hint + '有關', highlightRoom:info.room, marks:draft.changes}),
+      projectReviewPlan({topPill:'生活測驗・第 ' + (step + 1) + ' 關／5・這一題跟' + info.hint + '有關', highlightRoom:info.room, marks:draft.changes, whole:true}),
       workPanel({
         page:'quiz', addon:true, eyebrowText:'03 生活測驗',
         body:[
@@ -9907,7 +9985,7 @@ const pages = {
     const groups = [['open', '要處理', openN], ['ok', '沒問題', okN], ['missing', activeSpace() ? '待補／覆核' : '待補', missN]];
     const shown = draft.fengFilter = reviewGroup(groups, draft.fengFilter, findings, 'f:');
     return workspaceGrid(
-      projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes,
+      projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes, whole:true,
         // Single spaces: number each finding on the room plan, red while it still needs handling.
         notes:draft.fengOn ? findings.map((item, index) => item.pin && !Array.isArray(item.pin) && {...item.pin, n:index + 1,
           ok:item.status !== '要處理' || draft.dismissed.has('f:' + item.id)}).filter(Boolean) : []}),
@@ -9920,8 +9998,9 @@ const pages = {
           el('div', {class:'panel-note'}, IC.compass(), '檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）。只檢查，不改格局；採納的建議會交回編輯。'),
           draft.fengOn && el('div', {class:'segmented', role:'group', 'aria-label':'風水篩選'}, groups.map(([k, t, n]) =>
             button(t + ' ' + n, refresh(() => { draft.fengFilter = k; }), shown === k, 'seg-btn'))),
-          // The counts repeat the filter (hidden on a phone, as on the board); 已略過 stays.
-          el('small', {role:'status', class:draft.fengOn ? 'feng-counts' : null}, draft.fengOn ? findingCounts(findings, 'f:') : '已略過風水，這一版不檢查。'),
+          // The counts repeat the filter (hidden on a phone, as on the board) unless they say more (不處理／待覆核); 已略過 stays.
+          el('small', {role:'status', class:draft.fengOn && !/不處理|待覆核/.test(findingCounts(findings, 'f:')) ? 'feng-counts' : null},
+            draft.fengOn ? findingCounts(findings, 'f:') : '已略過風水，這一版不檢查。'),
           ...(draft.fengOn ? findingList(findings, 'f:', shown) : []),
           el('small', {}, '風水是傳統習俗的參考，不是安全或法規判定。採納後會出新的一版，法規會重查。'),
         ],
@@ -9951,7 +10030,16 @@ const pages = {
     const costs = singleRoom ? quotedRoomCosts(spaces[0]) : projectCostItems();
     const ownedCount = roomEdits(spaces ? activeSpace() : null).own.length;
 
+    // v120 E6: a home of several rooms opens on the whole home (the example's plan, or this project's rooms as a
+    // schematic); the sheets of the room picked below follow.
+    // The example's eight rooms by their own areas; a project's rooms by their sizes.
+    const wholeRooms = spaces ?? rooms.map((name, index) => { const side = Math.sqrt(roomArea(index) * 3.3058); return {id:'example-' + index, name, w:side, d:side}; });
+    const wholeDrawing = spaces?.length > 1 || !spaces ? svg(projectWholePlan(wholeRooms, {current:spaces ? activeSpace().id : 'example-' + draft.room})) : null;
+    wholeDrawing?.setAttribute('role', 'img');
+    wholeDrawing?.setAttribute('aria-label', '整戶示意平面（不是實際格局）');
+    const wholeFigure = wholeDrawing && el('figure', {class:'cad-whole'}, wholeDrawing, el('figcaption', {class:'cad-whole-stamp'}, '先畫好・等設計師檢查'));
     const leftStage = el('div', {class:'cad-stage'},
+      wholeFigure,
       el('div', {class:'cad-tabs', role:'tablist', 'aria-label':'圖別'},
         ...types.map(type => button(type + ' ' + sheets.filter(s => s.type === type).length + ' 張',
           refresh(() => { draft.drawingTab = type; draft.drawing = sheets.find(s => s.type === type).no; }),
@@ -10026,6 +10114,9 @@ const pages = {
           toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
         }},
         el('strong', {}, '整份資料預覽：3D、施工圖 ' + drawingCount + ' 張、報價清單')),
+      // v120 E7m: on a phone the finished room is the picture under the 整份資料 label.
+      el('img', {class:'handover-hero', alt:activeRoomName() + '完成示意', src:draft.room === 0 && !spaces ? './imagery/hq-living-lighting.jpg'
+        : roomScene(draft.room, stages.length - 1, draft.appliedLayout)}),
       el('div', {class:'stack', style:'gap:4px'},
         el('span', {class:'eyebrow'}, '整份資料'),
         el('h2', {}, '團隊一打開就看得懂你要什麼，', el('br'), '不用從頭再講一次。')),
@@ -10310,6 +10401,7 @@ function render(focus = true) {
   const view = params.get('view');
   if (lastHash !== location.hash && page === 'project' && previewViews.includes(view)) draft.hubView = view;
   if (lastHash !== location.hash && page === 'result' && ['orbit', 'plan'].includes(view) && draft.spaces) draft.sceneMode = view;
+  if (lastHash !== location.hash && page === 'result' && params.get('quote') === '1') quoteOnArrival = true;
   lastHash = location.hash;
   if (draft.pendingSource && page === 'read') {
     confirmSource();

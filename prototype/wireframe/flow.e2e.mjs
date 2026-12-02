@@ -742,7 +742,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('單一空間的風水平面圖隨畫布縮放', async () => {
     await checkLink(1);
     await title('逐項檢查與建議');
-    await main.getByRole('img', {name:'辦公室平面配置', exact:true}).waitFor();
+    await main.getByRole('img', {name:/^(辦公室平面配置|整戶示意平面（不是實際格局）・目前在看辦公室)$/}).waitFor();
     const fit = await planFit();
     assert.ok(fit.inside, '平面圖須留在畫布內');
     assert.ok(Math.max(fit.across, fit.down) > .98, '平面圖須縮放到畫布可用範圍的寬或高，實際 ' + JSON.stringify(fit));
@@ -798,7 +798,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('本案空間清單');
     assert.deepEqual(await main.locator('.whole-room-row b').allTextContents(), ['辦公室', '儲藏室']);
     await button(/^儲藏室/).click();
-    await main.getByRole('img', {name:'儲藏室平面配置', exact:true}).waitFor();
+    await main.getByRole('img', {name:/^(儲藏室平面配置|整戶示意平面（不是實際格局）・目前在看儲藏室)$/}).waitFor();
     await link('回家具與材質').click();
     await title('儲藏室用到的');
     await main.getByText('這個空間的家具、材料與估價待補。', {exact:true}).waitFor();
@@ -811,7 +811,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('往下捲，家一步一步長出來');
     await link('‹ 回你的家').click();
     await link(/^生活測驗/).click();
-    await main.getByRole('img', {name:'辦公室平面配置',exact:true}).waitFor();
+    await main.getByRole('img', {name:/^(辦公室平面配置|整戶示意平面（不是實際格局）・目前在看辦公室)$/}).waitFor();
     assert.equal(await main.locator('.plan-room').count(), 0);
     for (const label of ['下一關：怎麼煮','下一關：怎麼收','下一關：怎麼睡','下一關：誰會來']) {
       await main.locator('.quiz-radio-btn').first().click();
@@ -1326,6 +1326,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await pressed(), 1);
     assert.equal(await main.locator('.compare-tag-r').textContent(), '地坪與牆面');
     await steps.nth(4).click();
+    // v120 F2: 看初步報價 lands on the result with its quote open.
+    await link('看初步報價').click();
+    // A project's result opens its quote sheet; the example's result opens its cost details.
+    await page.locator('dialog[open]:has(#result-quote-title), [data-panel="result"] .cost-details[open]').first().waitFor();
+    if (await page.getByRole('dialog', {name:'報價明細'}).count()) await button('‹ 回 3D').click();
+    await page.goBack();
+    await main.getByRole('group', {name:'施工階段'}).waitFor();
     await link(mobile ? '‹ 回你的家' : '回你的家').click();
     await title('你家・客廳');
   });
