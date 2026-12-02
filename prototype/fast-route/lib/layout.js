@@ -1,4 +1,5 @@
 import { fitsRoomShell, shellSize } from './room-shell.js';
+import { fitToShape } from './home-model.js';
 import { roomRegistry } from './room-registry.js';
 // Room and furniture dimensions (metres, origin at the floor centre; x = left→right, z = back→front).
 // Pure data: the 3D scene and the construction drawings are both drawn from it.
@@ -58,7 +59,7 @@ export function roomSize(cond, ping) {
  * 餐廳／書房／廚房／衛浴 put their own pieces in `fixtures` (axis-aligned boxes: t = dtable, dchair, desk, counter, upper, fridge, vanity, toilet, shower),
  * name the main piece as `anchor`, and may set noCabinet / noCurtain; rug is null where a rug makes no sense.
  */
-function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, proposalDesk, removed = [], positions = {}, edits = null, curatedItems: curatedSet }) {
+function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, proposalDesk, designFurniture, shape, removed = [], positions = {}, edits = null, curatedItems: curatedSet }) {
   // A list passed with the room is a whole curated set (fast-route). Products in the room's edits each replace one
   // piece, whether or not a draft saved them with the `individual` flag.
   const curatedItems = curatedSet ?? edits?.curatedItems ?? [];
@@ -75,13 +76,13 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   };
   // Move, turn and resize one piece with the pieces that belong to it (companions are clamped inside the room
   // with it; followers such as the rug or the pendant move along but may overhang).
-  const place = (key, item, companions = [], followers = []) => {
+  const place = (key, item, companions = [], followers = [], {prepared = false, ignorePose = false} = {}) => {
     if (!item || gone(key)) return { item: null, companions: companions.map(() => null), followers };
-    const base = sized(key, item);
-    const a = st.rotations[key] ?? 0;
+    const base = prepared ? item : sized(key, item);
+    const a = ignorePose ? 0 : st.rotations[key] ?? 0;
     const turn = (p) => (p && a ? turnBy(p, base, a) : p);
     let main = a ? { ...turnBy(base, base, a) } : base, comps = companions.map(turn), fols = followers.map(turn);
-    const position = st.positions[key];
+    const position = ignorePose ? null : st.positions[key];
     const { minX, maxX, minZ, maxZ } = furnitureBounds([main, ...comps]);
     const tx = position ? position.x - main.x : 0, tz = position ? position.z - main.z : 0;
     const dx = clamp(tx, L - minX, R - maxX), dz = clamp(tz, B - minZ, F - maxZ);
@@ -107,7 +108,33 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   const box = (t, x, z, sx, sz, o = {}) => ({ t, x, z, sx, sz, ...o });
   const follow = (item, from, to) => item && (from === to ? item : {...item, x:item.x + (to.x - from.x), z:item.z + (to.z - from.z)});
   const done = (layout) => finish({ room: { w, d, h }, window, cabinet, layout }, st, space);
+  const geometry = {w,d,h,shape,openKitchen};
+  const hasPose = key => st.positions[key] != null || st.rotations[key] != null;
   if (space === '餐廳') {
+    const count = designFurniture?.tableSeats;
+    if ([4,6].includes(count)) {
+      const variant = variantSize(space, 'dtable', st.variants.dtable);
+      const renderGroup = group => done({ ...diningPieces(group, sideboardAt()),
+        rug:keep('rug', {x:group.item.x,z:group.item.z,sx:Math.min(2.9,w-0.3),sz:Math.min(2.6,d-0.5)}),
+      });
+      for (const seats of count === 6 ? [6,4] : [4]) {
+        const meal = diningGroup(seats, 0, 0, variant);
+        if (!meal) continue;
+        for (const angle of [0,Math.PI/2]) for (const [x,z] of diningCentres(w,d,meal,angle)) {
+          const set = ({x:dx,z:dz,...piece}) => ({...piece,x:x+dx,z:z+dz});
+          const groupAt = (turn, ignorePose) => {
+            const at = piece => set(turn ? turnBy(piece,meal.table,turn) : piece);
+            return place('dtable',at(meal.table),meal.chairs.map(at),[{x,z}],{prepared:true,ignorePose});
+          };
+          const group = groupAt(angle,true);
+          if (!group.item) break;
+          const proposal = renderGroup(group);
+          if (optionFits(geometry, proposal, proposal.layout.fixtures, [], 0.50)) {
+            return hasPose('dtable') ? renderGroup(groupAt(st.rotations.dtable == null ? angle : 0,false)) : proposal;
+          }
+        }
+      }
+    }
     // 餐桌在中間，長邊各兩張椅子；餐櫃用後牆的高櫃，窗下是備餐的低櫃
     const big = w >= 2.8 && d >= 2.6, tw = big ? 1.5 : 1.0, td = big ? 0.85 : 0.7, tz = Math.min(0.06 * d, F - td / 2 - 0.75), tx = Math.max(L + tw / 2 + 0.5, Math.min(0, R - tw / 2 - 0.5));
     const size = variantSize(space, 'dtable', st.variants.dtable) ?? { sx: tw, sz: td };
@@ -151,9 +178,22 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
     // 一字型：流理台沿左牆，上面是吊櫃，前端放冰箱。不放地毯和窗簾
     const fridge = d >= 2.6, cl = Math.max(1.2, d - 0.1 - (fridge ? 0.78 : 0)), cz = B + 0.05 + cl / 2;
     const anchor = box('counter', L + 0.31, cz, 0.62, cl);
-    const island = openKitchen && w >= 3 ? [box('island', R - 0.7, 0, 0.62, Math.min(d - 0.8, 1.5))] : [];
-    return done({ ...empty, sideboard: null, plant: null, rug: null, pendant: { x: Math.min(L + 1.5, R - 0.5), z: 0 }, anchor, noCabinet: true, noCurtain: true,
-      fixtures: [anchor, box('upper', L + 0.18, cz, 0.36, cl), ...island, ...(fridge ? [box('fridge', L + 0.36, F - 0.41, 0.72, 0.7)] : [])] });
+    const island = openKitchen && w >= 3 ? box('island', R - 0.7, 0, 0.62, Math.min(d - 0.8, 1.5)) : null;
+    const result = done({ ...empty, sideboard: null, plant: null, rug: null, pendant: { x: Math.min(L + 1.5, R - 0.5), z: 0 }, anchor, noCabinet: true, noCurtain: true,
+      fixtures: [anchor, box('upper', L + 0.18, cz, 0.36, cl), ...(island && !designFurniture ? [island] : []),
+        ...(fridge ? [box('fridge', L + 0.36, F - 0.41, 0.72, 0.7)] : [])] });
+    if (!island || !designFurniture) return result;
+    const options = [[R-.8,0],[R-1.05,-d*.18],[0,0],[0,d*.2],[0,-d*.2]];
+    for (const [x,z] of options) {
+      const piece = {...island,key:'island',x,z};
+      const fixtures = [...result.layout.fixtures,piece];
+      if (optionFits({w,d,h,shape,openKitchen}, {...result,layout:{...result.layout,fixtures}},
+        [piece],[{...piece,x:x-.6,sx:.58}],.22,result.layout.fixtures)) {
+        result.layout.fixtures = fixtures;
+        break;
+      }
+    }
+    return result;
   }
   if (space === '衛浴') {
     // 乾濕分離：洗手台與馬桶沿左牆，淋浴間在右後角。不放地毯和窗簾
@@ -163,6 +203,20 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
       fixtures: [anchor, toilet, ...(shower ? [shower] : [])] });
   }
   if (space === '臥室') {
+    if (designFurniture?.bunkBed === true && st.variants.bed == null && h >= 2.45) {
+      for (const z of [0.1,-d*0.16,d*0.15]) {
+        const bunk = { x:L + 1.05, z, sx:2.04, sz:1.12, h:1.83, bunk:true };
+        const ladder = {x:bunk.x + bunk.sx/2 - 0.30,z:bunk.z + bunk.sz/2 + 0.275,sx:0.56,sz:0.55};
+        const placeBunk = ignorePose => place('bed',bunk,[ladder],[{x:bunk.x,z:bunk.z}],{ignorePose});
+        const renderBunk = group => done({...empty,bed:group.item,pendant:group.followers[0],sideboard:sideboardAt(),rug:null});
+        const placed = placeBunk(true);
+        if (!placed.item) break;
+        const proposal = renderBunk(placed);
+        if (optionFits(geometry, proposal, [proposal.layout.bed], placed.companions, 0)) {
+          return hasPose('bed') ? renderBunk(placeBunk(false)) : proposal;
+        }
+      }
+    }
     // 床頭靠左牆（和客廳的沙發同一面），衣櫃在後牆左側，窗下是斗櫃。房間短就改單人床；床頭櫃放得下才放。
     const bw = d >= 3 ? 1.5 : 1.05, bl = Math.min(2.0, w - 0.02);
     const bz = Math.min(Math.max(B + cabinet.depth + 0.5 + bw / 2, 0.06 * d), F - bw / 2 - 0.05);
@@ -222,12 +276,158 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
     const placedDesk = desk && placed('desk', desk);
     if (placedDesk) current.layout.fixtures = [placedDesk];
   }
-  return finish(current, st, space);
+  const result = finish(current, st, space);
+  if (space === '客廳' && [4,6].includes(designFurniture?.tableSeats)) {
+    addOpenDining(geometry, result, designFurniture.tableSeats, place, st);
+  }
+  return result;
 }
 
+function diningGroup(count, x, z, variant) {
+  const width = variant?.sx ?? (count === 6 ? 1.86 : 1.5), depth = variant?.sz ?? 0.9;
+  if (width < (count === 6 ? 1.72 : 1.3)) return null;
+  const table = {t:'dtable',x,z,sx:width,sz:depth};
+  const gaps = count === 6 ? [-0.56,0,0.56] : [-0.37,0.37];
+  const chairs = gaps.flatMap(offset => [-1,1].map(side => ({
+    t:'dchair', diningSeat:true, x:x+offset, z:z+side*(depth/2+0.25), sx:0.44, sz:0.46,
+    ry:side < 0 ? 0 : Math.PI,
+  })));
+  return {table,chairs};
+}
+
+function diningCentres(w,d,{table,chairs},angle) {
+  const at = piece => angle ? turnBy(piece,table,angle) : piece;
+  const group = furnitureBounds([table,...chairs].map(at));
+  const x = (w - (group.maxX-group.minX))/2 - 0.5;
+  const z = (d - (group.maxZ-group.minZ))/2 - 0.5;
+  if (x < 0 || z < 0) return [];
+  const xs = x > 0.011 ? [0,-(x-0.01),x-0.01] : [0];
+  const zs = z > 0.011 ? [0,z-0.01,-(z-0.01)] : [0];
+  return zs.flatMap(offset => xs.map(x => [x,offset]));
+}
+
+function diningPieces({item,companions,followers}, sideboard) {
+  return {sofa:null,table:null,chair:null,bed:null,nightA:null,nightB:null,
+    lamp:null,sidetable:null,plant:null,sideboard,anchor:item,fixtures:[item,...companions],pendant:followers[0]};
+}
+
+function floorOverlap(a,b) {
+  const p = furnitureBounds([a]), q = furnitureBounds([b]), epsilon = 1e-6;
+  return p.minX < q.maxX-epsilon && p.maxX > q.minX+epsilon && p.minZ < q.maxZ-epsilon && p.maxZ > q.minZ+epsilon;
+}
+
+function optionFits({w,d,h,shape,openKitchen}, result, pieces, accessAreas, margin, extra = []) {
+  const all = [...pieces,...accessAreas];
+  const bounds = furnitureBounds(all);
+  if (bounds.minX < -w/2+margin || bounds.maxX > w/2-margin ||
+      bounds.minZ < -d/2+margin || bounds.maxZ > d/2-margin) return false;
+  const {cabinet,layout,window} = result;
+  const {start,end} = roomEntry(d,openKitchen);
+  const blockers = [layout.sideboard,...(layout.own ?? []),...(layout.added ?? []),...extra].filter(Boolean);
+  if (!layout.noCabinet) blockers.push({x:(cabinet.x0+cabinet.x1)/2,z:-d/2+cabinet.depth/2,sx:cabinet.x1-cabinet.x0,sz:cabinet.depth});
+  if (!shape || shape.legacy) {
+    blockers.push({x:w/2-0.45,z:(start+end)/2,sx:0.9,sz:end-start});
+    if (window.passage) blockers.push({x:(window.x0+window.x1)/2,z:-d/2+0.45,sx:window.x1-window.x0,sz:0.9});
+    if (!window.none) for (const piece of pieces) if (piece.h > window.y0 &&
+      floorOverlap(piece,{x:(window.x0+window.x1)/2,z:-d/2+0.12,sx:window.x1-window.x0,sz:0.24})) return false;
+  }
+  if (all.some(item => blockers.some(blocker => floorOverlap(item,blocker)))) return false;
+  if (shape && !shape.legacy) {
+    const targets = new Set(pieces.map(piece => piece.key));
+    const checking = accessAreas.length ? {...result, layout:{...layout,fixtures:[...(layout.fixtures ?? []),
+      ...accessAreas.map((area,index) => ({...area,t:'access',key:'access:'+index,h:0}))]}} : result;
+    for (let index = 0; index < accessAreas.length; index++) targets.add('access:'+index);
+    return fitToShape({w,d,h,shape},checking).every(issue => !targets.has(issue.key));
+  }
+  return true;
+}
+
+function occupiedRoomFurniture(layout) {
+  return [layout.sofa, layout.table, layout.chair, layout.bed, ...(layout.fixtures ?? []),
+    ...[layout.lamp,layout.sidetable,layout.plant].filter(Boolean).map(piece => ({...piece,sx:0.5,sz:0.5}))].filter(Boolean);
+}
+
+function addStorageWall(size, result) {
+  const {w,d,h} = size, {layout} = result;
+  if (h < 2.18) return;
+  const occupied = occupiedRoomFurniture(layout);
+  const locations = [
+    [w/2-.24,-d/2+.82,0], [w/2-.24,0,0], [-w/2+.24,d/2-.82,Math.PI],
+    [-w/2+.86,-d/2+.24,Math.PI/2], [0,-d/2+.24,Math.PI/2], [w/2-.86,d/2-.24,-Math.PI/2],
+  ];
+  for (const [x,z,turn] of locations) {
+    const base = {t:'storageWall',key:'storageWall',x,z,sx:0.42,sz:1.5,h:1.94};
+    const storage = turnBy(base,base,turn);
+    const front = turnBy({...base,x:x-.51,sx:0.60},base,turn);
+    const fixtures = [...(layout.fixtures ?? []),storage];
+    if (optionFits(size,{...result,layout:{...layout,fixtures}},[storage],[front],0.018,occupied)) {
+      layout.fixtures = fixtures;
+      return;
+    }
+  }
+}
+
+function addPetPerch(size, result) {
+  const {w,d} = size, {layout} = result;
+  const nearWindow = {x:w/2-0.35,z:-d/2+0.55};
+  const occupied = occupiedRoomFurniture({...layout,plant:null});
+  const plant = layout.plant;
+  for (const [at, replacing] of [[plant,true],[nearWindow,false],[{x:-0.10,z:d/2-0.36},false]]) {
+    if (!at) continue;
+    const perch = {t:'petPerch',key:'petPerch',x:at.x,z:at.z,sx:0.53,sz:0.53,h:1.24};
+    const fixtures = [...(layout.fixtures ?? []),perch];
+    const blockers = plant && !replacing ? [...occupied,{...plant,sx:0.5,sz:0.5}] : occupied;
+    if (optionFits(size,{...result,layout:{...layout,fixtures}},[perch],[],0.06,blockers)) {
+      layout.fixtures = fixtures;
+      if (replacing) layout.plant = null;
+      return;
+    }
+  }
+}
+
+function addOpenDining(size, result, count, place, state) {
+  const {w,d} = size, layout = result.layout;
+  const existing = layout.fixtures ?? [];
+  const variant = state.variants.dtable;
+  const centre = diningGroup(count,0,0,variant);
+  if (!centre) return;
+  // An explicitly requested dining group outranks untweaked sample accents. Keep pieces the owner has edited.
+  const removable = ['chair','table','plant','sidetable'].filter(key =>
+    layout[key] && !layout[key].curated && !state.positions[key] && state.rotations[key] == null && state.variants[key] == null);
+  for (const cleared of [[],removable]) {
+    const background = {...layout,...Object.fromEntries(cleared.map(key => [key,null]))};
+    const occupied = occupiedRoomFurniture(background);
+    for (const angle of [0, Math.PI / 2]) {
+      const locations = [[w*.18,d*.2],[w*.15,-d*.1],[0,d*.25],...diningCentres(w,d,centre,angle)];
+      for (const [x,z] of locations) {
+        const meal = diningGroup(count,x,z,variant);
+        const align = piece => angle ? turnBy(piece,meal.table,angle) : piece;
+        const placement = ignorePose => place('dtable',align(meal.table),meal.chairs.map(align),[],{prepared:true,ignorePose});
+        const groupFrom = ({item,companions}) => [item,...companions].map((piece,i) => ({
+          ...piece,key:i ? 'dchair:'+(i-1) : 'dtable',
+        }));
+        const placed = placement(true);
+        if (!placed.item) return;
+        const group = groupFrom(placed);
+        const proposed = {...result,layout:{...background,fixtures:[...existing,...group]}};
+        if (optionFits(size,proposed,group,[],0.48,occupied)) {
+          const edited = groupFrom(placement(false));
+          for (const key of cleared) layout[key] = null;
+          layout.fixtures = [...existing,...edited];
+          layout.anchor = edited[0];
+          return;
+        }
+      }
+    }
+    if (!removable.length) return;
+  }
+}
 
 export function roomLayout(size) {
   const geometry = roomLayoutBase(size);
+  const options = size.designFurniture;
+  if (options?.storageWall === true && ['客廳','書房','儲藏室'].includes(size.space)) addStorageWall(size,geometry);
+  if (options?.petPerch === true && size.space === '客廳') addPetPerch(size,geometry);
   const registered = Object.hasOwn(roomRegistry, size.roomRef) && roomRegistry[size.roomRef];
   if (registered) {
     geometry.shell = registered.layout;
@@ -417,9 +617,9 @@ export function movableRoomFurniture(layout) {
     ['sofa', '沙發', layout.sofa],
     ['chair', '單椅', layout.chair],
     ['table', '茶几', layout.table],
-    ['bed', '床', layout.bed, [layout.nightA, layout.nightB].filter(Boolean)],
-    ['desk', '書桌', anchor('desk'), chairs],
-    ['dtable', '餐桌', anchor('dtable'), chairs],
+    ['bed', layout.bed?.bunk ? '上下舖' : '床', layout.bed, [layout.nightA, layout.nightB].filter(Boolean)],
+    ['desk', '書桌', anchor('desk'), chairs?.filter(item => !item.diningSeat)],
+    ['dtable', '餐桌', anchor('dtable'), chairs?.filter(item => item.diningSeat || !anchor('desk'))],
     ['sideboard', '低櫃', layout.sideboard],
     ...(layout.own ?? []).map((piece) => [piece.key, piece.label ?? '屋主自備', piece]),
     ...(layout.added ?? []).map((piece) => [piece.key, piece.label, piece]),

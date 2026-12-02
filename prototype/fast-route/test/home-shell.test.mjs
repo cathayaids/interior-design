@@ -52,6 +52,21 @@ test('L 形客廳：牆、門窗洞、柱子、地板、天花板邊都在，表
   room.dispose();
 });
 
+test('開放區域沒有牆時，快速與完整場景都保留多邊形地板且不補畫牆', async () => {
+  const { basicRoom } = await import('../lib/room3d.js');
+  const size = shapeSize(fixture('l-shape'), 'living');
+  size.shape = {...size.shape, walls:[], openings:[]};
+  const quick = basicRoom(LOOK, size);
+  assert.equal(quick.shell.walls.length, 0);
+  assert.deepEqual(quick.shape.polygon, frameShape(size.shape, 'living').polygon);
+  assert.equal(quick.scene.children.find(part => part.isMesh).geometry.type, 'ExtrudeGeometry');
+  quick.dispose();
+  const full = buildScene(LOOK, {size, geometry:roomLayout(size)});
+  assert.equal(full.shell.walls.length, 0);
+  assert.ok(surfaceIndex(full).has('floor:living'));
+  full.dispose();
+});
+
 test('鏡射的框：屋內那一面仍回傳全域的 left／right；門扇照樣長出來', () => {
   const home = fixture('l-shape');
   const plain = buildScene(LOOK, { size: shapeSize(home, 'living') }), mirrored = buildScene(LOOK, { size: shapeSize(home, 'living', { mirror: true }) });

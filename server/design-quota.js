@@ -18,6 +18,30 @@ const reserve = `
   return now
 `;
 const dailyLimit = 200;
+const reservePostgresWindow = `
+  insert into ai_request_quota as quota (key, used, expires_at)
+  values ($1, 1, statement_timestamp() + make_interval(secs => $3::int))
+  on conflict (key) do update set
+    used = case when quota.expires_at <= statement_timestamp() then 1 else quota.used + 1 end,
+    expires_at = case when quota.expires_at <= statement_timestamp() then excluded.expires_at else quota.expires_at end
+  where quota.expires_at <= statement_timestamp() or quota.used < $2::int
+  returning used
+`;
+
+async function reserveInPostgres(key, limit, windowSeconds) {
+  try {
+    const url = new URL(process.env.DATABASE_URL);
+    if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || url.pathname.length < 2) {
+      return {state:'unavailable'};
+    }
+    const {db} = await import('./db.js');
+    const {rows} = await db().query({text:reservePostgresWindow, values:[key, limit, windowSeconds], query_timeout:3000});
+    if (!rows.length) return {state:'limited'};
+    const [{used}] = rows;
+    if (Number.isInteger(used) && used >= 1) return {state:'allowed', used};
+  } catch {}
+  return {state:'unavailable'};
+}
 
 // Local development only (scripts/dev-server.mjs): an in-memory counter instead of Redis. Never set on Vercel.
 // It answers a state string, or {state, used} when it knows the count. It is in memory only: a restart starts every
@@ -31,7 +55,7 @@ export const dailyBucket = (options, at = Date.now()) => (options?.calendarDay ?
 /**
  * Reserve one request on the counter `key`: at most `limit` per window of `windowSeconds` (default 24 h), counted from
  * the counter's first request, or per calendar day in Taiwan with { calendarDay: true }. Answers 'allowed', 'limited'
- * or 'unavailable'.
+ * or 'unavailable'. A rolling-window caller may opt in to PostgreSQL with { postgresIfNoRedis: true }.
  */
 export async function reserveAiRequest(key, limit, windowSeconds = 86400, options = {}) {
   return (await reserveWithCount(key, limit, windowSeconds, options)).state;
@@ -44,6 +68,12 @@ export async function reserveWithCount(key, limit, windowSeconds = 86400, option
     return typeof answer === 'string' ? {state:answer} : {state:answer?.state ?? 'unavailable', used:answer?.used};
   }
   const {UPSTASH_REDIS_REST_URL:url, UPSTASH_REDIS_REST_TOKEN:token} = process.env;
+  // Only choose PostgreSQL before a Redis counter is configured. Falling back after a failed Redis call would split the quota.
+  if (options?.postgresIfNoRedis && !options.calendarDay && url === undefined && token === undefined) {
+    const validInteger = value => Number.isInteger(value) && value > 0 && value <= 2147483647;
+    if (!validInteger(limit) || !validInteger(windowSeconds)) return {state:'unavailable'};
+    return reserveInPostgres(key, limit, windowSeconds);
+  }
   if (!url || !token) return {state:'unavailable'};
 
   try {

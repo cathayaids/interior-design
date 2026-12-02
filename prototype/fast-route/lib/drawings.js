@@ -1,7 +1,8 @@
 // 施工圖草稿：依這個家的實際尺寸（lib/layout.js 的 roomSize / roomLayout）產生的 SVG 圖紙。純函式、不碰 DOM。
 // 圖面跟著尺寸重新配置（牆、窗、櫃、家具、燈位、插座），不是同一張範本換數字。
 // 這是交給設計師與施工團隊覆核的草稿；每張圖上都標示「草稿・待專業覆核」。
-import { halfExtents, isQuarter, movableRoomFurniture, roomEntry, roomLayout, roomSize } from './layout.js';
+import { halfExtents, isQuarter, movableRoomFurniture, roomEntry, roomLayout, roomSize, toFrame } from './layout.js';
+import { planBounds, wallDiagram } from './home-plan-svg.js';
 
 const W = 840, H = 594;                     // sheet in px; printed on A3 landscape, 1 px = 0.5 mm
 const SCALES = [20, 25, 30, 40, 50, 60, 75, 100, 150, 200, 250, 300, 400, 500];
@@ -50,6 +51,22 @@ ${text(24, H - 22, demo ? '示意圖面・現場丈量後由設計師檢查' : '
 }
 
 /* ---------- shared plan pieces ---------- */
+function measuredRoomShell(shape) {
+  const project = point => {
+    const [x,z] = toFrame(point, shape.frame);
+    return [px(x), pz(z)];
+  };
+  const points = polygon => polygon.map(point => project(point).join(',')).join(' ');
+  const walls = shape.walls.map(wall => wallDiagram(wall, shape.openings, project, S));
+  const columns = shape.columns.map(column => `<polygon fill="#b7ada0" points="${points(column.polygon)}"/>`);
+  return `<g class="measured-room-shell" data-room-shell="${esc(shape.roomId)}"><polygon fill="#f4eee5" points="${points(shape.polygon)}"/>${columns.join('')}${walls.join('')}</g>`;
+}
+
+const measuredBounds = (shape, pad) => planBounds(shape.polygon.map(point => {
+  const [x,z] = toFrame(point, shape.frame);
+  return [px(x), pz(z)];
+}), pad).join(' ');
+
 function shell(openKitchen = OPEN_KITCHEN, photoWindow) {
   if (SHELL) {
     const points = polygon => polygon.map(([x,z]) => `${px(x)},${pz(z)}`).join(' ');
@@ -116,13 +133,28 @@ function extras() {
   };
   // 床：床頭板、枕頭、被子反摺線
   const bedSVG = () => {
+    if (bed.bunk) {
+      const top = unturned(bed), head = top.x - top.sx / 2, front = top.z + top.sz / 2;
+      const ladder = Array.from({length:4}, (_, i) => {
+        const x = head + top.sx - 0.52 + i * 0.13;
+        return `M${px(x)} ${pz(front - 0.12)}V${pz(front)}`;
+      }).join('');
+      const turn = bed.turn ? ` transform="rotate(${svgTurn(bed)} ${px(bed.x)} ${pz(bed.z)})"` : '';
+      return `<g data-bed-layout="bunk"${turn}>${r(top,3)}
+        ${r({x:top.x,z:top.z-0.045,sx:top.sx-0.14,sz:top.sz-0.20},3)}
+        ${r({x:head+0.31,z:top.z-0.045,sx:0.34,sz:0.48},5)}
+        <path d="M${px(head+0.58)} ${pz(front-0.125)}V${pz(front-top.sz+0.065)}${ladder}"/></g>`;
+    }
     const bx = bed.x - bed.sx / 2, n = bed.sz >= 1.3 ? 2 : 1, pw = bed.sz / n - 0.16;
     const pillows = Array.from({ length: n }, (_, i) => r({ x: bx + 0.4, z: bed.z - bed.sz / 2 + (bed.sz / n) * (i + 0.5), sx: 0.4, sz: pw }, 5)).join('');
     return `${r(bed, 3)}${r({ x: bx + 0.04, z: bed.z, sx: 0.08, sz: bed.sz }, 0)}${pillows}<path d="M${px(bx + 0.78)} ${pz(bed.z - bed.sz / 2)}v${bed.sz * S}M${px(bx + 0.95)} ${pz(bed.z - bed.sz / 2)}v${bed.sz * S}"/>${[nightA, nightB].filter(Boolean).map((t) => r(t, 2)).join('')}`;
   };
   // 餐廳、書房、廚房、衛浴的家具與設備
   const FIX = { dtable: 6, dchair: 6, desk: 2, counter: 0, upper: 0, fridge: 2, vanity: 2, toilet: 10, shower: 0 };
-  const fixSVG = (LAYOUT.fixtures ?? []).map((f) => (f.t === 'upper' ? `<g class="dash">${r(f, 0)}</g>`
+  const fixSVG = (LAYOUT.fixtures ?? []).map((f) => (f.diningSeat ? `<g data-dining-seat="${esc(f.key)}">${r(f,6)}</g>`
+    : f.t === 'petPerch' ? `<g data-fixture="petPerch">${r(f,5)}<circle cx="${px(f.x)}" cy="${pz(f.z)}" r="${0.17*S}"/></g>`
+    : f.t === 'storageWall' ? `<g data-fixture="storageWall">${r(f,0)}<path d="M${px(f.x-f.sx/2)} ${pz(f.z)}H${px(f.x+f.sx/2)}"/></g>`
+    : f.t === 'upper' ? `<g class="dash">${r(f, 0)}</g>`
     : r(f, FIX[f.t]) + (f.t === 'counter' ? `<circle cx="${px(f.x)}" cy="${pz(f.z - f.sz / 2 + 0.55)}" r="${0.18 * S}"/><rect x="${px(f.x - 0.22)}" y="${pz(f.z + f.sz / 2 - 0.8)}" width="${0.44 * S}" height="${0.5 * S}"/>`
       : f.t === 'vanity' ? `<circle cx="${px(f.x)}" cy="${pz(f.z)}" r="${0.17 * S}"/>` : f.t === 'shower' ? `<path d="M${px(f.x - f.sx / 2)} ${pz(f.z - f.sz / 2)}L${px(f.x + f.sx / 2)} ${pz(f.z + f.sz / 2)}"/>` : ''))).join('');
   return `<g class="thin">${RUG && rug ? `<g class="dash">${r(rug, 0)}</g>` : ''}${fixSVG}
@@ -156,6 +188,7 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
   useRoom(size);
   RUG = Boolean(look.rug);
   const w = ROOM.w * S, d = ROOM.d * S;
+  const shape = size.shape && !size.shape.legacy ? size.shape : null;
   const markers = edit ? movableRoomFurniture(LAYOUT).map(([key, label, piece]) => {
     // The frame of a product at a free angle is its own rectangle, turned; the group keeps a plain translate (drag
     // previews move it) and the label stays level.
@@ -168,22 +201,24 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
   }).join('') : '';
   const anchorName = {desk:'書桌',dtable:'餐桌',vanity:'洗手台',counter:'流理台'}[LAYOUT.anchor?.t];
   const labels = !labelFurniture ? '' : [
-    ['沙發', LAYOUT.sofa], ['茶几', LAYOUT.table], ['單椅', LAYOUT.chair], ['床', LAYOUT.bed],
+    ['沙發', LAYOUT.sofa], ['茶几', LAYOUT.table], ['單椅', LAYOUT.chair], [LAYOUT.bed?.bunk ? '上下舖' : '床', LAYOUT.bed],
     ['收納櫃', LAYOUT.noCabinet ? null : {
       x:(CABINET.x0 + CABINET.x1) / 2, z:-ROOM.d / 2 + CABINET.depth / 2,
     }],
     [anchorName, anchorName ? LAYOUT.anchor : null],
     ['書桌', size.proposalDesk ? LAYOUT.fixtures?.find(item => item.t === 'desk') : null],
+    ['寵物跳台', LAYOUT.fixtures?.find(item => item.t === 'petPerch')],
+    ['高身收納櫃', LAYOUT.fixtures?.find(item => item.t === 'storageWall')],
   ].filter(([,item]) => item).map(([label,item]) =>
     text(px(item.x), pz(item.z) + 4, label, 'class="plan-furniture-label" text-anchor="middle"')).join('');
-  const viewBox = [OX - w / 2 - 51, OZ - d / 2 - 49, w + 158, d + 69].join(' ');
+  const viewBox = shape ? measuredBounds(shape, 24) : [OX - w / 2 - 51, OZ - d / 2 - 49, w + 158, d + 69].join(' ');
   const photoWindow = size.photoReference
     ? (size.windowType ? size.windowType + '（位置示意）' : '窗型待確認')
     : undefined;
   return `<svg class="room-reference-plan" xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" ${edit ? `data-scale="${S}"` : ''}>
     <style>
       .room-reference-plan text{fill:#29251f;font:12px sans-serif}
-      .room-reference-plan :is(path,rect,circle,ellipse,line){fill:none;stroke:#29251f;stroke-width:1.2}
+      .room-reference-plan :is(path,rect,circle,ellipse,line):not(.measured-room-shell *){fill:none;stroke:#29251f;stroke-width:1.2}
       .room-reference-plan .wall{fill:#29251f;stroke:none}
       .room-reference-plan .thin :is(rect,ellipse){fill:#f2e8d9}
       .room-reference-plan :is(.dash,.dash rect){fill:none;stroke-dasharray:5 4}
@@ -193,7 +228,7 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
       .room-reference-plan .move-piece:focus rect{stroke:#a04937;stroke-width:3}
       .room-reference-plan .plan-furniture-label{font-size:10px;paint-order:stroke;stroke:#f2e8d9;stroke-width:3px}
     </style>
-    ${shell(OPEN_KITCHEN, photoWindow)}${furniture()}${roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}${reviewNotes(notes)}
+    ${shape ? measuredRoomShell(shape) : shell(OPEN_KITCHEN, photoWindow)}${furniture()}${shape ? '' : roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}${reviewNotes(notes)}
   </svg>`;
 }
 
@@ -202,11 +237,12 @@ export function roomNavigationPlan(size, look) {
   useRoom(size);
   RUG = Boolean(look.rug);
   const project = [OX, OZ, S];
+  const shape = size.shape && !size.shape.legacy ? size.shape : null;
   const marker = `<g data-viewpoint><path d="M0 0L-46 -99H46Z" fill="#1f1d1a" opacity=".18"/><circle r="16" fill="#1f1d1a" stroke="#fff" stroke-width="6"/></g>`;
-  const bounds = [px(-ROOM.w / 2) - 12, pz(-ROOM.d / 2) - 12, ROOM.w * S + 24, ROOM.d * S + 24].join(' ');
+  const bounds = shape ? measuredBounds(shape, 12) : [px(-ROOM.w / 2) - 12, pz(-ROOM.d / 2) - 12, ROOM.w * S + 24, ROOM.d * S + 24].join(' ');
   const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bounds}" role="img" aria-label="第一人稱位置平面圖">
     <style>.wall{fill:#48443f}.thin>*{fill:#ded7cb;stroke:#9a9187;stroke-width:2}.thin path,.thin .dash{fill:none}text{display:none}</style>
-    ${shell()}${furniture()}${marker}
+    ${shape ? measuredRoomShell(shape) : shell()}${furniture()}${marker}
   </svg>`;
   return {markup, project};
 }
@@ -258,13 +294,17 @@ const tag = (n, x, z) => `<g transform="translate(${px(x)} ${pz(z)})">${tagSym(n
 function planSheet(meta, dm, openKitchen = OPEN_KITCHEN) {
   const { sofa, table, chair, sideboard, bed, anchor } = LAYOUT, back = pz(-ROOM.d / 2), fx = LAYOUT.fixtures ?? [], k = meta.kind;
   const TALL = { 臥室: '衣櫃（高櫃）', 餐廳: '餐櫃（高櫃）', 書房: '書櫃（高櫃）' }, LOW = { 臥室: '窗下斗櫃', 餐廳: '窗下備餐櫃' };
-  const MAIN = { dtable: '餐桌', desk: '書桌', counter: '流理台（水槽、爐具）', vanity: '洗手台浴櫃' }, OTHER = { fridge: '冰箱', toilet: '馬桶', shower: '淋浴間', upper: '吊櫃（虛線）', island: '中島（示意）' };
+  const MAIN = { dtable: '餐桌', desk: '書桌', counter: '流理台（水槽、爐具）', vanity: '洗手台浴櫃' }, OTHER = { fridge: '冰箱', toilet: '馬桶', shower: '淋浴間', upper: '吊櫃（虛線）', island: '中島（示意）', petPerch:'寵物跳台', storageWall:'高身收納櫃' };
+  const seats = fx.filter(f => k === '餐廳' ? f.t === 'dchair' : f.diningSeat);
+  const deskChair = fx.find(f => f.t === 'dchair' && !f.diningSeat);
   // 編號標在家具裡面，名稱放圖例：不會壓到旁邊的家具或尺寸線
   const named = [...(LAYOUT.noCabinet ? [] : [[TALL[k] ?? '收納高櫃', (CABINET.x0 + CABINET.x1) / 2, -ROOM.d / 2 + CABINET.depth / 2]]),
     ...(sideboard ? [[LOW[k] ?? '窗下低櫃', sideboard.x, sideboard.z]] : []),
-    ...(bed ? [[bed.sz >= 1.3 ? '雙人床 150×200' : '單人床 105×200', bed.x + 0.35, bed.z]] : sofa ? [[sofa.sz < 1.9 ? '雙人沙發' : '三人沙發', sofa.x + 0.12, sofa.z - sofa.sz / 2 + 0.3]] : anchor ? [[MAIN[anchor.t], anchor.x, anchor.z]] : []),
+    ...(bed ? [[bed.bunk ? '上下舖' : bed.sz >= 1.3 ? '雙人床 150×200' : '單人床 105×200', bed.x + 0.35, bed.z]] : sofa ? [[sofa.sz < 1.9 ? '雙人沙發' : '三人沙發', sofa.x + 0.12, sofa.z - sofa.sz / 2 + 0.3]] : anchor ? [[MAIN[anchor.t], anchor.x, anchor.z]] : []),
+    ...(sofa && anchor?.t === 'dtable' ? [[MAIN.dtable, anchor.x, anchor.z]] : []),
     ...Object.keys(OTHER).filter((t) => fx.some((f) => f.t === t)).map((t) => { const f = fx.find((x) => x.t === t); return [OTHER[t], f.x, f.t === 'upper' ? f.z + f.sz / 2 - 0.2 : f.z]; }),
-    ...(fx.some((f) => f.t === 'dchair') ? [[k === '餐廳' ? `餐椅 ×${fx.filter((f) => f.t === 'dchair').length}` : '工作椅', fx.find((f) => f.t === 'dchair').x, fx.find((f) => f.t === 'dchair').z]] : []),
+    ...(seats.length ? [[`餐椅 ×${seats.length}`, seats[0].x, seats[0].z]] : []),
+    ...(deskChair && k !== '餐廳' ? [['工作椅', deskChair.x, deskChair.z]] : []),
     ...(table?.curated ? [['茶几', table.x, table.z]] : []),
     ...(chair ? [[k === '書房' ? '閱讀椅' : '單椅', chair.x, chair.z]] : []),
     ...(LAYOUT.own ?? []).map(p => [`屋主自備 ${Math.round(p.sx * 100)}×${Math.round(p.sz * 100)}（不計入報價）`, p.x, p.z]),
@@ -458,6 +498,7 @@ export function wireframeDrawingSet(room, look, date) {
     existingFloor: look.existingFloor, floorName: look.existingFloor
       ? ({wood:'既有木地板', concrete:'既有水泥地坪', carpet:'既有地毯', tile:'既有磁磚'})[look.floorType] : '示意地板',
     cabinet: '示意櫃體', demo: true };
+  if (room.shape && !room.shape.legacy) return shapedDrawingSet(room, meta);
   const outline = shell() + roomDimsSVG(dm);
   const elevation = (label, width, x) => {
     const floor = 425;
@@ -495,5 +536,34 @@ export function wireframeDrawingSet(room, look, date) {
     no === 'M-02' ? ['廚房','衛浴'].includes(room.space) : true) : specs;
   return scoped.map(([type, no, title, draw, status]) => ({
     type, no, title, status, svg: draw({ ...meta, no, title, label: {no, title} }, dm),
+  }));
+}
+
+function shapedDrawingSet(room, meta) {
+  const shape = room.shape;
+  const [x,z,w,d] = planBounds(shape.polygon.map(point => toFrame(point, shape.frame)), 0);
+  N = SCALES.find(n => (w * 2000) / n <= PLAN.w && (d * 2000) / n <= PLAN.h) ?? SCALES.at(-1);
+  S = 2000 / N;
+  OX = PLAN.x + PLAN.w / 2 - (x + w / 2) * S;
+  OZ = PLAN.y + PLAN.h / 2 - (z + d / 2) * S;
+  const outline = measuredRoomShell(shape);
+  const mm = roomDims(room).mm;
+  const dimensions = dimH(px(x),px(x + w),pz(z) - 18, '外框 ' + mm(w)) +
+    dimV(pz(z),pz(z + d),px(x) - 18, '外框 ' + mm(d));
+  const note = message => text(70, 485, message);
+  const pending = '待現場丈量';
+  const plans = [
+    ['平面', 'A-01', '平面配置圖', outline + furniture(), '示意初稿・待覆核'],
+    ['平面', 'A-02', '尺寸平面圖', outline + dimensions + note('牆厚、門窗高度以核對與現場丈量為準。'), '示意初稿・待覆核'],
+    ['平面', 'A-03', '地坪材料計畫圖', outline + note(meta.floorName ?? '地坪材料待覆核'), '示意初稿・待覆核'],
+    ['立面', 'E-01', '牆面立面待量位置', outline + note('以圖面牆段對照現場。補齊牆、門窗與窗台高度後可確認立面。'), pending],
+    ['水電', 'M-01', '插座與弱電待量位置', outline + note('待現場標註插座、弱電及既有孔位。'), pending],
+    ...(['廚房','衛浴'].includes(room.space) ? [
+      ['水電', 'M-02', '給排水待量位置', outline + note('待現場標註給排水點及管線。'), pending],
+    ] : []),
+    ['水電', 'M-03', '天花板燈具待量位置', outline + note('待現場核對淨高、天花管線與燈具位置。'), pending],
+  ];
+  return plans.map(([type,no,title,body,status]) => ({
+    type, no, title, status, svg:sheet({...meta,no,title}, body),
   }));
 }

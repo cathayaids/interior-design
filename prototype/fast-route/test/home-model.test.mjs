@@ -2,7 +2,7 @@
 // and agreement with the 3D view's stand-in (home-size.mjs) until 3D switches to roomGeometry.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkHome, roomGeometry, homeFromLegacy, surfaceKeys, inscribedRect, signedArea, fitToShape, shapePieces, SCHEMA } from '../lib/home-model.js';
+import { checkHome, roomGeometry, homeFromLegacy, surfaceKeys, inscribedRect, signedArea, fitToShape, shapePieces, usableHomePlan, SCHEMA } from '../lib/home-model.js';
 import { roomLayout, toFrame, fromFrame, ryToFrame, ryFromFrame } from '../lib/layout.js';
 import { fixture } from './home-fixtures.mjs';
 import { shapeSize } from './home-size.mjs';
@@ -187,6 +187,31 @@ test('H4 同一面牆上的開口重疊是錯誤', () => {
   const h = base();
   h.openings.push({ id: 'win2', kind: 'window', wall: 'n', offset: 2.8, width: 1, height: 1.2, sill: 0.9 });
   assert.equal(checkHome(h).errors.filter((e) => e.code === 'H4').length, 1);
+});
+
+test('匯入圖面沿用 H4：不同牆同位置和同牆相接可用，門洞重疊不可用', () => {
+  const home = {...base(), source:{kind:'plan'}, scale:{method:'dimension'}, warnings:[]};
+  home.rooms.push({id:'r2', name:'書房', type:'書房', storey:'s1', polygon:[[5, 0], [8, 0], [8, 3], [5, 3]]});
+  const door = home.openings.find(opening => opening.id === 'door');
+  home.openings.unshift(
+    {...door, id:'distinct-wall', wall:'s'},
+    {id:'touching-window', kind:'window', wall:'n', offset:3.2, width:0.8, height:1.4, sill:0.9},
+  );
+  assert.equal(usableHomePlan(home), true);
+  assert.deepEqual(only(home, 'H4'), []);
+
+  home.openings.unshift({...door, id:'duplicate-door'});
+  assert.equal(only(home, 'H4').length, 1);
+  assert.equal(usableHomePlan(home), false);
+
+  const window = home.openings.find(opening => opening.id === 'win');
+  home.openings = [
+    {...window, id:'late', offset:2.7, width:0.1},
+    window,
+    {...window, id:'early', offset:2.1, width:0.1},
+  ];
+  assert.deepEqual(only(home, 'H4').map(error => error.target), ['win,early', 'win,late']);
+  assert.equal(usableHomePlan(home), false);
 });
 
 test('H5 尺寸不合理只是提示：房間太大、衛浴太大、天花太低、牆太厚、門太寬', () => {

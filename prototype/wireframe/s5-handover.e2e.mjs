@@ -57,11 +57,11 @@ try {
       await page.goto(base.href);
       await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill(brief);
       await button('送出').click();
-      // WP2: the sentence opens the conditions page when a size is missing, or goes straight to the 3D.
-      await page.waitForFunction(() => /^#(space|generating|result)\?/.test(location.hash));
+      // A single room can go straight to 3D; a multi-room brief first opens the whole-home plan.
+      await page.waitForFunction(() => /^#(space|generating|result|layout-preview)\?/.test(location.hash));
       // #80: the sentence goes straight to the 3D; given sizes are typed on the conditions page afterwards.
       if (dimensions && !page.url().includes('#space?')) {
-        await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
+        await page.waitForFunction(() => /^#(result|layout-preview)\?/.test(location.hash), null, {timeout:15000});
         await page.goto(address('space'));
         await main.getByLabel('長（公尺）').waitFor();
       }
@@ -72,9 +72,12 @@ try {
         }
         await button('幫我設計成我的空間').click();
       }
-      await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
-      await link('解鎖完整設計').click();
-      await link('看方案').click();
+      await page.waitForFunction(() => /^#(result|layout-preview)\?/.test(location.hash), null, {timeout:15000});
+      if (page.url().includes('#layout-preview?')) await main.locator('a.plan-upgrade').click();
+      else {
+        await link('解鎖完整設計').click();
+        await link('看方案').click();
+      }
       await title('選一個方案');
     }
 
@@ -113,7 +116,7 @@ try {
         const start = performance.now();
         while (performance.now() - start < 4000) { /* stall */ }
       }, {once:true}));
-      await button('確認付款，開始編輯').click();
+      await button('開啟進階試玩，開始編輯').click();
       const layer = main.getByRole('dialog', {name:'已打開', exact:true});
       await layer.waitFor({timeout:8000}).catch(() => { throw new Error('「已打開」沒有出現（編輯頁準備較慢時）'); });
       const shownAt = Date.now();
@@ -153,16 +156,18 @@ try {
 
     async function handover(count, item) {
       await link('交給團隊做出來').click();
-      await title('選擇要交接的團隊');
+      await title('找人把它做出來');
       const id = project();
       if (mobile) {
         const summary = button(/整份資料預覽/);
         assert.match(await summary.innerText(), new RegExp('施工圖 ' + count + ' 張'));
-        await main.locator('.handover-card .model[data-ready] canvas').waitFor({timeout:30000});
+        // v120 E7m: the finished room is the picture until the preview is opened.
+        await main.locator('.handover-hero').waitFor();
         const previewBox = await summary.boundingBox(), firstTeam = await button(/^示意團隊 A/).boundingBox();
         assert.ok(previewBox && firstTeam && previewBox.y < firstTeam.y);
         if (item) await shot('F13');
         await summary.click();
+        await main.locator('.handover-card .model[data-ready] canvas').waitFor({timeout:30000});
       }
       await main.getByText('施工圖 ' + count + ' 張（示意初稿）', {exact:true}).waitFor();
       if (item) {
@@ -230,8 +235,8 @@ try {
       await card.getByRole('button', {name:'試玩專業'}).waitFor();
       await button('進階').click();
     } else assert.equal(await card.count(), 3);
-    // Board C1/F9: the advanced plan says it covers every room of the home.
-    await main.locator('.pricing-card.featured').getByText('整戶所有房間', {exact:true}).waitFor();
+    // v120 E1: the advanced plan lists editing the layout across rooms as a paid feature.
+    await main.locator('.pricing-card.featured').getByRole('listitem').filter({hasText:'多房格局精修'}).waitFor();
     await button('年繳・省 [N]%').click();
     await main.locator('.pricing-card.featured').getByText('NT$[ ]', {exact:true}).waitFor();
     await button('月繳').click();

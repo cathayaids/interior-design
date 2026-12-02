@@ -4,7 +4,7 @@
 //   node --test prototype/fast-route/test/draft-store.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDraftStore, readSources, sourcesOfV1, PENDING_PREFIX, V1_KEY, V2_PREFIX, CONFLICT_SUFFIX, KEEP_MS, sourceCopyId, waitingSourceId } from '../lib/draft-store.js';
+import { createDraftStore, readSources, sourcesOfV1, PENDING_PREFIX, V1_KEY, V2_PREFIX, CONFLICT_SUFFIX, KEEP_MS, sourceCopyId, waitingSourceId, importKeyOf, remapMediaRefs } from '../lib/draft-store.js';
 
 const KEY = { projects: 'id', ops: 'opId', imports: 'key', meta: 'key', media:'id' };
 const copy = (value) => (value === undefined ? undefined : structuredClone(value));
@@ -23,6 +23,7 @@ function memoryBackend() {
           get: async (store, key) => copy(work[store].get(key)),
           put: async (store, value) => {
             if (backend.rejectBlobs && store === 'media' && value.blob) throw new DOMException('Could not store Blob', 'UnknownError');
+            if (store === 'media' && backend.mediaQuotaFor?.has(value.id)) throw new DOMException('Media quota', 'QuotaExceededError');
             work[store].set(value[KEY[store]], copy(value));
           },
           all: async (store) => [...work[store].values()].map(copy),
@@ -80,6 +81,182 @@ async function seed(w) {   // revision R of project demo-1, read by every tab of
   return 1;
 }
 const pendingKeys = (local) => local.keys().filter((key) => key.startsWith(PENDING_PREFIX));
+
+test('room capture stores the frame atomically and a stale tab cannot append to it', async () => {
+  const w = world();
+  const first = tab(w, 'capture-first', {now:() => 1000});
+  const second = tab(w, 'capture-second', {now:() => 1000});
+  const room = {id:'study', name:'書房', photos:[]};
+  first.edit('house-a', livingRoom({spaces:[room, {id:'bed', name:'臥室'}]}));
+  await first.store.idle();
+  const {gen} = await first.store.read('house-a');
+  const scope = {projectId:'house-a', gen, roomId:'study'};
+  const snapshot = {projectId:'house-a', roomId:'study', version:1, revision:1, phase:'capturing', frames:[]};
+  assert.equal(await first.store.commitRoomCapture(scope, {snapshot, previousRevision:0}), true);
+  const blob = new Blob(['sweep photo'], {type:'image/jpeg'});
+  const attachment = {id:'capture-photo', shotId:'shot-a', name:'study.jpg', blob, mime:blob.type, size:blob.size, at:2};
+  const update = {...snapshot, revision:2, frames:[{shotId:attachment.shotId}]};
+  w.backend.mediaQuotaFor = new Set([attachment.id]);
+  assert.equal(await first.store.commitRoomCapture(scope, {snapshot:update, previousRevision:1, attachment}), false);
+  assert.deepEqual(await first.store.readRoomCapture(scope), snapshot);
+  assert.equal(await first.store.readProjectMedia(attachment.id, scope), undefined);
+  w.backend.mediaQuotaFor.clear();
+  assert.equal(await first.store.commitRoomCapture(scope, {snapshot:update, previousRevision:1, attachment}), true);
+  assert.equal(await second.store.commitRoomCapture(scope, {snapshot:update, previousRevision:1, attachment}), 'conflict');
+  assert.equal(await second.store.commitRoomCapture({...scope, gen:'other'}, {snapshot:{...update, revision:3}, previousRevision:2}), 'conflict');
+  const {draft} = await second.store.read(scope.projectId);
+  assert.deepEqual(draft.spaces.map(space => space.name), ['書房','臥室']);
+  assert.deepEqual(draft.spaces[0].photos, [], '巡拍原檔不能取代原本拿來分析的照片');
+  assert.deepEqual(draft.spaces[0].capturePhotos, [{mediaId:attachment.id, name:attachment.name, captureShotId:attachment.shotId}]);
+  assert.equal(remapMediaRefs(draft, new Map([[attachment.id,'restored-shot']])).spaces[0].capturePhotos[0].mediaId, 'restored-shot');
+  assert.equal(await second.store.readRoomCapture({...scope, roomId:'bed'}), null);
+  assert.deepEqual(await second.store.readRoomCapture(scope), update);
+  assert.equal(await (await second.store.readProjectMedia(attachment.id, scope)).blob.text(), 'sweep photo');
+});
+
+async function seedSharedCapture() {
+  const w = world();
+  const album = tab(w, 'album-page', {now:() => 1000});
+  const camera = tab(w, 'capture-page', {now:() => 2000});
+  const projectId = 'shared-capture';
+  const draft = livingRoom({spaces:[{id:'living', name:'客廳', w:3.2, photos:[]}, {id:'study', name:'書房', photos:[]}]});
+  album.edit(projectId, draft);
+  await album.store.idle();
+  const {rev, gen} = await album.store.read(projectId);
+  const capture = async (roomId, ids) => {
+    const scope = {projectId, gen, roomId};
+    const frames = [];
+    for (const [i, id] of ids.entries()) {
+      frames.push({shotId:id});
+      const blob = new Blob(['sweep ' + id], {type:'image/jpeg'});
+      const snapshot = {projectId, roomId, revision:i + 1, phase:'capturing', frames:[...frames]};
+      const attachment = {id, shotId:id, name:id + '.jpg', mime:blob.type, blob, size:blob.size, at:2000};
+      assert.equal(await camera.store.commitRoomCapture(scope, {snapshot, previousRevision:i, attachment}), true);
+    }
+  };
+  const rowsForAlbum = ids => ids.map(id => ({
+    id, name:id + '.jpg', mime:'image/jpeg', blob:new Blob(['album ' + id], {type:'image/jpeg'}), at:1000,
+  }));
+  const albumSave = (opId, ids) => album.store.submit({projectId, gen, baseRev:rev, opId, name:'客廳', at:3000,
+    draft:{...draft, spaces:[{...draft.spaces[0], photos:ids.map(mediaId => ({mediaId}))}, draft.spaces[1]]}},
+  {media:rowsForAlbum(ids)});
+  return {w, album, camera, projectId, draft, rev, gen, capture, albumSave};
+}
+
+for (const capturedRoom of ['living', 'study']) {
+  test('a pending album and a sweep of ' + capturedRoom + ' keep all originals in the same project', async () => {
+    const {w, album, camera, projectId, gen, capture, albumSave} = await seedSharedCapture();
+    const sweepIds = ['sweep-first', 'sweep-second', 'sweep-third'];
+    const albumIds = ['album-first', 'album-second', 'album-third'];
+    await capture(capturedRoom, sweepIds);
+    albumSave('late-album', albumIds);
+    await album.store.idle();
+
+    assert.equal(w.backend.state.projects.size, 1);
+    const committed = await camera.store.read(projectId);
+    assert.equal(committed.draft.spaces[0].w, 3.2);
+    assert.deepEqual(committed.draft.spaces[0].photos.map(photo => photo.mediaId), albumIds);
+    const captured = committed.draft.spaces.find(room => room.id === capturedRoom);
+    assert.deepEqual(captured.capturePhotos.map(photo => photo.mediaId), sweepIds);
+    assert.deepEqual((await album.store.resultOf('late-album')).roomCaptures,
+      [{roomId:captured.id, capture:captured.capture, capturePhotos:captured.capturePhotos}]);
+    for (const id of [...sweepIds, ...albumIds]) {
+      const {blob} = await album.store.readProjectMedia(id, {projectId, gen});
+      const prefix = sweepIds.includes(id) ? 'sweep ' : 'album ';
+      assert.equal(await blob.text(), prefix + id);
+    }
+  });
+}
+
+test('a stale deletion that would remove a new sweep leaves the original and a conflict copy', async () => {
+  const {w, album, camera, projectId, draft, gen, rev, capture} = await seedSharedCapture();
+  await capture('living', ['new-sweep']);
+  album.store.submit({opId:'stale-delete', projectId, gen, baseRev:rev, name:'客廳', at:3000,
+    draft:{...draft, spaces:[draft.spaces[1]]}});
+  await album.store.idle();
+
+  const result = await album.store.resultOf('stale-delete');
+  assert.equal(result.conflict, true);
+  assert.equal(w.backend.state.projects.size, 2);
+  assert.deepEqual((await album.store.read(result.projectId)).draft.spaces.map(room => room.id), ['study']);
+  assert.deepEqual((await camera.store.read(projectId)).draft.spaces[0].capturePhotos.map(photo => photo.mediaId), ['new-sweep']);
+  assert.equal(await (await camera.store.readProjectMedia('new-sweep', {projectId, gen})).blob.text(), 'sweep new-sweep');
+});
+
+test('a deletion can remove an already seen sweep while carrying a new sweep of another room', async () => {
+  const {w, album, camera, projectId, gen, capture} = await seedSharedCapture();
+  await capture('study', ['known-sweep']);
+  const seen = await album.store.read(projectId);
+  await capture('living', ['other-sweep']);
+  album.store.submit({opId:'delete-seen-room', projectId, gen, baseRev:seen.rev, name:'客廳', at:3000,
+    draft:{...seen.draft, spaces:[seen.draft.spaces[0]]}});
+  await album.store.idle();
+
+  assert.equal(w.backend.state.projects.size, 1);
+  const {draft} = await camera.store.read(projectId);
+  assert.deepEqual(draft.spaces.map(room => room.id), ['living']);
+  assert.deepEqual(draft.spaces[0].capturePhotos.map(photo => photo.mediaId), ['other-sweep']);
+});
+
+test('capture-only writes do not hide an intervening real design conflict', async () => {
+  const {w, album, camera, projectId, gen, capture, albumSave} = await seedSharedCapture();
+  await capture('living', ['kept-sweep']);
+  const seen = await camera.store.read(projectId);
+  const living = {...seen.draft.spaces[0], w:4.1};
+  camera.store.submit({opId:'change-length', projectId, gen, baseRev:seen.rev, name:'客廳', at:3000,
+    draft:{...seen.draft, spaces:[living, seen.draft.spaces[1]]}});
+  await camera.store.idle();
+  albumSave('late-conflict-album', ['conflicting-album']);
+  await album.store.idle();
+
+  assert.equal(w.backend.state.projects.size, 2);
+  const result = await album.store.resultOf('late-conflict-album');
+  const originalRoom = (await camera.store.read(projectId)).draft.spaces[0];
+  const copyRoom = (await camera.store.read(result.projectId)).draft.spaces[0];
+  assert.equal(originalRoom.w, 4.1);
+  assert.deepEqual(originalRoom.capturePhotos.map(photo => photo.mediaId), ['kept-sweep']);
+  assert.equal(copyRoom.w, 3.2);
+  assert.deepEqual(copyRoom.photos.map(photo => photo.mediaId), ['conflicting-album']);
+});
+
+test('an album retry gets the carried sweep receipt even after a lost commit acknowledgement', async () => {
+  const {w, album, projectId, capture, albumSave} = await seedSharedCapture();
+  await capture('living', ['sweep-receipt']);
+  w.backend.gate = (event, result) => {
+    if (event === 'after-commit' && result?.projectId === projectId) throw new Error('acknowledgement lost');
+  };
+  albumSave('album-receipt', ['album-photo']);
+  await album.store.idle();
+  assert.equal(album.store.unsaved().length, 1);
+  w.backend.gate = null;
+  await album.store.retry();
+
+  assert.equal(w.backend.state.projects.size, 1);
+  const result = album.committed.at(-1).result;
+  assert.equal(result.repeated, true);
+  assert.equal(result.roomCaptures[0].capturePhotos[0].mediaId, 'sweep-receipt');
+  assert.equal((await album.store.read(projectId)).draft.spaces[0].photos[0].mediaId, 'album-photo');
+});
+
+test('rescue backup takes current sweep originals without replacing the tab’s unsaved measurements', async () => {
+  const {w, album, projectId, gen, rev, capture, albumSave} = await seedSharedCapture();
+  await capture('living', ['rescue-sweep']);
+  albumSave('rescue-album', ['rescue-album-photo']);
+  await album.store.idle();
+  const record = await album.store.read(projectId);
+  const {capture:ignoredCapture, capturePhotos:ignoredPhotos, ...withoutCapture} = record.draft.spaces[0];
+  const dirty = {...record.draft, spaces:[{...withoutCapture, w:4.7}, record.draft.spaces[1]]};
+  w.backend.gate = event => { if (event === 'before-commit') throw new Error('quota'); };
+  album.store.submit({opId:'unsaved-dimensions', projectId, gen, baseRev:record.rev, name:'客廳', at:3000, draft:dirty});
+  await album.store.idle();
+  const {draft, media, missingMedia} = await album.store.backupMedia(dirty, {projectId, gen, rev});
+  assert.equal(draft.spaces[0].w, 4.7);
+  assert.deepEqual(draft.spaces[0].capturePhotos.map(photo => photo.mediaId), ['rescue-sweep']);
+  assert.deepEqual(draft.spaces[0].photos.map(photo => photo.mediaId), ['rescue-album-photo']);
+  assert.deepEqual(media.map(({id, data}) => [id, atob(data)]),
+    [['rescue-album-photo', 'album rescue-album-photo'], ['rescue-sweep', 'sweep rescue-sweep']]);
+  assert.deepEqual(missingMedia, []);
+});
 
 /* ---------- 1. two writers of the same project ---------- */
 for (const order of ['A first', 'B first']) {
@@ -954,4 +1131,544 @@ test('#102 removed rooms and expired generations cannot receive results, and del
   assert.notEqual(reloaded.gen, gen);
   assert.equal(await next.store.photoRenderIdentity('photo-home', make, gen), null);
   assert.equal(await attach(gen, 'living'), null);
+});
+
+const original = (id, mime, data) => ({id, mime, blob:new Blob([new Uint8Array(data)], {type:mime}), at:20000});
+const readBytes = async (store, id) => [...new Uint8Array(await (await store.readMedia(id)).blob.arrayBuffer())];
+const sourcePlan = (mediaId, name = '整戶原圖.png') => ({mediaId, name, rooms:3});
+const sourcePhoto = (mediaId, name = '書房.jpg') => ({mediaId, name, analysis:{room:'書房'}});
+const backupSource = (id, draft, media) => ({id, name:'我的整戶空間', draft, media, kind:'file', explicit:true});
+
+test('a restored original cannot claim another project’s missing generated image', async () => {
+  const {a, b, gen} = await seedPhotoDesign();
+  const generated = 'missing-result';
+  assert.ok(await a.store.attachPhotoRender('photo-home', gen, 'living', finishedRender(generated), resultMedia(generated)));
+  await a.store.discardMedia(generated);
+
+  const incoming = backupSource('other-home', {spaces:[{id:'study', photos:[sourcePhoto(generated)]}]},
+    [{id:generated, mime:'image/jpeg', data:'b3JpZ2luYWw='}]);
+  const [{result}] = await b.store.importSources([incoming]);
+  const imported = await b.store.read(result.projectId);
+  const originalId = imported.draft.spaces[0].photos[0].mediaId;
+  assert.notEqual(originalId, generated);
+  assert.equal(await (await b.store.readMedia(originalId)).blob.text(), 'original');
+  assert.equal(await b.store.readMedia(generated), undefined);
+
+  const repaired = await a.store.attachPhotoRender('photo-home', gen, 'living', finishedRender('retry-result'), resultMedia('retry-result'));
+  assert.equal(repaired.mediaId, generated);
+  assert.equal(await (await a.store.readMedia(generated)).blob.text(), 'rendered');
+  assert.equal(await (await b.store.readMedia(originalId)).blob.text(), 'original');
+});
+
+test('a rescue file covers queued plan bytes and stored photos, restores atomically, and supports replacing its source', async () => {
+  const from = world(), author = tab(from, 'from').store;
+  const photo = original('sourced-photo', 'image/jpeg', [9,0,1,254,255]);
+  const floorPlan = original('sourced-plan', 'image/png', [137,80,78,71,42,255]);
+  from.backend.rejectBlobs = true;
+  await author.saveMedia(photo);
+  const initial = livingRoom({spaces:[{photos:[sourcePhoto(photo.id)], activePhotoId:photo.id}]});
+  author.submit({opId:'photo-saved', name:'整戶', projectId:'import-layout', draft:initial});
+  await author.idle();
+  const stored = await author.read('import-layout');
+  const scope = {projectId:stored.id, gen:stored.gen, rev:stored.rev};
+  const draft = {...initial, wholePlan:sourcePlan(floorPlan.id)};
+  from.backend.mediaQuotaFor = new Set([floorPlan.id]);
+  const op = {opId:'with-plan', name:'整戶', ...scope, baseRev:scope.rev, draft};
+  author.submit(op, {media:[floorPlan]});
+  await author.idle();
+  assert.deepEqual(author.unsaved(), [op]);
+  assert.equal(await author.readMedia(floorPlan.id), undefined);
+
+  const {media, missingMedia} = await author.backupMedia(draft, scope);
+  assert.deepEqual(missingMedia, []);
+  assert.deepEqual(media.map(({id, mime}) => [id, mime]), [[floorPlan.id, 'image/png'], [photo.id, 'image/jpeg']]);
+  const delivered = JSON.parse(JSON.stringify(backupSource(op.projectId, draft, media)));
+  const to = world(), receiver = tab(to, 'to').store;
+  to.backend.rejectBlobs = true; // Exercise the IndexedDB bytes fallback on the same rescue transaction.
+  to.backend.mediaQuotaFor = new Set([photo.id]); // First file was written in the transaction, and must roll back.
+  assert.equal((await receiver.importSources([delivered]))[0].failed, true);
+  assert.equal(await receiver.read(op.projectId), null);
+  assert.equal(await receiver.readMedia(floorPlan.id), undefined);
+  assert.equal(to.backend.state.imports.size, 0);
+  to.backend.mediaQuotaFor.clear();
+  assert.deepEqual((await receiver.importSources([delivered]))[0].result, {projectId:op.projectId});
+  const restored = await receiver.read(op.projectId);
+  assert.deepEqual(restored.draft, draft);
+  assert.deepEqual(await readBytes(receiver, floorPlan.id), [137,80,78,71,42,255]);
+  assert.deepEqual(await readBytes(receiver, photo.id), [9,0,1,254,255]);
+  assert.ok(to.backend.state.media.get(floorPlan.id).bytes instanceof ArrayBuffer);
+
+  const replacement = original('new-plan', 'application/pdf', [37,80,68,70,0,255]);
+  const edited = {...restored.draft, wholePlan:sourcePlan(replacement.id, '補傳原圖.pdf')};
+  receiver.submit({opId:'replace', name:restored.name, projectId:op.projectId, baseRev:restored.rev, draft:edited}, {media:[replacement]});
+  await receiver.idle();
+  const reopened = tab(to, 'reopened').store;
+  assert.deepEqual((await reopened.read(op.projectId)).draft.wholePlan, {mediaId:replacement.id, name:'補傳原圖.pdf', rooms:3});
+  assert.deepEqual(await readBytes(reopened, replacement.id), [37,80,68,70,0,255]);
+});
+
+test('a partial rescue gives explicit filenames for unavailable or oversize media and reads all smaller originals', async () => {
+  const w = world(), a = tab(w, 'a').store;
+  const oversize = {id:'too-big', at:0, mime:'image/png', blob:new Blob([new Uint8Array(32 * 1024 * 1024 + 1)], {type:'image/png'})};
+  const good = original('included', 'image/jpeg', [0,24,255]);
+  for (const rec of [oversize, good]) await a.saveMedia(rec);
+  const draft = livingRoom({wholePlan:sourcePlan(oversize.id, '大圖.png'), spaces:[{photos:[
+    sourcePhoto('old-id', '遺失原圖.jpg'), sourcePhoto(good.id, '可用原圖.jpg'),
+  ]}]});
+  const project = backupSource('partial', draft);
+  await seedLegacyBackups(w, [project]);
+  const {gen, rev} = await a.read(project.id);
+  const scope = {projectId:project.id, gen, rev};
+  const exported = await a.backupMedia(draft, scope);
+  assert.deepEqual(exported.media.map(({id}) => id), [good.id]);
+  assert.deepEqual(exported.missingMedia, [
+    {id:oversize.id, name:'大圖.png', kind:'plan'},
+    {id:'old-id', name:'遺失原圖.jpg', kind:'photo'},
+  ]);
+  w.backend.fail = true;
+  assert.deepEqual((await a.backupMedia(draft, scope)).missingMedia.map(({id}) => id), ['too-big','old-id','included']);
+});
+
+test('missing originals with empty names have useful labels in the backup and on import', async () => {
+  const first = tab(world(), 'first').store;
+  const draft = livingRoom({wholePlan:sourcePlan('missing-plan', ''), spaces:[{photos:[
+    sourcePhoto('missing-photo', '   '),
+  ]}]});
+  const rescued = await first.backupMedia(draft, {projectId:'pending', rev:0});
+  assert.deepEqual(rescued.missingMedia.map(({name}) => name), ['整戶原圖','空間照片']);
+  const second = tab(world(), 'second').store;
+  const [restored] = await second.importSources([backupSource('new', draft, rescued.media)]);
+  assert.deepEqual(restored.result.missingMedia, rescued.missingMedia);
+});
+
+test('legacy backup warns about absent originals and a later media-bearing backup repairs the same project', async () => {
+  const w = world(), a = tab(w, 'a').store;
+  const draft = livingRoom({wholePlan:sourcePlan('legacy-plan'), spaces:[{photos:[sourcePhoto('legacy-photo')]}]});
+  const legacy = backupSource('demo-legacy', draft);
+  const [first] = await a.importSources([legacy]);
+  assert.equal(first.result.projectId, legacy.id);
+  assert.deepEqual(first.result.missingMedia, [
+    {id:'legacy-plan', name:'整戶原圖.png', kind:'plan'},
+    {id:'legacy-photo', name:'書房.jpg', kind:'photo'},
+  ]);
+  const repaired = {...legacy, media:[{id:'legacy-plan', mime:'image/png', data:'AP8='}]};
+  const [again] = await a.importSources([repaired]);
+  assert.deepEqual(again.result, {projectId:legacy.id, repeated:true, missingMedia:[{id:'legacy-photo', name:'書房.jpg', kind:'photo'}]});
+  assert.equal(w.backend.state.projects.size, 1);
+  assert.deepEqual(await readBytes(a, 'legacy-plan'), [0,255]);
+  assert.deepEqual((await a.read(legacy.id)).draft, draft);
+});
+
+test('an incoming backup does not overwrite a colliding original, including when imported again', async () => {
+  const w = world(), a = tab(w, 'a').store;
+  const existing = original('collision', 'image/jpeg', [11,22,33]);
+  await a.saveMedia(existing);
+  const draft = livingRoom({spaces:[{photos:[sourcePhoto(existing.id)], activePhotoId:existing.id, photoApplied:{room:existing.id}}]});
+  const incoming = backupSource('new-project', draft, [{id:existing.id, mime:'image/jpeg', data:'bG9jYWw='}]);
+  const [first] = await a.importSources([incoming]);
+  const space = (await a.read(first.result.projectId)).draft.spaces[0];
+  const imported = space.photos[0].mediaId;
+  assert.notEqual(imported, existing.id);
+  assert.equal(space.activePhotoId, imported);
+  assert.equal(space.photoApplied.room, imported);
+  assert.equal(await (await a.readMedia(imported)).blob.text(), 'local');
+  assert.deepEqual(await readBytes(a, existing.id), [11,22,33]);
+
+  const [again] = await a.importSources([{...incoming, media:[{...incoming.media[0], data:'b3ZlcndyaXRl'}]}]);
+  assert.equal(again.result.repeated, true);
+  assert.deepEqual(await readBytes(a, existing.id), [11,22,33]);
+  assert.equal(await (await a.readMedia(imported)).blob.text(), 'local');
+  assert.equal(w.backend.state.projects.size, 1);
+  assert.equal(w.backend.state.media.size, 2);
+});
+
+test('another backup cannot claim an id whose original is missing from a previously imported project', async () => {
+  const w = world(), author = tab(w, 'a').store;
+  const mediaId = 'same-photo';
+  const draft = name => livingRoom({spaces:[{
+    name, photos:[sourcePhoto(mediaId, name + '.jpg')], activePhotoId:mediaId, photoApplied:{room:mediaId},
+  }]});
+  const partial = backupSource('P1', draft('第一間'));
+  assert.deepEqual((await author.importSources([partial]))[0].result, {
+    projectId:partial.id, missingMedia:[{id:mediaId, name:'第一間.jpg', kind:'photo'}],
+  });
+  assert.equal(await author.readMedia(mediaId), undefined);
+
+  const separate = backupSource('P2', draft('第二間'), [{id:mediaId, mime:'image/jpeg', data:'AgI='}]);
+  const reopened = tab(w, 'b').store;
+  assert.deepEqual((await reopened.importSources([separate]))[0].result, {projectId:separate.id});
+  const project = await reopened.read(separate.id);
+  const otherPhoto = project.draft.spaces[0].photos[0];
+  assert.notEqual(otherPhoto.mediaId, mediaId);
+  assert.equal(otherPhoto.name, '第二間.jpg');
+  assert.equal(project.draft.spaces[0].photoApplied.room, otherPhoto.mediaId);
+  assert.deepEqual(await readBytes(reopened, otherPhoto.mediaId), [2,2]);
+  assert.equal(await reopened.readMedia(mediaId), undefined);
+
+  const completed = {...partial, media:[{id:mediaId, mime:'image/jpeg', data:'AQE='}]};
+  assert.deepEqual((await reopened.importSources([completed]))[0].result, {projectId:partial.id, repeated:true});
+  assert.deepEqual(await readBytes(reopened, mediaId), [1,1]);
+  assert.deepEqual(await readBytes(reopened, otherPhoto.mediaId), [2,2]);
+  assert.deepEqual((await reopened.read(partial.id)).draft, partial.draft);
+  const {gen,rev} = await reopened.read(partial.id);
+  assert.deepEqual((await reopened.backupMedia(partial.draft, {projectId:partial.id,gen,rev})).media, completed.media);
+});
+
+test('adding a missing file from a second backup uses the alias instead of overwriting a foreign original', async () => {
+  const w = world(), a = tab(w, 'a').store;
+  const record = original('foreign', 'image/png', [7,7,7]);
+  await a.saveMedia(record);
+  const draft = livingRoom({wholePlan:sourcePlan(record.id)});
+  const old = backupSource('restorable', draft);
+  const [first] = await a.importSources([old]);
+  const alias = (await a.read(old.id)).draft.wholePlan.mediaId;
+  assert.notEqual(alias, record.id);
+  assert.deepEqual(first.result.missingMedia, [{id:alias, name:'整戶原圖.png', kind:'plan'}]);
+  const newer = {...old, media:[{id:record.id, mime:record.mime, data:'AAEC'}]};
+  assert.deepEqual((await a.importSources([newer]))[0].result, {projectId:old.id, repeated:true});
+  assert.deepEqual(await readBytes(a, alias), [0,1,2]);
+  assert.deepEqual(await readBytes(a, record.id), [7,7,7]);
+});
+
+test('relinking legacy originals repairs their same references without overwriting another tab', async () => {
+  const w = world(), a = tab(w, 'a').store, b = tab(w, 'b').store;
+  const plan = 'relink-plan', photo = 'relink-photo';
+  const draft = livingRoom({wholePlan:sourcePlan(plan, '整戶.pdf'), spaces:[{
+    photos:[sourcePhoto(photo)], activePhotoId:photo, photoApplied:{room:photo},
+  }]});
+  const id = 'legacy-relink';
+  await a.importSources([backupSource(id, draft)]);
+  const old = await a.read(id);
+
+  const pdf = new File([[37,80,68,70].map(byte => String.fromCharCode(byte)).join('')], '原圖.pdf');
+  const jpg = original(photo, 'image/jpeg', [1,2,253]).blob;
+  assert.equal(await a.repairMedia(id, photo, pdf), 'invalid');
+  assert.equal(await a.repairMedia(id, 'unknown-id', jpg), 'invalid');
+  assert.equal(await a.repairMedia('wrong-project', photo, jpg), 'invalid');
+  assert.equal(await a.repairMedia(id, photo, new Blob([], {type:'image/jpeg'})), 'invalid');
+  assert.equal(await a.repairMedia(id, photo, new Blob(['<svg/>'], {type:'image/svg+xml'})), 'invalid');
+  assert.equal(await a.readMedia(photo), undefined);
+
+  w.backend.mediaQuotaFor = new Set([plan]);
+  assert.equal(await a.repairMedia(id, plan, pdf), 'unavailable');
+  assert.equal(await a.readMedia(plan), undefined);
+  w.backend.mediaQuotaFor.clear();
+  assert.equal(await a.repairMedia(id, plan, pdf), 'restored');
+  assert.equal((await b.readMedia(plan)).blob.type, 'application/pdf');
+  assert.deepEqual(await readBytes(b, plan), [37,80,68,70]);
+
+  w.backend.rejectBlobs = true;
+  const other = original(photo, 'image/jpeg', [0,8,0]).blob;
+  assert.deepEqual(await Promise.all([a.repairMedia(id, photo, jpg), b.repairMedia(id, photo, other)]), ['restored','present']);
+  assert.deepEqual(await readBytes(b, photo), [1,2,253]);
+  assert.ok(w.backend.state.media.get(photo).bytes instanceof ArrayBuffer);
+  assert.deepEqual(await b.read(id), old);
+  assert.deepEqual((await b.backupMedia(draft, {projectId:old.id,gen:old.gen,rev:old.rev})).missingMedia, []);
+});
+
+async function seedLegacyBackups(w, sources) {
+  // The old importer stored references and receipts without checking media collisions or storing aliases.
+  await w.backend.tx('readwrite', async tx => {
+    for (const source of sources) {
+      const key = importKeyOf(waitingSourceId(source));
+      const gen = 'import:' + key + '@1';
+      await tx.put('projects', {id:source.id, name:source.name, draft:source.draft, rev:1, gen, origin:{kind:'file'}, claimed:true});
+      await tx.put('imports', {key, projectId:source.id, gen});
+    }
+  });
+}
+
+const sharedLegacySource = id => backupSource(id, livingRoom({
+  wholePlan:sourcePlan('legacy-common-plan', id + '.png'),
+  homeModel:{schema:'homemodel/1', rooms:[{id:'study', polygon:[[0,0],[3,0],[3,3],[0,3]]}]},
+  spaces:[{id:'study', name:id, photos:[sourcePhoto('legacy-common-photo', id + '.jpg')],
+    activePhotoId:'legacy-common-photo', photoApplied:{room:'legacy-common-photo'}}],
+}));
+
+for (const firstMethod of ['file picker', 'v2 backup']) {
+  test(`after upgrade, ${firstMethod} restores only its own old attachment; another project remains missing`, async () => {
+    const w = world();
+    const left = sharedLegacySource('甲案'), right = sharedLegacySource('乙案');
+    await seedLegacyBackups(w, [left, right]);
+    const a = tab(w, 'a').store, b = tab(w, 'b').store;
+    w.backend.rejectBlobs = true;
+    const contents = [
+      {id:'legacy-common-plan', mime:'image/png', data:'AQI='},
+      {id:'legacy-common-photo', mime:'image/jpeg', data:'AQM='},
+    ];
+    const restoredSource = {...left, media:contents};
+    const legacyBefore = await a.importSources([left]);
+    assert.equal(legacyBefore[0].result.missingMedia.length, 2);
+
+    const restoreLeft = () => firstMethod === 'file picker'
+      ? a.repairMedia(left.id, 'legacy-common-plan', original('ignored', 'image/png', [1,2]).blob)
+      : a.importSources([restoredSource]);
+    w.backend.gate = at => { if (at === 'before-commit') throw new DOMException('Storage quota', 'QuotaExceededError'); };
+    const failed = await restoreLeft();
+    if (firstMethod === 'file picker') assert.equal(failed, 'unavailable');
+    else assert.equal(failed[0].failed, true);
+    w.backend.gate = null;
+    assert.deepEqual((await a.read(left.id)).draft, left.draft);
+    assert.equal(w.backend.state.media.size, 0);
+    const restored = await restoreLeft();
+    if (firstMethod === 'file picker') {
+      assert.equal(restored, 'restored');
+      // The existing-import path independently isolates the still shared, still missing photo.
+      assert.deepEqual((await a.importSources([restoredSource]))[0].result, {projectId:left.id, repeated:true});
+    } else {
+      assert.deepEqual(restored[0].result, {projectId:left.id,repeated:true});
+    }
+
+    const stored = await a.read(left.id);
+    assert.equal(stored.id, left.id);
+    assert.equal(stored.gen, w.backend.state.imports.get(importKeyOf(waitingSourceId(left))).gen);
+    assert.equal(stored.rev, firstMethod === 'file picker' ? 3 : 2, 'one revision for each transaction that rewrites a reference');
+    assert.deepEqual(stored.draft.homeModel, left.draft.homeModel);
+    assert.equal(stored.draft.wholePlan.name, left.draft.wholePlan.name);
+    const storedPlan = stored.draft.wholePlan.mediaId, storedPhoto = stored.draft.spaces[0].photos[0].mediaId;
+    assert.notEqual(storedPlan, 'legacy-common-plan');
+    assert.notEqual(storedPhoto, 'legacy-common-photo');
+    assert.equal(stored.draft.spaces[0].activePhotoId, storedPhoto);
+    assert.equal(stored.draft.spaces[0].photoApplied.room, storedPhoto);
+    assert.deepEqual(await readBytes(b, storedPlan), [1,2]);
+    assert.deepEqual(await readBytes(b, storedPhoto), [1,3]);
+    assert.equal(await b.readMedia('legacy-common-plan'), undefined);
+    assert.equal(await b.readMedia('legacy-common-photo'), undefined);
+    assert.deepEqual((await b.read(right.id)).draft, right.draft, 'the second project still links to its own missing originals');
+    assert.equal((await b.importSources([right]))[0].result.missingMedia.length, 2);
+
+    const completeRight = {...right, media:[{...contents[0],data:'BAI='}, {...contents[1],data:'BAM='}]};
+    assert.deepEqual((await b.importSources([completeRight]))[0].result, {projectId:right.id,repeated:true});
+    assert.deepEqual(await readBytes(b, 'legacy-common-plan'), [4,2]);
+    assert.deepEqual(await readBytes(b, 'legacy-common-photo'), [4,3]);
+    assert.deepEqual((await a.importSources([restoredSource]))[0].result, {projectId:left.id,repeated:true});
+    assert.equal(await a.repairMedia(left.id, 'legacy-common-plan', original('ignored','image/png',[8,8]).blob), 'present');
+    assert.deepEqual(await readBytes(b, storedPlan), [1,2]);
+    assert.deepEqual((await b.read(right.id)).draft, right.draft);
+    assert.equal(w.backend.state.projects.size, 2);
+  });
+}
+
+test('an original backup receipt follows later repairs of an already aliased attachment', async () => {
+  const w = world(), a = tab(w, 'a').store;
+  const file = sharedLegacySource('receipt');
+  const raw = file.draft.wholePlan.mediaId, firstAlias = 'already-aliased';
+  const opened = remapMediaRefs(file.draft, new Map([[raw, firstAlias]]));
+  const key = importKeyOf(waitingSourceId(file));
+  await seedLegacyBackups(w, [file, {...sharedLegacySource('legacy-other'), draft:opened}]);
+  await w.backend.tx('readwrite', async tx => {
+    const receipt = await tx.get('imports', key);
+    await tx.put('imports', {...receipt, mediaAliases:[[raw, firstAlias]]});
+    const project = await tx.get('projects', file.id);
+    await tx.put('projects', {...project, draft:opened});
+  });
+
+  const [completed] = await a.importSources([{...file,media:[{id:raw,mime:'image/png',data:'AP8='}]}]);
+  const newRef = (await a.read(file.id)).draft.wholePlan.mediaId;
+  assert.notEqual(newRef, firstAlias);
+  assert.deepEqual(await readBytes(a, newRef), [0,255]);
+  assert.equal(await a.readMedia(firstAlias), undefined);
+  assert.equal(await a.readMedia(raw), undefined);
+  assert.deepEqual(completed.result.missingMedia.map(({name}) => name), ['receipt.jpg']);
+  const [sameFile] = await a.importSources([file]);
+  assert.deepEqual(sameFile.result.missingMedia, completed.result.missingMedia);
+  assert.equal(sameFile.result.projectId, file.id);
+});
+
+test('repair leaves valid shared originals, conflict copies and their revision readable', async () => {
+  const w = world(), a = tab(w, 'a').store;
+  const main = sharedLegacySource('main');
+  const sibling = {...sharedLegacySource('sibling'), draft:main.draft};
+  await seedLegacyBackups(w, [main, sibling]);
+  await w.backend.tx('readwrite', async tx => {
+    const record = await tx.get('projects', sibling.id);
+    await tx.put('projects', {...record, origin:{kind:'conflict',of:main.id}});
+  });
+  const photo = original('legacy-common-photo','image/jpeg',[91]);
+  await a.saveMedia(photo);
+  assert.equal(await a.repairMedia(main.id, photo.id, original('other','image/jpeg',[92]).blob), 'present');
+  assert.equal((await a.read(main.id)).rev, 1);
+  assert.equal((await a.read(sibling.id)).rev, 1);
+  assert.deepEqual((await a.read(sibling.id)).draft, main.draft);
+  assert.deepEqual(await readBytes(a, photo.id), [91]);
+});
+
+test('queued edits from before a repaired alias keep their own original after creating a conflict copy', async () => {
+  const w = world(), a = tab(w, 'a').store, b = tab(w, 'b').store;
+  const left = sharedLegacySource('left');
+  await seedLegacyBackups(w, [left, sharedLegacySource('right')]);
+  const id = 'legacy-common-plan';
+  const older = await b.read(left.id);
+  assert.equal(await a.repairMedia(left.id, id, original('ignored','image/png',[8,4]).blob), 'restored');
+  const repairedPlan = (await a.read(left.id)).draft.wholePlan.mediaId;
+  assert.notEqual(repairedPlan, id);
+  const first = {opId:'stale-1', projectId:left.id, name:left.name, at:2, baseRev:older.rev, draft:{...older.draft,note:'第一筆'}};
+  const second = {...first, opId:'stale-2', parent:first.opId, draft:{...first.draft,note:'第二筆'}};
+  b.submit(first);
+  b.submit(second);
+  await b.idle();
+  const resolution = await b.resultOf(second.opId);
+  assert.ok(resolution);
+  assert.notEqual(resolution.projectId, left.id);
+  assert.equal(remapMediaRefs(older.draft, new Map(resolution.mediaAliases)).wholePlan.mediaId, repairedPlan);
+  const copy = await b.read(resolution.projectId);
+  assert.equal(copy.draft.note, '第二筆');
+  assert.equal(copy.draft.wholePlan.mediaId, repairedPlan);
+  assert.deepEqual(await readBytes(b, repairedPlan), [8,4]);
+  assert.equal(await b.readMedia(id), undefined);
+});
+
+test('an unsaved stale tab exports its own repaired original and keeps its uncommitted style, never the other project’s bytes', async () => {
+  const w = world(), a = tab(w, 'stale').store, b = tab(w, 'live').store;
+  const left = sharedLegacySource('甲案'), right = sharedLegacySource('乙案');
+  const photoId = 'legacy-common-photo';
+  await seedLegacyBackups(w, [left, right]);
+  const {id, gen, rev, draft} = await a.read(left.id);
+  const scope = {projectId:id, gen, rev};
+  const local = {...draft, style:'霧灰'};
+  const op = {opId:'stale-style', ...scope, baseRev:rev, name:left.name, draft:local};
+  w.local.full = true;
+  w.backend.gate = stage => { if (stage === 'before-commit') throw new DOMException('Storage quota','QuotaExceededError'); };
+  a.submit(op);
+  await a.idle();
+  assert.deepEqual(a.unsaved(), [op]);
+  w.backend.gate = null;
+
+  assert.equal(await b.repairMedia(left.id, photoId, original('unused','image/jpeg',[1,10,1]).blob), 'restored');
+  await b.importSources([{...right, media:[{id:photoId, mime:'image/jpeg', data:'AgoC'}]}]);
+  assert.deepEqual(await readBytes(a, photoId), [2,10,2], 'the raw ID now belongs to the second project');
+
+  let transactions = 0;
+  const backend = {tx(mode, body) { if (mode === 'readonly') transactions++; return w.backend.tx(mode, body); }};
+  const exporter = createDraftStore({backend,local:w.local});
+  const backup = await exporter.backupMedia(local, scope);
+  assert.equal(transactions, 1, 'the aliases, ownership, and attachment bytes come from one readonly transaction');
+  assert.equal(backup.draft.style, '霧灰');
+  assert.deepEqual(backup.draft.homeModel, draft.homeModel);
+  const correctedId = backup.draft.spaces[0].photos[0].mediaId;
+  assert.notEqual(correctedId, photoId);
+  assert.equal(backup.draft.spaces[0].activePhotoId, correctedId);
+  assert.equal(backup.draft.spaces[0].photoApplied.room, correctedId);
+  assert.deepEqual(backup.media, [{id:correctedId,mime:'image/jpeg',data:'AQoB'}]);
+  assert.deepEqual(backup.missingMedia.map(({kind}) => kind), ['plan']);
+  const safe = await exporter.readProjectMedia(photoId, scope);
+  assert.equal(safe.id, correctedId);
+  assert.deepEqual([...new Uint8Array(await safe.blob.arrayBuffer())], [1,10,1]);
+  assert.equal(transactions, 2);
+
+  const clean = tab(world(), 'import').store;
+  await clean.importSources([backupSource(left.id, backup.draft, backup.media)]);
+  const opened = await clean.read(left.id);
+  assert.equal(opened.draft.style,'霧灰');
+  assert.equal(opened.draft.spaces[0].photos[0].name,'甲案.jpg');
+  assert.deepEqual(await readBytes(clean,correctedId), [1,10,1]);
+});
+
+test('backup and photo reads require the exact generation or an exact recent revision when the generation is unknown', async () => {
+  const w = world(), store = tab(w, 'a').store;
+  const source = sharedLegacySource('reused');
+  await seedLegacyBackups(w, [source]);
+  const photoId = 'legacy-common-photo';
+  await store.saveMedia(original(photoId,'image/jpeg',[7]));
+  await store.saveMedia(original('unrelated-media','image/jpeg',[8]));
+  const {gen, rev} = await store.read(source.id);
+  const snapshots = [
+    {projectId:source.id,gen:'wrong-generation',rev},
+    {projectId:source.id,rev:rev - 1},
+    {projectId:'unknown-project',gen,rev},
+    {},
+  ];
+  for (const scope of snapshots) {
+    assert.deepEqual((await store.backupMedia(source.draft, scope)).media, []);
+    assert.equal(await store.readProjectMedia(photoId, scope), undefined);
+  }
+  const known = {projectId:source.id,gen,rev:rev - 1};
+  assert.equal((await store.backupMedia(source.draft, known)).media[0].id, photoId);
+  assert.equal((await store.backupMedia(source.draft, {projectId:source.id,rev})).media[0].id, photoId);
+  const unowned = {...source.draft, spaces:[{photos:[sourcePhoto('unrelated-media')]}]};
+  assert.deepEqual((await store.backupMedia(unowned, known)).media, []);
+  assert.equal(await store.readProjectMedia('unrelated-media',known), undefined);
+});
+
+test('pending originals are only available to the project generation that queued them', async () => {
+  const w = world(), a = tab(w, 'a').store;
+  w.backend.fail = true;
+  const mediaId = 'pending-photo';
+  const draft = {spaces:[{photos:[sourcePhoto(mediaId)]}]};
+  const older = {opId:'old',projectId:'A',gen:'A-old',baseRev:3,draft};
+  const unrelated = {...older,opId:'unrelated',projectId:'B',gen:'B-current'};
+  const taggedNew = {...older,opId:'known-next',gen:'A-new'};
+  const noGen = {opId:'new-project',projectId:'new-project',baseRev:0,draft};
+  const unrelatedRef = {...older,opId:'unexpected-attachment',draft:{spaces:[{photos:[]}]}};
+  const operations = [older, unrelated, taggedNew, noGen, unrelatedRef];
+  operations.forEach((op,index) => a.submit(op,{media:[original(mediaId,'image/jpeg',[index+1])]}));
+  await a.idle();
+  for (const [scope, expected] of [
+    [{projectId:'A',gen:'A-old',rev:3},1],
+    [{projectId:'B',gen:'B-current',rev:3},2],
+    [{projectId:'A',gen:'A-new',rev:3},3],
+    [{projectId:'new-project',rev:0},4],
+    [{projectId:'A',gen:'A-unknown',rev:3},null],
+    [{projectId:'A',rev:3},null],
+  ]) {
+    const captured = await a.backupMedia(draft, scope);
+    const record = await a.readProjectMedia(mediaId, scope);
+    if (expected === null) {
+      assert.deepEqual(captured.media, []);
+      assert.equal(record,undefined);
+    } else {
+      assert.equal(captured.media[0].data,btoa(String.fromCharCode(expected)));
+      assert.deepEqual([...new Uint8Array(await record.blob.arrayBuffer())],[expected]);
+    }
+  }
+});
+
+test('queued originals move only with their own committed conflict copy', async () => {
+  const w = world();
+  await seed(w);
+  const active = tab(w, 'active'), stale = tab(w, 'stale');
+  const {id,gen,rev} = await stale.store.read('demo-1');
+  active.edit(id,livingRoom({style:'靜謐橡木'}),rev);
+  await active.store.idle();
+  const staleEdit = {opId:'stale-room', projectId:id,gen,baseRev:rev,draft:livingRoom({style:'霧灰'})};
+  const photo = original('copy-original','image/jpeg',[0,128,255]);
+  const withPhoto = {...staleEdit, opId:'with-copy-original', parent:staleEdit.opId,
+    draft:{...staleEdit.draft,spaces:[{photos:[sourcePhoto(photo.id)]}]}};
+  w.backend.mediaQuotaFor = new Set([photo.id]);
+  stale.store.submit(staleEdit);
+  stale.store.submit(withPhoto,{media:[photo]});
+  await stale.store.idle();
+  const copy = stale.committed[0].result;
+  assert.equal(copy.conflict,true);
+  assert.notEqual(copy.projectId,id);
+  assert.deepEqual(stale.store.unsaved(),[withPhoto]);
+  const copyScope = {projectId:copy.projectId,gen:copy.gen,rev:copy.rev};
+  const rescue = await stale.store.backupMedia(withPhoto.draft,copyScope);
+  assert.equal(rescue.draft.style,'霧灰');
+  assert.deepEqual(rescue.media,[{id:photo.id,mime:'image/jpeg',data:'AID/'}]);
+  const parentScope = {projectId:id,gen,rev};
+  assert.deepEqual((await stale.store.backupMedia(withPhoto.draft,parentScope)).media,[]);
+  assert.equal(await stale.store.readProjectMedia(photo.id,parentScope),undefined);
+  assert.ok((await stale.store.readProjectMedia(photo.id,copyScope)).blob);
+});
+
+test('files with unreferenced media, duplicate ids, invalid encoding, non-source MIME or oversized data are rejected', async () => {
+  const w = world(), a = tab(w, 'a').store;
+  const draft = livingRoom({spaces:[{photos:[sourcePhoto('valid')]}]});
+  const media = {id:'valid', mime:'image/jpeg', data:'Zm9v'};
+  for (const entries of [
+    [{...media, id:'not-referenced'}],
+    [media, media],
+    [{...media, data:'=***'}],
+    [{...media, mime:'image/svg+xml'}],
+    [{...media, mime:'application/pdf'}],
+    [{...media, data:'A'.repeat(4 * Math.ceil((32 * 1024 * 1024 + 1) / 3))}],
+    null,
+  ]) {
+    const [invalid] = await a.importSources([backupSource('bad', draft, entries)]);
+    assert.ok(invalid.invalidMedia);
+  }
+  assert.deepEqual(await a.readAll(), []);
+  assert.equal(w.backend.state.media.size, 0);
+  assert.equal(w.backend.state.imports.size, 0);
 });
