@@ -39,14 +39,15 @@ const MODEL = {
 };
 /**
  * Where the catalogue had no footprint, or the drawing is off by more than the tolerance: what the catalogue stores.
- * status 'proposed' until PO decides (AD-065); then 'decided' with who and when.
+ * status 'decided' with who and when (PO, AD-065).
  */
 const DECISIONS = {
-  pendant: { status: 'proposed', rule: 'the model 5 of 6 looks use (modern_ceiling_lamp_01); 工業風 hangs hanging_industrial_lamp (1355 mm) — listed in perLook', size: 'model:modern_ceiling_lamp_01' },
-  plant: { status: 'proposed', rule: 'footprint = the pot as ADDABLE.plant (500 × 500), leaves may overhang; height = drawn model', size: 'addable+drawn-height' },
-  sidetable: { status: 'proposed', rule: 'footprint = ADDABLE.sidetable (450 × 450); the model draws 467 × 383, a 3D card fits it; height = drawn model', size: 'addable+drawn-height' },
-  lamp: { status: 'proposed', rule: 'footprint = what is drawn (shade Ø 440); ADDABLE.lamp says 400 × 400', size: 'drawn' },
-  bed: { status: 'proposed', rule: 'footprint = the standard mattress size of each variant; the drawing is 116 mm wider (duvet, headboard), a 3D card fixes it', size: 'layout+drawn-height' },
+  pendant: { status: 'decided', by: 'PO 2026-12-02', rule: 'the model 5 of 6 looks use (modern_ceiling_lamp_01); 工業風 hangs hanging_industrial_lamp (1355 mm) — listed in perLook', size: 'model:modern_ceiling_lamp_01' },
+  plant: { status: 'decided', by: 'PO 2026-12-02', rule: 'footprint = the pot as ADDABLE.plant (500 × 500), leaves may overhang; height = drawn model', size: 'addable+drawn-height' },
+  sidetable: { status: 'decided', by: 'PO 2026-12-02', rule: 'footprint = ADDABLE.sidetable (450 × 450); the model draws 467 × 383, a 3D card fits it; height = drawn model', size: 'addable+drawn-height' },
+  lamp: { status: 'decided', by: 'PO 2026-12-02', rule: 'footprint = what is drawn (shade Ø 440); ADDABLE.lamp says 400 × 400', size: 'drawn' },
+  chair: { status: 'decided', by: 'PO 2026-12-02', rule: 'the height most looks draw (921 mm); 無印日式 draws block legs (851 mm), listed in perLook', size: 'layout+drawn-height' },
+  bed: { status: 'decided', by: 'PO 2026-12-02', rule: 'footprint = the standard mattress size of each variant; the drawing is 116 mm wider (duvet, headboard), a 3D card fixes it', size: 'layout+drawn-height' },
 };
 
 /** How each piece stands (AD-062 import, item.wall): wall-bound pieces get the strict tolerance. */
@@ -64,11 +65,11 @@ export const KNOWN_EXCEPTIONS = [
   ...[0, 1, 2, 3, 4].map((idx) => ({ piece: 'bed', idx, side: 'd', diff: -116, card: 'AD-067', why: 'the bed is drawn 116 mm wider than its mattress (duvet, headboard)' })),
   ...['w', 'd'].map((side) => ({ piece: 'plant', side, diff: side === 'w' ? -586 : -519, card: 'decided', why: 'PO AD-065: footprint is the pot (500 × 500), leaves overhang' })),
   ...[['w', 118], ['d', 118], ['h', 404]].map(([side, d]) => ({ piece: 'pendant', look: 'indus', side, diff: -d, card: 'decided', why: 'PO AD-065: 工業風 hangs hanging_industrial_lamp; split per look later' })),
-  { piece: 'chair', look: 'muji', side: 'h', diff: 70, card: 'pending', why: '無印日式 draws the armchair on block legs (851 mm); the other five looks 921 mm' },
-  { piece: 'toilet', idx: 0, side: 'w', diff: 30, card: 'pending', why: 'drawn 670 × 380; the catalogue footprint is 700 × 400 (wall-bound, ±10 mm)' },
-  { piece: 'toilet', idx: 0, side: 'd', diff: 20, card: 'pending', why: 'see above' },
-  { piece: 'toilet', idx: 1, side: 'w', diff: 30, card: 'pending', why: 'see above' },
-  { piece: 'toilet', idx: 1, side: 'd', diff: 20, card: 'pending', why: 'see above' },
+  { piece: 'chair', look: 'muji', side: 'h', diff: 70, card: 'decided', why: 'PO AD-065: 無印日式 draws the armchair on block legs (851 mm); the catalogue keeps the other five looks\' 921 mm' },
+  { piece: 'toilet', idx: 0, side: 'w', diff: 30, card: 'AD-068', why: 'drawn 670 × 380; the catalogue footprint is 700 × 400 (wall-bound, ±10 mm)' },
+  { piece: 'toilet', idx: 0, side: 'd', diff: 20, card: 'AD-068', why: 'see above' },
+  { piece: 'toilet', idx: 1, side: 'w', diff: 30, card: 'AD-068', why: 'see above' },
+  { piece: 'toilet', idx: 1, side: 'd', diff: 20, card: 'AD-068', why: 'see above' },
 ];
 
 const mmBox = (list) => {
