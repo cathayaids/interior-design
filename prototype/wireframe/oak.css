@@ -4031,14 +4031,6 @@ dialog.photo-render .button {width:100%}
   .focused-result .result-report-sheet {--report-edge:12px;--report-gutter:12px;width:calc(100% - 2 * var(--report-edge));max-height:68dvh}
   .result-report-header {gap:8px}
 }
-@media(max-width:720px) {
-  /* With no separate assessment chip, the photo and save share the third header row again. */
-  .focused-result[data-combined-report]>.photo-summary {top:calc(var(--scene-top) + 2 * var(--scene-control) + 12px)}
-  .focused-result[data-combined-report][data-view="plan"]:has(>.photo-summary) .focus-scene-stage[data-mode="plan"] {
-    margin-block-start:calc(2 * var(--scene-control) + 8px);
-  }
-}
-
 /* #95 照片核對: the photo beside its data where there is room (desktop dialog), the photo first where there is not.
    The same rows in the style card, the 修改空間 panel and the 3D page's 「你的照片」. */
 .photo-check {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;align-items:start;width:100%}
