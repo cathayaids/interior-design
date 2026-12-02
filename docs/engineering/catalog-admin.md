@@ -108,6 +108,12 @@ create → draft ──submit──▶ in_review ──approve──▶ approved
 - 每次發布，`catalog_revision` 多一列，`r<N>` 加 1。這一次的每一筆新增、修改、刪除，都以 `revision = N` 記在 `catalog_change`，包含修改前後的整列資料。
 - 不是透過發布寫入的修改，例如 migration 或手動修正，也會記錄，但 `revision` 是空的。`npm run catalog:check` 會列出有幾筆（只列資訊，不算失敗）。
 - 發布後才發現錯誤：建一個新的變更集改回來。不提供「刪掉某次發布」，因為專案可能已經用了那次的新品項。
+- **發布到正本前一定先備份**（使用者 2026-12-02 決定）：
+  - 在 `backups/before-publish/` 存一份完整副本，檔名是 `catalog-<日期>-<時間>-publish-r<N>.sqlite`，用 `VACUUM INTO` 做，並跑 `integrity_check`。
+  - 備份失敗就不發布，回 503 `backup-failed`，變更集維持 `approved`。發布被檢查擋下時，會把這份備份刪掉，因為沒有改到東西。
+  - 放在子資料夾，是為了不讓 `catalog-backup.sh --refresh-preview` 誤把它當成最新狀態。這些備份不會被自動清掉。
+  - 副本預設不備份；設 `CATALOG_BACKUP_DIR` 可以指定資料夾，副本也會備份。
+  - 模型檔不另外複製，因為它們只新增、不覆寫。
 - 發布成功後，伺服器會從同一個家具庫重新產生過渡期的 `catalog.js` 和 `library.json`（AD-073，見 [catalog-legacy-files.md](catalog-legacy-files.md)）。
   - 產生失敗只會寫進日誌，不會撤回發布。
   - 補產生的指令：`npm run catalog:generate -- --db <家具庫>`。

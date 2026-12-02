@@ -81,3 +81,22 @@ export const catalogDocumentHandler = (options = {}) => catalogReadHandler({
   },
   ...options,
 });
+
+/**
+ * One function for the three public catalogue routes, so the Vercel deployment stays within its function limit (12 on
+ * the Hobby plan; test/server/deploy-limits.test.mjs). The public paths stay: vercel.json rewrites /api/catalog-document
+ * and /api/catalog-asset to /api/catalog?resource=document|asset, and scripts/dev-server.mjs applies the same rewrites.
+ * The resource comes from `resource` (a rewrite) or from the path (with or without a trailing slash).
+ */
+export function catalogRouter({ info = catalogInfoHandler(), document = catalogDocumentHandler(), asset }) {
+  const routes = { catalog: info, 'catalog-document': document, 'catalog-asset': asset, document, asset, info };
+  return async function catalogRoute(req, res) {
+    const url = new URL(req.url, 'http://catalog.local');
+    const name = url.searchParams.get('resource') ?? url.pathname.replace(/\/+$/, '').split('/').pop();
+    const handler = Object.hasOwn(routes, name) ? routes[name] : null;
+    if (!handler) return answer(res, 404, { error: { code: 'not_found', message: 'no such catalogue resource' } }, { 'cache-control': 'no-store' });
+    url.searchParams.delete('resource');
+    // The handlers read only method, url and headers.
+    return handler({ method: req.method, headers: req.headers, url: `${url.pathname}${url.search}` }, res);
+  };
+}
