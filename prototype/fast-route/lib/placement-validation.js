@@ -180,6 +180,7 @@ function checkClearances(pieces, geometry, { add, assess }) {
     }
     for (const other of pieces) {
       if (piece === other || (rule.against && rule.against !== other.categoryId)) continue;
+      if (rule.except?.includes(other.categoryId)) continue;   // e.g. bedside tables beside the bed's head
       if (rule.seating && other.hostId === piece.id && other.category?.overlap === 'tuck-under') continue;
       if (!other.box || !other.band) {
         assess(ruleId, [piece.id, other.id], 'unverified', direction);
@@ -206,7 +207,8 @@ function checkClearances(pieces, geometry, { add, assess }) {
       }
     }
     for (const other of allAreas.slice(index + 1)) {
-      if (!other.box || piece === other.piece || other.rule.against || (rule.shareable && other.rule.shareable)) continue;
+      // placement-v2: two clearance areas conflict only when neither is shareable (a walkway can be standing space).
+      if (!other.box || piece === other.piece || other.rule.against || rule.shareable || other.rule.shareable) continue;
       const deficit = planarOverlap(box, other.box);
       if (deficit <= EPSILON || heightOverlap(piece.band, other.piece.band) <= EPSILON) continue;
       const target = rule.kind === 'access' && other.rule.kind === 'comfort' ? other : area;

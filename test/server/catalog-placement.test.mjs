@@ -9,6 +9,8 @@ import { importCatalog } from '../../scripts/catalog-import.mjs';
 import { placementRecords } from '../../server/catalog-placement.js';
 import { PLACEMENT_RULES } from '../../prototype/fast-route/lib/placement-rules.js';
 import { evaluatePlacements } from '../../prototype/fast-route/lib/placement-validation.js';
+import { placementFromLayout } from '../../prototype/fast-route/lib/catalog-frame.js';
+import { roomLayout } from '../../prototype/fast-route/lib/layout.js';
 
 const room = { bounds: { x: 0, z: 0, w: 6, d: 6, h: 3, source: 'measured' } };
 
@@ -24,13 +26,16 @@ describe('placement engine on the furniture catalogue', () => {
   const place = (id, itemId, x, z, extra = {}) => ({ id, x, z, ...placementRecords(db, itemId, extra.idx ?? 0), ...extra });
   const evaluate = (placements) => evaluatePlacements({ profile: PLACEMENT_RULES, geometry: room, placements });
 
-  test('schema 2 adds the placement fields, all empty after the first import', () => {
+  test('schema 2 adds the placement fields; the first import fills only the PO\'s drawer cabinets', () => {
     assert.equal(one('PRAGMA user_version'), 2);
     for (const table of ['item', 'variant']) {
       assert.equal(one(`SELECT count(*) FROM ${table} WHERE clearance_json IS NOT NULL OR specs_json IS NOT NULL
         OR needs_json IS NOT NULL OR knockdown IS NOT NULL`), 0, table);
     }
-    assert.equal(one('SELECT count(*) FROM item WHERE placement_category IS NOT NULL'), 0);
+    // PO 2026-12-02: the three drawer cabinets; door cabinets stay unclassified.
+    assert.deepEqual(db.prepare('SELECT id, placement_category FROM item WHERE placement_category IS NOT NULL ORDER BY id').all()
+      .map((r) => [r.id, r.placement_category]),
+      [['lib:commode', 'drawer-cabinet'], ['lib:drawer', 'drawer-cabinet'], ['lib:drawerCab', 'drawer-cabinet']]);
   });
 
   test('every catalogue variant converts to engine records; sizes go from mm to cm', () => {
@@ -38,7 +43,7 @@ describe('placement engine on the furniture catalogue', () => {
     assert.ok(variants.length > 100);
     for (const v of variants) {
       const { item, variant } = placementRecords(db, v.item_id, v.idx);
-      assert.equal(item.category, one('SELECT category_id FROM item WHERE id = ?', v.item_id));
+      assert.equal(item.category, one('SELECT coalesce(placement_category, category_id) FROM item WHERE id = ?', v.item_id));
       if (v.w_mm == null) assert.equal(variant.size, undefined);
       else assert.deepEqual(variant.size, { w: v.w_mm / 10, d: v.d_mm / 10, h: v.h_mm / 10 });
     }
@@ -53,6 +58,10 @@ describe('placement engine on the furniture catalogue', () => {
       assert.ok(one("SELECT count(*) FROM item WHERE category_id = ? AND status = 'active'", key) > 0, key);
     }
     for (const key of finer) assert.equal(one('SELECT count(*) FROM category WHERE id = ?', key), 0, key);
+    // A rule may exempt categories (the bed's bedside tables); they must exist too.
+    for (const rule of Object.values(PLACEMENT_RULES.categories).flatMap((c) => Object.values(c.clearance ?? {}))) {
+      for (const key of rule.except ?? []) assert.ok(one('SELECT count(*) FROM item WHERE category_id = ?', key) > 0, key);
+    }
     // The sofa's comfort rule is measured against the coffee table category.
     assert.equal(PLACEMENT_RULES.categories.sofa.clearance.front.against, 'table');
     assert.ok(one("SELECT count(*) FROM item WHERE category_id = 'table'") > 0);
@@ -76,8 +85,6 @@ describe('placement engine on the furniture catalogue', () => {
   });
 
   test('§8-1 through placement_category and an item override: the drawer front needs 76 cm, a sliding door 60 cm', () => {
-    // Test data only: which catalogue items are drawer cabinets or wardrobes is the PO's call.
-    db.prepare("UPDATE item SET placement_category = 'drawer-cabinet' WHERE id = 'lib:drawer'").run();
     try {
       const drawer = place('drawer', 'lib:drawer', 0, 0);
       assert.equal(drawer.item.category, 'drawer-cabinet');
@@ -95,9 +102,9 @@ describe('placement engine on the furniture catalogue', () => {
       assert.equal(sliding.item.clearanceSource, 'written');
       const again = evaluate([sliding, bed]).findings.find((f) => f.ruleId === 'placement.access' && f.objects[0] === 'drawer');
       assert.deepEqual([again.deficitCm, again.data], [10, 'verified']);   // stated by the item, measured size
-      assert.equal(one("SELECT count(*) FROM catalog_change WHERE tbl = 'item' AND row_key = 'lib:drawer' AND after_json LIKE '%clearance%'") >= 2, true);
+      assert.equal(one("SELECT count(*) FROM catalog_change WHERE tbl = 'item' AND row_key = 'lib:drawer' AND after_json LIKE '%clearance%'") >= 1, true);
     } finally {
-      db.prepare("UPDATE item SET placement_category = NULL, clearance_json = NULL, clearance_source = NULL WHERE id = 'lib:drawer'").run();
+      db.prepare("UPDATE item SET clearance_json = NULL, clearance_source = NULL WHERE id = 'lib:drawer'").run();
     }
   });
 
@@ -115,7 +122,51 @@ describe('placement engine on the furniture catalogue', () => {
     }
   });
 
-  // Open question for PO and 3D (AD-054 handoff): the catalogue bed is 2000 mm along x with its head at −x, the way
-  // layout.js places it, but the bed rule puts its 60 cm access on the left and right, i.e. at the head and foot.
-  test.todo('a bed against its headboard wall gets no access finding at the head');
+  // AD-069 + placement-v2: the default rooms as layout.js draws them, converted in the one place (catalog-frame.js) and
+  // read from the catalogue. Before AD-069 the bed's head against its wall was a conflict and the desk by the window
+  // stood outside the room.
+  function defaultRoom(size) {
+    const { layout } = roomLayout(size);
+    const keyOf = (p) => String(p.key ?? p.t ?? '').split(':')[0];
+    const boxes = [
+      ...Object.entries(layout).filter(([, p]) => p && typeof p === 'object' && Number.isFinite(p.sx) && Number.isFinite(p.x)),
+      ...(layout.fixtures ?? []).map((f, i) => [keyOf(f), f, `#${i}`]),
+    ];
+    const host = boxes.find(([k]) => k === 'dtable' || k === 'desk');
+    return boxes.filter(([key]) => one('SELECT count(*) FROM item WHERE id = ?', `piece:${key}`)).map(([key, box, n = '']) => {
+      const { item, variant } = placementRecords(db, `piece:${key}`);
+      const { size: footprint, ...at } = placementFromLayout(key, box);
+      const h = key === 'rug' ? 0.01 : (variant.size?.h ?? 100) / 100;   // room-sized pieces: no catalogue height yet
+      const y = item.wall === 'ceiling' ? size.h - h : undefined;
+      // The layout's own box is the placed size (room-sized pieces, chosen variants); the catalogue gives the height.
+      return { id: key + n, ...at, item, variant: { ...variant, size: undefined }, size: { ...footprint, h }, y,
+        hostId: key === 'dchair' && host ? host[0] + host[2] : undefined };
+    });
+  }
+  const ROOMS = [...['客廳', '臥室', '餐廳', '書房', '廚房', '衛浴'].map((space) => ({ w: 5, d: 4.2, h: 2.8, space })),
+    { w: 5, d: 4.2, h: 2.8, space: '書房', deskByWindow: true }];
+
+  test('AD-069: every default room, converted from layout.js and read from the catalogue, has no conflict', () => {
+    for (const size of ROOMS) {
+      const placements = defaultRoom(size);
+      assert.ok(placements.length >= 2, size.space);   // the desk by the window: desk and chair
+      const bounds = { x: 0, z: 0, w: size.w, d: size.d, h: size.h, source: 'measured' };
+      const report = evaluatePlacements({ profile: PLACEMENT_RULES, geometry: { bounds }, placements });
+      assert.deepEqual(report.findings.filter((f) => f.severity === 'conflict'), [], `${size.space}${size.deskByWindow ? ' (desk by the window)' : ''}`);
+    }
+  });
+
+  test('placement-v2 with the catalogue bed: a drawer cabinet facing its long side needs 76 cm, not 76 + 60', () => {
+    const size = { w: 5, d: 4.2, h: 2.8, space: '臥室' };
+    const room = defaultRoom(size).filter((p) => ['bed', 'nightA', 'nightB'].includes(p.id));
+    const bed = room.find((p) => p.id === 'bed');
+    const longSide = bed.z + bed.size.w / 2;   // turned a quarter: the bed's width runs along z
+    // Facing the bed, towards its foot so the bedside table at the head is out of the way.
+    const drawerAt = (gap) => place('drawer', 'lib:drawer', bed.x + 0.5, longSide + gap + 0.34, { turn: Math.PI });
+    const check = (gap) => evaluate([...room, drawerAt(gap)]).findings.filter((f) => f.severity === 'conflict')
+      .map((f) => [f.ruleId, f.objects.join('→'), f.deficitCm]);
+    assert.deepEqual(check(0.8), []);
+    // 50 cm: short of the drawer's 76 cm and of the bed's own 60 cm walkway
+    assert.deepEqual(check(0.5), [['placement.access', 'bed→drawer', 10], ['placement.access', 'drawer→bed', 26]]);
+  });
 });
