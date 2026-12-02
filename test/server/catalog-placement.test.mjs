@@ -136,8 +136,9 @@ describe('placement engine on the furniture catalogue', () => {
     return boxes.filter(([key]) => one('SELECT count(*) FROM item WHERE id = ?', `piece:${key}`)).map(([key, box, n = '']) => {
       const { item, variant } = placementRecords(db, `piece:${key}`);
       const { size: footprint, ...at } = placementFromLayout(key, box);
-      const h = key === 'rug' ? 0.01 : (variant.size?.h ?? 100) / 100;   // room-sized pieces: no catalogue height yet
-      const y = item.wall === 'ceiling' ? size.h - h : undefined;
+      // Height: the variant's, or the measured height of a room-sized piece (AD-070); none leaves it unverified.
+      const h = key === 'rug' ? 0.01 : (variant.size?.h ?? item.height) / 100;
+      const y = item.wall === 'ceiling' ? size.h - h : Number.isFinite(item.mountedAt) ? item.mountedAt / 100 : undefined;
       // The layout's own box is the placed size (room-sized pieces, chosen variants); the catalogue gives the height.
       return { id: key + n, ...at, item, variant: { ...variant, size: undefined }, size: { ...footprint, h }, y,
         hostId: key === 'dchair' && host ? host[0] + host[2] : undefined };
@@ -154,6 +155,34 @@ describe('placement engine on the furniture catalogue', () => {
       const report = evaluatePlacements({ profile: PLACEMENT_RULES, geometry: { bounds }, placements });
       assert.deepEqual(report.findings.filter((f) => f.severity === 'conflict'), [], `${size.space}${size.deskByWindow ? ' (desk by the window)' : ''}`);
     }
+  });
+
+  // AD-070: with the measured heights every pair of pieces is really compared. The only unverified checks left are the
+  // inputs this test does not give (doors, windows, aisles, columns, wall spans, measured gaps) and pieces whose
+  // category has no clearance rule.
+  test('AD-070: the default rooms have no unexpected unverified check; the wall cabinet is checked against the counter', () => {
+    const NOT_GIVEN = new Set(['placement.door', 'placement.window', 'placement.aisle', 'placement.column', 'placement.wall',
+      'placement.aisle-width', 'placement.door-bed']);
+    for (const size of ROOMS) {
+      const placements = defaultRoom(size);
+      const bounds = { x: 0, z: 0, w: size.w, d: size.d, h: size.h, source: 'measured' };
+      const report = evaluatePlacements({ profile: PLACEMENT_RULES, geometry: { bounds }, placements });
+      const noRule = (id) => !PLACEMENT_RULES.categories[placements.find((p) => p.id === id)?.item.category]?.clearance;
+      const unexpected = [...report.checks, ...report.findings].filter((c) => c.data === 'unverified')
+        .filter((c) => !(NOT_GIVEN.has(c.ruleId) && c.objects.at(-1) === 'room'))
+        .filter((c) => !(c.ruleId === 'placement.access' && c.objects.length === 1 && noRule(c.objects[0])));
+      assert.deepEqual(unexpected, [], `${size.space}${size.deskByWindow ? ' (desk by the window)' : ''}`);
+    }
+    const kitchen = defaultRoom({ w: 5, d: 4.2, h: 2.8, space: '廚房' });
+    const upper = kitchen.find((p) => p.id.startsWith('upper')), counter = kitchen.find((p) => p.id.startsWith('counter'));
+    assert.deepEqual([upper.y, upper.size.h, counter.size.h], [1.5, 0.7, 0.92]);   // 3D's AD-070 measurements
+    const report = evaluatePlacements({ profile: PLACEMENT_RULES, geometry: { bounds: { x: 0, z: 0, w: 5, d: 4.2, h: 2.8 } }, placements: kitchen });
+    const pair = report.checks.find((c) => c.ruleId === 'placement.collision' && c.objects.includes(upper.id) && c.objects.includes(counter.id));
+    assert.ok(pair && pair.data !== 'unverified', 'the cabinet and the counter are compared');
+    assert.deepEqual(report.findings.filter((f) => f.ruleId === 'placement.collision'), []);   // 920 mm top, 1500 mm underside
+    // The same pair with the cabinet hanging into the counter's height would collide: the check is real.
+    const low = evaluatePlacements({ profile: PLACEMENT_RULES, placements: kitchen.map((p) => (p === upper ? { ...p, y: 0.5 } : p)) });
+    assert.ok(low.findings.some((f) => f.ruleId === 'placement.collision' && f.objects.includes(upper.id) && f.objects.includes(counter.id)));
   });
 
   test('placement-v2 with the catalogue bed: a drawer cabinet facing its long side needs 76 cm, not 76 + 60', () => {

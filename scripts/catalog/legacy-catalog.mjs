@@ -48,6 +48,8 @@ export async function loadLegacyCatalog(repo) {
     throw new Error(`catalog/measured-pieces.json is ${measuredPiecesFile.schema}; the import needs measured-pieces/2 (catalogue frame, AD-069)`);
   }
   const measuredPieces = new Map((measuredPiecesFile?.pieces ?? []).map((x) => [x.id, x]));
+  // AD-070: room-sized pieces have no catalogue footprint, but their height and mounting height are fixed.
+  const roomSized = new Map((measuredPiecesFile?.roomSized ?? []).map((x) => [x.id, x]));
   // AD-069: layout.js sizes are in its own frame; catalogue-frame.js is the one conversion.
   const { catalogueFootprint, placementFromLayout } = await lib('prototype/fast-route/lib/catalog-frame.js');
   const fc = await lib('prototype/fast-route/lib/edit-furniture-catalog.js');
@@ -269,6 +271,7 @@ export async function loadLegacyCatalog(repo) {
     // Match each variant by index AND name (AD-065 review): a reordered or renamed variant is reported, never given
     // another variant's size.
     const mountedAt = new Set();
+    let roomHeight = null;
     if (drawn && (sizeMode === 'fixed' || sizeMode === 'variants')) for (const v of variants) {
       const m = drawn.variants.find((x) => (x.idx ?? x.index) === v.index);
       if (!m) note('missing', `piece:${key}`, `measured-pieces.json 沒有第 ${v.index} 款（${v.name}）`);
@@ -291,6 +294,14 @@ export async function loadLegacyCatalog(repo) {
       note('missing', `piece:${key}`, `只能換款的品項，款式的寬深已知（${variants.map((v) => v.partial ? `${v.name} ${v.partial.w ?? '?'}×${v.partial.d ?? '?'}` : v.name).join('、')}），高度不知道，款式尺寸先存 null，要 3D 補`);
     } else if (sizeMode === 'room') {
       note('decided', `piece:${key}`, `size_mode room（${ROOM_RULE[key]}）：尺寸由 layout 依房間算，擺放時凍結`);
+      const m = roomSized.get(`piece:${key}`);
+      if (!m) note('missing', `piece:${key}`, '依房間算尺寸的家具沒有量測高度（measured-pieces.json roomSized）');
+      else {
+        // Stored on the item (a variant's size is all three dimensions or none): height of the body, accessories excluded.
+        roomHeight = { heightMm: m.h_mm, ...(m.mountedAt_mm > 0 && { mountedAtMm: m.mountedAt_mm }),
+          ...(m.perLook && { heightPerLookMm: Object.fromEntries(Object.entries(m.perLook).map(([look, v]) => [look, v.h_mm])) }) };
+        note('decided', `piece:${key}`, `高度依 AD-070 量測：${m.h_mm} mm${m.mountedAt_mm > 0 ? `，離地 ${m.mountedAt_mm} mm` : ''}`);
+      }
     }
     items[`piece:${key}`] = { id: `piece:${key}`, kind: 'layout-piece', name: p.label, category: key,
       rooms: key === 'island' ? ['廚房'] : spacesWith(key), roomsSource: key === 'island' ? 'stated' : 'derived', wall: PIECE_WALL[key] ?? 'none', wallSource: 'derived',
@@ -298,7 +309,8 @@ export async function loadLegacyCatalog(repo) {
       price: p.cut ? { currency: 'TWD', illustrative: true, kind: 'removal-credit', range: wan(p.cut), estimateItem: p.cost } : { currency: 'TWD', illustrative: true, kind: 'included' },
       variants, finishes: pieceMaterials.get(key) ?? [],
       data: { movable: Boolean(p.movable), removable: Boolean(p.removable), fixed: Boolean(p.fixed),
-        ...(mountedAt.size === 1 && [...mountedAt][0] > 0 && { mountedAtMm: [...mountedAt][0] }),   // wall-hung: underside above the floor (AD-065)
+        ...(mountedAt.size === 1 && [...mountedAt][0] > 0 && { mountedAtMm: [...mountedAt][0] }),
+        ...roomHeight,   // wall-hung: underside above the floor (AD-065)
         source: EXTRA_PIECES[key] ? 'layout.js (AD-061 review)' : 'edit-furniture-catalog.js PIECES' } };
     if (!items[`piece:${key}`].rooms.length) note('missing', `piece:${key}`, '在 5 × 4.2 公尺的預設配置裡沒有出現，可放的房間要人工寫');
     if (key === 'island') note('decided', 'piece:island', '可放的房間：只放廚房（PO 2026-12-02）');
