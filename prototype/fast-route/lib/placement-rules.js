@@ -9,21 +9,27 @@ const LOWES = 'https://www.lowes.com/n/how-to/arrange-furniture';
 const WARDROBE = frozen({ front: access(76) }, source('ergonomics', 'AD-054 §5 cabinet access', BEDROOM,
   'https://codesignal.com/learn/courses/measuring-space-at-home/lessons/checking-furniture-fit'));
 
+// placement-v2 (PO 2026-12-02, AD-054 and AD-069). Pieces face +z (catalogue-frame.js), so a bed's sides are its long
+// sides. The bedside walkway is shareable: it can be a cabinet's standing space, so a bed and a wardrobe need 76 cm
+// between them, not 76 + 60. Bedside tables beside the head do not block it. Only dining chairs tuck under a table.
+// The desk's 107 cm comfort is the room behind the chair, in front of the desk (Houzz 42 in), not behind the desk.
+// Frozen-room diff v1 → v2: Shared/interior-design/AD-054-evidence/rules-diff-v1-to-v2.json.
+const BED_SIDE = { ...access(60, true), comfortCm: 76, except: ['nightA', 'nightB'] };
+
 export const PLACEMENT_RULES = {
-  version: 'placement-v1',
+  version: 'placement-v2',
   bufferCm: 2,
   categories: {
     'hinged-wardrobe': WARDROBE,
     'drawer-cabinet': WARDROBE,
-    bed: frozen({ side: { ...access(60), comfortCm: 76 } },
+    bed: frozen({ side: BED_SIDE },
       source('ergonomics', 'AD-054 §5 bedside access and comfort', LOWES, BEDROOM)),
     dtable: { ...frozen({ front: { ...access(75, true), seating: true } }, source('internal', 'AD-054 §5 dining chair pull-out',
       'https://www.apartmenttherapy.com/dimensions-to-follow-proper-furniture-spacing-basics-149156', LOWES)), supportsTuckUnder: true },
     sofa: frozen({ front: comfort(40, { against: 'table' }) }, source('ergonomics', 'AD-054 §5 coffee table spacing', LIVING,
       'https://amp.cbc.ca/life/thegoods/design-by-numbers-simple-standards-to-instantly-improve-your-living-room-layout-1.4484853')),
-    desk: { ...frozen({ front: { ...access(75, true), seating: true }, back: comfort(107) },
+    desk: { ...frozen({ front: { ...access(75, true), seating: true, comfortCm: 107 } },
       source('internal', 'AD-054 §5 desk access and comfort', 'https://www.houzz.com.sg/ideabooks/109239110')), supportsTuckUnder: true },
-    chair: { overlap: 'tuck-under' },
     dchair: { overlap: 'tuck-under' },
     rug: { overlap: 'underlay' },
   },
@@ -98,7 +104,9 @@ export function validatePlacementRules(profile) {
           || !validCm(rule.cm) || !['access', 'comfort'].includes(rule.kind) || typeof rule.shareable !== 'boolean'
           || (rule.seating !== undefined && (typeof rule.seating !== 'boolean' || !entry.supportsTuckUnder))
           || (rule.comfortCm !== undefined && (rule.kind !== 'access' || !validCm(rule.comfortCm) || rule.comfortCm < rule.cm))
-          || (rule.against !== undefined && (rule.kind !== 'comfort' || typeof rule.against !== 'string' || !rule.against))) {
+          || (rule.against !== undefined && (rule.kind !== 'comfort' || typeof rule.against !== 'string' || !rule.against))
+          || (rule.except !== undefined && (!Array.isArray(rule.except)
+            || rule.except.some((key) => typeof key !== 'string' || !key)))) {
         errors.push(`${category}.${direction}: invalid clearance rule`);
       }
     }
