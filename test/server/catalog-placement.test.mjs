@@ -27,7 +27,7 @@ describe('placement engine on the furniture catalogue', () => {
   const evaluate = (placements) => evaluatePlacements({ profile: PLACEMENT_RULES, geometry: room, placements });
 
   test('schema 2 adds the placement fields; the first import fills only the PO\'s drawer cabinets', () => {
-    assert.equal(one('PRAGMA user_version'), 2);
+    assert.equal(one('PRAGMA user_version'), 3);
     for (const table of ['item', 'variant']) {
       assert.equal(one(`SELECT count(*) FROM ${table} WHERE clearance_json IS NOT NULL OR specs_json IS NOT NULL
         OR needs_json IS NOT NULL OR knockdown IS NOT NULL`), 0, table);

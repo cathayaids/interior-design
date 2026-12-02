@@ -19,6 +19,7 @@
     "db:migrate": "node scripts/db-migrate.mjs",
     "db:test-reset": "node scripts/db-test-reset.mjs",
     "catalog:check": "node --no-warnings scripts/catalog-check.mjs",
+    "catalog:migrate": "node --no-warnings scripts/catalog-migrate.mjs",
     "test:server": "node scripts/db-local-guard.mjs && node --test --test-concurrency=1 test/server/*.test.mjs"
   }
 }
