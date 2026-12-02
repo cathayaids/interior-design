@@ -36,15 +36,21 @@ export function createCatalogResolver(doc) {
     return COLOR_VALUE.test(legacy) ? legacy : null;
   }
 
+  // Answers are copies, frozen: a caller changing one never changes the cached document.
+  const copy = (row) => (row == null ? null : Object.freeze(structuredClone(row)));
+  const colour = (id) => Object.freeze({ id, color: id.slice('color/'.length).toLowerCase() });
+
   const itemOf = (itemId, scope = 'added.item') => {
     const id = resolveId(scope, itemId);
     return id ? items.get(id) ?? null : null;
   };
 
   /**
-   * One placement's catalogue facts, or null when the item, variant or finish is not in the catalogue.
-   * `variantRef: "user:<id>"` (homeowner variants, D6) is not supported in v2's first version: null.
+   * One placement's catalogue facts, or null when the item or variant is not in the catalogue, or for
+   * `variantRef: "user:<id>"` (homeowner variants, D6, not in v2's first version).
    * `finishOptionId` is checked against the item's finishes (legacy short ids through the `materials.<category>` scope).
+   * A finish that does not resolve does not lose the piece: it still draws (an offline cache may not know a new
+   * finish yet, plan §8.3), with `finish: null` and `unresolved: ['finish']`; commands that set a finish refuse it.
    */
   function item({ itemId, variantIndex = 0, finishOptionId, variantRef } = {}) {
     if (variantRef != null && (typeof variantRef !== 'string' || USER_VARIANT.test(variantRef))) return null;
@@ -54,12 +60,12 @@ export function createCatalogResolver(doc) {
     if (!variant) return null;
     const finishIds = row.finishIds ?? [];
     let chosen = null;
+    const unresolved = [];
     if (finishOptionId != null) {
       const id = resolveId(`materials.${row.category}`, finishOptionId);
-      if (!id) return null;
-      if (COLOR_VALUE.test(id)) chosen = { id, color: id.slice('color/'.length).toLowerCase() };
-      else if (finishIds.includes(id)) chosen = finishes.get(id) ?? null;
-      if (!chosen) return null;
+      if (id && COLOR_VALUE.test(id)) chosen = colour(id);
+      else if (id && finishIds.includes(id)) chosen = copy(finishes.get(id));
+      if (!chosen) unresolved.push('finish');
     }
     return Object.freeze({
       itemId: row.id, variantIndex, kind: row.kind, name: row.name, variantName: variant.name, category: row.category,
@@ -75,6 +81,7 @@ export function createCatalogResolver(doc) {
       assetId: variant.assetId ?? row.assetId ?? null,
       finishes: [...finishIds],
       finish: chosen,
+      unresolved: Object.freeze(unresolved),
       price: structuredClone(variant.price ?? row.price ?? null),
     });
   }
@@ -83,8 +90,8 @@ export function createCatalogResolver(doc) {
   function finish(scope, legacy) {
     const id = resolveId(scope, legacy);
     if (!id) return null;
-    if (COLOR_VALUE.test(id)) return Object.freeze({ id, color: id.slice('color/'.length).toLowerCase() });
-    return finishes.get(id) ?? null;
+    if (COLOR_VALUE.test(id)) return colour(id);
+    return copy(finishes.get(id));
   }
 
   return Object.freeze({
@@ -92,8 +99,8 @@ export function createCatalogResolver(doc) {
     resolveId,
     item,
     finish,
-    style: (scope, legacy) => styles.get(resolveId(scope, legacy)) ?? null,
-    look: (id) => looks.get(id) ?? null,
-    asset: (id) => assets.get(id) ?? null,
+    style: (scope, legacy) => copy(styles.get(resolveId(scope, legacy))),
+    look: (id) => copy(looks.get(id)),
+    asset: (id) => copy(assets.get(id)),
   });
 }
