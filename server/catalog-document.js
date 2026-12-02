@@ -78,7 +78,7 @@ export function catalogDocument(db) {
   const rooms = group(all('SELECT item_id, space FROM item_room ORDER BY item_id, rowid'), 'item_id', (r) => r.space);
   const styles = group(all('SELECT item_id, style_id FROM item_style ORDER BY item_id, rowid'), 'item_id', (r) => r.style_id);
   const tags = group(all('SELECT item_id, tag FROM item_tag ORDER BY item_id, rowid'), 'item_id', (r) => r.tag);
-  const itemFinishes = group(all('SELECT item_id, finish_id FROM item_finish ORDER BY item_id, rowid'), 'item_id', (r) => r.finish_id);
+  const itemFinishes = group(all('SELECT item_id, finish_id FROM item_finish ORDER BY item_id, finish_id'), 'item_id', (r) => r.finish_id);
   const variants = group(all('SELECT * FROM variant ORDER BY item_id, idx'), 'item_id', (v) => ({
     index: v.idx, name: v.name, sizeMm: v.w_mm == null ? null : { w: v.w_mm, d: v.d_mm, h: v.h_mm }, status: v.status,
     ...(v.asset_id && { assetId: v.asset_id }), ...(v.price_json && { price: json(v.price_json) }),
