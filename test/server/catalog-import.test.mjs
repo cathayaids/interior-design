@@ -148,7 +148,15 @@ describe('catalogue first import', () => {
       assert.deepEqual([v.w_mm, v.d_mm, v.h_mm, v.size_source], [m.w_mm, m.d_mm, m.h_mm, 'measured'], `${p.id}#${m.idx}`);
     }
     assert.equal(JSON.parse(one("SELECT data_json FROM item WHERE id = 'piece:vanity'")).mountedAtMm, 300);
-    assert.equal(one("SELECT count(*) FROM item WHERE json_extract(data_json, '$.mountedAtMm') IS NOT NULL"), 1);
+    // AD-070: room-sized pieces keep their measured height on the item; the wall cabinet also its mounting height.
+    const roomSized = JSON.parse(readFileSync(new URL('../../catalog/measured-pieces.json', import.meta.url), 'utf8')).roomSized;
+    assert.equal(roomSized.length, 7);
+    for (const m of roomSized) {
+      const data = JSON.parse(one('SELECT data_json FROM item WHERE id = ?', m.id));
+      assert.deepEqual([data.heightMm, data.mountedAtMm ?? 0], [m.h_mm, m.mountedAt_mm], m.id);
+    }
+    assert.deepEqual(JSON.parse(one("SELECT data_json FROM item WHERE id = 'piece:sofa'")).heightPerLookMm, { muji: 851 });
+    assert.equal(one("SELECT count(*) FROM item WHERE json_extract(data_json, '$.mountedAtMm') IS NOT NULL"), 2);   // vanity, upper
   });
 
   test('asset normalisation settings match the AD-063 measurement file, record by record', () => {
