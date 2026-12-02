@@ -139,6 +139,18 @@ describe('catalogue first import', () => {
     assert.deepEqual(result.notes.filter((n) => n.level === 'missing'), []);
   });
 
+  test('system pieces take the AD-065 measured sizes by index and name, and keep the washbasin mounting height', () => {
+    const measured = JSON.parse(readFileSync(new URL('../../catalog/measured-pieces.json', import.meta.url), 'utf8')).pieces;
+    for (const p of measured) for (const m of p.variants) {
+      const v = db.prepare('SELECT name, w_mm, d_mm, h_mm, size_source FROM variant WHERE item_id = ? AND idx = ?').get(p.id, m.idx ?? m.index);
+      assert.ok(v, `${p.id}#${m.idx}`);
+      assert.equal(v.name, m.name, `${p.id}#${m.idx} name`);
+      assert.deepEqual([v.w_mm, v.d_mm, v.h_mm, v.size_source], [m.w_mm, m.d_mm, m.h_mm, 'measured'], `${p.id}#${m.idx}`);
+    }
+    assert.equal(JSON.parse(one("SELECT data_json FROM item WHERE id = 'piece:vanity'")).mountedAtMm, 300);
+    assert.equal(one("SELECT count(*) FROM item WHERE json_extract(data_json, '$.mountedAtMm') IS NOT NULL"), 1);
+  });
+
   test('asset normalisation settings match the AD-063 measurement file, record by record', () => {
     const measured = JSON.parse(readFileSync(new URL('../../catalog/measured-assets.json', import.meta.url), 'utf8')).assets;
     assert.equal(measured.length, 90);
