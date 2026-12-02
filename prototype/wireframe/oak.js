@@ -26,6 +26,7 @@ import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fe
 import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState, findFreeSpot,
   findPiece, nameOf, normalizeRoomState, replacementVerdict, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
 import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
+import { addPrices, addedCost, curatedAdjustments, editAdjustments, rugPricing } from './fast-route/lib/room-quote.js';
 import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/lib/photo-finish.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
@@ -36,7 +37,7 @@ import { briefDiagram } from './fast-route/lib/brief-diagram.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
 import { buildEditReport, chooseProvider, providerFromParam, sendEditReport } from './fast-route/lib/edit-log.js';
 import { setCatalog } from './fast-route/lib/edit-commands.js';
-import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libraryItems, libraryLook, material, materialCost, materialSpecs,
+import { CATEGORIES, LICENCES, SURFACES, SURFACE_NAMES, effectiveMaterials, libraryItems, libraryLook, material, materialSpecs,
   searchLibrary, styleNames, surfaceOptions } from './fast-route/lib/style-library.js';
 import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, preferenceFit, recommendLooks, tune } from './fast-route/lib/style-advisor.js';
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
@@ -1558,7 +1559,6 @@ function modelControls(container, size, look, onCover) {
   return {controls, restart};
 }
 
-const addPrices = ([low, high], [extraLow, extraHigh]) => [low + extraLow, high + extraHigh];
 const sumCosts = items => items.reduce((total, item) => addPrices(total, item.values), [0,0]);
 
 function roomCostAdjustments(index, changeKeys = draft.changes, projectDraft = draft) {
@@ -1582,55 +1582,10 @@ function roomCostAdjustments(index, changeKeys = draft.changes, projectDraft = d
     const edits = roomEdits(null, projectDraft);
     for (const item of livingFurniture) if (edits.removed.includes(item.key)) add('furniture', item.cut.map(value => -value));
     editAdjustments('客廳', edits, add, roomArea(0, projectDraft));
-    for (const selected of edits.curatedItems ?? []) {
-      const key = selected.slotId, info = piecesFor('客廳')[key];
-      if (!info || !Number.isSafeInteger(selected.unitPriceTwd)) continue;
-      if (edits.removed.includes(key)) continue;   // a removed piece is already deducted once above
-      // The illustrative allowance for this piece is replaced with the selected catalog price.
-      add('furniture', [selected.unitPriceTwd / 10000 - info.cut[1], selected.unitPriceTwd / 10000 - info.cut[0]]);
-      if (key === 'sofa' && projectDraft.changedRooms.has(0)) add('furniture', livingFurniture[1].extra.map(value => -value));
-      if (key === 'chair' && projectDraft.chairChanged) add('furniture', livingFurniture[0].extra.map(value => -value));
-      if (!info.legacy) {
-        const variantDelta = info.variants?.[edits.variants[key]]?.delta;
-        if (variantDelta) add('furniture', variantDelta.map(value => -value));
-        const materialDelta = info.materials?.find(option => option.id === edits.materials[key])?.delta;
-        if (materialDelta) add('furniture', materialDelta.map(value => -value));
-      }
-    }
+    curatedAdjustments(edits, add, key => key === 'sofa' && projectDraft.changedRooms.has(0) ? livingFurniture[1].extra
+      : key === 'chair' && projectDraft.chairChanged ? livingFurniture[0].extra : null);
   }
   return adjustments;
-}
-/** A resized rug is priced by area against this room's own rug: {rugArea, rugScale} for designEstimate, {} when not resized. */
-function rugPricing(room) {
-  if (!room?.edits?.sizes?.rug) return {};
-  const now = roomLayout(room).layout.rug, plain = roomLayout({...room, edits:{...room.edits, sizes:{}}}).layout.rug;
-  return now && plain ? {rugArea:now.sx * now.sz, rugScale:(now.sx * now.sz) / (plain.sx * plain.sz)} : {};
-}
-/** Estimate item and illustrative price of one added piece: phase-1 add list, or an object-library piece by its size. */
-function addedCost(piece) {
-  if (ADDABLE[piece.item]) return [ADDABLE[piece.item].cost, ADDABLE[piece.item].delta];
-  const big = (piece.sx ?? 0) * (piece.sz ?? 0) > 0.5 || (piece.h ?? 0) > 1.5;
-  return [String(piece.item).startsWith('lib:') && /櫃|架|條案|斗櫃|桌/.test(piece.label ?? '') ? 'cabinet' : 'furniture', big ? [1.5, 3] : [0.5, 1.2]];
-}
-/** Price deltas of the catalogue edits (styles, sizes, materials, removed and added pieces), all illustrative. */
-function editAdjustments(kind, edits, add, ping = 8) {
-  if (window.HB_CATALOG) for (const [key, values] of materialCost(window.HB_CATALOG, edits, ping)) add(key, values);
-  const pieces = piecesFor(kind);
-  const legacy = key => kind === '客廳' && pieces[key]?.legacy;   // the living room's sofa and chair keep their photo-backed pricing
-  for (const key of edits.removed) {
-    const info = pieces[key];
-    if (info?.cut && !legacy(key)) add(info.cost, info.cut.map(value => -value));
-  }
-  for (const [key, index] of Object.entries(edits.variants)) {
-    const variant = pieces[key]?.variants?.[index];
-    if (variant?.delta && !legacy(key)) add(pieces[key].cost, variant.delta);
-  }
-  for (const [key, id] of Object.entries(edits.materials)) {
-    const options = FINISHES[key]?.options ?? pieces[key]?.materials;
-    const material = options?.find(option => option.id === id);
-    if (material?.delta && !legacy(key)) add(FINISHES[key]?.cost ?? pieces[key].cost, material.delta);
-  }
-  for (const piece of edits.added) add(...addedCost(piece));
 }
 
 function roomCostItems(index = draft.room, changeKeys = draft.changes, projectDraft = draft) {
