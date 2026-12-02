@@ -1,7 +1,17 @@
 {
- "schema": "measured-pieces/1",
+ "schema": "measured-pieces/2",
  "units": "mm",
- "convention": "w × d = catalogue footprint in the piece's unturned frame (w along x); h = floor to the top of what is drawn, decorations excluded; mountedAt_mm = height of the underside for wall-hung pieces",
+ "convention": "catalogue frame: front +z, w = width across the front (x), d = depth front to back (z); h = floor to the top of what is drawn, decorations excluded; mountedAt_mm = height of the underside for wall-hung pieces. layoutTurnDeg: catalogue turn = layout turn + this (a 90 piece has w and d exchanged against layout.js sx / sz)",
+ "frontPlusXInLayout": [
+  "bed",
+  "sofa",
+  "desk",
+  "counter",
+  "upper",
+  "fridge",
+  "vanity",
+  "toilet"
+ ],
  "drawnAs": "oak.js rooms: reference mode, style models loaded",
  "generatedBy": "node scripts/measure-pieces.mjs",
  "pieces": [
@@ -9,18 +19,20 @@
    "id": "piece:bed",
    "key": "bed",
    "label": "床",
+   "front": "+z",
+   "layoutTurnDeg": 90,
    "variants": [
     {
      "idx": 0,
      "name": "目前的床",
-     "w_mm": 2000,
-     "d_mm": 1500,
+     "w_mm": 1500,
+     "d_mm": 2000,
      "h_mm": 1020,
      "source": "program",
      "mountedAt_mm": 0,
      "drawn": {
-      "w_mm": 2000,
-      "d_mm": 1616,
+      "w_mm": 1616,
+      "d_mm": 2000,
       "h_mm": 1020,
       "withDecor_h_mm": 1020
      }
@@ -28,14 +40,14 @@
     {
      "idx": 1,
      "name": "單人床 105×200",
-     "w_mm": 2000,
-     "d_mm": 1050,
+     "w_mm": 1050,
+     "d_mm": 2000,
      "h_mm": 1020,
      "source": "program",
      "mountedAt_mm": 0,
      "drawn": {
-      "w_mm": 2000,
-      "d_mm": 1166,
+      "w_mm": 1166,
+      "d_mm": 2000,
       "h_mm": 1020,
       "withDecor_h_mm": 1020
      }
@@ -43,14 +55,14 @@
     {
      "idx": 2,
      "name": "加大雙人床 180×200",
-     "w_mm": 2000,
-     "d_mm": 1800,
+     "w_mm": 1800,
+     "d_mm": 2000,
      "h_mm": 1020,
      "source": "program",
      "mountedAt_mm": 0,
      "drawn": {
-      "w_mm": 2000,
-      "d_mm": 1916,
+      "w_mm": 1916,
+      "d_mm": 2000,
       "h_mm": 1020,
       "withDecor_h_mm": 1020
      }
@@ -58,14 +70,14 @@
     {
      "idx": 3,
      "name": "雙人床 150×200",
-     "w_mm": 2000,
-     "d_mm": 1500,
+     "w_mm": 1500,
+     "d_mm": 2000,
      "h_mm": 1020,
      "source": "program",
      "mountedAt_mm": 0,
      "drawn": {
-      "w_mm": 2000,
-      "d_mm": 1616,
+      "w_mm": 1616,
+      "d_mm": 2000,
       "h_mm": 1020,
       "withDecor_h_mm": 1020
      }
@@ -73,14 +85,14 @@
     {
      "idx": 4,
      "name": "特大雙人床 190×200",
-     "w_mm": 2000,
-     "d_mm": 1900,
+     "w_mm": 1900,
+     "d_mm": 2000,
      "h_mm": 1020,
      "source": "program",
      "mountedAt_mm": 0,
      "drawn": {
-      "w_mm": 2000,
-      "d_mm": 2016,
+      "w_mm": 2016,
+      "d_mm": 2000,
       "h_mm": 1020,
       "withDecor_h_mm": 1020
      }
@@ -97,6 +109,8 @@
    "id": "piece:chair",
    "key": "chair",
    "label": "單椅",
+   "front": "+z",
+   "layoutTurnDeg": 0,
    "variants": [
     {
      "idx": 0,
@@ -154,6 +168,8 @@
    "id": "piece:dchair",
    "key": "dchair",
    "label": "餐桌",
+   "front": "+z",
+   "layoutTurnDeg": 0,
    "variants": [
     {
      "idx": 0,
@@ -176,18 +192,20 @@
    "id": "piece:fridge",
    "key": "fridge",
    "label": "冰箱",
+   "front": "+z",
+   "layoutTurnDeg": 90,
    "variants": [
     {
      "idx": 0,
      "name": "單門冰箱（示意位置）",
-     "w_mm": 720,
-     "d_mm": 700,
+     "w_mm": 700,
+     "d_mm": 720,
      "h_mm": 1820,
      "source": "program",
      "mountedAt_mm": 0,
      "drawn": {
-      "w_mm": 720,
-      "d_mm": 700,
+      "w_mm": 700,
+      "d_mm": 720,
       "h_mm": 1820,
       "withDecor_h_mm": 1820
      }
@@ -198,6 +216,8 @@
    "id": "piece:lamp",
    "key": "lamp",
    "label": "立燈",
+   "front": "none",
+   "layoutTurnDeg": 0,
    "variants": [
     {
      "idx": 0,
@@ -226,6 +246,8 @@
    "id": "piece:nightA",
    "key": "nightA",
    "label": "床頭櫃（窗側）",
+   "front": "none",
+   "layoutTurnDeg": 0,
    "variants": [
     {
      "idx": 0,
@@ -248,6 +270,8 @@
    "id": "piece:nightB",
    "key": "nightB",
    "label": "床頭櫃（門側）",
+   "front": "none",
+   "layoutTurnDeg": 0,
    "variants": [
     {
      "idx": 0,
@@ -270,6 +294,8 @@
    "id": "piece:pendant",
    "key": "pendant",
    "label": null,
+   "front": "none",
+   "layoutTurnDeg": 0,
    "variants": [
     {
      "idx": 0,
@@ -304,6 +330,8 @@
    "id": "piece:plant",
    "key": "plant",
    "label": "盆栽",
+   "front": "none",
+   "layoutTurnDeg": 0,
    "variants": [
     {
      "idx": 0,
@@ -330,6 +358,8 @@
    "id": "piece:sideboard",
    "key": "sideboard",
    "label": "窗下低櫃",
+   "front": "+z",
+   "layoutTurnDeg": 0,
    "variants": [
     {
      "idx": 0,
@@ -352,6 +382,8 @@
    "id": "piece:sidetable",
    "key": "sidetable",
    "label": "邊几",
+   "front": "none",
+   "layoutTurnDeg": 0,
    "variants": [
     {
      "idx": 0,
@@ -378,6 +410,8 @@
    "id": "piece:table",
    "key": "table",
    "label": "茶几",
+   "front": "none",
+   "layoutTurnDeg": 0,
    "variants": [
     {
      "idx": 0,
@@ -430,18 +464,20 @@
    "id": "piece:toilet",
    "key": "toilet",
    "label": "馬桶",
+   "front": "+z",
+   "layoutTurnDeg": 90,
    "variants": [
     {
      "idx": 0,
      "name": "單體馬桶",
-     "w_mm": 700,
-     "d_mm": 400,
+     "w_mm": 400,
+     "d_mm": 700,
      "h_mm": 800,
      "source": "program",
      "mountedAt_mm": 0,
      "drawn": {
-      "w_mm": 670,
-      "d_mm": 380,
+      "w_mm": 380,
+      "d_mm": 670,
       "h_mm": 800,
       "withDecor_h_mm": 800
      }
@@ -449,14 +485,14 @@
     {
      "idx": 1,
      "name": "壁掛馬桶",
-     "w_mm": 700,
-     "d_mm": 400,
+     "w_mm": 400,
+     "d_mm": 700,
      "h_mm": 800,
      "source": "program",
      "mountedAt_mm": 0,
      "drawn": {
-      "w_mm": 670,
-      "d_mm": 380,
+      "w_mm": 380,
+      "d_mm": 670,
       "h_mm": 800,
       "withDecor_h_mm": 800
      }
@@ -467,18 +503,20 @@
    "id": "piece:vanity",
    "key": "vanity",
    "label": "洗手台",
+   "front": "+z",
+   "layoutTurnDeg": 90,
    "variants": [
     {
      "idx": 0,
      "name": "浴櫃 80 公分",
-     "w_mm": 520,
-     "d_mm": 800,
+     "w_mm": 800,
+     "d_mm": 520,
      "h_mm": 830,
      "source": "program",
      "mountedAt_mm": 300,
      "drawn": {
-      "w_mm": 520,
-      "d_mm": 800,
+      "w_mm": 800,
+      "d_mm": 520,
       "h_mm": 830,
       "withDecor_h_mm": 1950
      }
@@ -486,14 +524,14 @@
     {
      "idx": 1,
      "name": "浴櫃 60 公分",
-     "w_mm": 520,
-     "d_mm": 600,
+     "w_mm": 600,
+     "d_mm": 520,
      "h_mm": 830,
      "source": "program",
      "mountedAt_mm": 300,
      "drawn": {
-      "w_mm": 520,
-      "d_mm": 600,
+      "w_mm": 600,
+      "d_mm": 520,
       "h_mm": 830,
       "withDecor_h_mm": 1950
      }
@@ -501,14 +539,14 @@
     {
      "idx": 2,
      "name": "浴櫃 100 公分",
-     "w_mm": 520,
-     "d_mm": 1000,
+     "w_mm": 1000,
+     "d_mm": 520,
      "h_mm": 830,
      "source": "program",
      "mountedAt_mm": 300,
      "drawn": {
-      "w_mm": 520,
-      "d_mm": 1000,
+      "w_mm": 1000,
+      "d_mm": 520,
       "h_mm": 830,
       "withDecor_h_mm": 1950
      }
