@@ -6,8 +6,10 @@ import { extname, resolve, sep } from 'node:path';
 import curate from '../api/curate-space.js';
 import readPlan from '../api/read-plan.js';
 import { createModelApi } from './product-model-api.mjs';
+import { assertCatalogConfig } from '../server/catalog-db.js';
 
 const app = resolve(import.meta.dirname, '..');
+assertCatalogConfig();   // AD-071: refuse to start on a wrong catalogue setting
 const root = resolve(app, 'dist');
 const issuer = process.env.ACCESS_ISSUER;
 const audience = process.env.ACCESS_AUDIENCE;

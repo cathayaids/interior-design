@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { furnitureCategories } from '../prototype/fast-route/lib/furniture-catalog.js';
 import { curateSpace } from '../catalog/space-curator.mjs';
@@ -6,8 +5,8 @@ import { curationRequest } from '../prototype/fast-route/lib/curation.js';
 import { roomRegistry } from '../prototype/fast-route/lib/room-registry.js';
 import { shellSize } from '../prototype/fast-route/lib/room-shell.js';
 import { STYLES } from '../prototype/fast-route/lib/taste.js';
+import { catalogDb } from '../server/catalog-db.js';
 
-const dbPath = fileURLToPath(new URL('../catalog/asset-catalog.sqlite', import.meta.url));
 const send = (res, status, body) => {
   res.statusCode = status;
   res.setHeader('content-type', 'application/json; charset=utf-8');
@@ -57,6 +56,12 @@ export default async function handler(req, res) {
   }
   if (process.env.SPACE_CURATION_ENABLED !== '1') {
     return send(res, 503, { error: 'unavailable' });
+  }
+  let dbPath;
+  try {
+    ({ dbPath } = catalogDb());   // AD-071: CATALOG_DB_PATH, checked once (server/catalog-db.js)
+  } catch {
+    return send(res, 500, { error: 'catalog-unavailable' });
   }
   if (req.body?.action === 'list-furniture') {
     try {

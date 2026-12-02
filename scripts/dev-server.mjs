@@ -18,6 +18,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { dailyBucket, setQuotaBackend } from '../server/design-quota.js';
 import { fileBackend, setAiLogBackend } from '../server/ai-log.js';
+import { assertCatalogConfig } from '../server/catalog-db.js';
 
 // Local daily quota: the same limits as the shared Redis counter (server/design-quota.js), kept in this process only
 // (a restart starts at zero). Calendar-day counters (the AI edit one) are filed by Taiwan date like their Redis keys, so
@@ -34,6 +35,7 @@ const aiLogDir = resolve(process.env.EDIT_AI_LOG_DIR || '.data/ai-log');
 setAiLogBackend(fileBackend(aiLogDir));
 
 const root = resolve('dist');
+assertCatalogConfig();   // AD-071: refuse to start on a wrong catalogue setting (e.g. 5181 pointed at prod/)
 const apiDir = resolve('api');
 const port = process.env.PORT === '0' ? 0 : Number(process.env.PORT) || 5182;
 const host = process.env.HOST || '127.0.0.1';
