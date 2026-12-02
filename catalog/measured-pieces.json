@@ -87,7 +87,8 @@
     }
    ],
    "decision": {
-    "status": "proposed",
+    "status": "decided",
+    "by": "PO 2026-12-02",
     "rule": "footprint = the standard mattress size of each variant; the drawing is 116 mm wider (duvet, headboard), a 3D card fixes it",
     "size": "layout+drawn-height"
    }
@@ -141,7 +142,13 @@
       }
      }
     }
-   ]
+   ],
+   "decision": {
+    "status": "decided",
+    "by": "PO 2026-12-02",
+    "rule": "the height most looks draw (921 mm); 無印日式 draws block legs (851 mm), listed in perLook",
+    "size": "layout+drawn-height"
+   }
   },
   {
    "id": "piece:dchair",
@@ -209,7 +216,8 @@
     }
    ],
    "decision": {
-    "status": "proposed",
+    "status": "decided",
+    "by": "PO 2026-12-02",
     "rule": "footprint = what is drawn (shade Ø 440); ADDABLE.lamp says 400 × 400",
     "size": "drawn"
    }
@@ -286,7 +294,8 @@
     }
    ],
    "decision": {
-    "status": "proposed",
+    "status": "decided",
+    "by": "PO 2026-12-02",
     "rule": "the model 5 of 6 looks use (modern_ceiling_lamp_01); 工業風 hangs hanging_industrial_lamp (1355 mm) — listed in perLook",
     "size": "model:modern_ceiling_lamp_01"
    }
@@ -311,7 +320,8 @@
     }
    ],
    "decision": {
-    "status": "proposed",
+    "status": "decided",
+    "by": "PO 2026-12-02",
     "rule": "footprint = the pot as ADDABLE.plant (500 × 500), leaves may overhang; height = drawn model",
     "size": "addable+drawn-height"
    }
@@ -358,7 +368,8 @@
     }
    ],
    "decision": {
-    "status": "proposed",
+    "status": "decided",
+    "by": "PO 2026-12-02",
     "rule": "footprint = ADDABLE.sidetable (450 × 450); the model draws 467 × 383, a 3D card fits it; height = drawn model",
     "size": "addable+drawn-height"
    }
