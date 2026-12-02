@@ -197,6 +197,8 @@ export async function loadLegacyCatalog(repo) {
     for (const s of e.add ?? []) set.add(s);
     return SPACES.filter((s) => set.has(s));
   };
+  // PO decision 2026-12-02 (AD-054): these are drawer cabinets (76 cm front access). Door cabinets stay unclassified.
+  const PLACEMENT_CATEGORY = { drawer: 'drawer-cabinet', commode: 'drawer-cabinet', drawerCab: 'drawer-cabinet' };
   const tierFor = (f) => (TALL.has(f.k) ? 3 : f.slot === 'accent' || f.k === 'succulent' ? 1 : 2);
   for (const f of Object.values(cat.FURN)) {
     const a = assets[`asset:${f.k}`];
@@ -206,8 +208,10 @@ export async function loadLegacyCatalog(repo) {
       wall: TALL.has(f.k) ? 'require' : cat.MODELS[f.k]?.at === 'table' ? 'on-surface' : WALL_BY_SLOT[f.slot] ?? 'none', wallSource: 'stated',
       styles: f.s.map(styleId), tags: f.tags ?? [], asset: a.id, sizeMode: 'fixed', resize: null,
       price: { currency: 'TWD', illustrative: true, kind: 'tier', tier: tierFor(f) },
-      variants: [variant0(f.n, a.bbox, 'measured', null)], finishes: [], data: { slot: f.slot, source: 'catalog.js FURN' } };
+      variants: [variant0(f.n, a.bbox, 'measured', null)], finishes: [], data: { slot: f.slot, source: 'catalog.js FURN' },
+      placementCategory: PLACEMENT_CATEGORY[f.k] ?? null };
     note('decided', `lib:${f.k}`, 'PO 2026-12-02 核准房間、靠牆、價格等級（AD-062-judgment-proposals.md 第一部分）；價格是示意');
+    if (PLACEMENT_CATEGORY[f.k]) note('decided', `lib:${f.k}`, `擺位分類 ${PLACEMENT_CATEGORY[f.k]}，櫃前通行 76 cm（PO 2026-12-02，AD-054）`);
   }
   for (const [k, it] of Object.entries(measured).filter(([k]) => !items[`lib:${k}`])) {
     const usedBy = Object.values(finishes).filter((f) => f.model === `asset:${k}`).map((f) => f.id);
