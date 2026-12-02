@@ -4,6 +4,8 @@ info:
   version: 1.0.0-draft
   summary: Contract shared by the page, the Vercel functions and the tests (AD-046).
   description: |
+    **Old version (v1).** Superseded by editor-openapi-v2.yaml (v2.2, changes in api-v2-changes.md); kept for reference
+    and for the shapes that existing code still uses. Do not add to this file.
     Design draft (2026-11-26, dev-backend). Explained in AD-046-api-contract.md.
     - Routes are flat `/api/<name>` (scripts/dev-server.mjs and Vercel both map one file per name); ids go in the query or body.
     - Endpoints marked `x-status: existing` run today and keep their legacy error shape `{ "error": "<code>" }` until the page
