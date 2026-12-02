@@ -14,6 +14,8 @@ import { TEST_CATALOG, catalogReadConfig } from '../../server/catalog-db.js';
 import catalogRoute from '../../api/catalog.js';
 import { assetPath } from '../../server/catalog-document.js';
 
+const REV = `r${fixtureHeader(readFileSync(FIXTURE, 'utf8')).revision}`;   // the test catalogue's revision
+const NEXT = `r${fixtureHeader(readFileSync(FIXTURE, 'utf8')).revision + 1}`;
 let dir, dbPath;
 before(() => {
   dir = mkdtempSync(join(tmpdir(), 'catalog-read-'));
@@ -27,7 +29,7 @@ describe('the test catalogue (catalog/fixtures/catalog.sql)', () => {
     const header = fixtureHeader(readFileSync(FIXTURE, 'utf8'));
     const migrations = readdirSync(new URL('../../catalog/migrations/', import.meta.url)).filter((f) => /^\d{4}_.*\.sql$/.test(f)).length;
     assert.equal(header.schema, migrations);
-    assert.equal(header.revision, 2);
+    assert.equal(header.revision, 3);   // r3: AD-078 filled four variant footprints
   });
 
   test('seeding and exporting again gives the same text, so the file only changes when the catalogue does', () => {
@@ -104,18 +106,18 @@ describe('GET /api/catalog and /api/catalog-document', () => {
     const r = await get('/api/catalog');
     assert.equal(r.status, 200);
     cors(r);
-    assert.equal(r.headers.get('x-catalog-revision'), 'r2');
+    assert.equal(r.headers.get('x-catalog-revision'), REV);
     assert.equal(r.headers.get('cache-control'), 'public, max-age=60, stale-while-revalidate=600');
     assert.deepEqual(Object.keys(r.body), ['revision', 'publishedAt', 'schemaVersion', 'counts']);
-    assert.equal(r.body.revision, 'r2');
+    assert.equal(r.body.revision, REV);
     assert.deepEqual(r.body.counts, { items: 115, variants: 132, finishes: 115, styles: 20, looks: 80, assets: 96, aliases: 44 });
   });
 
   test('document: every part of the catalogue in the v2.2 shapes', async () => {
-    const r = await get('/api/catalog-document?rev=r2');
+    const r = await get(`/api/catalog-document?rev=${REV}`);
     assert.equal(r.status, 200);
     cors(r);
-    assert.equal(r.headers.get('etag'), '"r2"');
+    assert.equal(r.headers.get('etag'), `"${REV}"`);
     const doc = r.body;
     for (const key of ['revision', 'publishedAt', 'items', 'finishes', 'styles', 'assets', 'aliases', 'tagGroups', 'clashes', 'priceTiers', 'parts', 'slots']) {
       assert.ok(key in doc, key);
@@ -124,6 +126,10 @@ describe('GET /api/catalog and /api/catalog-document', () => {
     assert.ok(doc.items.every((i) => i.variants.length >= 1 && i.variants[0].index === 0 && /^r\d+$/.test(i.introducedIn)));
     const rug = doc.items.find((i) => i.sizeMode === 'range');
     assert.deepEqual(rug.resize, { w: { minMm: 1200, maxMm: 3500, stepMm: 100 }, d: { minMm: 1200, maxMm: 3500, stepMm: 100 }, h: null });
+    // AD-078: variants whose height comes from the room state only their footprint (catalogue frame, mm).
+    const footprints = Object.fromEntries(doc.items.flatMap((i) => i.variants.filter((v) => v.footprintMm).map((v) => [`${i.id} ${v.index}`, v.footprintMm])));
+    assert.deepEqual(footprints, { 'piece:desk 1': { d: 800 }, 'piece:dtable 1': { w: 1000, d: 700 }, 'piece:dtable 2': { w: 1800, d: 900 }, 'piece:rug 1': { w: 1600, d: 2300 } });
+    assert.ok(doc.items.every((i) => i.variants.every((v) => !v.footprintMm || (v.sizeMm === null && ['room', 'range'].includes(i.sizeMode)))));
     assert.ok(doc.items.filter((i) => i.sizeMode === 'room').every((i) => typeof i.roomRule.rule === 'string' && Object.keys(i.roomRule).every((k) => ['rule', 'minMm'].includes(k))));
     assert.ok(doc.assets.every((a) => a.kind === 'procedural' || /^\/api\/catalog-asset\?model=.+-[0-9a-f]{12}\.glb$/.test(a.file)));
     // Textures the page drew from catalog.js (tex, rep, fab) are in the finishes' appearance.
@@ -166,11 +172,11 @@ describe('GET /api/catalog and /api/catalog-document', () => {
   });
 
   test('If-None-Match with the current revision: 304, still with CORS; any rev is served the newest', async () => {
-    const r = await get('/api/catalog-document', { headers: { 'if-none-match': '"r2"' } });
+    const r = await get('/api/catalog-document', { headers: { 'if-none-match': `"${REV}"` } });
     assert.equal(r.status, 304);
     cors(r);
-    assert.equal(r.headers.get('etag'), '"r2"');
-    assert.equal((await get('/api/catalog-document?rev=r99')).body.revision, 'r2');
+    assert.equal(r.headers.get('etag'), `"${REV}"`);
+    assert.equal((await get('/api/catalog-document?rev=r99')).body.revision, REV);
   });
 
   test('bad query: 400 with CORS; preflight: 204 allowing GET and If-None-Match; other methods: 405', async () => {
@@ -199,12 +205,12 @@ describe('GET /api/catalog and /api/catalog-document', () => {
       admin.approve(db, { actor: 'PO', now: 'now', id });
       admin.publish(db, { actor: 'PO', now: '2026-12-02T13:00:00.000Z', id });
     } finally { db.close(); }
-    const r = await get('/api/catalog-document', { headers: { 'if-none-match': '"r2"' } });
+    const r = await get('/api/catalog-document', { headers: { 'if-none-match': `"${REV}"` } });
     assert.equal(r.status, 200);
-    assert.equal(r.headers.get('x-catalog-revision'), 'r3');
+    assert.equal(r.headers.get('x-catalog-revision'), NEXT);
     assert.equal(r.body.items.find((i) => i.id === 'lib:coffee').name, '長方茶几');
     assert.equal(r.body.items.find((i) => i.id === 'lib:bust').status, 'hidden');   // hidden rows stay: old rooms still render them
-    assert.equal((await get('/api/catalog')).body.revision, 'r3');
+    assert.equal((await get('/api/catalog')).body.revision, NEXT);
   });
 
   test('a database that cannot be read: 503 with CORS, no details', async () => {

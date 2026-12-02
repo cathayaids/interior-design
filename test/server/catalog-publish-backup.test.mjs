@@ -1,13 +1,15 @@
 // AD-073 (user decision 2026-12-02): every publish to the master is backed up first; no backup, no publish.
 import { strict as assert } from 'node:assert';
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, describe, test } from 'node:test';
-import { seedCatalog } from '../../scripts/catalog-fixture.mjs';
+import { FIXTURE, fixtureHeader, seedCatalog } from '../../scripts/catalog-fixture.mjs';
 import { admin, backupCatalogue, backupDirFor, openCatalogWriter } from '../../server/catalog-admin.js';
 
+const BASE = fixtureHeader(readFileSync(FIXTURE, 'utf8')).revision;   // the test catalogue's revision
+const NEXT = BASE + 1;
 let dir;
 before(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'catalog-backup-'))); });
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -42,13 +44,13 @@ describe('backup before publishing', () => {
     console.log = () => {};
     try {
       const id = rename(db, '茶几 A');
-      assert.equal(admin.publish(db, { actor: 'PO', now: '2026-12-02T15:00:00.000Z', id }, { backupDir: backups }).revision, 'r3');
+      assert.equal(admin.publish(db, { actor: 'PO', now: '2026-12-02T15:00:00.000Z', id }, { backupDir: backups }).revision, `r${NEXT}`);
     } finally { db.close(); console.log = quiet; }
     const files = readdirSync(backups);
     assert.equal(files.length, 1);
-    assert.match(files[0], /^catalog-\d{8}-\d{4}-publish-r3\.sqlite$/);
-    assert.deepEqual(head(join(backups, files[0])), { revision: 2, name: '木腳茶几' });
-    assert.deepEqual(head(path), { revision: 3, name: '茶几 A' });
+    assert.match(files[0], new RegExp(`^catalog-\\d{8}-\\d{4}-publish-r${NEXT}\\.sqlite$`));
+    assert.deepEqual(head(join(backups, files[0])), { revision: BASE, name: '木腳茶几' });
+    assert.deepEqual(head(path), { revision: NEXT, name: '茶几 A' });
     assert.equal(statSync(join(backups, files[0])).mode & 0o777, 0o600);
   });
 
@@ -62,7 +64,7 @@ describe('backup before publishing', () => {
       assert.throws(() => admin.publish(db, { actor: 'PO', now: 'now', id }, { backupDir: blocked }), (e) => e.code === 'backup-failed' && e.status === 503);
       assert.equal(admin.get(db, { id }).state, 'approved');
     } finally { db.close(); }
-    assert.deepEqual(head(path), { revision: 2, name: '木腳茶几' });
+    assert.deepEqual(head(path), { revision: BASE, name: '木腳茶几' });
   });
 
   test('a publish that fails its checks leaves no backup behind', () => {
@@ -85,10 +87,10 @@ describe('backup before publishing', () => {
     const db = openCatalogWriter({ dbPath: path });
     try {
       const when = new Date(2026, 11, 2, 15, 0);
-      const a = backupCatalogue(db, { dir: backups, revision: 3, date: when });
-      const b = backupCatalogue(db, { dir: backups, revision: 3, date: when });
+      const a = backupCatalogue(db, { dir: backups, revision: NEXT, date: when });
+      const b = backupCatalogue(db, { dir: backups, revision: NEXT, date: when });
       assert.notEqual(a, b);
-      assert.deepEqual(readdirSync(backups).sort(), ['catalog-20261202-1500-publish-r3-2.sqlite', 'catalog-20261202-1500-publish-r3.sqlite']);
+      assert.deepEqual(readdirSync(backups).sort(), [`catalog-20261202-1500-publish-r${NEXT}-2.sqlite`, `catalog-20261202-1500-publish-r${NEXT}.sqlite`]);
     } finally { db.close(); }
   });
 
@@ -105,14 +107,14 @@ describe('backup before publishing', () => {
       assert.throws(() => admin.publish(second, { actor: 'PO', now: 'now', id: late }, { backupDir: backups, afterBackup: (own) => {
         mine = own;
         // The other publish backs up (same minute, same target r3) and commits in between.
-        assert.equal(admin.publish(first, { actor: 'PO', now: '2026-12-02T15:00:00.000Z', id: early }, { backupDir: backups }).revision, 'r3');
+        assert.equal(admin.publish(first, { actor: 'PO', now: '2026-12-02T15:00:00.000Z', id: early }, { backupDir: backups }).revision, `r${NEXT}`);
         theirs = readdirSync(backups).map((f) => join(backups, f)).find((f) => f !== own);
       } }), (e) => e.code === 'busy');
       assert.equal(admin.get(second, { id: late }).state, 'approved');
     } finally { first.close(); second.close(); console.log = quiet; }
     assert.ok(mine && theirs && mine !== theirs);
     assert.deepEqual(readdirSync(backups).map((f) => join(backups, f)), [theirs]);
-    assert.deepEqual(head(theirs), { revision: 2, name: '木腳茶几' });
-    assert.deepEqual(head(path), { revision: 3, name: '茶几 early' });
+    assert.deepEqual(head(theirs), { revision: BASE, name: '木腳茶几' });
+    assert.deepEqual(head(path), { revision: NEXT, name: '茶几 early' });
   });
 });
