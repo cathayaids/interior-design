@@ -27,7 +27,8 @@
 // integrity_check, named catalog-<date>-<time>-publish-r<N>.sqlite, never pruned. Its own folder, so
 // catalog-backup.sh (newest backups/catalog-*.sqlite → preview/) never mistakes it for the newest state. No backup,
 // no publish. Model files are not copied: they are only ever added, never overwritten.
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, linkSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { catalogDb, isMasterPath, prodDir } from './catalog-db.js';
@@ -240,26 +241,34 @@ export function backupDirFor(dbPath, env = process.env) {
 }
 
 const pad = (n) => String(n).padStart(2, '0');
-/** A checked copy of the catalogue as it is now, in `dir`. Throws (and leaves nothing behind but failed-*) on failure. */
+/**
+ * A checked copy of the catalogue as it is now, in `dir`. Each call gets a file of its own: the copy is made under a
+ * per-call temporary name and then hard-linked to the first free final name (a link never replaces an existing file,
+ * so two publishes in the same minute for the same revision never share or overwrite a backup). Throws, leaving only
+ * failed-* behind, on failure.
+ */
 export function backupCatalogue(db, { dir, revision, date = new Date() }) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
-  let name = `catalog-${stamp}-publish-r${revision}`;
-  for (let i = 2; existsSync(join(dir, `${name}.sqlite`)); i++) name = `catalog-${stamp}-publish-r${revision}-${i}`;
-  const tmp = join(dir, `.${name}.${process.pid}.tmp`);
-  rmSync(tmp, { force: true });
+  const base = `catalog-${stamp}-publish-r${revision}`;
+  const tmp = join(dir, `.${base}.${process.pid}.${randomUUID()}.tmp`);
   db.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);   // a consistent snapshot, recent writes in -wal included
-  const copy = new DatabaseSync(tmp, { readOnly: true });
-  let ok;
-  try { ok = Object.values(copy.prepare('PRAGMA integrity_check').get())[0]; } finally { copy.close(); }
-  if (ok !== 'ok') {
-    renameSync(tmp, join(dir, `failed-${name}.sqlite`));
-    throw new Error(`the backup did not pass integrity_check: ${ok}`);
+  try {
+    const copy = new DatabaseSync(tmp, { readOnly: true });
+    let ok;
+    try { ok = Object.values(copy.prepare('PRAGMA integrity_check').get())[0]; } finally { copy.close(); }
+    if (ok !== 'ok') {
+      linkSync(tmp, join(dir, `failed-${base}.${randomUUID()}.sqlite`));
+      throw new Error(`the backup did not pass integrity_check: ${ok}`);
+    }
+    chmodSync(tmp, 0o600);
+    for (let i = 1; ; i++) {
+      const path = join(dir, `${i === 1 ? base : `${base}-${i}`}.sqlite`);
+      try { linkSync(tmp, path); return path; } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
+  } finally {
+    rmSync(tmp, { force: true });
   }
-  chmodSync(tmp, 0o600);
-  const path = join(dir, `${name}.sqlite`);
-  renameSync(tmp, path);
-  return path;
 }
 
 function trial(db, row, { actor, now, keep, expectHead }) {
@@ -368,10 +377,10 @@ export const admin = {
 
   /**
    * approved → published: revision r<N+1>. The checks run again on the catalogue as it is now. A publish to the master
-   * (or with a backup folder set) backs up first and stops when the backup fails. `backupDir` (third argument, never
-   * from a request body) overrides where: tests.
+   * (or with a backup folder set) backs up first and stops when the backup fails. The third argument is never from a
+   * request body: `backupDir` overrides where, `afterBackup` runs between the backup and the write (tests).
    */
-  publish(db, { actor, now, id }, { backupDir = backupDirFor(db.location()) } = {}) {
+  publish(db, { actor, now, id }, { backupDir = backupDirFor(db.location()), afterBackup } = {}) {
     const row = mustGet(db, id);
     mustBe(row, 'approved');
     let backup = null, expectHead;
@@ -380,10 +389,11 @@ export const admin = {
       try { backup = backupCatalogue(db, { dir: backupDir, revision: expectHead + 1 }); } catch (error) {
         throw new AdminError(503, 'backup-failed', `nothing was published: the backup before publishing failed (${error.message})`);
       }
+      afterBackup?.(backup);   // tests: another publish can run here
     }
     let result;
     try { result = trial(db, row, { actor, now, keep: true, expectHead }); } catch (error) {
-      if (backup) rmSync(backup, { force: true });   // nothing changed, so the backup is not needed
+      if (backup) rmSync(backup, { force: true });   // nothing changed, so this call's own backup is not needed
       throw error;
     }
     if (result.problems.length) {
