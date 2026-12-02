@@ -110,7 +110,8 @@ create → draft ──submit──▶ in_review ──approve──▶ approved
 - 發布後才發現錯誤：建一個新的變更集改回來。不提供「刪掉某次發布」，因為專案可能已經用了那次的新品項。
 - **發布到正本前一定先備份**（使用者 2026-12-02 決定）：
   - 在 `backups/before-publish/` 存一份完整副本，檔名是 `catalog-<日期>-<時間>-publish-r<N>.sqlite`，用 `VACUUM INTO` 做，並跑 `integrity_check`。
-  - 備份失敗就不發布，回 503 `backup-failed`，變更集維持 `approved`。發布被檢查擋下時，會把這份備份刪掉，因為沒有改到東西。
+  - 每次備份都有自己的檔案：同一分鐘有兩個發布時，第二份檔名加 `-2`。檔案用硬連結落地，不會覆蓋別人的備份。
+  - 備份失敗就不發布，回 503 `backup-failed`，變更集維持 `approved`。發布被檢查擋下，或備份後被另一個發布搶先（回 503 `busy`）時，只刪自己的那份備份，因為沒有改到東西。
   - 放在子資料夾，是為了不讓 `catalog-backup.sh --refresh-preview` 誤把它當成最新狀態。這些備份不會被自動清掉。
   - 副本預設不備份；設 `CATALOG_BACKUP_DIR` 可以指定資料夾，副本也會備份。
   - 模型檔不另外複製，因為它們只新增、不覆寫。
