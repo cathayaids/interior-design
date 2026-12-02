@@ -4,8 +4,10 @@
 // The product (oak.js) builds rooms with `reference: true` and loads the style's models, so: chair, table, sideboard,
 // nightstands, bed, fixtures and the floor lamp are drawn by scene.js's builders (measured here from sceneSpec), while
 // the pendant, the side table and the plant are model files (measured with asset-measure.js).
-// Width × depth is the piece's catalogue footprint (layout.js, the size collisions, walkways and quotes use), in the
-// piece's own unturned frame; height is what is drawn, floor to top. Decorations on top (vases, books, lamps) are not
+// Width × depth is the piece's catalogue footprint (layout.js, the size collisions, walkways and quotes use) in the
+// catalogue frame: front facing +z, w = width across the front, d = depth front to back (AD-069, the same convention
+// as every model asset, AD-045 §3). Pieces that layout.js lays out facing +x are turned a quarter for this, and
+// catalog-frame.js (FRONT_PLUS_X, frameTurn) and layoutTurnDeg say how to go back. Height is what is drawn, floor to top. Decorations on top (vases, books, lamps) are not
 // part of the piece. Where the catalogue had no footprint, or the drawing disagrees with it, `decision` says what was
 // chosen and by whom.
 import '../prototype/fast-route/test/three-env.mjs';
@@ -20,6 +22,7 @@ const { pieceInfo, ADDABLE } = await import('../prototype/fast-route/lib/edit-fu
 const { emptyRoomState } = await import('../prototype/fast-route/lib/edit-commands.js');
 const { normalisedSize, glbJson } = await import('../prototype/fast-route/lib/asset-measure.js');
 const { mToMm } = await import('../prototype/fast-route/lib/units.js');
+const { FRONT_PLUS_X, catalogueFootprint, frameTurn } = await import('../prototype/fast-route/lib/catalog-frame.js');
 
 const OUT = 'catalog/measured-pieces.json';
 const LOOKS = Object.keys(STYLES);   // every look is measured; a piece whose drawing differs by look lists perLook
@@ -50,6 +53,15 @@ const DECISIONS = {
   bed: { status: 'decided', by: 'PO 2026-12-02', rule: 'footprint = the standard mattress size of each variant; the drawing is 116 mm wider (duvet, headboard), a 3D card fixes it', size: 'layout+drawn-height' },
 };
 
+/**
+ * Pieces with no front (round, square or symmetric). Everything else faces +z in the catalogue frame; the eight that
+ * layout.js lays out facing +x (catalog-frame.js FRONT_PLUS_X, the one place that converts) are stored turned. The test
+ * checks the drawing: their back (headboard, sofa back, tank, mirror, faucet, monitor) is at −x, handles at +x.
+ */
+export const NO_FRONT = new Set(['table', 'dtable', 'island', 'shower', 'rug', 'lamp', 'sidetable', 'plant', 'pendant', 'nightA', 'nightB']);
+/** Catalogue turn = layout turn + layoutTurnDeg (degrees about +y, three.js sense), from catalog-frame.js frameTurn. */
+export const layoutTurnDeg = (key) => Math.round(frameTurn(key) * 180 / Math.PI);
+
 /** How each piece stands (AD-062 import, item.wall): wall-bound pieces get the strict tolerance. */
 export const WALL = { bed: 'prefer', chair: 'none', dchair: 'none', fridge: 'require', lamp: 'none', nightA: 'none', nightB: 'none',
   pendant: 'ceiling', plant: 'none', sideboard: 'require', sidetable: 'none', table: 'none', toilet: 'require', vanity: 'require' };
@@ -62,14 +74,14 @@ export const TURNED = new Set(['chair']);
  */
 export const KNOWN_EXCEPTIONS = [
   { piece: 'sidetable', side: 'd', diff: 67, card: 'AD-066', why: 'side_table_01 is drawn 467 × 383; the catalogue (ADDABLE) is 450 × 450' },
-  ...[0, 1, 2, 3, 4].map((idx) => ({ piece: 'bed', idx, side: 'd', diff: -116, card: 'AD-067', why: 'the bed is drawn 116 mm wider than its mattress (duvet, headboard)' })),
+  ...[0, 1, 2, 3, 4].map((idx) => ({ piece: 'bed', idx, side: 'w', diff: -116, card: 'AD-067', why: 'the bed is drawn 116 mm wider than its mattress (duvet, headboard)' })),
   ...['w', 'd'].map((side) => ({ piece: 'plant', side, diff: side === 'w' ? -586 : -519, card: 'decided', why: 'PO AD-065: footprint is the pot (500 × 500), leaves overhang' })),
   ...[['w', 118], ['d', 118], ['h', 404]].map(([side, d]) => ({ piece: 'pendant', look: 'indus', side, diff: -d, card: 'decided', why: 'PO AD-065: 工業風 hangs hanging_industrial_lamp; split per look later' })),
   { piece: 'chair', look: 'muji', side: 'h', diff: 70, card: 'decided', why: 'PO AD-065: 無印日式 draws the armchair on block legs (851 mm); the catalogue keeps the other five looks\' 921 mm' },
-  { piece: 'toilet', idx: 0, side: 'w', diff: 30, card: 'AD-068', why: 'drawn 670 × 380; the catalogue footprint is 700 × 400 (wall-bound, ±10 mm)' },
-  { piece: 'toilet', idx: 0, side: 'd', diff: 20, card: 'AD-068', why: 'see above' },
-  { piece: 'toilet', idx: 1, side: 'w', diff: 30, card: 'AD-068', why: 'see above' },
-  { piece: 'toilet', idx: 1, side: 'd', diff: 20, card: 'AD-068', why: 'see above' },
+  { piece: 'toilet', idx: 0, side: 'w', diff: 20, card: 'AD-068', why: 'drawn 380 × 670 (w × d); the catalogue footprint is 400 × 700 (wall-bound, ±10 mm)' },
+  { piece: 'toilet', idx: 0, side: 'd', diff: 30, card: 'AD-068', why: 'see above' },
+  { piece: 'toilet', idx: 1, side: 'w', diff: 20, card: 'AD-068', why: 'see above' },
+  { piece: 'toilet', idx: 1, side: 'd', diff: 30, card: 'AD-068', why: 'see above' },
 ];
 
 const mmBox = (list) => {
@@ -130,11 +142,17 @@ export function measurePieces() {
       const { file, scale } = MODEL[key], s = modelSize(file, scale), add = ADDABLE[key].size;
       return { idx, name, w_mm: mToMm(add[0]), d_mm: mToMm(add[1]), h_mm: s.h, source: `model:${file}×${scale}`, drawn: { w_mm: s.w, d_mm: s.d, h_mm: s.h } };
     });
-    pieces.push({ id: `piece:${key}`, key, label: info?.label ?? null, variants, ...(decision ? { decision } : {}) });
+    const turn = layoutTurnDeg(key);
+    // the layout's unturned w × d into the catalogue frame, through catalog-frame.js only
+    const swap = (o) => { if (!o) return o; const f = catalogueFootprint(key, { w: o.w_mm, d: o.d_mm }); return { ...o, w_mm: f.w, d_mm: f.d }; };
+    const framed = FRONT_PLUS_X.includes(key) ? variants.map((v) => ({ ...swap(v), ...(v.drawn && { drawn: swap(v.drawn) }),
+      ...(v.perLook && { perLook: Object.fromEntries(Object.entries(v.perLook).map(([l, x]) => [l, swap(x)])) }) })) : variants;
+    pieces.push({ id: `piece:${key}`, key, label: info?.label ?? null, front: NO_FRONT.has(key) ? 'none' : '+z', layoutTurnDeg: turn, variants: framed, ...(decision ? { decision } : {}) });
   }
   return {
-    schema: 'measured-pieces/1', units: 'mm',
-    convention: 'w × d = catalogue footprint in the piece\'s unturned frame (w along x); h = floor to the top of what is drawn, decorations excluded; mountedAt_mm = height of the underside for wall-hung pieces',
+    schema: 'measured-pieces/2', units: 'mm',
+    convention: 'catalogue frame: front +z, w = width across the front (x), d = depth front to back (z); h = floor to the top of what is drawn, decorations excluded; mountedAt_mm = height of the underside for wall-hung pieces. layoutTurnDeg: catalogue turn = layout turn + this (a 90 piece has w and d exchanged against layout.js sx / sz)',
+    frontPlusXInLayout: FRONT_PLUS_X,
     drawnAs: 'oak.js rooms: reference mode, style models loaded',
     generatedBy: 'node scripts/measure-pieces.mjs',
     pieces,
