@@ -43,8 +43,8 @@
 - 品項、款式、材質、資產都**不刪除**，只改 `status`：`active` → `hidden` → `discontinued`。
 - **發布過的幾何不改**：款式的 `w_mm`、`d_mm`、`h_mm`、`asset_id`，品項的 `size_mode`、`resize_json`、`asset_id`，以及資產的正規化設定和檔案雜湊，都屬於幾何。要改就建一個新 id，舊的設 `discontinued`，並用 `replaced_by` 指到新的。
 - 名稱、價格、狀態可以改，畫面顯示最新值。
-- 目前由資料庫觸發器擋下的，只有款式（`variant`）的刪除和幾何修改。其他表的同樣規則在 AD-072（型錄管理 API）加上；在那之前，寫入的程式要自己遵守。
-- 依據：`catalog/migrations/0001_catalog.sql` 最後的觸發器；設計說明在團隊共用資料夾的 catalog-schema-assessment.md §4.1。
+- 這些規則由資料庫觸發器強制，任何寫入方式都擋：0001 管款式，0004（AD-072）管其他所有表、id、已核准的資產和別名。只有連結表（標籤、空間、風格、可選材質）可以刪一列，而且會記錄。
+- 依據：`catalog/migrations/0001_catalog.sql`、`0004_catalog_rules.sql`；設計說明在團隊共用資料夾的 catalog-schema-assessment.md §4.1。
 
 ## 5. 修訂號 `r<N>`
 
@@ -53,7 +53,7 @@
   - 前端快取的鍵（`GET /api/catalog?rev=`、回應標頭 `X-Catalog-Revision`）；
   - 專案記下建立時的修訂號，用來判斷「價格已更新」。
 - 修訂號只是記錄，不用來查舊值。幾何不會變（第 4 條），所以一律讀目前的家具庫就好。
-- 寫入流程是：草稿 → 送審 → 核准 → 發布。送審和核准不能是同一個人（`change_set` 的檢查）。管理 API 由 AD-072 實作。
+- 寫入流程是：草稿 → 送審 → 核准 → 發布。送審和核准不能是同一個人。用法見 [catalog-admin.md](catalog-admin.md)。
 
 ## 6. id 規則
 

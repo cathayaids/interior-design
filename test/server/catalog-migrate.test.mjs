@@ -1,11 +1,10 @@
-// AD-071: catalog:migrate brings an existing catalogue (the master copy and its backups are at schema 2) up to date.
+// AD-071: catalog:migrate brings an existing catalogue up to date (the master copy was built at schema 2).
 import { strict as assert } from 'node:assert';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
-import { importCatalog } from '../../scripts/catalog-import.mjs';
 import { migrateCatalog, migrationFiles } from '../../scripts/catalog-migrate.mjs';
 import { checkCatalog } from '../../scripts/catalog-check.mjs';
 
@@ -14,30 +13,32 @@ const VIEWS = ['mock_quote_product', 'style_set', 'style_set_item', 'public_asse
 const read = (sql) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare(sql).all(); } finally { db.close(); } };
 const version = () => Object.values(read('PRAGMA user_version')[0])[0];
 
-before(async () => {
+before(() => {
   dir = mkdtempSync(join(tmpdir(), 'catalog-migrate-'));
   path = join(dir, 'catalog.sqlite');
-  await importCatalog({ db: path, now: '2026-12-02T00:00:00.000Z' });
-  // Make it look like the master copy built before 0003: no views, schema 2.
+  // Like the master copy built on 2026-12-02: migrations 0001–0002 and some data.
   const db = new DatabaseSync(path);
-  for (const v of VIEWS) db.exec(`DROP VIEW ${v}`);
-  db.exec('PRAGMA user_version = 2');
+  for (const f of migrationFiles().slice(0, 2)) db.exec(readFileSync(new URL(`../../catalog/migrations/${f}`, import.meta.url), 'utf8'));
+  db.exec(`INSERT INTO licence VALUES ('CC0-1.0', 'CC0 1.0', 'https://creativecommons.org/publicdomain/zero/1.0/', 0);
+    INSERT INTO change_set (id, title, state, created_by, created_utc, updated_utc) VALUES (1, 'import', 'published', 'test', 'now', 'now');
+    INSERT INTO catalog_revision VALUES (1, 1, 'test', 'now');`);
   db.close();
 });
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 test('a dry run lists the missing migrations and changes nothing', () => {
   const r = migrateCatalog({ db: path, dryRun: true });
-  assert.deepEqual(r, { from: 2, to: 2, applied: [], pending: ['0003_compat_views.sql'] });
+  assert.deepEqual(r, { from: 2, to: 2, applied: [], pending: migrationFiles().slice(2) });
+  assert.ok(r.pending.includes('0003_compat_views.sql') && r.pending.includes('0004_catalog_rules.sql'));
   assert.equal(version(), 2);
 });
 
-test('only the missing migrations run; the data stays and catalog:check passes; a second run does nothing', () => {
-  const items = read('SELECT count(*) AS n FROM item')[0].n;
-  assert.deepEqual(migrateCatalog({ db: path }), { from: 2, to: 3, applied: ['0003_compat_views.sql'], pending: [] });
+test('only the missing migrations run, in one go; the data stays and catalog:check passes; a second run does nothing', () => {
+  assert.deepEqual(migrateCatalog({ db: path }), { from: 2, to: migrationFiles().length, applied: migrationFiles().slice(2), pending: [] });
   assert.equal(version(), migrationFiles().length);
-  assert.equal(read('SELECT count(*) AS n FROM item')[0].n, items);
+  assert.deepEqual(read('SELECT id FROM licence').map((r) => r.id), ['CC0-1.0']);
   assert.deepEqual(read("SELECT name FROM sqlite_master WHERE type = 'view' ORDER BY name").map((r) => r.name), [...VIEWS].sort());
+  assert.deepEqual(read('SELECT * FROM catalog_writer').map((r) => ({ ...r })), [{ id: 1, revision: null }]);
   assert.ok(checkCatalog({ db: path }).ok);
   assert.deepEqual(migrateCatalog({ db: path }).applied, []);
 });

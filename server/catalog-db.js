@@ -12,7 +12,7 @@
 // Paths are compared after resolving symbolic links. Every reader opens the database read-only.
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
@@ -25,6 +25,21 @@ const inside = (dir, path) => {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 };
 const real = (path) => (existsSync(path) ? realpathSync(path) : path);
+const MASTER_PATTERN = /\/interior-design\/prod(\/|$)/;
+
+/** Where the master copy lives: CATALOG_PROD_DIR, default ~/.local/share/interior-design/prod (symbolic links resolved). */
+export const prodDir = (env = process.env) => real(env.CATALOG_PROD_DIR || join(homedir(), '.local/share/interior-design/prod'));
+
+/**
+ * Is this path (a database file or a folder) the master copy or inside it? The one test used everywhere: the
+ * server's start-up check, catalog:import and catalog:migrate. Inside CATALOG_PROD_DIR after resolving symbolic links,
+ * or any …/interior-design/prod/… path (the layout of local-catalog-sqlite.md and backend-design 9.5), so a master
+ * copy is recognised even where CATALOG_PROD_DIR is not set.
+ */
+export function isMasterPath(path, env = process.env) {
+  const resolved = real(resolve(path));
+  return inside(prodDir(env), resolved) || MASTER_PATTERN.test(resolved) || MASTER_PATTERN.test(resolve(path));
+}
 
 /**
  * { dbPath, modelsDir, source: 'env' | 'repo-seed', production } — or throws CatalogConfigError with the reason the
@@ -32,7 +47,6 @@ const real = (path) => (existsSync(path) ? realpathSync(path) : path);
  */
 export function catalogConfig(env = process.env) {
   const production = env.APP_ENV === 'production';
-  const prodDir = real(env.CATALOG_PROD_DIR || join(homedir(), '.local/share/interior-design/prod'));
   const configured = env.CATALOG_DB_PATH?.trim();
   if (!configured) {
     if (production) throw new CatalogConfigError('APP_ENV=production needs CATALOG_DB_PATH; refusing to start (no fallback to the repo seed)');
@@ -42,8 +56,8 @@ export function catalogConfig(env = process.env) {
   if (!existsSync(configured)) throw new CatalogConfigError(`CATALOG_DB_PATH does not exist: ${configured}`);
   const dbPath = realpathSync(configured);
   const modelsDir = real(env.CATALOG_MODELS_DIR?.trim() || join(dirname(dbPath), 'models'));
-  if (!production && (inside(prodDir, dbPath) || inside(prodDir, modelsDir))) {
-    throw new CatalogConfigError(`only APP_ENV=production may read the master copy in ${prodDir}; use a copy (preview/) instead`);
+  if (!production && (isMasterPath(dbPath, env) || isMasterPath(modelsDir, env))) {
+    throw new CatalogConfigError(`only APP_ENV=production may read the master copy in ${prodDir(env)}; use a copy (preview/) instead`);
   }
   if (production && env.CATALOG_MODELS_DIR && !existsSync(modelsDir)) {
     throw new CatalogConfigError(`CATALOG_MODELS_DIR does not exist: ${modelsDir}`);

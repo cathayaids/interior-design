@@ -18,7 +18,7 @@ import { pathToFileURL } from 'node:url';
 const MIGRATIONS = new URL('../catalog/migrations/', import.meta.url);
 const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
 
-/** Returns { ok, checks: [{ name, ok, detail }], sourceRecords: [{ assetId, path }] }. */
+/** Returns { ok, checks: [{ name, ok, detail }], sourceRecords: [{ assetId, path }], outsidePublish: <changes without a revision> }. */
 export function checkCatalog({ db: dbPath, modelsDir = null }) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   const checks = [];
@@ -50,7 +50,9 @@ export function checkCatalog({ db: dbPath, modelsDir = null }) {
     // asset_file rows that are not a stored copy of asset.file: source download records (information only).
     const sourceRecords = db.prepare(`SELECT f.asset_id AS assetId, f.path FROM asset_file f JOIN asset a ON a.id = f.asset_id
       WHERE a.file IS NULL OR f.path <> a.file ORDER BY f.asset_id, f.path`).all().map((r) => ({ ...r }));
-    return { ok: checks.every((c) => c.ok), checks, sourceRecords };
+    // Changes logged without a revision were made outside a publish (a manual fix, a migration): information for review.
+    const outsidePublish = Object.values(db.prepare('SELECT count(*) FROM catalog_change WHERE revision IS NULL').get())[0];
+    return { ok: checks.every((c) => c.ok), checks, sourceRecords, outsidePublish };
   } finally {
     db.close();
   }
@@ -72,6 +74,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     for (const c of result.checks) console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${c.name}${c.detail ? ` — ${c.detail}` : ''}`);
     if (!modelsDir) console.log('note: no --models-dir, model files not checked');
     console.log(`info: ${result.sourceRecords.length} asset_file rows are source download records, not product files`);
+    console.log(`info: ${result.outsidePublish} logged changes were made outside a publish (catalog_change.revision is empty)`);
   }
   process.exit(result.ok ? 0 : 1);
 }
