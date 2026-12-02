@@ -1735,6 +1735,10 @@ components:
         styles: { type: array, items: { type: string }, description: 'Style ids the item fits. An allStyles item lists every style, so a style filter finds it.' }
         allStyles: { type: boolean, description: 'Fits every style (e.g. the procedural addable pieces, PO 2026-12-02); new styles are linked to it on publish. An empty styles array means not tagged yet, not all styles.' }
         tags: { type: array, items: { type: string } }
+        finishIds:
+          type: array
+          items: { $ref: '#/components/schemas/CatalogRef' }
+          description: 'Finishes the homeowner can choose for this item (system pieces: wood, fabric, stone), in catalogue order. Absent when the item has no finish choice.'
         assetId: { type: [string, 'null'] }
         price: { $ref: '#/components/schemas/CatalogPrice' }
         legacyIds: { type: array, items: { type: string }, description: 'Old ids that alias to this item' }
