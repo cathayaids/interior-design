@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, describe, test } from 'node:test';
 import { seedCatalog } from '../../scripts/catalog-fixture.mjs';
-import { admin, backupDirFor, openCatalogWriter } from '../../server/catalog-admin.js';
+import { admin, backupCatalogue, backupDirFor, openCatalogWriter } from '../../server/catalog-admin.js';
 
 let dir;
 before(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'catalog-backup-'))); });
@@ -77,5 +77,42 @@ describe('backup before publishing', () => {
       assert.throws(() => admin.publish(db, { actor: 'PO', now: 'now', id }, { backupDir: backups }), (e) => e.code === 'checks-failed');
     } finally { db.close(); }
     assert.deepEqual(readdirSync(backups), []);
+  });
+
+  test('two publishes in the same minute for the same revision: each backup is its own file, nothing overwritten', () => {
+    const path = join(dir, 'four.sqlite'), backups = join(dir, 'backups-four');
+    seedCatalog({ db: path });
+    const db = openCatalogWriter({ dbPath: path });
+    try {
+      const when = new Date(2026, 11, 2, 15, 0);
+      const a = backupCatalogue(db, { dir: backups, revision: 3, date: when });
+      const b = backupCatalogue(db, { dir: backups, revision: 3, date: when });
+      assert.notEqual(a, b);
+      assert.deepEqual(readdirSync(backups).sort(), ['catalog-20261202-1500-publish-r3-2.sqlite', 'catalog-20261202-1500-publish-r3.sqlite']);
+    } finally { db.close(); }
+  });
+
+  test('a publish overtaken after its backup is refused and removes only its own backup; the winner\'s stays', () => {
+    const path = join(dir, 'five.sqlite'), backups = join(dir, 'backups-five');
+    seedCatalog({ db: path });
+    const first = openCatalogWriter({ dbPath: path }), second = openCatalogWriter({ dbPath: path });
+    const quiet = console.log;
+    console.log = () => {};
+    let mine, theirs;
+    try {
+      const late = rename(second, '茶几 late');
+      const early = rename(first, '茶几 early');
+      assert.throws(() => admin.publish(second, { actor: 'PO', now: 'now', id: late }, { backupDir: backups, afterBackup: (own) => {
+        mine = own;
+        // The other publish backs up (same minute, same target r3) and commits in between.
+        assert.equal(admin.publish(first, { actor: 'PO', now: '2026-12-02T15:00:00.000Z', id: early }, { backupDir: backups }).revision, 'r3');
+        theirs = readdirSync(backups).map((f) => join(backups, f)).find((f) => f !== own);
+      } }), (e) => e.code === 'busy');
+      assert.equal(admin.get(second, { id: late }).state, 'approved');
+    } finally { first.close(); second.close(); console.log = quiet; }
+    assert.ok(mine && theirs && mine !== theirs);
+    assert.deepEqual(readdirSync(backups).map((f) => join(backups, f)), [theirs]);
+    assert.deepEqual(head(theirs), { revision: 2, name: '木腳茶几' });
+    assert.deepEqual(head(path), { revision: 3, name: '茶几 early' });
   });
 });
