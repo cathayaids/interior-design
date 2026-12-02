@@ -5524,21 +5524,21 @@ function useSelectedSpace() {
 
 // The first visit has one progress bar: 選風格 → 你的空間 → 完成設計. It ends at the 3D; later pages (unlock, editor,
 // drawings, the project page) have none.
-function focusedPhases(active) {
+function focusedPhases(active, labels = ['選風格','你的空間','完成設計']) {
   if (active > 2) return null;
   return el('ol', {class:'focused-phases','aria-label':'設計階段'},
-    ['選風格','你的空間','完成設計'].map((label,index) =>
+    labels.map((label,index) =>
       el('li', { ...(index === active ? {'aria-current':'step'} : {}), 'data-done':index < active }, label)));
 }
 
-function focusedHeader(step) {
+function focusedHeader(step, labels) {
   return el('header', {class:'focus-flow-header'},
-    el('a', {href:'#entry','aria-label':'首頁', title:'回首頁'}, brandMark(30)), focusedPhases(step), accountMenu());
+    el('a', {href:'#entry','aria-label':'首頁', title:'回首頁'}, brandMark(30)), focusedPhases(step, labels), accountMenu());
 }
 
 function focusedFlow(name, step, visual, body, footer) {
   return el('section', {class:'focus-flow ' + name},
-    focusedHeader(step),
+    focusedHeader(step, name === 'flow-gather' ? phaseDefs.map(([label]) => label) : undefined),
     visual,
     el('section', {class:'focus-flow-panel'},
       el('div', {class:'focus-flow-content'}, body),
@@ -6252,6 +6252,7 @@ function gatherPage() {
   const openCapture = async () => {
     if (!handheld) {
       note.textContent = '掃碼巡拍還在準備中。可以先用平面圖或照片。';
+      note.scrollIntoView({block:'nearest'});
       return;
     }
     const project = projects.get(projectId);
@@ -6334,7 +6335,7 @@ function gatherPage() {
   updatePhotoSizes();
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));
   const proceed = () => { designJobs.delete(state); state.composePhase = 'confirmed'; state.composeRequested = true; go('composing'); };
-  const rooms = el('div', {class:handheld ? 'flow-rooms flow-source-rooms' : 'focus-flow-visual flow-visual flow-rooms', 'aria-label':'你家的空間'},
+  const rooms = el('div', {class:'flow-rooms flow-source-rooms', 'aria-label':'你家的空間'},
       el('ul', {}, state.spaces.map((space, index) => el('li', {},
         el('button', {type:'button', 'aria-pressed':String(index === state.activeSpace), onclick:refresh(() => { state.activeSpace = index; })},
           el('strong', {}, space.name), roomSizes.get(space),
@@ -6352,29 +6353,31 @@ function gatherPage() {
   ];
   const quickSize = () => screen.querySelector('.flow-sizes input')?.focus();
   const emptySourceIcon = () => ic('<path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3m0-14-3 3m-8 8-3 3"/>', 18);
-  return focusedFlow('flow-gather', 1, handheld ? null : rooms,
+  return focusedFlow('flow-gather', 1, null,
     [
       el('h1', {tabindex:'-1'}, '你手上有什麼？'),
-      el('p', {class:'space-hint flow-source-intro'}, '什麼都沒有也沒關係，先用推薦的。'),
-      choice ? planScopeChoice(state, choice) : !handheld && el('h2', {class:'flow-room-title'}, selected.name),
+      el('p', {class:'space-hint flow-source-intro'}, handheld ? '什麼都沒有也沒關係，先用推薦的。'
+        : '有什麼給什麼。什麼都沒有也沒關係，先用推薦的尺寸，之後隨時換成你家的。'),
+      choice && planScopeChoice(state, choice),
       // C1 four ways in: nothing yet (estimates, said as 暫估), a plan, a photo, or sizes the owner knows.
       el('div', {class:'flow-sources', role:'group', 'aria-label':'空間資料'},
         // C2: 什麼都沒有 opens the recommended sizes (a page of its own, so back returns here).
         el('button', {type:'button', class:'space-source flow-source-card', onclick:() => go('size-guess')},
-          sourceCard('什麼都沒有', emptySourceIcon, '用常見尺寸先做', '10 秒')),
+          sourceCard('什麼都沒有', emptySourceIcon, handheld ? '用常見尺寸先做' : '用常見的尺寸和格局先做一版。', handheld ? '10 秒' : '最快・10 秒')),
         el('label', {class:'space-source flow-source-card'}, reader.input('上傳平面圖', MEDIA.join(',')),
-          sourceCard('平面圖', IC.grid, '一間或整戶', '最準', 'top-living.jpg')),
+          sourceCard('平面圖', IC.grid, handheld ? '一間或整戶' : '建商圖、手繪、截圖都可以。一間或整戶。', handheld ? '最準' : '最準的格局', 'top-living.jpg')),
         el('button', {type:'button', class:'space-source flow-source-card', onclick:() => go('photo-album')},
-          sourceCard('照片', IC.camera, '相簿裡的 3–6 張', '最方便', 'hq-living-bare.jpg')),
+          sourceCard('照片', IC.camera, handheld ? '相簿裡的 3–6 張' : '相簿裡拍過的 3–6 張。我們估尺寸，你再確認。', '最方便', 'hq-living-bare.jpg')),
         el('button', {type:'button', class:'space-source flow-source-card', 'data-pending':handheld ? null : 'walkthrough', onclick:openCapture},
-          sourceCard(handheld ? '拍一圈' : '掃碼用手機巡拍', IC.resize,
-            handheld && capturedFrames ? (localCapture.phase === 'complete' ? '查看已保存的 ' + capturedFrames + ' 張照片' : '繼續拍攝') : handheld ? '人在現場轉一圈' : '用手機拍攝',
-            '最完整', 'iso-living.jpg', handheld ? '不用裝 App' : null))),
-      handheld && button('我知道尺寸，直接打字', quickSize, null, 'text-link link-button flow-source-own-size'),
+          sourceCard(handheld ? '拍一圈' : '人在現場：拍一圈', IC.resize,
+            handheld && capturedFrames ? (localCapture.phase === 'complete' ? '查看已保存的 ' + capturedFrames + ' 張照片' : '繼續拍攝') : handheld ? '人在現場轉一圈' : '手機瀏覽器直接開相機，站在中間轉一圈。',
+            handheld ? '最完整' : '最完整・約 1 分鐘', 'iso-living.jpg', handheld ? '不用裝 App' : '不用裝 App，有相機的手機都可以'))),
+      button('我知道尺寸，直接打字', quickSize, null, 'text-link link-button flow-source-own-size'),
       el('small', {id:'space-image-privacy', class:'muted'}, '選擇平面圖後會送至 AI 讀圖服務。'),
       reader.feedback,
-      handheld && rooms,
-      handheld && !choice && el('h2', {class:'flow-room-title'}, selected.name),
+      note,
+      rooms,
+      !choice && el('h2', {class:'flow-room-title'}, selected.name),
       albumShots.length > 1 && el('div', {class:'flow-album-review', role:'group', 'aria-label':'這次判讀的照片'},
         albumShots.map((item, index) => button('照片 ' + (index + 1), () => {
           selected.activePhotoId = item.mediaId;
@@ -6399,7 +6402,6 @@ function gatherPage() {
         state.spaces.splice(state.activeSpace, 1);
         state.activeSpace = 0;
       }), null, 'text-link link-button'),
-      note,
       pendingMessage,
     ],
     el('div', {class:'space-actions'},

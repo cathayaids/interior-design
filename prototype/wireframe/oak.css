@@ -4115,7 +4115,6 @@ dialog.photo-render .button {width:100%}
   .flow-gather {background:var(--paper)}
   .flow-gather>.focus-flow-header {padding-inline:16px}
   .flow-gather>.focus-flow-header .account-menu {display:none}
-  .flow-gather .focused-phases::after {content:'';align-self:start;width:22px;height:3px;background:var(--line)}
   .flow-gather>.focus-flow-panel {grid-area:2 / 1;border-radius:0;background:transparent}
   .flow-gather .focus-flow-content {gap:10px;padding:8px 16px 16px}
   .flow-gather .focus-flow-content h1 {font-size:clamp(22px,6vw,28px);margin-top:0}
@@ -4195,11 +4194,31 @@ dialog.photo-render .button {width:100%}
 .flow-draft-plan [data-plan-room] {cursor:pointer}
 /* #98: the new-project pages switch to the two-column layout from 768 px (767 stays one column). */
 @media (min-width:768px) and (max-width:1023px) {
-  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess,.flow-album) {height:100svh;min-height:510px;grid-template-columns:minmax(0,1fr) minmax(340px,420px);grid-template-rows:56px minmax(0,1fr);column-gap:12px;row-gap:0;padding:12px}
-  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess,.flow-album)>.focus-flow-header {grid-area:1 / 2;background:#FFFFFF;border-radius:24px 24px 0 0}
-  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess,.flow-album)>.focus-flow-visual {grid-area:1 / 1 / 3 / 2;height:auto;margin:0}
-  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess,.flow-album)>.focus-flow-panel {grid-area:2 / 2;border-radius:0 0 24px 24px}
-  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-gather,.flow-size-guess,.flow-album) .focus-flow-content {overflow:auto}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-size-guess,.flow-album) {height:100svh;min-height:510px;grid-template-columns:minmax(0,1fr) minmax(340px,420px);grid-template-rows:56px minmax(0,1fr);column-gap:12px;row-gap:0;padding:12px}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-size-guess,.flow-album)>.focus-flow-header {grid-area:1 / 2;background:#FFFFFF;border-radius:24px 24px 0 0}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-size-guess,.flow-album)>.focus-flow-visual {grid-area:1 / 1 / 3 / 2;height:auto;margin:0}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-size-guess,.flow-album)>.focus-flow-panel {grid-area:2 / 2;border-radius:0 0 24px 24px}
+  .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-size-guess,.flow-album) .focus-flow-content {overflow:auto}
+}
+/* C1 uses one full-width row of four sources on wider screens. */
+@media (min-width:768px) {
+  .focus-flow.flow-gather {display:block;height:auto;min-height:100svh;background:var(--paper)}
+  .focus-flow.flow-gather>.focus-flow-header {padding:16px 28px 0}
+  .flow-gather .focused-phases {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .flow-gather .focus-flow-content {gap:16px;padding:24px clamp(24px,3vw,44px);overflow:visible}
+  .flow-gather .focus-flow-content h1 {font-size:clamp(26px,3vw,40px);margin:0}
+  .flow-gather .flow-source-intro {margin:0}
+  .flow-gather .flow-sources {grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+  #screen .flow-gather .flow-source-card {display:grid;grid-template-columns:minmax(0,1fr);align-content:start;justify-items:stretch;gap:12px;min-width:0;
+    padding:12px;border:1px solid var(--line);border-radius:24px;background:#FFFFFF;color:var(--ink);text-align:left}
+  .flow-gather .flow-source-thumbnail {display:grid;place-items:center;width:100%;height:clamp(180px,46svh,480px);
+    overflow:hidden;border-radius:16px;background:var(--paper)}
+  .flow-gather .flow-source-thumbnail img {width:100%;height:100%;object-fit:cover}
+  .flow-gather .flow-source-thumbnail svg {width:32px;height:32px;color:var(--muted)}
+  .flow-gather .flow-source-copy {width:100%;gap:7px;padding-inline:5px;line-height:1.4}
+  .flow-gather .flow-source-copy strong {font-size:clamp(14px,1.4vw,18px)}
+  #screen .flow-source-own-size {align-self:center;min-height:44px;color:var(--muted);text-align:center}
+  .flow-gather .flow-source-rooms {border-radius:16px}
 }
 /* #98 B5 on a phone: a taller stage, and the 3D fills it instead of overflowing it. */
 .flow-draft-visual .whole-home-3d {height:100%}

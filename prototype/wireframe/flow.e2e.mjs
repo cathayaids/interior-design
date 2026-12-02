@@ -4574,15 +4574,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         'C1 左右欄對齊且卡片不相疊');
       await page.waitForFunction(() => [...document.querySelectorAll('.flow-source-thumbnail img')].every(image => image.complete && image.naturalWidth > 0));
       await snap('C1m-四種空間資料');
-      await button('我知道尺寸，直接打字').click();
-      assert.ok(await main.locator('.flow-sizes input').first().evaluate(input => input === document.activeElement), '點直接打字後聚焦在長度');
+    } else {
+      const tops = await main.locator('.flow-source-card').evaluateAll(cards => cards.map(card => card.getBoundingClientRect().top));
+      assert.equal(tops.length, 4, 'C1 桌面有四個來源');
+      assert.equal(new Set(tops).size, 1, 'C1 桌面四個來源在同一列');
     }
+    await button('我知道尺寸，直接打字').click();
+    assert.ok(await main.locator('.flow-sizes input').first().evaluate(input => input === document.activeElement), '點直接打字後聚焦在長度');
     await main.getByLabel('主臥長（公尺）').fill('4.5');
     await main.getByLabel('主臥長（公尺）').press('Tab');
     await main.getByLabel('主臥寬（公尺）').fill('3.8');
     await main.getByLabel('主臥寬（公尺）').press('Tab');
     // Entering mobile capture or opening the desktop QR placeholder does not assign a size.
-    const walk = mobile ? '拍一圈' : '掃碼用手機巡拍';
+    const walk = mobile ? '拍一圈' : '人在現場：拍一圈';
     assert.deepEqual(await main.getByRole('group', {name:'空間資料'}).locator('strong').allTextContents(), ['什麼都沒有', '平面圖', '照片', walk]);
     await main.locator('.flow-rooms').getByRole('button', {name:/^書房/}).click();
     await main.getByRole('group', {name:'空間資料'}).getByRole('button', {name:new RegExp(walk)}).click();
