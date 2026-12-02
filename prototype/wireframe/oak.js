@@ -5580,12 +5580,15 @@ function requestDesign(space, input) {
 // #98: an estimate (taken on purpose, or a generated home's size the owner never gave) is 暫估, never 你給的.
 const SIZE_SOURCES = {typed:'你給的', plan:'平面圖讀的', estimate:'暫估', usual:'常見值'};
 const hasPlanRoom = space => space.source === 'plan' || space.planRoomName !== undefined;
-function sizeSource(space, field) {
+function sizeSource(space, field, state = draft) {
   if (!space[field]) return 'usual';
   if (space.manualDimensions?.has(field)) return 'typed';
   if (space.estimated?.has(field)) return 'estimate';
-  if (field !== 'h' && hasPlanRoom(space)) return 'plan';
-  if (space.fromBrief && generatedHome()) return 'estimate';
+  if (field !== 'h' && hasPlanRoom(space)) {
+    return !space.unsure || savedPlanRoomSize(state.homeModel, space.id)?.[field] === Number(space[field])
+      ? 'plan' : 'estimate';
+  }
+  if (space.fromBrief && generatedHome(state)) return 'estimate';
   return 'typed';
 }
 
@@ -5918,8 +5921,7 @@ function composingPage() {
     const finishes = photoFinishLook(space, roomEdits(space, state));
     const shot = (space.photos ?? []).find(item => item.mediaId === space.activePhotoId) ?? space.photos?.at(-1);
     // Only the owner's sizes and plan readings can constrain the geometry.
-    const hard = field => Boolean(space[field]) && (space.manualDimensions?.has(field) ||
-      (field !== 'h' && hasPlanRoom(space) && !space.estimated?.has(field)));
+    const hard = field => Boolean(space[field]) && (space.manualDimensions?.has(field) || sizeSource(space, field, state) === 'plan');
     return {id:space.id, name:space.name, kind:space.kind, ...(space.use ? {use:space.use} : {}),
       ...Object.fromEntries(dimensionFields.filter(hard).map(field => [field, Number(space[field])])), ...(space.window ? {window:space.window} : {}),
       ...(finishes.floor || finishes.wall ? {materials:{...(finishes.floor ? {floor:shot?.analysis?.floorMaterial} : {}), ...(finishes.wall ? {wall:shot?.analysis?.wallMaterial} : {})}} : {}),
@@ -5928,8 +5930,9 @@ function composingPage() {
   const measuredPlan = phase === 'confirmed' && state.homeModel?.source?.kind === 'plan';
   const conditions = {...designConditions(state, base, measuredPlan), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
   const sizeHints = measuredPlan ? [] : (phase === 'draft' ? preliminaryRooms : state.spaces.filter(space => space.name)).flatMap(space => {
+    const planEstimate = field => field !== 'h' && hasPlanRoom(space) && space.unsure && sizeSource(space, field, state) === 'estimate';
     const axes = phase === 'draft' ? textSizeValues(space)
-      : Object.fromEntries(dimensionFields.filter(field => pendingSizeReview(space, field) || sizeGuessApplies(space, field))
+      : Object.fromEntries(dimensionFields.filter(field => pendingSizeReview(space, field) || sizeGuessApplies(space, field) || planEstimate(field))
         .map(field => [field, Number(space[field])]));
     return Object.keys(axes).length ? [{id:space.id, ...axes}] : [];
   });
@@ -5953,7 +5956,8 @@ function composingPage() {
       const space = byId.get(room.id);
       if (!space) continue;
       for (const field of dimensionFields) {
-        if (room[field] && !space.manualDimensions?.has(field) && !hasPlanRoom(space)) {
+        if (room[field] && !space.manualDimensions?.has(field) &&
+            (!hasPlanRoom(space) || (!measuredPlan && sizeSource(space, field, state) === 'estimate'))) {
           // Once generation changes an axis, its number comes from the new design.
           if (Number(room[field]) !== Number(space[field])) {
             if (space.sizeGuessDimensions) delete space.sizeGuessDimensions[field];
@@ -6244,6 +6248,7 @@ function gatherPage() {
         recordSize(field, value);
         source.textContent = sourceLabel(field);
         updateSizeReview();
+        updatePhotoSizes();
         roomSizes.get(selected).textContent = roomSizeText(selected);
         note.textContent = '';
         updatePendingMessage();
@@ -6271,6 +6276,14 @@ function gatherPage() {
   updateSizeReview();
   const shots = selected.photos ?? [];
   const shot = selected.source === 'photo' ? shots.find(item => item.mediaId === selected.activePhotoId) ?? shots.at(-1) : null;
+  const photoSizes = shot && el('span', {class:'photo-check-value', 'aria-live':'polite'});
+  const updatePhotoSizes = () => {
+    if (!photoSizes) return;
+    const formSizes = Object.fromEntries(dimensionFields.map(field => [field, selected[field] || usual(selected, field)]));
+    const {text, known, missing} = photoSizeInfo(selected, state, formSizes);
+    photoSizes.textContent = [known, missing, '目前 ' + text].filter(Boolean).join('；');
+  };
+  updatePhotoSizes();
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));
   const proceed = () => { designJobs.delete(state); state.composePhase = 'confirmed'; state.composeRequested = true; go('composing'); };
   return focusedFlow('flow-gather', 1,
@@ -6301,7 +6314,7 @@ function gatherPage() {
         }}, IC.camera(), el('strong', {}, handheld ? '手機巡拍' : '掃碼用手機巡拍'), el('small', {}, handheld ? '邊走邊拍' : '[ QR ]'))),
       el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
       reader.feedback,
-      shot && photoCheck(selected, shot, {title:photoReadTitle(selected, shot), onAdopt:field => {
+      shot && photoCheck(selected, shot, {title:photoReadTitle(selected, shot), conditionSizes:photoSizes, onAdopt:field => {
         confirmPhotoField(selected, shot.analysis, field, shot.mediaId);
         useSelectedSpace();
         saveProjects();
@@ -7133,13 +7146,14 @@ function focusedSpacePage() {
     const [lengthFrom, widthFrom] = ['w', 'd'].map(field => sizeSource(selected, field));
     const wrong = [['w', '長', length], ['d', '寬', width]].find(([, , input]) => input && !input.validity.valid);
     const part = (from, usual) => ({typed:'是你給的', plan:'是平面圖讀的', estimate:'是暫估的', usual:'先用常見值 ' + usual})[from];
+    const planEstimate = hasPlanRoom(selected) && selected.unsure && !['w', 'd'].some(field => selected.estimated?.has(field));
     sizeNote.dataset.invalid = String(Boolean(wrong));
     sizeNote.textContent = planSize ? '長寬依整戶圖面，換平面圖可一併更新隔間。'
       : wrong ? wrong[1] + '要在 ' + range(wrong[0]) + '，改好才能畫'
       : lengthFrom !== widthFrom ? '長' + part(lengthFrom, selected.defaults[0]) + '，寬' + part(widthFrom, selected.defaults[1]) + '，可以改'
       : lengthFrom === 'usual' ? (selected.source === 'photo' ? '照片看不出尺寸，先用常見值，可以改' : '常見尺寸，可以改')
       : lengthFrom === 'plan' ? (selected.unsure ? '從平面圖估的，可以改' : '從平面圖讀的，可以改')
-      : lengthFrom === 'estimate' ? '暫估的尺寸，可以改'
+      : lengthFrom === 'estimate' ? (planEstimate ? '從平面圖估的，可以改' : '暫估的尺寸，可以改')
       : '照你給的，可以改';
     const tall = height && !height.validity.valid;
     heightNote.dataset.invalid = String(Boolean(tall));
@@ -7468,19 +7482,6 @@ function photoProjection(space, shot, state = draft) {
     else rows.pending.push({...row, status:analysis.review?.[field] === 'rejected' ? '未採用' : '待確認', adopt:true});
   }
   const pieces = (analysis?.largeFurniture ?? []).filter(piece => piece?.label);
-  const planSize = importedFloorSize(space, state);
-  const size = {...spaceSize(space), ...planSize};
-  const sourceFor = field => planSize?.[field] ? 'plan' : sizeSource(space, field);
-  const usual = ['w', 'd', 'h'].filter(field => ['usual', 'estimate'].includes(sourceFor(field)));
-  const metres = value => String(Math.round(Number(value) * 100) / 100);
-  const sizeText = metres(size.w) + ' × ' + metres(size.d) + ' × ' + metres(size.h) + ' 公尺';
-  const names = fields => fields.map(field => ({w:'長', d:'寬', h:'高'})[field]).join('、');
-  // Where each known size came from, in words: 你給的 or 平面圖讀的 (never the photo).
-  const known = ['typed', 'plan'].map(source => [source, ['w', 'd', 'h'].filter(field => sourceFor(field) === source)])
-    .filter(([, fields]) => fields.length).map(([source, fields]) => names(fields) + '是' + SIZE_SOURCES[source]).join('，');
-  if (usual.length) rows.missing.push({field:'size', label:'尺寸', text:(known ? known + '；' : '') + '照片看不出尺寸，' + names(usual)
-    + '先用常見值；目前 ' + sizeText, action:'sizes'});
-  else rows.used.push({field:'size', label:'尺寸', value:null, effective:sizeText, status:known, source:''});
   rows.missing.push({field:'position', label:'家具與門的位置', action:'plan',
     text:modeledSpace(space, state) ? '門位依整戶圖面；照片裡的家具是配置參考。'
       : '一張照片定不出位置。可上傳有比例的平面圖，補上隔間與門位。'});
@@ -7488,11 +7489,37 @@ function photoProjection(space, shot, state = draft) {
   if (enclosure) rows.missing.push({field:'enclosure', label:enclosure.label, text:'照片看得到，但不知道位置與尺寸，不會畫成隔間，也不列入報價'});
   return {rows, pieces, observations:analysis?.observations ?? []};
 }
+
+function photoSizeInfo(space, state, formSizes) {
+  // The editor and result panel describe the drawing. C1 shows the values in the editable conditions below the photo.
+  const planSize = formSizes ? null : importedFloorSize(space, state);
+  const size = formSizes ?? {...spaceSize(space), ...planSize};
+  const sourceFor = field => {
+    if (planSize?.[field]) return 'plan';
+    if (formSizes && !space[field] && space.draftSize?.[field] != null) return 'estimate';
+    return sizeSource(space, field, state);
+  };
+  const sources = Object.fromEntries(dimensionFields.map(field => [field, sourceFor(field)]));
+  const names = source => dimensionFields.filter(field => sources[field] === source).map(field => ({w:'長', d:'寬', h:'高'})[field]).join('、');
+  const known = ['typed', 'plan'].filter(source => names(source)).map(source => names(source) + '是' + SIZE_SOURCES[source]).join('，');
+  const estimated = names('estimate');
+  const usual = names('usual');
+  const missing = [estimated && estimated + '先用暫估', usual && '照片看不出尺寸，' + usual + '先用常見值'].filter(Boolean).join('；');
+  const metres = value => formSizes ? Number(value) : Math.round(Number(value) * 100) / 100;
+  const text = dimensionFields.map(field => metres(size[field])).join(' × ') + ' 公尺';
+  return {text, known, missing};
+}
 /** The projection on screen. `onAdopt(field)` adopts a pending value; `actions` are where 補尺寸, 上傳平面圖 and the
  *  window choice lead on this page (left out where the page has no such control). */
-function photoCheck(space, shot, {state = draft, blob, title, onAdopt, actions = {}} = {}) {
+function photoCheck(space, shot, {state = draft, blob, title, onAdopt, conditionSizes, actions = {}} = {}) {
   if (!shot?.analysis) return null;
   const {rows, pieces, observations} = photoProjection(space, shot, state);
+  if (!conditionSizes) {
+    const {text, known, missing} = photoSizeInfo(space, state);
+    if (missing) rows.missing.splice(rows.missing.findIndex(row => row.field === 'position'), 0, {field:'size', label:'尺寸',
+      text:[known, missing, '目前 ' + text].filter(Boolean).join('；'), action:'sizes'});
+    else rows.used.push({field:'size', label:'尺寸', value:null, effective:text, status:known, source:''});
+  }
   const read = row => row.value ? el('span', {class:'photo-check-read'}, '照片：' + row.value + '・' + confidenceText(row.confidence)) : null;
   const group = (name, hint, items) => items.length > 0 && el('section', {class:'photo-check-group', 'aria-label':name},
     el('h3', {}, name, hint && el('small', {}, hint)), el('ul', {}, items));
@@ -7503,6 +7530,7 @@ function photoCheck(space, shot, {state = draft, blob, title, onAdopt, actions =
     el('figure', {class:'photo-check-photo'}, draftPhotoImage(shot, blob),
       el('figcaption', {}, title && el('small', {}, title), el('small', {class:'own-space-file'}, shot.name))),
     el('div', {class:'photo-check-data'},
+      conditionSizes && group('房間尺寸', null, [el('li', {'data-field':'size'}, conditionSizes)]),
       group('已用於設計', null, rows.used.map(row => el('li', {'data-field':row.field},
         el('strong', {}, row.label), el('span', {class:'photo-check-value'}, row.effective), read(row),
         // The group already says it is in use: only where it comes from when that is another photo, or who gave it.

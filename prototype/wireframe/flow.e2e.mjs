@@ -4691,6 +4691,87 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await dimensions('客廳'), [String(planLength), '3.2']);
     assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), ['平面圖讀的', '你給的']);
     await drawRestoredPlan();
+
+    const photoSummary = main.locator('.photo-check [data-field="size"]');
+    const uploadLivingPhoto = async () => {
+      await page.route('**/api/read-plan', route => route.fulfill({json:{photo:{
+        room:'客廳', confidence:{room:'high'}, observations:['照片中可見沙發'], largeFurniture:[],
+      }}}), {times:1});
+      await main.getByLabel('上傳照片', {exact:true}).setInputFiles({
+        name:'客廳.jpg', mimeType:'image/jpeg', buffer:await readFile(new URL('./imagery/iso-living.jpg', import.meta.url)),
+      });
+      await photoSummary.waitFor();
+    };
+    // A photo explains the dimensions adopted in C. The imported walls still have their original geometry.
+    await gatherFromWords('客廳長六公尺、寬五公尺');
+    await sizeInput('客廳', '寬').fill('3.2');
+    await sizeInput('客廳', '寬').press('Tab');
+    await uploadPlanForScope();
+    await main.getByRole('group', {name:'要做的範圍'}).getByRole('button', {name:'只做一間'}).click();
+    await main.getByRole('group', {name:'做哪一間'}).getByRole('button', {name:/客廳/}).click();
+    await button('就做這一間').click();
+    await uploadLivingPhoto();
+    await sizeInput('客廳', '寬').fill('3.4');
+    await sizeInput('客廳', '寬').press('Tab');
+    assert.match(await photoSummary.innerText(), /4 × 3\.4 ×/, '手填寬度後，照片摘要立即更新');
+    await sizeInput('客廳', '寬').fill('3.2');
+    await sizeInput('客廳', '寬').press('Tab');
+    const checkCalibratedPhoto = async () => {
+      assert.deepEqual(await dimensions('客廳'), ['4', '3.2']);
+      assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), ['平面圖讀的', '你給的']);
+      const summary = await photoSummary.innerText();
+      assert.match(summary, /長是平面圖讀的/);
+      assert.match(summary, /寬是你給的/);
+      assert.match(summary, /高先用暫估/);
+      assert.match(summary, /4 × 3\.2 ×/);
+      assert.doesNotMatch(summary, /長、寬是平面圖讀的/);
+    };
+    await checkCalibratedPhoto();
+    await stored(page, projectOf(page));
+    await page.reload();
+    await photoSummary.waitFor();
+    await checkCalibratedPhoto();
+    await button('確認，畫出平面配置').click();
+    await at('#result?');
+    const calibratedPhoto = generativeInput(sent.filter(body => body.phase === 'confirmed').at(-1));
+    assert.deepEqual(hardAxes(calibratedPhoto.rooms[0]), [4, 3.2, undefined]);
+    const livingInPlan = calibratedPhoto.homeModel.rooms.find(room => room.id === calibratedPhoto.rooms[0].id);
+    assert.deepEqual(livingInPlan.polygon, original.homeModel.rooms.find(room => room.name === '客廳').polygon);
+
+    // The same path must keep an uncalibrated read as an estimate, including alongside a hand-typed axis.
+    const guessedPlan = planResponseFromAnalysis({is_floor_plan:true, geometry:null, rooms:[
+      {name:'客廳', length_m:5.7, width_m:3.8, size_source:'guessed'},
+    ]});
+    assert.equal(guessedPlan.rooms[0].unsure, true);
+    assert.equal(guessedPlan.homeModel, undefined);
+    for (const typedWidth of [undefined, 3.2]) {
+      await gatherFromWords('想設計客廳');
+      if (typedWidth) {
+        await sizeInput('客廳', '寬').fill(String(typedWidth));
+        await sizeInput('客廳', '寬').press('Tab');
+      }
+      await page.route('**/api/read-plan', route => route.fulfill({json:guessedPlan}), {times:1});
+      await main.getByLabel('上傳平面圖', {exact:true}).setInputFiles({
+        name:'無比例尺.png', mimeType:'image/png',
+        buffer:await readFile(new URL('../fast-route/test/fixtures/plan/house-a.png', import.meta.url)),
+      });
+      await main.locator('.flow-rooms').getByRole('button', {name:/平面圖/}).waitFor();
+      await uploadLivingPhoto();
+      assert.deepEqual(await dimensions('客廳'), ['5.7', String(typedWidth ?? 3.8)]);
+      const [lenSource, widthSource] = (await sizeLabels('客廳')).slice(0, 2);
+      assert.match(lenSource, /暫估/);
+      if (typedWidth) assert.equal(widthSource, '你給的');
+      else assert.match(widthSource, /暫估/);
+      assert.doesNotMatch(await photoSummary.innerText(), /長(?:、寬)?是平面圖讀的/);
+      await button('確認，畫出平面配置').click();
+      await at('#result?');
+      const uncalibratedPhoto = generativeInput(sent.filter(body => body.phase === 'confirmed').at(-1));
+      assert.deepEqual(hardAxes(uncalibratedPhoto.rooms[0]), [undefined, typedWidth, undefined]);
+      assert.deepEqual(uncalibratedPhoto.sizeHints,
+        [{id:uncalibratedPhoto.rooms[0].id, w:5.7, ...(typedWidth ? {} : {d:3.8})}]);
+      assert.equal(uncalibratedPhoto.homeModel, null);
+    }
+
     // C2 can replace pending text dimensions with 小客廳, which stays an estimate in the price range.
     await gatherFromWords('客廳長四點五公尺、寬三點八公尺');
     assert.deepEqual((await sizeLabels('客廳')).slice(0, 2), [pendingSource, pendingSource]);
