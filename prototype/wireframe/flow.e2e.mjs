@@ -4565,7 +4565,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.ok(bounds[0].left === bounds[2].left && bounds[1].left === bounds[3].left && bounds[0].left + bounds[0].width < bounds[1].left,
         'C1 左右欄對齊且卡片不相疊');
       await page.waitForFunction(() => [...document.querySelectorAll('.flow-source-thumbnail img')].every(image => image.complete && image.naturalWidth > 0));
-      if (shots) await page.screenshot({path:join(shots, 'c1-mobile-source-cards.png')});
+      await snap('C1m-四種空間資料');
       await button('我知道尺寸，直接打字').click();
       assert.ok(await main.locator('.flow-sizes input').first().evaluate(input => input === document.activeElement), '點直接打字後聚焦在長度');
     }

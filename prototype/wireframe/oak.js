@@ -5633,12 +5633,16 @@ function buildBriefPlan() {
 const FLOW_KEY = 'interior-design.flow';
 try {
   const asked = new URLSearchParams(location.search).get('flow');
-  if (asked === 'generative') sessionStorage.setItem(FLOW_KEY, 'generative');
-  else if (asked === 'classic') sessionStorage.removeItem(FLOW_KEY);
+  if (asked === 'generative' || asked === 'classic') sessionStorage.setItem(FLOW_KEY, asked);
 } catch { /* storage may be off: the flag is then only read from the address */ }
 function generativeFlow() {
-  try { return sessionStorage.getItem(FLOW_KEY) === 'generative' || new URLSearchParams(location.search).get('flow') === 'generative'; }
-  catch { return new URLSearchParams(location.search).get('flow') === 'generative'; }
+  const asked = new URLSearchParams(location.search).get('flow');
+  if (asked === 'generative' || asked === 'classic') return asked === 'generative';
+  try {
+    const stored = sessionStorage.getItem(FLOW_KEY);
+    if (stored === 'generative' || stored === 'classic') return stored === 'generative';
+  } catch { /* The shipped default still works without storage. */ }
+  return document.documentElement.dataset.defaultFlow === 'generative';
 }
 /** A layout the design service made (kind 'brief', converter generative-home/1): kept as it is. */
 const generatedHome = (state = draft) => state.homeModel?.source?.kind === 'brief' && state.homeModel.source.converter === GENERATIVE_CONVERTER;
