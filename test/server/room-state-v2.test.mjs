@@ -123,6 +123,36 @@ describe('normalizeRoomStateV2', () => {
     assert.deepEqual(paths(issues(chain)), ['.placements[3].attachedTo']);
   });
 
+  test('removed defaults keep whom they followed (D4 a with D5 a): a placed or removed main piece; a placed companion follows a placed one', () => {
+    const r = room();
+    r.removedDefaults.push({ instanceId: 'p8', selection: { itemId: 'piece:nightA', variantIndex: 0 }, position: { x: 1, z: 2 }, rotationY: 0, attachedTo: 'p9' },
+      { instanceId: 'p9', selection: { itemId: 'piece:bed', variantIndex: 0 }, position: { x: 1, z: 1 }, rotationY: 0 },
+      { instanceId: 'p10', selection: { itemId: 'piece:lamp', variantIndex: 0 }, position: { x: -2, z: 2 }, rotationY: 0, attachedTo: 'p1' });
+    const out = normalizeRoomStateV2(r, { catalog });
+    assert.equal(out.removedDefaults[1].attachedTo, 'p9');
+    assert.equal(out.removedDefaults[3].attachedTo, 'p1');
+    const chain = structuredClone(r);
+    chain.removedDefaults[2].attachedTo = 'p1';                 // p8 → p9 → p1
+    assert.deepEqual(paths(issues(chain)), ['.removedDefaults[1].attachedTo']);
+    const placedOnRemoved = room();
+    placedOnRemoved.placements[1].attachedTo = 'p7';            // p7 is a removed default
+    assert.deepEqual(paths(issues(placedOnRemoved)), ['.placements[1].attachedTo']);
+  });
+
+  test('with the catalogue, legacy short ids are stored as canonical ids, so the same piece is always written the same way', () => {
+    const r = room();
+    r.placements.push({ instanceId: 'p11', selection: { itemId: 'lamp', variantIndex: 0 }, position: { x: 0, z: 1 }, rotationY: 0, origin: 'user' },
+      { instanceId: 'p12', selection: { itemId: 'piece:chair', variantIndex: 0, finishOptionId: 'brick' }, position: { x: 1, z: 0 }, rotationY: 0, origin: 'default' });
+    const out = normalizeRoomStateV2(r, { catalog });
+    assert.equal(out.placements[6].selection.itemId, 'addable:lamp');
+    assert.equal(out.placements[7].selection.finishOptionId, 'piece/chair/brick');
+    assert.equal(out.placements[0].selection.finishOptionId, 'color/#c9d3c3');
+    assert.equal(JSON.stringify(normalizeRoomStateV2(out, { catalog })), JSON.stringify(out));
+    // without a catalogue the ids stay as given (only colours are lower-cased)
+    assert.equal(normalizeRoomStateV2(r).placements[6].selection.itemId, 'lamp');
+    assert.equal(r.placements[6].selection.itemId, 'lamp');      // the input is not changed
+  });
+
   test('shape: unknown fields, bad units and custom pieces are refused with every problem listed', () => {
     const r = room();
     r.placements[0].sizes = { w: 1 };                  // a v1 field
@@ -155,7 +185,7 @@ describe('normalizeRoomStateV2', () => {
     const out = normalizeRoomStateV2(room(), { catalog });
     // the four kinds of v1 content that need D1 a land in custom (own) or as values (colours), nothing is dropped
     assert.equal(out.placements[4].custom.kind, 'own');
-    assert.equal(out.placements[0].selection.finishOptionId, 'color/#C9D3C3');
+    assert.equal(out.placements[0].selection.finishOptionId, 'color/#c9d3c3');
     assert.deepEqual(out.placements[2].sizeMm, { w: 1600, d: 2300 });
     assert.deepEqual(out.placements[0].sizeMm, { w: 2300, d: 960, h: 780 });
   });
