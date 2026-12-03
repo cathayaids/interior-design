@@ -9,7 +9,9 @@
     { "source": "/api/catalog-document", "destination": "/api/catalog?resource=document" },
     { "source": "/api/catalog-document/", "destination": "/api/catalog?resource=document" },
     { "source": "/api/catalog-asset", "destination": "/api/catalog?resource=asset" },
-    { "source": "/api/catalog-asset/", "destination": "/api/catalog?resource=asset" }
+    { "source": "/api/catalog-asset/", "destination": "/api/catalog?resource=asset" },
+    { "source": "/api/room-history", "destination": "/api/room-edit?resource=history" },
+    { "source": "/api/room-history/", "destination": "/api/room-edit?resource=history" }
   ],
   "headers": [
     {
