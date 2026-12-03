@@ -5382,6 +5382,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       if (mobile) {
         const box = await button('先看初稿').boundingBox();
         assert.ok(box && box.y + box.height <= viewport.height, '「先看初稿」在手機第一屏');
+        // QA 9850f40: 320×667 too, the whole button in the first screen.
+        await page.setViewportSize({width:320, height:667});
+        await page.evaluate(() => window.scrollTo(0, 0));
+        const small = await button('先看初稿').boundingBox();
+        assert.ok(small && small.y >= 0 && small.y + small.height <= 667, '320×667 主按鈕完整在首屏：' + JSON.stringify(small));
+        await page.setViewportSize(viewport);
       }
       // Keyboard: Tab reaches 再補幾個細節 and then 先看初稿 in the footer.
       await button('再補幾個細節').focus();

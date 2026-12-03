@@ -5915,10 +5915,23 @@ function briefDiagramView(rooms, answers = {}) {
 /* B2 先看初稿（2026-12-03 前段少按鈕）: the sentence is read in the background. By default the page shows what was
    understood and the look recommended for it, with one main action, 先看初稿: the home's 送出 and this press are the two
    main actions before B4. 「再補幾個細節」 opens the earlier questions and the 1–3 look mix on the same page; whatever is
-   filled in goes into the same draft request. A press made while the sentence is still being read is kept
-   (state.draftIntent) and goes on to B4 as soon as the reading is in; a failed reading keeps the sentence and the press,
-   and 重試 continues from there. */
-const heardTaste = new WeakMap();   // state → the taste sentence being typed, kept across redraws
+   filled in goes into the same draft request. A press made while the sentence is still being read is kept and goes on
+   to B4 as soon as the reading is in; a failed reading keeps the sentence and the press, and 重試 continues from there.
+   The waiting press and a taste sentence typed but not yet added belong to this tab (sessionStorage, by project id):
+   another tab showing the same home only looks, a reload of this tab keeps both, and a draft object replaced by a
+   sync from another tab loses neither. */
+const tabNotes = new Map();
+const tabNoteKey = (kind, id) => 'interior-design.b2.' + kind + '.' + id;
+function tabNote(kind, id) {
+  if (tabNotes.has(tabNoteKey(kind, id))) return tabNotes.get(tabNoteKey(kind, id));
+  try { return JSON.parse(sessionStorage.getItem(tabNoteKey(kind, id))); } catch { return null; }
+}
+function setTabNote(kind, id, value) {
+  const key = tabNoteKey(kind, id);
+  if (value == null || value === '') tabNotes.delete(key); else tabNotes.set(key, value);
+  try { if (value == null || value === '') sessionStorage.removeItem(key); else sessionStorage.setItem(key, JSON.stringify(value)); }
+  catch { /* storage off: this tab's memory still holds it */ }
+}
 
 /** The six looks ordered for this home by the design service's helper (design-proposal.js) when it is there. */
 function recommendedLooks(state) {
@@ -5975,13 +5988,14 @@ function lookPicker(state, onChange) {
 }
 /** The sentence of taste and its chips (B2 details, B3). */
 function tasteField(state, onChange) {
+  const id = projectId;
   const taste = el('input', {type:'text', maxlength:'60', placeholder:'例如：再暖一點，不要太灰', 'aria-label':'想要的感覺',
-    'data-focus-key':'taste', value:heardTaste.get(state) ?? '', oninput:event => heardTaste.set(state, event.target.value)});
+    'data-focus-key':'taste', value:tabNote('taste', id) ?? '', oninput:event => setTabNote('taste', id, event.target.value)});
   const addTaste = () => {
     const text = taste.value.trim();
     if (!text) { taste.focus(); return; }
     state.stylePreferences = [...(state.stylePreferences ?? []), text].slice(-6);
-    heardTaste.delete(state);
+    setTabNote('taste', id, null);
     saveProjects();
     onChange();
   };
@@ -6003,26 +6017,88 @@ function startFirstDraft(state) {
     job.controller.abort();
   }
   // A sentence of taste typed but not yet added goes in too.
-  const typed = heardTaste.get(state)?.trim();
-  if (typed) { state.stylePreferences = [...(state.stylePreferences ?? []), typed].slice(-6); heardTaste.delete(state); }
+  const typed = String(tabNote('taste', projectId) ?? '').trim();
+  if (typed) state.stylePreferences = [...(state.stylePreferences ?? []), typed].slice(-6);
+  setTabNote('taste', projectId, null);
+  setTabNote('intent', projectId, null);
   followRecommendation(state);
-  state.draftIntent = false;
   state.composePhase = 'draft';
   state.composeRequested = true;
   designJobs.delete(state);
   go('composing');
 }
 
+/* One tab reads a sentence at a time. Another tab opening the same home while it is read waits for that answer (it
+   arrives through the shared draft) instead of asking again and writing a second answer over the first, which would
+   split the home into a conflict copy. The note is per browser tab (kept across its reloads) and lapses after the
+   service's own time limit, so a closed tab does not block the home. */
+const READING_LIMIT = 95000;
+const readingTab = (() => {
+  try {
+    const known = sessionStorage.getItem('interior-design.tab');
+    if (known) return known;
+    const made = newId();
+    sessionStorage.setItem('interior-design.tab', made);
+    return made;
+  } catch { return TAB_ID; }
+})();
+const readingKey = id => 'interior-design.reading.' + id;
+function readingElsewhere(id, idea) {
+  try {
+    const note = JSON.parse(localStorage.getItem(readingKey(id)));
+    return note && note.tab !== readingTab && note.idea === idea && Date.now() - note.at < READING_LIMIT ? note : null;
+  } catch { return null; }
+}
+function holdReading(id, idea) {
+  try { localStorage.setItem(readingKey(id), JSON.stringify({tab:readingTab, idea, at:Date.now()})); } catch { /* no storage: tabs may each ask */ }
+}
+function releaseReading(id) {
+  try { if (JSON.parse(localStorage.getItem(readingKey(id)))?.tab === readingTab) localStorage.removeItem(readingKey(id)); } catch { /* nothing held */ }
+}
+let readingWait;
+
+/* B2's two footer buttons read the page's state when pressed, so the same button can stay on screen through a redraw
+   (render keeps nodes marked data-keep-node): a press whose button-down came before the reading returned and whose
+   button-up came after it is still one click. */
+function pressFirstDraft() {
+  if (!location.hash.startsWith('#heard')) return;
+  const state = draft;
+  if (state.briefFor === state.idea && state.brief && designJobs.get(state)?.step !== 'understand') { startFirstDraft(state); return; }
+  if (tabNote('intent', projectId)) return;
+  setTabNote('intent', projectId, true);
+  render(false);
+}
+function toggleHeardDetails() {
+  if (!location.hash.startsWith('#heard')) return;
+  draft.heardDetails = !draft.heardDetails;
+  // A waiting press stays: what is added before the reading is in goes into the same draft.
+  saveProjects();
+  render(false);
+  if (draft.heardDetails) screen.querySelector('#flow-details .flow-q')?.scrollIntoView({block:'nearest'});
+}
+
 function heardPage() {
   const state = draft;
+  const id = projectId;
   state.answers ??= {musts:[]};
   const job = designJobs.get(state);
-  const ask = () => runDesignStep(state, 'understand', {step:'understand', idea:state.idea}, brief => { state.brief = brief; state.briefFor = state.idea; });
-  if ((!state.brief || state.briefFor !== state.idea) && !job) ask();
+  const ask = () => {
+    holdReading(id, state.idea);
+    runDesignStep(state, 'understand', {step:'understand', idea:state.idea}, brief => { state.brief = brief; state.briefFor = state.idea; releaseReading(id); });
+  };
+  clearTimeout(readingWait);
+  if ((!state.brief || state.briefFor !== state.idea) && !job) {
+    const elsewhere = readingElsewhere(id, state.idea);
+    // Read in another tab: its answer comes through the shared draft; ask here only if it never does.
+    if (elsewhere) readingWait = setTimeout(() => { if (location.hash.startsWith('#heard') && projectId === id) render(false); },
+      READING_LIMIT - (Date.now() - elsewhere.at) + 50);
+    else ask();
+  }
   const pending = designJobs.get(state);
+  if (pending?.status === 'error') releaseReading(id);
   const brief = state.briefFor === state.idea ? state.brief : null;
-  // 先看初稿 was pressed while the sentence was read: the same press goes on to B4 now.
-  if (brief && state.draftIntent && !pending) { startFirstDraft(state); return el('div'); }
+  // 先看初稿 was pressed in this tab while the sentence was read: the same press goes on to B4 now (once).
+  if (brief && tabNote('intent', projectId) && !pending) { startFirstDraft(state); return el('div'); }
   const redraw = () => render(false);
   const answer = change => { change(state.answers); saveProjects(); redraw(); };
   const rooms = brief ? plannedRooms(state) : [];
@@ -6083,21 +6159,7 @@ function heardPage() {
     ...lookPicker(state, redraw),
     ...tasteField(state, redraw),
     el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state, undefined, false, true, shownLooks(state))));
-  const waiting = !brief && state.draftIntent;
-  const toggleDetails = () => {
-    state.heardDetails = !open;
-    // A waiting press stays: what is added before the reading is in goes into the same draft.
-    saveProjects();
-    redraw();
-    if (state.heardDetails) screen.querySelector('#flow-details .flow-q')?.scrollIntoView({block:'nearest'});
-  };
-  const primary = () => {
-    if (brief) { startFirstDraft(state); return; }
-    if (state.draftIntent) return;
-    state.draftIntent = true;
-    saveProjects();
-    redraw();
-  };
+  const waiting = !brief && Boolean(tabNote('intent', projectId));
   return focusedFlow('flow-heard', 0, heard, [
     el('h1', {tabindex:'-1'}, '先畫一版給你看'),
     el('p', {class:'space-hint'}, '照你說的和推薦的風格先畫初稿；想講得更細，再補幾個細節。'),
@@ -6105,9 +6167,9 @@ function heardPage() {
     details,
   ], el('div', {class:'space-actions flow-heard-actions'},
     el('button', {type:'button', class:'text-link flow-details-toggle', 'aria-expanded':String(open), ...(open ? {'aria-controls':'flow-details'} : {}),
-      'data-focus-key':'details-toggle', onclick:toggleDetails}, open ? '收起細節' : '再補幾個細節'),
-    el('button', {type:'button', class:'button primary', 'data-focus-key':'first-draft', ...(waiting ? {'aria-disabled':'true', 'aria-describedby':'flow-intent-note'} : {}),
-      onclick:primary}, '先看初稿'),
+      'data-focus-key':'details-toggle', 'data-keep-node':'details-toggle', onclick:toggleHeardDetails}, open ? '收起細節' : '再補幾個細節'),
+    el('button', {type:'button', class:'button primary', 'data-focus-key':'first-draft', 'data-keep-node':'first-draft',
+      ...(waiting ? {'aria-disabled':'true', 'aria-describedby':'flow-intent-note'} : {}), onclick:pressFirstDraft}, '先看初稿'),
     waiting && el('small', {id:'flow-intent-note', class:'flow-intent-note', role:'status'},
       pending?.status === 'error' ? '重試成功後就開始畫，不用再按。' : '讀懂你說的就開始畫，不用再按。')));
 }
@@ -10462,6 +10524,31 @@ function rememberLastHome(id) {
   if (!projects.get(id)?.isNew) return;
   for (const storage of [sessionStorage, localStorage]) try { storage.setItem(LAST_HOME_KEY, id); } catch { /* remembered for this visit only */ }
 }
+/** Bring `old` (on screen) to `fresh` (just built) while keeping, attached, every element that holds a node marked
+ *  data-keep-node: those are updated in place; everything else is swapped for the new nodes. */
+function keepInPlace(old, fresh) {
+  for (const {name} of [...old.attributes]) if (!fresh.hasAttribute(name)) old.removeAttribute(name);
+  for (const {name, value} of [...fresh.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+  if (fresh.hasAttribute('data-keep-node')) {
+    if (old.textContent !== fresh.textContent || old.children.length || fresh.children.length) old.replaceChildren(...fresh.childNodes);
+    return;
+  }
+  const keys = node => new Set([...(node.matches?.('[data-keep-node]') ? [node] : []), ...(node.querySelectorAll?.('[data-keep-node]') ?? [])]
+    .map(item => item.dataset.keepNode));
+  const next = [...fresh.childNodes].map(child => {
+    if (child.nodeType !== 1) return child;
+    const wanted = keys(child);
+    if (!wanted.size) return child;
+    const match = [...old.children].find(item => item.tagName === child.tagName && [...keys(item)].some(key => wanted.has(key)));
+    if (!match) return child;
+    keepInPlace(match, child);
+    return match;
+  });
+  const kept = new Set(next);
+  for (const child of [...old.childNodes]) if (!kept.has(child)) child.remove();
+  next.forEach((child, index) => { if (old.childNodes[index] !== child) old.insertBefore(child, old.childNodes[index] ?? null); });
+}
+
 /** A redraw of the same page (an answer coming back, a chip pressed) keeps the keyboard on the control that has a
  *  data-focus-key, an input's caret, and where the panel was scrolled. */
 function redrawPlace() {
@@ -10585,7 +10672,7 @@ function render(focus = true) {
   const resumeKind = {result:'result', project:'project', edit:'edit', own:'edit'}[page];
   if (resumeKind && draft.spaces && draft.resumeAt !== resumeKind) draft.resumeAt = resumeKind;
   // A press of 先看初稿 waits only while B2 is open: coming back later does not start a draft on its own.
-  if (lastPage === 'heard' && page !== 'heard' && projects.get(lastProjectId)?.draft.draftIntent) projects.get(lastProjectId).draft.draftIntent = false;
+  if (lastPage === 'heard' && page !== 'heard' && lastProjectId) setTabNote('intent', lastProjectId, null);
   if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; reviewAdoption = null; }
   // The furniture list goes back to where it was opened from: the editor, or this home.
   if (page === 'materials' && lastPage && lastPage !== 'materials' && lastProjectId === projectId) draft.materialsReturn = lastPage === 'edit' ? 'edit' : null;
@@ -10617,7 +10704,13 @@ function render(focus = true) {
   const layout = pages[page](projects.has(id));
   if (editorVoice && !layout.querySelector('.edit-voice-trigger')) closeEditorVoice();
   if (editScene && (page !== 'edit' || draft.editMode !== '3d' || !layout.contains(editScene.container))) disposeEditScene();
-  if (project.isExample && !standalone.includes(page)) {
+  // B2／B3 redraws keep the marked buttons and their containers in the page (never detached), so a press whose
+  // button-down came before the redraw still ends in a click.
+  const shown = screen.firstElementChild;
+  if (place && !project.isExample && shown && shown.tagName === layout.tagName && shown.className === layout.className
+      && layout.querySelector('[data-keep-node]')) {
+    keepInPlace(shown, layout);
+  } else if (project.isExample && !standalone.includes(page)) {
     screen.replaceChildren(el('aside', {class:'example-banner'},
       el('span', {}, el('strong', {}, '範例的家 · 示意'), el('small', {}, '固定的八個空間，不是你的專案。')),
       el('a', {href:'#entry'}, '用我的空間開始')), layout);

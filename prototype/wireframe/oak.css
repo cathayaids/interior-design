@@ -4199,6 +4199,13 @@ dialog.photo-render .button {width:100%}
 .flow-heard-actions>.button {width:100%;text-align:center}
 .flow-heard-actions>.button[aria-disabled="true"] {opacity:.55;cursor:progress}
 .flow-intent-note {grid-column:1 / -1;font-size:13px;color:rgba(31,29,26,.62)}
+/* Phones (320×667 included): B2's footer is held at the bottom of the screen, so 先看初稿 is whole in the first screen
+   and stays there with the details open; the panel keeps room under its last line for it. */
+@media (max-width:767px) {
+  .flow-heard .focus-flow-footer {position:fixed;inset-inline:0;bottom:0;z-index:4;background:var(--card)}
+  .flow-heard .focus-flow-panel {padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+  .flow-heard:has(.flow-intent-note) .focus-flow-panel {padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+}
 /* #98: the new-project pages switch to the two-column layout from 768 px (767 stays one column). */
 @media (min-width:768px) and (max-width:1023px) {
   .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-size-guess,.flow-album) {height:100svh;min-height:510px;grid-template-columns:minmax(0,1fr) minmax(340px,420px);grid-template-rows:56px minmax(0,1fr);column-gap:12px;row-gap:0;padding:12px}
