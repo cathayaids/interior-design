@@ -6,6 +6,10 @@ import { POINT_FOOTPRINT, placementCatalog, placementKeys, comparePlacementIds, 
 const clone = state => structuredClone(normalizeRoomStateV2(state));
 const angle = a => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
 const round = n => Math.round(n * 1000) / 1000;
+/** Companions removed together with their main piece (v1 drew no bedside table without the bed). */
+const WITH_LEADER = new Set(['nightA', 'nightB']);
+/** Companions that stay when their main piece is removed, and the main piece they rejoin on its restore. */
+const REJOIN = { lamp: 'sofa', sidetable: 'sofa' };
 
 /** Accept instance identity, or an existing drawing key while the editor is being migrated. */
 export function placementTarget(state, target, catalog = placementCatalog()) {
@@ -81,7 +85,12 @@ export function applyPlacementAction(state, cmd, room, catalog = placementCatalo
     }
     case 'remove': {
       if (!placed) throw new RangeError('Placement is removed');
-      const ids=new Set(next.placements.filter(row=>row.instanceId===p.instanceId || row.attachedTo===p.instanceId).map(row=>row.instanceId));
+      // As v1 (AD-088 parity): the bedside tables go with the bed; other companions (the sofa's lamp and side table)
+      // stay where they are, detached, and rejoin their main piece when it is restored.
+      const keys=placementKeys(next,catalog);
+      const goes=row=>row.instanceId===p.instanceId || row.attachedTo===p.instanceId && WITH_LEADER.has(keys[row.instanceId]);
+      for (const row of next.placements) if (row.attachedTo===p.instanceId && !goes(row)) delete row.attachedTo;
+      const ids=new Set(next.placements.filter(goes).map(row=>row.instanceId));
       for (const row of next.placements.filter(row=>ids.has(row.instanceId))) {
         const found=row.selection && catalog?.item(row.selection);
         // Own/added pieces have no default to restore. System pieces retain their actual last placement.
@@ -102,6 +111,11 @@ export function applyPlacementAction(state, cmd, room, catalog = placementCatalo
         next.placements.push({...row,origin:'user'});
       }
       next.removedDefaults=next.removedDefaults.filter(row=>!restored.has(row.instanceId));
+      // Companions left standing at the removal follow the main piece again, unless moved on their own since.
+      const keys=placementKeys(next,catalog), main=keys[p.instanceId];
+      for (const row of next.placements) {
+        if (!row.attachedTo && row.origin!=='user' && REJOIN[keys[row.instanceId]]===main && main) row.attachedTo=p.instanceId;
+      }
       next.placements.sort(comparePlacementIds);
       // A restore is at its saved position, not at a newly generated or silently clamped one.
       break;
