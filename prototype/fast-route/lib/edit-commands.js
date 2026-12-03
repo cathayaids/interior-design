@@ -1,3 +1,5 @@
+import { applyV2Command, validateV2Command, describeV2Command } from './edit-commands-v2.js';
+import { placementReadView, POINT_FOOTPRINT as POINT_SIZE } from './placements-layout.js';
 // Edit commands: the one way to change a room's furniture and finishes.
 // The 3D view, the side panel, the keyboard and the AI all produce the same EditCommand objects; every command goes
 // through validate() before apply() writes it. Both are pure functions over plain JSON data, so drafts can be saved.
@@ -117,13 +119,12 @@ const clone = (st) => ({ ...st, positions: { ...st.positions }, rotations: { ...
 /* ---------- what is in the room and what can be done with it ---------- */
 
 const COMPANION_OF = { nightA: 'bed', nightB: 'bed' };
-const POINT_SIZE = { lamp: 0.4, sidetable: 0.44, plant: 0.5 };
 
 /** Every piece that stands on the floor, with its edit key and the group it moves with. */
 export function solidPieces(geometry) {
   const { layout, cabinet, room } = geometry;
   const out = [];
-  const push = (key, p, group = key) => p && out.push({ key, group, x: p.x, z: p.z, sx: p.sx, sz: p.sz, h: p.h, ...(p.turn ? { turn: p.turn } : {}) });
+  const push = (key, p, group = key) => p && out.push({ key, group:geometry.placementGroups ? (geometry.placementGroups[key] ?? key) : group, x: p.x, z: p.z, sx: p.sx, sz: p.sz, h: p.h, ...(p.turn ? { turn: p.turn } : {}) });
   // a bedside table moved on its own (detached) is its own group; otherwise it moves with the bed
   for (const key of ['sofa', 'table', 'chair', 'sideboard', 'bed', 'nightA', 'nightB']) push(key, layout[key], layout[key]?.detached ? key : COMPANION_OF[key] ?? key);
   for (const key of ['lamp', 'sidetable', 'plant']) {
@@ -149,6 +150,7 @@ export function findPiece(layout, key) {
  *   removed:boolean, fixed:boolean, variants:{name:string, delta?:number[]}[], materials:{id:string,name:string,color?:string}[], finish?:boolean}[]}
  */
 export function editableItems(room) {
+  if (room.edits?.v === 2) room = { ...room, edits:placementReadView(room.edits,room.catalog) };
   const geometry = roomLayout(room);
   const { layout } = geometry;
   const st = normalizeRoomState(room.edits);
@@ -184,6 +186,7 @@ export function editableItems(room) {
  * `room` is only needed for `add` / `own` without coordinates (to find a free spot).
  */
 export function apply(state, cmd, room = null) {
+  if (state?.v === 2) return applyV2Command(state, cmd, room, v2Helpers());
   const st = clone(normalizeRoomState(state));
   const t = cmd.target;
   // Taking a piece out, or giving it an illustrative variant or size, ends its catalogue product: one piece, one source.
@@ -454,6 +457,7 @@ function shapeChangeProblem(room, before, after, key) {
  * @returns {{ok:boolean, reason:string, warnings:string[], aisle?:number, clamped?:{x:number,z:number}}}
  */
 export function validate(room, cmd, pre = null) {
+  if (room.edits?.v === 2) return validateV2Command(room, cmd, pre, v2Helpers());
   const no = (reason) => ({ ok: false, reason, warnings: [] });
   if (!cmd || !OPS.includes(cmd.op)) return no('看不懂這個修改。');
   const space = room.space ?? '客廳';
@@ -541,6 +545,13 @@ export function validate(room, cmd, pre = null) {
   }
   const after = roomLayout({ ...room, edits: next });
   const movedKey = cmd.op === 'add' ? `added:${next.added.at(-1).id}` : cmd.op === 'own' ? `own:${next.own.at(-1).id}` : cmd.target;
+  return geometryVerdict(room, cmd, before, after, movedKey, piece, pre);
+}
+
+/** The same geometry verdict for v1 and v2 commands. */
+function geometryVerdict(room, cmd, before, after, movedKey, piece, pre) {
+  const space = room.space ?? '客廳';
+  const no = reason => ({ok:false,reason,warnings:[]});
   const group = (g) => solidPieces(g).filter((s) => s.group === movedKey || s.key === movedKey);
   const others = (g) => solidPieces(g).filter((s) => s.group !== movedKey && s.key !== movedKey);
   const warnings = [];
@@ -649,6 +660,7 @@ export function nameOf(key, space = '客廳') {
 
 /** One line describing a command, for history rows and the AI preview list. */
 export function describe(cmd, room = {}) {
+  if (room.edits?.v === 2) return describeV2Command(cmd, room, v2Helpers());
   const space = room.space ?? '客廳';
   const name = cmd.target ? nameOf(cmd.target, space) : '';
   const info = cmd.target ? (piecesFor(space)[cmd.target.split(':')[0]] ?? pieceInfo(cmd.target)) : null;
@@ -678,4 +690,10 @@ export function describe(cmd, room = {}) {
     }
     default: return '修改';
   }
+}
+
+
+function v2Helpers() {
+  return { applyLegacy:apply, validateLegacy:validate, describeLegacy:describe, normalizeLegacy:normalizeRoomState,
+    empty:emptyRoomState, findFreeSpot, findPiece, geometryVerdict, catalogue:CATALOG, library:LIBRARY, OPS, piecesFor, pieceInfo, nameOf };
 }
