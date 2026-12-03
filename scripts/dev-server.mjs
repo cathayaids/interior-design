@@ -47,7 +47,9 @@ function rewriteApi(req, url) {
   const rule = apiRewrites.find((r) => r.source.replace(/\/+$/, '') === path);
   if (!rule) return path.slice(5);
   const dest = new URL(rule.destination, url);
-  for (const [k, v] of url.searchParams) if (!dest.searchParams.has(k)) dest.searchParams.append(k, v);
+  // Keep every client parameter, repeated ones too (a route may reject a repeat), except ones the rewrite itself sets.
+  const own = new Set(dest.searchParams.keys());
+  for (const [k, v] of url.searchParams) if (!own.has(k)) dest.searchParams.append(k, v);
   req.url = `${dest.pathname}${dest.search}`;
   return dest.pathname.slice(5);
 }

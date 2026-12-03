@@ -1,4 +1,5 @@
-// POST /api/room-edit: apply, undo, redo, resize (docs/engineering/backend-api.md). Every write is one version-checked
+// POST /api/room-edit: apply, undo, redo, resize (docs/engineering/backend-api.md). Also serves
+// GET /api/room-history (AD-097, server/room-history.js), which vercel.json rewrites here as ?resource=history. Every write is one version-checked
 // statement; the result runs through fitRoomState (furniture outside the room) before it is written.
 import { createHash } from 'node:crypto';
 import { reserveWithCount } from '../server/design-quota.js';
@@ -6,6 +7,7 @@ import { fitRoomState } from '../server/furniture-fit.js';
 import { ApiError, bearer, cors, fail, failFor, PROJECT_ID, readBody, sameOrigin, send, startJson } from '../server/api-http.js';
 import { parseOutsideOptions, ProjectInputError, ROOM_STATE_BYTES, SKETCH_LIMIT, SKETCH_URL, validateGeometry } from '../server/project-input.js';
 import { runCommands } from '../server/room-edits.js';
+import { isRoomHistory, roomHistoryHandler, withoutRewriteMarker } from '../server/room-history.js';
 import { operationReceipt, ownedProject, redoTarget, roomRow, trimSnapshots, undoTarget, writeRoomState } from '../server/rooms-sql.js';
 
 export const readsRequestBody = true;
@@ -190,6 +192,10 @@ async function post(req, res, owner) {
 }
 
 export default async function handler(req, res) {
+  if (isRoomHistory(new URL(req.url, 'http://localhost'))) {
+    withoutRewriteMarker(req);
+    return roomHistoryHandler(req, res);
+  }
   if (cors(req, res, 'POST')) return;
   startJson(res);
   if (req.method !== 'POST') {
