@@ -47,13 +47,13 @@ const findings = (list) => list.map(({ id, module, severity, state, title, detai
   ({ id: id ?? null, ...(module && { module }), ...(severity && { severity }), ...(state && { state }), title: title ?? null, detail: detail ?? null }));
 
 /** The golden outputs of one room (a roomLayout input with `edits`), in the given look. */
-export function goldenOutputs(room, look, { catalog } = {}) {
+export function goldenOutputs(room, look, { catalog, canonicalize = value => value } = {}) {
   const geometry = roomLayout(room);
   const aisle = aisleWidth(geometry, room.openKitchen);
   return {
-    layout: layoutPieces(geometry.layout),
-    scene: scenePieces(sceneSpec(room, look)),
-    drawings: Object.fromEntries(wireframeDrawingSet(room, look, DRAWING_DATE).map((sheet) => [sheet.no, digest(sheet)])),
+    layout: canonicalize(layoutPieces(geometry.layout)),
+    scene: scenePieces(canonicalize(sceneSpec(room, look))),
+    drawings: Object.fromEntries(wireframeDrawingSet(room, look, DRAWING_DATE).map((sheet) => [sheet.no, digest(canonicalize(sheet))])),
     quote: roomQuote(room, look, { catalog }),
     compliance: findings(layoutFindings(geometry, { space: room.space, aisle })),
     fengshui: findings(evaluate(geometry, { on: { budget: false, compliance: false, fengshui: true }, openKitchen: room.openKitchen })),
