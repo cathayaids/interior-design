@@ -2273,7 +2273,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .edit-3d canvas{touch-action:none}
 .edit-3d .model-controls{top:12px;right:12px;left:auto;bottom:auto}
 .edit-3d .model-controls button{min-width:44px;min-height:44px}
-.edit-replace{position:absolute;left:12px;right:12px;top:64px;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+.edit-replace{position:relative;grid-area:2/1;align-self:start;margin:8px 12px 0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
   background:#F6F4EF;border:1px solid rgba(201,167,124,.4);border-radius:12px;padding:8px 12px;font-size:13px}
 .edit-picks{display:grid;gap:6px}
 .pick-row{display:flex;flex-wrap:wrap;gap:6px}
