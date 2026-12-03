@@ -793,7 +793,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   };
   if (LAYOUT.sidetable) keyed('sidetable', () => sideTable(LAYOUT.sidetable));
   if (LAYOUT.lamp) keyed('lamp', () => floorLamp(LAYOUT.lamp));
-  keyed('pendant', () => {
+  if (LAYOUT.pendant) keyed('pendant', () => {
     if (has(look.pendantModel)) {
       const { x, z } = LAYOUT.pendant, top = place(look.pendantModel, x, z, { y: h, hang: true }).max.y;
       // 吊線與天花板上的吸頂座：看得出燈是從天花板垂下來的，不是飄在半空
