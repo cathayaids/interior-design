@@ -227,6 +227,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     name, mimeType:name.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream', buffer:Buffer.from('demo'),
   });
   const rowsChanged = () => main.locator('.edited-rows li').count();
+  // go('edit') sets the address at once; the editor draws on the hashchange that follows. Count its rows only after that.
+  const editorShown = () => main.locator('.edited-summary').waitFor();
   // Phase 2 layout: the panel has tabs, 加一樣 lives in 「物件」, the AI sits behind a corner button.
   // Saving the design waits for a cross-tab lock: queue behind it before reading the storage.
   const settled = tab => tab.evaluate(() => window.draftStore.idle());
@@ -1577,6 +1579,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       nodes.map(node => new URL(node.href).hash.slice(1).split('?')[0])), ['edit', 'edit', 'edit'], '返回鍵都回編輯');
     await button('採納，回編輯套用：不動天花板，減少申請需求').click();
     assert.equal(await route(), 'edit');
+    await editorShown();
     assert.equal(await rowsChanged(), rowsBeforeAdopt + 1, '採納後改動清單多一列');
     await checkLink(0);
     // The list stays on the group that was open; what is missing is under 待補.
@@ -1590,6 +1593,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('加值 風水評估', async () => {
+    // The step before ends on 「回編輯」: count the editor's rows once it has drawn, not the page that was left.
+    await editorShown();
     const rowsBeforeFeng = await rowsChanged();
     await checkLink(1);
     await title('逐項檢查與建議');
@@ -1606,6 +1611,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       nodes.map(node => new URL(node.href).hash.slice(1).split('?')[0])), ['edit', 'edit', 'edit'], '返回鍵都回編輯');
     await button('採納，回編輯套用：玄關加屏風櫃').click();
     assert.equal(await route(), 'edit');
+    await editorShown();
     const feedback = main.locator('.edit-review-status');
     await feedback.waitFor();
     assert.ok(await feedback.evaluate(node => {
@@ -1659,6 +1665,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   await step('加值 生活測驗與人格結果', async () => {
+    // The step before ends on 「回編輯」: count the editor's rows once it has drawn, not the page that was left.
+    await editorShown();
     const rows = await rowsChanged();
     await link('回這個家').click();
     await link(/^生活測驗/).click();
@@ -1695,6 +1703,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }), '長答案應完整留在結果卡內');
     await button('把偏好帶去編輯').click();
     assert.equal(await route(), 'edit');
+    await editorShown();
     assert.equal(await rowsChanged(), rows);
   });
 
@@ -2005,6 +2014,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await main.locator('.drawing-controls').innerText(), /屋主自備家具\s*1 件・不計入報價/);
     // 重開風格圖只讀同案，不改動已編輯的家具。
     await page.goto(base + '#edit?project=' + project);
+    // The drawing sheet was on screen: count the editor's rows once the editor has drawn.
+    await editorShown();
     const rowsBeforeStyle = await rowsChanged();
     // The old address of the first picture now opens the same project's 3D; nothing saved is cleared.
     await page.goto(base + '#impression?project=' + project);
@@ -6910,7 +6921,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const root = tab.locator('main');
       await root.getByRole('textbox',{name:'想設計什麼空間？',exact:true}).fill(text);
       await root.getByRole('button',{name:'送出',exact:true}).click();
-      await tab.waitForFunction(() => /project=demo-\d+/.test(location.hash));
+      // redesign/v1: the sentence first passes #sketching, which only picks the next page; the home is saved on that page.
+      await tab.waitForFunction(() => /project=demo-\d+/.test(location.hash) && !location.hash.startsWith('#sketching'));
+      await settled(tab);
       return projectOf(tab);
     };
     const editedRows = tab => tab.locator('main .edited-rows');
@@ -7108,6 +7121,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await settled(keeper);
     await keeper.locator('main .home-project-link[href="#home?project=' + idKept + '"]').click();
     await keeper.waitForFunction(id => location.hash.includes('project=' + id) && !location.hash.startsWith('#homes'), idKept);
+    // The address changes at once; the home is opened (its seven days renewed) by the redraw on the hashchange that
+    // follows, which leaves 「我的家」 in the same step. Wait for that redraw, so settled() below covers the renewal.
+    await keeper.waitForFunction(() => document.body.dataset.page !== 'homes');
     await settled(keeper);
     assert.ok((await stored(keeper, idKept)).activeAt > sixDays + 5 * DAY, 'going into the same home from the list renews its seven days');
     await week.close();
@@ -7850,6 +7866,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await homeLinks.getByRole('link', {name:'這個家的總覽', exact:true}).click();
     assert.equal(await route(), 'project');
     assert.equal(projectOf(page), home);
+    // The address changes at once; the overview draws on the hashchange that follows. Wait for it, or the furniture
+    // list below still sees the editor as the page it came from and offers 「換好了，回編輯」.
+    await page.waitForFunction(() => document.body.dataset.page === 'project');
     // Opened from this home (not from the editor), the furniture list goes back to the result, as before.
     await page.goto(base + '#materials?project=' + home);
     await title('單椅的規格示例', 15000);
