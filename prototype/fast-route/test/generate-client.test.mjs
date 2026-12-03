@@ -67,3 +67,16 @@ test('a verified plan sent with generate comes back unchanged', () => {
   assert.equal(out.homeModel, plan);
   assert.equal(out.rooms[0].w, 5.123);
 });
+
+test('#108: a failure says whether the service itself answered (known) or the outcome is unknown', async () => {
+  const answer = (status, body, type = 'application/json') => async () => new Response(body, {status, headers:{'content-type':type}});
+  const fail = fetchImpl => generateSpace({step:'understand', idea:'x'}, {fetchImpl, timeoutMs:1000}).then(() => null, error => error);
+  const busy = await fail(answer(503, JSON.stringify({error:'busy'})));
+  assert.deepEqual([busy.kind, busy.status, busy.known], ['server', 503, true]);
+  const gateway = await fail(answer(502, '<html>Bad gateway</html>', 'text/html'));
+  assert.deepEqual([gateway.kind, gateway.status, gateway.known], ['server', 502, false]);
+  const lost = await fail(async () => { throw new TypeError('Failed to fetch'); });
+  assert.deepEqual([lost.kind, lost.known], ['network', false]);
+  const unusable = await fail(answer(200, JSON.stringify({brief:null})));
+  assert.deepEqual([unusable.kind, unusable.known], ['invalid', true]);
+});

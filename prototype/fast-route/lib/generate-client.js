@@ -11,8 +11,12 @@ export const GENERATIVE_CONVERTER = 'generative-home/1';
 const SCOPES = ['room', 'home', 'unknown'];
 
 export class GenerateError extends Error {
-  /** @param {'network'|'timeout'|'server'|'invalid'|'aborted'} kind */
-  constructor(kind, message) { super(message); this.kind = kind; }
+  /**
+   * @param {'network'|'timeout'|'server'|'invalid'|'aborted'} kind
+   * known: the design service itself answered (its JSON error, or an answer that failed the checks), so it is safe to say
+   * what happened and offer a retry. Otherwise (no answer, a timeout, a gateway page) whether the work was done is unknown.
+   */
+  constructor(kind, message, {status = null, known = kind === 'invalid'} = {}) { super(message); this.kind = kind; this.status = status; this.known = known; }
 }
 
 const text = (value, max) => typeof value === 'string' ? value.normalize('NFKC').replace(/[<>]/g, '').trim().slice(0, max) : '';
@@ -114,6 +118,8 @@ export async function generateSpace(body, {signal, timeoutMs = 90000, fetchImpl 
   }
   let data = null;
   try { data = await response.json(); } catch { /* handled below */ }
-  if (!response.ok || !data || data.error) throw new GenerateError('server', text(data?.error, 120) || '設計服務暫時無法完成。');
+  // Only the service's own JSON error counts as its answer; anything else (a proxy's page, no body) is unknown.
+  if (!response.ok || !data || data.error) throw new GenerateError('server', text(data?.error, 120) || '設計服務暫時無法完成。',
+    {status:response.status, known:Boolean(data && typeof data.error === 'string')});
   return body.step === 'understand' ? cleanBrief(data) : cleanGenerated(data, {planHome:body.conditions?.homeModel?.source?.kind === 'plan' ? body.conditions.homeModel : null});
 }

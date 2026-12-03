@@ -5528,7 +5528,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
   });
 
-  await step('#108 跨分頁：複製或帶 opener 的分頁只看不畫；讀取失敗另一頁立即接手；另一頁改答案不重問；兩頁都按只畫一份、畫失敗可立即重試；改了再按仍重畫', async () => {
+  await step('#108 跨分頁：複製或帶 opener 的分頁只看不畫；讀取失敗各頁立即可重試、只重讀一次；另一頁改答案不重問；兩頁都按只畫一份、畫失敗各頁可重試且只畫一次；改了再按仍重畫', async () => {
     const {fakeUnderstand, fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
     const idea = '我想設計兩房一廳的房子，要有在家工作的位置';
     const gate = () => { let open; const shut = new Promise(resolve => { open = resolve; }); return {shut, open}; };
@@ -5588,7 +5588,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(await homeIds(a), [projectOf(a)], '只有一個案子');
     });
 
-    // The reading tab fails: the tab waiting on it reads and draws at once (no time limit to sit out), once.
+    // The reading fails with the service's answer: every tab shows why with 重試 at once (no time limit to sit out); one
+    // 重試 reads again once, and the press waiting in that tab goes on to the draft.
     await browse(async ({open, hold, fail, steps}) => {
       hold.understand = gate(); fail.understand = 1;
       const a = await open(), b = await open();
@@ -5599,8 +5600,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const started = Date.now();
       hold.understand.open();
       await a.getByRole('button', {name:'重試', exact:true}).waitFor();
+      await b.getByRole('button', {name:'重試', exact:true}).waitFor();
+      assert.ok(Date.now() - started < 5000, '失敗立即顯示重試');
+      assert.deepEqual(steps('understand'), [0], '失敗後不會自己重問');
+      await b.getByRole('button', {name:'重試', exact:true}).click();
       await reached(b, 'first-draft');
-      assert.ok(Date.now() - started < 5000, '等待頁立即接手');
       assert.deepEqual([steps('understand'), steps('generate')], [[0, 1], [1]]);
       assert.deepEqual(await homeIds(b), [projectOf(a)]);
     });
@@ -5649,8 +5653,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(await homeIds(b), [projectOf(a)]);
     });
 
-    // Both pressed and the draw fails: the following tab offers 重試 at once (nothing written before it), draws once; the
-    // first tab's own 重試 then follows that draft instead of drawing a third time.
+    // Both pressed and the draw fails: both tabs offer 重試 at once (nothing written before it); one 重試 draws once and
+    // the other tab follows that draft to B5 instead of drawing a third time.
     await browse(async ({open, hold, fail, steps}) => {
       hold.understand = gate(); fail.generate = 1;
       const a = await open(), b = await open();
@@ -5661,11 +5665,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await waitingNote(b).waitFor();
       hold.understand.open();
       await a.getByRole('button', {name:'重試', exact:true}).waitFor();
-      await b.getByText('另一個分頁沒有畫完').waitFor();
+      await b.getByRole('button', {name:'重試', exact:true}).waitFor();
       assert.deepEqual(steps('generate'), [0]);
       await b.getByRole('button', {name:'重試', exact:true}).click();
       await reached(b, 'first-draft');
-      await a.getByRole('button', {name:'重試', exact:true}).click();
       await reached(a, 'first-draft');
       assert.deepEqual(steps('generate'), [0, 1]);
       assert.deepEqual(await homeIds(a), [projectOf(a)]);
