@@ -1,6 +1,9 @@
 // Exercise API selection, IndexedDB persistence and the bundled fallback through the editor's normal entry point.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { createCatalogResolver } from '../fast-route/lib/catalog-resolver.js';
+import { convertV1ToV2 } from '../fast-route/lib/room-convert.js';
+import { emptyRoomState } from '../fast-route/lib/edit-commands.js';
 
 const base = new URL(process.argv[2] ?? 'http://127.0.0.1:5173/');
 const response = await fetch(new URL('/api/catalog-document', base));
@@ -49,25 +52,53 @@ try {
   });
   const visibleCatalogue = tab => tab.evaluate(() => Object.values(window.HB_CATALOG.FURN)[0].n);
   const waitForEditor = tab => tab.locator('.panel-tab-body').waitFor();
+  const assertV2Renderer = async tab => {
+    const result = await tab.evaluate(async () => {
+      const {roomLayout} = await import('./fast-route/lib/layout.js');
+      const {placementCatalog} = await import('./fast-route/lib/placements-layout.js');
+      const {convertV1ToV2} = await import('./fast-route/lib/room-convert.js');
+      const {emptyRoomState} = await import('./fast-route/lib/edit-commands.js');
+      const room = {w:5.6,d:4.7,h:2.8,space:'客廳'};
+      const catalog = placementCatalog();
+      const {state} = convertV1ToV2(room,emptyRoomState(),catalog);
+      const geometry = roomLayout({...room,edits:state});
+      const before = JSON.stringify(state);
+      const missing = structuredClone(state);
+      missing.placements.find(p=>p.selection.itemId==='piece:sofa').selection.itemId='future:sofa';
+      const unresolved = roomLayout({...room,edits:missing}).unresolved;
+      return {revision:catalog.revision,sofa:Boolean(geometry.layout.sofa),unresolved:geometry.unresolved,
+        missing:unresolved.map(p=>p.field),unchanged:before===JSON.stringify(state)};
+    });
+    assert.equal(result.revision,revision);
+    assert.ok(result.sofa,'v2 sofa renders with the installed API/cache resolver');
+    assert.deepEqual(result.unresolved,[]);
+    assert.deepEqual(result.missing,['item']);
+    assert.ok(result.unchanged);
+  };
+
   await page.goto(startUrl, { waitUntil: 'commit' });
   await page.getByText('家具資料載入中', { exact: true }).waitFor();
   release();
   await waitForEditor(page);
   assert.equal(await visibleCatalogue(page), `Test catalogue ${revision}`);
+  await assertV2Renderer(page);
   assert.deepEqual(calls.splice(0), ['info', revision]);
   await page.reload();
   await waitForEditor(page);
   assert.equal(await visibleCatalogue(page), `Test catalogue ${revision}`);
+  await assertV2Renderer(page);
   assert.deepEqual(calls.splice(0), ['info']);
   revision = nextRevision;
   await page.reload();
   await waitForEditor(page);
   assert.equal(await visibleCatalogue(page), `Test catalogue ${revision}`);
+  await assertV2Renderer(page);
   assert.deepEqual(calls.splice(0), ['info', revision]);
   offline = true;
   await page.reload();
   await waitForEditor(page);
   assert.equal(await visibleCatalogue(page), `Test catalogue ${revision}`);
+  await assertV2Renderer(page);
   assert.deepEqual(calls, ['info']);
   assert.equal(await page.getByText(notice, { exact: true }).count(), 0);
   await context.close();
@@ -80,7 +111,32 @@ try {
   await fallback.getByText(notice, { exact: true }).waitFor();
   assert.equal(await visibleCatalogue(fallback), Object.values(fixture.editor.FURN)[0].n);
   await cold.close();
-  console.log('Catalogue editor: loading, current and new revisions, offline cache, bundled fallback.');
+  // An already-v2 draft opens without auto-converting unrelated drafts (AD-088 owns migration).
+  const state = convertV1ToV2({w:5,d:4.2,h:2.8,space:'客廳'}, emptyRoomState(), createCatalogResolver(fixture)).state;
+  for (const missing of [false,true]) {
+    const v2 = structuredClone(state);
+    if (missing) v2.placements.find(p=>p.selection.itemId==='piece:sofa').selection.itemId='future:sofa';
+    const ctx=await browser.newContext();
+    await ctx.addInitScript(state => {
+      localStorage.setItem('interior-design.project.v2:demo-91',JSON.stringify({v:2,id:'demo-91',name:'v2 render test',rev:1,
+        draft:{signedIn:true,seen3D:true,unlocked:true,editMode:'plan',edits:state}}));
+    },v2);
+    const tab=await ctx.newPage(), errors=[];
+    tab.on('pageerror',error=>errors.push(error.message));
+    await tab.goto(startUrl);
+    await waitForEditor(tab);
+    assert.deepEqual(errors,[],`v2 draft opens (missing=${missing})`);
+    assert.equal(await tab.getByText('型錄需要更新',{exact:true}).count(),missing?1:0);
+    if (!missing) {
+      await ctx.route('**/api/catalog**',route=>route.abort('internetdisconnected'));
+      await tab.reload();
+      await waitForEditor(tab);
+      assert.deepEqual(errors,[],'already-v2 draft opens from offline catalogue cache');
+      assert.equal(await tab.getByText('型錄需要更新',{exact:true}).count(),0);
+    }
+    await ctx.close();
+  }
+  console.log('Catalogue editor: loading, current and new revisions, offline cache, bundled fallback, v2 drafts and missing-item notice.');
 } finally {
   await browser.close();
 }

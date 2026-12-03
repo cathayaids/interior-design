@@ -1,6 +1,7 @@
 // AD-085: the parts of a room's quote that follow the homeowner's edits, as pure functions. Moved out of
 // wireframe/oak.js unchanged so the golden tests (and later RoomState v2, AD-061) price a room without the page.
 // Prices are illustrative, in 萬元 ranges [low, high].
+import { placementEdits } from './placements-layout.js';
 import { roomLayout } from './layout.js';
 import { designEstimate } from './estimate.js';
 import { ADDABLE, FINISHES, piecesFor } from './edit-furniture-catalog.js';
@@ -10,6 +11,13 @@ export const addPrices = ([low, high], [extraLow, extraHigh]) => [low + extraLow
 
 /** A resized rug is priced by area against this room's own rug: {rugArea, rugScale} for designEstimate, {} when not resized. */
 export function rugPricing(room) {
+  if (room?.edits?.v === 2) {
+    const p = room.edits.placements.find(p => p.selection?.itemId === 'piece:rug');
+    if (!p || p.origin !== 'user') return {};
+    const now = roomLayout(room).layout.rug;
+    const plain = roomLayout({ ...room, edits: null }).layout.rug;
+    return now && plain ? { rugArea: now.sx * now.sz, rugScale: now.sx * now.sz / (plain.sx * plain.sz) } : {};
+  }
   if (!room?.edits?.sizes?.rug) return {};
   const now = roomLayout(room).layout.rug, plain = roomLayout({ ...room, edits: { ...room.edits, sizes: {} } }).layout.rug;
   return now && plain ? { rugArea: now.sx * now.sz, rugScale: (now.sx * now.sz) / (plain.sx * plain.sz) } : {};
@@ -77,7 +85,7 @@ export function roomQuote(room, look, { ping = 8, age = '新成屋', catalog } =
   const hasCurtains = !layout.noCurtain && !window.none && !window.passage;
   const adjustments = new Map();
   const add = (key, values) => adjustments.set(key, addPrices(adjustments.get(key) ?? [0, 0], values));
-  const edits = room.edits;
+  const edits = room.edits?.v === 2 ? placementEdits(room.edits, roomLayout(room).instanceKeys, room.catalog) : room.edits;
   if (edits) {
     editAdjustments(room.space, edits, add, ping, catalog);
     if (room.space === '客廳') curatedAdjustments(edits, add);

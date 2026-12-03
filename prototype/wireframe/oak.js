@@ -6,7 +6,7 @@ import { readSpaceImage } from './fast-route/lib/plan-client.js';
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
-import { LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
+import { LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize, setPlacementCatalog } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
 import { curationRequest } from './fast-route/lib/curation.js';
 import { heardTags, guessMark } from './fast-route/lib/feel.js';
@@ -35,6 +35,8 @@ import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
 import { adaptCatalogDocument } from './fast-route/lib/catalog-adapter.js';
+import { placementReadView } from './fast-route/lib/placements-layout.js';
+import { createCatalogResolver } from './fast-route/lib/catalog-resolver.js';
 import { catalogCache, loadEditorCatalogue } from './fast-route/lib/catalog-client.js';
 
 const screen = document.querySelector('#screen');
@@ -61,6 +63,7 @@ const editorCatalogue = shareLink ? null : await loadEditorCatalogue({origin:cat
 if (!shareLink) {
   if (editorCatalogue) {
     installEditFurniture(editorCatalogue.furniture);
+    setPlacementCatalog(createCatalogResolver(editorCatalogue.document));
     window.HB_CATALOG = editorCatalogue.catalogue;
   } else {
     await loadStudioScript('catalog.js').catch(() => {});
@@ -1108,6 +1111,7 @@ function showStorageNotice() {
   for (const old of screen.querySelectorAll(':scope > .storage-notice')) old.remove();
   const retry = text => button(text, () => inBackground(() => catchUp(true)), null, 'pill-btn');
   const notes = [];
+  if (lastPage === 'edit' && roomEdits().v === 2 && roomLayout(editRoom()).unresolved.length) notes.push(el('p', {class:'storage-notice', role:'status'}, '型錄需要更新'));
   if (!editorCatalogue && lastPage === 'edit') notes.push(el('p', {class:'storage-notice', role:'status'}, '家具資料可能不是最新'));
   const unsaved = draftStore.unsaved();
   if (unsaved.length) {
@@ -1272,10 +1276,10 @@ function roomEdits(space = activeSpace(), state = draft) {
       own:mine.map(({w, d, h, sketch}) => ({w, d, h, sketch})),
     });
     if (mine.length) state.own = state.own.filter(piece => !mine.includes(piece));
-  } else if (!Array.isArray(target.edits.removed)) {
+  } else if (target.edits.v !== 2 && !Array.isArray(target.edits.removed)) {
     target.edits = normalizeRoomState(target.edits);
   }
-  return target.edits;
+  return placementReadView(target.edits);
 }
 /** Give older own pieces (saved without a position) a free spot once the room size is known. */
 function placeLoose(room) {
