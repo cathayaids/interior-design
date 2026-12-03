@@ -20,6 +20,7 @@ try {
       const {placementCatalog}=await import('./fast-route/lib/placements-layout.js');
       const {placementTarget,restorePlacementSnapshot}=await import('./fast-route/lib/placement-actions.js');
       const {normalizeRoomStateV2}=await import('./fast-route/lib/room-state-v2.js');
+      const {fitPlacements}=await import('./fast-route/lib/placement-fit.js');
       const catalog=placementCatalog(),bare={w:5.6,d:4.7,h:2.8,space:'客廳',catalog};
       let room={...bare,edits:convertV1ToV2(bare,emptyRoomState(),catalog).state};
       room.edits.catalogRevision='r1'; // an older draft must record the revision used by its next write
@@ -42,6 +43,25 @@ try {
       run(cmd);run({op:'remove',target:p.instanceId});run({op:'restore',target:p.instanceId});
       const restored=placementTarget(room.edits,p.instanceId);
       if (JSON.stringify(restored.position)!==JSON.stringify(at)) throw new Error('Restore moved sofa');
+      // AD-084: the served modules run catalogue commands and import reconciliation in both viewports.
+      const free={w:8,d:8,h:3,space:'自訂空間',catalog};
+      let draft={v:2,catalogRevision:catalog.revision,layoutRev:'layout-v1',nextInstance:1,placements:[],removedDefaults:[],surfaceFinishes:{}};
+      for (const command of [
+        {op:'addCatalogFurniture',selection:{itemId:'addable:lamp',variantIndex:0},position:{x:0,z:0}},
+        {op:'replaceCatalogFurniture',target:'p1',selection:{itemId:'addable:lamp',variantIndex:0}}
+      ]) {
+        const verdict=validate({...free,edits:draft},command);
+        if(!verdict.ok)throw new Error('Catalogue command: '+JSON.stringify(verdict));
+        draft=apply(draft,command,{...free,edits:draft});
+      }
+      draft.placements=[{instanceId:'p1',selection:{itemId:'piece:rug',variantIndex:0},sizeMm:{w:3700,d:1950},position:{x:0,z:0},rotationY:0,origin:'user'}];
+      const reconciled=fitPlacements({...free,state:draft});
+      if(!reconciled.ok || reconciled.sizeAdjusted.length!==1 || reconciled.state.placements[0].sizeMm.w!==3500 || reconciled.state.placements[0].sizeMm.d!==1900)throw new Error('Catalogue size reconciliation');
+      const bed={...reconciled.state,placements:[{instanceId:'p1',selection:{itemId:'piece:bed',variantIndex:0},position:{x:0,z:0},rotationY:0,origin:'user'}]};
+      const finishOptionId=catalog.item(bed.placements[0].selection).finishes[0];
+      const finishCmd={op:'setFurnitureFinish',target:'p1',finishOptionId};
+      if(!validate({...free,edits:bed},finishCmd).ok)throw new Error('Catalogue finish');
+      normalizeRoomStateV2(apply(bed,finishCmd,{...free,edits:bed}),{catalog});
       const current=room.edits,undone=restorePlacementSnapshot(current,JSON.parse(original));
       return {checks,blocked:blocked.ok,flags:room.edits.surfaceFlags,floor:room.edits.surfaceFinishes.floor,
         restored:Boolean(roomLayout(room).layout.sofa),counter:undone.nextInstance>=current.nextInstance};
