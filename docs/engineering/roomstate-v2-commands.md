@@ -51,14 +51,13 @@ proves this approved difference; other command comparisons retain their assertio
 `clampPlacementGroup(state,instanceId,room,catalog)` returns
 `{ok,state,adjusted:[{instanceId,from,to}],code?}`. It retains frozen dimensions and
 rejects oversized or unresolved groups. It is a clamp primitive, not the complete
-outside-ratio/import policy. AD-084 must apply its 50-percent/remove/clampAll rules
+outside-ratio/import policy. AD-084 applies its 50-percent/remove/clampAll rules
 before invoking it and report size corrections separately from position corrections.
 
-AD-084 owns `addCatalogFurniture`, `replaceFurniture`, `setFurnitureFinish`, whole
+AD-084 provides `addCatalogFurniture`, `replaceCatalogFurniture`, `setFurnitureFinish`, whole
 state catalogue reconciliation, room-rule lower-bound validation and server
 `fitRoomState` v2. Default/removed off-step exceptions remain; user dimensions floor
-on import/reconciliation, rather than using interactive nearest-step sizing. Both
-cards still require joint acceptance before editor wiring.
+on import/reconciliation, rather than using interactive nearest-step sizing. Both cards require joint acceptance before editor wiring.
 
 `apply` performs structural normalization without globally rejecting old unresolved
 placements; commands depending on an unresolved item are refused. The whole-state
@@ -81,3 +80,60 @@ node prototype/wireframe/commands-v2.e2e.mjs http://127.0.0.1:5186/
 
 Run browser tests under the shared e2e lock. The new module contract checks 1440px
 and 390px. The page stays on existing v1 command wiring until AD-088.
+
+## Catalogue commands and fit (AD-084)
+
+The same `apply`/`validate`/`describe` entry points now accept:
+
+```js
+{op:'addCatalogFurniture', selection:{itemId,variantIndex,finishOptionId?}, position?:{x,z}, rotationY?:0, sizeMm?, quote?}
+{op:'replaceCatalogFurniture', target:instanceId, selection:{itemId,variantIndex,finishOptionId?}, sizeMm?, quote?}
+{op:'setFurnitureFinish', target:instanceId, finishOptionId}
+```
+
+Dimensions use integer millimetres in the catalogue frame. Replacement retains
+identity, actual pose, flags and attachments. Room-mode replacement preserves the
+existing frozen dimensions unless the caller explicitly supplies new dimensions;
+new room-mode placements without dimensions start at the shared layout-rule minimum.
+Fixed/variant items always use catalogue dimensions. Replacing a product clears its
+old quote; the caller may supply the new receipt. New writes reject discontinued
+selections and invalid finishes, while old placements remain readable. A finish is
+allowed only on a product with selectable finishes. The validator also applies the
+existing collision, doorway and walkway checks; callers must validate before apply.
+Successful catalogue verdicts include `adjusted`, `sizeAdjusted` and `unresolved`.
+The internal `applyCatalogCommand` dispatcher produces these reports alongside
+`state`; callers continue using the public `validate` and state-only `apply` contract.
+
+`placement-fit.js` is browser-safe. `reconcilePlacementSizes(state, room, catalog,
+{context})` normalizes the structure, repairs catalogue dimensions, and reports
+`sizeAdjusted: [{room,instanceId,from,to}]` in millimetres. Fixed overrides are removed
+and report the resolved catalogue dimensions (`from: null` means absent). User range
+sizes floor from the minimum after bounding; default/removed range sizes are bounded
+without snapping. Invalid document structure is rejected before repair. Unknown
+items/finishes are preserved and reported as `unresolved`, never converted to zero
+size or deleted. Room-rule minima come from `layout.js`; an impossible minimum is
+an error. Island length has no procedural minimum other than a positive stored mm.
+
+`fitPlacements({key,w,d,catalog,state}, {remove?,clampAll?,context?})` also accepts
+`geometry: {w,d}` or browser `edits` and returns:
+
+```js
+{ok,state,adjusted,sizeAdjusted,removed,outside,unknownRemovals,unresolved,errors,code?}
+```
+
+`context: 'import'` (default) repairs room-mode dimensions to their rule minima and
+rotated room bounds. `context: 'room-resize'` preserves frozen room dimensions and
+only tests/translates groups. No write is committed when `ok` is false: `state` is
+the original input; reports describe proposed corrections or unresolved problems.
+Unknown groups remain intact and are reported for a catalogue-update notice.
+An unresolved size is never treated as an empty footprint.
+
+Outside share uses actual rotated polygon area. At most 50% outside is clamped;
+more than 50% requires explicit `remove: Set<instanceId>` or `clampAll: true`.
+Oversized groups reject even with clampAll. Attachments translate rigidly, and
+removing only a child leaves the parent intact. Explicit removals must name an
+eligible piece more than half outside. Removed defaults are not room occupants.
+All position reports use instance IDs, metres, and the legacy `room/id` aliases.
+`server/furniture-fit.js:fitRoomState` dispatches v2 to this exact function; existing
+v1 behavior is unchanged. PostgreSQL/API v2 persistence remains AD-061 B-061-6b;
+the page/draft integration remains AD-088/089.
