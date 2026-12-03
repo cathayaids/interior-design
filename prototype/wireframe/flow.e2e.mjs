@@ -5528,6 +5528,150 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
   });
 
+  await step('#108 跨分頁：複製或帶 opener 的分頁只看不畫；讀取失敗另一頁立即接手；另一頁改答案不重問；兩頁都按只畫一份、畫失敗可立即重試；改了再按仍重畫', async () => {
+    const {fakeUnderstand, fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    const idea = '我想設計兩房一廳的房子，要有在家工作的位置';
+    const gate = () => { let open; const shut = new Promise(resolve => { open = resolve; }); return {shut, open}; };
+    // One fresh browser per case: two tabs of the same home, every request answered here (context.route also reaches popups).
+    const browse = async run => {
+      const device = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
+      const sent = [], tabs = [], hold = {}, fail = {};
+      await device.route('**/api/generate-space', async route => {
+        const body = route.request().postDataJSON();
+        const tab = route.request().frame().page();
+        if (!tabs.includes(tab)) tabs.push(tab);
+        sent.push({tab:tabs.indexOf(tab), step:body.step, household:body.conditions?.household ?? null});
+        await hold[body.step]?.shut;
+        if (fail[body.step] > 0) { fail[body.step]--; return route.fulfill({status:503, json:{error:'設計服務忙碌中'}}).catch(() => {}); }
+        return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)}).catch(() => {});
+      });
+      await device.route('**/fast-route/lib/home3d.js', route => route.fulfill({contentType:'text/javascript',
+        body:'export function mountHome3D() { return {setSelectedRoom() {}, dispose() {}}; }'}));
+      const open = async () => { const tab = await device.newPage(); tabs.push(tab); return tab; };
+      try { await run({open, sent, hold, fail, steps:step => sent.filter(item => item.step === step).map(item => item.tab)}); }
+      finally { for (const item of Object.values(hold)) item.open(); await device.close(); }
+    };
+    const firstDraft = tab => tab.getByRole('button', {name:'先看初稿', exact:true});
+    const waitingNote = tab => tab.locator('#flow-intent-note');
+    const reached = (tab, route) => tab.waitForFunction(prefix => location.hash.startsWith(prefix), '#' + route + '?', {timeout:15000});
+    const routeOf = tab => new URL(tab.url()).hash.split('?')[0];
+    const homeIds = tab => tab.evaluate(async () => { await window.draftStore.idle(); return (await window.draftStore.all()).map(record => record.id); });
+    const begin = async tab => {
+      await tab.goto(base + '?flow=generative#entry');
+      await tab.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill(idea);
+      await tab.getByRole('button', {name:'送出', exact:true}).click();
+      await reached(tab, 'heard');
+    };
+    const sameHome = async (a, b) => {
+      await a.locator('#flow-heard-title').waitFor();
+      await b.goto(a.url());
+      await b.locator('#flow-heard-title').waitFor();
+    };
+
+    // A link opened from the waiting tab keeps its opener and starts with a copy of its session values; it never pressed:
+    // it shows B2 and draws nothing. Only the first tab sends, and the home is not split.
+    await browse(async ({open, hold, steps}) => {
+      hold.understand = gate(); hold.generate = gate();
+      const a = await open();
+      await begin(a);
+      await firstDraft(a).click();
+      const [b] = await Promise.all([a.waitForEvent('popup'), a.evaluate(() => { window.open(location.href, '_blank'); })]);
+      await b.locator('#flow-heard-title').waitFor();
+      assert.equal(await firstDraft(b).getAttribute('aria-disabled'), null, '新分頁沒有承接等待');
+      assert.equal(await waitingNote(b).count(), 0);
+      hold.understand.open();
+      await reached(a, 'composing');
+      hold.generate.open();
+      await reached(a, 'first-draft');
+      await b.waitForTimeout(800);
+      assert.deepEqual([steps('understand'), steps('generate'), routeOf(b)], [[0], [0], '#heard']);
+      assert.deepEqual(await homeIds(a), [projectOf(a)], '只有一個案子');
+    });
+
+    // The reading tab fails: the tab waiting on it reads and draws at once (no time limit to sit out), once.
+    await browse(async ({open, hold, fail, steps}) => {
+      hold.understand = gate(); fail.understand = 1;
+      const a = await open(), b = await open();
+      await begin(a);
+      await sameHome(a, b);
+      await firstDraft(b).click();
+      await waitingNote(b).waitFor();
+      const started = Date.now();
+      hold.understand.open();
+      await a.getByRole('button', {name:'重試', exact:true}).waitFor();
+      await reached(b, 'first-draft');
+      assert.ok(Date.now() - started < 5000, '等待頁立即接手');
+      assert.deepEqual([steps('understand'), steps('generate')], [[0, 1], [1]]);
+      assert.deepEqual(await homeIds(b), [projectOf(a)]);
+    });
+
+    // Another tab opens the details and picks a household while the first reads: no second reading, the answer is drawn.
+    await browse(async ({open, hold, sent, steps}) => {
+      hold.understand = gate();
+      const a = await open(), b = await open();
+      await begin(a);
+      await firstDraft(a).click();
+      await sameHome(a, b);
+      await b.getByRole('button', {name:'再補幾個細節', exact:true}).click();
+      await b.getByRole('group', {name:'住幾人'}).getByRole('button', {name:'2 人', exact:true}).click();
+      await b.evaluate(() => window.draftStore.idle());
+      await b.waitForTimeout(400);
+      hold.understand.open();
+      await reached(a, 'first-draft');
+      assert.deepEqual(steps('understand'), [0], '同一句話只問一次');
+      assert.deepEqual(sent.filter(item => item.step === 'generate').map(item => [item.tab, item.household]), [[0, '2 人']]);
+      assert.deepEqual(await homeIds(a), [projectOf(a)]);
+    });
+
+    // Both tabs press while the sentence is read: one draft, the other tab follows it to B5. Going back, changing an
+    // answer and pressing again draws again, in the same home.
+    await browse(async ({open, hold, sent, steps}) => {
+      hold.understand = gate();
+      const a = await open(), b = await open();
+      await begin(a);
+      await sameHome(a, b);
+      await firstDraft(a).click();
+      await firstDraft(b).click();
+      await waitingNote(a).waitFor();
+      await waitingNote(b).waitFor();
+      hold.understand.open();
+      await reached(a, 'first-draft');
+      await reached(b, 'first-draft');
+      assert.deepEqual(steps('generate'), [0], '兩頁都按，只畫一份');
+      assert.deepEqual(await homeIds(b), [projectOf(a)]);
+      await b.goBack();
+      await reached(b, 'heard');
+      if (!await b.getByRole('group', {name:'住幾人'}).count()) await b.getByRole('button', {name:'再補幾個細節', exact:true}).click();
+      await b.getByRole('group', {name:'住幾人'}).getByRole('button', {name:'2 人', exact:true}).click();
+      await firstDraft(b).click();
+      await reached(b, 'first-draft');
+      assert.deepEqual(sent.filter(item => item.step === 'generate').map(item => [item.tab, item.household]), [[0, null], [1, '2 人']]);
+      assert.deepEqual(await homeIds(b), [projectOf(a)]);
+    });
+
+    // Both pressed and the draw fails: the following tab offers 重試 at once (nothing written before it), draws once; the
+    // first tab's own 重試 then follows that draft instead of drawing a third time.
+    await browse(async ({open, hold, fail, steps}) => {
+      hold.understand = gate(); fail.generate = 1;
+      const a = await open(), b = await open();
+      await begin(a);
+      await sameHome(a, b);
+      await firstDraft(a).click();
+      await firstDraft(b).click();
+      await waitingNote(b).waitFor();
+      hold.understand.open();
+      await a.getByRole('button', {name:'重試', exact:true}).waitFor();
+      await b.getByText('另一個分頁沒有畫完').waitFor();
+      assert.deepEqual(steps('generate'), [0]);
+      await b.getByRole('button', {name:'重試', exact:true}).click();
+      await reached(b, 'first-draft');
+      await a.getByRole('button', {name:'重試', exact:true}).click();
+      await reached(a, 'first-draft');
+      assert.deepEqual(steps('generate'), [0, 1]);
+      assert.deepEqual(await homeIds(a), [projectOf(a)]);
+    });
+  });
+
   await step('S3 驗收：常見尺寸、手填尺寸、單間平面圖直通 3D、整戶平面圖仍核對、免費不能拖、訂閱進方案', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     await say('客廳要安靜，白色和木頭');
