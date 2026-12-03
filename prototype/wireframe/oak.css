@@ -4305,6 +4305,11 @@ dialog.photo-render .button {width:100%}
   body[data-page="team"] .work-panel .panel-body>.step-strip {order:4}
 }
 
+/* Keep room actions inside their grid track beside the lighting controls. */
+@media(min-width:721px) {
+  .focused-result[data-view="orbit"] .focus-result-actions {justify-self:stretch;flex-wrap:wrap;justify-content:flex-start}
+  .focused-result[data-view="orbit"] .photo-render-entry {max-width:100%;white-space:normal}
+}
 .focused-result .model-view-shutter {display:inline-flex;min-height:44px;align-items:center;pointer-events:auto}
 .focused-result[data-view="walk"] .model-view-shutter {justify-self:end}
 .model-view-dialog {width:min(90vw,640px);max-height:88dvh;overflow:auto;border:0;border-radius:var(--radius-md);background:var(--paper);color:var(--ink);padding:20px}
