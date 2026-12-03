@@ -3,6 +3,7 @@
 import { frameTurn } from './catalog-frame.js';
 
 const LOOSE = ['sofa', 'table', 'chair', 'rug', 'sideboard', 'lamp', 'sidetable', 'plant', 'pendant', 'bed', 'nightA', 'nightB'];
+export const POINT_FOOTPRINT = Object.freeze({lamp:0.4,sidetable:0.44,plant:0.5});
 const POINTS = new Set(['lamp', 'sidetable', 'plant', 'pendant']);
 const tau = 2 * Math.PI;
 const angle = a => { const n = ((a % tau) + tau) % tau; return n < 1e-9 || tau - n < 1e-9 ? 0 : n; };
@@ -12,11 +13,18 @@ let installedCatalog = null;
 export function setPlacementCatalog(catalog) { installedCatalog = catalog; }
 export const placementCatalog = () => installedCatalog;
 
+/** Allocation order keeps drawing slots stable when a removed piece returns to the array. */
+export function comparePlacementIds(a, b) {
+  const pa = /^p([0-9]+)$/.exec(a.instanceId), pb = /^p([0-9]+)$/.exec(b.instanceId);
+  if (pa && pb) return Number(pa[1]) - Number(pb[1]);
+  return a.instanceId < b.instanceId ? -1 : a.instanceId > b.instanceId ? 1 : 0;
+}
+
 /** Stable drawing slots for system pieces, instance ids for free pieces. */
 export function placementKeys(state, catalog = installedCatalog) {
   const instanceKeys = {}, counts = {};
   const nextKey = t => { const n = counts[t] ?? 0; counts[t] = n + 1; return t === 'dchair' || n ? `${t}:${n}` : t; };
-  for (const p of [...state.placements, ...state.removedDefaults]) {
+  for (const p of [...state.placements, ...state.removedDefaults].sort(comparePlacementIds)) {
     const found = p.selection && catalog?.item(p.selection);
     let key;
     if (p.custom) key = `own:${p.instanceId}`;
@@ -37,7 +45,7 @@ export function placementsLayout(input, shell, catalog = installedCatalog) {
   const defaults = shell.layout.fixtures ?? [];
   const frames = new Map(defaults.map(f => [f.key, f.ry ?? 0]));
   Object.assign(instanceKeys, placementKeys(state, catalog));
-  for (const p of state.placements) {
+  for (const p of [...state.placements].sort(comparePlacementIds)) {
     const key = instanceKeys[p.instanceId];
     const found = p.selection && catalog?.item(p.selection);
     if (!p.custom && !found) { unresolved.push({ instanceId: p.instanceId, field: 'item', selection: p.selection }); continue; }
@@ -84,7 +92,7 @@ export function placementsLayout(input, shell, catalog = installedCatalog) {
   for (const [key, id] of Object.entries(state.surfaceFinishes ?? {})) {
     if (!catalog?.finish(`materials.${key.split(':')[0]}`, id)) unresolved.push({ field: 'surface', key, finishOptionId: id });
   }
-  return { ...shell, layout, unresolved, instanceKeys };
+  return { ...shell, layout, unresolved, instanceKeys, placementGroups:Object.fromEntries(state.placements.filter(p=>p.attachedTo).map(p=>[instanceKeys[p.instanceId],instanceKeys[p.attachedTo]])) };
 }
 
 /** Read-only compatibility fields for existing material/quote consumers. Never persist this view. */
@@ -92,6 +100,10 @@ export function placementEdits(state, instanceKeys = null, catalog = installedCa
   instanceKeys ??= placementKeys(state, catalog);
   const out = { v: 1, positions: {}, rotations: {}, removed: [], variants: {}, materials: {}, sizes: {}, own: [], added: [],
     locked: [], hidden: [], curatedItems: [], style: state.style ?? null };
+  for (const [key, flags] of Object.entries(state.surfaceFlags ?? {})) {
+    if (flags.locked) out.locked.push(key);
+    if (flags.hidden) out.hidden.push(key);
+  }
   const finishId = (scope, id) => {
     const f = catalog?.finish(scope, id);
     return f?.legacyIds?.find(legacy => catalog.resolveId(scope, legacy) === f.id) ?? (id?.startsWith('phase1/') || id?.startsWith('piece/') ? id.split('/').at(-1) : id);
