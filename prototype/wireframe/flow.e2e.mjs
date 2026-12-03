@@ -4502,7 +4502,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText(/單間示意配置.*4200.*3600/).waitFor();
     assert.equal(projectOf(page), manualProject, '手填預覽留在原案');
     assert.equal(sent.length, beforeFallback, '手填預覽不重新請求設計服務');
-    const manualResultUrl = page.url() + '&view=plan';
+    const manualResultUrl = page.url();
     await page.evaluate(() => window.draftStore.idle());
     const reopened = await page.context().newPage();
     let reopenedRequests = 0;
@@ -4514,6 +4514,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await reopened.goto(interruptedDraftUrl);
       await reopened.getByRole('button', {name:'看示意配置', exact:true}).waitFor();
       await reopened.goto(manualResultUrl);
+      const orbit = reopened.getByRole('button', {name:'環繞', exact:true});
+      await orbit.waitFor();
+      assert.equal(await orbit.getAttribute('aria-pressed'), 'true', '新分頁預設環繞模式');
+      await reopened.getByRole('button', {name:'平面', exact:true}).click();
       await reopened.getByText(/單間示意配置.*4200.*3600/).waitFor();
       assert.equal(projectOf(reopened), manualProject);
       assert.equal(reopenedRequests, 0, '新分頁用已儲存的示意來源，不重新生成');
