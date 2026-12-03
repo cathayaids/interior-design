@@ -1,4 +1,5 @@
-// HTTP plumbing shared by the editor API routes (api/projects.js, api/room-edit.js, api/room-history.js):
+// HTTP plumbing shared by the editor API routes (api/projects.js, api/room-edit.js, and
+// server/room-history.js, which api/room-edit.js serves):
 // response headers, the error shape of backend-api.md, the same-origin check, bounded JSON bodies and DB error mapping.
 import { BODY_BYTES, ProjectInputError, validateJson } from './project-input.js';
 

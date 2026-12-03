@@ -280,6 +280,31 @@ describe('room-edit API with local Postgres', { skip: !url }, () => {
     error(await history(id, 'living', '', { origin: 'https://other.example' }), 403, 'forbidden');
   });
 
+  // AD-097: api/room-edit.js serves room-history through the vercel.json rewrite. These also pass on the old
+  // two-function layout: the public route answers exactly as before.
+  test('room-history through the rewrite: same answers with a trailing slash; methods stay apart', async () => {
+    const id = await project();
+    const got = await edit(id, { room: 'living', action: 'apply', baseVersion: 1, commands: [{ op: 'remove', target: 'plant' }] });
+    assert.equal(got.status, 200, JSON.stringify(got.data));
+    const plain = await call(`/api/room-history?id=${id}&room=living&limit=1`, { method: 'GET' });
+    const slash = await call(`/api/room-history/?id=${id}&room=living&limit=1`, { method: 'GET' });
+    assert.equal(plain.status, 200);
+    assert.equal(slash.status, 200);
+    assert.deepEqual(slash.data, plain.data);
+    assert.equal(plain.data.items.length, 1);
+    assert.equal(plain.data.items[0].version, 2);
+    assert.equal(typeof plain.data.nextCursor, 'string');
+    error(await call(`/api/room-history/?id=${id}&room=nope`, { method: 'GET' }), 404, 'not_found');
+    error(await call(`/api/room-history?id=${id}&room=living&extra=1`, { method: 'GET' }), 400, 'invalid_request');
+    error(await call(`/api/room-history?id=${id}&room=living&room=living`, { method: 'GET' }), 400, 'invalid_request');
+    const post = await call(`/api/room-history?id=${id}&room=living`, { payload: {} });
+    error(post, 405, 'invalid_request');
+    assert.equal(post.headers.get('allow'), 'GET');
+    const get = await call(`/api/room-edit?id=${id}&room=living`, { method: 'GET' });
+    error(get, 405, 'invalid_request');
+    assert.equal(get.headers.get('allow'), 'POST');
+  });
+
   test('requests need the owner key, a matching Origin and a well-formed, bounded body', async () => {
     const id = await project();
     const body = { projectId: id, operationId: randomUUID(), room: 'living', action: 'apply', baseVersion: 1, commands: [{ op: 'reset' }] };

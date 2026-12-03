@@ -257,9 +257,14 @@ Limits:
   - The counter is the shared quota counter (`server/design-quota.js`: Upstash, or the dev server's in-memory counter).
   - When no counter is available, writes are allowed: the limit protects the database, not a paid API.
 
-### `api/room-history.js`
+### `GET /api/room-history` (served by `api/room-edit.js`)
 
 Status: implemented locally (AD-004, 2026-12-02). Owner only.
+
+AD-097 (2026-12-03): to stay within Vercel's 12 functions, `vercel.json` rewrites `/api/room-history` (with or without a
+trailing slash) to `/api/room-edit?resource=history`, and `scripts/dev-server.mjs` applies the same rewrites. The handler
+is `server/room-history.js`. The public path, the query, the answers and the errors are unchanged: other methods still
+get `405` with `Allow: GET`, and `GET /api/room-edit` still gets `405` with `Allow: POST`.
 
 **`GET ?id=&room=&limit=50&cursor=`**: one room's events, newest first. `limit` is 1–100. `cursor` is the previous
 page's `nextCursor`.

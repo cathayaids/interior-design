@@ -1,6 +1,25 @@
 // GET /api/room-history?id=&room=&limit=&cursor=: one room's events, newest first (owner only).
-import { ApiError, bearer, cors, fail, failFor, PROJECT_ID, sameOrigin, send, startJson } from '../server/api-http.js';
-import { roomForEdit, roomHistory } from '../server/rooms-sql.js';
+// AD-097: served by api/room-edit.js (Vercel allows 12 functions). vercel.json rewrites /api/room-history to
+// /api/room-edit?resource=history; scripts/dev-server.mjs applies the same rewrites. The handler below is unchanged.
+import { ApiError, bearer, cors, fail, failFor, PROJECT_ID, sameOrigin, send, startJson } from './api-http.js';
+import { roomForEdit, roomHistory } from './rooms-sql.js';
+
+/** Whether a request to api/room-edit.js is a room-history request (the rewrite's ?resource=history, or the path). */
+export function isRoomHistory(url) {
+  return url.searchParams.get('resource') === 'history' || /\/room-history\/*$/.test(url.pathname);
+}
+
+/** The request URL without the rewrite's resource=history, so the handler sees the query as the client sent it. */
+export function withoutRewriteMarker(req) {
+  const url = new URL(req.url, 'http://localhost');
+  const params = url.searchParams.getAll('resource');
+  const i = params.indexOf('history');
+  if (i === -1) return;
+  params.splice(i, 1);
+  url.searchParams.delete('resource');
+  for (const value of params) url.searchParams.append('resource', value);
+  req.url = `${url.pathname}${url.search}`;
+}
 
 const ROOM_KEY = /^[a-z0-9-]{1,16}$/;
 
@@ -28,7 +47,7 @@ async function get(req, res, params) {
   return send(res, 200, { items, nextCursor: more ? String(items.at(-1).eventId) : null });
 }
 
-export default async function handler(req, res) {
+export async function roomHistoryHandler(req, res) {
   if (cors(req, res, 'GET')) return;
   startJson(res);
   if (req.method !== 'GET') {
