@@ -1,3 +1,4 @@
+import { captureModelView } from './fast-route/lib/model-view-capture.js';
 import { designContext, designProposal, proposedLook, proposalLabels } from './fast-route/lib/design-proposal.js';
 import * as designProposalLib from './fast-route/lib/design-proposal.js';
 import { finishFilter, roomScene, stages } from './room-scenes.js';
@@ -8390,6 +8391,8 @@ async function persistResultSave(project, {deviceOnly = false} = {}) {
   return false;
 }
 
+let closeModelCapture;
+
 function focusedResultPage() {
   if (!draft.spaces.some(space => space.name)) return focusedSpacePage();
   if (!draft.spaces[draft.activeSpace]?.name) draft.activeSpace = draft.spaces.findIndex(space => space.name);
@@ -8433,7 +8436,57 @@ function focusedResultPage() {
     status.replaceChildren('3D 無法載入，先看同一份平面。', retry);
     if (moveFocus) retry.focus({preventScroll:true});
   };
+  const captureProject = projects.get(projectId);
+  let mountedVersion = draft.layoutVersion;
+  let mountedProjectGen = captureProject.gen;
   let sceneApi;
+  const openModelCapture = async () => {
+    const note = el('p', {role:'status'}, '正在擷取目前視角…');
+    const files = el('div', {class:'model-view-files'});
+    const panel = el('dialog', {class:'model-view-dialog', 'aria-label':'拍成照片'},
+      el('h2', {}, '拍成照片'), note, files, button('關閉', () => panel.close(), null, 'button secondary'));
+    const urls = [];
+    const release = () => {
+      panel.remove();
+      for (const url of urls.splice(0)) URL.revokeObjectURL(url);
+      if (closeModelCapture === release) closeModelCapture = null;
+    };
+    closeModelCapture?.();
+    closeModelCapture = release;
+    stage.parentElement.append(panel);
+    panel.addEventListener('close', release, {once:true});
+    panel.showModal();
+    const scope = {projectId:captureProject.id, projectGeneration:mountedProjectGen, roomId:space.id,
+      roomName:space.name, modelVersion:mountedVersion};
+    const current = () => stage.isConnected && captureProject === projects.get(projectId) &&
+      captureProject.gen === scope.projectGeneration && activeSpace() === space && draft.layoutVersion === scope.modelVersion;
+    if (mode === 'plan' || !sceneApi || stage.dataset.sceneState !== 'ready') {
+      note.textContent = mode === 'plan' ? '切到環繞或走進去，就能拍下目前的 3D 視角。'
+        : stage.dataset.sceneState === 'failed' ? '3D 無法載入，目前無法拍攝。' : '3D 正在載入，請稍後再拍。';
+      return;
+    }
+    if (!current() || !scope.projectGeneration || previewDesign) {
+      note.textContent = '請先確認目前的設計版本，再拍攝這個視角。';
+      return;
+    }
+    try {
+      const {material, manifest} = await captureModelView(scope, sceneApi);
+      if (!panel.open || !panel.isConnected) return;
+      if (!current()) { note.textContent = '目前設計已變更，請重新取景。'; return; }
+      const image = URL.createObjectURL(material.get('frame'));
+      urls.push(image);
+      const data = URL.createObjectURL(material.get('manifest'));
+      urls.push(data);
+      note.textContent = manifest.roomName + '・第 ' + manifest.modelVersion + ' 版・' +
+        LIGHT_TIMES.find(([key]) => key === manifest.lightTime)[1] + '・模型畫面';
+      files.append(el('img', {src:image, alt:manifest.roomName + '目前的模型視角'}),
+        el('a', {href:image, download:manifest.image.file, class:'button secondary'}, '下載模型畫面'),
+        el('a', {href:data, download:manifest.captureId + '.json', class:'button secondary'}, '下載拍攝資料'));
+    } catch {
+      if (panel.isConnected) note.textContent = '目前沒有可擷取的完整 3D 畫面，請等模型載入後再拍。';
+    }
+  };
+  const takePhoto = button('拍成照片', openModelCapture, null, 'button secondary model-view-shutter');
   let generation = 0;
   const mount = async (moveFocus = false) => {
     const current = ++generation;
@@ -8462,8 +8515,9 @@ function focusedResultPage() {
         delete stage.dataset.ready;
         showFallback(moveToRetry);
       };
+      mountedProjectGen = captureProject.gen;
       sceneApi = mountRoom3D(stage, look, 'A', size, failure, draft.zoomIndex,
-        {mode,time:draft.daylight,lightsOn:draft.lightsOn,onPose,fullViewport:true,quickStart:designSessions.has(space)});
+        {mode,time:draft.daylight,lightsOn:draft.lightsOn,onPose,fullViewport:true,captureViews:true,quickStart:designSessions.has(space)});
       scene = sceneApi;
       const showWhenReady = () => {
         if (!stage.dataset.ready) return;
@@ -8644,7 +8698,10 @@ function focusedResultPage() {
     size = focusedRoomGeometry(space, previewDesign ?? space.aiProposal);
     look = previewDesign ? roomLookBase(draft, space, previewDesign) : roomLook();
     plan.src = planSource();
-    if (mode === 'orbit') sceneApi?.update(look, size, onFrame);
+    if (mode === 'orbit') {
+      mountedVersion = draft.layoutVersion;
+      sceneApi?.update(look, size, onFrame);
+    }
   };
   const syncCosts = () => {
     deskQuoteHint.hidden = !space.aiProposal?.desk || space.aiProposal.desk === 'none' || !hasDesk(size);
@@ -8941,7 +8998,8 @@ function focusedResultPage() {
     el('footer', {class:'focus-scene-footer'},
       mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size))
         : timeBar,
-      !walking && el('div', {class:'focus-result-actions'},
+      walking && takePhoto,
+      !walking && el('div', {class:'focus-result-actions'}, takePhoto,
         // #102: only for a room whose own photo is kept; the chosen look carries over.
         el('button', {type:'button', class:'button secondary photo-render-entry', 'aria-haspopup':'dialog', hidden:'',
           onclick:() => openPhotoRender(space)}, IC.camera(), el('span', {}, '看我的照片換成這個風格')),
@@ -10349,6 +10407,7 @@ function rememberLastHome(id) {
   for (const storage of [sessionStorage, localStorage]) try { storage.setItem(LAST_HOME_KEY, id); } catch { /* remembered for this visit only */ }
 }
 function render(focus = true) {
+  closeModelCapture?.();
   refreshResultSaveControl = undefined;
   photoRenderEntry = null;
   photoRenderOpen?.dispose();

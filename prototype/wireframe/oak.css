@@ -4304,3 +4304,10 @@ dialog.photo-render .button {width:100%}
   body[data-page="team"] .work-panel .panel-body>.segmented {order:3}
   body[data-page="team"] .work-panel .panel-body>.step-strip {order:4}
 }
+
+.focused-result .model-view-shutter {display:inline-flex;min-height:44px;align-items:center;pointer-events:auto}
+.focused-result[data-view="walk"] .model-view-shutter {justify-self:end}
+.model-view-dialog {width:min(90vw,640px);max-height:88dvh;overflow:auto;border:0;border-radius:var(--radius-md);background:var(--paper);color:var(--ink);padding:20px}
+.model-view-dialog::backdrop {background:rgba(31,29,26,.45)}
+.model-view-files {display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.model-view-files img {width:100%;height:auto;max-height:52dvh;object-fit:contain;background:var(--linen)}

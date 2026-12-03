@@ -1322,16 +1322,19 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   let afterRoomFrame;
   let editor = null;
   renderer.info.autoReset = false;   // the edit overlay adds render calls; count the whole frame
+  const drawFrame = () => {
+    fitOrbit();
+    if (room?.shell && !walking) cutAway(room.shell.walls, camera, controls.target);
+    room?.cutaway?.(camera.position);
+    renderer.info.reset();
+    if (moving || !room || !composer) renderer.render(room?.scene ?? stage, camera); else composer.render();
+    editor?.draw();
+    frames += 1;
+  };
   const scheduler = createRenderScheduler({
     draw: () => {
       if (disposed || gl.isContextLost()) return;
-      fitOrbit();
-      if (room?.shell && !walking) cutAway(room.shell.walls, camera, controls.target);
-      room?.cutaway?.(camera.position);
-      renderer.info.reset();
-      if (moving || !room || !composer) renderer.render(room?.scene ?? stage, camera); else composer.render();
-      editor?.draw();
-      frames += 1;
+      drawFrame();
       const onFrame = afterRoomFrame;
       afterRoomFrame = undefined;
       onFrame?.();
@@ -1470,12 +1473,18 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const minimapCamera = () => ({ x: camera.position.x, z: camera.position.z, tx: controls.target.x, tz: controls.target.z });
   const syncMinimap = () => minimap?.update({ geometry: geometryNow, shape: room?.shape ?? null, camera: minimapCamera(), selected: editor?.selected() ?? null });
   let shownAssets = null;
+  let captureInputs = null;
   const show = (assets, final = true, basic = false) => {
     if (disposed) return;
     room?.dispose();
     shownAssets = assets;
     room = basic ? basicRoom(look,size) : buildScene(look, { assets, size, geometry: geometryNow, closed:walking, softDaylight:fullViewport || walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
       quietOak:Boolean(experience && look.name === '靜謐橡木' && size.space === '客廳'), windowBloom:fullViewport });
+    if (experience?.captureViews) {
+      // Store the inputs of this built scene. During an async replacement the old pixels cannot claim the new version.
+      captureInputs = final && !basic ? JSON.stringify([look, size], (_key, value) =>
+        value instanceof Set || value instanceof Map ? [...value] : value) : null;
+    }
     builtItems = pieceItems(geometryNow);
     for (const it of Object.values(builtItems)) if (it.hidden) { const p = room.pieces?.get(it.key); if (p) p.visible = false; }
     rebuilds += 1;
@@ -1497,6 +1506,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   // Only pay for the stand-in when the real assets are not already cached.
   const standIn = reference || size.roomRef ? undefined : setTimeout(() => { if (!room) show(null, false); }, 120);
   const load = () => {
+    captureInputs = null;
     const mine = ++gen;
     const base = software ? Promise.resolve(null) : loadAssets(look).catch(() => null);
     Promise.all([base, loadCatalogModels(size.curatedItems ?? size.edits?.curatedItems), size.roomRef ? loadRoomShell(size.roomRef) : Promise.resolve(null)]).then(([assets, products, roomShell]) => {
@@ -1679,6 +1689,19 @@ function locateOnScreen(target) {
     fastDrag = null; controls.enabled = !walking; renderer.shadowMap.needsUpdate = true; scheduler.end(); scheduler.request();
   }
   const api = {
+    captureFrame() {
+      if (!captureInputs || disposed || gl.isContextLost() || fastDrag || !canvas.isConnected ||
+          !gl.drawingBufferWidth || !gl.drawingBufferHeight) throw new Error('frame-unavailable');
+      drawFrame();
+      // toBlob snapshots the drawing buffer now, before the browser presents/clears it. Encoding may finish later.
+      const image = new Promise((resolve, reject) => canvas.toBlob(blob =>
+        blob?.size ? resolve(blob) : reject(new Error('empty-frame')), 'image/png'));
+      return {image, inputs:captureInputs, capturedAt:new Date().toISOString(), width:canvas.width, height:canvas.height,
+        lightTime, lightsOn, mode:walking ? 'walk' : 'orbit', camera:{
+          world:camera.matrixWorld.toArray(), projection:camera.projectionMatrix.toArray(),
+          fov:camera.fov, aspect:camera.aspect, zoom:camera.zoom, near:camera.near, far:camera.far, filmOffset:camera.filmOffset,
+        }};
+    },
     walk,
     steer(side, front, distance) {
       if (!walking || Math.hypot(side, front) < 0.12 || distance <= 0) return;
