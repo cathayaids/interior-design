@@ -37,8 +37,8 @@ export const V1_FIELD_MAP = Object.freeze({
   own: 'placements[].custom { kind: own, sizeMm, label, color? } (D1 a); room_sketches re-keyed by instanceId',
   nextId: 'nextInstance (room counter; ids are never reused)',
   style: 'style',
-  locked: 'placements[].locked',
-  hidden: 'placements[].hidden',
+  locked: 'placements[].locked; surfaceFlags[surface].locked',
+  hidden: 'placements[].hidden; surfaceFlags[surface].hidden',
   sizes: 'placements[].sizeMm (range and room items: D3, D15 d)',
   curatedItems: 'placements[] (selection to mock-*) with quote { unitPriceTwd, name, variant } (D7 a)',
 });
@@ -74,7 +74,7 @@ export function normalizeRoomStateV2(raw, { catalog = null } = {}) {
   const only = (obj, path, keys) => { for (const k of Object.keys(obj)) if (!keys.includes(k)) bad(`${path}.${k}`, 'is not a v2 field'); };
 
   if (!record(raw)) throw new RoomStateError(400, [{ path: '', message: 'must be an object' }]);
-  only(raw, '', ['v', 'catalogRevision', 'layoutRev', 'nextInstance', 'placements', 'removedDefaults', 'surfaceFinishes', 'style']);
+  only(raw, '', ['v', 'catalogRevision', 'layoutRev', 'nextInstance', 'placements', 'removedDefaults', 'surfaceFinishes', 'surfaceFlags', 'style']);
   if (raw.v !== STATE_V2) bad('.v', 'must be 2');
   if (typeof raw.catalogRevision !== 'string' || !REVISION.test(raw.catalogRevision)) bad('.catalogRevision', 'is required, r<N>');
   if (typeof raw.layoutRev !== 'string' || !LAYOUT_REV.test(raw.layoutRev)) bad('.layoutRev', 'is required: the layout version the default placements came from (D12)');
@@ -191,6 +191,19 @@ export function normalizeRoomStateV2(raw, { catalog = null } = {}) {
     }
   }
 
+  const surfaceFlags = {};
+  if (raw.surfaceFlags !== undefined) {
+    if (!record(raw.surfaceFlags)) bad('.surfaceFlags', 'must be an object');
+    else for (const key of Object.keys(raw.surfaceFlags).sort()) {
+      const flags = raw.surfaceFlags[key];
+      if (!SURFACE.test(key)) { bad(`.surfaceFlags.${key}`, 'must name a surface'); continue; }
+      if (!record(flags)) { bad(`.surfaceFlags.${key}`, 'must be { locked?, hidden? }'); continue; }
+      only(flags, `.surfaceFlags.${key}`, ['locked', 'hidden']);
+      for (const field of ['locked', 'hidden']) if (flags[field] !== undefined && typeof flags[field] !== 'boolean') bad(`.surfaceFlags.${key}.${field}`, 'must be boolean');
+      const value = { ...(flags.locked === true && {locked:true}), ...(flags.hidden === true && {hidden:true}) };
+      if (Object.keys(value).length) surfaceFlags[key] = value;
+    }
+  }
   let style = null;
   if (raw.style !== undefined && raw.style !== null) {
     if (!record(raw.style) || !text(raw.style.name, 40)) bad('.style', 'must be { name, look? } or null');
@@ -211,7 +224,7 @@ export function normalizeRoomStateV2(raw, { catalog = null } = {}) {
   if (issues.length) throw new RoomStateError(400, issues);
 
   const out = { v: STATE_V2, catalogRevision: raw.catalogRevision, layoutRev: raw.layoutRev, nextInstance, placements,
-    removedDefaults, surfaceFinishes, style };
+    removedDefaults, surfaceFinishes, ...(Object.keys(surfaceFlags).length && {surfaceFlags}), style };
   const outSize = bytes(out);
   if (outSize > ROOM_STATE_V2_BYTES) throw new RoomStateError(413, [{ path: '', message: `${outSize} bytes` }]);
   return out;
