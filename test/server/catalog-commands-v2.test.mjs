@@ -182,3 +182,24 @@ test('replacement of an attached child clamps the complete group including sibli
   assert.ok(dx<0);assert.ok(Math.abs((next.placements[2].position.x-sibling.position.x)-dx)<1e-9);
   assert.equal(next.placements[1].attachedTo,'p1');
 });
+
+test('S7/D8 room resize preserves frozen sizes where import would repair them',()=>{
+  const room={key:'resize',w:2,d:4,h:3,catalog};
+  for (const [width,importWidth] of [[1000,1500],[2300,2000]]) {
+    const state={...blank(),placements:[selected('piece:sofa',{w:width,d:960})]};
+    const before=JSON.stringify(state);
+    const imported=reconcilePlacementSizes(state,room,catalog,{context:'import'});
+    const resized=reconcilePlacementSizes(state,room,catalog,{context:'room-resize'});
+    assert.equal(imported.ok,true);
+    assert.equal(imported.state.placements[0].sizeMm.w,importWidth);
+    assert.equal(imported.sizeAdjusted.length,1);
+    assert.equal(resized.ok,true);
+    assert.equal(resized.state.placements[0].sizeMm.w,width);
+    assert.deepEqual(resized.sizeAdjusted,[]);
+    const fit=fitPlacements({...room,state},{context:'room-resize'});
+    assert.equal(fit.ok,width<=2000);
+    assert.equal(fit.state.placements[0].sizeMm.w,width);
+    assert.deepEqual(fit.sizeAdjusted,[]);
+    assert.equal(JSON.stringify(state),before);
+  }
+});
