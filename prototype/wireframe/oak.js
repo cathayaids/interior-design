@@ -5889,9 +5889,9 @@ function designConditions(state, rooms, scopedPlan = false) {
     ...(typeof state.brief?.allowCorridor === 'boolean' ? {allowCorridor:state.brief.allowCorridor} : {}),
   };
 }
-function conditionList(state, rooms = plannedRooms(state), scopedPlan = false, draftPhase = true) {
+function conditionList(state, rooms = plannedRooms(state), scopedPlan = false, draftPhase = true, looks = designStylesOf(state)) {
   const answers = state.answers ?? {};
-  const styles = designStylesOf(state).map(item => DESIGN_STYLES[item.index][0] + ' ' + item.weight + '%').join('、');
+  const styles = looks.map(item => DESIGN_STYLES[item.index][0] + ' ' + item.weight + '%').join('、');
   const uses = rooms.filter(room => room.use).map(room => room.name + (room.name === room.use ? '' : '→' + room.use));
   return el('dl', {class:'flow-conditions'}, [
     scopedPlan ? ['空間來源', '所選平面圖'] : state.idea && ['你說的', state.idea],
@@ -5928,6 +5928,9 @@ function recommendedLooks(state) {
 }
 /** Until the owner picks, the looks follow the recommendation (recomputed as answers change) and are what is sent. */
 const looksPicked = state => Boolean(state.designStyles?.length) && state.designStylesFrom !== 'recommended';
+/** What B2／B3 show: worked out on each view, written to the draft only when the draft is asked for (a view saves nothing). */
+const shownLooks = state => looksPicked(state) ? designStylesOf(state) : [{index:recommendedLooks(state)[0], weight:100}];
+const shownMain = state => shownLooks(state).reduce((best, item) => item.weight > best.weight ? item : best).index;
 function followRecommendation(state) {
   if (looksPicked(state)) return;
   const index = recommendedLooks(state)[0];
@@ -5942,7 +5945,7 @@ function pickLooks(state, styles) {
 
 /** B3's look cards and their mix, shared by B2's details and the B3 page. */
 function lookPicker(state, onChange) {
-  const chosen = designStylesOf(state);
+  const chosen = shownLooks(state);
   const update = styles => { pickLooks(state, styles); saveProjects(); onChange(); };
   const toggle = index => {
     const on = chosen.find(item => item.index === index);
@@ -5993,7 +5996,15 @@ function tasteField(state, onChange) {
 /** Into B4 with what is on the page. A second press, or a draft already being drawn, sends nothing new. */
 function startFirstDraft(state) {
   const job = designJobs.get(state);
-  if (job?.step === 'generate' && job.status === 'pending') return;
+  if (job?.step === 'generate' && job.status === 'pending') {
+    // The same press reaching a page that has already gone on to B4 (a double tap): nothing new.
+    if (location.hash.startsWith('#composing')) return;
+    // Back on B2／B3 while an earlier draft is still drawing: what is on the page now replaces that request.
+    job.controller.abort();
+  }
+  // A sentence of taste typed but not yet added goes in too.
+  const typed = heardTaste.get(state)?.trim();
+  if (typed) { state.stylePreferences = [...(state.stylePreferences ?? []), typed].slice(-6); heardTaste.delete(state); }
   followRecommendation(state);
   state.draftIntent = false;
   state.composePhase = 'draft';
@@ -6012,7 +6023,6 @@ function heardPage() {
   const brief = state.briefFor === state.idea ? state.brief : null;
   // 先看初稿 was pressed while the sentence was read: the same press goes on to B4 now.
   if (brief && state.draftIntent && !pending) { startFirstDraft(state); return el('div'); }
-  if (brief) followRecommendation(state);
   const redraw = () => render(false);
   const answer = change => { change(state.answers); saveProjects(); redraw(); };
   const rooms = brief ? plannedRooms(state) : [];
@@ -6037,8 +6047,8 @@ function heardPage() {
           state.answers.area && (state.answers.areaPing ? '約 ' + pingText(state.answers.area) : '坪數不知道'),
           ...(state.answers.musts ?? []), ...brief.needs].filter(Boolean).map(text => el('li', {}, text))),
         brief.questions.length > 0 && el('div', {class:'flow-questions'}, el('strong', {}, '還想確認'), el('ul', {}, brief.questions.map(question => el('li', {}, question))))]);
-  const looks = designStylesOf(state);
-  const lead = mainStyle(state);
+  const looks = shownLooks(state);
+  const lead = shownMain(state);
   const picked = looksPicked(state);
   const lookName = looks.map(item => DESIGN_STYLES[item.index][0] + (looks.length > 1 ? ' ' + item.weight + '%' : '')).join('＋');
   const summary = el('section', {class:'flow-understood', 'aria-labelledby':'flow-understood-title'},
@@ -6072,12 +6082,11 @@ function heardPage() {
     el('h3', {class:'flow-q'}, '風格（挑 1–3 個，可以混合）'),
     ...lookPicker(state, redraw),
     ...tasteField(state, redraw),
-    el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state)));
+    el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state, undefined, false, true, shownLooks(state))));
   const waiting = !brief && state.draftIntent;
   const toggleDetails = () => {
     state.heardDetails = !open;
-    // Opening the details to add something means the owner is not done yet: a waiting press is let go.
-    if (state.heardDetails) state.draftIntent = false;
+    // A waiting press stays: what is added before the reading is in goes into the same draft.
     saveProjects();
     redraw();
     if (state.heardDetails) screen.querySelector('#flow-details .flow-q')?.scrollIntoView({block:'nearest'});
@@ -6095,7 +6104,7 @@ function heardPage() {
     summary,
     details,
   ], el('div', {class:'space-actions flow-heard-actions'},
-    el('button', {type:'button', class:'text-link flow-details-toggle', 'aria-expanded':String(open), 'aria-controls':'flow-details',
+    el('button', {type:'button', class:'text-link flow-details-toggle', 'aria-expanded':String(open), ...(open ? {'aria-controls':'flow-details'} : {}),
       'data-focus-key':'details-toggle', onclick:toggleDetails}, open ? '收起細節' : '再補幾個細節'),
     el('button', {type:'button', class:'button primary', 'data-focus-key':'first-draft', ...(waiting ? {'aria-disabled':'true', 'aria-describedby':'flow-intent-note'} : {}),
       onclick:primary}, '先看初稿'),
@@ -6107,9 +6116,8 @@ function heardPage() {
 function stylesPage() {
   const state = draft;
   if (!state.brief) { location.replace(href('heard')); return el('div'); }
-  followRecommendation(state);
   const redraw = () => render(false);
-  const main = mainStyle(state);
+  const main = shownMain(state);
   return focusedFlow('flow-styles', 0,
     el('div', {class:'focus-flow-visual flow-visual'}, el('img', {src:DESIGN_STYLES[main][1](), alt:DESIGN_STYLES[main][0] + '（示意）'}),
       el('span', {class:'flow-visual-pill'}, '主風格：' + DESIGN_STYLES[main][0])),
@@ -6118,7 +6126,7 @@ function stylesPage() {
       el('p', {class:'space-hint'}, '選了兩三個，可以調各佔多少。'),
       ...lookPicker(state, redraw),
       ...tasteField(state, redraw),
-      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state)),
+      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state, undefined, false, true, shownLooks(state))),
     ],
     el('div', {class:'space-actions'}, link('‹ 改問題', 'heard', 'text-link'),
       button('照這些畫一版', () => startFirstDraft(state), null, 'button primary')));
@@ -6159,9 +6167,9 @@ function composingPage() {
     state.composeRequested = false;
     if (phase === 'draft') {
       state.firstDraft = {at:Date.now(), rooms:result.rooms, homeModel:result.homeModel, notes:result.notes, styles};
-      // B4 gives way to B5 in the history, so 返回 from the draft goes to B2 with everything on it.
+      // B4 gives way to B5 in the history, so 返回 from the draft goes to B2 with everything on it. An owner who went
+      // back to B2 while it was drawing is not pulled away; the draft is kept for them.
       if (location.hash.startsWith('#composing') && state === draft) location.replace(href('first-draft'));
-      else go('first-draft');
       return;
     }
     // A plan with its own scale stays the layout; otherwise the generated home is the project's model.
@@ -6306,7 +6314,8 @@ function firstDraftPage() {
     state.composePhase = 'draft';
     state.composeRequested = true;
     designJobs.delete(state);
-    go('composing');
+    // B4 takes this draft's place in the history and gives it back to the new draft: one 返回 reaches B2.
+    location.replace(href('composing'));
   };
   // The draft in 3D (the shared whole-home component, lazily) with its plan one tap away; no WebGL, the plan stays.
   const plan = home ? el('div', {class:'flow-draft-plan', onclick:event => {
@@ -10474,7 +10483,8 @@ function restorePlace(place) {
 }
 
 function render(focus = true) {
-  const place = !focus && lastHash === location.hash ? redrawPlace() : null;
+  // Only B2／B3 keep their place: other pages redraw from the top as before.
+  const place = !focus && lastHash === location.hash && ['heard', 'styles'].includes(lastPage) ? redrawPlace() : null;
   refreshResultSaveControl = undefined;
   photoRenderEntry = null;
   photoRenderOpen?.dispose();
@@ -10574,6 +10584,8 @@ function render(focus = true) {
   // Where 「我的空間」 resumes this home: its 3D or the editor, never a drawing or a review page browsed after them.
   const resumeKind = {result:'result', project:'project', edit:'edit', own:'edit'}[page];
   if (resumeKind && draft.spaces && draft.resumeAt !== resumeKind) draft.resumeAt = resumeKind;
+  // A press of 先看初稿 waits only while B2 is open: coming back later does not start a draft on its own.
+  if (lastPage === 'heard' && page !== 'heard' && projects.get(lastProjectId)?.draft.draftIntent) projects.get(lastProjectId).draft.draftIntent = false;
   if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; reviewAdoption = null; }
   // The furniture list goes back to where it was opened from: the editor, or this home.
   if (page === 'materials' && lastPage && lastPage !== 'materials' && lastProjectId === projectId) draft.materialsReturn = lastPage === 'edit' ? 'edit' : null;

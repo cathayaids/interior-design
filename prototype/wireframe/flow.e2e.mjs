@@ -5387,8 +5387,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await button('再補幾個細節').focus();
       await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement?.textContent), '先看初稿');
-      await page.keyboard.press('Enter');             // main action 2
-      await button('先看初稿').click({force:true, timeout:500}).catch(() => {});   // a second tap sends nothing
+      // Main action 2, tapped twice in the same moment (before the page changes): one draft request.
+      await page.evaluate(() => { const press = document.activeElement; press.click(); press.click(); });
       await at('#composing?');
       await main.getByText('送去設計的條件').waitFor();
       await at('#first-draft?');
@@ -5455,7 +5455,43 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.equal(await main.locator('#flow-details').count(), 1, '理解回來後細節仍展開');
       assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '想要的感覺', '焦點不跳走');
       assert.equal(await main.getByLabel('想要的感覺').first().inputValue(), '安靜', '打到一半的字還在');
+      // Typed but not added: it still goes into the draft.
+      sent.length = 0;
+      await button('先看初稿').click();
+      await at('#first-draft?');
+      assert.deepEqual(sent.find(body => body.step === 'generate').conditions.stylePreferences, ['安靜']);
+      // A press waiting on B2 is let go when the owner leaves: coming back later does not draw on its own.
+      sent.length = 0;
+      await begin('我想設計兩房一廳的房子');
+      await button('先看初稿').click();
+      await page.goBack();
+      await page.locator('#entry-title').waitFor();
+      await page.waitForTimeout(1800);
+      await page.goForward();
+      await at('#heard?');
+      await main.locator('[aria-label="要設計的空間"]').waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await route(), 'heard', '回到 B2 停在原地');
+      assert.equal(count('generate'), 0, '離開後不自己送出');
+      assert.equal(await button('先看初稿').getAttribute('aria-disabled'), null);
       control.understandDelay = 0;
+      // Back from B4 while the draft is drawing, an answer changed, 先看初稿 again: the new answers replace that request.
+      sent.length = 0;
+      control.generateDelay = 1500;
+      await button('先看初稿').click();
+      await at('#composing?');
+      await page.goBack();
+      await at('#heard?');
+      await button('再補幾個細節').click();
+      await main.locator('#flow-details').getByRole('group', {name:'住幾人'}).getByRole('button', {name:'1 人'}).click();
+      await button('先看初稿').click();
+      await at('#composing?');
+      await at('#first-draft?');
+      control.generateDelay = 0;
+      const redrawn = sent.filter(body => body.step === 'generate');
+      assert.equal(redrawn.length, 2);
+      assert.equal(redrawn.at(-1).conditions.household, '1 人');
+      assert.equal((await stored(page, projectOf(page))).draft.firstDraft.rooms.length > 0, true);
 
       // A failed reading keeps the sentence and the press; 重試 continues to B4 without another press.
       sent.length = 0;
@@ -5469,13 +5505,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await at('#first-draft?');
       assert.deepEqual([count('understand'), count('generate')], [2, 1]);
 
-      // A draft saved on the old B3 page opens there again and draws from it.
+      // A draft from before (read, no look chosen) opened on the old B3 page: viewing it saves nothing; it draws from there.
+      sent.length = 0;
+      await begin('我想設計兩房一廳的房子');
+      await main.locator('[aria-label="要設計的空間"]').waitFor();
       const home = projectOf(page);
       await page.goto(base + '?flow=generative' + '#styles?project=' + home);
       await title('挑 1–3 個風格');
+      assert.equal((await stored(page, home)).draft.designStyles, undefined, '只是打開不寫入風格');
       await button('照這些畫一版').click();
       await at('#first-draft?');
-      assert.equal(count('generate'), 2);
+      assert.equal(count('generate'), 1);
     } finally {
       await page.unrouteAll({behavior:'ignoreErrors'});
       await page.goto(base + '?flow=classic#entry');
