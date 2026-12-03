@@ -27,7 +27,7 @@ shared room rule to reconfigure only that group, merging by identity and leaving
 unrelated frozen placements untouched.
 
 System removal records the actual saved selection, pose, size and attachment in
-`removedDefaults`. Restore uses that pose, not a regenerated default. A restored
+`removedDefaults`. Removing a sofa leaves its lamp and side table standing (detached, as v1); they rejoin the sofa on its restore unless moved on their own since. Bedside tables go with the bed (AD-088, PO 2026-12-04). Restore uses that pose, not a regenerated default. A restored
 child follows its original main piece only when that main piece is present. Added
 and own pieces have no system default to restore.
 
@@ -79,7 +79,7 @@ node prototype/wireframe/commands-v2.e2e.mjs http://127.0.0.1:5186/
 ```
 
 Run browser tests under the shared e2e lock. The new module contract checks 1440px
-and 390px. The page stays on existing v1 command wiring until AD-088.
+and 390px. AD-088 wires the editor page to these commands for rooms saved as v2 (see roomstate-v2-editor.md).
 
 ## Catalogue commands and fit (AD-084)
 

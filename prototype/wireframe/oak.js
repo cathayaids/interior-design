@@ -35,7 +35,12 @@ import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
 import { adaptCatalogDocument } from './fast-route/lib/catalog-adapter.js';
-import { placementReadView } from './fast-route/lib/placements-layout.js';
+import { placementCatalog, placementKeys, placementReadView } from './fast-route/lib/placements-layout.js';
+import { colourwaysOf, editedChanges, newPlacementPoses, resetBaseline, sizeAdjustedNotice, undoChange, withColourway,
+  withoutColourways } from './fast-route/lib/editor-v2.js';
+import { fitPlacements, reconcilePlacementSizes } from './fast-route/lib/placement-fit.js';
+import { convertV1ToV2 } from './fast-route/lib/room-convert.js';
+import { placementTarget, restorePlacementSnapshot } from './fast-route/lib/placement-actions.js';
 import { createCatalogResolver } from './fast-route/lib/catalog-resolver.js';
 import { catalogCache, loadEditorCatalogue } from './fast-route/lib/catalog-client.js';
 
@@ -114,6 +119,20 @@ function catalogueSwap(space, item, product, room = editRoom(space)) {
     ...(geometry.own ?? []), ...(geometry.added ?? [])];
   const placement = catalogPlacement(product, item.key, {...anchor, rotationDegrees:replacementAngle(item.key, anchor)}, otherPieces, request);
   const isCurrent = current?.productId === product.id;
+  const target = editsTarget(space);
+  if (target.edits?.v === 2) {
+    // v2: the product replaces the placement (same identity and pose) with its own receipt (D7 a), checked by the
+    // shared catalogue command validator (collision, door, walkway) instead of a curatedItems row.
+    const p = placementTarget(target.edits, item.key);
+    const cmd = p && placement && {op:'replaceCatalogFurniture', target:p.instanceId, selection:{itemId:product.id, variantIndex:0},
+      quote:{unitPriceTwd:placement.unitPriceTwd, name:placement.name, ...(placement.variant && {variant:placement.variant})}};
+    const verdict = !cmd ? {ok:false, reason:'放不下：請檢查尺寸、門口與走道'} : isCurrent ? {ok:true, reason:''} : validateEdit(room, cmd);
+    const apply = () => commit(space, '將' + item.label + '換成' + product.name, 'user', () => {
+      target.edits = applyEdit(target.edits, cmd, room);
+      draft.materialTier = 'base';
+    });
+    return {placement, isCurrent, verdict, apply};
+  }
   const withProduct = () => {
     const next = cloneEdits(roomEdits(space));
     next.curatedItems = [...(next.curatedItems ?? []).filter(row => row.slotId !== item.key),
@@ -405,7 +424,7 @@ const go = (page, id = projectId) => {
   else location.hash = target;
 };
 /* ---------- saving: the homeowner's own projects survive a reload (built-in examples always start fresh) ---------- */
-const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', 'aiLastTarget', 'aiText', 'aiTextScope', 'focusFinding', 'menu', 'toast', 'confirmReset', 'pendingStyle', 'pendingResultStyle', 'historyOpen', 'moreOpen', 'hintOpen', 'pieceActive'];
+const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', 'aiLastTarget', 'aiText', 'aiTextScope', 'focusFinding', 'menu', 'toast', 'confirmReset', 'pendingStyle', 'pendingResultStyle', 'historyOpen', 'moreOpen', 'hintOpen', 'pieceActive', 'sizeNotice', 'roomOutside'];
 function encodeDraft(state) {
   roomEdits(null, state);   // fold legacy fields into the per-space edit state before saving
   for (const space of state.spaces ?? []) if (space?.name && !onDraft(space, state)) roomEdits(space, state);
@@ -792,7 +811,8 @@ function localOnly() {
 
 /** The rooms of a project as the server reads them (project-sync.js roomsForImport picks the ones it takes). */
 function backendRooms(state) {
-  return (state.spaces ?? []).filter(space => space?.name).map(space => {
+  // v2 rooms are not sent until room-edit stores v2 (AD-061 B-061-6b).
+  return (state.spaces ?? []).filter(space => space?.name && editsTarget(space, state).edits?.v !== 2).map(space => {
     const {w, d, h} = spaceSize(space);
     return {id:spaceKey(space), name:space.name, space:space.kind, state:roomEdits(space, state),
       geometry:{w, d, h, windowType:space.window || undefined, deskByWindow:Boolean(space.deskByWindow),
@@ -818,7 +838,8 @@ function linkedRoom(project, space) {
 /** The room's state text before a change, when the shown project is linked (null: nothing will be sent). */
 function backendBefore(space) {
   const project = projects.get(projectId);
-  return space && linkedRoom(project, space) ? stateText(roomEdits(space)) : null;
+  // A v2 room stays on this device until room-edit stores v2 (AD-061 B-061-6b).
+  return space && editsTarget(space).edits?.v !== 2 && linkedRoom(project, space) ? stateText(roomEdits(space)) : null;
 }
 /** Names of {room, id} pieces for a note: the server's label when it gave one. */
 function pieceNames(list, labels, roomKind) {
@@ -1112,6 +1133,8 @@ function showStorageNotice() {
   const retry = text => button(text, () => inBackground(() => catchUp(true)), null, 'pill-btn');
   const notes = [];
   if (lastPage === 'edit' && roomEdits().v === 2 && roomLayout(editRoom()).unresolved.length) notes.push(el('p', {class:'storage-notice', role:'status'}, '型錄需要更新'));
+  // 6.1: the catalogue check changed a size in this room (one short sentence, until the next edit).
+  if (lastPage === 'edit' && draft.sizeNotice) notes.push(el('div', {class:'storage-notice size-adjusted', role:'status'}, el('p', {}, draft.sizeNotice)));
   if (!editorCatalogue && lastPage === 'edit') notes.push(el('p', {class:'storage-notice', role:'status'}, '家具資料可能不是最新'));
   const unsaved = draftStore.unsaved();
   if (unsaved.length) {
@@ -1232,10 +1255,28 @@ const onDraft = (space, state = draft) => !space || !state.spaces || spaceKey(sp
 // The sofa and chair colourways of a living room: on the draft for that first room, on the room for any other
 // (until changed there, they follow the style, as a fresh room does).
 function colourways(space, state = draft) {
+  // D11 (a): a v2 room keeps them as the sofa's and chair's finishOptionId (absent: the style's default).
+  const v2 = editsTarget(space, state).edits;
+  if (v2?.v === 2) return colourwaysOf(v2, state.style);
   if (onDraft(space, state)) return {sofa:state.changedRooms.has(0), chair:state.chairChanged};
   return space.colourways ?? {sofa:state.style === 1, chair:state.style === 2};
 }
+/** The object that holds a space's edits: the draft for its first living room, the space for every other. */
+const editsTarget = (space, state = draft) => onDraft(space, state) ? state : space;
+/** A v2 room on the draft: keep the draft's v1 colourway fields (read by quotes and photos) in step with its placements. */
+function mirrorColourways(state = draft) {
+  if (state.edits?.v !== 2 || !(state.changedRooms instanceof Set)) return;
+  const {sofa, chair} = colourwaysOf(state.edits, state.style);
+  if (sofa) state.changedRooms.add(0); else state.changedRooms.delete(0);
+  state.chairChanged = chair;
+}
 function setColourway(space, key, changed, state = draft) {
+  const target = editsTarget(space, state);
+  if (target.edits?.v === 2) {
+    target.edits = withColourway(target.edits, key === 'chair' ? 'chair' : 'sofa', changed);
+    if (onDraft(space, state)) mirrorColourways(state);
+    return;
+  }
   if (onDraft(space, state)) {
     if (key === 'chair') state.chairChanged = changed;
     else if (changed) state.changedRooms.add(0);
@@ -1278,6 +1319,11 @@ function roomEdits(space = activeSpace(), state = draft) {
     if (mine.length) state.own = state.own.filter(piece => !mine.includes(piece));
   } else if (target.edits.v !== 2 && !Array.isArray(target.edits.removed)) {
     target.edits = normalizeRoomState(target.edits);
+  }
+  if (target.edits.v === 2) {
+    // D9 (a): 「你改過的」 compares with the room as converted or created. A v2 room without one starts its baseline now.
+    target.editsBaseline ??= JSON.parse(JSON.stringify(target.edits));
+    if (mineOnDraft) mirrorColourways(state);
   }
   return placementReadView(target.edits);
 }
@@ -1515,7 +1561,9 @@ function selectItem(key, changed, space = activeSpace()) {
 }
 /** True when any space has furniture or finish edits that a new style would affect. */
 function hasRoomEdits(state = draft) {
-  const filled = edits => edits && (Object.keys(edits.positions ?? {}).length || Object.keys(edits.rotations ?? {}).length
+  const filled = edits => edits?.v === 2 ? Boolean(edits.removedDefaults.length || edits.placements.some(p => p.origin === 'user')
+      || Object.keys(edits.surfaceFinishes ?? {}).length)
+    : edits && (Object.keys(edits.positions ?? {}).length || Object.keys(edits.rotations ?? {}).length
     || edits.removed?.length || Object.keys(edits.variants ?? {}).length || Object.keys(edits.materials ?? {}).length
     || edits.added?.length || edits.own?.length || edits.curatedItems?.length || Object.keys(edits.sizes ?? {}).length);
   return Boolean(filled(state.edits) || state.spaces?.some(space => filled(space?.edits)));
@@ -1532,8 +1580,10 @@ function styleConfirm(pending = 'pendingStyle') {
     const style = draft[pending];
     draft[pending] = null;
     if (!keep) {
-      draft.edits = null;
-      for (const space of draft.spaces ?? []) if (space) { space.edits = null; space.positions = {}; delete space.colourways; }
+      // A v2 room stays v2: back to the system layout as placements (its baseline is still the conversion point).
+      const fresh = space => editsTarget(space ?? undefined).edits?.v === 2 ? systemPlacements(space) : null;
+      draft.edits = fresh(draft.spaces?.find(space => space && onDraft(space)) ?? null);
+      for (const space of draft.spaces ?? []) if (space && !onDraft(space)) { space.edits = fresh(space); space.positions = {}; delete space.colourways; }
       draft.removed = new Set();
       draft.positions = {};
       draft.layoutVersion++;
@@ -1546,9 +1596,19 @@ function styleConfirm(pending = 'pendingStyle') {
     actions(button('保留我的修改', finish(true), null, 'primary'), button('全部換成新風格', finish(false), null, 'secondary'),
       button('取消', refresh(() => { draft[pending] = null; }), null, 'secondary')));
 }
+/** The system layout of a v2 room as placements, its instance counter never going back. */
+function systemPlacements(space) {
+  const target = editsTarget(space ?? undefined);
+  const current = target.edits;
+  const room = space ? {...spaceSize(space), space:space.kind} : {...roomSize(roomCondition(), roomCondition().ping), space:roomCondition().space};
+  const fresh = convertV1ToV2(room, emptyRoomState(), placementCatalog()).state;
+  return current?.v === 2 ? restorePlacementSnapshot(current, fresh) : fresh;
+}
 function setStyle(style, state = draft) {
   state.style = style;
   for (const space of state.spaces ?? []) if (space) delete space.colourways;   // the other living rooms follow the style too
+  // v2 rooms (D11 a): the sofa and chair follow the new style's default again.
+  for (const target of [state, ...(state.spaces ?? [])]) if (target?.edits?.v === 2) target.edits = withoutColourways(target.edits);
   if (style === 1) state.changedRooms.add(0);
   else state.changedRooms.delete(0);
   state.chairChanged = style === 2;
@@ -1844,9 +1904,10 @@ function drawingSheets(space = activeSpace()) {
   return wireframeDrawingSet(room, roomLook(draft, space), '2026-11-19');
 }
 function stylePrice(style) {
-  const keep = [draft.style, draft.changedRooms.has(0), draft.chairChanged];
+  const keep = [draft.style, draft.changedRooms.has(0), draft.chairChanged, draft.edits];
   setStyle(style);
   const value = price(sumCosts(roomCostItems(0)));
+  draft.edits = keep[3];   // a v2 room's colourways are in its edits (setStyle replaced the object, never changed it)
   draft.style = keep[0];
   if (keep[1]) draft.changedRooms.add(0); else draft.changedRooms.delete(0);
   draft.chairChanged = keep[2];
@@ -2590,8 +2651,90 @@ function scanningPage() {
 }
 
 /* ===== EDITING: every change is an EditCommand → validate → write → history ===== */
-const editRoom = (space = activeSpace()) => ({...(space ? focusedRoomGeometry(space) : referenceRoom()),
-  baseStyle:roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式'});
+const editRoom = (space = activeSpace()) => {
+  const target = editsTarget(space);
+  const room = {...(space ? focusedRoomGeometry(space) : referenceRoom()), baseStyle:roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式'};
+  // v2: reset {scope:'positions'} returns free pieces to their creation poses, which only the page knows.
+  if (target.edits?.v === 2) room.baselineState = resetBaseline(target.editsBaseline ?? target.edits, target.editsCreated);
+  return room;
+};
+/**
+ * A v2 room against the catalogue and its own size, before the editor draws it. Not a history step (as v1 recomputed
+ * the layout): runs again only when the saved state or the room size changed since it last ran.
+ * - 6.1: catalogue size check (sizes floor to a legal step; frozen room-mode sizes are kept), with one short notice.
+ * - D8 (a): a new room size moves and resizes nothing; only the outside-the-room rule runs. Groups at most half
+ *   outside are pulled back; more than half outside waits for the owner (draft.roomOutside, the stage's banner).
+ */
+function syncV2Room(space = activeSpace()) {
+  const target = editsTarget(space), catalog = placementCatalog();
+  if (target.edits?.v !== 2 || !catalog) return;
+  const {w, d} = space ? spaceSize(space) : referenceRoom();
+  const kind = space?.kind ?? roomCondition().space;
+  const seen = JSON.stringify(target.edits) + '|' + w + '|' + d;
+  if (v2Synced.get(target) === seen) return;
+  const room = {w, d, space:kind, key:space ? spaceKey(space) : 'room', catalog};
+  const name = id => {
+    const p = placementTarget(target.edits, id, catalog);
+    return p?.custom ? '你自己的家具' : nameOf(placementKeys(target.edits, catalog)[id] ?? id, kind);
+  };
+  const checked = reconcilePlacementSizes(target.edits, room, catalog, {context:'room-resize'});
+  const notes = [];
+  if (checked.ok && checked.sizeAdjusted.length) {
+    target.edits = checked.state;
+    notes.push(sizeAdjustedNotice(checked.sizeAdjusted, checked.state, name, catalog));
+    // The baseline gets the same correction: a system fix is not something the owner changed (D9 a).
+    const base = target.editsBaseline && reconcilePlacementSizes(target.editsBaseline, room, catalog, {context:'room-resize'});
+    if (base?.ok) target.editsBaseline = base.state;
+  }
+  const fit = fitPlacements({...room, state:target.edits}, {context:'room-resize'});
+  if (fit.ok) {
+    if (fit.adjusted.length) {
+      target.edits = fit.state;
+      const moved = [...new Set(fit.adjusted.filter(p => !placementTarget(fit.state, p.instanceId, catalog)?.attachedTo).map(p => name(p.instanceId)))];
+      notes.push('房間尺寸變了，已把' + moved.join('、') + '移回房間內。');
+    }
+    draft.roomOutside = null;
+  } else if (fit.code === 'furniture_outside') {
+    // A companion outside with its main piece is named once, by the main piece.
+    const listed = new Set(fit.outside.map(p => p.instanceId));
+    draft.roomOutside = {space:space ? spaceKey(space) : null, pieces:fit.outside
+      .filter(p => !listed.has(placementTarget(target.edits, p.instanceId, catalog)?.attachedTo))
+      .map(p => ({...p, name:name(p.instanceId)}))};
+  }
+  if (onDraft(space)) mirrorColourways();
+  if (notes.length) draft.sizeNotice = notes.join(' ');
+  v2Synced.set(target, JSON.stringify(target.edits) + '|' + w + '|' + d);
+}
+/** The state and room size each v2 room was last synced at (not saved: a reload checks once more). */
+const v2Synced = new WeakMap();
+/** A v2 piece's own differences from its baseline (D9 a) of the given kinds; drawing key or instance id. */
+function pieceChanges(space, key, kinds) {
+  const target = editsTarget(space);
+  if (target.edits?.v !== 2) return [];
+  const p = placementTarget(target.edits, key);
+  return editedChanges(target.editsBaseline ?? target.edits, target.edits)
+    .filter(change => kinds.includes(change.kind) && change.instanceId === p?.instanceId);
+}
+/** Put those differences back (inside a commit). */
+function undoPieceChanges(space, key, kinds) {
+  const target = editsTarget(space);
+  for (const change of pieceChanges(space, key, kinds)) target.edits = undoChange(target.edits, target.editsBaseline, change);
+}
+/** D8 (a) answer for pieces more than half outside the room: pull them all back, or take the removable ones out. */
+function resolveOutside(space, removeThem) {
+  const target = editsTarget(space), catalog = placementCatalog();
+  const {w, d} = space ? spaceSize(space) : referenceRoom();
+  const room = {w, d, space:space?.kind ?? roomCondition().space, key:space ? spaceKey(space) : 'room', catalog};
+  const outside = draft.roomOutside?.pieces ?? [];
+  const remove = new Set(removeThem ? outside.filter(p => p.removable && p.outsideRatio > 0.5).map(p => p.instanceId) : []);
+  // Pieces that cannot be taken out (fixtures) are pulled back in either case.
+  const fit = fitPlacements({...room, state:target.edits}, {context:'room-resize', remove, clampAll:true});
+  if (!fit.ok) return '有家具比房間還大，拉不回來：請拿掉或換小一點的款式。';
+  const label = removeThem ? '拿掉房間外的家具' : '把家具拉回房間內';
+  const message = commit(space, label, 'user', () => { target.edits = fit.state; });
+  draft.roomOutside = null;
+  return label + '。 ' + message;
+}
 const spaceIndexOf = space => space ? draft.spaces.indexOf(space) : null;
 const spaceAt = index => index == null ? null : draft.spaces?.[index] ?? null;
 const cloneEdits = edits => JSON.parse(JSON.stringify(edits));
@@ -2602,7 +2745,15 @@ function snapshot(space) {
   return {edits:cloneEdits(roomEdits(space)), sofa, chair, tier:draft.materialTier};
 }
 function restoreSnapshot(space, snap) {
-  (onDraft(space) ? draft : space).edits = cloneEdits(snap.edits);
+  const target = editsTarget(space), current = target.edits;
+  if (snap.edits?.v === 2) {
+    // Content goes back; the instance counter never does (ids of own sketches and receipts are not reused).
+    target.edits = current?.v === 2 ? restorePlacementSnapshot(current, snap.edits) : cloneEdits(snap.edits);
+    if (onDraft(space)) mirrorColourways();
+    if (snap.tier !== undefined) draft.materialTier = snap.tier;
+    return;
+  }
+  target.edits = cloneEdits(snap.edits);
   if (livingTarget(space)) {
     setColourway(space, 'sofa', Boolean(snap.sofa));
     setColourway(space, 'chair', Boolean(snap.chair));
@@ -2615,10 +2766,17 @@ const ruleTitles = () => complianceFindings().map(finding => ({title:finding.nam
 function commit(space, label, source, change) {
   const before = snapshot(space), costBefore = sumCosts(currentCosts(space)), rulesBefore = ruleTitles();
   change();
+  const target = editsTarget(space);
+  if (target.edits?.v === 2) {
+    if (onDraft(space)) mirrorColourways();
+    // Creation poses of pieces added by this step: reset {scope:'positions'} returns them there (AD-087 baselineState).
+    if (before.edits?.v === 2) target.editsCreated = {...newPlacementPoses(before.edits, target.edits), ...target.editsCreated};
+  }
   draft.layoutVersion++;
   draft.history = [...(draft.history ?? []), {space:spaceIndexOf(space), spaceId:space ? spaceKey(space) : null, before, after:snapshot(space), label, source, at:Date.now()}].slice(-60);
   draft.future = [];
   draft.confirmReset = false;
+  draft.sizeNotice = null;   // the size-check sentence is told once, until the next edit
   return changeNote({before:costBefore, after:sumCosts(currentCosts(space)), rulesBefore, rulesAfter:ruleTitles()});
 }
 /** The single write path for the panel, the plan, the keyboard, the 3D view and the AI. */
@@ -2631,6 +2789,27 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
   const before = backendBefore(space);
   const note = commit(space, label, source, () => {
     const edits = roomEdits(space);
+    const target = editsTarget(space);
+    if (target.edits.v === 2 && legacyPiece(space, cmd.target) && (cmd.op === 'swap' || cmd.op === 'material')) {
+      // D11 (a): the colourway is the placement's finish. A removed piece comes back; a trial product on it goes back
+      // to the illustrative piece (with its baseline size), as v1 dropped the curatedItems row.
+      const options = piecesFor('客廳')[cmd.target].materials;
+      const changed = cmd.op === 'swap' ? Boolean(cmd.variant) : options.findIndex(option => option.id === cmd.material) === 1;
+      let next = target.edits;
+      const p = placementTarget(next, cmd.target);
+      if (p && next.removedDefaults.some(row => row.instanceId === p.instanceId)) next = applyEdit(next, {op:'restore', target:p.instanceId}, room);
+      const now = placementTarget(next, p?.instanceId ?? cmd.target);
+      if (cmd.op === 'swap' && now && now.selection?.itemId !== 'piece:' + cmd.target) {
+        const was = target.editsBaseline && placementTarget(target.editsBaseline, now.instanceId);
+        next = structuredClone(next);
+        const row = next.placements.find(item => item.instanceId === now.instanceId);
+        row.selection = {itemId:'piece:' + cmd.target, variantIndex:0};
+        delete row.quote;
+        if (was?.selection?.itemId === 'piece:' + cmd.target && was.sizeMm) row.sizeMm = {...was.sizeMm}; else delete row.sizeMm;
+      }
+      target.edits = withColourway(next, cmd.target, changed);
+      return;
+    }
     if (legacyPiece(space, cmd.target) && (cmd.op === 'swap' || cmd.op === 'material')) {
       // The living room's sofa and chair keep their photo-backed colourways (and pricing) on the draft.
       const options = piecesFor('客廳')[cmd.target].materials;
@@ -2648,7 +2827,7 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
       if (!kept.includes('chair')) setColourway(space, 'chair', draft.style === 2);
     }
     let next = applyEdit(edits, final, room);
-    if ((cmd.op === 'swap' || cmd.op === 'material') && next.removed.includes(cmd.target)) next = applyEdit(next, {op:'restore', target:cmd.target});
+    if (next.v !== 2 && (cmd.op === 'swap' || cmd.op === 'material') && next.removed.includes(cmd.target)) next = applyEdit(next, {op:'restore', target:cmd.target});
     (onDraft(space) ? draft : space).edits = next;
   });
   // The same command goes to room-edit (AD-004 stage 2), in the background, right after it is applied here.
@@ -3714,9 +3893,11 @@ document.addEventListener('keydown', event => {
 function editPage() {
   const space = activeSpace();
   if (!space) setRoom(0);
+  syncV2Room(space);
   const room = editRoom(space);
   const living = livingTarget(space);
   const edits = roomEdits(space);
+  const v2 = editsTarget(space).edits?.v === 2;
   const style = roomStyleName(space);
   const styleLabel = roomStyleLabel(space);
   const items = editableItems(room);
@@ -3886,7 +4067,9 @@ function editPage() {
       views.map(([key, name]) => button(name, refresh(() => { draft.editMode = key; }), draft.editMode === key, 'seg-btn'))),
     lib() && el('span', {class:'style-badge', title:fitText}, el('small', {}, '風格'), el('strong', {}, styleLabel)),
     undoBar, el('span', {class:'topbar-spacer'}), checkLight, more);
-  const replace = needsReplacing(room);
+  const replace = room.edits.v === 2 ? [] : needsReplacing(room);
+  // D8 (a): a v2 room keeps every position on a new room size; pieces more than half outside wait for the owner.
+  const outside = room.edits.v === 2 && draft.roomOutside?.space === (space ? spaceKey(space) : null) ? draft.roomOutside.pieces : [];
   // Floating tools above the selected piece (projected from 3D); docked at the bottom centre near an edge, in plan view,
   // or when the piece cannot be located. Named, so it is clear what they act on. Hidden while nothing is selected.
   const floating = draft.pieceActive && item.piece && !item.surface && !locked && el('div', {class:'float-tools docked', role:'toolbar', 'aria-label':'選中物件的工具：' + item.label},
@@ -3906,6 +4089,9 @@ function editPage() {
     topBar, visual,
     replace.length > 0 && el('div', {class:'edit-replace', role:'alert'}, '房間尺寸變了，這幾件需要重新擺：' + replace.join('、'),
       button('還原家具位置', () => run({op:'reset', scope:'positions'}, '.edit-views button'), null, 'secondary')),
+    outside.length > 0 && el('div', {class:'edit-replace', role:'alert'}, '房間尺寸變了，這幾件有一半以上在房間外：' + outside.map(p => p.name).join('、'),
+      button('全部拉回房間內', () => { draft.editMessage = resolveOutside(space, false); rerender('.edit-views button'); }, null, 'secondary'),
+      outside.some(p => p.removable) && button('拿掉這幾件', () => { draft.editMessage = resolveOutside(space, true); rerender('.edit-views button'); }, null, 'secondary')),
     floating, contextMenu(), historyPopover(), toast,
     !phone() && editTools(),
     !phone() && draft.panelTab !== PANEL_TABS[0] && aiDock(styleLabel));
@@ -4348,8 +4534,9 @@ function editPage() {
             nudge('往窗邊移 5 公分', 0, -.05), nudge('往左移 5 公分', -.05, 0), nudge('往右移 5 公分', .05, 0), nudge('往門口方向移 5 公分', 0, .05)),
           actions(
             button('旋轉 90°', () => run({op:'rotate', target:item.key, ry:(piece.turn ?? 0) + Math.PI / 2}, '.tab-body button'), null, 'secondary'),
-            (edits.positions[item.key] || edits.rotations[item.key]) && button('還原這件的位置', () => {
+            (v2 ? pieceChanges(space, item.key, ['moved', 'rotated']).length : edits.positions[item.key] || edits.rotations[item.key]) && button('還原這件的位置', () => {
               const message = commit(space, '還原' + item.label + '的位置', 'user', () => {
+                if (v2) { undoPieceChanges(space, item.key, ['moved', 'rotated']); return; }
                 const next = cloneEdits(edits);
                 delete next.positions[item.key];
                 delete next.rotations[item.key];
@@ -4398,8 +4585,9 @@ function editPage() {
       };
       return stack(row('w', '寬（左右）'), row('d', '深（前後）'),
         el('small', {}, '每次 10 公分，' + cmOf(spec.min) + '–' + cmOf(spec.max) + ' 公分；比房間大會擋下。桌機也可以在 3D 拖地毯邊上的方塊。'),
-        (edits.sizes ?? {})[item.key] && actions(button('還原原本的尺寸', () => {
+        (v2 ? pieceChanges(space, item.key, ['size']).length : (edits.sizes ?? {})[item.key]) && actions(button('還原原本的尺寸', () => {
           const message = commit(space, '還原' + item.label + '的尺寸', 'user', () => {
+            if (v2) { undoPieceChanges(space, item.key, ['size']); return; }
             const next = cloneEdits(edits);
             delete next.sizes[item.key];
             (onDraft(space) ? draft : space).edits = next;
@@ -4634,6 +4822,7 @@ function aiDock(styleLabel, inline = false, always = false) {
 
 /** 「你改過的」: one row per difference from the system layout, each with its own undo. */
 function editedRows(space, room, edits, range) {
+  if (editsTarget(space).edits?.v === 2) return editedRowsV2(space, room, edits, range);
   const living = livingTarget(space);
   const list = [];
   const write = change => () => {
@@ -4704,6 +4893,117 @@ function editedRows(space, room, edits, range) {
   for (const piece of edits.own) {
     list.push({name:'你自己的家具', detail:piece.w + ' × ' + piece.d + ' × ' + piece.h + ' 公分・屋主自備' + (piece.sketch ? '・附手繪' : ''),
       cost:'不計入報價', undo:write(next => { next.own = next.own.filter(entry => entry.id !== piece.id); })});
+  }
+  if (!space) for (const key of draft.changes) {
+    const change = extraChanges[key];
+    list.push({name:change.name, detail:change.detail, cost:change.extra[1] ? '＋' + range(change.extra) : '免加價', undo:() => setChange(key, false)});
+  }
+  return list;
+}
+
+/**
+ * 「你改過的」 of a v2 room (D9 a): one row per difference from the room as converted or created (its baseline), not
+ * from the system layout. Each row puts back only its own field. Wording and prices follow the v1 rows.
+ */
+function editedRowsV2(space, room, edits, range) {
+  const target = editsTarget(space), state = target.edits, baseline = target.editsBaseline ?? state;
+  const catalog = placementCatalog(), pieces = piecesFor(room.space);
+  const keys = placementKeys(state, catalog), baseKeys = placementKeys(baseline, catalog);
+  const row = id => placementTarget(state, id, catalog) ?? placementTarget(baseline, id, catalog);
+  const name = change => {
+    const p = row(change.instanceId);
+    if (p?.custom) return '你自己的家具';
+    const key = keys[change.instanceId] ?? baseKeys[change.instanceId] ?? change.key;
+    return key?.startsWith('added:') ? catalog?.item(p.selection)?.name ?? nameOf(key, room.space) : nameOf(key, room.space);
+  };
+  const write = change => () => {
+    const message = commit(space, '回復家具設定', 'user', () => { target.edits = undoChange(target.edits, baseline, change); });
+    draft.editMessage = '已回復家具設定。 ' + message;
+  };
+  const finishName = (key, id) => {
+    if (!id) return '風格預設';
+    if (id.startsWith('color/')) return '自選顏色 ' + id.slice(6);
+    const short = id.split('/').at(-1);
+    const options = FINISHES[key]?.options ?? pieces[key]?.materials ?? [];
+    return options.find(option => option.id === short)?.name ?? (window.HB_CATALOG && material(window.HB_CATALOG, short)?.name)
+      ?? catalog?.finish('materials.' + key.split(':')[0], id)?.name ?? short;
+  };
+  const list = [];
+  for (const change of editedChanges(baseline, state, catalog)) {
+    const key = change.key ?? '';
+    const base = key.split(':')[0];
+    const p = row(change.instanceId);
+    const undo = write(change);
+    switch (change.kind) {
+      case 'moved': list.push({name:name(change), detail:'已移動配置', cost:'未加價', undo}); break;
+      case 'rotated': list.push({name:name(change), detail:'轉了 ' + Math.round(change.by * 180 / Math.PI) + '°', cost:'未加價', undo}); break;
+      case 'removed': {
+        const cut = livingTarget(space) && livingFurniture.find(entry => entry.key === key)?.cut || pieces[base]?.cut;
+        list.push({name:name(change), detail:'已拿掉', cost:cut ? '－' + range(cut) : '報價已扣除', undo});
+        break;
+      }
+      case 'deleted': list.push({name:name(change), detail:'已拿掉', cost:change.custom ? '不計入報價' : '報價已扣除', undo}); break;
+      case 'restored': list.push({name:name(change), detail:'放回來了', cost:'依工項重算', undo}); break;
+      case 'variant': {
+        const variant = pieces[base]?.variants?.[change.to];
+        list.push({name:name(change), detail:'換成' + (variant?.name ?? '第 ' + (change.to + 1) + ' 款'), cost:variant?.delta ? '＋' + range(variant.delta) + '・示意' : '同價', undo});
+        break;
+      }
+      case 'finish': {
+        const entry = livingTarget(space) && livingFurniture.find(item => item.key === key);
+        if (entry) {
+          // The photo-backed colourways: from → to, priced as v1 (the alternate costs the extra).
+          const options = piecesFor('客廳')[key].materials;
+          const index = id => id ? Number(options.findIndex(option => option.id === id.split('/').at(-1)) === 1)
+            : Number((key === 'sofa' && draft.style === 1) || (key === 'chair' && draft.style === 2));
+          const from = index(change.from), to = index(change.to);
+          if (from === to) break;
+          list.push({name:entry.label, detail:entry.materials[from] + ' → ' + entry.materials[to], cost:(to ? '＋' : '－') + range(entry.extra), undo});
+        } else {
+          const option = (FINISHES[base]?.options ?? pieces[base]?.materials ?? []).find(item => item.id === change.to?.split('/').at(-1));
+          list.push({name:name(change), detail:'換成' + finishName(base, change.to), cost:option?.delta ? '＋' + range(option.delta) + '・示意' : '依工項重算', undo});
+        }
+        break;
+      }
+      case 'size': {
+        const size = change.to ?? catalog?.item(p.selection)?.sizeMm;
+        list.push({name:name(change), detail:size ? '尺寸改成 ' + Math.round(size.w / 10) + ' × ' + Math.round(size.d / 10) + ' 公分' : '尺寸回到型錄', cost:'依面積重算・示意', undo});
+        break;
+      }
+      case 'product': {
+        const found = catalog?.item(change.to);
+        const size = found?.sizeMm ?? found?.footprintMm;
+        list.push(p?.quote ? {name:name(change), detail:'換成試用商品 ' + p.quote.name + (size ? '・' + size.w + ' × ' + size.d + ' × ' + size.h + ' mm' : ''),
+          cost:'NT$ ' + p.quote.unitPriceTwd.toLocaleString('zh-TW'), undo}
+          : {name:name(change), detail:'換成' + (found?.name ?? '另一件'), cost:'依工項重算', undo});
+        break;
+      }
+      case 'locked': list.push({name:name(change), detail:change.to ? '已鎖定' : '已解除鎖定', cost:'—', undo}); break;
+      case 'hidden': list.push({name:name(change), detail:change.to ? '隱藏中（報價照算）' : '已取消隱藏', cost:'—', undo}); break;
+      case 'added': {
+        const legacy = edits.added.find(entry => entry.id === change.instanceId);
+        const item = p?.selection?.itemId ?? '';
+        list.push({name:name(change), detail:item.startsWith('lib:') ? '物件庫・示意' : '加的（示意）',
+          cost:legacy ? '＋' + range(addedCost(legacy)[1]) : '依工項重算', undo});
+        break;
+      }
+      case 'own': {
+        const size = p.custom.sizeMm;
+        list.push({name:'你自己的家具', detail:size.w / 10 + ' × ' + size.d / 10 + ' × ' + size.h / 10 + ' 公分・屋主自備',
+          cost:'不計入報價', undo});
+        break;
+      }
+      case 'surface': {
+        const option = FINISHES[base]?.options?.find(item => item.id === change.to?.split('/').at(-1));
+        const fromLibrary = !option && change.to && window.HB_CATALOG ? material(window.HB_CATALOG, change.to.split('/').at(-1)) : null;
+        list.push({name:FINISHES[key]?.label ?? SURFACE_NAMES[key] ?? FINISHES[base]?.label ?? key, detail:'換成' + finishName(key, change.to),
+          cost:option?.delta ? '＋' + range(option.delta) + '・示意' : fromLibrary ? '$'.repeat(fromLibrary.tier) + '・示意' : '依工項重算', undo});
+        break;
+      }
+      case 'surface-locked': list.push({name:SURFACE_NAMES[key] ?? key, detail:change.to ? '已鎖定' : '已解除鎖定', cost:'—', undo}); break;
+      case 'surface-hidden': list.push({name:SURFACE_NAMES[key] ?? key, detail:change.to ? '隱藏中（報價照算）' : '已取消隱藏', cost:'—', undo}); break;
+      case 'style': if (change.to?.name) list.push({name:'風格', detail:'套用' + change.to.name + (change.to.look ? '・' + change.to.look : ''), cost:'依材質重算・示意', undo}); break;
+    }
   }
   if (!space) for (const key of draft.changes) {
     const change = extraChanges[key];
