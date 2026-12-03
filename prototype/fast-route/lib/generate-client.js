@@ -11,7 +11,7 @@ export const GENERATIVE_CONVERTER = 'generative-home/1';
 const SCOPES = ['room', 'home', 'unknown'];
 
 export class GenerateError extends Error {
-  /** @param {'network'|'timeout'|'server'|'invalid'|'aborted'} kind */
+  /** @param {'network'|'timeout'|'server'|'input'|'invalid'|'aborted'} kind */
   constructor(kind, message) { super(message); this.kind = kind; }
 }
 
@@ -114,6 +114,14 @@ export async function generateSpace(body, {signal, timeoutMs = 90000, fetchImpl 
   }
   let data = null;
   try { data = await response.json(); } catch { /* handled below */ }
-  if (!response.ok || !data || data.error) throw new GenerateError('server', text(data?.error, 120) || '設計服務暫時無法完成。');
+  if (!response.ok || !data || data.error) {
+    if (data?.error === 'input' && [400, 413].includes(response.status)) {
+      throw new GenerateError('input', '請核對房間、尺寸或需求，再繼續。');
+    }
+    if (data?.error === 'layout' && response.status === 422) {
+      throw new GenerateError('invalid', text(data.message, 120) || '這組條件還沒排出可用的格局。');
+    }
+    throw new GenerateError('server', '設計服務暫時無法完成。');
+  }
   return body.step === 'understand' ? cleanBrief(data) : cleanGenerated(data, {planHome:body.conditions?.homeModel?.source?.kind === 'plan' ? body.conditions.homeModel : null});
 }

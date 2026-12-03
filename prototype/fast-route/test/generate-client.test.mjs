@@ -29,8 +29,10 @@ test('a generated home must pass the model check and match its rooms; it is mark
 test('failures keep their kind', async () => {
   const fail = kind => generateSpace({step:'understand', idea:'x'}, {fetchImpl:async () => { throw new Error(kind); }, timeoutMs:1000});
   await assert.rejects(fail('net'), error => error.kind === 'network');
-  await assert.rejects(generateSpace({step:'understand', idea:'x'}, {fetchImpl:async () => ({ok:false, json:async () => ({error:'quota'})})}),
-    error => error.kind === 'server' && error.message === 'quota');
+  await assert.rejects(generateSpace({step:'understand', idea:'x'}, {fetchImpl:async () => ({ok:false, status:503, json:async () => ({error:'quota'})})}),
+    error => error.kind === 'server' && error.message === '設計服務暫時無法完成。');
+  await assert.rejects(generateSpace({step:'generate'}, {fetchImpl:async () => ({ok:false, status:400, json:async () => ({error:'input'})})}),
+    error => error.kind === 'input' && error.message === '請核對房間、尺寸或需求，再繼續。');
   await assert.rejects(generateSpace({step:'understand', idea:'x'}, {timeoutMs:20,
     fetchImpl:(url, {signal}) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(new Error('abort'))))}),
     error => error.kind === 'timeout');
