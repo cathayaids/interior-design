@@ -53,5 +53,5 @@ export function adaptCatalogDocument(document) {
   }
   const catalogue = { ...Object.fromEntries(codes), ...data, ...listsByExport, PARTS: parts, PART: partMap, LOOKS: looks, LOOK_CAMS };
   Object.assign(catalogue, lookFunctions(catalogue));
-  return { catalogue, library, furniture: adaptEditFurniture(document), revision: document.revision };
+  return { document, catalogue, library, furniture: adaptEditFurniture(document), revision: document.revision };
 }
