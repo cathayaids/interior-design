@@ -45,3 +45,34 @@ test('unavailable WebGL or unsuccessful PNG encoding returns no capture material
   await assert.rejects(captureModelView(scope,{captureFrame(){throw Error('frame-unavailable');}}),/frame-unavailable/);
   await assert.rejects(captureModelView(scope,{captureFrame:()=>({...frame,image:Promise.reject(Error('empty-frame'))})}),/empty-frame/);
 });
+
+test('opt-in v2 joins all three products of a single shutter and freezes the original room generation', async()=>{
+  let count=0, finish;
+  const geometry=new Promise(resolve=>{finish=resolve;});
+  const active={...scope};
+  const pending=captureModelView(active,{captureFrame(options){
+    assert.deepEqual(options,{guides:true});count++;
+    return {...frame,image,geometry,inputs:'same pose'};
+  }},{guides:true});
+  Object.assign(active,{projectId:'second',projectGeneration:'second-gen',roomId:'other',modelVersion:99});
+  finish({depth:image,lines:image});
+  const {material,manifest}=await pending;
+  assert.equal(count,1);
+  assert.equal(manifest.schema,'model-view/v2');
+  for (const [field,value] of Object.entries(scope)) assert.equal(manifest[field],value);
+  const parts=await new Request('http://localhost/fixture',{method:'POST',body:material}).formData();
+  for (const [field,meta] of [['frame','image'],['depth','depth'],['lines','lines']]) {
+    const part=parts.get(field), desc=manifest[meta];
+    assert.equal(part.name,desc.file); assert.equal(part.size,desc.bytes);
+    assert.equal(createHash('sha256').update(Buffer.from(await part.arrayBuffer())).digest('hex'),desc.sha256);
+  }
+  assert.deepEqual(JSON.parse(await parts.get('manifest').text()),manifest);
+});
+test('v2 refuses a partial set and propagates readback or worker errors', async()=>{
+  for(const geometry of [{depth:image},undefined]) {
+    const scene={captureFrame:()=>({...frame,image,inputs:'fixture',geometry})};
+    await assert.rejects(captureModelView(scope,scene,{guides:true}),/incomplete-guide-set/);
+  }
+  await assert.rejects(captureModelView(scope,{captureFrame:()=>({...frame,image,inputs:'fixture',
+    geometry:Promise.reject(Error('worker-unavailable'))})},{guides:true}),/worker-unavailable/);
+});

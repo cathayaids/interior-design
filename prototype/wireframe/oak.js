@@ -8482,6 +8482,35 @@ function focusedResultPage() {
       files.append(el('img', {src:image, alt:manifest.roomName + '目前的模型視角'}),
         el('a', {href:image, download:manifest.image.file, class:'button secondary'}, '下載模型畫面'),
         el('a', {href:data, download:manifest.captureId + '.json', class:'button secondary'}, '下載拍攝資料'));
+      const originalScene = sceneApi;
+      const sceneAvailable = () => originalScene === sceneApi && stage.dataset.sceneState === 'ready';
+      const prepare = button('擷取同視角三份素材', async () => {
+        if (!current()) { note.textContent = '目前設計已變更，請重新取景。'; return; }
+        prepare.disabled = true;
+        note.textContent = '正在擷取模型畫面、深度與輪廓線稿…';
+        try {
+          if (!sceneAvailable()) throw Error('scene-unavailable');
+          const set = await captureModelView(scope, originalScene, {guides:true});
+          if (!panel.open || !panel.isConnected) return;
+          if (!sceneAvailable()) throw Error('scene-unavailable');
+          if (!current()) { note.textContent = '目前設計已變更，請重新取景。'; return; }
+          const names = {frame:'模型畫面',depth:'深度',lines:'輪廓線稿',manifest:'拍攝資料'};
+          const downloads = [], thumbnails = [];
+          for (const [field, file] of set.material) {
+            const url = URL.createObjectURL(file);
+            urls.push(url);
+            if (field !== 'manifest') thumbnails.push(el('figure', {},
+              el('img', {src:url, alt:names[field]}), el('figcaption', {}, names[field])));
+            downloads.push(el('a', {href:url, download:file.name, class:'button secondary'}, '下載'+names[field]));
+          }
+          files.replaceChildren(el('div', {class:'model-view-layers'}, ...thumbnails), ...downloads);
+          note.textContent = set.manifest.roomName+'・第 '+set.manifest.modelVersion+' 版・'+
+            LIGHT_TIMES.find(([key]) => key === set.manifest.lightTime)[1]+'・同一視角';
+        } catch {
+          if (panel.open) { prepare.disabled = false; note.textContent = '無法取得完整的三份素材，請確認 3D 可用後再試。'; }
+        }
+      }, null, 'button secondary');
+      files.append(prepare);
     } catch {
       if (panel.isConnected) note.textContent = '目前沒有可擷取的完整 3D 畫面，請等模型載入後再拍。';
     }

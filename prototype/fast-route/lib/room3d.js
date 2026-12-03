@@ -11,6 +11,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { readGuidePixels, encodeGuides } from './model-guide-pass.js';
 import { createRenderScheduler } from './render-scheduler.js';
 import { buildScene, loadAssets, loadCatalogModels, loadRoomShell, pieceItems } from './scene.js';
 import { pieceInfo, piecesFor, ADDABLE, RESIZE } from './edit-furniture-catalog.js';
@@ -1689,18 +1690,26 @@ function locateOnScreen(target) {
     fastDrag = null; controls.enabled = !walking; renderer.shadowMap.needsUpdate = true; scheduler.end(); scheduler.request();
   }
   const api = {
-    captureFrame() {
+    captureFrame({guides = false} = {}) {
       if (!captureInputs || disposed || gl.isContextLost() || fastDrag || !canvas.isConnected ||
           !gl.drawingBufferWidth || !gl.drawingBufferHeight) throw new Error('frame-unavailable');
       drawFrame();
       // toBlob snapshots the drawing buffer now, before the browser presents/clears it. Encoding may finish later.
-      const image = new Promise((resolve, reject) => canvas.toBlob(blob =>
-        blob?.size ? resolve(blob) : reject(new Error('empty-frame')), 'image/png'));
-      return {image, inputs:captureInputs, capturedAt:new Date().toISOString(), width:canvas.width, height:canvas.height,
+      const frame = {inputs:captureInputs, capturedAt:new Date().toISOString(), width:canvas.width, height:canvas.height,
         lightTime, lightsOn, mode:walking ? 'walk' : 'orbit', camera:{
           world:camera.matrixWorld.toArray(), projection:camera.projectionMatrix.toArray(),
           fov:camera.fov, aspect:camera.aspect, zoom:camera.zoom, near:camera.near, far:camera.far, filmOffset:camera.filmOffset,
         }};
+      const image = new Promise((resolve, reject) => canvas.toBlob(blob =>
+        blob?.size ? resolve(blob) : reject(new Error('empty-frame')), 'image/png'));
+      if (!guides) return {...frame, image};
+      // No yield between the RGB snapshot and the geometry pass. Subsequent encoding only sees copied pixels.
+      const geometry = new Promise(resolve => {
+        const pixels = readGuidePixels(renderer, room.scene, camera, frame.width, frame.height);
+        resolve(encodeGuides(pixels, {width:frame.width, height:frame.height, near:camera.near, far:camera.far,
+          projection:frame.camera.projection}));
+      });
+      return {...frame, image, geometry};
     },
     walk,
     steer(side, front, distance) {
