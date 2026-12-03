@@ -3,6 +3,8 @@ import { fitToShape } from './home-model.js';
 import { roomRegistry } from './room-registry.js';
 // Room and furniture dimensions (metres, origin at the floor centre; x = left→right, z = back→front).
 // Pure data: the 3D scene and the construction drawings are both drawn from it.
+import { placementsLayout, setPlacementCatalog } from './placements-layout.js';
+export { setPlacementCatalog };
 import { variantSize } from './edit-furniture-catalog.js';
 
 export const ROOM = { w: 5.0, d: 4.2, h: 2.8 };
@@ -485,7 +487,15 @@ function addOpenDining(size, result, count, place, state) {
   }
 }
 
+/** Draw frozen v2 placements; only the room shell uses the procedural layout. */
+export function layoutFromPlacements(size, catalog) {
+  const { edits, dragPositions, curatedItems, positions, removed, ...bare } = size;
+  const shell = roomLayout({ ...bare, edits: null });
+  return placementsLayout(size, shell, catalog);
+}
+
 export function roomLayout(size) {
+  if (size.edits?.v === 2) return layoutFromPlacements(size, size.catalog);
   const geometry = roomLayoutBase(size);
   const options = size.designFurniture;
   if (options?.storageWall === true && ['客廳','書房','儲藏室'].includes(size.space)) addStorageWall(size,geometry);
