@@ -4483,6 +4483,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const manualProject = projectOf(page);
     const beforeFallback = sent.length;
     await button('改用手填尺寸').click();
+    await at('#gather?');
+    await page.goBack();
+    await at('#styles?');
+    await page.goForward();
+    await at('#gather?');
+    assert.equal(sent.length, beforeFallback, '往返手填頁不重送生成');
     for (const [name, value] of [['書房長（公尺）', '4.2'], ['書房寬（公尺）', '3.6']]) {
       const field = main.getByRole('spinbutton', {name});
       await field.fill(value);

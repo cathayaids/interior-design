@@ -33,6 +33,10 @@ test('failures keep their kind', async () => {
     error => error.kind === 'server' && error.message === '設計服務暫時無法完成。');
   await assert.rejects(generateSpace({step:'generate'}, {fetchImpl:async () => ({ok:false, status:400, json:async () => ({error:'input'})})}),
     error => error.kind === 'input' && error.message === '請核對房間、尺寸或需求，再繼續。');
+  const rejected = status => generateSpace({step:'generate'}, {fetchImpl:async () => ({ok:false, status, json:async () => ({error:'input'})})});
+  await assert.rejects(rejected(413), error => error.kind === 'input' && /資料太多/.test(error.message));
+  await assert.rejects(rejected(429), error => error.kind === 'busy');
+  await assert.rejects(rejected(504), error => error.kind === 'timeout');
   await assert.rejects(generateSpace({step:'understand', idea:'x'}, {timeoutMs:20,
     fetchImpl:(url, {signal}) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(new Error('abort'))))}),
     error => error.kind === 'timeout');
