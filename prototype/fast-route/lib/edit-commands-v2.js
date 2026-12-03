@@ -1,3 +1,4 @@
+import { CATALOG_OPS, applyCatalogCommand, validateCatalogCommand } from './catalog-commands.js';
 // AD-087: v2 branch of the existing apply/validate/describe contract.
 // Dependency injection keeps the legacy geometry, catalogue UI and verdict strings in one place.
 import { normAngle, roomLayout } from './layout.js';
@@ -135,6 +136,7 @@ function applyVariantRule(state,cmd,room,h,ctx) {
 }
 
 export function applyV2Command(state,cmd,room,h) {
+  if (CATALOG_OPS.includes(cmd?.op)) return applyCatalogCommand(state,cmd,room,h).state;
   const {catalog,geometry,p,key,found,piece}=context(state,cmd,room,h);
   if (!catalog) throw new RangeError('Catalogue unavailable');
   state={...state,catalogRevision:catalog.revision};
@@ -211,6 +213,7 @@ export function applyV2Command(state,cmd,room,h) {
 }
 
 export function validateV2Command(room,cmd,pre,h) {
+  if (CATALOG_OPS.includes(cmd?.op)) return validateCatalogCommand(room,cmd,h);
   try {
     if (!cmd || !h.OPS.includes(cmd.op)) return no('看不懂這個修改。');
     const {catalog,geometry:before,p,key,found,piece,info,label,space}=context(room.edits,cmd,room,h);
@@ -300,6 +303,7 @@ export function validateV2Command(room,cmd,pre,h) {
 }
 
 export function describeV2Command(cmd,room,h) {
+  if (CATALOG_OPS.includes(cmd?.op)) return cmd.op==='setFurnitureFinish' ? '更換家具材質' : cmd.op==='addCatalogFurniture' ? '加入型錄家具' : '更換型錄家具';
   const ctx=context(room.edits,cmd,room,h);
   const legacy=placementEdits(room.edits,ctx.geometry.instanceKeys,ctx.catalog);
   let material=cmd.material;
