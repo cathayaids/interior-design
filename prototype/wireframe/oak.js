@@ -5783,7 +5783,7 @@ function progressList(lines, done, busy) {
       el('span', {'aria-hidden':'true'}), label)));
 }
 const chipGroup = (label, options, isOn, toggle) => el('div', {class:'flow-choice', role:'group', 'aria-label':label},
-  options.map(option => el('button', {type:'button', 'aria-pressed':String(isOn(option)), onclick:() => toggle(option)}, option)));
+  options.map(option => el('button', {type:'button', 'aria-pressed':String(isOn(option)), 'data-focus-key':label + ':' + option, onclick:() => toggle(option)}, option)));
 
 /** The rooms that will be designed, with the second room's use applied (its name and kind). */
 /** The brief already has a room for this use (a 書房 read from the sentence): the answer confirms it, nothing is renamed. */
@@ -5912,7 +5912,96 @@ function briefDiagramView(rooms, answers = {}) {
   const drawing = briefDiagram(rooms, {household:answers.household, areaPing:answers.areaPing ? Number(answers.areaPing) : undefined, preferences:answers.musts ?? []});
   return drawing && el('figure', {class:'flow-brief-diagram'}, svg(drawing), el('figcaption', {}, '示意：格局在下一步才會畫出來'));
 }
-// B2 幾個問題: the sentence is read in the background while the questions are answered; every one can be skipped.
+/* B2 先看初稿（2026-12-03 前段少按鈕）: the sentence is read in the background. By default the page shows what was
+   understood and the look recommended for it, with one main action, 先看初稿: the home's 送出 and this press are the two
+   main actions before B4. 「再補幾個細節」 opens the earlier questions and the 1–3 look mix on the same page; whatever is
+   filled in goes into the same draft request. A press made while the sentence is still being read is kept
+   (state.draftIntent) and goes on to B4 as soon as the reading is in; a failed reading keeps the sentence and the press,
+   and 重試 continues from there. */
+const heardTaste = new WeakMap();   // state → the taste sentence being typed, kept across redraws
+
+/** The six looks ordered for this home by the design service's helper (design-proposal.js) when it is there. */
+function recommendedLooks(state) {
+  return typeof designProposalLib.recommendGenerativeStyles === 'function'
+    ? designProposalLib.recommendGenerativeStyles({idea:state.idea, household:state.answers?.household, secondRoom:state.answers?.secondRoom,
+      preferences:state.answers?.musts ?? [], needs:state.brief?.needs ?? []}) : DESIGN_STYLES.map((_, index) => index);
+}
+/** Until the owner picks, the looks follow the recommendation (recomputed as answers change) and are what is sent. */
+const looksPicked = state => Boolean(state.designStyles?.length) && state.designStylesFrom !== 'recommended';
+function followRecommendation(state) {
+  if (looksPicked(state)) return;
+  const index = recommendedLooks(state)[0];
+  if (state.designStylesFrom === 'recommended' && state.designStyles?.length === 1 && state.designStyles[0].index === index) return;
+  setDesignStyles(state, [{index, weight:100}]);
+  state.designStylesFrom = 'recommended';
+}
+function pickLooks(state, styles) {
+  setDesignStyles(state, styles);
+  state.designStylesFrom = 'picked';
+}
+
+/** B3's look cards and their mix, shared by B2's details and the B3 page. */
+function lookPicker(state, onChange) {
+  const chosen = designStylesOf(state);
+  const update = styles => { pickLooks(state, styles); saveProjects(); onChange(); };
+  const toggle = index => {
+    const on = chosen.find(item => item.index === index);
+    if (on) { if (chosen.length > 1) update(chosen.filter(item => item !== on)); }
+    else if (chosen.length < 3) {
+      // A new look starts as an even share; the sliders then set the mix.
+      const next = [...chosen, {index, weight:0}];
+      update(next.map(item => ({...item, weight:100 / next.length})));
+    }
+  };
+  const order = recommendedLooks(state);
+  return [
+    el('div', {class:'flow-look-row', role:'group', 'aria-label':'推薦風格'}, order.map((index, rank) => {
+      const [name, picture] = DESIGN_STYLES[index];
+      return el('button', {type:'button', class:'flow-look', 'data-look':String(index), 'data-focus-key':'look:' + index,
+        'aria-pressed':String(chosen.some(item => item.index === index)), onclick:() => toggle(index)},
+        el('img', {src:picture(), alt:''}), el('span', {}, name, rank < 2 && el('small', {class:'flow-recommended'}, '推薦')));
+    })),
+    chosen.length > 1 && el('div', {class:'flow-mix', role:'group', 'aria-label':'風格比例'}, chosen.map(item => el('label', {},
+      el('span', {}, DESIGN_STYLES[item.index][0]),
+      el('input', {type:'range', min:'10', max:'90', step:'10', value:String(item.weight), 'aria-label':DESIGN_STYLES[item.index][0] + '比例',
+        'data-focus-key':'mix:' + item.index,
+        onchange:event => update(chosen.map(other => other === item ? {...other, weight:Number(event.target.value)}
+          : {...other, weight:Math.max(10, (100 - Number(event.target.value)) / (chosen.length - 1))}))}),
+      el('output', {}, item.weight + '%')))),
+  ];
+}
+/** The sentence of taste and its chips (B2 details, B3). */
+function tasteField(state, onChange) {
+  const taste = el('input', {type:'text', maxlength:'60', placeholder:'例如：再暖一點，不要太灰', 'aria-label':'想要的感覺',
+    'data-focus-key':'taste', value:heardTaste.get(state) ?? '', oninput:event => heardTaste.set(state, event.target.value)});
+  const addTaste = () => {
+    const text = taste.value.trim();
+    if (!text) { taste.focus(); return; }
+    state.stylePreferences = [...(state.stylePreferences ?? []), text].slice(-6);
+    heardTaste.delete(state);
+    saveProjects();
+    onChange();
+  };
+  taste.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addTaste(); } });
+  return [
+    el('div', {class:'flow-taste'}, taste, el('button', {type:'button', class:'pill-btn', 'data-focus-key':'taste-add', onclick:addTaste}, '加上')),
+    (state.stylePreferences ?? []).length > 0 && el('ul', {class:'flow-chips', 'aria-label':'想要的感覺'}, state.stylePreferences.map((text, index) => el('li', {},
+      el('span', {}, text), el('button', {type:'button', 'aria-label':'拿掉：' + text, onclick:() => { state.stylePreferences.splice(index, 1); saveProjects(); onChange(); }}, '×')))),
+  ];
+}
+
+/** Into B4 with what is on the page. A second press, or a draft already being drawn, sends nothing new. */
+function startFirstDraft(state) {
+  const job = designJobs.get(state);
+  if (job?.step === 'generate' && job.status === 'pending') return;
+  followRecommendation(state);
+  state.draftIntent = false;
+  state.composePhase = 'draft';
+  state.composeRequested = true;
+  designJobs.delete(state);
+  go('composing');
+}
+
 function heardPage() {
   const state = draft;
   state.answers ??= {musts:[]};
@@ -5920,17 +6009,21 @@ function heardPage() {
   const ask = () => runDesignStep(state, 'understand', {step:'understand', idea:state.idea}, brief => { state.brief = brief; state.briefFor = state.idea; });
   if ((!state.brief || state.briefFor !== state.idea) && !job) ask();
   const pending = designJobs.get(state);
-  const answer = change => { change(state.answers); saveProjects(); render(false); };
   const brief = state.briefFor === state.idea ? state.brief : null;
+  // 先看初稿 was pressed while the sentence was read: the same press goes on to B4 now.
+  if (brief && state.draftIntent && !pending) { startFirstDraft(state); return el('div'); }
+  if (brief) followRecommendation(state);
+  const redraw = () => render(false);
+  const answer = change => { change(state.answers); saveProjects(); redraw(); };
   const rooms = brief ? plannedRooms(state) : [];
   const heard = el('aside', {class:'focus-flow-visual flow-heard-panel', 'aria-labelledby':'flow-heard-title'},
     el('h2', {id:'flow-heard-title'}, '我聽懂的'),
     flowBubble(state.idea),
     pending?.status === 'error'
-      ? [designFailure(pending, () => { designJobs.delete(state); render(false); }),
+      ? [designFailure(pending, () => { designJobs.delete(state); redraw(); }),
         el('label', {class:'flow-edit-idea'}, '也可以先改一下這句話', el('textarea', {rows:'3', maxlength:'800', 'aria-label':'想設計什麼空間？',
           oninput:event => { state.idea = event.target.value; }}, state.idea))]
-      : !brief ? [progressList(['聽懂你要的空間', '整理房間與生活需求'], 0, true), el('small', {class:'muted'}, '可以先回答右邊的問題。')]
+      : !brief ? [progressList(['聽懂你要的空間', '整理房間與生活需求'], 0, true), el('small', {class:'muted'}, '可以先按「先看初稿」，讀懂就開始畫。')]
       : [el('p', {class:'flow-summary'}, brief.scope === 'home' ? '整戶・' + rooms.length + ' 個空間' : brief.scope === 'room' ? '單一空間' : '範圍還不確定'),
         // Slot for the brief diagram (Owner: briefDiagram(rooms, {household, areaPing, preferences}) → SVG string).
         briefDiagramView(rooms, state.answers),
@@ -5944,81 +6037,91 @@ function heardPage() {
           state.answers.area && (state.answers.areaPing ? '約 ' + pingText(state.answers.area) : '坪數不知道'),
           ...(state.answers.musts ?? []), ...brief.needs].filter(Boolean).map(text => el('li', {}, text))),
         brief.questions.length > 0 && el('div', {class:'flow-questions'}, el('strong', {}, '還想確認'), el('ul', {}, brief.questions.map(question => el('li', {}, question))))]);
-  return focusedFlow('flow-heard', 0, heard, [
-    el('h1', {tabindex:'-1'}, '幾個問題，讓格局更準'),
-    el('p', {class:'space-hint'}, '每一題都可以跳過。'),
-    el('h2', {class:'flow-q'}, '住幾人？'), chipGroup('住幾人', HOUSEHOLD, option => state.answers.household === option,
+  const looks = designStylesOf(state);
+  const lead = mainStyle(state);
+  const picked = looksPicked(state);
+  const lookName = looks.map(item => DESIGN_STYLES[item.index][0] + (looks.length > 1 ? ' ' + item.weight + '%' : '')).join('＋');
+  const summary = el('section', {class:'flow-understood', 'aria-labelledby':'flow-understood-title'},
+    el('h2', {id:'flow-understood-title', class:'sr-only'}, '已理解的概要'),
+    el('dl', {class:'flow-conditions'}, [
+      ['你說的', state.idea || '—'],
+      ['要設計', brief ? (brief.scope === 'home' ? '整戶・' : '') + rooms.map(room => room.name).join('、') : pending?.status === 'error' ? '還沒讀懂這句話' : '正在讀你說的…'],
+      brief && brief.needs.length > 0 && ['聽到的需求', brief.needs.join('、')],
+    ].filter(Boolean).flatMap(([term, value]) => [el('dt', {}, term), el('dd', {}, value)])),
+    el('div', {class:'flow-recommend'},
+      el('img', {src:DESIGN_STYLES[lead][1](), alt:''}),
+      el('p', {}, el('small', {}, picked ? '你選的風格' : '推薦風格'), el('strong', {}, lookName),
+        el('small', {}, picked ? '可以在細節裡再調。' : brief ? '照你說的挑的，可以在細節裡換或混合。' : '讀懂你說的之後會再對一次。'))));
+  const open = Boolean(state.heardDetails);
+  const details = open && el('section', {id:'flow-details', class:'flow-details', 'aria-labelledby':'flow-details-title'},
+    el('h2', {id:'flow-details-title', class:'sr-only'}, '補充細節'),
+    el('p', {class:'space-hint'}, '每一題都可以跳過，填了就一起送去畫。'),
+    el('h3', {class:'flow-q'}, '住幾人？'), chipGroup('住幾人', HOUSEHOLD, option => state.answers.household === option,
       option => answer(answers => { answers.household = answers.household === option ? undefined : option; })),
-    el('h2', {class:'flow-q'}, '第二間房做什麼？'), chipGroup('第二間房', SECOND_ROOM, option => state.answers.secondRoom === option,
+    el('h3', {class:'flow-q'}, '第二間房做什麼？'), chipGroup('第二間房', SECOND_ROOM, option => state.answers.secondRoom === option,
       option => answer(answers => { answers.secondRoom = answers.secondRoom === option ? undefined : option; })),
     brief && state.answers.secondRoom && state.answers.secondRoom !== '先不決定' && plannedUse(brief.rooms, state.answers.secondRoom)
       && el('small', {class:'flow-q-note', role:'status'}, '已規劃' + state.answers.secondRoom + '，保留原本房數'),
-    el('h2', {class:'flow-q'}, '一定要有（可複選）'), chipGroup('一定要有', MUSTS, option => (state.answers.musts ?? []).includes(option),
+    el('h3', {class:'flow-q'}, '一定要有（可複選）'), chipGroup('一定要有', MUSTS, option => (state.answers.musts ?? []).includes(option),
       option => answer(answers => { answers.musts = (answers.musts ?? []).includes(option) ? answers.musts.filter(item => item !== option) : [...(answers.musts ?? []), option]; })),
-    el('h2', {class:'flow-q'}, '大約幾坪？'), chipGroup('大約幾坪', AREAS.map(([label]) => label), option => state.answers.area === option,
+    el('h3', {class:'flow-q'}, '大約幾坪？'), chipGroup('大約幾坪', AREAS.map(([label]) => label), option => state.answers.area === option,
       option => answer(answers => {
         answers.area = answers.area === option ? undefined : option;
         answers.areaPing = answers.area ? AREAS.find(([label]) => label === answers.area)[1] : undefined;
       })),
-  ], el('div', {class:'space-actions'},
-    link('略過，直接挑風格', 'styles', 'text-link'),
-    button(brief ? '下一步：挑風格' : '還在整理你說的…', () => { if (brief) go('styles'); }, null, 'button primary')));
+    el('h3', {class:'flow-q'}, '風格（挑 1–3 個，可以混合）'),
+    ...lookPicker(state, redraw),
+    ...tasteField(state, redraw),
+    el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state)));
+  const waiting = !brief && state.draftIntent;
+  const toggleDetails = () => {
+    state.heardDetails = !open;
+    // Opening the details to add something means the owner is not done yet: a waiting press is let go.
+    if (state.heardDetails) state.draftIntent = false;
+    saveProjects();
+    redraw();
+    if (state.heardDetails) screen.querySelector('#flow-details .flow-q')?.scrollIntoView({block:'nearest'});
+  };
+  const primary = () => {
+    if (brief) { startFirstDraft(state); return; }
+    if (state.draftIntent) return;
+    state.draftIntent = true;
+    saveProjects();
+    redraw();
+  };
+  return focusedFlow('flow-heard', 0, heard, [
+    el('h1', {tabindex:'-1'}, '先畫一版給你看'),
+    el('p', {class:'space-hint'}, '照你說的和推薦的風格先畫初稿；想講得更細，再補幾個細節。'),
+    summary,
+    details,
+  ], el('div', {class:'space-actions flow-heard-actions'},
+    el('button', {type:'button', class:'text-link flow-details-toggle', 'aria-expanded':String(open), 'aria-controls':'flow-details',
+      'data-focus-key':'details-toggle', onclick:toggleDetails}, open ? '收起細節' : '再補幾個細節'),
+    el('button', {type:'button', class:'button primary', 'data-focus-key':'first-draft', ...(waiting ? {'aria-disabled':'true', 'aria-describedby':'flow-intent-note'} : {}),
+      onclick:primary}, '先看初稿'),
+    waiting && el('small', {id:'flow-intent-note', class:'flow-intent-note', role:'status'},
+      pending?.status === 'error' ? '重試成功後就開始畫，不用再按。' : '讀懂你說的就開始畫，不用再按。')));
 }
 
-// B3 挑風格（可合併）: one to three looks, how much of each, a sentence of taste, and the whole list of what goes in.
+// B3 挑風格（可合併）: kept for drafts saved on it and for B4's 「回去改風格」. The same picker as B2's details.
 function stylesPage() {
   const state = draft;
   if (!state.brief) { location.replace(href('heard')); return el('div'); }
-  const chosen = designStylesOf(state);
-  const update = styles => { setDesignStyles(state, styles); saveProjects(); render(false); };
-  const toggle = index => {
-    const on = chosen.find(item => item.index === index);
-    if (on) { if (chosen.length > 1) update(chosen.filter(item => item !== on)); }
-    else if (chosen.length < 3) {
-      // A new look starts as an even share; the sliders then set the mix.
-      const next = [...chosen, {index, weight:0}];
-      update(next.map(item => ({...item, weight:100 / next.length})));
-    }
-    // The page is rebuilt: the keyboard stays on the card that was pressed.
-    screen.querySelector('.flow-look[data-look="' + index + '"]')?.focus({preventScroll:true});
-  };
-  const taste = el('input', {type:'text', maxlength:'60', placeholder:'例如：再暖一點，不要太灰', 'aria-label':'想要的感覺'});
-  const addTaste = () => {
-    const text = taste.value.trim();
-    if (!text) return;
-    state.stylePreferences = [...(state.stylePreferences ?? []), text].slice(-6);
-    saveProjects();
-    render(false);
-  };
+  followRecommendation(state);
+  const redraw = () => render(false);
   const main = mainStyle(state);
-  // Ordered for this home by the design service's helper when it is there (design-proposal.js); the first two say 推薦.
-  const order = typeof designProposalLib.recommendGenerativeStyles === 'function'
-    ? designProposalLib.recommendGenerativeStyles({idea:state.idea, household:state.answers?.household, secondRoom:state.answers?.secondRoom,
-      preferences:state.answers?.musts ?? [], needs:state.brief?.needs ?? []}) : DESIGN_STYLES.map((_, index) => index);
   return focusedFlow('flow-styles', 0,
     el('div', {class:'focus-flow-visual flow-visual'}, el('img', {src:DESIGN_STYLES[main][1](), alt:DESIGN_STYLES[main][0] + '（示意）'}),
       el('span', {class:'flow-visual-pill'}, '主風格：' + DESIGN_STYLES[main][0])),
     [
       el('h1', {tabindex:'-1'}, '挑 1–3 個風格'),
       el('p', {class:'space-hint'}, '選了兩三個，可以調各佔多少。'),
-      el('div', {class:'flow-look-row', role:'group', 'aria-label':'推薦風格'}, order.map((index, rank) => {
-        const [name, picture] = DESIGN_STYLES[index];
-        return el('button', {type:'button', class:'flow-look', 'data-look':String(index), 'aria-pressed':String(chosen.some(item => item.index === index)), onclick:() => toggle(index)},
-          el('img', {src:picture(), alt:''}), el('span', {}, name, rank < 2 && el('small', {class:'flow-recommended'}, '推薦')));
-      })),
-      chosen.length > 1 && el('div', {class:'flow-mix', role:'group', 'aria-label':'風格比例'}, chosen.map(item => el('label', {},
-        el('span', {}, DESIGN_STYLES[item.index][0]),
-        el('input', {type:'range', min:'10', max:'90', step:'10', value:String(item.weight), 'aria-label':DESIGN_STYLES[item.index][0] + '比例',
-          onchange:event => update(chosen.map(other => other === item ? {...other, weight:Number(event.target.value)}
-            : {...other, weight:Math.max(10, (100 - Number(event.target.value)) / (chosen.length - 1))}))}),
-        el('output', {}, item.weight + '%')))),
-      el('div', {class:'flow-taste'}, taste, button('加上', addTaste, null, 'pill-btn')),
-      (state.stylePreferences ?? []).length > 0 && el('ul', {class:'flow-chips', 'aria-label':'想要的感覺'}, state.stylePreferences.map((text, index) => el('li', {},
-        el('span', {}, text), el('button', {type:'button', 'aria-label':'拿掉：' + text, onclick:() => { state.stylePreferences.splice(index, 1); saveProjects(); render(false); }}, '×')))),
+      ...lookPicker(state, redraw),
+      ...tasteField(state, redraw),
       el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state)),
     ],
     el('div', {class:'space-actions'}, link('‹ 改問題', 'heard', 'text-link'),
-      button('照這些畫一版', () => { state.composePhase = 'draft'; state.composeRequested = true; designJobs.delete(state); go('composing'); }, null, 'button primary')));
+      button('照這些畫一版', () => startFirstDraft(state), null, 'button primary')));
 }
 
 // B4 畫圖中: one request; each line says what really happened. phase 'draft' (from B3, B5) or 'confirmed' (from C).
@@ -6056,7 +6159,9 @@ function composingPage() {
     state.composeRequested = false;
     if (phase === 'draft') {
       state.firstDraft = {at:Date.now(), rooms:result.rooms, homeModel:result.homeModel, notes:result.notes, styles};
-      go('first-draft');
+      // B4 gives way to B5 in the history, so 返回 from the draft goes to B2 with everything on it.
+      if (location.hash.startsWith('#composing') && state === draft) location.replace(href('first-draft'));
+      else go('first-draft');
       return;
     }
     // A plan with its own scale stays the layout; otherwise the generated home is the project's model.
@@ -10348,7 +10453,28 @@ function rememberLastHome(id) {
   if (!projects.get(id)?.isNew) return;
   for (const storage of [sessionStorage, localStorage]) try { storage.setItem(LAST_HOME_KEY, id); } catch { /* remembered for this visit only */ }
 }
+/** A redraw of the same page (an answer coming back, a chip pressed) keeps the keyboard on the control that has a
+ *  data-focus-key, an input's caret, and where the panel was scrolled. */
+function redrawPlace() {
+  const active = document.activeElement;
+  const key = active && screen.contains(active) ? active.closest('[data-focus-key]')?.dataset.focusKey : undefined;
+  const caret = key && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
+  const panel = screen.querySelector('.focus-flow-content');
+  return {key, caret, panelScroll:panel?.scrollTop ?? 0, pageScroll:window.scrollY};
+}
+function restorePlace(place) {
+  const panel = screen.querySelector('.focus-flow-content');
+  if (panel && place.panelScroll) panel.scrollTop = place.panelScroll;
+  if (Math.abs(window.scrollY - place.pageScroll) > 1) window.scrollTo(window.scrollX, place.pageScroll);
+  if (!place.key) return;
+  const target = screen.querySelector('[data-focus-key="' + CSS.escape(place.key) + '"]');
+  if (!target) return;
+  target.focus({preventScroll:true});
+  if (place.caret && typeof target.setSelectionRange === 'function') try { target.setSelectionRange(...place.caret); } catch { /* not a text field */ }
+}
+
 function render(focus = true) {
+  const place = !focus && lastHash === location.hash ? redrawPlace() : null;
   refreshResultSaveControl = undefined;
   photoRenderEntry = null;
   photoRenderOpen?.dispose();
@@ -10487,6 +10613,7 @@ function render(focus = true) {
     screen.replaceChildren(layout);
   }
   if (stageScroll) { const stage = screen.querySelector('.focus-room-edit .edit-stage'); if (stage) stage.scrollTop = stageScroll; }
+  if (place && lastHash === location.hash) restorePlace(place);
   const opened = page === 'edit' && justOpened?.project === projectId ? openedLayer() : null;
   if (opened) { screen.append(opened); opened.showModal(); }
   else if (page !== 'checkout' || justOpened?.project !== projectId) justOpened = null;

@@ -4469,14 +4469,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await begin('我想設計一個三房兩廳，要有安靜的書房，常做飯，希望廚房和餐廳相鄰');
     const heardRooms = () => main.locator('[aria-label="要設計的空間"] li > span').allTextContents();
     await main.locator('[aria-label="要設計的空間"]').waitFor();
+    // 前段少按鈕: the questions are behind 「再補幾個細節」.
+    assert.equal(await main.locator('#flow-details').count(), 0, '細節預設收起');
+    await button('再補幾個細節').click();
     const readRooms = await heardRooms();
     assert.deepEqual([readRooms.filter(name => /臥/.test(name)).length, readRooms.filter(name => name === '書房').length], [3, 1], readRooms.join('、'));
     await main.getByRole('group', {name:'第二間房'}).getByRole('button', {name:'書房'}).click();
     await main.getByText('已規劃書房，保留原本房數').waitFor();
     assert.deepEqual(await heardRooms(), readRooms, '房數與房名不變');
-    await button('下一步：挑風格').click();
-    await at('#styles?');
-    assert.match(await main.locator('.flow-conditions').innerText(), /主臥、次臥 1、次臥 2、客廳、餐廳、廚房、書房/);
+    assert.match(await main.locator('#flow-details .flow-sent .flow-conditions').innerText(), /主臥、次臥 1、次臥 2、客廳、餐廳、廚房、書房/);
     // An API failure keeps the sentence and offers 重試; nothing becomes a living room.
     failNext = 1;
     await begin('我想設計一個三房兩廳');
@@ -4486,19 +4487,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('[aria-label="要設計的空間"]').waitFor();
     assert.deepEqual(await main.locator('[aria-label="要設計的空間"] li > span').allTextContents(), ['主臥', '次臥 1', '次臥 2', '客廳', '餐廳', '廚房']);
     // B2: the answers shape the rooms (the second bedroom becomes the study) and every condition.
+    await button('再補幾個細節').click();
     await main.getByRole('group', {name:'住幾人'}).getByRole('button', {name:'2 大 1 小'}).click();
     await main.getByRole('group', {name:'第二間房'}).getByRole('button', {name:'書房'}).click();
     for (const must of ['在家工作', '開放式廚房']) await main.getByRole('group', {name:'一定要有'}).getByRole('button', {name:must}).click();
     await main.getByRole('group', {name:'大約幾坪'}).getByRole('button', {name:'25', exact:true}).click();
     assert.equal(await main.getByRole('group', {name:'第二間房'}).getByRole('button').count(), 4);
     assert.ok((await main.locator('[aria-label="要設計的空間"] li > span').allTextContents()).includes('書房'));
-    await button('下一步：挑風格').click();
-    await at('#styles?');
-    // B3: two looks mixed, a sentence of taste, the full list of what goes in.
-    await main.getByRole('button', {name:/暖光木質/}).click();
+    // B3 in B2's details: the recommended look (暖光木質 for 2 大 1 小) mixed with a second one, a sentence of taste,
+    // the full list of what goes in.
+    assert.match(await main.locator('.flow-recommend').innerText(), /推薦風格\s*暖光木質/);
+    await main.getByRole('button', {name:/^靜謐橡木/}).click();
+    assert.match(await main.locator('.flow-recommend').innerText(), /你選的風格\s*暖光木質 50%＋靜謐橡木 50%/);
     await main.getByLabel('想要的感覺').first().fill('再暖一點，不要太灰');
     await button('加上').click();
-    assert.match(await main.locator('.flow-conditions').innerText(), /靜謐橡木 50%、暖光木質 50%[^]*再暖一點，不要太灰/);
+    assert.match(await main.locator('#flow-details .flow-sent .flow-conditions').innerText(), /暖光木質 50%、靜謐橡木 50%[^]*再暖一點，不要太灰/);
     // Pressing a card with the keyboard keeps the focus on it.
     await main.locator('.flow-look[data-look="1"]').focus();
     await page.keyboard.press('Enter');
@@ -4509,8 +4512,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // 767 px is one column; from 768 px the picture and the panel sit side by side.
     if (!mobile) {
       const sideBySide = () => page.evaluate(() => {
-        const visual = document.querySelector('.flow-styles>.focus-flow-visual').getBoundingClientRect();
-        const panel = document.querySelector('.flow-styles>.focus-flow-panel').getBoundingClientRect();
+        const visual = document.querySelector('.flow-heard>.focus-flow-visual').getBoundingClientRect();
+        const panel = document.querySelector('.flow-heard>.focus-flow-panel').getBoundingClientRect();
         return visual.right <= panel.left && document.documentElement.scrollWidth <= innerWidth;
       });
       await page.setViewportSize({width:767, height:900});
@@ -4522,7 +4525,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // B3 lists six looks, the first two marked 推薦.
     assert.equal(await main.locator('.flow-look').count(), 6);
     assert.equal(await main.locator('.flow-look .flow-recommended').count(), 2);
-    await button('照這些畫一版').click();
+    await button('先看初稿').click();
     // B4 lists everything that is sent.
     await main.getByText('送去設計的條件').waitFor({timeout:5000}).catch(() => {});
     await at('#first-draft?');
@@ -4564,7 +4567,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('改這一版').click();
     await at('#first-draft?');
     const draftAsk = sent.filter(body => body.phase === 'draft').at(-1);
-    assert.deepEqual(draftAsk.styles, [{index:0, weight:50}, {index:3, weight:50}]);
+    assert.deepEqual(draftAsk.styles, [{index:3, weight:50}, {index:0, weight:50}]);
     assert.equal(draftAsk.conditions.areaPing, 25);
     assert.equal(draftAsk.conditions.household, '2 大 1 小');
     assert.ok(draftAsk.conditions.preferences.includes('書房要大一點'));
@@ -4780,10 +4783,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const heardSizes = await main.locator('[aria-label="要設計的空間"] li').evaluateAll(list => list.map(li => li.querySelector('span').textContent + '：' + li.querySelector('small').textContent));
     assert.deepEqual(heardSizes.slice(0, 4), ['主臥：尺寸待補', '次臥：尺寸待補', '客廳：尺寸待補', '廚房：尺寸待補']);
     assert.match(heardSizes[4], /^書房：.*4 × 3 公尺/);
-    await link('略過，直接挑風格').click();
-    await at('#styles?');
     await page.evaluate(() => { window.noWebGL = true; });
-    await button('照這些畫一版').click();
+    await button('先看初稿').click();
     await at('#first-draft?');
     if (await main.getByRole('group', {name:'初稿檢視'}).getByRole('button', {name:'3D', pressed:true}).count() === 0) {
       await main.getByRole('group', {name:'初稿檢視'}).getByRole('button', {name:'3D'}).click();
@@ -4821,9 +4822,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const gatherFromWords = async idea => {
       await begin(idea);
       await main.locator('[aria-label="要設計的空間"]').waitFor();
-      await link('略過，直接挑風格').click();
-      await at('#styles?');
-      await button('照這些畫一版').click();
+      await button('先看初稿').click();
       await at('#first-draft?');
       await button('用我家的尺寸畫').click();
       await at('#gather?');
@@ -5154,9 +5153,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const shots = ['hq-dining.jpg', 'hq-dining-1.jpg', 'hq-dining-2.jpg', 'hq-dining-3.jpg', 'hq-kitchen.jpg', 'hq-kitchen-1.jpg', 'hq-kitchen-2.jpg'].map(albumFile);
     await begin('兩房一廳');
     await main.locator('[aria-label="要設計的空間"]').waitFor();
-    await link('略過，直接挑風格').click();
-    await at('#styles?');
-    await button('照這些畫一版').click();
+    await button('先看初稿').click();
     await at('#first-draft?');
     await button('用我家的尺寸畫').click();
     await at('#gather?');
@@ -5338,6 +5335,148 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(albumPlanDesign.sizeHints,undefined);
     } finally {
       // Back to the classic flow for the steps after this one, whatever happened here.
+      await page.unrouteAll({behavior:'ignoreErrors'});
+      await page.goto(base + '?flow=classic#entry');
+    }
+  });
+
+  await step('前段少按鈕：一句話送出 → 概要與推薦風格只有「先看初稿」→ B4；慢速時先按會接著畫、失敗重試保留、連點只送一次、返回與重整保留、舊草稿回原步驟', async () => {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    const {fakeUnderstand, fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    const sent = [];
+    const control = {understandDelay:0, failUnderstand:0, generateDelay:0};
+    await page.route('**/api/generate-space', async route => {
+      const body = route.request().postDataJSON();
+      sent.push(body);
+      const wait = body.step === 'understand' ? control.understandDelay : control.generateDelay;
+      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+      if (body.step === 'understand' && control.failUnderstand > 0) { control.failUnderstand--; return route.fulfill({json:{error:'設計服務忙碌中'}}).catch(() => {}); }
+      return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)}).catch(() => {});
+    });
+    await page.route('**/fast-route/lib/home3d.js', route => route.fulfill({contentType:'text/javascript', body:`
+      export function mountHome3D(container) {
+        container.append(Object.assign(document.createElement('p'), {textContent:'整戶 3D（測試替身）'}));
+        return {setSelectedRoom() {}, dispose() {}};
+      }`}));
+    const at = prefix => page.waitForFunction(p => location.hash.startsWith(p), prefix, {timeout:15000});
+    const count = step => sent.filter(body => body.step === step).length;
+    const visiblePrimaries = () => main.locator('.button.primary:visible').allTextContents();
+    const begin = async idea => {
+      await page.goto(base + '?flow=generative#entry');
+      await page.locator('#entry-title').waitFor();
+      await prompt().fill(idea);
+      await send();                                   // main action 1
+      await at('#heard?');
+    };
+    try {
+      // Default: what was understood and the recommended look, one main button; the questions stay closed.
+      sent.length = 0;
+      control.generateDelay = 600;
+      await begin('我想設計兩房一廳的房子，要有在家工作的位置');
+      await main.locator('[aria-label="要設計的空間"]').waitFor();
+      assert.deepEqual(await visiblePrimaries(), ['先看初稿']);
+      assert.equal(await main.locator('#flow-details').count(), 0);
+      assert.equal(await button('再補幾個細節').getAttribute('aria-expanded'), 'false');
+      assert.match(await main.locator('.flow-understood').innerText(), /要設計\s*整戶・主臥、次臥、客廳、廚房/);
+      assert.match(await main.locator('.flow-recommend').innerText(), /推薦風格\s*書牆收納/);
+      if (mobile) {
+        const box = await button('先看初稿').boundingBox();
+        assert.ok(box && box.y + box.height <= viewport.height, '「先看初稿」在手機第一屏');
+      }
+      // Keyboard: Tab reaches 再補幾個細節 and then 先看初稿 in the footer.
+      await button('再補幾個細節').focus();
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement?.textContent), '先看初稿');
+      await page.keyboard.press('Enter');             // main action 2
+      await button('先看初稿').click({force:true, timeout:500}).catch(() => {});   // a second tap sends nothing
+      await at('#composing?');
+      await main.getByText('送去設計的條件').waitFor();
+      await at('#first-draft?');
+      assert.deepEqual([count('understand'), count('generate')], [1, 1], '送出＋先看初稿，只問一次理解、只畫一次');
+      const firstAsk = sent.find(body => body.step === 'generate');
+      assert.deepEqual(firstAsk.styles, [{index:5, weight:100}], '略過細節時照推薦風格畫');
+      assert.equal(firstAsk.idea, '我想設計兩房一廳的房子，要有在家工作的位置', '照原句畫');
+      // 返回 from B5 is B2 with what was there; forward again shows the same draft without a new request.
+      await page.goBack();
+      await at('#heard?');
+      await main.locator('.flow-recommend').waitFor();
+      await page.goForward();
+      await at('#first-draft?');
+      await page.reload();
+      await main.getByText('初稿・尺寸是暫估的').waitFor();
+      assert.equal(count('generate'), 1, '返回、前進、重整都不重送');
+      await button('用我家的尺寸畫').click();
+      await at('#gather?');
+      assert.equal(await main.getByRole('group', {name:'空間資料'}).locator('.flow-source-card').count(), 4, 'B5 到 C1 四條路');
+
+      // Details: answers, a mix of two looks and a sentence of taste go into the one draft request; reload keeps them.
+      sent.length = 0;
+      control.generateDelay = 0;
+      await begin('我想設計一個三房兩廳');
+      await main.locator('[aria-label="要設計的空間"]').waitFor();
+      await button('再補幾個細節').click();
+      assert.equal(await button('收起細節').getAttribute('aria-expanded'), 'true');
+      const details = main.locator('#flow-details');
+      await details.getByRole('group', {name:'住幾人'}).getByRole('button', {name:'2 大 1 小'}).click();
+      assert.equal(await page.evaluate(() => document.activeElement?.textContent), '2 大 1 小', '按了選項焦點留在原處');
+      await details.getByRole('group', {name:'一定要有'}).getByRole('button', {name:'在家工作'}).click();
+      await main.getByRole('button', {name:/^靜謐橡木/}).click();
+      await main.getByLabel('想要的感覺').first().fill('再暖一點');
+      await button('加上').click();
+      await page.reload();
+      await main.locator('#flow-details').waitFor();
+      assert.deepEqual(await details.getByRole('group', {name:'住幾人'}).getByRole('button', {pressed:true}).allTextContents(), ['2 大 1 小']);
+      assert.equal(await main.locator('.flow-look[aria-pressed="true"]').count(), 2);
+      await button('先看初稿').click();
+      await at('#first-draft?');
+      const mixed = sent.filter(body => body.step === 'generate');
+      assert.equal(mixed.length, 1);
+      assert.deepEqual(mixed[0].styles, [{index:3, weight:50}, {index:0, weight:50}], '混合的兩種風格一起送');
+      assert.equal(mixed[0].conditions.household, '2 大 1 小');
+      assert.deepEqual(mixed[0].conditions.preferences, ['在家工作']);
+      assert.deepEqual(mixed[0].conditions.stylePreferences, ['再暖一點']);
+
+      // Slow reading: 先看初稿 pressed early waits and then goes on to B4 itself; pressing again sends nothing more.
+      sent.length = 0;
+      control.understandDelay = 1500;
+      await begin('我想設計兩房一廳的房子');
+      await button('先看初稿').click();
+      await main.getByText('讀懂你說的就開始畫，不用再按。').waitFor();
+      assert.equal(await button('先看初稿').getAttribute('aria-disabled'), 'true');
+      await button('先看初稿').click({force:true});
+      await at('#first-draft?');
+      assert.deepEqual([count('understand'), count('generate')], [1, 1]);
+      // Slow reading with the details open: the answer coming back does not close them or move the keyboard.
+      await begin('我想設計兩房一廳的房子');
+      await button('再補幾個細節').click();
+      await main.getByLabel('想要的感覺').first().focus();
+      await page.keyboard.type('安靜');
+      await main.locator('[aria-label="要設計的空間"]').waitFor();
+      assert.equal(await main.locator('#flow-details').count(), 1, '理解回來後細節仍展開');
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '想要的感覺', '焦點不跳走');
+      assert.equal(await main.getByLabel('想要的感覺').first().inputValue(), '安靜', '打到一半的字還在');
+      control.understandDelay = 0;
+
+      // A failed reading keeps the sentence and the press; 重試 continues to B4 without another press.
+      sent.length = 0;
+      control.failUnderstand = 1;
+      await begin('我想設計兩房一廳的房子');
+      await button('先看初稿').click();
+      await main.getByText('現在連不上設計服務').waitFor();
+      await main.getByText('重試成功後就開始畫，不用再按。').waitFor();
+      assert.match(await main.getByRole('textbox', {name:'想設計什麼空間？'}).last().inputValue(), /兩房一廳/);
+      await button('重試').click();
+      await at('#first-draft?');
+      assert.deepEqual([count('understand'), count('generate')], [2, 1]);
+
+      // A draft saved on the old B3 page opens there again and draws from it.
+      const home = projectOf(page);
+      await page.goto(base + '?flow=generative' + '#styles?project=' + home);
+      await title('挑 1–3 個風格');
+      await button('照這些畫一版').click();
+      await at('#first-draft?');
+      assert.equal(count('generate'), 2);
+    } finally {
       await page.unrouteAll({behavior:'ignoreErrors'});
       await page.goto(base + '?flow=classic#entry');
     }
