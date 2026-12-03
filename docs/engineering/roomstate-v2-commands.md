@@ -1,0 +1,83 @@
+# RoomState v2 commands (AD-087)
+
+The existing `edit-commands.js` entry points dispatch on `state.v`:
+
+- `apply(state, cmd, room)` returns a new normalized RoomState. As with v1, call
+  `validate` first. Geometry operations require the current room and its resolver;
+  non-geometric writes keep the optional room argument and can use the browser's
+  installed resolver. Each v2 write records the resolver revision actually used.
+- `validate(room, cmd, pre)` returns the existing `{ok,reason,warnings,...}` shape.
+  It never mutates input. The collision, doorway and walkway verdict implementation
+  is shared with v1; existing drag caching and `findFreeSpot` reuse it.
+- `describe(cmd, room)` keeps the existing display language and descriptions.
+
+Targets can be placement instance IDs. Legacy drawing keys remain accepted while
+AD-088 migrates the page. Legacy `rotate.ry` retains its drawing-frame meaning;
+the core converts it to the catalogue-frame placement rotation. Positions are
+metres; persisted sizes are integer millimetres. Interactive range resize uses
+catalogue limits and the nearest step, anchored at its minimum.
+
+## Identity, attachments and removal
+
+`placement-actions.js` provides pure atomic furniture actions and group bounds.
+Moving/rotating a main piece rigidly transforms attached companions; independent
+companion moves/turns detach. Legacy decorative followers (rug/pendant of the bed,
+dining table or desk) keep their established behavior. A variant change uses the
+shared room rule to reconfigure only that group, merging by identity and leaving
+unrelated frozen placements untouched.
+
+System removal records the actual saved selection, pose, size and attachment in
+`removedDefaults`. Restore uses that pose, not a regenerated default. A restored
+child follows its original main piece only when that main piece is present. Added
+and own pieces have no system default to restore.
+
+Stable instance ordering, including removed defaults, keeps drawing slots from
+silently renaming peer chairs. `restorePlacementSnapshot(current,snapshot)` keeps
+the maximum `nextInstance` across undo so sketch/receipt identities are not reused.
+
+## User-approved changes
+
+Optional `surfaceFlags` stores surface `locked`/`hidden` flags. Normalization omits
+false flags and empty records. Conversion preserves v1 surface flags; the page's
+non-persisted read view exposes them to existing consumers. Furniture flags remain
+on placements.
+
+Switching to a smaller variant after a wall clamp keeps the actual visible
+position. v1 could jump back to its old unclamped request. A dedicated regression
+proves this approved difference; other command comparisons retain their assertions.
+
+## AD-084 and editor integration boundary
+
+`clampPlacementGroup(state,instanceId,room,catalog)` returns
+`{ok,state,adjusted:[{instanceId,from,to}],code?}`. It retains frozen dimensions and
+rejects oversized or unresolved groups. It is a clamp primitive, not the complete
+outside-ratio/import policy. AD-084 must apply its 50-percent/remove/clampAll rules
+before invoking it and report size corrections separately from position corrections.
+
+AD-084 owns `addCatalogFurniture`, `replaceFurniture`, `setFurnitureFinish`, whole
+state catalogue reconciliation, room-rule lower-bound validation and server
+`fitRoomState` v2. Default/removed off-step exceptions remain; user dimensions floor
+on import/reconciliation, rather than using interactive nearest-step sizing. Both
+cards still require joint acceptance before editor wiring.
+
+`apply` performs structural normalization without globally rejecting old unresolved
+placements; commands depending on an unresolved item are refused. The whole-state
+strict catalogue/reconciliation boundary remains AD-084. Old-data custom colours
+remain readable; new unsupported finish operations are refused.
+
+Own sketches remain outside RoomState JSON. AD-088/089 must retain the command's
+sketch externally against the new instance ID. They also own page/history wiring
+and automatic draft conversion. For positions reset of free pieces, the caller supplies
+`room.baselineState` with their creation poses; these pieces have no procedural
+default, and the core does not invent a lost pose. AD-087 does not migrate existing drafts.
+
+## Verification
+
+```sh
+node --no-warnings scripts/catalog-generate.mjs --no-dist
+node --no-warnings --test test/server/edit-commands-v2.test.mjs
+node prototype/wireframe/commands-v2.e2e.mjs http://127.0.0.1:5186/
+```
+
+Run browser tests under the shared e2e lock. The new module contract checks 1440px
+and 390px. The page stays on existing v1 command wiring until AD-088.

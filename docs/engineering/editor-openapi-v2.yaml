@@ -1167,6 +1167,16 @@ components:
           description: 'Room finish IDs (or color/#rrggbb) keyed by surface: floor, wall, cabinet or wall:<side>.'
           propertyNames: { pattern: '^[a-z]+(:[a-z0-9_-]{1,16})?$' }
           additionalProperties: { $ref: '#/components/schemas/CatalogRef' }
+        surfaceFlags:
+          type: object
+          description: Optional locked/hidden state for room surfaces; omitted when empty (AD-087).
+          propertyNames: { pattern: '^[a-z]+(:[a-z0-9_-]{1,16})?$' }
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            properties:
+              locked: { type: boolean }
+              hidden: { type: boolean }
         style:
           oneOf:
             - type: object

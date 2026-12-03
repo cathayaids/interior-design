@@ -281,6 +281,14 @@ export function convertV1ToV2(room, stateV1, catalog, { layoutRev = V1_LAYOUT_RE
     else lose('finish_unresolved', key, { finishOptionId: id });
   }
 
+  const surfaceFlags = {};
+  for (const [field, keys] of [['locked', st.locked], ['hidden', st.hidden]]) {
+    for (const key of keys) if (!consumed[field].has(key) && SURFACE.test(key)) {
+      (surfaceFlags[key] ??= {})[field] = true;
+      consumed[field].add(key);
+    }
+  }
+
   // 5. Edits that belong to nothing in the room.
   const fields = { positions: Object.keys(st.positions), rotations: Object.keys(st.rotations), variants: Object.keys(st.variants),
     materials: Object.keys(st.materials), sizes: Object.keys(st.sizes), locked: st.locked, hidden: st.hidden, removed: st.removed };
@@ -293,7 +301,7 @@ export function convertV1ToV2(room, stateV1, catalog, { layoutRev = V1_LAYOUT_RE
     v: STATE_V2, catalogRevision: catalog.revision, layoutRev, nextInstance: next,
     placements: placements.map(({ placement }) => placement),
     removedDefaults: removedDefaults.map(({ placement }) => placement),
-    surfaceFinishes, style: st.style ?? null,
+    surfaceFinishes, ...(Object.keys(surfaceFlags).length && {surfaceFlags}), style: st.style ?? null,
   }, { catalog });
   return { state, losses, keyMap, sketches };
 }
