@@ -416,7 +416,7 @@ const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep
  */
 const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView',
   'libItem', 'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
-  'planReturn', 'hubView', 'resumeAt', 'sceneMode', 'manualDesignPreview', 'payMethod', 'payInvoice', 'paidFrom', 'ownStart', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
+  'planReturn', 'hubView', 'resumeAt', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'ownStart', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre'];
 const VIEW_SESSION = 'interior-design.view.v3:';
 const VIEW_DEFAULT = 'interior-design.view.v2:';     // written by an earlier version: only a default for a first visit
 const CHANGED_KEY = 'interior-design.changed.v3';
@@ -1101,11 +1101,11 @@ function focusedRoomGeometry(space, proposal = space.aiProposal) {
   const living = space.kind === '客廳';
   const home = draft.homeModel;
   // The manual preview uses the room's saved sizes. Only an uploaded plan still supplies its actual outline.
-  const geometry = draft.manualDesignPreview && home?.source?.kind !== 'plan' ? null : home;
+  const geometry = draft.manualLayout === 'ready' && home?.source?.kind !== 'plan' ? null : home;
   const modeled = geometry?.rooms.find(room => room.id === space.id && room.type !== '走道');
   const size = modeled ? roomGeometry(geometry, modeled.id, {space:space.kind}) : spaceSize(space);
   // C1 accepts millimetres and small rooms. A generic room preset may round or clamp those axes.
-  if (draft.manualDesignPreview && !modeled) {
+  if (draft.manualLayout === 'ready' && !modeled) {
     for (const axis of ['w', 'd', 'h']) {
       const value = Number(space[axis]);
       const [min, max] = generativeDimensionLimits(axis, space.kind);
@@ -5809,7 +5809,8 @@ function manualDesignOption(state, preserveInput) {
         return space;
       });
     }
-    state.manualDesignPreview = true;
+    // The project's offline workflow survives bookmarks and new tabs; the tab still owns its selected view.
+    state.manualLayout = 'editing';
     state.composeRequested = false;
     designJobs.delete(state);
     if (location.hash.startsWith('#composing?')) location.replace(href('gather'));
@@ -6139,7 +6140,7 @@ function composingPage() {
   const ask = () => runDesignStep(state, 'generate', {step:'generate', phase, ...(!measuredPlan ? {idea:state.idea ?? ''} : {}), brief, styleIndex:mainStyle(state), styles, conditions}, result => {
     state.composeRequested = false;
     if (location.hash !== compositionAddress || draft !== state) return;
-    state.manualDesignPreview = false;
+    delete state.manualLayout;
     if (phase === 'draft') {
       state.firstDraft = {at:Date.now(), rooms:result.rooms, homeModel:result.homeModel, notes:result.notes, styles};
       go('first-draft');
@@ -6178,9 +6179,14 @@ function composingPage() {
   });
   // Opened again after it finished (a reload, the back button): show the result instead of asking again.
   const done = phase === 'draft' ? state.firstDraft : state.generated;
+  if (!runningJob && !state.composeRequested && state.manualLayout) {
+    const next = state.manualLayout === 'ready' && done ? (wholePlanChosen(state) ? 'layout-preview' : 'result') : 'gather';
+    location.replace(href(next));
+    return el('div');
+  }
   if (!runningJob && !state.composeRequested && done) { location.replace(href(phase === 'draft' ? 'first-draft' : wholePlanChosen(state) ? 'layout-preview' : 'result')); return el('div'); }
   if (!runningJob && state.composeRequested === false && base.length) {
-    location.replace(href(phase === 'draft' && !state.manualDesignPreview ? 'styles' : 'gather'));
+    location.replace(href(phase === 'draft' ? 'styles' : 'gather'));
     return el('div');
   }
   if (!job) { ask(); return composingPage(); }
@@ -6497,7 +6503,8 @@ function gatherPage() {
   updatePhotoSizes();
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));
   const proceed = () => {
-    if (state.manualDesignPreview) {
+    if (state.manualLayout) {
+      state.manualLayout = 'ready';
       state.sceneMode = 'plan';
       useSelectedSpace();
       go(wholePlanChosen(state) ? 'layout-preview' : 'result');
@@ -6531,7 +6538,7 @@ function gatherPage() {
       el('h1', {tabindex:'-1'}, '你手上有什麼？'),
       el('p', {class:'space-hint flow-source-intro'}, handheld ? '什麼都沒有也沒關係，先用推薦的。'
         : '有什麼給什麼。什麼都沒有也沒關係，先用推薦的尺寸，之後隨時換成你家的。'),
-      state.manualDesignPreview && el('p', {class:'muted', role:'status'}, '先用手填或暫估的尺寸看示意配置，這一步不需要設計服務。'),
+      state.manualLayout && el('p', {class:'muted', role:'status'}, '先用手填或暫估的尺寸看示意配置，這一步不需要設計服務。'),
       choice && planScopeChoice(state, choice),
       // C1 four ways in: nothing yet (estimates, said as 暫估), a plan, a photo, or sizes the owner knows.
       el('div', {class:'flow-sources', role:'group', 'aria-label':'空間資料'},
@@ -6586,7 +6593,7 @@ function gatherPage() {
         saveProjects();
         proceed();
       }, null, 'text-link link-button'),
-      button(state.manualDesignPreview ? '看示意配置' : '確認，畫出平面配置', () => {
+      button(state.manualLayout ? '看示意配置' : '確認，畫出平面配置', () => {
         if (state.planChoice) { note.textContent = '先選要做整戶、一間或幾間。'; return; }
         if (pendingSizes().length) { note.textContent = '還有尺寸待補：填上，或按「不知道，先用暫估尺寸」。'; return; }
         proceed();
@@ -7051,7 +7058,7 @@ function wholeLayoutPage() {
   const confirmedArea = !proposed && home.scale.method !== 'estimated';
   const hasHallway = rooms.some(room => room.type === '走道');
   const designRooms = rooms.filter(room => room.type !== '走道' && byId.has(room.id));
-  const partial = Boolean(draft.generated || draft.manualDesignPreview) && home.source.kind === 'plan'
+  const partial = Boolean(draft.generated || draft.manualLayout === 'ready') && home.source.kind === 'plan'
     && rooms.some(room => room.type !== '走道' && !byId.has(room.id));
   const areaLabel = value => Math.round(value / 3.3058 * 10) / 10 + ' 坪（' + Math.round(value * 10) / 10 + ' ㎡）';
   const designArea = partial ? designRooms.reduce((sum, room) => sum + signedArea(room.polygon), 0) : area;
@@ -7086,7 +7093,7 @@ function wholeLayoutPage() {
     !holder && el('p', {class:'home-plan-legend'}, '深色線是牆，棕色線是通道，藍色線是窗。'));
   return focusedFlow('focused-layout-review whole-layout-review', 1, visual, [
     el('h1', {}, partial ? '所選空間的平面配置' : '整戶的平面配置'),
-    el('strong', {}, draft.manualDesignPreview ? '現有平面配置・請核對尺寸' : generatedHome() ? '依你的需求與' + designStylesOf(draft).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '生成・尺寸是暫估的，可以改'
+    el('strong', {}, draft.manualLayout === 'ready' ? '現有平面配置・請核對尺寸' : generatedHome() ? '依你的需求與' + designStylesOf(draft).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '生成・尺寸是暫估的，可以改'
       : proposed ? '依你的需求繪製・位置待確認' : '依上傳圖面繪製・請核對位置'),
     generatedHome() && draft.generated?.notes?.length > 0 && el('ul', {class:'flow-notes', 'aria-label':'這版格局的安排'},
       draft.generated.notes.map(text => el('li', {}, text))),
@@ -9013,7 +9020,7 @@ function focusedResultPage() {
         !walking && (draft.generated && draft.homeModel?.source?.kind === 'plan' ? wholePlanChosen(draft) : wholePlanCheck())
           && el('a', {href:href('layout-preview'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 平面配置' : '離開',title:'回到平面配置'},
           ic('<path d="m6 6 12 12M18 6 6 18"/>')),
-        combinedReport && (draft.manualDesignPreview || draft.generated || generatedHome())
+        combinedReport && (draft.manualLayout === 'ready' || draft.generated || generatedHome())
           ? !walking && el('a', {href:href('gather'),class:'focus-edit-space'}, IC.ruler(), el('span', {}, '更新空間資料'))
           : el('button', {type:'button', class:'focus-edit-space','aria-haspopup':'dialog',
             onclick:() => openSpaceEditor(() => render(false))}, IC.ruler(), el('span', {}, '修改空間')),
@@ -9030,7 +9037,7 @@ function focusedResultPage() {
       el('figcaption', {}, '視點 ' + Math.round(Math.min(1.6, size.h - 0.35) * 100) + ' 公分')),
     help, stick,
     el('footer', {class:'focus-scene-footer'},
-      mode === 'plan' ? el('div', {class:'focus-scene-caption'}, (draft.manualDesignPreview ? '單間示意配置・' : '單間平面・') + dimensionLabel(size))
+      mode === 'plan' ? el('div', {class:'focus-scene-caption'}, (draft.manualLayout === 'ready' ? '單間示意配置・' : '單間平面・') + dimensionLabel(size))
         : timeBar,
       !walking && el('div', {class:'focus-result-actions'},
         // #102: only for a room whose own photo is kept; the chosen look carries over.

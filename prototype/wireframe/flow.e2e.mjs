@@ -4481,6 +4481,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('照這些畫一版').click();
     await main.getByText('現在連不上設計服務').waitFor();
     const manualProject = projectOf(page);
+    const interruptedDraftUrl = page.url();
     const beforeFallback = sent.length;
     await button('改用手填尺寸').click();
     await at('#gather?');
@@ -4501,6 +4502,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText(/單間示意配置.*4200.*3600/).waitFor();
     assert.equal(projectOf(page), manualProject, '手填預覽留在原案');
     assert.equal(sent.length, beforeFallback, '手填預覽不重新請求設計服務');
+    const manualResultUrl = page.url() + '&view=plan';
+    await page.evaluate(() => window.draftStore.idle());
+    const reopened = await page.context().newPage();
+    let reopenedRequests = 0;
+    try {
+      await reopened.route('**/api/generate-space', route => {
+        reopenedRequests++;
+        return route.fulfill({json:{error:'unavailable'}});
+      });
+      await reopened.goto(interruptedDraftUrl);
+      await reopened.getByRole('button', {name:'看示意配置', exact:true}).waitFor();
+      await reopened.goto(manualResultUrl);
+      await reopened.getByText(/單間示意配置.*4200.*3600/).waitFor();
+      assert.equal(projectOf(reopened), manualProject);
+      assert.equal(reopenedRequests, 0, '新分頁用已儲存的示意來源，不重新生成');
+    } finally {
+      await reopened.close();
+    }
     // Replay (QA 0cda): a study already read from the sentence is confirmed by 「第二間房：書房」, not added again over a bedroom.
     await begin('我想設計一個三房兩廳，要有安靜的書房，常做飯，希望廚房和餐廳相鄰');
     const heardRooms = () => main.locator('[aria-label="要設計的空間"] li > span').allTextContents();
