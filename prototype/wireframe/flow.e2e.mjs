@@ -6465,6 +6465,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await settled(keeper);
     await keeper.locator('main a[href*="project=' + idKept + '"]').first().click();
     await keeper.waitForFunction(id => location.hash.includes('project=' + id) && !location.hash.startsWith('#homes'), idKept);
+    // The address changes at once; the home is opened (its seven days renewed) by the redraw on the hashchange that
+    // follows, which leaves 「我的家」 in the same step. Wait for that redraw, so settled() below covers the renewal.
+    await keeper.waitForFunction(() => document.body.dataset.page !== 'homes');
     await settled(keeper);
     assert.ok((await stored(keeper, idKept)).activeAt > sixDays + 5 * DAY, 'going into the same home from the list renews its seven days');
     await week.close();
