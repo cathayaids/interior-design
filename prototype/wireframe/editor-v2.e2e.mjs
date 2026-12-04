@@ -123,6 +123,10 @@ try {
     Object.assign(rug, {sizeMm:{w:3700, d:1950}, origin:'user'});
     const sized = await open(width, {edits:rugState});
     await sized.page.getByText('地毯已調成可用的最大尺寸 3.5 公尺', {exact:false}).waitFor();
+    // The storage notices are drawn again once the save settles (showStorageNotice after draftStore.idle): the notice
+    // found above can be the one that is replaced. Measure the one that stays, once it is visible.
+    await sized.page.evaluate(() => window.draftStore.idle());
+    await sized.page.locator(".size-adjusted").waitFor();
     assert.ok((await sized.page.locator(".size-adjusted").boundingBox()).height < 120, "the notice reads as one short line, not a word per line");
     assert.deepEqual(await sized.rows(), [], "a catalogue correction is not something the owner changed");
     if (shots) await sized.page.screenshot({path:`${shots}/${width}-after-size-notice.png`});
