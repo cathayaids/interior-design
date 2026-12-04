@@ -7341,7 +7341,7 @@ function gatherPage() {
         if (state.planChoice) { note.textContent = '先選要做整戶、一間或幾間。'; return; }
         // The estimates are taken on purpose: said as 暫估 and kept apart from the owner's own sizes.
         for (const [space, field] of pendingSizes()) { space[field] = String(usual(space, field)); (space.estimated ??= new Set()).add(field); }
-        saveProjects();
+        // Save the selected estimates with the confirmation on the next page.
         proceed();
       }, null, 'text-link link-button'),
       button(state.manualLayout ? '看示意配置' : '確認，畫出平面配置', () => {

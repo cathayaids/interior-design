@@ -5609,7 +5609,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         const body = route.request().postDataJSON();
         const tab = route.request().frame().page();
         if (!tabs.includes(tab)) tabs.push(tab);
-        sent.push({tab:tabs.indexOf(tab), step:body.step, household:body.conditions?.household ?? null});
+        sent.push({tab:tabs.indexOf(tab), step:body.step, phase:body.phase, household:body.conditions?.household ?? null});
         await hold[body.step]?.shut;
         if (fail[body.step] > 0) { fail[body.step]--; return route.fulfill({status:503, json:{error:'unavailable'}}).catch(() => {}); }
         return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)}).catch(() => {});
@@ -5746,6 +5746,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(steps('generate'), [...firstSenders, 1], '按重試後只新增一筆生成');
       assert.equal(projectOf(a), projectOf(b), '重試後兩頁打開同一個案子的初稿');
       assert.deepEqual(await homeIds(a), [projectOf(a)]);
+    });
+
+    await browse(async ({open, hold, sent}) => {
+      const a = await open(), b = await open();
+      await begin(a);
+      await firstDraft(a).click();
+      await reached(a, 'first-draft');
+      await a.getByRole('button', {name:'用我家的尺寸畫', exact:true}).click();
+      await reached(a, 'gather');
+      await a.evaluate(() => window.draftStore.idle());
+      await b.goto(a.url());
+      const useEstimates = tab => tab.getByRole('button', {name:'不知道，先用暫估尺寸', exact:true});
+      await useEstimates(b).waitFor();
+      hold.generate = gate();
+      await Promise.all([a, b].map(tab => useEstimates(tab).click()));
+      await Promise.all([a, b].map(tab => reached(tab, 'composing')));
+      hold.generate.open();
+      await Promise.all([a, b].map(tab => reached(tab, 'result')));
+      assert.equal(projectOf(a), projectOf(b), '兩頁確認同一組暫估尺寸後仍在原案');
+      assert.deepEqual(await homeIds(b), [projectOf(a)]);
+      await b.reload();
+      await reached(b, 'result');
+      assert.deepEqual(sent.filter(item => item.step === 'generate').map(item => item.phase), ['draft', 'confirmed']);
     });
   });
 
