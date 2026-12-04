@@ -135,6 +135,35 @@ test('一面共牆的兩側保留各自房間的材質', () => {
   } finally { overview.dispose(); }
 });
 
+test('分房載入素材保留場景、共牆、選房和鄰室家具', () => {
+  const home = plan();
+  const wall = home.walls.find(wall => wall.left && wall.right);
+  const overview = buildHomeOverview(home, {
+    selectedRoomId: wall.left,
+    lookForRoom: room => room.id === wall.left ? STYLES.warm : STYLES.indus,
+    sizeForRoom: room => roomGeometry(home, room.id),
+  });
+  const diff = new T.Texture();
+  try {
+    const floor = overview.model.getObjectByName(`floor:${wall.left}`);
+    const rightFloor = overview.model.getObjectByName(`floor:${wall.right}`);
+    const partition = overview.model.getObjectByName(`wall:${wall.id}`).children[0];
+    const rightWallMaterial = partition.material[1];
+    const otherFurniture = overview.model.getObjectByName(`furniture:${wall.right}`);
+    overview.applyRoomAssets(wall.left, {models:{}, mean:{}, tex:{
+      [STYLES.warm.floorTex]:{diff}, [STYLES.warm.wallTex]:{diff},
+    }});
+    assert.equal(overview.model.getObjectByName(`floor:${wall.left}`), floor);
+    assert.equal(floor.material.map, diff);
+    assert.notEqual(rightFloor.material.map, diff);
+    assert.equal(overview.model.getObjectByName(`wall:${wall.id}`).children[0], partition);
+    assert.equal(partition.material[0].map, diff);
+    assert.equal(partition.material[1], rightWallMaterial);
+    assert.ok(overview.model.getObjectByName(`selection:${wall.left}`).visible);
+    assert.equal(overview.model.getObjectByName(`furniture:${wall.right}`), otherFurniture);
+  } finally { overview.dispose(); diff.dispose(); }
+});
+
 test('整戶反映已套用的房間地板與家具材質，其他房間仍用自己的材質', () => {
   const home = plan();
   const room = home.rooms.find(room => room.type === '客廳');

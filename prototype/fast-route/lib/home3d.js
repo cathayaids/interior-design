@@ -158,8 +158,8 @@ function furnishRoom(room, size, look, assets, materials, request) {
   const surfaces = new Map();
   const moved = [];
   try {
-    built = buildScene(look, {size, geometry, assets});
     const targets = Object.keys(materials ?? {});
+    built = buildScene(look, {size, geometry, assets, furnitureOnly: !targets.some(isSurface)});
     if (targets.length) {
       painter = createPainter({request});
       painter.set(built, materials);
@@ -216,43 +216,40 @@ export function buildHomeOverview(home, {
 } = {}) {
   const model = new T.Group();
   const rooms = new Map();
-  const looks = new Map();
   const targets = [];
-  const furnished = [];
-  const finishes = new Map();
   const selectionMaterial = new T.MeshBasicMaterial({color: '#54795f', opacity: 0.3, transparent: true, depthWrite: false});
   const selectables = selectableRoomIds == null ? null : new Set(selectableRoomIds);
   const storeys = new Map((home.storeys ?? []).map(storey => [storey.id, storey]));
   const defaultHeight = home.storeys?.[0]?.height ?? 2.8;
-  const assetsByRoom = new Map();
   let selected = null, disposed = false;
+
+  const floorMaterial = ({room, look, assets, pieces}) => {
+    const painted = pieces?.surfaces.get(`floor:${room.id}`);
+    if (painted) return painted.clone();
+    const tint = color(look.floor, STYLES.muji.floor);
+    // A hallway shares the home's colour, a little lighter so it reads as passage.
+    if (room.type === '走道') return matte(tint.lerp(new T.Color('#ffffff'), 0.3));
+    return scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6}) || matte(tint);
+  };
+  const renderPieces = ({room, size, look, assets, materials}) => furnishRoom(room, size, look, assets, materials, requestRender);
 
   for (const room of home.rooms) {
     const look = lookForRoom(room) ?? STYLES.muji;
-    looks.set(room.id, look);
     const assets = assetsForRoom(room) ?? null;
-    assetsByRoom.set(room.id, assets);
-    const circulation = room.type === '走道';
-    const selectable = !circulation && (!selectables || selectables.has(room.id));
-    const pieces = selectable && sizeForRoom
-      ? furnishRoom(room, sizeForRoom(room), look, assets, materialsForRoom?.(room), requestRender) : null;
-    if (pieces) finishes.set(room.id, pieces.surfaces);
-    // A hallway keeps the home's floor, a little lighter, so it reads as passage rather than a room.
-    const tint = color(look.floor, STYLES.muji.floor);
-    if (circulation) tint.lerp(new T.Color('#ffffff'), 0.3);
-    const material = pieces?.surfaces.get(`floor:${room.id}`)?.clone()
-      || (!circulation && scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6})) || matte(tint);
-    const floor = new T.Mesh(slabGeometry(room.polygon, {depth: FLOOR_DEPTH}), material);
+    const selectable = room.type !== '走道' && (!selectables || selectables.has(room.id));
+    const size = selectable ? sizeForRoom?.(room) : null;
+    const view = {room, look, assets, size, materials: size ? materialsForRoom?.(room) : null, walls: []};
+    view.pieces = size ? renderPieces(view) : null;
+    const floor = new T.Mesh(slabGeometry(room.polygon, {depth: FLOOR_DEPTH}), floorMaterial(view));
+    view.floor = floor;
+    rooms.set(room.id, view);
     floor.name = `floor:${room.id}`;
     floor.receiveShadow = true;
     if (selectable) floor.userData.roomId = room.id;
     model.add(floor);
     targets.push(floor);
     if (!selectable) continue;
-    if (pieces) {
-      model.add(pieces.group);
-      furnished.push(pieces);
-    }
+    if (view.pieces) model.add(view.pieces.group);
 
     // The floor's texture remains visible beneath the highlight. A line on the polygon edge is hidden by the walls.
     const highlight = new T.Mesh(floor.geometry, selectionMaterial);
@@ -260,7 +257,7 @@ export function buildHomeOverview(home, {
     highlight.position.y = 0.012;
     highlight.visible = false;
     model.add(highlight);
-    rooms.set(room.id, highlight);
+    view.highlight = highlight;
   }
 
   const openingsByWall = new Map();
@@ -281,6 +278,13 @@ export function buildHomeOverview(home, {
     wallMaterials.set(key, material);
     return material;
   };
+  const refreshWall = (wall) => {
+    for (const material of wall.painted ?? []) material?.dispose();
+    wall.painted = wall.rooms.map((room, index) =>
+      room?.pieces?.surfaces.get(`wall:${wall.id}:${index ? 'right' : 'left'}`)?.clone());
+    const [left, right] = wall.rooms.map((room, index) => wall.painted[index] ?? wallMaterial(room?.look, room?.assets));
+    wall.solid.material = left === right ? left : [left, right];
+  };
 
   for (const wall of home.walls ?? []) {
     const [x, z] = wall.a;
@@ -299,11 +303,11 @@ export function buildHomeOverview(home, {
     model.add(wallGroup);
     if (parts.length) {
       const geometry = wallGeometry(parts, wall.thickness);
-      const left = finishes.get(leftId)?.get(`wall:${wall.id}:left`)?.clone()
-        ?? wallMaterial(looks.get(leftId), assetsByRoom.get(leftId));
-      const right = finishes.get(rightId)?.get(`wall:${wall.id}:right`)?.clone()
-        ?? wallMaterial(looks.get(rightId), assetsByRoom.get(rightId));
-      const solid = new T.Mesh(geometry, left === right ? left : [left, right]);
+      const solid = new T.Mesh(geometry, capMaterial);
+      const neighbors = [rooms.get(leftId), rooms.get(rightId)];
+      const wallView = {id: wall.id, solid, rooms: neighbors};
+      refreshWall(wallView);
+      for (const room of new Set(neighbors)) room?.walls.push(wallView);
       solid.castShadow = solid.receiveShadow = true;
       wallGroup.add(solid);
       targets.push(solid);
@@ -345,18 +349,38 @@ export function buildHomeOverview(home, {
   model.updateMatrixWorld(true);
   const bounds = new T.Box3().setFromObject(model);
   const ray = new T.Raycaster();
-  const pickables = [...targets, ...furnished.map(pieces => pieces.group)];
   function setSelectedRoom(id) {
     if (selected) selected.visible = false;
-    selected = rooms.get(id) ?? null;
+    selected = rooms.get(id)?.highlight ?? null;
     if (selected) selected.visible = true;
   }
   setSelectedRoom(selectedRoomId);
   return {
     model, bounds, setSelectedRoom,
+    applyRoomAssets(id, assets) {
+      const view = rooms.get(id);
+      if (disposed || !view || view.room.type === '走道' || view.assets === assets) return;
+      const previous = view.pieces;
+      view.assets = assets;
+      view.pieces = view.size ? renderPieces(view) : null;
+      const oldFloor = view.floor.material;
+      view.floor.material = floorMaterial(view);
+      for (const wall of view.walls) refreshWall(wall);
+      oldFloor.dispose();
+      if (previous) {
+        model.remove(previous.group);
+        previous.release();
+      }
+      if (view.pieces) {
+        model.add(view.pieces.group);
+        view.pieces.group.updateWorldMatrix(false, true);
+      }
+    },
     roomAt(camera, pointer) {
       ray.setFromCamera(pointer, camera);
       // Furniture belongs to its room; a wall or window in front blocks the pick.
+      const pickables = [...targets];
+      for (const view of rooms.values()) if (view.pieces) pickables.push(view.pieces.group);
       for (let part = ray.intersectObjects(pickables, true)[0]?.object; part && part !== model; part = part.parent) {
         if (part.userData.roomId) return part.userData.roomId;
       }
@@ -365,11 +389,13 @@ export function buildHomeOverview(home, {
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const pieces of furnished) {
-        model.remove(pieces.group);
-        pieces.release();
+      for (const {pieces} of rooms.values()) {
+        if (pieces) {
+          model.remove(pieces.group);
+          pieces.release();
+        }
       }
-      furnished.length = 0;
+      rooms.clear();
       const geometries = new Set();
       const materials = new Set([glass, threshold, capMaterial, columnMaterial, selectionMaterial, ...wallMaterials.values()]);
       model.traverse(object => {
@@ -379,7 +405,6 @@ export function buildHomeOverview(home, {
       for (const geometry of geometries) geometry.dispose();
       for (const material of materials) material.dispose();
       targets.length = 0;
-      pickables.length = 0;
       model.clear();
     },
   };
@@ -509,6 +534,9 @@ export function mountHome3D(container, home, options = {}) {
   controls.minZoom = 0.65;
   controls.maxZoom = 4;
   let frame = null, gesture = null, disposed = false, generation = 0;
+  let assetFrame = null, assetTimer = null, orbiting = false, inputIdleAt = 0;
+  const startOrbit = () => { orbiting = true; };
+  const endOrbit = () => { orbiting = false; inputIdleAt = performance.now() + 80; };
   const invalidate = () => {
     if (disposed || frame !== null) return;
     frame = requestAnimationFrame(() => {
@@ -545,7 +573,19 @@ export function mountHome3D(container, home, options = {}) {
     settle();
     invalidate();
   };
-  // Let the drawn version take the first frame before fetching scans. A stale refresh must not install assets.
+  const cancelAssetWork = () => {
+    if (assetFrame !== null) cancelAnimationFrame(assetFrame);
+    if (assetTimer !== null) clearTimeout(assetTimer);
+    assetFrame = assetTimer = null;
+  };
+  const queueAssetWork = (work, delay = 0) => {
+    // Give the browser a paint and an input turn between rooms. Do the CPU work outside its paint callback.
+    assetFrame = requestAnimationFrame(() => {
+      assetFrame = null;
+      assetTimer = setTimeout(() => { assetTimer = null; work(); }, delay);
+    });
+  };
+  // Let the drawn version take the first frame before fetching scans. Keep the shell and camera during upgrades.
   const upgrade = () => {
     const uniqueLooks = [...new Map(home.rooms.filter(room => room.type !== '走道').map(room => {
       const look = looks.get(room.id);
@@ -557,14 +597,27 @@ export function mountHome3D(container, home, options = {}) {
     const nextKey = JSON.stringify([uniqueLooks.map(assetNames), catalogModels, libraryIds]);
     if (nextKey === assetKey) return;
     assetKey = nextKey;
+    cancelAssetWork();
     const mine = ++generation;
     const isCurrent = () => !disposed && mine === generation;
-    requestAnimationFrame(() => {
+    queueAssetWork(() => {
       if (!isCurrent()) return;
       loadHomeAssets(uniqueLooks, catalogModels, libraryIds, library, isCurrent).then(found => {
         if (!isCurrent() || ![found.models, found.tex, found.library].some(records => Object.keys(records).length)) return;
         assets = found;
-        swap();
+        const pending = home.rooms.filter(room => room.type !== '走道').map(room => room.id);
+        const nextRoom = () => {
+          if (!isCurrent()) return;
+          if (orbiting || performance.now() < inputIdleAt) {
+            queueAssetWork(nextRoom, 50);
+            return;
+          }
+          overview.applyRoomAssets(pending.shift(), found);
+          if (pending.length) queueAssetWork(nextRoom, 32);
+          else renderer.shadowMap.needsUpdate = true;
+          invalidate();
+        };
+        if (pending.length) queueAssetWork(nextRoom);
       }).catch(() => {});
     });
   };
@@ -595,8 +648,11 @@ export function mountHome3D(container, home, options = {}) {
     if (disposed) return;
     disposed = true;
     if (frame !== null) cancelAnimationFrame(frame);
+    cancelAssetWork();
     observer.disconnect();
     controls.removeEventListener('change', invalidate);
+    controls.removeEventListener('start', startOrbit);
+    controls.removeEventListener('end', endOrbit);
     controls.dispose();
     canvas.removeEventListener('pointerdown', onDown);
     canvas.removeEventListener('pointermove', onMove);
@@ -614,6 +670,8 @@ export function mountHome3D(container, home, options = {}) {
     canvas.remove();
   }
   controls.addEventListener('change', invalidate);
+  controls.addEventListener('start', startOrbit);
+  controls.addEventListener('end', endOrbit);
   canvas.addEventListener('pointerdown', onDown);
   canvas.addEventListener('pointermove', onMove);
   canvas.addEventListener('pointerup', onUp);
