@@ -4185,6 +4185,27 @@ dialog.photo-render .button {width:100%}
 .flow-draft-plan {display:grid;place-items:center;width:100%;height:100%}
 .flow-draft-plan svg {width:100%;height:100%;max-height:72dvh}
 .flow-draft-plan [data-plan-room] {cursor:pointer}
+/* B2 先看初稿 (2026-12-03): the understood summary and the recommended look first; the questions open on request. */
+.flow-understood {display:grid;gap:12px}
+.flow-recommend {display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;gap:12px;padding:10px;border-radius:16px;background:var(--paper)}
+.flow-recommend img {width:96px;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
+.flow-recommend p {display:grid;gap:2px;margin:0;min-width:0}
+#screen .flow-recommend strong {font-size:16px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.flow-recommend small {font-size:13px;color:rgba(31,29,26,.62)}
+.flow-details {display:grid;gap:10px;padding-top:4px;border-top:1px solid var(--line)}
+.flow-details>.space-hint {margin:8px 0 0}
+.focus-flow-footer>.flow-heard-actions {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:6px 16px}
+#screen .flow-details-toggle {min-height:44px;padding:0 4px;border:0;background:transparent;color:var(--ink);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer;white-space:nowrap}
+.flow-heard-actions>.button {width:100%;text-align:center}
+.flow-heard-actions>.button[aria-disabled="true"] {opacity:.55;cursor:progress}
+.flow-intent-note {grid-column:1 / -1;font-size:13px;color:rgba(31,29,26,.62)}
+/* Phones (320×667 included): B2's footer is held at the bottom of the screen, so 先看初稿 is whole in the first screen
+   and stays there with the details open; the panel keeps room under its last line for it. */
+@media (max-width:767px) {
+  .flow-heard .focus-flow-footer {position:fixed;inset-inline:0;bottom:0;z-index:4;background:var(--card)}
+  .flow-heard .focus-flow-panel {padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+  .flow-heard:has(.flow-intent-note) .focus-flow-panel {padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+}
 /* #98: the new-project pages switch to the two-column layout from 768 px (767 stays one column). */
 @media (min-width:768px) and (max-width:1023px) {
   .focus-flow:is(.flow-heard,.flow-styles,.flow-composing,.flow-first-draft,.flow-size-guess,.flow-album) {height:100svh;min-height:510px;grid-template-columns:minmax(0,1fr) minmax(340px,420px);grid-template-rows:56px minmax(0,1fr);column-gap:12px;row-gap:0;padding:12px}

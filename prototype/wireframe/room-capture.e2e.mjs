@@ -33,8 +33,7 @@ for (const engine of [chromium, webkit]) {
     await page.goto(new URL('?flow=generative#entry', base).href);
     await page.getByRole('textbox', {name:'想設計什麼空間？'}).fill('我想要設計一間安靜的書房');
     await button('送出').click();
-    await button('下一步：挑風格').click();
-    await button('照這些畫一版').click();
+    await button('先看初稿').click();
     await button('用我家的尺寸畫').click();
     await onGather();
     page.on('request', request => { if (request.method() !== 'GET') requests.push(request.url()); });

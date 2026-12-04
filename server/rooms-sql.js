@@ -74,13 +74,14 @@ export async function writeRoomState({ projectId, roomKey, baseVersion, state, k
     ), touch as (
       update projects set updated_at = now() where id = $1 and exists (select 1 from ev)
     )
-    select ev.version, ev.id as event_id, null::integer as current from ev
-    union all
-    select null, null, version from rooms where project_id = $1 and room_key = $2 and not exists (select 1 from ev)`,
+    select ev.version, ev.id as event_id from ev`,
   [projectId, roomKey, baseVersion, state, kind, actor, JSON.stringify(commands), label, aiRequestId, revertsEventId]);
   const row = rows[0];
-  if (row?.version != null) return { version: row.version, eventId: Number(row.event_id) };
-  return { conflict: row?.current ?? null };
+  if (row) return { version: row.version, eventId: Number(row.event_id) };
+
+  // Another writer can commit while the update waits. Read the version with a fresh statement snapshot.
+  const [current] = await query('select version from rooms where project_id = $1 and room_key = $2', [projectId, roomKey]);
+  return { conflict: current?.version ?? null };
 }
 
 /** Keep full snapshots for the newest `keep` events of a room; older ones keep their commands and label only. */

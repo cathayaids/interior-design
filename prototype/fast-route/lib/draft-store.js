@@ -38,7 +38,205 @@ async function firstRev(tx, id) {
 async function removeExpired(tx, project, now) {
   await tx.delete('projects', project.id);
   if (project.gen) await tx.delete('meta', photoRenderKey(project.id, project.gen));
+  await dropCoordination(tx, project.id);
   await tx.put('meta', { key: 'expired|' + project.id, at: now, rev: project.rev });
+}
+
+/* ---- #108 design jobs: one sender per project generation, stage and input ----
+ * A request to the design service (B2 reading a sentence, B4 drawing the first draft) is a job, kept in the meta store
+ * beside the project it belongs to. Its key is the project id, the project generation, the stage, the format and a
+ * digest of the exact request: identifiers only, never the request text. Every decision is made in one read-write
+ * transaction, so of two tabs that ask at the same moment exactly one becomes the sender; the other follows.
+ *  - claimJob    reserve the right to send (or follow the job already there, or read its finished result)
+ *  - dispatchJob the sender's short second transaction, reserved → dispatched; only then does it send
+ *  - settleJob   the answer of one attempt: stored on its job, and merged into the project only while the project still
+ *                points at that job and the caller confirms its input still matches
+ *  - readJobs    what a page shows
+ * An attempt id tells answers apart: the answer of an attempt that was replaced is never written. A job sent by a tab
+ * that is gone is not sent again on its own (its result is unknown); only a reservation that was never sent can be
+ * taken over. Job records do not change the design revision or the project's last activity.
+ * A press of 先看初稿 before the sentence is read is an intent: an id owned by one living tab, consumed once in the same
+ * transaction that claims the draft. */
+export const JOB_FORMAT = 1;
+const COORDINATION = ['job', 'current', 'intent'];
+const LIVE_WITHOUT_LOCKS_MS = 100000;   // without Web Locks a sender counts as alive for the service's own time limit
+const JOB_KEEP_MS = 24 * 60 * 60 * 1000;
+const INTENT_KEEP_MS = 60 * 60 * 1000;
+export const jobKeyOf = ({projectId, gen, stage, digest}) => ['job', projectId, gen, stage, JOB_FORMAT, digest].join('|');
+const pointerKeyOf = (projectId, gen, stage) => ['current', projectId, gen, stage].join('|');
+const intentKeyOf = (projectId, gen, intentId) => ['intent', projectId, gen, intentId].join('|');
+function coordinationOf(key) {
+  const [kind, projectId, gen] = String(key).split('|');
+  return COORDINATION.includes(kind) && projectId && gen ? {kind, projectId, gen} : null;
+}
+/** Remove the jobs, pointers and intents of a project (of every generation, or of every generation but `keepGen`). */
+async function dropCoordination(tx, projectId, keepGen = null) {
+  if (typeof tx.keys !== 'function') return;
+  for (const key of await tx.keys('meta')) {
+    const found = coordinationOf(key);
+    if (found && found.projectId === projectId && found.gen !== keepGen) await tx.delete('meta', key);
+  }
+}
+async function liveProject(tx, projectId, gen, at) {
+  const project = await tx.get('projects', projectId);
+  return project && gen != null && project.gen === gen && !isExpired(project, at) ? project : null;
+}
+const senderAlive = (job, owner, alive, at) => job.owner === owner
+  || (alive ? alive.includes(job.owner) : at - (job.dispatchedAt ?? job.at ?? 0) < LIVE_WITHOUT_LOCKS_MS);
+/** Merge a finished job into the project when the project still points at it and `merge` returns the new draft. */
+async function mergeInto(tx, project, job, merge) {
+  const pointer = await tx.get('meta', pointerKeyOf(job.projectId, job.gen, job.stage));
+  if (pointer?.job !== job.key || typeof merge !== 'function') return {merged:false, rev:project.rev};
+  const draft = merge(project, job);
+  if (!draft) return {merged:false, rev:project.rev};
+  const rev = project.rev + 1;
+  await tx.put('projects', {...project, draft, rev});
+  return {merged:true, rev};
+}
+
+/**
+ * @param request {projectId, gen, stage, digest, owner, alive: living tab ids or null, rev: the revision `patch` was
+ *   computed on, patch(draft) → draft: this press's own design change (written by the sender; with carry, also when
+ *   the press meets the same request already sent or finished but the home does not have its inputs yet), merge(project, job)
+ *   → draft|null: reading a finished job back into the project, explicit: a press (moves the project's pointer),
+ *   intent: the waiting press this claim consumes, retryOf: the attempt id the person chose to retry}
+ * @returns {{status:'own'|'follow'|'done'|'failed'|'unknown'|'stale'|'gone'|'not-owner', key?, job?, rev?, merged?}}
+ */
+export async function claimJob(tx, request, at, attemptId) {
+  const {projectId, gen, stage, digest, owner, alive = null, rev = null, patch = null, carry = false, merge = null, explicit = true, intent = null, retryOf = null} = request;
+  const project = await liveProject(tx, projectId, gen, at);
+  if (!project) return {status:'gone'};
+  const intentKey = intent ? intentKeyOf(projectId, gen, intent) : null;
+  if (intentKey && (await tx.get('meta', intentKey))?.owner !== owner) return {status:'not-owner'};
+  const key = jobKeyOf({projectId, gen, stage, digest});
+  const job = await tx.get('meta', key);
+  const living = job && senderAlive(job, owner, alive, at);
+  let status;
+  if (!job) status = 'own';
+  else if (job.state === 'done') status = 'done';
+  // Never sent: may be replaced when its tab is gone, or when its own attempt is retried (its dispatch never committed).
+  else if (job.state === 'reserved') status = living && retryOf !== job.attemptId ? 'follow' : 'own';
+  else if (job.state === 'dispatched') status = living ? 'follow' : retryOf === job.attemptId ? 'own' : 'unknown';
+  else status = retryOf === job.attemptId ? 'own' : job.state;                      // 'failed' | 'unknown'
+  // A press made on an older revision than the home has now neither writes nor moves what the home follows.
+  if ((status === 'own' && patch && rev !== project.rev) || (explicit && rev !== null && rev !== project.rev && ['follow', 'done'].includes(status))) {
+    return {status:'stale', rev:project.rev};
+  }
+  let current = job, written = project, merged = false, carried = false;
+  if (status === 'own') {
+    current = {key, kind:'job', projectId, gen, stage, digest, attemptId, state:'reserved', owner, at, attempts:(job?.attempts ?? 0) + 1};
+    await tx.put('meta', current);
+    if (patch) { written = {...project, draft:patch(project.draft), rev:project.rev + 1}; await tx.put('projects', written); }
+  } else if (carry && patch && explicit && rev === project.rev && ['follow', 'done'].includes(status)) {
+    // The same request is already sent or finished, but this press asks for more than the home has (a taste typed
+    // again): its own change goes in with it, on the revision it was made on, so the draft and its inputs stay together.
+    written = {...project, draft:patch(project.draft), rev:project.rev + 1};
+    await tx.put('projects', written);
+    carried = true;
+  }
+  if (explicit && ['own', 'follow', 'done'].includes(status)) {
+    await tx.put('meta', {key:pointerKeyOf(projectId, gen, stage), kind:'current', projectId, gen, stage, job:key, at});
+  }
+  let rev2 = written.rev;
+  if (status === 'done' && explicit) ({merged, rev:rev2} = await mergeInto(tx, written, job, merge));
+  if (intentKey && ['own', 'follow', 'done'].includes(status)) await tx.delete('meta', intentKey);
+  return {status, key, job:current, rev:rev2, ...(merged ? {merged} : {}), ...(carried ? {carried} : {})};
+}
+/** The sender's second transaction: only an attempt still reserved for it may be sent. */
+export async function dispatchJob(tx, {key, attemptId, owner}, at) {
+  const job = await tx.get('meta', key);
+  if (!job || job.attemptId !== attemptId || job.owner !== owner || job.state !== 'reserved') return false;
+  if (!await liveProject(tx, job.projectId, job.gen, at)) { await tx.delete('meta', key); return false; }
+  await tx.put('meta', {...job, state:'dispatched', dispatchedAt:at});
+  return true;
+}
+/**
+ * The answer of one attempt. outcome: {ok:true, result} | {ok:false, known:boolean, kind, message}. A known failure
+ * (the service answered) can be retried by anyone; an unknown one (no trustworthy answer) is only sent again on request.
+ */
+export async function settleJob(tx, {key, attemptId, outcome, merge = null}, at) {
+  const job = await tx.get('meta', key);
+  if (!job || job.attemptId !== attemptId) return {status:'superseded'};
+  const project = await liveProject(tx, job.projectId, job.gen, at);
+  if (!project) { await tx.delete('meta', key); return {status:'gone'}; }   // an expired or reused id is never rebuilt
+  if (!outcome.ok) {
+    const state = outcome.known ? 'failed' : 'unknown';
+    await tx.put('meta', {...job, state, failure:{kind:String(outcome.kind ?? ''), message:String(outcome.message ?? '').slice(0, 160)}, settledAt:at});
+    return {status:state};
+  }
+  const done = {...job, state:'done', result:outcome.result, settledAt:at};
+  delete done.failure;
+  await tx.put('meta', done);
+  return {status:'done', ...await mergeInto(tx, project, done, merge)};
+}
+/** Merge a finished job again (the caller's input check was made on a revision that moved on meanwhile). */
+export async function mergeJob(tx, {key, merge}, at) {
+  const job = await tx.get('meta', key);
+  if (job?.state !== 'done') return {merged:false};
+  const project = await liveProject(tx, job.projectId, job.gen, at);
+  return project ? mergeInto(tx, project, job, merge) : {merged:false};
+}
+export async function readJobs(tx, {projectId, gen, stage, keys = []}, at) {
+  const project = await liveProject(tx, projectId, gen, at);
+  if (!project) return null;
+  const pointer = await tx.get('meta', pointerKeyOf(projectId, gen, stage));
+  const jobs = {};
+  for (const key of new Set([...keys, pointer?.job].filter(Boolean))) {
+    const job = await tx.get('meta', key);
+    if (job && job.projectId === projectId && job.gen === gen) jobs[key] = job;
+  }
+  return {rev:project.rev, pointer:pointer?.job ?? null, jobs};
+}
+export async function createIntent(tx, {projectId, gen, owner}, at, intentId) {
+  if (!await liveProject(tx, projectId, gen, at)) return null;
+  await tx.put('meta', {key:intentKeyOf(projectId, gen, intentId), kind:'intent', projectId, gen, intentId, owner, at});
+  return intentId;
+}
+/**
+ * Whose waiting press this is. `from` is the tab that wrote it, as handed over by this tab's own reload; a press can only
+ * move from a tab that is no longer alive, and a copy of the session values alone never proves that.
+ * @returns {'mine'|'adopted'|'copy'|'orphan'|'gone'}
+ */
+export async function adoptIntent(tx, {projectId, gen, intentId, owner, from = null, alive = null}, at) {
+  const key = intentKeyOf(projectId, gen, intentId);
+  const held = await tx.get('meta', key);
+  if (!held || !await liveProject(tx, projectId, gen, at)) return 'gone';
+  if (held.owner === owner) return 'mine';
+  // Without Web Locks a press goes back to the reload of the page that made it (the handoff); its age says nothing then.
+  if (!alive && from && held.owner === from) { await tx.put('meta', {...held, owner, at}); return 'adopted'; }
+  const ownerAlive = alive ? alive.includes(held.owner) : at - held.at < LIVE_WITHOUT_LOCKS_MS;
+  if (ownerAlive) return 'copy';
+  if (from && held.owner === from) { await tx.put('meta', {...held, owner, at}); return 'adopted'; }
+  await tx.delete('meta', key);
+  return 'orphan';
+}
+export async function cancelIntent(tx, {projectId, gen, intentId, owner}) {
+  const key = intentKeyOf(projectId, gen, intentId);
+  if ((await tx.get('meta', key))?.owner === owner) await tx.delete('meta', key);
+}
+/**
+ * Coordination records whose project is gone, expired or made anew under the same id, intents left for an hour, and
+ * jobs nobody points at a day after they ended (a finished result the project or its pointer still uses stays).
+ */
+export async function sweepCoordination(tx, at) {
+  if (typeof tx.keys !== 'function') return 0;
+  let removed = 0;
+  for (const key of await tx.keys('meta')) {
+    const found = coordinationOf(key);
+    if (!found) continue;
+    const project = await tx.get('projects', found.projectId);
+    const record = await tx.get('meta', key);
+    let drop = !project || project.gen !== found.gen || isExpired(project, at);
+    if (!drop && found.kind === 'intent') drop = at - (record?.at ?? 0) >= INTENT_KEEP_MS;
+    if (!drop && found.kind === 'current') drop = !record?.job || !await tx.get('meta', record.job);
+    if (!drop && found.kind === 'job') {
+      const pointer = await tx.get('meta', pointerKeyOf(found.projectId, found.gen, record.stage));
+      const used = pointer?.job === key || project.draft?.firstDraft?.job === key || project.draft?.briefJob === key;
+      drop = !used && at - (record.settledAt ?? record.dispatchedAt ?? record.at ?? 0) >= JOB_KEEP_MS;
+    }
+    if (drop) { await tx.delete('meta', key); removed++; }
+  }
+  return removed;
 }
 export const CONFLICT_SUFFIX = '（另一個分頁的版本）';
 export const SOURCE_SUFFIX = { v1: '（舊版草稿）', v2: '（舊版草稿）', file: '（匯入的草稿）' };
@@ -333,7 +531,8 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
     delete next.captureWrites;
     await tx.put('projects', next);
     result = {projectId:target, rev, ...(roomCaptures.length ? {roomCaptures} : {})};
-  } else if (sameGeneration && sameDesign(main, {...op, draft})) {
+  } else if (sameGeneration && sameDesign(main, {...op, draft:{...draft, editedAt:main.draft?.editedAt}})) {
+    // Two tabs can arrive at the same design at different times, without creating another home.
     result = { projectId: target, rev: main.rev };
   } else {
     const copyId = target.split('~')[0] + '~c' + textHash(op.opId);
@@ -538,7 +737,8 @@ function keysOf(local) {
  * @param isTabAlive async (tabId) => boolean, when the browser can tell (Web Locks); else null
  */
 export function createDraftStore({ backend, local, now = () => Date.now(), isTabAlive = null, orphanAfterMs = 10000,
-  onCommitted = () => {}, onChange = () => {} }) {
+  onCommitted = () => {}, onChange = () => {}, liveTabs = null, onJob = () => {},
+  makeId = () => globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36) }) {
   /** This tab's operations that are not committed yet: opId -> {op, stored}. Insertion order is edit order. */
   const open = new Map();
   let chain = Promise.resolve();
@@ -612,7 +812,44 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     onChange();
   }
 
+  /** One job transaction; `alive` (the living tabs, when the browser can tell) is read before it opens. */
+  async function jobTx(projectId, work, {notify = true, live = false} = {}) {
+    let alive = null;
+    if (live && liveTabs) { try { alive = await liveTabs(); } catch { alive = null; } }
+    const out = await backend.tx('readwrite', tx => work(tx, alive, now()));
+    if (notify) onJob(projectId);
+    return out;
+  }
+
   return {
+    /** #108 design jobs (see claimJob above). A store that cannot be written answers {status:'unavailable'}. */
+    async claimJob(request) {
+      try { return await jobTx(request.projectId, (tx, alive, at) => claimJob(tx, {...request, alive}, at, makeId()), {live:true}); }
+      catch { return {status:'unavailable'}; }
+    },
+    async dispatchJob(request, projectId) {
+      // false: not this attempt's to send any more; 'unavailable': the store could not mark it sent (nothing was sent).
+      try { return await jobTx(projectId, (tx, alive, at) => dispatchJob(tx, request, at)); } catch { return 'unavailable'; }
+    },
+    async settleJob(request, projectId) {
+      try { return await jobTx(projectId, (tx, alive, at) => settleJob(tx, request, at)); } catch { return {status:'unavailable'}; }
+    },
+    async mergeJob(request, projectId) {
+      try { return await jobTx(projectId, (tx, alive, at) => mergeJob(tx, request, at)); } catch { return {merged:false, unavailable:true}; }
+    },
+    async readJobs(request) {
+      try { return await backend.tx('readonly', tx => readJobs(tx, request, now())); } catch { return undefined; }
+    },
+    async liveTabs() { try { return liveTabs ? await liveTabs() : null; } catch { return null; } },
+    async createIntent(request) {
+      try { return await jobTx(request.projectId, (tx, alive, at) => createIntent(tx, request, at, makeId()), {notify:false}); } catch { return undefined; }
+    },
+    async adoptIntent(request) {
+      try { return await jobTx(request.projectId, (tx, alive, at) => adoptIntent(tx, {...request, alive}, at), {notify:false, live:true}); } catch { return 'unavailable'; }
+    },
+    async cancelIntent(request) {
+      try { await jobTx(request.projectId, tx => cancelIntent(tx, request), {notify:false}); } catch { /* it lapses within the hour */ }
+    },
     saveMedia(record) {
       return withPhotoFallback([record], ([photo]) => backend.tx('readwrite', tx => tx.put('media', photo)));
     },
@@ -887,6 +1124,7 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         const gone = await backend.tx('readwrite', async tx => {
           const at = now();
           const expired = await expireProjects(tx, at);
+          await sweepCoordination(tx, at);
           const storedIds = await tx.keys('media');
           if (!storedIds.length) return expired;
           const referenced = new Set();

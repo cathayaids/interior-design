@@ -10,9 +10,16 @@ export const GENERATE_ENDPOINT = '/api/generate-space';
 export const GENERATIVE_CONVERTER = 'generative-home/1';
 const SCOPES = ['room', 'home', 'unknown'];
 
+/** The design service's own failures (api/generate-space.js): status → its error code. Only these are known answers. */
+const OWN_FAILURES = {400:'input', 403:'origin', 405:'method', 413:'input', 422:'layout', 429:'busy', 502:'unavailable', 503:'unavailable'};
 export class GenerateError extends Error {
-  /** @param {'network'|'timeout'|'server'|'input'|'invalid'|'busy'|'aborted'} kind */
-  constructor(kind, message) { super(message); this.kind = kind; }
+  /**
+   * @param {'network'|'timeout'|'server'|'input'|'invalid'|'busy'|'aborted'} kind
+   * known: the design service itself answered (its JSON error, a rejection before any work, or an answer that failed the
+   * checks), so it is safe to say what happened and offer a retry. Otherwise (no answer, a timeout, a gateway page)
+   * whether the work was done is unknown.
+   */
+  constructor(kind, message, {status = null, known = kind === 'invalid'} = {}) { super(message); this.kind = kind; this.status = status; this.known = known; }
 }
 
 const text = (value, max) => typeof value === 'string' ? value.normalize('NFKC').replace(/[<>]/g, '').trim().slice(0, max) : '';
@@ -115,18 +122,17 @@ export async function generateSpace(body, {signal, timeoutMs = 90000, fetchImpl 
   let data = null;
   try { data = await response.json(); } catch { /* handled below */ }
   if (!response.ok || !data || data.error) {
-    if (response.status === 413) {
-      throw new GenerateError('input', '這次的資料太多。請縮短需求文字或減少同一次提交的資料。');
-    }
-    if (data?.error === 'input' && response.status === 400) {
-      throw new GenerateError('input', '請核對房間、尺寸或需求，再繼續。');
-    }
-    if (data?.error === 'layout' && response.status === 422) {
-      throw new GenerateError('invalid', text(data.message, 120) || '這組條件還沒排出可用的格局。');
-    }
-    if (response.status === 429) throw new GenerateError('busy', '請稍後再試，或先用手填尺寸看配置。');
-    if (response.status === 504) throw new GenerateError('timeout', '等待設計服務回應逾時。');
-    throw new GenerateError('server', '設計服務暫時無法完成。');
+    const status = response.status ?? null;
+    // Known only when it is this service's own answer: its status code with its own error code (api/generate-space.js).
+    // Anything else (a proxy's 503 with some JSON, a gateway page, no body) may have done the work: unknown.
+    const known = status !== null && OWN_FAILURES[status] !== undefined && OWN_FAILURES[status] === data?.error;
+    if (status === 413) throw new GenerateError('input', '這次的資料太多。請縮短需求文字或減少同一次提交的資料。', {status, known});
+    if (known && status === 400) throw new GenerateError('input', '請核對房間、尺寸或需求，再繼續。', {status, known});
+    if (known && status === 422) throw new GenerateError('invalid', text(data.message, 120) || '這組條件還沒排出可用的格局。', {status, known});
+    if (status === 429) throw new GenerateError('busy', '請稍後再試，或先用手填尺寸看配置。', {status, known});
+    // A gateway that gave up waiting: the service may still have done the work.
+    if (status === 504) throw new GenerateError('timeout', '等待設計服務回應逾時。', {status, known:false});
+    throw new GenerateError('server', '設計服務暫時無法完成。', {status, known});
   }
   return body.step === 'understand' ? cleanBrief(data) : cleanGenerated(data, {planHome:body.conditions?.homeModel?.source?.kind === 'plan' ? body.conditions.homeModel : null});
 }

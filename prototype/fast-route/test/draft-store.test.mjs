@@ -259,6 +259,20 @@ test('rescue backup takes current sweep originals without replacing the tab’s 
 });
 
 /* ---------- 1. two writers of the same project ---------- */
+test('two tabs saving the same design with different timestamps keep one home', async () => {
+  const w = world(), base = await seed(w);
+  const first = tab(w, 'first'), second = tab(w, 'second');
+  first.edit('demo-1', livingRoom({note:'採用暫估尺寸', editedAt:100}), base);
+  second.edit('demo-1', livingRoom({note:'採用暫估尺寸', editedAt:200}), base);
+  await Promise.all([first.store.idle(), second.store.idle()]);
+
+  const saved = await first.store.readAll();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].id, 'demo-1');
+  assert.equal(saved[0].rev, base + 1);
+  assert.equal(second.committed[0].result.projectId, 'demo-1');
+});
+
 for (const order of ['A first', 'B first']) {
   test(`two writers from the same version keep both designs (${order})`, async () => {
     const w = world(), R = await seed(w);

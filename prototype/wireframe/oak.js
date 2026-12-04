@@ -40,7 +40,7 @@ import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/library-thumbnails.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
 import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, remapMediaRefs, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX, MAX_DRAFT_BACKUP_BYTES,
-  CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
+  CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS, canonical, textHash } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
 const furnitureCatalogCache = new Map(), furnitureCatalogState = new Map(), furnitureCatalogPending = new Set();
@@ -423,6 +423,8 @@ const CHANGED_KEY = 'interior-design.changed.v3';
 const newId = () => globalThis.crypto?.randomUUID?.().replaceAll('-', '') ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
 const TAB_ID = newId();
 const TAB_LOCK = 'interior-design.tab:';
+// Design jobs (B2／B4) tell the other tabs that a job changed; only ids travel. See 'B2／B4 design jobs'.
+const jobChannel = globalThis.BroadcastChannel ? new BroadcastChannel('interior-design.jobs') : null;
 let syncing = false;        // a redraw caused by another tab's design only reads
 let storeDown = false;      // the transaction store could not be read
 let importWaiting = [];     // snapshots of older sources that are not imported yet
@@ -506,6 +508,12 @@ const draftStore = createDraftStore({
   isTabAlive:globalThis.navigator?.locks?.query
     ? async id => (await navigator.locks.query()).held.some(lock => lock.name === TAB_LOCK + id)
     : null,
+  // The tabs alive now, for design jobs (who is still sending); null: the store goes by how old a job is.
+  liveTabs:globalThis.navigator?.locks?.query
+    ? async () => (await navigator.locks.query()).held.map(lock => lock.name).filter(name => name?.startsWith(TAB_LOCK)).map(name => name.slice(TAB_LOCK.length))
+    : null,
+  // A design job changed (after its transaction): the other tabs read it again. Only ids travel.
+  onJob:id => jobChannel?.postMessage({projectId:id, from:TAB_ID}),
   onCommitted:(op, result) => {
     const project = owners.get(op.opId);
     owners.delete(op.opId);
@@ -600,6 +608,7 @@ async function refreshFromStore(redraw = false) {
   let changed = false;
   const records = await draftStore.readAll();
   storeDown = records === null;
+  if (records) sweepSessionNotes(records);
   const busy = new Set(owners.values());
   for (const record of records ?? []) {
     projectCount = Math.max(projectCount, Number(record.number) || 0);
@@ -662,6 +671,25 @@ async function refreshFromStore(redraw = false) {
   if (current !== shown || (changed && lastPage === 'homes')) redrawFromOthers();
   else showStorageNotice();
   return changed;
+}
+/** This tab's B2／B4 notes (typed taste, waiting press, expected job; see 'B2／B4 design jobs') go with their home:
+ *  removed once the home has expired or was made anew under the same id. A home only this tab has (not stored yet) keeps them. */
+function sweepSessionNotes(records) {
+  try {
+    const stored = new Map(records.map(record => [record.id, record.gen]));
+    for (const key of Object.keys(sessionStorage)) {
+      const note = /^interior-design\.(taste|intent|expect)\.(.+)$/.exec(key);
+      if (!note) continue;
+      let id = note[2], gen = null;
+      if (note[1] === 'taste') { const cut = id.lastIndexOf('.'); gen = id.slice(cut + 1); id = id.slice(0, cut); if (gen === '0') gen = null; }
+      else {
+        const value = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+        gen = note[1] === 'intent' ? value?.gen ?? null : typeof value === 'string' ? value.split('|')[2] ?? null : null;
+      }
+      const gone = !stored.has(id) ? !projects.has(id) : gen !== null && stored.get(id) !== gen;
+      if (gone) sessionStorage.removeItem(key);
+    }
+  } catch { /* session storage off or unreadable: nothing kept there */ }
 }
 function redrawFromOthers() {
   syncing = true;
@@ -5745,7 +5773,11 @@ function generativeFlow() {
 }
 /** A layout the design service made (kind 'brief', converter generative-home/1): kept as it is. */
 const generatedHome = (state = draft) => state.homeModel?.source?.kind === 'brief' && state.homeModel.source.converter === GENERATIVE_CONVERTER;
-const designJobs = new WeakMap();   // state → {step, status:'pending'|'error', error, controller}
+/* One design job per project: {step, status:'pending'|'error', error, controller}. Keyed by the project id, not the draft
+   object, because another tab's save replaces this tab's draft object (refreshFromStore) while the request runs. */
+const jobsByKey = new Map();
+const jobKey = state => { for (const [id, project] of projects) if (project.draft === state) return id; return state; };
+const designJobs = {get:state => jobsByKey.get(jobKey(state)), set:(state, job) => jobsByKey.set(jobKey(state), job), delete:state => jobsByKey.delete(jobKey(state))};
 
 // The six looks of the revised boards. draft.style (0–2) stays for photos and older pages; 3–5 draw on look 0.
 const DESIGN_STYLES = [
@@ -5768,22 +5800,27 @@ function setDesignStyles(state, styles) {
   setStyle(main <= 2 ? main : 0, state);
 }
 
-function runDesignStep(state, step, body, onDone) {
-  const current = designJobs.get(state);
+/** The answer goes into the project's draft as it is when the answer arrives (onDone(result, latest)). */
+function runDesignStep(state, step, body, onDone, onFail) {
+  const key = jobKey(state);
+  const current = jobsByKey.get(key);
   if (current?.status === 'pending' && current.step === step) return;
   const controller = new AbortController();
   const job = {step, status:'pending', controller};
-  designJobs.set(state, job);
+  jobsByKey.set(key, job);
+  const latest = () => (typeof key === 'string' && projects.get(key)?.draft) || state;
   generateSpace(body, {signal:controller.signal}).then(result => {
-    if (designJobs.get(state) !== job) return;
-    designJobs.delete(state);
-    onDone(result);
+    if (jobsByKey.get(key) !== job) return;
+    jobsByKey.delete(key);
+    const target = latest();
+    onDone(result, target);
     saveProjects();
-    if (state === draft) render(false);
+    if (target === draft) render(false);
   }, error => {
-    if (designJobs.get(state) !== job || error.kind === 'aborted') return;
+    if (jobsByKey.get(key) !== job || error.kind === 'aborted') return;
     Object.assign(job, {status:'error', error});
-    if (state === draft) render(false);
+    onFail?.();
+    if (latest() === draft) render(false);
   });
 }
 
@@ -5813,6 +5850,7 @@ function manualDesignOption(state, preserveInput) {
     state.manualLayout = 'editing';
     state.composeRequested = false;
     designJobs.delete(state);
+    setExpected(projectId, null);   // B4 no longer waits for a first draft in this tab
     if (location.hash.startsWith('#composing?')) location.replace(href('gather'));
     else go('gather');
   }, null, 'button secondary');
@@ -5828,6 +5866,7 @@ function clarifyDesignIdea(state) {
     state.idea = field.value.trim();
     state.brief = null;
     designJobs.delete(state);
+    readingFor.delete(projectId);   // the confirmed sentence is read (once for every tab), not held back by the failed one
     saveProjects();
     go('heard');
   }},
@@ -5841,7 +5880,7 @@ function progressList(lines, done, busy) {
       el('span', {'aria-hidden':'true'}), label)));
 }
 const chipGroup = (label, options, isOn, toggle) => el('div', {class:'flow-choice', role:'group', 'aria-label':label},
-  options.map(option => el('button', {type:'button', 'aria-pressed':String(isOn(option)), onclick:() => toggle(option)}, option)));
+  options.map(option => el('button', {type:'button', 'aria-pressed':String(isOn(option)), 'data-focus-key':label + ':' + option, onclick:() => toggle(option)}, option)));
 
 /** The rooms that will be designed, with the second room's use applied (its name and kind). */
 /** The brief already has a room for this use (a 書房 read from the sentence): the answer confirms it, nothing is renamed. */
@@ -5963,9 +6002,9 @@ function designConditions(state, rooms, scopedPlan = false) {
     ...(typeof state.brief?.allowCorridor === 'boolean' ? {allowCorridor:state.brief.allowCorridor} : {}),
   };
 }
-function conditionList(state, rooms = plannedRooms(state), scopedPlan = false, draftPhase = true) {
+function conditionList(state, rooms = plannedRooms(state), scopedPlan = false, draftPhase = true, looks = designStylesOf(state)) {
   const answers = state.answers ?? {};
-  const styles = designStylesOf(state).map(item => DESIGN_STYLES[item.index][0] + ' ' + item.weight + '%').join('、');
+  const styles = looks.map(item => DESIGN_STYLES[item.index][0] + ' ' + item.weight + '%').join('、');
   const uses = rooms.filter(room => room.use).map(room => room.name + (room.name === room.use ? '' : '→' + room.use));
   return el('dl', {class:'flow-conditions'}, [
     scopedPlan ? ['空間來源', '所選平面圖'] : state.idea && ['你說的', state.idea],
@@ -5986,26 +6025,525 @@ function briefDiagramView(rooms, answers = {}) {
   const drawing = briefDiagram(rooms, {household:answers.household, areaPing:answers.areaPing ? Number(answers.areaPing) : undefined, preferences:answers.musts ?? []});
   return drawing && el('figure', {class:'flow-brief-diagram'}, svg(drawing), el('figcaption', {}, '示意：格局在下一步才會畫出來'));
 }
-// B2 幾個問題: the sentence is read in the background while the questions are answered; every one can be skipped.
+/* B2 先看初稿（2026-12-03 前段少按鈕）: the sentence is read in the background. By default the page shows what was
+   understood and the look recommended for it, with one main action, 先看初稿: the home's 送出 and this press are the two
+   main actions before B4. 「再補幾個細節」 opens the earlier questions and the 1–3 look mix on the same page; whatever is
+   filled in goes into the same draft request. A press made while the sentence is still being read is kept and goes on
+   to B4 as soon as the reading is in; a failed reading keeps the sentence and the press, and 重試 continues from there.
+   Who sends a request, and what a press means across tabs, is decided by the draft store's design jobs (#108,
+   claimJob in fast-route/lib/draft-store.js): see 「B2／B4 design jobs」 below. */
+/* A sentence of taste typed but not yet added (加上) is kept by home and generation for this tab's session: a reload
+   shows it again, also after a crash. It is only text in a field: it never sends anything on its own. */
+const TASTE_PREFIX = 'interior-design.taste.';
+const tasteKey = (id, gen) => TASTE_PREFIX + id + '.' + (gen ?? '0');
+const typedTastes = new Map();   // when sessionStorage is off
+/** A taste as compared: the same words with other spacing, punctuation, case or full-width forms are the same taste. */
+const tasteWords = text => String(text ?? '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu, '');
+/** The tastes with `text` added once: a sentence already there (as compared) is not added again, also by another tab. */
+const withTaste = (list, text) => {
+  const words = tasteWords(text);
+  return !words || list.some(item => tasteWords(item) === words) ? list : [...list, String(text).trim()].slice(-6);
+};
+function typedTaste(id = projectId) {
+  const gen = projects.get(id)?.gen ?? null;
+  try { return sessionStorage.getItem(tasteKey(id, gen)) ?? sessionStorage.getItem(tasteKey(id, null)) ?? ''; }
+  catch { return typedTastes.get(id) ?? ''; }
+}
+function setTypedTaste(id, value) {
+  const gen = projects.get(id)?.gen ?? null;
+  typedTastes.set(id, value ?? '');
+  try {
+    sessionStorage.removeItem(tasteKey(id, null));
+    if (value) sessionStorage.setItem(tasteKey(id, gen), value); else sessionStorage.removeItem(tasteKey(id, gen));
+  } catch { /* this tab's memory still holds it */ }
+}
+/* Builds of #108 before this one coordinated tabs with localStorage notes that held the sentence itself (reading),
+   heartbeats (alive) and drawing notes, and kept B2 notes under a per-tab id. They are removed on start; a typed taste
+   they kept moves to its home. Nothing of the homes themselves is touched. */
+(function clearOldCoordination() {
+  try { for (const key of Object.keys(localStorage)) if (/^interior-design\.(reading|drawing|alive)\./.test(key)) localStorage.removeItem(key); }
+  catch { /* storage off */ }
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      const old = /^interior-design\.b2\.(?:[0-9a-z]{16,}\.)?(taste|intent)\.(.+)$/.exec(key);
+      if (key !== 'interior-design.tab' && !old) continue;
+      if (old?.[1] === 'taste' && sessionStorage.getItem(tasteKey(old[2], null)) == null) {
+        try { const text = JSON.parse(sessionStorage.getItem(key)); if (typeof text === 'string' && text) sessionStorage.setItem(tasteKey(old[2], null), text); }
+        catch { /* not readable: dropped */ }
+      }
+      sessionStorage.removeItem(key);
+    }
+  } catch { /* storage off */ }
+})();
+
+/** The six looks ordered for this home by the design service's helper (design-proposal.js) when it is there. */
+function recommendedLooks(state) {
+  return typeof designProposalLib.recommendGenerativeStyles === 'function'
+    ? designProposalLib.recommendGenerativeStyles({idea:state.idea, household:state.answers?.household, secondRoom:state.answers?.secondRoom,
+      preferences:state.answers?.musts ?? [], needs:state.brief?.needs ?? []}) : DESIGN_STYLES.map((_, index) => index);
+}
+/** Until the owner picks, the looks follow the recommendation (recomputed as answers change) and are what is sent. */
+const looksPicked = state => Boolean(state.designStyles?.length) && state.designStylesFrom !== 'recommended';
+/** What B2／B3 show: worked out on each view, written to the draft only when the draft is asked for (a view saves nothing). */
+const shownLooks = state => looksPicked(state) ? designStylesOf(state) : [{index:recommendedLooks(state)[0], weight:100}];
+const shownMain = state => shownLooks(state).reduce((best, item) => item.weight > best.weight ? item : best).index;
+function followRecommendation(state) {
+  if (looksPicked(state)) return;
+  const index = recommendedLooks(state)[0];
+  if (state.designStylesFrom === 'recommended' && state.designStyles?.length === 1 && state.designStyles[0].index === index) return;
+  setDesignStyles(state, [{index, weight:100}]);
+  state.designStylesFrom = 'recommended';
+}
+function pickLooks(state, styles) {
+  setDesignStyles(state, styles);
+  state.designStylesFrom = 'picked';
+}
+
+/** B3's look cards and their mix, shared by B2's details and the B3 page. */
+function lookPicker(state, onChange) {
+  const chosen = shownLooks(state);
+  const update = styles => { pickLooks(state, styles); saveProjects(); onChange(); };
+  const toggle = index => {
+    const on = chosen.find(item => item.index === index);
+    if (on) { if (chosen.length > 1) update(chosen.filter(item => item !== on)); }
+    else if (chosen.length < 3) {
+      // A new look starts as an even share; the sliders then set the mix.
+      const next = [...chosen, {index, weight:0}];
+      update(next.map(item => ({...item, weight:100 / next.length})));
+    }
+  };
+  const order = recommendedLooks(state);
+  return [
+    el('div', {class:'flow-look-row', role:'group', 'aria-label':'推薦風格'}, order.map((index, rank) => {
+      const [name, picture] = DESIGN_STYLES[index];
+      return el('button', {type:'button', class:'flow-look', 'data-look':String(index), 'data-focus-key':'look:' + index,
+        'aria-pressed':String(chosen.some(item => item.index === index)), onclick:() => toggle(index)},
+        el('img', {src:picture(), alt:''}), el('span', {}, name, rank < 2 && el('small', {class:'flow-recommended'}, '推薦')));
+    })),
+    chosen.length > 1 && el('div', {class:'flow-mix', role:'group', 'aria-label':'風格比例'}, chosen.map(item => el('label', {},
+      el('span', {}, DESIGN_STYLES[item.index][0]),
+      el('input', {type:'range', min:'10', max:'90', step:'10', value:String(item.weight), 'aria-label':DESIGN_STYLES[item.index][0] + '比例',
+        'data-focus-key':'mix:' + item.index,
+        onchange:event => update(chosen.map(other => other === item ? {...other, weight:Number(event.target.value)}
+          : {...other, weight:Math.max(10, (100 - Number(event.target.value)) / (chosen.length - 1))}))}),
+      el('output', {}, item.weight + '%')))),
+  ];
+}
+/** The sentence of taste and its chips (B2 details, B3). */
+function tasteField(state, onChange) {
+  const id = projectId;
+  const taste = el('input', {type:'text', maxlength:'60', placeholder:'例如：再暖一點，不要太灰', 'aria-label':'想要的感覺',
+    'data-focus-key':'taste', value:typedTaste(id), oninput:event => setTypedTaste(id, event.target.value)});
+  const addTaste = () => {
+    const text = taste.value.trim();
+    if (!text) { taste.focus(); return; }
+    state.stylePreferences = withTaste(state.stylePreferences ?? [], text);
+    setTypedTaste(id, '');
+    saveProjects();
+    onChange();
+  };
+  taste.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addTaste(); } });
+  return [
+    el('div', {class:'flow-taste'}, taste, el('button', {type:'button', class:'pill-btn', 'data-focus-key':'taste-add', onclick:addTaste}, '加上')),
+    (state.stylePreferences ?? []).length > 0 && el('ul', {class:'flow-chips', 'aria-label':'想要的感覺'}, state.stylePreferences.map((text, index) => el('li', {},
+      el('span', {}, text), el('button', {type:'button', 'aria-label':'拿掉：' + text, onclick:() => { state.stylePreferences.splice(index, 1); saveProjects(); onChange(); }}, '×')))),
+  ];
+}
+
+/* ---- B2／B4 design jobs (#108) ----
+ * Reading the sentence (stage 'understand') and drawing the first draft (stage 'draft') are jobs of the draft store
+ * (claimJob in fast-route/lib/draft-store.js). A job is the project, its generation, the stage and a digest of the exact
+ * request this tab would send. One read-write transaction decides who sends: this tab ('own'), another tab already
+ * sending the same request ('follow'), a finished one ('done', its result read back, no request), or one that failed
+ * (everyone sees 重試) or whose outcome is unknown (sent by a tab that is gone: never sent again without the person
+ * choosing to). The sender sends only after a second transaction marks its attempt dispatched, and its answer is kept
+ * only while it is still that attempt; it goes into the home only while the home still points at that job and asks
+ * for the same thing. Other tabs hear of every change on a BroadcastChannel and read the job again (also when shown
+ * again and every two seconds while someone else sends), so a missed message is not lost.
+ * A press before the sentence is read is an intent owned by this page (the store checks it); a reload of this tab
+ * takes it back (the page hands it over on pagehide), a copy or a restore cannot, and leaving B2 cancels it. */
+const jobViews = new Map();     // projectId|stage → {keys:Set, pointer, jobs:{key → job}, alive, at}
+const jobRuns = new Map();      // job key → this page's attempt: {attemptId, stage, body, idea, projectId, outcome?, unsaved?}
+const claiming = new Set();     // projectId|stage: a claim of this page is on its way
+const storageTrouble = new Map();   // projectId → what to try again when the store could not be written
+const intents = new Map();      // projectId → 'creating' | 'mine' | 'checking'
+const pressAgain = new Set();   // projectId: a press that a restored tab cannot prove was its own
+const INTENT_PREFIX = 'interior-design.intent.';
+const EXPECT_PREFIX = 'interior-design.expect.';
+const HANDOFF_KEY = 'interior-design.handoff';
+const sessionJson = key => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } };
+const setSession = (key, value) => { try { if (value == null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* this page only */ } };
+const intentRef = id => sessionJson(INTENT_PREFIX + id);
+const expectedJob = id => sessionJson(EXPECT_PREFIX + id);
+const setExpected = (id, key) => setSession(EXPECT_PREFIX + id, key);
+/* The page that wrote this tab's waiting press hands it to its own reload: written on pagehide, read once on start.
+   A copied or restored tab never has it (the old page is still open, or never got to hide). */
+const handedFrom = (() => {
+  const handoff = sessionJson(HANDOFF_KEY);
+  setSession(HANDOFF_KEY, null);
+  return handoff?.doc && Date.now() - handoff.at < 60000 ? handoff.doc : null;
+})();
+addEventListener('pagehide', () => setSession(HANDOFF_KEY, {doc:TAB_ID, at:Date.now()}));
+addEventListener('pageshow', event => { if (event.persisted) setSession(HANDOFF_KEY, null); });
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** Job work started from a render runs after it (never inside a render). */
+const later = work => setTimeout(() => Promise.resolve().then(work).catch(error => console.warn('design job', error?.name)), 0);
+const readingFor = new Map();   // projectId → {idea, key}: the reading this page claimed or follows for the sentence
+const mergeTried = new Map();   // job key → 'trying' | 'in' | 'replaced': taking a finished job into the home
+const pressedHere = new Set();  // first-draft job keys claimed by a press on this page
+const unsentHere = new Set();   // attempts of this page whose dispatch the store could not write (nothing was sent)
+
+/** SHA-256 of the request as sent (canonical JSON); a shorter digest where the browser offers no SubtleCrypto. */
+async function requestDigest(body) {
+  const text = canonical(body);
+  try {
+    const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+    return [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch { return 'h' + textHash(text); }
+}
+/** The first-draft request for a draft (B4's 'draft' phase): what is sent, what its digest is made of. */
+function firstDraftBody(state) {
+  const preliminaryRooms = plannedRooms(state);
+  const base = preliminaryRooms.map(({w, d, h, ...room}) => room);
+  const conditions = {...designConditions(state, base, false)};
+  const sizeHints = preliminaryRooms.flatMap(space => {
+    const axes = textSizeValues(space);
+    return Object.keys(axes).length ? [{id:space.id, ...axes}] : [];
+  });
+  if (sizeHints.length) conditions.sizeHints = sizeHints;
+  const brief = state.brief ? {...state.brief, rooms:state.brief.rooms.map(({w, d, h, ...room}) => room)} : {scope:base.length > 1 ? 'home' : 'room',
+    summary:'先選了' + designStylesOf(state).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '風格，要設計' + base.map(room => room.name).join('、'),
+    rooms:base.map(({id, name, kind}) => ({id, name, kind})), needs:[], questions:[]};
+  return {step:'generate', phase:'draft', idea:state.idea ?? '', brief, styleIndex:mainStyle(state), styles:designStylesOf(state), conditions};
+}
+/** A copy of a project's draft with this press applied (a taste typed but not added, the recommended look, B4 asked for). */
+function pressedDraft(project, typed) {
+  const parts = draftParts(project);
+  const next = projectFromRecord({id:project.id, name:project.name, draft:parts.content, rev:project.rev, gen:project.gen}, {page:project.page, view:parts.view}).draft;
+  if (typed) next.stylePreferences = withTaste(next.stylePreferences ?? [], typed);
+  followRecommendation(next);
+  next.composePhase = 'draft';
+  next.composeRequested = true;
+  next.editedAt = Date.now();
+  const {content} = draftParts({draft:next});
+  return {next, content:{...content, history:lightHistory(content.history), future:lightHistory(content.future)}};
+}
+/** Into the home: a finished first draft (only fields of the draft; the rest of the latest home stays as it is). */
+const mergeFirstDraft = (project, job) => project.draft?.firstDraft?.job === job.key && !project.draft.composeRequested ? null
+  : {...project.draft, composeRequested:false,
+    firstDraft:{at:job.settledAt ?? Date.now(), rooms:job.result.rooms, homeModel:job.result.homeModel, notes:job.result.notes, styles:job.result.styles, job:job.key}};
+/** Into the home: what was understood, only while the home is still about the sentence that was read. */
+const mergeReading = idea => (project, job) => project.draft?.idea !== idea || (project.draft.briefFor === idea && project.draft.briefJob === job.key) ? null
+  : {...project.draft, brief:job.result.brief, briefFor:idea, briefJob:job.key};
+/** The first-draft merge, valid only while the stored home still asks for exactly what this job drew. */
+async function draftMergeCheck(id) {
+  const record = await draftStore.read(id);
+  if (!record) return () => null;
+  const digest = await requestDigest(firstDraftBody(projectFromRecord(record).draft));
+  return (project, job) => project.rev === record.rev && job.digest === digest ? mergeFirstDraft(project, job) : null;
+}
+
+function jobStatus(job, alive) {
+  if (!job) return 'none';
+  if (['done', 'failed', 'unknown'].includes(job.state)) return job.state;
+  // This page's own attempt with no run: one whose dispatch this page could not write is still unsent (stale), else unknown.
+  if (job.owner === TAB_ID) return jobRuns.has(job.key) ? 'running' : unsentHere.has(job.attemptId) && job.state === 'reserved' ? 'stale' : 'unknown';
+  const living = alive ? alive.includes(job.owner) : Date.now() - (job.dispatchedAt ?? job.at) < 100000;
+  return living ? 'running' : job.state === 'reserved' ? 'stale' : 'unknown';
+}
+/** Read the jobs a page shows (the stage's current one, and `keys`); redraw when what it shows changed. */
+async function refreshJobs(id, stage, keys = []) {
+  const project = projects.get(id);
+  if (!project?.gen) return;
+  const slot = id + '|' + stage, known = jobViews.get(slot);
+  const wanted = new Set([...(known?.keys ?? []), ...keys].filter(Boolean));
+  const [read, alive] = await Promise.all([draftStore.readJobs({projectId:id, gen:project.gen, stage, keys:[...wanted]}), draftStore.liveTabs()]);
+  if (read === undefined) return;
+  // Keys this page started to watch meanwhile (a claim that committed while this read ran) stay watched, with what
+  // their claim returned until a read includes them.
+  const current = jobViews.get(slot);
+  const jobs = {...(read?.jobs ?? {})};
+  for (const key of current?.keys ?? []) { if (!wanted.has(key) && current.jobs[key]) jobs[key] ??= current.jobs[key]; wanted.add(key); }
+  const view = {keys:wanted, pointer:read?.pointer ?? null, jobs, alive, at:Date.now()};
+  const shown = value => value && JSON.stringify([value.pointer, [...value.keys].sort(), Object.values(value.jobs).map(job => [job.key, jobStatus(job, value.alive), job.attemptId])]);
+  jobViews.set(slot, view);
+  if (shown(view) !== shown(known) && projectId === id && location.hash.startsWith(stage === 'understand' ? '#heard' : '#composing')) render(false);
+}
+const viewOf = (id, stage) => jobViews.get(id + '|' + stage);
+function rememberClaim(id, stage, claim) {
+  const view = viewOf(id, stage) ?? {keys:new Set(), pointer:null, jobs:{}, alive:null, at:0};
+  view.keys.add(claim.key);
+  if (claim.job) view.jobs[claim.key] = claim.job;
+  if (['own', 'follow', 'done'].includes(claim.status) && claim.explicit !== false) view.pointer = claim.key;
+  jobViews.set(id + '|' + stage, view);
+}
+jobChannel?.addEventListener('message', ({data}) => {
+  if (!data?.projectId || data.projectId !== projectId) return;
+  if (location.hash.startsWith('#heard')) inBackground(() => refreshJobs(data.projectId, 'understand'));
+  if (location.hash.startsWith('#composing') || location.hash.startsWith('#heard')) inBackground(() => refreshJobs(data.projectId, 'draft'));
+  if (location.hash.startsWith('#composing')) inBackground(() => refreshJobs(data.projectId, 'confirmed'));
+});
+const watchJobs = () => {
+  if (document.visibilityState === 'hidden' || !projects.get(projectId)?.gen) return;
+  if (location.hash.startsWith('#heard')) refreshJobs(projectId, 'understand').catch(() => {});
+  if (location.hash.startsWith('#composing')) { refreshJobs(projectId, 'draft').catch(() => {}); refreshJobs(projectId, 'confirmed').catch(() => {}); }
+};
+document.addEventListener('visibilitychange', watchJobs);
+setInterval(() => {
+  // Someone else sends: their page may close (its lock goes) without a word.
+  const busy = stage => Object.values(viewOf(projectId, stage)?.jobs ?? {}).some(job => ['reserved', 'dispatched'].includes(job.state) && job.owner !== TAB_ID);
+  if ((location.hash.startsWith('#heard') && busy('understand')) || (location.hash.startsWith('#composing') && (busy('draft') || busy('confirmed')))) watchJobs();
+}, 2000);
+
+/** This page sends one claimed attempt: dispatch first, then the request, then its answer (kept until it is stored). */
+async function runJob(id, claim, body, stage, idea = null) {
+  const key = claim.key, attemptId = claim.job.attemptId;
+  jobRuns.set(key, {attemptId, stage, body, idea, projectId:id});
+  const sent = await draftStore.dispatchJob({key, attemptId, owner:TAB_ID}, id);
+  if (sent !== true) {
+    jobRuns.delete(key);
+    // The store could not mark it sent: nothing went out. Say so; 重試本機儲存 sends this same attempt's request then.
+    if (sent === 'unavailable') { unsentHere.add(attemptId); storageTrouble.set(id, () => {}); }
+    await refreshJobs(id, stage, [key]);
+    if (sent === 'unavailable' && projectId === id) render(false);
+    return;
+  }
+  let outcome;
+  try {
+    const result = await generateSpace(body);
+    outcome = {ok:true, result:stage !== 'understand' ? {rooms:result.rooms, homeModel:result.homeModel, notes:result.notes, styles:body.styles} : {brief:result}};
+  } catch (error) {
+    outcome = {ok:false, known:Boolean(error?.known), kind:error?.kind ?? 'network', message:error?.message ?? ''};
+  }
+  jobRuns.get(key).outcome = outcome;
+  await storeOutcome(key);
+}
+/** Store an answer of this page (again, after the store could not take it: no new request). */
+async function storeOutcome(key) {
+  const run = jobRuns.get(key);
+  if (!run?.outcome) return;
+  const id = run.projectId;
+  saveProjects();
+  await draftStore.idle();
+  let settled;
+  for (let round = 0; round < 3; round++) {
+    const merge = run.stage === 'draft' ? await draftMergeCheck(id) : run.stage === 'confirmed' ? await confirmedMergeCheck(id) : mergeReading(run.idea);
+    settled = round === 0 ? await draftStore.settleJob({key, attemptId:run.attemptId, outcome:run.outcome, merge}, id)
+      : {...settled, ...await draftStore.mergeJob({key, merge}, id)};
+    // The home moved on between reading it and storing: check again on the new revision.
+    if (settled.status !== 'done' || settled.merged || run.stage === 'understand') break;
+    const record = await draftStore.read(id);
+    if (!record || record.rev === settled.rev) break;
+  }
+  run.unsaved = settled.status === 'unavailable';
+  if (!run.unsaved) jobRuns.delete(key);
+  if (settled.merged) announce();
+  await refreshFromStore(true);
+  await refreshJobs(id, run.stage, [key]);
+  if (projectId === id) render(false);
+}
+
+/** B2: the sentence is read once for every tab of this home (claim; the sender reads, the others wait for it). */
+async function claimReading(id, {retryOf = null} = {}) {
+  const slot = id + '|understand';
+  if (claiming.has(slot)) return;
+  claiming.add(slot);
+  try {
+    saveProjects();
+    await draftStore.idle();
+    const project = projects.get(id);
+    if (!project?.gen) { storageTrouble.set(id, () => claimReading(id, {retryOf})); return; }
+    const idea = project.draft.idea ?? '';
+    const body = {step:'understand', idea};
+    const claim = await draftStore.claimJob({projectId:id, gen:project.gen, stage:'understand', digest:await requestDigest(body), owner:TAB_ID,
+      merge:mergeReading(idea), retryOf});
+    if (claim.status === 'unavailable' || claim.status === 'gone') { storageTrouble.set(id, () => claimReading(id, {retryOf})); return; }
+    storageTrouble.delete(id);
+    readingFor.set(id, {idea, key:claim.key});
+    rememberClaim(id, 'understand', claim);
+    if (claim.status === 'own') runJob(id, claim, body, 'understand', idea);
+    if (claim.status === 'done') await refreshFromStore(true);
+  } finally {
+    claiming.delete(slot);
+    if (projectId === id && location.hash.startsWith('#heard')) render(false);
+  }
+}
+/** Whether this page may still act on the press it kept for this home (a reload of the page that pressed may). */
+async function checkIntent(id) {
+  const ref = intentRef(id), project = projects.get(id);
+  if (intents.has(id) || !ref) return;
+  if (!project?.gen || ref.gen !== project.gen) { setSession(INTENT_PREFIX + id, null); return; }
+  intents.set(id, 'checking');
+  let verdict = await draftStore.adoptIntent({projectId:id, gen:ref.gen, intentId:ref.id, owner:TAB_ID, from:handedFrom});
+  // The page being reloaded may hold its lock a moment longer.
+  for (let tries = 0; verdict === 'copy' && handedFrom && tries < 8; tries++) {
+    await sleep(250);
+    verdict = await draftStore.adoptIntent({projectId:id, gen:ref.gen, intentId:ref.id, owner:TAB_ID, from:handedFrom});
+  }
+  if (verdict === 'mine' || verdict === 'adopted') intents.set(id, 'mine');
+  else {
+    intents.delete(id);
+    // The store cannot be read: keep the press's note and ask again from 重試本機儲存 (not on every redraw).
+    if (verdict === 'unavailable') storageTrouble.set(id, () => {});
+    else setSession(INTENT_PREFIX + id, null);
+    if (verdict === 'orphan') pressAgain.add(id);
+  }
+  if (projectId === id && location.hash.startsWith('#heard')) render(false);
+}
+/** Leaving B2 (back, another home): a press that has not been sent yet does not go on by itself. */
+function dropIntent(id) {
+  const ref = intentRef(id), project = projects.get(id);
+  intents.delete(id);
+  setSession(INTENT_PREFIX + id, null);
+  if (ref && project?.gen) draftStore.cancelIntent({projectId:id, gen:ref.gen, intentId:ref.id, owner:TAB_ID});
+}
+
+/** Into B4 with what is on the page: one claim; this press's own change is written only if this page is the sender. */
+function startFirstDraft(state, options = {}) {
+  const id = projectId, slot = id + '|draft';
+  if (claiming.has(slot)) return;
+  claiming.add(slot);
+  claimFirstDraft(id, options).catch(error => console.warn('first draft', error?.name)).finally(() => claiming.delete(slot));
+}
+async function claimFirstDraft(id, {intent = false, retryOf = null, replace = false} = {}) {
+  let claim, body, typed;
+  for (let round = 0; round < 4; round++) {
+    // The waiting press goes on only while it is still this page's and B2 is still open (leaving cancels it).
+    if (intent && (!intentRef(id) || intents.get(id) !== 'mine' || projectId !== id || !location.hash.startsWith('#heard'))) return;
+    saveProjects();
+    await draftStore.idle();
+    const project = projects.get(id);
+    if (!project?.gen) { storageTrouble.set(id, () => startFirstDraft(project?.draft, {intent, retryOf, replace})); break; }
+    typed = typedTaste(id).trim();
+    const {next, content} = pressedDraft(project, typed);
+    body = firstDraftBody(next);
+    const ref = intent ? intentRef(id) : null;
+    const digest = await requestDigest(body);
+    // The press asks for more than the stored home does (a taste typed again): it goes in with the draft it meets.
+    const carry = digest !== await requestDigest(firstDraftBody(project.draft));
+    claim = await draftStore.claimJob({projectId:id, gen:project.gen, stage:'draft', digest, owner:TAB_ID,
+      rev:project.rev, patch:() => content, carry, merge:mergeFirstDraft, retryOf, intent:ref?.id ?? null});
+    if (claim.status !== 'stale') break;
+    await refreshFromStore(false);   // another tab changed the home meanwhile: press again on what it is now
+  }
+  if (!claim || ['unavailable', 'gone'].includes(claim.status)) {
+    storageTrouble.set(id, () => startFirstDraft(projects.get(id)?.draft, {intent, retryOf, replace}));
+    if (projectId === id) render(false);
+    return;
+  }
+  storageTrouble.delete(id);
+  if (intent) {
+    const ref = intentRef(id), project = projects.get(id);
+    if (ref && project?.gen && !['own', 'follow', 'done'].includes(claim.status)) draftStore.cancelIntent({projectId:id, gen:ref.gen, intentId:ref.id, owner:TAB_ID});
+    intents.delete(id);
+    setSession(INTENT_PREFIX + id, null);
+    if (claim.status === 'not-owner') { if (projectId === id) render(false); return; }
+  }
+  if (claim.status === 'stale') { if (projectId === id) render(false); return; }
+  // The press is in the store: the taste it carried was sent (or is being drawn by the other tab) with it.
+  if (['own', 'follow', 'done'].includes(claim.status) && typed) setTypedTaste(id, '');
+  // The press's own change (or a finished draft taken in) is in the home now: the other tabs read it.
+  if (claim.status === 'own' || claim.merged || claim.carried) announce();
+  setExpected(id, claim.key);
+  pressedHere.add(claim.key);
+  rememberClaim(id, 'draft', claim);
+  if (claim.status === 'own') runJob(id, claim, body, 'draft');
+  await refreshFromStore(false);
+  if (projectId !== id) return;
+  const target = claim.status === 'done' && (claim.merged || projects.get(id)?.draft.firstDraft?.job === claim.key) ? 'first-draft' : 'composing';
+  if (location.hash.startsWith('#' + target)) render(false);
+  else if (replace || location.hash.startsWith('#composing')) location.replace(href(target));
+  else go(target);
+}
+
+/* B2's two footer buttons read the page's state when pressed, so the same button can stay on screen through a redraw
+   (render keeps nodes marked data-keep-node): a press whose button-down came before the reading returned and whose
+   button-up came after it is still one click. */
+function pressFirstDraft() {
+  if (!location.hash.startsWith('#heard')) return;
+  const state = draft, id = projectId;
+  pressAgain.delete(id);
+  if (!meaningfulIdea(state.idea)) return;
+  if (state.briefFor === state.idea && state.brief) { if (plannedRooms(state).length) startFirstDraft(state); return; }
+  if (intents.has(id)) return;
+  // Pressed before the sentence is read: kept as this page's intent, and B4 follows once the reading is in.
+  intents.set(id, 'creating');
+  render(false);
+  (async () => {
+    await draftStore.idle();
+    const gen = projects.get(id)?.gen;
+    const made = gen ? await draftStore.createIntent({projectId:id, gen, owner:TAB_ID}) : undefined;
+    // Left B2 (or another home) while it was being written: the press does not go on.
+    if (made && intents.get(id) !== 'creating') { draftStore.cancelIntent({projectId:id, gen, intentId:made, owner:TAB_ID}); return; }
+    if (made) { setSession(INTENT_PREFIX + id, {id:made, gen}); intents.set(id, 'mine'); storageTrouble.delete(id); }
+    else { intents.delete(id); storageTrouble.set(id, () => pressFirstDraft()); }
+    if (projectId === id) render(false);
+  })().catch(() => intents.delete(id));
+}
+function toggleHeardDetails() {
+  if (!location.hash.startsWith('#heard')) return;
+  draft.heardDetails = !draft.heardDetails;
+  // A waiting press stays: what is added before the reading is in goes into the same draft.
+  saveProjects();
+  render(false);
+  if (draft.heardDetails) screen.querySelector('#flow-details .flow-q')?.scrollIntoView({block:'nearest'});
+}
+
 function heardPage() {
   const state = draft;
+  const id = projectId;
   state.answers ??= {musts:[]};
-  const job = designJobs.get(state);
   const hasIdea = meaningfulIdea(state.idea);
-  const ask = () => runDesignStep(state, 'understand', {step:'understand', idea:state.idea}, brief => { state.brief = brief; state.briefFor = state.idea; });
-  if (hasIdea && (!state.brief || state.briefFor !== state.idea) && !job) ask();
-  const pending = designJobs.get(state);
-  const answer = change => { change(state.answers); saveProjects(); render(false); };
   const brief = state.briefFor === state.idea ? state.brief : null;
+  const trouble = storageTrouble.get(id);
+  if (intentRef(id) && !intents.has(id) && !trouble) later(() => checkIntent(id));
+  const read = readingFor.get(id);
+  const readView = viewOf(id, 'understand');
+  const statusOf = key => jobRuns.get(key)?.unsaved ? 'unsaved' : readView?.jobs[key] ? jobStatus(readView.jobs[key], readView.alive) : 'none';
+  // A reading that failed or went unanswered stays on screen while the sentence is edited: only 重試 sends the new one.
+  const held = read && read.idea !== state.idea && ['failed', 'unknown'].includes(statusOf(read.key));
+  const readKey = read?.idea === state.idea || held ? read.key : null;
+  const readJob = readKey ? readView?.jobs[readKey] : null;
+  const reading = brief ? 'done' : readKey ? statusOf(readKey) : 'none';
+  if (hasIdea && !brief && !trouble && !claiming.has(id + '|understand')) {
+    // Not asked yet for this sentence, or asked by a page that closed before sending it: ask (once for every tab).
+    // One sent and never answered (its page closed or reloaded meanwhile) is not sent again by itself: 重新讀取.
+    if (!readKey || reading === 'stale') later(() => claimReading(id, {retryOf:readJob?.owner === TAB_ID ? readJob.attemptId : null}));
+    // Read already (here or elsewhere) but not in this home yet: take it in, only while the home still has this sentence.
+    else if (reading === 'done' && !mergeTried.has(readKey)) {
+      mergeTried.set(readKey, 'trying');
+      const key = readKey, idea = state.idea;
+      later(async () => {
+        const merged = await draftStore.mergeJob({key, merge:mergeReading(idea)}, id);
+        if (merged.unavailable) { mergeTried.delete(key); storageTrouble.set(id, () => {}); }
+        else if (merged.merged) announce();
+        await refreshFromStore(true);
+        if (projectId === id) render(false);
+      });
+    }
+  }
+  const redraw = () => render(false);
+  const answer = change => { change(state.answers); saveProjects(); redraw(); };
   const rooms = brief ? plannedRooms(state) : [];
+  // 先看初稿 was pressed by this page (or the page it reloads) while the sentence was read: the same press goes on now (once),
+  // unless the reading found no room to draw (then it is dropped and the page asks for one).
+  if (brief && intents.get(id) === 'mine' && !trouble) later(() => rooms.length ? startFirstDraft(draft, {intent:true}) : dropIntent(id));
   const heard = el('aside', {class:'focus-flow-visual flow-heard-panel', 'aria-labelledby':'flow-heard-title'},
     el('h2', {id:'flow-heard-title'}, '我聽懂的'),
     flowBubble(state.idea),
-    !hasIdea || (brief && !rooms.length)
-      ? [el('p', {class:'flow-summary'}, '還不知道要設計哪個空間。'), clarifyDesignIdea(state)]
-      : pending?.status === 'error'
-      ? [designFailure(pending, () => { designJobs.delete(state); render(false); }), clarifyDesignIdea(state)]
-      : !brief ? [progressList(['聽懂你要的空間', '整理房間與生活需求'], 0, true), el('small', {class:'muted'}, '可以先回答右邊的問題。')]
+    trouble ? storageCard(trouble)
+    // Nothing to design yet (only punctuation, or a reading with no room): say so and ask for one sentence.
+    : !hasIdea || (brief && !rooms.length) ? [el('p', {class:'flow-summary'}, '還不知道要設計哪個空間。'), clarifyDesignIdea(state)]
+    : reading === 'failed'
+      ? [designFailure(failureOf(readJob), readJob.failure?.kind !== 'input' && (() => claimReading(id, {retryOf:readJob.attemptId}))), clarifyDesignIdea(state)]
+    : reading === 'unknown'
+      ? el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, '還不確定讀懂了沒有'),
+        el('p', {}, '送出去之後沒有收到確定的結果（斷線、分頁關掉或服務中途出錯）。你填的內容都還在。'),
+        el('div', {class:'flow-failure-actions'}, button('重新讀取', () => claimReading(id, {retryOf:readJob.attemptId}), null, 'button primary')))
+    : reading === 'unsaved'
+      ? el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, '讀好了，但還沒存進這台裝置'),
+        el('div', {class:'flow-failure-actions'}, button('再存一次', () => storeOutcome(readKey), null, 'button primary')))
+      : !brief ? [progressList(['聽懂你要的空間', '整理房間與生活需求'], 0, true), el('small', {class:'muted'}, '可以先按「先看初稿」，讀懂就開始畫。')]
       : [el('p', {class:'flow-summary'}, brief.scope === 'home' ? '整戶・' + rooms.length + ' 個空間' : brief.scope === 'room' ? '單一空間' : '範圍還不確定'),
         // Slot for the brief diagram (Owner: briefDiagram(rooms, {household, areaPing, preferences}) → SVG string).
         briefDiagramView(rooms, state.answers),
@@ -6019,96 +6557,108 @@ function heardPage() {
           state.answers.area && (state.answers.areaPing ? '約 ' + pingText(state.answers.area) : '坪數不知道'),
           ...(state.answers.musts ?? []), ...brief.needs].filter(Boolean).map(text => el('li', {}, text))),
         brief.questions.length > 0 && el('div', {class:'flow-questions'}, el('strong', {}, '還想確認'), el('ul', {}, brief.questions.map(question => el('li', {}, question))))]);
-  return focusedFlow('flow-heard', 0, heard, [
-    el('h1', {tabindex:'-1'}, '幾個問題，讓格局更準'),
-    el('p', {class:'space-hint'}, '每一題都可以跳過。'),
-    el('h2', {class:'flow-q'}, '住幾人？'), chipGroup('住幾人', HOUSEHOLD, option => state.answers.household === option,
+  const looks = shownLooks(state);
+  const lead = shownMain(state);
+  const picked = looksPicked(state);
+  const lookName = looks.map(item => DESIGN_STYLES[item.index][0] + (looks.length > 1 ? ' ' + item.weight + '%' : '')).join('＋');
+  const summary = el('section', {class:'flow-understood', 'aria-labelledby':'flow-understood-title'},
+    el('h2', {id:'flow-understood-title', class:'sr-only'}, '已理解的概要'),
+    el('dl', {class:'flow-conditions'}, [
+      ['你說的', state.idea || '—'],
+      ['要設計', brief ? (brief.scope === 'home' ? '整戶・' : '') + rooms.map(room => room.name).join('、') : ['failed', 'unknown'].includes(reading) || trouble ? '還沒讀懂這句話' : '正在讀你說的…'],
+      brief && brief.needs.length > 0 && ['聽到的需求', brief.needs.join('、')],
+    ].filter(Boolean).flatMap(([term, value]) => [el('dt', {}, term), el('dd', {}, value)])),
+    el('div', {class:'flow-recommend'},
+      el('img', {src:DESIGN_STYLES[lead][1](), alt:''}),
+      el('p', {}, el('small', {}, picked ? '你選的風格' : '推薦風格'), el('strong', {}, lookName),
+        el('small', {}, picked ? '可以在細節裡再調。' : brief ? '照你說的挑的，可以在細節裡換或混合。' : '讀懂你說的之後會再對一次。'))));
+  const open = Boolean(state.heardDetails);
+  const details = open && el('section', {id:'flow-details', class:'flow-details', 'aria-labelledby':'flow-details-title'},
+    el('h2', {id:'flow-details-title', class:'sr-only'}, '補充細節'),
+    el('p', {class:'space-hint'}, '每一題都可以跳過，填了就一起送去畫。'),
+    el('h3', {class:'flow-q'}, '住幾人？'), chipGroup('住幾人', HOUSEHOLD, option => state.answers.household === option,
       option => answer(answers => { answers.household = answers.household === option ? undefined : option; })),
-    el('h2', {class:'flow-q'}, '第二間房做什麼？'), chipGroup('第二間房', SECOND_ROOM, option => state.answers.secondRoom === option,
+    el('h3', {class:'flow-q'}, '第二間房做什麼？'), chipGroup('第二間房', SECOND_ROOM, option => state.answers.secondRoom === option,
       option => answer(answers => { answers.secondRoom = answers.secondRoom === option ? undefined : option; })),
     brief && state.answers.secondRoom && state.answers.secondRoom !== '先不決定' && plannedUse(brief.rooms, state.answers.secondRoom)
       && el('small', {class:'flow-q-note', role:'status'}, '已規劃' + state.answers.secondRoom + '，保留原本房數'),
-    el('h2', {class:'flow-q'}, '一定要有（可複選）'), chipGroup('一定要有', MUSTS, option => (state.answers.musts ?? []).includes(option),
+    el('h3', {class:'flow-q'}, '一定要有（可複選）'), chipGroup('一定要有', MUSTS, option => (state.answers.musts ?? []).includes(option),
       option => answer(answers => { answers.musts = (answers.musts ?? []).includes(option) ? answers.musts.filter(item => item !== option) : [...(answers.musts ?? []), option]; })),
-    el('h2', {class:'flow-q'}, '大約幾坪？'), chipGroup('大約幾坪', AREAS.map(([label]) => label), option => state.answers.area === option,
+    el('h3', {class:'flow-q'}, '大約幾坪？'), chipGroup('大約幾坪', AREAS.map(([label]) => label), option => state.answers.area === option,
       option => answer(answers => {
         answers.area = answers.area === option ? undefined : option;
         answers.areaPing = answers.area ? AREAS.find(([label]) => label === answers.area)[1] : undefined;
       })),
-  ], (rooms.length > 0 || (hasIdea && !brief && pending?.status !== 'error')) && el('div', {class:'space-actions'},
-    link('略過，直接挑風格', 'styles', 'text-link'),
-    button(rooms.length ? '下一步：挑風格' : '還在整理你說的…', () => { if (rooms.length) go('styles'); }, null, 'button primary')));
+    el('h3', {class:'flow-q'}, '風格（挑 1–3 個，可以混合）'),
+    ...lookPicker(state, redraw),
+    ...tasteField(state, redraw),
+    el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state, undefined, false, true, shownLooks(state))));
+  // A reload of the page that pressed shows its press as waiting while the store confirms it is still its own.
+  const waiting = ['creating', 'mine'].includes(intents.get(id))
+    || Boolean(handedFrom && intentRef(id) && (!intents.has(id) || intents.get(id) === 'checking'));
+  return focusedFlow('flow-heard', 0, heard, [
+    el('h1', {tabindex:'-1'}, '先畫一版給你看'),
+    el('p', {class:'space-hint'}, '照你說的和推薦的風格先畫初稿；想講得更細，再補幾個細節。'),
+    summary,
+    details,
+  ], hasIdea && !(brief && !rooms.length) && el('div', {class:'space-actions flow-heard-actions'},
+    el('button', {type:'button', class:'text-link flow-details-toggle', 'aria-expanded':String(open), ...(open ? {'aria-controls':'flow-details'} : {}),
+      'data-focus-key':'details-toggle', 'data-keep-node':'details-toggle', onclick:toggleHeardDetails}, open ? '收起細節' : '再補幾個細節'),
+    el('button', {type:'button', class:'button primary', 'data-focus-key':'first-draft', 'data-keep-node':'first-draft',
+      ...(waiting ? {'aria-disabled':'true', 'aria-describedby':'flow-intent-note'} : {}), onclick:pressFirstDraft}, '先看初稿'),
+    waiting && el('small', {id:'flow-intent-note', class:'flow-intent-note', role:'status'},
+      ['failed', 'unknown'].includes(reading) ? '重試成功後就開始畫，不用再按。' : '讀懂你說的就開始畫，不用再按。'),
+    !waiting && pressAgain.has(id) && el('small', {id:'flow-intent-note', class:'flow-intent-note', role:'status'}, '上次按的「先看初稿」沒有接著畫，要畫請再按一次。')));
 }
 
-// B3 挑風格（可合併）: one to three looks, how much of each, a sentence of taste, and the whole list of what goes in.
+// B3 挑風格（可合併）: kept for drafts saved on it and for B4's 「回去改風格」. The same picker as B2's details.
 function stylesPage() {
   const state = draft;
   if (!state.brief) { location.replace(href('heard')); return el('div'); }
-  const chosen = designStylesOf(state);
-  const update = styles => { setDesignStyles(state, styles); saveProjects(); render(false); };
-  const toggle = index => {
-    const on = chosen.find(item => item.index === index);
-    if (on) { if (chosen.length > 1) update(chosen.filter(item => item !== on)); }
-    else if (chosen.length < 3) {
-      // A new look starts as an even share; the sliders then set the mix.
-      const next = [...chosen, {index, weight:0}];
-      update(next.map(item => ({...item, weight:100 / next.length})));
-    }
-    // The page is rebuilt: the keyboard stays on the card that was pressed.
-    screen.querySelector('.flow-look[data-look="' + index + '"]')?.focus({preventScroll:true});
-  };
-  const taste = el('input', {type:'text', maxlength:'60', placeholder:'例如：再暖一點，不要太灰', 'aria-label':'想要的感覺'});
+  const redraw = () => render(false);
+  const main = shownMain(state);
+  // A taste typed but not added still goes with the rooms to the manual layout (#110).
   const keepTaste = () => {
-    const text = taste.value.trim();
+    const text = typedTaste(projectId).trim();
     if (!text) return false;
-    state.stylePreferences = [...(state.stylePreferences ?? []), text].slice(-6);
+    state.stylePreferences = withTaste(state.stylePreferences ?? [], text);
+    setTypedTaste(projectId, '');
     return true;
   };
-  const addTaste = () => {
-    if (!keepTaste()) return;
-    saveProjects();
-    render(false);
-  };
-  const main = mainStyle(state);
-  // Ordered for this home by the design service's helper when it is there (design-proposal.js); the first two say 推薦.
-  const order = typeof designProposalLib.recommendGenerativeStyles === 'function'
-    ? designProposalLib.recommendGenerativeStyles({idea:state.idea, household:state.answers?.household, secondRoom:state.answers?.secondRoom,
-      preferences:state.answers?.musts ?? [], needs:state.brief?.needs ?? []}) : DESIGN_STYLES.map((_, index) => index);
   return focusedFlow('flow-styles', 0,
     el('div', {class:'focus-flow-visual flow-visual'}, el('img', {src:DESIGN_STYLES[main][1](), alt:DESIGN_STYLES[main][0] + '（示意）'}),
       el('span', {class:'flow-visual-pill'}, '主風格：' + DESIGN_STYLES[main][0])),
     [
       el('h1', {tabindex:'-1'}, '挑 1–3 個風格'),
       el('p', {class:'space-hint'}, '選了兩三個，可以調各佔多少。'),
-      el('div', {class:'flow-look-row', role:'group', 'aria-label':'推薦風格'}, order.map((index, rank) => {
-        const [name, picture] = DESIGN_STYLES[index];
-        return el('button', {type:'button', class:'flow-look', 'data-look':String(index), 'aria-pressed':String(chosen.some(item => item.index === index)), onclick:() => toggle(index)},
-          el('img', {src:picture(), alt:''}), el('span', {}, name, rank < 2 && el('small', {class:'flow-recommended'}, '推薦')));
-      })),
-      chosen.length > 1 && el('div', {class:'flow-mix', role:'group', 'aria-label':'風格比例'}, chosen.map(item => el('label', {},
-        el('span', {}, DESIGN_STYLES[item.index][0]),
-        el('input', {type:'range', min:'10', max:'90', step:'10', value:String(item.weight), 'aria-label':DESIGN_STYLES[item.index][0] + '比例',
-          onchange:event => update(chosen.map(other => other === item ? {...other, weight:Number(event.target.value)}
-            : {...other, weight:Math.max(10, (100 - Number(event.target.value)) / (chosen.length - 1))}))}),
-        el('output', {}, item.weight + '%')))),
-      el('div', {class:'flow-taste'}, taste, button('加上', addTaste, null, 'pill-btn')),
-      (state.stylePreferences ?? []).length > 0 && el('ul', {class:'flow-chips', 'aria-label':'想要的感覺'}, state.stylePreferences.map((text, index) => el('li', {},
-        el('span', {}, text), el('button', {type:'button', 'aria-label':'拿掉：' + text, onclick:() => { state.stylePreferences.splice(index, 1); saveProjects(); render(false); }}, '×')))),
-      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state)),
+      ...lookPicker(state, redraw),
+      ...tasteField(state, redraw),
+      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state, undefined, false, true, shownLooks(state))),
     ],
     el('div', {class:'space-actions'}, link('‹ 改問題', 'heard', 'text-link'),
       plannedRooms(state).length
-        ? button('照這些畫一版', () => { keepTaste(); state.composePhase = 'draft'; state.composeRequested = true; designJobs.delete(state); go('composing'); }, null, 'button primary')
+        ? button('照這些畫一版', () => startFirstDraft(state), null, 'button primary')
         : [link('先補要設計的空間', 'heard', 'button primary'), manualDesignOption(state, keepTaste)]));
 }
 
 // B4 畫圖中: one request; each line says what really happened. phase 'draft' (from B3, B5) or 'confirmed' (from C).
 function composingPage() {
   const state = draft;
-  const phase = state.composePhase === 'draft' ? 'draft' : 'confirmed';
-  const runningJob = designJobs.get(state);
-  const preliminaryRooms = phase === 'draft' ? plannedRooms(state) : [];
-  const base = phase === 'draft' ? preliminaryRooms.map(({w, d, h, ...room}) => room) : state.spaces.filter(space => space.name).map(space => {
+  // The first draft is a design job (see 'B2／B4 design jobs'); this tab shows the one it expects.
+  if (expectedJob(projectId) || state.composePhase === 'draft') return draftComposing(state, projectId);
+  return confirmedComposing(state, projectId);
+}
+
+/* ---- C1 → B4 'confirmed' (#108 QA T6) ----
+ * Building the home from the person's rooms and sizes is a design job too (stage 'confirmed', the same claim, dispatch
+ * and settle as the first draft). The press in C1 claims it; once its dispatch is written, a reload or another tab never
+ * sends it again by itself: an answer that never came back shows 「還不確定有沒有畫好」 with 重新生成, and the manual sizes
+ * stay one tap away. The answer goes into the home inside the store, only while the home still asks for exactly that
+ * (same request, still waiting, not switched to the manual sizes). */
+/** What C1 sends: the home's named rooms with the sizes and photo readings the person gave. */
+function confirmedRequest(state) {
+  const named = (state.spaces ?? []).filter(space => space.name);
+  const base = named.map(space => {
     const finishes = photoFinishLook(space, roomEdits(space, state));
     const shot = (space.photos ?? []).find(item => item.mediaId === space.activePhotoId) ?? space.photos?.at(-1);
     // Only the owner's sizes and plan readings can constrain the geometry.
@@ -6118,16 +6668,12 @@ function composingPage() {
       ...(finishes.floor || finishes.wall ? {materials:{...(finishes.floor ? {floor:shot?.analysis?.floorMaterial} : {}), ...(finishes.wall ? {wall:shot?.analysis?.wallMaterial} : {})}} : {}),
       ...(shot?.analysis ? {observations:[...(shot.analysis.largeFurniture ?? []).map(piece => piece.label), ...(shot.analysis.observations ?? [])].slice(0, 12)} : {})};
   });
-  const job = runningJob ?? (base.length ? null : {
-    status:'error', error:new GenerateError('input', '先補上要設計的房間，或改用手填尺寸。'),
-  });
-  const measuredPlan = phase === 'confirmed' && state.homeModel?.source?.kind === 'plan';
+  const measuredPlan = state.homeModel?.source?.kind === 'plan';
   const conditions = {...designConditions(state, base, measuredPlan), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
-  const sizeHints = measuredPlan ? [] : (phase === 'draft' ? preliminaryRooms : state.spaces.filter(space => space.name)).flatMap(space => {
+  const sizeHints = measuredPlan ? [] : named.flatMap(space => {
     const planEstimate = field => field !== 'h' && hasPlanRoom(space) && space.unsure && sizeSource(space, field, state) === 'estimate';
-    const axes = phase === 'draft' ? textSizeValues(space)
-      : Object.fromEntries(dimensionFields.filter(field => pendingSizeReview(space, field) || sizeGuessApplies(space, field) || photoEstimateApplies(space, field) || planEstimate(field))
-        .map(field => [field, Number(space[field])]));
+    const axes = Object.fromEntries(dimensionFields.filter(field => pendingSizeReview(space, field) || sizeGuessApplies(space, field) || photoEstimateApplies(space, field) || planEstimate(field))
+      .map(field => [field, Number(space[field])]));
     return Object.keys(axes).length ? [{id:space.id, ...axes}] : [];
   });
   if (sizeHints.length) conditions.sizeHints = sizeHints;
@@ -6136,80 +6682,278 @@ function composingPage() {
     summary:'先選了' + designStylesOf(state).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '風格，要設計' + base.map(room => room.name).join('、'),
     rooms:base.map(({id, name, kind}) => ({id, name, kind})), needs:[], questions:[]};
   const styles = designStylesOf(state);
-  const compositionAddress = location.hash;
-  const ask = () => runDesignStep(state, 'generate', {step:'generate', phase, ...(!measuredPlan ? {idea:state.idea ?? ''} : {}), brief, styleIndex:mainStyle(state), styles, conditions}, result => {
-    state.composeRequested = false;
-    if (location.hash !== compositionAddress || draft !== state) return;
-    delete state.manualLayout;
-    if (phase === 'draft') {
-      state.firstDraft = {at:Date.now(), rooms:result.rooms, homeModel:result.homeModel, notes:result.notes, styles};
-      go('first-draft');
-      return;
-    }
-    // A plan with its own scale stays the layout; otherwise the generated home is the project's model.
-    if (state.homeModel?.source?.kind !== 'plan' && result.homeModel) state.homeModel = result.homeModel;
-    const byId = new Map(state.spaces.map(space => [space.id, space]));
-    for (const room of result.rooms) {
-      const space = byId.get(room.id);
-      if (!space) continue;
-      for (const field of dimensionFields) {
-        if (room[field] && !space.manualDimensions?.has(field) &&
-            (!hasPlanRoom(space) || (!measuredPlan && sizeSource(space, field, state) === 'estimate'))) {
-          // Once generation changes an axis, its number comes from the new design.
-          if (Number(room[field]) !== Number(space[field])) {
-            if (space.sizeGuessDimensions) delete space.sizeGuessDimensions[field];
-            if (space.sizeText) delete space.sizeText[field];
-          }
-          space[field] = String(room[field]); (space.estimated ??= new Set()).add(field);
+  return {base, measuredPlan, sizeHints, styles,
+    body:{step:'generate', phase:'confirmed', ...(!measuredPlan ? {idea:state.idea ?? ''} : {}), brief, styleIndex:mainStyle(state), styles, conditions}};
+}
+/** The confirmed answer into a draft: generated sizes only where the person gave none, its finishes, its layout. */
+function applyConfirmed(state, result, key, at) {
+  const measuredPlan = state.homeModel?.source?.kind === 'plan';
+  state.composeRequested = false;
+  delete state.manualLayout;
+  // A plan with its own scale stays the layout; otherwise the generated home is the project's model.
+  if (!measuredPlan && result.homeModel) state.homeModel = result.homeModel;
+  const byId = new Map(state.spaces.map(space => [space.id, space]));
+  for (const room of result.rooms ?? []) {
+    const space = byId.get(room.id);
+    if (!space) continue;
+    for (const field of dimensionFields) {
+      if (room[field] && !space.manualDimensions?.has(field) &&
+          (!hasPlanRoom(space) || (!measuredPlan && sizeSource(space, field, state) === 'estimate'))) {
+        // Once generation changes an axis, its number comes from the new design.
+        if (Number(room[field]) !== Number(space[field])) {
+          if (space.sizeGuessDimensions) delete space.sizeGuessDimensions[field];
+          if (space.sizeText) delete space.sizeText[field];
         }
+        space[field] = String(room[field]); (space.estimated ??= new Set()).add(field);
       }
-      // Its own finishes, kept apart from the editor's AI proposal (space.aiProposal).
-      if (room.finishes) space.generatedFinishes = room.finishes;
-      if (room.window && !space.window) space.window = room.window;
     }
-    state.generated = {at:Date.now(), styleIndex:state.style, styles, notes:result.notes};
-    // C7′ only for a whole home read from an uploaded plan; otherwise C7: the room checked in C (its photo or typed
-    // sizes), in plan view, with the other concept rooms still a switch away.
+    // Its own finishes, kept apart from the editor's AI proposal (space.aiProposal).
+    if (room.finishes) space.generatedFinishes = room.finishes;
+    if (room.window && !space.window) space.window = room.window;
+  }
+  state.generated = {at, styleIndex:state.style, styles:result.styles, notes:result.notes, job:key};
+}
+/** The confirmed merge, valid only while the stored home still asks for exactly what this job drew. */
+async function confirmedMergeCheck(id) {
+  const record = await draftStore.read(id);
+  if (!record) return () => null;
+  const digest = await requestDigest(confirmedRequest(projectFromRecord(record).draft).body);
+  return (project, job) => {
+    if (project.rev !== record.rev || job.digest !== digest) return null;
+    const state = projectFromRecord(project, null).draft;
+    // Switched to the manual sizes or left B4: a late answer does not overwrite the home.
+    if (!state.composeRequested || state.manualLayout) return null;
+    // Already in and pressed again unchanged: only stop waiting (the answer is not applied twice).
+    if (state.generated?.job === job.key) {
+      state.composeRequested = false;
+      const {content} = draftParts({draft:state});
+      return {...content, history:lightHistory(content.history), future:lightHistory(content.future)};
+    }
+    applyConfirmed(state, job.result, job.key, job.settledAt ?? Date.now());
+    const {content} = draftParts({draft:state});
+    return {...content, history:lightHistory(content.history), future:lightHistory(content.future)};
+  };
+}
+const confirmedDigests = new Map();   // canonical request → its digest (worked out once, then the page redraws)
+function confirmedDigest(body) {
+  const text = canonical(body);
+  if (!confirmedDigests.has(text)) {
+    confirmedDigests.set(text, null);
+    requestDigest(body).then(digest => { confirmedDigests.set(text, digest); if (location.hash.startsWith('#composing')) render(false); });
+  }
+  return confirmedDigests.get(text);
+}
+/** C1's press (and 重新生成): one claim for every tab of this home; the sender sends, the others wait for its answer. */
+async function claimConfirmed(id, {retryOf = null} = {}) {
+  const slot = id + '|confirmed';
+  if (claiming.has(slot)) return;
+  claiming.add(slot);
+  try {
+    let claim, body;
+    for (let round = 0; round < 4; round++) {
+      saveProjects();
+      await draftStore.idle();
+      const project = projects.get(id);
+      if (!project?.gen) { storageTrouble.set(id, () => claimConfirmed(id, {retryOf})); return; }
+      if (!project.draft.composeRequested) return;   // left B4 (or switched to the manual sizes) before the claim
+      body = confirmedRequest(project.draft).body;
+      claim = await draftStore.claimJob({projectId:id, gen:project.gen, stage:'confirmed', digest:await requestDigest(body), owner:TAB_ID,
+        rev:project.rev, merge:await confirmedMergeCheck(id), retryOf});
+      if (claim.status !== 'stale') break;
+      await refreshFromStore(false);   // another tab changed the home meanwhile: press again on what it is now
+    }
+    if (!claim || ['unavailable', 'gone'].includes(claim.status)) { storageTrouble.set(id, () => claimConfirmed(id, {retryOf})); return; }
+    storageTrouble.delete(id);
+    if (claim.merged) announce();
+    pressedHere.add(claim.key);
+    rememberClaim(id, 'confirmed', claim);
+    if (claim.status === 'own') runJob(id, claim, body, 'confirmed');
+    await refreshFromStore(false);
+  } finally {
+    claiming.delete(slot);
+    if (projectId === id && location.hash.startsWith('#composing')) render(false);
+  }
+}
+const confirmPressed = new Set();   // projectId: C1 was pressed on this page and its claim is still to be made
+const confirmedOpened = new Set();  // confirmed job keys this page already opened the result of
+/** B4 while the home is being built from C1: the job the latest press points at, as the store has it. */
+function confirmedComposing(state, id) {
+  const {base, measuredPlan, sizeHints, styles, body} = confirmedRequest(state);
+  if (confirmPressed.has(id) && base.length) { confirmPressed.delete(id); later(() => claimConfirmed(id)); }
+  const view = viewOf(id, 'confirmed');
+  if (!view) later(() => refreshJobs(id, 'confirmed'));
+  const digest = confirmedDigest(body);
+  const pointed = view?.pointer ? view.jobs[view.pointer] : null;
+  // The latest press, if it asked for what the home asks now (a home changed since is a new request); else a press of
+  // this page for exactly this request that did not move the pointer (an unknown or failed one claimed again).
+  const job = !digest ? null : pointed?.digest === digest ? pointed
+    : Object.values(view?.jobs ?? {}).find(item => item.stage === 'confirmed' && item.digest === digest) ?? null;
+  const key = job?.key ?? null;
+  const trouble = storageTrouble.get(id);
+  const waiting = claiming.has(id + '|confirmed') || confirmPressed.has(id);
+  const status = !view || !digest ? 'loading' : !job ? 'none' : jobRuns.get(key)?.unsaved ? 'unsaved' : jobStatus(job, view.alive);
+  // In the home: open it once (the room checked in C, plan or whole-home view), as the answer used to on arrival. Matched
+  // by the job the home points at: the answer itself changes the request (sizes, windows), so its digest moves on.
+  // Only once the home stopped waiting: a new press keeps the earlier answer closed until its own one is in.
+  const doneKey = state.generated?.job;
+  if (doneKey && doneKey === view?.pointer && !state.composeRequested && !waiting && !confirmedOpened.has(doneKey)) {
+    confirmedOpened.add(doneKey);
     const wholePlan = wholePlanChosen(state);
     const checked = state.spaces.findIndex(space => space.source === 'photo' || space.manualDimensions?.size);
     state.activeSpace = Math.max(0, checked);
     state.sceneMode = wholePlan ? 'orbit' : 'plan';
-    useSelectedSpace();
-    go(wholePlan ? 'layout-preview' : 'result');
-  });
-  // Opened again after it finished (a reload, the back button): show the result instead of asking again.
-  const done = phase === 'draft' ? state.firstDraft : state.generated;
-  if (!runningJob && !state.composeRequested && state.manualLayout) {
-    const next = state.manualLayout === 'ready' && done ? (wholePlanChosen(state) ? 'layout-preview' : 'result') : 'gather';
-    location.replace(href(next));
+    // The room's name goes into the home's name from the page that pressed only (one save, not one per open tab).
+    if (pressedHere.has(doneKey) || view.jobs[doneKey]?.owner === handedFrom) useSelectedSpace(); else setRoom(state.spaces[state.activeSpace]?.room ?? 0);
+    location.replace(href(wholePlan ? 'layout-preview' : 'result'));
     return el('div');
   }
-  if (!runningJob && !state.composeRequested && done) { location.replace(href(phase === 'draft' ? 'first-draft' : wholePlanChosen(state) ? 'layout-preview' : 'result')); return el('div'); }
-  if (!runningJob && state.composeRequested === false && base.length) {
-    location.replace(href(phase === 'draft' ? 'styles' : 'gather'));
+  // Opened again after it finished, or after switching to the manual sizes (#110): no request.
+  if (!waiting && !state.composeRequested && state.manualLayout) {
+    location.replace(href(state.manualLayout === 'ready' && state.generated ? (wholePlanChosen(state) ? 'layout-preview' : 'result') : 'gather'));
     return el('div');
   }
-  if (!job) { ask(); return composingPage(); }
-  const lines = phase === 'draft' ? ['整理你說的與選的風格', '排出初稿格局', '放進家具與材質'] : ['整理你的尺寸與照片', '排出格局與門窗', '套上你選的風格', '檢查尺寸與動線'];
-  return focusedFlow('flow-composing', phase === 'draft' ? 0 : 1,
+  if (!waiting && !state.composeRequested && state.generated) { location.replace(href(wholePlanChosen(state) ? 'layout-preview' : 'result')); return el('div'); }
+  if (!waiting && state.composeRequested === false && base.length) { location.replace(href('gather')); return el('div'); }
+  // Finished but not in the home yet: take it in if the home still asks for it, else say the home moved on.
+  if (status === 'done' && !mergeTried.has(key)) {
+    mergeTried.set(key, 'trying');
+    later(async () => {
+      const merged = await draftStore.mergeJob({key, merge:await confirmedMergeCheck(id)}, id);
+      if (merged.merged) announce();
+      const record = await draftStore.read(id);
+      mergeTried.set(key, record?.draft?.generated?.job === key ? 'in' : merged.unavailable ? 'retry' : 'replaced');
+      if (mergeTried.get(key) === 'retry') { mergeTried.delete(key); storageTrouble.set(id, () => {}); }
+      await refreshFromStore(true);
+      if (projectId === id) render(false);
+    });
+  }
+  // The page that pressed (or its reload) sends a claim whose dispatch never happened; a copy asks first.
+  if (status === 'stale' && !trouble && (pressedHere.has(key) || job.owner === handedFrom)) {
+    later(() => claimConfirmed(id, {retryOf:job.attemptId}));
+  }
+  const retry = () => claimConfirmed(id, {retryOf:job?.attemptId ?? null});
+  const back = link('回去改條件', 'gather', 'button secondary');
+  const card = (title, text, ...actions) => el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, title), text && el('p', {}, text),
+    el('div', {class:'flow-failure-actions'}, ...actions));
+  const otherTab = job && job.owner !== TAB_ID && status === 'running';
+  const failure = status === 'failed' ? failureOf(job) : null;
+  const body2 = !base.length ? designFailure({error:new GenerateError('input', '先補上要設計的房間，或改用手填尺寸。')}, null, back, manualDesignOption(state))
+    : trouble ? storageCard(trouble)
+    : status === 'failed' ? designFailure(failure, failure.error.kind !== 'input' && retry, back, manualDesignOption(state))
+    : status === 'unknown' ? card('還不確定有沒有畫好', '送出去之後沒有收到確定的結果（斷線、分頁關掉或服務中途出錯）。重新生成可能會多算一次。',
+      button('重新生成', retry, null, 'button primary'), back, manualDesignOption(state))
+    : status === 'unsaved' ? card('畫好了，但還沒存進這台裝置', '', button('再存一次', () => storeOutcome(key), null, 'button primary'))
+    : status === 'done' && mergeTried.get(key) === 'replaced' ? card('條件已經改過了', '這一版是照改之前的條件畫的。', back, manualDesignOption(state))
+    : status === 'stale' && !(pressedHere.has(key) || job.owner === handedFrom) ? card('這次還沒開始畫', '按的那個分頁已經關了。',
+      button('開始畫', retry, null, 'button primary'), back, manualDesignOption(state))
+    : status === 'none' && !waiting ? card('還沒開始畫', '', button('開始畫', () => claimConfirmed(id), null, 'button primary'), back, manualDesignOption(state))
+    : progressList(['整理你的尺寸與照片', '排出格局與門窗', '套上你選的風格', '檢查尺寸與動線'], 1, true);
+  const busy = body2.tagName === 'OL';
+  return focusedFlow('flow-composing', 1,
     el('div', {class:'focus-flow-visual flow-visual flow-visual-wait'}, el('img', {src:DESIGN_STYLES[mainStyle(state)][1](), alt:''}),
-      el('div', {class:'flow-wait-card', role:'status'}, el('strong', {}, job.status === 'error' ? '還沒畫好' : phase === 'draft' ? '正在畫你說的空間' : '正在把空間蓋出來'),
-        job.status !== 'error' && el('small', {}, base.length + ' 個空間・' + styles.map(item => DESIGN_STYLES[item.index][0]).join('＋')))),
+      el('div', {class:'flow-wait-card', role:'status'}, el('strong', {}, busy ? '正在把空間蓋出來' : '還沒畫好'),
+        busy && el('small', {}, otherTab ? '另一個分頁已經在畫' : base.length + ' 個空間・' + styles.map(item => DESIGN_STYLES[item.index][0]).join('＋')))),
     [
-      el('h1', {class:'sr-only'}, phase === 'draft' ? '畫初稿' : '生成格局'),
-      job.status === 'error'
-        ? (job.error.kind === 'input' && phase === 'draft'
-          ? el('div', {}, designFailure(job, null), clarifyDesignIdea(state))
-          : designFailure(job, job.error.kind !== 'input' && (() => { designJobs.delete(state); render(false); }),
-            link(phase === 'draft' ? '回去改風格' : '回去改條件', phase === 'draft' ? 'styles' : 'gather', 'button secondary'),
-            manualDesignOption(state)))
-        : progressList(lines, 1, true),
+      el('h1', {class:'sr-only'}, '生成格局'),
+      body2,
       el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'),
-        conditionList(state, phase === 'draft' ? preliminaryRooms : base, measuredPlan, phase === 'draft'),
+        conditionList(state, base, measuredPlan, false),
         sizeHints.length > 0 && el('p', {class:'muted'}, '暫估尺寸會用在排圖，可能隨格局與動線調整。')),
     ],
-    el('small', {class:'muted'}, job.status === 'error' ? '問題的答案、風格和照片都還在。' : '模型在雲端運算，好了會自動打開。'));
+    el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'));
 }
+
+/** B4 for the first draft: the job this tab expects, as the store has it. Only an explicit press (or the press this page
+ *  made, after a reload) sends; a copy of the tab only watches. */
+function draftComposing(state, id) {
+  let expected = expectedJob(id);
+  const view = viewOf(id, 'draft');
+  if (expected && !view?.keys.has(expected)) later(() => refreshJobs(id, 'draft', [expected]));
+  const job = expected ? view?.jobs[expected] : null;
+  if (expected && view?.keys.has(expected) && !job) { setExpected(id, null); expected = null; }   // gone with its home's generation
+  const status = !expected ? 'none' : jobRuns.get(expected)?.unsaved ? 'unsaved' : !view?.keys.has(expected) ? 'loading' : jobStatus(job, view.alive);
+  const trouble = storageTrouble.get(id);
+  const toDraft = () => { setExpected(id, null); location.replace(href('first-draft')); return el('div'); };
+  if (status === 'done' && state.firstDraft?.job === expected) return toDraft();
+  if (status === 'none' && !trouble && !claiming.has(id + '|draft')) {
+    // Switched to the manual sizes (#110): that way does not wait for the design service.
+    if (state.manualLayout && !state.composeRequested) {
+      location.replace(href(state.manualLayout === 'ready' && state.firstDraft ? (wholePlanChosen(state) ? 'layout-preview' : 'result') : 'gather'));
+      return el('div');
+    }
+    if (!state.composeRequested && state.firstDraft) return toDraft();
+  }
+  // No room to draw (#110): nothing is sent; one sentence, or the manual sizes.
+  const noRooms = status === 'none' && !plannedRooms(state).length;
+  // Finished, but not in this tab's home yet: take it in if the home still asks for it, else say it was replaced.
+  let superseded = status === 'done' && (view.pointer !== expected || mergeTried.get(expected) === 'replaced');
+  if (status === 'done' && !superseded && !mergeTried.has(expected)) {
+    mergeTried.set(expected, 'trying');
+    const key = expected;
+    later(async () => {
+      const merged = await draftStore.mergeJob({key, merge:await draftMergeCheck(id)}, id);
+      if (merged.merged) announce();
+      const record = await draftStore.read(id);
+      mergeTried.set(key, record?.draft?.firstDraft?.job === key ? 'in' : merged.unavailable ? 'retry' : 'replaced');
+      // The store cannot be written: say so (重試本機儲存 tries the merge again), not a retry on every redraw.
+      if (mergeTried.get(key) === 'retry') { mergeTried.delete(key); storageTrouble.set(id, () => {}); }
+      await refreshFromStore(true);
+      if (projectId === id) render(false);
+    });
+  }
+  // A page that pressed (or its reload) takes over a claim whose page closed before sending; a copy asks first.
+  if (status === 'stale' && !trouble && (pressedHere.has(expected) || job.owner === handedFrom)) {
+    later(() => startFirstDraft(draft, {replace:true, retryOf:job.owner === TAB_ID ? job.attemptId : null}));
+  }
+  const otherTab = job && job.owner !== TAB_ID && status === 'running';
+  const preliminaryRooms = plannedRooms(state);
+  const styles = designStylesOf(state);
+  const retry = () => startFirstDraft(state, {retryOf:job?.attemptId ?? null, replace:true});
+  const card = (title, text, ...actions) => el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, title), text && el('p', {}, text),
+    el('div', {class:'flow-failure-actions'}, ...actions));
+  const body = trouble ? storageCard(trouble)
+    : noRooms ? el('div', {}, designFailure({error:new GenerateError('input', '先補上要設計的房間，或改用手填尺寸。')}, null), clarifyDesignIdea(state))
+    : superseded ? card('條件在另一個分頁改過了', '這一版是照改之前的條件畫的。要照現在的條件畫，請再按一次。',
+      button('看新條件的初稿', () => startFirstDraft(state, {replace:true}), null, 'button primary'), link('回去看條件', 'heard', 'button secondary'))
+    // A rejected input (400, too much data) is not retried as it is: the sentence is checked, or the manual sizes used.
+    : status === 'failed' && job.failure?.kind === 'input' ? el('div', {}, designFailure(failureOf(job), null), clarifyDesignIdea(state))
+    : status === 'failed' ? designFailure(failureOf(job), retry, link('回去改風格', 'styles', 'button secondary'), manualDesignOption(state))
+    : status === 'unknown' ? card('還不確定有沒有畫好', '送出去之後沒有收到確定的結果（斷線、分頁關掉或服務中途出錯）。重新生成可能會多算一次。',
+      button('重新生成', retry, null, 'button primary'), link('回去看條件', 'heard', 'button secondary'), manualDesignOption(state))
+    : status === 'unsaved' ? card('畫好了，但還沒存進這台裝置', '', button('再存一次', () => storeOutcome(expected), null, 'button primary'))
+    : status === 'stale' && !(pressedHere.has(expected) || job.owner === handedFrom) ? card('這份初稿還沒開始畫', '按的那個分頁已經關了。',
+      button('開始畫', retry, null, 'button primary'), link('回去看條件', 'heard', 'button secondary'))
+    : status === 'none' && !claiming.has(id + '|draft') ? card('還沒開始畫初稿', '', button('先看初稿', () => startFirstDraft(state, {replace:true}), null, 'button primary'),
+      link('回去看條件', 'heard', 'button secondary'))
+    : progressList(['整理你說的與選的風格', '排出初稿格局', '放進家具與材質'], 1, true);
+  const busy = body.tagName === 'OL';
+  return focusedFlow('flow-composing', 0,
+    el('div', {class:'focus-flow-visual flow-visual flow-visual-wait'}, el('img', {src:DESIGN_STYLES[mainStyle(state)][1](), alt:''}),
+      el('div', {class:'flow-wait-card', role:'status'}, el('strong', {}, busy ? '正在畫你說的空間' : '還沒畫好'),
+        busy && el('small', {}, otherTab ? '另一個分頁已經在畫這份初稿' : preliminaryRooms.length + ' 個空間・' + styles.map(item => DESIGN_STYLES[item.index][0]).join('＋')))),
+    [
+      el('h1', {class:'sr-only'}, '畫初稿'),
+      body,
+      el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'),
+        conditionList(state, preliminaryRooms, false, true),
+        preliminaryRooms.some(room => Object.keys(textSizeValues(room)).length) && el('p', {class:'muted'}, '暫估尺寸會用在排圖，可能隨格局與動線調整。')),
+    ],
+    el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'));
+}
+/** A failed job's reason in designFailure's shape. */
+const failureOf = job => ({error:{kind:job?.failure?.kind ?? 'server', message:job?.failure?.message || '設計服務沒有回覆可用的結果。'}});
+/** The store could not be written: nothing was sent; the page keeps what was typed. */
+const storageCard = retry => el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, '這台裝置現在存不進草稿'),
+  el('p', {}, '沒有送出任何東西，你填的內容都還在這一頁。可能是瀏覽器的私密模式或儲存空間滿了。'),
+  el('div', {class:'flow-failure-actions'}, button('重試本機儲存', () => {
+    const id = projectId;
+    storageTrouble.delete(id);
+    render(false);
+    // Open the store again and write what waits in this tab first; only then claim (the claim needs the stored generation).
+    inBackground(async () => { await draftStore.retry(); await draftStore.replay(); await refreshFromStore(false); })
+      .then(() => { if (projectId === id || !projects.has(id)) retry(); });
+  }, null, 'button primary'),
+    el('a', {href:'#browse', class:'button secondary'}, '逛範例')));
 
 /** C7′ is for a plan read from an upload with more than one of its rooms chosen; one chosen room is C7. */
 function wholePlanChosen(state) {
@@ -6298,10 +7042,11 @@ function firstDraftPage() {
     const text = fix.value.trim();
     if (!text) { fix.focus(); return; }
     state.corrections = [...(state.corrections ?? []), text].slice(-maxDesignCorrections);
-    state.composePhase = 'draft';
-    state.composeRequested = true;
-    designJobs.delete(state);
-    go('composing');
+    saveProjects();
+    // B4 takes this draft's place in the history at once (the claim shows its progress there) and gives it back to the
+    // new draft: one 返回 reaches B2.
+    startFirstDraft(state, {replace:true});
+    location.replace(href('composing'));
   };
   // The draft in 3D (the shared whole-home component, lazily) with its plan one tap away; no WebGL, the plan stays.
   const plan = home ? el('div', {class:'flow-draft-plan', onclick:event => {
@@ -6369,6 +7114,9 @@ function firstDraftPage() {
     ],
     el('div', {class:'space-actions'}, link('‹ 改風格', 'styles', 'text-link'),
       button('用我家的尺寸畫', () => {
+        // Another tab drew a newer draft since this one was shown: show that one first.
+        if (draft !== state || state.firstDraft !== draftDesign) { render(false); return; }
+        setExpected(projectId, null);
         // Reopening the same draft must not restore rooms the owner removed or discard rooms they added in C1.
         if (state.textSizeDraftAt === draftDesign.at || state.homeModel?.source?.kind === 'plan') { go('gather'); return; }
         const before = new Map((state.spaces ?? []).map(space => [space.id, space]));
@@ -6503,6 +7251,7 @@ function gatherPage() {
   updatePhotoSizes();
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));
   const proceed = () => {
+    setExpected(projectId, null);
     if (state.manualLayout) {
       state.manualLayout = 'ready';
       state.sceneMode = 'plan';
@@ -6513,6 +7262,8 @@ function gatherPage() {
     designJobs.delete(state);
     state.composePhase = 'confirmed';
     state.composeRequested = true;
+    confirmPressed.add(projectId);   // B4 claims this press once (#108): a reload or another tab never sends it by itself
+    if (state.generated?.job) confirmedOpened.delete(state.generated.job);
     go('composing');
   };
   const rooms = el('div', {class:'flow-rooms flow-source-rooms', 'aria-label':'你家的空間'},
@@ -6590,7 +7341,7 @@ function gatherPage() {
         if (state.planChoice) { note.textContent = '先選要做整戶、一間或幾間。'; return; }
         // The estimates are taken on purpose: said as 暫估 and kept apart from the owner's own sizes.
         for (const [space, field] of pendingSizes()) { space[field] = String(usual(space, field)); (space.estimated ??= new Set()).add(field); }
-        saveProjects();
+        // Save the selected estimates with the confirmation on the next page.
         proceed();
       }, null, 'text-link link-button'),
       button(state.manualLayout ? '看示意配置' : '確認，畫出平面配置', () => {
@@ -10446,7 +11197,54 @@ function rememberLastHome(id) {
   if (!projects.get(id)?.isNew) return;
   for (const storage of [sessionStorage, localStorage]) try { storage.setItem(LAST_HOME_KEY, id); } catch { /* remembered for this visit only */ }
 }
+/** Bring `old` (on screen) to `fresh` (just built) while keeping, attached, every element that holds a node marked
+ *  data-keep-node: those are updated in place; everything else is swapped for the new nodes. */
+function keepInPlace(old, fresh) {
+  for (const {name} of [...old.attributes]) if (!fresh.hasAttribute(name)) old.removeAttribute(name);
+  for (const {name, value} of [...fresh.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+  if (fresh.hasAttribute('data-keep-node')) {
+    if (old.textContent !== fresh.textContent || old.children.length || fresh.children.length) old.replaceChildren(...fresh.childNodes);
+    return;
+  }
+  const keys = node => new Set([...(node.matches?.('[data-keep-node]') ? [node] : []), ...(node.querySelectorAll?.('[data-keep-node]') ?? [])]
+    .map(item => item.dataset.keepNode));
+  const next = [...fresh.childNodes].map(child => {
+    if (child.nodeType !== 1) return child;
+    const wanted = keys(child);
+    if (!wanted.size) return child;
+    const match = [...old.children].find(item => item.tagName === child.tagName && [...keys(item)].some(key => wanted.has(key)));
+    if (!match) return child;
+    keepInPlace(match, child);
+    return match;
+  });
+  const kept = new Set(next);
+  for (const child of [...old.childNodes]) if (!kept.has(child)) child.remove();
+  next.forEach((child, index) => { if (old.childNodes[index] !== child) old.insertBefore(child, old.childNodes[index] ?? null); });
+}
+
+/** A redraw of the same page (an answer coming back, a chip pressed) keeps the keyboard on the control that has a
+ *  data-focus-key, an input's caret, and where the panel was scrolled. */
+function redrawPlace() {
+  const active = document.activeElement;
+  const key = active && screen.contains(active) ? active.closest('[data-focus-key]')?.dataset.focusKey : undefined;
+  const caret = key && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
+  const panel = screen.querySelector('.focus-flow-content');
+  return {key, caret, panelScroll:panel?.scrollTop ?? 0, pageScroll:window.scrollY};
+}
+function restorePlace(place) {
+  const panel = screen.querySelector('.focus-flow-content');
+  if (panel && place.panelScroll) panel.scrollTop = place.panelScroll;
+  if (Math.abs(window.scrollY - place.pageScroll) > 1) window.scrollTo(window.scrollX, place.pageScroll);
+  if (!place.key) return;
+  const target = screen.querySelector('[data-focus-key="' + CSS.escape(place.key) + '"]');
+  if (!target) return;
+  target.focus({preventScroll:true});
+  if (place.caret && typeof target.setSelectionRange === 'function') try { target.setSelectionRange(...place.caret); } catch { /* not a text field */ }
+}
+
 function render(focus = true) {
+  // Only B2／B3 keep their place: other pages redraw from the top as before.
+  const place = !focus && lastHash === location.hash && ['heard', 'styles'].includes(lastPage) ? redrawPlace() : null;
   refreshResultSaveControl = undefined;
   photoRenderEntry = null;
   photoRenderOpen?.dispose();
@@ -10467,12 +11265,15 @@ function render(focus = true) {
   const params = new URLSearchParams(query);
   const id = params.get('project');
   if (lastPage === 'composing' && (route !== 'composing' || id !== lastProjectId)) {
+    // Left B4 while the home was being built: its answer is no longer put in behind the person's back (#110). The request
+    // already sent is not cut off (its outcome would become unknown); the store keeps the answer, and the same press
+    // again reads it back without a new request.
     const previous = projects.get(lastProjectId)?.draft;
-    const generation = previous && designJobs.get(previous);
-    if (generation?.step === 'generate' && generation.status === 'pending') {
-      designJobs.delete(previous);
+    const pressedHereNow = confirmPressed.has(lastProjectId) || pressedHere.has(viewOf(lastProjectId, 'confirmed')?.pointer);
+    if (previous?.composePhase === 'confirmed' && previous.composeRequested && !expectedJob(lastProjectId) && pressedHereNow) {
       previous.composeRequested = false;
-      generation.controller.abort();
+      confirmPressed.delete(lastProjectId);
+      saveProjects();
     }
   }
   // A stay on H1 ends as soon as the address means another page or another home, before anything can return early
@@ -10555,6 +11356,8 @@ function render(focus = true) {
   // Where 「我的空間」 resumes this home: its 3D or the editor, never a drawing or a review page browsed after them.
   const resumeKind = {result:'result', project:'project', edit:'edit', own:'edit'}[page];
   if (resumeKind && draft.spaces && draft.resumeAt !== resumeKind) draft.resumeAt = resumeKind;
+  // A press of 先看初稿 waits only while B2 is open: coming back later does not start a draft on its own.
+  if (lastPage === 'heard' && lastProjectId && (page !== 'heard' || lastProjectId !== projectId)) dropIntent(lastProjectId);
   if (lastPage === 'edit' && page !== 'edit') { draft.editMessage = ''; draft.aiPlan = null; draft.menu = null; reviewAdoption = null; }
   // The furniture list goes back to where it was opened from: the editor, or this home.
   if (page === 'materials' && lastPage && lastPage !== 'materials' && lastProjectId === projectId) draft.materialsReturn = lastPage === 'edit' ? 'edit' : null;
@@ -10586,7 +11389,13 @@ function render(focus = true) {
   const layout = pages[page](projects.has(id));
   if (editorVoice && !layout.querySelector('.edit-voice-trigger')) closeEditorVoice();
   if (editScene && (page !== 'edit' || draft.editMode !== '3d' || !layout.contains(editScene.container))) disposeEditScene();
-  if (project.isExample && !standalone.includes(page)) {
+  // B2／B3 redraws keep the marked buttons and their containers in the page (never detached), so a press whose
+  // button-down came before the redraw still ends in a click.
+  const shown = screen.firstElementChild;
+  if (place && !project.isExample && shown && shown.tagName === layout.tagName && shown.className === layout.className
+      && layout.querySelector('[data-keep-node]')) {
+    keepInPlace(shown, layout);
+  } else if (project.isExample && !standalone.includes(page)) {
     screen.replaceChildren(el('aside', {class:'example-banner'},
       el('span', {}, el('strong', {}, '範例的家 · 示意'), el('small', {}, '固定的八個空間，不是你的專案。')),
       el('a', {href:'#entry'}, '用我的空間開始')), layout);
@@ -10594,6 +11403,7 @@ function render(focus = true) {
     screen.replaceChildren(layout);
   }
   if (stageScroll) { const stage = screen.querySelector('.focus-room-edit .edit-stage'); if (stage) stage.scrollTop = stageScroll; }
+  if (place && lastHash === location.hash) restorePlace(place);
   const opened = page === 'edit' && justOpened?.project === projectId ? openedLayer() : null;
   if (opened) { screen.append(opened); opened.showModal(); }
   else if (page !== 'checkout' || justOpened?.project !== projectId) justOpened = null;
