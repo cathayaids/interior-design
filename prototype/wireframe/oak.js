@@ -6037,6 +6037,13 @@ function briefDiagramView(rooms, answers = {}) {
 const TASTE_PREFIX = 'interior-design.taste.';
 const tasteKey = (id, gen) => TASTE_PREFIX + id + '.' + (gen ?? '0');
 const typedTastes = new Map();   // when sessionStorage is off
+/** A taste as compared: the same words with other spacing, punctuation, case or full-width forms are the same taste. */
+const tasteWords = text => String(text ?? '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu, '');
+/** The tastes with `text` added once: a sentence already there (as compared) is not added again, also by another tab. */
+const withTaste = (list, text) => {
+  const words = tasteWords(text);
+  return !words || list.some(item => tasteWords(item) === words) ? list : [...list, String(text).trim()].slice(-6);
+};
 function typedTaste(id = projectId) {
   const gen = projects.get(id)?.gen ?? null;
   try { return sessionStorage.getItem(tasteKey(id, gen)) ?? sessionStorage.getItem(tasteKey(id, null)) ?? ''; }
@@ -6130,7 +6137,7 @@ function tasteField(state, onChange) {
   const addTaste = () => {
     const text = taste.value.trim();
     if (!text) { taste.focus(); return; }
-    state.stylePreferences = [...(state.stylePreferences ?? []), text].slice(-6);
+    state.stylePreferences = withTaste(state.stylePreferences ?? [], text);
     setTypedTaste(id, '');
     saveProjects();
     onChange();
@@ -6184,6 +6191,7 @@ const later = work => setTimeout(() => Promise.resolve().then(work).catch(error 
 const readingFor = new Map();   // projectId → {idea, key}: the reading this page claimed or follows for the sentence
 const mergeTried = new Map();   // job key → 'trying' | 'in' | 'replaced': taking a finished job into the home
 const pressedHere = new Set();  // first-draft job keys claimed by a press on this page
+const unsentHere = new Set();   // attempts of this page whose dispatch the store could not write (nothing was sent)
 
 /** SHA-256 of the request as sent (canonical JSON); a shorter digest where the browser offers no SubtleCrypto. */
 async function requestDigest(body) {
@@ -6212,7 +6220,7 @@ function firstDraftBody(state) {
 function pressedDraft(project, typed) {
   const parts = draftParts(project);
   const next = projectFromRecord({id:project.id, name:project.name, draft:parts.content, rev:project.rev, gen:project.gen}, {page:project.page, view:parts.view}).draft;
-  if (typed) next.stylePreferences = [...(next.stylePreferences ?? []), typed].slice(-6);
+  if (typed) next.stylePreferences = withTaste(next.stylePreferences ?? [], typed);
   followRecommendation(next);
   next.composePhase = 'draft';
   next.composeRequested = true;
@@ -6238,7 +6246,8 @@ async function draftMergeCheck(id) {
 function jobStatus(job, alive) {
   if (!job) return 'none';
   if (['done', 'failed', 'unknown'].includes(job.state)) return job.state;
-  if (job.owner === TAB_ID) return jobRuns.has(job.key) ? 'running' : 'unknown';
+  // This page's own attempt with no run: one whose dispatch this page could not write is still unsent (stale), else unknown.
+  if (job.owner === TAB_ID) return jobRuns.has(job.key) ? 'running' : unsentHere.has(job.attemptId) && job.state === 'reserved' ? 'stale' : 'unknown';
   const living = alive ? alive.includes(job.owner) : Date.now() - (job.dispatchedAt ?? job.at) < 100000;
   return living ? 'running' : job.state === 'reserved' ? 'stale' : 'unknown';
 }
@@ -6258,7 +6267,7 @@ async function refreshJobs(id, stage, keys = []) {
   const view = {keys:wanted, pointer:read?.pointer ?? null, jobs, alive, at:Date.now()};
   const shown = value => value && JSON.stringify([value.pointer, [...value.keys].sort(), Object.values(value.jobs).map(job => [job.key, jobStatus(job, value.alive), job.attemptId])]);
   jobViews.set(slot, view);
-  if (shown(view) !== shown(known) && projectId === id && location.hash.startsWith(stage === 'draft' ? '#composing' : '#heard')) render(false);
+  if (shown(view) !== shown(known) && projectId === id && location.hash.startsWith(stage === 'understand' ? '#heard' : '#composing')) render(false);
 }
 const viewOf = (id, stage) => jobViews.get(id + '|' + stage);
 function rememberClaim(id, stage, claim) {
@@ -6272,32 +6281,37 @@ jobChannel?.addEventListener('message', ({data}) => {
   if (!data?.projectId || data.projectId !== projectId) return;
   if (location.hash.startsWith('#heard')) inBackground(() => refreshJobs(data.projectId, 'understand'));
   if (location.hash.startsWith('#composing') || location.hash.startsWith('#heard')) inBackground(() => refreshJobs(data.projectId, 'draft'));
+  if (location.hash.startsWith('#composing')) inBackground(() => refreshJobs(data.projectId, 'confirmed'));
 });
 const watchJobs = () => {
   if (document.visibilityState === 'hidden' || !projects.get(projectId)?.gen) return;
   if (location.hash.startsWith('#heard')) refreshJobs(projectId, 'understand').catch(() => {});
-  if (location.hash.startsWith('#composing')) refreshJobs(projectId, 'draft').catch(() => {});
+  if (location.hash.startsWith('#composing')) { refreshJobs(projectId, 'draft').catch(() => {}); refreshJobs(projectId, 'confirmed').catch(() => {}); }
 };
 document.addEventListener('visibilitychange', watchJobs);
 setInterval(() => {
   // Someone else sends: their page may close (its lock goes) without a word.
   const busy = stage => Object.values(viewOf(projectId, stage)?.jobs ?? {}).some(job => ['reserved', 'dispatched'].includes(job.state) && job.owner !== TAB_ID);
-  if ((location.hash.startsWith('#heard') && busy('understand')) || (location.hash.startsWith('#composing') && busy('draft'))) watchJobs();
+  if ((location.hash.startsWith('#heard') && busy('understand')) || (location.hash.startsWith('#composing') && (busy('draft') || busy('confirmed')))) watchJobs();
 }, 2000);
 
 /** This page sends one claimed attempt: dispatch first, then the request, then its answer (kept until it is stored). */
 async function runJob(id, claim, body, stage, idea = null) {
   const key = claim.key, attemptId = claim.job.attemptId;
   jobRuns.set(key, {attemptId, stage, body, idea, projectId:id});
-  if (!await draftStore.dispatchJob({key, attemptId, owner:TAB_ID}, id)) {
+  const sent = await draftStore.dispatchJob({key, attemptId, owner:TAB_ID}, id);
+  if (sent !== true) {
     jobRuns.delete(key);
+    // The store could not mark it sent: nothing went out. Say so; 重試本機儲存 sends this same attempt's request then.
+    if (sent === 'unavailable') { unsentHere.add(attemptId); storageTrouble.set(id, () => {}); }
     await refreshJobs(id, stage, [key]);
+    if (sent === 'unavailable' && projectId === id) render(false);
     return;
   }
   let outcome;
   try {
     const result = await generateSpace(body);
-    outcome = {ok:true, result:stage === 'draft' ? {rooms:result.rooms, homeModel:result.homeModel, notes:result.notes, styles:body.styles} : {brief:result}};
+    outcome = {ok:true, result:stage !== 'understand' ? {rooms:result.rooms, homeModel:result.homeModel, notes:result.notes, styles:body.styles} : {brief:result}};
   } catch (error) {
     outcome = {ok:false, known:Boolean(error?.known), kind:error?.kind ?? 'network', message:error?.message ?? ''};
   }
@@ -6313,11 +6327,11 @@ async function storeOutcome(key) {
   await draftStore.idle();
   let settled;
   for (let round = 0; round < 3; round++) {
-    const merge = run.stage === 'draft' ? await draftMergeCheck(id) : mergeReading(run.idea);
+    const merge = run.stage === 'draft' ? await draftMergeCheck(id) : run.stage === 'confirmed' ? await confirmedMergeCheck(id) : mergeReading(run.idea);
     settled = round === 0 ? await draftStore.settleJob({key, attemptId:run.attemptId, outcome:run.outcome, merge}, id)
       : {...settled, ...await draftStore.mergeJob({key, merge}, id)};
     // The home moved on between reading it and storing: check again on the new revision.
-    if (settled.status !== 'done' || settled.merged || run.stage !== 'draft') break;
+    if (settled.status !== 'done' || settled.merged || run.stage === 'understand') break;
     const record = await draftStore.read(id);
     if (!record || record.rev === settled.rev) break;
   }
@@ -6404,8 +6418,11 @@ async function claimFirstDraft(id, {intent = false, retryOf = null, replace = fa
     const {next, content} = pressedDraft(project, typed);
     body = firstDraftBody(next);
     const ref = intent ? intentRef(id) : null;
-    claim = await draftStore.claimJob({projectId:id, gen:project.gen, stage:'draft', digest:await requestDigest(body), owner:TAB_ID,
-      rev:project.rev, patch:() => content, merge:mergeFirstDraft, retryOf, intent:ref?.id ?? null});
+    const digest = await requestDigest(body);
+    // The press asks for more than the stored home does (a taste typed again): it goes in with the draft it meets.
+    const carry = digest !== await requestDigest(firstDraftBody(project.draft));
+    claim = await draftStore.claimJob({projectId:id, gen:project.gen, stage:'draft', digest, owner:TAB_ID,
+      rev:project.rev, patch:() => content, carry, merge:mergeFirstDraft, retryOf, intent:ref?.id ?? null});
     if (claim.status !== 'stale') break;
     await refreshFromStore(false);   // another tab changed the home meanwhile: press again on what it is now
   }
@@ -6426,7 +6443,7 @@ async function claimFirstDraft(id, {intent = false, retryOf = null, replace = fa
   // The press is in the store: the taste it carried was sent (or is being drawn by the other tab) with it.
   if (['own', 'follow', 'done'].includes(claim.status) && typed) setTypedTaste(id, '');
   // The press's own change (or a finished draft taken in) is in the home now: the other tabs read it.
-  if (claim.status === 'own' || claim.merged) announce();
+  if (claim.status === 'own' || claim.merged || claim.carried) announce();
   setExpected(id, claim.key);
   pressedHere.add(claim.key);
   rememberClaim(id, 'draft', claim);
@@ -6491,7 +6508,7 @@ function heardPage() {
   if (hasIdea && !brief && !trouble && !claiming.has(id + '|understand')) {
     // Not asked yet for this sentence, or asked by a page that closed before sending it: ask (once for every tab).
     // One sent and never answered (its page closed or reloaded meanwhile) is not sent again by itself: 重新讀取.
-    if (!readKey || reading === 'stale') later(() => claimReading(id));
+    if (!readKey || reading === 'stale') later(() => claimReading(id, {retryOf:readJob?.owner === TAB_ID ? readJob.attemptId : null}));
     // Read already (here or elsewhere) but not in this home yet: take it in, only while the home still has this sentence.
     else if (reading === 'done' && !mergeTried.has(readKey)) {
       mergeTried.set(readKey, 'trying');
@@ -6521,7 +6538,7 @@ function heardPage() {
       ? [designFailure(failureOf(readJob), readJob.failure?.kind !== 'input' && (() => claimReading(id, {retryOf:readJob.attemptId}))), clarifyDesignIdea(state)]
     : reading === 'unknown'
       ? el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, '還不確定讀懂了沒有'),
-        el('p', {}, '送出去之後沒等到回覆（分頁關掉或斷線）。你填的內容都還在。'),
+        el('p', {}, '送出去之後沒有收到確定的結果（斷線、分頁關掉或服務中途出錯）。你填的內容都還在。'),
         el('div', {class:'flow-failure-actions'}, button('重新讀取', () => claimReading(id, {retryOf:readJob.attemptId}), null, 'button primary')))
     : reading === 'unsaved'
       ? el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, '讀好了，但還沒存進這台裝置'),
@@ -6604,7 +6621,7 @@ function stylesPage() {
   const keepTaste = () => {
     const text = typedTaste(projectId).trim();
     if (!text) return false;
-    state.stylePreferences = [...(state.stylePreferences ?? []), text].slice(-6);
+    state.stylePreferences = withTaste(state.stylePreferences ?? [], text);
     setTypedTaste(projectId, '');
     return true;
   };
@@ -6629,10 +6646,19 @@ function composingPage() {
   const state = draft;
   // The first draft is a design job (see 'B2／B4 design jobs'); this tab shows the one it expects.
   if (expectedJob(projectId) || state.composePhase === 'draft') return draftComposing(state, projectId);
-  const phase = 'confirmed';
-  const runningJob = designJobs.get(state);
-  const preliminaryRooms = phase === 'draft' ? plannedRooms(state) : [];
-  const base = phase === 'draft' ? preliminaryRooms.map(({w, d, h, ...room}) => room) : state.spaces.filter(space => space.name).map(space => {
+  return confirmedComposing(state, projectId);
+}
+
+/* ---- C1 → B4 'confirmed' (#108 QA T6) ----
+ * Building the home from the person's rooms and sizes is a design job too (stage 'confirmed', the same claim, dispatch
+ * and settle as the first draft). The press in C1 claims it; once its dispatch is written, a reload or another tab never
+ * sends it again by itself: an answer that never came back shows 「還不確定有沒有畫好」 with 重新生成, and the manual sizes
+ * stay one tap away. The answer goes into the home inside the store, only while the home still asks for exactly that
+ * (same request, still waiting, not switched to the manual sizes). */
+/** What C1 sends: the home's named rooms with the sizes and photo readings the person gave. */
+function confirmedRequest(state) {
+  const named = (state.spaces ?? []).filter(space => space.name);
+  const base = named.map(space => {
     const finishes = photoFinishLook(space, roomEdits(space, state));
     const shot = (space.photos ?? []).find(item => item.mediaId === space.activePhotoId) ?? space.photos?.at(-1);
     // Only the owner's sizes and plan readings can constrain the geometry.
@@ -6642,16 +6668,12 @@ function composingPage() {
       ...(finishes.floor || finishes.wall ? {materials:{...(finishes.floor ? {floor:shot?.analysis?.floorMaterial} : {}), ...(finishes.wall ? {wall:shot?.analysis?.wallMaterial} : {})}} : {}),
       ...(shot?.analysis ? {observations:[...(shot.analysis.largeFurniture ?? []).map(piece => piece.label), ...(shot.analysis.observations ?? [])].slice(0, 12)} : {})};
   });
-  const job = runningJob ?? (base.length ? null : {
-    status:'error', error:new GenerateError('input', '先補上要設計的房間，或改用手填尺寸。'),
-  });
-  const measuredPlan = phase === 'confirmed' && state.homeModel?.source?.kind === 'plan';
+  const measuredPlan = state.homeModel?.source?.kind === 'plan';
   const conditions = {...designConditions(state, base, measuredPlan), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
-  const sizeHints = measuredPlan ? [] : (phase === 'draft' ? preliminaryRooms : state.spaces.filter(space => space.name)).flatMap(space => {
+  const sizeHints = measuredPlan ? [] : named.flatMap(space => {
     const planEstimate = field => field !== 'h' && hasPlanRoom(space) && space.unsure && sizeSource(space, field, state) === 'estimate';
-    const axes = phase === 'draft' ? textSizeValues(space)
-      : Object.fromEntries(dimensionFields.filter(field => pendingSizeReview(space, field) || sizeGuessApplies(space, field) || photoEstimateApplies(space, field) || planEstimate(field))
-        .map(field => [field, Number(space[field])]));
+    const axes = Object.fromEntries(dimensionFields.filter(field => pendingSizeReview(space, field) || sizeGuessApplies(space, field) || photoEstimateApplies(space, field) || planEstimate(field))
+      .map(field => [field, Number(space[field])]));
     return Object.keys(axes).length ? [{id:space.id, ...axes}] : [];
   });
   if (sizeHints.length) conditions.sizeHints = sizeHints;
@@ -6660,75 +6682,173 @@ function composingPage() {
     summary:'先選了' + designStylesOf(state).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '風格，要設計' + base.map(room => room.name).join('、'),
     rooms:base.map(({id, name, kind}) => ({id, name, kind})), needs:[], questions:[]};
   const styles = designStylesOf(state);
-  const compositionAddress = location.hash;
-  const ask = () => { runDesignStep(state, 'generate', {step:'generate', phase, ...(!measuredPlan ? {idea:state.idea ?? ''} : {}), brief, styleIndex:mainStyle(state), styles, conditions}, (result, state) => {
-    state.composeRequested = false;
-    // Left B4 or another home meanwhile: the answer is not applied behind the person's back (#110).
-    if (location.hash !== compositionAddress || draft !== state) return;
-    delete state.manualLayout;
-    // A plan with its own scale stays the layout; otherwise the generated home is the project's model.
-    if (state.homeModel?.source?.kind !== 'plan' && result.homeModel) state.homeModel = result.homeModel;
-    const byId = new Map(state.spaces.map(space => [space.id, space]));
-    for (const room of result.rooms) {
-      const space = byId.get(room.id);
-      if (!space) continue;
-      for (const field of dimensionFields) {
-        if (room[field] && !space.manualDimensions?.has(field) &&
-            (!hasPlanRoom(space) || (!measuredPlan && sizeSource(space, field, state) === 'estimate'))) {
-          // Once generation changes an axis, its number comes from the new design.
-          if (Number(room[field]) !== Number(space[field])) {
-            if (space.sizeGuessDimensions) delete space.sizeGuessDimensions[field];
-            if (space.sizeText) delete space.sizeText[field];
-          }
-          space[field] = String(room[field]); (space.estimated ??= new Set()).add(field);
+  return {base, measuredPlan, sizeHints, styles,
+    body:{step:'generate', phase:'confirmed', ...(!measuredPlan ? {idea:state.idea ?? ''} : {}), brief, styleIndex:mainStyle(state), styles, conditions}};
+}
+/** The confirmed answer into a draft: generated sizes only where the person gave none, its finishes, its layout. */
+function applyConfirmed(state, result, key, at) {
+  const measuredPlan = state.homeModel?.source?.kind === 'plan';
+  state.composeRequested = false;
+  delete state.manualLayout;
+  // A plan with its own scale stays the layout; otherwise the generated home is the project's model.
+  if (!measuredPlan && result.homeModel) state.homeModel = result.homeModel;
+  const byId = new Map(state.spaces.map(space => [space.id, space]));
+  for (const room of result.rooms ?? []) {
+    const space = byId.get(room.id);
+    if (!space) continue;
+    for (const field of dimensionFields) {
+      if (room[field] && !space.manualDimensions?.has(field) &&
+          (!hasPlanRoom(space) || (!measuredPlan && sizeSource(space, field, state) === 'estimate'))) {
+        // Once generation changes an axis, its number comes from the new design.
+        if (Number(room[field]) !== Number(space[field])) {
+          if (space.sizeGuessDimensions) delete space.sizeGuessDimensions[field];
+          if (space.sizeText) delete space.sizeText[field];
         }
+        space[field] = String(room[field]); (space.estimated ??= new Set()).add(field);
       }
-      // Its own finishes, kept apart from the editor's AI proposal (space.aiProposal).
-      if (room.finishes) space.generatedFinishes = room.finishes;
-      if (room.window && !space.window) space.window = room.window;
     }
-    state.generated = {at:Date.now(), styleIndex:state.style, styles, notes:result.notes};
-    // C7′ only for a whole home read from an uploaded plan; otherwise C7: the room checked in C (its photo or typed
-    // sizes), in plan view, with the other concept rooms still a switch away.
+    // Its own finishes, kept apart from the editor's AI proposal (space.aiProposal).
+    if (room.finishes) space.generatedFinishes = room.finishes;
+    if (room.window && !space.window) space.window = room.window;
+  }
+  state.generated = {at, styleIndex:state.style, styles:result.styles, notes:result.notes, job:key};
+}
+/** The confirmed merge, valid only while the stored home still asks for exactly what this job drew. */
+async function confirmedMergeCheck(id) {
+  const record = await draftStore.read(id);
+  if (!record) return () => null;
+  const digest = await requestDigest(confirmedRequest(projectFromRecord(record).draft).body);
+  return (project, job) => {
+    if (project.rev !== record.rev || job.digest !== digest) return null;
+    const state = projectFromRecord(project, null).draft;
+    // Switched to the manual sizes, left B4, or already in: a late answer does not overwrite the home.
+    if (!state.composeRequested || state.manualLayout || state.generated?.job === job.key) return null;
+    applyConfirmed(state, job.result, job.key, job.settledAt ?? Date.now());
+    const {content} = draftParts({draft:state});
+    return {...content, history:lightHistory(content.history), future:lightHistory(content.future)};
+  };
+}
+const confirmedDigests = new Map();   // canonical request → its digest (worked out once, then the page redraws)
+function confirmedDigest(body) {
+  const text = canonical(body);
+  if (!confirmedDigests.has(text)) {
+    confirmedDigests.set(text, null);
+    requestDigest(body).then(digest => { confirmedDigests.set(text, digest); if (location.hash.startsWith('#composing')) render(false); });
+  }
+  return confirmedDigests.get(text);
+}
+/** C1's press (and 重新生成): one claim for every tab of this home; the sender sends, the others wait for its answer. */
+async function claimConfirmed(id, {retryOf = null} = {}) {
+  const slot = id + '|confirmed';
+  if (claiming.has(slot)) return;
+  claiming.add(slot);
+  try {
+    let claim, body;
+    for (let round = 0; round < 4; round++) {
+      saveProjects();
+      await draftStore.idle();
+      const project = projects.get(id);
+      if (!project?.gen) { storageTrouble.set(id, () => claimConfirmed(id, {retryOf})); return; }
+      body = confirmedRequest(project.draft).body;
+      claim = await draftStore.claimJob({projectId:id, gen:project.gen, stage:'confirmed', digest:await requestDigest(body), owner:TAB_ID,
+        rev:project.rev, merge:await confirmedMergeCheck(id), retryOf});
+      if (claim.status !== 'stale') break;
+      await refreshFromStore(false);   // another tab changed the home meanwhile: press again on what it is now
+    }
+    if (!claim || ['unavailable', 'gone'].includes(claim.status)) { storageTrouble.set(id, () => claimConfirmed(id, {retryOf})); return; }
+    storageTrouble.delete(id);
+    if (claim.merged) announce();
+    pressedHere.add(claim.key);
+    rememberClaim(id, 'confirmed', claim);
+    if (claim.status === 'own') runJob(id, claim, body, 'confirmed');
+    await refreshFromStore(false);
+  } finally {
+    claiming.delete(slot);
+    if (projectId === id && location.hash.startsWith('#composing')) render(false);
+  }
+}
+const confirmPressed = new Set();   // projectId: C1 was pressed on this page and its claim is still to be made
+const confirmedOpened = new Set();  // confirmed job keys this page already opened the result of
+/** B4 while the home is being built from C1: the job the latest press points at, as the store has it. */
+function confirmedComposing(state, id) {
+  const {base, measuredPlan, sizeHints, styles, body} = confirmedRequest(state);
+  if (confirmPressed.has(id) && base.length) { confirmPressed.delete(id); later(() => claimConfirmed(id)); }
+  const view = viewOf(id, 'confirmed');
+  if (!view) later(() => refreshJobs(id, 'confirmed'));
+  const digest = confirmedDigest(body);
+  const pointed = view?.pointer ? view.jobs[view.pointer] : null;
+  // The latest press, if it asked for what the home asks now (a home changed since is a new request).
+  const job = pointed && digest && pointed.digest === digest ? pointed : null;
+  const key = job?.key ?? null;
+  const trouble = storageTrouble.get(id);
+  const waiting = claiming.has(id + '|confirmed') || confirmPressed.has(id);
+  const status = !view || !digest ? 'loading' : !job ? 'none' : jobRuns.get(key)?.unsaved ? 'unsaved' : jobStatus(job, view.alive);
+  // In the home: open it once (the room checked in C, plan or whole-home view), as the answer used to on arrival.
+  if (key && state.generated?.job === key && !confirmedOpened.has(key)) {
+    confirmedOpened.add(key);
     const wholePlan = wholePlanChosen(state);
     const checked = state.spaces.findIndex(space => space.source === 'photo' || space.manualDimensions?.size);
     state.activeSpace = Math.max(0, checked);
     state.sceneMode = wholePlan ? 'orbit' : 'plan';
-    useSelectedSpace();
-    go(wholePlan ? 'layout-preview' : 'result');
-  }); };
-  // Opened again after it finished (a reload, the back button): show the result instead of asking again.
-  const done = phase === 'draft' ? state.firstDraft : state.generated;
-  if (!runningJob && !state.composeRequested && state.manualLayout) {
-    const next = state.manualLayout === 'ready' && done ? (wholePlanChosen(state) ? 'layout-preview' : 'result') : 'gather';
-    location.replace(href(next));
+    // The room's name goes into the home's name from the page that pressed only (one save, not one per open tab).
+    if (pressedHere.has(key) || job?.owner === handedFrom) useSelectedSpace(); else setRoom(state.spaces[state.activeSpace]?.room ?? 0);
+    location.replace(href(wholePlan ? 'layout-preview' : 'result'));
     return el('div');
   }
-  if (!runningJob && !state.composeRequested && done) { location.replace(href(phase === 'draft' ? 'first-draft' : wholePlanChosen(state) ? 'layout-preview' : 'result')); return el('div'); }
-  if (!runningJob && state.composeRequested === false && base.length) {
-    location.replace(href(phase === 'draft' ? 'styles' : 'gather'));
+  // Opened again after it finished, or after switching to the manual sizes (#110): no request.
+  if (!waiting && !state.composeRequested && state.manualLayout) {
+    location.replace(href(state.manualLayout === 'ready' && state.generated ? (wholePlanChosen(state) ? 'layout-preview' : 'result') : 'gather'));
     return el('div');
   }
-  if (!job) { ask(); return composingPage(); }
-  const lines = phase === 'draft' ? ['整理你說的與選的風格', '排出初稿格局', '放進家具與材質'] : ['整理你的尺寸與照片', '排出格局與門窗', '套上你選的風格', '檢查尺寸與動線'];
-  return focusedFlow('flow-composing', phase === 'draft' ? 0 : 1,
+  if (!waiting && !state.composeRequested && state.generated) { location.replace(href(wholePlanChosen(state) ? 'layout-preview' : 'result')); return el('div'); }
+  if (!waiting && state.composeRequested === false && base.length) { location.replace(href('gather')); return el('div'); }
+  // Finished but not in the home yet: take it in if the home still asks for it, else say the home moved on.
+  if (status === 'done' && !mergeTried.has(key)) {
+    mergeTried.set(key, 'trying');
+    later(async () => {
+      const merged = await draftStore.mergeJob({key, merge:await confirmedMergeCheck(id)}, id);
+      if (merged.merged) announce();
+      const record = await draftStore.read(id);
+      mergeTried.set(key, record?.draft?.generated?.job === key ? 'in' : merged.unavailable ? 'retry' : 'replaced');
+      if (mergeTried.get(key) === 'retry') { mergeTried.delete(key); storageTrouble.set(id, () => {}); }
+      await refreshFromStore(true);
+      if (projectId === id) render(false);
+    });
+  }
+  // The page that pressed (or its reload) sends a claim whose dispatch never happened; a copy asks first.
+  if (status === 'stale' && !trouble && (pressedHere.has(key) || job.owner === handedFrom)) {
+    later(() => claimConfirmed(id, {retryOf:job.attemptId}));
+  }
+  const retry = () => claimConfirmed(id, {retryOf:job?.attemptId ?? null});
+  const back = link('回去改條件', 'gather', 'button secondary');
+  const card = (title, text, ...actions) => el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, title), text && el('p', {}, text),
+    el('div', {class:'flow-failure-actions'}, ...actions));
+  const otherTab = job && job.owner !== TAB_ID && status === 'running';
+  const failure = status === 'failed' ? failureOf(job) : null;
+  const body2 = !base.length ? designFailure({error:new GenerateError('input', '先補上要設計的房間，或改用手填尺寸。')}, null, back, manualDesignOption(state))
+    : trouble ? storageCard(trouble)
+    : status === 'failed' ? designFailure(failure, failure.error.kind !== 'input' && retry, back, manualDesignOption(state))
+    : status === 'unknown' ? card('還不確定有沒有畫好', '送出去之後沒有收到確定的結果（斷線、分頁關掉或服務中途出錯）。重新生成可能會多算一次。',
+      button('重新生成', retry, null, 'button primary'), back, manualDesignOption(state))
+    : status === 'unsaved' ? card('畫好了，但還沒存進這台裝置', '', button('再存一次', () => storeOutcome(key), null, 'button primary'))
+    : status === 'done' && mergeTried.get(key) === 'replaced' ? card('條件已經改過了', '這一版是照改之前的條件畫的。', back, manualDesignOption(state))
+    : status === 'stale' && !(pressedHere.has(key) || job.owner === handedFrom) ? card('這次還沒開始畫', '按的那個分頁已經關了。',
+      button('開始畫', retry, null, 'button primary'), back, manualDesignOption(state))
+    : status === 'none' && !waiting ? card('還沒開始畫', '', button('開始畫', () => claimConfirmed(id), null, 'button primary'), back, manualDesignOption(state))
+    : progressList(['整理你的尺寸與照片', '排出格局與門窗', '套上你選的風格', '檢查尺寸與動線'], 1, true);
+  const busy = body2.tagName === 'OL';
+  return focusedFlow('flow-composing', 1,
     el('div', {class:'focus-flow-visual flow-visual flow-visual-wait'}, el('img', {src:DESIGN_STYLES[mainStyle(state)][1](), alt:''}),
-      el('div', {class:'flow-wait-card', role:'status'}, el('strong', {}, job.status === 'error' ? '還沒畫好' : phase === 'draft' ? '正在畫你說的空間' : '正在把空間蓋出來'),
-        job.status !== 'error' && el('small', {}, base.length + ' 個空間・' + styles.map(item => DESIGN_STYLES[item.index][0]).join('＋')))),
+      el('div', {class:'flow-wait-card', role:'status'}, el('strong', {}, busy ? '正在把空間蓋出來' : '還沒畫好'),
+        busy && el('small', {}, otherTab ? '另一個分頁已經在畫' : base.length + ' 個空間・' + styles.map(item => DESIGN_STYLES[item.index][0]).join('＋')))),
     [
-      el('h1', {class:'sr-only'}, phase === 'draft' ? '畫初稿' : '生成格局'),
-      job.status === 'error'
-        ? (job.error.kind === 'input' && phase === 'draft'
-          ? el('div', {}, designFailure(job, null), clarifyDesignIdea(state))
-          : designFailure(job, job.error.kind !== 'input' && (() => { designJobs.delete(state); render(false); }),
-            link(phase === 'draft' ? '回去改風格' : '回去改條件', phase === 'draft' ? 'styles' : 'gather', 'button secondary'),
-            manualDesignOption(state)))
-        : progressList(lines, 1, true),
+      el('h1', {class:'sr-only'}, '生成格局'),
+      body2,
       el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'),
-        conditionList(state, phase === 'draft' ? preliminaryRooms : base, measuredPlan, phase === 'draft'),
+        conditionList(state, base, measuredPlan, false),
         sizeHints.length > 0 && el('p', {class:'muted'}, '暫估尺寸會用在排圖，可能隨格局與動線調整。')),
     ],
-    el('small', {class:'muted'}, job.status === 'error' ? '問題的答案、風格和照片都還在。' : '模型在雲端運算，好了會自動打開。'));
+    el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'));
 }
 
 /** B4 for the first draft: the job this tab expects, as the store has it. Only an explicit press (or the press this page
@@ -6770,7 +6890,9 @@ function draftComposing(state, id) {
     });
   }
   // A page that pressed (or its reload) takes over a claim whose page closed before sending; a copy asks first.
-  if (status === 'stale' && !trouble && (pressedHere.has(expected) || job.owner === handedFrom)) later(() => startFirstDraft(draft, {replace:true}));
+  if (status === 'stale' && !trouble && (pressedHere.has(expected) || job.owner === handedFrom)) {
+    later(() => startFirstDraft(draft, {replace:true, retryOf:job.owner === TAB_ID ? job.attemptId : null}));
+  }
   const otherTab = job && job.owner !== TAB_ID && status === 'running';
   const preliminaryRooms = plannedRooms(state);
   const styles = designStylesOf(state);
@@ -6784,7 +6906,7 @@ function draftComposing(state, id) {
     // A rejected input (400, too much data) is not retried as it is: the sentence is checked, or the manual sizes used.
     : status === 'failed' && job.failure?.kind === 'input' ? el('div', {}, designFailure(failureOf(job), null), clarifyDesignIdea(state))
     : status === 'failed' ? designFailure(failureOf(job), retry, link('回去改風格', 'styles', 'button secondary'), manualDesignOption(state))
-    : status === 'unknown' ? card('還不確定有沒有畫好', '送出去之後沒等到回覆（分頁關掉或斷線）。重新生成可能會多算一次。',
+    : status === 'unknown' ? card('還不確定有沒有畫好', '送出去之後沒有收到確定的結果（斷線、分頁關掉或服務中途出錯）。重新生成可能會多算一次。',
       button('重新生成', retry, null, 'button primary'), link('回去看條件', 'heard', 'button secondary'), manualDesignOption(state))
     : status === 'unsaved' ? card('畫好了，但還沒存進這台裝置', '', button('再存一次', () => storeOutcome(expected), null, 'button primary'))
     : status === 'stale' && !(pressedHere.has(expected) || job.owner === handedFrom) ? card('這份初稿還沒開始畫', '按的那個分頁已經關了。',
@@ -7128,6 +7250,7 @@ function gatherPage() {
     designJobs.delete(state);
     state.composePhase = 'confirmed';
     state.composeRequested = true;
+    confirmPressed.add(projectId);   // B4 claims this press once (#108): a reload or another tab never sends it by itself
     go('composing');
   };
   const rooms = el('div', {class:'flow-rooms flow-source-rooms', 'aria-label':'你家的空間'},
@@ -11129,12 +11252,14 @@ function render(focus = true) {
   const params = new URLSearchParams(query);
   const id = params.get('project');
   if (lastPage === 'composing' && (route !== 'composing' || id !== lastProjectId)) {
+    // Left B4 while the home was being built: its answer is no longer put in behind the person's back (#110). The request
+    // already sent is not cut off (its outcome would become unknown); the store keeps the answer, and the same press
+    // again reads it back without a new request.
     const previous = projects.get(lastProjectId)?.draft;
-    const generation = previous && designJobs.get(previous);
-    if (generation?.step === 'generate' && generation.status === 'pending') {
-      designJobs.delete(previous);
+    if (previous?.composePhase === 'confirmed' && previous.composeRequested && !expectedJob(lastProjectId)) {
       previous.composeRequested = false;
-      generation.controller.abort();
+      confirmPressed.delete(lastProjectId);
+      saveProjects();
     }
   }
   // A stay on H1 ends as soon as the address means another page or another home, before anything can return early

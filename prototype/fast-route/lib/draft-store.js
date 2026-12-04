@@ -96,13 +96,14 @@ async function mergeInto(tx, project, job, merge) {
 
 /**
  * @param request {projectId, gen, stage, digest, owner, alive: living tab ids or null, rev: the revision `patch` was
- *   computed on, patch(draft) → draft: this press's own design change (written only by the sender), merge(project, job)
+ *   computed on, patch(draft) → draft: this press's own design change (written by the sender; with carry, also when
+ *   the press meets the same request already sent or finished but the home does not have its inputs yet), merge(project, job)
  *   → draft|null: reading a finished job back into the project, explicit: a press (moves the project's pointer),
  *   intent: the waiting press this claim consumes, retryOf: the attempt id the person chose to retry}
  * @returns {{status:'own'|'follow'|'done'|'failed'|'unknown'|'stale'|'gone'|'not-owner', key?, job?, rev?, merged?}}
  */
 export async function claimJob(tx, request, at, attemptId) {
-  const {projectId, gen, stage, digest, owner, alive = null, rev = null, patch = null, merge = null, explicit = true, intent = null, retryOf = null} = request;
+  const {projectId, gen, stage, digest, owner, alive = null, rev = null, patch = null, carry = false, merge = null, explicit = true, intent = null, retryOf = null} = request;
   const project = await liveProject(tx, projectId, gen, at);
   if (!project) return {status:'gone'};
   const intentKey = intent ? intentKeyOf(projectId, gen, intent) : null;
@@ -121,18 +122,25 @@ export async function claimJob(tx, request, at, attemptId) {
   if ((status === 'own' && patch && rev !== project.rev) || (explicit && rev !== null && rev !== project.rev && ['follow', 'done'].includes(status))) {
     return {status:'stale', rev:project.rev};
   }
-  let current = job, written = project, merged = false;
+  let current = job, written = project, merged = false, carried = false;
   if (status === 'own') {
     current = {key, kind:'job', projectId, gen, stage, digest, attemptId, state:'reserved', owner, at, attempts:(job?.attempts ?? 0) + 1};
     await tx.put('meta', current);
     if (patch) { written = {...project, draft:patch(project.draft), rev:project.rev + 1}; await tx.put('projects', written); }
+  } else if (carry && patch && explicit && rev === project.rev && ['follow', 'done'].includes(status)) {
+    // The same request is already sent or finished, but this press asks for more than the home has (a taste typed
+    // again): its own change goes in with it, on the revision it was made on, so the draft and its inputs stay together.
+    written = {...project, draft:patch(project.draft), rev:project.rev + 1};
+    await tx.put('projects', written);
+    carried = true;
   }
   if (explicit && ['own', 'follow', 'done'].includes(status)) {
     await tx.put('meta', {key:pointerKeyOf(projectId, gen, stage), kind:'current', projectId, gen, stage, job:key, at});
   }
-  if (status === 'done' && explicit) ({merged, rev:written.rev} = await mergeInto(tx, project, job, merge));
+  let rev2 = written.rev;
+  if (status === 'done' && explicit) ({merged, rev:rev2} = await mergeInto(tx, written, job, merge));
   if (intentKey && ['own', 'follow', 'done'].includes(status)) await tx.delete('meta', intentKey);
-  return {status, key, job:current, rev:written.rev, ...(merged ? {merged} : {})};
+  return {status, key, job:current, rev:rev2, ...(merged ? {merged} : {}), ...(carried ? {carried} : {})};
 }
 /** The sender's second transaction: only an attempt still reserved for it may be sent. */
 export async function dispatchJob(tx, {key, attemptId, owner}, at) {
@@ -819,7 +827,8 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
       catch { return {status:'unavailable'}; }
     },
     async dispatchJob(request, projectId) {
-      try { return await jobTx(projectId, (tx, alive, at) => dispatchJob(tx, request, at)); } catch { return false; }
+      // false: not this attempt's to send any more; 'unavailable': the store could not mark it sent (nothing was sent).
+      try { return await jobTx(projectId, (tx, alive, at) => dispatchJob(tx, request, at)); } catch { return 'unavailable'; }
     },
     async settleJob(request, projectId) {
       try { return await jobTx(projectId, (tx, alive, at) => settleJob(tx, request, at)); } catch { return {status:'unavailable'}; }

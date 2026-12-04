@@ -72,6 +72,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.waitForTimeout(40);   // let both pointer-up handlers release the pinch state before the next gesture
   };
   const errors = [];
+  // The design service's own 503 that a step sends on purpose (#108: only that answer counts as a known failure); the
+  // browser logs each as a failed resource. Exactly that many such lines are set aside, nothing else.
+  let expectedServiceFailures = 0;
   // A page that is going away (reload, page.goto) makes three.js give up textures it was still loading, and GLTFLoader
   // reports each as an error. Only that message, and only once the page has fired pagehide, is set aside as teardown;
   // every other error, and any error from a live or new page, still fails the run.
@@ -87,7 +90,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
-    if (message.type() === 'error') errors.push(message.text());
+    if (message.type() === 'error' && expectedServiceFailures > 0 && message.text().includes('the server responded with a status of 503')) expectedServiceFailures--;
+    else if (message.type() === 'error') errors.push(message.text());
     else if (message.type() === 'warning' && message.text().startsWith('[teardown] ')) teardown.push(message.text().slice(11));
   });
 
@@ -4439,8 +4443,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.route('**/api/generate-space', route => {
       const body = route.request().postDataJSON();
       sent.push(body);
-      // A failed answer (as the service sends it, without a console error from a 5xx status).
-      if (failNext > 0) { failNext--; return route.fulfill({json:{error:'設計服務忙碌中'}}); }
+      // A failed answer as the service sends it (its own 503 and error code).
+      if (failNext > 0) { failNext--; expectedServiceFailures++; return route.fulfill({status:503, json:{error:'unavailable'}}); }
       if (body.conditions?.homeModel && !generativeInput(body)) return route.fulfill({json:{error:'input'}});
       return route.fulfill({json:body.step === 'understand' ? (briefOverride ?? fakeUnderstand)(body.idea) : fakeGenerate(body)});
     });
@@ -5411,7 +5415,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       sent.push(body);
       const wait = body.step === 'understand' ? control.understandDelay : control.generateDelay;
       if (wait) await new Promise(resolve => setTimeout(resolve, wait));
-      if (body.step === 'understand' && control.failUnderstand > 0) { control.failUnderstand--; return route.fulfill({json:{error:'設計服務忙碌中'}}).catch(() => {}); }
+      if (body.step === 'understand' && control.failUnderstand > 0) {
+        control.failUnderstand--;
+        expectedServiceFailures++;
+        return route.fulfill({status:503, json:{error:'unavailable'}}).catch(() => {});
+      }
       return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)}).catch(() => {});
     });
     await page.route('**/fast-route/lib/home3d.js', route => route.fulfill({contentType:'text/javascript', body:`
@@ -5603,7 +5611,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         if (!tabs.includes(tab)) tabs.push(tab);
         sent.push({tab:tabs.indexOf(tab), step:body.step, household:body.conditions?.household ?? null});
         await hold[body.step]?.shut;
-        if (fail[body.step] > 0) { fail[body.step]--; return route.fulfill({status:503, json:{error:'設計服務忙碌中'}}).catch(() => {}); }
+        if (fail[body.step] > 0) { fail[body.step]--; return route.fulfill({status:503, json:{error:'unavailable'}}).catch(() => {}); }
         return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)}).catch(() => {});
       });
       await device.route('**/fast-route/lib/home3d.js', route => route.fulfill({contentType:'text/javascript',

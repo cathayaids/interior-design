@@ -77,8 +77,15 @@ test('a verified plan sent with generate comes back unchanged', () => {
 test('#108: a failure says whether the service itself answered (known) or the outcome is unknown', async () => {
   const answer = (status, body, type = 'application/json') => async () => new Response(body, {status, headers:{'content-type':type}});
   const fail = fetchImpl => generateSpace({step:'understand', idea:'x'}, {fetchImpl, timeoutMs:1000}).then(() => null, error => error);
-  const busy = await fail(answer(503, JSON.stringify({error:'busy'})));
+  const busy = await fail(answer(503, JSON.stringify({error:'unavailable'})));
   assert.deepEqual([busy.kind, busy.status, busy.known], ['server', 503, true]);
+  // QA T5: a proxy's 503 with JSON of its own (upstream timeout) is not the service's answer.
+  for (const body of [{error:'upstream timeout'}, {error:'busy'}, {message:'x'}]) {
+    const proxy = await fail(answer(503, JSON.stringify(body)));
+    assert.deepEqual([proxy.kind, proxy.status, proxy.known], ['server', 503, false], JSON.stringify(body));
+  }
+  const ok200 = await fail(answer(200, JSON.stringify({error:'unavailable'})));
+  assert.equal(ok200.known, false, '200 帶 error 不是本服務的失敗回覆');
   const gateway = await fail(answer(502, '<html>Bad gateway</html>', 'text/html'));
   assert.deepEqual([gateway.kind, gateway.status, gateway.known], ['server', 502, false]);
   const lost = await fail(async () => { throw new TypeError('Failed to fetch'); });
@@ -86,8 +93,10 @@ test('#108: a failure says whether the service itself answered (known) or the ou
   const unusable = await fail(answer(200, JSON.stringify({brief:null})));
   assert.deepEqual([unusable.kind, unusable.known], ['invalid', true]);
   // #110's kinds: rejections before any work are known; a gateway that gave up waiting is not.
-  for (const [status, body, kind, known] of [[400, {error:'input'}, 'input', true], [413, {error:'too large'}, 'input', true],
-    [422, {error:'layout'}, 'invalid', true], [429, {error:'quota'}, 'busy', true], [504, {error:'timeout'}, 'timeout', false]]) {
+  for (const [status, body, kind, known] of [[400, {error:'input'}, 'input', true], [413, {error:'input'}, 'input', true],
+    [422, {error:'layout'}, 'invalid', true], [429, {error:'busy'}, 'busy', true], [429, {error:'quota'}, 'busy', false],
+    [413, {error:'too large'}, 'input', false], [502, {error:'unavailable'}, 'server', true], [400, {error:'bad'}, 'server', false],
+    [504, {error:'timeout'}, 'timeout', false]]) {
     const error = await fail(answer(status, JSON.stringify(body)));
     assert.deepEqual([error.kind, error.status, error.known], [kind, status, known], String(status));
     assert.ok(!error.message.includes(JSON.stringify(body)), '不顯示原始回覆');

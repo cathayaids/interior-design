@@ -197,7 +197,7 @@ test('stuck or failed transactions: no send without a committed claim and dispat
   assert.equal(taken.status, 'own');
   // The dispatch transaction fails: nothing is sent and the reservation can still be replaced later.
   w.backend.gate = async stage => { if (stage === 'before-commit') throw new Error('dispatch not committed'); };
-  assert.equal(await b.store.dispatchJob({key:taken.key, attemptId:taken.job.attemptId, owner:'B'}, home.projectId), false);
+  assert.equal(await b.store.dispatchJob({key:taken.key, attemptId:taken.job.attemptId, owner:'B'}, home.projectId), 'unavailable');
   w.backend.gate = null;
   assert.equal(jobs(w)[0].state, 'reserved');
   // Sent; writing the answer fails: the page keeps it and stores it again later with the same attempt (no new request).
@@ -245,7 +245,7 @@ test('a claim whose dispatch never committed can be retried by its own living ta
   const w = world(), home = await seed(w), a = tab(w, 'A'), b = tab(w, 'B');
   const first = await a.store.claimJob(request(home, 'draft', 'x', 'A'));
   w.backend.fail = true;
-  assert.equal(await a.store.dispatchJob({key:first.key, attemptId:first.job.attemptId, owner:'A'}, home.projectId), false, '派送交易失敗：沒有送出');
+  assert.equal(await a.store.dispatchJob({key:first.key, attemptId:first.job.attemptId, owner:'A'}, home.projectId), 'unavailable', '派送交易失敗：沒有送出');
   w.backend.fail = false;
   assert.equal((await b.store.claimJob(request(home, 'draft', 'x', 'B'))).status, 'follow', '另一頁只跟著');
   const again = await a.store.claimJob(request(home, 'draft', 'x', 'A', {retryOf:first.job.attemptId}));
@@ -280,4 +280,55 @@ test('without Web Locks the reload of the page that pressed takes its press back
   const intentId = await a.createIntent({...home, owner:'A'});
   assert.equal(await copyTab.adoptIntent({...home, intentId, owner:'copy', from:null}), 'copy');
   assert.equal(await reload.adoptIntent({...home, intentId, owner:'reload', from:'A'}), 'adopted');
+});
+
+test('#108 X → without X → X again: the finished X is read back with this press’s taste in the same transaction', async () => {
+  const w = world(), home = await seed(w), a = tab(w, 'A'), b = tab(w, 'B');
+  const withX = draft => ({...draft, stylePreferences:['偏暖 X'], composeRequested:true});
+  const withoutX = draft => ({...draft, stylePreferences:[], composeRequested:true});
+  const draw = async (digest, patch, rev) => {
+    const claim = await a.store.claimJob(request(home, 'draft', digest, 'A', {rev, patch, carry:true, merge:draftResult}));
+    if (claim.status !== 'own') return claim;
+    await a.store.dispatchJob({key:claim.key, attemptId:claim.job.attemptId, owner:'A'}, home.projectId);
+    return {...claim, ...await a.store.settleJob({key:claim.key, attemptId:claim.job.attemptId, outcome:{ok:true, result:{notes:['畫 ' + digest]}}, merge:draftResult}, home.projectId)};
+  };
+  const x = await draw('x', withX, home.rev);
+  const plain = await draw('plain', withoutX, x.rev);
+  assert.deepEqual((await a.store.read('demo-1')).draft.stylePreferences, []);
+  // Another tab edits meanwhile: a press made on the older revision does not overwrite it (it reads the home again).
+  const edited = await b.store.claimJob(request(home, 'draft', 'other', 'B', {rev:plain.rev, patch:draft => ({...draft, answers:{household:'兩人'}})}));
+  assert.equal((await draw('x', withX, plain.rev)).status, 'stale');
+  const again = await draw('x', withX, edited.rev);
+  assert.deepEqual([again.status, again.merged, again.carried], ['done', true, true]);
+  const project = await a.store.read('demo-1');
+  assert.deepEqual(project.draft.stylePreferences, ['偏暖 X'], '這次確認的口味和取回的初稿一起存');
+  assert.deepEqual(project.draft.firstDraft.notes, ['畫 x']);
+  assert.equal(project.draft.answers.household, '兩人', '其他分頁較新的欄位留著');
+  assert.equal(jobs(w).length, 3);
+  assert.equal(jobs(w).filter(job => job.attempts > 1).length, 0, '取回不再送出');
+});
+
+test('#108 following the same request: the press is carried only when the home lacks its inputs, never by a stale press', async () => {
+  const w = world(), home = await seed(w), a = tab(w, 'A'), b = tab(w, 'B');
+  const patch = draft => ({...draft, stylePreferences:['偏暖'], composeRequested:true});
+  const own = await a.store.claimJob(request(home, 'draft', 'x', 'A', {rev:home.rev, patch}));
+  const same = await b.store.claimJob(request(home, 'draft', 'x', 'B', {rev:own.rev, patch:() => { throw new Error('no write'); }, carry:false}));
+  assert.deepEqual([same.status, same.carried, same.rev], ['follow', undefined, own.rev], '輸入已在專案裡：不再寫');
+  const carried = await b.store.claimJob(request(home, 'draft', 'x', 'B', {rev:own.rev, patch:draft => ({...draft, stylePreferences:['偏暖'], note:'B'}), carry:true}));
+  assert.deepEqual([carried.status, carried.carried, carried.rev], ['follow', true, own.rev + 1]);
+  assert.equal((await b.store.claimJob(request(home, 'draft', 'x', 'B', {rev:own.rev, patch, carry:true}))).status, 'stale');
+  assert.equal(jobs(w).length, 1);
+});
+
+test('#108 a dispatch the store could not write says so (unavailable), unlike an attempt that is not this tab\'s to send', async () => {
+  const w = world(), home = await seed(w), a = tab(w, 'A');
+  const claim = await a.store.claimJob(request(home, 'draft', 'x', 'A'));
+  w.backend.fail = true;
+  assert.equal(await a.store.dispatchJob({key:claim.key, attemptId:claim.job.attemptId, owner:'A'}, home.projectId), 'unavailable');
+  w.backend.fail = false;
+  assert.equal(jobs(w)[0].state, 'reserved', '持久化狀態：尚未送出');
+  assert.equal(await a.store.dispatchJob({key:claim.key, attemptId:'other', owner:'A'}, home.projectId), false);
+  const retried = await a.store.claimJob(request(home, 'draft', 'x', 'A', {retryOf:claim.job.attemptId}));
+  assert.equal(retried.status, 'own');
+  assert.equal(await a.store.dispatchJob({key:retried.key, attemptId:retried.job.attemptId, owner:'A'}, home.projectId), true);
 });
