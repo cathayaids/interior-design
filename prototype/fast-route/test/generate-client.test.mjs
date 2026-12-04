@@ -29,8 +29,14 @@ test('a generated home must pass the model check and match its rooms; it is mark
 test('failures keep their kind', async () => {
   const fail = kind => generateSpace({step:'understand', idea:'x'}, {fetchImpl:async () => { throw new Error(kind); }, timeoutMs:1000});
   await assert.rejects(fail('net'), error => error.kind === 'network');
-  await assert.rejects(generateSpace({step:'understand', idea:'x'}, {fetchImpl:async () => ({ok:false, json:async () => ({error:'quota'})})}),
-    error => error.kind === 'server' && error.message === 'quota');
+  await assert.rejects(generateSpace({step:'understand', idea:'x'}, {fetchImpl:async () => ({ok:false, status:503, json:async () => ({error:'quota'})})}),
+    error => error.kind === 'server' && error.message === '設計服務暫時無法完成。');
+  await assert.rejects(generateSpace({step:'generate'}, {fetchImpl:async () => ({ok:false, status:400, json:async () => ({error:'input'})})}),
+    error => error.kind === 'input' && error.message === '請核對房間、尺寸或需求，再繼續。');
+  const rejected = status => generateSpace({step:'generate'}, {fetchImpl:async () => ({ok:false, status, json:async () => ({error:'input'})})});
+  await assert.rejects(rejected(413), error => error.kind === 'input' && /資料太多/.test(error.message));
+  await assert.rejects(rejected(429), error => error.kind === 'busy');
+  await assert.rejects(rejected(504), error => error.kind === 'timeout');
   await assert.rejects(generateSpace({step:'understand', idea:'x'}, {timeoutMs:20,
     fetchImpl:(url, {signal}) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(new Error('abort'))))}),
     error => error.kind === 'timeout');
@@ -79,4 +85,11 @@ test('#108: a failure says whether the service itself answered (known) or the ou
   assert.deepEqual([lost.kind, lost.known], ['network', false]);
   const unusable = await fail(answer(200, JSON.stringify({brief:null})));
   assert.deepEqual([unusable.kind, unusable.known], ['invalid', true]);
+  // #110's kinds: rejections before any work are known; a gateway that gave up waiting is not.
+  for (const [status, body, kind, known] of [[400, {error:'input'}, 'input', true], [413, {error:'too large'}, 'input', true],
+    [422, {error:'layout'}, 'invalid', true], [429, {error:'quota'}, 'busy', true], [504, {error:'timeout'}, 'timeout', false]]) {
+    const error = await fail(answer(status, JSON.stringify(body)));
+    assert.deepEqual([error.kind, error.status, error.known], [kind, status, known], String(status));
+    assert.ok(!error.message.includes(JSON.stringify(body)), '不顯示原始回覆');
+  }
 });

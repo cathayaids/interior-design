@@ -27,7 +27,7 @@ import { ADDABLE, editedLook, FINISHES, RESIZE, piecesFor } from './fast-route/l
 import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/lib/photo-finish.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
-import { GENERATIVE_CONVERTER, generateSpace, pruneBrief } from './fast-route/lib/generate-client.js';
+import { GENERATIVE_CONVERTER, generateSpace, GenerateError, pruneBrief } from './fast-route/lib/generate-client.js';
 import { generativeDimensionLimits } from './fast-route/lib/generative-home.js';
 import { briefDiagram } from './fast-route/lib/brief-diagram.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
@@ -229,7 +229,7 @@ const buildSteps = [
 
 const newDraft = () => ({
   room: 0, style: 0, shot: 0, roomSizes: new Map(), zoomIndex: 1, editZoomIndex: 1, editRoomSize: false,
-  filter: '', regFilter: 'all', fengFilter: 'all', view: '實景', wholeView: '等角',
+  filter: '', regFilter: 'all', fengFilter: 'all', view: '實景', wholeView: '等角', sceneMode:'orbit',
   changedRooms: new Set(), chairChanged: false, materialTier: 'base', libItem: 'chair',
   idea: '', referenceRound:0, referenceVotes:new Map(), referenceSeen:new Set(), planCycle:'month', planTier:1, planReturn:'result',
   tuneMessage: '', photos: [], supplementalPhotos: [], source: null, pendingSource: null, mepFile: '',
@@ -1128,8 +1128,18 @@ function referenceRoom() {
 function focusedRoomGeometry(space, proposal = space.aiProposal) {
   const living = space.kind === '客廳';
   const home = draft.homeModel;
-  const modeled = home?.rooms.find(room => room.id === space.id && room.type !== '走道');
-  const size = modeled ? roomGeometry(home, modeled.id, {space:space.kind}) : spaceSize(space);
+  // The manual preview uses the room's saved sizes. Only an uploaded plan still supplies its actual outline.
+  const geometry = draft.manualLayout === 'ready' && home?.source?.kind !== 'plan' ? null : home;
+  const modeled = geometry?.rooms.find(room => room.id === space.id && room.type !== '走道');
+  const size = modeled ? roomGeometry(geometry, modeled.id, {space:space.kind}) : spaceSize(space);
+  // C1 accepts millimetres and small rooms. A generic room preset may round or clamp those axes.
+  if (draft.manualLayout === 'ready' && !modeled) {
+    for (const axis of ['w', 'd', 'h']) {
+      const value = Number(space[axis]);
+      const [min, max] = generativeDimensionLimits(axis, space.kind);
+      if (value >= min && value <= max) size[axis] = value;
+    }
+  }
   // #98: a generated room's own finishes choose its kitchen island and desk; other rooms keep their rules.
   const generated = space.generatedFinishes;
   return placeLoose({...size, space:space.kind, h:Number(space.h) || size.h,
@@ -4929,6 +4939,8 @@ const allReferences = styleDeck;
 
 // What the opening screen collects before a project exists: one sentence, typed or spoken.
 const entryBrief = {idea:''};
+const meaningfulIdea = idea => /[\p{L}\p{N}]/u.test(idea ?? '');
+const missingIdeaMessage = '先寫想設計的空間，例如：我想設計一間書房。';
 function beginIdea(page, idea = '') {
   const id = createProject(page);
   Object.assign(projects.get(id).draft, {idea, spaces:[], activeSpace:0, sceneMode:'orbit', daylight:'noon', lightsOn:false});
@@ -4973,7 +4985,10 @@ function entryForm() {
   return el('div', {class:'hero-start entry-form'},
     // v120 新作: one field only; the picture-first way stays for older addresses and projects.
     sayBox({label:'想設計什麼空間？', placeholder:generativeFlow() ? '例如：兩房一廳的房子' : phone ? '想設計什麼空間？' : '想設計什麼空間？說說看，或打字',
-      state:entryBrief, empty:'先說一句想設計的空間。', send:idea => beginIdea(generativeFlow() ? 'heard' : 'sketching', idea)}),
+      state:entryBrief, empty:'先說一句想設計的空間。', send:idea => {
+        if (generativeFlow() && !meaningfulIdea(idea)) return missingIdeaMessage;
+        beginIdea(generativeFlow() ? 'heard' : 'sketching', idea);
+      }}),
     !generativeFlow() && button(phone ? '還沒想法？先看幾張圖' : '還沒想法？先看幾張圖找感覺', () => beginIdea('refine'), null, 'hero-example text-link'));
 }
 
@@ -5810,10 +5825,55 @@ function runDesignStep(state, step, body, onDone, onFail) {
 }
 
 const flowBubble = text => text && el('p', {class:'flow-said'}, text);
-const designFailure = (job, retry, extra) => el('div', {class:'flow-failure', role:'alert'},
-  el('strong', {}, job.error.kind === 'invalid' ? '這次的結果沒有通過檢查' : job.error.kind === 'timeout' ? '等太久了，還沒有結果' : '現在連不上設計服務'),
-  el('p', {}, job.error.message + ' 你填的內容都還在，可以直接重試。'),
-  el('div', {class:'flow-failure-actions'}, button('重試', retry, null, 'button primary'), extra));
+const designFailure = (job, retry, ...alternatives) => {
+  const {kind, message} = job.error;
+  const title = {
+    input:'設計條件需要確認', invalid:'這次的結果沒有通過檢查', timeout:'等太久了，還沒有結果', busy:'設計服務目前忙碌',
+  }[kind] ?? '現在連不上設計服務';
+  return el('div', {class:'flow-failure', role:'alert'},
+    el('strong', {}, title),
+    el('p', {}, message + ' 你填的內容都還在。'),
+    el('div', {class:'flow-failure-actions'}, retry && button('重試', retry, null, 'button primary'), ...alternatives));
+};
+
+function manualDesignOption(state, preserveInput) {
+  return button('改用手填尺寸', () => {
+    preserveInput?.();
+    if (!state.spaces?.length && state.briefFor === state.idea) {
+      state.spaces = plannedRooms(state).map(room => {
+        const space = {...namedSpace(room.name), id:room.id, kind:namedSpace(room.kind || room.name).kind, fromBrief:true};
+        applyTextSizeSuggestions(space, room);
+        return space;
+      });
+    }
+    // The project's offline workflow survives bookmarks and new tabs; the tab still owns its selected view.
+    state.manualLayout = 'editing';
+    state.composeRequested = false;
+    designJobs.delete(state);
+    setExpected(projectId, null);   // B4 no longer waits for a first draft in this tab
+    if (location.hash.startsWith('#composing?')) location.replace(href('gather'));
+    else go('gather');
+  }, null, 'button secondary');
+}
+
+function clarifyDesignIdea(state) {
+  const field = el('textarea', {rows:'3', maxlength:'800', 'aria-label':'想設計什麼空間？',
+    oninput:event => { state.idea = event.target.value; }}, state.idea);
+  const status = el('small', {role:'status', class:'muted'});
+  return el('form', {class:'flow-edit-idea', onsubmit:event => {
+    event.preventDefault();
+    if (!meaningfulIdea(field.value)) { status.textContent = missingIdeaMessage; field.focus(); return; }
+    state.idea = field.value.trim();
+    state.brief = null;
+    designJobs.delete(state);
+    readingFor.delete(projectId);   // the confirmed sentence is read (once for every tab), not held back by the failed one
+    saveProjects();
+    go('heard');
+  }},
+  el('label', {}, '補一句想設計的空間', field), status,
+  el('div', {class:'flow-failure-actions'},
+    el('button', {type:'submit', class:'button primary'}, '確認需求'), manualDesignOption(state)));
+}
 function progressList(lines, done, busy) {
   return el('ol', {class:'flow-steps', 'aria-label':'進度'}, lines.map((label, index) =>
     el('li', {'data-state':index < done ? 'done' : index === done && busy ? 'busy' : 'todo'},
@@ -5842,6 +5902,22 @@ function plannedRooms(state) {
 }
 
 const dimensionFields = ['w', 'd', 'h'];
+
+function applyTextSizeSuggestions(space, suggestions) {
+  space.sizeText ??= {};
+  for (const field of dimensionFields) {
+    if (hasPlanRoom(space) || measuredAxis(space, field) || sizeGuessApplies(space, field)) continue;
+    if (suggestions?.[field] !== undefined) {
+      space.sizeText[field] = suggestions[field];
+      space[field] = String(suggestions[field]);
+      (space.estimated ??= new Set()).add(field);
+    } else if (pendingSizeReview(space, field) && space.sizeText[field] !== null) {
+      space[field] = '';
+      space.estimated.delete(field);
+      delete space.sizeText[field];
+    }
+  }
+}
 const maxDesignCorrections = 6;
 const pendingSizeReview = (space, field) => space.estimated?.has(field) && Boolean(space[field])
   && (space.sizeText?.[field] === null || space.sizeText?.[field] === Number(space[field]));
@@ -6370,7 +6446,8 @@ function pressFirstDraft() {
   if (!location.hash.startsWith('#heard')) return;
   const state = draft, id = projectId;
   pressAgain.delete(id);
-  if (state.briefFor === state.idea && state.brief) { startFirstDraft(state); return; }
+  if (!meaningfulIdea(state.idea)) return;
+  if (state.briefFor === state.idea && state.brief) { if (plannedRooms(state).length) startFirstDraft(state); return; }
   if (intents.has(id)) return;
   // Pressed before the sentence is read: kept as this page's intent, and B4 follows once the reading is in.
   intents.set(id, 'creating');
@@ -6399,6 +6476,7 @@ function heardPage() {
   const state = draft;
   const id = projectId;
   state.answers ??= {musts:[]};
+  const hasIdea = meaningfulIdea(state.idea);
   const brief = state.briefFor === state.idea ? state.brief : null;
   const trouble = storageTrouble.get(id);
   if (intentRef(id) && !intents.has(id) && !trouble) later(() => checkIntent(id));
@@ -6410,7 +6488,7 @@ function heardPage() {
   const readKey = read?.idea === state.idea || held ? read.key : null;
   const readJob = readKey ? readView?.jobs[readKey] : null;
   const reading = brief ? 'done' : readKey ? statusOf(readKey) : 'none';
-  if (!brief && !trouble && !claiming.has(id + '|understand')) {
+  if (hasIdea && !brief && !trouble && !claiming.has(id + '|understand')) {
     // Not asked yet for this sentence, or asked by a page that closed before sending it: ask (once for every tab).
     // One sent and never answered (its page closed or reloaded meanwhile) is not sent again by itself: 重新讀取.
     if (!readKey || reading === 'stale') later(() => claimReading(id));
@@ -6427,19 +6505,20 @@ function heardPage() {
       });
     }
   }
-  // 先看初稿 was pressed by this page (or the page it reloads) while the sentence was read: the same press goes on now (once).
-  if (brief && intents.get(id) === 'mine' && !trouble) later(() => startFirstDraft(draft, {intent:true}));
   const redraw = () => render(false);
   const answer = change => { change(state.answers); saveProjects(); redraw(); };
   const rooms = brief ? plannedRooms(state) : [];
+  // 先看初稿 was pressed by this page (or the page it reloads) while the sentence was read: the same press goes on now (once),
+  // unless the reading found no room to draw (then it is dropped and the page asks for one).
+  if (brief && intents.get(id) === 'mine' && !trouble) later(() => rooms.length ? startFirstDraft(draft, {intent:true}) : dropIntent(id));
   const heard = el('aside', {class:'focus-flow-visual flow-heard-panel', 'aria-labelledby':'flow-heard-title'},
     el('h2', {id:'flow-heard-title'}, '我聽懂的'),
     flowBubble(state.idea),
     trouble ? storageCard(trouble)
+    // Nothing to design yet (only punctuation, or a reading with no room): say so and ask for one sentence.
+    : !hasIdea || (brief && !rooms.length) ? [el('p', {class:'flow-summary'}, '還不知道要設計哪個空間。'), clarifyDesignIdea(state)]
     : reading === 'failed'
-      ? [designFailure(failureOf(readJob), () => claimReading(id, {retryOf:readJob.attemptId})),
-        el('label', {class:'flow-edit-idea'}, '也可以先改一下這句話', el('textarea', {rows:'3', maxlength:'800', 'aria-label':'想設計什麼空間？',
-          oninput:event => { state.idea = event.target.value; }}, state.idea))]
+      ? [designFailure(failureOf(readJob), readJob.failure?.kind !== 'input' && (() => claimReading(id, {retryOf:readJob.attemptId}))), clarifyDesignIdea(state)]
     : reading === 'unknown'
       ? el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, '還不確定讀懂了沒有'),
         el('p', {}, '送出去之後沒等到回覆（分頁關掉或斷線）。你填的內容都還在。'),
@@ -6505,7 +6584,7 @@ function heardPage() {
     el('p', {class:'space-hint'}, '照你說的和推薦的風格先畫初稿；想講得更細，再補幾個細節。'),
     summary,
     details,
-  ], el('div', {class:'space-actions flow-heard-actions'},
+  ], hasIdea && !(brief && !rooms.length) && el('div', {class:'space-actions flow-heard-actions'},
     el('button', {type:'button', class:'text-link flow-details-toggle', 'aria-expanded':String(open), ...(open ? {'aria-controls':'flow-details'} : {}),
       'data-focus-key':'details-toggle', 'data-keep-node':'details-toggle', onclick:toggleHeardDetails}, open ? '收起細節' : '再補幾個細節'),
     el('button', {type:'button', class:'button primary', 'data-focus-key':'first-draft', 'data-keep-node':'first-draft',
@@ -6521,6 +6600,14 @@ function stylesPage() {
   if (!state.brief) { location.replace(href('heard')); return el('div'); }
   const redraw = () => render(false);
   const main = shownMain(state);
+  // A taste typed but not added still goes with the rooms to the manual layout (#110).
+  const keepTaste = () => {
+    const text = typedTaste(projectId).trim();
+    if (!text) return false;
+    state.stylePreferences = [...(state.stylePreferences ?? []), text].slice(-6);
+    setTypedTaste(projectId, '');
+    return true;
+  };
   return focusedFlow('flow-styles', 0,
     el('div', {class:'focus-flow-visual flow-visual'}, el('img', {src:DESIGN_STYLES[main][1](), alt:DESIGN_STYLES[main][0] + '（示意）'}),
       el('span', {class:'flow-visual-pill'}, '主風格：' + DESIGN_STYLES[main][0])),
@@ -6532,7 +6619,9 @@ function stylesPage() {
       el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state, undefined, false, true, shownLooks(state))),
     ],
     el('div', {class:'space-actions'}, link('‹ 改問題', 'heard', 'text-link'),
-      button('照這些畫一版', () => startFirstDraft(state), null, 'button primary')));
+      plannedRooms(state).length
+        ? button('照這些畫一版', () => startFirstDraft(state), null, 'button primary')
+        : [link('先補要設計的空間', 'heard', 'button primary'), manualDesignOption(state, keepTaste)]));
 }
 
 // B4 畫圖中: one request; each line says what really happened. phase 'draft' (from B3, B5) or 'confirmed' (from C).
@@ -6541,7 +6630,7 @@ function composingPage() {
   // The first draft is a design job (see 'B2／B4 design jobs'); this tab shows the one it expects.
   if (expectedJob(projectId) || state.composePhase === 'draft') return draftComposing(state, projectId);
   const phase = 'confirmed';
-  const job = designJobs.get(state);
+  const runningJob = designJobs.get(state);
   const preliminaryRooms = phase === 'draft' ? plannedRooms(state) : [];
   const base = phase === 'draft' ? preliminaryRooms.map(({w, d, h, ...room}) => room) : state.spaces.filter(space => space.name).map(space => {
     const finishes = photoFinishLook(space, roomEdits(space, state));
@@ -6552,6 +6641,9 @@ function composingPage() {
       ...Object.fromEntries(dimensionFields.filter(hard).map(field => [field, Number(space[field])])), ...(space.window ? {window:space.window} : {}),
       ...(finishes.floor || finishes.wall ? {materials:{...(finishes.floor ? {floor:shot?.analysis?.floorMaterial} : {}), ...(finishes.wall ? {wall:shot?.analysis?.wallMaterial} : {})}} : {}),
       ...(shot?.analysis ? {observations:[...(shot.analysis.largeFurniture ?? []).map(piece => piece.label), ...(shot.analysis.observations ?? [])].slice(0, 12)} : {})};
+  });
+  const job = runningJob ?? (base.length ? null : {
+    status:'error', error:new GenerateError('input', '先補上要設計的房間，或改用手填尺寸。'),
   });
   const measuredPlan = phase === 'confirmed' && state.homeModel?.source?.kind === 'plan';
   const conditions = {...designConditions(state, base, measuredPlan), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
@@ -6568,8 +6660,12 @@ function composingPage() {
     summary:'先選了' + designStylesOf(state).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '風格，要設計' + base.map(room => room.name).join('、'),
     rooms:base.map(({id, name, kind}) => ({id, name, kind})), needs:[], questions:[]};
   const styles = designStylesOf(state);
+  const compositionAddress = location.hash;
   const ask = () => { runDesignStep(state, 'generate', {step:'generate', phase, ...(!measuredPlan ? {idea:state.idea ?? ''} : {}), brief, styleIndex:mainStyle(state), styles, conditions}, (result, state) => {
     state.composeRequested = false;
+    // Left B4 or another home meanwhile: the answer is not applied behind the person's back (#110).
+    if (location.hash !== compositionAddress || draft !== state) return;
+    delete state.manualLayout;
     // A plan with its own scale stays the layout; otherwise the generated home is the project's model.
     if (state.homeModel?.source?.kind !== 'plan' && result.homeModel) state.homeModel = result.homeModel;
     const byId = new Map(state.spaces.map(space => [space.id, space]));
@@ -6603,7 +6699,16 @@ function composingPage() {
   }); };
   // Opened again after it finished (a reload, the back button): show the result instead of asking again.
   const done = phase === 'draft' ? state.firstDraft : state.generated;
-  if (!job && !state.composeRequested && done) { location.replace(href(phase === 'draft' ? 'first-draft' : wholePlanChosen(state) ? 'layout-preview' : 'result')); return el('div'); }
+  if (!runningJob && !state.composeRequested && state.manualLayout) {
+    const next = state.manualLayout === 'ready' && done ? (wholePlanChosen(state) ? 'layout-preview' : 'result') : 'gather';
+    location.replace(href(next));
+    return el('div');
+  }
+  if (!runningJob && !state.composeRequested && done) { location.replace(href(phase === 'draft' ? 'first-draft' : wholePlanChosen(state) ? 'layout-preview' : 'result')); return el('div'); }
+  if (!runningJob && state.composeRequested === false && base.length) {
+    location.replace(href(phase === 'draft' ? 'styles' : 'gather'));
+    return el('div');
+  }
   if (!job) { ask(); return composingPage(); }
   const lines = phase === 'draft' ? ['整理你說的與選的風格', '排出初稿格局', '放進家具與材質'] : ['整理你的尺寸與照片', '排出格局與門窗', '套上你選的風格', '檢查尺寸與動線'];
   return focusedFlow('flow-composing', phase === 'draft' ? 0 : 1,
@@ -6613,7 +6718,11 @@ function composingPage() {
     [
       el('h1', {class:'sr-only'}, phase === 'draft' ? '畫初稿' : '生成格局'),
       job.status === 'error'
-        ? designFailure(job, () => { designJobs.delete(state); render(false); }, link(phase === 'draft' ? '回去改風格' : '回去改條件', phase === 'draft' ? 'styles' : 'gather', 'button secondary'))
+        ? (job.error.kind === 'input' && phase === 'draft'
+          ? el('div', {}, designFailure(job, null), clarifyDesignIdea(state))
+          : designFailure(job, job.error.kind !== 'input' && (() => { designJobs.delete(state); render(false); }),
+            link(phase === 'draft' ? '回去改風格' : '回去改條件', phase === 'draft' ? 'styles' : 'gather', 'button secondary'),
+            manualDesignOption(state)))
         : progressList(lines, 1, true),
       el('section', {class:'flow-sent', 'aria-labelledby':'flow-sending-title'}, el('h2', {id:'flow-sending-title'}, '送去設計的條件'),
         conditionList(state, phase === 'draft' ? preliminaryRooms : base, measuredPlan, phase === 'draft'),
@@ -6635,8 +6744,15 @@ function draftComposing(state, id) {
   const toDraft = () => { setExpected(id, null); location.replace(href('first-draft')); return el('div'); };
   if (status === 'done' && state.firstDraft?.job === expected) return toDraft();
   if (status === 'none' && !trouble && !claiming.has(id + '|draft')) {
+    // Switched to the manual sizes (#110): that way does not wait for the design service.
+    if (state.manualLayout && !state.composeRequested) {
+      location.replace(href(state.manualLayout === 'ready' && state.firstDraft ? (wholePlanChosen(state) ? 'layout-preview' : 'result') : 'gather'));
+      return el('div');
+    }
     if (!state.composeRequested && state.firstDraft) return toDraft();
   }
+  // No room to draw (#110): nothing is sent; one sentence, or the manual sizes.
+  const noRooms = status === 'none' && !plannedRooms(state).length;
   // Finished, but not in this tab's home yet: take it in if the home still asks for it, else say it was replaced.
   let superseded = status === 'done' && (view.pointer !== expected || mergeTried.get(expected) === 'replaced');
   if (status === 'done' && !superseded && !mergeTried.has(expected)) {
@@ -6662,11 +6778,14 @@ function draftComposing(state, id) {
   const card = (title, text, ...actions) => el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, title), text && el('p', {}, text),
     el('div', {class:'flow-failure-actions'}, ...actions));
   const body = trouble ? storageCard(trouble)
+    : noRooms ? el('div', {}, designFailure({error:new GenerateError('input', '先補上要設計的房間，或改用手填尺寸。')}, null), clarifyDesignIdea(state))
     : superseded ? card('條件在另一個分頁改過了', '這一版是照改之前的條件畫的。要照現在的條件畫，請再按一次。',
       button('看新條件的初稿', () => startFirstDraft(state, {replace:true}), null, 'button primary'), link('回去看條件', 'heard', 'button secondary'))
-    : status === 'failed' ? designFailure(failureOf(job), retry, link('回去改風格', 'styles', 'button secondary'))
+    // A rejected input (400, too much data) is not retried as it is: the sentence is checked, or the manual sizes used.
+    : status === 'failed' && job.failure?.kind === 'input' ? el('div', {}, designFailure(failureOf(job), null), clarifyDesignIdea(state))
+    : status === 'failed' ? designFailure(failureOf(job), retry, link('回去改風格', 'styles', 'button secondary'), manualDesignOption(state))
     : status === 'unknown' ? card('還不確定有沒有畫好', '送出去之後沒等到回覆（分頁關掉或斷線）。重新生成可能會多算一次。',
-      button('重新生成', retry, null, 'button primary'), link('回去看條件', 'heard', 'button secondary'))
+      button('重新生成', retry, null, 'button primary'), link('回去看條件', 'heard', 'button secondary'), manualDesignOption(state))
     : status === 'unsaved' ? card('畫好了，但還沒存進這台裝置', '', button('再存一次', () => storeOutcome(expected), null, 'button primary'))
     : status === 'stale' && !(pressedHere.has(expected) || job.owner === handedFrom) ? card('這份初稿還沒開始畫', '按的那個分頁已經關了。',
       button('開始畫', retry, null, 'button primary'), link('回去看條件', 'heard', 'button secondary'))
@@ -6864,35 +6983,19 @@ function firstDraftPage() {
         // Another tab drew a newer draft since this one was shown: show that one first.
         if (draft !== state || state.firstDraft !== draftDesign) { render(false); return; }
         setExpected(projectId, null);
-        // The draft's rooms become the project's rooms; its sizes stay estimates until the owner gives real ones.
+        // Reopening the same draft must not restore rooms the owner removed or discard rooms they added in C1.
+        if (state.textSizeDraftAt === draftDesign.at || state.homeModel?.source?.kind === 'plan') { go('gather'); return; }
         const before = new Map((state.spaces ?? []).map(space => [space.id, space]));
         const stated = new Map(plannedRooms(state).map(room => [room.id, room]));
-        const redrawn = state.textSizeDraftAt !== draftDesign.at;
-        state.spaces = draftDesign.rooms.map(room => {
-          const previous = before.get(room.id);
-          const space = previous ?? {...namedSpace(room.name), id:room.id, kind:namedSpace(room.kind || room.name).kind,
+        for (const room of draftDesign.rooms) {
+          const space = before.get(room.id) ?? {...namedSpace(room.name), id:room.id, kind:namedSpace(room.kind || room.name).kind,
             fromBrief:true, assumed:false, ...(room.use ? {use:room.use} : {})};
-          if (!previous || redrawn) {
-            space.draftSize = {w:room.w, d:room.d, h:room.h};
-            const suggestions = stated.get(room.id);
-            space.sizeText ??= {};
-            for (const field of dimensionFields) {
-              if (hasPlanRoom(space) || measuredAxis(space, field) || sizeGuessApplies(space, field)) continue;
-              if (suggestions?.[field] !== undefined) {
-                space.sizeText[field] = suggestions[field];
-                space[field] = String(suggestions[field]);
-                (space.estimated ??= new Set()).add(field);
-              } else if (pendingSizeReview(space, field) && space.sizeText[field] !== null) {
-                space[field] = '';
-                space.estimated.delete(field);
-                delete space.sizeText[field];
-              }
-            }
-          }
-          return space;
-        });
+          space.draftSize = {w:room.w, d:room.d, h:room.h};
+          applyTextSizeSuggestions(space, stated.get(room.id));
+          before.set(room.id, space);
+        }
+        state.spaces = [...before.values()];
         state.textSizeDraftAt = draftDesign.at;
-        state.activeSpace = 0;
         go('gather');
       }, null, 'button primary')));
 }
@@ -7013,7 +7116,20 @@ function gatherPage() {
   };
   updatePhotoSizes();
   const addKind = el('select', {'aria-label':'要加的空間'}, SPACE_KINDS.map(kind => el('option', {value:kind}, kind)));
-  const proceed = () => { designJobs.delete(state); setExpected(projectId, null); state.composePhase = 'confirmed'; state.composeRequested = true; go('composing'); };
+  const proceed = () => {
+    setExpected(projectId, null);
+    if (state.manualLayout) {
+      state.manualLayout = 'ready';
+      state.sceneMode = 'plan';
+      useSelectedSpace();
+      go(wholePlanChosen(state) ? 'layout-preview' : 'result');
+      return;
+    }
+    designJobs.delete(state);
+    state.composePhase = 'confirmed';
+    state.composeRequested = true;
+    go('composing');
+  };
   const rooms = el('div', {class:'flow-rooms flow-source-rooms', 'aria-label':'你家的空間'},
       el('ul', {}, state.spaces.map((space, index) => el('li', {},
         el('button', {type:'button', 'aria-pressed':String(index === state.activeSpace), onclick:refresh(() => { state.activeSpace = index; })},
@@ -7037,6 +7153,7 @@ function gatherPage() {
       el('h1', {tabindex:'-1'}, '你手上有什麼？'),
       el('p', {class:'space-hint flow-source-intro'}, handheld ? '什麼都沒有也沒關係，先用推薦的。'
         : '有什麼給什麼。什麼都沒有也沒關係，先用推薦的尺寸，之後隨時換成你家的。'),
+      state.manualLayout && el('p', {class:'muted', role:'status'}, '先用手填或暫估的尺寸看示意配置，這一步不需要設計服務。'),
       choice && planScopeChoice(state, choice),
       // C1 four ways in: nothing yet (estimates, said as 暫估), a plan, a photo, or sizes the owner knows.
       el('div', {class:'flow-sources', role:'group', 'aria-label':'空間資料'},
@@ -7091,7 +7208,7 @@ function gatherPage() {
         saveProjects();
         proceed();
       }, null, 'text-link link-button'),
-      button('確認，畫出平面配置', () => {
+      button(state.manualLayout ? '看示意配置' : '確認，畫出平面配置', () => {
         if (state.planChoice) { note.textContent = '先選要做整戶、一間或幾間。'; return; }
         if (pendingSizes().length) { note.textContent = '還有尺寸待補：填上，或按「不知道，先用暫估尺寸」。'; return; }
         proceed();
@@ -7556,7 +7673,8 @@ function wholeLayoutPage() {
   const confirmedArea = !proposed && home.scale.method !== 'estimated';
   const hasHallway = rooms.some(room => room.type === '走道');
   const designRooms = rooms.filter(room => room.type !== '走道' && byId.has(room.id));
-  const partial = Boolean(draft.generated) && home.source.kind === 'plan' && rooms.some(room => room.type !== '走道' && !byId.has(room.id));
+  const partial = Boolean(draft.generated || draft.manualLayout === 'ready') && home.source.kind === 'plan'
+    && rooms.some(room => room.type !== '走道' && !byId.has(room.id));
   const areaLabel = value => Math.round(value / 3.3058 * 10) / 10 + ' 坪（' + Math.round(value * 10) / 10 + ' ㎡）';
   const designArea = partial ? designRooms.reduce((sum, room) => sum + signedArea(room.polygon), 0) : area;
   const holder = wholeView === '3d' && el('div', {class:'whole-home-3d', role:'group', 'aria-label':'整戶 3D'},
@@ -7590,7 +7708,7 @@ function wholeLayoutPage() {
     !holder && el('p', {class:'home-plan-legend'}, '深色線是牆，棕色線是通道，藍色線是窗。'));
   return focusedFlow('focused-layout-review whole-layout-review', 1, visual, [
     el('h1', {}, partial ? '所選空間的平面配置' : '整戶的平面配置'),
-    el('strong', {}, generatedHome() ? '依你的需求與' + designStylesOf(draft).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '生成・尺寸是暫估的，可以改'
+    el('strong', {}, draft.manualLayout === 'ready' ? '現有平面配置・請核對尺寸' : generatedHome() ? '依你的需求與' + designStylesOf(draft).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '生成・尺寸是暫估的，可以改'
       : proposed ? '依你的需求繪製・位置待確認' : '依上傳圖面繪製・請核對位置'),
     generatedHome() && draft.generated?.notes?.length > 0 && el('ul', {class:'flow-notes', 'aria-label':'這版格局的安排'},
       draft.generated.notes.map(text => el('li', {}, text))),
@@ -9517,7 +9635,7 @@ function focusedResultPage() {
         !walking && (draft.generated && draft.homeModel?.source?.kind === 'plan' ? wholePlanChosen(draft) : wholePlanCheck())
           && el('a', {href:href('layout-preview'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 平面配置' : '離開',title:'回到平面配置'},
           ic('<path d="m6 6 12 12M18 6 6 18"/>')),
-        combinedReport && (draft.generated || generatedHome())
+        combinedReport && (draft.manualLayout === 'ready' || draft.generated || generatedHome())
           ? !walking && el('a', {href:href('gather'),class:'focus-edit-space'}, IC.ruler(), el('span', {}, '更新空間資料'))
           : el('button', {type:'button', class:'focus-edit-space','aria-haspopup':'dialog',
             onclick:() => openSpaceEditor(() => render(false))}, IC.ruler(), el('span', {}, '修改空間')),
@@ -9534,7 +9652,7 @@ function focusedResultPage() {
       el('figcaption', {}, '視點 ' + Math.round(Math.min(1.6, size.h - 0.35) * 100) + ' 公分')),
     help, stick,
     el('footer', {class:'focus-scene-footer'},
-      mode === 'plan' ? el('div', {class:'focus-scene-caption'}, '單間平面・' + dimensionLabel(size))
+      mode === 'plan' ? el('div', {class:'focus-scene-caption'}, (draft.manualLayout === 'ready' ? '單間示意配置・' : '單間平面・') + dimensionLabel(size))
         : timeBar,
       !walking && el('div', {class:'focus-result-actions'},
         // #102: only for a room whose own photo is kept; the chosen look carries over.
@@ -11010,6 +11128,15 @@ function render(focus = true) {
   if (route !== 'edit' || !editScene?.container.isConnected && editScene?.api) disposeEditScene();
   const params = new URLSearchParams(query);
   const id = params.get('project');
+  if (lastPage === 'composing' && (route !== 'composing' || id !== lastProjectId)) {
+    const previous = projects.get(lastProjectId)?.draft;
+    const generation = previous && designJobs.get(previous);
+    if (generation?.step === 'generate' && generation.status === 'pending') {
+      designJobs.delete(previous);
+      previous.composeRequested = false;
+      generation.controller.abort();
+    }
+  }
   // A stay on H1 ends as soon as the address means another page or another home, before anything can return early
   // (an address whose draft is not found included). A redraw of the same H1 keeps it.
   if (signupVisit && (route !== 'signup' || (id ?? projectId) !== signupVisit.project)) signupVisit = null;

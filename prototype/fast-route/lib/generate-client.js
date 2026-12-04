@@ -12,9 +12,10 @@ const SCOPES = ['room', 'home', 'unknown'];
 
 export class GenerateError extends Error {
   /**
-   * @param {'network'|'timeout'|'server'|'invalid'|'aborted'} kind
-   * known: the design service itself answered (its JSON error, or an answer that failed the checks), so it is safe to say
-   * what happened and offer a retry. Otherwise (no answer, a timeout, a gateway page) whether the work was done is unknown.
+   * @param {'network'|'timeout'|'server'|'input'|'invalid'|'busy'|'aborted'} kind
+   * known: the design service itself answered (its JSON error, a rejection before any work, or an answer that failed the
+   * checks), so it is safe to say what happened and offer a retry. Otherwise (no answer, a timeout, a gateway page)
+   * whether the work was done is unknown.
    */
   constructor(kind, message, {status = null, known = kind === 'invalid'} = {}) { super(message); this.kind = kind; this.status = status; this.known = known; }
 }
@@ -118,8 +119,17 @@ export async function generateSpace(body, {signal, timeoutMs = 90000, fetchImpl 
   }
   let data = null;
   try { data = await response.json(); } catch { /* handled below */ }
-  // Only the service's own JSON error counts as its answer; anything else (a proxy's page, no body) is unknown.
-  if (!response.ok || !data || data.error) throw new GenerateError('server', text(data?.error, 120) || '設計服務暫時無法完成。',
-    {status:response.status, known:Boolean(data && typeof data.error === 'string')});
+  if (!response.ok || !data || data.error) {
+    const status = response.status ?? null;
+    // Rejected before any work (too much data, the input check, a rate limit) or answered by the service: known.
+    if (status === 413) throw new GenerateError('input', '這次的資料太多。請縮短需求文字或減少同一次提交的資料。', {status, known:true});
+    if (data?.error === 'input' && status === 400) throw new GenerateError('input', '請核對房間、尺寸或需求，再繼續。', {status, known:true});
+    if (data?.error === 'layout' && status === 422) throw new GenerateError('invalid', text(data.message, 120) || '這組條件還沒排出可用的格局。', {status, known:true});
+    if (status === 429) throw new GenerateError('busy', '請稍後再試，或先用手填尺寸看配置。', {status, known:true});
+    // A gateway that gave up waiting: the service may still have done the work.
+    if (status === 504) throw new GenerateError('timeout', '等待設計服務回應逾時。', {status, known:false});
+    // Only the service's own JSON error counts as its answer; anything else (a proxy's page, no body) is unknown.
+    throw new GenerateError('server', '設計服務暫時無法完成。', {status, known:Boolean(data && typeof data.error === 'string')});
+  }
   return body.step === 'understand' ? cleanBrief(data) : cleanGenerated(data, {planHome:body.conditions?.homeModel?.source?.kind === 'plan' ? body.conditions.homeModel : null});
 }
