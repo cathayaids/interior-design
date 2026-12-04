@@ -5710,7 +5710,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       hold.understand.open();
       await reached(a, 'first-draft');
       await reached(b, 'first-draft');
-      assert.deepEqual(steps('generate'), [0], '兩頁都按，只畫一份');
+      // Both tabs asked for the same draft. Either can acquire the shared job first.
+      const firstSenders = steps('generate');
+      assert.equal(firstSenders.length, 1, '兩頁都按，只畫一份');
+      assert.equal(projectOf(a), projectOf(b), '兩頁打開同一個案子的初稿');
       assert.deepEqual(await homeIds(b), [projectOf(a)]);
       await b.goBack();
       await reached(b, 'heard');
@@ -5718,7 +5721,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await b.getByRole('group', {name:'住幾人'}).getByRole('button', {name:'2 人', exact:true}).click();
       await firstDraft(b).click();
       await reached(b, 'first-draft');
-      assert.deepEqual(sent.filter(item => item.step === 'generate').map(item => [item.tab, item.household]), [[0, null], [1, '2 人']]);
+      assert.deepEqual(sent.filter(item => item.step === 'generate').map(item => [item.tab, item.household]), [[firstSenders[0], null], [1, '2 人']]);
       assert.deepEqual(await homeIds(b), [projectOf(a)]);
     });
 
@@ -5735,11 +5738,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       hold.understand.open();
       await a.getByRole('button', {name:'重試', exact:true}).waitFor();
       await b.getByRole('button', {name:'重試', exact:true}).waitFor();
-      assert.deepEqual(steps('generate'), [0]);
+      const firstSenders = steps('generate');
+      assert.equal(firstSenders.length, 1, '兩頁共用一次失敗的生成');
       await b.getByRole('button', {name:'重試', exact:true}).click();
       await reached(b, 'first-draft');
       await reached(a, 'first-draft');
-      assert.deepEqual(steps('generate'), [0, 1]);
+      assert.deepEqual(steps('generate'), [...firstSenders, 1], '按重試後只新增一筆生成');
+      assert.equal(projectOf(a), projectOf(b), '重試後兩頁打開同一個案子的初稿');
       assert.deepEqual(await homeIds(a), [projectOf(a)]);
     });
   });
