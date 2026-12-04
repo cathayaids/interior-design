@@ -1,17 +1,23 @@
-// Architectural cutaway of the accepted HomeModel. The plan stays in world metres so a shared partition is
-// drawn once, with the same openings as the plan and room views. The accessible room picker lives beside it.
+// Styled dollhouse of the accepted HomeModel. The plan stays in world metres so a shared partition is drawn
+// once, with the same openings as the plan and room views. Each room wears its own look: the floor and wall
+// materials of its style and the same furniture the single-room view builds (scene.js), so the whole home and
+// a room read as one design. Walls are cut at a real height so the rooms stay visible from above.
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { slabGeometry } from './home-shell.js';
 import { STYLES } from './taste.js';
-import { roomLayout, fromFrame } from './layout.js';
+import { roomLayout } from './layout.js';
 import { fitToShape, shapePieces } from './home-model.js';
+import { buildScene, loadAssets, assetNames } from './scene.js';
 
-// Compress the vertical axis of the cutaway so the rooms stay visible, including the wall above a doorway.
-const WALL_RISE = 0.42;
+/** Walls are drawn at true scale and cut here (metres), so furniture and rooms stay visible from above. */
+export const CUT_HEIGHT = 1.1;
 const FLOOR_DEPTH = 0.10;
+const CAP_DEPTH = 0.012;
 const SPAN_EPSILON = 1e-7;
+const WALL_TILE = 1.6;
 
 function wallParts(length, height, openings) {
   const cuts = openings.map(opening => ({
@@ -42,6 +48,34 @@ function wallParts(length, height, openings) {
 const color = (value, fallback) => new T.Color(value ?? fallback);
 const matte = value => new T.MeshStandardMaterial({color: value, roughness: 0.87});
 
+/** Box whose UVs are in metres / tile, so a wall texture keeps its real scale on every face. */
+function worldBox(w, h, d, tile = WALL_TILE) {
+  const g = new T.BoxGeometry(w, h, d);
+  const uv = g.attributes.uv, n = g.attributes.normal;
+  for (let i = 0; i < uv.count; i++) {
+    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i));
+    const [su, sv] = ax > 0.5 ? [d, h] : ay > 0.5 ? [w, d] : [w, h];
+    uv.setXY(i, uv.getX(i) * su / tile, uv.getY(i) * sv / tile);
+  }
+  return g;
+}
+
+/**
+ * A scanned material from loadAssets(look), tinted so its average colour matches `tint` (same rule as scene.js).
+ * Returns null when the assets do not carry it, so the caller keeps a plain colour.
+ */
+function scanned(assets, name, tint, extra = {}) {
+  const texture = name && assets?.tex?.[name];
+  if (!texture) return null;
+  const c = new T.Color('#ffffff');
+  const mean = assets.mean?.[name];
+  if (tint && mean) {
+    const want = new T.Color(tint), have = new T.Color(mean);
+    c.setRGB(Math.min(2.2, want.r / Math.max(have.r, 0.02)), Math.min(2.2, want.g / Math.max(have.g, 0.02)), Math.min(2.2, want.b / Math.max(have.b, 0.02)));
+  }
+  return new T.MeshStandardMaterial({map: texture.diff, normalMap: texture.nor, roughnessMap: texture.rough, roughness: 1, color: c, ...extra});
+}
+
 const overviewPieces = {
   bed:[.55,'sofa'], sofa:[.75,'sofa'], chair:[.7,'chairFabric'],
   table:[.46,'woodAccent'], dtable:[.75,'woodAccent'], dchair:[.55,'chairFabric'],
@@ -51,14 +85,17 @@ const overviewPieces = {
   petPerch:[.86,'cabinet'], storageWall:[1.85,'cabinet'],
 };
 
-function furnishRoom(model, room, size, look) {
-  if (!size?.shape || size.shape.roomId !== room.id) return;
-  const geometry = roomLayout(size);
-  const excluded = new Set(fitToShape(size, geometry).map(issue => issue.key));
-  const pieces = shapePieces(geometry);
-  const furnished = new T.Group();
-  furnished.name = `furniture:${room.id}`;
-  const frame = size.shape.frame;
+/** The room's frame as a transform: a child at frame [x, z] lands where fromFrame puts it. */
+function frameGroup(frame = {}) {
+  const group = new T.Group();
+  group.position.set(frame.origin?.[0] ?? 0, 0, frame.origin?.[1] ?? 0);
+  group.rotation.y = frame.rotation ?? 0;
+  if (frame.mirror) group.scale.x = -1;
+  return group;
+}
+
+/** Simple style-coloured blocks: the fallback when the room's furniture cannot be built. */
+function furnishWithBlocks(group, pieces, excluded, look) {
   for (const piece of pieces) {
     const type = piece.key.split(':')[0];
     const definition = overviewPieces[type];
@@ -66,41 +103,99 @@ function furnishRoom(model, room, size, look) {
     const height = piece.h ?? definition[0];
     const quarter = Math.abs(Math.round(piece.turn / (Math.PI / 2))) % 2;
     const sizes = quarter ? [piece.sz,piece.sx] : [piece.sx,piece.sz];
-    const [x,z] = fromFrame([piece.x,piece.z],frame);
-    const base = new T.Mesh(new T.BoxGeometry(sizes[0],height * WALL_RISE,sizes[1]),
-      matte(color(look[definition[1]],STYLES.muji.cabinet)));
-    base.position.set(x,height / 2 * WALL_RISE,z);
-    base.rotation.y = frame.rotation + (frame.mirror ? -piece.turn : piece.turn);
-    base.name = piece.key;
-    furnished.add(base);
+    const block = new T.Mesh(new T.BoxGeometry(sizes[0], height, sizes[1]), matte(color(look[definition[1]], STYLES.muji.cabinet)));
+    block.position.set(piece.x, height / 2, piece.z);
+    block.rotation.y = piece.turn;
+    block.castShadow = block.receiveShadow = true;
+    block.name = piece.key;
+    group.add(block);
   }
-  model.add(furnished);
 }
 
-/** Build the scene without a renderer, so the geometry and pointer behaviour are independently testable. */
-export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, lookForRoom = () => STYLES.muji, sizeForRoom} = {}) {
+/**
+ * Furnish one room with the single-room view's own pieces (scene.js buildScene): the same models, fabrics and
+ * woods as that room in 3D. Only floor pieces are kept; hanging lamps, wall art and the room's own shell stay out.
+ * Returns {group, release} where release() frees what the build made, or null when the room has no shape.
+ */
+function furnishRoom(room, size, look, assets) {
+  if (!size?.shape || size.shape.roomId !== room.id) return null;
+  const geometry = roomLayout(size);
+  const excluded = new Set(fitToShape(size, geometry).map(issue => issue.key));
+  const group = frameGroup(size.shape.frame);
+  group.name = `furniture:${room.id}`;
+  group.userData.roomId = room.id;
+  let built = null;
+  const moved = [];
+  try {
+    built = buildScene(look, {size, geometry, assets});
+    for (const [key, pivot] of built.pieces) {
+      const item = pivot.userData.item ?? {};
+      if (excluded.has(key) || item.hanging || item.wall || item.hidden) continue;
+      moved.push(pivot);
+    }
+    for (const pivot of moved) group.add(pivot);
+  } catch {
+    for (const pivot of moved) built?.scene.add(pivot);
+    built?.dispose();
+    built = null;
+    moved.length = 0;
+    group.clear();
+    furnishWithBlocks(group, shapePieces(geometry), excluded, look);
+  }
+  const release = () => {
+    if (built) {
+      // Hand the pieces back to their build so its own dispose frees exactly what it made, once.
+      for (const pivot of moved) built.scene.add(pivot);
+      built.dispose();
+      built = null;
+    } else {
+      group.traverse(part => { part.geometry?.dispose(); part.material?.dispose?.(); });
+    }
+    group.clear();
+  };
+  return {group, release};
+}
+
+/**
+ * Build the scene without a renderer, so the geometry and pointer behaviour are independently testable.
+ * `assetsForRoom(room)` returns loadAssets(look) for that room once it is in; without it the rooms use their
+ * style colours and the hand-built furniture, which needs no download.
+ */
+export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, lookForRoom = () => STYLES.muji, sizeForRoom, assetsForRoom = () => null} = {}) {
   const model = new T.Group();
   const rooms = new Map();
   const looks = new Map();
   const targets = [];
+  const furnished = [];
   const selectables = selectableRoomIds == null ? null : new Set(selectableRoomIds);
   const storeys = new Map((home.storeys ?? []).map(storey => [storey.id, storey]));
   const defaultHeight = home.storeys?.[0]?.height ?? 2.8;
+  const assetsByRoom = new Map();
   let selected = null, disposed = false;
 
   for (const room of home.rooms) {
     const look = lookForRoom(room) ?? STYLES.muji;
     looks.set(room.id, look);
+    const assets = assetsForRoom(room) ?? null;
+    assetsByRoom.set(room.id, assets);
     const circulation = room.type === '走道';
     const selectable = !circulation && (!selectables || selectables.has(room.id));
-    const tint = color(circulation ? look.wall : look.floor, STYLES.muji.floor);
-    const floor = new T.Mesh(slabGeometry(room.polygon, {depth: FLOOR_DEPTH}), matte(tint));
+    // A hallway keeps the home's floor, a little lighter, so it reads as passage rather than a room.
+    const tint = color(look.floor, STYLES.muji.floor);
+    if (circulation) tint.lerp(new T.Color('#ffffff'), 0.3);
+    const material = (!circulation && scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6})) || matte(tint.clone());
+    const floor = new T.Mesh(slabGeometry(room.polygon, {depth: FLOOR_DEPTH}), material);
     floor.name = `floor:${room.id}`;
+    floor.receiveShadow = true;
     if (selectable) floor.userData.roomId = room.id;
     model.add(floor);
     targets.push(floor);
     if (!selectable) continue;
-    if (sizeForRoom) furnishRoom(model,room,sizeForRoom(room),look);
+    const pieces = sizeForRoom ? furnishRoom(room, sizeForRoom(room), look, assets) : null;
+    if (pieces) {
+      model.add(pieces.group);
+      furnished.push(pieces);
+    }
 
     const outline = new T.LineLoop(
       new T.BufferGeometry().setFromPoints(room.polygon.map(([x, z]) => new T.Vector3(x, 0.015, z))),
@@ -109,7 +204,7 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
     outline.name = `selection:${room.id}`;
     outline.visible = false;
     model.add(outline);
-    rooms.set(room.id, {floor, tint, outline});
+    rooms.set(room.id, {floor, tint: floor.material.color.clone(), outline});
   }
 
   const openingsByWall = new Map();
@@ -117,21 +212,32 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
     if (!openingsByWall.has(opening.wall)) openingsByWall.set(opening.wall, []);
     openingsByWall.get(opening.wall).push(opening);
   }
-  const glass = new T.MeshStandardMaterial({color: '#8fafb9', roughness: 0.24, transparent: true, opacity: 0.66});
+  const glass = new T.MeshPhysicalMaterial({color: '#bcd3da', roughness: 0.08, metalness: 0, transparent: true, opacity: 0.38});
   const threshold = matte('#947756');
+  const capMaterial = matte('#3b3631');
   const wallHeight = new Map(home.rooms.map(room => [room.id, room.ceiling ?? storeys.get(room.storey)?.height ?? defaultHeight]));
+  const wallMaterials = new Map();
+  const wallMaterial = (feel, otherFeel, assets) => {
+    const key = [feel?.wall, feel?.wallTex, otherFeel?.wall, assets ? 1 : 0].join('|');
+    if (wallMaterials.has(key)) return wallMaterials.get(key);
+    const tint = color(feel?.wall, STYLES.muji.wall);
+    if (otherFeel && otherFeel !== feel) tint.lerp(color(otherFeel.wall, STYLES.muji.wall), 0.5);
+    const material = scanned(assets, feel?.wallTex, '#' + tint.getHexString()) || matte(tint);
+    wallMaterials.set(key, material);
+    return material;
+  };
 
   for (const wall of home.walls ?? []) {
     const [x, z] = wall.a;
     const dx = wall.b[0] - x, dz = wall.b[1] - z;
     const length = Math.hypot(dx, dz);
     if (length <= SPAN_EPSILON) continue;
-    const height = wall.height ?? (Math.max(wallHeight.get(wall.left) ?? 0, wallHeight.get(wall.right) ?? 0) || defaultHeight);
+    const fullHeight = wall.height ?? (Math.max(wallHeight.get(wall.left) ?? 0, wallHeight.get(wall.right) ?? 0) || defaultHeight);
+    const height = Math.min(fullHeight, CUT_HEIGHT);
     const {parts, cuts} = wallParts(length, height, openingsByWall.get(wall.id) ?? []);
     const feel = looks.get(wall.left) ?? looks.get(wall.right);
     const otherFeel = looks.get(wall.right);
-    const tint = color(feel?.wall, STYLES.muji.wall);
-    if (otherFeel && otherFeel !== feel) tint.lerp(color(otherFeel.wall, STYLES.muji.wall), 0.5);
+    const assets = assetsByRoom.get(wall.left) ?? assetsByRoom.get(wall.right) ?? null;
     const wallGroup = new T.Group();
     wallGroup.name = `wall:${wall.id}`;
     wallGroup.position.set(x, 0, z);
@@ -139,21 +245,33 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
     model.add(wallGroup);
     if (parts.length) {
       const pieces = parts.map(({start, end, bottom, top}) =>
-        new T.BoxGeometry(end - start, (top - bottom) * WALL_RISE, wall.thickness)
-          .translate((start + end) / 2, (bottom + top) / 2 * WALL_RISE, 0));
+        worldBox(end - start, top - bottom, wall.thickness).translate((start + end) / 2, (bottom + top) / 2, 0));
       const geometry = mergeGeometries(pieces);
       for (const piece of pieces) piece.dispose();
-      const solid = new T.Mesh(geometry, matte(tint));
+      const solid = new T.Mesh(geometry, wallMaterial(feel, otherFeel, assets));
+      solid.castShadow = solid.receiveShadow = true;
       wallGroup.add(solid);
       targets.push(solid);
+      // A dark band on the cut edge reads as a drawn section, like the plan's wall line.
+      const tops = parts.filter(part => Math.abs(part.top - height) < 1e-6);
+      if (tops.length) {
+        const caps = tops.map(({start, end}) => new T.BoxGeometry(end - start, CAP_DEPTH, wall.thickness + 0.004)
+          .translate((start + end) / 2, height + CAP_DEPTH / 2, 0));
+        const capGeometry = mergeGeometries(caps);
+        for (const cap of caps) cap.dispose();
+        const cap = new T.Mesh(capGeometry, capMaterial);
+        cap.name = `cap:${wall.id}`;
+        wallGroup.add(cap);
+      }
     }
     for (const {opening, start, end, sill, head} of cuts) {
       // A threshold marks a door or passage without guessing a swing. A window has a thin pane inside its cut.
       const window = opening.kind === 'window';
-      const insert = new T.Mesh(new T.BoxGeometry(end - start, window ? (head - sill) * WALL_RISE : 0.006,
+      const paneHeight = Math.max(0.01, head - sill);
+      const insert = new T.Mesh(new T.BoxGeometry(end - start, window ? paneHeight : 0.006,
         window ? Math.min(0.02, wall.thickness * 0.45) : wall.thickness), window ? glass : threshold);
       insert.name = `opening:${opening.id}`;
-      insert.position.set((start + end) / 2, window ? (sill + head) / 2 * WALL_RISE : sill * WALL_RISE + 0.003, 0);
+      insert.position.set((start + end) / 2, window ? sill + paneHeight / 2 : sill + 0.003, 0);
       wallGroup.add(insert);
       targets.push(insert);
     }
@@ -161,9 +279,10 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
 
   const columnMaterial = matte(STYLES.muji.wall);
   for (const column of home.columns ?? []) {
-    const height = (column.height ?? storeys.get(column.storey)?.height ?? defaultHeight) * WALL_RISE;
+    const height = Math.min(column.height ?? storeys.get(column.storey)?.height ?? defaultHeight, CUT_HEIGHT);
     const solid = new T.Mesh(slabGeometry(column.polygon, {depth: height, up: false}), columnMaterial);
     solid.name = `column:${column.id}`;
+    solid.castShadow = true;
     model.add(solid);
     targets.push(solid);
   }
@@ -171,6 +290,7 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
   model.updateMatrixWorld(true);
   const bounds = new T.Box3().setFromObject(model);
   const ray = new T.Raycaster();
+  const pickables = [...targets, ...furnished.map(pieces => pieces.group)];
   function setSelectedRoom(id) {
     if (selected) {
       selected.outline.visible = false;
@@ -179,7 +299,7 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
     selected = rooms.get(id) ?? null;
     if (selected) {
       selected.outline.visible = true;
-      selected.floor.material.color.copy(selected.tint).lerp(color('#819984'), 0.55);
+      selected.floor.material.color.copy(selected.tint).lerp(color('#819984'), 0.45);
     }
   }
   setSelectedRoom(selectedRoomId);
@@ -187,18 +307,28 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
     model, bounds, setSelectedRoom,
     roomAt(camera, pointer) {
       ray.setFromCamera(pointer, camera);
-      return ray.intersectObjects(targets, false)[0]?.object.userData.roomId ?? null;
+      // Furniture belongs to its room; a wall or window in front blocks the pick.
+      for (let part = ray.intersectObjects(pickables, true)[0]?.object; part && part !== model; part = part.parent) {
+        if (part.userData.roomId) return part.userData.roomId;
+      }
+      return null;
     },
     dispose() {
       if (disposed) return;
       disposed = true;
-      const materials = new Set([glass, threshold, columnMaterial]);
+      for (const pieces of furnished) {
+        model.remove(pieces.group);
+        pieces.release();
+      }
+      furnished.length = 0;
+      const materials = new Set([glass, threshold, capMaterial, columnMaterial, ...wallMaterials.values()]);
       model.traverse(object => {
         object.geometry?.dispose();
         if (object.material) materials.add(object.material);
       });
       for (const material of materials) material.dispose();
       targets.length = 0;
+      pickables.length = 0;
       model.clear();
     },
   };
@@ -231,17 +361,79 @@ export function fitHomeOverview(camera, bounds, aspect, direction = new T.Vector
   return center;
 }
 
-/** Mount a demand-rendered viewport. Returns null when WebGL is unavailable so the caller can keep its 2D plan. */
+/**
+ * An oblique view that lays the home's long side along the screen's long side: across it on a wide screen,
+ * along it on a portrait phone, so the home fills the viewport either way.
+ */
+export function initialDirection(bounds, aspect = 1) {
+  const size = bounds.getSize(new T.Vector3());
+  const acrossX = (size.x >= size.z) === (aspect >= 1);
+  return acrossX ? new T.Vector3(0.35, 1.45, 1) : new T.Vector3(1, 1.45, 0.35);
+}
+
+/** Aim the sun's shadow camera at the whole home so every room casts and receives soft shadows. */
+function aimSun(sun, bounds) {
+  const center = bounds.getCenter(new T.Vector3());
+  const radius = Math.max(bounds.getSize(new T.Vector3()).length() / 2, 1);
+  sun.position.copy(center).add(new T.Vector3(-0.45, 1, 0.35).normalize().multiplyScalar(radius * 2.2));
+  sun.target.position.copy(center);
+  sun.target.updateMatrixWorld();
+  const shadow = sun.shadow.camera;
+  shadow.left = shadow.bottom = -radius * 1.1;
+  shadow.right = shadow.top = radius * 1.1;
+  shadow.near = 0.1;
+  shadow.far = radius * 5;
+  shadow.updateProjectionMatrix();
+}
+
+/**
+ * Mount a demand-rendered viewport. Returns null when WebGL is unavailable so the caller can keep its 2D plan.
+ * The home shows at once in its style colours and hand-built furniture, then each room switches to its scanned
+ * materials and models as they arrive (cached for the session). `update()` rebuilds from the same options, so a
+ * caller that changed a room (furniture, finishes) can show the change without remounting.
+ */
 export function mountHome3D(container, home, options = {}) {
   if (!home?.rooms?.length) return null;
   let renderer;
   try { renderer = new T.WebGLRenderer({alpha: true, antialias: true}); } catch { return null; }
-  const overview = buildHomeOverview(home, options);
+  if (!renderer.getContext?.()) { renderer.dispose(); return null; }
+  const coarse = globalThis.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+  renderer.outputColorSpace = T.SRGBColorSpace;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
   const scene = new T.Scene();
-  scene.add(overview.model, new T.HemisphereLight('#ffffff', '#a3998a', 2.1));
-  const light = new T.DirectionalLight('#fff5e3', 2.0);
-  light.position.set(-4, 8, 3);
-  scene.add(light);
+  const pmrem = new T.PMREMGenerator(renderer);
+  const environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  pmrem.dispose();
+  scene.environment = environment;
+  if ('environmentIntensity' in scene) scene.environmentIntensity = 0.55;
+  scene.add(new T.HemisphereLight('#fffaf2', '#b8ab98', 0.75));
+  const sun = new T.DirectionalLight('#fff3df', 2.4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 4;
+  scene.add(sun, sun.target);
+  const ground = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShadowMaterial({opacity: 0.16}));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // One look per room, asked for once, so the colours, the scanned materials and later updates agree.
+  let looks = new Map();
+  const assets = new Map();
+  const readLooks = () => { looks = new Map(home.rooms.map(room => [room.id, options.lookForRoom?.(room) ?? STYLES.muji])); };
+  readLooks();
+  let selectedId = options.selectedRoomId;
+  const build = () => buildHomeOverview(home, {...options, selectedRoomId: selectedId,
+    lookForRoom: room => looks.get(room.id), assetsForRoom: room => assets.get(room.id) ?? null});
+  let overview = build();
+  scene.add(overview.model);
+
   const camera = new T.OrthographicCamera();
   const canvas = renderer.domElement;
   canvas.className = 'home-overview-canvas';
@@ -251,10 +443,10 @@ export function mountHome3D(container, home, options = {}) {
   const controls = new OrbitControls(camera, canvas);
   controls.enablePan = false;
   controls.minPolarAngle = 0.1;
-  controls.maxPolarAngle = Math.PI * 0.38;
+  controls.maxPolarAngle = Math.PI * 0.4;
   controls.minZoom = 0.65;
-  controls.maxZoom = 3;
-  let frame = null, gesture = null, disposed = false;
+  controls.maxZoom = 4;
+  let frame = null, gesture = null, disposed = false, generation = 0;
   const invalidate = () => {
     if (disposed || frame !== null) return;
     frame = requestAnimationFrame(() => {
@@ -262,16 +454,44 @@ export function mountHome3D(container, home, options = {}) {
       renderer.render(scene, camera);
     });
   };
+  const settle = () => {
+    aimSun(sun, overview.bounds);
+    const size = overview.bounds.getSize(new T.Vector3());
+    const center = overview.bounds.getCenter(new T.Vector3());
+    ground.scale.set(size.x * 2 + 4, size.z * 2 + 4, 1);
+    ground.position.set(center.x, overview.bounds.min.y + 0.001, center.z);
+    renderer.shadowMap.needsUpdate = true;
+  };
   const resize = () => {
     const {width, height} = container.getBoundingClientRect();
     if (width <= 0 || height <= 0) return;
-    renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, coarse ? 1.5 : 1.75));
     renderer.setSize(width, height, false);
     const direction = camera.position.clone().sub(controls.target);
     const center = fitHomeOverview(camera, overview.bounds, width / height, direction.lengthSq() ? direction : undefined);
     controls.target.copy(center);
     controls.update();
     invalidate();
+  };
+  const swap = () => {
+    const next = build();
+    scene.remove(overview.model);
+    overview.dispose();
+    overview = next;
+    scene.add(overview.model);
+    settle();
+    invalidate();
+  };
+  // Fetch each room's scanned materials and models; rebuild once with whatever arrived.
+  const upgrade = () => {
+    const mine = ++generation;
+    Promise.all(home.rooms.map(room => {
+      if (room.type === '走道' || assets.has(room.id)) return null;
+      return loadAssets(looks.get(room.id)).then(found => { assets.set(room.id, found); }, () => {});
+    })).then(() => {
+      if (disposed || mine !== generation || !assets.size) return;
+      swap();
+    });
   };
   const onDown = event => {
     gesture = event.isPrimary && event.button === 0 ? {id: event.pointerId, x: event.clientX, y: event.clientY} : null;
@@ -309,6 +529,9 @@ export function mountHome3D(container, home, options = {}) {
     canvas.removeEventListener('pointercancel', onCancel);
     canvas.removeEventListener('webglcontextlost', onLost);
     overview.dispose();
+    ground.geometry.dispose();
+    ground.material.dispose();
+    environment.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
     canvas.remove();
@@ -319,15 +542,31 @@ export function mountHome3D(container, home, options = {}) {
   canvas.addEventListener('pointerup', onUp);
   canvas.addEventListener('pointercancel', onCancel);
   canvas.addEventListener('webglcontextlost', onLost);
-  // Choose the initial oblique camera before the first resize. Later resizes keep the user's orbit angle.
-  controls.target.copy(fitHomeOverview(camera, overview.bounds, 1));
+  // Choose the initial oblique camera before the first resize, looking across the home's long side so it fills a
+  // wide screen. Later resizes keep the user's orbit angle.
+  const box = container.getBoundingClientRect();
+  const aspect = box.width > 0 && box.height > 0 ? box.width / box.height : 1;
+  controls.target.copy(fitHomeOverview(camera, overview.bounds, aspect, initialDirection(overview.bounds, aspect)));
+  settle();
   observer.observe(container);
   resize();
+  upgrade();
   return {
     setSelectedRoom(id) {
       if (disposed) return;
+      selectedId = id;
       overview.setSelectedRoom(id);
       invalidate();
+    },
+    /** Rebuild from the caller's current looks and room sizes (after an edit). Scanned assets stay cached. */
+    update() {
+      if (disposed) return;
+      const needs = look => JSON.stringify(assetNames(look ?? STYLES.muji));
+      const before = new Map([...looks].map(([id, look]) => [id, needs(look)]));
+      readLooks();
+      for (const [id, look] of looks) if (before.get(id) !== needs(look)) assets.delete(id);
+      swap();
+      upgrade();
     },
     dispose,
   };

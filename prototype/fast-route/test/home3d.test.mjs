@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const T = await import('three');
-const { buildHomeOverview, fitHomeOverview } = await import('../lib/home3d.js');
+const { buildHomeOverview, fitHomeOverview, CUT_HEIGHT } = await import('../lib/home3d.js');
+const { roomGeometry } = await import('../lib/home-model.js');
+const { STYLES } = await import('../lib/taste.js');
 const { planResponseFromAnalysis } = await import('../lib/plan.js');
 const { usableHomePlan } = await import('../lib/home-model.js');
 const { houseAAnalysis } = await import('./fixtures/plan/house-a.mjs');
@@ -36,9 +38,10 @@ test('整戶保留每個房間和共牆與真實門窗，洞口不會被牆面�
       assert.ok(insert, opening.id);
       assert.equal(insert.position.x, opening.offset);
       assert.ok(Math.abs(insert.geometry.parameters.width - opening.width) < 1e-8);
-      assert.equal(wallBlocksAt(group, opening.offset, (sill + opening.height / 2) * .42), false);
-      assert.equal(wallBlocksAt(group, opening.offset, 2.79 * .42), true, 'wall above the cut remains visible');
-      assert.equal(wallBlocksAt(group, opening.offset, .27), opening.kind === 'window', 'sill separates a window from a doorway');
+      const inside = Math.min(sill + opening.height / 2, (sill + CUT_HEIGHT) / 2);
+      if (sill < CUT_HEIGHT) assert.equal(wallBlocksAt(group, opening.offset, inside), false, 'the cut stays open');
+      assert.equal(wallBlocksAt(group, opening.offset, .27), opening.kind === 'window' && sill > .27, 'sill separates a window from a doorway');
+      assert.equal(wallBlocksAt(group, opening.offset, CUT_HEIGHT + .05), false, 'walls are cut so the rooms stay visible');
     }
   } finally { overview.dispose(); }
 });
@@ -98,4 +101,84 @@ test('共用材質與幾何在卸載時只釋放一次', () => {
   assert.equal(disposed.length, geometry.size + materials.size);
   assert.equal(new Set(disposed).size, disposed.length);
   assert.equal(overview.model.children.length, 0);
+});
+
+test('牆用真實比例並剖在固定高度，剖面上緣有深色線', () => {
+  const home = plan();
+  const overview = buildHomeOverview(home);
+  try {
+    const wall = home.walls.find(item => !(home.openings ?? []).some(opening => opening.wall === item.id)) ?? home.walls[0];
+    const group = overview.model.getObjectByName('wall:' + wall.id);
+    const solid = group.children[0];
+    solid.geometry.computeBoundingBox();
+    assert.ok(Math.abs(solid.geometry.boundingBox.max.y - CUT_HEIGHT) < 1e-6, 'solid wall reaches the cut height, not a squashed one');
+    assert.ok(group.getObjectByName('cap:' + wall.id), 'cut edge is drawn');
+  } finally { overview.dispose(); }
+});
+
+test('每個房間依自己的風格擺入單房 3D 的家具，位置落在該房間內', () => {
+  const home = plan();
+  const rooms = home.rooms.filter(room => room.type !== '走道');
+  const looks = [STYLES.warm, STYLES.indus, STYLES.nordic];
+  const lookOf = new Map(rooms.map((room, i) => [room.id, looks[i % looks.length]]));
+  const overview = buildHomeOverview(home, {lookForRoom: room => lookOf.get(room.id) ?? STYLES.muji,
+    sizeForRoom: room => roomGeometry(home, room.id)});
+  try {
+    let furnishedRooms = 0;
+    for (const room of rooms) {
+      const group = overview.model.getObjectByName('furniture:' + room.id);
+      if (!group || !group.children.length) continue;
+      furnishedRooms++;
+      const xs = room.polygon.map(([x]) => x), zs = room.polygon.map(([, z]) => z);
+      for (const pivot of group.children) {
+        const at = pivot.getWorldPosition(new T.Vector3());
+        assert.ok(at.x > Math.min(...xs) - .05 && at.x < Math.max(...xs) + .05 && at.z > Math.min(...zs) - .05 && at.z < Math.max(...zs) + .05,
+          room.id + ' ' + pivot.name + ' sits inside its room');
+      }
+      let meshes = 0;
+      group.traverse(part => { if (part.isMesh) meshes++; });
+      assert.ok(meshes > group.children.length, room.id + ' pieces are built furniture, not one block each');
+    }
+    assert.ok(furnishedRooms >= 2, 'several rooms are furnished');
+    const camera = new T.OrthographicCamera();
+    fitHomeOverview(camera, overview.bounds, 1, new T.Vector3(0, 1, .001));
+    const room = rooms.find(item => overview.model.getObjectByName('furniture:' + item.id)?.children.length);
+    const pivot = overview.model.getObjectByName('furniture:' + room.id).children[0];
+    const at = pivot.getWorldPosition(new T.Vector3()).setY(.3).project(camera);
+    assert.equal(overview.roomAt(camera, new T.Vector2(at.x, at.y)), room.id, 'tapping furniture picks its room');
+  } finally { overview.dispose(); }
+});
+
+test('換風格時地板與牆面跟著換，家具照新風格重建', () => {
+  const home = plan();
+  const room = home.rooms.find(item => item.type !== '走道');
+  const read = look => {
+    const overview = buildHomeOverview(home, {lookForRoom: () => look, sizeForRoom: item => roomGeometry(home, item.id)});
+    try {
+      const furniture = new Set();
+      overview.model.getObjectByName('furniture:' + room.id)?.traverse(part => {
+        if (part.isMesh && part.material?.color) furniture.add(part.material.color.getHexString());
+      });
+      const wall = home.walls.find(item => item.left === room.id || item.right === room.id);
+      return {floor: overview.model.getObjectByName('floor:' + room.id).material.color.getHexString(),
+        wall: overview.model.getObjectByName('wall:' + wall.id).children[0].material.color.getHexString(), furniture};
+    } finally { overview.dispose(); }
+  };
+  const warm = read(STYLES.warm), indus = read(STYLES.indus);
+  assert.notEqual(warm.floor, indus.floor);
+  assert.notEqual(warm.wall, indus.wall);
+  assert.ok(warm.furniture.size > 3 && indus.furniture.size > 3, 'both styles furnish the room with built pieces');
+});
+
+test('初始視角讓整戶長邊順著螢幕長邊', async () => {
+  const { initialDirection } = await import('../lib/home3d.js');
+  const long = new T.Box3(new T.Vector3(0, 0, 0), new T.Vector3(12, 1, 4));
+  const across = (bounds, aspect) => {
+    const camera = new T.OrthographicCamera();
+    fitHomeOverview(camera, bounds, aspect, initialDirection(bounds, aspect));
+    const a = new T.Vector3(0, 0, 2).project(camera), b = new T.Vector3(12, 0, 2).project(camera);
+    return Math.abs(b.x - a.x) * aspect > Math.abs(b.y - a.y);
+  };
+  assert.equal(across(long, 1.6), true, 'wide screen: long side runs across');
+  assert.equal(across(long, .46), false, 'portrait phone: long side runs up the screen');
 });
