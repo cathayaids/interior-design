@@ -38,6 +38,7 @@ for (const engine of [chromium, webkit]) {
     await onGather();
     page.on('request', request => { if (request.method() !== 'GET') requests.push(request.url()); });
     const projectId = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project');
+    await button('其他方式').click();   // #112: the walk-through is under 其他方式 (kept open for this home)
     await button(/^拍一圈/).click();
     await onCapture();
     const captureURL = page.url();

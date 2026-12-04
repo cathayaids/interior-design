@@ -9,6 +9,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { ROOM as DEFAULT_ROOM, roomEntry, roomLayout } from './layout.js';
 import { usesShape, frameShape, buildShell, shapeRoomId } from './home-shell.js';
 import { roomRegistry } from './room-registry.js';
+import { cloneLibraryModel } from './model-library.js';
 
 // The room being built. buildScene sets these from the requested size before it places anything
 // (building is synchronous, so the helpers below can read them).
@@ -237,7 +238,15 @@ function leafShape() {
 /* ---------------- real assets: scanned furniture + PBR materials (Poly Haven, CC0) ---------------- */
 const ASSETS = new URL('../assets/', import.meta.url).href;
 const cache = new Map();
-const once = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
+const once = (key, make) => {
+  if (cache.has(key)) return cache.get(key);
+  const pending = make().catch(error => {
+    if (cache.get(key) === pending) cache.delete(key);
+    throw error;
+  });
+  cache.set(key, pending);
+  return pending;
+};
 const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const loadModel = (name) => once('m:' + name, () => gltf.loadAsync(`${ASSETS}models/${name}.glb`).then((g) => g.scene));
 export function loadRoomShell(ref) {
@@ -245,11 +254,14 @@ export function loadRoomShell(ref) {
   if (!record) return Promise.reject(new Error('Unknown room shell'));
   return once('room:' + ref, () => gltf.loadAsync(`${ASSETS}models/${record.path}`).then(({scene}) => scene));
 }
+export function catalogModelNames(items = []) {
+  return [...new Set(items.map(item => item?.productId).filter(id => typeof id === 'string' && /^mock-(sofa|table|chair)-0[1-8]$/.test(id)))];
+}
 export async function loadCatalogModels(items = []) {
-  const ids = [...new Set(items.map(item => item.productId).filter(id => typeof id === 'string' && /^mock-(sofa|table|chair)-0[1-8]$/.test(id)))];
+  const ids = catalogModelNames(items);
   const models = await Promise.all(ids.map(async id => {
     try { return [id, await loadModel(id)]; }
-    catch { cache.delete('m:' + id); return [id, null]; }
+    catch { return [id, null]; }
   }));
   return Object.fromEntries(models);
 }
@@ -259,7 +271,11 @@ const loadMap = (name, map, srgb) => once(`t:${name}/${map}`, () => new T.Textur
   return t;
 }));
 const loadTex = (name) => once('t:' + name, () => Promise.all([loadMap(name, 'diff', true), loadMap(name, 'nor'), loadMap(name, 'rough')]).then(([diff, nor, rough]) => ({ diff, nor, rough })));
-const loadManifest = () => once('manifest', () => fetch(`${ASSETS}tex/manifest.json`).then((r) => r.json()));
+const loadManifest = () => once('manifest', async () => {
+  const response = await fetch(`${ASSETS}tex/manifest.json`);
+  if (!response.ok) throw new Error(`Texture manifest request failed (${response.status})`);
+  return response.json();
+});
 
 /** Which models and materials a look needs. */
 export function assetNames(look) {
@@ -276,6 +292,42 @@ export async function loadAssets(look) {
   const { models, tex } = assetNames(look);
   const [mean, ms, ts] = await Promise.all([loadManifest(), Promise.all(models.map(loadModel)), Promise.all(tex.map(loadTex))]);
   return { mean, models: Object.fromEntries(models.map((n, i) => [n, ms[i]])), tex: Object.fromEntries(tex.map((n, i) => [n, ts[i]])) };
+}
+
+async function loadHomeAssetBatches(names, size, load, isCurrent) {
+  const entries = [];
+  for (let offset = 0; offset < names.length && isCurrent(); offset += size) {
+    const batch = names.slice(offset, offset + size);
+    const results = await Promise.allSettled(batch.map(load));
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') entries.push([batch[index], result.value]);
+    });
+  }
+  return Object.fromEntries(entries);
+}
+
+let homeModelLoads = Promise.resolve();
+
+/** Fetch shared assets for all overview rooms. A missing asset leaves just that piece on its drawn fallback. */
+export async function loadHomeAssets(looks, catalogModels, libraryIds, library, isCurrent) {
+  const needs = looks.map(assetNames);
+  // Overviews keep the floor furniture and omit hanging lamps. Load the walls and floors before upholstery.
+  const lamps = new Set(looks.map(look => look.pendantModel));
+  const models = [...new Set([...catalogModels, ...needs.flatMap(look => look.models)])].filter(name => !lamps.has(name));
+  const textures = [...new Set([
+    ...looks.flatMap(look => [look.floorTex, look.wallTex]), ...needs.flatMap(look => look.tex),
+  ].filter(Boolean))];
+  // One queue for overview GLBs keeps a quick close and reopen from starting a second decode batch.
+  const modelBatch = homeModelLoads.then(async () => {
+    const foundModels = await loadHomeAssetBatches(models, 2, loadModel, isCurrent);
+    const libraryModels = await loadHomeAssetBatches(libraryIds, 2, library.load, isCurrent);
+    return {models:foundModels, library:libraryModels};
+  });
+  homeModelLoads = modelBatch.then(() => {}, () => {});
+  const [mean, foundModels, tex] = await Promise.all([
+    loadManifest().catch(() => ({})), modelBatch, loadHomeAssetBatches(textures, 4, loadTex, isCurrent),
+  ]);
+  return {mean, ...foundModels, tex};
 }
 
 /* ---------------- furniture keys ---------------- */
@@ -331,9 +383,10 @@ const unturned = (it) => (it && oddTurn(it.turn) && it.sx != null ? { ...it, sx:
  *   pathtrace: lighting tuned for the path tracer (area lights instead of fill tricks).
  *   assets: result of loadAssets(look). Without it the room falls back to hand-built furniture and painted textures.
  *   geometry: roomLayout(size) when the caller already has it (the live view does, to diff later edits).
+ *   furnitureOnly: the whole-home view already draws its own shell and only needs the keyed furniture.
  * Returns `pieces`: key → pivot Group for every piece in pieceItems(geometry).
  */
-export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, geometry, softDaylight = false, quietOak = false, windowBloom = false } = {}) {
+export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, geometry, softDaylight = false, quietOak = false, windowBloom = false, furnitureOnly = false } = {}) {
   seed = 97;
   useRoom(size, geometry);
   const ITEMS = pieceItems({ layout: LAYOUT, room: ROOM });
@@ -396,21 +449,30 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   const metal = std({ color: look.metal ?? '#2b2621', roughness: 0.35, metalness: 0.85 });
   const brass = std({ color: '#b48a4e', roughness: 0.3, metalness: 1 });
   const white = std({ color: '#f3f0ea', roughness: 0.6 });
-  let floorMat;
-  if (quietOak && !look.proposalFloor) {
-    const oak = planks('#dfc8a6', {rows:4, vary:0.042, seam:0.15});
-    floorMat = std({map:tex(oak.map), bumpMap:tex(oak.bump), bumpScale:0.025, roughness:0.68});
-  } else if (has(look.floorTex)) floorMat = pbr(look.floorTex, look.floor, { envMapIntensity: 0.6 });
-  else if (look.floorType === 'carpet') {
-    const carpet = fabric(look.floor);
-    floorMat = std({map:tex(carpet.map), bumpMap:tex(carpet.bump), bumpScale:0.05, roughness:0.98});
-  }
-  else if (look.floorType === 'tile') floorMat = std({map:tex(tiles(look.floor)), roughness:0.58});
-  else if (look.floorType === 'concrete') floorMat = std({ map: tex(concrete(look.floor)), roughness: 0.45, metalness: 0 });
-  else { const p = planks(look.floor); floorMat = std({ map: tex(p.map), bumpMap: tex(p.bump), bumpScale: 0.6, roughness: 0.42 }); }
-  const wallTexture = () => look.wallType === 'tile' ? tiles(look.wall)
-    : look.wallType === 'concrete' ? concrete(look.wall, 512) : plaster(look.wall);
-  const wallMat = quietOak && !look.proposalWall ? std({color:'#f2efe9', roughness:0.98}) : has(look.wallTex) ? pbr(look.wallTex, look.wall) : std({map:tex(wallTexture()), roughness:0.92});
+  const floorFinish = () => {
+    if (quietOak && !look.proposalFloor) {
+      const oak = planks('#dfc8a6', {rows:4, vary:0.042, seam:0.15});
+      return std({map:tex(oak.map), bumpMap:tex(oak.bump), bumpScale:0.025, roughness:0.68});
+    }
+    if (has(look.floorTex)) return pbr(look.floorTex, look.floor, { envMapIntensity: 0.6 });
+    if (look.floorType === 'carpet') {
+      const carpet = fabric(look.floor);
+      return std({map:tex(carpet.map), bumpMap:tex(carpet.bump), bumpScale:0.05, roughness:0.98});
+    }
+    if (look.floorType === 'tile') return std({map:tex(tiles(look.floor)), roughness:0.58});
+    if (look.floorType === 'concrete') return std({ map: tex(concrete(look.floor)), roughness: 0.45, metalness: 0 });
+    const p = planks(look.floor);
+    return std({ map: tex(p.map), bumpMap: tex(p.bump), bumpScale: 0.6, roughness: 0.42 });
+  };
+  const floorMat = furnitureOnly ? null : floorFinish();
+  const wallFinish = () => {
+    if (quietOak && !look.proposalWall) return std({color:'#f2efe9', roughness:0.98});
+    if (has(look.wallTex)) return pbr(look.wallTex, look.wall);
+    const surface = look.wallType === 'tile' ? tiles(look.wall)
+      : look.wallType === 'concrete' ? concrete(look.wall, 512) : plaster(look.wall);
+    return std({map:tex(surface), roughness:0.92});
+  };
+  const wallMat = furnitureOnly ? null : wallFinish();
   const woodTone = (hex) => { const p = planks(hex, { rows: 2, size: 512, vary: 0.04, joints: false }); p.bump.dispose(); p.map.rotation = Math.PI / 2; return std({ map: tex(p.map), roughness: 0.5 }); };
   const cabinetMat = quietOak ? woodTone('#dcc5a5') : has(look.cabinetTex) ? pbr(look.cabinetTex, null, { roughness: 0.75 }) : look.cabinetWood ? woodTone(look.cabinet) : std({ color: look.cabinet, roughness: 0.55 });
   const accentWood = quietOak ? woodTone('#c09c74') : has(look.woodTex) ? pbr(look.woodTex, null, { roughness: 0.8 }) : has(look.cabinetTex) ? cabinetMat : woodTone(look.woodAccent ?? look.cabinet);
@@ -426,13 +488,13 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   role(metal, 'metal'); role(brass, 'metal'); role(white, 'paint');
   // Surfaces the homeowner can point at carry userData.surface; each has its own material, so one wall can change alone.
   const tag = (mesh, target) => { mesh.userData.surface = target; return mesh; };
-  const wallFor = { north: role(wallMat, 'wall'), west: wallMat.clone(), east: wallMat.clone(), south: wallMat.clone() };
+  const wallFor = wallMat ? { north: role(wallMat, 'wall'), west: wallMat.clone(), east: wallMat.clone(), south: wallMat.clone() } : null;
   const doorMat = cabinetMat.clone(), handleMat = brass.clone();
   const ceilingMat = role(std({ color: '#f4f2ee', roughness: 0.95, ...(softDaylight ? { emissive: '#e4dece', emissiveIntensity: 0.25 } : {}) }), 'paint');
 
   // HomeModel rooms (size.shape, not legacy) get their real walls and openings; everything else keeps this exact code
-  const SHAPE = usesShape(size) ? frameShape(size.shape, shapeRoomId(size)) : null;
-  const glbShell = Object.hasOwn(roomRegistry, size.roomRef) ? roomRegistry[size.roomRef].layout : null;
+  const SHAPE = !furnitureOnly && usesShape(size) ? frameShape(size.shape, shapeRoomId(size)) : null;
+  const glbShell = !furnitureOnly && Object.hasOwn(roomRegistry, size.roomRef) ? roomRegistry[size.roomRef].layout : null;
   const shellWalls = new Map();
   let shell = null, windowGlow, windowNight, glowHalo;
   const { x0, x1, y0, y1 } = WINDOW;
@@ -470,7 +532,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
       });
       scene.add(model);
     }
-  } else {
+  } else if (!furnitureOnly) {
   /* shell: floor, walls (window opening is real so sunlight falls through it), skirting */
   tag(add(scaleUV(new T.BoxGeometry(w, 0.1, d), w / (A ? 2.4 : 1.2), d / (A ? 2.4 : 1.2)), role(floorMat, 'floor'), [0, -0.05, 0], { cast: false }), 'floor');
   const T_W = 0.12, bz = -d / 2 - T_W / 2;
@@ -582,7 +644,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   }   // end of the legacy shell
 
   /* built-in storage wall: two full-height bays + a lit open niche */
-  if (!glbShell && !LAYOUT.noCabinet) {
+  if (!furnitureOnly && !glbShell && !LAYOUT.noCabinet) {
     const { x0: cx0, x1: cx1, depth } = CABINET;
     const cw = cx1 - cx0, cz = -d / 2 + depth / 2, top = h;
     const bay = cw / 3, g = 0.004, front = -d / 2 + depth + 0.01, carcass = std({ color: quietOak ? '#cbb292' : mix(look.cabinet, '#000', 0.08), roughness: 0.7 });
@@ -828,6 +890,14 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
 
   /* pieces the homeowner brings (屋主自備) or adds: known kinds use their builder, anything else a plain block */
   for (const p of [...(LAYOUT.own ?? []), ...(LAYOUT.added ?? [])]) keyed(p.key, () => {
+    const template = A?.library && Object.hasOwn(A.library, p.model) ? A.library[p.model] : null;
+    if (template) {
+      const piece = cloneLibraryModel(template);
+      piece.position.set(p.x, 0, p.z);
+      if (p.tint) for (const material of piece.userData.tint) material.color.set(p.tint);
+      scene.add(piece);
+      return;
+    }
     if (p.t === 'lamp') return floorLamp(p);
     if (p.t === 'plant') return pottedPlant(p);
     if (p.t === 'sidetable') return sideTable(p);
@@ -893,11 +963,15 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
 
   const dispose = () => {
     // shared meshes (cached scanned models) keep their geometry; a material cloned for one piece (recolour) is still freed
+    const geometries = new Set(), materials = new Set();
     scene.traverse((o) => {
+      if (o.isSprite) materials.add(o.material);
       if (!o.isMesh) return;
-      if (!o.userData.shared) o.geometry.dispose();
-      if (!o.userData.shared || o.userData.ownMaterial) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose());
+      if (!o.userData.shared) geometries.add(o.geometry);
+      if (!o.userData.shared || o.userData.ownMaterial) for (const material of [o.material].flat()) materials.add(material);
     });
+    geometries.forEach((geometry) => geometry.dispose());
+    materials.forEach((material) => material.dispose());
     owned.forEach((t) => t.dispose());
   };
   const furnitureParts = new Map();
