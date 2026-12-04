@@ -89,5 +89,5 @@ export function startServer() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try { startServer(); }
-  catch { console.error('Server startup failed; check catalogue, quota storage and environment configuration.'); process.exitCode = 78; }
+  catch (error) { console.error('Server startup failed:', error.message); process.exitCode = 78; }
 }

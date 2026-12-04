@@ -129,11 +129,27 @@ test('shutdown deadline bounds a stalled request and exits with failure', async 
   } finally { if(app?.child.exitCode===null) await app.stop(); await rm(dir,{recursive:true,force:true}); }
 });
 
-test('startup rejects unsafe configuration without exposing environment values', async () => {
+test('startup errors distinguish invalid configuration without logging secrets', async () => {
   const dir = await mkdtemp(join(tmpdir(),'production-invalid-'));
   try {
-    for (const env of [{VERCEL_ENV:'preview'}, {PORT:'invalid'}, {QUOTA_DB_PATH:resolve('catalog/test-catalog.sqlite')}, {CATALOG_DB_PATH:''}]) {
-      await assert.rejects(start('scripts/start-server.mjs',dir,env),/Server startup failed/);
+    const blocked = join(dir,'not-a-directory');
+    await writeFile(blocked,'not a directory');
+    const cases = [
+      [{VERCEL:'1'}, /Unset VERCEL and VERCEL_ENV/],
+      [{VERCEL_ENV:'preview'}, /Unset VERCEL and VERCEL_ENV/],
+      [{PORT:'invalid'}, /Invalid PORT/],
+      [{QUOTA_DB_PATH:resolve('catalog/test-catalog.sqlite')}, /Quota storage must not be the catalogue/],
+      [{CATALOG_DB_PATH:''}, /CATALOG_DB_PATH is required/],
+      [{CATALOG_DB_PATH:join(dir,'missing.sqlite')}, /CATALOG_DB_PATH does not exist/],
+      [{QUOTA_DB_PATH:join(blocked,'quota.sqlite')}, /EEXIST|ENOTDIR/],
+    ];
+    for (const [env,reason] of cases) {
+      await assert.rejects(start('scripts/start-server.mjs',dir,{...env,OPENAI_API_KEY:'test-secret-not-for-logging'}), error => {
+        assert.match(error.message,/Server startup failed/);
+        assert.match(error.message,reason);
+        assert.doesNotMatch(error.message,/test-secret-not-for-logging/);
+        return true;
+      });
     }
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
