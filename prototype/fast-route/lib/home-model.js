@@ -237,8 +237,9 @@ export function roomGeometry(home, roomId, opts = {}) {
   const columns = (home.columns ?? []).filter((c) => c.polygon.some((p) => pointInPolygon(p, room.polygon) || distanceToPolygon(p, room.polygon) < 0.05));
   if (room.legacy) {
     const { w, d, windowType, openKitchen } = room.legacy;
+    const [x, z] = room.polygon[0];
     return { w, d, h, space, windowType, openKitchen,
-      shape: { roomId, polygon: room.polygon, walls, openings, columns, frame: { origin: [w / 2, d / 2], rotation: 0, mirror: false }, legacy: true } };
+      shape: { roomId, polygon: room.polygon, walls, openings, columns, frame: { origin: [x + w / 2, z + d / 2], rotation: 0, mirror: false }, legacy: true } };
   }
   const rect = inscribedRect(room.polygon);
   if (!rect) throw new Error(`room ${roomId} has no usable rectangle`);

@@ -2,7 +2,7 @@
 // and agreement with the 3D view's stand-in (home-size.mjs) until 3D switches to roomGeometry.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkHome, roomGeometry, homeFromLegacy, surfaceKeys, inscribedRect, signedArea, fitToShape, shapePieces, usableHomePlan, SCHEMA } from '../lib/home-model.js';
+import { checkHome, roomGeometry, homeFromLegacy, surfaceKeys, inscribedRect, pointInPolygon, signedArea, fitToShape, shapePieces, usableHomePlan, SCHEMA } from '../lib/home-model.js';
 import { roomLayout, toFrame, fromFrame, ryToFrame, ryFromFrame } from '../lib/layout.js';
 import { fixture } from './home-fixtures.mjs';
 import { shapeSize } from './home-size.mjs';
@@ -28,6 +28,7 @@ test('舊專案：roomGeometry(homeFromLegacy) 原樣交回舊參數，roomLayou
     assert.deepEqual({ w: g.w, d: g.d, h: g.h, space: g.space, windowType: g.windowType, openKitchen: g.openKitchen },
       { w: s.w, d: s.d, h: s.h, space: s.space, windowType: s.windowType, openKitchen: Boolean(s.openKitchen) }, s.id);
     assert.equal(g.shape.legacy, true);
+    assert.ok(pointInPolygon(g.shape.frame.origin, g.shape.polygon), s.id + ' frame lies inside its own room');
     const inputs = { w: s.w, d: s.d, h: s.h, space: s.space, windowType: s.windowType, openKitchen: Boolean(s.openKitchen) };
     assert.deepEqual(roomLayout({ ...inputs, ...g, shape: undefined }), roomLayout(inputs), `${s.id} layout`);
   }

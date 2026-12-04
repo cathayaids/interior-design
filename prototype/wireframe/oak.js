@@ -2,7 +2,7 @@ import { designContext, designProposal, proposedLook, proposalLabels } from './f
 import * as designProposalLib from './fast-route/lib/design-proposal.js';
 import { finishFilter, roomScene, stages } from './room-scenes.js';
 import { roomDims, roomNavigationPlan, roomReferencePlan, roomReferenceSection, wireframeDrawingSet } from './fast-route/lib/drawings.js';
-import { fitToShape, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
+import { fitToShape, homeFromLegacy, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
 import { legacyStatedSizes, statedSizes } from './fast-route/lib/stated-sizes.js';
 import { pingFromDims } from './fast-route/lib/context.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
@@ -368,8 +368,9 @@ const room3DLink = (label, className) => el('a', {
   href:draft.seen3D ? href('result') + '&view=orbit' : href('generating'), class:className,
 }, label);
 // The plan of a room is a view of its 3D (平面); only a plan with several rooms keeps its own check page (B5′).
-const wholePlanCheck = () => Boolean(draft.homeModel) || isWholeHomeBrief(draft.idea) ||
-  Boolean(draft.wholePlan) && (draft.spaces ?? []).filter(space => space.planRoomName !== undefined).length > 1;
+const wholePlanCheck = () => detachedManualRooms() ? homeOverviewAvailable()
+  : Boolean(draft.homeModel) || isWholeHomeBrief(draft.idea) ||
+    Boolean(draft.wholePlan) && (draft.spaces ?? []).filter(space => space.planRoomName !== undefined).length > 1;
 const planLink = (label, className = 'button') => el('a', {
   href:!wholePlanCheck() && draft.seen3D ? href('result') + '&view=plan' : href('layout-preview'), class:className,
 }, label);
@@ -6253,7 +6254,8 @@ function pressedDraft(project, typed) {
 /** Into the home: a finished first draft (only fields of the draft; the rest of the latest home stays as it is). */
 const mergeFirstDraft = (project, job) => project.draft?.firstDraft?.job === job.key && !project.draft.composeRequested ? null
   : {...project.draft, composeRequested:false,
-    firstDraft:{at:job.settledAt ?? Date.now(), rooms:job.result.rooms, homeModel:job.result.homeModel, notes:job.result.notes, styles:job.result.styles, job:job.key}};
+    firstDraft:{at:job.settledAt ?? Date.now(), rooms:job.result.rooms, homeModel:job.result.homeModel, notes:job.result.notes,
+      styles:job.result.styles, designStylesMode:project.draft.designStylesMode ?? null, job:job.key}};
 /** Into the home: what was understood, only while the home is still about the sentence that was read. */
 const mergeReading = idea => (project, job) => project.draft?.idea !== idea || (project.draft.briefFor === idea && project.draft.briefJob === job.key) ? null
   : {...project.draft, brief:job.result.brief, briefFor:idea, briefJob:job.key};
@@ -6982,6 +6984,10 @@ function firstDraftPage() {
   const state = draft;
   const draftDesign = state.firstDraft;
   if (!draftDesign) { location.replace(href('styles')); return el('div'); }
+  const renderedStyles = draftDesign.styles ?? designStylesOf(state);
+  const savedStyle = {...state, designStyles:renderedStyles, designStylesMode:draftDesign.designStylesMode};
+  const leadStyle = mainStyle(savedStyle);
+  savedStyle.style = leadStyle <= 2 ? leadStyle : 0;
   const home = draftDesign.homeModel;
   const musts = state.answers?.musts ?? [];
   const rooms = draftDesign.rooms.filter(room => namedSpace(room.kind || room.name).kind !== '走道');
@@ -7047,7 +7053,7 @@ function firstDraftPage() {
     const byId = new Map(draftDesign.rooms.map(room => [room.id, room]));
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:firstDraftRoom, selectableRoomIds:rooms.map(room => room.id),
       onSelectRoom:id => { if (id && id !== firstDraftRooms.get(draftDesign)) pick(id); },
-      lookForRoom:room => roomLookBase(state, {...namedSpace(byId.get(room.id)?.name ?? room.name), generatedFinishes:byId.get(room.id)?.finishes}),
+      lookForRoom:room => roomLookBase(savedStyle, {...namedSpace(byId.get(room.id)?.name ?? room.name), generatedFinishes:byId.get(room.id)?.finishes ?? {}}),
       // The same geometry and furniture as the list on the right (draftRoomLayout), so the 3D shows what is counted.
       sizeForRoom:room => {
         const draftRoom = byId.get(room.id);
@@ -7083,7 +7089,7 @@ function firstDraftPage() {
       musts.length > 0 && el('section', {class:'flow-sent'}, el('h2', {}, '你說一定要有的'),
         el('ul', {class:'flow-musts'}, musts.map(must => el('li', {'data-found':String(mustPlaced(must))}, must,
           el('small', {}, mustPlaced(must) ? '初稿裡已經放進去' : '初稿裡還沒放進去，可以說一句補上'))))),
-      el('section', {class:'flow-sent'}, el('h2', {}, '風格'), el('p', {}, lookNames(draftDesign.styles, state))),
+      el('section', {class:'flow-sent'}, el('h2', {}, '風格'), el('p', {}, lookNames(renderedStyles, savedStyle))),
       el('div', {class:'flow-taste'}, fix, button('改這一版', redraw, null, 'pill-btn')),
       (state.corrections ?? []).length > 0 && el('small', {class:'muted'}, '已說過：' + state.corrections.join('；')),
     ],
@@ -7764,21 +7770,32 @@ let wholeView = 'plan';
  * views use (focusedRoomGeometry with the room's edits, roomLookBase with its materials), so an edit made in a room
  * shows here, and switching back and forth keeps it (nothing is copied). The current room is highlighted; a room picked
  * in the 3D or in the room buttons below it opens that room. No WebGL, or a GPU failure: the whole-home plan instead. */
-const homeRoomSpaces = (state = draft) => {
-  const home = state.homeModel;
-  if (!home?.rooms?.length || !state.spaces?.length) return [];
-  const ids = new Set(home.rooms.filter(room => room.type !== '走道').map(room => room.id));
-  return state.spaces.filter(space => space.name && ids.has(space.id));
+const detachedManualRooms = () => draft.manualLayout === 'ready' && draft.homeModel?.source?.kind !== 'plan';
+const overviewSpaces = (home = draft.homeModel) => {
+  const ids = new Set((home?.rooms ?? []).filter(room => room.type !== '走道').map(room => room.id));
+  return (draft.spaces ?? []).filter(space => space.name && (detachedManualRooms() ? space.kind !== '走道' : ids.has(space.id)));
 };
+// Manual measurements give each room's size, not the relative positions. Keep measured plans intact; otherwise
+// use the same rectangular rooms as their individual view, shown separately instead of using the earlier layout.
+const manualOverviewNote = '依目前尺寸分房顯示，房間相對位置待確認。';
+function homeForOverview() {
+  if (!detachedManualRooms()) return draft.homeModel;
+  const spaces = overviewSpaces();
+  return spaces.length > 1 ? homeFromLegacy(spaces.map(space => ({...focusedRoomGeometry(space), id:space.id, name:space.name}))) : null;
+}
+function overviewRoomSize(home, space) {
+  const size = focusedRoomGeometry(space);
+  return detachedManualRooms() ? {...size, shape:roomGeometry(home, space.id).shape} : size;
+}
 /** A home of two or more rooms (corridors aside) with at least one of them designed here: a plan read whole and only one
  *  room designed still shows the whole layout, the other rooms as outlines that cannot be opened. */
 const homePlanOnly = new Set();   // projectId: the whole-home 3D failed here (no WebGL, GPU lost): the plan stays
-const homeOverviewAvailable = (state = draft) => (state.homeModel?.rooms ?? []).filter(room => room.type !== '走道').length > 1
-  && homeRoomSpaces(state).length > 0;
+const homeOverviewAvailable = () => detachedManualRooms() ? overviewSpaces().length > 1
+  : (draft.homeModel?.rooms ?? []).filter(room => room.type !== '走道').length > 1 && overviewSpaces().length > 0;
 function homeOverview({onPick, className = ''}) {
-  const home = draft.homeModel;
+  const home = homeForOverview();
   const current = activeSpace();
-  const spaces = homeRoomSpaces();
+  const spaces = overviewSpaces(home);
   const byId = new Map(spaces.map(space => [space.id, space]));
   const pick = id => {
     const index = draft.spaces.findIndex(space => space.id === id);
@@ -7809,7 +7826,7 @@ function homeOverview({onPick, className = ''}) {
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:current?.id, selectableRoomIds:[...byId.keys()],
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
-      sizeForRoom:room => { const space = byId.get(room.id); return space ? focusedRoomGeometry(space) : null; },
+      sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
       // The library materials the room's edits chose, the map the single-room 3D gets (setMaterials).
       materialsForRoom:room => { const space = byId.get(room.id); return space ? libraryMaterials(space) : null; },
       // home3d.js reports a tap on pointerup: open the room on that tap's click, so the redraw does not hand the click
@@ -7833,10 +7850,11 @@ function homeOverview({onPick, className = ''}) {
     el('div', {class:'home-overview-rooms', role:'group', 'aria-label':'整戶的房間'},
       spaces.map(space => el('button', {type:'button', class:'pill-btn', 'data-home-room':space.id,
         'aria-pressed':String(space === current), onclick:() => pick(space.id)}, space.name))),
+    detachedManualRooms() && el('small', {class:'home-overview-note'}, manualOverviewNote),
     note);
 }
-function wholeLayoutPage() {
-  const home = draft.homeModel;
+function wholeLayoutPage(home) {
+  const detached = detachedManualRooms();
   const selected = activeSpace();
   const byId = new Map(draft.spaces.map(space => [space.id, space]));
   const rooms = home.rooms.map(room => ({...room, name:byId.get(room.id)?.name || room.name}));
@@ -7866,7 +7884,7 @@ function wholeLayoutPage() {
     if (id) choose(id);
   });
   const area = home.rooms.reduce((sum, room) => sum + signedArea(room.polygon), 0);
-  const confirmedArea = !proposed && home.scale.method !== 'estimated';
+  const confirmedArea = !detached && !proposed && home.scale.method !== 'estimated';
   const hasHallway = rooms.some(room => room.type === '走道');
   const designRooms = rooms.filter(room => room.type !== '走道' && byId.has(room.id));
   const partial = Boolean(draft.generated || draft.manualLayout === 'ready') && home.source.kind === 'plan'
@@ -7895,7 +7913,7 @@ function wholeLayoutPage() {
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:selected?.id, selectableRoomIds:designRooms.map(room => room.id),
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
       // The same room layout the single-room views use, so each room shows the furniture that really fits.
-      sizeForRoom:room => { const space = byId.get(room.id); return space ? focusedRoomGeometry(space) : null; },
+      sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
       materialsForRoom:room => { const space = byId.get(room.id); return space ? libraryMaterials(space) : null; },
       onSelectRoom:id => choose(id),
       onContextLost:() => backToPlan('整戶 3D 停止了（顯示卡資源不足），先看平面；房間清單一樣可以選。')});
@@ -7904,10 +7922,10 @@ function wholeLayoutPage() {
   const visual = el('div', {class:'focused-layout-drawing focus-flow-visual whole-layout-visual'}, holder || drawn,
     !holder && el('p', {class:'home-plan-legend'}, '深色線是牆，棕色線是通道，藍色線是窗。'));
   return focusedFlow('focused-layout-review whole-layout-review', 1, visual, [
-    el('h1', {}, partial ? '所選空間的平面配置' : '整戶的平面配置'),
-    el('strong', {}, draft.manualLayout === 'ready' ? '現有平面配置・請核對尺寸' : generatedHome() ? '依你的需求與' + designStylesOf(draft).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '生成・尺寸是暫估的，可以改'
+    el('h1', {}, detached ? '各房間的尺寸示意' : partial ? '所選空間的平面配置' : '整戶的平面配置'),
+    el('strong', {}, detached ? manualOverviewNote : draft.manualLayout === 'ready' ? '現有平面配置・請核對尺寸' : generatedHome() ? '依你的需求與' + designStylesOf(draft).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '生成・尺寸是暫估的，可以改'
       : proposed ? '依你的需求繪製・位置待確認' : '依上傳圖面繪製・請核對位置'),
-    generatedHome() && draft.generated?.notes?.length > 0 && el('ul', {class:'flow-notes', 'aria-label':'這版格局的安排'},
+    !detached && generatedHome() && draft.generated?.notes?.length > 0 && el('ul', {class:'flow-notes', 'aria-label':'這版格局的安排'},
       draft.generated.notes.map(text => el('li', {}, text))),
     el('p', {}, partial ? '本次設計 ' + designRooms.length + ' 間' + (confirmedArea ? '，所選面積約 ' + areaLabel(designArea) : '') + '。其他空間供定位。'
       : designRooms.length + ' 間空間' + (confirmedArea ? '，' + (hasHallway ? '含已讀到的走道' : '已讀到的總面積') + '約 ' + areaLabel(area) + '。' : '。')),
@@ -7918,7 +7936,7 @@ function wholeLayoutPage() {
     el('div', {class:'home-plan-rooms', role:'group', 'aria-label':'選擇房間'}, designRooms.map(room => el('button', {
         type:'button', 'data-pick-room':room.id, 'aria-pressed':String(room.id === selected?.id), onclick:() => choose(room.id),
       }, byId.get(room.id).name))),
-    ...home.warnings.slice(0, 4).map(warning => el('small', {class:'muted'}, warning.message)),
+    ...(!detached ? home.warnings.slice(0, 4).map(warning => el('small', {class:'muted'}, warning.message)) : []),
     draft.wholePlan?.mediaId && planSourceReview(draft.wholePlan),
     // #98: a generated layout is changed by changing its conditions and generating again.
     ...(generatedHome() ? [link('修改空間條件，重新排', 'gather', 'text-link size-edit')] : [
@@ -7965,8 +7983,9 @@ function planSourceReview(plan) {
 
 function layoutPreviewPage() {
   if (draft.homeModel?.source.kind === 'brief' && new URLSearchParams(location.hash.split('?')[1]).get('brief') === '1') return wholeBriefPrompt();
-  if (draft.homeModel?.rooms.length > 1) return wholeLayoutPage();
-  if (!draft.wholePlan && isWholeHomeBrief(draft.idea)) return wholeBriefPrompt();
+  const home = homeForOverview();
+  if (home?.rooms.length > 1) return wholeLayoutPage(home);
+  if (!detachedManualRooms() && !draft.wholePlan && isWholeHomeBrief(draft.idea)) return wholeBriefPrompt();
   const selected = draft.spaces[draft.activeSpace];
   if (!selected?.name) return focusedSpacePage();
   const phone = matchMedia('(max-width: 720px)').matches;

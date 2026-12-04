@@ -4457,6 +4457,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         window.home3dMount = {rooms:home.rooms.length, selected:options.selectedRoomId, selectable:options.selectableRoomIds,
           look:typeof options.lookForRoom, size:typeof options.sizeForRoom, sized:Boolean(options.sizeForRoom(home.rooms[0])), picks:[],
           materials:typeof options.materialsForRoom,
+          geometry:home.rooms.map(room => {
+            const size = options.sizeForRoom(room);
+            return {id:room.id, name:room.name, polygon:room.polygon, size:size?.shape?.roomId === room.id ? [size.w, size.d] : null};
+          }),
+          roomLooks:home.rooms.map(room => options.lookForRoom(room)?.name ?? null),
           // What each room is built from: the pieces its edits took out (#112: an edit shows in 整戶).
           removed:Object.fromEntries(home.rooms.map(room => [room.id, options.sizeForRoom(room)?.edits?.removed ?? null]))};
         window.home3dOptions = options;
@@ -4611,6 +4616,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('初稿・尺寸是暫估的').waitFor();
     // Counted from the draft's real geometry: the desk is placed; what does not fit yet is said under 需要調整.
     await main.getByText('整戶 3D（測試替身）').waitFor();
+    const initialRoomLooks = await page.evaluate(() => window.home3dMount.roomLooks);
+    assert.ok(initialRoomLooks.includes('靜謐橡木'), '初稿使用已送出的主風格');
     // The 3D stage stays inside its frame (390 px included).
     assert.ok(await main.locator('.flow-draft-visual').evaluate(frame => {
       const stage = frame.querySelector('.whole-home-3d').getBoundingClientRect(), box = frame.getBoundingClientRect();
@@ -4823,6 +4830,30 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok((await page.evaluate(() => window.home3dMount)).removed[masterId]?.some(key => /^bed/.test(key)), '來回切換不遺失');
     await editViews.getByRole('button', {name:'3D'}).click();
     await snap('E-整戶');
+    // A failed update uses the current manual sizes in both views. The old generated shell can still be kept in storage.
+    const roomUpdateUrl = page.url().replace('#edit?', '#gather?');
+    await page.goto(roomUpdateUrl);
+    await main.locator('.flow-rooms').getByRole('button', {name:/^主臥/}).click();
+    const fallbackWidth = main.getByLabel('主臥長（公尺）');
+    await fallbackWidth.fill('6.15');
+    await fallbackWidth.press('Tab');
+    failNext = 1;
+    await main.getByRole('button', {name:/^用(?:推薦|這些)尺寸繼續$/}).click();
+    await button('改用手填尺寸').click();
+    const lastRequest = sent.length;
+    await button('看示意配置').click();
+    await at('#result?');
+    await main.getByText(/單間示意配置.*6150.*3800/).waitFor();
+    await roomModes.getByRole('button', {name:'整戶'}).click();
+    await main.getByText('房間相對位置待確認。', {exact:false}).waitFor();
+    await main.getByText('整戶 3D（測試替身）').waitFor();
+    const manualGeometry = await page.evaluate(() => window.home3dMount.geometry);
+    const manualMaster = manualGeometry.find(room => room.id === masterId);
+    assert.deepEqual(manualMaster.size, [6.15, 3.8]);
+    const xs = manualMaster.polygon.map(([x]) => x);
+    assert.equal(Math.round((Math.max(...xs) - Math.min(...xs)) * 1000), 6150, '整戶畫的是手填的房間，不是前一版格局');
+    assert.ok(manualGeometry.every(room => room.size), '房間都有可用家具尺寸');
+    assert.equal(sent.length, lastRequest, '手填結果不重送');
     // The new home has no 看參考圖 link; the old style-first address still works and joins the same conditions page.
     await page.goto(flowBase + '#entry');
     await page.locator('#entry-title').waitFor();
