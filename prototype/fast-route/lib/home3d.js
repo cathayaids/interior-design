@@ -220,6 +220,7 @@ export function buildHomeOverview(home, {
   const targets = [];
   const furnished = [];
   const finishes = new Map();
+  const selectionMaterial = new T.MeshBasicMaterial({color: '#54795f', opacity: 0.3, transparent: true, depthWrite: false});
   const selectables = selectableRoomIds == null ? null : new Set(selectableRoomIds);
   const storeys = new Map((home.storeys ?? []).map(storey => [storey.id, storey]));
   const defaultHeight = home.storeys?.[0]?.height ?? 2.8;
@@ -253,14 +254,13 @@ export function buildHomeOverview(home, {
       furnished.push(pieces);
     }
 
-    const outline = new T.LineLoop(
-      new T.BufferGeometry().setFromPoints(room.polygon.map(([x, z]) => new T.Vector3(x, 0.015, z))),
-      new T.LineBasicMaterial({color: '#3f5246'}),
-    );
-    outline.name = `selection:${room.id}`;
-    outline.visible = false;
-    model.add(outline);
-    rooms.set(room.id, {outline});
+    // The floor's texture remains visible beneath the highlight. A line on the polygon edge is hidden by the walls.
+    const highlight = new T.Mesh(floor.geometry, selectionMaterial);
+    highlight.name = `selection:${room.id}`;
+    highlight.position.y = 0.012;
+    highlight.visible = false;
+    model.add(highlight);
+    rooms.set(room.id, highlight);
   }
 
   const openingsByWall = new Map();
@@ -347,9 +347,9 @@ export function buildHomeOverview(home, {
   const ray = new T.Raycaster();
   const pickables = [...targets, ...furnished.map(pieces => pieces.group)];
   function setSelectedRoom(id) {
-    if (selected) selected.outline.visible = false;
+    if (selected) selected.visible = false;
     selected = rooms.get(id) ?? null;
-    if (selected) selected.outline.visible = true;
+    if (selected) selected.visible = true;
   }
   setSelectedRoom(selectedRoomId);
   return {
@@ -370,11 +370,13 @@ export function buildHomeOverview(home, {
         pieces.release();
       }
       furnished.length = 0;
-      const materials = new Set([glass, threshold, capMaterial, columnMaterial, ...wallMaterials.values()]);
+      const geometries = new Set();
+      const materials = new Set([glass, threshold, capMaterial, columnMaterial, selectionMaterial, ...wallMaterials.values()]);
       model.traverse(object => {
-        object.geometry?.dispose();
+        if (object.geometry) geometries.add(object.geometry);
         if (object.material) for (const material of [object.material].flat()) materials.add(material);
       });
+      for (const geometry of geometries) geometry.dispose();
       for (const material of materials) material.dispose();
       targets.length = 0;
       pickables.length = 0;
