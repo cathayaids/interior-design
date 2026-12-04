@@ -27,6 +27,7 @@ import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/li
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { GENERATIVE_CONVERTER, generateSpace, GenerateError, pruneBrief } from './fast-route/lib/generate-client.js';
+import { normalizeDesignStyles } from './fast-route/lib/generative-design.js';
 import { generativeDimensionLimits } from './fast-route/lib/generative-home.js';
 import { briefDiagram } from './fast-route/lib/brief-diagram.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
@@ -463,6 +464,16 @@ function settleView(state) {
   if (!LIGHT_TIMES.some(([key]) => key === state.daylight)) state.daylight = 'noon';
   return state;
 }
+// #113 saved the main/secondary style mode on the project, before first drafts had their own snapshot of it.
+function restoreFirstDraftStyleMode(state) {
+  const first = state.firstDraft;
+  if (!first || Object.hasOwn(first, 'designStylesMode')) return;
+  const picked = normalizeDesignStyles(state.designStyles);
+  const drawn = normalizeDesignStyles(first.styles);
+  const sameStyles = drawn && picked && drawn.length === picked.length && drawn.every(
+    (style, index) => style.index === picked[index].index && style.weight === picked[index].weight);
+  first.designStylesMode = state.designStylesMode === 'lead' && sameStyles ? 'lead' : null;
+}
 function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION + record.id) ?? readJson(localStorage, VIEW_DEFAULT + record.id), flags = {}) {
   // Missing fields come from a fresh draft, so drafts saved by older versions open with today's defaults.
   const restored = {...newDraft(), ...decodeDraft(JSON.stringify(record.draft ?? {})), ...decodeDraft(JSON.stringify(place?.view ?? {}))};
@@ -475,6 +486,7 @@ function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION
     activeAt:Number(record.activeAt) || null, claimed:Boolean(record.claimed), gen:record.gen ?? null, ...flags};
   migrateQuoteKeys(restored);  // Upgrading stored selections is not a homeowner edit.
   reviewSavedTextSizes(restored);
+  restoreFirstDraftStyleMode(restored);
   project.savedText = projectText(project);
   project.savedView = viewText(project);
   return project;
@@ -7065,7 +7077,10 @@ function firstDraftPage() {
     const byId = new Map(draftDesign.rooms.map(room => [room.id, room]));
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:firstDraftRoom, selectableRoomIds:rooms.map(room => room.id),
       onSelectRoom:id => { if (id && id !== firstDraftRooms.get(draftDesign)) pick(id); },
-      lookForRoom:room => roomLookBase(savedStyle, {...namedSpace(byId.get(room.id)?.name ?? room.name), generatedFinishes:byId.get(room.id)?.finishes ?? {}}),
+      lookForRoom:room => {
+        const drawn = byId.get(room.id);
+        return roomLookBase(savedStyle, {...namedSpace(drawn?.name ?? room.name), generatedFinishes:drawn ? drawn.finishes ?? {} : undefined});
+      },
       // The same geometry and furniture as the list on the right (draftRoomLayout), so the 3D shows what is counted.
       sizeForRoom:room => {
         const draftRoom = byId.get(room.id);
