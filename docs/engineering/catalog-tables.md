@@ -8,8 +8,9 @@
 | [0002_placement.sql](../../catalog/migrations/0002_placement.sql) | 擺位欄位（淨空、規格說明、需求、可拆）和它們的檢查、修訂紀錄觸發器 | AD-054 |
 | [0003_compat_views.sql](../../catalog/migrations/0003_compat_views.sql) | 舊示範資料庫表名的唯讀視圖，讓舊程式照常運作 | AD-071 |
 | [0004_catalog_rules.sql](../../catalog/migrations/0004_catalog_rules.sql) | 所有表的不刪除、id 不變、已發布幾何不變、全表修訂紀錄的觸發器；`catalog_writer`；`catalog_change` 加上刪除操作 | AD-072 |
+| [0005_variant_footprint.sql](../../catalog/migrations/0005_variant_footprint.sql) | 款式 footprint：`size_mode` 是 room 或 range、款式本身沒有尺寸的品項，可在款式上登記平面尺寸 `footprint_json`（`w_mm`／`d_mm`，正整數毫米；range 品項要落在範圍與步距內；填入後視同已發布幾何，不可再改） | AD-078 |
 
-- `PRAGMA user_version` 等於已套用的 migration 數，目前是 4。
+- `PRAGMA user_version` 等於已套用的 migration 數，目前是 5。
 - 現有資料庫用 `npm run catalog:migrate -- --db <檔案>` 升級，用 `npm run catalog:check -- --db <檔案> --models-dir <資料夾>` 檢查。
 - 表都是 `STRICT`；尺寸一律是整數毫米，欄位名以 `_mm` 結尾；JSON 欄位都有 `json_valid` 檢查。
 - 2026-12-02 正本 r1 的筆數：品項 115、款式 132、資產 1659、材質 115、風格 20、造型 80、報價 24、套組 2、舊 id 對照 44。
