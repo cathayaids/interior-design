@@ -7,6 +7,7 @@ import { createAppServer } from '../server/http-server.js';
 import { sqliteQuota } from '../server/sqlite-quota.js';
 import { setQuotaBackend } from '../server/design-quota.js';
 import { closeDb } from '../server/db.js';
+import { createApiAccess } from '../server/api-access.js';
 
 function integer(value, fallback, min, max, name) {
   const n = value === undefined ? fallback : Number(value);
@@ -17,6 +18,7 @@ function integer(value, fallback, min, max, name) {
 export function startServer() {
   // Reject preview-only AI bypasses and avoid mixing Vercel's lifecycle with this process.
   if (process.env.VERCEL || process.env.VERCEL_ENV) throw new Error('Unset VERCEL and VERCEL_ENV for the standalone server');
+  const apiAccess = createApiAccess();
   if (!process.env.CATALOG_DB_PATH) throw new Error('CATALOG_DB_PATH is required');
   process.env.APP_ENV ||= 'production';
   const config = catalogConfig();
@@ -32,7 +34,7 @@ export function startServer() {
   setQuotaBackend(quota.reserve);
   let stopping = false;
   const server = createAppServer({
-    root: resolve(process.env.STATIC_DIR || 'dist'), maxBodyBytes,
+    root: resolve(process.env.STATIC_DIR || 'dist'), maxBodyBytes, apiAccess,
     prepareRequest(req) {
       // Fly supplies this header. Ignore client-controlled X-Forwarded-For on direct connections.
       const ip = process.env.TRUST_FLY_PROXY === '1' ? req.headers['fly-client-ip'] : req.socket.remoteAddress;

@@ -85,7 +85,16 @@ export function catalogReadConfig(config = catalogDb()) {
 
 /** A read-only connection to the configured catalogue. The caller closes it. */
 export function openCatalog(config = catalogDb()) {
-  return new DatabaseSync(config.dbPath, { readOnly: true });
+  const db = new DatabaseSync(config.dbPath, { readOnly: true });
+  try {
+    // WAL checkpoint/cleanup and other processes can briefly lock even a read-only connection.
+    // Use PRAGMA for Node 22 compatibility; keep the wait bounded for HTTP/health requests.
+    db.exec('PRAGMA busy_timeout = 2000');
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
 /** Startup check for a server: print the reason and exit when the configuration is not allowed. */
