@@ -3008,6 +3008,9 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .storage-notice p {margin:0;font-weight:600}
 .storage-notice.save-failed {background:var(--red);color:#FFFFFF}
 .storage-notice.draft-import {background:transparent;padding:0}
+/* AD-090: the backup reminder; the Safari sentence reads as a note under it */
+.storage-notice .backup-safari, .storage-notice.backup-safari p {font-weight:400;color:var(--muted);line-height:1.5}
+.home-project-backup {color:var(--muted)}
 
 /* ===== Opening and space steps (boards B1–B5′, F1–F5′, F20) =====
    B1 says one sentence, B2 draws, B3 shows the feel, B3′ rates pictures, B4 asks for sizes, B5 draws the plan.
