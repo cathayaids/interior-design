@@ -53,6 +53,8 @@ import { fitPlacements, reconcilePlacementSizes } from './fast-route/lib/placeme
 import { convertV1ToV2 } from './fast-route/lib/room-convert.js';
 import { placementTarget, restorePlacementSnapshot } from './fast-route/lib/placement-actions.js';
 import { createCatalogResolver } from './fast-route/lib/catalog-resolver.js';
+import { isSafariStorage, needsBackup, noteBackup, noteDesignChange, readBackup, requestPersistence }
+  from './fast-route/lib/backup-reminder.js';
 import { HISTORY_CLEARED, checkImportedRoom, convertDraftRooms, expireV1Backup, noteCatalogRevision } from './fast-route/lib/draft-v2.js';
 import { catalogCache, loadEditorCatalogue } from './fast-route/lib/catalog-client.js';
 
@@ -638,7 +640,10 @@ function saveProjects(media = [], mediaProject = projects.get(projectId)) {
     const text = projectText(project);
     if (text === project.savedText) continue;
     // A system change (AD-089: rooms converted to v2 on opening) is saved without counting as the owner's edit.
-    if (!project.systemChange) project.draft.editedAt = Date.now();
+    if (!project.systemChange) {
+      project.draft.editedAt = Date.now();
+      noteDesignChange(localStorage, id, project.draft.editedAt);   // AD-090: a change no backup holds yet
+    }
     delete project.systemChange;
     // One design change: bound to this project and to the version this tab actually edited.
     const {content} = draftParts(project);
@@ -1193,8 +1198,33 @@ async function downloadDraft(project, status) {
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  noteBackup(localStorage, project.id, Date.now());   // AD-090: the reminder waits for the next change
   status.textContent = backup.missingMedia.length
     ? '草稿已備妥。這些原始檔未包含在備份中：' + missingSourceNames(backup.missingMedia) + '。' : '草稿備份已備妥。';
+  return true;
+}
+/*
+ * AD-090 (F-061-7): a home is kept only in this browser. A home with changes that no downloaded draft file holds for
+ * three days gets a reminder on 「我的家」 and in the editor, with the existing 下載草稿檔 button; Safari users are told
+ * why (it clears a site's data after seven days of Safari use without a visit). Copy reviewed by UX researcher.
+ */
+const safariStorage = isSafariStorage(globalThis.navigator ?? {});
+const BACKUP_SAFARI_NOTE = '如果連續 7 天有開 Safari、卻沒打開這個網站，這台裝置上的資料可能會被清掉。';
+/** What the last backup download said, kept on that page until another page is shown (notices redraw often). */
+let backupSaid = null;
+const homeBackup = (id, project, now = Date.now()) => needsBackup(readBackup(localStorage, id), editedTime(project.draft), now);
+function backupReminder(list) {
+  const status = el('p', {role:'status'});
+  const names = list.map(([, project]) => '「' + project.name + '」').join('、');
+  return el('div', {class:'storage-notice backup-reminder', role:'status'},
+    // Copy reviewed by UX researcher (2026-12-04): several homes are downloaded one by one, so 「各下載一份備份」.
+    el('p', {}, names + '只存在這台裝置。' + (list.length > 1 ? '各下載一份備份' : '下載一份備份') + '，換裝置或瀏覽器清除資料時可以匯回。'),
+    safariStorage && el('small', {class:'backup-safari'}, BACKUP_SAFARI_NOTE),
+    actions(...list.map(([, project]) => button('下載「' + project.name + '」草稿檔', async () => {
+      if (!await downloadDraft(project, status)) return;
+      backupSaid = {text:status.textContent, page:lastPage};
+      if (lastPage === 'homes') render(false); else showStorageNotice();
+    }, null, 'pill-btn'))), status);
 }
 async function importDraftFile(file) {
   if (file.size > MAX_DRAFT_BACKUP_BYTES) return '這份草稿檔超過可匯入的大小。';
@@ -1293,6 +1323,13 @@ function showStorageNotice() {
   if (splitNote) notes.push(el('div', {class:'storage-notice split-note', role:'status'}, el('p', {}, splitNote)));
   if (backend.local) notes.push(el('div', {class:'storage-notice backend-local', role:'status'}, el('p', {}, '目前用本機存檔（資料庫暫時連不上）。')));
   if (backend.note?.project === projectId) notes.push(el('div', {class:'storage-notice backend-note', role:'status'}, el('p', {}, backend.note.text)));
+  // AD-090: homes with changes no backup holds for three days: all of them on 「我的家」, this one in the editor.
+  const remind = lastPage === 'homes' ? ownHomes().filter(([id, project]) => homeBackup(id, project))
+    : lastPage === 'edit' && projects.get(projectId)?.isNew && homeBackup(projectId, projects.get(projectId)) ? [[projectId, projects.get(projectId)]] : [];
+  if (remind.length) notes.push(backupReminder(remind));
+  else if (lastPage === 'homes' && safariStorage && ownHomes().length) notes.push(el('div', {class:'storage-notice backup-safari', role:'note'}, el('p', {}, BACKUP_SAFARI_NOTE)));
+  if (backupSaid && backupSaid.page !== lastPage) backupSaid = null;
+  if (backupSaid) notes.push(el('div', {class:'storage-notice backup-done', role:'status'}, el('p', {}, backupSaid.text)));
   if (lastPage === 'homes') {
     const input = el('input', {type:'file', accept:'.json,application/json', hidden:'', 'aria-label':'選擇草稿檔'});
     input.addEventListener('change', async () => {
@@ -2817,7 +2854,9 @@ function homesPage() {
         el('div', {class:'home-project-meta'},
           el('a', {href:resumeHref(id, project), class:'home-project-link'}, project.name),
           el('small', {}, looks[state.style] ?? looks[0], rooms > 1 ? '・' + rooms + ' 個空間' : ''),
-          editedTime(state) && el('small', {class:'home-project-time'}, '上次編輯 ' + editedAgo(editedTime(state)))),
+          editedTime(state) && el('small', {class:'home-project-time'}, '上次編輯 ' + editedAgo(editedTime(state))),
+          // AD-090: when this browser last downloaded the home's draft file.
+          readBackup(localStorage, id).backedUpAt && el('small', {class:'home-project-backup'}, '上次備份 ' + editedAgo(readBackup(localStorage, id).backedUpAt))),
         pill(status, state.unlocked ? 'red' : 'linen')));
   };
 
@@ -11370,6 +11409,8 @@ if (shareLink) {
     all:() => draftStore.readAll(), read:id => draftStore.read(id), pending:() => draftStore.pending(), tab:TAB_ID,
     unclaimed:() => unclaimedHomes()};
   storeHookReady(window.draftStore);
+  // AD-090: ask the browser to keep this site's data (silent where supported; Firefox would ask, so it is skipped).
+  requestPersistence(globalThis.navigator).catch(() => {});
   const fromOthers = () => inBackground(async () => { await draftStore.replay(); await refreshFromStore(true); });
   channel?.addEventListener('message', ({data}) => {
     if (data?.from === TAB_ID) return;
