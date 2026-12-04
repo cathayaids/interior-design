@@ -2,6 +2,7 @@
 //   node --test test/server/*.test.mjs
 import { strict as assert } from 'node:assert';
 import { after, before, describe, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { resetTestDatabase } from '../../scripts/db-test-reset.mjs';
 import { migrate } from '../../scripts/db-migrate.mjs';
 
@@ -9,13 +10,13 @@ let url = null;
 try { url = await resetTestDatabase(); } catch (error) { console.log(`# skipped: no local test database (${error.code ?? error.message})`); }
 
 describe('rooms-sql against Postgres', { skip: !url }, () => {
-  let sql, closeDb, query;
+  let sql, db, closeDb, query;
   const key = 'k'.repeat(43), other = 'o'.repeat(43);
   const room = (k, x = 0) => ({ key: k, space: '客廳', name: '客廳', geometry: { w: 5.6, d: 4.7, h: 2.8 }, state: { v: 1, positions: { sofa: { x, z: 0 } } } });
 
   before(async () => {
     process.env.DATABASE_URL = url;
-    ({ closeDb, query } = await import('../../server/db.js'));
+    ({ db, closeDb, query } = await import('../../server/db.js'));
     sql = await import('../../server/rooms-sql.js');
   });
   after(async () => { await closeDb?.(); });
@@ -62,7 +63,28 @@ describe('rooms-sql against Postgres', { skip: !url }, () => {
   test('a write at the current version succeeds once; the second writer gets the current version back', async () => {
     const { id } = await sql.createProject({ name: 'p', ownerKey: key, catalogVersion: 'c1', rooms: [room('living')] });
     const write = (x) => sql.writeRoomState({ projectId: id, roomKey: 'living', baseVersion: 1, state: room('living', x).state, kind: 'apply', actor: 'owner', commands: [{ op: 'move', target: 'sofa', x, z: 0 }], label: '沙發已移動' });
-    const [a, b] = await Promise.all([write(1), write(2)]);
+    // Hold the row until both writers are waiting, so they start from the same version.
+    const blocker = await db().connect();
+    let writes;
+    let waiting = 0;
+    try {
+      await blocker.query('begin');
+      await blocker.query('select 1 from rooms where project_id = $1 and room_key = $2 for update', [id, 'living']);
+      writes = Promise.allSettled([write(1), write(2)]);
+      const deadline = Date.now() + 5000;
+      do {
+        const [activity] = await query("select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'");
+        waiting = activity.waiting;
+        if (waiting < 2) await delay(20);
+      } while (waiting < 2 && Date.now() < deadline);
+    } finally {
+      try { await blocker.query('rollback'); } finally { blocker.release(); }
+    }
+    const [a, b] = (await writes).map((result) => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
+    assert.equal(waiting, 2, 'both writers must wait on the locked room');
     const wins = [a, b].filter((r) => r.version === 2), loses = [a, b].filter((r) => 'conflict' in r);
     assert.equal(wins.length, 1);
     assert.deepEqual(loses, [{ conflict: 2 }]);
