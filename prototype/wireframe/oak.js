@@ -61,10 +61,15 @@ import { isSafariStorage, needsBackup, noteBackup, noteDesignChange, readBackup,
   from './fast-route/lib/backup-reminder.js';
 import { HISTORY_CLEARED, checkImportedRoom, convertDraftRooms, expireV1Backup, noteCatalogRevision } from './fast-route/lib/draft-v2.js';
 import { catalogCache, loadEditorCatalogue } from './fast-route/lib/catalog-client.js';
+import { clearAccessKey, installAccessKey, saveAccessKey, validAccessKey } from './fast-route/lib/access-key.js';
 
 const screen = document.querySelector('#screen');
 const catalogueBackend = indexedDbBackend('interior-design.catalogue');
 const catalogueOrigin = apiBase({meta:document.querySelector('meta[name="api-base"]')?.content, storage:localStorage});
+// AD-107: a shared API on another server lets in only requests with an access key. Installed before the first request,
+// so the catalogue, project sync and model loaders all carry it; a 401 asks for the key again (drawn once the page can).
+let accessKeyAsk = null;
+const accessKey = installAccessKey({origin:catalogueOrigin, storage:localStorage, onRejected:() => accessKeyAsk?.()});
 const shareLink = /^#r=[A-Za-z0-9_-]+$/.test(location.hash);
 const loadStudioScript = name => new Promise((resolve, reject) => {
   const script = document.createElement('script');
@@ -1407,7 +1412,56 @@ function showStorageNotice() {
     else notes.push(el('div', {class:'storage-notice draft-import'}, menu, ...said));
   }
   screen.prepend(...notes);
+  placeAccessKey();
 }
+
+/* ---------- AD-107: the access key for a shared API on another server (fast-route/lib/access-key.js) ---------- */
+// Shown only when the API is on another server (API_BASE) and this browser has no key, or the server refused it. One
+// node for the whole visit: redrawing the notices never clears what is being typed.
+let accessKeyPanel = null, accessKeyError = '';
+function accessKeyNeeded() {
+  return Boolean(catalogueOrigin) && (!accessKey.key() || accessKey.rejected());
+}
+function placeAccessKey() {
+  if (!accessKeyNeeded()) { accessKeyPanel?.remove(); return; }
+  accessKeyPanel ??= drawAccessKey();
+  if (accessKeyPanel.parentNode !== screen) screen.prepend(accessKeyPanel);
+}
+function drawAccessKey() {
+  const input = el('input', {type:'password', id:'access-key-input', name:'access-key', autocomplete:'off', spellcheck:'false',
+    autocapitalize:'off', 'aria-describedby':'access-key-help access-key-error'});
+  const error = el('p', {class:'access-key-error', id:'access-key-error', role:'alert'});
+  const say = () => {
+    const text = accessKeyError || (accessKey.rejected() ? ACCESS_KEY_REFUSED : '');
+    error.textContent = text;
+    error.hidden = !text;
+  };
+  const form = el('form', {class:'access-key-form', novalidate:''},
+    el('label', {for:'access-key-input'}, '存取金鑰'), input,
+    el('div', {class:'actions'}, el('button', {type:'submit', class:'button'}, '儲存並重新載入'),
+      accessKey.key() && button('清除金鑰', () => { clearAccessKey(localStorage); location.reload(); }, null, 'pill-btn')));
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!validAccessKey(input.value.trim())) { accessKeyError = '金鑰格式不對，請確認有完整貼上。'; say(); input.focus(); return; }
+    if (!saveAccessKey(localStorage, input.value)) { accessKeyError = '這個瀏覽器不允許儲存，無法記住金鑰。'; say(); return; }
+    input.value = '';
+    location.reload();
+  });
+  const panel = el('section', {class:'access-key', 'aria-labelledby':'access-key-title'},
+    el('h2', {id:'access-key-title'}, '輸入存取金鑰'),
+    el('p', {id:'access-key-help'}, '這個網站的資料放在共用伺服器，要有存取金鑰才能讀取和儲存。金鑰在自己的電腦上產生，再請 SRE 開通，只存在這台瀏覽器。'),
+    error, form);
+  say();
+  return panel;
+}
+const ACCESS_KEY_REFUSED = '金鑰無效或已撤銷，請重新輸入。';
+// The server refused the key (a 401 after the page is up; one during the catalogue load shows on the first drawing):
+// say so, keep the key until it is replaced or cleared. Nothing is sent again for it.
+accessKeyAsk = () => {
+  accessKeyPanel?.remove();
+  accessKeyPanel = null;
+  placeAccessKey();
+};
 
 function createProject(page) {
   // The number only names the new home; the id is unique on its own, so two tabs never make the same project.
@@ -2851,7 +2905,9 @@ function accountMenu() {
     ...accountDestinations.map(([page, label, icon]) => item(icon(), label, accountHref(page, selected))),
     el('hr', {'aria-hidden':'true'}),
     item(IC.cube(), '逛範例', '#browse'),
-    item(IC.help(), '說明', '#homes?section=help'));
+    item(IC.help(), '說明', '#homes?section=help'),
+    catalogueOrigin && accessKey.key() && el('button', {type:'button', role:'menuitem', class:'account-menu-item access-key-clear',
+      onclick:() => { clearAccessKey(localStorage); location.reload(); }}, IC.user(), el('span', {}, '清除存取金鑰')));
   const toggle = el('button', {type:'button', class:'account-menu-btn', 'aria-haspopup':'menu', 'aria-expanded':'false',
     'aria-controls':id, 'aria-label':'我的帳號選單', title:'我的帳號'},
     el('span', {class:'account-menu-bars'}, IC.menu()), el('span', {class:'account-avatar'}, IC.user()));
