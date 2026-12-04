@@ -125,7 +125,7 @@ export async function generateSpace(body, {signal, timeoutMs = 90000, fetchImpl 
     const status = response.status ?? null;
     // Known only when it is this service's own answer: its status code with its own error code (api/generate-space.js).
     // Anything else (a proxy's 503 with some JSON, a gateway page, no body) may have done the work: unknown.
-    const known = status !== null && OWN_FAILURES[status] === data?.error;
+    const known = status !== null && OWN_FAILURES[status] !== undefined && OWN_FAILURES[status] === data?.error;
     if (status === 413) throw new GenerateError('input', '這次的資料太多。請縮短需求文字或減少同一次提交的資料。', {status, known});
     if (known && status === 400) throw new GenerateError('input', '請核對房間、尺寸或需求，再繼續。', {status, known});
     if (known && status === 422) throw new GenerateError('invalid', text(data.message, 120) || '這組條件還沒排出可用的格局。', {status, known});

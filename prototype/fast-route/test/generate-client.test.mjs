@@ -84,6 +84,13 @@ test('#108: a failure says whether the service itself answered (known) or the ou
     const proxy = await fail(answer(503, JSON.stringify(body)));
     assert.deepEqual([proxy.kind, proxy.status, proxy.known], ['server', 503, false], JSON.stringify(body));
   }
+  // A status the service never sends, with no JSON or no error code, is not its answer either.
+  for (const [status, body, type] of [[500, 'Internal error', 'text/plain'], [404, '<html>Not found</html>', 'text/html'], [500, JSON.stringify({message:'x'}), 'application/json'], [520, '', 'text/plain']]) {
+    const page = await fail(answer(status, body, type));
+    assert.equal(page.known, false, status + ' ' + body);
+  }
+  const notJson = await generateSpace({step:'understand', idea:'x'}, {fetchImpl:answer(200, 'ok', 'text/plain'), timeoutMs:1000}).then(() => null, error => error);
+  assert.equal(notJson.known, false, '200 不是 JSON：不明');
   const ok200 = await fail(answer(200, JSON.stringify({error:'unavailable'})));
   assert.equal(ok200.known, false, '200 帶 error 不是本服務的失敗回覆');
   const gateway = await fail(answer(502, '<html>Bad gateway</html>', 'text/html'));

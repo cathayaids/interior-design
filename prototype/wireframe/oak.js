@@ -6721,8 +6721,14 @@ async function confirmedMergeCheck(id) {
   return (project, job) => {
     if (project.rev !== record.rev || job.digest !== digest) return null;
     const state = projectFromRecord(project, null).draft;
-    // Switched to the manual sizes, left B4, or already in: a late answer does not overwrite the home.
-    if (!state.composeRequested || state.manualLayout || state.generated?.job === job.key) return null;
+    // Switched to the manual sizes or left B4: a late answer does not overwrite the home.
+    if (!state.composeRequested || state.manualLayout) return null;
+    // Already in and pressed again unchanged: only stop waiting (the answer is not applied twice).
+    if (state.generated?.job === job.key) {
+      state.composeRequested = false;
+      const {content} = draftParts({draft:state});
+      return {...content, history:lightHistory(content.history), future:lightHistory(content.future)};
+    }
     applyConfirmed(state, job.result, job.key, job.settledAt ?? Date.now());
     const {content} = draftParts({draft:state});
     return {...content, history:lightHistory(content.history), future:lightHistory(content.future)};
@@ -6749,6 +6755,7 @@ async function claimConfirmed(id, {retryOf = null} = {}) {
       await draftStore.idle();
       const project = projects.get(id);
       if (!project?.gen) { storageTrouble.set(id, () => claimConfirmed(id, {retryOf})); return; }
+      if (!project.draft.composeRequested) return;   // left B4 (or switched to the manual sizes) before the claim
       body = confirmedRequest(project.draft).body;
       claim = await draftStore.claimJob({projectId:id, gen:project.gen, stage:'confirmed', digest:await requestDigest(body), owner:TAB_ID,
         rev:project.rev, merge:await confirmedMergeCheck(id), retryOf});
@@ -6777,21 +6784,26 @@ function confirmedComposing(state, id) {
   if (!view) later(() => refreshJobs(id, 'confirmed'));
   const digest = confirmedDigest(body);
   const pointed = view?.pointer ? view.jobs[view.pointer] : null;
-  // The latest press, if it asked for what the home asks now (a home changed since is a new request).
-  const job = pointed && digest && pointed.digest === digest ? pointed : null;
+  // The latest press, if it asked for what the home asks now (a home changed since is a new request); else a press of
+  // this page for exactly this request that did not move the pointer (an unknown or failed one claimed again).
+  const job = !digest ? null : pointed?.digest === digest ? pointed
+    : Object.values(view?.jobs ?? {}).find(item => item.stage === 'confirmed' && item.digest === digest) ?? null;
   const key = job?.key ?? null;
   const trouble = storageTrouble.get(id);
   const waiting = claiming.has(id + '|confirmed') || confirmPressed.has(id);
   const status = !view || !digest ? 'loading' : !job ? 'none' : jobRuns.get(key)?.unsaved ? 'unsaved' : jobStatus(job, view.alive);
-  // In the home: open it once (the room checked in C, plan or whole-home view), as the answer used to on arrival.
-  if (key && state.generated?.job === key && !confirmedOpened.has(key)) {
-    confirmedOpened.add(key);
+  // In the home: open it once (the room checked in C, plan or whole-home view), as the answer used to on arrival. Matched
+  // by the job the home points at: the answer itself changes the request (sizes, windows), so its digest moves on.
+  // Only once the home stopped waiting: a new press keeps the earlier answer closed until its own one is in.
+  const doneKey = state.generated?.job;
+  if (doneKey && doneKey === view?.pointer && !state.composeRequested && !waiting && !confirmedOpened.has(doneKey)) {
+    confirmedOpened.add(doneKey);
     const wholePlan = wholePlanChosen(state);
     const checked = state.spaces.findIndex(space => space.source === 'photo' || space.manualDimensions?.size);
     state.activeSpace = Math.max(0, checked);
     state.sceneMode = wholePlan ? 'orbit' : 'plan';
     // The room's name goes into the home's name from the page that pressed only (one save, not one per open tab).
-    if (pressedHere.has(key) || job?.owner === handedFrom) useSelectedSpace(); else setRoom(state.spaces[state.activeSpace]?.room ?? 0);
+    if (pressedHere.has(doneKey) || view.jobs[doneKey]?.owner === handedFrom) useSelectedSpace(); else setRoom(state.spaces[state.activeSpace]?.room ?? 0);
     location.replace(href(wholePlan ? 'layout-preview' : 'result'));
     return el('div');
   }
@@ -7251,6 +7263,7 @@ function gatherPage() {
     state.composePhase = 'confirmed';
     state.composeRequested = true;
     confirmPressed.add(projectId);   // B4 claims this press once (#108): a reload or another tab never sends it by itself
+    if (state.generated?.job) confirmedOpened.delete(state.generated.job);
     go('composing');
   };
   const rooms = el('div', {class:'flow-rooms flow-source-rooms', 'aria-label':'你家的空間'},
@@ -11256,7 +11269,8 @@ function render(focus = true) {
     // already sent is not cut off (its outcome would become unknown); the store keeps the answer, and the same press
     // again reads it back without a new request.
     const previous = projects.get(lastProjectId)?.draft;
-    if (previous?.composePhase === 'confirmed' && previous.composeRequested && !expectedJob(lastProjectId)) {
+    const pressedHereNow = confirmPressed.has(lastProjectId) || pressedHere.has(viewOf(lastProjectId, 'confirmed')?.pointer);
+    if (previous?.composePhase === 'confirmed' && previous.composeRequested && !expectedJob(lastProjectId) && pressedHereNow) {
       previous.composeRequested = false;
       confirmPressed.delete(lastProjectId);
       saveProjects();
