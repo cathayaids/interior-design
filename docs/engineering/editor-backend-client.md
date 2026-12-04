@@ -60,6 +60,35 @@ goes in the repo, the board or chat.
 The API server must list the page's origin in `ALLOWED_ORIGINS` (see backend-api.md). Requests carry `Authorization` and
 `content-type` and no cookies (`credentials: 'omit'`).
 
+### Access key (AD-107, with the server gate AD-106)
+
+A shared API on another server lets in only requests with an access key: `Authorization: Bearer <access key>`, 401
+without it or when it is wrong or revoked. `/health` is open.
+
+- When `API_BASE` is set and this browser has no key, the page shows a field for it above the content. The key is kept
+  in this browser's localStorage, `interior-design.access-key.v1`, and the page reloads.
+- `fast-route/lib/access-key.js` wraps `fetch` once, before the first request. Every request to the API origin carries
+  the key: the catalogue, the catalogue document, project sync, and three.js loaders if they read from that server.
+  Requests to this site itself, or to any other host, never carry it.
+- Two layers (PO final decision for AD-106 and AD-107). On that origin an API's own credential moves out of
+  `Authorization` into its own header, as the raw value without `Bearer`:
+  - the owner key for projects, room-edit, room-history and photo-render goes in `X-Project-Owner-Key`;
+  - the catalogue admin key (`/api/catalog-admin`) goes in `X-Catalog-Admin-Key`. The site has no admin page today.
+
+  The server checks the access key, then hands that credential to the route as its Bearer. The access key is never
+  accepted as an owner or admin key. Preflight must allow `authorization, content-type, if-none-match,
+  x-project-owner-key, x-catalog-admin-key`.
+- When the gate refuses a request that carried a key, the page shows 「金鑰無效或已撤銷，請重新輸入。」 and the field
+  again. Nothing is retried, and the page keeps working on this device.
+  - Only the gate's own 401 counts: `{"error":{"code":"unauthorized","message":"API access is required."}}`.
+  - A handler behind the gate can also answer 401 for its own credential, for example a wrong owner key. That is
+    handled as before and does not ask for the access key.
+- The key can be cleared from the field or from the account menu (清除存取金鑰).
+- The key is never put in a URL, logged, or sent in an error report.
+- Without `API_BASE`, as on local 5181 and Vercel, nothing changes: no field, no wrapper, the owner key stays in
+  `Authorization`.
+- Test: `prototype/wireframe/access-key.e2e.mjs`, run against a fake gated server at 1440 and 390.
+
 ## Checking it locally
 
 ```sh

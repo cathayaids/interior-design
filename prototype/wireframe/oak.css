@@ -2977,6 +2977,15 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .storage-notice.draft-import {background:transparent;padding:0}
 /* AD-090: the backup reminder; the Safari sentence reads as a note under it */
 .storage-notice .backup-safari, .storage-notice.backup-safari p {font-weight:400;color:var(--muted);line-height:1.5}
+/* AD-107: the access key for a shared API on another server */
+.access-key {margin:0 0 12px;padding:16px;border-radius:12px;background:var(--linen);color:var(--ink);display:grid;gap:8px;max-width:560px}
+.access-key h2 {margin:0;font-size:16px}
+.access-key p {margin:0;line-height:1.5}
+.access-key .access-key-error {font-weight:600;color:var(--red)}
+.access-key-form {display:grid;gap:8px}
+.access-key-form label {font-size:13px;font-weight:600}
+.access-key-form input {display:block;width:100%;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:12px;background:var(--paper);font:inherit;font-size:16px;color:var(--ink)}
+.access-key-form .actions {display:flex;flex-wrap:wrap;gap:8px}
 .home-project-backup {color:var(--muted)}
 
 /* ===== Opening and space steps (boards B1–B5′, F1–F5′, F20) =====
@@ -3542,6 +3551,7 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .account-menu-who small{color:rgba(31,29,26,.6);font-size:12px}
 .account-menu-item{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 16px;color:var(--ink);font-size:15px;text-decoration:none}
 .account-menu-item:hover,.account-menu-item:focus-visible{background:var(--paper);outline:none}
+button.account-menu-item{width:100%;border:0;background:none;font:inherit;font-size:15px;text-align:left;cursor:pointer}
 .account-menu-list hr{border:0;border-top:1px solid var(--line);margin:6px 0}
 .hero-header nav{display:flex;align-items:center}
 .focus-flow-header .account-menu{margin-inline-start:auto}
