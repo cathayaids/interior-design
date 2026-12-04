@@ -72,6 +72,12 @@ After gate authentication, the standalone entry removes the gate Bearer and both
 
 When the gate is unset, the original Bearer and body contracts are untouched. Photo rendering continues to use the same project-owner credential as before, and its existing feature flags and origin restrictions still apply. AD-107 supplies these distinct headers only for a backend whose gate is enabled. OPTIONS permits both new header names. No additional photo-render credential type is introduced.
 
+## Catalogue read contention
+
+Read-only connections opened through `server/catalog-db.js`'s `openCatalog()` set `PRAGMA busy_timeout = 2000`. Separate processes may briefly contend while opening/closing the same WAL database or checkpointing it, even when the request itself only reads. Readers wait up to two seconds for a transient lock instead of immediately returning `SQLITE_BUSY`/503. Longer contention still fails through the existing API error handling. This does not change the schema, write the catalogue or retry a whole API operation. The PRAGMA works with the container's Node 22 SQLite API.
+
+`test/server/catalog-concurrency.test.mjs` verifies a short externally held lock and four independent processes opening, reading and closing the same disposable WAL catalogue 3,000 times each. It uses no production catalogue.
+
 ## Quotas and shutdown
 
 The standalone entry installs a SQLite quota backend for all `reserveAiRequest`/`reserveWithCount` calls. A single upsert atomically checks and increments each counter. Rolling windows retain their first-request expiry, and calendar-day counters use Taiwan dates. Expired rows are purged at most hourly. Storage failures fail closed (`unavailable`); counters survive process/container restarts. The file is mode 0600, uses WAL, and is separate from the read-only catalogue. The application must have write access to the directory for SQLite journal files.
