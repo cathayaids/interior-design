@@ -66,14 +66,15 @@ export function recommendGenerativeStyles({idea = '', household = '', secondRoom
   return scores.map((score,index) => ({index,score})).sort((a,b) => b.score - a.score).map(({index}) => index);
 }
 
-export function generatedRoomLook(base, finishes, selectedStyles) {
+export function generatedRoomLook(base, finishes, selectedStyles, {leadSurfaces = false} = {}) {
   const styles = normalizeDesignStyles(selectedStyles);
   const look = {...base};
   if (styles) {
     const lead = generatedLooks[styles[0].index];
-    const colors = ['wall','floor','cabinet','woodAccent','sofa','rug','accent','chairFabric'];
     Object.assign(look, lead, {name:STYLE_LABELS[styles[0].index]});
     if (styles.length > 1) {
+      const accents = ['sofa','rug','accent','chairFabric'];
+      const colors = leadSurfaces ? accents : ['wall','floor','cabinet','woodAccent',...accents];
       for (const key of colors) {
         const values = styles.map(({index,weight}) => ({color:generatedLooks[index][key] ?? lead[key],weight}));
         if (!values.every(({color}) => /^#[0-9a-f]{6}$/i.test(color))) continue;
@@ -81,8 +82,14 @@ export function generatedRoomLook(base, finishes, selectedStyles) {
           value + parseInt(color.slice(offset,offset + 2),16) * weight, 0)).toString(16).padStart(2,'0'));
         look[key] = '#' + parts.join('');
       }
-      // Use the blended colours in the procedural materials, which retain wood grain and fabric texture.
-      Object.assign(look,{floorTex:null,wallTex:null,cabinetTex:null,woodTex:null,sofaTex:null,proposalFloor:true,proposalWall:true});
+      if (leadSurfaces) {
+        // Keep the main style's finishes. Use the second style's fabric and chair with the blended accents.
+        const {sofaTex, fabric, chairModel, chairScale} = generatedLooks[styles[1].index];
+        Object.assign(look, {sofaTex,fabric,chairModel,chairScale});
+      } else {
+        // Older weighted styles use blended procedural materials.
+        Object.assign(look,{floorTex:null,wallTex:null,cabinetTex:null,woodTex:null,sofaTex:null,proposalFloor:true,proposalWall:true});
+      }
     }
   }
   const proposed = proposedLook(look, finishes);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { designContext, designProposal, proposedLook } from '../lib/design-proposal.js';
+import { designContext, designProposal, generatedRoomLook, proposedLook } from '../lib/design-proposal.js';
 import { roomLayout } from '../lib/layout.js';
 
 test('proposal validates choices and keeps manually selected furniture', () => {
@@ -14,6 +14,30 @@ test('proposal validates choices and keeps manually selected furniture', () => {
   assert.notEqual(look.wall, undefined);
   assert.deepEqual(designContext({idea:' 暖色 ',w:5.6,d:4.7,h:2.8,window:'半窗',hasSofa:true,privatePhoto:'unused'}),
     {idea:'暖色',w:5.6,d:4.7,h:2.8,window:'半窗',hasSofa:true});
+});
+
+test('main and second styles keep main finishes and bring the second style into furniture', () => {
+  const options = {leadSurfaces:true};
+  const warm = {index:3,weight:50}, retro = {index:2,weight:50};
+  const base = {name:'基準'};
+  const main = generatedRoomLook(base, {}, [warm], options);
+  const second = generatedRoomLook(base, {}, [retro], options);
+  const mixed = generatedRoomLook(base, {}, [warm,retro], options);
+  for (const key of ['wall','wallTex','floor','floorTex','cabinet','cabinetTex']) assert.equal(mixed[key], main[key], key);
+  for (const key of ['sofaTex','fabric','chairModel','chairScale']) assert.equal(mixed[key], second[key], key);
+  assert.notEqual(mixed.rug, main.rug);
+  assert.notEqual(mixed.accent, main.accent);
+  assert.equal(generatedRoomLook(base, {}, [retro,warm], options).floorTex, second.floorTex);
+  const explicit = generatedRoomLook(base, {floor:'tile',palette:'sage'}, [warm,retro], options);
+  assert.equal(explicit.floorType, 'tile');
+  assert.equal(explicit.floorTex, null);
+  assert.equal(explicit.wall, '#c2ccbc');
+
+  const legacy = generatedRoomLook(base, {}, [warm,retro]);
+  assert.notEqual(legacy.floor, main.floor);
+  assert.equal(legacy.floorTex, null);
+  assert.equal(legacy.sofaTex, null);
+  assert.equal(legacy.chairModel, main.chairModel);
 });
 
 test('window desk keeps sofa placement and rejects missing windows and collisions', () => {

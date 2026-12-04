@@ -6,6 +6,7 @@ const T = await import('three');
 const { buildHomeOverview, fitHomeOverview, CUT_HEIGHT } = await import('../lib/home3d.js');
 const { roomGeometry } = await import('../lib/home-model.js');
 const { STYLES } = await import('../lib/taste.js');
+const { fitModel } = await import('../lib/model-library.js');
 const { planResponseFromAnalysis } = await import('../lib/plan.js');
 const { usableHomePlan } = await import('../lib/home-model.js');
 const { houseAAnalysis } = await import('./fixtures/plan/house-a.mjs');
@@ -114,6 +115,71 @@ test('牆用真實比例並剖在固定高度，剖面上緣有深色線', () =>
     assert.ok(Math.abs(solid.geometry.boundingBox.max.y - CUT_HEIGHT) < 1e-6, 'solid wall reaches the cut height, not a squashed one');
     assert.ok(group.getObjectByName('cap:' + wall.id), 'cut edge is drawn');
   } finally { overview.dispose(); }
+});
+
+test('一面共牆的兩側保留各自房間的材質', () => {
+  const home = plan();
+  const wall = home.walls.find(wall => wall.left && wall.right);
+  const overview = buildHomeOverview(home, {lookForRoom: room => room.id === wall.left ? STYLES.warm : STYLES.indus});
+  try {
+    const group = overview.model.getObjectByName(`wall:${wall.id}`);
+    const solid = group.children[0];
+    const sideColor = z => {
+      const origin = group.localToWorld(new T.Vector3(.06, .05, z));
+      const direction = group.localToWorld(new T.Vector3(.06, .05, 0)).sub(origin).normalize();
+      const hit = new T.Raycaster(origin, direction).intersectObject(solid, false)[0];
+      return '#' + solid.material[hit.face.materialIndex].color.getHexString();
+    };
+    assert.equal(sideColor(-.25), STYLES.warm.wall);
+    assert.equal(sideColor(.25), STYLES.indus.wall);
+  } finally { overview.dispose(); }
+});
+
+test('整戶反映已套用的房間地板與家具材質，其他房間仍用自己的材質', () => {
+  const home = plan();
+  const room = home.rooms.find(room => room.type === '客廳');
+  assert.ok(room, 'fixture has a living room');
+  const paint = '#2942e7';
+  const overview = buildHomeOverview(home, {
+    sizeForRoom: room => roomGeometry(home, room.id),
+    materialsForRoom: item => item.id === room.id ? {floor: paint, chair: paint} : {},
+  });
+  try {
+    const floor = id => overview.model.getObjectByName(`floor:${id}`).material.color.getHexString();
+    assert.equal('#' + floor(room.id), paint);
+    assert.notEqual('#' + floor(home.rooms.find(item => item.id !== room.id).id), paint);
+    const chair = overview.model.getObjectByName(`furniture:${room.id}`).getObjectByName('chair');
+    const colors = new Set();
+    chair.traverse(part => { if (part.isMesh) colors.add('#' + part.material.color.getHexString()); });
+    assert.ok(colors.has(paint));
+    assert.ok(colors.size > 1, 'the upholstery edit keeps the other chair materials');
+  } finally { overview.dispose(); }
+});
+
+test('整戶的新增家具沿用素材庫模型與選色，卸載後模板仍可用', () => {
+  const home = plan();
+  const room = home.rooms.find(room => room.type === '客廳');
+  const source = new T.Mesh(new T.BoxGeometry(.18, .28, .18), new T.MeshStandardMaterial());
+  source.material.name = 'fabric';
+  const template = fitModel('extra', source, {tint:'fabric'});
+  const size = roomGeometry(home, room.id);
+  const piece = {id:'one', model:'extra', sx:.18, sz:.18, h:.28, x:0, z:0, tint:'#123abc'};
+  const overview = buildHomeOverview(home, {
+    sizeForRoom: item => item.id === room.id ? {...size, edits:{added:[piece]}} : null,
+    assetsForRoom: () => ({mean:{},models:{},tex:{},library:{extra:template}}),
+  });
+  let disposed = 0;
+  source.geometry.addEventListener('dispose', () => disposed++);
+  try {
+    const added = overview.model.getObjectByName('added:one');
+    const mesh = added.getObjectByName('library:extra').children[0];
+    assert.equal(mesh.geometry, source.geometry);
+    assert.notEqual(mesh.material, source.material);
+    assert.equal(mesh.material.color.getHexString(), '123abc');
+  } finally { overview.dispose(); }
+  assert.equal(disposed, 0, 'the library owns the shared geometry');
+  source.geometry.dispose();
+  source.material.dispose();
 });
 
 test('每個房間依自己的風格擺入單房 3D 的家具，位置落在該房間內', () => {

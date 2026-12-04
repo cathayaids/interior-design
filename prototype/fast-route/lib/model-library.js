@@ -55,6 +55,24 @@ export function fitModel(id, model, cfg = {}) {
   return g;
 }
 
+/** A placeable copy, with shared geometry and textures and private tintable materials. */
+export function cloneLibraryModel(template) {
+  const copy = template.clone(true);
+  const tint = [];
+  copy.traverse((o) => {
+    if (!o.isMesh) return;
+    o.userData.shared = true;
+    if (template.userData.tint.includes(o.material)) {
+      o.material = o.material.clone();
+      o.material.userData.libraryClone = true;
+      o.userData.ownMaterial = true;
+      tint.push(o.material);
+    }
+  });
+  copy.userData = { ...template.userData, tint };
+  return copy;
+}
+
 /**
  * @param {{models?:Record<string,{file:string, slot?:string, maxH?:number, maxW?:number, scale?:number, rotY?:number, tint?:string}>,
  *   base?:string, loader?:{loadAsync:(url:string)=>Promise<{scene:T.Object3D}>}}} opts
@@ -97,16 +115,7 @@ export function createModelLibrary({ models = globalThis.HB_CATALOG?.MODELS ?? {
      * so one sofa can be recoloured without the others. Its origin is the footprint centre on the floor.
      */
     async instance(id) {
-      const t = await template(id);
-      const copy = t.clone(true);
-      const tint = [];
-      copy.traverse((o) => {
-        if (!o.isMesh) return;
-        o.userData.shared = true;   // the scene's dispose() must leave library geometry alone
-        if (t.userData.tint.includes(o.material)) { o.material = o.material.clone(); o.material.userData.libraryClone = true; o.userData.ownMaterial = true; tint.push(o.material); }
-      });
-      copy.userData = { ...t.userData, tint };
-      return copy;
+      return cloneLibraryModel(await template(id));
     },
     /** Ids already downloaded (for tests and the perf check). */
     loaded: () => [...templates.keys()],

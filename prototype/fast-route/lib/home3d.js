@@ -10,7 +10,9 @@ import { slabGeometry } from './home-shell.js';
 import { STYLES } from './taste.js';
 import { roomLayout } from './layout.js';
 import { fitToShape, shapePieces } from './home-model.js';
-import { buildScene, loadAssets, assetNames } from './scene.js';
+import { buildScene, loadHomeAssets, assetNames, catalogModelNames } from './scene.js';
+import { createPainter, isSurface } from './materials3d.js';
+import { createModelLibrary } from './model-library.js';
 
 /** Walls are drawn at true scale and cut here (metres), so furniture and rooms stay visible from above. */
 export const CUT_HEIGHT = 1.1;
@@ -58,6 +60,33 @@ function worldBox(w, h, d, tile = WALL_TILE) {
     uv.setXY(i, uv.getX(i) * su / tile, uv.getY(i) * sv / tile);
   }
   return g;
+}
+
+/** One partition, with a separate material on each room face. Local -Z faces the left room. */
+function wallGeometry(parts, thickness) {
+  const boxes = parts.map(({start, end, bottom, top}) =>
+    worldBox(end - start, top - bottom, thickness).translate((start + end) / 2, (bottom + top) / 2, 0));
+  const geometry = mergeGeometries(boxes);
+  const indices = geometry.getIndex().array;
+  const ordered = new indices.constructor(indices.length);
+  let offset = 0, leftCount = 0, rightOffset = indices.length - boxes.length * 6;
+  for (const box of boxes) {
+    const rightFace = box.groups[4]; // BoxGeometry lists +Z before -Z.
+    const start = offset + rightFace.start, end = start + rightFace.count;
+    ordered.set(indices.subarray(offset, start), leftCount);
+    leftCount += rightFace.start;
+    const next = offset + box.index.count;
+    ordered.set(indices.subarray(end, next), leftCount);
+    leftCount += next - end;
+    ordered.set(indices.subarray(start, end), rightOffset);
+    rightOffset += rightFace.count;
+    offset = next;
+    box.dispose();
+  }
+  indices.set(ordered);
+  geometry.addGroup(0, leftCount, 0);
+  geometry.addGroup(leftCount, indices.length - leftCount, 1);
+  return geometry;
 }
 
 /**
@@ -117,7 +146,7 @@ function furnishWithBlocks(group, pieces, excluded, look) {
  * woods as that room in 3D. Only floor pieces are kept; hanging lamps, wall art and the room's own shell stay out.
  * Returns {group, release} where release() frees what the build made, or null when the room has no shape.
  */
-function furnishRoom(room, size, look, assets) {
+function furnishRoom(room, size, look, assets, materials, request) {
   if (!size?.shape || size.shape.roomId !== room.id) return null;
   const geometry = roomLayout(size);
   const excluded = new Set(fitToShape(size, geometry).map(issue => issue.key));
@@ -125,9 +154,25 @@ function furnishRoom(room, size, look, assets) {
   group.name = `furniture:${room.id}`;
   group.userData.roomId = room.id;
   let built = null;
+  let painter = null;
+  const surfaces = new Map();
   const moved = [];
   try {
     built = buildScene(look, {size, geometry, assets});
+    const targets = Object.keys(materials ?? {});
+    if (targets.length) {
+      painter = createPainter({request});
+      painter.set(built, materials);
+      // Reuse the room view's grouped wall and floor treatments on the overview shell.
+      for (const target of targets.filter(isSurface)) {
+        for (const {mesh, i} of painter.slotsFor(built, target)) {
+          const surface = i === null ? mesh.userData.surface : mesh.userData.faceSurfaces[i];
+          if (surface?.startsWith('floor:') || /^wall:[^:]+:(left|right)$/.test(surface ?? '')) {
+            surfaces.set(surface, i === null ? mesh.material : mesh.material[i]);
+          }
+        }
+      }
+    }
     for (const [key, pivot] of built.pieces) {
       const item = pivot.userData.item ?? {};
       if (excluded.has(key) || item.hanging || item.wall || item.hidden) continue;
@@ -135,6 +180,9 @@ function furnishRoom(room, size, look, assets) {
     }
     for (const pivot of moved) group.add(pivot);
   } catch {
+    painter?.dispose();
+    painter = null;
+    surfaces.clear();
     for (const pivot of moved) built?.scene.add(pivot);
     built?.dispose();
     built = null;
@@ -143,6 +191,7 @@ function furnishRoom(room, size, look, assets) {
     furnishWithBlocks(group, shapePieces(geometry), excluded, look);
   }
   const release = () => {
+    painter?.dispose();
     if (built) {
       // Hand the pieces back to their build so its own dispose frees exactly what it made, once.
       for (const pivot of moved) built.scene.add(pivot);
@@ -153,20 +202,24 @@ function furnishRoom(room, size, look, assets) {
     }
     group.clear();
   };
-  return {group, release};
+  return {group, release, surfaces};
 }
 
 /**
  * Build the scene without a renderer, so the geometry and pointer behaviour are independently testable.
- * `assetsForRoom(room)` returns loadAssets(look) for that room once it is in; without it the rooms use their
+ * `assetsForRoom(room)` provides scanned assets when available; without it the rooms use their
  * style colours and the hand-built furniture, which needs no download.
  */
-export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, lookForRoom = () => STYLES.muji, sizeForRoom, assetsForRoom = () => null} = {}) {
+export function buildHomeOverview(home, {
+  selectedRoomId, selectableRoomIds, lookForRoom = () => STYLES.muji, sizeForRoom,
+  materialsForRoom, assetsForRoom = () => null, requestRender,
+} = {}) {
   const model = new T.Group();
   const rooms = new Map();
   const looks = new Map();
   const targets = [];
   const furnished = [];
+  const finishes = new Map();
   const selectables = selectableRoomIds == null ? null : new Set(selectableRoomIds);
   const storeys = new Map((home.storeys ?? []).map(storey => [storey.id, storey]));
   const defaultHeight = home.storeys?.[0]?.height ?? 2.8;
@@ -180,10 +233,14 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
     assetsByRoom.set(room.id, assets);
     const circulation = room.type === '走道';
     const selectable = !circulation && (!selectables || selectables.has(room.id));
+    const pieces = selectable && sizeForRoom
+      ? furnishRoom(room, sizeForRoom(room), look, assets, materialsForRoom?.(room), requestRender) : null;
+    if (pieces) finishes.set(room.id, pieces.surfaces);
     // A hallway keeps the home's floor, a little lighter, so it reads as passage rather than a room.
     const tint = color(look.floor, STYLES.muji.floor);
     if (circulation) tint.lerp(new T.Color('#ffffff'), 0.3);
-    const material = (!circulation && scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6})) || matte(tint.clone());
+    const material = pieces?.surfaces.get(`floor:${room.id}`)?.clone()
+      || (!circulation && scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6})) || matte(tint);
     const floor = new T.Mesh(slabGeometry(room.polygon, {depth: FLOOR_DEPTH}), material);
     floor.name = `floor:${room.id}`;
     floor.receiveShadow = true;
@@ -191,7 +248,6 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
     model.add(floor);
     targets.push(floor);
     if (!selectable) continue;
-    const pieces = sizeForRoom ? furnishRoom(room, sizeForRoom(room), look, assets) : null;
     if (pieces) {
       model.add(pieces.group);
       furnished.push(pieces);
@@ -204,7 +260,7 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
     outline.name = `selection:${room.id}`;
     outline.visible = false;
     model.add(outline);
-    rooms.set(room.id, {floor, tint: floor.material.color.clone(), outline});
+    rooms.set(room.id, {outline});
   }
 
   const openingsByWall = new Map();
@@ -217,11 +273,10 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
   const capMaterial = matte('#3b3631');
   const wallHeight = new Map(home.rooms.map(room => [room.id, room.ceiling ?? storeys.get(room.storey)?.height ?? defaultHeight]));
   const wallMaterials = new Map();
-  const wallMaterial = (feel, otherFeel, assets) => {
-    const key = [feel?.wall, feel?.wallTex, otherFeel?.wall, assets ? 1 : 0].join('|');
+  const wallMaterial = (feel, assets) => {
+    const key = [feel?.wall, feel?.wallTex, assets?.tex?.[feel?.wallTex]?.diff?.uuid].join('|');
     if (wallMaterials.has(key)) return wallMaterials.get(key);
     const tint = color(feel?.wall, STYLES.muji.wall);
-    if (otherFeel && otherFeel !== feel) tint.lerp(color(otherFeel.wall, STYLES.muji.wall), 0.5);
     const material = scanned(assets, feel?.wallTex, '#' + tint.getHexString()) || matte(tint);
     wallMaterials.set(key, material);
     return material;
@@ -235,20 +290,20 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
     const fullHeight = wall.height ?? (Math.max(wallHeight.get(wall.left) ?? 0, wallHeight.get(wall.right) ?? 0) || defaultHeight);
     const height = Math.min(fullHeight, CUT_HEIGHT);
     const {parts, cuts} = wallParts(length, height, openingsByWall.get(wall.id) ?? []);
-    const feel = looks.get(wall.left) ?? looks.get(wall.right);
-    const otherFeel = looks.get(wall.right);
-    const assets = assetsByRoom.get(wall.left) ?? assetsByRoom.get(wall.right) ?? null;
+    const leftId = wall.left ?? wall.right;
+    const rightId = wall.right ?? wall.left;
     const wallGroup = new T.Group();
     wallGroup.name = `wall:${wall.id}`;
     wallGroup.position.set(x, 0, z);
     wallGroup.rotation.y = Math.atan2(-dz, dx);
     model.add(wallGroup);
     if (parts.length) {
-      const pieces = parts.map(({start, end, bottom, top}) =>
-        worldBox(end - start, top - bottom, wall.thickness).translate((start + end) / 2, (bottom + top) / 2, 0));
-      const geometry = mergeGeometries(pieces);
-      for (const piece of pieces) piece.dispose();
-      const solid = new T.Mesh(geometry, wallMaterial(feel, otherFeel, assets));
+      const geometry = wallGeometry(parts, wall.thickness);
+      const left = finishes.get(leftId)?.get(`wall:${wall.id}:left`)?.clone()
+        ?? wallMaterial(looks.get(leftId), assetsByRoom.get(leftId));
+      const right = finishes.get(rightId)?.get(`wall:${wall.id}:right`)?.clone()
+        ?? wallMaterial(looks.get(rightId), assetsByRoom.get(rightId));
+      const solid = new T.Mesh(geometry, left === right ? left : [left, right]);
       solid.castShadow = solid.receiveShadow = true;
       wallGroup.add(solid);
       targets.push(solid);
@@ -292,15 +347,9 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
   const ray = new T.Raycaster();
   const pickables = [...targets, ...furnished.map(pieces => pieces.group)];
   function setSelectedRoom(id) {
-    if (selected) {
-      selected.outline.visible = false;
-      selected.floor.material.color.copy(selected.tint);
-    }
+    if (selected) selected.outline.visible = false;
     selected = rooms.get(id) ?? null;
-    if (selected) {
-      selected.outline.visible = true;
-      selected.floor.material.color.copy(selected.tint).lerp(color('#819984'), 0.45);
-    }
+    if (selected) selected.outline.visible = true;
   }
   setSelectedRoom(selectedRoomId);
   return {
@@ -324,7 +373,7 @@ export function buildHomeOverview(home, {selectedRoomId, selectableRoomIds, look
       const materials = new Set([glass, threshold, capMaterial, columnMaterial, ...wallMaterials.values()]);
       model.traverse(object => {
         object.geometry?.dispose();
-        if (object.material) materials.add(object.material);
+        if (object.material) for (const material of [object.material].flat()) materials.add(material);
       });
       for (const material of materials) material.dispose();
       targets.length = 0;
@@ -397,7 +446,7 @@ export function mountHome3D(container, home, options = {}) {
   let renderer;
   try { renderer = new T.WebGLRenderer({alpha: true, antialias: true}); } catch { return null; }
   if (!renderer.getContext?.()) { renderer.dispose(); return null; }
-  const coarse = globalThis.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+  const coarse = globalThis.matchMedia?.('(pointer: coarse), (max-width: 720px)')?.matches ?? false;
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -406,9 +455,11 @@ export function mountHome3D(container, home, options = {}) {
   renderer.shadowMap.autoUpdate = false;
   const scene = new T.Scene();
   const pmrem = new T.PMREMGenerator(renderer);
-  const environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const roomEnvironment = new RoomEnvironment();
+  const environment = pmrem.fromScene(roomEnvironment, 0.04);
+  roomEnvironment.dispose();
   pmrem.dispose();
-  scene.environment = environment;
+  scene.environment = environment.texture;
   if ('environmentIntensity' in scene) scene.environmentIntensity = 0.55;
   scene.add(new T.HemisphereLight('#fffaf2', '#b8ab98', 0.75));
   const sun = new T.DirectionalLight('#fff3df', 2.4);
@@ -424,13 +475,22 @@ export function mountHome3D(container, home, options = {}) {
   scene.add(ground);
 
   // One look per room, asked for once, so the colours, the scanned materials and later updates agree.
-  let looks = new Map();
-  const assets = new Map();
-  const readLooks = () => { looks = new Map(home.rooms.map(room => [room.id, options.lookForRoom?.(room) ?? STYLES.muji])); };
-  readLooks();
+  let looks = new Map(), sizes = new Map();
+  let assets = null;
+  let assetKey = '';
+  const library = createModelLibrary();
+  let requestPaint = () => {};
+  const readRooms = () => {
+    const selectables = options.selectableRoomIds == null ? null : new Set(options.selectableRoomIds);
+    looks = new Map(home.rooms.map(room => [room.id, options.lookForRoom?.(room) ?? STYLES.muji]));
+    sizes = new Map(home.rooms.filter(room => room.type !== '走道' && (!selectables || selectables.has(room.id)))
+      .map(room => [room.id, options.sizeForRoom?.(room)]));
+  };
+  readRooms();
   let selectedId = options.selectedRoomId;
   const build = () => buildHomeOverview(home, {...options, selectedRoomId: selectedId,
-    lookForRoom: room => looks.get(room.id), assetsForRoom: room => assets.get(room.id) ?? null});
+    lookForRoom: room => looks.get(room.id), sizeForRoom: room => sizes.get(room.id),
+    assetsForRoom: () => assets, requestRender: () => requestPaint()});
   let overview = build();
   scene.add(overview.model);
 
@@ -454,6 +514,7 @@ export function mountHome3D(container, home, options = {}) {
       renderer.render(scene, camera);
     });
   };
+  requestPaint = invalidate;
   const settle = () => {
     aimSun(sun, overview.bounds);
     const size = overview.bounds.getSize(new T.Vector3());
@@ -482,15 +543,27 @@ export function mountHome3D(container, home, options = {}) {
     settle();
     invalidate();
   };
-  // Fetch each room's scanned materials and models; rebuild once with whatever arrived.
+  // Let the drawn version take the first frame before fetching scans. A stale refresh must not install assets.
   const upgrade = () => {
+    const uniqueLooks = [...new Map(home.rooms.filter(room => room.type !== '走道').map(room => {
+      const look = looks.get(room.id);
+      return [JSON.stringify(assetNames(look)), look];
+    })).values()];
+    const roomSizes = [...sizes.values()];
+    const catalogModels = catalogModelNames(roomSizes.flatMap(size => size?.curatedItems ?? size?.edits?.curatedItems ?? []));
+    const libraryIds = [...new Set(roomSizes.flatMap(size => (size?.edits?.added ?? []).map(item => item.model)))].filter(id => id && library.has(id));
+    const nextKey = JSON.stringify([uniqueLooks.map(assetNames), catalogModels, libraryIds]);
+    if (nextKey === assetKey) return;
+    assetKey = nextKey;
     const mine = ++generation;
-    Promise.all(home.rooms.map(room => {
-      if (room.type === '走道' || assets.has(room.id)) return null;
-      return loadAssets(looks.get(room.id)).then(found => { assets.set(room.id, found); }, () => {});
-    })).then(() => {
-      if (disposed || mine !== generation || !assets.size) return;
-      swap();
+    const isCurrent = () => !disposed && mine === generation;
+    requestAnimationFrame(() => {
+      if (!isCurrent()) return;
+      loadHomeAssets(uniqueLooks, catalogModels, libraryIds, library, isCurrent).then(found => {
+        if (!isCurrent() || ![found.models, found.tex, found.library].some(records => Object.keys(records).length)) return;
+        assets = found;
+        swap();
+      }).catch(() => {});
     });
   };
   const onDown = event => {
@@ -529,6 +602,8 @@ export function mountHome3D(container, home, options = {}) {
     canvas.removeEventListener('pointercancel', onCancel);
     canvas.removeEventListener('webglcontextlost', onLost);
     overview.dispose();
+    library.dispose();
+    sun.shadow.dispose();
     ground.geometry.dispose();
     ground.material.dispose();
     environment.dispose();
@@ -561,10 +636,7 @@ export function mountHome3D(container, home, options = {}) {
     /** Rebuild from the caller's current looks and room sizes (after an edit). Scanned assets stay cached. */
     update() {
       if (disposed) return;
-      const needs = look => JSON.stringify(assetNames(look ?? STYLES.muji));
-      const before = new Map([...looks].map(([id, look]) => [id, needs(look)]));
-      readLooks();
-      for (const [id, look] of looks) if (before.get(id) !== needs(look)) assets.delete(id);
+      readRooms();
       swap();
       upgrade();
     },

@@ -9,6 +9,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { ROOM as DEFAULT_ROOM, roomEntry, roomLayout } from './layout.js';
 import { usesShape, frameShape, buildShell, shapeRoomId } from './home-shell.js';
 import { roomRegistry } from './room-registry.js';
+import { cloneLibraryModel } from './model-library.js';
 
 // The room being built. buildScene sets these from the requested size before it places anything
 // (building is synchronous, so the helpers below can read them).
@@ -245,8 +246,11 @@ export function loadRoomShell(ref) {
   if (!record) return Promise.reject(new Error('Unknown room shell'));
   return once('room:' + ref, () => gltf.loadAsync(`${ASSETS}models/${record.path}`).then(({scene}) => scene));
 }
+export function catalogModelNames(items = []) {
+  return [...new Set(items.map(item => item?.productId).filter(id => typeof id === 'string' && /^mock-(sofa|table|chair)-0[1-8]$/.test(id)))];
+}
 export async function loadCatalogModels(items = []) {
-  const ids = [...new Set(items.map(item => item.productId).filter(id => typeof id === 'string' && /^mock-(sofa|table|chair)-0[1-8]$/.test(id)))];
+  const ids = catalogModelNames(items);
   const models = await Promise.all(ids.map(async id => {
     try { return [id, await loadModel(id)]; }
     catch { cache.delete('m:' + id); return [id, null]; }
@@ -276,6 +280,42 @@ export async function loadAssets(look) {
   const { models, tex } = assetNames(look);
   const [mean, ms, ts] = await Promise.all([loadManifest(), Promise.all(models.map(loadModel)), Promise.all(tex.map(loadTex))]);
   return { mean, models: Object.fromEntries(models.map((n, i) => [n, ms[i]])), tex: Object.fromEntries(tex.map((n, i) => [n, ts[i]])) };
+}
+
+async function loadHomeAssetBatches(names, size, load, isCurrent) {
+  const entries = [];
+  for (let offset = 0; offset < names.length && isCurrent(); offset += size) {
+    const batch = names.slice(offset, offset + size);
+    const results = await Promise.allSettled(batch.map(load));
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') entries.push([batch[index], result.value]);
+    });
+  }
+  return Object.fromEntries(entries);
+}
+
+let homeModelLoads = Promise.resolve();
+
+/** Fetch shared assets for all overview rooms. A missing asset leaves just that piece on its drawn fallback. */
+export async function loadHomeAssets(looks, catalogModels, libraryIds, library, isCurrent) {
+  const needs = looks.map(assetNames);
+  // Overviews keep the floor furniture and omit hanging lamps. Load the walls and floors before upholstery.
+  const lamps = new Set(looks.map(look => look.pendantModel));
+  const models = [...new Set([...catalogModels, ...needs.flatMap(look => look.models)])].filter(name => !lamps.has(name));
+  const textures = [...new Set([
+    ...looks.flatMap(look => [look.floorTex, look.wallTex]), ...needs.flatMap(look => look.tex),
+  ].filter(Boolean))];
+  // One queue for overview GLBs keeps a quick close and reopen from starting a second decode batch.
+  const modelBatch = homeModelLoads.then(async () => {
+    const foundModels = await loadHomeAssetBatches(models, 2, loadModel, isCurrent);
+    const libraryModels = await loadHomeAssetBatches(libraryIds, 2, library.load, isCurrent);
+    return {models:foundModels, library:libraryModels};
+  });
+  homeModelLoads = modelBatch.then(() => {}, () => {});
+  const [mean, foundModels, tex] = await Promise.all([
+    loadManifest().catch(() => ({})), modelBatch, loadHomeAssetBatches(textures, 4, loadTex, isCurrent),
+  ]);
+  return {mean, ...foundModels, tex};
 }
 
 /* ---------------- furniture keys ---------------- */
@@ -828,6 +868,14 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
 
   /* pieces the homeowner brings (屋主自備) or adds: known kinds use their builder, anything else a plain block */
   for (const p of [...(LAYOUT.own ?? []), ...(LAYOUT.added ?? [])]) keyed(p.key, () => {
+    const template = A?.library && Object.hasOwn(A.library, p.model) ? A.library[p.model] : null;
+    if (template) {
+      const piece = cloneLibraryModel(template);
+      piece.position.set(p.x, 0, p.z);
+      if (p.tint) for (const material of piece.userData.tint) material.color.set(p.tint);
+      scene.add(piece);
+      return;
+    }
     if (p.t === 'lamp') return floorLamp(p);
     if (p.t === 'plant') return pottedPlant(p);
     if (p.t === 'sidetable') return sideTable(p);
@@ -893,11 +941,15 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
 
   const dispose = () => {
     // shared meshes (cached scanned models) keep their geometry; a material cloned for one piece (recolour) is still freed
+    const geometries = new Set(), materials = new Set();
     scene.traverse((o) => {
+      if (o.isSprite) materials.add(o.material);
       if (!o.isMesh) return;
-      if (!o.userData.shared) o.geometry.dispose();
-      if (!o.userData.shared || o.userData.ownMaterial) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose());
+      if (!o.userData.shared) geometries.add(o.geometry);
+      if (!o.userData.shared || o.userData.ownMaterial) for (const material of [o.material].flat()) materials.add(material);
     });
+    geometries.forEach((geometry) => geometry.dispose());
+    materials.forEach((material) => material.dispose());
     owned.forEach((t) => t.dispose());
   };
   const furnitureParts = new Map();
