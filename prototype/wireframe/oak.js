@@ -57,6 +57,7 @@ import { fitPlacements, reconcilePlacementSizes } from './fast-route/lib/placeme
 import { convertV1ToV2 } from './fast-route/lib/room-convert.js';
 import { placementTarget, restorePlacementSnapshot } from './fast-route/lib/placement-actions.js';
 import { createCatalogResolver } from './fast-route/lib/catalog-resolver.js';
+import { HISTORY_CLEARED, checkImportedRoom, convertDraftRooms, expireV1Backup, noteCatalogRevision } from './fast-route/lib/draft-v2.js';
 import { catalogCache, loadEditorCatalogue } from './fast-route/lib/catalog-client.js';
 
 const screen = document.querySelector('#screen');
@@ -448,7 +449,7 @@ const go = (page, id = projectId) => {
   else location.hash = target;
 };
 /* ---------- saving: the homeowner's own projects survive a reload (built-in examples always start fresh) ---------- */
-const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', 'aiLastTarget', 'aiText', 'aiTextScope', 'focusFinding', 'menu', 'toast', 'confirmReset', 'pendingStyle', 'pendingResultStyle', 'historyOpen', 'moreOpen', 'hintOpen', 'pieceActive', 'sizeNotice', 'roomOutside'];
+const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', 'aiLastTarget', 'aiText', 'aiTextScope', 'focusFinding', 'menu', 'toast', 'confirmReset', 'pendingStyle', 'pendingResultStyle', 'historyOpen', 'moreOpen', 'hintOpen', 'pieceActive', 'sizeNotice', 'roomOutside', 'historyNotice'];
 function encodeDraft(state) {
   roomEdits(null, state);   // fold legacy fields into the per-space edit state before saving
   for (const space of state.spaces ?? []) if (space?.name && !onDraft(space, state)) roomEdits(space, state);
@@ -470,7 +471,8 @@ const decodeDraft = text => JSON.parse(text, (key, value) =>
     : value);
 /** History snapshots copy the room's edits; keep the last steps and leave sketch images out of them (they stay on the piece). */
 const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep).map(entry => {
-  const strip = snap => snap && {...snap, edits:{...snap.edits, own:(snap.edits?.own ?? []).map(({sketch, ...piece}) => piece)}};
+  // A v2 snapshot keeps no sketches (they are on the room, by instance id) and must keep its exact v2 shape.
+  const strip = snap => snap && (snap.edits?.v === 2 ? snap : {...snap, edits:{...snap.edits, own:(snap.edits?.own ?? []).map(({sketch, ...piece}) => piece)}});
   return {...entry, before:strip(entry.before), after:strip(entry.after)};
 }) : [];
 /*
@@ -672,7 +674,9 @@ function saveProjects(media = [], mediaProject = projects.get(projectId)) {
     if (!project.isNew || project.planCommit) continue;   // a plan reading being committed comes first (#120 ①)
     const text = projectText(project);
     if (text === project.savedText) continue;
-    project.draft.editedAt = Date.now();
+    // A system change (AD-089: rooms converted to v2 on opening) is saved without counting as the owner's edit.
+    if (!project.systemChange) project.draft.editedAt = Date.now();
+    delete project.systemChange;
     // One design change: bound to this project and to the version this tab actually edited.
     const {content} = draftParts(project);
     const op = {opId:newId(), tab:TAB_ID, at:Date.now(), projectId:id, gen:project.gen ?? null, parent:project.lastOp, baseRev:project.rev ?? 0,
@@ -1259,6 +1263,8 @@ async function importDraftFile(file) {
   try { data = JSON.parse(await file.text()); } catch { data = null; }
   if (data?.format !== DRAFT_FILE || ![1, 2].includes(data.v) || typeof data.id !== 'string' || !data.draft || typeof data.draft !== 'object' || Array.isArray(data.draft)) return '這個檔案不是可匯入的草稿檔。';
   if (data.draft.homeModel && !usableHomePlan(data.draft.homeModel)) return '這個草稿的整戶圖面格式有誤，沒有匯入。';
+  const checked = checkDraftFileRooms(data.draft);
+  if (!checked) return '這個草稿檔裡的房間資料不正確，沒有匯入。';
   const [entry] = await draftStore.importSources([{id:data.id.slice(0, 80), name:String(data.name ?? '草稿').slice(0, 120),
     number:Number(data.number) || 0, draft:data.draft, kind:'file', explicit:true, media:data.media}]);
   if (entry.invalidMedia) return '草稿內的原始檔資料有誤，沒有匯入。請重新下載原草稿檔。';
@@ -1266,7 +1272,8 @@ async function importDraftFile(file) {
   await refreshFromStore(false);
   announce();
   const name = projects.get(entry.result.projectId)?.name ?? '草稿';
-  const message = entry.result.repeated ? '這份草稿已經匯入過了：「' + name + '」。' : '已匯入「' + name + '」。和現有設計不同的內容會另存一份，不會蓋掉原本的。';
+  const message = (entry.result.repeated ? '這份草稿已經匯入過了：「' + name + '」。' : '已匯入「' + name + '」。和現有設計不同的內容會另存一份，不會蓋掉原本的。')
+    + checked.notes.join('');
   const missing = entry.result.missingMedia ?? [];
   return missing.length ? {message, missing, id:entry.result.projectId, plan:Boolean(data.draft.wholePlan)} : message;
 }
@@ -1312,6 +1319,8 @@ function showStorageNotice() {
   if (lastPage === 'edit' && roomEdits().v === 2 && roomLayout(editRoom()).unresolved.length) notes.push(el('p', {class:'storage-notice', role:'status'}, '型錄需要更新'));
   // 6.1: the catalogue check changed a size in this room (one short sentence, until the next edit).
   if (lastPage === 'edit' && draft.sizeNotice) notes.push(el('div', {class:'storage-notice size-adjusted', role:'status'}, el('p', {}, draft.sizeNotice)));
+  // D10 (a): the rooms were converted to v2 on opening and the earlier undo steps are gone (told once, until the next edit).
+  if (lastPage === 'edit' && draft.historyNotice) notes.push(el('div', {class:'storage-notice size-adjusted history-cleared', role:'status'}, el('p', {}, draft.historyNotice)));
   if (!editorCatalogue && lastPage === 'edit') notes.push(el('p', {class:'storage-notice', role:'status'}, '家具資料可能不是最新'));
   const unsaved = draftStore.unsaved();
   const backupActions = (label, matches) => {
@@ -1505,6 +1514,10 @@ function roomEdits(space = activeSpace(), state = draft) {
     // D9 (a): 「你改過的」 compares with the room as converted or created. A v2 room without one starts its baseline now.
     target.editsBaseline ??= JSON.parse(JSON.stringify(target.edits));
     if (mineOnDraft) mirrorColourways(state);
+    // Own pieces' sketches are kept on the room by instance id (AD-089), out of the v2 state and its snapshots.
+    const view = placementReadView(target.edits);
+    if (target.ownSketches) for (const piece of view.own) if (target.ownSketches[piece.id]) piece.sketch = target.ownSketches[piece.id];
+    return view;
   }
   return placementReadView(target.edits);
 }
@@ -1767,13 +1780,14 @@ function selectItem(key, changed, space = activeSpace()) {
   draft.layoutVersion++;
 }
 /** True when any space has furniture or finish edits that a new style would affect. */
-function hasRoomEdits(state = draft) {
-  const filled = edits => edits?.v === 2 ? Boolean(edits.removedDefaults.length || edits.placements.some(p => p.origin === 'user')
-      || Object.keys(edits.surfaceFinishes ?? {}).length)
-    : edits && (Object.keys(edits.positions ?? {}).length || Object.keys(edits.rotations ?? {}).length
+/** A room's saved edits hold something of the homeowner's (v1 overrides, or v2 placements they changed). */
+const filledEdits = edits => Boolean(edits?.v === 2 ? edits.removedDefaults.length || edits.placements.some(p => p.origin === 'user')
+    || Object.keys(edits.surfaceFinishes ?? {}).length
+  : edits && (Object.keys(edits.positions ?? {}).length || Object.keys(edits.rotations ?? {}).length
     || edits.removed?.length || Object.keys(edits.variants ?? {}).length || Object.keys(edits.materials ?? {}).length
-    || edits.added?.length || edits.own?.length || edits.curatedItems?.length || Object.keys(edits.sizes ?? {}).length);
-  return Boolean(filled(state.edits) || state.spaces?.some(space => filled(space?.edits)));
+    || edits.added?.length || edits.own?.length || edits.curatedItems?.length || Object.keys(edits.sizes ?? {}).length));
+function hasRoomEdits(state = draft) {
+  return Boolean(filledEdits(state.edits) || state.spaces?.some(space => filledEdits(space?.edits)));
 }
 /** Picking another style asks first when the homeowner has already edited the room. */
 const chooseStyle = (style, before = () => {}, pending = 'pendingStyle') => refresh(() => {
@@ -3348,6 +3362,85 @@ function syncV2Room(space = activeSpace()) {
   if (notes.length) draft.sizeNotice = notes.join(' ');
   v2Synced.set(target, JSON.stringify(target.edits) + '|' + w + '|' + d);
 }
+/**
+ * AD-089 (F-061-4): once per tab, the first time a saved home is shown, its edited rooms still in RoomState v1 become
+ * v2 (draft-v2.js: v1Backup, undo stops here, catalogue revisions). A room nobody edited stays v1 and keeps following
+ * the layout rules (style, room size, AI proposal) until it is edited and the home is opened again.
+ * True when the draft changed: the caller saves it as a system change (「上次編輯」 does not move).
+ *
+ * Off by default (PO 2026-12-04, option A): until AD-102 moves the materials page and trial products to v2, a page
+ * opens v1 rooms exactly as before. Turn it on for this browser with
+ *   localStorage.setItem('interior-design.roomstate-v2.convert-on-open', 'on')
+ * The v1 backup's expiry and the catalogue revisions of rooms already in v2 apply either way.
+ */
+const CONVERT_ON_OPEN_KEY = 'interior-design.roomstate-v2.convert-on-open';
+const convertOnOpen = () => { try { return localStorage.getItem(CONVERT_ON_OPEN_KEY) === 'on'; } catch { return false; } };
+const openedAsV2 = new Set();
+function openAsV2(project, now = Date.now()) {
+  const catalog = placementCatalog();
+  if (!project?.isNew || project.isExample || project.fromSource || project.draft !== draft || openedAsV2.has(project.id)) return false;
+  // Without a catalogue (offline and nothing cached) the rooms stay v1 and are converted the next time.
+  if (!catalog) return false;
+  openedAsV2.add(project.id);
+  const state = project.draft;
+  let changed = expireV1Backup(state, now);
+  const living = state.spaces?.find(space => space?.name && onDraft(space, state));
+  const spaces = [...(!state.spaces || living ? [living ?? null] : []),
+    ...(state.spaces ?? []).filter(space => space?.name && !onDraft(space, state))];
+  const rooms = [];
+  if (convertOnOpen()) for (const space of spaces) {
+    const edits = roomEdits(space, state);
+    if (edits.v === 2 || !(filledEdits(edits) || edits.locked?.length || edits.hidden?.length)) continue;
+    const {edits:stateV1, ...room} = space ? focusedRoomGeometry(space) : referenceRoom();
+    rooms.push({target:editsTarget(space, state), spaceId:space ? spaceKey(space) : null, room, edits:stateV1,
+      ...(room.space === '客廳' ? {colourways:colourways(space, state)} : {})});
+  }
+  const result = convertDraftRooms(state, rooms, catalog, {now});
+  if (result.converted) {
+    changed = true;
+    for (const {spaceId} of rooms) { const space = state.spaces?.find(item => item?.id === spaceId); if (space && !onDraft(space, state)) delete space.colourways; }
+    mirrorColourways(state);
+    if (result.historyCleared) state.historyNotice = HISTORY_CLEARED;
+    if (result.losses.length) console.warn('RoomState v2 conversion', result.losses);
+  }
+  const hasV2 = [state, ...(state.spaces ?? [])].some(target => target?.edits?.v === 2);
+  if (noteCatalogRevision(state, catalog, hasV2)) changed = true;
+  if (changed) project.systemChange = true;
+  return changed;
+}
+/**
+ * AD-089: a draft file may hold RoomState v2 rooms. Each gets the import check (B-061-6a): sizes back into the
+ * catalogue's range, with one sentence per room. A room whose v2 state is not valid stops the import (null).
+ * v1 rooms are imported as they are and converted when the home is opened.
+ */
+function checkDraftFileRooms(file) {
+  const catalog = placementCatalog(), notes = [];
+  const spaces = Array.isArray(file.spaces) ? file.spaces : null;
+  // The room whose edits are on the draft, as draftRoomId() finds it.
+  const living = spaces?.find(space => space?.name && (file.livingRoomId === undefined ? space.kind === '客廳' : space.id === file.livingRoomId));
+  const rooms = [[file, spaces ? living : null], ...(spaces ?? []).filter(space => space && space !== living).map(space => [space, space])];
+  for (const [target, space] of rooms) {
+    if (target.edits?.v !== 2) continue;
+    if (!catalog) return null;
+    // A room the file does not size (an older single-room draft) is checked against its own frozen sizes only.
+    let size = {w:Infinity, d:Infinity};
+    try { if (space) size = spaceSize(space); } catch { /* the room's size is checked again when it is opened */ }
+    const kind = space?.kind ?? '客廳';
+    let result;
+    try { result = checkImportedRoom(target.edits, {...size, space:kind, key:space?.id ?? 'room', catalog}, catalog); }
+    catch { return null; }
+    target.edits = result.state;
+    if (target.editsBaseline?.v === 2) {
+      try { target.editsBaseline = checkImportedRoom(target.editsBaseline, {...size, space:kind, catalog}, catalog).state; }
+      catch { delete target.editsBaseline; }
+    }
+    const keys = placementKeys(result.state, catalog);
+    const name = id => { const p = placementTarget(result.state, id, catalog); return p?.custom ? '你自己的家具' : nameOf(keys[id] ?? id, kind); };
+    const note = sizeAdjustedNotice(result.sizeAdjusted, result.state, name, catalog);
+    if (note) notes.push((space?.name ? space.name + '：' : '') + note);
+  }
+  return {notes};
+}
 /** The state and room size each v2 room was last synced at (not saved: a reload checks once more). */
 const v2Synced = new WeakMap();
 /** A v2 piece's own differences from its baseline (D9 a) of the given kinds; drawing key or instance id. */
@@ -3420,6 +3513,7 @@ function commit(space, label, source, change) {
   draft.future = [];
   draft.confirmReset = false;
   draft.sizeNotice = null;   // the size-check sentence is told once, until the next edit
+  draft.historyNotice = null;   // so is the conversion's 「之前的復原步驟已清除」 (D10 a)
   return changeNote({before:costBefore, after:sumCosts(currentCosts(space)), rulesBefore, rulesAfter:ruleTitles()});
 }
 /** The single write path for the panel, the plan, the keyboard, the 3D view and the AI. */
@@ -3471,6 +3565,11 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
     }
     let next = applyEdit(edits, final, room);
     if (next.v !== 2 && (cmd.op === 'swap' || cmd.op === 'material') && next.removed.includes(cmd.target)) next = applyEdit(next, {op:'restore', target:cmd.target});
+    if (next.v === 2 && cmd.op === 'own' && cmd.sketch) {
+      // v2 keeps the sketch beside the state, under the new piece's instance id (never reused).
+      const id = Object.keys(newPlacementPoses(edits, next))[0];
+      if (id) target.ownSketches = {...target.ownSketches, [id]:cmd.sketch};
+    }
     (onDraft(space) ? draft : space).edits = next;
   });
   // The same command goes to room-edit (AD-004 stage 2), in the background, right after it is applied here.
@@ -5671,7 +5770,8 @@ function editedRowsV2(space, room, edits, range) {
       }
       case 'own': {
         const size = p.custom.sizeMm;
-        list.push({name:'你自己的家具', detail:size.w / 10 + ' × ' + size.d / 10 + ' × ' + size.h / 10 + ' 公分・屋主自備',
+        list.push({name:'你自己的家具', detail:size.w / 10 + ' × ' + size.d / 10 + ' × ' + size.h / 10 + ' 公分・屋主自備'
+            + (target.ownSketches?.[change.instanceId] ? '・附手繪' : ''),
           cost:'不計入報價', undo});
         break;
       }
@@ -13781,6 +13881,7 @@ function render(focus = true) {
   if (projects.has(id)) projectId = id;
   const project = projects.get(projectId);
   draft = project.draft;
+  if (openAsV2(project)) saveProjects();
   const requiresBrief = ['impression','sketching','layout-preview'].includes(route);
   const requested = Object.hasOwn(pages, route) && (!requiresBrief || draft.spaces) ? route : 'entry';
   const page = premium.includes(requested) && !draft.unlocked ? 'unlock' : requested;
