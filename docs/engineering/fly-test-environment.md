@@ -1,0 +1,120 @@
+# Fly.io test environment (AD-104)
+
+The test environment runs the production server (`scripts/start-server.mjs`, see
+[production-server.md](production-server.md)) on Fly.io. It serves the furniture
+catalogue, model files and the read-only API. It is a test environment, not production.
+
+| Item | Value |
+| --- | --- |
+| App | `interior-design-test` |
+| Region | `sin` (Singapore) |
+| Machine | 1 × `shared-cpu-1x`, 256 MB, stops when idle (`auto_stop_machines = "stop"`) |
+| Volume | `interior_data`, 1 GB, mounted at `/data` |
+| Config | [`fly.toml`](../../fly.toml) at the repo root |
+| Secrets | none |
+| Budget | US$5 a month |
+
+## Current phase: private only
+
+The app has **no public address**. It has only a private Flycast IPv6 address, so only
+machines signed in to the Fly organisation can reach it, through `fly proxy`. The Vercel
+frontend cannot reach it yet.
+
+The public address opens only after per-person API keys exist: hashed keys on the
+server, a key-entry step in the frontend, an `Authorization` header on every API and
+model request, and `/health` exempt. Then:
+
+1. Set `force_https = true` in `fly.toml`. Flycast has no TLS, so it is `false` while the
+   app is private.
+2. Allocate shared addresses only: `fly ips allocate-v4 --shared` and `fly ips allocate-v6`.
+   Do not allocate a dedicated IPv4 (US$2 a month).
+3. Deploy, then check CORS and the key check from the Vercel branch URL.
+
+Opening the public address needs the project owner's approval.
+
+## Connect
+
+```sh
+fly proxy 15211:80 interior-design-test.flycast -a interior-design-test
+curl http://127.0.0.1:15211/health          # {"ok":true}
+curl -I http://127.0.0.1:15211/api/catalog-document
+```
+
+The proxy wakes a stopped machine. The first request after idle takes about 4–5 s.
+
+## Data on the volume
+
+| Path | Content |
+| --- | --- |
+| `/data/catalog.sqlite` | Catalogue database (`CATALOG_DB_PATH`) |
+| `/data/models/` | Model files (`CATALOG_MODELS_DIR`) |
+| `/data/request-quota.sqlite` | Request quotas (`QUOTA_DB_PATH`), created by the server |
+
+Everything on `/data` must be owned by uid 1000 (`node`), mode 700 for directories.
+Never run more than one machine: SQLite on a single volume does not replicate.
+
+### Upload or replace the catalogue
+
+The server runs as `node`, and `fly ssh sftp` writes as root. Steps:
+
+1. Build the catalogue locally: `node scripts/catalog-generate.mjs`.
+2. Pack `catalog.sqlite` and `models/` into a tarball and record its SHA-256.
+3. `fly ssh sftp shell -a interior-design-test`, then `put` the tarball to `/data/upload.tgz`.
+4. `fly ssh console -a interior-design-test`, then check the hash, unpack into `/data`,
+   `chown -R 1000:1000 /data`, remove the tarball.
+5. `fly machine restart <id> -a interior-design-test`, then check
+   `X-Catalog-Revision` on `/api/catalog-document`.
+
+## Deploy
+
+```sh
+fly deploy -a interior-design-test     # builds the Dockerfile, rolling restart
+fly status -a interior-design-test     # 1 machine, health check passing
+```
+
+Deploy only commits from `feat/3d-asset-manager` that passed the integration checks.
+
+## Backup and restore
+
+A daily job copies both SQLite files with `VACUUM INTO` on the machine, downloads
+them, runs `PRAGMA integrity_check`, writes SHA-256 sums and keeps the latest 14 copies.
+The model files are not backed up: they are rebuilt from the catalogue source.
+
+Restore:
+
+1. Check `SHA256SUMS` and `integrity_check` of the copy.
+2. Try it locally: `CATALOG_DB_PATH=<copy>/catalog.sqlite node scripts/start-server.mjs`
+   and check `X-Catalog-Revision`.
+3. Upload it as in "Upload or replace the catalogue".
+
+## Cost
+
+Fly prices for `sin`, checked 2026-12-04 at <https://fly.io/docs/about/pricing/>:
+
+| Item | Monthly cost if always on |
+| --- | --- |
+| Machine, shared-cpu-1x 256 MB | US$2.78 |
+| Volume, 1 GB | US$0.15 |
+| Shared IPv4 and IPv6 | free |
+| Egress (Asia Pacific) | US$0.04 per GB |
+| **Total, before egress** | **US$2.93** |
+
+The machine stops when idle, so the real cost is lower. A daily check estimates the
+worst-case monthly cost from the app's machines, volumes and addresses. It alerts at
+US$3.50 and stops the machines at US$4.50.
+
+## Measured (2026-12-04, deploy of a8aad12)
+
+| Check | Result |
+| --- | --- |
+| `/health` | 200 `{"ok":true}` |
+| `/api/ai-status` | `{"live":false,"projects":false}` |
+| `/api/catalog-document` | 200, revision r4, 242 KB |
+| Model texture | 200 |
+| `POST /api/catalog-admin` | 503 (no admin keys) |
+| CORS, allowed origin | echoed |
+| CORS, other origin | no `Access-Control-Allow-Origin` |
+| Server memory (RSS) | 74 MB of 210 MB |
+| Cold start (stopped → first `/health`) | 4.4 s |
+| Warm `/health` through the proxy | 0.3 s |
+| Backup → local restore | integrity ok, revision r4 |
