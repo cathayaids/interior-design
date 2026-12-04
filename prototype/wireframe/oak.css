@@ -4141,6 +4141,9 @@ dialog.photo-render .button {width:100%}
 .flow-upload-plan:has(input:disabled) {opacity:.55;cursor:wait}
 .flow-gather .flow-sources#flow-other-ways {grid-template-columns:repeat(3,minmax(0,1fr))}
 @media (max-width:767px) {
+  /* Keep the two actions in reach when saved sizes expand the form. */
+  .flow-gather>.focus-flow-panel {padding-bottom:calc(126px + env(safe-area-inset-bottom))}
+  .flow-gather .focus-flow-footer {position:fixed;inset-inline:0;bottom:0;z-index:4;background:var(--card)}
   .flow-gather .flow-sources#flow-other-ways {grid-template-columns:minmax(0,1fr)}
   #screen .flow-gather #flow-other-ways .flow-source-card {min-height:0;grid-template-columns:96px minmax(0,1fr);align-items:center}
   .flow-gather #flow-other-ways .flow-source-thumbnail {aspect-ratio:1}

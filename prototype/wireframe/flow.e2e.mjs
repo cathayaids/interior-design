@@ -5921,8 +5921,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
     // #113 ② C1: two tabs of the same home hold the main button; the first releases and sends. The sizes the second tab
     // receives meanwhile wait for its release (the button stays under the finger), which joins that request: one
-    // confirmed request, both tabs at 成果.
-    await browse(async ({open, hold, sent}) => {
+    // confirmed request, both tabs at 成果. On mobile, a touch that starts just after the sync lands on the same
+    // action as well. Expanding the form must not move the controls between the two taps.
+    for (const holdSecond of mobile ? [true, false] : [true]) await browse(async ({open, hold, sent}) => {
       const a = await open(), b = await open();
       await begin(a);
       await firstDraft(a).click();
@@ -5934,17 +5935,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const useEstimates = tab => tab.getByRole('button', {name:/^用(推薦|這些)尺寸繼續$/});
       await useEstimates(b).waitFor();
       hold.generate = gate();
-      for (const tab of [a, b]) {
-        await useEstimates(tab).scrollIntoViewIfNeeded();
-        const box = await useEstimates(tab).boundingBox();
-        await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        await tab.mouse.down();
+      const pressPoint = async tab => {
+        const control = useEstimates(tab);
+        await control.scrollIntoViewIfNeeded();
+        const box = await control.boundingBox();
+        return [box.x + box.width / 2, box.y + box.height / 2];
+      };
+      const secondPoint = await pressPoint(b);
+      await a.mouse.move(...await pressPoint(a));
+      await a.mouse.down();
+      if (holdSecond) {
+        await b.mouse.move(...secondPoint);
+        await b.mouse.down();
       }
       await a.mouse.up();
       await reached(a, 'composing');
       for (let i = 0; i < 60 && !sent.some(item => item.phase === 'confirmed'); i++) await b.waitForTimeout(50);
-      await b.waitForTimeout(400);   // the other tab's save reaches this one while it is still held
-      await b.mouse.up();
+      if (holdSecond) {
+        await b.waitForTimeout(400);   // the other tab's save reaches this one while it is still held
+        await b.mouse.up();
+      } else {
+        await b.getByRole('button', {name:'用這些尺寸繼續', exact:true}).waitFor();
+        await b.touchscreen.tap(...secondPoint);
+      }
       await reached(b, 'composing');
       hold.generate.open();
       await Promise.all([a, b].map(tab => reached(tab, 'result')));
