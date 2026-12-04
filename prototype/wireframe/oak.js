@@ -268,6 +268,9 @@ const projects = new Map([
 let projectId = 'oak';
 let draft = projects.get(projectId).draft;
 let projectCount = 0;
+// A press in progress on C1 (see endPress, #113): redraws of that page wait until it ends.
+const PRESS_PAGES = ['gather'];
+let pressHold = null;
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices'];
@@ -6118,32 +6121,42 @@ function pickLooks(state, styles) {
   state.designStylesFrom = 'picked';
 }
 
+const lookOrders = new Map();   // projectId → {idea, order}: the order the looks were first shown in (this tab)
 /** The six looks, one option group shared by B2 and B3 (精簡流程 #112): the first tap picks a look in place of the
  *  recommended one, a second look tapped is mixed in evenly (at most two, no share to set), a third replaces the second. */
-function lookPicker(state, onChange) {
-  const chosen = shownLooks(state).map(item => item.index);
-  const picked = looksPicked(state);
+/** A look tapped on B2／B3. The cards are kept through redraws (data-keep-node) with the handler of their first
+ *  drawing, so the home is read as it is at the tap. */
+function toggleLook(index) {
+  if (!/^#(heard|styles)(\?|$)/.test(location.hash)) return;
+  const state = draft, chosen = shownLooks(state).map(item => item.index);
   const update = indexes => {
     // Picked here: the first look sets the walls and floors, the second the furniture and fabrics (#112). Saved only
     // by a tap, never by showing the page; it changes how rooms look, not what is sent (the request is the same).
     state.designStylesMode = 'lead';
-    pickLooks(state, indexes.map(index => ({index, weight:100 / indexes.length})));
+    pickLooks(state, indexes.map(item => ({index:item, weight:100 / indexes.length})));
     saveProjects();
-    onChange();
+    render(false);
   };
-  const toggle = index => {
-    if (!picked) update([index]);
-    else if (chosen.includes(index)) { if (chosen.length > 1) update(chosen.filter(item => item !== index)); }
-    else update(chosen.length < 2 ? [...chosen, index] : [chosen[0], index]);
-  };
-  const order = recommendedLooks(state);
+  if (!looksPicked(state)) update([index]);
+  else if (chosen.includes(index)) { if (chosen.length > 1) update(chosen.filter(item => item !== index)); }
+  else update(chosen.length < 2 ? [...chosen, index] : [chosen[0], index]);
+}
+function lookPicker(state) {
+  const chosen = shownLooks(state).map(item => item.index);
+  const picked = looksPicked(state);
+  // The looks keep the places they were first shown in for this sentence (#113): the reading coming back can change
+  // the recommendation, which moves the 推薦 mark (and, before a pick, the look that is on), never the cards.
+  const recommended = recommendedLooks(state);
+  let shownOrder = lookOrders.get(projectId);
+  if (!shownOrder || shownOrder.idea !== state.idea) lookOrders.set(projectId, shownOrder = {idea:state.idea, order:recommended});
   const names = chosen.map(index => DESIGN_STYLES[index][0]);
   return [
-    el('div', {class:'flow-look-row', role:'group', 'aria-label':'風格'}, order.map((index, rank) => {
+    el('div', {class:'flow-look-row', role:'group', 'aria-label':'風格'}, shownOrder.order.map(index => {
       const [name, picture] = DESIGN_STYLES[index];
+      // Kept in place through redraws (the reading coming back, another tab): a press that started on a card ends on it.
       return el('button', {type:'button', class:'flow-look', 'data-look':String(index), 'data-focus-key':'look:' + index,
-        'aria-pressed':String(chosen.includes(index)), onclick:() => toggle(index)},
-        el('img', {src:picture(), alt:''}), el('span', {}, name, rank === 0 && el('small', {class:'flow-recommended'}, '推薦')));
+        'data-keep-node':'look:' + index, 'aria-pressed':String(chosen.includes(index)), onclick:() => toggleLook(index)},
+        el('img', {src:picture(), alt:''}), el('span', {}, name, index === recommended[0] && el('small', {class:'flow-recommended'}, '推薦')));
     })),
     state.designStylesMode !== 'lead' && chosen.length > 1
       // An older home mixed with the sliders: its shares, as saved; a tap makes it a pick of at most two.
@@ -6537,7 +6550,6 @@ function heardPage() {
       });
     }
   }
-  const redraw = () => render(false);
   const rooms = brief ? plannedRooms(state) : [];
   // 先看初稿 was pressed by this page (or the page it reloads) while the sentence was read: the same press goes on now (once),
   // unless the reading found no room to draw (then it is dropped and the page asks for one).
@@ -6579,7 +6591,7 @@ function heardPage() {
       ['你說的', state.idea || '—'],
       ['要設計', brief ? (brief.scope === 'home' ? '整戶・' : '') + rooms.map(room => room.name).join('、') : ['failed', 'unknown'].includes(reading) || trouble ? '還沒讀懂這句話' : '正在讀你說的…'],
     ].flatMap(([term, value]) => [el('dt', {}, term), el('dd', {}, value)])),
-    ...lookPicker(state, redraw),
+    ...lookPicker(state),
   ], hasIdea && !(brief && !rooms.length) && el('div', {class:'space-actions flow-heard-actions'},
     el('button', {type:'button', class:'button primary', 'data-focus-key':'first-draft', 'data-keep-node':'first-draft',
       ...(waiting ? {'aria-disabled':'true', 'aria-describedby':'flow-intent-note'} : {}), onclick:pressFirstDraft}, '先看初稿'),
@@ -6608,7 +6620,7 @@ function stylesPage() {
     [
       el('h1', {tabindex:'-1'}, '換風格'),
       el('p', {class:'space-hint'}, '點一個喜歡的風格，想混搭再點一個（最多兩個）。'),
-      ...lookPicker(state, redraw),
+      ...lookPicker(state),
       ...tasteField(state, redraw),
       el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state, undefined, false, true, shownLooks(state))),
     ],
@@ -7140,6 +7152,7 @@ function gatherPage() {
     for (const [space, field] of pendingSizes()) { space[field] = String(usual(space, field)); (space.estimated ??= new Set()).add(field); }
     proceed();
   }, null, 'button primary');
+  primary.dataset.focusKey = 'gather-primary';   // a press held through a redraw goes on to this button drawn anew (#113)
   const updatePendingMessage = () => {
     const pending = pendingSizes();
     pendingMessage.hidden = !pending.length;
@@ -11297,7 +11310,7 @@ function keepInPlace(old, fresh) {
   for (const {name} of [...old.attributes]) if (!fresh.hasAttribute(name)) old.removeAttribute(name);
   for (const {name, value} of [...fresh.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
   if (fresh.hasAttribute('data-keep-node')) {
-    if (old.textContent !== fresh.textContent || old.children.length || fresh.children.length) old.replaceChildren(...fresh.childNodes);
+    if (old.innerHTML !== fresh.innerHTML) old.replaceChildren(...fresh.childNodes);
     return;
   }
   const keys = node => new Set([...(node.matches?.('[data-keep-node]') ? [node] : []), ...(node.querySelectorAll?.('[data-keep-node]') ?? [])]
@@ -11336,7 +11349,42 @@ function restorePlace(place) {
   if (place.caret && typeof target.setSelectionRange === 'function') try { target.setSelectionRange(...place.caret); } catch { /* not a text field */ }
 }
 
+/* A press (finger or mouse button down) on C1 holds redraws of that page until it ends (#113). Another tab's save
+   arriving mid-press (its sizes open the size form above the main button) would otherwise move the button out from
+   under the finger, and the release would land on the room list. The held redraw runs when the press ends; the click
+   that ends it goes to the same control (data-focus-key) on the page drawn from the current draft. A press that turns
+   into a scroll (pointercancel), or a release with no click, ends the hold at once. (B2／B3 keep their controls in
+   place instead: data-keep-node, see keepInPlace.) */
+function endPress(event) {
+  const hold = pressHold;
+  if (!hold) return;
+  clearTimeout(hold.timer);
+  pressHold = null;
+  if (!hold.held || lastHash !== location.hash) return;
+  const pressed = event?.target?.closest?.('[data-focus-key]');
+  render(false);
+  if (!pressed) return;
+  const fresh = screen.querySelector('[data-focus-key="' + CSS.escape(pressed.dataset.focusKey) + '"]');
+  if (fresh === pressed) return;   // kept in place (B2's 先看初稿): its own handler reads the current draft
+  event.stopImmediatePropagation();
+  event.preventDefault();
+  if (fresh && !fresh.disabled) fresh.click();
+}
+document.addEventListener('pointerdown', event => {
+  endPress();   // a press whose release never reached the page (let go outside the window) gives back its redraw first
+  if (event.isPrimary && PRESS_PAGES.includes(lastPage) && screen.contains(event.target)) pressHold = {held:false};
+}, true);
+window.addEventListener('blur', () => endPress());
+document.addEventListener('pointerup', event => {
+  if (!pressHold || !event.isPrimary) return;
+  clearTimeout(pressHold.timer);
+  pressHold.timer = setTimeout(() => endPress(), 600);   // released where no click follows
+}, true);
+document.addEventListener('pointercancel', () => endPress(), true);
+document.addEventListener('click', event => endPress(event), true);
+
 function render(focus = true) {
+  if (!focus && pressHold && lastHash === location.hash && PRESS_PAGES.includes(lastPage)) { pressHold.held = true; return; }
   // Only B2／B3 keep their place: other pages redraw from the top as before.
   const place = !focus && lastHash === location.hash && ['heard', 'styles'].includes(lastPage) ? redrawPlace() : null;
   refreshResultSaveControl = undefined;

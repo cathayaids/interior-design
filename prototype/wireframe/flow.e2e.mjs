@@ -5723,7 +5723,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // One fresh browser per case: two tabs of the same home, every request answered here (context.route also reaches popups).
     const browse = async run => {
       const device = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
-      const sent = [], tabs = [], hold = {}, fail = {};
+      const sent = [], tabs = [], hold = {}, fail = {}, tweak = {};
       await device.route('**/api/generate-space', async route => {
         const body = route.request().postDataJSON();
         const tab = route.request().frame().page();
@@ -5731,12 +5731,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         sent.push({tab:tabs.indexOf(tab), step:body.step, phase:body.phase, look:(body.styles ?? []).map(item => item.index).join('+') || null});
         await hold[body.step]?.shut;
         if (fail[body.step] > 0) { fail[body.step]--; return route.fulfill({status:503, json:{error:'unavailable'}}).catch(() => {}); }
-        return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)}).catch(() => {});
+        const understood = body.step === 'understand' ? fakeUnderstand(body.idea) : null;
+        if (understood && tweak.needs) understood.brief.needs = tweak.needs;
+        return route.fulfill({json:understood ?? fakeGenerate(body)}).catch(() => {});
       });
       await device.route('**/fast-route/lib/home3d.js', route => route.fulfill({contentType:'text/javascript',
         body:'export function mountHome3D() { return {setSelectedRoom() {}, dispose() {}}; }'}));
       const open = async () => { const tab = await device.newPage(); tabs.push(tab); return tab; };
-      try { await run({open, sent, hold, fail, steps:step => sent.filter(item => item.step === step).map(item => item.tab)}); }
+      try { await run({open, sent, hold, fail, tweak, steps:step => sent.filter(item => item.step === step).map(item => item.tab)}); }
       finally { for (const item of Object.values(hold)) item.open(); await device.close(); }
     };
     const firstDraft = tab => tab.getByRole('button', {name:'先看初稿', exact:true});
@@ -5886,6 +5888,68 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await b.reload();
       await reached(b, 'result');
       assert.deepEqual(sent.filter(item => item.step === 'generate').map(item => item.phase), ['draft', 'confirmed']);
+    });
+
+    // #113 ① B2: a look held down while the reading comes back (its needs change the recommendation) is the look picked
+    // and sent. The cards keep their places and nodes; only the 推薦 mark moves.
+    await browse(async ({open, hold, sent, tweak}) => {
+      hold.understand = gate();
+      tweak.needs = ['很多收納', '在家工作'];
+      const a = await open();
+      await a.goto(base + '?flow=generative#entry');
+      await a.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('我想設計一個三房兩廳，整家都要能放下珍藏的書');
+      await a.getByRole('button', {name:'送出', exact:true}).click();
+      await reached(a, 'heard');
+      const warm = a.locator('.flow-look[data-look="3"]');
+      const recommendedLook = () => a.locator('.flow-look:has(.flow-recommended)').getAttribute('data-look');
+      await warm.scrollIntoViewIfNeeded();
+      const pressedAt = await warm.boundingBox();
+      const recommendedBefore = await recommendedLook();
+      await a.mouse.move(pressedAt.x + pressedAt.width / 2, pressedAt.y + pressedAt.height / 2);
+      await a.mouse.down();
+      hold.understand.open();
+      await a.locator('[aria-label="要設計的空間"]').waitFor();
+      assert.notEqual(await recommendedLook(), recommendedBefore, '讀懂後推薦標記照常更新');
+      const heldAt = await warm.boundingBox();
+      assert.ok(Math.abs(heldAt.y - pressedAt.y) < 1 && Math.abs(heldAt.x - pressedAt.x) < 1, '按住的風格卡不移位：' + JSON.stringify([pressedAt, heldAt]));
+      await a.mouse.up();
+      assert.deepEqual(await a.locator('.flow-look[aria-pressed="true"]').evaluateAll(list => list.map(node => node.dataset.look)), ['3'], '放開選到按住的暖光木質');
+      await firstDraft(a).click();
+      await reached(a, 'first-draft');
+      assert.deepEqual(sent.filter(item => item.step === 'generate').map(item => item.look), ['3'], '送出按住的風格');
+    });
+
+    // #113 ② C1: two tabs of the same home hold the main button; the first releases and sends. The sizes the second tab
+    // receives meanwhile wait for its release (the button stays under the finger), which joins that request: one
+    // confirmed request, both tabs at 成果.
+    await browse(async ({open, hold, sent}) => {
+      const a = await open(), b = await open();
+      await begin(a);
+      await firstDraft(a).click();
+      await reached(a, 'first-draft');
+      await a.getByRole('button', {name:'用我家的尺寸畫', exact:true}).click();
+      await reached(a, 'gather');
+      await a.evaluate(() => window.draftStore.idle());
+      await b.goto(a.url());
+      const useEstimates = tab => tab.getByRole('button', {name:/^用(推薦|這些)尺寸繼續$/});
+      await useEstimates(b).waitFor();
+      hold.generate = gate();
+      for (const tab of [a, b]) {
+        await useEstimates(tab).scrollIntoViewIfNeeded();
+        const box = await useEstimates(tab).boundingBox();
+        await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await tab.mouse.down();
+      }
+      await a.mouse.up();
+      await reached(a, 'composing');
+      for (let i = 0; i < 60 && !sent.some(item => item.phase === 'confirmed'); i++) await b.waitForTimeout(50);
+      await b.waitForTimeout(400);   // the other tab's save reaches this one while it is still held
+      await b.mouse.up();
+      await reached(b, 'composing');
+      hold.generate.open();
+      await Promise.all([a, b].map(tab => reached(tab, 'result')));
+      assert.deepEqual(sent.filter(item => item.step === 'generate').map(item => item.phase), ['draft', 'confirmed'], '一案一筆確認');
+      assert.deepEqual(await homeIds(b), [projectOf(a)]);
     });
   });
 

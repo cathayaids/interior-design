@@ -4080,6 +4080,8 @@ dialog.photo-render .button {width:100%}
 .flow-look img {width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
 .flow-look[aria-pressed="true"] {border-color:var(--ink)}
 .flow-look span {font-weight:600;padding:0 4px 4px}
+/* The card itself takes the press: its picture and name can be redrawn under the finger (#113). */
+.flow-look > * {pointer-events:none}
 .flow-steps {display:grid;gap:10px;margin:0;padding:0;list-style:none}
 .flow-steps li {display:flex;align-items:center;gap:10px}
 .flow-steps li>span {width:18px;height:18px;border-radius:24px;border:2px solid var(--line)}
