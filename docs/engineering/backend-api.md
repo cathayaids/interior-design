@@ -1,12 +1,16 @@
 # Backend API contract (v1)
 
+## Current deployment decision (AD-096)
+
+The backend target is now one Fly.io Machine in Singapore with a persistent catalogue/model volume; future PostgreSQL uses Neon Singapore. AD-056 is cancelled. See [Standalone API server](production-server.md) for the executable entry, configuration, persistent quotas, shutdown and local container rehearsal. The older colleague-server procedures below are historical, not the current deployment instructions.
+
 Status: agreed contract for the AI room-editing backend, 2026-11-25. The design rationale lives in the team's backend design note. The schema is in [`db/migrations/`](../../db/migrations), and the SQL behind the endpoints is in [`server/rooms-sql.js`](../../server/rooms-sql.js).
 
 ## Decisions this contract encodes
 
 | Topic | Decision |
 | --- | --- |
-| Hosting | One team server runs the API and PostgreSQL side by side. The database accepts connections from that machine only. See [Deployment](#deployment-team-server-ad-056). Neon and Vercel Functions are no longer the production plan. |
+| Hosting | One Fly.io Machine in Singapore with a persistent catalogue/model volume; future PostgreSQL uses Neon Singapore. See [Standalone API server](production-server.md). Existing Vercel handlers remain supported for the colleague deployment. |
 | Ownership | Projects have no accounts. The browser generates an **owner key**: 32 random bytes in base64url, 43 characters. It is kept in `localStorage` and sent as `Authorization: Bearer <ownerKey>`. The server stores only `sha256(ownerKey)`. |
 | Read-only sharing | A separate share token (`?t=`), which can only read. |
 | Undo | Undo is **project-wide**: it reverts the newest edit in any room. It writes a new version and never rewrites history. |
