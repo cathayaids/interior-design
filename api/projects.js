@@ -1,3 +1,4 @@
+import { isGateCredential } from '../server/api-access.js';
 import { createProject, newProjectId, readProject, undoTarget } from '../server/rooms-sql.js';
 import { parseProject } from '../server/project-input.js';
 import { bearer, cors, fail, failFor, PROJECT_ID, readBody, sameOrigin, send, startJson } from '../server/api-http.js';
@@ -11,6 +12,7 @@ function postResponse(project, rooms, dropped = [], adjusted = []) {
 
 async function post(req, res) {
   const { dropped, adjusted, ...input } = parseProject(await readBody(req));
+  if (isGateCredential(req, input.ownerKey)) return fail(res, 401);
   const id = newProjectId();
   const { name, catalogVersion } = input;
   const receipt = postResponse({ id, name, catalogVersion, metaVersion: 1, homeVersion: 1 },

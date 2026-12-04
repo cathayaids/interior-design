@@ -6,7 +6,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export function createAppServer({ root = resolve('dist'), apiDir = resolve('api'), health = null,
-  prepareRequest = null, maxBodyBytes = Infinity } = {}) {
+  prepareRequest = null, apiAccess = null, maxBodyBytes = Infinity } = {}) {
 
   // AD-073: the same /api rewrites as vercel.json (several public routes served by one function), so both serve the
   // same paths. A trailing slash on an /api path is accepted, as on Vercel (trailingSlash: true).
@@ -69,6 +69,8 @@ export function createAppServer({ root = resolve('dist'), apiDir = resolve('api'
       const url = requestUrl(req.url ?? '');
       let path = null;
       try { path = url && decodeURIComponent(url.pathname); } catch { /* malformed %-escape */ }
+      const apiPath = (path ?? url?.pathname ?? '').replace(/^\/+/, '/');
+      if (apiAccess && (apiPath === '/api' || apiPath.startsWith('/api/')) && apiAccess(req, res, apiPath)) return;
       if (path === null) { res.statusCode = 400; return res.end(); }
       if (health && path === '/health') return health(req, res);
       if (prepareRequest) prepareRequest(req);
