@@ -4080,6 +4080,8 @@ dialog.photo-render .button {width:100%}
 .flow-look img {width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
 .flow-look[aria-pressed="true"] {border-color:var(--ink)}
 .flow-look span {font-weight:600;padding:0 4px 4px}
+/* The card itself takes the press: its picture and name can be redrawn under the finger (#113). */
+.flow-look > * {pointer-events:none}
 .flow-steps {display:grid;gap:10px;margin:0;padding:0;list-style:none}
 .flow-steps li {display:flex;align-items:center;gap:10px}
 .flow-steps li>span {width:18px;height:18px;border-radius:24px;border:2px solid var(--line)}
@@ -4139,6 +4141,9 @@ dialog.photo-render .button {width:100%}
 .flow-upload-plan:has(input:disabled) {opacity:.55;cursor:wait}
 .flow-gather .flow-sources#flow-other-ways {grid-template-columns:repeat(3,minmax(0,1fr))}
 @media (max-width:767px) {
+  /* Keep the two actions in reach when saved sizes expand the form. */
+  .flow-gather>.focus-flow-panel {padding-bottom:calc(126px + env(safe-area-inset-bottom))}
+  .flow-gather .focus-flow-footer {position:fixed;inset-inline:0;bottom:0;z-index:4;background:var(--card)}
   .flow-gather .flow-sources#flow-other-ways {grid-template-columns:minmax(0,1fr)}
   #screen .flow-gather #flow-other-ways .flow-source-card {min-height:0;grid-template-columns:96px minmax(0,1fr);align-items:center}
   .flow-gather #flow-other-ways .flow-source-thumbnail {aspect-ratio:1}

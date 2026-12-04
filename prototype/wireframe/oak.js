@@ -2,7 +2,7 @@ import { designContext, designProposal, proposedLook, proposalLabels } from './f
 import * as designProposalLib from './fast-route/lib/design-proposal.js';
 import { finishFilter, roomScene, stages } from './room-scenes.js';
 import { roomDims, roomNavigationPlan, roomReferencePlan, roomReferenceSection, wireframeDrawingSet } from './fast-route/lib/drawings.js';
-import { fitToShape, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
+import { fitToShape, homeFromLegacy, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
 import { legacyStatedSizes, statedSizes } from './fast-route/lib/stated-sizes.js';
 import { pingFromDims } from './fast-route/lib/context.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
@@ -27,6 +27,7 @@ import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/li
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { GENERATIVE_CONVERTER, generateSpace, GenerateError, pruneBrief } from './fast-route/lib/generate-client.js';
+import { normalizeDesignStyles } from './fast-route/lib/generative-design.js';
 import { generativeDimensionLimits } from './fast-route/lib/generative-home.js';
 import { briefDiagram } from './fast-route/lib/brief-diagram.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
@@ -268,6 +269,9 @@ const projects = new Map([
 let projectId = 'oak';
 let draft = projects.get(projectId).draft;
 let projectCount = 0;
+// A press in progress on C1 (see endPress, #113): redraws of that page wait until it ends.
+const PRESS_PAGES = ['gather'];
+let pressHold = null;
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices'];
@@ -368,8 +372,9 @@ const room3DLink = (label, className) => el('a', {
   href:draft.seen3D ? href('result') + '&view=orbit' : href('generating'), class:className,
 }, label);
 // The plan of a room is a view of its 3D (平面); only a plan with several rooms keeps its own check page (B5′).
-const wholePlanCheck = () => Boolean(draft.homeModel) || isWholeHomeBrief(draft.idea) ||
-  Boolean(draft.wholePlan) && (draft.spaces ?? []).filter(space => space.planRoomName !== undefined).length > 1;
+const wholePlanCheck = () => detachedManualRooms() ? homeOverviewAvailable()
+  : Boolean(draft.homeModel) || isWholeHomeBrief(draft.idea) ||
+    Boolean(draft.wholePlan) && (draft.spaces ?? []).filter(space => space.planRoomName !== undefined).length > 1;
 const planLink = (label, className = 'button') => el('a', {
   href:!wholePlanCheck() && draft.seen3D ? href('result') + '&view=plan' : href('layout-preview'), class:className,
 }, label);
@@ -459,6 +464,16 @@ function settleView(state) {
   if (!LIGHT_TIMES.some(([key]) => key === state.daylight)) state.daylight = 'noon';
   return state;
 }
+// #113 saved the main/secondary style mode on the project, before first drafts had their own snapshot of it.
+function restoreFirstDraftStyleMode(state) {
+  const first = state.firstDraft;
+  if (!first || Object.hasOwn(first, 'designStylesMode')) return;
+  const picked = normalizeDesignStyles(state.designStyles);
+  const drawn = normalizeDesignStyles(first.styles);
+  const sameStyles = drawn && picked && drawn.length === picked.length && drawn.every(
+    (style, index) => style.index === picked[index].index && style.weight === picked[index].weight);
+  first.designStylesMode = state.designStylesMode === 'lead' && sameStyles ? 'lead' : null;
+}
 function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION + record.id) ?? readJson(localStorage, VIEW_DEFAULT + record.id), flags = {}) {
   // Missing fields come from a fresh draft, so drafts saved by older versions open with today's defaults.
   const restored = {...newDraft(), ...decodeDraft(JSON.stringify(record.draft ?? {})), ...decodeDraft(JSON.stringify(place?.view ?? {}))};
@@ -471,6 +486,7 @@ function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION
     activeAt:Number(record.activeAt) || null, claimed:Boolean(record.claimed), gen:record.gen ?? null, ...flags};
   migrateQuoteKeys(restored);  // Upgrading stored selections is not a homeowner edit.
   reviewSavedTextSizes(restored);
+  restoreFirstDraftStyleMode(restored);
   project.savedText = projectText(project);
   project.savedView = viewText(project);
   return project;
@@ -6117,32 +6133,42 @@ function pickLooks(state, styles) {
   state.designStylesFrom = 'picked';
 }
 
+const lookOrders = new Map();   // projectId → {idea, order}: the order the looks were first shown in (this tab)
 /** The six looks, one option group shared by B2 and B3 (精簡流程 #112): the first tap picks a look in place of the
  *  recommended one, a second look tapped is mixed in evenly (at most two, no share to set), a third replaces the second. */
-function lookPicker(state, onChange) {
-  const chosen = shownLooks(state).map(item => item.index);
-  const picked = looksPicked(state);
+/** A look tapped on B2／B3. The cards are kept through redraws (data-keep-node) with the handler of their first
+ *  drawing, so the home is read as it is at the tap. */
+function toggleLook(index) {
+  if (!/^#(heard|styles)(\?|$)/.test(location.hash)) return;
+  const state = draft, chosen = shownLooks(state).map(item => item.index);
   const update = indexes => {
     // Picked here: the first look sets the walls and floors, the second the furniture and fabrics (#112). Saved only
     // by a tap, never by showing the page; it changes how rooms look, not what is sent (the request is the same).
     state.designStylesMode = 'lead';
-    pickLooks(state, indexes.map(index => ({index, weight:100 / indexes.length})));
+    pickLooks(state, indexes.map(item => ({index:item, weight:100 / indexes.length})));
     saveProjects();
-    onChange();
+    render(false);
   };
-  const toggle = index => {
-    if (!picked) update([index]);
-    else if (chosen.includes(index)) { if (chosen.length > 1) update(chosen.filter(item => item !== index)); }
-    else update(chosen.length < 2 ? [...chosen, index] : [chosen[0], index]);
-  };
-  const order = recommendedLooks(state);
+  if (!looksPicked(state)) update([index]);
+  else if (chosen.includes(index)) { if (chosen.length > 1) update(chosen.filter(item => item !== index)); }
+  else update(chosen.length < 2 ? [...chosen, index] : [chosen[0], index]);
+}
+function lookPicker(state) {
+  const chosen = shownLooks(state).map(item => item.index);
+  const picked = looksPicked(state);
+  // The looks keep the places they were first shown in for this sentence (#113): the reading coming back can change
+  // the recommendation, which moves the 推薦 mark (and, before a pick, the look that is on), never the cards.
+  const recommended = recommendedLooks(state);
+  let shownOrder = lookOrders.get(projectId);
+  if (!shownOrder || shownOrder.idea !== state.idea) lookOrders.set(projectId, shownOrder = {idea:state.idea, order:recommended});
   const names = chosen.map(index => DESIGN_STYLES[index][0]);
   return [
-    el('div', {class:'flow-look-row', role:'group', 'aria-label':'風格'}, order.map((index, rank) => {
+    el('div', {class:'flow-look-row', role:'group', 'aria-label':'風格'}, shownOrder.order.map(index => {
       const [name, picture] = DESIGN_STYLES[index];
+      // Kept in place through redraws (the reading coming back, another tab): a press that started on a card ends on it.
       return el('button', {type:'button', class:'flow-look', 'data-look':String(index), 'data-focus-key':'look:' + index,
-        'aria-pressed':String(chosen.includes(index)), onclick:() => toggle(index)},
-        el('img', {src:picture(), alt:''}), el('span', {}, name, rank === 0 && el('small', {class:'flow-recommended'}, '推薦')));
+        'data-keep-node':'look:' + index, 'aria-pressed':String(chosen.includes(index)), onclick:() => toggleLook(index)},
+        el('img', {src:picture(), alt:''}), el('span', {}, name, index === recommended[0] && el('small', {class:'flow-recommended'}, '推薦')));
     })),
     state.designStylesMode !== 'lead' && chosen.length > 1
       // An older home mixed with the sliders: its shares, as saved; a tap makes it a pick of at most two.
@@ -6253,7 +6279,8 @@ function pressedDraft(project, typed) {
 /** Into the home: a finished first draft (only fields of the draft; the rest of the latest home stays as it is). */
 const mergeFirstDraft = (project, job) => project.draft?.firstDraft?.job === job.key && !project.draft.composeRequested ? null
   : {...project.draft, composeRequested:false,
-    firstDraft:{at:job.settledAt ?? Date.now(), rooms:job.result.rooms, homeModel:job.result.homeModel, notes:job.result.notes, styles:job.result.styles, job:job.key}};
+    firstDraft:{at:job.settledAt ?? Date.now(), rooms:job.result.rooms, homeModel:job.result.homeModel, notes:job.result.notes,
+      styles:job.result.styles, designStylesMode:project.draft.designStylesMode ?? null, job:job.key}};
 /** Into the home: what was understood, only while the home is still about the sentence that was read. */
 const mergeReading = idea => (project, job) => project.draft?.idea !== idea || (project.draft.briefFor === idea && project.draft.briefJob === job.key) ? null
   : {...project.draft, brief:job.result.brief, briefFor:idea, briefJob:job.key};
@@ -6535,7 +6562,6 @@ function heardPage() {
       });
     }
   }
-  const redraw = () => render(false);
   const rooms = brief ? plannedRooms(state) : [];
   // 先看初稿 was pressed by this page (or the page it reloads) while the sentence was read: the same press goes on now (once),
   // unless the reading found no room to draw (then it is dropped and the page asks for one).
@@ -6577,7 +6603,7 @@ function heardPage() {
       ['你說的', state.idea || '—'],
       ['要設計', brief ? (brief.scope === 'home' ? '整戶・' : '') + rooms.map(room => room.name).join('、') : ['failed', 'unknown'].includes(reading) || trouble ? '還沒讀懂這句話' : '正在讀你說的…'],
     ].flatMap(([term, value]) => [el('dt', {}, term), el('dd', {}, value)])),
-    ...lookPicker(state, redraw),
+    ...lookPicker(state),
   ], hasIdea && !(brief && !rooms.length) && el('div', {class:'space-actions flow-heard-actions'},
     el('button', {type:'button', class:'button primary', 'data-focus-key':'first-draft', 'data-keep-node':'first-draft',
       ...(waiting ? {'aria-disabled':'true', 'aria-describedby':'flow-intent-note'} : {}), onclick:pressFirstDraft}, '先看初稿'),
@@ -6606,7 +6632,7 @@ function stylesPage() {
     [
       el('h1', {tabindex:'-1'}, '換風格'),
       el('p', {class:'space-hint'}, '點一個喜歡的風格，想混搭再點一個（最多兩個）。'),
-      ...lookPicker(state, redraw),
+      ...lookPicker(state),
       ...tasteField(state, redraw),
       el('section', {class:'flow-sent', 'aria-labelledby':'flow-sent-title'}, el('h2', {id:'flow-sent-title'}, '會帶進設計的條件'), conditionList(state, undefined, false, true, shownLooks(state))),
     ],
@@ -6982,6 +7008,10 @@ function firstDraftPage() {
   const state = draft;
   const draftDesign = state.firstDraft;
   if (!draftDesign) { location.replace(href('styles')); return el('div'); }
+  const renderedStyles = draftDesign.styles ?? designStylesOf(state);
+  const savedStyle = {...state, designStyles:renderedStyles, designStylesMode:draftDesign.designStylesMode};
+  const leadStyle = mainStyle(savedStyle);
+  savedStyle.style = leadStyle <= 2 ? leadStyle : 0;
   const home = draftDesign.homeModel;
   const musts = state.answers?.musts ?? [];
   const rooms = draftDesign.rooms.filter(room => namedSpace(room.kind || room.name).kind !== '走道');
@@ -7047,7 +7077,10 @@ function firstDraftPage() {
     const byId = new Map(draftDesign.rooms.map(room => [room.id, room]));
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:firstDraftRoom, selectableRoomIds:rooms.map(room => room.id),
       onSelectRoom:id => { if (id && id !== firstDraftRooms.get(draftDesign)) pick(id); },
-      lookForRoom:room => roomLookBase(state, {...namedSpace(byId.get(room.id)?.name ?? room.name), generatedFinishes:byId.get(room.id)?.finishes}),
+      lookForRoom:room => {
+        const drawn = byId.get(room.id);
+        return roomLookBase(savedStyle, {...namedSpace(drawn?.name ?? room.name), generatedFinishes:drawn ? drawn.finishes ?? {} : undefined});
+      },
       // The same geometry and furniture as the list on the right (draftRoomLayout), so the 3D shows what is counted.
       sizeForRoom:room => {
         const draftRoom = byId.get(room.id);
@@ -7083,7 +7116,7 @@ function firstDraftPage() {
       musts.length > 0 && el('section', {class:'flow-sent'}, el('h2', {}, '你說一定要有的'),
         el('ul', {class:'flow-musts'}, musts.map(must => el('li', {'data-found':String(mustPlaced(must))}, must,
           el('small', {}, mustPlaced(must) ? '初稿裡已經放進去' : '初稿裡還沒放進去，可以說一句補上'))))),
-      el('section', {class:'flow-sent'}, el('h2', {}, '風格'), el('p', {}, lookNames(draftDesign.styles, state))),
+      el('section', {class:'flow-sent'}, el('h2', {}, '風格'), el('p', {}, lookNames(renderedStyles, savedStyle))),
       el('div', {class:'flow-taste'}, fix, button('改這一版', redraw, null, 'pill-btn')),
       (state.corrections ?? []).length > 0 && el('small', {class:'muted'}, '已說過：' + state.corrections.join('；')),
     ],
@@ -7134,6 +7167,7 @@ function gatherPage() {
     for (const [space, field] of pendingSizes()) { space[field] = String(usual(space, field)); (space.estimated ??= new Set()).add(field); }
     proceed();
   }, null, 'button primary');
+  primary.dataset.focusKey = 'gather-primary';   // a press held through a redraw goes on to this button drawn anew (#113)
   const updatePendingMessage = () => {
     const pending = pendingSizes();
     pendingMessage.hidden = !pending.length;
@@ -7764,21 +7798,32 @@ let wholeView = 'plan';
  * views use (focusedRoomGeometry with the room's edits, roomLookBase with its materials), so an edit made in a room
  * shows here, and switching back and forth keeps it (nothing is copied). The current room is highlighted; a room picked
  * in the 3D or in the room buttons below it opens that room. No WebGL, or a GPU failure: the whole-home plan instead. */
-const homeRoomSpaces = (state = draft) => {
-  const home = state.homeModel;
-  if (!home?.rooms?.length || !state.spaces?.length) return [];
-  const ids = new Set(home.rooms.filter(room => room.type !== '走道').map(room => room.id));
-  return state.spaces.filter(space => space.name && ids.has(space.id));
+const detachedManualRooms = () => draft.manualLayout === 'ready' && draft.homeModel?.source?.kind !== 'plan';
+const overviewSpaces = (home = draft.homeModel) => {
+  const ids = new Set((home?.rooms ?? []).filter(room => room.type !== '走道').map(room => room.id));
+  return (draft.spaces ?? []).filter(space => space.name && (detachedManualRooms() ? space.kind !== '走道' : ids.has(space.id)));
 };
+// Manual measurements give each room's size, not the relative positions. Keep measured plans intact; otherwise
+// use the same rectangular rooms as their individual view, shown separately instead of using the earlier layout.
+const manualOverviewNote = '依目前尺寸分房顯示，房間相對位置待確認。';
+function homeForOverview() {
+  if (!detachedManualRooms()) return draft.homeModel;
+  const spaces = overviewSpaces();
+  return spaces.length > 1 ? homeFromLegacy(spaces.map(space => ({...focusedRoomGeometry(space), id:space.id, name:space.name}))) : null;
+}
+function overviewRoomSize(home, space) {
+  const size = focusedRoomGeometry(space);
+  return detachedManualRooms() ? {...size, shape:roomGeometry(home, space.id).shape} : size;
+}
 /** A home of two or more rooms (corridors aside) with at least one of them designed here: a plan read whole and only one
  *  room designed still shows the whole layout, the other rooms as outlines that cannot be opened. */
 const homePlanOnly = new Set();   // projectId: the whole-home 3D failed here (no WebGL, GPU lost): the plan stays
-const homeOverviewAvailable = (state = draft) => (state.homeModel?.rooms ?? []).filter(room => room.type !== '走道').length > 1
-  && homeRoomSpaces(state).length > 0;
+const homeOverviewAvailable = () => detachedManualRooms() ? overviewSpaces().length > 1
+  : (draft.homeModel?.rooms ?? []).filter(room => room.type !== '走道').length > 1 && overviewSpaces().length > 0;
 function homeOverview({onPick, className = ''}) {
-  const home = draft.homeModel;
+  const home = homeForOverview();
   const current = activeSpace();
-  const spaces = homeRoomSpaces();
+  const spaces = overviewSpaces(home);
   const byId = new Map(spaces.map(space => [space.id, space]));
   const pick = id => {
     const index = draft.spaces.findIndex(space => space.id === id);
@@ -7809,7 +7854,7 @@ function homeOverview({onPick, className = ''}) {
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:current?.id, selectableRoomIds:[...byId.keys()],
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
-      sizeForRoom:room => { const space = byId.get(room.id); return space ? focusedRoomGeometry(space) : null; },
+      sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
       // The library materials the room's edits chose, the map the single-room 3D gets (setMaterials).
       materialsForRoom:room => { const space = byId.get(room.id); return space ? libraryMaterials(space) : null; },
       // home3d.js reports a tap on pointerup: open the room on that tap's click, so the redraw does not hand the click
@@ -7833,10 +7878,11 @@ function homeOverview({onPick, className = ''}) {
     el('div', {class:'home-overview-rooms', role:'group', 'aria-label':'整戶的房間'},
       spaces.map(space => el('button', {type:'button', class:'pill-btn', 'data-home-room':space.id,
         'aria-pressed':String(space === current), onclick:() => pick(space.id)}, space.name))),
+    detachedManualRooms() && el('small', {class:'home-overview-note'}, manualOverviewNote),
     note);
 }
-function wholeLayoutPage() {
-  const home = draft.homeModel;
+function wholeLayoutPage(home) {
+  const detached = detachedManualRooms();
   const selected = activeSpace();
   const byId = new Map(draft.spaces.map(space => [space.id, space]));
   const rooms = home.rooms.map(room => ({...room, name:byId.get(room.id)?.name || room.name}));
@@ -7866,7 +7912,7 @@ function wholeLayoutPage() {
     if (id) choose(id);
   });
   const area = home.rooms.reduce((sum, room) => sum + signedArea(room.polygon), 0);
-  const confirmedArea = !proposed && home.scale.method !== 'estimated';
+  const confirmedArea = !detached && !proposed && home.scale.method !== 'estimated';
   const hasHallway = rooms.some(room => room.type === '走道');
   const designRooms = rooms.filter(room => room.type !== '走道' && byId.has(room.id));
   const partial = Boolean(draft.generated || draft.manualLayout === 'ready') && home.source.kind === 'plan'
@@ -7895,7 +7941,7 @@ function wholeLayoutPage() {
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:selected?.id, selectableRoomIds:designRooms.map(room => room.id),
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
       // The same room layout the single-room views use, so each room shows the furniture that really fits.
-      sizeForRoom:room => { const space = byId.get(room.id); return space ? focusedRoomGeometry(space) : null; },
+      sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
       materialsForRoom:room => { const space = byId.get(room.id); return space ? libraryMaterials(space) : null; },
       onSelectRoom:id => choose(id),
       onContextLost:() => backToPlan('整戶 3D 停止了（顯示卡資源不足），先看平面；房間清單一樣可以選。')});
@@ -7904,10 +7950,10 @@ function wholeLayoutPage() {
   const visual = el('div', {class:'focused-layout-drawing focus-flow-visual whole-layout-visual'}, holder || drawn,
     !holder && el('p', {class:'home-plan-legend'}, '深色線是牆，棕色線是通道，藍色線是窗。'));
   return focusedFlow('focused-layout-review whole-layout-review', 1, visual, [
-    el('h1', {}, partial ? '所選空間的平面配置' : '整戶的平面配置'),
-    el('strong', {}, draft.manualLayout === 'ready' ? '現有平面配置・請核對尺寸' : generatedHome() ? '依你的需求與' + designStylesOf(draft).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '生成・尺寸是暫估的，可以改'
+    el('h1', {}, detached ? '各房間的尺寸示意' : partial ? '所選空間的平面配置' : '整戶的平面配置'),
+    el('strong', {}, detached ? manualOverviewNote : draft.manualLayout === 'ready' ? '現有平面配置・請核對尺寸' : generatedHome() ? '依你的需求與' + designStylesOf(draft).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '生成・尺寸是暫估的，可以改'
       : proposed ? '依你的需求繪製・位置待確認' : '依上傳圖面繪製・請核對位置'),
-    generatedHome() && draft.generated?.notes?.length > 0 && el('ul', {class:'flow-notes', 'aria-label':'這版格局的安排'},
+    !detached && generatedHome() && draft.generated?.notes?.length > 0 && el('ul', {class:'flow-notes', 'aria-label':'這版格局的安排'},
       draft.generated.notes.map(text => el('li', {}, text))),
     el('p', {}, partial ? '本次設計 ' + designRooms.length + ' 間' + (confirmedArea ? '，所選面積約 ' + areaLabel(designArea) : '') + '。其他空間供定位。'
       : designRooms.length + ' 間空間' + (confirmedArea ? '，' + (hasHallway ? '含已讀到的走道' : '已讀到的總面積') + '約 ' + areaLabel(area) + '。' : '。')),
@@ -7918,7 +7964,7 @@ function wholeLayoutPage() {
     el('div', {class:'home-plan-rooms', role:'group', 'aria-label':'選擇房間'}, designRooms.map(room => el('button', {
         type:'button', 'data-pick-room':room.id, 'aria-pressed':String(room.id === selected?.id), onclick:() => choose(room.id),
       }, byId.get(room.id).name))),
-    ...home.warnings.slice(0, 4).map(warning => el('small', {class:'muted'}, warning.message)),
+    ...(!detached ? home.warnings.slice(0, 4).map(warning => el('small', {class:'muted'}, warning.message)) : []),
     draft.wholePlan?.mediaId && planSourceReview(draft.wholePlan),
     // #98: a generated layout is changed by changing its conditions and generating again.
     ...(generatedHome() ? [link('修改空間條件，重新排', 'gather', 'text-link size-edit')] : [
@@ -7965,8 +8011,9 @@ function planSourceReview(plan) {
 
 function layoutPreviewPage() {
   if (draft.homeModel?.source.kind === 'brief' && new URLSearchParams(location.hash.split('?')[1]).get('brief') === '1') return wholeBriefPrompt();
-  if (draft.homeModel?.rooms.length > 1) return wholeLayoutPage();
-  if (!draft.wholePlan && isWholeHomeBrief(draft.idea)) return wholeBriefPrompt();
+  const home = homeForOverview();
+  if (home?.rooms.length > 1) return wholeLayoutPage(home);
+  if (!detachedManualRooms() && !draft.wholePlan && isWholeHomeBrief(draft.idea)) return wholeBriefPrompt();
   const selected = draft.spaces[draft.activeSpace];
   if (!selected?.name) return focusedSpacePage();
   const phone = matchMedia('(max-width: 720px)').matches;
@@ -11278,7 +11325,7 @@ function keepInPlace(old, fresh) {
   for (const {name} of [...old.attributes]) if (!fresh.hasAttribute(name)) old.removeAttribute(name);
   for (const {name, value} of [...fresh.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
   if (fresh.hasAttribute('data-keep-node')) {
-    if (old.textContent !== fresh.textContent || old.children.length || fresh.children.length) old.replaceChildren(...fresh.childNodes);
+    if (old.innerHTML !== fresh.innerHTML) old.replaceChildren(...fresh.childNodes);
     return;
   }
   const keys = node => new Set([...(node.matches?.('[data-keep-node]') ? [node] : []), ...(node.querySelectorAll?.('[data-keep-node]') ?? [])]
@@ -11317,7 +11364,42 @@ function restorePlace(place) {
   if (place.caret && typeof target.setSelectionRange === 'function') try { target.setSelectionRange(...place.caret); } catch { /* not a text field */ }
 }
 
+/* A press (finger or mouse button down) on C1 holds redraws of that page until it ends (#113). Another tab's save
+   arriving mid-press (its sizes open the size form above the main button) would otherwise move the button out from
+   under the finger, and the release would land on the room list. The held redraw runs when the press ends; the click
+   that ends it goes to the same control (data-focus-key) on the page drawn from the current draft. A press that turns
+   into a scroll (pointercancel), or a release with no click, ends the hold at once. (B2／B3 keep their controls in
+   place instead: data-keep-node, see keepInPlace.) */
+function endPress(event) {
+  const hold = pressHold;
+  if (!hold) return;
+  clearTimeout(hold.timer);
+  pressHold = null;
+  if (!hold.held || lastHash !== location.hash) return;
+  const pressed = event?.target?.closest?.('[data-focus-key]');
+  render(false);
+  if (!pressed) return;
+  const fresh = screen.querySelector('[data-focus-key="' + CSS.escape(pressed.dataset.focusKey) + '"]');
+  if (fresh === pressed) return;   // kept in place (B2's 先看初稿): its own handler reads the current draft
+  event.stopImmediatePropagation();
+  event.preventDefault();
+  if (fresh && !fresh.disabled) fresh.click();
+}
+document.addEventListener('pointerdown', event => {
+  endPress();   // a press whose release never reached the page (let go outside the window) gives back its redraw first
+  if (event.isPrimary && PRESS_PAGES.includes(lastPage) && screen.contains(event.target)) pressHold = {held:false};
+}, true);
+window.addEventListener('blur', () => endPress());
+document.addEventListener('pointerup', event => {
+  if (!pressHold || !event.isPrimary) return;
+  clearTimeout(pressHold.timer);
+  pressHold.timer = setTimeout(() => endPress(), 600);   // released where no click follows
+}, true);
+document.addEventListener('pointercancel', () => endPress(), true);
+document.addEventListener('click', event => endPress(event), true);
+
 function render(focus = true) {
+  if (!focus && pressHold && lastHash === location.hash && PRESS_PAGES.includes(lastPage)) { pressHold.held = true; return; }
   // Only B2／B3 keep their place: other pages redraw from the top as before.
   const place = !focus && lastHash === location.hash && ['heard', 'styles'].includes(lastPage) ? redrawPlace() : null;
   refreshResultSaveControl = undefined;
