@@ -531,7 +531,8 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
     delete next.captureWrites;
     await tx.put('projects', next);
     result = {projectId:target, rev, ...(roomCaptures.length ? {roomCaptures} : {})};
-  } else if (sameGeneration && sameDesign(main, {...op, draft})) {
+  } else if (sameGeneration && sameDesign(main, {...op, draft:{...draft, editedAt:main.draft?.editedAt}})) {
+    // Two tabs can arrive at the same design at different times, without creating another home.
     result = { projectId: target, rev: main.rev };
   } else {
     const copyId = target.split('~')[0] + '~c' + textHash(op.opId);
