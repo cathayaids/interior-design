@@ -4264,6 +4264,9 @@ dialog.photo-render .button {width:100%}
 }
 /* #98 B5 on a phone: a taller stage, and the 3D fills it instead of overflowing it. */
 .flow-draft-visual .whole-home-3d {height:100%}
+@media (min-width:1024px) {
+  .focus-flow.flow-first-draft {width:100%}
+}
 @media (max-width:767px) {
   .flow-first-draft>.focus-flow-visual {height:clamp(320px,56svh,520px)}
   .flow-draft-visual {padding:56px 8px 8px}

@@ -22,6 +22,7 @@ const FLOOR_DEPTH = 0.10;
 const CAP_DEPTH = 0.012;
 const SPAN_EPSILON = 1e-7;
 const WALL_TILE = 1.6;
+const SUN_DIRECTION = new T.Vector3(-0.45, 1, 0.35);
 
 function wallParts(length, height, openings) {
   const cuts = openings.map(opening => ({
@@ -412,6 +413,28 @@ export function buildHomeOverview(home, {
   };
 }
 
+/** Fit the visible frame to the current orbit, including where the sun projects the model onto the ground. */
+function fitHomeViewport(camera, bounds, aspect, groundY, padding) {
+  camera.updateMatrixWorld();
+  const extent = new T.Box2();
+  const point = new T.Vector3();
+  const shadowDrop = (bounds.max.y - groundY) / SUN_DIRECTION.y;
+  for (const x of [bounds.min.x, bounds.max.x]) for (const z of [bounds.min.z, bounds.max.z]) {
+    extent.expandByPoint(point.set(x, bounds.min.y, z).applyMatrix4(camera.matrixWorldInverse));
+    extent.expandByPoint(point.set(x, bounds.max.y, z).applyMatrix4(camera.matrixWorldInverse));
+    extent.expandByPoint(point.set(x - SUN_DIRECTION.x * shadowDrop, groundY, z - SUN_DIRECTION.z * shadowDrop)
+      .applyMatrix4(camera.matrixWorldInverse));
+  }
+  const size = extent.getSize(new T.Vector2());
+  const center = extent.getCenter(new T.Vector2());
+  const halfHeight = Math.max(size.y, size.x / aspect) * padding / 2;
+  camera.left = center.x - halfHeight * aspect;
+  camera.right = center.x + halfHeight * aspect;
+  camera.top = center.y + halfHeight;
+  camera.bottom = center.y - halfHeight;
+  camera.updateProjectionMatrix();
+}
+
 /**
  * An oblique view that lays the home's long side along the screen's long side: across it on a wide screen,
  * along it on a portrait phone, so the home fills the viewport either way.
@@ -426,7 +449,7 @@ export function initialDirection(bounds, aspect = 1) {
 function aimSun(sun, bounds) {
   const center = bounds.getCenter(new T.Vector3());
   const radius = Math.max(bounds.getSize(new T.Vector3()).length() / 2, 1);
-  sun.position.copy(center).add(new T.Vector3(-0.45, 1, 0.35).normalize().multiplyScalar(radius * 2.2));
+  sun.position.copy(SUN_DIRECTION).normalize().multiplyScalar(radius * 2.2).add(center);
   sun.target.position.copy(center);
   sun.target.updateMatrixWorld();
   const shadow = sun.shadow.camera;
@@ -508,6 +531,8 @@ export function mountHome3D(container, home, options = {}) {
   controls.maxPolarAngle = Math.PI * 0.4;
   controls.minZoom = 0.65;
   controls.maxZoom = 4;
+  const framePadding = options.framePadding ?? 1.12;
+  let aspect = 1;
   let frame = null, gesture = null, disposed = false, generation = 0;
   let assetFrame = null, assetTimer = null, coverTimer, orbiting = false, inputIdleAt = 0;
   const startOrbit = () => { orbiting = true; };
@@ -516,6 +541,7 @@ export function mountHome3D(container, home, options = {}) {
     if (disposed || frame !== null) return;
     frame = requestAnimationFrame(() => {
       frame = null;
+      fitHomeViewport(camera, overview.bounds, aspect, ground.position.y, framePadding);
       renderer.render(scene, camera);
     });
   };
@@ -531,10 +557,11 @@ export function mountHome3D(container, home, options = {}) {
   const resize = () => {
     const {width, height} = container.getBoundingClientRect();
     if (width <= 0 || height <= 0) return;
+    aspect = width / height;
     renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, coarse ? 1.5 : 1.75));
     renderer.setSize(width, height, false);
     const direction = camera.position.clone().sub(controls.target);
-    const center = fitHomeOverview(camera, overview.bounds, width / height, direction.lengthSq() ? direction : undefined, options.framePadding);
+    const center = fitHomeOverview(camera, overview.bounds, aspect, direction.lengthSq() ? direction : undefined, framePadding);
     controls.target.copy(center);
     controls.update();
     invalidate();
@@ -604,7 +631,8 @@ export function mountHome3D(container, home, options = {}) {
           overview.applyRoomAssets(pending.shift(), found);
           if (pending.length) queueAssetWork(nextRoom, 32);
           else {
-            renderer.shadowMap.needsUpdate = true;
+            overview.bounds.setFromObject(overview.model);
+            settle();
             queueCover(isCurrent);
           }
           invalidate();
@@ -674,8 +702,8 @@ export function mountHome3D(container, home, options = {}) {
   // Choose the initial oblique camera before the first resize, looking across the home's long side so it fills a
   // wide screen. Later resizes keep the user's orbit angle.
   const box = container.getBoundingClientRect();
-  const aspect = box.width > 0 && box.height > 0 ? box.width / box.height : 1;
-  controls.target.copy(fitHomeOverview(camera, overview.bounds, aspect, initialDirection(overview.bounds, aspect), options.framePadding));
+  aspect = box.width > 0 && box.height > 0 ? box.width / box.height : 1;
+  controls.target.copy(fitHomeOverview(camera, overview.bounds, aspect, initialDirection(overview.bounds, aspect), framePadding));
   settle();
   observer.observe(container);
   resize();
