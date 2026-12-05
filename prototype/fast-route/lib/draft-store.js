@@ -22,6 +22,9 @@ export const V2_PREFIX = 'interior-design.project.v2:';
 export const STORES = ['projects', 'ops', 'imports', 'meta', 'media'];
 /** A project nobody signed in for stays on this device for this long after its last activity (SPEC G3). */
 export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+/** #120 ①: the meta record of a project's latest plan pick ({key, projectId, gen, token, tab, name, mime, at}). */
+export const PLAN_READ_PREFIX = 'planRead|';
+export const planReadKey = projectId => PLAN_READ_PREFIX + projectId;
 const SIGNED_IN = 'signedIn';
 const photoRenderKey = (id, gen) => 'photo-render|' + id + '|' + gen;
 export const OPENED_PREFIX = 'interior-design.opened.v1:';   // last-opened times written by an earlier S6 build (read-only)
@@ -976,6 +979,92 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     },
     discardMedia(id) { return backend.tx('readwrite', tx => tx.delete('media', id)); },
     /**
+     * #120 ①: the plan file picked last for a project, stored with the token of its reading. A later pick, in any tab,
+     * replaces it. The file stays until that reading is committed or given up, so a reload can read it again.
+     */
+    async beginPlanRead({projectId, gen, token, tab = null, file}) {
+      if (typeof projectId !== 'string' || !projectId || !gen || !validMediaId(token) || !(file instanceof Blob) || !file.size) return false;
+      const at = now();
+      const mime = file.type || (/\.pdf$/i.test(file.name ?? '') ? 'application/pdf' : '');
+      if (!allowedMime(mime, 'plan')) return false;
+      await chain;   // this tab's saved changes come first
+      try {
+        return await withPhotoFallback([{id:token, blob:file, mime, size:file.size, at}], ([media]) => backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!project || project.gen !== gen || isExpired(project, at)) return false;
+          const key = planReadKey(projectId), before = await tx.get('meta', key);
+          if (before?.token && before.token !== token && !mediaIds(project.draft).has(before.token)) await tx.delete('media', before.token);
+          await tx.put('media', media);
+          await tx.put('meta', {key, projectId, gen, token, tab, name:String(file.name ?? '').slice(0, 120), mime, at});
+          return true;
+        }));
+      } catch { return false; }
+    },
+    /** The reading still waiting for this project ({token, name, tab, at}), or null. */
+    async readPlanRead(projectId) {
+      try {
+        return await backend.tx('readonly', async tx => {
+          const latest = await tx.get('meta', planReadKey(projectId));
+          const project = latest && await tx.get('projects', projectId);
+          return project && project.gen === latest.gen ? latest : null;
+        });
+      } catch { return null; }
+    },
+    /** The file of the reading still waiting, so it can be read again (a reload, another home opened meanwhile). */
+    async readPlanReadFile(projectId, token) {
+      try {
+        const record = await backend.tx('readonly', async tx => {
+          const latest = await tx.get('meta', planReadKey(projectId));
+          return latest?.token === token ? tx.get('media', token) : undefined;
+        });
+        return unpackMedia(record);
+      } catch { return undefined; }
+    },
+    /** Give up the reading `token` (unreadable file, or the earlier plan kept). Nothing when another pick replaced it. */
+    async clearPlanRead(projectId, token) {
+      try {
+        return await backend.tx('readwrite', async tx => {
+          const key = planReadKey(projectId), latest = await tx.get('meta', key);
+          if (latest?.token !== token) return false;
+          const project = await tx.get('projects', projectId);
+          if (!mediaIds(project?.draft).has(token)) await tx.delete('media', token);
+          await tx.delete('meta', key);
+          return true;
+        });
+      } catch { return false; }
+    },
+    /**
+     * Commit a reading in one transaction: only while `token` is still the latest pick of the project, applied to the
+     * stored design (whatever looks were picked meanwhile, in any tab) by `apply(project) -> {draft}`, which runs
+     * synchronously inside the transaction. The answer of an earlier pick never replaces a later one.
+     * @returns {Promise<{status:'done', record:object}|{status:'stale'}|{status:'unavailable'}>}
+     */
+    async commitPlanRead({projectId, gen, token}, apply) {
+      const run = chain.then(() => backend.tx('readwrite', async tx => {
+        const at = now(), key = planReadKey(projectId);
+        const latest = await tx.get('meta', key);
+        const project = await tx.get('projects', projectId);
+        if (latest?.token !== token || !project || project.gen !== gen || isExpired(project, at)) return {status:'stale'};
+        const change = apply(project);
+        if (!change?.draft) return {status:'stale'};
+        const refs = mediaIds(change.draft), previous = mediaIds(project.draft);
+        if (!refs.has(token)) await tx.delete('media', token);
+        for (const id of refs) if (!previous.has(id) && !await tx.get('media', id)) throw new Error('Missing draft media');
+        const record = {...project, draft:change.draft, at, activeAt:Math.max(project.activeAt ?? 0, at), rev:(Number(project.rev) || 0) + 1};
+        delete record.captureWrites;
+        await tx.put('projects', record);
+        await tx.delete('meta', key);
+        return {status:'done', record};
+      }));
+      // This tab's later changes are made on the committed reading, so they wait for it.
+      chain = run.then(() => {}, () => {});
+      try {
+        const out = await run;
+        if (out.status === 'done') onChange();
+        return out;
+      } catch { return {status:'unavailable'}; }
+    },
+    /**
      * #102: the photo-render identity (secret key, import id, the service's project id) of this project's generation,
      * made at most once in one transaction, so two tabs opening it together get the same one. Null when the project is
      * not committed yet. `make` returns the new {secret, importId} synchronously.
@@ -1129,6 +1218,13 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           if (!storedIds.length) return expired;
           const referenced = new Set();
           const drafts = [...await tx.all('projects'), ...this.pending(), ...[...open.values()].map(entry => entry.op)];
+          // A plan file waiting for its reading (#120 ①) is kept while its project is.
+          const projectIds = new Set(drafts.map(project => project.id ?? project.projectId));
+          for (const record of await tx.all('meta')) {
+            if (!String(record?.key).startsWith(PLAN_READ_PREFIX)) continue;
+            if (projectIds.has(record.projectId)) referenced.add(record.token);
+            else await tx.delete('meta', record.key);
+          }
           for (const project of drafts) {
             for (const id of mediaIds(project.draft)) referenced.add(id);
             for (const attachment of retainedPhotoRenders(project)) referenced.add(attachment.mediaId);

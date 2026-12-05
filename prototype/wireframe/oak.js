@@ -599,7 +599,7 @@ function saveProjects(media = [], mediaProject = projects.get(projectId)) {
   saveViews();
   if (syncing) return;
   for (const [id, project] of projects) {
-    if (!project.isNew) continue;
+    if (!project.isNew || project.planCommit) continue;   // a plan reading being committed comes first (#120 ①)
     const text = projectText(project);
     if (text === project.savedText) continue;
     project.draft.editedAt = Date.now();
@@ -622,6 +622,7 @@ function saveProjects(media = [], mediaProject = projects.get(projectId)) {
 /** Read what is committed (and what waits in pending records) into this tab. Never writes. */
 async function refreshFromStore(redraw = false) {
   const shown = projects.get(projectId);
+  planReadNotes.clear();   // another tab may have picked or read a plan (#120 ①)
   let changed = false;
   const records = await draftStore.readAll();
   storeDown = records === null;
@@ -637,7 +638,7 @@ async function refreshFromStore(redraw = false) {
       if (hasPendingAlbum(mine.draft)) continue;
       // A repair can change an attachment ID while this tab still has edits waiting to be saved.
       if (mine.gen === record.gen && updateDraftMediaReferences(mine, record.mediaAliases)) changed = true;
-      if (!mine.isNew || busy.has(mine) || projectText(mine) !== mine.savedText) continue;   // this tab's own change comes first
+      if (!mine.isNew || busy.has(mine) || mine.planCommit || projectText(mine) !== mine.savedText) continue;   // this tab's own change comes first
       if ((Number(record.rev) || 0) === (mine.rev ?? 0) && !mine.fromSource) continue;
       // The design comes from the other tab; the room, page and selection stay this tab's own.
       const taken = projectFromRecord(record, {page:mine.page, view:draftParts(mine).view});
@@ -5064,6 +5065,8 @@ let entrySay = false;        // 「沒有平面圖？說一句也行」 was open
    error}. Owned by B2: leaving B2 or that home cancels it, another file replaces it, and only the reading still in the
    map may write its rooms (TECH #119: 本案、這次選檔及取消訊號). */
 const quickReads = new Map();
+/** A pick stored but not read in this tab (a reload, another home opened meanwhile, or another tab's pick): id -> note. */
+const planReadNotes = new Map();
 let entryNote = '';
 let looksPreloaded = false;
 /** The six look pictures start loading on B1, so B2 shows them at once (A7 #9). */
@@ -6851,14 +6854,54 @@ function quickBasicReason(rooms) {
   if (rooms.some(room => !GENERATION_ROOM_KINDS.includes(room.kind))) return '包含自訂房型，先看整戶基本配置';
   return '';
 }
+/** #120 ①: every pick has a token, stored with its file in the home's record before the answer can land. Only the
+ *  latest pick of the home (in any tab) is committed, in one transaction on the stored design; see draftStore.commitPlanRead. */
 function startQuickRead(id, file) {
   const before = quickReads.get(id);
   before?.controller?.abort();
   if (before?.url) URL.revokeObjectURL(before.url);
-  const run = {status:'reading', file, url:URL.createObjectURL(file), controller:new AbortController()};
+  const run = {status:'reading', file, url:URL.createObjectURL(file), controller:new AbortController(), token:newId()};
   quickReads.set(id, run);
-  readPlan(file, run.controller.signal).then(result => finishQuickRead(id, run, result));
+  planReadNotes.delete(id);
+  const staged = stagePlanRead(id, run);
+  readPlan(file, run.controller.signal).then(async result => { run.durable = await staged; finishQuickRead(id, run, result); });
   return run;
+}
+async function stagePlanRead(id, run) {
+  const project = projects.get(id);
+  if (!project) return false;
+  saveProjects();   // a new home is stored first, so the pick has a record to belong to
+  await draftStore.idle();
+  if (!project.gen || draftStore.isOpen(project.lastOp)) return false;
+  const staged = await draftStore.beginPlanRead({projectId:project.id, gen:project.gen, token:run.token, tab:TAB_ID, file:run.file});
+  if (staged) announce();   // another tab showing this home stops offering the pick it replaced
+  return staged;
+}
+function loadPlanReadNote(id) {
+  const project = projects.get(id);
+  if (!project?.gen || planReadNotes.has(id)) return;
+  planReadNotes.set(id, {loading:true});
+  inBackground(async () => {
+    const waiting = await draftStore.readPlanRead(project.id);
+    const alive = waiting && waiting.tab !== TAB_ID && (await draftStore.liveTabs())?.includes(waiting.tab);
+    if (planReadNotes.get(id)?.loading) planReadNotes.set(id, waiting ? {...waiting, elsewhere:Boolean(alive)} : null);
+    if (projectId === id && location.hash.startsWith('#pick')) render(false);
+  });
+}
+async function retryStoredPlanRead(id, note) {
+  const project = projects.get(id);
+  const media = project && await draftStore.readPlanReadFile(project.id, note.token);
+  if (!media?.blob) { planReadNotes.delete(id); render(false); return; }
+  startQuickRead(id, new File([media.blob], note.name || '平面圖', {type:media.mime || media.blob.type}));
+  render(false);
+}
+async function keepEarlierPlan(id, token) {
+  const project = projects.get(id);
+  dropQuickRead(id);
+  if (project && token) await draftStore.clearPlanRead(project.id, token);
+  planReadNotes.set(id, null);
+  announce();
+  render(false);
 }
 function dropQuickRead(id) {
   const run = quickReads.get(id);
@@ -6867,26 +6910,83 @@ function dropQuickRead(id) {
   if (run.url) URL.revokeObjectURL(run.url);
   quickReads.delete(id);
 }
+/** #120 ④: the rooms of a read file on a design. Rooms of the earlier plan that the new one names the same (uniquely) stay
+ *  the same rooms: their ids and the owner's corrections (sizes, ceiling) carry over. Other earlier rooms go. */
+function applyPlanRead(state, file, result) {
+  const earlier = (state.spaces ?? []).filter(space => space.name && !space.assumed && hasPlanRoom(space));
+  const shown = state.spaces?.[state.activeSpace];
+  const fresh = () => Object.assign(namedSpace('客廳'), {assumed:true});
+  if (result.rooms.length > 1) state.spaces = earlier.length ? earlier : [fresh()];
+  else {
+    const [same] = mergePlanSpaces(earlier, result.rooms);
+    state.spaces = [earlier.includes(same) ? same : fresh()];
+  }
+  state.activeSpace = Math.max(0, state.spaces.indexOf(shown));
+  Object.assign(state, {homeModel:undefined, wholePlan:undefined, samplePlan:undefined});
+  applySpaceFile(state, file, result, {preferReference:true, syncSelection:false});
+  if (!state.spaces[state.activeSpace]?.name) state.activeSpace = 0;
+}
 function finishQuickRead(id, run, result) {
   if (quickReads.get(id) !== run || run.controller.signal.aborted) return;   // another file, or B2 was left
   const project = projects.get(id);
   if (!project) return;
   if (!result.rooms) {
     Object.assign(run, {status:'failed', error:result.error ?? 'failed'});
+    // A file that cannot be read is not offered again after a reload; a reading that failed on the way can be.
+    if (run.durable && ['notplan', 'toobig'].includes(run.error)) draftStore.clearPlanRead(project.id, run.token).then(announce);
     if (projectId === id) render(false);
     return;
   }
-  const state = project.draft;
-  // The rooms of this file replace those of an earlier one; the looks picked meanwhile stay.
-  Object.assign(state, {spaces:[Object.assign(namedSpace('客廳'), {assumed:true})], activeSpace:0, homeModel:undefined, wholePlan:undefined, samplePlan:undefined});
-  const media = result.rooms.length > 1 ? spaceUploadMedia(run.file) : null;
-  if (media) result.mediaId = media.id;
-  applySpaceFile(state, run.file, result, {preferReference:true, syncSelection:false});
-  state.activeSpace = 0;
-  dropQuickRead(id);
-  if (draft === state) useSelectedSpace();
-  saveProjects(media ? [media] : [], project);
-  if (projectId === id) render(false);
+  if (!run.durable) {
+    // No record to check against (storage unavailable): this tab's design takes the answer, as before.
+    const state = project.draft;
+    const media = result.rooms.length > 1 ? spaceUploadMedia(run.file) : null;
+    if (media) result.mediaId = media.id;
+    applyPlanRead(state, run.file, result);
+    dropQuickRead(id);
+    if (draft === state) useSelectedSpace();
+    saveProjects(media ? [media] : [], project);
+    if (projectId === id) render(false);
+    return;
+  }
+  run.status = 'saving';
+  project.planCommit = true;   // this tab's changes wait until the reading is in (saveProjects)
+  if (result.rooms.length > 1) result.mediaId = run.token;   // the file stored with the pick is the plan's original
+  const place = () => ({page:project.page, view:draftParts(project).view});
+  const looks = JSON.stringify([project.draft.designStyles, project.draft.designStylesMode]);
+  draftStore.commitPlanRead({projectId:project.id, gen:project.gen, token:run.token}, record => {
+    const taken = projectFromRecord(record, place());
+    applyPlanRead(taken.draft, run.file, result);
+    taken.draft.editedAt = Date.now();
+    const {content} = draftParts(taken);
+    return {draft:{...content, history:lightHistory(content.history), future:lightHistory(content.future)}};
+  }).then(out => {
+    delete project.planCommit;
+    if (quickReads.get(id) === run) dropQuickRead(id);
+    if (out.status === 'unavailable') {
+      quickReads.set(id, {...run, status:'failed', error:'failed', controller:new AbortController(), url:URL.createObjectURL(run.file)});
+      if (projectId === id) render(false);
+      return;
+    }
+    if (out.status === 'stale') {
+      // A later pick (here or in another tab) owns the home's plan: show what is stored, not this answer.
+      planReadNotes.delete(id);
+      inBackground(async () => { await refreshFromStore(true); if (projectId === id) render(false); });
+      return;
+    }
+    const taken = projectFromRecord(out.record, place());
+    taken.savedView = project.savedView;
+    carryRoomAlbums(project, taken);
+    // A look picked while the transaction ran is this tab's newer change: it stays and is saved next.
+    const pickedMeanwhile = JSON.stringify([project.draft.designStyles, project.draft.designStylesMode]) !== looks;
+    if (pickedMeanwhile) Object.assign(taken.draft, {designStyles:project.draft.designStyles, designStylesMode:project.draft.designStylesMode});
+    projects.set(taken.id, taken);
+    planReadNotes.set(id, null);
+    if (projectId === taken.id) { draft = taken.draft; useSelectedSpace(); }
+    if (pickedMeanwhile) saveProjects();
+    announce();
+    if (projectId === taken.id) render(false);
+  });
 }
 function quickPlanInput(id, label, className) {
   return el('label', {class:className}, el('input', {type:'file', accept:MEDIA.join(','), 'aria-label':label, onchange:event => {
@@ -6899,10 +6999,11 @@ function quickPlanInput(id, label, className) {
   }}), label);
 }
 /** What was read, said once: the summary, the plan in the look's colours, each room in 坪, and how to correct it. */
-function quickReadPanel(state, id, run) {
+function quickReadPanel(state, id, run, note) {
   const rooms = quickRooms(state);
   const main = shownMain(state), swatches = styleSwatches(main);
-  if (run?.status === 'waiting' || run?.status === 'reading') {
+  const earlier = rooms.some(hasPlanRoom) && button('先用剛才讀到的', () => keepEarlierPlan(id, run?.token ?? note?.token), null, 'button secondary');
+  if (run?.status === 'waiting' || run?.status === 'reading' || run?.status === 'saving') {
     return [el('div', {class:'quick-plan-reading', role:'status'},
       run.file.type.startsWith('image/') && el('img', {src:run.url, alt:'你放的平面圖'}),
       el('p', {}, el('span', {class:'quick-spinner', 'aria-hidden':'true'}), el('strong', {}, '正在讀你的平面圖…')),
@@ -6915,7 +7016,16 @@ function quickReadPanel(state, id, run) {
       el('p', {}, run.error === 'media' ? wrongPlanMedia : PLAN_ERRORS[run.error] ?? PLAN_ERRORS.failed),
       el('div', {class:'flow-failure-actions'},
         retryable && button('重試', () => { startQuickRead(id, run.file); render(false); }, null, 'button primary'),
-        quickPlanInput(id, '換一張圖', retryable ? 'button secondary' : 'button primary')))];
+        quickPlanInput(id, '換一張圖', retryable ? 'button secondary' : 'button primary'), earlier))];
+  }
+  if (note?.token) {
+    // The pick was stored but its answer did not land here (a reload, another home opened meanwhile, or another tab).
+    return [el('div', {class:'flow-failure quick-read-failure quick-read-waiting', role:'status'},
+      el('strong', {}, note.elsewhere ? '另一個分頁正在讀這張平面圖' : '上次選的平面圖還沒讀完'),
+      note.name && el('p', {}, note.name),
+      el('div', {class:'flow-failure-actions'},
+        button(note.elsewhere ? '在這裡重讀' : '重試', () => retryStoredPlanRead(id, note), null, 'button primary'),
+        quickPlanInput(id, '換一張圖', 'button secondary'), earlier))];
   }
   if (!rooms.some(hasPlanRoom)) {
     return [el('div', {class:'quick-plan-empty'}, el('strong', {}, '還沒有平面圖'),
@@ -6948,6 +7058,7 @@ function quickReadPanel(state, id, run) {
 function pressQuickDesign() {
   const state = draft;
   if (!state.quickDesign || !/^#(pick|heard)(\?|$)/.test(location.hash) || quickReads.has(projectId)) return;
+  if (location.hash.startsWith('#pick') && planReadNotes.get(projectId)?.token) return;   // a stored pick is not read yet
   if (location.hash.startsWith('#heard')) {
     const rooms = state.briefFor === state.idea && state.brief ? plannedRooms(state) : [];
     if (!rooms.length) return;   // B′ goes on only with a room to draw (Owner #119)
@@ -6973,11 +7084,13 @@ function pickPage() {
   if (!state.quickDesign) { location.replace('#entry'); return el('div'); }
   const run = quickReads.get(id);
   if (run?.status === 'waiting') later(() => { if (quickReads.get(id) === run && run.status === 'waiting' && projectId === id) { startQuickRead(id, run.file); render(false); } });
+  if (!run) loadPlanReadNote(id);
+  const note = run ? null : planReadNotes.get(id);
   const rooms = quickRooms(state);
-  const ready = !run && rooms.some(hasPlanRoom);
+  const ready = !run && !note?.token && rooms.some(hasPlanRoom);
   const basic = quickBasicReason(rooms);
   return focusedFlow('flow-pick', null,
-    el('aside', {class:'focus-flow-visual quick-read-panel', 'aria-label':'你的平面圖'}, ...quickReadPanel(state, id, run)),
+    el('aside', {class:'focus-flow-visual quick-read-panel', 'aria-label':'你的平面圖'}, ...quickReadPanel(state, id, run, note)),
     [
       el('h1', {tabindex:'-1'}, '挑 1–3 個喜歡的'),
       el('p', {class:'space-hint'}, '每款都能看到搭配的材質和家具'),
@@ -6988,7 +7101,7 @@ function pickPage() {
       basic && ready && el('p', {class:'quick-over', role:'note'}, basic),
       el('button', {type:'button', class:'button primary', 'data-focus-key':'quick-go', 'data-keep-node':'quick-go',
         ...(ready ? {} : {'aria-disabled':'true', 'aria-describedby':'quick-go-note'}), onclick:pressQuickDesign}, basic ? '看整戶配置' : '變成 3D'),
-      !ready && el('small', {id:'quick-go-note', class:'quick-go-note'}, run?.status === 'failed' ? '換一張讀得到的平面圖就能按。' : run ? '讀完平面圖就能按。' : '先放一張平面圖。')));
+      !ready && el('small', {id:'quick-go-note', class:'quick-go-note'}, run?.status === 'failed' ? '換一張讀得到的平面圖就能按。' : run || note?.token ? '讀完平面圖就能按。' : '先放一張平面圖。')));
 }
 /** B′: a quick design started from one sentence. The sentence is read as on B2 (#heard's design job); the looks, their
  *  mix and a sentence of taste are picked here, and 變成 3D builds the rooms heard, with sizes as estimates. */
@@ -11976,6 +12089,7 @@ function render(focus = true) {
   const id = params.get('project');
   // #119: a plan being read for B2 is dropped once B2 of that home is left (its answer would land nowhere).
   for (const readId of [...quickReads.keys()]) if (route !== 'pick' || (id ?? projectId) !== readId) dropQuickRead(readId);
+  if (route !== 'pick') planReadNotes.clear();   // B2 asks the store again when it is opened
   if (lastPage === 'composing' && (route !== 'composing' || id !== lastProjectId)) {
     // Left B4 while the home was being built: its answer is no longer put in behind the person's back (#110). The request
     // already sent is not cut off (its outcome would become unknown); the store keeps the answer, and the same press
@@ -12154,7 +12268,7 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
 } else {
   // Read-only hook for the end-to-end test: wait until storage is at rest, read what is committed.
   window.draftStore = {idle:async () => { let seen; do { seen = background; await draftStore.idle(); await background; } while (seen !== background); },
-    all:() => draftStore.readAll(), read:id => draftStore.read(id), pending:() => draftStore.pending(), tab:TAB_ID,
+    all:() => draftStore.readAll(), read:id => draftStore.read(id), readPlanRead:id => draftStore.readPlanRead(id), pending:() => draftStore.pending(), tab:TAB_ID,
     unclaimed:() => unclaimedHomes()};
   const fromOthers = () => inBackground(async () => { await draftStore.replay(); await refreshFromStore(true); });
   channel?.addEventListener('message', ({data}) => {

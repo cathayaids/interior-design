@@ -8513,6 +8513,97 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
   });
 
+  await step('#120 讀圖：同案另一頁後選的圖不被先選的晚回覆蓋；同圖重傳保留房間與手動校正；重整或換頁後可重試或沿用原圖', async () => {
+    const {SAMPLE_PLAN_ANALYSIS} = await import('../fast-route/lib/quick-plan.js');
+    const planA = planResponseFromAnalysis(houseAAnalysis), planB = planResponseFromAnalysis(SAMPLE_PLAN_ANALYSIS);
+    const answers = [], holds = [];
+    let reads = 0;
+    const answer = async route => {
+      reads++;
+      const next = answers.shift() ?? {json:planB};
+      if (next.hold) await new Promise(resolve => holds.push(resolve));
+      return route.fulfill({json:next.json}).catch(() => {});
+    };
+    await context.route('**/api/read-plan', answer);
+    const picture = readFileSync(new URL('./imagery/hq-study.jpg', import.meta.url));
+    const plan = name => ({name, mimeType:'image/jpeg', buffer:picture});
+    const panelFile = tab => tab.locator('main .quick-read-panel input[type=file]').first();
+    const names = tab => tab.locator('main .quick-room span').allTextContents();
+    const waitReads = async count => { for (let i = 0; i < 200 && reads < count; i++) await page.waitForTimeout(50); assert.equal(reads, count); };
+    const until = async (check, message) => { for (let i = 0; i < 100 && !await check(); i++) await page.waitForTimeout(50); assert.ok(await check(), message); };
+    let other;
+    try {
+      await page.goto(base + '?flow=quick#entry');
+      await button(mobile ? '用範例試試' : '先用範例平面圖試試').click();
+      await main.locator('.quick-read-facts').waitFor();
+      const home = projectOf(page), pick = page.url();
+      // ④ The owner corrects a room; the same plan sent again keeps that room, its id and the correction.
+      await main.locator('.quick-room').last().click();
+      await button('讀錯了？點這裡改').click();
+      const dialog = page.getByRole('dialog', {name:'修改空間'});
+      await dialog.getByRole('spinbutton', {name:'天花板高度（公尺）', exact:true}).fill('3.17');
+      await dialog.getByRole('button', {name:/套用/}).click();
+      await main.locator('.quick-read-facts').waitFor();
+      const corrected = (await stored(page, home)).draft.spaces.find(space => space.name === '次臥');
+      assert.equal(corrected.h, '3.17');
+      // ① Two pages of the same home: this one picks A (slow), the other then picks B. A's late answer is dropped.
+      other = await context.newPage();
+      await other.goto(pick);
+      await other.locator('main .quick-read-facts').waitFor();
+      answers.push({hold:true, json:planA}, {json:planB});
+      await panelFile(page).setInputFiles(plan('A-slow.jpg'));
+      await waitReads(1);
+      await panelFile(other).setInputFiles(plan('B-latest.jpg'));
+      await waitReads(2);
+      await until(async () => (await stored(page, home)).draft.wholePlan?.name === 'B-latest.jpg', 'B is stored');
+      const afterB = await stored(page, home);
+      const again = afterB.draft.spaces.find(space => space.name === '次臥');
+      assert.equal(again.id, corrected.id, 'the same room keeps its id');
+      assert.equal(again.h, '3.17', 'and the owner\'s ceiling height');
+      holds.shift()();
+      await page.waitForTimeout(800);
+      const final = await stored(page, home);
+      assert.equal(final.rev, afterB.rev, 'the late answer wrote nothing');
+      assert.equal(final.draft.wholePlan.name, 'B-latest.jpg');
+      assert.deepEqual(final.draft.spaces.map(space => space.name), ['客廳', '廚房', '衛浴', '主臥', '次臥']);
+      await until(async () => (await names(page)).length === 5, 'the first page shows B');
+      assert.deepEqual(await names(other), ['客廳', '廚房', '衛浴', '主臥', '次臥']);
+      await other.close();
+      other = null;
+      // A reload while a pick is being read: the pick can be read again from the stored file.
+      answers.push({hold:true, json:planA}, {json:planA});
+      await panelFile(page).setInputFiles(plan('C-reload.jpg'));
+      await waitReads(3);
+      await settled(page);
+      await page.reload();
+      await main.getByText('上次選的平面圖還沒讀完', {exact:true}).waitFor();
+      assert.equal(await button('變成 3D').getAttribute('aria-disabled'), 'true');
+      await button('重試').click();
+      await waitReads(4);
+      await until(async () => (await stored(page, home)).draft.wholePlan?.name === 'C-reload.jpg', 'the retried pick is stored');
+      await until(async () => (await names(page)).join() === '客廳,書房,廚房', 'its rooms are shown');
+      // Another page opened meanwhile: back on B2 the pick is offered again, or the earlier reading is kept.
+      answers.push({hold:true, json:planB});
+      await panelFile(page).setInputFiles(plan('D-left.jpg'));
+      await waitReads(5);
+      await settled(page);
+      await page.goto(base + '?flow=quick#entry');
+      await page.goto(pick);
+      await main.getByText('上次選的平面圖還沒讀完', {exact:true}).waitFor();
+      await button('先用剛才讀到的').click();
+      await main.locator('.quick-read-facts').waitFor();
+      assert.deepEqual(await names(page), ['客廳', '書房', '廚房']);
+      assert.equal(await button('變成 3D').getAttribute('aria-disabled'), null);
+      assert.equal(await page.evaluate(id => window.draftStore.readPlanRead(id), home), null, 'the pick was given up');
+      await page.goto(base + '?flow=classic#entry');
+    } finally {
+      holds.splice(0).forEach(release => release());
+      await other?.close().catch(() => {});
+      await context.unroute('**/api/read-plan', answer);
+      await page.evaluate(() => sessionStorage.removeItem('interior-design.flow')).catch(() => {});
+    }
+  });
+
   group = null;
   await step('沒有程式錯誤', async () => {
     if (teardown.length) console.log(width + ' px 離開中的頁面中止貼圖 ' + teardown.length + ' 筆（pagehide 之後，不算錯誤）');
