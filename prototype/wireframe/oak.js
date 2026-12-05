@@ -8025,6 +8025,9 @@ function gatherPage() {
   const state = draft;
   if (!state.spaces?.length) state.spaces = [Object.assign(namedSpace('客廳'), {assumed:true})];
   if (!state.spaces[state.activeSpace]) state.activeSpace = 0;
+  const scanReview = new URLSearchParams(location.hash.split('?')[1]).get('captureReview');
+  const scannedSpace = state.spaces.findIndex(space => space.id === scanReview && space.capture?.phase === 'complete');
+  if (scannedSpace >= 0) state.activeSpace = scannedSpace;
   const selected = state.spaces[state.activeSpace];
   // C3: a whole plan read here is not drawn at once; the owner first says 整戶, 只做一間 or 挑幾間.
   const reader = spaceFileReader(state, {onPlan:result => {
@@ -8083,6 +8086,33 @@ function gatherPage() {
     if (selected.sizeText) delete selected.sizeText[field];
     if (selected.photoEstimateDims) delete selected.photoEstimateDims[field];
   };
+  if (scannedSpace >= 0) {
+    const bounds = generativeDimensionLimits('w', selected.kind);
+    const value = el('input', {type:'number', inputmode:'decimal', step:'0.001', min:bounds[0], max:bounds[1],
+      value:selected.w || '', required:'', placeholder:'暫估 ' + usual(selected, 'w'), 'aria-label':'房間長度（公尺）'});
+    const done = () => location.replace(href('gather'));
+    const photo = selected.capturePhotos?.at(-1);
+    const picture = photo?.mediaId && el('img', {class:'capture-review-photo', alt:selected.name + '巡拍照片', hidden:''});
+    if (picture) draftStore.readProjectMedia(photo.mediaId, projectMediaScope(projects.get(projectId))).then(record => {
+      if (!picture.isConnected || !record?.blob) return;
+      const url = URL.createObjectURL(record.blob);
+      picture.onload = () => { picture.hidden = false; URL.revokeObjectURL(url); };
+      picture.onerror = () => URL.revokeObjectURL(url);
+      picture.src = url;
+    });
+    const form = el('form', {class:'flow-size capture-review-size', onsubmit:event => {
+      event.preventDefault();
+      recordSize('w', value.value);
+      saveProjects();
+      gatherNotice = '已記下' + selected.name + '的長度。';
+      done();
+    }}, el('label', {class:'flow-size'}, '房間長度（公尺）', value),
+      el('button', {type:'submit', class:'button primary'}, '確認長度'));
+    return focusedFlow('flow-capture-review', 1, null, [el('h1', {}, '確認一個尺寸'),
+      el('p', {}, selected.name + '已保存 ' + capturedFrames + ' 張照片。知道房間長度，就先填一個尺寸。'),
+      picture, form],
+      button('先略過', done, null, 'button secondary'));
+  }
   const sourceLabel = field => {
     if (pendingSizeReview(selected, field)) return selected.sizeText[field] === null ? '舊草稿尺寸，待確認' : '文字讀到，待確認';
     return selected[field] ? sizeSourceLabel(selected, field) : '待補';

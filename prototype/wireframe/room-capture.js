@@ -34,7 +34,8 @@ async function openRoom() {
   const returnToRoom = () => location.replace(back.href);
   main.dataset.roomName = room.name;
   main.replaceChildren();
-  const panel = mountSpaceCapturePanel(main, {capture, onCancel:returnToRoom, onFinish:returnToRoom});
+  const reviewRoom = () => location.replace(back.href + '&captureReview=' + encodeURIComponent(roomId));
+  const panel = mountSpaceCapturePanel(main, {capture, onCancel:returnToRoom, onFinish:reviewRoom});
   main.querySelector('.space-capture-title')?.focus();
   if (saved?.phase === 'complete') await showSavedPhotos(store, scope, room, saved);
   addEventListener('pagehide', event => { if (!event.persisted) panel.dispose(); }, {once:true});

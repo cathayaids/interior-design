@@ -63,7 +63,14 @@ for (const engine of [chromium, webkit]) {
     await count(3);
     await button('拍好了').click();
     await onGather();
+    await page.getByRole('heading', {name:'確認一個尺寸',exact:true}).waitFor();
+    const reviewLength = page.getByRole('spinbutton', {name:'房間長度（公尺）',exact:true});
+    await reviewLength.fill('4.05');
+    await button('確認長度').click();
+    await page.waitForURL(url => url.hash.startsWith('#gather?') && !url.hash.includes('captureReview'));
     assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project'), projectId);
+    const afterReview = await page.evaluate(async id => { await window.draftStore.idle(); return window.draftStore.read(id); },projectId);
+    assert.equal(afterReview.draft.spaces[0].w, '4.05', '只確認一個長度，存回原作品');
     await button(/^查看巡拍.*3 張照片/).click();
     await onCapture();
     const saved = page.getByRole('region', {name:'已保存的巡拍照片'}).getByRole('img');
@@ -82,6 +89,7 @@ for (const engine of [chromium, webkit]) {
     await selected.waitFor();
     const editor = await context.newPage();
     await editor.goto(sourcesURL);
+    await editor.getByRole('heading',{name:'用什麼尺寸畫？',exact:true}).waitFor();
     const method = editor.getByRole('button', {name:'其他方式',exact:true});
     if (await method.isVisible()) await method.click();
     await editor.getByRole('button', {name:'手填尺寸',exact:true}).click();

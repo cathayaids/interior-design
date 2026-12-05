@@ -4681,6 +4681,9 @@ dialog.photo-render .button {width:100%}
 .flow-capture-start canvas {max-width:100%;height:auto;border-radius:var(--radius-md)}
 .flow-capture-start input {width:min(100%,440px);min-height:44px}
 .flow-capture-start p:empty {display:none}
+.flow-capture-review .capture-review-photo {width:100%;max-height:280px;object-fit:contain;border-radius:var(--radius-md);background:var(--paper)}
+.flow-capture-review .capture-review-size {gap:10px;max-width:440px;width:100%}
+
 .model-stills {width:min(100%,1360px);margin:auto;padding:clamp(16px,3vw,32px);background:var(--card);border-radius:24px}
 .model-stills .still-header {display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;margin-bottom:14px}
 .model-stills .still-header h1 {margin:0;font-size:clamp(22px,3vw,32px)}
