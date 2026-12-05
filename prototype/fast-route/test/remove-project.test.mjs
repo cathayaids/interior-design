@@ -60,10 +60,16 @@ async function twoHomes({claimed = false} = {}) {
 
 test('deleting one home removes it and what only it used; the other home and shared files stay', async () => {
   const {backend, a} = await twoHomes();
+  const h1 = backend.state.projects.get('h1');
+  backend.state.projects.set('h1', {...h1, modelStills:[{id:'still-only-h1'}]});
+  backend.state.media.set('still-only-h1', {id:'still-only-h1', at:clock});
+  backend.state.meta.set('home-cover|h1', {key:'home-cover|h1', gen:h1.gen});
   assert.equal(await a.removeProject('h1'), 'done');
   const {projects, meta, media} = backend.state;
   assert.deepEqual([...projects.keys()], ['h2']);
   assert.equal(media.has('only-h1'), false);
+  assert.equal(media.has('still-only-h1'), false);
+  assert.equal(meta.has('home-cover|h1'), false);
   assert.equal(media.has('pick-h1'), false, 'the waiting plan pick goes with its home');
   assert.equal(media.has('shared'), true, 'a file another home uses stays');
   assert.deepEqual([...meta.keys()].filter(key => key.includes('h1')), [REMOVED_PREFIX + 'h1'],

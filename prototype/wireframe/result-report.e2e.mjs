@@ -142,6 +142,7 @@ for (const engine of [chromium, webkit]) {
         assert.ok(record.draft.resultSaved && !record.claimed && !record.draft.signedIn);
         const reopen = main.locator('a[href*="project="]').filter({hasText:'書房'}).first();
         await reopen.click();
+        await main.locator('.home-room-card').filter({hasText:'書房'}).click();
         await reportButton.waitFor();
         assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project'),projectId);
         if (engine === chromium && viewport.width === 390) {

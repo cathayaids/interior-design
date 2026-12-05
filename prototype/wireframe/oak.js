@@ -8181,21 +8181,25 @@ function gatherPage() {
     render(false);
     screen.querySelector('.flow-sizes input')?.focus();
   };
-  const captureLabel = handheld ? capturedFrames ? localCapture.phase === 'complete' ? '查看巡拍' : '繼續拍一圈' : '拍一圈' : '人在現場：拍一圈';
+  const resumeCapture = handheld && capturedFrames > 0;
+  const captureLabel = !handheld ? '人在現場：拍一圈' : !resumeCapture ? '拍一圈'
+    : localCapture.phase === 'complete' ? '查看巡拍・' + capturedFrames + ' 張照片' : '繼續巡拍・已存 ' + capturedFrames + ' 張';
+  const captureAction = el('button', {type:'button', class:'button secondary flow-source-card',
+    'data-pending':handheld ? null : 'walkthrough', onclick:openCapture}, IC.resize(), captureLabel);
   return focusedFlow('flow-gather', 1, null,
     [
       el('h1', {tabindex:'-1'}, '用什麼尺寸畫？'),
       el('p', {class:'space-hint flow-source-intro'}, '可以先用暫估尺寸，或上傳你家的平面圖。'),
       state.manualLayout && el('p', {class:'muted', role:'status'}, '先用手填或暫估的尺寸看示意配置，這一步不需要設計服務。'),
       choice && planScopeChoice(state, choice),
+      resumeCapture && captureAction,
       !showSizes && el('p', {class:'flow-gather-summary'}, state.spaces.length + ' 個空間：' + state.spaces.map(space => space.name).join('、') + '。'),
       el('button', {type:'button', class:'text-link link-button flow-other-toggle', 'aria-expanded':String(othersOpen), onclick:toggleOthers,
         ...(othersOpen ? {'aria-controls':'flow-other-ways'} : {})}, othersOpen ? '收起其他方式' : '其他方式'),
       othersOpen && el('div', {id:'flow-other-ways', class:'flow-sources', role:'group', 'aria-label':'其他方式'},
         el('button', {type:'button', class:'button secondary flow-source-card', onclick:() => go('photo-album')},
           IC.camera(), '照片'),
-        el('button', {type:'button', class:'button secondary flow-source-card', 'data-pending':handheld ? null : 'walkthrough', onclick:openCapture},
-          IC.resize(), captureLabel),
+        !resumeCapture && captureAction,
         el('button', {type:'button', class:'button secondary flow-source-card', 'aria-expanded':String(Boolean(showSizes)),
           'aria-controls':showSizes ? 'flow-room-dimensions' : null, onclick:typeSizes}, IC.resize(), '手填尺寸')),
       el('small', {id:'space-image-privacy', class:'muted'}, '選擇平面圖後會送至 AI 讀圖服務。'),

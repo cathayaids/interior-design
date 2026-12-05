@@ -53,7 +53,7 @@ for (const engine of [chromium, webkit]) {
     await count(1);
     await button('離開').click();
     await onGather();
-    await button(/拍一圈.*繼續拍攝/).click();
+    await button(/^繼續巡拍.*已存 1 張/).click();
     await onCapture();
     await count(1);
     await files.setInputFiles(photos[0]);
@@ -64,7 +64,7 @@ for (const engine of [chromium, webkit]) {
     await button('拍好了').click();
     await onGather();
     assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project'), projectId);
-    await button(/拍一圈.*查看已保存的 3 張照片/).click();
+    await button(/^查看巡拍.*3 張照片/).click();
     await onCapture();
     const saved = page.getByRole('region', {name:'已保存的巡拍照片'}).getByRole('img');
     await saved.nth(2).waitFor();
@@ -74,12 +74,17 @@ for (const engine of [chromium, webkit]) {
     await button('離開').click();
     await onGather();
     const sourcesURL = page.url();
-    await button(/^照片/).click();
+    const more = button('其他方式');
+    if (await more.isVisible()) await more.click();
+    await button('照片').click();
     await page.getByLabel('選書房的照片').setInputFiles(photos);
     const selected = page.getByText('3／6 張', {exact:true});
     await selected.waitFor();
     const editor = await context.newPage();
     await editor.goto(sourcesURL);
+    const method = editor.getByRole('button', {name:'其他方式',exact:true});
+    if (await method.isVisible()) await method.click();
+    await editor.getByRole('button', {name:'手填尺寸',exact:true}).click();
     const length = editor.getByLabel('書房長（公尺）');
     await length.fill('4.1');
     await length.press('Tab');
