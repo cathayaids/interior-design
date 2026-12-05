@@ -353,8 +353,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
   await step('01b 看設計範例', async () => {
     await accountGo('逛範例');
-    await title(/先逛幾個家/);
+    await title(/逛範例，找喜歡的風格/);
     await snap('page-browse');
+    assert.equal(await main.locator('.style-case-card').count(), 6, '原創案例和實際操作範例都可以從同一頁找到');
     assert.deepEqual(await main.locator('.browse-card strong').allTextContents(), ['靜謐橡木', '霧灰', '暖光木質', '床頭木牆', '整面書牆']);
     for (const [index, sampleTitle] of ['客廳・靜謐橡木', '客廳・霧灰', '餐廳・暖光木質', '主臥・床頭木牆', '書房・整面書牆'].entries()) {
       await main.locator('.browse-card').nth(index).click();
@@ -1237,7 +1238,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await firstScreen('解鎖完整設計');
     assert.equal(new URL(await link('解鎖完整設計').evaluate(node => node.href)).hash.split('?')[0], '#unlock');
     assert.equal(new URL(await link('回我的家').evaluate(node => node.href)).hash, '#homes');
-    assert.equal(await link('首頁').getAttribute('href'), '#entry');
+    assert.equal(await link('回首頁').getAttribute('href'), '#entry');
     await button('我的帳號選單').click();
     await main.getByRole('menuitem', {name:'我的家', exact:true}).waitFor();
     await page.keyboard.press('Escape');
@@ -6390,7 +6391,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(send?.disabled, '未選團隊時送出是停用樣式');
     // Sample homes say what they are.
     await page.goto(base + '#browse');
-    await title(/先逛幾個家/);
+    await title(/逛範例，找喜歡的風格/);
     assert.equal(await main.locator('.browse-card .sample-tag').count(), 5);
     await main.locator('.browse-card').first().click();
     await main.getByText('固定的八個空間，不是你的專案。').waitFor();
