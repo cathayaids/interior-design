@@ -2464,6 +2464,7 @@ function homesPage() {
     const status = homeStatus(state);
     const thumb = homeThumb(id);
     const rooms = state.spaces?.filter(space => space?.name).length ?? 0;
+    const referencePhoto = () => projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
     // #117: the cover says where it comes from. The home's own 3D picture is shown whole (contain); without one (or when
     // it cannot be read), a style reference fills the same 3:2 frame, centred and never stretched, and is labelled so.
     const tag = el('span', {class:'home-project-tag', 'aria-hidden':'true'}, thumb ? '你的 3D' : '風格參考圖');
@@ -2472,9 +2473,9 @@ function homesPage() {
       visual.dataset.cover = 'reference';
       tag.textContent = '風格參考圖';
       picture.alt = project.name + '・風格參考圖';
-      picture.src = projectPhoto(stages.length - 1, state);
+      picture.src = referencePhoto();
     };
-    const picture = el('img', {src:thumb ?? projectPhoto(stages.length - 1, state), alt:project.name + (thumb ? '・3D 畫面' : '・風格參考圖'), decoding:'async',
+    const picture = el('img', {src:thumb ?? referencePhoto(), alt:project.name + (thumb ? '・3D 畫面' : '・風格參考圖'), decoding:'async',
       ...(thumb ? {onerror:event => { if (visual.dataset.cover === '3d') asReference(event.target); }} : {})});
     visual.append(picture, tag);
     return el('article', {class:'home-project', 'data-status':status},

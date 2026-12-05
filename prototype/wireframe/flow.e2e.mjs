@@ -7799,6 +7799,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base + '#homes');
     await title('我的空間');
     await page.waitForFunction(() => [...document.querySelectorAll('.recent-homes img')].every(node => node.complete));
+    assert.match(await coverOf(id).locator('img').getAttribute('src'), /study-bedroom-finished\.jpg$/, '先選的房型決定參考圖');
     const referenceCover = await coverFacts(id);
     assert.deepEqual([referenceCover.cover, referenceCover.fit, referenceCover.position, referenceCover.tag, referenceCover.alt, referenceCover.ratio, referenceCover.fills, referenceCover.loaded],
       ['reference', 'cover', '50% 50%', '風格參考圖', '小孩書房・風格參考圖', 1.5, true, true], '參考圖填滿 3:2、置中不變形並標示：' + JSON.stringify(referenceCover));
