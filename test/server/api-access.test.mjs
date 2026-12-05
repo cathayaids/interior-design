@@ -73,9 +73,9 @@ test('valid keys read the catalogue and model, enforce origin allowlists and pri
   const app=await start();
   try {
     const headers={...auth(alice),origin};
-    const info=await fetch(app.base+'/api/catalog',{headers});assert.equal(info.status,200);assert.equal((await info.json()).revision,'r4');
+    const info=await fetch(app.base+'/api/catalog',{headers});assert.equal(info.status,200);assert.equal((await info.json()).revision,'r5');
     const response=await fetch(app.base+'/api/catalog-document',{headers});
-    const doc=await response.json();assert.equal(doc.revision,'r4');
+    const doc=await response.json();assert.equal(doc.revision,'r5');
     assert.equal(response.headers.get('access-control-allow-origin'),origin);
     assert.equal(response.headers.get('cache-control'),'private, no-store');
     assert.match(response.headers.get('vary'),/Origin/);assert.match(response.headers.get('vary'),/Authorization/);

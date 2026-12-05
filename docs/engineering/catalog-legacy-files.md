@@ -96,3 +96,24 @@ CATALOG_GENERATE_DB=<家具庫> sh scripts/build-site.sh   # 建置網站時從�
 ### 重新烘焙物件庫縮圖
 
 先用要烘焙的家具庫副本執行 `npm run catalog:generate -- --db <副本>`，再執行 `node prototype/fast-route/tools/bake-library.mjs`。若有模型僅存在資產 API，在烘焙指令設定 `CATALOG_ASSET_ORIGIN` 指向同一版預覽服務。工具會印出新的暫存目錄，內含 WebP 圖集和更新 `libraryAtlas` 的 `changeset.json`。兩者一起送審，由 SRE 備份後依發布程序套用。
+
+## AD-110: independent style-model names
+
+`catalog/model-style-names.json` supplies display names for imported `part-model`
+items and their default variants. Import rejects a model without an explicit name;
+adding a finish must never rename its model by concatenating material names.
+Existing finish IDs, their order, colors (`c`) and price tiers remain unchanged.
+
+At runtime the catalogue's `item.name` is authoritative. Both `library.json` and
+`CatalogDocument.editor.library.items` add that name to the existing baked model
+metadata. Generated `models[model].name` provides the same fallback for the editor.
+Atlas cells, measured bounds, model files and material identities do not change.
+A cached library document without this optional field remains readable.
+
+For the reviewed preview-only rename, run
+`scripts/catalog/name-style-models.mjs --db <preview-copy>` to inspect the four
+operations. Apply only after a separate naming reviewer approves them, using
+`--apply --by <author> --reviewer <reviewer>`. The script rejects the master path.
+Publish through the change-set workflow, then export the fixture; do not edit SQL
+by hand. AD-110 changes only `model:glam` and `model:globe` item/default-variant
+names. Their material selections and quotes retain the original finish IDs.
