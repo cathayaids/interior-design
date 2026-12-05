@@ -5400,7 +5400,8 @@ function quickEntryPage() {
       screen.querySelector('.quick-entry-say input')?.focus();
     }, entrySay, 'text-link link-button'),
     button(phone ? '人在現場？拍一圈' : '人在現場？用手機拍一圈', () => beginQuickCapture(note), null, 'text-link link-button'),
-    button(phone ? '用範例試試' : '先用範例平面圖試試', beginQuickSample, null, 'text-link link-button'));
+    button(phone ? '用範例試試' : '先用範例平面圖試試', beginQuickSample, null, 'text-link link-button'),
+    el('a', {href:'#browse', class:'text-link'}, '逛風格範例'));
   return el('section', {class:'hero quick-entry', 'aria-labelledby':'entry-title'},
     el('header', {class:'hero-header'},
       el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
@@ -11067,7 +11068,7 @@ function modelStillsPage() {
   const body = el('div', {class:'still-body'});
   const status = el('p', {class:'still-status', role:'status'});
   const layout = el('section', {class:'model-stills'}, el('header', {class:'still-header'},
-    link('‹ 回編輯', 'edit', 'text-link'), el('h1', {}, '高清 3D 截圖'),
+    backToHome(), link('‹ 回編輯', 'edit', 'text-link'), el('h1', {}, '高清 3D 截圖'),
     el('nav', {'aria-label':'高清截圖'}, el('a', {href:modelStillsHref(), class:'button secondary'}, '選角度'),
       el('a', {href:modelStillsHref({panel:'album'}), class:'button secondary'}, '圖集'))), status, body);
   const visible = () => layout.isConnected && location.hash === hash && projectId === owner.id;
@@ -11520,7 +11521,8 @@ function browsePage() {
 
   return el('div', {class:'browse-shell'},
     el('header', {class:'browse-top'},
-      home ? el('a', {href:back, class:'button secondary'}, '返回目前空間') : backToHome(),
+      el('nav', {class:'browse-back', 'aria-label':'返回'},
+        backToHome(), home && el('a', {href:back, class:'button secondary'}, '返回目前空間')),
       accountMenu()),
     el('div', {class:'browse-head'},
       el('h1', {}, '逛範例，找喜歡的風格。'),

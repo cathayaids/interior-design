@@ -209,7 +209,8 @@ body[data-page="browse"] main{min-height:100svh;display:flex;flex-direction:colu
   flex:1;min-height:100svh;padding:28px clamp(16px,4vw,56px) 24px;
   display:flex;flex-direction:column;gap:18px;background:var(--paper);
 }
-.browse-top{display:flex;align-items:center;justify-content:space-between}
+.browse-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.browse-back{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
 .browse-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap}
 .browse-head h1{font-size:clamp(28px,3.4vw,48px);font-weight:600;letter-spacing:-.02em;line-height:1.15}
 .browse-cta{
@@ -4050,6 +4051,7 @@ dialog.photo-render .button {width:100%}
 }
 
 /* D2/D4/D5: the 3D stays full width. One corner button opens a scrollable report over the scene. */
+.focused-result[data-combined-report]:not([data-quick-result]) .focus-result-actions>a.primary {display:inline-flex}
 .focused-result[data-combined-report] .focus-report-button {
   display:inline-flex;gap:8px;min-height:var(--scene-control);border-radius:calc(var(--scene-control) / 2);
   background:var(--scene-glass);box-shadow:var(--scene-shadow);white-space:nowrap;
