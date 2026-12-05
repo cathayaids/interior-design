@@ -3,20 +3,38 @@
 The editor works on v2 rooms since AD-088. AD-089 turns the rooms of an old local draft into v2 when the home is
 opened, so the owner keeps the drawing and the quote while the stored data moves to placements.
 
-## Switch: off by default
+## Switch: on by default (AD-102)
 
-The conversion on opening is **off by default** (PO 2026-12-04, option A): with it off, a page opens v1 rooms exactly
-as before. AD-102 turns it on once the materials page (換一款) and trial products work on v2 rooms, and decides
-whether new rooms are created as v2. To try it in one browser:
+AD-089 shipped the conversion on opening switched off (PO 2026-12-04, option A). AD-102 turned it on once the
+materials page (換一款) and trial products (換一件) drew, priced and listed the same on v2 rooms. One browser can still
+keep v1 rooms, for comparing with the old path:
 
 ```js
-localStorage.setItem('interior-design.roomstate-v2.convert-on-open', 'on')   // reload; removeItem(...) turns it off
+localStorage.setItem('interior-design.roomstate-v2.convert-on-open', 'off')   // reload; removeItem(...) turns it on again
 ```
 
 Whether the switch is on or not, rooms already in v2 get the catalogue revisions, an expired `v1Backup` is dropped,
 and an imported draft file's v2 rooms are checked (below).
 
-## When a room is converted (switch on)
+## New rooms: v2 on their first change (AD-102)
+
+A room nobody has changed is still v1, so it keeps following the layout rules (style, room size, AI proposal).
+Its first change makes it v2 inside that same step (`convertOnFirstEdit`, called by `commit` in
+`prototype/wireframe/oak.js`):
+
+- The step runs as before on v1; then the room after the step and the room before it are both converted with
+  `convertV1ToV2` (the same converter and geometry as on opening). The converted "before" is the baseline (D9 a), its
+  instance ids matched to the converted room by v1 key, so the change is the room's only 「你改過的」 row.
+- No undo step is dropped and nothing is said: the step's `before` snapshot is the untouched v1 room, so undo gives
+  it back (v1 again) and redo the edited v2 room. No `v1Backup` is written: there were no v1 edits to keep.
+- A reload finds the room already v2: nothing is converted, 「你改過的」 and undo are as they were.
+- Same homes as on opening (the homeowner's own; not examples, not older drafts waiting to be imported). Nothing is
+  converted without a catalogue, with the switch off, or when the converter would report a loss for this change that
+  the untouched room does not have: the room then stays v1 and is converted, with its backup, the next time the home
+  is opened.
+- A step that changes no v1 edit (a sofa colourway only) leaves the room v1, as on opening.
+
+## When a room is converted on opening (switch on)
 
 `openAsV2(project)` in `prototype/wireframe/oak.js` runs from `render()`, once per tab and project, the first time
 the home is shown:
@@ -74,7 +92,9 @@ node prototype/wireframe/draft-v2.e2e.mjs http://127.0.0.1:<port>/ [screenshot d
 ```
 
 The e2e runs at 1440 and 390 px under the shared e2e lock: with the switch off the old draft opens as v1 with its
-undo steps; with it on, an old v1 draft with two undo steps opens converted
+undo steps; by default, an old v1 draft with two undo steps opens converted
 (same plan and quote as the shared converter's room, saved as v2 with `v1Backup`, the notice once, undo disabled,
 undo after a new edit stops at the conversion, a reload converts nothing again); a v2 draft file with a 3700 mm rug
-is imported at 3500 mm with the notice; a file with a duplicated placement is refused.
+is imported at 3500 mm with the notice; a file with a duplicated placement is refused; two tabs editing one v2 room
+keep both designs (AD-091); a new room becomes v2 on its first change and keeps its one 「你改過的」 row and its undo
+step across a reload, undo gives the untouched v1 room back and redo the v2 one, and with the switch off it stays v1.

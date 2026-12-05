@@ -124,7 +124,9 @@ export function placementEdits(state, instanceKeys = null, catalog = installedCa
       const size = found.sizeMm ?? found.footprintMm;
       out.curatedItems.push({ slotId: key, productId: found.itemId, ...p.quote,
         dimensionsMm: size && {width:size.w,depth:size.d,height:size.h},
-        placement: { ...p.position, sx:size?.w/1000, sz:size?.d/1000, height:size?.h/1000, rotationDegrees:p.rotationY*180/Math.PI } });
+        // As v1 stored the row (catalogPlacement): the footprint along the room's axes, the angle in degrees (AD-102).
+        placement: { ...p.position, ...(odd(p.rotationY) ? { sx:size?.d/1000, sz:size?.w/1000 } : { sx:size?.w/1000, sz:size?.d/1000 }),
+          height:size?.h/1000, rotationDegrees:Math.round(angle(p.rotationY)*180/Math.PI*1e6)/1e6 } });
     }
     if (found && !p.quote && found.kind !== 'layout-piece') {
       const size = found.sizeMm ?? found.footprintMm;

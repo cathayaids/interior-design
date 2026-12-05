@@ -87,12 +87,12 @@ The same `apply`/`validate`/`describe` entry points now accept:
 
 ```js
 {op:'addCatalogFurniture', selection:{itemId,variantIndex,finishOptionId?}, position?:{x,z}, rotationY?:0, sizeMm?, quote?}
-{op:'replaceCatalogFurniture', target:instanceId, selection:{itemId,variantIndex,finishOptionId?}, sizeMm?, quote?}
+{op:'replaceCatalogFurniture', target:instanceId, selection:{itemId,variantIndex,finishOptionId?}, rotationY?, sizeMm?, quote?}
 {op:'setFurnitureFinish', target:instanceId, finishOptionId}
 ```
 
 Dimensions use integer millimetres in the catalogue frame. Replacement retains
-identity, actual pose, flags and attachments. Room-mode replacement preserves the
+identity, actual pose (unless `rotationY` is given: AD-102, a trial product takes `replacementAngle`), flags and attachments. Room-mode replacement preserves the
 existing frozen dimensions unless the caller explicitly supplies new dimensions;
 new room-mode placements without dimensions start at the shared layout-rule minimum.
 Fixed/variant items always use catalogue dimensions. Replacing a product clears its

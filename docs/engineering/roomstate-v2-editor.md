@@ -40,7 +40,22 @@ colourways. Picking a colourway on a removed sofa/chair brings it back; on a tri
 illustrative piece with its baseline size, as v1 dropped the `curatedItems` row. `foldColourways` is for AD-089 to
 fold a v1 draft's colourway booleans into the converted state.
 
-Trial products (換一件) on a v2 room use `replaceCatalogFurniture` with the product's receipt (D7 a).
+Trial products (換一件, and 換一款 on the materials page) on a v2 room use `replaceCatalogFurniture` with the product's
+receipt (D7 a). AD-102 made them draw, price and list as on v1:
+
+- **Angle.** A product faces the way v1 put it (`replacementAngle` in `furniture-catalog.js`, which
+  `catalogPlacement` carries). The illustrative chair and coffee table are drawn in another frame than the products
+  (90° / 270° apart), so the page sends that angle as the command's optional `rotationY`; without it the command keeps
+  the placement's pose. `pieceRotation` / `productRotation` convert between the two frames.
+- **Back to the room's own piece.** Picking one of the piece's variants on a product (the coffee table's shapes,
+  the sofa's or chair's 換回這件) turns the placement back into `piece:<slot>` facing the same way, then applies the
+  variant: v1 dropped the `curatedItems` row the same way. A room-sized piece (the sofa) gets its size back from the
+  baseline (`room.baselineState`), else the room rule's minimum.
+- **Fabric.** The sofa's or chair's colourway is the piece's finish, which a product does not have. While a product
+  stands in, the fabric chosen for the room's own piece is kept beside the state (`productColourways` on the draft or
+  the space, as `ownSketches`), so 換回這件 brings the piece back in it, as v1 kept it on the draft.
+- **「你改過的」.** A product and the piece it replaced are compared in the piece's frame: replacing is one 「換成試用商品」
+  row, not also a turn; the row's undo puts the piece back facing as it does now.
 
 ## Room size (D8 a) and catalogue size check (6.1)
 
