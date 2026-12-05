@@ -123,7 +123,7 @@ test('home covers read the old formats until saved and never outlive their proje
   w.local.setItem('interior-design.thumb.v2:' + id, JSON.stringify({openedAt:1, picture:v2}));
   assert.equal(await writer.readHomeCover(id, null), v2);
   w.backend.fail = true;
-  assert.equal(await writer.readHomeCover(id, null), v2);
+  assert.equal(await writer.readHomeCover(id, null), null);
   w.backend.fail = false;
   const current = {projectId:id, gen:null, openedAt:2, picture:'data:image/jpeg;base64,bmV3'};
   assert.equal(await writer.saveHomeCover(current), true);
@@ -137,6 +137,8 @@ test('home covers read the old formats until saved and never outlive their proje
   const next = await writer.read(id);
   assert.notEqual(next.gen, before.gen);
   assert.equal(await writer.saveHomeCover({...current, openedAt:3}), false);
+  assert.equal(await writer.readHomeCover(id, next.gen), null);
+  w.backend.fail = true;
   assert.equal(await writer.readHomeCover(id, next.gen), null);
 });
 

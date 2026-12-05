@@ -1221,7 +1221,6 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
       } catch { return false; }
     },
     async readHomeCover(projectId, gen) {
-      const legacy = () => legacyHomeCover(local, projectId);
       try {
         return await backend.tx('readonly', async tx => {
           const project = await tx.get('projects', projectId);
@@ -1229,9 +1228,9 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           const cover = await tx.get('meta', homeCoverKey(projectId));
           if (cover?.gen === gen) return cover.picture;
           // Older covers are linked only by ID. An expired ID can now belong to a different home.
-          return await tx.get('meta', 'expired|' + projectId) ? null : legacy();
+          return await tx.get('meta', 'expired|' + projectId) ? null : legacyHomeCover(local, projectId);
         });
-      } catch { return legacy(); }
+      } catch { return null; }
     },
     /** Every committed project, or null when the transaction store cannot be read. */
     async readAll() {
