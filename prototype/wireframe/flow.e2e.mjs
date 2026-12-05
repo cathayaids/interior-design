@@ -8404,7 +8404,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const resultLink = new URL(await link('看本案成品').getAttribute('href'), page.url());
     assert.equal(resultLink.hash, '#result?project=' + home + '&view=orbit');
     for (const name of ['設計師＋工班', '只找統包工班']) await button(name).waitFor();
-    assert.deepEqual(await main.locator('.step-strip li').allTextContents(), ['1 送整份資料', '2 現場丈量', '3 正式報價', '4 簽約開工']);
+    assert.deepEqual(await main.locator('.step-strip li').allTextContents(), ['1 交接資料', '2 現場丈量', '3 正式報價', '4 簽約開工']);
     const team = name => main.getByRole('group', {name:'團隊'}).getByRole('button', {name:new RegExp('^(照片)?\\s*' + name)});
     for (const name of ['示意團隊 A', '示意團隊 B', '示意團隊 C']) await team(name).click();
     await main.getByText('已選 3／3 組', {exact:true}).waitFor();
