@@ -4,6 +4,9 @@
 //      converts nothing again.
 //   2. A v2 draft file whose rug was edited past the catalogue is imported with the size cut back, and says so.
 //   3. A draft file whose v2 room is not valid is refused.
+//   4. AD-091: one v2 room open in two tabs of one browser, both edited and saved. The tab that saves second (it read the
+//      same version and heard nothing of the first) does not overwrite: its design becomes a copy, it says so, and both
+//      designs open whole from 「我的空間」.
 // Usage: node prototype/wireframe/draft-v2.e2e.mjs <preview URL> [screenshot dir]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -155,7 +158,88 @@ try {
     assert.ok(!(await stored(importer.page, 'demo-95')), 'nothing was saved');
     assert.deepEqual(importer.errors, []);
     await importer.context.close();
-    console.log(`${width}px RoomState v2 draft conversion: open, undo stop, import check: PASS`);
+
+    // 4. Two tabs, one v2 room, both edited and saved (AD-091).
+    const tabs = await browser.newContext({viewport:{width, height:900}, reducedMotion:'reduce'});
+    await tabs.addInitScript(([key, draft]) => {
+      localStorage.setItem('interior-design.roomstate-v2.convert-on-open', 'on');
+      // Seeded once for the browser (both tabs share its storage), not once per tab.
+      if (!localStorage.getItem('ad091-seeded')) {
+        localStorage.setItem(key, JSON.stringify({v:2, id:'demo-96', name:'兩個分頁的客廳', rev:1, draft}));
+        localStorage.setItem('ad091-seeded', '1');
+      }
+    }, [key('demo-96'), v1Draft]);
+    const tabErrors = [];
+    const openTab = async deaf => {
+      const page = await tabs.newPage();
+      page.on('pageerror', error => tabErrors.push(error.message));
+      // Tab B hears nothing from tab A, as when both read the same version a moment apart: no BroadcastChannel and no
+      // storage events reach the page. Its own saves still go through the store and its version check.
+      if (deaf) await page.addInitScript(() => {
+        window.BroadcastChannel = undefined;
+        window.addEventListener('storage', event => event.stopImmediatePropagation(), true);
+      });
+      await page.goto(new URL('#edit?project=demo-96', base).href);
+      const main = page.locator('main');
+      await main.locator('.panel-tab-body').waitFor();
+      await page.evaluate(() => window.draftStore.idle());
+      return {page, main};
+    };
+    const pickIn = async (main, name) => {
+      const tools = main.locator('.edit-advanced');
+      if (await tools.count() && !(await tools.evaluate(node => node.open))) await tools.locator('summary').click();
+      await main.getByRole('tab', {name:'選中', exact:true}).click();
+      await main.getByRole('combobox', {name:'正在編輯', exact:true}).selectOption({label:name});
+    };
+    const tabA = await openTab(false);
+    const start = await stored(tabA.page, 'demo-96');
+    assert.equal(start.draft.edits.v, 2, 'the room is v2 before either tab edits');
+    const tableAt = at(start.draft.edits, 'table').position;
+    const chairId = at(start.draft.edits, 'chair').instanceId;
+    const tabB = await openTab(true);
+    assert.equal((await stored(tabB.page, 'demo-96')).rev, start.rev, 'both tabs read the same version');
+    // A moves the coffee table and saves.
+    await pickIn(tabA.main, '茶几');
+    await tabA.main.getByRole('button', {name:'位置', exact:true}).click();
+    await tabA.main.getByRole('button', {name:'往右移 5 公分', exact:true}).click();
+    await tabA.page.evaluate(() => window.draftStore.idle());
+    const first = await stored(tabA.page, 'demo-96');
+    assert.equal(first.rev, start.rev + 1);
+    assert.notDeepEqual(at(first.draft.edits, 'table').position, tableAt, 'tab A saved its move');
+    assert.equal(new URL(tabB.page.url()).hash, '#edit?project=demo-96', 'tab B has not caught up');
+    // B, still on the version both read, takes the chair out and saves.
+    await pickIn(tabB.main, '單椅');
+    await tabB.main.getByRole('button', {name:'拿掉', exact:true}).click();
+    await tabB.main.getByRole('button', {name:'拿掉單椅', exact:true}).click();
+    await tabB.page.waitForFunction(() => !location.hash.endsWith('project=demo-96'));
+    const copyId = new URLSearchParams(new URL(tabB.page.url()).hash.split('?')[1]).get('project');
+    const note = tabB.page.locator('.split-note');
+    await note.getByText('另一個分頁先存了不同的修改。這一頁的版本已另存成「兩個分頁的客廳（另一個分頁的版本）」，兩份都在「我的空間」。', {exact:true}).waitFor();
+    if (shots) await tabB.page.screenshot({path:`${shots}/${width}-after-two-tabs-conflict.png`});
+    await tabB.page.evaluate(() => window.draftStore.idle());
+    // Neither design is lost: A's is the project, B's is the copy, each whole and still v2.
+    const original = await stored(tabB.page, 'demo-96'), copy = await stored(tabB.page, copyId);
+    assert.ok(original && copy, 'both designs are stored');
+    assert.equal(original.rev, first.rev, 'the second writer did not write over the first');
+    assert.deepEqual(original.draft.edits, first.draft.edits, "tab A's design is whole");
+    assert.ok(!original.draft.edits.removedDefaults.some(row => row.instanceId === chairId), "tab B's change is not in tab A's design");
+    assert.equal(copy.draft.edits.v, 2);
+    assert.ok(copy.draft.edits.removedDefaults.some(row => row.instanceId === chairId), "tab B's design has its change");
+    assert.deepEqual(at(copy.draft.edits, 'table').position, tableAt, "tab A's move is not in tab B's design");
+    assert.deepEqual([copy.name, copy.origin], ['兩個分頁的客廳（另一個分頁的版本）', {kind:'conflict', of:'demo-96'}]);
+    // Both open from 「我的空間」 as they were saved.
+    const homes = await tabs.newPage();
+    homes.on('pageerror', error => tabErrors.push(error.message));
+    await homes.goto(new URL('#homes', base).href);
+    for (const id of ['demo-96', copyId]) await homes.locator('main a[href*="project=' + id + '"]').first().waitFor({state:'attached'});
+    for (const [id, removedChair] of [['demo-96', false], [copyId, true]]) {
+      await homes.goto(new URL('#edit?project=' + id, base).href);
+      await homes.locator('main .panel-tab-body').waitFor();
+      await homes.waitForFunction(want => Boolean(document.querySelector('.edited-rows')?.textContent.includes('已拿掉')) === want, removedChair);
+    }
+    assert.deepEqual(tabErrors, []);
+    await tabs.close();
+    console.log(`${width}px RoomState v2 draft conversion: open, undo stop, import check, two tabs: PASS`);
   }
 } finally {
   await browser.close();
