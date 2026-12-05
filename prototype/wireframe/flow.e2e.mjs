@@ -3928,7 +3928,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }
       const returnHome = header.getByRole('link', {name:'回首頁',exact:true});
       assert.equal(await returnHome.getAttribute('href'), '#entry');
-      assert.ok((await returnHome.boundingBox()).width >= 44, '回首頁有足夠的點按寬度');
+      const homeBox = await returnHome.boundingBox();
+      assert.ok(homeBox.width >= 44 && homeBox.height >= 44, '回首頁有足夠的點按範圍');
       await page.keyboard.press('Escape');
       assert.ok(await toggle.evaluate(node => node === document.activeElement && node.getAttribute('aria-expanded') === 'false'), 'Esc 關閉並回到帳號鈕');
     }

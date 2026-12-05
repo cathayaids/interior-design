@@ -2370,8 +2370,8 @@ function resumeHref(id, project) {
 /** 「上次編輯」: when the design last changed, not when it was last opened (that time decides the seven days). */
 const editedTime = state => state.editedAt ?? state.history?.at(-1)?.at ?? null;
 // The words of the 12/05 boards (G3): a free home is a preview; an unlocked home is being edited; a sent home is with a team.
-const homeStatus = state => state.sent ? '已交給團隊' : state.unlocked ? '編輯中' : '免費預覽';
-const homeFilters = ['全部', '免費預覽', '編輯中', '已交給團隊'];
+const homeStatus = state => state.sent ? '交接預覽' : state.unlocked ? '編輯中' : '免費預覽';
+const homeFilters = ['全部', '免費預覽', '編輯中', '交接預覽'];
 let homeFilter = '全部';
 let newSpaceOpen = false;   // G4: the form for one more room of an unlocked home
 let homesSaid = '';         // what the last delete on 「我的家」 did, said once
@@ -2466,7 +2466,8 @@ function accountMenu() {
 
 /* G3／G4: the desktop navigation includes account pages. On phones the top menu holds secondary destinations. */
 function accountShell(current, ...main) {
-  const signed = [...projects.values()].some(project => project.claimed || project.draft?.signedIn);
+  const selected = accountProject();
+  const saved = selected?.claimed;
   const items = cls => [['homes', IC.home(), '我的家', '#homes'], ['favorites', IC.heart(), '收藏', '#homes?section=favorites'],
     ['browse', IC.cube(), '逛範例', '#browse'], ['help', IC.help(), '說明', '#homes?section=help']].map(([key, icon, label, target]) =>
     el('a', {href:target, class:cls, ...(current === key ? {'aria-current':'page'} : {})}, icon, el('span', {}, label)));
@@ -2475,10 +2476,10 @@ function accountShell(current, ...main) {
       el('a', {href:'#entry', class:'dash-brand', 'aria-label':'空間設計・首頁'}, brandMark(30), el('span', {}, '空間設計')),
       el('a', {href:'#entry', class:'account-home-link'}, el('span', {'aria-hidden':'true'}, '‹'), '回首頁'),
       ...items('dash-nav-item'),
-      ...accountDestinations.map(([route, label, icon]) => el('a', {class:'dash-nav-item', href:accountHref(route, accountProject())},
+      ...accountDestinations.map(([route, label, icon]) => el('a', {class:'dash-nav-item', href:accountHref(route, selected)},
         icon(), el('span', {}, label))),
       el('div', {class:'account-who'}, el('span', {class:'home-avatar', 'aria-hidden':'true'}, '你'),
-        el('span', {class:'account-who-text'}, el('b', {}, signed ? '本機保存' : '訪客'),
+        el('span', {class:'account-who-text'}, el('b', {}, saved ? '本機保存' : '訪客'),
           el('small', {}, '作品存在這台裝置')))),
     el('div', {class:'dash-main'}, ...main),
     el('nav', {class:'account-tabbar', 'aria-label':'我的家分頁'}, items('account-tab')));
@@ -2870,7 +2871,9 @@ function homePage() {
       el('a', {href:'#homes', class:'home-back', 'aria-label':'回我的家'}, '‹', el('span', {}, '我的家')),
       el('div', {class:'dash-title'}, el('h1', {}, project.name)),
       homePeople(), invite('.home-top'), team()),
-    inviteOpen && el('p', {class:'home-invite-note', id:'home-invite-note', role:'status'}, '邀家人一起看、一起改，要等正式帳號開放；試玩版還不能邀請。'),
+    inviteOpen && el('div', {class:'home-invite-note', id:'home-invite-note'},
+      el('span', {role:'status'}, '邀家人一起看、一起改，要等正式帳號開放；試玩版還不能邀請。'),
+      ' ', el('a', {href:accountHref('members', project), class:'text-link'}, '查看家人與共用')),
     el('section', {class:'home-rooms', 'aria-labelledby':'home-rooms-title'},
       el('h2', {id:'home-rooms-title'}, '空間'),
       el('div', {class:'home-room-grid'}, roomCards, addRoom),
