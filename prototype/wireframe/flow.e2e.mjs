@@ -8234,7 +8234,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     const dim = await cards.evaluateAll(nodes => nodes.map(node => Number(getComputedStyle(node).opacity)));
     assert.ok(dim[2] < dim[0] && dim[2] < dim[1], '專業欄比其他兩欄淡：' + dim);
-    assert.match(await main.locator('.pricing-note').textContent(), /價格待定。試玩免費/);
+    assert.match(await main.locator('.pricing-note').textContent(), /價格待定。試玩不收費，也不會建立訂閱/);
     await openPaid();
     await title('編輯客廳');
     const quote = main.locator('.quote-fold .stage-quote strong');

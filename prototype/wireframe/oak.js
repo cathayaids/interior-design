@@ -10846,7 +10846,7 @@ function pricingPage() {
           el('small', {}, '試玩無須取消。正式收費與取消條款待定。')),
         index === 2 && el('small', {}, '試玩可體驗進階功能。'));
     })),
-    el('p', {class:'pricing-note'}, '價格待定。試玩免費，施工圖須經設計師覆核與現場丈量。'));
+    el('p', {class:'pricing-note'}, '價格待定。試玩不收費，也不會建立訂閱。施工圖須經設計師覆核與現場丈量。'));
 }
 
 // What the furniture list (D1) just changed, said once on that page; not part of the design.
