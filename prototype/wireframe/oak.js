@@ -276,7 +276,7 @@ let pressHold = null;
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices'];
-const standalone = ['entry', 'homes', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'pick', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing'];
+const standalone = ['entry', 'capture-start', 'homes', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'pick', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing'];
 
 // Keep Chinese words and measurements together while preserving the original copy.
 const proseSegmenter = typeof Intl.Segmenter === 'function'
@@ -5137,10 +5137,44 @@ function beginQuickSample() {
   saveProjects([], project);
   go('pick', id);
 }
-/** 「人在現場？用手機拍一圈」: the walk-through of C2 on a phone; a computer is told to open the site on one. */
+/** The QR contains a public phone entry, with no desktop project's identifier or materials. */
+function captureStartPage() {
+  const handheld = matchMedia('(max-width: 767px)').matches;
+  const status = el('p', {role:'status'});
+  let options;
+  if (handheld) {
+    const start = button('在這支手機開始巡拍', async () => {
+      start.disabled = true;
+      await beginQuickCapture(status);
+      if (start.isConnected) start.disabled = false;
+    }, null, 'button primary');
+    options = [el('p', {}, '跟著畫面指引拍房間。照片會存在這支手機。'), start, status];
+  } else {
+    const url = new URL('/?flow=quick#capture-start', location.origin).href;
+    const code = el('canvas', {role:'img', 'aria-label':'手機巡拍 QR Code', hidden:''});
+    import('./capture-qr.js').then(async ({default:qr}) => {
+      if (!code.isConnected) return;
+      await qr.toCanvas(code, url, {width:224, margin:3});
+      if (code.isConnected) code.hidden = false;
+    }).catch(() => { status.textContent = '請用下方連結在手機開始。'; });
+    const field = el('input', {type:'url', value:url, readonly:'', 'aria-label':'手機巡拍連結', onfocus:event => event.target.select()});
+    options = [
+      el('p', {}, '用手機相機掃描，從手機開始一份巡拍。照片與尺寸會保留在手機。'),
+      code, field,
+      button('複製手機連結', async () => {
+        try { await navigator.clipboard.writeText(url); status.textContent = '已複製手機連結。'; }
+        catch { field.focus(); status.textContent = '已選取連結，可以手動複製。'; }
+      }, null, 'button secondary'), status,
+    ];
+  }
+  return focusedFlow('flow-capture-start', null, null,
+    [el('h1', {}, '人在現場？拍一圈'), ...options],
+    el('a', {href:'#entry', class:'button secondary'}, '回首頁'));
+}
+
 async function beginQuickCapture(note) {
   if (!matchMedia('(max-width: 767px)').matches) {
-    note.textContent = '拍一圈要用手機：用手機打開這個網站，再點「人在現場？拍一圈」。';
+    location.hash = '#capture-start';
     return;
   }
   const id = newQuickHome();
@@ -7821,7 +7855,7 @@ function gatherPage() {
   const capturedFrames = Array.isArray(localCapture?.frames) ? localCapture.frames.length : 0;
   const openCapture = async () => {
     if (!handheld) {
-      note.textContent = '掃碼巡拍還在準備中。可以先用平面圖或照片。';
+      note.replaceChildren('同案跨裝置的掃碼巡拍還在準備中。', el('a', {class:'text-link', href:'#capture-start'}, '在手機另開巡拍'));
       note.scrollIntoView({block:'nearest'});
       return;
     }
@@ -10960,6 +10994,7 @@ function openedLayer() {
 }
 
 const pages = {
+  'capture-start': captureStartPage,
   entry: () => quickFlow() ? quickEntryPage() : el('section', {class:'hero', 'aria-labelledby':'entry-title'},
     el('header', {class:'hero-header'},
       el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),

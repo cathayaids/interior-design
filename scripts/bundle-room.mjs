@@ -19,3 +19,12 @@ await build({
     },
   }],
 });
+
+await build({
+  entryPoints: ['qrcode/lib/browser.js'],
+  outfile: 'dist/capture-qr.js',
+  bundle: true,
+  minify: true,
+  target: 'es2022',
+  format: 'esm',
+});

@@ -4674,3 +4674,8 @@ dialog.photo-render .button {width:100%}
   .focused-result[data-view="plan"][data-home] {grid-template-rows:auto minmax(356px,1fr) auto}
   .focused-result[data-home] .whole-home-3d {min-height:0}
 }
+
+.flow-capture-start .focus-flow-content {align-items:start}
+.flow-capture-start canvas {max-width:100%;height:auto;border-radius:var(--radius-md)}
+.flow-capture-start input {width:min(100%,440px);min-height:44px}
+.flow-capture-start p:empty {display:none}
