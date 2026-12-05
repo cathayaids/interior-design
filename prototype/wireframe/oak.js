@@ -11334,6 +11334,7 @@ function designSummary() {
 function paidStep(step, titleText, body, footer) {
   return el('section', {class:'pricing-shell paid-step', 'aria-labelledby':'paid-step-title'},
     el('header', {class:'pricing-header'},
+      backToHome('pricing-brand'),
       el('a', {href:href(planOrigin()), 'aria-label':'取消，回到設計'}, '×'),
       el('small', {class:'paid-step-count'}, paidTier().name + '方案・第 ' + step + ' 步／2'),
       el('h1', {id:'paid-step-title'}, titleText)),
@@ -11373,8 +11374,8 @@ function signupPage() {
     go('checkout');
   };
   return paidStep(1, '先建立帳號', [
-    el('p', {}, '付款前先有帳號，設計才會跟著你。'),
-    el('p', {class:'paid-step-carry'}, el('small', {}, '會一起帶進帳號：'), el('strong', {}, designSummary())),
+    el('p', {}, '先試玩帳號與結帳流程。這個設計會留在目前的裝置。'),
+    el('p', {class:'paid-step-carry'}, el('small', {}, '這次試玩的設計'), el('strong', {}, designSummary())),
     status,
     slow ? button('重新載入再試一次', () => location.reload(), null, 'button primary') : !waiting && el('div', {class:'paid-step-choices', role:'group', 'aria-label':failed ? '重試建立帳號' : '建立帳號的方式'},
       failed ? button('再試一次', signIn, null, 'button primary') : [
@@ -11399,7 +11400,7 @@ function checkoutPage() {
     el('p', {class:'paid-step-demo'}, '這是進階試玩，無需付款，也不會寄發票。'),
     el('dl', {class:'paid-step-summary'},
       el('dt', {}, '方案'), el('dd', {}, tier.name + '・' + (annual ? '年繳' : '月繳')),
-      el('dt', {}, '金額'), el('dd', {}, '定價中（示意）'),
+      el('dt', {}, '本次試玩'), el('dd', {}, 'NT$0'),
       el('dt', {}, '這個設計'), el('dd', {}, designSummary())),
     el('fieldset', {class:'paid-step-methods'}, el('legend', {}, '示意付款方式'),
       PAY_METHODS.map(name => el('label', {},
