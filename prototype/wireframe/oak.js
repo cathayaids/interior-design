@@ -3028,6 +3028,8 @@ function editModelStage(room, look) {
           render(false);
         },
       });
+      const onCover = saveHomeCover(projectId);
+      if (onCover) own.api.requestCover?.(onCover);
       const zoom = delta => {
         const {index, atMin, atMax} = own.api.zoomBy(delta);
         draft.zoomIndex = index;
