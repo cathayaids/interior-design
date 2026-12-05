@@ -2,7 +2,9 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { planResponseFromAnalysis } from '../lib/plan.js';
-import { styleSwatches } from '../lib/design-proposal.js';
+import { generatedRoomLook, styleSwatches } from '../lib/design-proposal.js';
+import { normalizeDesignStyles, STYLE_LABELS } from '../lib/generative-design.js';
+import { STYLE_CASES } from '../lib/style-cases.js';
 import { fitToShape, roomGeometry, shapePieces } from '../lib/home-model.js';
 import { roomLayout } from '../lib/layout.js';
 import { factsText, planFacts, planSvg, roomPing, SAMPLE_PLAN_ANALYSIS, swatchSvg, whiteModelSvg } from '../lib/quick-plan.js';
@@ -64,11 +66,35 @@ test('the white model includes each room and its walls while the design is being
 });
 
 test('every look has four swatches drawn from the colours its rooms use', () => {
-  for (let index = 0; index < 6; index++) {
+  for (let index = 0; index < STYLE_LABELS.length; index++) {
     const swatches = styleSwatches(index);
     assert.deepEqual(swatches.map(item => item.label), ['地板', '牆面', '布料', '木作']);
     assert.ok(swatches.every(item => /^#[0-9a-f]{6}$/i.test(item.color)), 'look ' + index);
   }
-  assert.deepEqual(styleSwatches(9), []);
+  assert.deepEqual(styleSwatches(STYLE_LABELS.length), []);
   assert.match(swatchSvg(styleSwatches(0)), /aria-label="地板、牆面、布料、木作"/);
+});
+
+test('original case IDs append to saved styles and are accepted by the design service', () => {
+  assert.deepEqual(STYLE_LABELS.slice(0, 6), ['靜謐橡木', '霧灰極簡', '墨綠復古', '暖光木質', '日式無印', '書牆收納']);
+  for (const {index, name} of STYLE_CASES) {
+    assert.equal(STYLE_LABELS[index], name);
+    assert.deepEqual(normalizeDesignStyles([{index, weight:70}, {index:0, weight:30}]), [
+      {index, weight:.7}, {index:0, weight:.3},
+    ]);
+  }
+  assert.equal(normalizeDesignStyles([{index:STYLE_LABELS.length, weight:100}]), null);
+});
+
+test('case swatches are the actual finishes even when generation suggests a general palette', () => {
+  const proposedFinishes = {palette:'sage', floor:'oak', desk:'window'};
+  const finishes = STYLE_CASES.map(({index}) => {
+    const look = generatedRoomLook({}, proposedFinishes, [{index, weight:100}], {leadSurfaces:true});
+    assert.deepEqual(styleSwatches(index).slice(0, 3).map(item => item.color), [look.floor, look.wall, look.sofa]);
+    return look.floor + look.wall + look.sofa;
+  });
+  assert.equal(new Set(finishes).size, STYLE_CASES.length);
+  const legacy = generatedRoomLook({}, proposedFinishes, [{index:0, weight:100}]);
+  assert.equal(legacy.floor, '#d9c6a4');
+  assert.equal(legacy.wall, '#c2ccbc');
 });

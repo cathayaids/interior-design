@@ -14,6 +14,7 @@ import { createPhotoRenderClient, newProjectKey } from './fast-route/lib/photo-r
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
+import { STYLE_CASES, styleCase } from './fast-route/lib/style-cases.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
 import { curationRequest } from './fast-route/lib/curation.js';
@@ -2580,7 +2581,8 @@ function homesPage() {
     const status = homeStatus(state);
     const roomNames = state.spaces?.filter(space => space?.name).map(space => space.name) ?? [];
     const when = editedTime(state);
-    const referencePhoto = projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
+    const originalStyle = state.quickDesign && styleCase(mainStyle(state));
+    const referencePhoto = originalStyle ? casePicture(originalStyle) : projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
     // #117: the cover says where it comes from. The home's own 3D picture is shown whole (contain); without one (or when
     // it cannot be read), a style reference fills the same 3:2 frame, centred and never stretched, and is labelled so.
     const tag = el('span', {class:'home-project-tag', 'aria-hidden':'true'});
@@ -2605,6 +2607,7 @@ function homesPage() {
         el('div', {class:'home-project-title'},
           el('a', {href:href('home', id), class:'home-project-link'}, project.name),
           pill(status, state.unlocked && !state.sent ? 'green' : 'linen')),
+        originalStyle && el('small', {class:'home-project-style'}, originalStyle.name),
         el('small', {class:'home-project-time'}, (roomNames.length ? roomNames.join('、') : rooms[state.room] ?? looks[state.style] ?? looks[0])
           + '・' + (when ? editedAgo(when) + '改過' : '剛建立')),
         el('div', {class:'home-project-foot'}, homePeople(), homeCardMenu(id, project))));
@@ -2677,7 +2680,7 @@ function homePage() {
   const spaces = (state.spaces ?? []).map((space, index) => [space, index]).filter(([space]) => space?.name);
   const space = activeSpace();
   const roomName = activeRoomName();
-  const stylePart = looks[state.style] ?? looks[0];
+  const stylePart = (state.quickDesign && styleCase(mainStyle(state))?.name) || looks[state.style] || looks[0];
   const roomCard = (name, cost, index, scene) => el('a', {href:resumeHref(id, project), class:'home-room-card',
     onclick:() => { if (index != null) state.activeSpace = index; }},
     el('span', {class:'home-room-thumb'}, el('img', {src:scene, alt:'', loading:'lazy'})),
@@ -5291,7 +5294,7 @@ let looksPreloaded = false;
 function preloadLooks() {
   if (looksPreloaded) return;
   looksPreloaded = true;
-  for (const [, picture] of DESIGN_STYLES) Object.assign(new Image(), {decoding:'async', src:picture()});
+  for (const [, picture] of BASE_DESIGN_STYLES) Object.assign(new Image(), {decoding:'async', src:picture()});
 }
 const planMedia = file => MEDIA.includes(file.type) || (!file.type && /\.pdf$/i.test(file.name));
 const wrongPlanMedia = '請選擇 JPG、PNG、WebP、GIF 或 PDF。';
@@ -5309,13 +5312,17 @@ function beginQuickPlan(file) {
   go('pick', id);
 }
 /** 「先用範例平面圖試試」: the bundled sample, parsed like an upload; nothing is sent to the reading service. */
-function beginQuickSample() {
+function beginQuickSample(caseIndex) {
   const id = newQuickHome();
   const project = projects.get(id);
   const result = planResponseFromAnalysis(SAMPLE_PLAN_ANALYSIS);
   applySpaceFile(project.draft, {name:'範例平面圖'}, result, {preferReference:true, syncSelection:false});
   project.draft.activeSpace = 0;
   project.draft.samplePlan = true;
+  if (Number.isInteger(caseIndex) && styleCase(caseIndex)) {
+    project.draft.designStylesMode = 'lead';
+    pickLooks(project.draft, [{index:caseIndex, weight:100}]);
+  }
   project.name = '範例：' + project.draft.spaces.map(space => space.name).join('、');
   saveProjects([], project);
   go('pick', id);
@@ -6215,11 +6222,13 @@ const jobsByKey = new Map();
 const jobKey = state => { for (const [id, project] of projects) if (project.draft === state) return id; return state; };
 const designJobs = {get:state => jobsByKey.get(jobKey(state)), set:(state, job) => jobsByKey.set(jobKey(state), job), delete:state => jobsByKey.delete(jobKey(state))};
 
-// The six looks of the revised boards. draft.style (0–2) stays for photos and older pages; 3–5 draw on look 0.
-const DESIGN_STYLES = [
+// draft.style (0–2) stays for photos and older pages. designStyles stores the full choice.
+const BASE_DESIGN_STYLES = [
   ['靜謐橡木', () => image(0)], ['霧灰極簡', () => './imagery/hq-living-fog.jpg'], ['墨綠復古', () => './imagery/hq-living-green.jpg'],
   ['暖光木質', () => './imagery/hq-dining.jpg'], ['日式無印', () => './imagery/hq-living-2.jpg'], ['書牆收納', () => './imagery/hq-study.jpg'],
 ];
+const casePicture = item => './imagery/' + item.image;
+const DESIGN_STYLES = [...BASE_DESIGN_STYLES, ...STYLE_CASES.map(item => [item.name, () => casePicture(item)])];
 const pingText = label => label === '30 以上' ? '30 坪以上' : label + ' 坪';
 const designStylesOf = state => state.designStyles?.length ? state.designStyles : [{index:state.style ?? 0, weight:100}];
 const mainStyle = state => designStylesOf(state).reduce((best, item) => item.weight > best.weight ? item : best).index;
@@ -6525,7 +6534,7 @@ function setTypedTaste(id, value) {
 function recommendedLooks(state) {
   return typeof designProposalLib.recommendGenerativeStyles === 'function'
     ? designProposalLib.recommendGenerativeStyles({idea:state.idea, household:state.answers?.household, secondRoom:state.answers?.secondRoom,
-      preferences:state.answers?.musts ?? [], needs:state.brief?.needs ?? []}) : DESIGN_STYLES.map((_, index) => index);
+      preferences:state.answers?.musts ?? [], needs:state.brief?.needs ?? []}) : BASE_DESIGN_STYLES.map((_, index) => index);
 }
 /** Until the owner picks, the looks follow the recommendation (recomputed as answers change) and are what is sent. */
 const looksPicked = state => Boolean(state.designStyles?.length) && state.designStylesFrom !== 'recommended';
@@ -7085,13 +7094,20 @@ function quickMix(state) {
   return [...looks].sort((a, b) => b.weight - a.weight)
     .map(item => DESIGN_STYLES[item.index][0] + (looks.length > 1 ? ' ' + item.weight + '%' : '')).join('・');
 }
-/** The six looks with their pictures, swatches and order of picking. Kept through redraws like B2's (#113). */
+const quickLookCollection = new Map();
+/** Keep the selected collection and order through redraws while a plan is being read. */
 function quickLookCards(state) {
   const picked = quickPicked(state);
+  const collection = quickLookCollection.get(projectId) ?? (picked.some(styleCase) ? 'original' : 'default');
+  const selectCollection = key => {
+    quickLookCollection.set(projectId, key);
+    render(false);
+  };
   const recommended = recommendedLooks(state);
   let shownOrder = lookOrders.get(projectId);
   if (!shownOrder || shownOrder.idea !== state.idea) lookOrders.set(projectId, shownOrder = {idea:state.idea, order:recommended});
-  return el('div', {class:'quick-look-grid', role:'group', 'aria-label':'風格（最多三個）'}, shownOrder.order.map(index => {
+  const shown = collection === 'original' ? STYLE_CASES.map(item => item.index) : shownOrder.order;
+  const cards = el('div', {class:'quick-look-grid', role:'group', 'aria-label':'風格（最多三個）'}, shown.map(index => {
     const [name, picture] = DESIGN_STYLES[index];
     const rank = picked.indexOf(index);
     return el('button', {type:'button', class:'flow-look quick-look', 'data-look':String(index), 'data-focus-key':'look:' + index,
@@ -7100,8 +7116,14 @@ function quickLookCards(state) {
         rank >= 0 && el('b', {class:'quick-look-rank', 'aria-label':'第 ' + (rank + 1) + ' 個'}, String(rank + 1))),
       el('span', {class:'quick-look-name'}, el('strong', {}, name),
         !picked.length && index === recommended[0] && el('small', {class:'flow-recommended'}, '推薦'), svg(swatchSvg(styleSwatches(index), 14))),
-      el('small', {class:'quick-look-note'}, LOOK_NOTES[index]));
+      el('small', {class:'quick-look-note'}, styleCase(index)?.note ?? LOOK_NOTES[index]));
   }));
+  return el('div', {class:'quick-look-collections'},
+    el('div', {class:'style-case-options', role:'group', 'aria-label':'風格系列'},
+      [['default','精選風格'], ['original','原創案例']].map(([key, label]) => el('button', {type:'button',
+        class:'button secondary', 'aria-pressed':String(collection === key), 'data-focus-key':'quick-collection:' + key,
+        onclick:() => selectCollection(key)}, label))),
+    cards);
 }
 const quickRooms = state => (state.spaces ?? []).filter(space => space.name && !space.assumed);
 const measuredHome = state => state.homeModel?.source?.kind === 'plan' ? state.homeModel : null;
@@ -10673,13 +10695,17 @@ function focusedResultPage() {
       el('span', {}, '切換空間')),
     el('div', {}, draft.spaces.map((item, index) =>
       item.name && button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
-  const resultLooks = quickResult ? DESIGN_STYLES.map(([name]) => name) : looks;
+  const resultLooks = quickResult ? BASE_DESIGN_STYLES.map(([name]) => name) : looks;
   const resultStyle = quickResult ? mainStyle(draft) : draft.style;
   const tune = quickResult && wholeHome && draft.manualLayout !== 'ready' && quickDesignTune(draft);
   const styleMenu = el('details', {class:'focus-style'},
     el('summary', {'aria-label':'變更風格'}, quickResult && wholeHome ? el('span', {}, DESIGN_STYLES[resultStyle][0]) : el('h1', {}, space.name + '・' + shownStyleName(space)), ic('<path d="m7 10 5 5 5-5"/>', 16)),
     el('div', {},
       resultLooks.map((label, index) => button(label, chooseStyle(index, undefined, 'pendingResultStyle'), index === resultStyle, 'button secondary')),
+      quickResult && el('details', {class:'focus-original-styles', open:styleCase(resultStyle) ? '' : null},
+        el('summary', {}, '原創風格'),
+        STYLE_CASES.map(({name,index}) => button(name, chooseStyle(index, undefined, 'pendingResultStyle'), index === resultStyle, 'button secondary')),
+        el('a', {class:'button secondary', href:href('browse') + '&from=result&view=' + mode}, '逛原創案例')),
       tune && button('調整空間需求', () => { styleMenu.open = false; tune.showModal(); }, null, 'button secondary')));
   const resultMenus = [detail, roomsMenu, styleMenu].filter(Boolean);
   // An open menu that an outside press or Esc closes. The 空間評估 is one on a phone (a card); on a desktop it is a
@@ -11398,6 +11424,89 @@ function openedLayer() {
   return layer;
 }
 
+function browsePage() {
+  const params = new URLSearchParams(location.hash.split('?')[1]);
+  const from = params.get('from') === 'result' && projects.get(params.get('project'));
+  const home = from?.isNew && from.draft.quickDesign ? from : null;
+  const view = params.get('view');
+  const back = home ? href('result', home.id) + (['orbit','home','plan','walk'].includes(view) ? '&view=' + view : '') : '#entry';
+  const grid = el('div', {class:'style-case-grid'});
+  const status = el('p', {class:'style-case-count', role:'status'});
+  const filters = {style:'', space:''};
+  const readyFilters = [];
+  const apply = index => {
+    if (!home) return beginQuickSample(index);
+    if (projects.get(home.id) !== home) return;
+    home.draft.designStylesMode = 'lead';
+    pickLooks(home.draft, [{index, weight:100}]);
+    saveProjects([], home);
+    location.hash = back;
+  };
+  const filterGroup = (key, label, all, values) => {
+    const options = ['', ...new Set(values)].map(value => {
+      const control = button(value || all, () => {
+        filters[key] = value;
+        updateCases();
+      }, !value, 'button secondary');
+      readyFilters.push({key,value,control});
+      return control;
+    });
+    return el('div', {class:'style-case-filter'},
+      el('strong', {}, label), el('div', {class:'style-case-options', role:'group', 'aria-label':label}, options));
+  };
+  function updateCases() {
+    for (const {key,value,control} of readyFilters) control.setAttribute('aria-pressed', String(filters[key] === value));
+    const visible = STYLE_CASES.filter(item => (!filters.style || item.tags.includes(filters.style)) &&
+      (!filters.space || item.space === filters.space));
+    status.textContent = visible.length ? visible.length + ' 款案例' : '這組條件目前沒有案例';
+    grid.replaceChildren(...visible.map(item => el('article', {class:'style-case-card'},
+      el('img', {src:casePicture(item), alt:item.name + '・' + item.space + '風格示意', loading:'lazy', decoding:'async', width:512,height:512}),
+      el('div', {class:'style-case-info'},
+        el('small', {}, item.space + '・' + item.tags.join('／')),
+        el('h3', {}, item.title, '・', item.name),
+        el('p', {}, item.note),
+        el('div', {class:'style-case-card-footer'},
+          svg(swatchSvg(styleSwatches(item.index), 14)),
+          el('button', {type:'button', class:'button secondary',
+            'aria-label':(home ? '套用' : '用') + item.name + (home ? '到目前空間' : '開始'), onclick:() => apply(item.index)},
+          home ? '套用到目前空間' : '用這款開始'))))));
+    if (!visible.length) grid.append(button('清除篩選', () => {
+      filters.style = filters.space = '';
+      updateCases();
+      readyFilters[0].control.focus({preventScroll:true});
+    }, null, 'button secondary'));
+  }
+  const original = el('section', {class:'style-case-gallery', 'aria-labelledby':'style-case-title'},
+    el('h2', {id:'style-case-title'}, '原創風格案例'),
+    el('p', {}, home ? '套用案例的材質與配色，沿用目前的格局。' : '選一款風格，先套用到範例平面圖。'),
+    filterGroup('style', '風格', '全部風格', STYLE_CASES.flatMap(item => item.tags)),
+    filterGroup('space', '空間', '全部空間', STYLE_CASES.map(item => item.space)),
+    status, grid);
+  updateCases();
+
+  return el('div', {class:'browse-shell'},
+    el('header', {class:'browse-top'},
+      home ? el('a', {href:back, class:'button secondary'}, '返回目前空間') : backToHome(),
+      accountMenu()),
+    el('div', {class:'browse-head'},
+      el('h1', {}, '逛範例，找喜歡的風格。'),
+      !home && el('label', {class:'browse-cta'},
+        el('input', {type:'file', accept:uploadTypes, 'aria-label':'用我家試試看', onchange:event => {
+          const file = event.target.files[0];
+          if (file) stageSource(/\.(?:usdz|ply|obj|e57|las|glb)$/i.test(file.name) ? 'LiDAR 掃描檔' : '平面圖', file, true);
+        }}),
+        '用我家試試看', el('span', {class:'cta-icon', 'aria-hidden':'true'}, IC.upload()))),
+    original,
+    !home && el('section', {class:'browse-existing', 'aria-labelledby':'browse-existing-title'},
+      el('h2', {id:'browse-existing-title'}, '實際操作範例'),
+      el('div', {class:'browse-bento'}, browseHomes.map(([id, , , areaLabel, lookLabel, thumb]) =>
+        el('a', {href:href('result', id), class:'browse-card'},
+          el('img', {src:thumb, alt:'', loading:'lazy'}),
+          el('em', {class:'sample-tag'}, '範例'),
+          el('span', {}, areaLabel), el('strong', {}, lookLabel)))),
+      el('small', {}, '房間配置與報價為示意。')));
+}
+
 const pages = {
   'capture-start': captureStartPage,
   entry: () => quickFlow() ? quickEntryPage() : el('section', {class:'hero', 'aria-labelledby':'entry-title'},
@@ -11433,24 +11542,7 @@ const pages = {
   homes: homesPage,
   home: homePage,
 
-  browse: () => el('div', {class:'browse-shell'},
-    el('header', {class:'browse-top'},
-      backToHome(),
-      accountMenu()),
-    el('div', {class:'browse-head'},
-      el('h1', {}, '還沒想法？', el('br'), '先逛幾個家，挑有感覺的。'),
-      el('label', {class:'browse-cta'},
-        el('input', {type:'file', accept:uploadTypes, 'aria-label':'用我家試試看', onchange:event => {
-          const file = event.target.files[0];
-          if (file) stageSource(/\.(?:usdz|ply|obj|e57|las|glb)$/i.test(file.name) ? 'LiDAR 掃描檔' : '平面圖', file, true);
-        }}),
-        '用我家試試看', el('span', {class:'cta-icon', 'aria-hidden':'true'}, IC.upload()))),
-    el('div', {class:'browse-bento'}, browseHomes.map(([id, , , areaLabel, lookLabel, thumb]) =>
-      el('a', {href:href('result', id), class:'browse-card'},
-        el('img', {src:thumb, alt:'', loading:'lazy'}),
-        el('em', {class:'sample-tag'}, '範例'),
-        el('span', {}, areaLabel), el('strong', {}, lookLabel)))),
-    el('small', {}, '這些都是範例的家：固定的八個空間，房間和報價是示意，不是你的專案。選檔可體驗空間條件流程，只記錄檔名。')),
+  browse: browsePage,
 
   tool: () => {
     const cmp = compareWidget(roomScene(0, 0), roomScene(0), '裝好', 46);

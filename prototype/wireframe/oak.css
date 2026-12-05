@@ -4527,6 +4527,7 @@ dialog.photo-render .button {width:100%}
 .quick-look-name strong {font-size:15px;font-weight:600}
 .quick-look-name svg {margin-inline-start:auto}
 .quick-look-note {padding:0 4px;font-size:12px;color:rgba(31,29,26,.62)}
+.quick-look[aria-pressed=true] .quick-look-note {color:var(--card)}
 .flow-pick .focus-flow-footer,.flow-quick-text .focus-flow-footer {padding-block:14px}
 .quick-go {display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,auto);align-items:center;gap:6px 16px}
 .quick-go>.button {grid-column:2;grid-row:1 / span 2;min-height:52px;padding-inline:40px}
@@ -4836,4 +4837,34 @@ dialog.photo-render .button {width:100%}
   .home-phone-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .home-phone-actions .button{min-height:48px;border-radius:24px;justify-content:center;display:inline-flex;align-items:center;gap:8px}
   .home-phone-actions .button svg{width:16px;height:16px}
+}
+
+/* Original cases share the look picker and can be applied to the current result. */
+.quick-look-collections,.style-case-gallery,.browse-existing {display:grid;gap:12px;min-width:0}
+.style-case-filter {display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:start;gap:12px}
+.style-case-filter>strong {padding-top:10px}
+.style-case-options {display:flex;flex-wrap:wrap;gap:6px}
+.style-case-options .button {min-height:42px;padding:6px 12px;font-size:13px}
+.style-case-options .button[aria-pressed=true] {background:var(--ink);color:var(--card)}
+.style-case-gallery h2,.browse-existing h2 {font-size:clamp(21px,2vw,30px);margin:0}
+.style-case-gallery p,.style-case-info h3 {margin:0}
+.style-case-count {font-size:13px}
+.style-case-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
+.style-case-card {display:grid;align-self:stretch;grid-template-rows:auto 1fr;min-width:0;overflow:hidden;background:var(--card);border-radius:var(--radius-lg)}
+.style-case-card>img {display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover}
+.style-case-info {display:grid;align-content:start;grid-template-rows:auto auto 1fr auto;gap:6px;padding:16px;min-width:0}
+.style-case-info h3 {font-size:17px}
+.style-case-info p,.style-case-info small {font-size:13px}
+.style-case-card-footer {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.style-case-card-footer .button {min-height:44px;font-size:13px}
+:where(.focused-result) .focus-style>div:has(.focus-original-styles) {max-width:min(80vw,300px);max-height:60dvh;overflow:auto}
+:where(.focused-result) .focus-original-styles {display:grid;min-width:0}
+:where(.focused-result) .focus-original-styles[open] {padding-bottom:6px;border-bottom:1px solid var(--linen)}
+:where(.focused-result) .focus-original-styles>summary {cursor:pointer;padding:10px 12px;font-size:13px}
+:where(.focused-result) .focus-original-styles>.button {display:flex;width:100%;justify-content:flex-start;margin-top:4px}
+@media(max-width:900px) {
+  .style-case-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:520px) {
+  .style-case-grid {grid-template-columns:minmax(0,1fr)}
 }
