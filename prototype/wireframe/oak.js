@@ -7643,7 +7643,7 @@ function firstDraftPage() {
       current && placed.length + missed.length === 0 && el('p', {class:'muted'}, current.name + '照風格先放基本家具。'),
       placed.length > 0 && el('section', {class:'flow-sent'}, el('h2', {}, '這版放進了'),
         el('ul', {class:'flow-notes flow-placed'}, placed.map(item => el('li', {}, item.room + '：' + item.label)))),
-      missed.length > 0 && el('section', {class:'flow-sent flow-missed'}, el('h2', {}, '需要調整'),
+      missed.length > 0 && el('section', {class:'flow-sent flow-missed'}, el('h2', {}, '空間說明'),
         el('ul', {class:'flow-notes'}, missed.map(item => el('li', {}, item.room + '：' + item.label + '（這個大小還放不下，或目前還畫不出來）')))),
     ].filter(Boolean);
   };
@@ -7731,10 +7731,13 @@ function firstDraftPage() {
         el('ul', {class:'flow-musts'}, musts.map(must => el('li', {'data-found':String(mustPlaced(must))}, must,
           el('small', {}, mustPlaced(must) ? '初稿裡已經放進去' : '初稿裡還沒放進去，可以說一句補上'))))),
       el('section', {class:'flow-sent'}, el('h2', {}, '風格'), el('p', {}, lookNames(renderedStyles, savedStyle))),
-      el('div', {class:'flow-taste'}, fix, button('改這一版', redraw, null, 'pill-btn')),
-      (state.corrections ?? []).length > 0 && el('small', {class:'muted'}, '已說過：' + state.corrections.join('；')),
+      el('details', {class:'flow-draft-options'},
+        el('summary', {}, '調整初稿'),
+        el('div', {class:'flow-taste'}, fix, button('改這一版', redraw, null, 'pill-btn')),
+        link('改風格', 'styles', 'text-link'),
+        (state.corrections ?? []).length > 0 && el('small', {class:'muted'}, '已說過：' + state.corrections.join('；'))),
     ],
-    el('div', {class:'space-actions'}, link('‹ 改風格', 'styles', 'text-link'),
+    el('div', {class:'space-actions'},
       button('用我家的尺寸畫', () => {
         // Another tab drew a newer draft since this one was shown: show that one first.
         if (draft !== state || state.firstDraft !== draftDesign) { render(false); return; }

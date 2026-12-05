@@ -4570,3 +4570,7 @@ dialog.photo-render .button {width:100%}
 .plan-picker .pricing-header > .return-home.pricing-brand {inset-inline:0 auto;border:0}
 .plan-picker .pricing-header > a:not(.pricing-brand) {inset-inline:auto 0}
 .plan-picker .pricing-header h1 {padding-inline:86px 48px}
+
+.flow-draft-options > summary {display:flex;align-items:center;min-height:44px;cursor:pointer;text-decoration:underline}
+.flow-draft-options[open] {display:grid;gap:8px}
+.flow-draft-options > .text-link {display:inline-flex;align-items:center;min-height:44px}

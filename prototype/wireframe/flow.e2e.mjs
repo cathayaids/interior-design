@@ -4667,6 +4667,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator(`.flow-draft-plan [data-plan-room="${studyId}"]`).dispatchEvent('click');
     await main.getByRole('group', {name:'看哪一間'}).getByRole('button', {name:'書房', pressed:true}).waitFor();
     assert.deepEqual(await main.locator('.flow-placed li').allTextContents(), ['書房：工作桌']);
+    await main.locator('.flow-draft-options summary').click();
     await main.getByLabel('想改什麼？').fill('書房要大一點');
     await button('改這一版').click();
     await at('#first-draft?');
@@ -5068,6 +5069,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await sizeInput('書房', '寬').press('Tab');
     await page.goBack();
     await at('#first-draft?');
+    await main.locator('.flow-draft-options summary').click();
     await main.getByLabel('想改什麼？').fill('書房長四點八公尺、寬四公尺');
     await button('改這一版').click();
     await at('#first-draft?');
