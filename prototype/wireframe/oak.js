@@ -10867,7 +10867,7 @@ function focusedResultPage() {
       item.name && button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
   const resultLooks = quickResult ? BASE_DESIGN_STYLES.map(([name]) => name) : looks;
   const resultStyle = quickResult ? mainStyle(draft) : draft.style;
-  const tune = quickResult && wholeHome && draft.manualLayout !== 'ready' && quickDesignTune(draft);
+  const canTune = quickResult && wholeHome && draft.manualLayout !== 'ready';
   const styleMenu = el('details', {class:'focus-style'},
     el('summary', {'aria-label':'變更風格'}, quickResult && wholeHome ? el('span', {}, DESIGN_STYLES[resultStyle][0]) : el('h1', {}, space.name + '・' + shownStyleName(space)), ic('<path d="m7 10 5 5 5-5"/>', 16)),
     el('div', {},
@@ -10876,7 +10876,16 @@ function focusedResultPage() {
         el('summary', {}, '原創風格'),
         STYLE_CASES.map(({name,index}) => button(name, chooseStyle(index, undefined, 'pendingResultStyle'), index === resultStyle, 'button secondary')),
         el('a', {class:'button secondary', href:href('browse') + '&from=result&view=' + mode}, '逛原創案例')),
-      tune && button('調整空間需求', () => { styleMenu.open = false; tune.showModal(); }, null, 'button secondary')));
+      canTune && button('調整空間需求', () => {
+        styleMenu.open = false;
+        const tune = quickDesignTune(draft);
+        tune.addEventListener('close', () => {
+          tune.remove();
+          if (styleMenu.isConnected) styleMenu.querySelector('summary').focus({preventScroll:true});
+        }, {once:true});
+        resultView.append(tune);
+        tune.showModal();
+      }, null, 'button secondary')));
   const resultMenus = [detail, roomsMenu, styleMenu].filter(Boolean);
   // An open menu that an outside press or Esc closes. The 空間評估 is one on a phone (a card); on a desktop it is a
   // panel that stays (checked at the moment, so turning a phone across 720 px still works).
@@ -10905,7 +10914,8 @@ function focusedResultPage() {
       return control;
     }).reverse().flatMap((control, index) => index ? [zoomLevel, control] : control));
   const action = draft.unlocked ? link('編輯空間', 'edit', 'button primary')
-    : link('解鎖完整設計', quickResult ? 'pricing' : 'unlock', 'button primary');
+    : link('解鎖完整設計', quickResult ? 'pricing' : 'unlock',
+      quickResult ? 'button primary quick-result-upgrade' : 'button primary');
   const saveStatus = el('span', {class:'sr-only',role:'status'});
   const project = projects.get(projectId);
   // #88: once saved, the same place says so and leads straight to 我的家, where the work is listed.
@@ -10983,7 +10993,12 @@ function focusedResultPage() {
     el('div', {class:'quick-result-title'},
       backToHome(),
       wholeHome ? el('h1', {}, '你的家・' + houseLayout) : styleMenu),
-    el('div', {class:'quick-result-top-actions'}, save, draft.unlocked && action, saveStatus),
+    el('div', {class:'quick-result-top-actions'}, save,
+      el('a', {class:'button secondary quick-result-stills',
+        href:draft.unlocked ? modelStillsHref({from:'result'}) : href('pricing') + '&from=result&feature=photos',
+        'aria-label':draft.unlocked ? '拍高清 3D 截圖' : '高清 3D 截圖（解鎖）'},
+      draft.unlocked ? IC.camera(16) : IC.lock(16), '高清 3D 截圖'),
+      action, saveStatus),
     el('div', {class:'quick-result-navigation'},
       homeOverviewAvailable() && el('div', {class:'focus-modes', role:'group', 'aria-label':'整間或房間'},
         button('整間', () => switchMode('home'), wholeHome), button('房間', () => switchMode('orbit'), !wholeHome)),
@@ -11039,7 +11054,7 @@ function focusedResultPage() {
       walking && el('div', {class:'focus-walk-exit'}, el('button', {type:'button','aria-label':'離開',title:'離開走進去',
         onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'))),
       !walking && el('div', {class:'focus-header-action'}, save, !combinedReport && action, saveStatus, accountMenu())),
-    !walking && styleConfirm('pendingResultStyle'), aiPanel && aiReview, !walking && quoteHost, login, tune,
+    !walking && styleConfirm('pendingResultStyle'), aiPanel && aiReview, !walking && quoteHost, login,
     map && el('figure', {class:'focus-walk-plan'}, el('div', {class:'focus-walk-map'}, map),
       el('small', {}, size.w + ' × ' + size.d + ' 公尺'),
       el('figcaption', {}, '視點 ' + Math.round(Math.min(1.6, size.h - 0.35) * 100) + ' 公分')),
@@ -11192,7 +11207,10 @@ function focusedUnlockPage(unlocked) {
 const STILL_ANGLES = {A:'斜前方', B:'正面', C:'高視角'};
 const STILL_LIGHTS = {noon:'白天', evening:'傍晚', night:'夜晚開燈'};
 function modelStillsHref(fields = {}) {
-  const url = href('model-stills'), query = new URLSearchParams(fields).toString();
+  const [page, current] = location.hash.split('?');
+  const from = page === '#model-stills' && new URLSearchParams(current).get('from') === 'result';
+  const url = href('model-stills');
+  const query = new URLSearchParams(from ? {from:'result', ...fields} : fields).toString();
   return query ? url + (url.includes('?') ? '&' : '?') + query : url;
 }
 
@@ -11351,8 +11369,11 @@ function modelStillsPage() {
   const status = el('p', {class:'still-status', role:'status'});
   const photoHref = id => modelStillsHref({panel:'result', photo:id});
   const adjusting = panel === 'adjust';
+  const returnToResult = params.get('from') === 'result';
   const layout = el('section', {class:'model-stills' + (adjusting ? ' still-markup-page' : '')}, el('header', {class:'still-header'},
-    backToHome(), adjusting ? el('a', {href:photoHref(params.get('photo')), class:'text-link'}, '‹ 回結果') : link('‹ 回編輯', 'edit', 'text-link'),
+    backToHome(),
+    adjusting ? el('a', {href:photoHref(params.get('photo')), class:'text-link'}, '‹ 回結果')
+      : returnToResult ? link('‹ 回成品', 'result', 'text-link') : link('‹ 回編輯', 'edit', 'text-link'),
     el('h1', {}, adjusting ? '局部修改' : '高清 3D 截圖'),
     el('nav', {'aria-label':'高清截圖'}, !adjusting && el('a', {href:modelStillsHref(), class:'button secondary'}, '選角度'),
       el('a', {href:modelStillsHref({panel:'album'}), class:'button secondary'}, '圖集'))), status, body);

@@ -4487,6 +4487,7 @@ dialog.photo-render .button {width:100%}
 .focused-result[data-quick-result] .quick-result-title h1 {margin:0;font-size:18px;overflow-wrap:anywhere}
 .focused-result[data-quick-result] .quick-result-top-actions {display:flex;align-items:center;gap:6px;min-width:0}
 .focused-result[data-quick-result] .quick-result-top-actions .button {gap:4px;white-space:nowrap;margin:0}
+.focused-result[data-quick-result] .quick-result-top-actions .quick-result-stills {display:inline-flex;align-items:center}
 .focused-result[data-quick-result] .quick-result-navigation {display:flex;align-items:center;flex-wrap:wrap;gap:6px;grid-column:1/-1}
 .focused-result[data-quick-result] .quick-result-navigation .focus-modes {height:auto}
 .focused-result[data-quick-result] .quick-result-navigation .focus-modes button {height:auto;min-height:44px}
@@ -4512,6 +4513,7 @@ dialog.photo-render .button {width:100%}
   .focused-result[data-quick-result] .quick-result-header {grid-template-columns:minmax(0,1fr);gap:4px}
   .focused-result[data-quick-result] .quick-result-title h1 {font-size:16px}
   .focused-result[data-quick-result] .quick-result-top-actions {grid-row:1;flex-wrap:wrap}
+  .focused-result[data-quick-result] .quick-result-top-actions :is(.quick-result-stills,.quick-result-upgrade) {display:none}
   .focused-result[data-quick-result] .quick-result-top-actions .button {padding-inline:10px;font-size:13px}
   .focused-result[data-quick-result] .quick-result-navigation {gap:4px}
   .focused-result[data-quick-result] .quick-result-navigation .focus-modes button {padding-inline:8px}
