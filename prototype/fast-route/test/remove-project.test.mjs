@@ -3,7 +3,7 @@
 //   node --test prototype/fast-route/test/remove-project.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDraftStore, planReadKey, PENDING_PREFIX, REMOVED_PREFIX } from '../lib/draft-store.js';
+import { createDraftStore, planReadKey, readSources, OPENED_PREFIX, PENDING_PREFIX, REMOVED_PREFIX, V1_KEY, V2_PREFIX } from '../lib/draft-store.js';
 
 const KEY = {projects:'id', ops:'opId', imports:'key', meta:'key', media:'id'};
 const copy = value => value === undefined ? undefined : structuredClone(value);
@@ -104,6 +104,111 @@ test('a pending record of the home (a closed or reloaded tab) is dropped and can
   assert.equal(replayed[0].result.removed, true);
   assert.equal(backend.state.projects.has('h1'), false);
   assert.equal(local.getItem(PENDING_PREFIX + 'waiting'), null);
+});
+
+test('a waiting edit already routed to a surviving copy keeps its record and any referenced media', async () => {
+  const {backend, local, a, b, gen} = await twoHomes();
+  const original = await a.read('h1');
+  const op = (opId, draft, parent = null) => ({
+    opId, projectId:'h1', gen, parent, baseRev:original.rev, tab:'other-tab', at:clock, name:'新家', draft,
+  });
+  a.submit(op('advance-h1', {...original.draft, idea:'更新原案'}));
+  await a.idle();
+  b.submit(op('fork-h1', {idea:'衝突副本'}));
+  await b.idle();
+  const copyId = (await b.resultOf('fork-h1')).projectId;
+  assert.notEqual(copyId, 'h1');
+
+  const waiting = op('continue-copy', {idea:'在副本繼續', spaces:[photo('only-h1', 'a.jpg')]}, 'fork-h1');
+  const key = PENDING_PREFIX + waiting.opId;
+  local.setItem(key, JSON.stringify(waiting));
+  assert.equal(await a.removeProject('h1'), 'done');
+  assert.ok(local.getItem(key), 'the parent already sent this edit to the copy');
+  assert.ok(backend.state.media.has('only-h1'), 'the pending copy still needs the file');
+  await b.replay();
+  assert.equal((await a.read(copyId)).draft.idea, '在副本繼續');
+  assert.equal(local.getItem(key), null);
+});
+
+test('deleting a home keeps a waiting edit that has not yet resolved its parent', async () => {
+  const {backend, local, a, b, gen} = await twoHomes();
+  const waiting = {opId:'unresolved', projectId:'h1', gen, parent:'parent-still-in-flight', baseRev:1,
+    tab:'other-tab', at:clock, name:'爸媽家', draft:{idea:'接續另一份作品', spaces:[photo('only-h1','a.jpg')]}};
+  const key = PENDING_PREFIX + waiting.opId;
+  local.setItem(key, JSON.stringify(waiting));
+  assert.equal(await a.removeProject('h1'), 'done');
+  assert.ok(local.getItem(key));
+  assert.ok(backend.state.media.has('only-h1'));
+  b.submit({...waiting, opId:waiting.parent, projectId:'h2', gen:'make-h2', parent:null, draft:{idea:'已分流'}});
+  await b.idle();
+  await b.replay();
+  assert.equal((await a.read('h2')).draft.idea, '接續另一份作品');
+});
+
+test('deletion removes just the selected legacy snapshot and refuses later old-tab writes', async () => {
+  const {backend, local, a, b} = await twoHomes();
+  const h1 = {id:'h1', name:'新家', draft:{idea:'舊頁內容'}};
+  const h2 = {id:'h2', name:'爸媽家', draft:{idea:'另一案'}};
+  const v1 = {count:2, projects:[h1,h2]};
+  local.setItem(V1_KEY, JSON.stringify(v1));
+  local.setItem(V2_PREFIX + 'h1', JSON.stringify(h1));
+  local.setItem(V2_PREFIX + 'h2', JSON.stringify(h2));
+  local.setItem(OPENED_PREFIX + 'h1', '1000');
+  local.setItem(OPENED_PREFIX + 'h2', '1000');
+
+  assert.equal(await a.removeProject('h1'), 'done');
+  assert.deepEqual(JSON.parse(local.getItem(V1_KEY)), {...v1, projects:[h2]});
+  assert.equal(local.getItem(V2_PREFIX + 'h1'), null);
+  assert.equal(local.getItem(OPENED_PREFIX + 'h1'), null);
+  assert.equal(local.getItem(V2_PREFIX + 'h2'), JSON.stringify(h2));
+  assert.equal(local.getItem(OPENED_PREFIX + 'h2'), '1000');
+
+  const late = {...h1, draft:{idea:'另一台舊分頁又存了一次'}};
+  local.setItem(V1_KEY, JSON.stringify({...v1, projects:[late,h2]}));
+  local.setItem(V2_PREFIX + 'h1', JSON.stringify(late));
+  const carried = readSources(local).filter(source => source.id === 'h1');
+  assert.equal(carried.length, 2);
+  for (const {result} of await b.importSources(carried)) assert.equal(result.removed, true);
+  assert.deepEqual([...backend.state.projects.keys()], ['h2']);
+
+  const backup = {...late, kind:'file', explicit:true};
+  const [{result}] = await a.importSources([backup]);
+  assert.ok(result.projectId);
+  assert.notEqual(result.projectId, 'h1', 'restoring a backup does not clear the old id’s removal record');
+  assert.equal((await b.read(result.projectId)).draft.idea, late.draft.idea);
+  const [again] = await a.importSources([backup]);
+  assert.equal(again.result.projectId, result.projectId);
+  assert.equal(again.result.repeated, true);
+  assert.equal(await a.read('h1'), null);
+  assert.ok(backend.state.meta.has(REMOVED_PREFIX + 'h1'));
+});
+
+test('a photo sent after its home is deleted is refused before its bytes are stored', async () => {
+  const {backend, a, b, gen} = await twoHomes();
+  const mediaId = 'late-bytes';
+  assert.equal(await a.removeProject('h1'), 'done');
+  b.submit({opId:'late-photo', projectId:'h1', gen, baseRev:1, at:clock, tab:'other-tab',
+    draft:{spaces:[photo(mediaId,'late.jpg')]}}, {media:[{id:mediaId, at:clock, mime:'image/jpeg', blob:new Blob([new Uint8Array([1,2,3,4])])}]});
+  await b.idle();
+  assert.equal(backend.state.ops.get('late-photo').removed, true);
+  assert.equal(backend.state.media.has(mediaId), false);
+});
+
+test('deletion and concurrent cover, plan, and photo identity writes leave no metadata for the deleted home', async () => {
+  const {backend, a, b, gen} = await twoHomes();
+  const remove = a.removeProject('h1');
+  const writes = () => Promise.all([
+    b.saveHomeCover({projectId:'h1', gen, openedAt:clock, picture:'data:image/jpeg;base64,eA=='}),
+    b.beginPlanRead({projectId:'h1', gen, token:'late-plan', file:new Blob(['plan'], {type:'image/jpeg'})}),
+    b.photoRenderIdentity('h1', () => ({secret:'late', importId:'late'}), gen),
+  ]);
+  const [status] = await Promise.all([remove, writes()]);
+  assert.equal(status, 'done');
+  assert.deepEqual(await writes(), [false,false,null]);
+  assert.deepEqual([...backend.state.meta.keys()].filter(key => key.includes('h1')), [REMOVED_PREFIX + 'h1']);
+  assert.equal(backend.state.media.has('late-plan'), false);
+  assert.equal(backend.state.media.has('pick-h1'), false);
+  assert.equal(backend.state.media.has('shared'), true);
 });
 
 test('this tab\'s own change made just before the press is committed first, then removed with the home', async () => {

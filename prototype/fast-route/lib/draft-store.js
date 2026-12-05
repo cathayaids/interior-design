@@ -10,8 +10,8 @@
 // A reload, a closed page and a browser without Web Locks all use this same path: whatever reached a pending record
 // is replayed by any tab. Consistency comes from the transaction, not from locks.
 //
-// The older stores (interior-design.projects.v1, interior-design.project.v2:<id>) are read-only sources. Each distinct
-// content of a source is imported once, inside a transaction; nothing in them is overwritten or removed.
+// The older stores (interior-design.projects.v1, interior-design.project.v2:<id>) are read-only import sources.
+// The only cleanup of these sources is when the homeowner explicitly deletes a home.
 //
 // The module has no DOM or browser dependency: the transaction backend and the key-value store are passed in, so the
 // same code runs in the unit tests with a backend that can pause and fail at chosen points.
@@ -489,31 +489,36 @@ async function withPhotoFallback(media, write) {
   }
 }
 
+/** A child keeps the actual destination of its parent, including a conflict copy. */
+function operationDestination(tx, op) {
+  return op.parent ? tx.get('ops', op.parent) : {projectId:op.projectId, rev:op.baseRev ?? 0, gen:op.gen};
+}
+async function rejectRemovedOperation(tx, opId, projectId) {
+  const result = {projectId, rev:0, gen:null, removed:true};
+  await tx.put('ops', {opId, ...result});
+  return result;
+}
+
 /**
  * Commit one operation. Runs inside one read-write transaction (tx.get / tx.put only).
  * @returns {{projectId:string, rev:number, gen?:string|null, conflict?:boolean, repeated?:boolean, mediaAliases?:[string,string][],
  *   roomCaptures?:{roomId:string, capture:object, capturePhotos:object[]}[]}|{deferred:true}}
  */
-export async function commitOp(tx, op, { requireParent = false } = {}) {
+export async function commitOp(tx, op, { requireParent = false, media = [] } = {}) {
   const done = await tx.get('ops', op.opId);
   if (done?.removed) return { projectId: done.projectId, rev: 0, gen: null, removed: true, repeated: true };
   if (done) return { projectId: done.projectId, rev: done.rev, ...(done.conflict ? { conflict: true } : {}),
     gen:done.gen ?? null, ...(done.mediaAliases ? {mediaAliases:done.mediaAliases} : {}),
     ...(done.roomCaptures ? {roomCaptures:done.roomCaptures} : {}), repeated:true };
-  let target = op.projectId, base = op.baseRev ?? 0, gen = op.gen;
-  if (op.parent) {
-    const parent = await tx.get('ops', op.parent);
-    // Later changes of a tab continue on whatever its previous change became (the project, or its conflict copy).
-    if (parent) { target = parent.projectId; base = parent.rev; gen = parent.gen ?? gen; }
-    else if (requireParent) return { deferred: true };
-  }
+  const destination = await operationDestination(tx, op);
+  if (!destination && requireParent) return { deferred: true };
+  const target = destination?.projectId ?? op.projectId;
+  const base = destination?.rev ?? op.baseRev ?? 0;
+  const gen = destination?.gen ?? op.gen;
   const main = await tx.get('projects', target);
   // The homeowner deleted this home (G3): a change still on its way from any tab never brings it back.
-  if (!main && await tx.get('meta', REMOVED_PREFIX + target)) {
-    const removed = { projectId: target, rev: 0, gen: null, removed: true };
-    await tx.put('ops', { opId: op.opId, ...removed });
-    return removed;
-  }
+  if (!main && await tx.get('meta', REMOVED_PREFIX + target)) return rejectRemovedOperation(tx, op.opId, target);
+  for (const record of media) await tx.put('media', record);
   const sameGeneration = gen == null || main?.gen === gen;
   const aliasedDraft = main?.mediaAliases && sameGeneration ? remapMediaRefs(op.draft, new Map(main.mediaAliases)) : op.draft;
   const captureWrites = main?.captureWrites;
@@ -579,6 +584,9 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
  *    project when the id now holds another work; sending the same file again adds nothing.
  */
 export async function importSource(tx, source, now = 0, media = []) {
+  if (!source.explicit && await tx.get('meta', REMOVED_PREFIX + source.id)) {
+    return {projectId:null, repeated:true, removed:true};
+  }
   const hash = textHash(design(source));
   const key = source.id + '|' + hash;
   const seen = await tx.get('imports', key);
@@ -608,6 +616,8 @@ export async function importSource(tx, source, now = 0, media = []) {
   const place = async () => {
     const candidates = function* () { yield source.id; for (let n = 1; ; n++) yield sourceCopyId(source, hash) + (n > 1 ? '-' + n : ''); };
     for (const id of candidates()) {
+      // A backup deliberately imported after deletion gets a fresh id; old tabs stay blocked at the deleted id.
+      if (await tx.get('meta', REMOVED_PREFIX + id)) continue;
       const there = await tx.get('projects', id);
       if (there && !sameDesign(there, source)) continue;
       // The same content is already there. For a file the user imports, "there" must also still be valid: one whose
@@ -757,6 +767,18 @@ function legacyHomeCover(local, id) {
   } catch { return null; }
 }
 
+/** Remove only this home's entries from the older import sources after its removal is durable. */
+function forgetLegacyHome(local, id) {
+  try { local.removeItem(V2_PREFIX + id); } catch { /* the removal record still blocks import */ }
+  try { local.removeItem(OPENED_PREFIX + id); } catch { /* opening times are optional */ }
+  try {
+    const record = JSON.parse(local.getItem(V1_KEY));
+    if (!Array.isArray(record?.projects)) return;
+    const projects = record.projects.filter(project => project?.id !== id);
+    if (projects.length !== record.projects.length) local.setItem(V1_KEY, JSON.stringify({...record, projects}));
+  } catch { /* keep unreadable entries rather than guessing what belongs to this home */ }
+}
+
 /**
  * @param backend  {tx(mode, fn)}: runs fn(tx) in one transaction; tx has get(store, key), put(store, value), all(store)
  * @param local    a Storage (localStorage)
@@ -817,10 +839,7 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     if (!entry.stored && !media.length) entry.stored = writePending(op);
     let result;
     try {
-      result = await withPhotoFallback(media, records => backend.tx('readwrite', async tx => {
-        for (const record of records) await tx.put('media', record);
-        return commitOp(tx, op);
-      }));
+      result = await withPhotoFallback(media, records => backend.tx('readwrite', tx => commitOp(tx, op, {media:records})));
     } catch {
       // The transaction is not available. Without a pending record the full snapshot may still fit without its history.
       if (!entry.stored && !media.length) entry.stored = writePending(op);
@@ -1309,7 +1328,21 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         await tx.put('meta', { key: REMOVED_PREFIX + projectId, at, gen: project?.gen ?? null, rev: project?.rev ?? 0 });
         if (pick) await tx.delete('meta', pick.key);
         await tx.delete('meta', homeCoverKey(projectId));
-        if (!project) return 'gone';
+        const waiting = new Map(this.pending().map(op => [op.opId, op]));
+        for (const {op} of open.values()) waiting.set(op.opId, op);
+        const discarded = [], kept = [];
+        for (const op of waiting.values()) {
+          const committed = await tx.get('ops', op.opId);
+          const destination = committed ?? await operationDestination(tx, op);
+          if (destination?.projectId !== projectId) {
+            // An unresolved parent may still commit to a surviving copy. Protect its files until replay decides.
+            kept.push(op);
+            continue;
+          }
+          if (!committed) await rejectRemovedOperation(tx, op.opId, projectId);
+          discarded.push(op.opId);
+        }
+        if (!project) return {status:'gone', discarded};
         await tx.delete('projects', projectId);
         if (project.gen) await tx.delete('meta', photoRenderKey(projectId, project.gen));
         await dropCoordination(tx, projectId);
@@ -1317,8 +1350,7 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         const mine = new Set([...mediaIds(project.draft), ...retainedPhotoRenders(project).map(item => item.mediaId),
           ...(project.modelStills ?? []).map(still => still.id)]);
         if (pick?.token) mine.add(pick.token);
-        const others = [...await tx.all('projects'), ...this.pending().filter(op => op.projectId !== projectId),
-          ...[...open.values()].map(entry => entry.op).filter(op => op.projectId !== projectId)];
+        const others = [...await tx.all('projects'), ...kept];
         for (const other of others) {
           for (const id of mediaIds(other.draft)) mine.delete(id);
           for (const item of retainedPhotoRenders(other)) mine.delete(item.mediaId);
@@ -1328,19 +1360,18 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           if (String(record?.key).startsWith(PLAN_READ_PREFIX) && record.token) mine.delete(record.token);
         }
         for (const id of mine) if (id) await tx.delete('media', id);
-        return 'done';
+        return {status:'done', discarded};
       }));
       chain = run.then(() => {}, () => {});
       let out;
       try { out = await run; } catch { return null; }
-      for (const [opId, entry] of [...open]) {
-        if (entry.op.projectId !== projectId && entry.committedParent?.projectId !== projectId) continue;
+      for (const opId of out.discarded) {
         open.delete(opId);
         clearPending(opId);
       }
-      for (const op of this.pending()) if (op.projectId === projectId) clearPending(op.opId);
+      forgetLegacyHome(local, projectId);
       onChange();
-      return out;
+      return out.status;
     },
     /** Remove what expired. Run it after replay(), so a change that waits in a pending record counts first. */
     async expire() {
