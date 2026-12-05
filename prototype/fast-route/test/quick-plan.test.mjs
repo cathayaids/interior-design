@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { planResponseFromAnalysis } from '../lib/plan.js';
 import { styleSwatches } from '../lib/design-proposal.js';
+import { fitToShape, roomGeometry, shapePieces } from '../lib/home-model.js';
+import { roomLayout } from '../lib/layout.js';
 import { factsText, planFacts, planSvg, roomPing, SAMPLE_PLAN_ANALYSIS, swatchSvg, whiteModelSvg } from '../lib/quick-plan.js';
 
 const KINDS = {客廳:'客廳', 廚房:'廚房', 衛浴:'衛浴', 主臥:'臥室', 次臥:'臥室'};
@@ -13,6 +15,19 @@ test('the bundled sample parses like an upload, with a measured outline for ever
   assert.ok(sample.homeModel, 'geometry accepted');
   assert.deepEqual(sample.homeModel.rooms.map(room => room.name), ['客廳', '廚房', '衛浴', '主臥', '次臥']);
   assert.equal(sample.homeModel.source.kind, 'plan');
+});
+
+test('the bundled sample fits the principal furniture in every room without blocking its openings', () => {
+  const home = sample.homeModel;
+  const principal = {客廳:['sofa', 'table'], 廚房:['counter', 'upper'], 衛浴:['vanity', 'toilet', 'shower'], 主臥:['bed'], 次臥:['bed']};
+  assert.equal(home.openings.filter(opening => opening.kind === 'door').length, 5);
+  for (const room of home.rooms) {
+    const size = roomGeometry(home, room.id);
+    const layout = roomLayout(size);
+    const excluded = new Set(fitToShape(size, layout).map(issue => issue.key));
+    const fitted = new Set(shapePieces(layout).filter(piece => !excluded.has(piece.key)).map(piece => piece.key));
+    for (const key of principal[room.name]) assert.ok(fitted.has(key), room.name + ' ' + key);
+  }
 });
 
 test('the reading is said once: rooms, 坪, windows and the entrance', () => {

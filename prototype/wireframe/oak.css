@@ -4408,6 +4408,10 @@ dialog.photo-render .button {width:100%}
   .focused-result[data-quick-result] .quick-result-navigation .focus-modes button {padding-inline:8px}
   .focused-result[data-quick-result] .quick-result-summary {align-items:start;gap:6px}
 }
+@media(max-width:360px) {
+  #screen .focused-result[data-quick-result] .quick-result-top-actions {gap:4px}
+  #screen .focused-result[data-quick-result] .quick-result-top-actions .button {min-width:0;min-height:44px;padding-inline:7px;font-size:12px}
+}
 
 /* ===== #119 free path (12/05 boards): B1 drop a plan, B2 read it while picking looks, B′ one sentence, B3 the white model ===== */
 .quick-entry .hero-copy {max-width:760px}

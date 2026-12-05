@@ -8396,6 +8396,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await page.goto(base + '?flow=quick#entry');
       await title(/^丟一張平面圖，\s*馬上看到你的家。$/);
       assert.equal(await main.locator('.quick-drop input[type=file]').getAttribute('aria-label'), mobile ? '上傳平面圖' : '把平面圖拖進來');
+      assert.equal(await main.locator('.quick-drop').evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
       assert.equal(await main.getByRole('textbox', {name:'想設計什麼空間？'}).count(), 0, 'the sentence is not the main way in');
       for (const name of ['沒有平面圖？說一句也行', mobile ? '人在現場？拍一圈' : '人在現場？用手機拍一圈', mobile ? '用範例試試' : '先用範例平面圖試試']) assert.equal(await button(name).count(), 1, name);
       // B2: the plan is read right away; the looks can be picked meanwhile and 變成 3D waits for the reading.
@@ -8452,6 +8453,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(generated[0].conditions.rooms.map(room => room.name), ['客廳', '廚房', '衛浴', '主臥', '次臥']);
       assert.deepEqual(generated[0].styles.map(item => item.index), [3, 1, 0]);
       assert.equal(reads.length, 3, 'the busy answer, the held first file and the second file');
+      await main.locator('.quick-result-navigation .focus-style summary').click();
+      await main.locator('.focus-style').getByRole('button', {name:'霧灰極簡',exact:true}).click();
+      await main.getByRole('group', {name:'整間或房間'}).getByRole('button', {name:'房間',exact:true}).click();
+      await main.locator('.quick-result-title h1').filter({hasText:'霧灰極簡'}).waitFor();
+      assert.equal(generated.length, 1, 'restyling does not send another confirmed job');
       // The bundled sample is read without the reading service.
       await page.goto(base + '?flow=quick#entry');
       await button(mobile ? '用範例試試' : '先用範例平面圖試試').click();

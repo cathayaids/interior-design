@@ -119,7 +119,8 @@ export function inscribedRect(poly) {
     }
     return best;
   };
-  const uniq = (v) => [...new Set(v.map((n) => Math.round(n * 1000) / 1000))].sort((a, b) => a - b);
+  // Rounding a traced edge can move it outside its own polygon and make a rectangle fail the crossing check.
+  const uniq = (v) => [...new Set(v)].sort((a, b) => a - b);
   const exact = search(uniq(poly.map((p) => p[0])), uniq(poly.map((p) => p[1])));
   if (exact && poly.every((p, i) => { const q = poly[(i + 1) % poly.length]; return Math.abs(p[0] - q[0]) < 1e-6 || Math.abs(p[1] - q[1]) < 1e-6; })) return exact;
   const b = bbox(poly), grid = (lo, hi) => { const out = []; for (let v = lo; v <= hi + 1e-9; v += 0.05) out.push(Math.round(v * 1000) / 1000); return out; };

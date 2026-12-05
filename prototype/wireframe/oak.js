@@ -1118,8 +1118,8 @@ function roomLookBase(state = draft, space = activeSpace(state), proposal = spac
   const edits = roomEdits(space, state);
   const styled = baseRoomLook(state, space);
   // generatedRoomLook arrives with the design service (design-proposal.js); until then a room keeps its style.
-  const generated = space?.generatedFinishes && typeof designProposalLib.generatedRoomLook === 'function'
-    ? designProposalLib.generatedRoomLook(styled, space.generatedFinishes, state.designStyles,
+  const generated = (space?.generatedFinishes || state.quickDesign && state.designStyles?.length) && typeof designProposalLib.generatedRoomLook === 'function'
+    ? designProposalLib.generatedRoomLook(styled, space?.generatedFinishes, state.designStyles,
       ...(state.designStylesMode === 'lead' ? [{leadSurfaces:true}] : [])) : styled;
   const look = proposedLook(generated, proposal);
   return editedLook({...look, ...photoFinishLook(space, edits)}, edits, space?.kind ?? '客廳');
@@ -1413,9 +1413,16 @@ function hasRoomEdits(state = draft) {
 /** Picking another style asks first when the homeowner has already edited the room. */
 const chooseStyle = (style, before = () => {}, pending = 'pendingStyle') => refresh(() => {
   before();
-  if (style !== draft.style && hasRoomEdits()) draft[pending] = style;
-  else setStyle(style);
+  const selected = draft.quickDesign && pending === 'pendingResultStyle' ? designStylesOf(draft) : [{index:draft.style}];
+  if ((selected.length !== 1 || selected[0].index !== style) && hasRoomEdits()) draft[pending] = style;
+  else applyChosenStyle(style, pending);
 });
+function applyChosenStyle(style, pending) {
+  if (draft.quickDesign && pending === 'pendingResultStyle') {
+    draft.designStylesMode = 'lead';
+    pickLooks(draft, [{index:style, weight:100}]);
+  } else setStyle(style);
+}
 function styleConfirm(pending = 'pendingStyle') {
   if (draft[pending] == null) return null;
   const finish = keep => refresh(() => {
@@ -1428,10 +1435,11 @@ function styleConfirm(pending = 'pendingStyle') {
       draft.positions = {};
       draft.layoutVersion++;
     }
-    setStyle(style);
+    applyChosenStyle(style, pending);
   });
+  const label = draft.quickDesign && pending === 'pendingResultStyle' ? DESIGN_STYLES[draft[pending]][0] : looks[draft[pending]];
   return el('div', {class:'style-confirm', role:'alertdialog', 'aria-label':'換風格'},
-    el('strong', {}, '換成「' + looks[draft[pending]] + '」：目前的家具與裝潢要保留嗎？'),
+    el('strong', {}, '換成「' + label + '」：目前的家具與裝潢要保留嗎？'),
     el('small', {}, '保留：位置、加減的東西、自備家具和你選的材質都留著，其他換成新風格。全部換：回到新風格的系統配置。'),
     actions(button('保留我的修改', finish(true), null, 'primary'), button('全部換成新風格', finish(false), null, 'secondary'),
       button('取消', refresh(() => { draft[pending] = null; }), null, 'secondary')));
@@ -3555,7 +3563,7 @@ const roomStyleLabel = (space = activeSpace()) => roomEdits(space).style?.name ?
  *  look of the six; the editor puts a style the owner applied to the room first; older and classic homes keep looks[].
  *  roomStyleLabel stays as it is: the photo render sends it as its style key. */
 const shownStyleName = (space = activeSpace(), {applied = false} = {}) => (applied ? roomEdits(space).style?.name : null)
-  ?? (space?.generatedFinishes && draft.designStyles?.length ? DESIGN_STYLES[mainStyle(draft)][0] : null)
+  ?? ((space?.generatedFinishes || draft.quickDesign) && draft.designStyles?.length ? DESIGN_STYLES[mainStyle(draft)][0] : null)
   ?? (applied ? roomStyleLabel(space) : looks[draft.style]);
 const lib = () => catalogue ?? null;
 let libraryData = null;
@@ -10263,9 +10271,11 @@ function focusedResultPage() {
       el('span', {}, '切換空間')),
     el('div', {}, draft.spaces.map((item, index) =>
       item.name && button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
+  const resultLooks = quickResult ? DESIGN_STYLES.map(([name]) => name) : looks;
+  const resultStyle = quickResult ? mainStyle(draft) : draft.style;
   const styleMenu = el('details', {class:'focus-style'},
     el('summary', {'aria-label':'變更風格'}, quickResult && wholeHome ? el('span', {}, '換風格') : el('h1', {}, space.name + '・' + shownStyleName(space)), ic('<path d="m7 10 5 5 5-5"/>', 16)),
-    el('div', {}, looks.map((label, index) => button(label, chooseStyle(index, undefined, 'pendingResultStyle'), index === draft.style, 'button secondary'))));
+    el('div', {}, resultLooks.map((label, index) => button(label, chooseStyle(index, undefined, 'pendingResultStyle'), index === resultStyle, 'button secondary'))));
   const resultMenus = [detail, roomsMenu, styleMenu].filter(Boolean);
   // An open menu that an outside press or Esc closes. The 空間評估 is one on a phone (a card); on a desktop it is a
   // panel that stays (checked at the moment, so turning a phone across 720 px still works).

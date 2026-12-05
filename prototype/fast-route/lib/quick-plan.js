@@ -141,9 +141,9 @@ export const SAMPLE_PLAN_ANALYSIS = Object.freeze({
     openings:[
       {kind:'window', wall_number:1, start:.2, end:.8}, {kind:'window', wall_number:2, start:.3, end:.7},
       {kind:'window', wall_number:4, start:.3, end:.7}, {kind:'window', wall_number:5, start:.3, end:.7},
-      {kind:'window', wall_number:6, start:.3, end:.7}, {kind:'window', wall_number:7, start:.3, end:.7},
-      {kind:'door', wall_number:9, start:.3, end:.55}, {kind:'door', wall_number:10, start:.3, end:.7},
-      {kind:'door', wall_number:11, start:.2, end:.7}, {kind:'door', wall_number:13, start:.7, end:.9},
+      {kind:'window', wall_number:6, start:.76, end:.95}, {kind:'window', wall_number:7, start:.3, end:.7},
+      {kind:'door', wall_number:9, start:.72, end:.92}, {kind:'door', wall_number:10, start:.3, end:.7},
+      {kind:'door', wall_number:11, start:.52, end:.95}, {kind:'door', wall_number:13, start:.35, end:.55},
       {kind:'door', wall_number:14, start:.15, end:.85},
     ],
   },
