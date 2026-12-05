@@ -4905,7 +4905,10 @@ dialog.photo-render .button {width:100%}
   .account-shell{grid-template-columns:minmax(0,1fr);padding:0;gap:0;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
   .account-shell .dash-aside{display:none}
   .account-shell .dash-main{border-radius:0;background:var(--paper);padding:12px 16px 24px;gap:14px}
-  .account-shell .dash-topbar{align-items:center;flex-wrap:nowrap;gap:8px}
+  .account-shell .dash-topbar{align-items:center;gap:8px}
+  .account-shell .dash-topbar .account-menu{position:relative;inset:auto;order:4}
+  .account-shell .dash-more{flex:none}
+  .account-shell .dash-topbar .draft-import-status{flex-basis:100%}
   .account-shell .dash-topbar h1{font-size:24px}
   .account-shell .dash-sub{display:none}
   .account-phone-brand{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:44px;padding:0 12px 0 8px;border-radius:24px;background:var(--card);color:var(--ink);font-size:13px;font-weight:600;text-decoration:none}
@@ -4932,6 +4935,12 @@ dialog.photo-render .button {width:100%}
   .home-phone-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .home-phone-actions .button{min-height:48px;border-radius:24px;justify-content:center;display:inline-flex;align-items:center;gap:8px}
   .home-phone-actions .button svg{width:16px;height:16px}
+}
+
+@media(max-width:380px){
+  .account-shell .dash-topbar:not(.home-top) .dash-title{order:5;flex-basis:100%}
+  .account-shell .dash-topbar .account-menu{margin-inline-start:auto}
+  .account-shell .dash-topbar .draft-import-status{order:6}
 }
 
 /* Original cases share the look picker and can be applied to the current result. */
