@@ -3566,6 +3566,7 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .account-avatar{display:grid;place-items:center;width:32px;height:32px;border-radius:24px;background:rgba(31,29,26,.62);color:#FFFFFF}
 .account-avatar svg{width:18px;height:18px}
 .account-menu-list{position:absolute;inset-inline-end:0;top:calc(100% + 8px);z-index:60;min-width:220px;padding:8px 0;
+  max-height:calc(100dvh - 72px);overflow:auto;
   background:#FFFFFF;border-radius:16px;box-shadow:0 8px 28px rgba(31,29,26,.18);text-align:left}
 .account-menu-list[hidden]{display:none}
 .account-menu-who{display:grid;gap:2px;padding:8px 16px 10px}
@@ -3584,6 +3585,62 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
   .dash-aside .dash-nav-item{display:none}
   .dash-shell{position:relative}
   .dash-topbar .account-menu{position:absolute;top:12px;right:12px;z-index:5}
+}
+
+/* G5–G7 account pages. */
+body:is([data-page="members"],[data-page="billing"],[data-page="settings"]) .site-header{display:none}
+.account-pages{display:grid;grid-template-columns:248px minmax(0,1fr);gap:12px;min-height:100svh;padding:16px}
+.account-pages-nav,.account-pages-main{background:var(--card);border-radius:var(--radius-lg);min-width:0}
+.account-pages-nav{display:flex;flex-direction:column;gap:12px;padding:12px;position:sticky;top:16px;height:calc(100svh - 32px)}
+.account-pages-nav nav{display:grid;gap:4px}
+.account-pages-brand,.account-pages-nav nav a{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;text-decoration:none;font-weight:600}
+.account-pages-brand{margin-bottom:4px}
+.account-pages-nav nav a{border-radius:var(--radius-sm)}
+.account-pages-nav nav a:hover{background:var(--paper)}
+.account-pages-nav nav a[aria-current="page"]{background:var(--ink);color:var(--card)}
+.account-pages-user,.account-member{display:flex;align-items:center;gap:10px;min-width:0}
+.account-pages-user{margin-top:auto;padding:10px;background:var(--paper);border-radius:var(--radius-md)}
+.account-pages-user>span,.account-member>span{width:36px;height:36px;flex:none;display:grid;place-items:center;border-radius:24px;background:var(--linen)}
+.account-pages-user small,.account-section-row small{display:block}
+.account-pages-main{padding:clamp(20px,3vw,36px);display:flex;flex-direction:column;align-items:stretch;gap:12px}
+.account-pages-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+.account-pages-heading h1{font-size:26px}
+.account-project-picker{position:relative;display:grid;gap:4px;font-size:13px;font-weight:600;width:min(100%,300px)}
+.account-project-picker select{appearance:none;height:44px;padding-inline-end:36px}
+.account-project-picker::after{content:"";position:absolute;inset-inline-end:16px;bottom:20px;width:7px;height:7px;
+  border-right:1px solid var(--ink);border-bottom:1px solid var(--ink);transform:rotate(45deg);pointer-events:none}
+.account-section{display:grid;gap:12px;align-content:start;padding:16px;border:1px solid var(--line);border-radius:var(--radius-md);min-width:0}
+.account-section h2,.account-section h3{overflow-wrap:anywhere}
+.account-section h2{font-size:17px}
+.account-section h3{font-size:23px}
+.account-section>.button,.account-section>.text-link{justify-self:start}
+.account-section [role="status"]:empty{display:none}
+.account-members-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px}
+.account-section-row,.account-plan{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;overflow-wrap:anywhere}
+.account-section-row{min-height:44px}
+.account-section-row+.account-section-row{border-top:1px solid var(--line);padding-top:10px}
+.account-section-row .button{flex:none}
+.account-member .account-section-row{flex:1}
+.account-plan{align-items:flex-start}
+.account-preview-option{cursor:pointer}
+.account-preview-option input{flex:none;appearance:none;width:44px;height:26px;margin:0;border:1px solid rgba(31,29,26,.25);border-radius:24px;background:var(--linen);cursor:pointer}
+.account-preview-option input::before{content:"";display:block;width:18px;height:18px;margin:3px;border-radius:12px;background:var(--card);box-shadow:0 1px 3px rgba(31,29,26,.2)}
+.account-preview-option input:checked{background:var(--ink);border-color:var(--ink)}
+.account-preview-option input:checked::before{transform:translateX(18px)}
+@media(max-width:720px){
+  .account-pages{display:block;padding:0 0 calc(68px + env(safe-area-inset-bottom))}
+  .account-pages-nav{position:fixed;inset:auto 0 0;z-index:9;height:auto;padding:0 8px env(safe-area-inset-bottom);
+    border-radius:0;border-top:1px solid var(--line)}
+  .account-pages-brand,.account-pages-user{display:none}
+  .account-pages-nav nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+  .account-pages-nav nav a{min-height:60px;flex-direction:column;justify-content:center;gap:1px;padding:4px 0;font-size:12px}
+  .account-pages-nav nav a[aria-current="page"]{color:var(--ink);background:var(--paper)}
+  .account-pages-main{padding:12px;min-height:calc(100svh - 68px - env(safe-area-inset-bottom));border-radius:0;background:var(--paper)}
+  .account-pages-heading{margin:0;padding:0 4px}
+  .account-pages-heading h1{font-size:20px}
+  .account-project-picker{width:100%}
+  .account-members-grid{grid-template-columns:minmax(0,1fr)}
+  .account-section{background:var(--card)}
 }
 
 /* #79 result card: put the look into the user's own room. */
@@ -4776,7 +4833,9 @@ dialog.photo-render .button {width:100%}
 .account-tabbar{display:none}
 .account-shell .dash-new-btn{min-height:48px;padding:0 22px;border-radius:24px;gap:8px;align-self:center}
 .account-shell .dash-new-btn svg{width:18px;height:18px}
-.account-shell .dash-topbar .account-menu{display:none}
+@media(min-width:721px) {.account-shell .dash-topbar .account-menu{display:none}}
+.account-pages-heading .return-home {margin-inline-end:8px}
+
 /* G3 cards: picture, name with its state, rooms and time, the people and 「⋯」 */
 .account-shell .recent-homes{grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
 .account-shell .home-project{background:var(--paper);border-radius:24px;overflow:visible;display:flex;flex-direction:column}

@@ -278,7 +278,7 @@ let pressHold = null;
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices', 'model-stills'];
-const standalone = ['entry', 'capture-start', 'homes', 'home', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'pick', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing', 'model-stills'];
+const standalone = ['entry', 'capture-start', 'homes', 'home', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'pick', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing', 'model-stills', 'members', 'billing', 'settings'];
 
 // Keep Chinese words and measurements together while preserving the original copy.
 const proseSegmenter = typeof Intl.Segmenter === 'function'
@@ -2423,14 +2423,16 @@ function newSpaceForm(close, intoId) {
 let accountMenuSeq = 0;
 let closeOpenAccountMenu = null;
 function accountMenu() {
-  const signed = [...projects.values()].some(project => project.claimed || project.draft?.signedIn);
+  const selected = accountProject();
+  const saved = selected?.claimed;
   const id = 'account-menu-' + (++accountMenuSeq);
   const item = (icon, label, target) => el('a', {href:target, role:'menuitem', class:'account-menu-item'}, icon, el('span', {}, label));
   const list = el('div', {class:'account-menu-list', id, role:'menu', 'aria-label':'我的帳號', hidden:''},
-    el('div', {class:'account-menu-who'}, el('strong', {}, signed ? '已登入' : '訪客'),
-      el('small', {}, signed ? '作品跟著你的帳號' : '作品先存在這台裝置')),
+    el('div', {class:'account-menu-who'}, el('strong', {}, saved ? '本機保存' : '訪客'),
+      el('small', {}, '作品存在這台裝置')),
     item(IC.home(), '我的家', '#homes'),
     item(IC.heart(), '收藏', '#homes?section=favorites'),
+    ...accountDestinations.map(([page, label, icon]) => item(icon(), label, accountHref(page, selected))),
     el('hr', {'aria-hidden':'true'}),
     item(IC.cube(), '逛範例', '#browse'),
     item(IC.help(), '說明', '#homes?section=help'));
@@ -2462,9 +2464,7 @@ function accountMenu() {
   return wrap;
 }
 
-/* G3／G4 (12/05 boards NU3／NU4, NMU3／NMU4): the account side. A white menu on the left with who is using it, the page on
- * a white sheet; on a phone the menu is a bar of four at the bottom. 家人與共用、方案與帳單、設定 need real accounts,
- * family invitations and billing, which this demo does not have: the menu keeps the places that work (收藏、逛範例、說明). */
+/* G3／G4: the desktop navigation includes account pages. On phones the top menu holds secondary destinations. */
 function accountShell(current, ...main) {
   const signed = [...projects.values()].some(project => project.claimed || project.draft?.signedIn);
   const items = cls => [['homes', IC.home(), '我的家', '#homes'], ['favorites', IC.heart(), '收藏', '#homes?section=favorites'],
@@ -2475,9 +2475,11 @@ function accountShell(current, ...main) {
       el('a', {href:'#entry', class:'dash-brand', 'aria-label':'空間設計・首頁'}, brandMark(30), el('span', {}, '空間設計')),
       el('a', {href:'#entry', class:'account-home-link'}, el('span', {'aria-hidden':'true'}, '‹'), '回首頁'),
       ...items('dash-nav-item'),
+      ...accountDestinations.map(([route, label, icon]) => el('a', {class:'dash-nav-item', href:accountHref(route, accountProject())},
+        icon(), el('span', {}, label))),
       el('div', {class:'account-who'}, el('span', {class:'home-avatar', 'aria-hidden':'true'}, '你'),
-        el('span', {class:'account-who-text'}, el('b', {}, signed ? '已登入（示意）' : '訪客'),
-          el('small', {}, signed ? '作品跟著你的帳號' : '作品先存在這台裝置')))),
+        el('span', {class:'account-who-text'}, el('b', {}, signed ? '本機保存' : '訪客'),
+          el('small', {}, '作品存在這台裝置')))),
     el('div', {class:'dash-main'}, ...main),
     el('nav', {class:'account-tabbar', 'aria-label':'我的家分頁'}, items('account-tab')));
 }
@@ -2485,7 +2487,7 @@ function accountShell(current, ...main) {
 const accountTop = (title, sub, ...actionsRight) => el('div', {class:'dash-topbar'},
   el('a', {href:'#entry', class:'account-phone-brand'}, brandMark(26), el('span', {}, '回首頁')),
   el('div', {class:'dash-title'}, el('h1', {}, title), sub && el('p', {class:'dash-sub muted'}, sub)),
-  el('div', {class:'dash-tools draft-import'}), ...actionsRight);
+  el('div', {class:'dash-tools draft-import'}), ...actionsRight, accountMenu());
 /** The people of a home. Only the person using this device: inviting family needs accounts (G5), not in this demo. */
 const homePeople = () => el('span', {class:'home-people', role:'img', 'aria-label':'成員：你'}, el('span', {class:'home-avatar'}, '你'));
 
@@ -2568,6 +2570,131 @@ function confirmDeleteHome(id) {
   screen.append(dialog);
   dialog.showModal();
   cancel.focus();
+}
+
+const accountDestinations = [
+  ['members', '家人與共用', IC.user],
+  ['billing', '方案與帳單', IC.list],
+  ['settings', '設定', IC.shield],
+];
+const accountProject = () => {
+  const homes = ownHomes();
+  return (homes.find(([id]) => id === projectId) ?? homes[0])?.[1];
+};
+const accountHref = (page, project) => project ? href(page, project.id) : '#' + page;
+
+function accountPage(page, project, ...cards) {
+  const title = accountDestinations.find(([route]) => route === page)[1];
+  const destinations = [['homes', '我的家', IC.home], ...accountDestinations];
+  return el('div', {class:'account-pages'},
+    el('div', {class:'account-pages-nav'},
+      el('a', {href:'#entry', class:'account-pages-brand'}, brandMark(30), '空間設計'),
+      el('nav', {'aria-label':'帳號頁面'}, destinations.map(([route, label, icon]) =>
+        el('a', {href:route === 'homes' ? '#homes' : accountHref(route, project),
+          'aria-current':route === page ? 'page' : null}, icon(), el('span', {}, label)))),
+      el('div', {class:'account-pages-user'}, el('span', {'aria-hidden':'true'}, IC.user()),
+        el('div', {}, el('strong', {}, project?.claimed ? '本機保存' : '訪客'), el('small', {}, '此裝置')))),
+    el('section', {class:'account-pages-main', 'aria-labelledby':'account-page-title'},
+      el('header', {class:'account-pages-heading'}, backToHome(), el('h1', {id:'account-page-title'}, title), accountMenu()), cards));
+}
+
+function accountProjectPicker(page, project) {
+  const homes = ownHomes();
+  if (homes.length < 2) return null;
+  return el('label', {class:'account-project-picker'}, el('span', {}, '選擇作品'),
+    el('select', {onchange:event => go(page, event.currentTarget.value)}, homes.map(([id, home]) =>
+      el('option', {value:id, selected:id === project?.id ? '' : null}, home.name))));
+}
+
+function accountCard(title, ...content) {
+  return el('section', {class:'account-section'}, el('h2', {}, title), ...content);
+}
+
+function accountRow(title, detail, control) {
+  return el('div', {class:'account-section-row'},
+    el('div', {}, el('strong', {}, title), detail && el('small', {}, detail)), control);
+}
+
+function membersPage() {
+  const project = accountProject();
+  const handover = project?.draft.spaces?.length && Object.hasOwn(pages, 'team-connect');
+  return accountPage('members', project,
+    accountProjectPicker('members', project),
+    el('div', {class:'account-members-grid'},
+      accountCard(project ? `${project.name}的成員` : '作品成員', project
+        ? el('div', {class:'account-member'}, el('span', {'aria-hidden':'true'}, IC.user()),
+            accountRow('你', '此裝置的作品', pill('本機擁有者', 'linen')))
+        : el('p', {class:'muted'}, '建立作品後即可在這裡查看。'),
+        !project && el('a', {href:'#entry', class:'button primary'}, '建立空間')),
+      accountCard('邀請與交接',
+        el('p', {class:'muted'}, '家人邀請與共同編輯尚未開放。'),
+        handover && el('a', {href:href('team-connect', project.id) + '&from=project', class:'button secondary'}, '查看團隊與交接'))));
+}
+
+function billingPage() {
+  const project = accountProject();
+  const trial = project?.draft.unlocked;
+  const planHref = href('pricing', project?.id ?? 'oak') + '&from=billing';
+  return accountPage('billing', project,
+    accountProjectPicker('billing', project),
+    accountCard('目前方案', el('div', {class:'account-plan'},
+      el('div', {}, el('h3', {}, trial ? '進階試玩' : '免費使用'),
+        el('p', {class:'muted'}, trial ? `${project.name}已開啟試玩。` : '可以查看 3D 設計、平面圖與初步報價。')),
+      pill('未扣款', 'linen')),
+      el('a', {href:planHref, class:'button primary'}, '查看方案'),
+      el('p', {class:'muted'}, '沒有付費訂閱，無須取消。')),
+    accountCard('付款方式', accountRow('尚未設定付款方式', '目前僅提供免費使用與試玩。')),
+    accountCard('付款紀錄', accountRow('目前沒有付款或發票')));
+}
+
+const NOTIFICATION_PREVIEW_KEY = 'interior-design.notification-preview.v1';
+function notificationPreviewSettings() {
+  let settings;
+  try { settings = JSON.parse(localStorage.getItem(NOTIFICATION_PREVIEW_KEY)); }
+  catch { /* Use the defaults when preferences cannot be read. */ }
+  return {design:settings?.design !== false, team:settings?.team !== false};
+}
+
+function settingsPage() {
+  const project = accountProject();
+  const previewProject = (project?.draft.unlocked ? project : ownHomes().find(([, home]) => home.draft.unlocked)?.[1]);
+  const preferences = notificationPreviewSettings();
+  const preferenceStatus = el('small', {role:'status'});
+  const option = (key, label, description) => {
+    const input = el('input', {type:'checkbox', role:'switch', checked:preferences[key] ? '' : null, 'aria-label':label,
+      onchange:event => {
+        const input = event.currentTarget;
+        const previous = notificationPreviewSettings();
+        try {
+          localStorage.setItem(NOTIFICATION_PREVIEW_KEY, JSON.stringify({...previous, [key]:input.checked}));
+          preferenceStatus.textContent = '已儲存在此瀏覽器。';
+        } catch {
+          input.checked = previous[key];
+          preferenceStatus.textContent = '無法儲存這項設定，請再試一次。';
+        }
+      }});
+    return el('label', {class:'account-section-row account-preview-option'},
+      el('span', {}, el('strong', {}, label), el('small', {}, description)), input);
+  };
+  const backupStatus = el('small', {role:'status'});
+  return accountPage('settings', project,
+    accountCard('登入方式', el('p', {class:'muted'}, '作品保存在此瀏覽器。帳號連結尚未開放。'),
+      ...['LINE', 'Google', '電子郵件'].map(provider => accountRow(provider, null, pill('未開放', 'linen')))),
+    accountCard('通知', el('p', {class:'muted'}, '選擇要顯示的站內通知範例，設定保存在此瀏覽器。'),
+      option('design', '3D、施工圖好了', '顯示設計與施工圖就緒的通知範例'),
+      accountRow('家人改了設計', '共同編輯尚未開放。', pill('未開放', 'linen')),
+      option('team', '團隊回覆', '顯示丈量與交接的通知範例'), preferenceStatus,
+      previewProject && el('a', {href:href('notices', previewProject.id), class:'text-link'}, '看通知範例')),
+    accountCard('資料與隱私', accountProjectPicker('settings', project),
+      accountRow('下載作品備份', project ? project.name + '・草稿及可用的原始檔案' : '建立作品後即可下載。',
+        project && el('button', {type:'button', class:'button secondary', onclick:async event => {
+          const control = event.currentTarget;
+          control.disabled = true;
+          try { await downloadDraft(project, backupStatus); }
+          finally { control.disabled = false; }
+        }}, '下載')),
+      backupStatus,
+      accountRow('刪除帳號', '此裝置沒有連結帳號。', pill('未開放', 'linen'))));
 }
 
 function homesPage() {
@@ -11012,7 +11139,7 @@ const quickPlanFeatures = [
   ['管理多個作品', 'CAD（DXF）、協作與覆核、品牌交接包・規劃中'],
 ];
 
-const planOrigins = ['entry','idea','refine','impression','space','result','project','whole','layout-preview','materials','compare','edit'];
+const planOrigins = ['entry','idea','refine','impression','space','result','project','whole','layout-preview','materials','compare','edit','billing'];
 const planOrigin = () => planOrigins.includes(draft.planReturn) ? draft.planReturn : 'result';
 
 const unlockedFeatures = [
@@ -11422,8 +11549,10 @@ function pricingPage() {
   const fromPhoto = quick && feature === 'photos';
   const annual = draft.planCycle === 'year';
   const close = planOrigin();
+  const needsProject = close === 'billing' && !projects.get(projectId)?.isNew;
   const selectTier = index => () => {
     if (index === 0) return go(close);
+    if (needsProject) return go('entry');
     draft.previewTier = planOptions[index].name;
     draft.planTier = index;
     draft.paidFrom = null;   // a new run through the paid steps: H2 goes back to the plans unless H1 is part of it
@@ -11451,7 +11580,7 @@ function pricingPage() {
         el('h2', {}, name, index === 1 && pill(quick ? '免費試玩' : '最多人選', 'red')), el('p', {}, description),
         el('p', {class:'plan-price'}, el('strong', {}, amount),
           el('small', {}, quick && index === 1 && !annual ? '／月・預估' : index < 2 ? (annual ? '／年' : '／月') : '\u00a0')),
-        button(actionLabel, selectTier(index), null, index === 1 ? 'primary' : 'secondary'),
+        button(needsProject && index > 0 ? '先建立空間' : actionLabel, selectTier(index), null, index === 1 ? 'primary' : 'secondary'),
         el('small', {class:'plan-trial-note'}, index === 0 ? '不用付費，現在就在用' : '免費試玩，不建立訂閱'),
         quick && index > 0 && el('p', {class:'plan-includes'}, index === 1 ? '免費功能加上' : '專業方案規劃'),
         el('ul', {}, included.map(feature => el('li', {}, IC.check(), feature))),
@@ -11726,6 +11855,9 @@ const pages = {
 
   homes: homesPage,
   home: homePage,
+  members: membersPage,
+  billing: billingPage,
+  settings: settingsPage,
 
   browse: browsePage,
 
@@ -12725,6 +12857,7 @@ const pages = {
   },
 
   notices: () => {
+    const preferences = notificationPreviewSettings();
     const snap = draft.sent ? draft.sentSnapshot : null;
     const ver = snap ? snap.layoutVersion : draft.layoutVersion;
     const estText = snap?.estimate ?? estimate();
@@ -12734,17 +12867,17 @@ const pages = {
     const thirdCard = snap
       ? ['團隊回覆時', teams[snap.teams[0]][0] + '・丈量時段範例', '可試選一個時段。這則範例對應第 ' + ver + ' 版。', '選時段', 'slot']
       : ['團隊回覆時', '丈量通知預覽', '建立交接預覽後，可在這裡試選丈量時段。', '去選團隊', 'team'];
-    const notes = [
+    const designNotes = [
       ['生成完成時', '範例設計預覽已就緒', '第 ' + ver + ' 版・' + (snap?.room ?? activeRoomName()) + '・' + (snap?.style ?? looks[draft.style]) + '，初步報價 ' + estText + '。', openLabel, 'result'],
       ['設計師檢查完成時', '可查看 ' + (snap?.drawingCount ?? handoverDrawingCount()) + ' 張示意施工圖', '這是設計師檢查完成後的通知示意，實際施工前仍需現場丈量。', drawLabel, 'drawings'],
-      thirdCard,
     ];
+    const notes = [...(preferences.design ? designNotes : []), ...(preferences.team ? [thirdCard] : [])];
     return el('div', {class:'line-wrap'},
       drifted && el('div', {class:'panel-note', role:'status'},
         '通知範例對應第 ' + ver + ' 版的交接預覽（' + estText + '）。下方連結會開啟你目前的第 ' + draft.layoutVersion + ' 版。'),
       el('div', {class:'line-phone'},
         el('header', {class:'line-chat-head'}, brandMark(30), el('h1', {}, 'LINE 通知長這樣'), el('small', {}, '通知示意')),
-        el('ul', {class:'notice-list'}, notes.map(([when, title, body, action, page]) =>
+        el('ul', {class:'notice-list'}, notes.length === 0 && el('li', {}, '通知範例已隱藏。'), notes.map(([when, title, body, action, page]) =>
           el('li', {},
             el('span', {class:'notice-time'}, when, ' ', el('small', {}, '（示意）')),
             el('div', {class:'notice-bubble'},
@@ -12753,7 +12886,7 @@ const pages = {
                 ? el('div', {class:'slot-row'}, ['本週六 10:00', '本週日 14:00'].map(slot =>
                     button(draft.slotPicked === slot ? '已選：' + slot : '選時段：' + slot, refresh(() => { draft.slotPicked = slot; }), draft.slotPicked === slot)))
                 : link(action, page, 'button')))))),
-      snap && draft.slotPicked && el('p', {role:'status', style:'font-size:13px;font-weight:600;text-align:center'}, '已選 ' + draft.slotPicked + '。這是示意，不會發送預約。'),
+      preferences.team && snap && draft.slotPicked && el('p', {role:'status', style:'font-size:13px;font-weight:600;text-align:center'}, '已選 ' + draft.slotPicked + '。這是示意，不會發送預約。'),
       actions(snap ? link('回交接預覽', 'sent', 'button secondary') : link('去選團隊', 'team', 'button secondary'),
         link('回這個家', 'project', 'button primary')));
   },

@@ -304,7 +304,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.getByRole('button', {name:'我的家', exact:true}).count(), 0, '#78 不再有「我的家」按鈕');
     assert.equal(await main.locator('.hero-header a[aria-label="首頁"]').getAttribute('href'), '#entry', '#78 logo 回首頁');
     await button('我的帳號選單').click();
-    assert.deepEqual(await main.getByRole('menuitem').allTextContents(), ['我的家', '收藏', '逛範例', '說明']);
+    assert.deepEqual(await main.getByRole('menuitem').allTextContents(), ['我的家', '收藏', '家人與共用', '方案與帳單', '設定', '逛範例', '說明']);
     await page.keyboard.press('Escape');
     assert.ok(await main.locator('.account-menu-list').first().isHidden(), '#78 Esc 關閉帳號選單');
     // B1: one field with voice and send on its centre line, and one link for people with no idea yet. Nothing else.
@@ -376,7 +376,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
     // G3 (12/05): the menu is a white column on a desktop and a bar of four at the bottom on a phone.
     const nav = mobile ? main.getByRole('navigation', {name:'我的家分頁'}) : main.getByRole('complementary', {name:'我的家選單'});
-    assert.deepEqual(await nav.getByRole('link').allTextContents(), mobile ? ['我的家', '收藏', '逛範例', '說明'] : ['空間設計', '‹回首頁', '我的家', '收藏', '逛範例', '說明']);
+    assert.deepEqual(await nav.getByRole('link').allTextContents(), mobile ? ['我的家', '收藏', '逛範例', '說明'] : ['空間設計', '‹回首頁', '我的家', '收藏', '逛範例', '說明', '家人與共用', '方案與帳單', '設定']);
     assert.ok(await main.getByRole('link', {name:'回首頁', exact:true}).isVisible(), '一眼可見的「回首頁」');
     for (const gone of ['從哪裡開始', '同一個家，三種看法', '你家用到的家具', '說明與客服']) assert.equal(await main.getByText(gone, {exact:true}).count(), 0, gone + '已拿掉');
     assert.deepEqual(await main.locator('.primary:visible, .dash-new-btn').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent)), ['新的家'], '一個主要動作');
@@ -3901,7 +3901,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.unrouteAll({behavior:'ignoreErrors'});
   });
 
-  await step('#94：設計流程頁首的帳號選單四列全寬、單行、可點，Esc 回帳號鈕；我的家與收藏到得了', async () => {
+  await step('#94：設計流程頁首的帳號選單每列全寬、單行、可點，Esc 回帳號鈕；各入口到得了', async () => {
     await say('想設計臥室');
     await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
     const id = projectOf(page);
@@ -3919,18 +3919,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
           return {text:label.textContent, width:r.width, lines:new Set([...text.getClientRects()].map(rect => Math.round(rect.top))).size, hit:Boolean(top && item.contains(top))};
         })};
       });
-      assert.deepEqual(rows.items.map(item => item.text), ['我的家', '收藏', '逛範例', '說明']);
+      assert.deepEqual(rows.items.map(item => item.text), ['我的家', '收藏', '家人與共用', '方案與帳單', '設定', '逛範例', '說明']);
       assert.ok(rows.menu.left >= 0 && rows.menu.right <= viewport.width, hash + ' 選單在畫面內');
       for (const item of rows.items) {
         assert.ok(item.width >= rows.menu.right - rows.menu.left - 2, hash + ' ' + item.text + ' 是全寬一列（' + Math.round(item.width) + 'px）');
         assert.equal(item.lines, 1, hash + ' ' + item.text + ' 標籤在同一行');
         assert.ok(item.hit, hash + ' ' + item.text + ' 按得到');
       }
-      assert.equal(await header.locator(':scope > a').evaluate(node => Math.round(node.getBoundingClientRect().width)), 44, '首頁標誌維持 44px');
+      const returnHome = header.getByRole('link', {name:'回首頁',exact:true});
+      assert.equal(await returnHome.getAttribute('href'), '#entry');
+      assert.ok((await returnHome.boundingBox()).width >= 44, '回首頁有足夠的點按寬度');
       await page.keyboard.press('Escape');
       assert.ok(await toggle.evaluate(node => node === document.activeElement && node.getAttribute('aria-expanded') === 'false'), 'Esc 關閉並回到帳號鈕');
     }
-    for (const [name, hash] of [['我的家', '#homes'], ['收藏', '#homes?section=favorites']]) {
+    const destinations = [['我的家', '#homes'], ['收藏', '#homes?section=favorites'],
+      ['家人與共用', '#members?project=' + id], ['方案與帳單', '#billing?project=' + id], ['設定', '#settings?project=' + id]];
+    for (const [name, hash] of destinations) {
       await page.goto(base + '#space?project=' + id);
       await main.locator('.focus-flow-header').getByRole('button', {name:'我的帳號選單', exact:true}).click();
       await main.locator('.focus-flow-header').getByRole('menuitem', {name, exact:true}).click();
@@ -8704,7 +8708,7 @@ for (const viewport of [{width:320,height:720}, {width:375,height:812}, {width:7
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') pageErrors.push('console: ' + message.text()); });
   try {
-    for (const route of ['entry', 'idea', 'refine', 'space', 'result', 'pricing', 'whole']) {
+    for (const route of ['entry', 'idea', 'refine', 'space', 'result', 'pricing', 'whole', 'members', 'billing', 'settings']) {
       // A fresh document for every route (AD-025): this step checks layout, not navigation. Changing only the hash kept
       // the previous page's timers and pending work alive, and on CI the target page sometimes never appeared.
       await page.goto('about:blank');
