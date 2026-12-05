@@ -2778,7 +2778,7 @@ function homesPage() {
       el('h2', {}, '說明'),
       el('p', {class:'muted'}, '試玩使用固定格局、參考圖及示意價格。空間照片會送到 AI 讀圖服務判讀；自備家具的照片只記錄名稱，不會上傳。模擬送件不會聯絡團隊。試玩版尚未開放客服。'),
       el('p', {class:'muted'}, '還沒登入時，你做的空間存在這台裝置，最後一次使用後保留 ' + KEEP_MS / 86400000 + ' 天；收藏也只存在這台裝置。'),
-      el('p', {class:'muted'}, '家人共用、方案與帳單、帳號設定要等正式帳號開放，試玩版還沒有。'));
+      el('p', {class:'muted'}, '可查看方案和本機成員、設定通知範例及下載作品備份。正式帳號、家人邀請與付款尚未開放。'));
   } else {
     const counts = Object.fromEntries(homeFilters.map(name => [name, name === '全部' ? own.length : own.filter(([, project]) => homeStatus(project.draft) === name).length]));
     if (!counts[homeFilter]) homeFilter = '全部';
