@@ -839,14 +839,19 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
 .add-drawer summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer;list-style:none}
 .add-drawer summary::-webkit-details-marker{display:none}
 
-/* Own furniture dashed box on photo (N63_Upload) */
-.own-box-overlay{
-  position:absolute;left:76%;top:53%;width:15%;height:24%;
-  border:2px dashed #FFFFFF;border-radius:12px;box-shadow:0 0 0 1px rgba(31,29,26,.25);pointer-events:none;
-}
-.own-top-row{display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px;align-items:start}
-.own-preview-thumb{height:112px;border-radius:16px;overflow:hidden;background:#EEEAE3}
-.own-preview-thumb img{width:100%;height:100%;object-fit:cover;transform:scale(2.6);transform-origin:84% 66%}
+/* Own furniture (E4): the plan shows the same placement that the editor saves. */
+.own-placement-stage{margin:0;padding:20px;min-height:0;border-radius:var(--radius-lg);background:var(--linen);
+  display:grid;grid-template-rows:minmax(0,1fr) auto;gap:12px}
+.own-placement-stage .own-plan{display:block;width:100%;height:100%;min-height:0;object-fit:contain}
+.own-placement-stage figcaption{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+.own-stage-status{color:var(--muted)}
+.own-product-field{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+.own-source-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.own-source-actions .own-source-action{width:100%;min-height:54px;justify-content:center;text-align:center}
+.own-photo{display:flex;align-items:center;gap:8px}
+.own-photo:has(.own-photo-name:empty){display:none}
+.own-photo-preview{width:76px;height:60px;object-fit:contain;border-radius:var(--radius-sm);background:var(--paper)}
+.own-photo-name{overflow-wrap:anywhere}
 .own-size{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .own-fit-card{
   display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:16px;background:var(--paper);font-size:14px;
@@ -1229,10 +1234,10 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
   .panel-body{padding:18px 20px 14px;overflow:visible}
   .panel-footer{padding:12px 16px 18px}
   .panel-footer .footer-progress{flex:1;min-width:0}
-  .work-panel:is([data-panel="read"],[data-panel="style"],[data-panel="result"],[data-panel="generating"],[data-panel="edit"],[data-panel="drawings"],[data-panel="team"]){
+  .work-panel:is([data-panel="read"],[data-panel="style"],[data-panel="result"],[data-panel="generating"],[data-panel="edit"],[data-panel="own"],[data-panel="compliance"],[data-panel="feng"],[data-panel="drawings"],[data-panel="team"]){
     padding-bottom:calc(80px + env(safe-area-inset-bottom));
   }
-  .work-panel:is([data-panel="read"],[data-panel="style"],[data-panel="result"],[data-panel="generating"],[data-panel="edit"],[data-panel="drawings"],[data-panel="team"]) .panel-footer{
+  .work-panel:is([data-panel="read"],[data-panel="style"],[data-panel="result"],[data-panel="generating"],[data-panel="edit"],[data-panel="own"],[data-panel="compliance"],[data-panel="feng"],[data-panel="drawings"],[data-panel="team"]) .panel-footer{
     position:fixed;z-index:10;inset:auto 0 0;gap:8px;padding:10px 12px max(10px,env(safe-area-inset-bottom));
     box-shadow:0 -3px 16px rgba(31,29,26,.08);
   }
@@ -4285,26 +4290,26 @@ dialog.photo-render .button {width:100%}
    and one bottom action where the board has one. Wide screens keep their layout. */
 .quiz-eyebrow {display:none}
 @media(max-width:720px) {
-  body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"],[data-page="team"]) .phase-compact {max-width:100px;gap:4px}
-  body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"],[data-page="team"]) .phase-compact a {font-size:0}
+  body:is([data-page="compare"],[data-page="quiz"],[data-page="compliance"],[data-page="feng"],[data-page="team"]) .phase-compact {max-width:100px;gap:4px}
+  body:is([data-page="compare"],[data-page="quiz"],[data-page="compliance"],[data-page="feng"],[data-page="team"]) .phase-compact a {font-size:0}
   .scoped-workspace>.focus-flow-header .focused-phases li {border-radius:12px}
   /* The way back stays (a quiet link); the 加值 tag is not on the boards. */
-  body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"]) .addon-bar>.pill {display:none}
-  body:is([data-page="compare"],[data-page="quiz"],[data-page="feng"]) #screen .work-panel>.addon-bar>a.back-link {font-size:13px;font-weight:400;color:rgba(31,29,26,.62)}
+  body:is([data-page="compare"],[data-page="quiz"],[data-page="compliance"],[data-page="feng"]) .addon-bar>.pill {display:none}
+  body:is([data-page="compare"],[data-page="quiz"],[data-page="compliance"],[data-page="feng"]) #screen .work-panel>.addon-bar>a.back-link {font-size:13px;font-weight:400;color:rgba(31,29,26,.62)}
   /* The plan says nothing on top of itself: the step or the checked version is read in the panel. */
-  body:is([data-page="quiz"],[data-page="feng"]) .stage-pill {display:none}
+  body:is([data-page="quiz"],[data-page="compliance"],[data-page="feng"]) .stage-pill {display:none}
   /* F2m: title, the five steps, 看初步報價. */
-  body:is([data-page="compare"],[data-page="feng"]) .panel-footer>.button.secondary {display:none}
-  body:is([data-page="compare"],[data-page="feng"]) .panel-footer>.button.primary {grid-column:1 / -1;width:100%}
-  body:is([data-page="compare"],[data-page="feng"]) .panel-footer:not(:has(>.primary)) {display:none}
+  body:is([data-page="compare"],[data-page="compliance"],[data-page="feng"]) .panel-footer>.button.secondary {display:none}
+  body:is([data-page="compare"],[data-page="compliance"],[data-page="feng"]) .panel-footer>.button.primary {grid-column:1 / -1;width:100%}
+  body:is([data-page="compare"],[data-page="compliance"],[data-page="feng"]) .panel-footer:not(:has(>.primary)) {display:none}
   /* F6m: 「生活測驗・第 N 關 / 5」, the question, the choices, a plain note, 上一關／下一關. */
   body[data-page="quiz"] .quiz-circles {display:none}
   body[data-page="quiz"] .quiz-eyebrow {display:block;font-size:13px;color:rgba(31,29,26,.62)}
   body:is([data-page="compare"],[data-page="quiz"],[data-page="drawings"]) .work-panel .panel-body>.liang-bubble {padding:0;background:transparent;font-size:13px;color:rgba(31,29,26,.62)}
   body:is([data-page="compare"],[data-page="quiz"],[data-page="drawings"]) .work-panel .panel-body>.liang-bubble svg {display:none}
   /* F5m: title with 納入, what is checked as one line, the findings, 回編輯. */
-  body[data-page="feng"] .work-panel .panel-note {padding:0;background:transparent;font-size:13px;color:rgba(31,29,26,.62)}
-  body[data-page="feng"] .work-panel .panel-note svg {display:none}
+  body:is([data-page="compliance"],[data-page="feng"]) .work-panel .panel-note {padding:0;background:transparent;font-size:13px;color:rgba(31,29,26,.62)}
+  body:is([data-page="compliance"],[data-page="feng"]) .work-panel .panel-note svg {display:none}
   body[data-page="feng"] .work-panel .feng-counts {display:none}
   /* E6m / E7m: the title opens the panel. */
   body:is([data-page="drawings"],[data-page="team"]) .work-panel .panel-body>.eyebrow {display:none}
@@ -4314,9 +4319,28 @@ dialog.photo-render .button {width:100%}
 /* v120 F5 / F6 / E6: the whole home of a project with several rooms (a schematic, said under it). */
 .whole-review-plan .project-plan-preview img {width:100%;height:auto}
 .whole-review-note {display:block;margin-top:6px;font-size:12px;color:rgba(31,29,26,.62);text-align:center}
-.cad-whole {position:relative;margin:0 0 10px;padding:10px 10px 44px;border-radius:16px;background:#FFFFFF}
+.cad-overview {margin:0 28px 16px;flex:none;border-radius:var(--radius-md);background:var(--card)}
+.cad-overview>summary {cursor:pointer;padding:10px 12px;font-weight:600}
+.cad-whole {position:relative;margin:0;padding:10px 10px 44px;border-radius:16px;background:#FFFFFF}
 .cad-whole>svg {display:block;width:100%;height:clamp(140px,22svh,240px)}
 .cad-whole-stamp {position:absolute;right:16px;bottom:10px;padding:4px 10px;border:1.5px solid var(--red);color:var(--red);background:#FFFFFF;font-size:12px;font-weight:600}
+.whole-quote-stage{min-height:0;display:flex;flex-direction:column;gap:8px}
+.whole-quote-stage>.whole-quote-views{align-self:flex-end}
+.whole-quote-stage>.home-overview,.whole-quote-stage>.scoped-review-plan{flex:1;min-height:0}
+.whole-quote-stage .view-modes,.whole-quote-stage .home-overview-rooms{display:none}
+.whole-quote-rooms{gap:2px}
+@media(max-width:720px) {
+  .own-placement-stage{margin-inline:12px;padding:12px 14px;grid-template-rows:clamp(120px,20svh,168px) auto}
+  .own-placement-stage .own-plan{min-height:0;max-height:100%}
+  .own-source-actions .own-source-action{min-height:64px}
+  .own-product-field:not(.open){display:none}
+  .work-panel[data-panel="own"] .eyebrow{display:none}
+  .whole-quote-stage>.home-overview,.whole-quote-stage>.scoped-review-plan{height:clamp(190px,30svh,270px)}
+  .whole-quote-stage .whole-home-3d{min-height:0}
+  .whole-quote-panel .panel-footer:has(.whole-quote-more) .whole-quote-next{display:none}
+  .whole-quote-panel .panel-footer .whole-quote-more{width:100%;background:var(--ink);color:var(--card)}
+  .cad-overview{margin:0 12px 12px;order:2}
+}
 /* v120 E7m: the finished room is the phone's picture; the team cards come right after the title and note. */
 .handover-hero {display:none}
 @media(max-width:720px) {
