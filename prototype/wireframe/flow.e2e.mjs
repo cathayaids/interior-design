@@ -4471,7 +4471,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }`}));
     const flowBase = base + '?flow=generative';
     try {
-    const at = prefix => page.waitForFunction(p => location.hash.startsWith(p), prefix, {timeout:15000});
+    const at = async prefix => {
+      const before = new URL(page.url()).hash;
+      try {
+        await page.waitForURL(url => url.hash.startsWith(prefix), {waitUntil:'commit', timeout:15000});
+      } catch (error) {
+        throw new Error(`等待進入 ${prefix} 逾時。起點 ${before}，目前 ${new URL(page.url()).hash}。`, {cause:error});
+      }
+    };
     const begin = async idea => {
       await page.goto(flowBase + '#entry');
       await page.locator('#entry-title').waitFor();
