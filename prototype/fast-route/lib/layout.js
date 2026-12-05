@@ -286,18 +286,20 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   };
   // AI living-room proposal (#44): a desk by the window or on the side wall, only where it fits; it moves and turns like other desks.
   if (proposalDesk === 'window' || proposalDesk === 'side') {
-    const automatic = designFurniture?.desk === proposalDesk && !hasPose('desk') && st.variants.desk == null;
-    const widths = automatic ? [1.1, 0.8] : [1.1];
+    const generated = designFurniture?.desk === proposalDesk;
+    const edited = hasPose('desk') || st.variants.desk != null;
+    const widths = generated ? [1.1, 0.8] : [1.1];
     for (const width of widths) {
       const desk = livingDesk(current, proposalDesk, windowType, openKitchen, width);
-      const item = desk && placed('desk', desk);
+      // Choose the generated size at its initial position, then apply the owner's edits to it.
+      const item = desk && (generated ? place('desk', desk, [], [], {prepared:true, ignorePose:true}).item : placed('desk', desk));
       if (!item) continue;
-      if (automatic && shape && !shape.legacy) {
+      if (generated && shape && !shape.legacy) {
         const candidate = {...item, key:'fixture:desk'};
         const checking = {...current, layout:{...current.layout, fixtures:[candidate]}};
         if (!optionFits(geometry, checking, [candidate], [], 0.018)) continue;
       }
-      current.layout.fixtures = [item];
+      current.layout.fixtures = [generated && edited ? placed('desk', desk) : item];
       break;
     }
   }

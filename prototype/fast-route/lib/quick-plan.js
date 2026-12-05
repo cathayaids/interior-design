@@ -62,7 +62,7 @@ export function planSvg(home, {kinds = new Map(), names = new Map(), floor = '#d
   const rooms = home.rooms.map(room => {
     const kind = kinds.get(room.id);
     const fill = room.type === '走道' ? '#efece6' : WET.has(kind) ? wall : floor;
-    return `<polygon data-plan-room="${escape(room.id)}" points="${escape(room.polygon.map(p => p.join(',')).join(' '))}" fill="${escape(fill)}"`
+    return `<polygon data-plan-room="${escape(room.id)}" points="${escape(room.polygon.map(p => p.join(',')).join(' '))}" fill="${escape(fill)}" fill-opacity=".62"`
       + `${room.id === selected ? ' stroke="#6f7f68" stroke-width="0.08"' : ''}/>`;
   });
   const walls = home.walls.map(wall => `<line x1="${wall.a[0]}" y1="${wall.a[1]}" x2="${wall.b[0]}" y2="${wall.b[1]}" stroke="#1f1d1a" stroke-width="${Math.max(.1, wall.thickness ?? .12)}" stroke-linecap="square"/>`);

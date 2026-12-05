@@ -4407,6 +4407,8 @@ dialog.photo-render .button {width:100%}
   .focused-result[data-quick-result] .quick-result-navigation {gap:4px}
   .focused-result[data-quick-result] .quick-result-navigation .focus-modes button {padding-inline:8px}
   .focused-result[data-quick-result] .quick-result-summary {align-items:start;gap:6px}
+}
+
 /* ===== #119 free path (12/05 boards): B1 drop a plan, B2 read it while picking looks, B′ one sentence, B3 the white model ===== */
 .quick-entry .hero-copy {max-width:760px}
 .quick-entry h1 {font-size:clamp(44px,5.6vw,84px)}
@@ -4438,7 +4440,7 @@ dialog.photo-render .button {width:100%}
 }
 
 /* B2: the plan on the left (visual), the looks on the right, the mix and 變成 3D in the footer. */
-.flow-pick {grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+@media(min-width:1024px) {.flow-pick {grid-template-columns:minmax(0,5fr) minmax(0,7fr)}}
 .quick-read-panel {display:flex;flex-direction:column;justify-content:center;gap:14px;padding:28px;background:#FFFFFF;overflow:auto}
 .quick-read-facts {display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;align-self:center;margin:0;padding:8px 16px;border-radius:24px;
   background:var(--paper);font-size:14px;color:var(--ink)}
@@ -4453,11 +4455,13 @@ dialog.photo-render .button {width:100%}
 .quick-room-list button[aria-pressed="true"] {border-color:var(--green);background:rgba(111,127,104,.18)}
 .quick-room-list span {font-size:14px;font-weight:600}
 .quick-room-list small {font-size:12px;color:rgba(31,29,26,.62)}
+#screen .quick-room-list button[aria-pressed="true"] small {color:inherit}
 .quick-read-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:4px 18px}
 .quick-read-actions .text-link {position:relative;display:inline-flex;align-items:center;min-height:44px;font-size:14px;cursor:pointer}
-.quick-read-actions input[type=file],.quick-read-failure label input[type=file],.quick-plan-empty label input[type=file] {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.quick-reupload input[type=file],.quick-read-failure label input[type=file],.quick-plan-empty label input[type=file] {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.quick-reupload {position:relative;display:inline-flex;align-items:center;min-height:44px;cursor:pointer}
 .quick-read-failure label,.quick-plan-empty label {position:relative;cursor:pointer}
-.quick-plan-reading,.quick-plan-empty {display:grid;justify-items:center;gap:10px;text-align:center}
+.quick-plan-reading,.quick-plan-empty {display:grid;grid-template-columns:minmax(0,1fr);min-width:0;justify-items:center;gap:10px;text-align:center}
 .quick-plan-reading img {max-width:100%;max-height:44svh;border-radius:16px;opacity:.55;object-fit:contain}
 .quick-plan-reading p {display:inline-flex;align-items:center;gap:10px;margin:0}
 .quick-plan-reading small,.quick-plan-empty p {color:rgba(31,29,26,.62)}
@@ -4491,7 +4495,7 @@ dialog.photo-render .button {width:100%}
 }
 
 /* B′: the looks are the picture (left), what is picked and said is the panel. */
-.flow-quick-text {grid-template-columns:minmax(0,7fr) minmax(320px,4fr)}
+@media(min-width:1024px) {.flow-quick-text {grid-template-columns:minmax(0,7fr) minmax(320px,4fr);gap:0 12px}}
 .quick-text-looks {display:flex;flex-direction:column;gap:16px;padding:24px 28px;background:#FFFFFF;overflow:auto}
 .quick-text-looks h1 {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:0;font-size:28px;font-weight:600}
 .quick-text-looks h1 small {font-size:13px;font-weight:400;color:rgba(31,29,26,.62)}
@@ -4515,6 +4519,10 @@ dialog.photo-render .button {width:100%}
 }
 
 /* B3: the white model with a status pill, the rooms one by one and the materials. */
+@media(max-width:1023px) {
+  .flow-pick .quick-read-panel,.flow-quick-text .quick-text-looks {height:auto;max-height:none}
+  .flow-quick-build .quick-build-visual {height:clamp(240px,42svh,420px)}
+}
 .quick-build-visual {position:relative;display:grid;place-items:center;padding:24px;background:var(--linen);overflow:hidden}
 .quick-build-visual>svg {width:100%;height:100%;max-height:100%}
 .quick-build-pill {position:absolute;left:50%;bottom:24px;translate:-50% 0;display:inline-flex;align-items:center;gap:10px;margin:0;padding:12px 20px;

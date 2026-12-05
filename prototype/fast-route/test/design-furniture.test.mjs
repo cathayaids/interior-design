@@ -123,6 +123,38 @@ test('a generated workspace tries a narrower desk only when the standard one doe
   assert.equal(desk(2.5, 3, false), undefined);
 });
 
+test('moving or rotating a generated desk keeps its fitted size through save and undo', () => {
+  const living = {space:'客廳', h:2.8, windowType:'半窗', proposalDesk:'window', designFurniture:{desk:'window'}};
+  const desk = room => roomLayout(room).layout.fixtures?.find(piece => piece.t === 'desk');
+  for (const [w, d, width] of [[2.5, 3, 0.8], [3, 3.5, 1.1]]) {
+    const room = {...living,w,d,edits:{}};
+    const initial = desk(room);
+    assert.equal(initial.sx, width);
+    const move = {op:'move', target:'desk', x:initial.x, z:initial.z + 0.02};
+    const verdict = validate(room, move);
+    assert.ok(verdict.ok, verdict.reason);
+    const moved = {...room, edits:apply(room.edits, move, room)};
+    assert.equal(desk(moved).sx, width);
+    assert.equal(desk(moved).z, move.z);
+    assert.deepEqual(desk({...moved, edits:JSON.parse(JSON.stringify(moved.edits))}), desk(moved));
+    assert.deepEqual(desk({...moved, edits:room.edits}), initial);
+
+    const rotate = {op:'rotate', target:'desk', ry:Math.PI / 2};
+    const turn = validate(moved, rotate);
+    if (turn.ok) {
+      const turned = desk({...moved, edits:apply(moved.edits, rotate, moved)});
+      assert.equal(turned.turn, Math.PI / 2);
+      assert.equal(turned.sz, width);
+    } else {
+      assert.match(turn.reason, /放不下|重疊|擋到/);
+      assert.equal(desk(moved).sx, width);
+    }
+    const blocked = validate(moved, {...move, x:-w / 2 + 0.5, z:0});
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.reason, /重疊|擋到|放不下/);
+  }
+});
+
 test('a generated study tries a compact desk and keeps its chair clear of a measured column', () => {
   const study = {space:'書房', w:4, d:4, h:2.8, windowType:'無窗', designFurniture:{desk:'side'}};
   const polygon = [[-2,-2],[2,-2],[2,2],[-2,2]];

@@ -8433,6 +8433,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await page.getByRole('dialog', {name:'修改空間'}).getByRole('button', {name:'取消', exact:true}).click();
       const before = await stored(page, home);
       assert.equal(before.draft.quickDesign, true, 'a home started on B1 is a quick design');
+      assert.equal(before.draft.quoteKeysById, true, 'the first plan save uses the same quote representation as a reopened plan');
       assert.deepEqual(before.draft.designStyles.map(item => item.index), [3, 1, 0]);
       // B3: one confirmed job; the white model and the rooms one by one; then the same home's result, never C1.
       await track();

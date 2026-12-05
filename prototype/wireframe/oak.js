@@ -389,6 +389,7 @@ const TRANSIENT = ['aiPlan', 'aiOpen', 'aiLoading', 'aiProgress', 'aiApplied', '
 function encodeDraft(state) {
   roomEdits(null, state);   // fold legacy fields into the per-space edit state before saving
   for (const space of state.spaces ?? []) if (space?.name && !onDraft(space, state)) roomEdits(space, state);
+  migrateQuoteKeys(state);   // new and restored drafts must write the same quote keys before comparing designs
   return JSON.stringify(state, function (key, value) {
     if (value instanceof Set) return {$set:[...value]};
     if (value instanceof Map) return {$map:[...value]};
@@ -3725,6 +3726,8 @@ function editPage() {
   const locked = edits.locked.includes(item.key), hidden = edits.hidden.includes(item.key);
   const legacy = legacyPiece(space, item.key);
   const removed = item.removed;
+  const canSwapCatalog = living && Boolean(item.piece) && !removed && ['sofa','table','chair'].includes(item.key);
+  const quickCatalog = draft.quickDesign && canSwapCatalog;
   const variantNow = legacy ? Number(itemChanged(item.key)) : edits.variants[item.key] ?? 0;
   // A trial catalogue product on this piece takes the place of every illustrative variant.
   const productNow = (edits.curatedItems ?? []).some(row => row.slotId === item.key);
@@ -3897,7 +3900,16 @@ function editPage() {
   const floating = draft.editMode !== 'home' && draft.pieceActive && item.piece && !item.surface && !locked && el('div', {class:'float-tools docked', role:'toolbar', 'aria-label':'選中物件的工具：' + item.label},
     el('strong', {class:'float-name'}, item.label),
     item.movable && button('轉 90°', () => run({op:'rotate', target:item.key, ry:(item.piece.turn ?? 0) + Math.PI / 2}, '.float-tools button'), null, 'pill-btn'),
-    item.variants.length > 1 && button('換款', () => phone() ? openSwapSheet() : run({op:'swap', target:item.key, variant:(variantNow + 1) % item.variants.length}, '.float-tools button'), null, 'pill-btn swap-trigger'),
+    (quickCatalog || item.variants.length > 1) && button(quickCatalog ? '換家具' : '換款', () => {
+      if (phone()) return openSwapSheet(quickCatalog ? '換一件' : '換一款');
+      if (quickCatalog) {
+        pick(item.key);
+        draft.editTab = '換一件';
+        rerender('.catalog-product:enabled');
+        return;
+      }
+      run({op:'swap', target:item.key, variant:(variantNow + 1) % item.variants.length}, '.float-tools button');
+    }, null, 'pill-btn swap-trigger'),
     (item.key.startsWith('added:') || item.key.startsWith('own:')) && button('複製', () => { const r = duplicateSelected(space); draft.editMessage = r.message; if (r.ok) showToast(r.message); rerender('.float-tools button'); }, null, 'pill-btn'),
     button('更多…', () => { draft.menu = {target:item.key}; rerender('.ctx-menu [role=menuitem]'); }, null, 'pill-btn'),
     item.removable && el('button', {type:'button', class:'pill-btn float-remove', 'aria-label':'拿掉這件', title:'拿掉這件',
@@ -4293,7 +4305,6 @@ function editPage() {
         item.key.startsWith('wall:') && !locked && actions(button('這面材質套到每一面牆', () => run({op:'material', target:'wall:all', material:now}, '.tab-body button'), null, 'secondary')),
         lib() && alternatives(lib(), edits, style, item.key, 3).length > 0 && el('small', {}, '符合「' + style + '」的建議：' + alternatives(lib(), edits, style, item.key, 3).map(a => a.name).join('、')));
     }
-    const canSwapCatalog = ['sofa','table','chair'].includes(item.key) && living && Boolean(item.piece) && !removed;
     // Loaded once per piece; after a failure only 「重新載入商品」 asks again (a redraw must not start a request loop).
     if (canSwapCatalog && !furnitureCatalogState.has(item.key) && !furnitureCatalogPending.has(item.key)) loadFurnitureCatalog(item.key);
     const variantTab = item.variants.length > 1 && '換一款';
@@ -6826,6 +6837,7 @@ function quickLookCards(state) {
 }
 const quickRooms = state => (state.spaces ?? []).filter(space => space.name && !space.assumed);
 const measuredHome = state => state.homeModel?.source?.kind === 'plan' ? state.homeModel : null;
+const quickInputPage = state => quickRooms(state).some(hasPlanRoom) ? 'pick' : 'heard';
 function quickBasicReason(rooms) {
   if (rooms.length > MAX_BRIEF_ROOMS) return '這張圖超過 ' + MAX_BRIEF_ROOMS + ' 間，先看整戶基本配置';
   if (rooms.some(room => !GENERATION_ROOM_KINDS.includes(room.kind))) return '包含自訂房型，先看整戶基本配置';
@@ -7174,6 +7186,7 @@ function startConfirmedDesign(state) {
     return;
   }
   designJobs.delete(state);
+  if (state.quickDesign) delete state.manualLayout;
   state.composePhase = 'confirmed';
   state.composeRequested = true;
   confirmPressed.add(projectId);
@@ -7219,7 +7232,10 @@ function confirmedComposing(state, id) {
     return el('div');
   }
   if (!waiting && !state.composeRequested && state.generated) { location.replace(finishedPage()); return el('div'); }
-  if (!waiting && state.composeRequested === false && base.length) { location.replace(href('gather')); return el('div'); }
+  if (!waiting && state.composeRequested === false && base.length) {
+    location.replace(href(state.quickDesign ? quickInputPage(state) : 'gather', id));
+    return el('div');
+  }
   // Finished but not in the home yet: take it in if the home still asks for it, else say the home moved on.
   if (status === 'done' && !mergeTried.has(key)) {
     mergeTried.set(key, 'trying');
@@ -7240,7 +7256,8 @@ function confirmedComposing(state, id) {
   const retry = () => claimConfirmed(id, {retryOf:job?.attemptId ?? null});
   // #119: a quick design goes back to where its rooms came from (B2's plan, B′'s sentence), not to C1.
   const back = !state.quickDesign ? link('回去改條件', 'gather', 'button secondary')
-    : measuredPlan || state.spaces.some(hasPlanRoom) ? link('換一張圖', 'pick', 'button secondary') : link('回去改風格', 'heard', 'button secondary');
+    : state.generated ? link('回到目前的設計', 'result', 'button secondary')
+      : link(quickInputPage(state) === 'pick' ? '換一張圖' : '回去改風格', quickInputPage(state), 'button secondary');
   const card = (title, text, ...actions) => el('div', {class:'flow-failure', role:'alert'}, el('strong', {}, title), text && el('p', {}, text),
     el('div', {class:'flow-failure-actions'}, ...actions));
   const otherTab = job && job.owner !== TAB_ID && status === 'running';
