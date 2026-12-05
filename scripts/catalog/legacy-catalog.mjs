@@ -42,6 +42,7 @@ export async function loadLegacyCatalog(repo) {
   vm.runInContext(read('catalog/legacy/baseline/catalog.js'), vm.createContext({ window, console: { assert() {}, log() {} } }));
   const cat = window.HB_CATALOG;
   const measured = JSON.parse(read('catalog/legacy/baseline/library.json')).items;
+  const modelNames = JSON.parse(read('catalog/model-style-names.json'));
   // AD-065: the system pieces as the product draws them (catalog/measured-pieces.json), whole millimetres per variant
   // AD-069: sizes are in the catalogue frame (front +z, w = front width); a file in the old layout frame is refused.
   const measuredPiecesFile = existsSync(join(repo, 'catalog/measured-pieces.json')) ? JSON.parse(read('catalog/measured-pieces.json')) : null;
@@ -218,7 +219,9 @@ export async function loadLegacyCatalog(repo) {
   }
   for (const [k, it] of Object.entries(measured).filter(([k]) => !items[`lib:${k}`])) {
     const usedBy = Object.values(finishes).filter((f) => f.model === `asset:${k}`).map((f) => f.id);
-    const name = usedBy.length ? usedBy.map((id) => finishes[id].name).join('／') : k;
+    // A style is named independently of the number, order or names of its available finishes.
+    const name = modelNames[k];
+    if (typeof name !== 'string' || !name.trim()) throw new Error(`Missing independent style name for model:${k}`);
     items[`model:${k}`] = { id: `model:${k}`, kind: 'part-model', name, category: it.slot === 'sofa' ? 'sofa' : it.slot === 'lamp' ? 'lamp' : it.slot ?? 'decor',
       rooms: it.slot === 'sofa' ? ['客廳'] : SPACES, roomsSource: 'derived', wall: it.slot === 'lamp' ? 'ceiling' : 'prefer', wallSource: 'derived',
       styles: [], tags: [], asset: `asset:${k}`, sizeMode: 'fixed', resize: null, price: { currency: 'TWD', illustrative: true, kind: 'included' },

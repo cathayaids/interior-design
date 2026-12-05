@@ -27,6 +27,7 @@ export function renderAssetRecords(db, atlas) {
       ...(a.tint_json && { tint: JSON.parse(a.tint_json) }),
       ...(a.place_on && { at: a.place_on }),
       ...(baked && { slot: baked.slot }),
+      ...(baked?.name && { name: baked.name }),
     };
     assets.set(a.id, record);
     if (baked || file?.startsWith('proc:')) models[a.id.slice('asset:'.length)] = record;

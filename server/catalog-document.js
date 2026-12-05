@@ -9,6 +9,7 @@
 // "/api/catalog-asset?texture=<id>&map=diff|nor|rough", so they resolve the same against "/api/catalog-document" and
 // "/api/catalog-document/". A deployment with trailing slashes (Vercel, trailingSlash: true) gets its own canonical
 // form "/api/catalog-asset/?…" and no redirect; CATALOG_ASSET_PATH overrides.
+import { namedLibraryItems } from './catalog-model-names.js';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { byFirstRevision, firstRevisions } from './catalog-order.js';
@@ -152,7 +153,7 @@ export function catalogDocument(db) {
     ...(settings.legacyCatalog && settings.libraryAtlas && {
       editor: { ...legacyCatalogData(db), library: {
         cell: settings.libraryAtlas.cell, cols: settings.libraryAtlas.cols, rows: settings.libraryAtlas.rows,
-        atlas: settings.libraryAtlas.atlas, items: settings.libraryAtlas.items,
+        atlas: settings.libraryAtlas.atlas, items: namedLibraryItems(db, settings.libraryAtlas.items),
       } },
     }),
   };

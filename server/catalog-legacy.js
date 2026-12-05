@@ -11,6 +11,7 @@
 // style defaults, saved projects) ever moves, not even across several publishes. Hidden and discontinued rows stay: old projects refer to them by index.
 // The page's functions (designX, lookX, axesOf, lookItems, the checks) are copied unchanged from the file as it was,
 // in catalog/legacy/catalog.template.js.
+import { namedLibraryItems } from './catalog-model-names.js';
 import { assetModule, renderAssetRecords } from './catalog-asset-records.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -187,7 +188,7 @@ export function libraryJson(db, { atlasDir = ATLAS_DIR } = {}) {
   if (actual !== atlasSha256) {
     throw new Error(`${head.atlas} (sha256 ${actual.slice(0, 12)}…) is not the atlas libraryAtlas was baked with (${atlasSha256.slice(0, 12)}…): bake again and update both together`);
   }
-  return `${JSON.stringify({ ...head, items }, null, 1)}\n`;
+  return `${JSON.stringify({ ...head, items: namedLibraryItems(db, items) }, null, 1)}\n`;
 }
 
 const writeAtomic = (path, text) => {

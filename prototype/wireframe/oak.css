@@ -5217,6 +5217,9 @@ body:has(main > .team-demo) > .site-header {display:none}
   .team-demo-list>.team-demo-card>div:first-child,.team-demo-list[aria-label="示意成員"]>.team-demo-card>span:nth-child(2) {grid-column:1/-1}
 }
 
+/* AD-110 AC7: why the library sofa styles are off in the living room, and the way to 換一件. */
+.library-note { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.library-note p { margin:0; }
 /* ===== 12/07 B0 首頁 (NH0_Home / NMH0_Home): the house built and dressed in 14 s, CSS only ===== */
 body[data-page="where"] .site-header{display:none}
 body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:column}
