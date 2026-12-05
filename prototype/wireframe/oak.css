@@ -4365,3 +4365,46 @@ dialog.photo-render .button {width:100%}
 .result-home-stage .whole-home-3d canvas {visibility:visible}
 .focused-result[data-home] .focus-time {display:none}
 .home-overview-note {padding-inline:8px}
+
+/* The 12/05 result keeps the three product actions together and the viewer controls on their own row. */
+.focused-result[data-quick-result] .quick-result-header {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;height:auto;
+}
+.focused-result[data-quick-result] .quick-result-title {display:flex;align-items:center;gap:8px;min-width:0}
+.focused-result[data-quick-result] .quick-result-title>a {display:grid;place-items:center;flex:none;min-width:44px;min-height:44px}
+.focused-result[data-quick-result] .quick-result-title h1 {margin:0;font-size:18px;overflow-wrap:anywhere}
+.focused-result[data-quick-result] .quick-result-top-actions {display:flex;align-items:center;gap:6px;min-width:0}
+.focused-result[data-quick-result] .quick-result-top-actions .button {gap:4px;white-space:nowrap;margin:0}
+.focused-result[data-quick-result] .quick-result-navigation {display:flex;align-items:center;flex-wrap:wrap;gap:6px;grid-column:1/-1}
+.focused-result[data-quick-result] .quick-result-navigation .focus-modes {height:auto}
+.focused-result[data-quick-result] .quick-result-navigation .focus-modes button {height:auto;min-height:44px}
+.focused-result[data-quick-result] .quick-result-navigation>.focus-rooms {position:relative;inset:auto}
+.focused-result[data-quick-result][data-view="plan"] .focus-scene-stage {margin:0}
+.focused-result[data-quick-result][data-home] .whole-home-3d {min-height:260px}
+.focused-result[data-quick-result][data-home]>.photo-summary,
+.focused-result[data-quick-result][data-home]>.photo-render-chip {display:none}
+.focused-result[data-quick-result] .quick-result-summary {display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.focused-result[data-quick-result] .quick-quote-card {
+  display:grid;gap:4px;padding:10px 14px;background:var(--card);border-radius:var(--radius-md);color:var(--ink);
+}
+.focused-result[data-quick-result] .quick-quote-card>strong {font-size:22px}
+.quick-assessment-tags {list-style:none;display:flex;flex-wrap:wrap;gap:4px;margin:0;padding:0}
+.quick-assessment-tags li {border-radius:var(--radius-sm);padding:3px 8px;background:var(--linen);font-size:12px}
+.quick-overview-placeholder {position:absolute;inset:12px;display:grid;place-items:center;filter:grayscale(1);opacity:.6}
+.quick-overview-placeholder+ p {position:relative;background:var(--card);border-radius:var(--radius-sm);padding:6px 10px}
+.quick-overview-hint {color:var(--muted);text-align:center}
+.quick-tune-dialog {width:min(460px,calc(100vw - 24px));padding:16px;border:0;border-radius:var(--radius-lg);background:var(--card);color:var(--ink)}
+.quick-tune-dialog form {display:grid;gap:12px}
+.quick-tune-dialog header {display:flex;justify-content:space-between;align-items:center;gap:8px}
+.quick-tune-dialog :is(h2,p) {margin:0}
+.quick-tune-field {border:0;margin:0;padding:0}
+.quick-tune-field legend {font-weight:600;margin-bottom:6px}
+@media(max-width:720px) {
+  .focused-result[data-quick-result] .quick-result-header {grid-template-columns:minmax(0,1fr);gap:4px}
+  .focused-result[data-quick-result] .quick-result-title h1 {font-size:16px}
+  .focused-result[data-quick-result] .quick-result-top-actions {grid-row:1;flex-wrap:wrap}
+  .focused-result[data-quick-result] .quick-result-top-actions .button {padding-inline:10px;font-size:13px}
+  .focused-result[data-quick-result] .quick-result-navigation {gap:4px}
+  .focused-result[data-quick-result] .quick-result-navigation .focus-modes button {padding-inline:8px}
+  .focused-result[data-quick-result] .quick-result-summary {align-items:start;gap:6px}
+}

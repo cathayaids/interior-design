@@ -111,3 +111,14 @@ test('moving AI furniture keeps its six seats or its two levels', () => {
   assert.equal(after.bunk,true);
   assert.ok(after.z + after.sz/2 + 0.55 <= bedroom.d/2 + 1e-6,'clamp with ladder access inside the room');
 });
+
+
+test('a generated workspace tries a narrower desk only when the standard one does not fit', () => {
+  const room = {space:'客廳', h:2.8, windowType:'半窗', proposalDesk:'window'};
+  const desk = (w, d, generated = true) => roomLayout({...room,w,d,
+    ...(generated ? {designFurniture:{desk:'window'}} : {})}).layout.fixtures?.find(piece => piece.t === 'desk');
+  assert.equal(desk(3, 3.5)?.sx, 1.1);
+  assert.equal(desk(2.5, 3)?.sx, 0.8);
+  assert.equal(desk(2, 2), undefined);
+  assert.equal(desk(2.5, 3, false), undefined);
+});

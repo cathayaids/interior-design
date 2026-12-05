@@ -272,9 +272,20 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   };
   // AI living-room proposal (#44): a desk by the window or on the side wall, only where it fits; it moves and turns like other desks.
   if (proposalDesk === 'window' || proposalDesk === 'side') {
-    const desk = livingDesk(current, proposalDesk, windowType, openKitchen);
-    const placedDesk = desk && placed('desk', desk);
-    if (placedDesk) current.layout.fixtures = [placedDesk];
+    const automatic = designFurniture?.desk === proposalDesk && !hasPose('desk') && st.variants.desk == null;
+    const widths = automatic ? [1.1, 0.8] : [1.1];
+    for (const width of widths) {
+      const desk = livingDesk(current, proposalDesk, windowType, openKitchen, width);
+      const item = desk && placed('desk', desk);
+      if (!item) continue;
+      if (automatic && shape && !shape.legacy) {
+        const candidate = {...item, key:'fixture:desk'};
+        const checking = {...current, layout:{...current.layout, fixtures:[candidate]}};
+        if (!optionFits(geometry, checking, [candidate], [], 0.018)) continue;
+      }
+      current.layout.fixtures = [item];
+      break;
+    }
   }
   const result = finish(current, st, space);
   if (space === '客廳' && [4,6].includes(designFurniture?.tableSeats)) {
@@ -456,12 +467,12 @@ export function roomLayout(size) {
   return geometry;
 }
 
-function livingDesk({room:{w,d}, window, cabinet, layout}, placement, windowType, openKitchen) {
+function livingDesk({room:{w,d}, window, cabinet, layout}, placement, windowType, openKitchen, width) {
   const byWindow = placement === 'window';
-  if (byWindow && (!windowType || window.none || window.passage || window.x1 - window.x0 < 1.1)) return null;
+  if (byWindow && (!windowType || window.none || window.passage || window.x1 - window.x0 < width)) return null;
   const desk = byWindow
-    ? {t:'desk', x:(window.x0 + window.x1) / 2, z:-d / 2 + 0.76, sx:1.1, sz:0.54}
-    : {t:'desk', x:w / 2 - 0.52, z:-d / 2 + 0.91, sx:0.54, sz:1.1};
+    ? {t:'desk', x:(window.x0 + window.x1) / 2, z:-d / 2 + 0.76, sx:width, sz:0.54}
+    : {t:'desk', x:w / 2 - 0.52, z:-d / 2 + 0.91, sx:0.54, sz:width};
   const occupied = byWindow ? {...desk,z:desk.z + .14,sz:desk.sz + .28}
     : {...desk,x:desk.x - .26,sx:desk.sx + .52};
   const {start,end} = roomEntry(d, openKitchen);

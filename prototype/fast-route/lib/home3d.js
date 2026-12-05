@@ -411,7 +411,7 @@ export function buildHomeOverview(home, {
 }
 
 /** Project the model bounds onto the camera axes, then center and fit them to the current viewport. */
-export function fitHomeOverview(camera, bounds, aspect, direction = new T.Vector3(0.85, 1.75, 1.25)) {
+export function fitHomeOverview(camera, bounds, aspect, direction = new T.Vector3(0.85, 1.75, 1.25), padding = 1.18) {
   const center = bounds.getCenter(new T.Vector3());
   const distance = Math.max(bounds.getSize(new T.Vector3()).length(), 1) * 2;
   camera.position.copy(direction).normalize().multiplyScalar(distance).add(center);
@@ -426,7 +426,7 @@ export function fitHomeOverview(camera, bounds, aspect, direction = new T.Vector
       halfHeight = Math.max(halfHeight, Math.abs(point.y));
     }
   }
-  halfHeight = Math.max(halfHeight, halfWidth / aspect) * 1.18;
+  halfHeight = Math.max(halfHeight, halfWidth / aspect) * padding;
   camera.left = -halfHeight * aspect;
   camera.right = halfHeight * aspect;
   camera.top = halfHeight;
@@ -559,7 +559,7 @@ export function mountHome3D(container, home, options = {}) {
     renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, coarse ? 1.5 : 1.75));
     renderer.setSize(width, height, false);
     const direction = camera.position.clone().sub(controls.target);
-    const center = fitHomeOverview(camera, overview.bounds, width / height, direction.lengthSq() ? direction : undefined);
+    const center = fitHomeOverview(camera, overview.bounds, width / height, direction.lengthSq() ? direction : undefined, options.framePadding);
     controls.target.copy(center);
     controls.update();
     invalidate();
@@ -681,7 +681,7 @@ export function mountHome3D(container, home, options = {}) {
   // wide screen. Later resizes keep the user's orbit angle.
   const box = container.getBoundingClientRect();
   const aspect = box.width > 0 && box.height > 0 ? box.width / box.height : 1;
-  controls.target.copy(fitHomeOverview(camera, overview.bounds, aspect, initialDirection(overview.bounds, aspect)));
+  controls.target.copy(fitHomeOverview(camera, overview.bounds, aspect, initialDirection(overview.bounds, aspect), options.framePadding));
   settle();
   observer.observe(container);
   resize();

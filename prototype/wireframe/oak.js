@@ -27,7 +27,7 @@ import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/li
 import { layoutFindings } from './fast-route/lib/rules.js';
 import { changeNote } from './fast-route/lib/summary.js';
 import { GENERATIVE_CONVERTER, generateSpace, GenerateError, pruneBrief } from './fast-route/lib/generate-client.js';
-import { normalizeDesignStyles } from './fast-route/lib/generative-design.js';
+import { MAX_BRIEF_ROOMS, normalizeDesignStyles } from './fast-route/lib/generative-design.js';
 import { generativeDimensionLimits } from './fast-route/lib/generative-home.js';
 import { briefDiagram } from './fast-route/lib/brief-diagram.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
@@ -6777,6 +6777,24 @@ async function claimConfirmed(id, {retryOf = null} = {}) {
 }
 const confirmPressed = new Set();   // projectId: C1 was pressed on this page and its claim is still to be made
 const confirmedOpened = new Set();  // confirmed job keys this page already opened the result of
+function startConfirmedDesign(state) {
+  if (state !== draft || !state.spaces?.some(space => space.name)) return;
+  setExpected(projectId, null);
+  if (state.quickDesign && state.homeModel?.source?.kind === 'plan' && state.spaces.filter(space => space.name).length > MAX_BRIEF_ROOMS) {
+    state.composeRequested = false;
+    state.manualLayout = 'ready';
+    state.sceneMode = 'home';
+    useSelectedSpace();
+    go('result');
+    return;
+  }
+  designJobs.delete(state);
+  state.composePhase = 'confirmed';
+  state.composeRequested = true;
+  confirmPressed.add(projectId);
+  if (state.generated?.job) confirmedOpened.delete(state.generated.job);
+  go('composing');
+}
 /** B4 while the home is being built from C1: the job the latest press points at, as the store has it. */
 function confirmedComposing(state, id) {
   const {base, measuredPlan, sizeHints, styles, body} = confirmedRequest(state);
@@ -6797,15 +6815,16 @@ function confirmedComposing(state, id) {
   // by the job the home points at: the answer itself changes the request (sizes, windows), so its digest moves on.
   // Only once the home stopped waiting: a new press keeps the earlier answer closed until its own one is in.
   const doneKey = state.generated?.job;
+  const finishedPage = () => state.quickDesign ? href('result', id) + '&view=home' : href(wholePlanChosen(state) ? 'layout-preview' : 'result', id);
   if (doneKey && doneKey === view?.pointer && !state.composeRequested && !waiting && !confirmedOpened.has(doneKey)) {
     confirmedOpened.add(doneKey);
     const wholePlan = wholePlanChosen(state);
     const checked = state.spaces.findIndex(space => space.source === 'photo' || space.manualDimensions?.size);
     state.activeSpace = Math.max(0, checked);
-    state.sceneMode = wholePlan ? 'orbit' : 'plan';
+    state.sceneMode = state.quickDesign ? 'home' : wholePlan ? 'orbit' : 'plan';
     // The room's name goes into the home's name from the page that pressed only (one save, not one per open tab).
     if (pressedHere.has(doneKey) || view.jobs[doneKey]?.owner === handedFrom) useSelectedSpace(); else setRoom(state.spaces[state.activeSpace]?.room ?? 0);
-    location.replace(href(wholePlan ? 'layout-preview' : 'result'));
+    location.replace(finishedPage());
     return el('div');
   }
   // Opened again after it finished, or after switching to the manual sizes (#110): no request.
@@ -6813,7 +6832,7 @@ function confirmedComposing(state, id) {
     location.replace(href(state.manualLayout === 'ready' && state.generated ? (wholePlanChosen(state) ? 'layout-preview' : 'result') : 'gather'));
     return el('div');
   }
-  if (!waiting && !state.composeRequested && state.generated) { location.replace(href(wholePlanChosen(state) ? 'layout-preview' : 'result')); return el('div'); }
+  if (!waiting && !state.composeRequested && state.generated) { location.replace(finishedPage()); return el('div'); }
   if (!waiting && state.composeRequested === false && base.length) { location.replace(href('gather')); return el('div'); }
   // Finished but not in the home yet: take it in if the home still asks for it, else say the home moved on.
   if (status === 'done' && !mergeTried.has(key)) {
@@ -6961,21 +6980,25 @@ function wholePlanChosen(state) {
   return state.homeModel?.source?.kind === 'plan' && state.homeModel.rooms.length > 1 && state.spaces.filter(space => space.source === 'plan').length > 1;
 }
 
-/** A draft room laid out as the 3D draws it: the home model's own geometry, the room's generated furniture, and
- *  only the pieces that fit the real outline (fitToShape lists the ones that do not). */
-function draftRoomLayout(room, home) {
+function draftRoomSpecs(room, home) {
   const kind = namedSpace(room.kind || room.name).kind;
   const finishes = room.finishes ?? {};
   const modeled = home?.rooms.find(item => item.id === room.id && item.type !== '走道');
-  const geometry = modeled ? roomGeometry(home, modeled.id, {space:kind}) : {w:Number(room.w) || 3.6, d:Number(room.d) || 3, h:2.8, space:kind};
-  const result = roomLayout({...geometry, space:kind, h:Number(room.h) || geometry.h,
+  const geometry = modeled ? roomGeometry(home, modeled.id, {space:kind}) : {w:Number(room.w) || 3.6, d:Number(room.d) || 3, h:2.8};
+  return {...geometry, space:kind, h:Number(room.h) || geometry.h,
     ...(typeof finishes.kitchenIsland === 'boolean' ? {openKitchen:finishes.kitchenIsland} : {}),
-    deskByWindow:finishes.desk === 'window', designFurniture:finishes});
+    ...(kind === '客廳' ? {proposalDesk:finishes.desk} : {}),
+    deskByWindow:finishes.desk === 'window', designFurniture:finishes};
+}
+/** A draft room laid out as the 3D draws it. */
+function draftRoomLayout(room, home) {
+  const geometry = draftRoomSpecs(room, home);
+  const result = roomLayout(geometry);
   const misfit = new Set((geometry.shape ? fitToShape(geometry, result) : []).map(item => item?.key ?? item));
   const layout = result.layout;
   const pieces = [...(layout.fixtures ?? []), ...Object.values(layout).filter(value => value && typeof value === 'object' && !Array.isArray(value))]
     .filter(piece => !misfit.has(piece.key));
-  return {kind, layout, pieces};
+  return {kind:geometry.space, layout, pieces};
 }
 /** What a generated room asks for and whether it is really in the draft: placed pieces and the home's openings. */
 function designItemsOf(room, home, rooms = []) {
@@ -7085,9 +7108,7 @@ function firstDraftPage() {
       sizeForRoom:room => {
         const draftRoom = byId.get(room.id);
         if (!draftRoom) return null;
-        const kind = namedSpace(draftRoom.kind || draftRoom.name).kind, finishes = draftRoom.finishes ?? {};
-        return {...roomGeometry(home, room.id, {space:kind}), space:kind, designFurniture:finishes, deskByWindow:finishes.desk === 'window',
-          ...(typeof finishes.kitchenIsland === 'boolean' ? {openKitchen:finishes.kitchenIsland} : {})};
+        return draftRoomSpecs(draftRoom, home);
       },
       onContextLost:() => back('初稿 3D 停止了，先看平面。')});
     // No WebGL on this device: mountHome3D returns nothing instead of throwing.
@@ -7276,12 +7297,7 @@ function gatherPage() {
       go(wholePlanChosen(state) ? 'layout-preview' : 'result');
       return;
     }
-    designJobs.delete(state);
-    state.composePhase = 'confirmed';
-    state.composeRequested = true;
-    confirmPressed.add(projectId);   // B4 claims this press once (#108): a reload or another tab never sends it by itself
-    if (state.generated?.job) confirmedOpened.delete(state.generated.job);
-    go('composing');
+    startConfirmedDesign(state);
   };
   const rooms = el('div', {class:'flow-rooms flow-source-rooms', 'aria-label':'你家的空間'},
       el('ul', {}, state.spaces.map((space, index) => el('li', {},
@@ -7820,7 +7836,7 @@ function overviewRoomSize(home, space) {
 const homePlanOnly = new Set();   // projectId: the whole-home 3D failed here (no WebGL, GPU lost): the plan stays
 const homeOverviewAvailable = () => detachedManualRooms() ? overviewSpaces().length > 1
   : (draft.homeModel?.rooms ?? []).filter(room => room.type !== '走道').length > 1 && overviewSpaces().length > 0;
-function homeOverview({onPick, className = ''}) {
+function homeOverview({onPick, className = '', compact = false}) {
   const home = homeForOverview();
   const current = activeSpace();
   const spaces = overviewSpaces(home);
@@ -7831,6 +7847,7 @@ function homeOverview({onPick, className = ''}) {
   };
   const note = el('small', {class:'home-overview-note', role:'status'});
   const holder = el('div', {class:'whole-home-3d home-overview-3d', role:'group', 'aria-label':'整戶 3D：' + (current?.name ?? '') + ' 已標出'},
+    compact && el('div', {class:'quick-overview-placeholder','aria-hidden':'true'}, svg(wholeHomePlan(home, null))),
     el('p', {role:'status', class:'muted'}, '正在打開整戶 3D…'));
   const toPlan = message => {
     // A late answer for a page that is gone leaves the shared scene alone (it may be the new page's).
@@ -7846,13 +7863,16 @@ function homeOverview({onPick, className = ''}) {
     holder.replaceChildren(plan);
     holder.dataset.fallback = 'plan';
     note.textContent = message;
+    if (hint) hint.textContent = '點一間看平面配置';
     homePlanOnly.add(projectId);
   };
+  const hint = compact && el('small', {class:'quick-overview-hint'}, '點一間看設計・拖曳旋轉');
   if (homePlanOnly.has(projectId)) queueMicrotask(() => toPlan('這個裝置目前無法打開 3D，先看整戶平面。'));
   else import('./fast-route/lib/home3d.js').then(module => {
     if (!holder.isConnected) return;
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:current?.id, selectableRoomIds:[...byId.keys()],
+      framePadding:compact ? 1.09 : undefined,
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
       // The library materials the room's edits chose, the map the single-room 3D gets (setMaterials).
@@ -7875,6 +7895,7 @@ function homeOverview({onPick, className = ''}) {
   }).catch(() => toPlan('整戶 3D 現在打不開，先看整戶平面。'));
   return el('div', {class:'home-overview ' + className},
     holder,
+    hint,
     el('div', {class:'home-overview-rooms', role:'group', 'aria-label':'整戶的房間'},
       spaces.map(space => el('button', {type:'button', class:'pill-btn', 'data-home-room':space.id,
         'aria-pressed':String(space === current), onclick:() => pick(space.id)}, space.name))),
@@ -9347,6 +9368,44 @@ async function persistResultSave(project, {deviceOnly = false} = {}) {
   return false;
 }
 
+function quickDesignTune(state) {
+  const initial = {...state.answers, musts:state.answers?.musts ?? []};
+  const beds = state.spaces.filter(room => room.kind === '臥室' || /次臥/.test(room.name));
+  const secondRoom = state.spaces.find(room => room.id === initial.secondRoomId) ?? beds.find(room => /次臥/.test(room.name)) ?? beds[1];
+  const answers = {...initial, musts:[...(initial.musts ?? [])]};
+  const choice = (label, field, values) => el('fieldset', {class:'quick-tune-field'}, el('legend', {}, label),
+    el('div', {class:'segmented'}, values.map(value => button(value, event => {
+      const selected = field === 'musts' ? !answers.musts.includes(value) : answers[field] !== value;
+      if (field === 'musts') answers.musts = selected ? [...answers.musts, value] : answers.musts.filter(item => item !== value);
+      else answers[field] = selected ? value : undefined;
+      for (const item of event.currentTarget.parentElement.children) {
+        item.setAttribute('aria-pressed', String(field === 'musts' ? answers.musts.includes(item.textContent) : answers[field] === item.textContent));
+      }
+      apply.disabled = canonical(initial) === canonical(answers);
+    }, field === 'musts' ? answers.musts.includes(value) : answers[field] === value, 'seg-btn'))));
+  const apply = el('button', {type:'submit', class:'button primary', disabled:''}, '照這樣重排');
+  const dialog = el('dialog', {class:'quick-tune-dialog','aria-labelledby':'quick-tune-title'},
+    el('form', {onsubmit:event => {
+      event.preventDefault();
+      if (apply.disabled || state !== draft) return;
+      state.answers = answers;
+      if (secondRoom && answers.secondRoom !== initial.secondRoom) {
+        answers.secondRoomId = secondRoom.id;
+        secondRoom.use = answers.secondRoom === '先不決定' ? undefined : answers.secondRoom;
+        secondRoom.kind = secondRoom.use === '書房' ? '書房' : '臥室';
+      }
+      dialog.close();
+      startConfirmedDesign(state);
+    }},
+      el('header', {}, el('h2', {id:'quick-tune-title'}, '想更像你？'),
+        el('button', {type:'button', class:'pill-btn','aria-label':'關閉',onclick:() => dialog.close()}, '×')),
+      el('p', {}, '可以只答你在意的問題。關掉會保留目前的設計。'),
+      choice('住幾個人？','household',['1 人','2 人','2 大 1 小','2 大 2 小','有長輩']),
+      secondRoom && choice('次臥要做什麼？','secondRoom',['小孩房','書房','客房','先不決定']),
+      choice('一定要有（可複選）','musts',['在家工作','大餐桌','很多收納','養寵物']), apply));
+  return dialog;
+}
+
 function focusedResultPage() {
   if (!draft.spaces.some(space => space.name)) return focusedSpacePage();
   if (!draft.spaces[draft.activeSpace]?.name) draft.activeSpace = draft.spaces.findIndex(space => space.name);
@@ -9359,6 +9418,7 @@ function focusedResultPage() {
   if (draft.sceneMode === 'home' && !homeOverviewAvailable()) draft.sceneMode = 'orbit';
   const mode = draft.sceneMode;
   const wholeHome = mode === 'home';
+  const quickResult = draft.quickDesign === true;
   const combinedReport = new URLSearchParams(location.search).get('flow') !== 'classic' &&
     Boolean(generativeFlow() || draft.generated || generatedHome());
   let map;
@@ -9372,10 +9432,10 @@ function focusedResultPage() {
   }
   const planSource = () => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(size, look, false, true));
   const plan = el('img', {class:'focus-scene-plan',src:planSource(),
-    alt:space.name + '平面配置・' + dimensionLabel(size)});
+    alt:quickResult ? space.name + '・約 ' + floorAreaPing(size) + ' 坪' : space.name + '平面配置・' + dimensionLabel(size)});
   // 整戶 takes the plan view's place on the page; a room picked there opens in 環繞, the room's own 3D.
   const stage = wholeHome ? el('div', {class:'focus-scene-stage result-home-stage', 'data-mode':'plan', 'data-light':draft.daylight},
-    homeOverview({className:'result-home', onPick:index => {
+    homeOverview({className:'result-home', compact:quickResult, onPick:index => {
       draft.activeSpace = index;
       useSelectedSpace();
       draft.sceneMode = 'orbit';
@@ -9574,16 +9634,16 @@ function focusedResultPage() {
     const assessment = combinedReport && assessmentSummary();
     const sheet = resultQuote(space, size, look, syncCosts, assessment);
     if (combinedReport) sheet.addEventListener('close', () => {
-      if (reportButton.isConnected) reportButton.focus({preventScroll:true});
+      if (reportButton?.isConnected) reportButton.focus({preventScroll:true});
     });
     quoteHost.replaceChildren(sheet);
     sheet.showModal();
   };
-  const reportButton = combinedReport && !walking && el('button', {
+  const reportButton = combinedReport && !walking && (!quickResult || draft.unlocked) && el('button', {
     type:'button', class:'button secondary focus-report-button', 'aria-haspopup':'dialog', onclick:openQuote,
   }, '報價與重點', IC.arrow());
   // Kept until a drawn page really opens it (the result may be drawn twice on arrival).
-  if (quoteOnArrival && !walking && (canEstimate || combinedReport)) queueMicrotask(() => {
+  if (quoteOnArrival && !walking && (!quickResult || draft.unlocked) && (canEstimate || combinedReport)) queueMicrotask(() => {
     if (!quoteOnArrival || !quoteHost.isConnected) return;
     quoteOnArrival = false;
     openQuote();
@@ -9769,7 +9829,7 @@ function focusedResultPage() {
     el('div', {}, draft.spaces.map((item, index) =>
       item.name && button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
   const styleMenu = el('details', {class:'focus-style'},
-    el('summary', {'aria-label':'變更風格'}, el('h1', {}, space.name + '・' + shownStyleName(space)), ic('<path d="m7 10 5 5 5-5"/>', 16)),
+    el('summary', {'aria-label':'變更風格'}, quickResult && wholeHome ? el('span', {}, '換風格') : el('h1', {}, space.name + '・' + shownStyleName(space)), ic('<path d="m7 10 5 5 5-5"/>', 16)),
     el('div', {}, looks.map((label, index) => button(label, chooseStyle(index, undefined, 'pendingResultStyle'), index === draft.style, 'button secondary'))));
   const resultMenus = [detail, roomsMenu, styleMenu].filter(Boolean);
   // An open menu that an outside press or Esc closes. The 空間評估 is one on a phone (a card); on a desktop it is a
@@ -9856,7 +9916,33 @@ function focusedResultPage() {
       ? button(project.claimed ? '再存一次' : '只存這台裝置', saveDesign, null, 'button primary')
       : [button('用 LINE 繼續', saveDesign, null, 'button primary'), button('用 Google 繼續', saveDesign, null, 'button secondary')],
     button(combinedReport ? '取消' : '之後再說', () => login.close(), null, 'button secondary'));
+  const tune = quickResult && !walking && draft.manualLayout !== 'ready' && quickDesignTune(draft);
+  const missingDesk = quickResult && !walking && !wholeHome && space.generatedFinishes?.desk
+    && designItemsOf({...space, finishes:space.generatedFinishes}, draft.homeModel)
+      .some(item => item.label === '工作桌' && !item.placed);
+  const compactActions = quickResult && !walking && el('div', {class:'quick-result-summary'},
+    el('div', {class:'quick-quote-card'}, el('small', {}, wholeHome ? '整間初步報價' : '初步報價'),
+      el('strong', {}, wholeHome ? estimateRange(projectCostItems()) : estimate()),
+      wholeHome && draft.manualLayout === 'ready' && el('small', {}, '依平面圖呈現基本配置'),
+      !wholeHome && el('ul', {class:'quick-assessment-tags', 'aria-label':'空間重點'}, assessmentGroups().map(group =>
+        el('li', {}, group.name + '・' + group.state))),
+      missingDesk && el('small', {}, '工作桌需要更多空間'),
+      reportButton),
+    wholeHome && tune && button('想更像你？', () => tune.showModal(), null, 'button secondary'));
+  const quickHeader = quickResult && !walking && el('header', {class:'focus-scene-header quick-result-header'},
+    el('div', {class:'quick-result-title'},
+      el('a', {href:'#entry','aria-label':'首頁'}, brandMark(28)),
+      wholeHome ? el('h1', {}, '你的家・' + overviewSpaces().length + ' 個空間') : styleMenu),
+    el('div', {class:'quick-result-top-actions'}, save,
+      !draft.unlocked && el('a', {href:href('unlock'), class:'button secondary'}, IC.lock(), '高清照片'), action, saveStatus),
+    el('div', {class:'quick-result-navigation'},
+      homeOverviewAvailable() && el('div', {class:'focus-modes', role:'group', 'aria-label':'整間或房間'},
+        button('整間', () => switchMode('home'), wholeHome), button('房間', () => switchMode('orbit'), !wholeHome)),
+      wholeHome ? styleMenu : [roomsMenu,
+        el('div', {class:'focus-modes', 'aria-label':'房間檢視', role:'group'},
+          modes.filter(([key]) => key !== 'home').map(([key,label]) => button(label, () => switchMode(key), mode === key)))]));
   const resultView = el('section', {class:'focused-result','data-light':draft.daylight,'data-view':wholeHome ? 'plan' : mode,
+    'data-quick-result':quickResult ? '' : null,
     'data-home':wholeHome ? '' : null,
     'data-combined-report':combinedReport ? '' : null,
     onpointerdown:event => {
@@ -9886,7 +9972,7 @@ function focusedResultPage() {
     }},
     mode === 'orbit' ? el('div', {class:'focus-orbit-frame'}, stage, zoomControls) : stage,
     walking && el('span', {class:'focus-walk-target','aria-hidden':'true'}),
-    el('header', {class:'focus-scene-header'},
+    quickHeader || el('header', {class:'focus-scene-header'},
       !walking && el('div', {class:'focus-room-heading'},
         el('a', {href:'#entry', class:'focus-result-home', 'aria-label':'首頁', title:'回首頁'}, brandMark(28)), styleMenu, roomsMenu),
       el('div', {class:'focus-view-controls'},
@@ -9904,19 +9990,19 @@ function focusedResultPage() {
       walking && el('div', {class:'focus-walk-exit'}, el('button', {type:'button','aria-label':'離開',title:'離開走進去',
         onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'))),
       !walking && el('div', {class:'focus-header-action'}, save, action, saveStatus, accountMenu())),
-    !walking && styleConfirm('pendingResultStyle'), aiPanel && aiReview, !walking && quoteHost, login,
+    !walking && styleConfirm('pendingResultStyle'), aiPanel && aiReview, !walking && quoteHost, login, tune,
     map && el('figure', {class:'focus-walk-plan'}, el('div', {class:'focus-walk-map'}, map),
       el('small', {}, size.w + ' × ' + size.d + ' 公尺'),
       el('figcaption', {}, '視點 ' + Math.round(Math.min(1.6, size.h - 0.35) * 100) + ' 公分')),
     help, stick,
     el('footer', {class:'focus-scene-footer'},
-      mode === 'plan' ? el('div', {class:'focus-scene-caption'}, (draft.manualLayout === 'ready' ? '單間示意配置・' : '單間平面・') + dimensionLabel(size))
+      mode === 'plan' ? el('div', {class:'focus-scene-caption'}, quickResult ? space.name + '・約 ' + floorAreaPing(size) + ' 坪' : (draft.manualLayout === 'ready' ? '單間示意配置・' : '單間平面・') + dimensionLabel(size))
         : timeBar,
       !walking && el('div', {class:'focus-result-actions'},
         // #102: only for a room whose own photo is kept; the chosen look carries over.
         el('button', {type:'button', class:'button secondary photo-render-entry', 'aria-haspopup':'dialog', hidden:'',
           onclick:() => openPhotoRender(space)}, IC.camera(), el('span', {}, '看我的照片換成這個風格')),
-        combinedReport ? reportButton : detail)));
+        quickResult ? compactActions : combinedReport ? reportButton : detail)));
   const summary = !walking && photoSummary(space, updateWindow);
   // #102: redrawn while its photo-render dialog was open (a sync from another tab): the same room's dialog comes back.
   if (photoRenderOpen?.projectId === projectId) {
@@ -11497,7 +11583,7 @@ function render(focus = true) {
   }
   const view = params.get('view');
   if (lastHash !== location.hash && page === 'project' && previewViews.includes(view)) draft.hubView = view;
-  if (lastHash !== location.hash && page === 'result' && ['orbit', 'plan'].includes(view) && draft.spaces) draft.sceneMode = view;
+  if (lastHash !== location.hash && page === 'result' && ['orbit', 'plan', 'home', 'walk'].includes(view) && draft.spaces) draft.sceneMode = view;
   if (lastHash !== location.hash && page === 'result' && params.get('quote') === '1') quoteOnArrival = true;
   lastHash = location.hash;
   if (draft.pendingSource && page === 'read') {
