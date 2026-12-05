@@ -157,6 +157,7 @@ body[data-page="entry"] .site-header,
 body[data-page="browse"] .site-header,
 body[data-page="tool"] .site-header,
 body[data-page="homes"] .site-header,
+body[data-page="home"] .site-header,
 body[data-page="camera"] .site-header{display:none}
 
 /* ===== ① ENTRY (NE_Entry / NM01_Entry) ===== */
@@ -258,7 +259,7 @@ body[data-page="tool"] main{min-height:100svh;display:flex;flex-direction:column
 .tool-right .compare-stage{flex:1;width:100%;height:100%}
 
 /* ===== MY HOMES DASHBOARD (ND_Dash) ===== */
-body[data-page="homes"] main{min-height:100svh;display:flex;flex-direction:column}
+body[data-page="homes"] main,body[data-page="home"] main{min-height:100svh;display:flex;flex-direction:column}
 .dash-shell{flex:1;min-height:100svh;display:grid;grid-template-columns:232px minmax(0,1fr)}
 .dash-aside{
   background:var(--ink);padding:22px 14px 18px;display:flex;flex-direction:column;gap:4px;color:#FFFFFF;
@@ -4715,4 +4716,124 @@ dialog.photo-render .button {width:100%}
   .model-stills {border-radius:0}
   .model-stills .still-studio {grid-template-columns:minmax(0,1fr)}
   .model-stills .still-header nav {margin-inline-start:0}
+}
+
+/* ===== G3／G4 account side (12/05 boards NU3／NU4, NMU3／NMU4): a white menu and a white sheet on paper ===== */
+.account-shell{grid-template-columns:248px minmax(0,1fr);gap:12px;padding:16px;background:var(--paper);min-height:100svh;align-items:stretch}
+.account-shell .dash-aside{background:var(--card);color:var(--ink);border-radius:24px;padding:20px 14px;gap:6px;position:sticky;top:16px;height:calc(100svh - 32px);overflow:auto}
+.account-shell .dash-aside .dash-brand{color:var(--ink);font-size:14px;padding:0 8px 6px}
+.account-home-link{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;margin-bottom:6px;border-radius:12px;color:var(--ink);font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.account-home-link:hover{background:var(--paper)}
+.account-shell .dash-nav-item{color:var(--ink);border-radius:16px;padding:0 14px;font-size:14px;font-weight:600}
+.account-shell .dash-nav-item:hover{background:var(--paper);color:var(--ink)}
+.account-shell .dash-nav-item[aria-current="page"]{background:var(--ink);color:#FFFFFF}
+.account-who{margin-top:auto;display:flex;align-items:center;gap:10px;padding:10px;border-radius:16px;background:var(--paper)}
+.account-who-text{display:grid;line-height:1.35;min-width:0}
+.account-who-text b{font-size:13px;font-weight:600}
+.account-who-text small{font-size:11px;color:var(--muted)}
+.home-avatar{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;border-radius:24px;background:var(--ink);color:#FFFFFF;font-size:11px;font-weight:600;border:2px solid #FFFFFF}
+.account-who .home-avatar{width:32px;height:32px}
+.home-avatar.ai{background:var(--oak)}
+.account-shell .dash-main{background:var(--card);border-radius:24px;padding:32px;gap:20px}
+.account-shell .dash-topbar{align-items:flex-start;gap:12px}
+.account-shell .dash-title{flex:1;min-width:0;display:grid;gap:4px}
+.account-shell .dash-topbar h1{font-size:32px;line-height:1.25;min-width:0}
+.dash-sub{font-size:14px;margin:0}
+.account-phone-brand{display:none}
+.account-tabbar{display:none}
+.account-shell .dash-new-btn{min-height:48px;padding:0 22px;border-radius:24px;gap:8px;align-self:center}
+.account-shell .dash-new-btn svg{width:18px;height:18px}
+.account-shell .dash-topbar .account-menu{display:none}
+/* G3 cards: picture, name with its state, rooms and time, the people and 「⋯」 */
+.account-shell .recent-homes{grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
+.account-shell .home-project{background:var(--paper);border-radius:24px;overflow:visible;display:flex;flex-direction:column}
+.account-shell .home-project-visual{aspect-ratio:3 / 2;border-radius:24px 24px 0 0;overflow:hidden}
+.account-shell .home-project-info{display:grid;gap:4px;padding:14px 16px 14px;align-items:stretch;justify-content:stretch}
+.home-project-title{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.account-shell .home-project-link{font-size:17px;font-weight:600}
+.account-shell .home-project-time{font-size:13px;color:var(--muted)}
+.home-project-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px}
+.home-people{display:inline-flex;align-items:center}
+.home-people .home-avatar + .home-avatar{margin-left:-8px}
+.home-card-menu{position:relative;z-index:2}
+.home-card-menu summary{list-style:none;cursor:pointer;display:grid;place-items:center;width:44px;height:44px;border-radius:16px;color:var(--ink)}
+.home-card-menu summary:hover,.home-card-menu[open] summary{background:var(--linen)}
+.home-card-menu summary::-webkit-details-marker{display:none}
+.home-card-menu-list{position:absolute;right:0;bottom:calc(100% + 4px);z-index:7;min-width:180px;padding:8px;border-radius:16px;background:var(--card);box-shadow:var(--shadow-card);display:grid;gap:4px}
+.home-delete-btn{display:flex;align-items:center;gap:8px;width:100%;justify-content:flex-start;color:var(--red)}
+.home-delete-btn svg{width:16px;height:16px}
+.home-banner{display:flex;align-items:center;gap:12px;padding:14px 18px;border-radius:16px;background:var(--linen)}
+.home-banner svg{flex:none}
+.home-banner .device-note{font-size:14px;color:var(--ink)}
+.home-said{margin:0;padding:12px 16px;border-radius:16px;background:var(--linen);font-size:14px;font-weight:600}
+.home-delete-dialog{max-width:min(480px,calc(100vw - 32px));border:0;border-radius:24px;padding:24px;display:grid;gap:12px}
+.home-delete-dialog[open]{display:grid}
+.home-delete-dialog::backdrop{background:rgba(31,29,26,.42)}
+.home-delete-dialog h2{font-size:20px;font-weight:600;margin:0}
+.home-delete-dialog p{margin:0}
+.home-delete-notes{margin:0;padding-left:20px;display:grid;gap:4px;font-size:14px;color:var(--muted)}
+.home-delete-status:empty{display:none}
+.home-delete-confirm{background:var(--red);border-color:var(--red)}
+/* G4: the way back, the name, the people and the two ways out; rooms; the versions of one room */
+.home-top{align-items:center}
+.home-back{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 16px;border-radius:24px;background:var(--paper);color:var(--ink);font-size:14px;font-weight:600;text-decoration:none}
+.home-top .home-avatar{width:32px;height:32px}
+.home-top .button{min-height:44px;border-radius:24px;display:inline-flex;align-items:center;gap:8px}
+.home-top .button svg{width:16px;height:16px}
+.home-invite-note{margin:0;padding:12px 16px;border-radius:16px;background:var(--linen);font-size:14px}
+.home-rooms,.home-versions{display:grid;gap:10px}
+.home-rooms h2,.home-versions h2{font-size:15px;font-weight:600;margin:0}
+.home-room-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.home-room-card,.home-room-add{display:flex;align-items:center;gap:12px;min-height:64px;padding:8px;border-radius:16px;background:var(--paper);color:var(--ink);text-decoration:none;font-size:14px}
+.home-room-card:hover{box-shadow:var(--shadow-float)}
+.home-room-thumb{flex:none;width:64px;height:48px;border-radius:12px;overflow:hidden;background:var(--stage)}
+.home-room-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.home-room-text{display:grid;line-height:1.35;min-width:0}
+.home-room-text b{font-weight:600}
+.home-room-text small{font-size:12px;color:var(--muted)}
+.home-room-add{justify-content:center;background:var(--card);border:2px solid var(--linen);color:var(--muted);cursor:pointer;font:inherit;font-size:14px}
+.home-room-add small{display:block;font-size:11px}
+.home-room-add svg{width:16px;height:16px}
+.home-versions-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.home-version-list{list-style:none;margin:0;padding:0}
+.home-version{display:grid;grid-template-columns:56px 40px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:56px;padding:6px 0;border-bottom:1px solid var(--line)}
+.home-version-n{font-size:14px;font-weight:600}
+.home-version-text{display:grid;line-height:1.35;min-width:0;font-size:14px}
+.home-version-text small{font-size:12px;color:var(--muted)}
+.home-version-back{min-height:44px;font-size:13px;background:none;border:0;cursor:pointer;color:var(--muted)}
+.home-version-ask{display:grid;gap:8px;padding:14px 16px;border-radius:16px;background:var(--linen)}
+.home-version-ask p{margin:0;font-size:14px}
+.home-phone-actions{display:none}
+@media(min-width:1600px){.account-shell .recent-homes{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}}
+@media(max-width:720px){
+  .account-shell{grid-template-columns:minmax(0,1fr);padding:0;gap:0;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+  .account-shell .dash-aside{display:none}
+  .account-shell .dash-main{border-radius:0;background:var(--paper);padding:12px 16px 24px;gap:14px}
+  .account-shell .dash-topbar{align-items:center;flex-wrap:nowrap;gap:8px}
+  .account-shell .dash-topbar h1{font-size:24px}
+  .account-shell .dash-sub{display:none}
+  .account-phone-brand{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:44px;padding:0 12px 0 8px;border-radius:24px;background:var(--card);color:var(--ink);font-size:13px;font-weight:600;text-decoration:none}
+  .account-shell .dash-new-btn{width:48px;min-height:48px;padding:0;justify-content:center;flex:none}
+  .account-shell .dash-new-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .account-shell .recent-homes{grid-template-columns:minmax(0,1fr);gap:14px}
+  .account-shell .home-project{background:var(--card)}
+  .account-shell .home-project-visual{aspect-ratio:2.4 / 1}
+  .account-tabbar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:20;
+    padding:6px 4px calc(6px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+  .account-tab{display:grid;justify-items:center;gap:2px;min-height:52px;padding:4px 0;color:var(--muted);text-decoration:none;font-size:12px}
+  .account-tab svg{width:22px;height:22px}
+  .account-tab[aria-current="page"]{color:var(--ink);font-weight:600}
+  .account-shell .home-top{flex-wrap:wrap;row-gap:4px}
+  .home-top .dash-title{order:3;flex-basis:100%}
+  .home-top .home-people{margin-left:auto}
+  .home-top .home-invite,.home-top .home-team{display:none}
+  .home-room-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .home-room-card{background:var(--card)}
+  .home-room-thumb,.home-room-style{display:none}
+  .home-versions{background:var(--card);border-radius:24px;padding:16px}
+  .home-versions-head small{display:none}
+  .home-version{grid-template-columns:36px 36px minmax(0,1fr) auto}
+  .home-phone-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .home-phone-actions .button{min-height:48px;border-radius:24px;justify-content:center;display:inline-flex;align-items:center;gap:8px}
+  .home-phone-actions .button svg{width:16px;height:16px}
 }

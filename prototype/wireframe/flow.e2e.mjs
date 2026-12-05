@@ -99,7 +99,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const title = (name, timeout = 5000) => main.getByRole('heading', {level:1, name, exact:typeof name === 'string'}).waitFor({timeout});
   const link = name => main.getByRole('link', {name, exact:typeof name === 'string'});
   const button = name => main.getByRole('button', {name, exact:typeof name === 'string'});
-  // #78: 我的空間, 收藏, 逛範例 and 說明 are in the account menu at the top right of every page.
+  // #78: 我的家, 收藏, 逛範例 and 說明 are in the account menu at the top right of every page.
   const accountGo = async name => {
     await main.locator('.account-menu-btn:visible').first().click();
     await main.getByRole('menuitem', {name, exact:true}).click();
@@ -301,10 +301,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.goto(base);
     await page.locator('#entry-title').waitFor();
     await main.getByRole('navigation', {name:'首頁導覽'}).getByRole('button', {name:'我的帳號選單'}).waitFor();
-    assert.equal(await main.getByText('我的家', {exact:true}).count(), 0, '#78 不再有「我的家」按鈕');
+    assert.equal(await main.getByRole('button', {name:'我的家', exact:true}).count(), 0, '#78 不再有「我的家」按鈕');
     assert.equal(await main.locator('.hero-header a[aria-label="首頁"]').getAttribute('href'), '#entry', '#78 logo 回首頁');
     await button('我的帳號選單').click();
-    assert.deepEqual(await main.getByRole('menuitem').allTextContents(), ['我的空間', '收藏', '逛範例', '說明']);
+    assert.deepEqual(await main.getByRole('menuitem').allTextContents(), ['我的家', '收藏', '逛範例', '說明']);
     await page.keyboard.press('Escape');
     assert.ok(await main.locator('.account-menu-list').first().isHidden(), '#78 Esc 關閉帳號選單');
     // B1: one field with voice and send on its centre line, and one link for people with no idea yet. Nothing else.
@@ -366,25 +366,27 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.locator('#entry-title').waitFor();
   });
 
-  await step('01c 我的空間：空間與收藏', async () => {
-    await accountGo('我的空間');
-    await title('我的空間');
+  await step('01c 我的家（G3）：空間與收藏', async () => {
+    await accountGo('我的家');
+    await title('我的家');
     await snap('page-homes');
     // WP4: a first visit lists none of the built-in examples as the user's own; they are under 逛範例.
     assert.equal(await main.locator('.recent-homes .home-project').count(), 0);
-    await main.getByRole('heading', {name:'還沒有自己的空間', exact:true}).waitFor();
-    assert.deepEqual(await main.locator('a.dash-nav-item').allTextContents(), ['我的空間', '收藏', '逛範例', '說明']);
-    assert.deepEqual(await main.getByRole('navigation', {name:'我的空間分頁'}).getByRole('link').allTextContents(), ['空間0', '收藏0']);
+    await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
+    // G3 (12/05): the menu is a white column on a desktop and a bar of four at the bottom on a phone.
+    const nav = mobile ? main.getByRole('navigation', {name:'我的家分頁'}) : main.getByRole('complementary', {name:'我的家選單'});
+    assert.deepEqual(await nav.getByRole('link').allTextContents(), mobile ? ['我的家', '收藏', '逛範例', '說明'] : ['空間設計', '‹回首頁', '我的家', '收藏', '逛範例', '說明']);
+    assert.ok(await main.getByRole('link', {name:'回首頁', exact:true}).isVisible(), '一眼可見的「回首頁」');
     for (const gone of ['從哪裡開始', '同一個家，三種看法', '你家用到的家具', '說明與客服']) assert.equal(await main.getByText(gone, {exact:true}).count(), 0, gone + '已拿掉');
-    assert.deepEqual(await main.locator('.primary, .dash-new-btn').allTextContents(), ['＋ 建立新空間'], '一個主要動作');
+    assert.deepEqual(await main.locator('.primary:visible, .dash-new-btn').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent)), ['新的家'], '一個主要動作');
+    assert.equal(await main.locator('.dash-new-btn').getAttribute('href'), '#entry');
     assert.equal(await page.locator('main > .storage-notice.draft-import').count(), 0, '匯入草稿檔收在「⋯」選單，不浮在版面外');
     await main.locator('.dash-topbar .dash-more summary').click();
     await button('匯入草稿檔').waitFor();
     await main.locator('.dash-topbar .dash-more summary').click();
-    if (mobile) assert.deepEqual(await main.locator('a.dash-nav-item').evaluateAll(nodes => nodes.filter(node => node.offsetParent).map(node => node.textContent)), [], '手機導覽列只留品牌，其餘在帳號選單、說明；分頁只在頁內出現一次');
-    await main.getByRole('navigation', {name:'我的空間分頁'}).getByRole('link', {name:/^收藏/}).click();
+    await nav.getByRole('link', {name:'收藏', exact:true}).click();
     await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
-    assert.equal(await main.locator('.dash-new-btn').count(), 0, '收藏頁不放建立新空間');
+    assert.equal(await main.locator('.dash-new-btn').count(), 0, '收藏頁不放新的家');
     await main.locator('.dash-topbar .dash-more summary').click();
     if (mobile) {
       assert.ok(await button('匯入草稿檔').evaluate(node => {
@@ -394,7 +396,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }), '展開選單時匯入按鈕須完整可點');
     }
     await main.locator('.dash-topbar .dash-more summary').click();
-    await link('空間設計').click();
+    await link('回首頁').click();
     await page.locator('#entry-title').waitFor();
   });
 
@@ -507,7 +509,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await rawStore(page, {put:{...shownHome, id:'demo-other-home', name:'同一台裝置的另一個家', gen:'other'}});
     await button('存下來').click();
     await main.getByRole('dialog', {name:'存下來'}).getByRole('button', {name:'用 LINE 繼續', exact:true}).click();
-    await main.getByRole('link', {name:/^已存到我的空間/}).waitFor();
+    await main.getByRole('link', {name:/^已存到我的家/}).waitFor();
     assert.equal(await main.getByRole('dialog').count(), 0);
     for (const id of [shownId, 'demo-other-home']) assert.equal((await stored(page, id)).claimed, true, id + ' is claimed by the sign-in');
     // Eight days later the other home is still there, read back from another page.
@@ -1234,10 +1236,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await main.locator('.primary').allTextContents(), ['解鎖完整設計']);
     await firstScreen('解鎖完整設計');
     assert.equal(new URL(await link('解鎖完整設計').evaluate(node => node.href)).hash.split('?')[0], '#unlock');
-    assert.equal(new URL(await link('回我的空間').evaluate(node => node.href)).hash, '#homes');
+    assert.equal(new URL(await link('回我的家').evaluate(node => node.href)).hash, '#homes');
     assert.equal(await link('首頁').getAttribute('href'), '#entry');
     await button('我的帳號選單').click();
-    await main.getByRole('menuitem', {name:'我的空間', exact:true}).waitFor();
+    await main.getByRole('menuitem', {name:'我的家', exact:true}).waitFor();
     await page.keyboard.press('Escape');
     assert.deepEqual(await main.locator('.hub-links > a').allTextContents(), ['家具與材質', '毛胚到完成', '整戶']);
     await main.locator('.hub-more summary').click();
@@ -3656,7 +3658,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await panel.waitFor({state:'detached'});
     const chip = main.locator('.focused-result > .photo-summary');
     await chip.waitFor();
-    // Saving says where the work went, in place, and leads there; 我的空間 lists it and opens the same work again.
+    // Saving says where the work went, in place, and leads there; 我的家 lists it and opens the same work again.
     const home = projectOf(page);
     await button('存下來').click();
     const saveDialog = main.getByRole('dialog', {name:'存下來'});
@@ -3664,7 +3666,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const retrySave = saveDialog.getByRole('button', {name:'用 LINE 繼續', exact:true});
     const failedSave = saveDialog.locator('.result-save-note[role="alert"]');
     if (await failedSave.count() === 0 && !await saveDialog.getByText(/正在存到/).isVisible()) await retrySave.click();
-    const savedLink = main.getByRole('link', {name:/^已存到我的空間/});
+    const savedLink = main.getByRole('link', {name:/^已存到我的家/});
     await failedSave.waitFor();
     assert.equal(await savedLink.count(), 0);
     const incomplete = await stored(page, home);
@@ -3716,7 +3718,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.waitForFunction(() => location.hash.startsWith('#homes'));
     await main.locator('.recent-homes a[href*="project=' + home + '"]').first().click();
     await page.waitForFunction(id => new URLSearchParams(location.hash.split('?')[1]).get('project') === id, home);
-    assert.equal(projectOf(page), home, '從「我的空間」重開同一個作品');
+    assert.equal(projectOf(page), home, '從「我的家」重開同一個作品');
     await page.goto(base + '#result?project=' + home);
     await title(/^書房・/, 12000);
     await chip.waitFor();
@@ -3868,11 +3870,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     await page.setViewportSize({width:viewport.width, height:viewport.height});
     const secondHome = projectOf(page);
-    await accountGo('我的空間');
-    const unlockedOnly = main.getByRole('button', {name:/^已解鎖 \d+$/});
+    await accountGo('我的家');
+    const unlockedOnly = main.getByRole('button', {name:/^編輯中 \d+$/});
     await unlockedOnly.click();
     const savedProject = main.locator('.recent-homes .home-project-link[href*="project=' + secondHome + '"]');
-    assert.equal(await savedProject.count(), 0, '已解鎖篩選不顯示仍在進行的作品');
+    assert.equal(await savedProject.count(), 0, '編輯中篩選不顯示仍是免費預覽的作品');
     await page.goBack();
     await button('存下來').click();
     await savedLink.waitFor();
@@ -3898,7 +3900,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.unrouteAll({behavior:'ignoreErrors'});
   });
 
-  await step('#94：設計流程頁首的帳號選單四列全寬、單行、可點，Esc 回帳號鈕；我的空間與收藏到得了', async () => {
+  await step('#94：設計流程頁首的帳號選單四列全寬、單行、可點，Esc 回帳號鈕；我的家與收藏到得了', async () => {
     await say('想設計臥室');
     await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
     const id = projectOf(page);
@@ -3916,7 +3918,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
           return {text:label.textContent, width:r.width, lines:new Set([...text.getClientRects()].map(rect => Math.round(rect.top))).size, hit:Boolean(top && item.contains(top))};
         })};
       });
-      assert.deepEqual(rows.items.map(item => item.text), ['我的空間', '收藏', '逛範例', '說明']);
+      assert.deepEqual(rows.items.map(item => item.text), ['我的家', '收藏', '逛範例', '說明']);
       assert.ok(rows.menu.left >= 0 && rows.menu.right <= viewport.width, hash + ' 選單在畫面內');
       for (const item of rows.items) {
         assert.ok(item.width >= rows.menu.right - rows.menu.left - 2, hash + ' ' + item.text + ' 是全寬一列（' + Math.round(item.width) + 'px）');
@@ -3927,7 +3929,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await page.keyboard.press('Escape');
       assert.ok(await toggle.evaluate(node => node === document.activeElement && node.getAttribute('aria-expanded') === 'false'), 'Esc 關閉並回到帳號鈕');
     }
-    for (const [name, hash] of [['我的空間', '#homes'], ['收藏', '#homes?section=favorites']]) {
+    for (const [name, hash] of [['我的家', '#homes'], ['收藏', '#homes?section=favorites']]) {
       await page.goto(base + '#space?project=' + id);
       await main.locator('.focus-flow-header').getByRole('button', {name:'我的帳號選單', exact:true}).click();
       await main.locator('.focus-flow-header').getByRole('menuitem', {name, exact:true}).click();
@@ -6111,7 +6113,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const homes = async () => {
       await tab.goto(base + '#homes');
       await tab.reload();
-      await home.getByRole('heading', {level:1, name:'我的空間'}).waitFor();
+      await home.getByRole('heading', {level:1, name:'我的家'}).waitFor();
       await settled(tab);
     };
     await tab.goto(base);
@@ -6174,7 +6176,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const listed = async () => {
       await second.goto(base + '#homes');
       await second.reload();
-      await secondMain.getByRole('heading', {level:1, name:'我的空間'}).waitFor();
+      await secondMain.getByRole('heading', {level:1, name:'我的家'}).waitFor();
       await settled(second);
       return secondMain.locator('.recent-homes a[href*="project=' + stale + '"]').count();
     };
@@ -6394,11 +6396,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('固定的八個空間，不是你的專案。').waitFor();
     await link('用我的空間開始').waitFor();
     await spec('範例成品');
-    // The homes dashboard. On desktop its sidebar is ink: the section heading is light, not ink on ink.
+    // 「我的家」 (G3, 12/05): a white menu on paper, the current place in ink with white text.
     await page.goto(base + '#homes');
-    await title('我的空間');
-    await spec('我的空間');
-    if (!mobile) assert.equal(await page.locator('a.dash-nav-item:not([aria-current])').first().evaluate(node => getComputedStyle(node).color), 'rgba(255, 255, 255, 0.8)', '墨色側欄上的項目是淺色');
+    await title('我的家');
+    await spec('我的家');
+    if (!mobile) {
+      assert.equal(await page.locator('a.dash-nav-item:not([aria-current])').first().evaluate(node => getComputedStyle(node).color), INK, '白色選單上的項目是墨色');
+      assert.deepEqual(await page.locator('a.dash-nav-item[aria-current]').evaluate(node => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor]), [WHITE, INK]);
+    }
   });
 
   await step('範例讀圖更換附件保留原房間手改', async () => {
@@ -6553,7 +6558,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('alert').getByText('找不到這個草稿', {exact:true}).waitFor();
     assert.equal(await route(), 'edit', 'keep the requested route visible while explaining the missing draft');
     assert.doesNotMatch(await main.innerText(), /範例的家/);
-    await link('查看我的空間').waitFor();
+    await link('查看我的家').waitFor();
   });
 
   await step('用試用商品換沙發：平面、3D、報價一致，擺不下會提示', async () => {
@@ -6967,11 +6972,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await settled(keeper);
     assert.equal((await stored(keeper, idKept)).activeAt, sixDays, 'looking at the list is not opening a home');
     // Starting a new home from the list does not open the one shown before.
-    await keeper.locator('main button.dash-new-btn').click();
-    await keeper.locator('main').getByRole('button', {name:'建立，填尺寸', exact:true}).click();
-    await keeper.locator('main').getByRole('heading', {level:1, name:/有多大？$/}).waitFor();
+    await keeper.locator('main a.dash-new-btn').click();
+    await keeper.locator('#entry-title').waitFor();
     await settled(keeper);
-    assert.equal((await stored(keeper, idKept)).activeAt, sixDays, '「＋ 建立新空間」 must not renew the previous home');
+    assert.equal((await stored(keeper, idKept)).activeAt, sixDays, '「新的家」 must not renew the previous home');
     await keeper.goto(base + '#homes');
     await settled(keeper);
     await keeper.locator('main a[href*="project=' + idKept + '"]').first().click();
@@ -7597,7 +7601,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await on.button('重試載入草稿').click();
       await tab.evaluate(() => window.draftStore.idle());
       await stays('重試載入後，');
-      assert.match(new URL(await on.link('查看我的空間').evaluate(node => node.href)).hash, /^#homes\b/);
+      assert.match(new URL(await on.link('查看我的家').evaluate(node => node.href)).hash, /^#homes\b/);
       assert.deepEqual(tabErrors, []);
       await profile.close();
     }
@@ -7725,7 +7729,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // 「我的家」: the home's card leads back into this home, where it was left (not to an example).
     await page.goto(base + '#homes');
     const card = main.locator('.home-project').filter({has:page.locator('a[href*="project=' + home + '"]')}).first();
-    assert.equal(await card.locator('.pill').textContent(), '已解鎖');
+    assert.equal(await card.locator('.pill').textContent(), '編輯中');
     await card.locator('a.home-project-link').click();
     await page.waitForFunction(id => !location.hash.startsWith('#homes') && location.hash.includes('project=' + id), home);
     // A newer home exists, but the one opened last is listed first, also after a reload.
@@ -7743,42 +7747,36 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await firstCard(), home, '重新整理後仍是最後開的家排第一，不是最新建的家');
   });
 
-  await step('WP4 我的空間：建立具名新空間、點卡回原處、收藏可加可取消且重開還在', async () => {
+  await step('WP4 我的家（G3／G4）：新的家從入口開始、已解鎖的家加一個空間、點卡進到這個家再回原處、收藏可加可取消且重開還在', async () => {
     await page.goto(base + '#homes');
-    await title('我的空間');
-    const before = await main.locator('.recent-homes .home-project').count();
-    await button('＋ 建立新空間').click();
-    await main.getByRole('group', {name:'什麼空間'}).getByRole('button', {name:'書房', exact:true}).click();
-    await main.getByLabel('空間名稱').fill('小孩書房');
-    // A paid home is offered first (one more room in it); here a new home is chosen.
-    const into = main.getByLabel('放在哪個家');
-    const paidHome = await into.count() ? await into.locator('option').first().getAttribute('value') : null;
-    if (paidHome) await into.selectOption({label:'另開一個新的家'});
+    await title('我的家');
+    assert.equal(await main.locator('a.dash-new-btn').getAttribute('href'), '#entry', '新的家從入口（平面圖或說一句）開始');
+    const paidCard = main.locator('.recent-homes .home-project').filter({has:page.locator('.pill', {hasText:'編輯中'})}).first();
+    const paidHome = await paidCard.count() ? new URLSearchParams((await paidCard.locator('a.home-project-link').getAttribute('href')).split('?')[1]).get('project') : null;
+    assert.ok(paidHome, 'an unlocked home of the steps before is listed as 編輯中');
+    // The card opens the home (G4); there 「＋ 加一個空間」 puts one more room into it, the old rooms kept.
+    await paidCard.locator('a.home-project-link').click();
+    await page.waitForFunction(id => location.hash === '#home?project=' + id, paidHome);
+    const roomsBefore = (await stored(page, paidHome)).draft.spaces.map(space => space.name);
+    assert.deepEqual(await main.locator('.home-room-card b').allTextContents(), roomsBefore.filter(Boolean));
+    await main.locator('.home-room-add').click();
+    await main.getByRole('group', {name:'什麼空間'}).getByRole('button', {name:'臥室', exact:true}).click();
+    await main.getByLabel('空間名稱').fill('客房');
     await button('建立，填尺寸').click();
     await title(/有多大？$/);
-    const id = projectOf(page);
-    assert.equal((await stored(page, id)).name, '小孩書房');
-    if (paidHome) {
-      // The same form puts a room into the paid home: same project, one more named space, the old rooms kept.
-      const roomsBefore = (await stored(page, paidHome)).draft.spaces.map(space => space.name);
-      await page.goto(base + '#homes');
-      await button('＋ 建立新空間').click();
-      await main.getByRole('group', {name:'什麼空間'}).getByRole('button', {name:'臥室', exact:true}).click();
-      await main.getByLabel('空間名稱').fill('客房');
-      await button('建立，填尺寸').click();
-      await title(/有多大？$/);
-      assert.equal(projectOf(page), paidHome);
-      assert.deepEqual((await stored(page, paidHome)).draft.spaces.map(space => space.name), [...roomsBefore, '客房']);
-    }
+    assert.equal(projectOf(page), paidHome);
+    assert.deepEqual((await stored(page, paidHome)).draft.spaces.map(space => space.name), [...roomsBefore, '客房']);
+    // A free home: no room can be added before it is unlocked; the place says so and leads to unlocking.
     await page.goto(base + '#homes');
-    await title('我的空間');
-    assert.equal(await main.locator('.recent-homes .home-project').count(), before + 1);
-    const newest = main.locator('.recent-homes .home-project').filter({has:page.locator('a[href*="project=' + id + '"]')});
-    assert.equal(await newest.locator('a.home-project-link').textContent(), '小孩書房');
-    assert.equal(await newest.locator('.pill').textContent(), '進行中');
-    await newest.locator('a.home-project-link').click();
-    await title(/有多大？$/);
-    assert.equal(projectOf(page), id, '點卡回到同一個空間');
+    const freeCard = main.locator('.recent-homes .home-project').filter({has:page.locator('.pill', {hasText:'免費預覽'})}).first();
+    const id = new URLSearchParams((await freeCard.locator('a.home-project-link').getAttribute('href')).split('?')[1]).get('project');
+    await freeCard.locator('a.home-project-link').click();
+    await page.waitForFunction(home => location.hash === '#home?project=' + home, id);
+    assert.equal(await main.locator('a.home-room-add').getAttribute('href'), '#unlock?project=' + id);
+    assert.match(await main.locator('.home-versions').innerText(), /解鎖後，每次修改都會自動存一版/);
+    await main.locator('.home-room-card').first().click();
+    await page.waitForFunction(home => !location.hash.startsWith('#home?') && new URLSearchParams(location.hash.split('?')[1]).get('project') === home, id);
+    assert.equal(projectOf(page), id, '空間卡回到同一個家上次的地方');
     // 收藏 is written on this device: it survives a reload and can be taken out again.
     await page.evaluate(() => localStorage.removeItem('interior-design.favorites.v1'));
     await page.goto(base + '#materials?project=oak');
@@ -7820,7 +7818,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       localStorage.removeItem('interior-design.thumb.v1:' + without);
     }, [paidHome, id, square3d]);
     await page.goto(base + '#homes');
-    await title('我的空間');
+    await title('我的家');
     await coverOf(paidHome).getByText('你的 3D', {exact:true}).waitFor();
     await page.waitForFunction(() => [...document.querySelectorAll('.recent-homes img')].every(node => node.complete));
     assert.match(await coverOf(id).locator('img').getAttribute('src'), /study-bedroom-finished\.jpg$/, '先選的房型決定參考圖');
@@ -7833,12 +7831,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // A saved picture that cannot be read (an older, broken one) shows the reference with its label.
     await page.evaluate(withPicture => localStorage.setItem('interior-design.thumb.v1:' + withPicture, 'data:image/png;base64,AAAA'), paidHome);
     await page.reload();
-    await title('我的空間');
+    await title('我的家');
     await page.waitForFunction(id => document.querySelector('.recent-homes a[href*="project=' + id + '"]')?.closest('.home-project').querySelector('.home-project-visual').dataset.cover === 'reference', paidHome);
     assert.equal((await coverFacts(paidHome)).tag, '風格參考圖');
     // The filters and the card links still work with the new covers.
     const filters = main.getByRole('group', {name:'依狀態篩選'});
-    await filters.getByRole('button', {name:/^已解鎖/}).click();
+    await filters.getByRole('button', {name:/^編輯中/}).click();
     assert.equal(await cardOf(paidHome).count(), 1);
     assert.equal(await cardOf(id).count(), 0, '篩選照常');
     await filters.getByRole('button', {name:/^全部/}).click();
@@ -7850,13 +7848,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.waitForFunction(() => document.body.dataset.page === 'edit');
     await page.goto(base + '#drawings?project=' + paidHome);
     await page.waitForFunction(() => document.body.dataset.page === 'drawings');
-    await page.goto(base + '#homes');
-    assert.equal(new URL(await cardOf(paidHome).locator('a.home-project-link').evaluate(node => node.href)).hash, '#edit?project=' + paidHome, '續開回編輯器，不是施工圖');
+    await page.goto(base + '#home?project=' + paidHome);
+    assert.equal(new URL(await main.locator('.home-room-card').first().evaluate(node => node.href)).hash, '#edit?project=' + paidHome, '續開回編輯器，不是施工圖');
     await page.goto(base + '#project?project=' + paidHome);
     await page.waitForFunction(() => document.body.dataset.page === 'project');
-    await page.goto(base + '#homes');
-    assert.equal(new URL(await cardOf(paidHome).locator('a.home-project-link').evaluate(node => node.href)).hash, '#project?project=' + paidHome, '最後看的是 3D 就回 3D');
-    // Review 8: 「上次編輯」 is when the design changed; opening the home and looking around does not renew it.
+    await page.goto(base + '#home?project=' + paidHome);
+    assert.equal(new URL(await main.locator('.home-room-card').first().evaluate(node => node.href)).hash, '#project?project=' + paidHome, '最後看的是 3D 就回 3D');
+    // Review 8: 「…改過」 is when the design changed; opening the home and looking around does not renew it.
     const record = await stored(page, paidHome);
     const older = {...record.draft, editedAt:Date.now() - 3 * DAY};
     delete older.quoteKeysById;
@@ -7864,20 +7862,20 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     for (const room of older.spaces) delete room.id;
     await rawStore(page, {put:{...record, draft:older}});
     await page.reload();
-    await title('我的空間');
-    assert.equal(await cardOf(paidHome).locator('.home-project-time').textContent(), '上次編輯 3 天前');
+    await title('我的家');
+    assert.match(await cardOf(paidHome).locator('.home-project-time').textContent(), /・3 天前改過$/);
     await page.goto(base + '#project?project=' + paidHome);
     await page.waitForFunction(() => document.body.dataset.page === 'project');
     await settled(page);
     await page.goto(base + '#homes');
-    assert.equal(await cardOf(paidHome).locator('.home-project-time').textContent(), '上次編輯 3 天前', '只看沒改不算編輯');
+    assert.match(await cardOf(paidHome).locator('.home-project-time').textContent(), /・3 天前改過$/, '只看沒改不算編輯');
     // Review 7: a picture whose home is gone is removed; the homes still stored keep theirs.
     await page.evaluate(([kept]) => {
       localStorage.setItem('interior-design.thumb.v1:demo-gone-0000000000', 'data:image/jpeg;base64,AAAA');
       localStorage.setItem('interior-design.thumb.v1:' + kept, 'data:image/jpeg;base64,AAAA');
     }, [id]);
     await page.reload();
-    await title('我的空間');
+    await title('我的家');
     await settled(page);
     assert.deepEqual(await page.evaluate(([kept]) => [localStorage.getItem('interior-design.thumb.v1:demo-gone-0000000000'), Boolean(localStorage.getItem('interior-design.thumb.v1:' + kept))], [id]), [null, true]);
   });
@@ -7914,10 +7912,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(saved.chairChanged, true);
     // Two more living rooms in the same paid home: one under another name, one under the same name 「客廳」.
     for (const name of ['樓上客廳', '']) {
-      await page.goto(base + '#homes');
-      await button('＋ 建立新空間').click();
+      // G4: 「＋ 加一個空間」 on the home's own page puts one more room into this unlocked home.
+      await page.goto(base + '#home?project=' + home);
+      await main.locator('.home-room-add').click();
       if (name) await main.getByLabel('空間名稱').fill(name);
-      await main.getByLabel('放在哪個家').selectOption(home);
       await button('建立，填尺寸').click();
       await title(/有多大？$/);
       assert.equal(projectOf(page), home);
@@ -7977,6 +7975,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     try {
       await freshTab.goto(base + '#homes');
       await freshTab.locator('a.home-project-link[href*="project=' + home + '"]').first().click();
+      await freshTab.locator('main .home-room-card').first().click();
       await freshTab.getByRole('heading', {name:/^編輯/}).waitFor();
       assert.equal(new URL(freshTab.url()).hash, '#edit?project=' + home);
     } finally { await freshTab.close(); }
@@ -7986,7 +7985,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       index === 0 ? {...space, name:'一樓客廳'} : index === 2 ? {...space, name:'一樓客廳'} : space)}}});
     await page.goto(base + '#homes');
     await page.reload();
-    await title('我的空間');
+    await title('我的家');
     for (const [index, floor] of [[0, false], [2, true]]) {
       await openRoom(index);
       await roomResult();
@@ -8003,7 +8002,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await rawStore(page, {put:legacy});
     await page.goto(base + '#homes');
     await page.reload();
-    await title('我的空間');
+    await title('我的家');
     const legacyRoom = async index => {
       await page.goto(base + '#edit?project=demo-legacy-two-living');
       await title(/^編輯/);

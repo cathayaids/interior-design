@@ -111,10 +111,10 @@ for (const engine of [chromium, webkit]) {
         await reportButton.waitFor();
         await main.getByRole('button', {name:'存下來',exact:true}).click();
         const save = main.getByRole('dialog', {name:'存下來',exact:true});
-        assert.match(await save.innerText(), /這台裝置的「我的空間」[^]*7 天/);
+        assert.match(await save.innerText(), /這台裝置的「我的家」[^]*7 天/);
         assert.doesNotMatch(await save.innerText(), /用 LINE|用 Google/);
         const saveLocal = save.getByRole('button', {name:'只存這台裝置',exact:true});
-        const saved = main.getByRole('link', {name:'已存到我的空間',exact:true});
+        const saved = main.getByRole('link', {name:'已存到我的家',exact:true});
         if (engine === chromium && viewport.width === 390) {
           await page.evaluate(() => {
             const put = IDBObjectStore.prototype.put;
@@ -134,7 +134,7 @@ for (const engine of [chromium, webkit]) {
         await saveLocal.click();
         await saved.waitFor();
         await saved.click();
-        await main.getByRole('heading', {name:'我的空間',exact:true}).waitFor();
+        await main.getByRole('heading', {name:'我的家',exact:true}).waitFor();
         const record = await page.evaluate(async id => {
           await window.draftStore.idle();
           return window.draftStore.read(id);

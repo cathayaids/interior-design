@@ -25,6 +25,8 @@ export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** #120 ①: the meta record of a project's latest plan pick ({key, projectId, gen, token, tab, name, mime, at}). */
 export const PLAN_READ_PREFIX = 'planRead|';
 export const planReadKey = projectId => PLAN_READ_PREFIX + projectId;
+/** A home the homeowner deleted (G3). Ids are never reused, so the record stays. */
+export const REMOVED_PREFIX = 'removed|';
 const SIGNED_IN = 'signedIn';
 const photoRenderKey = (id, gen) => 'photo-render|' + id + '|' + gen;
 const homeCoverKey = id => 'home-cover|' + id;
@@ -492,6 +494,7 @@ async function withPhotoFallback(media, write) {
  */
 export async function commitOp(tx, op, { requireParent = false } = {}) {
   const done = await tx.get('ops', op.opId);
+  if (done?.removed) return { projectId: done.projectId, rev: 0, gen: null, removed: true, repeated: true };
   if (done) return { projectId: done.projectId, rev: done.rev, ...(done.conflict ? { conflict: true } : {}),
     gen:done.gen ?? null, ...(done.mediaAliases ? {mediaAliases:done.mediaAliases} : {}),
     ...(done.roomCaptures ? {roomCaptures:done.roomCaptures} : {}), repeated:true };
@@ -503,6 +506,12 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
     else if (requireParent) return { deferred: true };
   }
   const main = await tx.get('projects', target);
+  // The homeowner deleted this home (G3): a change still on its way from any tab never brings it back.
+  if (!main && await tx.get('meta', REMOVED_PREFIX + target)) {
+    const removed = { projectId: target, rev: 0, gen: null, removed: true };
+    await tx.put('ops', { opId: op.opId, ...removed });
+    return removed;
+  }
   const sameGeneration = gen == null || main?.gen === gen;
   const aliasedDraft = main?.mediaAliases && sameGeneration ? remapMediaRefs(op.draft, new Map(main.mediaAliases)) : op.draft;
   const captureWrites = main?.captureWrites;
@@ -1260,6 +1269,55 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     /** The user signed in: every project on this device is theirs and no longer expires. */
     async claim() {
       try { const claimed = await backend.tx('readwrite', (tx) => claimProjects(tx, now())); onChange(); return claimed; } catch { return null; }
+    },
+    /**
+     * G3: the homeowner deletes one home. One transaction removes the home, its photo-render identity, its design jobs,
+     * its waiting plan pick and the files only it used, and leaves a removal record, so a change still waiting in any tab
+     * (or in a pending record) is refused instead of making the home again. Claimed homes are deleted the same way: they
+     * live on this device only. This tab's own uncommitted changes of the home are dropped.
+     * Resolves to 'done', 'gone' (nothing was stored; the record still guards it) or null (the store is unavailable).
+     */
+    async removeProject(projectId) {
+      // This tab's changes made before the press are committed first, then removed with the home; later ones wait.
+      const run = chain.then(() => backend.tx('readwrite', async tx => {
+        const at = now();
+        const project = await tx.get('projects', projectId);
+        const pick = await tx.get('meta', planReadKey(projectId));
+        await tx.put('meta', { key: REMOVED_PREFIX + projectId, at, gen: project?.gen ?? null, rev: project?.rev ?? 0 });
+        if (pick) await tx.delete('meta', pick.key);
+        await tx.delete('meta', homeCoverKey(projectId));
+        if (!project) return 'gone';
+        await tx.delete('projects', projectId);
+        if (project.gen) await tx.delete('meta', photoRenderKey(projectId, project.gen));
+        await dropCoordination(tx, projectId);
+        // Files: only those no other home (a conflict copy can share them) and no waiting change still uses.
+        const mine = new Set([...mediaIds(project.draft), ...retainedPhotoRenders(project).map(item => item.mediaId),
+          ...(project.modelStills ?? []).map(still => still.id)]);
+        if (pick?.token) mine.add(pick.token);
+        const others = [...await tx.all('projects'), ...this.pending().filter(op => op.projectId !== projectId),
+          ...[...open.values()].map(entry => entry.op).filter(op => op.projectId !== projectId)];
+        for (const other of others) {
+          for (const id of mediaIds(other.draft)) mine.delete(id);
+          for (const item of retainedPhotoRenders(other)) mine.delete(item.mediaId);
+          for (const still of other.modelStills ?? []) mine.delete(still.id);
+        }
+        for (const record of await tx.all('meta')) {
+          if (String(record?.key).startsWith(PLAN_READ_PREFIX) && record.token) mine.delete(record.token);
+        }
+        for (const id of mine) if (id) await tx.delete('media', id);
+        return 'done';
+      }));
+      chain = run.then(() => {}, () => {});
+      let out;
+      try { out = await run; } catch { return null; }
+      for (const [opId, entry] of [...open]) {
+        if (entry.op.projectId !== projectId && entry.committedParent?.projectId !== projectId) continue;
+        open.delete(opId);
+        clearPending(opId);
+      }
+      for (const op of this.pending()) if (op.projectId === projectId) clearPending(op.opId);
+      onChange();
+      return out;
     },
     /** Remove what expired. Run it after replay(), so a change that waits in a pending record counts first. */
     async expire() {
