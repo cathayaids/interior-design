@@ -1082,7 +1082,7 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
   height:56px;padding:0 16px;display:flex;align-items:center;gap:10px;
   background:#FFFFFF;border-bottom:1px solid var(--line);
 }
-.line-chat-head b{font-size:16px}
+.line-chat-head h1 {margin:0;font-size:16px;font-weight:600}
 .line-chat-head small{margin-left:auto;font-size:12px;color:var(--muted)}
 .notice-list{
   list-style:none;margin:0;padding:16px;display:flex;flex-direction:column;gap:12px;
@@ -1102,6 +1102,12 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
 .notice-bubble .slot-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .notice-bubble .slot-row button{background:var(--linen);color:var(--ink);font-size:13px;padding:0 8px}
 .notice-bubble .slot-row button[aria-pressed="true"]{background:var(--ink);color:#FFFFFF}
+.notice-bubble {width:fit-content;max-width:min(100%,300px)}
+@media (max-width:720px) {
+  body.focused-design[data-page="notices"] .line-wrap {width:100%;min-height:100svh;padding:0}
+  .line-wrap .line-phone {flex:1;border-radius:0;box-shadow:none}
+  .line-wrap>.actions {padding:0 12px calc(12px + env(safe-area-inset-bottom))}
+}
 
 /* Camera viewfinder (N2_Capture) */
 .camera-shell{
@@ -2697,6 +2703,26 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 /* Pricing: amount, unit, button and note sit on the same rows in every card. */
 .pricing-card .plan-price {display:grid;gap:2px;align-content:start;min-height:0}
 .pricing-card .plan-price small {min-height:1.6em}
+.plan-picker {
+  display:flex;flex-direction:column;width:min(100%,1440px);min-height:100svh;
+  padding-inline:clamp(16px,4vw,56px)
+}
+.plan-picker .pricing-header {padding-top:44px}
+.plan-picker .pricing-header>a.pricing-brand {display:grid;inset-inline:0 auto;border:0;background:transparent}
+.plan-picker .pricing-grid {flex:1}
+.plan-picker .pricing-card {padding:clamp(16px,2vw,28px);gap:12px}
+.plan-picker .pricing-card h2+p {color:var(--muted)}
+.plan-picker[data-quick-plans] .pricing-card.later {background:var(--paper);opacity:1}
+.plan-picker .plan-price {display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-top:8px}
+.plan-picker .plan-price strong {font-size:clamp(28px,3.25vw,48px)}
+.plan-picker .plan-price small {white-space:nowrap}
+.plan-picker .plan-includes {font-weight:600;border-bottom:1px solid var(--line);padding-block:4px 8px}
+.plan-policy {margin-top:auto}
+.plan-policy summary {display:flex;align-items:center;min-height:44px;text-decoration:underline;cursor:pointer}
+.plan-policy small {color:var(--muted)}
+@media (min-width:1024px) {
+  .plan-picker .pricing-grid {grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.82fr)}
+}
 .plan-trial-note {min-height:1.6em;text-align:center}
 /* Unlock and unlocked: what is free and what the trial adds. */
 .plan-scope {margin:0;font-size:13px;line-height:1.7;color:rgba(31,29,26,.8)}
@@ -3190,6 +3216,8 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .opened-layer-card h2 {margin:0;font-size:24px}
 .opened-layer-card .feature-list {margin:0}
 .opened-layer-card .feature-list li {grid-template-columns:minmax(0,1fr) auto}
+.opened-layer[data-quick-open] .feature-list li {grid-template-columns:auto minmax(0,1fr) auto}
+.opened-layer[data-quick-open] .feature-list .feature-ic {width:36px;height:36px;border-radius:var(--radius-sm)}
 .paid-step-demo {margin:0;padding:10px 12px;border-radius:12px;background:var(--linen)}
 /* Above the card's stretched main link, so each page link takes its own tap. */
 .home-project-pages {position:relative;z-index:1;display:flex;gap:12px;font-size:13px}
@@ -3233,6 +3261,15 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .opened-layer-card p {margin:0}
   .opened-layer-card .feature-list li {min-height:48px;grid-template-columns:1fr auto}
   .opened-layer-card>.button {width:100%;align-self:end}
+  .opened-layer[data-quick-open] {
+    inset:0;grid-template-rows:minmax(0,1fr);padding:16px 16px max(16px,env(safe-area-inset-bottom));
+    background:rgba(31,29,26,.36)
+  }
+  .opened-layer[data-quick-open][open] {place-items:end center}
+  .opened-layer[data-quick-open] .opened-layer-card {
+    max-height:100%;width:min(100%,440px);grid-template-rows:auto auto auto;gap:10px;padding:20px
+  }
+  .opened-layer[data-quick-open] .opened-layer-card h2 {font-size:22px}
   .focus-room-edit .edit-stage :is(.edit-3d,.arrangement-stage) {height:clamp(240px,33dvh,300px)}
   .ai-dock.say .ai-hints {display:none}
   .edit-stage>.room-edit-tools.edit-tools {
@@ -4318,6 +4355,10 @@ dialog.photo-render .button {width:100%}
 }
 /* E7m: picked teams are checked boxes. */
 .team-card .team-check {border-radius:0}
+@media (min-width:1024px) {
+  .scoped-workspace .handover-stage {justify-content:center;padding-inline:clamp(24px,4vw,56px)}
+  .scoped-workspace .handover-grid .h-media {height:180px}
+}
 /* v120 F5 / F6 / E6: the whole home of a project with several rooms (a schematic, said under it). */
 .whole-review-plan .project-plan-preview img {width:100%;height:auto}
 .whole-review-note {display:block;margin-top:6px;font-size:12px;color:rgba(31,29,26,.62);text-align:center}
@@ -4346,11 +4387,15 @@ dialog.photo-render .button {width:100%}
 /* v120 E7m: the finished room is the phone's picture; the team cards come right after the title and note. */
 .handover-hero {display:none}
 @media(max-width:720px) {
-  .handover-summary[aria-expanded="false"]~.handover-hero {display:block;width:100%;height:clamp(180px,26svh,240px);object-fit:cover;border-radius:24px}
+  .handover-summary[aria-expanded="false"]~.handover-hero {display:block;width:100%;height:clamp(120px,18svh,180px);object-fit:cover;object-position:center 78%;border-radius:var(--radius-lg)}
   .handover-summary[aria-expanded="false"]~.handover-grid {display:none}
   body[data-page="team"] .work-panel .panel-body {display:flex;flex-direction:column}
   body[data-page="team"] .work-panel .panel-body>.segmented {order:3}
   body[data-page="team"] .work-panel .panel-body>.step-strip {order:4}
+  body[data-page="sent"] .scoped-workspace {min-height:100svh;grid-template-rows:auto auto minmax(0,1fr)}
+  .scoped-workspace>.sent-preview {height:clamp(154px,24svh,200px)}
+  .sent-preview .stage-quote,.work-panel[data-panel="sent"] .eyebrow {display:none}
+  .work-panel[data-panel="sent"] .panel-footer>.secondary {background:transparent;text-decoration:underline}
 }
 /* #112 整戶 in the single-room 3D and the editor: the whole home with this room marked, its rooms as buttons below. */
 .home-overview {position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto auto;gap:8px;min-width:0;min-height:0}

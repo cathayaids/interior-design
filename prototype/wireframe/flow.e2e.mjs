@@ -845,7 +845,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const sender = await context.newPage();
     await sender.goto(handoverUrl);
     await sender.getByRole('button', {name:/^示意團隊 A/}).click();
-    await sender.getByRole('button', {name:'送出整份資料，約現場丈量'}).click();
+    await sender.getByRole('button', {name:'建立本機交接預覽'}).click();
     const notifications = sender.getByRole('link', {name:'看 LINE 通知長什麼樣'});
     await notifications.waitFor();
     const snapshot = (await stored(sender, project)).draft.sentSnapshot;
@@ -1713,7 +1713,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     if (mobile) {
       const firstTeam = await button(/^示意團隊 A/).boundingBox();
       assert.ok(firstTeam && firstTeam.y + firstTeam.height <= viewport.height, '選團隊須在首屏');
-      const send = await button('送出整份資料，約現場丈量').boundingBox();
+      const send = await button('建立本機交接預覽').boundingBox();
       assert.ok(send && send.y + send.height <= viewport.height, '送件須在首屏');
       const preview = button(/整份資料預覽/);
       await preview.click();
@@ -1722,14 +1722,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     assert.equal(await main.locator('.handover-card').count(), 4);
     await main.getByText('已選 0／3 組', {exact:true}).waitFor();
-    assert.equal(await button('送出整份資料，約現場丈量').isDisabled(), true);
+    assert.equal(await button('建立本機交接預覽').isDisabled(), true);
     await button(/^示意團隊 B/).click();
     await main.getByText('已選 1／3 組', {exact:true}).waitFor();
   });
 
   await step('14 送出完成、快照鎖定與 LINE 通知', async () => {
-    await button('送出整份資料，約現場丈量').click();
-    await title('送出了。接下來等團隊回覆。');
+    await button('建立本機交接預覽').click();
+    await title('交接預覽已建立');
     await snap('page-sent');
     const sentQuote = await main.locator('.stage-quote').textContent();
     await page.goBack();
@@ -1749,9 +1749,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('選時段：本週六 10:00').click();
     await main.getByText('已選 本週六 10:00。這是示意，不會發送預約。').waitFor();
     await page.goto(base + '#team?project=' + id);
-    await button('重設示意送件').click();
+    await button('重設交接預覽').click();
     await page.goto(base + '#sent?project=' + id);
-    await title('尚未送出整份資料');
+    await title('尚未建立交接預覽');
   });
 
   await step('移動家具同步到平面、3D 與圖面', async () => {
@@ -6384,7 +6384,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await spec('施工圖');
     await link('交給團隊做出來').click();
     const handover = await spec('交接');
-    const send = handover.primary.find(item => item.text.startsWith('送出整份資料'));
+    const send = handover.primary.find(item => item.text === '建立本機交接預覽');
     assert.ok(send?.disabled, '未選團隊時送出是停用樣式');
     // Sample homes say what they are.
     await page.goto(base + '#browse');
@@ -8234,7 +8234,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
     const dim = await cards.evaluateAll(nodes => nodes.map(node => Number(getComputedStyle(node).opacity)));
     assert.ok(dim[2] < dim[0] && dim[2] < dim[1], '專業欄比其他兩欄淡：' + dim);
-    assert.match(await main.locator('.pricing-note').textContent(), /價格待成本試算後定案.*隨時可以取消/);
+    assert.match(await main.locator('.pricing-note').textContent(), /價格待定。試玩免費/);
     await openPaid();
     await title('編輯客廳');
     const quote = main.locator('.quote-fold .stage-quote strong');
@@ -8415,8 +8415,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const sentOut = [];
     const record = request => { if (!request.url().startsWith(base) || request.method() !== 'GET') sentOut.push(request.method() + ' ' + request.url()); };
     page.on('request', record);
-    await button('送出整份資料，約現場丈量').click();
-    await title('送出了。接下來等團隊回覆。');
+    await button('建立本機交接預覽').click();
+    await title('交接預覽已建立');
     assert.equal(await route(), 'sent');
     assert.equal(await main.locator('.rows li, .timeline li, ol li').count() >= 4, true, 'C6 有四步進度');
     await link('看 LINE 通知長什麼樣').click();
@@ -8424,8 +8424,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.locator('.notice-list li').count(), 3, '三種通知預覽');
     assert.deepEqual(await main.locator('.notice-list .notice-time').allTextContents(), ['生成完成時 （示意）', '設計師檢查完成時 （示意）', '團隊回覆時 （示意）']);
     assert.doesNotMatch(await main.locator('.notice-list li').nth(1).innerText(), /還在檢查/);
-    await link('回送出完成').click();
-    await title('送出了。接下來等團隊回覆。');
+    await link('回交接預覽').click();
+    await title('交接預覽已建立');
     page.off('request', record);
     assert.deepEqual(sentOut, [], '送出與通知預覽沒有對外請求，也沒有非 GET 請求');
     await link('回你的家').click();
