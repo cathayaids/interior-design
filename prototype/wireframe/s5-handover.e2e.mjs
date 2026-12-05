@@ -45,6 +45,14 @@ try {
       await window.draftStore.idle();
       return window.draftStore.read(key);
     }, id);
+    // The saved room's edits as the page reads them: v1 as stored, a RoomState v2 room through its read view (AD-102).
+    const storedEdits = (tab, id) => tab.evaluate(async key => {
+      await window.draftStore.idle();
+      const edits = (await window.draftStore.read(key)).draft.edits;
+      if (edits?.v !== 2) return edits;
+      const {placementEdits} = await import('./fast-route/lib/placements-layout.js');
+      return {...placementEdits(edits), v:2};
+    }, id);
     const shot = async name => {
       if (screenshots && mobile) await page.screenshot({path:join(screenshots, name + '.png')});
     };
@@ -363,7 +371,7 @@ try {
     const id = project();
     await page.goto(address('materials'));
     await button(/^省一點：換成/).click();
-    const item = (await stored(page, id)).draft.edits.curatedItems.find(row => row.slotId === 'chair');
+    const item = (await storedEdits(page, id)).curatedItems.find(row => row.slotId === 'chair');
     assert.equal(item.productId, 'mock-chair-05');
     assert.equal(item.unitPriceTwd, 3900);
     await page.goto(address('edit'));

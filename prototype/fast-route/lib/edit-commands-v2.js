@@ -1,11 +1,12 @@
 import { CATALOG_OPS, applyCatalogCommand, validateCatalogCommand } from './catalog-commands.js';
 // AD-087: v2 branch of the existing apply/validate/describe contract.
 // Dependency injection keeps the legacy geometry, catalogue UI and verdict strings in one place.
-import { normAngle, roomLayout } from './layout.js';
+import { normAngle, roomLayout, roomRuleMinimum } from './layout.js';
 import { normalizeRoomStateV2 } from './room-state-v2.js';
 import { convertV1ToV2 } from './room-convert.js';
 import { placementCatalog, placementKeys, placementEdits, comparePlacementIds } from './placements-layout.js';
 import { applyPlacementAction, placementTarget, clampPlacementGroup } from './placement-actions.js';
+import { furnitureCategories, pieceRotation } from './furniture-catalog.js';
 
 const surface = key => /^(wall|floor|ceiling|cabinet|curtain)(:[a-z0-9_-]{1,16})?$/.test(key ?? '');
 const catalogOf = room => room?.catalog ?? placementCatalog();
@@ -135,8 +136,34 @@ function applyVariantRule(state,cmd,room,h,ctx) {
   return normalizeRoomStateV2({...next,nextInstance:counter,placements:placements.sort(comparePlacementIds)});
 }
 
+/**
+ * AD-102: v1 dropped a slot's curatedItems row when a variant of the piece was chosen (edit-commands.js), so the
+ * illustrative piece came back. v2 does the same: a trial product (a placement with a receipt) standing in for the
+ * sofa, coffee table or chair turns back into `piece:<slot>` facing the same way, then takes the variant as usual.
+ * Null when the swap is not on such a product.
+ */
+function productBackToPiece(state,cmd,room,catalog) {
+  if (cmd?.op!=='swap' || !catalog) return null;
+  const p=placementTarget(state,cmd.target,catalog),key=p && placementKeys(state,catalog)[p.instanceId];
+  if (!p?.quote || !Object.hasOwn(furnitureCategories,key) || catalog.item(p.selection)?.kind!=='furniture') return null;
+  const next=copy(state),row=next.placements.find(item=>item.instanceId===p.instanceId);
+  row.selection={itemId:'piece:'+key,variantIndex:0};
+  row.rotationY=pieceRotation(key,row.rotationY);
+  delete row.quote;delete row.sizeMm;
+  // A piece sized by its room (the sofa) gets its size back: as created (room.baselineState), else the rule's minimum.
+  const piece=catalog.item(row.selection);
+  if (piece?.sizeMode==='room') {
+    const was=room?.baselineState?.placements?.find(item=>item.instanceId===p.instanceId);
+    const size=was?.selection?.itemId===row.selection.itemId && was.sizeMm ? was.sizeMm : roomRuleMinimum(piece.roomRule?.rule);
+    if (size) row.sizeMm=structuredClone(size);
+  }
+  return normalizeRoomStateV2(next);
+}
+
 export function applyV2Command(state,cmd,room,h) {
   if (CATALOG_OPS.includes(cmd?.op)) return applyCatalogCommand(state,cmd,room,h).state;
+  const back=productBackToPiece(state,cmd,room,catalogOf(room));
+  if (back) return applyV2Command(back,cmd,room,h);
   const {catalog,geometry,p,key,found,piece}=context(state,cmd,room,h);
   if (!catalog) throw new RangeError('Catalogue unavailable');
   state={...state,catalogRevision:catalog.revision};
@@ -215,6 +242,8 @@ export function applyV2Command(state,cmd,room,h) {
 export function validateV2Command(room,cmd,pre,h) {
   if (CATALOG_OPS.includes(cmd?.op)) return validateCatalogCommand(room,cmd,h);
   try {
+    const back=productBackToPiece(room.edits,cmd,room,catalogOf(room));
+    if (back) return validateV2Command({...room,edits:back},cmd,pre,h);
     if (!cmd || !h.OPS.includes(cmd.op)) return no('看不懂這個修改。');
     const {catalog,geometry:before,p,key,found,piece,info,label,space}=context(room.edits,cmd,room,h);
     if (!catalog) return no('型錄需要更新。','catalogue_unavailable');

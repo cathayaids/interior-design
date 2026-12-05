@@ -17,8 +17,8 @@ import { STYLES } from './fast-route/lib/taste.js';
 import { STILL_MARKUP, normalizeStillAnnotation } from './fast-route/lib/still-annotation.js';
 import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
 import { LAYOUTS, SINGLE_ROOMS, layoutAnalysis, layoutById, layoutSvg, pingLabel, singleRoom, singleRoomAnalysis } from './fast-route/lib/entry-presets.js';
-import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize, setPlacementCatalog } from './fast-route/lib/layout.js';
-import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
+import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, normAngle, roomLayout, roomSize, setPlacementCatalog } from './fast-route/lib/layout.js';
+import { catalogPlacement, isCatalogProduct, pieceRotation, replacementAngle } from './fast-route/lib/furniture-catalog.js';
 import { curationRequest } from './fast-route/lib/curation.js';
 import { heardTags, guessMark } from './fast-route/lib/feel.js';
 import { furnitureBounds } from './fast-route/lib/layout.js';
@@ -51,8 +51,8 @@ import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS, LEGACY_COVER_PREFIXES, canonical as canonicalJson, textHash } from './fast-route/lib/draft-store.js';
 
 import { adaptCatalogDocument } from './fast-route/lib/catalog-adapter.js';
-import { placementCatalog, placementKeys, placementReadView } from './fast-route/lib/placements-layout.js';
-import { colourwaysOf, editedChanges, newPlacementPoses, resetBaseline, sizeAdjustedNotice, undoChange, withColourway,
+import { comparePlacementIds, placementCatalog, placementKeys, placementReadView } from './fast-route/lib/placements-layout.js';
+import { colourwaysOf, editedChanges, foldColourways, newPlacementPoses, resetBaseline, sizeAdjustedNotice, undoChange, withColourway,
   withoutColourways } from './fast-route/lib/editor-v2.js';
 import { fitPlacements, reconcilePlacementSizes } from './fast-route/lib/placement-fit.js';
 import { convertV1ToV2 } from './fast-route/lib/room-convert.js';
@@ -148,10 +148,14 @@ function catalogueSwap(space, item, product, room = editRoom(space)) {
     // v2: the product replaces the placement (same identity and pose) with its own receipt (D7 a), checked by the
     // shared catalogue command validator (collision, door, walkway) instead of a curatedItems row.
     const p = placementTarget(target.edits, item.key);
+    // The product faces the way v1 put it (replacementAngle, carried by catalogPlacement): for the chair and the coffee
+    // table that is not the illustrative piece's own turn (AD-102).
     const cmd = p && placement && {op:'replaceCatalogFurniture', target:p.instanceId, selection:{itemId:product.id, variantIndex:0},
-      quote:{unitPriceTwd:placement.unitPriceTwd, name:placement.name, ...(placement.variant && {variant:placement.variant})}};
+      rotationY:normAngle(placement.placement.rotationDegrees * Math.PI / 180), quote:{unitPriceTwd:placement.unitPriceTwd, name:placement.name, ...(placement.variant && {variant:placement.variant})}};
     const verdict = !cmd ? {ok:false, reason:'放不下：請檢查尺寸、門口與走道'} : isCurrent ? {ok:true, reason:''} : validateEdit(room, cmd);
     const apply = () => commit(space, '將' + item.label + '換成' + product.name, 'user', () => {
+      // The fabric of the room's own sofa or chair waits for 換回這件 (v2Colourways).
+      if (legacyPiece(space, item.key)) target.productColourways = {...target.productColourways, [item.key]:colourways(space)[item.key]};
       target.edits = applyEdit(target.edits, cmd, room);
       draft.materialTier = 'base';
     });
@@ -1558,18 +1562,35 @@ const onDraft = (space, state = draft) => !space || !state.spaces || spaceKey(sp
 function styleColourway(key, state = draft) { return key === 'chair' ? state.style === 2 : state.style === 1; }
 function colourways(space, state = draft) {
   // D11 (a): a v2 room keeps them as the sofa's and chair's finishOptionId (absent: the style's default).
-  const v2 = editsTarget(space, state).edits;
-  if (v2?.v === 2) return colourwaysOf(v2, state.style);
+  const target = editsTarget(space, state);
+  if (target.edits?.v === 2) return v2Colourways(target, state.style);
   if (onDraft(space, state)) return {sofa:state.changedRooms.has(0), chair:state.chairChanged};
   return {sofa:styleColourway('sofa', state), chair:styleColourway('chair', state), ...space.colourways};
 }
 const pickedColourways = (space, state = draft) => onDraft(space, state) ? [...(state.pickedColourways ?? [])] : Object.keys(space.colourways ?? {});
 /** The object that holds a space's edits: the draft for its first living room, the space for every other. */
 const editsTarget = (space, state = draft) => onDraft(space, state) ? state : space;
+/**
+ * A v2 room's colourways. While a trial product stands in for the sofa or chair, the fabric chosen for the room's own
+ * piece is kept beside the state (`productColourways`, AD-102): v1 kept it on the draft, so 換回這件 brings the piece
+ * back in it.
+ */
+/** After a conversion: the fabrics of a sofa or chair that a trial product stands in for (folded nowhere else). */
+function keepProductColourways(target, colours) {
+  const kept = Object.fromEntries(['sofa', 'chair'].filter(key => placementTarget(target.edits, key)?.quote).map(key => [key, Boolean(colours[key])]));
+  if (Object.keys(kept).length) target.productColourways = {...target.productColourways, ...kept};
+}
+function v2Colourways(target, style) {
+  const out = colourwaysOf(target.edits, style);
+  for (const key of ['sofa', 'chair']) {
+    if (target.productColourways?.[key] !== undefined && placementTarget(target.edits, key)?.quote) out[key] = target.productColourways[key];
+  }
+  return out;
+}
 /** A v2 room on the draft: keep the draft's v1 colourway fields (read by quotes and photos) in step with its placements. */
 function mirrorColourways(state = draft) {
   if (state.edits?.v !== 2 || !(state.changedRooms instanceof Set)) return;
-  const {sofa, chair} = colourwaysOf(state.edits, state.style);
+  const {sofa, chair} = v2Colourways(state, state.style);
   if (sofa) state.changedRooms.add(0); else state.changedRooms.delete(0);
   state.chairChanged = chair;
 }
@@ -3499,13 +3520,14 @@ function syncV2Room(space = activeSpace()) {
  * the layout rules (style, room size, AI proposal) until it is edited and the home is opened again.
  * True when the draft changed: the caller saves it as a system change (「上次編輯」 does not move).
  *
- * Off by default (PO 2026-12-04, option A): until AD-102 moves the materials page and trial products to v2, a page
- * opens v1 rooms exactly as before. Turn it on for this browser with
- *   localStorage.setItem('interior-design.roomstate-v2.convert-on-open', 'on')
+ * On by default since AD-102 (AD-089 shipped it off, PO 2026-12-04 option A). One browser can keep v1 rooms with
+ *   localStorage.setItem('interior-design.roomstate-v2.convert-on-open', 'off')
+ * which also stops a new room from becoming v2 on its first change (convertOnFirstEdit).
  * The v1 backup's expiry and the catalogue revisions of rooms already in v2 apply either way.
  */
 const CONVERT_ON_OPEN_KEY = 'interior-design.roomstate-v2.convert-on-open';
-const convertOnOpen = () => { try { return localStorage.getItem(CONVERT_ON_OPEN_KEY) === 'on'; } catch { return false; } };
+// On by default since AD-102; 'off' in this browser's localStorage keeps rooms v1 (for comparing with the old path).
+const convertOnOpen = () => { try { return localStorage.getItem(CONVERT_ON_OPEN_KEY) !== 'off'; } catch { return true; } };
 const openedAsV2 = new Set();
 function openAsV2(project, now = Date.now()) {
   const catalog = placementCatalog();
@@ -3529,6 +3551,7 @@ function openAsV2(project, now = Date.now()) {
   const result = convertDraftRooms(state, rooms, catalog, {now});
   if (result.converted) {
     changed = true;
+    for (const {target, colourways:colours} of rooms) if (colours && target.edits?.v === 2) keepProductColourways(target, colours);
     for (const {spaceId} of rooms) { const space = state.spaces?.find(item => item?.id === spaceId); if (space && !onDraft(space, state)) delete space.colourways; }
     mirrorColourways(state);
     if (result.historyCleared) state.historyNotice = HISTORY_CLEARED;
@@ -3538,6 +3561,50 @@ function openAsV2(project, now = Date.now()) {
   if (noteCatalogRevision(state, catalog, hasV2)) changed = true;
   if (changed) project.systemChange = true;
   return changed;
+}
+/**
+ * AD-102: a room nobody has changed yet is still v1 (it follows the style, the room size and the AI proposal). Its
+ * first change makes it v2 inside that same step, so 「你改過的」 and undo survive a reload: nothing is converted (and
+ * no undo step dropped) when the home is opened again.
+ *   - `before` is the step's v1 snapshot: converted, it is the baseline (D9 a), so the change is the room's only row.
+ *   - Undo of this step puts the untouched v1 room back; redo the v2 one.
+ * Same homes as openAsV2 (the homeowner's own, not an example or an older draft waiting to be imported). Nothing is
+ * converted without a catalogue, or when the converter would drop something of this change (the room stays v1 and is
+ * converted with its v1 backup the next time the home is opened).
+ */
+function convertOnFirstEdit(space, before) {
+  const target = editsTarget(space), project = projects.get(projectId), catalog = placementCatalog();
+  if (!convertOnOpen() || !catalog || before.edits?.v === 2 || target.edits?.v === 2) return;
+  if (!project?.isNew || project.isExample || project.fromSource || project.draft !== draft) return;
+  const edits = roomEdits(space);
+  if (!(filledEdits(edits) || edits.locked?.length || edits.hidden?.length)) return;
+  const {edits:_, ...room} = space ? focusedRoomGeometry(space) : referenceRoom();
+  const living = room.space === '客廳';
+  const convert = (stateV1, colours) => {
+    const result = convertV1ToV2(room, stateV1, catalog);
+    return {...result, state:living ? foldColourways(result.state, colours, draft.style, catalog) : result.state};
+  };
+  let after, base;
+  const colours = colourways(space);
+  try {
+    after = convert(edits, colours);
+    base = convert(before.edits, {sofa:Boolean(before.sofa), chair:Boolean(before.chair)});
+  } catch (error) { console.warn('RoomState v2 conversion skipped', error); return; }
+  if (after.losses.length > base.losses.length) { console.warn('RoomState v2 conversion skipped', after.losses); return; }
+  // Both conversions number pieces in the layout's order; the baseline takes the edited room's ids by v1 key.
+  const ids = new Map(Object.entries(base.keyMap).map(([key, id]) => [id, after.keyMap[key]]));
+  if ([...ids.values()].some(id => !id) || new Set(ids.values()).size !== ids.size) { console.warn('RoomState v2 conversion skipped: pieces differ'); return; }
+  const rekey = row => ({...row, instanceId:ids.get(row.instanceId), ...(row.attachedTo && {attachedTo:ids.get(row.attachedTo)})});
+  const baseline = {...base.state, nextInstance:after.state.nextInstance,
+    placements:base.state.placements.map(rekey).sort(comparePlacementIds), removedDefaults:base.state.removedDefaults.map(rekey).sort(comparePlacementIds)};
+  target.edits = after.state;
+  if (living) keepProductColourways(target, colours);
+  target.editsBaseline = baseline;
+  delete target.editsCreated;
+  if (Object.keys(after.sketches).length) target.ownSketches = {...target.ownSketches, ...after.sketches};
+  if (space && !onDraft(space)) delete space.colourways;
+  draft.catalogRevisionCreated ??= catalog.revision;
+  noteCatalogRevision(draft, catalog, true);
 }
 /**
  * AD-089: a draft file may hold RoomState v2 rooms. Each gets the import check (B-061-6a): sizes back into the
@@ -3618,6 +3685,8 @@ function restoreSnapshot(space, snap) {
   if (snap.edits?.v === 2) {
     // Content goes back; the instance counter never does (ids of own sketches and receipts are not reused).
     target.edits = current?.v === 2 ? restorePlacementSnapshot(current, snap.edits) : cloneEdits(snap.edits);
+    // A step taken while a trial product stood in for the sofa or chair kept that piece's fabric (v2Colourways).
+    if (snap.sofa !== undefined && livingTarget(space)) target.productColourways = {sofa:Boolean(snap.sofa), chair:Boolean(snap.chair)};
     if (onDraft(space)) mirrorColourways();
     if (snap.tier !== undefined) draft.materialTier = snap.tier;
     return;
@@ -3637,6 +3706,7 @@ const ruleTitles = () => complianceFindings().map(finding => ({title:finding.nam
 function commit(space, label, source, change) {
   const before = snapshot(space), costBefore = sumCosts(currentCosts(space)), rulesBefore = ruleTitles();
   change();
+  convertOnFirstEdit(space, before);
   const target = editsTarget(space);
   if (target.edits?.v === 2) {
     if (onDraft(space)) mirrorColourways();
@@ -3653,8 +3723,21 @@ function commit(space, label, source, change) {
   return changeNote({before:costBefore, after:sumCosts(currentCosts(space)), rulesBefore, rulesAfter:ruleTitles()});
 }
 /** The single write path for the panel, the plan, the keyboard, the 3D view and the AI. */
-function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
+/**
+ * AD-102: in a v2 room a library piece is a catalogue item, added with the catalogue command (AD-084): the same piece,
+ * spot, turn and tint as v1's `add`. Other commands go as they are.
+ */
+function v2Command(space, cmd) {
+  const catalog = placementCatalog();
+  if (cmd.op !== 'add' || editsTarget(space).edits?.v !== 2 || !catalog) return cmd;
+  const found = catalog.item({itemId:cmd.item, variantIndex:0});
+  if (found?.kind !== 'furniture') return cmd;
+  return {op:'addCatalogFurniture', selection:{itemId:found.itemId, variantIndex:0, ...(cmd.tint && {finishOptionId:'color/' + cmd.tint.toLowerCase()})},
+    ...(Number.isFinite(cmd.x) && Number.isFinite(cmd.z) && {position:{x:cmd.x, z:cmd.z}}), rotationY:normAngle(cmd.ry ?? 0)};
+}
+function runCommand(asked, {source = 'user', space = activeSpace()} = {}) {
   const room = editRoom(space);
+  const cmd = v2Command(space, asked);
   const verdict = validateEdit(room, cmd);
   if (!verdict.ok) return {ok:false, message:verdict.reason};
   // AD-040: the living room's sofa and chair come in their own two fabrics; a library fabric would be dropped silently.
@@ -3663,7 +3746,7 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
     if (!fabrics.some(option => option.id === cmd.material)) return {ok:false, message:nameOf(cmd.target, room.space) + '可以換的布料只有' + fabrics.map(option => option.name).join('、') + '。'};
   }
   const final = cmd.op === 'move' && verdict.clamped ? {...cmd, ...verdict.clamped} : cmd;
-  const label = cmd.op === 'move' ? nameOf(cmd.target, room.space) + '已移動' : describeEdit(cmd, room);
+  const label = cmd.op === 'move' ? nameOf(cmd.target, room.space) + '已移動' : describeEdit(asked, room);
   const before = backendBefore(space);
   const note = commit(space, label, source, () => {
     const edits = roomEdits(space);
@@ -3682,6 +3765,8 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
         next = structuredClone(next);
         const row = next.placements.find(item => item.instanceId === now.instanceId);
         row.selection = {itemId:'piece:' + cmd.target, variantIndex:0};
+        // Facing the way the product did (AD-102): the inverse of the angle the product took over.
+        if (now.quote) row.rotationY = pieceRotation(cmd.target, row.rotationY);
         delete row.quote;
         if (was?.selection?.itemId === 'piece:' + cmd.target && was.sizeMm) row.sizeMm = {...was.sizeMm}; else delete row.sizeMm;
       }

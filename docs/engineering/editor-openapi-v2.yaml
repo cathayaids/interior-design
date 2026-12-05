@@ -1324,12 +1324,15 @@ components:
     ReplaceCatalogFurnitureCommand:
       type: object
       additionalProperties: false
-      description: Keep the instance ID and position and orientation. Check placement against the new dimensions.
+      description: Keep the instance ID and position, and the orientation unless rotationY is given. Check placement against the new dimensions.
       required: [op, target, selection]
       properties:
         op: { type: string, const: replaceCatalogFurniture }
         target: { $ref: '#/components/schemas/FurnitureInstanceId' }
         selection: { $ref: '#/components/schemas/FurnitureSelection' }
+        rotationY:
+          type: number
+          description: Optional turn in radians about +Y for the new item (a trial product faces as the drawing did). Omitted keeps the orientation.
     OtherEditCommand:
       type: object
       description: Non-move operations retain their draft shape pending per-operation definitions.
