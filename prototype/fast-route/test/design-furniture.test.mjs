@@ -156,18 +156,22 @@ test('moving or rotating a generated desk keeps its fitted size through save and
   }
 });
 
-test('a generated double bed shifts along its wall to clear a traced bedroom door', () => {
+function tracedBedroom(depth, doorFromLeft) {
   const id = 'main';
-  const polygon = [[4.6667,0.6667],[8.2667,0.6667],[8.2667,3.6667],[4.6667,3.6667]];
+  const floorFront = 0.6667 + depth;
+  const polygon = [[4.6667,0.6667],[8.2667,0.6667],[8.2667,floorFront],[4.6667,floorFront]];
   const walls = polygon.map((a, i) => ({id:'wall' + i, a, b:polygon[(i + 1) % polygon.length], height:2.8, thickness:0.12, left:null, right:id}));
   const openings = [
     {id:'window', wall:'wall0', kind:'window', offset:1.71, width:1.62, height:1.2, sill:0.9},
-    {id:'door', wall:'wall2', kind:'door', offset:2.825, width:0.85, height:2.1},
+    {id:'door', wall:'wall2', kind:'door', offset:3.6 - doorFromLeft, width:0.85, height:2.1},
   ];
   const home = {rooms:[{id, name:'主臥', type:'臥室', polygon}], walls, openings};
-  const traced = roomGeometry(home, id);
-  assert.deepEqual([traced.w, traced.d], [3.6, 3]);
-  const size = {...traced, designFurniture:{desk:'none'}};
+  return {home, id, size:{...roomGeometry(home, id), designFurniture:{desk:'none'}}};
+}
+
+test('a generated double bed shifts along its wall to clear a traced bedroom door', () => {
+  const {home, id, size} = tracedBedroom(3, 0.775);
+  assert.deepEqual([size.w, size.d], [3.6, 3]);
   const fitted = roomLayout(size);
   assert.equal(fitted.layout.bed.sz, 1.5);
   assert.equal(fitToShape(size, fitted).some(issue => issue.key === 'bed'), false);
@@ -182,6 +186,70 @@ test('a generated double bed shifts along its wall to clear a traced bedroom doo
   const edited = roomLayout({...size, edits:{positions:{bed:{x:-0.8,z:-0.25}}}});
   assert.equal(edited.layout.bed.z, -0.25);
   assert.equal(edited.layout.bed.sz, 1.5);
+
+  const lock = {op:'lock', target:'bed', locked:true};
+  assert.ok(validate(size, lock).ok);
+  const locked = {...size, edits:apply({}, lock, size)};
+  const saved = {...locked, edits:JSON.parse(JSON.stringify(locked.edits))};
+  const savedBed = roomLayout(saved).layout.bed;
+  assert.deepEqual(savedBed, {...fitted.layout.bed, locked:true});
+  assert.equal(fitToShape(saved, roomLayout(saved)).some(issue => issue.key === 'bed'), false);
+  assert.deepEqual(roomLayout({...saved, edits:apply(saved.edits, {...lock, locked:false}, saved)}).layout.bed, fitted.layout.bed);
+
+  const box = {op:'own', w:15, d:15, h:15, x:-1.2, z:-1, label:'測試箱'};
+  const obstructed = validate(saved, box);
+  assert.equal(obstructed.ok, false);
+  assert.match(obstructed.reason, /和床重疊/);
+  const free = {...box,x:1.3,z:0.9};
+  const freePlacement = validate(saved, free);
+  assert.ok(freePlacement.ok, freePlacement.reason);
+  const withBox = {...saved, edits:apply(saved.edits, free, saved)};
+  assert.deepEqual(roomLayout(withBox).layout.bed, savedBed);
+  const boxMove = validate(withBox, {op:'move', target:'own:1', x:box.x, z:box.z});
+  assert.equal(boxMove.ok, false);
+  assert.match(boxMove.reason, /和床重疊/);
+
+  const rotate = {op:'rotate', target:'bed', ry:Math.PI};
+  const turn = validate(size, rotate);
+  assert.ok(turn.ok, turn.reason);
+  const turned = roomLayout({...size, edits:apply({}, rotate, size)}).layout.bed;
+  assert.equal(turned.turn, Math.PI);
+  assert.equal(turned.z, fitted.layout.bed.z);
+  const move = {op:'move', target:'bed', x:fitted.layout.bed.x, z:-0.25};
+  const allowed = validate(size, move);
+  assert.ok(allowed.ok, allowed.reason);
+  const blocked = validate(size, {...move, z:0.18});
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason, /擋到門或通道/);
+});
+
+test('moving a bedside table does not undo the fitted position of a locked bed', () => {
+  const {size} = tracedBedroom(3.5, 0.6);
+  const before = roomLayout(size).layout;
+  assert.ok(before.nightA);
+  assert.notEqual(before.bed.z, roomLayout({...size, designFurniture:undefined}).layout.bed.z);
+  const locked = {...size, edits:apply({}, {op:'lock', target:'bed', locked:true}, size)};
+  const move = {op:'move', target:'nightA', x:before.nightA.x + 0.03, z:before.nightA.z};
+  const verdict = validate(locked, move);
+  assert.ok(verdict.ok, verdict.reason);
+  const saved = {...locked, edits:JSON.parse(JSON.stringify(apply(locked.edits, move, locked)))};
+  const fitted = roomLayout(saved);
+  assert.deepEqual(fitted.layout.bed, {...before.bed, locked:true});
+  assert.equal(fitted.layout.nightA.x, move.x);
+  assert.equal(fitted.layout.nightA.z, move.z);
+  assert.deepEqual(fitToShape(saved, fitted), []);
+
+  const shiftBed = {op:'move', target:'bed', x:before.bed.x + 0.25, z:before.bed.z};
+  assert.ok(validate(size, shiftBed).ok);
+  const shifted = {...size, edits:apply({}, shiftBed, size)};
+  const shiftedTable = roomLayout(shifted).layout.nightA;
+  const turnTable = {op:'rotate', target:'nightA', ry:Math.PI / 2};
+  const turn = validate(shifted, turnTable);
+  assert.ok(turn.ok, turn.reason);
+  const turned = roomLayout({...shifted, edits:apply(shifted.edits, turnTable, shifted)}).layout.nightA;
+  assert.equal(turned.x, shiftedTable.x);
+  assert.equal(turned.z, shiftedTable.z);
+  assert.equal(turned.turn, Math.PI / 2);
 });
 
 test('a generated study tries a compact desk and keeps its chair clear of a measured column', () => {

@@ -103,7 +103,8 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   const chairX = Math.min(L + 3.35, R - 0.75);
   const chair = w >= 3.6 && d >= 3 ? { x: chairX, z: Math.max(sofa.z - 0.8, B + 0.95), sx: 0.85, sz: 0.85 } : null;
   const plantAt = (chair) => (w >= 3.2 && (!chair || Math.hypot(R - 0.4 - chair.x, B + 0.55 - chair.z) >= 1.25) ? { x: R - 0.4, z: B + 0.55 } : null);
-  const sideboardAt = () => placed('sideboard', x1 - x0 >= 1.8 && (!windowType || windowType === '半窗') ? { x: (x0 + x1) / 2, z: B + 0.2, sx: 1.6, sz: 0.4 } : null);
+  const baseSideboard = x1 - x0 >= 1.8 && (!windowType || windowType === '半窗') ? { x: (x0 + x1) / 2, z: B + 0.2, sx: 1.6, sz: 0.4 } : null;
+  const sideboardAt = () => placed('sideboard', baseSideboard);
   const empty = { sofa: null, table: null, lamp: null, sidetable: null, bed: null, nightA: null, nightB: null, chair: null };
   const box = (t, x, z, sx, sz, o = {}) => ({ t, x, z, sx, sz, ...o });
   const follow = (item, from, to) => item && (from === to ? item : {...item, x:item.x + (to.x - from.x), z:item.z + (to.z - from.z)});
@@ -237,8 +238,9 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
     const baseBed = sized('bed', { x: L + bl / 2, z: bz, sx: bl, sz: bw });
     const night = (z) => (z - 0.21 >= B + cabinet.depth + 0.03 && z + 0.21 <= F - 0.02 && w >= 2.4 ? { x: L + 0.24, z, sx: 0.42, sz: 0.42 } : null);
     // A bedside table follows the bed until the homeowner moves or turns it on its own; then it keeps its own spot.
-    const bedside = (key, p) => {
+    const bedside = (key, p, ignorePose) => {
       if (!p || gone(key)) return null;
+      if (ignorePose) return p;
       const at = st.positions[key], a = st.rotations[key];
       if (!at && a == null) return p;
       const q = a != null ? turnBy(p, p, a - (p.turn ?? 0)) : p;
@@ -246,34 +248,47 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
       return { ...q, x: clamp(at?.x ?? q.x, L + hx, R - hx), z: clamp(at?.z ?? q.z, B + hz, F - hz), detached: true };
     };
     const seat = w >= 4 && d >= 3.4 ? { x: Math.min(L + 3.3, R - 0.75), z: B + 1.1, sx: 0.85, sz: 0.85 } : null;
-    const bedroom = (offset = 0) => {
+    const bedPlacement = (offset = 0) => {
       const bed = {...baseBed, z:baseBed.z + offset};
       const nightA = night(bed.z - bed.sz / 2 - 0.27), nightB = night(bed.z + bed.sz / 2 + 0.27);
       const rug = {x:L + 0.9 + Math.min(2.0, w - 0.95) / 2, z:Math.min(bz + offset, F - Math.min(bw + 0.9, d - 0.5) / 2 - 0.05), sx:Math.min(2.0, w - 0.95), sz:Math.min(bw + 0.9, d - 0.5)};
-      const g = place('bed', bed, [nightA, nightB], [{x:bed.x,z:bed.z}, rug]);
-      return done({
-        sofa: null, table: null, lamp: null, sidetable: null,
-        bed: g.item, nightA: bedside('nightA', g.companions[0]), nightB: bedside('nightB', g.companions[1]),
-        pendant: g.followers[0],
-        rug: keep('rug', g.followers[1]),
-        chair: placed('chair', seat), sideboard: sideboardAt(), plant: keep('plant', plantAt(seat)),
-      });
+      return [bed, [nightA, nightB], [{x:bed.x,z:bed.z}, rug]];
     };
-    const usual = bedroom();
-    const automatic = designFurniture && shape && !shape.legacy && usual.layout.bed && !hasPose('bed') &&
-      st.variants.bed == null && !st.locked.has('bed') && !hasPose('nightA') && !hasPose('nightB') &&
-      !st.locked.has('nightA') && !st.locked.has('nightB');
-    if (!automatic || !fitToShape(geometry, usual).some(issue => issue.key === 'bed')) return usual;
+    const bedroom = ({item, companions, followers}, ignoreBedsidePose = false) => done({
+      sofa:null, table:null, lamp:null, sidetable:null,
+      bed:item, nightA:bedside('nightA', companions[0], ignoreBedsidePose), nightB:bedside('nightB', companions[1], ignoreBedsidePose),
+      pendant:followers[0], rug:keep('rug', followers[1]),
+      chair:placed('chair', seat), sideboard:sideboardAt(), plant:keep('plant', plantAt(seat)),
+    });
+    const standard = bedPlacement();
+    const usual = bedroom(place('bed', ...standard));
+    const automatic = designFurniture && shape && !shape.legacy && usual.layout.bed;
+    if (!automatic) return usual;
 
-    // Try sliding the standard bed along its wall first. A bedside table is optional when it would still block the door.
+    // Fit the initial bed before replaying any move or rotation. Locking only changes a flag on the fitted piece.
+    const posed = hasPose('bed');
+    const bedsideKeys = ['nightA','nightB'];
+    const initial = posed || bedsideKeys.some(hasPose) ? bedroom(place('bed', ...standard, {ignorePose:true}), true) : usual;
+    if (!fitToShape(geometry, initial).some(issue => issue.key === 'bed')) return usual;
+    // Saved furniture edits must not change the bed's starting position. Validate edits against the fitted layout instead.
+    const background = {sideboard:baseSideboard, chair:seat, plant:plantAt(seat)};
+    const obstacles = occupiedRoomFurniture(background);
     for (const offset of [-0.15, 0.15, -0.30, 0.30, -0.45, 0.45, -0.60, 0.60]) {
-      const candidate = bedroom(offset);
+      const fitted = place('bed', ...bedPlacement(offset), {ignorePose:true});
+      const candidate = bedroom(fitted, true);
       const {layout} = candidate;
-      if (!optionFits(geometry, candidate, [layout.bed], [], 0, occupiedRoomFurniture({...layout, bed:null}))) continue;
-      for (const {key} of fitToShape(geometry, candidate)) {
-        if (key === 'nightA' || key === 'nightB') layout[key] = null;
+      const checking = {...candidate, layout:{...background, bed:layout.bed}};
+      if (!optionFits(geometry, checking, [layout.bed], [], 0, obstacles)) continue;
+      const misfit = new Set(fitToShape(geometry, candidate).map(issue => issue.key));
+      // A bedside table that still blocks an opening does not return when the bed is edited.
+      const companions = bedsideKeys.map((key, i) => misfit.has(key) ? null : fitted.companions[i]);
+      const attached = companions.map((piece, i) => st.positions[bedsideKeys[i]] ? null : piece);
+      const edited = posed ? place('bed', fitted.item, attached, fitted.followers, {prepared:true}) : {...fitted, companions:attached};
+      for (const [i, key] of bedsideKeys.entries()) {
+        const at = st.positions[key];
+        if (at) edited.companions[i] = companions[i] ?? {...at, sx:0.42, sz:0.42};
       }
-      return candidate;
+      return bedroom(edited);
     }
     return usual;
   }
