@@ -2,6 +2,8 @@
 export const TEAM_DEMO_ROUTES = ['team-connect', 'team-cases', 'team-join', 'team-room', 'team-decisions', 'team-members'];
 
 const KEY = 'interior-design.team-demo.v1';
+const INVITATION_KEY = 'interior-design.team-demo.invitation.v1';
+const CLOSED = {code:null, expires:0};
 const DAY = 24 * 60 * 60 * 1000;
 const DEMO_HOME = '橡木新家';
 const DEMO_TEAM = '示意團隊 A';
@@ -31,8 +33,25 @@ function newCode() {
   return [...crypto.getRandomValues(new Uint8Array(6))].map(value => alphabet[value % 32]).join('');
 }
 
+function readInvitation() {
+  try {
+    const raw = localStorage.getItem(INVITATION_KEY);
+    if (raw === null) return undefined;
+    const invitation = JSON.parse(raw);
+    return /^[A-Z2-9]{6}$/.test(invitation?.code) && Number.isFinite(invitation.expires) ? invitation : CLOSED;
+  } catch { return null; }
+}
+
+function publishInvitation(invitation) {
+  try {
+    const stored = JSON.stringify(invitation);
+    localStorage.setItem(INVITATION_KEY, stored);
+    return localStorage.getItem(INVITATION_KEY) === stored ? null : invitation;
+  } catch { return invitation; }
+}
+
 function restore() {
-  const fresh = {code:'7K2Q9M', expires:Date.now() + DAY, request:'idle', permission:'propose',
+  const fresh = {localInvitation:null, pendingInvitation:null, request:'idle', permission:'propose',
     role:'manager', proposal:'pending', decidedAt:null, notes:[], progress:''};
   try {
     const saved = JSON.parse(sessionStorage.getItem(KEY));
@@ -46,13 +65,24 @@ export function createTeamDemo({el, button, pill, mark, redraw, model, plan}) {
   let lastPage;
   let display = 'model';
   const setup = () => state ??= restore();
-  const save = (patch, message = '') => {
+  const store = patch => {
     Object.assign(state, patch);
     try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch { /* this visit still works */ }
+  };
+  const save = (patch, message = '') => {
+    store(patch);
     report = message;
     redraw();
   };
-  const timeLeft = () => Math.max(0, Math.ceil((state.expires - Date.now()) / 3600000));
+  const currentInvitation = () => state.localInvitation ?? readInvitation();
+  const timeLeft = invitation => Math.max(0, Math.ceil((invitation.expires - Date.now()) / 3600000));
+  const pending = () => {
+    const invite = currentInvitation();
+    return state.request === 'pending' && invite?.code && timeLeft(invite) &&
+      state.pendingInvitation?.code === invite.code && state.pendingInvitation.expires === invite.expires;
+  };
+  const issue = () => publishInvitation({code:newCode(),expires:Date.now() + DAY});
+  const close = () => state.localInvitation ? CLOSED : publishInvitation(CLOSED);
   const access = () => state.request === 'allowed';
   const version = () => state.proposal === 'accepted' ? 'v5' : 'v4';
   const bar = (label, ...children) => el('div', {class:'team-demo-actions', role:'group', 'aria-label':label}, ...children);
@@ -62,8 +92,13 @@ export function createTeamDemo({el, button, pill, mark, redraw, model, plan}) {
     el('span', {class:'team-demo-avatar', 'aria-hidden':'true'}, letter), el('div', {}, el('strong', {}, title), el('small', {}, description)));
   const action = (text, click, main = false) => button(text, click, null, 'button ' + (main ? 'primary' : 'secondary'));
 
+  window.addEventListener('storage', event => {
+    if ((event.key === INVITATION_KEY || event.key === null) && location.hash.split('?')[0] === '#team-connect') redraw();
+  });
+
   return (page, {projectId, from, side, code}) => {
     setup();
+    if (page === 'team-connect' && currentInvitation() === undefined) store({localInvitation:issue()});
     if (lastPage !== page) report = '';
     lastPage = page;
     const team = side === 'team' || ['team-cases','team-join','team-members'].includes(page);
@@ -97,56 +132,65 @@ export function createTeamDemo({el, button, pill, mark, redraw, model, plan}) {
       team ? nav('切回屋主角色','team-connect','owner') : nav('用團隊角色試看','team-cases','team'));
     const title = (heading, description, options) => el('div', {class:'team-demo-heading'},
       el('div', {}, el('h1', {}, heading), description && el('p', {}, description)), options);
-    const resetInvitation = () => save({code:newCode(),expires:Date.now() + DAY,request:access() ? 'allowed' : 'idle'}, '已換一組示意代碼。');
+    const resetInvitation = () => save({localInvitation:issue(),pendingInvitation:null,request:access() ? 'allowed' : 'idle'}, '已換一組示意代碼。');
+    const acceptPending = (request, permission = state.permission) => {
+      if (!pending()) {
+        save({request:'closed',pendingInvitation:null}, '這次示意請求的代碼已失效，請以有效代碼再試。');
+        return;
+      }
+      save({request,permission,pendingInvitation:null}, request === 'allowed' ? '已允許示意團隊。' : '已拒絕這次示意請求。');
+    };
 
     const connect = () => {
-      const pending = state.request === 'pending';
-      const codeOpen = Boolean(state.code && timeLeft());
+      const waiting = pending();
+      const invitation = currentInvitation();
+      const codeOpen = Boolean(invitation?.code && timeLeft(invitation));
       let permission = state.permission;
       const status = el('small', {class:'team-demo-status',role:'status'});
       const qr = el('div', {class:'team-demo-qr', hidden:''});
       const showQR = action('顯示試用 QR', async () => {
-        const current = state.code;
         const image = el('canvas', {'aria-label':'開啟團隊試用輸碼頁的 QR 碼'});
         try {
           const {default:api} = await import('../../capture-qr.js');
-          if (!qr.isConnected || current !== state.code) return;
+          const current = currentInvitation();
+          if (!qr.isConnected || current?.code !== invitation.code || current.expires !== invitation.expires || !timeLeft(current)) return;
           const url = new URL(location.pathname, location.origin);
-          url.hash = '#team-join?code=' + current;
+          url.hash = '#team-join?code=' + invitation.code;
           await api.toCanvas(image, url.href, {width:184, margin:2});
-          qr.replaceChildren(image, el('small', {}, '開啟試用輸碼頁。操作只留在各自的分頁。'));
+          qr.replaceChildren(image, el('small', {}, '用同一瀏覽器開啟試用輸碼頁。加入及確認在接收分頁完成。'));
         } catch { qr.replaceChildren(el('small', {}, 'QR 無法顯示，可以直接使用示意代碼。')); }
         qr.hidden = false;
       });
       return [
         title('連結你的設計團隊', '用合成案件試走代碼、加入請求與屋主確認。'),
         el('section', {class:'team-demo-card team-demo-invite'},
-          el('h2', {}, '「' + DEMO_HOME + '」的示意代碼'), codeOpen ? el('strong', {class:'team-demo-code'}, state.code) : el('p', {}, state.code ? '示意代碼已過期。' : '示意代碼已關閉。'),
-          codeOpen && el('small', {}, '約 ' + timeLeft() + ' 小時內有效'),
+          el('h2', {}, '「' + DEMO_HOME + '」的示意代碼'), codeOpen ? el('strong', {class:'team-demo-code'}, invitation.code) : el('p', {}, invitation?.code ? '示意代碼已過期。' : invitation ? '示意代碼已關閉。' : '目前沒有可用的示意代碼。'),
+          codeOpen && el('small', {}, '約 ' + timeLeft(invitation) + ' 小時內有效'),
+          codeOpen && state.localInvitation && el('small', {}, '這個瀏覽器無法在分頁間儲存代碼。請在同一分頁切換角色試用。'),
           codeOpen ? bar('代碼操作',
             action('複製代碼', async () => {
-              try { await navigator.clipboard.writeText(state.code); status.textContent = '已複製示意代碼。'; }
+              try { await navigator.clipboard.writeText(invitation.code); status.textContent = '已複製示意代碼。'; }
               catch { status.textContent = '可以直接選取上方六碼代碼。'; }
             }, true),
-            showQR,
-            action('關閉代碼', () => save({code:null,request:access() ? 'allowed' : 'closed'}, '示意代碼已關閉。'))) :
+            !state.localInvitation && showQR,
+            action('關閉代碼', () => save({localInvitation:close(),pendingInvitation:null,request:access() ? 'allowed' : 'closed'}, '示意代碼已關閉。'))) :
             action('建立示意代碼', resetInvitation, true),
           status, qr),
         el('section', {class:'team-demo-card'},
-          el('h2', {}, pending ? '有團隊想加入' : '團隊連結'),
-          pending ? [
+          el('h2', {}, waiting ? '有團隊想加入' : '團隊連結'),
+          waiting ? [
             item('A', DEMO_TEAM, '待你決定'),
             el('fieldset', {class:'team-demo-radios'}, el('legend', {}, '他們可以做什麼'),
               [['propose','送提案，我確認'],['discuss','只能看和留言']].map(([value,label]) =>
                 el('label', {}, el('input', {type:'radio',name:'team-demo-permission',value,
                   ...(state.permission === value ? {checked:''} : {}),onchange:() => { permission = value; }}), label))),
             bar('加入請求',
-              action('允許示意團隊', () => save({request:'allowed',permission}, '已允許示意團隊。'), true),
-              action('不要加入', () => save({request:'denied'}, '已拒絕這次示意請求。'))),
+              action('允許示意團隊', () => acceptPending('allowed',permission), true),
+              action('不要加入', () => acceptPending('denied'))),
           ] : access() ? [
             item('A', DEMO_TEAM, state.permission === 'propose' ? '可以留言與準備提案' : '可以查看與留言'),
             bar('團隊連結', nav('開啟共同空間','team-room','owner','button primary'),
-              action('移出示意團隊', () => save({request:'closed',code:null}, '示意團隊已移出，原有討論仍可查看。'))),
+              action('移出示意團隊', () => save({request:'closed',localInvitation:close(),pendingInvitation:null}, '示意團隊已移出，原有討論仍可查看。'))),
           ] : [el('p', {}, state.request === 'denied' ? '本次示意請求已拒絕。' : '目前沒有加入請求。'),
             nav('以團隊角色輸入代碼','team-join','team')],
         ),
@@ -155,7 +199,7 @@ export function createTeamDemo({el, button, pill, mark, redraw, model, plan}) {
     };
 
     const cases = () => {
-      const status = state.request === 'pending' ? '等屋主確認' : state.request === 'denied' ? '示意請求已拒絕' : '用代碼加入';
+      const status = pending() ? '等屋主確認' : state.request === 'denied' ? '示意請求已拒絕' : '用代碼加入';
       const activeColumn = state.proposal === 'accepted' ? 2 : 1;
       return [
         title('案件', '每張卡是團隊流程的試用案例。', nav('用屋主代碼加入','team-join','team','button primary')),
@@ -175,10 +219,12 @@ export function createTeamDemo({el, button, pill, mark, redraw, model, plan}) {
       const form = el('form', {class:'team-demo-card team-demo-join', onsubmit:event => {
         event.preventDefault();
         const value = event.currentTarget.elements.invite.value.trim().toUpperCase();
-        if (!state.code) { status.textContent = '這組示意代碼已關閉。'; return; }
-        if (!timeLeft()) { status.textContent = '這組示意代碼已過期。'; return; }
-        if (value !== state.code) { status.textContent = '找不到這組示意代碼，請再核對。'; return; }
-        save({request:'pending'}, '已在本分頁建立示意請求。');
+        const invitation = currentInvitation();
+        if (!invitation) { status.textContent = '這個分頁找不到可核對的示意代碼。請回到顯示代碼的瀏覽器。'; return; }
+        if (!invitation.code) { status.textContent = '這組示意代碼已關閉。'; return; }
+        if (!timeLeft(invitation)) { status.textContent = '這組示意代碼已過期。'; return; }
+        if (value !== invitation.code) { status.textContent = '找不到這組示意代碼，請再核對。'; return; }
+        save({request:'pending',pendingInvitation:{code:invitation.code,expires:invitation.expires}}, '已在本分頁建立示意請求。');
       }},
       el('label', {for:'team-demo-key'}, '六碼示意代碼'),
       el('input', {id:'team-demo-key',name:'invite',maxlength:6,autocapitalize:'characters',autocomplete:'off',spellcheck:'false',
@@ -187,7 +233,7 @@ export function createTeamDemo({el, button, pill, mark, redraw, model, plan}) {
       el('button', {type:'submit',class:'button primary'}, '建立示意加入請求'), status);
       return [
         title('輸入屋主給你的代碼', '代碼只用來試走加入。本案須由示意屋主允許，才能切到團隊共同空間。', nav('回案件','team-cases','team')),
-        state.request === 'pending' ? el('section', {class:'team-demo-card'}, el('h2', {}, '等屋主確認'),
+        pending() ? el('section', {class:'team-demo-card'}, el('h2', {}, '等屋主確認'),
           el('p', {}, '這份示意請求已在本分頁建立。'), nav('切回屋主確認','team-connect','owner','button primary')) :
         access() ? el('section', {class:'team-demo-card'}, el('h2', {}, '示意屋主已允許'),
           nav('回案件','team-cases','team','button primary')) : form,
