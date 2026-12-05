@@ -4335,3 +4335,7 @@ dialog.photo-render .button {width:100%}
   body[data-page="team"] .work-panel .panel-body>.segmented {order:3}
   body[data-page="team"] .work-panel .panel-body>.step-strip {order:4}
 }
+
+/* AD-110 AC7: why the library sofa styles are off in the living room, and the way to 換一件. */
+.library-note { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.library-note p { margin:0; }
