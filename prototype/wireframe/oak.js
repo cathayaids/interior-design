@@ -422,7 +422,7 @@ const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep
  */
 const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView',
   'libItem', 'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
-  'planReturn', 'hubView', 'resumeAt', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'ownStart', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre', 'gatherOther'];
+  'planReturn', 'hubView', 'resumeAt', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'ownStart', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre', 'gatherOther', 'gatherManual'];
 const VIEW_SESSION = 'interior-design.view.v3:';
 const VIEW_DEFAULT = 'interior-design.view.v2:';     // written by an earlier version: only a default for a first visit
 const CHANGED_KEY = 'interior-design.changed.v3';
@@ -7901,18 +7901,8 @@ function gatherPage() {
         state.spaces.push(namedSpace(addKind.value));
         state.activeSpace = state.spaces.length - 1;
       }), null, 'pill-btn')));
-  const sourceCard = (title, icon, description, badge, imagePath, detail) => [
-    el('span', {class:'flow-source-thumbnail', 'aria-hidden':'true'},
-      imagePath ? el('img', {src:'./imagery/' + imagePath, alt:'', decoding:'async'}) : icon()),
-    el('span', {class:'flow-source-copy'},
-      el('strong', {}, icon(), title), el('small', {}, description),
-      el('b', {}, badge), detail && el('small', {}, detail)),
-  ];
-  const emptySourceIcon = () => ic('<path d="M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3m0-14-3 3m-8 8-3 3"/>', 18);
-  // 精簡流程 (#112): one main action (the recommended sizes), one second (a plan); photos, the walk-through and typed
-  // sizes are under 其他方式. Rooms and sizes show once they come from somewhere (a plan, photos, typing, the fallback).
   const othersOpen = Boolean(state.gatherOther);
-  const showSizes = othersOpen || Boolean(choice) || Boolean(state.manualLayout) || capturedFrames > 0
+  const showSizes = state.gatherManual || Boolean(choice) || Boolean(state.manualLayout) || capturedFrames > 0
     || state.spaces.some(space => ['plan', 'photo'].includes(space.source) || space.w || space.d || space.photos?.length
       || Object.values(space.sizeText ?? {}).length > 0);
   // Open or closed is this tab's view (VIEW_FIELDS): it is not a design change and never part of a request.
@@ -7921,25 +7911,30 @@ function gatherPage() {
     render(false);
     screen.querySelector('.flow-other-toggle')?.focus({preventScroll:true});
   };
-  const typeSizes = () => screen.querySelector('.flow-sizes input')?.focus();
+  const typeSizes = () => {
+    if (!showSizes) {
+      state.gatherManual = true;
+      render(false);
+    }
+    screen.querySelector('.flow-sizes input')?.focus();
+  };
+  const captureLabel = handheld ? capturedFrames ? localCapture.phase === 'complete' ? '查看巡拍' : '繼續拍一圈' : '拍一圈' : '人在現場：拍一圈';
   return focusedFlow('flow-gather', 1, null,
     [
       el('h1', {tabindex:'-1'}, '用什麼尺寸畫？'),
-      el('p', {class:'space-hint flow-source-intro'}, '先用推薦的尺寸就能繼續，之後隨時換成你家的。有平面圖會更準。'),
+      el('p', {class:'space-hint flow-source-intro'}, '可以先用暫估尺寸，或上傳你家的平面圖。'),
       state.manualLayout && el('p', {class:'muted', role:'status'}, '先用手填或暫估的尺寸看示意配置，這一步不需要設計服務。'),
       choice && planScopeChoice(state, choice),
       !showSizes && el('p', {class:'flow-gather-summary'}, state.spaces.length + ' 個空間：' + state.spaces.map(space => space.name).join('、') + '。'),
       el('button', {type:'button', class:'text-link link-button flow-other-toggle', 'aria-expanded':String(othersOpen), onclick:toggleOthers,
         ...(othersOpen ? {'aria-controls':'flow-other-ways'} : {})}, othersOpen ? '收起其他方式' : '其他方式'),
       othersOpen && el('div', {id:'flow-other-ways', class:'flow-sources', role:'group', 'aria-label':'其他方式'},
-        el('button', {type:'button', class:'space-source flow-source-card', onclick:() => go('photo-album')},
-          sourceCard('照片', IC.camera, handheld ? '相簿裡的 3–6 張' : '相簿裡拍過的 3–6 張。我們估尺寸，你再確認。', '最方便', 'hq-living-bare.jpg')),
-        el('button', {type:'button', class:'space-source flow-source-card', 'data-pending':handheld ? null : 'walkthrough', onclick:openCapture},
-          sourceCard(handheld ? '拍一圈' : '人在現場：拍一圈', IC.resize,
-            handheld && capturedFrames ? (localCapture.phase === 'complete' ? '查看已保存的 ' + capturedFrames + ' 張照片' : '繼續拍攝') : handheld ? '人在現場轉一圈' : '手機瀏覽器直接開相機，站在中間轉一圈。',
-            handheld ? '最完整' : '最完整・約 1 分鐘', 'iso-living.jpg', handheld ? '不用裝 App' : '不用裝 App，有相機的手機都可以')),
-        el('button', {type:'button', class:'space-source flow-source-card', onclick:typeSizes},
-          sourceCard('手填尺寸', emptySourceIcon, handheld ? '知道長寬就填' : '知道長寬，直接填在下面。', '最直接'))),
+        el('button', {type:'button', class:'button secondary flow-source-card', onclick:() => go('photo-album')},
+          IC.camera(), '照片'),
+        el('button', {type:'button', class:'button secondary flow-source-card', 'data-pending':handheld ? null : 'walkthrough', onclick:openCapture},
+          IC.resize(), captureLabel),
+        el('button', {type:'button', class:'button secondary flow-source-card', 'aria-expanded':String(Boolean(showSizes)),
+          'aria-controls':showSizes ? 'flow-room-dimensions' : null, onclick:typeSizes}, IC.resize(), '手填尺寸')),
       el('small', {id:'space-image-privacy', class:'muted'}, '選擇平面圖後會送至 AI 讀圖服務。'),
       reader.feedback,
       note,
@@ -7960,7 +7955,7 @@ function gatherPage() {
       }}),
       ...(showSizes ? [
         el('h3', {class:'flow-q'}, '補尺寸（知道就填）'),
-        el('div', {class:'flow-sizes', role:'group', 'aria-label':selected.name + '的尺寸'}, sizeInput('w', '長'), sizeInput('d', '寬'), sizeInput('h', '天花板高度')),
+        el('div', {id:'flow-room-dimensions', class:'flow-sizes', role:'group', 'aria-label':selected.name + '的尺寸'}, sizeInput('w', '長'), sizeInput('d', '寬'), sizeInput('h', '天花板高度')),
         sizeReview,
         photoBasis && el('small', {class:'flow-photo-basis'}, '照片暫估依據：' + photoBasis.basis + '（照片 ' + photoBasis.sources.join('、') + '）；不是實際丈量，可以改。'),
         el('div', {class:'flow-size flow-window'}, roomWindowSelect('窗型', selected.window, value => {

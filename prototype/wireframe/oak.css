@@ -4105,12 +4105,6 @@ dialog.photo-render .button {width:100%}
 .flow-rooms li button[aria-pressed="true"] {border-color:var(--ink)}
 .flow-rooms li small {color:rgba(31,29,26,.62)}
 .flow-room-title {margin:0;font-size:18px;font-weight:600}
-.flow-sources {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.flow-source-thumbnail {display:none}
-.flow-source-copy {display:grid;align-content:start;justify-items:start;gap:4px;min-width:0}
-.flow-source-copy strong {display:flex;align-items:center;gap:6px;color:var(--ink)}
-.flow-source-copy strong svg {flex:none}
-.flow-source-copy b {font-size:12px;color:var(--ink)}
 @media (max-width:767px) {
   .flow-gather {background:var(--paper)}
   .flow-gather>.focus-flow-header {padding-inline:16px}
@@ -4119,17 +4113,6 @@ dialog.photo-render .button {width:100%}
   .flow-gather .focus-flow-content {gap:10px;padding:8px 16px 16px}
   .flow-gather .focus-flow-content h1 {font-size:clamp(22px,6vw,28px);margin-top:0}
   .flow-gather .flow-source-intro {display:block;margin:0 0 2px}
-  #screen .flow-gather .flow-source-card {min-width:0;min-height:clamp(228px,79vw,310px);display:grid;grid-template-columns:minmax(0,1fr);align-content:start;justify-items:stretch;gap:10px;
-    padding:10px;border:1px solid var(--line);border-radius:24px;background:#FFFFFF;color:var(--ink);text-align:left}
-  .flow-source-card:focus-within {outline:2px solid var(--ink);outline-offset:2px}
-  .flow-source-thumbnail {width:100%;aspect-ratio:1.4;display:grid;place-items:center;overflow:hidden;border-radius:16px;background:var(--paper)}
-  .flow-source-thumbnail img {width:100%;height:100%;object-fit:cover}
-  .flow-source-thumbnail svg {width:33px;height:33px;color:var(--muted)}
-  .flow-source-copy {width:100%;gap:6px;padding-inline:5px}
-  .flow-source-copy strong {font-size:16px;line-height:1.2}
-  .flow-source-copy small {font-size:12px;line-height:1.4}
-  .flow-source-copy b {margin-top:1px}
-  #screen .flow-source-own-size {align-self:center;margin-block:5px 4px;min-height:44px;color:var(--muted);text-align:center}
   .flow-source-rooms {padding:12px;border-radius:16px}
 }
 .flow-sizes {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -4144,17 +4127,14 @@ dialog.photo-render .button {width:100%}
 .flow-upload-plan input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .flow-upload-plan:has(input:focus-visible) {outline:2px solid var(--ink);outline-offset:2px}
 .flow-upload-plan:has(input:disabled) {opacity:.55;cursor:wait}
-.flow-gather .flow-sources#flow-other-ways {grid-template-columns:repeat(3,minmax(0,1fr))}
+.flow-gather #flow-other-ways {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:min(100%,720px)}
+#screen .flow-gather .flow-source-card {justify-content:flex-start;min-width:0;min-height:44px;padding:0 12px;gap:8px;text-align:left}
+.flow-gather .flow-source-card svg {flex:none}
 @media (max-width:767px) {
   /* Keep the two actions in reach when saved sizes expand the form. */
   .flow-gather>.focus-flow-panel {padding-bottom:calc(126px + env(safe-area-inset-bottom))}
   .flow-gather .focus-flow-footer {position:fixed;inset-inline:0;bottom:0;z-index:4;background:var(--card)}
-  .flow-gather .flow-sources#flow-other-ways {grid-template-columns:minmax(0,1fr)}
-  #screen .flow-gather #flow-other-ways .flow-source-card {min-height:0;grid-template-columns:96px minmax(0,1fr);align-items:center}
-  .flow-gather #flow-other-ways .flow-source-thumbnail {aspect-ratio:1}
-}
-@media (min-width:768px) {
-  .flow-gather #flow-other-ways .flow-source-thumbnail {height:clamp(140px,24svh,260px)}
+  .flow-gather #flow-other-ways {grid-template-columns:minmax(0,1fr)}
 }
 .flow-gather-note {color:var(--red)}
 .flow-notes {margin:0;padding-left:18px;line-height:1.6}
@@ -4250,16 +4230,6 @@ dialog.photo-render .button {width:100%}
   .flow-gather .focus-flow-content {gap:16px;padding:24px clamp(24px,3vw,44px);overflow:visible}
   .flow-gather .focus-flow-content h1 {font-size:clamp(26px,3vw,40px);margin:0}
   .flow-gather .flow-source-intro {margin:0}
-  .flow-gather .flow-sources {grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-  #screen .flow-gather .flow-source-card {display:grid;grid-template-columns:minmax(0,1fr);align-content:start;justify-items:stretch;gap:12px;min-width:0;
-    padding:12px;border:1px solid var(--line);border-radius:24px;background:#FFFFFF;color:var(--ink);text-align:left}
-  .flow-gather .flow-source-thumbnail {display:grid;place-items:center;width:100%;height:clamp(180px,46svh,480px);
-    overflow:hidden;border-radius:16px;background:var(--paper)}
-  .flow-gather .flow-source-thumbnail img {width:100%;height:100%;object-fit:cover}
-  .flow-gather .flow-source-thumbnail svg {width:32px;height:32px;color:var(--muted)}
-  .flow-gather .flow-source-copy {width:100%;gap:7px;padding-inline:5px;line-height:1.4}
-  .flow-gather .flow-source-copy strong {font-size:clamp(14px,1.4vw,18px)}
-  #screen .flow-source-own-size {align-self:center;min-height:44px;color:var(--muted);text-align:center}
   .flow-gather .flow-source-rooms {border-radius:16px}
 }
 /* #98 B5 on a phone: a taller stage, and the 3D fills it instead of overflowing it. */

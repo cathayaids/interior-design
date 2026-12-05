@@ -4690,11 +4690,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(await button('收起其他方式').evaluate(node => node === document.activeElement), '展開後焦點留在切換鈕');
     const walk = mobile ? '拍一圈' : '人在現場：拍一圈';
     const others = main.getByRole('group', {name:'其他方式'});
-    assert.deepEqual(await others.locator('strong').allTextContents(), ['照片', walk, '手填尺寸']);
+    assert.deepEqual(await others.getByRole('button').allTextContents(), ['照片', walk, '手填尺寸']);
+    assert.equal(await others.locator('img').count(), 0, '其他方式只有文字入口');
+    assert.equal(await main.locator('.flow-sizes').count(), 0, '只展開其他方式還不顯示尺寸表單');
     const cardBoxes = await others.locator('.flow-source-card').evaluateAll(nodes => nodes.map(node => {
-      const {top, left, width} = node.getBoundingClientRect();
-      return {top, left, width};
+      const {top, left, height} = node.getBoundingClientRect();
+      return {top, left, height};
     }));
+    assert.ok(cardBoxes.every(({height}) => height >= 44 && height <= 64), '其他方式是簡短可點的入口');
     if (mobile) assert.ok(cardBoxes.every(box => box.left === cardBoxes[0].left) && cardBoxes[0].top < cardBoxes[1].top, 'C1 手機其他方式一欄');
     else assert.equal(new Set(cardBoxes.map(box => box.top)).size, 1, 'C1 桌面其他方式同一列');
     await snap('C1-其他方式');
@@ -4898,6 +4901,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // Review 6241819 ①: the living room's width is typed, its length taken as an estimate; a plan with the same room
     // name then replaces the estimate (平面圖讀的, sent as the plan's value) and keeps the typed width.
     if (await main.locator('.flow-other-toggle').getAttribute('aria-expanded') === 'false') await main.locator('.flow-other-toggle').click();
+    await button('手填尺寸').click();
     await main.getByLabel('客廳寬（公尺）').fill('3.2');
     await main.getByLabel('客廳寬（公尺）').press('Tab');
     await page.goto(page.url().replace('#gather?', '#size-guess?'));
@@ -5229,6 +5233,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await gatherFromWords('想設計客廳');
       if (typedWidth) {
         await button('其他方式').click();
+        await button('手填尺寸').click();
         await sizeInput('客廳', '寬').fill(String(typedWidth));
         await sizeInput('客廳', '寬').press('Tab');
       }
@@ -5313,6 +5318,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('幫我設計成我的空間').click();
     await at('#gather?');
     await button('其他方式').click();
+    await button('手填尺寸').click();
     await main.getByLabel('窗型').selectOption('落地窗');
     const conceptId = projectOf(page);
     const livingId = (await stored(page, conceptId)).draft.spaces[0].id;
@@ -5358,6 +5364,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('用我家的尺寸畫').click();
     await at('#gather?');
     await button('其他方式').click();
+    await button('手填尺寸').click();
     await main.locator('.flow-rooms').getByRole('button', {name:/^客廳/}).click();
     await main.getByLabel('客廳長（公尺）').fill('3.2');
     await main.getByLabel('客廳長（公尺）').press('Tab');
