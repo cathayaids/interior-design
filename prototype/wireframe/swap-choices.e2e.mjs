@@ -56,7 +56,9 @@ try {
       assert.equal(await shapes.locator('.own-card').count(), 1, '放你自己的 stays');
       const section = main.locator('.edit-section[data-section="換一款"]');
       for (const fabric of [...FABRICS.沙發, ...FABRICS.單椅]) assert.doesNotMatch(await section.innerText(), new RegExp(fabric), name + ' 換一款 lists no fabric: ' + fabric);
-      await section.getByText(name + '目前沒有其他款式。布料和顏色在「換材質」，別的造型可以在「換一件」挑試用商品或到物件庫找。', {exact:true}).waitFor();
+      // AD-110 AC7: the living room sofa cannot take a library sofa, so it is sent to 換一件 only.
+      await section.getByText(name + '目前沒有其他款式。布料和顏色在「換材質」，別的造型可以在「換一件」挑試用商品' + (name === '沙發' ? '。' : '或到物件庫找。'), {exact:true}).waitFor();
+      assert.equal(await section.getByRole('button', {name:/^到物件庫看/}).count(), name === '沙發' ? 0 : 1);
       // 2. 換材質: the two fabrics, the price difference, and the quote moves by exactly that.
       const fabrics = main.getByRole('group', {name:name + '的材質'});
       assert.deepEqual(await fabrics.locator('.swatch-btn strong').allTextContents(), FABRICS[name]);
@@ -93,18 +95,32 @@ try {
     assert.equal(await plan.getAttribute('data-product'), '');
     assert.equal(await main.getByRole('group', {name:'沙發的材質'}).getByRole('button', {name:/^霧灰布/}).getAttribute('aria-pressed'), 'true', 'the fabric stays');
 
-    // 1. The library: opened at its sofas.
-    await main.getByRole('button', {name:'到物件庫看沙發', exact:true}).click();
+    // 1. Another sofa shape: the trial products (AD-110 AC7), not the library.
+    await main.getByRole('button', {name:'到「換一件」看試用商品', exact:true}).click();
+    if (width < 700) {
+      const sheet = main.getByRole('dialog', {name:'沙發換款'});
+      await sheet.waitFor();
+      assert.equal(await sheet.getByRole('button', {name:'整件商品'}).getAttribute('aria-pressed'), 'true');
+      await sheet.getByRole('group', {name:'試用商品'}).locator('.catalog-product').first().waitFor();
+      await sheet.getByRole('button', {name:'完成'}).click();
+    } else {
+      const trial = main.locator('.edit-section[data-section="換一件"]');
+      await page.waitForFunction(() => { const r = document.querySelector('.edit-section[data-section="換一件"]')?.getBoundingClientRect(); return r && r.top >= 0 && r.top < innerHeight; });
+      await trial.getByRole('group', {name:'試用商品'}).locator('.catalog-product').first().waitFor();
+    }
+    // The chair's other shapes are in the library: opened at its chairs.
+    await tab.pick('單椅');
+    await main.getByRole('button', {name:'到物件庫看椅子', exact:true}).click();
     if (width < 700) {
       const sheet = main.getByRole('dialog', {name:'加家具'});
       await sheet.waitFor();
-      assert.equal(await sheet.getByLabel('物件分類').inputValue(), 'sofa');
+      assert.equal(await sheet.getByLabel('物件分類').inputValue(), 'chair');
       if (shots) await page.screenshot({path:`${shots}/${width}-after-library.png`});
       await sheet.getByRole('button', {name:'完成'}).click();
     } else {
       const library = main.getByRole('region', {name:'物件庫'});
       await library.waitFor();
-      assert.equal(await library.getByRole('group', {name:'物件分類'}).getByRole('button', {name:'沙發', exact:true}).getAttribute('aria-pressed'), 'true');
+      assert.equal(await library.getByRole('group', {name:'物件分類'}).getByRole('button', {name:'椅子', exact:true}).getAttribute('aria-pressed'), 'true');
       if (shots) await page.screenshot({path:`${shots}/${width}-after-library.png`});
     }
 

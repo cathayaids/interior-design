@@ -40,7 +40,13 @@ test('the API catalogue preserves the current editor options, measurements and r
       assert.deepEqual(adapted.catalogue.lookX(current), plain(baseline.lookX(legacy)));
       assert.deepEqual(adapted.catalogue.axesOf(adapted.catalogue.lookItems(current)), plain(baseline.axesOf(baseline.lookItems(legacy))));
     }
-    assert.deepEqual(adapted.library, JSON.parse(readFileSync(join(BASELINE, 'library.json'), 'utf8')));
+    const baked = plain(adapted.library);
+    for (const item of document.items.filter(item => item.kind === 'part-model')) {
+      const model = item.id.slice('model:'.length);
+      assert.equal(baked.items[model].name, item.name);
+      delete baked.items[model].name;
+    }
+    assert.deepEqual(baked, JSON.parse(readFileSync(join(BASELINE, 'library.json'), 'utf8')));
     const legacyFurniture = { ADDABLE, FINISHES, RESIZE, pieces: inputs.map(({ space }) => piecesFor(space)) };
     const legacyLayouts = inputs.map(input => roomLayout(input).layout);
     const legacyScenes = inputs.map(input => sceneSpec(input, STYLES.muji));

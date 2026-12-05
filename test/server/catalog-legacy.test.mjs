@@ -114,8 +114,15 @@ describe('catalog.js generated from the test catalogue equals the file before th
 });
 
 describe('library.json', () => {
-  test('is the baked file byte for byte', () => {
-    assert.equal(generated.lib, BASELINE.lib);
+  test('keeps every baked value, adding only independent style names', () => {
+    const actual = JSON.parse(generated.lib);
+    const names = db.prepare("SELECT asset_id, name FROM item WHERE kind = 'part-model'").all();
+    for (const { asset_id, name } of names) {
+      const item = actual.items[asset_id.slice('asset:'.length)];
+      assert.equal(item.name, name);
+      delete item.name;
+    }
+    assert.deepEqual(actual, JSON.parse(BASELINE.lib));
   });
 
   test('is refused when library-thumbs.webp is not the atlas it was baked with', () => {

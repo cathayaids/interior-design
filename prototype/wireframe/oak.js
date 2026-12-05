@@ -3571,6 +3571,8 @@ const spaceAt = index => index == null ? null : draft.spaces?.[index] ?? null;
 const cloneEdits = edits => JSON.parse(JSON.stringify(edits));
 const currentCosts = (space = activeSpace()) => space ? quotedRoomCosts(space) : roomCostItems();
 const legacyPiece = (space, key) => livingTarget(space) && piecesFor('客廳')[key]?.legacy;
+/** AD-110 AC7: why a library sofa style is off in the living room, and where another sofa shape is. */
+const SOFA_BY_PRODUCT = '客廳的沙發請用「換一件」換造型。';
 function snapshot(space) {
   const {sofa, chair} = colourways(space);
   return {edits:cloneEdits(roomEdits(space)), sofa, chair, tier:draft.materialTier};
@@ -5277,6 +5279,8 @@ function editPage() {
     const libItems = lib() ? libraryItems(lib(), libraryData?.items ?? {}) : [];
     const filter = draft.libFilter ?? {category:'chair', text:'', style:null};
     const shown = searchLibrary(libItems, filter).slice(0, 24);
+    // AD-110 AC7: in the living room the sofa's look is its photo colourway; a library sofa style cannot be applied.
+    const livingSofa = Boolean(legacyPiece(space, 'sofa'));
     const thumb = it => cardThumb({model:it.model, color:it.color});
     const addFromLibrary = it => it.kind === 'furniture'
       ? run({op:'add', item:it.id}, '.library-grid button')
@@ -5310,13 +5314,22 @@ function editPage() {
           el('select', {'aria-label':'依風格篩選', onchange:event => { draft.libFilter = {...filter, style:event.target.value || null}; refresh('.lib-style select'); }},
             el('option', {value:''}, '全部'), styleNames(lib()).map(name => el('option', {value:name, selected:filter.style === name}, name)))),
         !refreshPicker && quickAdd(),
-        el('div', {class:'library-grid'}, shown.length ? shown.map(it => el('button', {type:'button', class:'lib-item', draggable:it.kind === 'furniture' ? 'true' : 'false',
-          'aria-label':(it.kind === 'furniture' ? '加入' : '套用') + it.name,
+        livingSofa && filter.category === 'sofa' && el('div', {class:'library-note'}, el('p', {class:'muted', role:'note'}, SOFA_BY_PRODUCT),
+          items.some(entry => entry.key === 'sofa' && entry.piece) && button('到「換一件」', () => {
+            draft.libFilter = {...filter};
+            if (refreshPicker) screen.querySelector('dialog.add-sheet')?.close();
+            pick('sofa'); draft.editTab = '換一件'; rerender('.edit-section[data-section="換一件"] button');
+          }, null, 'pill-btn')),
+        el('div', {class:'library-grid'}, shown.length ? shown.map(it => {
+          const off = livingSofa && it.target === 'sofa';
+          return el('button', {type:'button', class:'lib-item', draggable:it.kind === 'furniture' ? 'true' : 'false',
+          'aria-label':(it.kind === 'furniture' ? '加入' : '套用') + it.name, ...(off ? {disabled:'', title:SOFA_BY_PRODUCT} : {}),
           ondragstart:event => { event.dataTransfer.setData('text/x-library', it.id); draft.dragItem = it.id; },
-          onclick:() => addFromLibrary(it)},
+          onclick:() => { if (!off) addFromLibrary(it); }},
           thumb(it), el('strong', {}, it.name),
           el('small', {}, (it.kind === 'furniture' ? Math.round(it.sx * 100) + '×' + Math.round(it.sz * 100) + (it.sizeKnown ? '' : '（約）') + '・' : '') + '$'.repeat(it.tier) + '・示意'),
-          el('small', {class:'lib-styles'}, it.styles.slice(0, 3).join('、'))))
+          el('small', {class:'lib-styles'}, it.styles.slice(0, 3).join('、')));
+        })
           : el('small', {}, '沒有符合的物件。')));
     if (refreshPicker) return stack(quickAdd(), library);
     return stack(!lib() && quickAdd(), library,
@@ -5406,9 +5419,14 @@ function editPage() {
         el('strong', {}, '原本的' + item.label),
         el('small', {}, removed ? '放回來・示意' : productNow ? '換回這件・示意' : '目前的・示意')),
         ownCard());
+    // AD-110 AC7: the living room's sofa cannot take a library sofa (its look is the photo colourway), so its way to
+    // another shape is 換一件 (trial products), not the library.
+    const sofaByProduct = legacy && item.key === 'sofa';
     const noOtherShape = shapes.length <= 1 && stack(
-      el('p', {class:'muted no-other-shape'}, item.label + '目前沒有其他款式。布料和顏色在「換材質」' + (canSwapCatalog ? '，別的造型可以在「換一件」挑試用商品或到物件庫找。' : '，別的造型可以到物件庫找。')),
-      lib() && actions(button('到物件庫看' + (item.key === 'sofa' ? '沙發' : '椅子'), event => {
+      el('p', {class:'muted no-other-shape'}, item.label + '目前沒有其他款式。布料和顏色在「換材質」' + (sofaByProduct ? '，別的造型可以在「換一件」挑試用商品。'
+        : canSwapCatalog ? '，別的造型可以在「換一件」挑試用商品或到物件庫找。' : '，別的造型可以到物件庫找。')),
+      sofaByProduct ? canSwapCatalog && actions(button('到「換一件」看試用商品', () => jump('換一件'), null, 'secondary'))
+      : lib() && actions(button('到物件庫看' + (item.key === 'sofa' ? '沙發' : '椅子'), event => {
         draft.libFilter = {category:item.key === 'sofa' ? 'sofa' : 'chair', text:'', style:null};
         if (phone()) return openAddSheet(event.currentTarget);
         draft.panelTab = '物件';

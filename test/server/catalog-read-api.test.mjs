@@ -29,7 +29,7 @@ describe('the test catalogue (catalog/fixtures/catalog.sql)', () => {
     const header = fixtureHeader(readFileSync(FIXTURE, 'utf8'));
     const migrations = readdirSync(new URL('../../catalog/migrations/', import.meta.url)).filter((f) => /^\d{4}_.*\.sql$/.test(f)).length;
     assert.equal(header.schema, migrations);
-    assert.equal(header.revision, 4);   // r3: AD-078 filled four variant footprints; r4: AD-077 approved the 24 trial models
+    assert.equal(header.revision, 5);   // r5: AD-110 reviewed independent sofa and pendant names
   });
 
   test('seeding and exporting again gives the same text, so the file only changes when the catalogue does', () => {
