@@ -3432,6 +3432,11 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .home-filters{overflow-x:auto;flex-wrap:nowrap}
 .home-filters .seg-btn{white-space:nowrap}
 .home-project-tag{position:absolute;left:8px;bottom:8px;padding:2px 8px;border-radius:12px;background:var(--card);color:var(--ink);font-size:11px}
+/* #117: own-home covers. A style reference fills the 3:2 frame (cropped from the centre, never stretched); the home's own
+   3D picture stays whole. Favourite cards keep their own rules. */
+.home-project-visual[data-cover]{overflow:hidden}
+.home-project-visual[data-cover="reference"] img{object-fit:cover;object-position:center}
+.home-project-visual[data-cover="3d"] img{object-fit:contain;object-position:center}
 .home-project-time{color:var(--muted)}
 .home-empty{align-items:flex-start;padding:24px;gap:8px;max-width:640px}
 .home-empty h2,.new-space-panel h2,#dash-help h2{font-size:18px;font-weight:600;margin:0}

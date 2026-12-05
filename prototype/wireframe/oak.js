@@ -40,7 +40,7 @@ import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/library-thumbnails.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
 import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, remapMediaRefs, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX, MAX_DRAFT_BACKUP_BYTES,
-  CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS, canonical, textHash } from './fast-route/lib/draft-store.js';
+  CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS, LEGACY_COVER_PREFIXES, canonical, textHash } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
 const furnitureCatalogCache = new Map(), furnitureCatalogState = new Map(), furnitureCatalogPending = new Set();
@@ -1191,7 +1191,7 @@ function loadModel() {
   }
   return modelModule;
 }
-async function showModel(container, zoomOut, zoomIn, retry, notice, size, look) {
+async function showModel(container, zoomOut, zoomIn, retry, notice, size, look, onCover) {
   retry.hidden = zoomOut.hidden = zoomIn.hidden = true;
   notice.textContent = '載入 3D';
   delete container.dataset.ready;
@@ -1207,6 +1207,7 @@ async function showModel(container, zoomOut, zoomIn, retry, notice, size, look) 
     const { mountRoom3D } = await loadModel();
     if (!container.isConnected) return;
     scene = mountRoom3D(container, look, 'A', size, fail, draft.zoomIndex);
+    if (onCover) scene.requestCover?.(onCover);
     const zoom = delta => {
       const {index, atMin, atMax} = scene.zoomBy(delta);
       draft.zoomIndex = index;
@@ -1222,11 +1223,11 @@ async function showModel(container, zoomOut, zoomIn, retry, notice, size, look) 
     fail();
   }
 }
-function modelControls(container, size, look) {
+function modelControls(container, size, look, onCover) {
   const zoomOut = el('button', {type:'button','aria-label':'縮小 3D'}, '−');
   const zoomIn = el('button', {type:'button','aria-label':'放大 3D'}, '＋');
   const notice = el('small', {role:'status'});
-  const restart = () => showModel(container, zoomOut, zoomIn, retry, notice, size, look);
+  const restart = () => showModel(container, zoomOut, zoomIn, retry, notice, size, look, onCover);
   const retry = button('重試 3D', async () => { await restart(); });
   const controls = el('div', {class:'model-controls'}, notice, zoomOut, zoomIn, retry);
   return {controls, restart};
@@ -1709,7 +1710,7 @@ function preview({topPill = '', hotspots = false, onSpot = null, activeSpot = 'c
         el('small', {class:'reference-dimensions', 'aria-label':'配置尺寸（長、寬、高）'}, dims),
         el('small', {}, (size.windowType ?? '範例門窗') + '・待現場丈量')));
     if (isModel) {
-      const model = modelControls(content, size, look);
+      const model = modelControls(content, size, look, hubTitle ? saveHomeCover(projectId, content) : undefined);
       cameraControls = model.controls;
       model.restart();
     }
@@ -2287,34 +2288,19 @@ function favoriteButton(item) {
   return el('div', {class:'favorite-wrap'}, toggle, status);
 }
 
-/* A small picture of the home's own 3D, taken from the scene the user looked at last (result or this home's page).
- * It is a view of the design, not part of it: kept beside the drafts in localStorage. */
-const THUMB_PREFIX = 'interior-design.thumb.v1:';
-const homeThumb = id => { try { return localStorage.getItem(THUMB_PREFIX + id); } catch { return null; } };
-function keepHomeThumb(id, container, api) {
-  if (!projects.get(id)?.isNew || !api?.zoomBy) return;
-  const canvas = container.querySelector('canvas');
-  if (!canvas) return;
-  // The scene draws only when asked: ask for one frame (zoom out and back) and read the canvas right after it, in the same frame.
-  const {atMax} = api.zoomBy(0);
-  api.zoomBy(atMax ? -1 : 1);
-  api.zoomBy(atMax ? 1 : -1);
-  requestAnimationFrame(() => {
-    if (!canvas.isConnected || !canvas.width || !canvas.height) return;
-    // The card is 3:2: take the middle of the scene in that shape (a phone's tall scene would leave the room tiny).
-    const out = document.createElement('canvas');
-    out.width = 360;
-    out.height = 240;
-    const crop = canvas.width / canvas.height > 1.5
-      ? {w:canvas.height * 1.5, h:canvas.height} : {w:canvas.width, h:canvas.width / 1.5};
-    const paint = out.getContext('2d');
-    paint.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--stage').trim();
-    paint.fillRect(0, 0, out.width, out.height);
-    try {
-      paint.drawImage(canvas, (canvas.width - crop.w) / 2, (canvas.height - crop.h) / 2, crop.w, crop.h, 0, 0, out.width, out.height);
-      localStorage.setItem(THUMB_PREFIX + id, out.toDataURL('image/jpeg', 0.72));
-    } catch { /* a picture only: the card keeps its style photo */ }
-  });
+/* A small picture of the home's own 3D, kept beside the design in IndexedDB. */
+function saveHomeCover(id, container) {
+  const project = projects.get(id);
+  if (!project?.isNew) return undefined;
+  const openedAt = performance.timeOrigin + performance.now();
+  return async picture => {
+    if (!container.isConnected || projectId !== id) return;
+    // The first capture may arrive while the project is still being committed.
+    await draftStore.idle();
+    const gen = project.gen;
+    const isCurrent = () => container.isConnected && projectId === id && project.id === id && projects.get(id)?.gen === gen;
+    if (isCurrent()) await draftStore.saveHomeCover({projectId:id, gen, openedAt, picture}, isCurrent);
+  };
 }
 /** A picture whose home is gone (expired after seven days, removed, or never stored) goes too; every stored home,
  * conflict copies and waiting imports included, keeps its own. Runs after the store was read. */
@@ -2322,20 +2308,12 @@ function pruneHomeThumbs() {
   if (storeDown) return;
   try {
     const keys = Array.from({length:localStorage.length}, (_, index) => localStorage.key(index));
-    for (const key of keys) if (key?.startsWith(THUMB_PREFIX) && !projects.get(key.slice(THUMB_PREFIX.length))?.isNew) localStorage.removeItem(key);
+    for (const key of keys) {
+      const prefix = LEGACY_COVER_PREFIXES.find(prefix => key?.startsWith(prefix));
+      if (prefix && !projects.get(key.slice(prefix.length))?.isNew) localStorage.removeItem(key);
+    }
   } catch { /* nothing to clean when storage cannot be read */ }
 }
-/** Watch a 3D stage and keep its picture once it is drawn. */
-function thumbWhenReady(id, container, api = () => scene) {
-  const take = () => {
-    if (!container.dataset.ready || !container.isConnected) return false;
-    keepHomeThumb(id, container, api());
-    return true;
-  };
-  const watch = new MutationObserver(() => { if (take()) watch.disconnect(); });
-  watch.observe(container, {attributes:true, attributeFilter:['data-ready']});
-}
-
 /** One status per home, said in words. */
 /** The card's way back: a home that reached its 3D (or was unlocked) opens on the 3D or the editor, whichever was used last;
  * a home still in its first steps opens where it was being filled in. */
@@ -2476,12 +2454,28 @@ function homesPage() {
   const projectCard = ([id, project]) => {
     const state = project.draft;
     const status = homeStatus(state);
-    const thumb = homeThumb(id);
     const rooms = state.spaces?.filter(space => space?.name).length ?? 0;
+    const referencePhoto = projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
+    // #117: the cover says where it comes from. The home's own 3D picture is shown whole (contain); without one (or when
+    // it cannot be read), a style reference fills the same 3:2 frame, centred and never stretched, and is labelled so.
+    const tag = el('span', {class:'home-project-tag', 'aria-hidden':'true'});
+    const picture = el('img', {alt:'', decoding:'async', onerror:() => {
+      if (visual.dataset.cover === '3d') showCover(null);
+    }});
+    const visual = el('div', {class:'home-project-visual'}, picture);
+    function showCover(thumb) {
+      visual.dataset.cover = thumb ? '3d' : 'reference';
+      tag.textContent = thumb ? '你的 3D' : '風格參考圖';
+      picture.alt = project.name + (thumb ? '・3D 畫面' : '・風格參考圖');
+      picture.src = thumb || referencePhoto;
+      if (!tag.parentNode) visual.append(tag);
+    }
+    draftStore.readHomeCover(id, project.gen).then(thumb => {
+      if (!visual.isConnected || projects.get(id)?.gen !== project.gen) return;
+      showCover(thumb);
+    });
     return el('article', {class:'home-project', 'data-status':status},
-      el('div', {class:'home-project-visual'},
-        el('img', {src:thumb ?? projectPhoto(stages.length - 1, state), alt:project.name + (thumb ? '的 3D' : '的風格參考照'), ...(thumb ? {} : {'data-reference':''})}),
-        !thumb && el('span', {class:'home-project-tag'}, '還沒看過 3D')),
+      visual,
       el('div', {class:'home-project-info'},
         el('div', {class:'home-project-meta'},
           el('a', {href:resumeHref(id, project), class:'home-project-link'}, project.name),
@@ -3042,6 +3036,8 @@ function editModelStage(room, look) {
           render(false);
         },
       });
+      const onCover = saveHomeCover(projectId, container);
+      if (onCover) own.api.requestCover?.(onCover);
       const zoom = delta => {
         const {index, atMin, atMax} = own.api.zoomBy(delta);
         draft.zoomIndex = index;
@@ -4835,8 +4831,6 @@ function projectPage() {
   const status = homeStatus(draft);
   if (!previewViews.includes(draft.hubView)) draft.hubView = '等角';
   const stage = planOnly ? projectReviewPlan({}) : preview({hubTitle:true, viewKey:'hubView'});
-  const model = stage.querySelector?.('.reference-stage.model');
-  if (model && projects.get(projectId)?.isNew) thumbWhenReady(projectId, model);
   const primary = locked
     ? link('解鎖完整設計', 'unlock', 'button primary hub-primary')
     : link(draft.spaces || draft.room === 0 ? '繼續編輯' : '繼續編輯客廳', 'edit', 'button primary hub-primary');
@@ -7076,6 +7070,7 @@ function firstDraftPage() {
     holder.replaceChildren();
     const byId = new Map(draftDesign.rooms.map(room => [room.id, room]));
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:firstDraftRoom, selectableRoomIds:rooms.map(room => room.id),
+      onCover:!state.generated && state.manualLayout !== 'ready' ? saveHomeCover(projectId, holder) : undefined,
       onSelectRoom:id => { if (id && id !== firstDraftRooms.get(draftDesign)) pick(id); },
       lookForRoom:room => {
         const drawn = byId.get(room.id);
@@ -7853,6 +7848,7 @@ function homeOverview({onPick, className = ''}) {
     if (!holder.isConnected) return;
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:current?.id, selectableRoomIds:[...byId.keys()],
+      onCover:saveHomeCover(projectId, holder),
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
       // The library materials the room's edits chose, the map the single-room 3D gets (setMaterials).
@@ -7939,6 +7935,7 @@ function wholeLayoutPage(home) {
     if (!holder.isConnected || wholeView !== '3d') return;
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:selected?.id, selectableRoomIds:designRooms.map(room => room.id),
+      onCover:saveHomeCover(projectId, holder),
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
       // The same room layout the single-room views use, so each room shows the furniture that really fits.
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
@@ -9434,6 +9431,8 @@ function focusedResultPage() {
       sceneApi = mountRoom3D(stage, look, 'A', size, failure, draft.zoomIndex,
         {mode,time:draft.daylight,lightsOn:draft.lightsOn,onPose,fullViewport:true,quickStart:designSessions.has(space)});
       scene = sceneApi;
+      const onCover = mode === 'orbit' && saveHomeCover(projectId, stage);
+      if (onCover) sceneApi.requestCover?.(onCover);
       const showWhenReady = () => {
         if (!stage.dataset.ready) return;
         stage.dataset.sceneState = 'ready';
@@ -9447,7 +9446,6 @@ function focusedResultPage() {
           target?.focus({preventScroll:true});
         }
         status.hidden = true;
-        if (mode === 'orbit') keepHomeThumb(projectId, stage, sceneApi);
         syncProposal();
         focusBeforeLoss = undefined;
         observer.disconnect();
