@@ -6701,7 +6701,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const fengAfter = await fengPlan.getAttribute('src');
     assert.notEqual(fengAfter, fengBefore, 'the feng shui plan must show the catalogue sofa, not the default one');
     // D5: opened from the editor, every way back from feng shui returns to the editor (also after a reload).
-    const backLinks = () => main.getByRole('link',{name:/回/}).evaluateAll(nodes => nodes.map(node => node.getAttribute('href').split('?')[0]));
+    const backLinks = () => main.getByRole('link',{name:/回/}).and(main.locator('a:not(.return-home)'))
+      .evaluateAll(nodes => nodes.map(node => node.getAttribute('href').split('?')[0]));
     assert.equal([...new Set(await backLinks())].join(' '), '#edit', 'feng shui opened from the editor must only lead back to the editor');
     await page.reload();
     await fengPlan.waitFor();

@@ -2431,8 +2431,7 @@ function accountMenu() {
   const list = el('div', {class:'account-menu-list', id, role:'menu', 'aria-label':'我的帳號', hidden:''},
     el('div', {class:'account-menu-who'}, el('strong', {}, signed ? '已登入' : '訪客'),
       el('small', {}, signed ? '作品跟著你的帳號' : '作品先存在這台裝置')),
-    item(IC.home(), '回首頁', '#entry'),
-    item(IC.cube(), '我的空間', '#homes'),
+    item(IC.home(), '我的空間', '#homes'),
     item(IC.heart(), '收藏', '#homes?section=favorites'),
     el('hr', {'aria-hidden':'true'}),
     item(IC.cube(), '逛範例', '#browse'),
@@ -3023,6 +3022,7 @@ function editModelStage(room, look) {
     draft.editMessage = '這台裝置無法顯示 3D，改用平面編輯；修改一樣會同步到 3D、施工圖與報價。';
     if (location.hash.startsWith('#edit')) render(false);
   };
+  const onCover = saveHomeCover(projectId, container);
   queueMicrotask(async () => {
     try {
       const {mountRoom3D} = await loadModel();
@@ -3069,7 +3069,6 @@ function editModelStage(room, look) {
           render(false);
         },
       });
-      const onCover = saveHomeCover(projectId, container);
       if (onCover) own.api.requestCover?.(onCover);
       const zoom = delta => {
         const {index, atMin, atMax} = own.api.zoomBy(delta);
@@ -4796,7 +4795,7 @@ function ownPage() {
   const ownCommand = () => ({op:'own', w:piece.w, d:piece.d, h:piece.h, ...(piece.sketch ? {sketch:piece.sketch} : {})});
   const fit = () => {
     if (!(piece.w > 0 && piece.d > 0 && piece.h > 0)) return [false, '請填寬、深、高。', '請輸入有效尺寸'];
-    if (piece.w > 400 || piece.d > 400 || piece.h > 400) return [false, '超出單件家具輸入上限（400 公分）。', '超出輸入上限'];
+    if (piece.w > 400 || piece.d > 400 || piece.h > 400) return [false, '放不下：單件家具尺寸上限是 400 公分。', '超出輸入上限'];
     const gapW = availW - piece.w;
     const gapD = availD - piece.d;
     const gapH = availH - piece.h;
@@ -7729,8 +7728,10 @@ function firstDraftPage() {
   }}, svg(wholeHomePlan(home, firstDraftRoom))) : el('ul', {class:'flow-draft-rooms'}, draftDesign.rooms.map(room => el('li', {}, el('strong', {}, room.name),
     room.w && room.d ? el('small', {}, '約 ' + room.w + ' × ' + room.d + ' 公尺') : el('small', {}, '尺寸待補'))));
   const holder = home && draftView === '3d' && el('div', {class:'whole-home-3d', role:'group', 'aria-label':'初稿 3D'}, el('p', {role:'status', class:'muted'}, '正在打開初稿 3D…'));
+  const onCover = holder && !state.generated && state.manualLayout !== 'ready' ? saveHomeCover(projectId, holder) : undefined;
   // Back to the plan of the same draft with a short note; the keyboard returns to the room tab or view switch it was on.
   const back = message => {
+    if (!holder?.isConnected) return;
     const active = document.activeElement;
     const hadFocus = active && active !== document.body && screen.contains(active);
     const room = active?.dataset?.room;
@@ -7745,7 +7746,7 @@ function firstDraftPage() {
     holder.replaceChildren();
     const byId = new Map(draftDesign.rooms.map(room => [room.id, room]));
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:firstDraftRoom, selectableRoomIds:rooms.map(room => room.id),
-      onCover:!state.generated && state.manualLayout !== 'ready' ? saveHomeCover(projectId, holder) : undefined,
+      onCover,
       onSelectRoom:id => { if (id && id !== firstDraftRooms.get(draftDesign)) pick(id); },
       lookForRoom:room => {
         const drawn = byId.get(room.id);
@@ -8496,6 +8497,7 @@ function homeOverview({onPick, className = '', compact = false}) {
   const holder = el('div', {class:'whole-home-3d home-overview-3d', role:'group', 'aria-label':'整戶 3D：' + (current?.name ?? '') + ' 已標出'},
     compact && el('div', {class:'quick-overview-placeholder','aria-hidden':'true'}, svg(wholeHomePlan(home, null))),
     el('p', {role:'status', class:'muted'}, '正在打開整戶 3D…'));
+  const onCover = saveHomeCover(projectId, holder);
   const toPlan = message => {
     // A late answer for a page that is gone leaves the shared scene alone (it may be the new page's).
     if (!holder.isConnected) return;
@@ -8520,7 +8522,7 @@ function homeOverview({onPick, className = '', compact = false}) {
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:current?.id, selectableRoomIds:[...byId.keys()],
       framePadding:compact ? 1.09 : undefined,
-      onCover:saveHomeCover(projectId, holder),
+      onCover,
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
       // The library materials the room's edits chose, the map the single-room 3D gets (setMaterials).
@@ -8590,8 +8592,10 @@ function wholeLayoutPage(home) {
   const designArea = partial ? designRooms.reduce((sum, room) => sum + signedArea(room.polygon), 0) : area;
   const holder = wholeView === '3d' && el('div', {class:'whole-home-3d', role:'group', 'aria-label':'整戶 3D'},
     el('p', {role:'status', class:'muted'}, '正在打開整戶 3D…'));
+  const onCover = holder ? saveHomeCover(projectId, holder) : undefined;
   const focusView = () => screen.querySelector('.whole-view-toggle [aria-pressed="true"]')?.focus({preventScroll:true});
   const backToPlan = message => {
+    if (!holder?.isConnected) return;
     const hadFocus = screen.contains(document.activeElement);
     const roomId = document.activeElement?.dataset?.pickRoom;
     homeScene?.dispose?.();
@@ -8608,7 +8612,7 @@ function wholeLayoutPage(home) {
     if (!holder.isConnected || wholeView !== '3d') return;
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:selected?.id, selectableRoomIds:designRooms.map(room => room.id),
-      onCover:saveHomeCover(projectId, holder),
+      onCover,
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
       // The same room layout the single-room views use, so each room shows the furniture that really fits.
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
@@ -10111,6 +10115,7 @@ function focusedResultPage() {
   };
   let sceneApi;
   let generation = 0;
+  const onCover = mode === 'orbit' ? saveHomeCover(projectId, stage) : undefined;
   const mount = async (moveFocus = false) => {
     const current = ++generation;
     stage.dataset.sceneState = 'loading';
@@ -10141,7 +10146,6 @@ function focusedResultPage() {
       sceneApi = mountRoom3D(stage, look, 'A', size, failure, draft.zoomIndex,
         {mode,time:draft.daylight,lightsOn:draft.lightsOn,onPose,fullViewport:true,quickStart:designSessions.has(space)});
       scene = sceneApi;
-      const onCover = mode === 'orbit' && saveHomeCover(projectId, stage);
       if (onCover) sceneApi.requestCover?.(onCover);
       const showWhenReady = () => {
         if (!stage.dataset.ready) return;
