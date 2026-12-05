@@ -7,6 +7,7 @@ export const ROOM_KINDS = GENERATIVE_ROOM_KINDS;
 export const STYLE_LABELS = Object.freeze(['靜謐橡木', '霧灰極簡', '墨綠復古', '暖光木質', '日式無印', '書牆收納']);
 export const DESIGN_PRIORITIES = Object.freeze(['在家工作', '大餐桌', '很多收納', '養寵物', '開放式廚房']);
 const WINDOWS = ['', '落地窗', '半窗', '無窗', '開放通道'];
+const REQUESTED_ROOM_USES = ['小孩房', '書房', '客房'];
 const MATERIAL_SLOTS = ['floor', 'wall'];
 const PALETTES = ['style', 'warm', 'light', 'sage'];
 const FLOOR_CHOICES = ['style', 'oak', 'walnut', 'tile', 'carpet'];
@@ -59,6 +60,7 @@ function roomInfo(raw, {conditions = false} = {}) {
     room[field] = value;
   }
   if (!conditions) return room;
+  if (REQUESTED_ROOM_USES.includes(raw.use)) room.use = raw.use;
   if (WINDOWS.includes(raw.window) && raw.window) room.window = raw.window;
   if (raw.materials && typeof raw.materials === 'object') {
     room.materials = Object.fromEntries(MATERIAL_SLOTS.map(slot => [slot,clean(raw.materials[slot],48)]).filter(([,value]) => value));

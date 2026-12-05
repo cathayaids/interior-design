@@ -122,3 +122,23 @@ test('a generated workspace tries a narrower desk only when the standard one doe
   assert.equal(desk(2, 2), undefined);
   assert.equal(desk(2.5, 3, false), undefined);
 });
+
+test('a generated study tries a compact desk and keeps its chair clear of a measured column', () => {
+  const study = {space:'書房', w:4, d:4, h:2.8, windowType:'無窗', designFurniture:{desk:'side'}};
+  const polygon = [[-2,-2],[2,-2],[2,2],[-2,2]];
+  const walls = polygon.map((a, i) => ({id:'wall' + i, a, b:polygon[(i + 1) % polygon.length], thickness:0.12, left:null, right:'study'}));
+  const measured = (near, far) => ({...study, shape:{roomId:'study', legacy:false,
+    frame:{origin:[0,0], rotation:0, mirror:false}, polygon, walls, openings:[],
+    columns:[{polygon:[[-1.9,near],[-1.4,near],[-1.4,far],[-1.9,far]]}]}});
+  const compact = measured(0.9, 1.2);
+  const layout = roomLayout(compact);
+  assert.deepEqual(layout.layout.fixtures.map(piece => piece.t), ['desk', 'dchair']);
+  assert.equal(layout.layout.anchor.sz, 0.8);
+  assert.deepEqual(fitToShape(compact, layout), []);
+  assert.equal(roomLayout(study).layout.anchor.sz, 1.5);
+  assert.equal(roomLayout({...compact, designFurniture:undefined}).layout.anchor.sz, 1.5);
+  const moved = roomLayout({...compact, edits:{positions:{desk:{x:-1.66, z:0.1}}}}).layout.anchor;
+  assert.equal(moved.sz, 0.8);
+  assert.equal(moved.z, 0.1);
+  assert.deepEqual(roomLayout(measured(0.2, 1.2)).layout.fixtures, []);
+});

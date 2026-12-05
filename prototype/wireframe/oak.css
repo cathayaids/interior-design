@@ -4407,4 +4407,132 @@ dialog.photo-render .button {width:100%}
   .focused-result[data-quick-result] .quick-result-navigation {gap:4px}
   .focused-result[data-quick-result] .quick-result-navigation .focus-modes button {padding-inline:8px}
   .focused-result[data-quick-result] .quick-result-summary {align-items:start;gap:6px}
+/* ===== #119 free path (12/05 boards): B1 drop a plan, B2 read it while picking looks, B′ one sentence, B3 the white model ===== */
+.quick-entry .hero-copy {max-width:760px}
+.quick-entry h1 {font-size:clamp(44px,5.6vw,84px)}
+.quick-entry-start {display:grid;justify-items:stretch;width:min(100%,640px);max-width:640px;gap:10px}
+.quick-drop {position:relative;display:grid;justify-items:center;gap:8px;padding:28px 24px;border:1.5px dashed rgba(31,29,26,.4);border-radius:24px;
+  background:rgba(255,255,255,.88);color:var(--ink);text-align:center;cursor:pointer}
+.quick-drop:hover,.quick-drop[data-over="true"] {border-color:var(--ink);background:#FFFFFF}
+.quick-drop:focus-within {outline:var(--focus-ring);outline-offset:3px}
+.quick-drop input[type=file] {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.quick-drop-icon {display:grid;place-items:center;width:52px;height:52px;border-radius:24px;background:var(--ink);color:#FFFFFF}
+.quick-drop strong {font-size:20px;font-weight:600}
+.quick-drop small {font-size:13px;color:rgba(31,29,26,.62)}
+.quick-entry-privacy {font-size:12px;color:rgba(31,29,26,.62)}
+.quick-entry-note:empty {display:none}
+.quick-entry-note {font-size:13px;color:var(--red)}
+.quick-entry-links {display:flex;flex-wrap:wrap;gap:4px 20px}
+.quick-entry-links .text-link {display:inline-flex;align-items:center;min-height:44px;font-size:14px;color:rgba(31,29,26,.8)}
+.quick-entry-links .text-link[aria-pressed="true"] {color:var(--ink);font-weight:600}
+.quick-entry-say {width:100%}
+@media(max-width:720px) {
+  .quick-entry h1 {font-size:clamp(32px,9.6vw,40px)}
+  .quick-entry .hero-visual {aspect-ratio:auto;height:clamp(150px,26svh,220px);flex:none}
+  .quick-entry-start {width:100%;gap:6px;margin-top:calc(-1 * clamp(70px,12svh,110px));position:relative;z-index:1}
+  .quick-drop {padding:18px 16px;box-shadow:var(--shadow-card);background:#FFFFFF}
+  .quick-drop-icon {width:44px;height:44px}
+  .quick-drop strong {font-size:18px}
+  .quick-entry-links {flex-direction:column;gap:0}
+  .quick-entry-links .text-link {min-height:40px}
+}
+
+/* B2: the plan on the left (visual), the looks on the right, the mix and 變成 3D in the footer. */
+.flow-pick {grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+.quick-read-panel {display:flex;flex-direction:column;justify-content:center;gap:14px;padding:28px;background:#FFFFFF;overflow:auto}
+.quick-read-facts {display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;align-self:center;margin:0;padding:8px 16px;border-radius:24px;
+  background:var(--paper);font-size:14px;color:var(--ink)}
+.quick-read-facts>svg {color:var(--green)}
+.quick-read-facts small {color:rgba(31,29,26,.62)}
+.quick-plan-figure {display:grid;gap:10px;justify-items:center;margin:0}
+.quick-plan-figure>svg {display:block;width:100%;max-height:min(46svh,420px)}
+.quick-plan-figure figcaption {display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:24px;background:var(--paper);font-size:13px}
+.quick-plan-note {margin:0;font-size:14px;color:rgba(31,29,26,.62)}
+.quick-room-list {display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:0;padding:0;list-style:none}
+.quick-room-list button {display:grid;gap:0;min-height:44px;padding:4px 12px;border:1px solid var(--line);border-radius:12px;background:#FFFFFF;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.quick-room-list button[aria-pressed="true"] {border-color:var(--green);background:rgba(111,127,104,.18)}
+.quick-room-list span {font-size:14px;font-weight:600}
+.quick-room-list small {font-size:12px;color:rgba(31,29,26,.62)}
+.quick-read-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:4px 18px}
+.quick-read-actions .text-link {position:relative;display:inline-flex;align-items:center;min-height:44px;font-size:14px;cursor:pointer}
+.quick-read-actions input[type=file],.quick-read-failure label input[type=file],.quick-plan-empty label input[type=file] {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.quick-read-failure label,.quick-plan-empty label {position:relative;cursor:pointer}
+.quick-plan-reading,.quick-plan-empty {display:grid;justify-items:center;gap:10px;text-align:center}
+.quick-plan-reading img {max-width:100%;max-height:44svh;border-radius:16px;opacity:.55;object-fit:contain}
+.quick-plan-reading p {display:inline-flex;align-items:center;gap:10px;margin:0}
+.quick-plan-reading small,.quick-plan-empty p {color:rgba(31,29,26,.62)}
+.quick-spinner {flex:none;width:16px;height:16px;border:2px solid rgba(31,29,26,.14);border-top-color:var(--ink);border-radius:24px;animation:upload-spin .8s linear infinite}
+.quick-look-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.quick-look {gap:4px;padding:6px 6px 10px;border:1.5px solid var(--line);background:#FFFFFF}
+.quick-look[aria-pressed="true"] {border:2px solid var(--ink);padding:5.5px 5.5px 9.5px}
+.quick-look-picture {position:relative;display:block}
+.quick-look-picture img {display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
+.quick-look-rank {position:absolute;top:8px;right:8px;display:grid;place-items:center;width:28px;height:28px;border:2px solid #FFFFFF;border-radius:24px;background:var(--ink);color:#FFFFFF;font-size:14px;font-weight:600}
+.flow-look.quick-look span.quick-look-name {display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:4px 4px 0}
+.quick-look-name strong {font-size:15px;font-weight:600}
+.quick-look-name svg {margin-inline-start:auto}
+.quick-look-note {padding:0 4px;font-size:12px;color:rgba(31,29,26,.62)}
+.flow-pick .focus-flow-footer,.flow-quick-text .focus-flow-footer {padding-block:14px}
+.quick-go {display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,auto);align-items:center;gap:6px 16px}
+.quick-go>.button {grid-column:2;grid-row:1 / span 2;min-height:52px;padding-inline:40px}
+.quick-go>.button[aria-disabled="true"] {opacity:.4;cursor:not-allowed}
+.quick-mix {display:grid;gap:2px;margin:0}
+.quick-mix strong {font-size:14px;font-weight:600;color:var(--ink)}
+.quick-mix small {font-size:12px;color:rgba(31,29,26,.62)}
+.quick-go-note,.quick-over {grid-column:1;margin:0;font-size:12px;color:rgba(31,29,26,.62)}
+.quick-over {color:var(--red)}
+@media(max-width:720px) {
+  .flow-pick .quick-read-panel {height:auto;max-height:none;padding:16px;gap:10px}
+  .quick-plan-figure>svg {max-height:34svh}
+  .quick-look-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .quick-go {grid-template-columns:minmax(0,1fr)}
+  .quick-go>.button {grid-column:1;grid-row:auto;width:100%}
+  .quick-go-note,.quick-over {grid-column:1}
+}
+
+/* B′: the looks are the picture (left), what is picked and said is the panel. */
+.flow-quick-text {grid-template-columns:minmax(0,7fr) minmax(320px,4fr)}
+.quick-text-looks {display:flex;flex-direction:column;gap:16px;padding:24px 28px;background:#FFFFFF;overflow:auto}
+.quick-text-looks h1 {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:0;font-size:28px;font-weight:600}
+.quick-text-looks h1 small {font-size:13px;font-weight:400;color:rgba(31,29,26,.62)}
+.quick-text-mixed,.quick-text-taste {margin:0;font-size:16px;font-weight:600}
+.quick-text-picked {display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.quick-text-picked li {position:relative}
+.quick-text-picked img {display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
+.quick-text-picked span {position:absolute;left:6px;bottom:6px;padding:2px 8px;border-radius:12px;background:rgba(255,255,255,.92);font-size:12px;font-weight:600}
+.quick-mix-slider {display:grid;gap:6px;padding:12px 14px;border-radius:16px;background:var(--paper)}
+.quick-mix-slider p {display:flex;justify-content:space-between;margin:0;color:var(--ink);font-size:13px}
+.quick-mix-slider input {width:100%;accent-color:var(--oak)}
+.quick-mix-slider small {font-size:12px;color:rgba(31,29,26,.62)}
+.quick-text-said {display:grid;gap:4px;margin-top:auto;padding:12px 14px;border-radius:16px;background:var(--paper)}
+.quick-text-said p {margin:0;font-size:14px;color:var(--ink)}
+.quick-text-said small {font-size:12px;color:rgba(31,29,26,.62)}
+.flow-quick-text .quick-go {grid-template-columns:minmax(0,1fr)}
+.flow-quick-text .quick-go>.button {grid-column:1;grid-row:auto;width:100%}
+@media(max-width:720px) {
+  .flow-quick-text .quick-text-looks {height:auto;max-height:none;margin:0 12px 12px;padding:16px}
+  .quick-text-looks h1 {font-size:22px}
+}
+
+/* B3: the white model with a status pill, the rooms one by one and the materials. */
+.quick-build-visual {position:relative;display:grid;place-items:center;padding:24px;background:var(--linen);overflow:hidden}
+.quick-build-visual>svg {width:100%;height:100%;max-height:100%}
+.quick-build-pill {position:absolute;left:50%;bottom:24px;translate:-50% 0;display:inline-flex;align-items:center;gap:10px;margin:0;padding:12px 20px;
+  border-radius:24px;background:#FFFFFF;box-shadow:var(--shadow-float);white-space:nowrap;color:var(--ink)}
+.quick-build-title {margin:0;font-size:18px;font-weight:600}
+.quick-build-rooms {display:grid;gap:4px;margin:0;padding:0;list-style:none}
+.quick-build-rooms li {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;min-height:44px;color:var(--ink)}
+.quick-build-rooms strong {font-weight:600}
+.quick-build-rooms small {font-size:12px;color:rgba(31,29,26,.62)}
+.quick-build-materials {display:grid;gap:8px;margin-top:auto;padding:14px 16px;border-radius:16px;background:var(--paper)}
+.quick-build-materials strong {font-size:13px;font-weight:600}
+.quick-build-materials ul {display:flex;gap:14px;margin:0;padding:0;list-style:none}
+.quick-build-materials li {display:grid;justify-items:center;gap:2px}
+.quick-build-materials small {font-size:12px;color:rgba(31,29,26,.62)}
+@media(max-width:720px) {
+  .flow-quick-build .quick-build-visual {padding:12px}
+  .quick-build-pill {bottom:12px;padding:10px 16px;font-size:14px}
+}
+@media(prefers-reduced-motion:reduce) {
+  .quick-spinner {animation:none}
 }

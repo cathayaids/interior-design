@@ -51,6 +51,14 @@ const generatedLooks = [
   {...STYLES.nordic, cabinet:'#c5a77e', cabinetWood:true},
 ];
 
+/** The four finishes a look is made of, in the colours its rooms are drawn with (#119: the swatches on B2／B3). */
+export function styleSwatches(index) {
+  const look = generatedLooks[index];
+  if (!look) return [];
+  return [['地板', look.floor], ['牆面', look.wall], ['布料', look.sofa], ['木作', look.cabinetWood ? look.cabinet : look.woodAccent]]
+    .map(([label, color]) => ({label, color}));
+}
+
 /** Match the six available looks to the reviewed brief. All are still offered and can be combined. */
 export function recommendGenerativeStyles({idea = '', household = '', secondRoom = '', preferences = [], needs = []} = {}) {
   const text = [idea,household,secondRoom,...preferences,...needs].join(' ');

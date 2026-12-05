@@ -152,27 +152,41 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
       noCabinet: space === '自訂空間', noCurtain: true, pendant: { x: 0, z: 0 },
     });
   }
-  if (space === '書房' && deskByWindow && !window.none && !window.passage) {
-    const deskWidth = Math.min(2.2, w - 0.5);
-    const dx = clamp((x0 + x1) / 2, L + deskWidth / 2 + 0.15, R - deskWidth / 2 - 0.15);
-    const dz = B + 0.43;
-    const desk = box('desk', dx, dz, deskWidth, 0.64, {ry:-Math.PI / 2});
-    const seat = box('dchair', dx, dz + 0.68, 0.46, 0.44, {ry:Math.PI});
-    const g = place('desk', desk, [seat], [{x:dx,z:0}]);
-    return done({...empty, noCabinet:true, noCurtain:true,
-      pendant:g.followers[0],anchor:g.item,fixtures:[g.item, ...g.companions].filter(Boolean)});
-  }
   if (space === '書房') {
-    // 書桌靠左牆、人面向牆；後牆的高櫃是書櫃；房間夠大再放一張閱讀椅
-    const dl = Math.max(1.0, Math.min(1.5, d - 1.2)), dz = Math.min(Math.max(B + cabinet.depth + 0.4 + dl / 2, 0.08 * d), F - dl / 2 - 0.1);
-    const desk = box('desk', L + 0.34, dz, 0.64, dl);
-    const seat = box('dchair', L + 0.95, dz, 0.46, 0.44, { ry: Math.PI / 2 });
+    const byWindow = deskByWindow && !window.none && !window.passage;
+    const usualLength = byWindow ? Math.min(2.2, w - 0.5) : Math.max(1.0, Math.min(1.5, d - 1.2));
     const reading = w >= 3.8 && d >= 3.2 ? { x: Math.min(L + 3.2, R - 0.75), z: B + 1.15, sx: 0.85, sz: 0.85 } : null;
-    const rug = { x: L + 0.7 + Math.min(1.8, w - 0.9) / 2, z: dz, sx: Math.min(1.8, w - 0.9), sz: Math.min(dl + 0.6, d - 0.5) };
-    const g = place('desk', desk, [seat], [{x:Math.min(0,R - 0.6),z:dz}, rug]);
-    return done({ ...empty, chair: placed('chair', reading), sideboard: sideboardAt(), plant: keep('plant', plantAt(reading)),
-      pendant:g.followers[0], anchor:g.item, fixtures: [g.item, ...g.companions].filter(Boolean),
-      rug: keep('rug', g.followers[1]) });
+    const background = byWindow ? {...empty, noCabinet:true, noCurtain:true}
+      : {...empty, chair:placed('chair', reading), sideboard:sideboardAt(), plant:keep('plant', plantAt(reading))};
+    const drawStudy = (length, ignorePose = false) => {
+      const x = byWindow ? clamp((x0 + x1) / 2, L + length / 2 + 0.15, R - length / 2 - 0.15) : L + 0.34;
+      const z = byWindow ? B + 0.43 : Math.min(Math.max(B + cabinet.depth + 0.4 + length / 2, 0.08 * d), F - length / 2 - 0.1);
+      const desk = byWindow ? box('desk', x, z, length, 0.64, {ry:-Math.PI / 2}) : box('desk', x, z, 0.64, length);
+      const seat = byWindow ? box('dchair', x, z + 0.68, 0.46, 0.44, {ry:Math.PI})
+        : box('dchair', L + 0.95, z, 0.46, 0.44, {ry:Math.PI / 2});
+      const pendant = byWindow ? {x,z:0} : {x:Math.min(0, R - 0.6),z};
+      const rug = {x:L + 0.7 + Math.min(1.8, w - 0.9) / 2, z, sx:Math.min(1.8, w - 0.9), sz:Math.min(length + 0.6, d - 0.5)};
+      const group = place('desk', desk, [seat], [pendant, rug], {ignorePose});
+      return done({...background, pendant:group.followers[0], anchor:group.item,
+        fixtures:[group.item, ...group.companions].filter(Boolean), ...(!byWindow ? {rug:keep('rug', group.followers[1])} : {})});
+    };
+    // Size the generated desk at its initial position, then apply the owner's move or rotation to that same size.
+    const automatic = ['window', 'side'].includes(designFurniture?.desk) && st.variants.desk == null && !gone('desk');
+    if (!automatic) return drawStudy(usualLength);
+    const usual = drawStudy(usualLength, true);
+    for (const length of usualLength > 0.8 ? [usualLength, 0.8] : [usualLength]) {
+      const result = length === usualLength ? usual : drawStudy(length, true);
+      const {layout} = result;
+      const [, seat] = layout.fixtures;
+      const pullBack = byWindow ? {x:seat.x,z:seat.z + seat.sz / 2 + 0.15,sx:seat.sx,sz:0.3}
+        : {x:seat.x + seat.sx / 2 + 0.15,z:seat.z,sx:0.3,sz:seat.sz};
+      const existing = occupiedRoomFurniture({...layout, fixtures:[]});
+      if (optionFits(geometry, result, layout.fixtures, [pullBack], 0.018, existing)) {
+        return hasPose('desk') ? drawStudy(length) : result;
+      }
+    }
+    if (hasPose('desk')) return drawStudy(usualLength);
+    return {...usual, layout:{...usual.layout, anchor:null, fixtures:[]}};
   }
   if (space === '廚房') {
     // 一字型：流理台沿左牆，上面是吊櫃，前端放冰箱。不放地毯和窗簾

@@ -8360,6 +8360,152 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   // Check the errors collected by every shard, including the first journey.
+  await step('#119 免費入口：平面圖為主 → B2 讀圖時挑 1–3 個風格 → B3 白模與逐間 → 同案成果，不經初稿與 C1；B′ 一句話短路；舊入口照舊', async () => {
+    const {fakeUnderstand, fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    const {SAMPLE_PLAN_ANALYSIS} = await import('../fast-route/lib/quick-plan.js');
+    const planA = planResponseFromAnalysis(houseAAnalysis), planB = planResponseFromAnalysis(SAMPLE_PLAN_ANALYSIS);
+    assert.ok(planA.homeModel && planB.homeModel, 'synthetic plans have geometry');
+    const reads = [], generated = [];
+    let held = null, readBusy = 0, genFail = 0;
+    await page.route('**/api/read-plan', async route => {
+      const body = route.request().postDataJSON();
+      reads.push(body.media);
+      if (readBusy > 0) { readBusy--; return route.fulfill({json:{error:'busy'}}); }
+      // The first file's answer is held back until the test lets it go (it arrives after the second file's).
+      if (reads.length === 2) { await new Promise(resolve => { held = resolve; }); return route.fulfill({json:planA}).catch(() => {}); }
+      return route.fulfill({json:planB});
+    });
+    await page.route('**/api/generate-space', async route => {
+      const body = route.request().postDataJSON();
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+      if (body.step === 'understand') { await wait(500); return route.fulfill({json:fakeUnderstand(body.idea)}).catch(() => {}); }
+      generated.push(body);
+      await wait(1500);
+      if (genFail > 0) { genFail--; expectedServiceFailures++; return route.fulfill({status:503, json:{error:'unavailable'}}).catch(() => {}); }
+      return route.fulfill({json:fakeGenerate(body)}).catch(() => {});
+    });
+    const at = prefix => page.waitForFunction(p => location.hash.startsWith(p), prefix, {timeout:15000});
+    const track = () => page.evaluate(() => { window.seenPages = []; addEventListener('hashchange', () => window.seenPages.push(location.hash.split('?')[0])); });
+    // Any decodable picture: the reading service is answered by the routes above.
+    const picture = readFileSync(new URL('./imagery/hq-study.jpg', import.meta.url));
+    const plan = (name = 'plan-a.jpg') => ({name, mimeType:'image/jpeg', buffer:picture});
+    const go3d = () => button('變成 3D');
+    const look = index => main.locator('.quick-look[data-look="' + index + '"]');
+    try {
+      // B1: the plan is the main way in; one sentence, the walk-through and the sample are small links.
+      await page.goto(base + '?flow=quick#entry');
+      await title(/^丟一張平面圖，\s*馬上看到你的家。$/);
+      assert.equal(await main.locator('.quick-drop input[type=file]').getAttribute('aria-label'), mobile ? '上傳平面圖' : '把平面圖拖進來');
+      assert.equal(await main.getByRole('textbox', {name:'想設計什麼空間？'}).count(), 0, 'the sentence is not the main way in');
+      for (const name of ['沒有平面圖？說一句也行', mobile ? '人在現場？拍一圈' : '人在現場？用手機拍一圈', mobile ? '用範例試試' : '先用範例平面圖試試']) assert.equal(await button(name).count(), 1, name);
+      // B2: the plan is read right away; the looks can be picked meanwhile and 變成 3D waits for the reading.
+      readBusy = 1;
+      await main.locator('.quick-drop input[type=file]').setInputFiles(plan());
+      await at('#pick?');
+      const home = projectOf(page);
+      await main.getByText('讀圖沒有完成', {exact:true}).waitFor();
+      await button('重試').click();
+      await main.locator('.quick-plan-reading').waitFor();
+      await look(3).click();
+      assert.equal(await look(3).getAttribute('aria-pressed'), 'true');
+      assert.equal(await go3d().getAttribute('aria-disabled'), 'true', 'nothing to build before the plan is read');
+      // A second file replaces the first; the first one's late answer does not come back over it.
+      await main.locator('.quick-read-panel input[type=file]').setInputFiles(plan('plan-b.jpg'));
+      await main.locator('.quick-read-facts').waitFor();
+      assert.match(await main.locator('.quick-read-facts').innerText(), /讀到：2 房 1 廳・約 19 坪・6 扇窗・1 個大門/);
+      while (!held) await page.waitForTimeout(50);
+      held();
+      await page.waitForTimeout(600);
+      assert.deepEqual(await main.locator('.quick-room span').allTextContents(), ['客廳', '廚房', '衛浴', '主臥', '次臥'], 'the second file stays');
+      assert.equal(await look(3).getAttribute('aria-pressed'), 'true', 'the look picked while reading stays');
+      assert.match(await main.locator('.quick-room').nth(3).innerText(), /約 4\.5 坪/);
+      assert.equal(await main.locator('.quick-plan-svg').getAttribute('role'), 'img');
+      assert.equal(await main.locator('[role=progressbar], .flow-size, select').count(), 0, 'no size step and no progress bar on B2');
+      // Up to three looks, numbered in the order picked; a fourth replaces the third.
+      await look(1).click();
+      await look(5).click();
+      await look(0).click();
+      assert.deepEqual(await Promise.all([3, 1, 0, 5].map(index => look(index).locator('.quick-look-rank').textContent().catch(() => null))), ['1', '2', '3', null]);
+      assert.match(await main.locator('.quick-mix strong').innerText(), /^暖光木質 50%・霧灰極簡 30%・靜謐橡木 20%$/);
+      // 讀錯了 opens the room editor of the room chosen in the list; 取消 leaves the reading as it was.
+      await main.locator('.quick-room').nth(3).click();
+      await button('讀錯了？點這裡改').click();
+      await page.getByRole('dialog', {name:'修改空間'}).getByRole('button', {name:'取消', exact:true}).click();
+      const before = await stored(page, home);
+      assert.equal(before.draft.quickDesign, true, 'a home started on B1 is a quick design');
+      assert.deepEqual(before.draft.designStyles.map(item => item.index), [3, 1, 0]);
+      // B3: one confirmed job; the white model and the rooms one by one; then the same home's result, never C1.
+      await track();
+      await go3d().click();
+      await at('#composing?');
+      await main.locator('.quick-model-svg').waitFor();
+      assert.equal(await main.locator('.quick-build-rooms li').count(), 5);
+      assert.equal(await main.locator('[role=progressbar]').count(), 0);
+      await page.waitForFunction(() => !location.hash.startsWith('#composing'), null, {timeout:20000});
+      assert.equal(projectOf(page), home, 'the same home');
+      const seen = await page.evaluate(() => window.seenPages);
+      assert.ok(!seen.some(name => ['#gather', '#first-draft', '#size-guess'].includes(name)), 'not through C1 or the first draft: ' + seen.join(' '));
+      assert.equal(generated.length, 1);
+      assert.equal(generated[0].phase, 'confirmed');
+      assert.ok(generated[0].conditions.homeModel, 'the measured plan is sent');
+      assert.deepEqual(generated[0].conditions.rooms.map(room => room.name), ['客廳', '廚房', '衛浴', '主臥', '次臥']);
+      assert.deepEqual(generated[0].styles.map(item => item.index), [3, 1, 0]);
+      assert.equal(reads.length, 3, 'the busy answer, the held first file and the second file');
+      // The bundled sample is read without the reading service.
+      await page.goto(base + '?flow=quick#entry');
+      await button(mobile ? '用範例試試' : '先用範例平面圖試試').click();
+      await at('#pick?');
+      assert.match(await main.locator('.quick-read-facts').innerText(), /讀到：2 房 1 廳.*範例平面圖/s);
+      assert.equal(reads.length, 3);
+      // B′: one sentence; 變成 3D once it is read, straight to B3; a failed build can be retried.
+      await page.goto(base + '?flow=quick#entry');
+      await button('沒有平面圖？說一句也行').click();
+      await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('我想設計兩房一廳的房子');
+      await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).press('Enter');
+      await at('#heard?');
+      await title(/挑 1–3 個喜歡的風格/);
+      assert.equal(await go3d().getAttribute('aria-disabled'), 'true');
+      await main.locator('.quick-text-said').getByText('要設計：主臥、次臥、客廳、廚房、衛浴。').waitFor();
+      await look(0).click();
+      await look(1).click();
+      await main.locator('.quick-mix-slider input').evaluate(node => {
+        node.value = '60';
+        node.dispatchEvent(new Event('input', {bubbles:true}));
+        node.dispatchEvent(new Event('change', {bubbles:true}));
+      });
+      await main.locator('.quick-mix-slider').getByText('靜謐橡木 60%').waitFor();
+      genFail = 1;
+      await track();
+      await go3d().click();
+      await at('#composing?');
+      await button('重試').waitFor({timeout:10000});
+      assert.equal(await link('回去改風格').count(), 1);
+      await button('重試').click();
+      await page.waitForFunction(() => location.hash.startsWith('#result'), null, {timeout:20000});
+      assert.equal(generated.length, 3);
+      assert.ok(generated.slice(1).every(body => body.phase === 'confirmed' && body.idea === '我想設計兩房一廳的房子' && !body.conditions.homeModel));
+      assert.deepEqual(generated[2].styles, [{index:0, weight:60}, {index:1, weight:40}]);
+      assert.ok(!(await page.evaluate(() => window.seenPages)).includes('#first-draft'));
+      // Earlier addresses: ?flow=generative keeps the v120 sentence opening and its first draft.
+      await page.goto(base + '?flow=generative#entry');
+      await title(/^把家的想像，\s*變成真的。$/);
+      await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('我想設計一間書房');
+      await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).press('Enter');
+      await at('#heard?');
+      await button('先看初稿').waitFor();
+      assert.equal(await go3d().count(), 0);
+      assert.equal((await stored(page, projectOf(page))).draft.quickDesign, undefined);
+      // Leave once the sentence is read, so no request of this step outlives its routes.
+      await main.locator('.flow-understood').getByText('書房', {exact:true}).waitFor();
+      await page.goto(base + '?flow=classic#entry');
+    } finally {
+      held?.();
+      await page.unroute('**/api/read-plan');
+      await page.unroute('**/api/generate-space');
+      await page.evaluate(() => sessionStorage.removeItem('interior-design.flow')).catch(() => {});
+    }
+  });
+
   group = null;
   await step('沒有程式錯誤', async () => {
     if (teardown.length) console.log(width + ' px 離開中的頁面中止貼圖 ' + teardown.length + ' 筆（pagehide 之後，不算錯誤）');
