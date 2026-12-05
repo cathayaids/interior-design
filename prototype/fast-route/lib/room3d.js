@@ -12,6 +12,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createRenderScheduler } from './render-scheduler.js';
+import { COVER_ASPECT, fitHomeOverview, renderSceneCover, scheduleSceneCover } from './scene-cover.js';
 import { buildScene, loadAssets, loadCatalogModels, loadRoomShell, pieceItems } from './scene.js';
 import { pieceInfo, piecesFor, ADDABLE, RESIZE } from './edit-furniture-catalog.js';
 import { snapSize } from './edit-commands.js';
@@ -1469,6 +1470,28 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   };
   const minimapCamera = () => ({ x: camera.position.x, z: camera.position.z, tx: controls.target.x, tz: controls.target.z });
   const syncMinimap = () => minimap?.update({ geometry: geometryNow, shape: room?.shape ?? null, camera: minimapCamera(), selected: editor?.selected() ?? null });
+  let onCover, coverTimer;
+  let coverReady = false;
+  const queueCover = () => {
+    if (!onCover || !coverReady) return;
+    clearTimeout(coverTimer);
+    const write = onCover;
+    onCover = undefined;
+    coverTimer = scheduleSceneCover(container, () => {
+      if (disposed || gl.isContextLost()) return null;
+      const {w, d, cx, cz} = shapeExtent(size) ?? {...size, cx:0, cz:0};
+      const bounds = new T.Box3(new T.Vector3(cx-w/2, 0, cz-d/2), new T.Vector3(cx+w/2, size.h, cz+d/2));
+      const coverCamera = new T.OrthographicCamera();
+      const center = fitHomeOverview(coverCamera, bounds, COVER_ASPECT, new T.Vector3(1, 1, 1.25));
+      if (room.shell) cutAway(room.shell.walls, coverCamera, center);
+      room.cutaway?.(coverCamera.position);
+      try { return renderSceneCover(renderer, room.scene, coverCamera); }
+      finally {
+        if (room.shell) cutAway(room.shell.walls, camera, controls.target);
+        room.cutaway?.(camera.position);
+      }
+    }, image => { if (!disposed) write(image); });
+  };
   let shownAssets = null;
   const show = (assets, final = true, basic = false) => {
     if (disposed) return;
@@ -1492,6 +1515,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     renderer.shadowMap.needsUpdate = true;
     paintLight();
     if (final) { ready = true; container.dataset.ready = 'true'; }
+    if (final && !basic) { coverReady = true; queueCover(); }
     scheduler.request();
   };
   // Only pay for the stand-in when the real assets are not already cached.
@@ -1507,7 +1531,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       clearTimeout(standIn);
       if (disposed || mine !== gen) return;
       if (size.roomRef) { onContextLost?.(); return; }
-      show(null, false); ready = true; container.dataset.ready = 'true';
+      show(null);
     }); // offline or blocked: the hand-built room
   };
   const showBasicFirst = onFrame => {
@@ -1679,6 +1703,7 @@ function locateOnScreen(target) {
     fastDrag = null; controls.enabled = !walking; renderer.shadowMap.needsUpdate = true; scheduler.end(); scheduler.request();
   }
   const api = {
+    requestCover(save) { onCover = save; queueCover(); },
     walk,
     steer(side, front, distance) {
       if (!walking || Math.hypot(side, front) < 0.12 || distance <= 0) return;
@@ -1798,7 +1823,7 @@ function locateOnScreen(target) {
     dispose() {
       if (disposed) return;
       cancelFastDrag();
-      disposed = true; clearTimeout(standIn);
+      disposed = true; clearTimeout(standIn); clearTimeout(coverTimer);
       editor?.dispose(); painter.dispose(); library?.dispose(); minimap?.dispose();
       scheduler.cancel(); resize.disconnect(); controls.dispose(); room?.dispose();
       env?.dispose();

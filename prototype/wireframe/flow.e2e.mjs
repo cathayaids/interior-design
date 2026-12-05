@@ -4616,6 +4616,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('初稿・尺寸是暫估的').waitFor();
     // Counted from the draft's real geometry: the desk is placed; what does not fit yet is said under 需要調整.
     await main.getByText('整戶 3D（測試替身）').waitFor();
+    const coverProject = projectOf(page);
+    const testCover = 'data:image/jpeg;base64,dGVzdC1jb3Zlcg==';
+    await page.evaluate(image => window.home3dOptions.onCover(image), testCover);
+    assert.equal(await page.evaluate(id => localStorage.getItem('interior-design.thumb.v1:' + id), coverProject), testCover, '初稿 3D 封面存到目前的作品');
     const initialRoomLooks = await page.evaluate(() => window.home3dMount.roomLooks);
     assert.ok(initialRoomLooks.includes('靜謐橡木'), '初稿使用已送出的主風格');
     // The 3D stage stays inside its frame (390 px included).
