@@ -4492,7 +4492,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await page.locator('#entry-title').waitFor();
       await prompt().fill(idea);
       await send();
-      await at('#heard?');
+      try {
+        await at('#heard?');
+      } catch (error) {
+        const submit = await main.locator('.entry-form [role="status"]').textContent({timeout:500}).catch(() => '');
+        throw new Error(`首頁按下送出後未進入需求頁，已收到 ${sent.length} 筆設計請求。${error.message}${submit ? `輸入狀態：${submit}` : ''}`, {cause:error});
+      }
     };
     // A punctuation-only entry or a brief with no rooms has no valid generation request.
     await page.goto(flowBase + '#entry');
@@ -5564,6 +5569,52 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await page.unrouteAll({behavior:'ignoreErrors'});
       await page.goto(base + '?flow=classic#entry');
     }
+  });
+
+  await step('#98 首頁按住送出時，另一分頁存檔不吞掉放手這次送出', async () => {
+    const {fakeUnderstand} = await import('./fixtures/generate-fixture.mjs');
+    const visit = await browser.newContext({viewport, reducedMotion:'reduce'});
+    const originalIdea = '我想要自然一點';
+    const correctedIdea = '原案改成一間客廳';
+    const newIdea = '新案想設計一間書房';
+    const ideas = [];
+    try {
+      await visit.route('**/api/generate-space', route => {
+        const {idea} = route.request().postDataJSON();
+        ideas.push(idea);
+        return route.fulfill({json:fakeUnderstand(idea)});
+      });
+      const front = await visit.newPage(), other = await visit.newPage();
+      const ideaBox = tab => tab.getByRole('textbox', {name:'想設計什麼空間？', exact:true});
+      const submit = front.getByRole('button', {name:'送出', exact:true});
+      await front.goto(base + '?flow=generative#entry');
+      await ideaBox(front).fill(originalIdea);
+      await submit.click();
+      const noRoom = tab => tab.getByText('還不知道要設計哪個空間。', {exact:true}).waitFor();
+      await noRoom(front);
+      const id = projectOf(front);
+      await other.goto(front.url());
+      await noRoom(other);
+      await front.bringToFront();
+      await front.evaluate(() => { location.hash = '#entry'; });
+      await ideaBox(front).fill(newIdea);
+      await settled(front);
+      const rev = (await stored(front, id)).rev;
+      await submit.hover();
+      await front.mouse.down();
+      try {
+        // Let the second document save its edited draft while the front document still owns the real pointer press.
+        await ideaBox(other).fill(correctedIdea);
+        await other.getByRole('button', {name:'確認需求', exact:true}).evaluate(button => button.click());
+        await other.waitForFunction(({id,rev}) => window.draftStore.read(id).then(record => record?.rev > rev), {id,rev});
+        await settled(front);
+      } finally { await front.mouse.up(); }
+      await front.waitForURL(url => url.hash.startsWith('#heard?'), {waitUntil:'commit'});
+      await front.locator('[aria-label="要設計的空間"]').waitFor();
+      assert.notEqual(projectOf(front), id);
+      assert.equal((await stored(front, id)).draft.idea, correctedIdea);
+      assert.equal(ideas.filter(idea => idea === newIdea).length, 1);
+    } finally { await visit.close(); }
   });
 
   await step('前段少按鈕：一句話送出 → 概要與推薦風格只有「先看初稿」→ B4；慢速時先按會接著畫、失敗重試保留、連點只送一次、返回與重整保留、舊草稿回原步驟', async () => {

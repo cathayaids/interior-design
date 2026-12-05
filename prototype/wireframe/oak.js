@@ -5395,7 +5395,7 @@ function sayBox({label, placeholder, state, send, empty}) {
   return el('div', {class:'idea-input idea-composer say-box'},
     el('div', {class:'idea-input-box'}, field, el('div', {class:'idea-input-tools'},
       voiceButton(field, state, status),
-      el('button', {type:'button', class:'button primary say-send', 'aria-label':'送出', onclick:submit}, IC.arrow()))),
+      el('button', {type:'button', class:'button primary say-send', 'aria-label':'送出', 'data-focus-key':'entry-send', onclick:submit}, IC.arrow()))),
     status);
 }
 
@@ -13046,7 +13046,7 @@ function restorePlace(place) {
   if (place.caret && typeof target.setSelectionRange === 'function') try { target.setSelectionRange(...place.caret); } catch { /* not a text field */ }
 }
 
-/* A press (finger or mouse button down) on C1 holds redraws of that page until it ends (#113). Another tab's save
+/* A press (finger or mouse button down) on C1 or on the entry's 送出 holds redraws until it ends. Another tab's save
    arriving mid-press (its sizes open the size form above the main button) would otherwise move the button out from
    under the finger, and the release would land on the room list. The held redraw runs when the press ends; the click
    that ends it goes to the same control (data-focus-key) on the page drawn from the current draft. A press that turns
@@ -13069,7 +13069,8 @@ function endPress(event) {
 }
 document.addEventListener('pointerdown', event => {
   endPress();   // a press whose release never reached the page (let go outside the window) gives back its redraw first
-  if (event.isPrimary && PRESS_PAGES.includes(lastPage) && screen.contains(event.target)) pressHold = {held:false};
+  const entrySubmit = lastPage === 'entry' && event.target.closest('[data-focus-key="entry-send"]');
+  if (event.isPrimary && (entrySubmit || PRESS_PAGES.includes(lastPage)) && screen.contains(event.target)) pressHold = {held:false};
 }, true);
 window.addEventListener('blur', () => endPress());
 document.addEventListener('pointerup', event => {
@@ -13081,7 +13082,7 @@ document.addEventListener('pointercancel', () => endPress(), true);
 document.addEventListener('click', event => endPress(event), true);
 
 function render(focus = true) {
-  if (!focus && pressHold && lastHash === location.hash && PRESS_PAGES.includes(lastPage)) { pressHold.held = true; return; }
+  if (!focus && pressHold && lastHash === location.hash) { pressHold.held = true; return; }
   // Only B2／B3 keep their place: other pages redraw from the top as before.
   const place = !focus && lastHash === location.hash && ['heard', 'styles', 'pick'].includes(lastPage) ? redrawPlace() : null;
   refreshResultSaveControl = undefined;
