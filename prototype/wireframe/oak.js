@@ -2711,6 +2711,7 @@ function homesPage() {
     const roomNames = state.spaces?.filter(space => space?.name).map(space => space.name) ?? [];
     const when = editedTime(state);
     const originalStyle = state.quickDesign && styleCase(mainStyle(state));
+    const selectedStyle = state.designStyles?.length ? DESIGN_STYLES[mainStyle(state)]?.[0] : null;
     const referencePhoto = originalStyle ? casePicture(originalStyle) : projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
     // #117: the cover says where it comes from. The home's own 3D picture is shown whole (contain); without one (or when
     // it cannot be read), a style reference fills the same 3:2 frame, centred and never stretched, and is labelled so.
@@ -2736,7 +2737,7 @@ function homesPage() {
         el('div', {class:'home-project-title'},
           el('a', {href:href('home', id), class:'home-project-link'}, project.name),
           pill(status, state.unlocked && !state.sent ? 'green' : 'linen')),
-        originalStyle && el('small', {class:'home-project-style'}, originalStyle.name),
+        selectedStyle && el('small', {class:'home-project-style'}, selectedStyle),
         el('small', {class:'home-project-time'}, (roomNames.length ? roomNames.join('、') : rooms[state.room] ?? looks[state.style] ?? looks[0])
           + '・' + (when ? editedAgo(when) + '改過' : '剛建立')),
         el('div', {class:'home-project-foot'}, homePeople(), homeCardMenu(id, project))));
@@ -2809,12 +2810,13 @@ function homePage() {
   const spaces = (state.spaces ?? []).map((space, index) => [space, index]).filter(([space]) => space?.name);
   const space = activeSpace();
   const roomName = activeRoomName();
-  const stylePart = (state.quickDesign && styleCase(mainStyle(state))?.name) || looks[state.style] || looks[0];
+  const baseStyle = state.designStyles?.length ? DESIGN_STYLES[mainStyle(state)]?.[0] : null;
+  const styleOf = room => roomEdits(room, state).style?.name ?? baseStyle ?? looks[state.style] ?? looks[0];
   const roomCard = (name, cost, index, scene) => el('a', {href:resumeHref(id, project), class:'home-room-card',
     onclick:() => { if (index != null) state.activeSpace = index; }},
     el('span', {class:'home-room-thumb'}, el('img', {src:scene, alt:'', loading:'lazy'})),
     el('span', {class:'home-room-text'}, el('b', {}, name), el('small', {},
-      el('span', {class:'home-room-style'}, stylePart + '・'), cost)));
+      el('span', {class:'home-room-style'}, styleOf(state.spaces?.[index] ?? null) + '・'), cost)));
   const roomCards = spaces.length
     ? spaces.map(([item, index]) => roomCard(item.name, estimateRange(quotedRoomCosts(item)), index, roomScene(item.room ?? state.room ?? 0)))
     : [roomCard(roomName, estimate(), null, projectPhoto(stages.length - 1, state))];
@@ -2829,7 +2831,7 @@ function homePage() {
   const history = state.history ?? [];
   const inRoom = entry => !space || (entry.spaceId ? entry.spaceId === key : entry.space === state.activeSpace);
   const mine = history.map((entry, index) => ({...entry, step:index + 1})).filter(inRoom);
-  const versions = [{step:mine.length ? mine[0].step - 1 : history.length, label:'第一版（' + stylePart + '）', first:true}, ...mine];
+  const versions = [{step:mine.length ? mine[0].step - 1 : history.length, label:'第一版（' + (baseStyle ?? looks[state.style] ?? looks[0]) + '）', first:true}, ...mine];
   const backTo = version => {
     const others = history.slice(version.step).filter(entry => !inRoom(entry));
     if (others.length && !(homeVersionAsk?.id === id && homeVersionAsk.step === version.step)) {
@@ -10665,9 +10667,9 @@ function focusedResultPage() {
     quoteHost.replaceChildren(sheet);
     sheet.showModal();
   };
-  const reportButton = combinedReport && !walking && (!quickResult || draft.unlocked) && el('button', {
+  const reportButton = combinedReport && !walking && el('button', {
     type:'button', class:'button secondary focus-report-button', 'aria-haspopup':'dialog', onclick:openQuote,
-  }, '報價與重點', IC.arrow());
+  }, quickResult && !draft.unlocked ? '看報價明細' : '報價與重點', IC.arrow());
   // Kept until a drawn page really opens it (the result may be drawn twice on arrival).
   if (quoteOnArrival && !walking && (!quickResult || draft.unlocked && !wholeHome) && (canEstimate || combinedReport)) queueMicrotask(() => {
     if (!quoteOnArrival || !quoteHost.isConnected) return;
@@ -10974,7 +10976,7 @@ function focusedResultPage() {
       wholeHome && draft.manualLayout === 'ready' && el('small', {},
         detachedManualRooms() ? '依房間尺寸呈現基本配置' : '依平面圖呈現基本配置'),
       missingDesk && el('small', {}, '工作桌需要更多空間'),
-      wholeHome ? draft.unlocked && link('看整間報價明細', 'whole', 'button secondary') : reportButton));
+      wholeHome ? link('看整間報價明細', 'whole', 'button secondary') : reportButton));
   const quickHeader = quickResult && !walking && el('header', {class:'focus-scene-header quick-result-header'},
     el('div', {class:'quick-result-title'},
       backToHome(),
@@ -11047,8 +11049,9 @@ function focusedResultPage() {
         // #102: only for a room whose own photo is kept; the chosen look carries over.
         el('button', {type:'button', class:'button secondary photo-render-entry', 'aria-haspopup':'dialog', hidden:'',
           onclick:() => openPhotoRender(space)}, IC.camera(), el('span', {}, '看我的照片換成這個風格')),
+        quickResult && visibleChecks,
         quickResult ? compactActions : combinedReport ? [reportButton, action] : detail,
-        visibleChecks)));
+        !quickResult && visibleChecks)));
   const summary = !walking && photoSummary(space, updateWindow);
   // #102: redrawn while its photo-render dialog was open (a sync from another tab): the same room's dialog comes back.
   if (photoRenderOpen?.projectId === projectId) {
@@ -12224,7 +12227,8 @@ const pages = {
         el('div', {class:'segmented whole-quote-views', role:'group', 'aria-label':'整戶報價檢視'},
           previewViews.map(view => button(view, refresh(() => { draft[viewKey] = view; }), quoteView === view, 'seg-btn'))),
         previewStage),
-        workPanel({page:'whole', addon:true, extraClass:'whole-quote-panel', titleText:draft.quickDesign ? '整戶報價' : '本案空間清單',
+        workPanel({page:'whole', addon:true, back:draft.quickDesign ? 'result' : 'project',
+          extraClass:'whole-quote-panel', titleText:draft.quickDesign ? '整戶報價' : '本案空間清單',
           body:[
             el('div', {class:'whole-total-box'},
               el('small', {}, '本案已估價空間・示意總額'), el('strong', {}, estimateRange(costs))),

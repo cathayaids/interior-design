@@ -4738,6 +4738,10 @@ dialog.photo-render .button {width:100%}
   .focused-result[data-view="plan"][data-home] {grid-template-rows:auto minmax(356px,1fr) auto}
   .focused-result[data-home] .whole-home-3d {min-height:0}
 }
+@media(max-width:360px) {
+  .focused-result[data-view="plan"][data-home] {grid-template-rows:auto minmax(252px,1fr) auto}
+}
+
 
 .flow-capture-start .focus-flow-content {align-items:start}
 .flow-capture-start canvas {max-width:100%;height:auto;border-radius:var(--radius-md)}
@@ -4921,7 +4925,7 @@ dialog.photo-render .button {width:100%}
   .home-top .home-invite,.home-top .home-team{display:none}
   .home-room-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .home-room-card{background:var(--card)}
-  .home-room-thumb,.home-room-style{display:none}
+  .home-room-thumb{display:none}
   .home-versions{background:var(--card);border-radius:24px;padding:16px}
   .home-versions-head small{display:none}
   .home-version{grid-template-columns:36px 36px minmax(0,1fr) auto}
