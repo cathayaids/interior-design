@@ -1684,7 +1684,7 @@ function planStage({topPill, pins = [], legend = false, scanLine = false, editab
 }
 
 const previewViews = ['實景', '等角', '平面'];
-function preview({topPill = '', hotspots = false, onSpot = null, activeSpot = 'chair', showQuote = false, viewKey = 'view', hubTitle = false, extraOverlay = null, resultViews = false} = {}) {
+function preview({topPill = '', hotspots = false, onSpot = null, activeSpot = 'chair', showQuote = false, viewKey = 'view', hubTitle = false, cover = hubTitle, extraOverlay = null, resultViews = false} = {}) {
   const currentView = draft[viewKey];
   const scenePhoto = projectPhoto();
   let content;
@@ -1721,7 +1721,7 @@ function preview({topPill = '', hotspots = false, onSpot = null, activeSpot = 'c
         el('small', {class:'reference-dimensions', 'aria-label':'配置尺寸（長、寬、高）'}, dims),
         el('small', {}, (size.windowType ?? '範例門窗') + '・待現場丈量')));
     if (isModel) {
-      const model = modelControls(content, size, look, hubTitle ? saveHomeCover(projectId, content) : undefined);
+      const model = modelControls(content, size, look, cover ? saveHomeCover(projectId, content) : undefined);
       cameraControls = model.controls;
       model.restart();
     }
@@ -1997,6 +1997,26 @@ function assessmentSummary(idPrefix = 'assess', groups = assessmentGroups()) {
         onclick:() => { if (draft.unlocked && group.finding) findingTarget = draft.reviewFollow = group.prefix + group.finding.id; }},
         draft.unlocked ? '看' + group.detail : group.detail + '（進階）', el('span', {'aria-hidden':'true'}, ' ›'))))));
 }
+function visibleAssessment() {
+  const groups = assessmentGroups();
+  return el('section', {class:'result-assessment-preview', 'aria-labelledby':'visible-assessment-title'},
+    el('header', {},
+      el('div', {}, el('h2', {id:'visible-assessment-title'}, '設計檢查'),
+        el('small', {}, activeRoomName() + '・初步提醒')),
+      !draft.unlocked && el('a', {href:href('pricing') + '&feature=checks', class:'button primary'}, '解鎖完整檢查')),
+    el('ul', {}, groups.map(group => {
+      const flagged = group.state in ASSESS_RANK;
+      const title = group.key === 'fire' ? '消防法規' : group.name;
+      const item = [el('strong', {}, group.icon(), title),
+        el('small', {}, group.finding?.name ?? group.state),
+        flagged && el('span', {class:'result-assessment-state'}, group.state)];
+      return el('li', {}, draft.unlocked
+        ? el('a', {href:href(group.page), 'aria-label':'看' + group.detail,
+          onclick:() => { if (group.finding) findingTarget = draft.reviewFollow = group.prefix + group.finding.id; }}, item)
+        : el('div', {}, item));
+    })));
+}
+
 // Until the person opens or closes it, the 3D page's 空間評估 follows the width: open beside the scene, a closed chip
 // on a phone. Crossing 720 px updates it in place.
 matchMedia('(max-width: 720px)').addEventListener?.('change', event => {
@@ -2410,7 +2430,8 @@ function accountMenu() {
   const list = el('div', {class:'account-menu-list', id, role:'menu', 'aria-label':'我的帳號', hidden:''},
     el('div', {class:'account-menu-who'}, el('strong', {}, signed ? '已登入' : '訪客'),
       el('small', {}, signed ? '作品跟著你的帳號' : '作品先存在這台裝置')),
-    item(IC.home(), '我的空間', '#homes'),
+    item(IC.home(), '回首頁', '#entry'),
+    item(IC.cube(), '我的空間', '#homes'),
     item(IC.heart(), '收藏', '#homes?section=favorites'),
     el('hr', {'aria-hidden':'true'}),
     item(IC.cube(), '逛範例', '#browse'),
@@ -4869,7 +4890,7 @@ function projectPage() {
   const area = (space ? floorAreaPing(spaceSize(space)) : roomArea()) + ' 坪';
   return el('div', {class:'hub hub-home'},
     el('header', {class:'hub-head'},
-      el('a', {href:'#entry', class:'brand hub-brand', 'aria-label':'首頁', title:'回首頁'}, brandMark(30)),
+      backToHome('brand hub-brand'),
       el('a', {href:'#homes', class:'hub-back', 'aria-label':'回我的空間'}, '‹', el('span', {}, '我的空間')),
       el('div', {class:'hub-head-title'},
         el('h1', {}, '你家・' + activeRoomName()),
@@ -5138,7 +5159,7 @@ function quickEntryPage() {
     button(phone ? '用範例試試' : '先用範例平面圖試試', beginQuickSample, null, 'text-link link-button'));
   return el('section', {class:'hero quick-entry', 'aria-labelledby':'entry-title'},
     el('header', {class:'hero-header'},
-      el('a', {href:'#entry', 'aria-label':'首頁', title:'回首頁'}, brandMark(30)),
+      el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
       el('nav', {'aria-label':'首頁導覽'}, accountMenu())),
     el('div', {class:'hero-copy'},
       el('h1', {id:'entry-title'}, '丟一張平面圖，', el('br'), '馬上看到你的家。'),
@@ -5822,9 +5843,14 @@ function focusedPhases(active, labels = ['選風格','你的空間','完成設�
       el('li', { ...(index === active ? {'aria-current':'step'} : {}), 'data-done':index < active }, label)));
 }
 
+function backToHome(className = '') {
+  return el('a', {href:'#entry', class:['return-home', className].filter(Boolean).join(' ')},
+    brandMark(28), el('span', {}, '回首頁'));
+}
+
 function focusedHeader(step, labels) {
   return el('header', {class:'focus-flow-header'},
-    el('a', {href:'#entry','aria-label':'首頁', title:'回首頁'}, brandMark(30)), focusedPhases(step, labels), accountMenu());
+    backToHome(), focusedPhases(step, labels), accountMenu());
 }
 
 function focusedFlow(name, step, visual, body, footer) {
@@ -7108,7 +7134,7 @@ function pickPage() {
       quickLookCards(state),
     ],
     el('div', {class:'quick-go'},
-      el('p', {class:'quick-mix', role:'status'}, el('strong', {}, quickMix(state)), el('small', {}, '住幾個人這些，看完 3D 想調再說')),
+      el('p', {class:'quick-mix', role:'status'}, el('strong', {}, quickMix(state)), el('small', {}, '保留你的格局，依風格搭配各房的材質與家具')),
       basic && ready && el('p', {class:'quick-over', role:'note'}, basic),
       el('button', {type:'button', class:'button primary', 'data-focus-key':'quick-go', 'data-keep-node':'quick-go',
         ...(ready ? {} : {'aria-disabled':'true', 'aria-describedby':'quick-go-note'}), onclick:pressQuickDesign}, basic ? '看整戶配置' : '變成 3D'),
@@ -10367,6 +10393,7 @@ function focusedResultPage() {
     return [el('small', {class:'assessment-headline'}, assessmentHeadline(groups)), assessmentSummary('assess', groups)];
   };
   const [assessHeadline, assessBody] = !quickResult && !walking && !combinedReport ? assessmentParts() : [];
+  let visibleChecks = !walking && combinedReport ? visibleAssessment() : null;
   // Only a person's own open / close is kept: the toggle that the initial `open` fires is not a choice.
   const assessInitiallyOpen = assessOpenChoice ?? !phone();
   const assessment = assessHeadline && el('details', {class:'focus-assessment', open:assessInitiallyOpen ? '' : null,
@@ -10387,6 +10414,11 @@ function focusedResultPage() {
       }}, '收起空間評估')));
   // A change made in place (the window type) re-reads the findings without redrawing the page.
   const refreshAssessment = () => {
+    if (visibleChecks?.isConnected) {
+      const updated = visibleAssessment();
+      visibleChecks.replaceWith(updated);
+      visibleChecks = updated;
+    }
     if (!assessment?.isConnected) return;
     const [headline, body] = assessmentParts();
     assessment.querySelector('.assessment-headline').replaceWith(headline);
@@ -10401,9 +10433,12 @@ function focusedResultPage() {
       item.name && button(item.name, refresh(() => { draft.activeSpace = index; useSelectedSpace(); }), index === draft.activeSpace))));
   const resultLooks = quickResult ? DESIGN_STYLES.map(([name]) => name) : looks;
   const resultStyle = quickResult ? mainStyle(draft) : draft.style;
+  const tune = quickResult && wholeHome && draft.manualLayout !== 'ready' && quickDesignTune(draft);
   const styleMenu = el('details', {class:'focus-style'},
-    el('summary', {'aria-label':'變更風格'}, quickResult && wholeHome ? el('span', {}, '換風格') : el('h1', {}, space.name + '・' + shownStyleName(space)), ic('<path d="m7 10 5 5 5-5"/>', 16)),
-    el('div', {}, resultLooks.map((label, index) => button(label, chooseStyle(index, undefined, 'pendingResultStyle'), index === resultStyle, 'button secondary'))));
+    el('summary', {'aria-label':'變更風格'}, quickResult && wholeHome ? el('span', {}, DESIGN_STYLES[resultStyle][0]) : el('h1', {}, space.name + '・' + shownStyleName(space)), ic('<path d="m7 10 5 5 5-5"/>', 16)),
+    el('div', {},
+      resultLooks.map((label, index) => button(label, chooseStyle(index, undefined, 'pendingResultStyle'), index === resultStyle, 'button secondary')),
+      tune && button('調整空間需求', () => { styleMenu.open = false; tune.showModal(); }, null, 'button secondary')));
   const resultMenus = [detail, roomsMenu, styleMenu].filter(Boolean);
   // An open menu that an outside press or Esc closes. The 空間評估 is one on a phone (a card); on a desktop it is a
   // panel that stays (checked at the moment, so turning a phone across 720 px still works).
@@ -10490,7 +10525,6 @@ function focusedResultPage() {
       ? button(project.claimed ? '再存一次' : '只存這台裝置', saveDesign, null, 'button primary')
       : [button('用 LINE 繼續', saveDesign, null, 'button primary'), button('用 Google 繼續', saveDesign, null, 'button secondary')],
     button(combinedReport ? '取消' : '之後再說', () => login.close(), null, 'button secondary'));
-  const tune = quickResult && !walking && draft.manualLayout !== 'ready' && quickDesignTune(draft);
   const missingDesk = quickResult && !walking && !wholeHome && space.generatedFinishes?.desk
     && designItemsOf({...space, finishes:space.generatedFinishes}, draft.homeModel)
       .some(item => item.label === '工作桌' && !item.placed);
@@ -10505,17 +10539,13 @@ function focusedResultPage() {
       quickTotal,
       wholeHome && draft.manualLayout === 'ready' && el('small', {},
         detachedManualRooms() ? '依房間尺寸呈現基本配置' : '依平面圖呈現基本配置'),
-      !wholeHome && el('ul', {class:'quick-assessment-tags', 'aria-label':'空間重點'}, assessmentGroups().map(group =>
-        el('li', {}, group.name + '・' + group.state))),
       missingDesk && el('small', {}, '工作桌需要更多空間'),
-      wholeHome ? draft.unlocked && link('看整間報價明細', 'whole', 'button secondary') : reportButton),
-    wholeHome && tune && button('想更像你？', () => tune.showModal(), null, 'button secondary'));
+      wholeHome ? draft.unlocked && link('看整間報價明細', 'whole', 'button secondary') : reportButton));
   const quickHeader = quickResult && !walking && el('header', {class:'focus-scene-header quick-result-header'},
     el('div', {class:'quick-result-title'},
-      el('a', {href:'#entry','aria-label':'首頁'}, brandMark(28)),
+      backToHome(),
       wholeHome ? el('h1', {}, '你的家・' + houseLayout) : styleMenu),
-    el('div', {class:'quick-result-top-actions'}, save,
-      el('a', {href:href('pricing') + '&feature=photos', class:'button secondary'}, !draft.unlocked && IC.lock(), '高清照片'), action, saveStatus),
+    el('div', {class:'quick-result-top-actions'}, save, draft.unlocked && action, saveStatus),
     el('div', {class:'quick-result-navigation'},
       homeOverviewAvailable() && el('div', {class:'focus-modes', role:'group', 'aria-label':'整間或房間'},
         button('整間', () => switchMode('home'), wholeHome), button('房間', () => switchMode('orbit'), !wholeHome)),
@@ -10555,7 +10585,7 @@ function focusedResultPage() {
     walking && el('span', {class:'focus-walk-target','aria-hidden':'true'}),
     quickHeader || el('header', {class:'focus-scene-header'},
       !walking && el('div', {class:'focus-room-heading'},
-        el('a', {href:'#entry', class:'focus-result-home', 'aria-label':'首頁', title:'回首頁'}, brandMark(28)), styleMenu, roomsMenu),
+        backToHome('focus-result-home'), styleMenu, roomsMenu),
       el('div', {class:'focus-view-controls'},
         !walking && (draft.generated && draft.homeModel?.source?.kind === 'plan' ? wholePlanChosen(draft) : wholePlanCheck())
           && el('a', {href:href('layout-preview'),class:'focus-view-nav','aria-label':mode === 'plan' ? '‹ 平面配置' : '離開',title:'回到平面配置'},
@@ -10583,7 +10613,8 @@ function focusedResultPage() {
         // #102: only for a room whose own photo is kept; the chosen look carries over.
         el('button', {type:'button', class:'button secondary photo-render-entry', 'aria-haspopup':'dialog', hidden:'',
           onclick:() => openPhotoRender(space)}, IC.camera(), el('span', {}, '看我的照片換成這個風格')),
-        quickResult ? compactActions : combinedReport ? reportButton : detail)));
+        quickResult ? compactActions : combinedReport ? reportButton : detail,
+        visibleChecks)));
   const summary = !walking && photoSummary(space, updateWindow);
   // #102: redrawn while its photo-render dialog was open (a sync from another tab): the same room's dialog comes back.
   if (photoRenderOpen?.projectId === projectId) {
@@ -10715,7 +10746,8 @@ function focusedUnlockPage(unlocked) {
 
 function pricingPage() {
   const quick = draft.quickDesign === true;
-  const fromPhoto = quick && new URLSearchParams(location.hash.split('?')[1]).get('feature') === 'photos';
+  const feature = new URLSearchParams(location.hash.split('?')[1]).get('feature');
+  const fromPhoto = quick && feature === 'photos';
   const annual = draft.planCycle === 'year';
   const close = planOrigin();
   const selectTier = index => () => {
@@ -10727,7 +10759,7 @@ function pricingPage() {
     go(signedInHere() ? 'checkout' : 'signup');
   };
   return el('section', {class:'pricing-shell plan-picker'},
-    el('header', {class:'pricing-header'}, el('a', {href:'#entry', class:'pricing-brand', 'aria-label':'首頁'}, brandMark(30)), el('a', {href:href(close),'aria-label':'關閉方案與價格'}, '×'),
+    el('header', {class:'pricing-header'}, backToHome('pricing-brand'), el('a', {href:href(close),'aria-label':'關閉方案與價格'}, '×'),
       el('h1', {}, '選一個方案'),
       el('div', {class:'segmented',role:'group','aria-label':'付款週期'},
         [['month','月繳'],['year',quick ? '年繳' : '年繳・省 [N]%']].map(([key,name]) =>
@@ -10735,6 +10767,7 @@ function pricingPage() {
     el('div', {class:'pricing-select',role:'group','aria-label':'查看方案'}, planOptions.map(({name}, index) =>
       button(name, refresh(() => { draft.planTier = index; }), draft.planTier === index, 'secondary'))),
     fromPhoto && el('p', {class:'pricing-note'}, '高清照片準備中。目前可以免費試玩家具編輯和查看示意施工圖。'),
+    feature === 'checks' && el('p', {class:'pricing-note'}, '免費試玩可看本案的消防、建築法規和風水檢查明細。'),
     el('div', {class:'pricing-grid'}, planOptions.map(({name,description,features}, index) => {
       const amount = index === 0 ? 'NT$0' : index === 1 && !annual ? (quick ? 'NT$200–300' : 'NT$[200–300]') : (quick ? '待定' : 'NT$[ ]');
       const actionLabel = quick ? ['開始使用', '免費試玩進階', '設計師請看這裡'][index]
@@ -10900,7 +10933,7 @@ function openedLayer() {
 const pages = {
   entry: () => quickFlow() ? quickEntryPage() : el('section', {class:'hero', 'aria-labelledby':'entry-title'},
     el('header', {class:'hero-header'},
-      el('a', {href:'#entry', 'aria-label':'首頁', title:'回首頁'}, brandMark(30)),
+      backToHome(),
       el('nav', {'aria-label':'首頁導覽'}, accountMenu())),
     el('div', {class:'hero-copy'},
       el('h1', {id:'entry-title'}, '把家的想像，', el('br'), '變成真的。'),
@@ -10931,7 +10964,7 @@ const pages = {
 
   browse: () => el('div', {class:'browse-shell'},
     el('header', {class:'browse-top'},
-      el('a', {href:'#entry', 'aria-label':'回首頁', title:'回首頁'}, brandMark(30)),
+      backToHome(),
       accountMenu()),
     el('div', {class:'browse-head'},
       el('h1', {}, '還沒想法？', el('br'), '先逛幾個家，挑有感覺的。'),
@@ -10952,7 +10985,7 @@ const pages = {
     const cmp = compareWidget(roomScene(0, 0), roomScene(0), '裝好', 46);
     return el('div', {class:'tool-shell tool-page'},
       el('div', {class:'tool-left'},
-        el('a', {href:'#entry', 'aria-label':'回首頁'}, brandMark(30)),
+        backToHome(),
         el('span', {class:'eyebrow', style:'margin-top:24px;color:var(--muted)'}, '免費小工具'),
         el('h1', {}, '拍一張空房間，', el('br'), '看它裝好的樣子。'),
         el('p', {class:'tool-sub'}, '30 秒。不用登入，不用平面圖。'),
@@ -11257,7 +11290,7 @@ const pages = {
     }}, rooms.map((name, index) => el('option', {value:String(index), selected:draft.room === index}, name)));
     draft.resultView ??= '等角';
     return workspaceGrid(
-      preview({topPill:looks[draft.style], hotspots:draft.room === 0, viewKey:'resultView', resultViews:true}),
+      preview({topPill:looks[draft.style], hotspots:draft.room === 0, viewKey:'resultView', resultViews:true, cover:true}),
       workPanel({
         page:'result', titleText:sampleTitle ?? (rooms[draft.room] + '・' + looks[draft.style]),
         headerRight:roomPicker,
