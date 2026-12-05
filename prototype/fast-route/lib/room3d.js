@@ -1479,6 +1479,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     onCover = undefined;
     coverTimer = scheduleSceneCover(container, () => {
       if (disposed || gl.isContextLost()) return null;
+      if (moving) { onCover = write; queueCover(); return null; }
       const {w, d, cx, cz} = shapeExtent(size) ?? {...size, cx:0, cz:0};
       const bounds = new T.Box3(new T.Vector3(cx-w/2, 0, cz-d/2), new T.Vector3(cx+w/2, size.h, cz+d/2));
       const coverCamera = new T.OrthographicCamera();

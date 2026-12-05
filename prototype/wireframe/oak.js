@@ -2290,14 +2290,24 @@ function favoriteButton(item) {
 
 /* A small picture of the home's own 3D, taken from the scene the user looked at last (result or this home's page).
  * It is a view of the design, not part of it: kept beside the drafts in localStorage. */
-const THUMB_PREFIX = 'interior-design.thumb.v1:';
-const homeThumb = id => { try { return localStorage.getItem(THUMB_PREFIX + id); } catch { return null; } };
+const LEGACY_THUMB_PREFIX = 'interior-design.thumb.v1:';
+const THUMB_PREFIX = 'interior-design.thumb.v2:';
+function homeThumb(id) {
+  try { return readJson(localStorage, THUMB_PREFIX + id)?.picture ?? localStorage.getItem(LEGACY_THUMB_PREFIX + id); }
+  catch { return null; }
+}
 function saveHomeCover(id) {
   if (!projects.get(id)?.isNew) return undefined;
+  const openedAt = performance.timeOrigin + performance.now();
   return picture => {
     if (projectId !== id || !projects.get(id)?.isNew) return;
-    try { localStorage.setItem(THUMB_PREFIX + id, picture); }
-    catch { /* Retain the previous picture when storage is full or unavailable. */ }
+    try {
+      const key = THUMB_PREFIX + id;
+      // A slow capture in another tab can't replace a design the user has opened more recently.
+      if (readJson(localStorage, key)?.openedAt > openedAt) return;
+      localStorage.setItem(key, JSON.stringify({openedAt, picture}));
+      localStorage.removeItem(LEGACY_THUMB_PREFIX + id);
+    } catch { /* Retain the previous picture when storage is full or unavailable. */ }
   };
 }
 /** A picture whose home is gone (expired after seven days, removed, or never stored) goes too; every stored home,
@@ -2306,7 +2316,10 @@ function pruneHomeThumbs() {
   if (storeDown) return;
   try {
     const keys = Array.from({length:localStorage.length}, (_, index) => localStorage.key(index));
-    for (const key of keys) if (key?.startsWith(THUMB_PREFIX) && !projects.get(key.slice(THUMB_PREFIX.length))?.isNew) localStorage.removeItem(key);
+    for (const key of keys) {
+      const prefix = [THUMB_PREFIX, LEGACY_THUMB_PREFIX].find(prefix => key?.startsWith(prefix));
+      if (prefix && !projects.get(key.slice(prefix.length))?.isNew) localStorage.removeItem(key);
+    }
   } catch { /* nothing to clean when storage cannot be read */ }
 }
 /** One status per home, said in words. */

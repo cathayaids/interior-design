@@ -4619,7 +4619,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const coverProject = projectOf(page);
     const testCover = 'data:image/jpeg;base64,dGVzdC1jb3Zlcg==';
     await page.evaluate(image => window.home3dOptions.onCover(image), testCover);
-    assert.equal(await page.evaluate(id => localStorage.getItem('interior-design.thumb.v1:' + id), coverProject), testCover, '初稿 3D 封面存到目前的作品');
+    const coverKey = 'interior-design.thumb.v2:' + coverProject;
+    assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key))?.picture, coverKey), testCover, '初稿 3D 封面存到目前的作品');
+    await page.evaluate(key => localStorage.setItem(key, JSON.stringify({openedAt:Date.now() + 60000, picture:'newer'})), coverKey);
+    await page.evaluate(image => window.home3dOptions.onCover(image), testCover);
+    assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key))?.picture, coverKey), 'newer', '晚完成的封面不蓋掉較晚開啟的 3D');
+    await page.evaluate(key => localStorage.removeItem(key), coverKey);
     const initialRoomLooks = await page.evaluate(() => window.home3dMount.roomLooks);
     assert.ok(initialRoomLooks.includes('靜謐橡木'), '初稿使用已送出的主風格');
     // The 3D stage stays inside its frame (390 px included).
