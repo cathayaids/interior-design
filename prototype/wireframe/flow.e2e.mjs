@@ -3590,7 +3590,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await viewMode('走進去').getAttribute('aria-pressed'), 'true');
     await button('離開').click();
     assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
-    await main.getByRole('link', {name:'首頁', exact:true}).click();
+    await main.getByRole('link', {name:'回首頁', exact:true}).click();
     await page.locator('#entry-title').waitFor();
   });
 

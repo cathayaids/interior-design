@@ -4301,9 +4301,9 @@ dialog.photo-render .button {width:100%}
   /* The plan says nothing on top of itself: the step or the checked version is read in the panel. */
   body:is([data-page="quiz"],[data-page="compliance"],[data-page="feng"]) .stage-pill {display:none}
   /* F2m: title, the five steps, 看初步報價. */
-  body:is([data-page="compare"],[data-page="compliance"],[data-page="feng"]) .panel-footer>.button.secondary {display:none}
-  body:is([data-page="compare"],[data-page="compliance"],[data-page="feng"]) .panel-footer>.button.primary {grid-column:1 / -1;width:100%}
-  body:is([data-page="compare"],[data-page="compliance"],[data-page="feng"]) .panel-footer:not(:has(>.primary)) {display:none}
+  body:is([data-page="compare"],[data-page="feng"]) .panel-footer>.button.secondary {display:none}
+  body:is([data-page="compare"],[data-page="feng"]) .panel-footer>.button.primary {grid-column:1 / -1;width:100%}
+  body:is([data-page="compare"],[data-page="feng"]) .panel-footer:not(:has(>.primary)) {display:none}
   /* F6m: 「生活測驗・第 N 關 / 5」, the question, the choices, a plain note, 上一關／下一關. */
   body[data-page="quiz"] .quiz-circles {display:none}
   body[data-page="quiz"] .quiz-eyebrow {display:block;font-size:13px;color:rgba(31,29,26,.62)}

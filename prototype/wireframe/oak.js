@@ -420,7 +420,7 @@ const lightHistory = (entries = [], keep = 20) => keep > 0 ? entries.slice(-keep
  *  - The stores of earlier versions are read-only sources.
  * Looking around, redrawing and taking in another tab's design never create an operation.
  */
-const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView',
+const VIEW_FIELDS = ['room', 'activeSpace', 'zoomIndex', 'editZoomIndex', 'editRoomSize', 'filter', 'regFilter', 'fengFilter', 'view', 'wholeView', 'wholeQuoteView',
   'libItem', 'editMode', 'editItem', 'editTab', 'panelTab', 'editMessage', 'addOpen', 'drawing', 'drawingTab', 'comparisonStage', 'compareSplit',
   'planReturn', 'hubView', 'resumeAt', 'sceneMode', 'payMethod', 'payInvoice', 'paidFrom', 'ownStart', 'materialsReturn', 'shot', 'tuneMessage', 'facingMessage', 'shareMessage', 'hintSeen', 'editPlanCentre', 'gatherOther', 'gatherManual'];
 const VIEW_SESSION = 'interior-design.view.v3:';
@@ -5863,7 +5863,7 @@ function focusedPhases(active, labels = ['選風格','你的空間','完成設�
 }
 
 function backToHome(className = '') {
-  return el('a', {href:'#entry', class:['return-home', className].filter(Boolean).join(' ')},
+  return el('a', {href:'#entry', class:['return-home', className].filter(Boolean).join(' '), 'aria-label':'回首頁'},
     brandMark(28), el('span', {}, '回首頁'));
 }
 
@@ -10950,7 +10950,7 @@ function openedLayer() {
 const pages = {
   entry: () => quickFlow() ? quickEntryPage() : el('section', {class:'hero', 'aria-labelledby':'entry-title'},
     el('header', {class:'hero-header'},
-      backToHome(),
+      el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
       el('nav', {'aria-label':'首頁導覽'}, accountMenu())),
     el('div', {class:'hero-copy'},
       el('h1', {id:'entry-title'}, '把家的想像，', el('br'), '變成真的。'),
@@ -11338,14 +11338,16 @@ const pages = {
         useSelectedSpace();
         render(false);
       };
-      const showHome = draft.wholeView === '等角' && homeOverviewAvailable();
-      const previewStage = draft.wholeView === '平面'
-        ? projectReviewPlan({topPill:'整戶・目前在看' + activeRoomName(), whole:true})
-        : draft.wholeView === '實景' ? preview({viewKey:'wholeView', topPill:activeRoomName()})
+      const viewKey = 'wholeQuoteView';
+      const quoteView = draft[viewKey] ??= draft.quickDesign ? '等角' : '平面';
+      const showHome = quoteView === '等角' && homeOverviewAvailable();
+      const previewStage = quoteView === '平面'
+        ? projectReviewPlan({topPill:activeRoomName() + '・本案平面', whole:draft.quickDesign === true})
+        : quoteView === '實景' ? preview({viewKey, topPill:activeRoomName()})
           : showHome ? homeOverview({onPick:select, className:'whole-quote-overview'})
             : activeSpace()?.room == null
               ? projectReviewPlan({topPill:activeRoomName() + '・本案平面', whole:true})
-              : preview({viewKey:'wholeView', topPill:activeRoomName()});
+              : preview({viewKey, topPill:activeRoomName()});
       const details = costs.length ? costDetails('本案工項明細', costs) : null;
       const openDetails = () => {
         details.open = true;
@@ -11354,7 +11356,7 @@ const pages = {
       };
       return workspaceGrid(el('div', {class:'hub-stage whole-stage whole-quote-stage'},
         el('div', {class:'segmented whole-quote-views', role:'group', 'aria-label':'整戶報價檢視'},
-          previewViews.map(view => button(view, refresh(() => { draft.wholeView = view; }), draft.wholeView === view, 'seg-btn'))),
+          previewViews.map(view => button(view, refresh(() => { draft[viewKey] = view; }), quoteView === view, 'seg-btn'))),
         previewStage),
         workPanel({page:'whole', addon:true, extraClass:'whole-quote-panel', titleText:draft.quickDesign ? '整戶報價' : '本案空間清單',
           body:[
@@ -11369,6 +11371,7 @@ const pages = {
                 el('span', {}, estimateRange(quotedRoomCosts(space, size))));
             })),
             details,
+            details && !draft.quickDesign && link('回家具與材質', 'materials', 'text-link'),
           ],
           footer:[details ? button('看報價明細', openDetails, null, 'button secondary whole-quote-more') : link('回家具與材質', 'materials', 'button secondary'),
             draft.unlocked ? link('繼續編輯', 'edit', 'button primary whole-quote-next') : link('解鎖精修與施工', 'unlock', 'button premium-action whole-quote-next')],
