@@ -3896,10 +3896,7 @@ let editScrolled = '';   // the 「選中」 section last scrolled to (piece|sec
 const roomStyleName = (space = activeSpace()) => roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式';
 /** The style as the homeowner knows it: the look they chose (靜謐橡木…) until they apply a style of the library in the editor. */
 const roomStyleLabel = (space = activeSpace()) => roomEdits(space).style?.name ?? looks[draft.style] ?? roomStyleName(space);
-/** The look's name as shown in the result title and the editor (#112). draft.style only knows the first three looks, so a
- *  designed room (generated finishes, from a sentence or a plan) of a home whose looks were chosen shows its leading
- *  look of the six; the editor puts a style the owner applied to the room first; older and classic homes keep looks[].
- *  roomStyleLabel stays as it is: the photo render sends it as its style key. */
+/** The result shows the leading project style. The editor and photo preview put a style applied to this room first. */
 const shownStyleName = (space = activeSpace(), {applied = false} = {}) => (applied ? roomEdits(space).style?.name : null)
   ?? ((space?.generatedFinishes || draft.quickDesign) && draft.designStyles?.length ? DESIGN_STYLES[mainStyle(draft)][0] : null)
   ?? (applied ? roomStyleLabel(space) : looks[draft.style]);
@@ -10151,7 +10148,7 @@ function openPhotoRender(space, expectedGen = projects.get(projectId)?.gen) {
   const shot = savedPhotoOf(space);
   const ids = {localId:projectId, roomId:space.id, gen:expectedGen ?? null};
   let room = renderRoom(ids);
-  const styleId = roomStyleLabel(space);
+  const styleId = shownStyleName(space, {applied:true});
   let poll, refreshing = false, refreshAgain = false, disposed = false;
   let kept = [];
   const pendingSaves = new Map();
