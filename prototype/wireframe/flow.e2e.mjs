@@ -1502,12 +1502,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const quote = main.locator('.quote-fold .stage-quote');
     const before = await quote.textContent();
     assert.equal(await rowsChanged(), 0);
-    await main.getByRole('group', {name:'單椅的款式'}).getByRole('button', {name:/^墨綠絨布/}).click();
+    await main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).click();
     assert.equal(await rowsChanged(), 1);
     assert.notEqual(await quote.textContent(), before, '換款後報價要變');
     await button('選沙發').click();
     await title('沙發');
-    await main.getByRole('group', {name:'沙發的款式'}).getByRole('button', {name:/^霧灰布/}).click();
+    await main.getByRole('group', {name:'沙發的材質'}).getByRole('button', {name:/^霧灰布/}).click();
     assert.equal(await rowsChanged(), 2);
     await button('復原：沙發').click();
     assert.equal(await rowsChanged(), 1);
@@ -8254,7 +8254,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await main.getByRole('button', {name:'復原上一步'}).tap();
       assert.equal(await pieces.count(), initialPieces);
       await main.locator('.arrangement-stage [data-piece="chair"]').tap();
-      const caption = main.locator('.option-card').getByText('原本的・示意', {exact:true}).first();
+      const caption = main.locator('.option-card').getByText('目前的・示意', {exact:true}).first();
       for (const size of sizes) {
         await page.setViewportSize(size);
         const fits = await caption.evaluate(node => {
@@ -8270,6 +8270,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const sheet = main.getByRole('dialog', {name:'單椅換款'});
       await sheet.waitFor();
       assert.equal(await main.locator('.focus-flow-footer').isVisible(), false);
+      // AD-040: the chair has no other shape, so 換款 opens at the trial products (整件商品).
+      assert.equal(await sheet.getByRole('button', {name:'整件商品'}).getAttribute('aria-pressed'), 'true');
+      await sheet.getByRole('group', {name:'試用商品'}).locator('button').first().waitFor();
       const cards = await sheet.locator('.option-cards > *').evaluateAll(nodes => nodes.map(n => {
         const r = n.getBoundingClientRect();
         return {top:r.top,bottom:r.bottom,hit:n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
@@ -8278,7 +8281,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.ok(visibleRows.size >= 2, '直接看得到至少兩列完整選項');
       await sheet.getByRole('button', {name:'整件商品'}).tap();
       await sheet.getByRole('group', {name:'試用商品'}).locator('button').first().waitFor();
-      await sheet.getByRole('button', {name:'款式配色'}).tap();
+      await sheet.getByRole('button', {name:'款式', exact:true}).tap();
+      // AD-040: the chair has one shape; its 款式 says so and offers the library, never the fabrics (those are 換材質).
+      await sheet.getByText('單椅目前沒有其他款式。', {exact:false}).waitFor();
+      assert.equal(await sheet.getByRole('button', {name:/絨布/}).count(), 0, '換一款不列布料');
       await sheet.getByRole('button', {name:'完成'}).tap();
       await main.locator('.float-tools').getByRole('button', {name:'更多…'}).tap();
       await main.getByRole('menuitem', {name:'換一款…'}).tap();
@@ -8487,10 +8493,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const beforeFill = await chairFill();
     const beforeChair = await captureChair();
     const quoteBefore = await quote.textContent();
+    // AD-040: the chair's look is its fabric (換材質); 換一款 has no other shape and lists no fabric.
     const looksOfChair = main.getByRole('group', {name:'單椅的款式'});
-    await looksOfChair.locator('.option-card[aria-pressed="false"]').first().click();
+    assert.deepEqual(await looksOfChair.locator('.option-card strong').allTextContents(), ['原本的單椅']);
+    const fabricsOfChair = main.getByRole('group', {name:'單椅的材質'});
+    await fabricsOfChair.locator('.swatch-btn[aria-pressed="false"]').first().click();
     await page.waitForFunction(before => document.querySelector('.quote-fold .stage-quote strong')?.textContent !== before, quoteBefore);
-    assert.equal(await looksOfChair.locator('.option-card[aria-pressed="true"]').count(), 1);
+    assert.equal(await fabricsOfChair.locator('.swatch-btn[aria-pressed="true"]').count(), 1);
     assert.notEqual(await chairFill(), beforeFill, '平面上的單椅必須換色');
     const afterChair = await captureChair();
     assert.deepEqual(afterChair.planGeometry, beforeChair.planGeometry);

@@ -44,8 +44,9 @@ test('1. sentences placed by reference go to the model in hybrid mode; explicit 
 });
 
 test('2. the sentence filter matches names with one wrong character, never a different known piece', () => {
-  const sofa = norm([{ op: 'material', target: 'sofa', material: '淺灰布' }], '沙法換成淺灰布').commands;
-  assert.deepEqual(sofa.map(strip), [{ op: 'material', target: 'sofa', material: 'sofa/淺灰布' }]);
+  // The living room's sofa has its own two fabrics (AD-040): 霧灰布 is one of them; 淺灰布 (the library's) is not.
+  const sofa = norm([{ op: 'material', target: 'sofa', material: '霧灰布' }], '沙法換成霧灰布').commands;
+  assert.deepEqual(sofa.map(strip), [{ op: 'material', target: 'sofa', material: 'fog' }]);
   assert.equal(validate(living(), sofa[0]).ok, true);
   assert.deepEqual(norm([{ op: 'move', target: 'table', dx: 40 }], '茶己往右移 40 公分').commands.map((c) => c.target), ['table'], '茶己 → 茶几');
   assert.deepEqual(norm([{ op: 'remove', target: 'rug' }], '地毬拿掉').commands.map((c) => c.target), ['rug'], 'full-width and typo');
