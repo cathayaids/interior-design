@@ -82,6 +82,66 @@ async function seed(w) {   // revision R of project demo-1, read by every tab of
 }
 const pendingKeys = (local) => local.keys().filter((key) => key.startsWith(PENDING_PREFIX));
 
+test('two tabs keep the newer home cover when the older one finishes last', async () => {
+  const w = world(), id = 'demo-1';
+  await seed(w);
+  const before = w.backend.state.projects.get(id), {gen} = before;
+  const clock = {now:() => before.activeAt};
+  const first = tab(w, 'first', clock).store, second = tab(w, 'second', clock).store;
+  const daylight = {projectId:id, gen, openedAt:10, picture:'data:image/jpeg;base64,ZGF5'};
+  const night = {...daylight, openedAt:20, picture:'data:image/jpeg;base64,bmlnaHQ='};
+  const queued = deferred(), release = deferred();
+  w.backend.gate = async (_, result) => {
+    if (result !== true) return;
+    queued.release();
+    await release.wait;
+  };
+  const newWrite = second.saveHomeCover(night);
+  assert.equal(await Promise.race([queued.wait.then(() => 'pending'), newWrite]), 'pending');
+  const lateWrite = first.saveHomeCover(daylight);
+  release.release();
+  assert.deepEqual(await Promise.all([newWrite, lateWrite]), [true, false]);
+  w.backend.gate = null;
+  assert.equal(await first.saveHomeCover({...daylight, openedAt:30}, () => false), false);
+  w.backend.gate = where => { if (where === 'before-commit') throw Error('QuotaExceededError'); };
+  assert.equal(await first.saveHomeCover({...daylight, openedAt:30}), false);
+  const observer = tab(w, 'observer', clock).store;
+  assert.equal(await observer.readHomeCover(id, gen), night.picture);
+  assert.deepEqual(await observer.read(id), before);
+});
+
+test('home covers read the old formats until saved and never outlive their project generation', async () => {
+  const w = world(), id = 'demo-1';
+  await seed(w);
+  const before = w.backend.state.projects.get(id);
+  delete before.gen;   // an early IndexedDB project may predate generation IDs
+  let now = before.activeAt;
+  const writer = tab(w, 'writer', {now:() => now}).store;
+  const v1 = 'data:image/png;base64,b2xk', v2 = 'data:image/jpeg;base64,b2xkZXI=';
+  w.local.setItem('interior-design.thumb.v1:' + id, v1);
+  assert.equal(await writer.readHomeCover(id, null), v1);
+  w.local.setItem('interior-design.thumb.v2:' + id, JSON.stringify({openedAt:1, picture:v2}));
+  assert.equal(await writer.readHomeCover(id, null), v2);
+  w.backend.fail = true;
+  assert.equal(await writer.readHomeCover(id, null), null);
+  w.backend.fail = false;
+  const current = {projectId:id, gen:null, openedAt:2, picture:'data:image/jpeg;base64,bmV3'};
+  assert.equal(await writer.saveHomeCover(current), true);
+  assert.equal(await writer.readHomeCover(id, null), current.picture);
+  now += KEEP_MS;
+  assert.deepEqual(await writer.expire(), [id]);
+  assert.equal(w.backend.state.meta.has('home-cover|' + id), false);
+  const replacement = tab(w, 'next', {now:() => now});
+  replacement.edit(id, livingRoom({idea:'New home'}));
+  await replacement.store.idle();
+  const next = await writer.read(id);
+  assert.notEqual(next.gen, before.gen);
+  assert.equal(await writer.saveHomeCover({...current, openedAt:3}), false);
+  assert.equal(await writer.readHomeCover(id, next.gen), null);
+  w.backend.fail = true;
+  assert.equal(await writer.readHomeCover(id, next.gen), null);
+});
+
 test('room capture stores the frame atomically and a stale tab cannot append to it', async () => {
   const w = world();
   const first = tab(w, 'capture-first', {now:() => 1000});

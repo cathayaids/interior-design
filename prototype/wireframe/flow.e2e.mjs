@@ -233,17 +233,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   /** What is committed in the transaction store (IndexedDB), read through the page's read-only hook. */
   const stored = async (tab, id) => { await settled(tab); return tab.evaluate(key => window.draftStore.read(key), id); };
   const storedAll = async tab => { await settled(tab); return tab.evaluate(() => window.draftStore.all()); };
-  /** Write to the transaction store behind the page's back, as another writer would (no notice is sent). */
-  const rawStore = (tab, change) => tab.evaluate(({change}) => new Promise((resolve, reject) => {
+  /** Access the transaction store as a separate reader or writer, without notifying the page. */
+  const rawStore = (tab, change, store = 'projects') => tab.evaluate(({change, store}) => new Promise((resolve, reject) => {
     const open = indexedDB.open('interior-design.drafts');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
-      const tx = open.result.transaction(['projects'], 'readwrite');
-      if (change.remove) tx.objectStore('projects').delete(change.remove); else tx.objectStore('projects').put(change.put);
-      tx.oncomplete = () => { open.result.close(); resolve(); };
-      tx.onerror = () => reject(tx.error);
+      const tx = open.result.transaction(store, change.read ? 'readonly' : 'readwrite');
+      const bucket = tx.objectStore(store);
+      const req = change.read ? bucket.get(change.read) : change.remove ? bucket.delete(change.remove) : bucket.put(change.put);
+      tx.oncomplete = () => { open.result.close(); resolve(req.result); };
+      tx.onerror = tx.onabort = () => { open.result.close(); reject(tx.error); };
     };
-  }), {change});
+  }), {change, store});
   const projectOf = tab => new URLSearchParams(new URL(tab.url()).hash.split('?')[1]).get('project');
   const openTools = async (root = main) => {
     const details = root.locator('.edit-advanced');
@@ -4470,7 +4471,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }`}));
     const flowBase = base + '?flow=generative';
     try {
-    const at = prefix => page.waitForFunction(p => location.hash.startsWith(p), prefix, {timeout:15000});
+    const at = async prefix => {
+      const before = new URL(page.url()).hash;
+      try {
+        await page.waitForURL(url => url.hash.startsWith(prefix), {waitUntil:'commit', timeout:15000});
+      } catch (error) {
+        throw new Error(`等待進入 ${prefix} 逾時。起點 ${before}，目前 ${new URL(page.url()).hash}。`, {cause:error});
+      }
+    };
     const begin = async idea => {
       await page.goto(flowBase + '#entry');
       await page.locator('#entry-title').waitFor();
@@ -4616,6 +4624,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText('初稿・尺寸是暫估的').waitFor();
     // Counted from the draft's real geometry: the desk is placed; what does not fit yet is said under 需要調整.
     await main.getByText('整戶 3D（測試替身）').waitFor();
+    const coverProject = projectOf(page);
+    const testCover = 'data:image/jpeg;base64,dGVzdC1jb3Zlcg==';
+    await page.evaluate(image => window.home3dOptions.onCover(image), testCover);
+    const coverKey = 'home-cover|' + coverProject;
+    const captured = await rawStore(page, {read:coverKey}, 'meta');
+    assert.equal(captured?.picture, testCover, '初稿 3D 封面存到目前的作品');
+    const newer = {...captured, openedAt:captured.openedAt + 60000, picture:'data:image/jpeg;base64,bmV3ZXI='};
+    await rawStore(page, {put:newer}, 'meta');
+    await page.evaluate(image => window.home3dOptions.onCover(image), testCover);
+    assert.deepEqual(await rawStore(page, {read:coverKey}, 'meta'), newer, '晚完成的封面不蓋掉較晚開啟的 3D');
+    await rawStore(page, {remove:coverKey}, 'meta');
     const initialRoomLooks = await page.evaluate(() => window.home3dMount.roomLooks);
     assert.ok(initialRoomLooks.includes('靜謐橡木'), '初稿使用已送出的主風格');
     // The 3D stage stays inside its frame (390 px included).
@@ -7764,12 +7783,56 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const favorite = main.locator('#dash-favorites .favorite-card');
     assert.equal(await favorite.count(), 1);
     assert.match(await favorite.innerText(), /椅/);
+    const favoritePicture = favorite.locator('.home-project-visual img');
+    if (await favoritePicture.count()) assert.equal(await favoritePicture.evaluate(node => getComputedStyle(node).objectFit), 'contain', '收藏卡樣式不變');
     await favorite.getByRole('button', {name:/^取消收藏/}).click();
     await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('interior-design.favorites.v1'))), []);
     assert.ok(paidHome, 'the paid home of the step before is here');
-    const DAY = 86400000;
+    // #117: a home without its own 3D picture shows a style reference that fills the 3:2 frame (centred, not stretched)
+    // and says 風格參考圖; the home's own 3D picture stays whole and says 你的 3D; one that cannot be read falls back.
     const cardOf = homeId => main.locator('.recent-homes .home-project').filter({has:page.locator('a[href*="project=' + homeId + '"]')});
+    const coverOf = homeId => cardOf(homeId).locator('.home-project-visual');
+    const coverFacts = homeId => coverOf(homeId).evaluate(visual => {
+      const picture = visual.querySelector('img'), frame = visual.getBoundingClientRect(), box = picture.getBoundingClientRect();
+      return {cover:visual.dataset.cover, fit:getComputedStyle(picture).objectFit, position:getComputedStyle(picture).objectPosition,
+        tag:visual.querySelector('.home-project-tag')?.textContent, alt:picture.alt, ratio:Math.round(frame.width / frame.height * 100) / 100,
+        fills:Math.abs(box.width - frame.width) < 1 && Math.abs(box.height - frame.height) < 1, loaded:picture.complete && picture.naturalWidth > 0};
+    });
+    const square3d = await page.evaluate(() => { const canvas = Object.assign(document.createElement('canvas'), {width:300, height:300});
+      const context = canvas.getContext('2d'); context.fillStyle = '#5f7a6a'; context.fillRect(0, 0, 300, 300); return canvas.toDataURL('image/png'); });
+    for (const homeId of [paidHome, id]) await rawStore(page, {remove:'home-cover|' + homeId}, 'meta');
+    await page.evaluate(([withPicture, without, picture]) => {
+      for (const id of [withPicture, without]) localStorage.removeItem('interior-design.thumb.v2:' + id);
+      localStorage.setItem('interior-design.thumb.v1:' + withPicture, picture);
+      localStorage.removeItem('interior-design.thumb.v1:' + without);
+    }, [paidHome, id, square3d]);
+    await page.goto(base + '#homes');
+    await title('我的空間');
+    await coverOf(paidHome).getByText('你的 3D', {exact:true}).waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('.recent-homes img')].every(node => node.complete));
+    assert.match(await coverOf(id).locator('img').getAttribute('src'), /study-bedroom-finished\.jpg$/, '先選的房型決定參考圖');
+    const referenceCover = await coverFacts(id);
+    assert.deepEqual([referenceCover.cover, referenceCover.fit, referenceCover.position, referenceCover.tag, referenceCover.alt, referenceCover.ratio, referenceCover.fills, referenceCover.loaded],
+      ['reference', 'cover', '50% 50%', '風格參考圖', '小孩書房・風格參考圖', 1.5, true, true], '參考圖填滿 3:2、置中不變形並標示：' + JSON.stringify(referenceCover));
+    const ownCover = await coverFacts(paidHome);
+    assert.deepEqual([ownCover.cover, ownCover.fit, ownCover.tag, ownCover.ratio, ownCover.loaded], ['3d', 'contain', '你的 3D', 1.5, true], '3D 封面完整並標示來源：' + JSON.stringify(ownCover));
+    assert.equal(await main.getByText('還沒看過 3D').count(), 0, '不再說還沒看過 3D');
+    // A saved picture that cannot be read (an older, broken one) shows the reference with its label.
+    await page.evaluate(withPicture => localStorage.setItem('interior-design.thumb.v1:' + withPicture, 'data:image/png;base64,AAAA'), paidHome);
+    await page.reload();
+    await title('我的空間');
+    await page.waitForFunction(id => document.querySelector('.recent-homes a[href*="project=' + id + '"]')?.closest('.home-project').querySelector('.home-project-visual').dataset.cover === 'reference', paidHome);
+    assert.equal((await coverFacts(paidHome)).tag, '風格參考圖');
+    // The filters and the card links still work with the new covers.
+    const filters = main.getByRole('group', {name:'依狀態篩選'});
+    await filters.getByRole('button', {name:/^已解鎖/}).click();
+    assert.equal(await cardOf(paidHome).count(), 1);
+    assert.equal(await cardOf(id).count(), 0, '篩選照常');
+    await filters.getByRole('button', {name:/^全部/}).click();
+    assert.equal(await cardOf(id).count(), 1);
+    await page.evaluate(withPicture => localStorage.removeItem('interior-design.thumb.v1:' + withPicture), paidHome);
+    const DAY = 86400000;
     // Review 6: a card resumes on the 3D or the editor, not on the drawings browsed after the editor.
     await page.goto(base + '#edit?project=' + paidHome);
     await page.waitForFunction(() => document.body.dataset.page === 'edit');

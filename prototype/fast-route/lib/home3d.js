@@ -13,6 +13,8 @@ import { fitToShape, shapePieces } from './home-model.js';
 import { buildScene, loadHomeAssets, assetNames, catalogModelNames } from './scene.js';
 import { createPainter, isSurface } from './materials3d.js';
 import { createModelLibrary } from './model-library.js';
+import { COVER_ASPECT, fitHomeOverview, renderSceneCover, scheduleSceneCover } from './scene-cover.js';
+export { fitHomeOverview } from './scene-cover.js';
 
 /** Walls are drawn at true scale and cut here (metres), so furniture and rooms stay visible from above. */
 export const CUT_HEIGHT = 1.1;
@@ -410,33 +412,6 @@ export function buildHomeOverview(home, {
   };
 }
 
-/** Project the model bounds onto the camera axes, then center and fit them to the current viewport. */
-export function fitHomeOverview(camera, bounds, aspect, direction = new T.Vector3(0.85, 1.75, 1.25), padding = 1.18) {
-  const center = bounds.getCenter(new T.Vector3());
-  const distance = Math.max(bounds.getSize(new T.Vector3()).length(), 1) * 2;
-  camera.position.copy(direction).normalize().multiplyScalar(distance).add(center);
-  camera.lookAt(center);
-  camera.updateMatrixWorld();
-  const point = new T.Vector3();
-  let halfWidth = 0, halfHeight = 0;
-  for (const x of [bounds.min.x, bounds.max.x]) for (const y of [bounds.min.y, bounds.max.y]) {
-    for (const z of [bounds.min.z, bounds.max.z]) {
-      point.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
-      halfWidth = Math.max(halfWidth, Math.abs(point.x));
-      halfHeight = Math.max(halfHeight, Math.abs(point.y));
-    }
-  }
-  halfHeight = Math.max(halfHeight, halfWidth / aspect) * padding;
-  camera.left = -halfHeight * aspect;
-  camera.right = halfHeight * aspect;
-  camera.top = halfHeight;
-  camera.bottom = -halfHeight;
-  camera.near = 0.01;
-  camera.far = distance * 3;
-  camera.updateProjectionMatrix();
-  return center;
-}
-
 /**
  * An oblique view that lays the home's long side along the screen's long side: across it on a wide screen,
  * along it on a portrait phone, so the home fills the viewport either way.
@@ -534,7 +509,7 @@ export function mountHome3D(container, home, options = {}) {
   controls.minZoom = 0.65;
   controls.maxZoom = 4;
   let frame = null, gesture = null, disposed = false, generation = 0;
-  let assetFrame = null, assetTimer = null, orbiting = false, inputIdleAt = 0;
+  let assetFrame = null, assetTimer = null, coverTimer, orbiting = false, inputIdleAt = 0;
   const startOrbit = () => { orbiting = true; };
   const endOrbit = () => { orbiting = false; inputIdleAt = performance.now() + 80; };
   const invalidate = () => {
@@ -585,6 +560,19 @@ export function mountHome3D(container, home, options = {}) {
       assetTimer = setTimeout(() => { assetTimer = null; work(); }, delay);
     });
   };
+  const queueCover = isCurrent => {
+    if (!options.onCover || !isCurrent()) return;
+    clearTimeout(coverTimer);
+    coverTimer = scheduleSceneCover(container, () => {
+      if (!isCurrent() || renderer.getContext().isContextLost()) return null;
+      if (orbiting || performance.now() < inputIdleAt) { queueCover(isCurrent); return null; }
+      const coverCamera = new T.OrthographicCamera();
+      fitHomeOverview(coverCamera, overview.bounds, COVER_ASPECT, initialDirection(overview.bounds, COVER_ASPECT));
+      overview.setSelectedRoom(null);
+      try { return renderSceneCover(renderer, scene, coverCamera); }
+      finally { overview.setSelectedRoom(selectedId); }
+    }, image => { if (isCurrent()) options.onCover(image); });
+  };
   // Let the drawn version take the first frame before fetching scans. Keep the shell and camera during upgrades.
   const upgrade = () => {
     const uniqueLooks = [...new Map(home.rooms.filter(room => room.type !== '走道').map(room => {
@@ -603,7 +591,8 @@ export function mountHome3D(container, home, options = {}) {
     queueAssetWork(() => {
       if (!isCurrent()) return;
       loadHomeAssets(uniqueLooks, catalogModels, libraryIds, library, isCurrent).then(found => {
-        if (!isCurrent() || ![found.models, found.tex, found.library].some(records => Object.keys(records).length)) return;
+        if (!isCurrent()) return;
+        if (![found.models, found.tex, found.library].some(records => Object.keys(records).length)) { queueCover(isCurrent); return; }
         assets = found;
         const pending = home.rooms.filter(room => room.type !== '走道').map(room => room.id);
         const nextRoom = () => {
@@ -614,11 +603,15 @@ export function mountHome3D(container, home, options = {}) {
           }
           overview.applyRoomAssets(pending.shift(), found);
           if (pending.length) queueAssetWork(nextRoom, 32);
-          else renderer.shadowMap.needsUpdate = true;
+          else {
+            renderer.shadowMap.needsUpdate = true;
+            queueCover(isCurrent);
+          }
           invalidate();
         };
         if (pending.length) queueAssetWork(nextRoom);
-      }).catch(() => {});
+        else queueCover(isCurrent);
+      }).catch(() => queueCover(isCurrent));
     });
   };
   const onDown = event => {
@@ -649,6 +642,7 @@ export function mountHome3D(container, home, options = {}) {
     disposed = true;
     if (frame !== null) cancelAnimationFrame(frame);
     cancelAssetWork();
+    clearTimeout(coverTimer);
     observer.disconnect();
     controls.removeEventListener('change', invalidate);
     controls.removeEventListener('start', startOrbit);
