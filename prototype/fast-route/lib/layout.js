@@ -236,9 +236,6 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
     const bz = Math.min(Math.max(B + cabinet.depth + 0.5 + bw / 2, 0.06 * d), F - bw / 2 - 0.05);
     const baseBed = sized('bed', { x: L + bl / 2, z: bz, sx: bl, sz: bw });
     const night = (z) => (z - 0.21 >= B + cabinet.depth + 0.03 && z + 0.21 <= F - 0.02 && w >= 2.4 ? { x: L + 0.24, z, sx: 0.42, sz: 0.42 } : null);
-    const nightA = night(baseBed.z - baseBed.sz / 2 - 0.27), nightB = night(baseBed.z + baseBed.sz / 2 + 0.27);
-    const rug = { x: L + 0.9 + Math.min(2.0, w - 0.95) / 2, z: Math.min(bz, F - Math.min(bw + 0.9, d - 0.5) / 2 - 0.05), sx: Math.min(2.0, w - 0.95), sz: Math.min(bw + 0.9, d - 0.5) };
-    const g = place('bed', baseBed, [nightA, nightB], [{ x: baseBed.x, z: baseBed.z }, rug]);
     // A bedside table follows the bed until the homeowner moves or turns it on its own; then it keeps its own spot.
     const bedside = (key, p) => {
       if (!p || gone(key)) return null;
@@ -249,13 +246,36 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
       return { ...q, x: clamp(at?.x ?? q.x, L + hx, R - hx), z: clamp(at?.z ?? q.z, B + hz, F - hz), detached: true };
     };
     const seat = w >= 4 && d >= 3.4 ? { x: Math.min(L + 3.3, R - 0.75), z: B + 1.1, sx: 0.85, sz: 0.85 } : null;
-    return done({
+    const bedroom = (offset = 0) => {
+      const bed = {...baseBed, z:baseBed.z + offset};
+      const nightA = night(bed.z - bed.sz / 2 - 0.27), nightB = night(bed.z + bed.sz / 2 + 0.27);
+      const rug = {x:L + 0.9 + Math.min(2.0, w - 0.95) / 2, z:Math.min(bz + offset, F - Math.min(bw + 0.9, d - 0.5) / 2 - 0.05), sx:Math.min(2.0, w - 0.95), sz:Math.min(bw + 0.9, d - 0.5)};
+      const g = place('bed', bed, [nightA, nightB], [{x:bed.x,z:bed.z}, rug]);
+      return done({
         sofa: null, table: null, lamp: null, sidetable: null,
         bed: g.item, nightA: bedside('nightA', g.companions[0]), nightB: bedside('nightB', g.companions[1]),
         pendant: g.followers[0],
         rug: keep('rug', g.followers[1]),
         chair: placed('chair', seat), sideboard: sideboardAt(), plant: keep('plant', plantAt(seat)),
-    });
+      });
+    };
+    const usual = bedroom();
+    const automatic = designFurniture && shape && !shape.legacy && usual.layout.bed && !hasPose('bed') &&
+      st.variants.bed == null && !st.locked.has('bed') && !hasPose('nightA') && !hasPose('nightB') &&
+      !st.locked.has('nightA') && !st.locked.has('nightB');
+    if (!automatic || !fitToShape(geometry, usual).some(issue => issue.key === 'bed')) return usual;
+
+    // Try sliding the standard bed along its wall first. A bedside table is optional when it would still block the door.
+    for (const offset of [-0.15, 0.15, -0.30, 0.30, -0.45, 0.45, -0.60, 0.60]) {
+      const candidate = bedroom(offset);
+      const {layout} = candidate;
+      if (!optionFits(geometry, candidate, [layout.bed], [], 0, occupiedRoomFurniture({...layout, bed:null}))) continue;
+      for (const {key} of fitToShape(geometry, candidate)) {
+        if (key === 'nightA' || key === 'nightB') layout[key] = null;
+      }
+      return candidate;
+    }
+    return usual;
   }
   const rug = { x: L + 0.8 + Math.min(2.0, w - 0.9) / 2, z: sofa.z, sx: Math.min(2.0, w - 0.9), sz: Math.min(2.6, d - 0.5) };
   const fullCuratedSet = space === '客廳' && curatedSet != null && curatedItems.length > 0 && curatedItems.every(item => !item.individual);

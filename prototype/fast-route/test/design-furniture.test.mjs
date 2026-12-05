@@ -9,6 +9,7 @@ import { apply, validate } from '../lib/edit-commands.js';
 
 const { Box3, Vector3 } = await import('three');
 const { buildScene } = await import('../lib/scene.js');
+const { buildHomeOverview } = await import('../lib/home3d.js');
 const look = {name:'測試',floor:'#c9a77c',wall:'#f2efe9',sofa:'#d5c7af',accent:'#a2562d',cabinet:'#d8c3a5',rug:'#e8e0d2'};
 const seats = size => (roomLayout(size).layout.fixtures ?? []).filter(piece => piece.diningSeat);
 
@@ -153,6 +154,34 @@ test('moving or rotating a generated desk keeps its fitted size through save and
     assert.equal(blocked.ok, false);
     assert.match(blocked.reason, /重疊|擋到|放不下/);
   }
+});
+
+test('a generated double bed shifts along its wall to clear a traced bedroom door', () => {
+  const id = 'main';
+  const polygon = [[4.6667,0.6667],[8.2667,0.6667],[8.2667,3.6667],[4.6667,3.6667]];
+  const walls = polygon.map((a, i) => ({id:'wall' + i, a, b:polygon[(i + 1) % polygon.length], height:2.8, thickness:0.12, left:null, right:id}));
+  const openings = [
+    {id:'window', wall:'wall0', kind:'window', offset:1.71, width:1.62, height:1.2, sill:0.9},
+    {id:'door', wall:'wall2', kind:'door', offset:2.825, width:0.85, height:2.1},
+  ];
+  const home = {rooms:[{id, name:'主臥', type:'臥室', polygon}], walls, openings};
+  const traced = roomGeometry(home, id);
+  assert.deepEqual([traced.w, traced.d], [3.6, 3]);
+  const size = {...traced, designFurniture:{desk:'none'}};
+  const fitted = roomLayout(size);
+  assert.equal(fitted.layout.bed.sz, 1.5);
+  assert.equal(fitToShape(size, fitted).some(issue => issue.key === 'bed'), false);
+  const overview = buildHomeOverview(home, {sizeForRoom:() => size});
+  try {
+    const bed = overview.model.getObjectByName('furniture:' + id)?.getObjectByName('bed');
+    assert.ok(bed, 'the actual whole-home scene contains the bed');
+    assert.equal(bed.position.z, fitted.layout.bed.z);
+  } finally {
+    overview.dispose();
+  }
+  const edited = roomLayout({...size, edits:{positions:{bed:{x:-0.8,z:-0.25}}}});
+  assert.equal(edited.layout.bed.z, -0.25);
+  assert.equal(edited.layout.bed.sz, 1.5);
 });
 
 test('a generated study tries a compact desk and keeps its chair clear of a measured column', () => {

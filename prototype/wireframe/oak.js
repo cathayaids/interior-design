@@ -7058,7 +7058,7 @@ function quickReadPanel(state, id, run, note) {
     home ? el('figure', {class:'quick-plan-figure'}, svg(planSvg(home, {kinds:new Map(rooms.map(space => [space.id, space.kind])),
       names:new Map(rooms.map(space => [space.id, space.name])), floor:swatches[0].color, wall:swatches[1].color, selected:active?.id,
       label:'讀到的平面圖：' + rooms.map(space => space.name).join('、')})),
-      el('figcaption', {}, svg(swatchSvg(swatches, 14)), '點右邊的風格，這張圖馬上換顏色'))
+      el('figcaption', {}, svg(swatchSvg(swatches, 14)), '換風格，平面圖也會換色'))
       : el('p', {class:'quick-plan-note'}, '這張圖只讀到房名和大小，3D 會先用示意格局排。'),
     el('ul', {class:'quick-room-list', 'aria-label':'讀到的空間'}, rooms.map(space => {
       const ping = roomPing(home, space), index = state.spaces.indexOf(space);
