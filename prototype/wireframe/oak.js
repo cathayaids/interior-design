@@ -2662,7 +2662,6 @@ function notificationPreviewSettings() {
 
 function settingsPage() {
   const project = accountProject();
-  const previewProject = (project?.draft.unlocked ? project : ownHomes().find(([, home]) => home.draft.unlocked)?.[1]);
   const preferences = notificationPreviewSettings();
   const preferenceStatus = el('small', {role:'status'});
   const option = (key, label, description) => {
@@ -2689,7 +2688,9 @@ function settingsPage() {
       option('design', '3D、施工圖好了', '顯示設計與施工圖就緒的通知範例'),
       accountRow('家人改了設計', '共同編輯尚未開放。', pill('未開放', 'linen')),
       option('team', '團隊回覆', '顯示丈量與交接的通知範例'), preferenceStatus,
-      previewProject && el('a', {href:href('notices', previewProject.id), class:'text-link'}, '看通知範例')),
+      project?.draft.unlocked
+        ? el('a', {href:href('notices', project.id), class:'text-link'}, '看通知範例')
+        : project && el('small', {class:'muted'}, '這個作品開啟進階試玩後，就能查看通知範例。')),
     accountCard('資料與隱私', accountProjectPicker('settings', project),
       accountRow('下載作品備份', project ? project.name + '・草稿及可用的原始檔案' : '建立作品後即可下載。',
         project && el('button', {type:'button', class:'button secondary', onclick:async event => {

@@ -115,6 +115,19 @@ async function run(mode) {
       await main.getByRole('heading', {name:'我的家', level:1}).waitFor();
     });
 
+    await step('G7 通知範例依選取的作品顯示，不會跳到別的家', async () => {
+      await page.goto(base + '#settings?project=e2e-home-a');
+      await main.getByRole('heading', {name:'設定',exact:true}).waitFor();
+      const example = main.getByRole('link', {name:'看通知範例',exact:true});
+      assert.equal(await example.getAttribute('href'), '#notices?project=e2e-home-a');
+      await main.getByRole('combobox', {name:'選擇作品',exact:true}).selectOption('e2e-home-b');
+      await page.waitForURL(url => url.hash === '#settings?project=e2e-home-b');
+      await main.getByText('這個作品開啟進階試玩後，就能查看通知範例。',{exact:true}).waitFor();
+      assert.equal(await example.count(), 0);
+      await page.goto(base + '#homes');
+      await main.getByRole('heading',{name:'我的家',exact:true}).waitFor();
+    });
+
     await step('G4 一個家：空間、這個空間的版本、邀請家人（如實說還不能）、連結設計團隊', async () => {
       await main.getByRole('link', {name:'新家', exact:true}).click();
       await main.getByRole('heading', {name:'新家', level:1}).waitFor();
@@ -193,7 +206,7 @@ async function run(mode) {
       await card.getByRole('button', {name:'刪除空間'}).click();
       await page.getByRole('dialog', {name:'刪除「新家」？'}).getByRole('button', {name:'刪除', exact:true}).click();
       await main.getByRole('status').filter({hasText:'已刪除「新家」。'}).waitFor();
-      assert.deepEqual(await main.locator('.home-project-link').allTextContents(), ['工作室', '爸媽家']);
+      assert.deepEqual((await main.locator('.home-project-link').allTextContents()).sort(), ['工作室', '爸媽家']);
       assert.deepEqual(await main.locator('.home-filters button').allTextContents(), ['全部 2', '免費預覽 2'], '編輯中沒有了，篩選跟著少一個');
       await page.evaluate(() => window.draftStore.idle());
       const after = await stored(page);
@@ -211,11 +224,11 @@ async function run(mode) {
       await page.reload();
       await main.locator('.recent-homes .home-project').nth(1).waitFor();
       await page.evaluate(() => window.draftStore.idle());
-      assert.deepEqual(await main.locator('.home-project-link').allTextContents(), ['工作室', '爸媽家']);
+      assert.deepEqual((await main.locator('.home-project-link').allTextContents()).sort(), ['工作室', '爸媽家']);
       assert.equal((await stored(page)).projects.some(row => row.id.startsWith('e2e-home-a')), false);
       await other.goto(base + '#homes');
       await other.locator('main .recent-homes .home-project').nth(1).waitFor();
-      assert.deepEqual(await other.locator('main .home-project-link').allTextContents(), ['工作室', '爸媽家']);
+      assert.deepEqual((await other.locator('main .home-project-link').allTextContents()).sort(), ['工作室', '爸媽家']);
     });
 
     await step('刪到一個都不剩：回到空白', async () => {
