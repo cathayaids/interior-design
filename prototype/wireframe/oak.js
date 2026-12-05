@@ -2464,10 +2464,21 @@ function homesPage() {
     const status = homeStatus(state);
     const thumb = homeThumb(id);
     const rooms = state.spaces?.filter(space => space?.name).length ?? 0;
+    // #117: the cover says where it comes from. The home's own 3D picture is shown whole (contain); without one (or when
+    // it cannot be read), a style reference fills the same 3:2 frame, centred and never stretched, and is labelled so.
+    const tag = el('span', {class:'home-project-tag', 'aria-hidden':'true'}, thumb ? '你的 3D' : '風格參考圖');
+    const visual = el('div', {class:'home-project-visual', 'data-cover':thumb ? '3d' : 'reference'});
+    const asReference = picture => {
+      visual.dataset.cover = 'reference';
+      tag.textContent = '風格參考圖';
+      picture.alt = project.name + '・風格參考圖';
+      picture.src = projectPhoto(stages.length - 1, state);
+    };
+    const picture = el('img', {src:thumb ?? projectPhoto(stages.length - 1, state), alt:project.name + (thumb ? '・3D 畫面' : '・風格參考圖'), decoding:'async',
+      ...(thumb ? {onerror:event => { if (visual.dataset.cover === '3d') asReference(event.target); }} : {})});
+    visual.append(picture, tag);
     return el('article', {class:'home-project', 'data-status':status},
-      el('div', {class:'home-project-visual'},
-        el('img', {src:thumb ?? projectPhoto(stages.length - 1, state), alt:project.name + (thumb ? '的 3D' : '的風格參考照'), ...(thumb ? {} : {'data-reference':''})}),
-        !thumb && el('span', {class:'home-project-tag'}, '還沒看過 3D')),
+      visual,
       el('div', {class:'home-project-info'},
         el('div', {class:'home-project-meta'},
           el('a', {href:resumeHref(id, project), class:'home-project-link'}, project.name),

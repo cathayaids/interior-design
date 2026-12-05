@@ -7773,12 +7773,53 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const favorite = main.locator('#dash-favorites .favorite-card');
     assert.equal(await favorite.count(), 1);
     assert.match(await favorite.innerText(), /椅/);
+    const favoritePicture = favorite.locator('.home-project-visual img');
+    if (await favoritePicture.count()) assert.equal(await favoritePicture.evaluate(node => getComputedStyle(node).objectFit), 'contain', '收藏卡樣式不變');
     await favorite.getByRole('button', {name:/^取消收藏/}).click();
     await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('interior-design.favorites.v1'))), []);
     assert.ok(paidHome, 'the paid home of the step before is here');
-    const DAY = 86400000;
+    // #117: a home without its own 3D picture shows a style reference that fills the 3:2 frame (centred, not stretched)
+    // and says 風格參考圖; the home's own 3D picture stays whole and says 你的 3D; one that cannot be read falls back.
     const cardOf = homeId => main.locator('.recent-homes .home-project').filter({has:page.locator('a[href*="project=' + homeId + '"]')});
+    const coverOf = homeId => cardOf(homeId).locator('.home-project-visual');
+    const coverFacts = homeId => coverOf(homeId).evaluate(visual => {
+      const picture = visual.querySelector('img'), frame = visual.getBoundingClientRect(), box = picture.getBoundingClientRect();
+      return {cover:visual.dataset.cover, fit:getComputedStyle(picture).objectFit, position:getComputedStyle(picture).objectPosition,
+        tag:visual.querySelector('.home-project-tag')?.textContent, alt:picture.alt, ratio:Math.round(frame.width / frame.height * 100) / 100,
+        fills:Math.abs(box.width - frame.width) < 1 && Math.abs(box.height - frame.height) < 1, loaded:picture.complete && picture.naturalWidth > 0};
+    });
+    const square3d = await page.evaluate(() => { const canvas = Object.assign(document.createElement('canvas'), {width:300, height:300});
+      const context = canvas.getContext('2d'); context.fillStyle = '#5f7a6a'; context.fillRect(0, 0, 300, 300); return canvas.toDataURL('image/png'); });
+    await page.evaluate(([withPicture, without, picture]) => {
+      for (const id of [withPicture, without]) localStorage.removeItem('interior-design.thumb.v2:' + id);
+      localStorage.setItem('interior-design.thumb.v1:' + withPicture, picture);
+      localStorage.removeItem('interior-design.thumb.v1:' + without);
+    }, [paidHome, id, square3d]);
+    await page.goto(base + '#homes');
+    await title('我的空間');
+    await page.waitForFunction(() => [...document.querySelectorAll('.recent-homes img')].every(node => node.complete));
+    const referenceCover = await coverFacts(id);
+    assert.deepEqual([referenceCover.cover, referenceCover.fit, referenceCover.position, referenceCover.tag, referenceCover.alt, referenceCover.ratio, referenceCover.fills, referenceCover.loaded],
+      ['reference', 'cover', '50% 50%', '風格參考圖', '小孩書房・風格參考圖', 1.5, true, true], '參考圖填滿 3:2、置中不變形並標示：' + JSON.stringify(referenceCover));
+    const ownCover = await coverFacts(paidHome);
+    assert.deepEqual([ownCover.cover, ownCover.fit, ownCover.tag, ownCover.ratio, ownCover.loaded], ['3d', 'contain', '你的 3D', 1.5, true], '3D 封面完整並標示來源：' + JSON.stringify(ownCover));
+    assert.equal(await main.getByText('還沒看過 3D').count(), 0, '不再說還沒看過 3D');
+    // A saved picture that cannot be read (an older, broken one) shows the reference with its label.
+    await page.evaluate(withPicture => localStorage.setItem('interior-design.thumb.v1:' + withPicture, 'data:image/png;base64,AAAA'), paidHome);
+    await page.reload();
+    await title('我的空間');
+    await page.waitForFunction(id => document.querySelector('.recent-homes a[href*="project=' + id + '"]')?.closest('.home-project').querySelector('.home-project-visual').dataset.cover === 'reference', paidHome);
+    assert.equal((await coverFacts(paidHome)).tag, '風格參考圖');
+    // The filters and the card links still work with the new covers.
+    const filters = main.getByRole('group', {name:'依狀態篩選'});
+    await filters.getByRole('button', {name:/^已解鎖/}).click();
+    assert.equal(await cardOf(paidHome).count(), 1);
+    assert.equal(await cardOf(id).count(), 0, '篩選照常');
+    await filters.getByRole('button', {name:/^全部/}).click();
+    assert.equal(await cardOf(id).count(), 1);
+    await page.evaluate(withPicture => localStorage.removeItem('interior-design.thumb.v1:' + withPicture), paidHome);
+    const DAY = 86400000;
     // Review 6: a card resumes on the 3D or the editor, not on the drawings browsed after the editor.
     await page.goto(base + '#edit?project=' + paidHome);
     await page.waitForFunction(() => document.body.dataset.page === 'edit');
