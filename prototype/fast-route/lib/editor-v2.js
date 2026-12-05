@@ -8,6 +8,16 @@
 //   sizeAdjustedNotice                                 6.1: one short sentence for catalogue size corrections
 import { normalizeRoomStateV2 } from './room-state-v2.js';
 import { placementCatalog, placementKeys, transformPlacementGroup, comparePlacementIds } from './placements-layout.js';
+import { furnitureCategories, pieceRotation, productRotation } from './furniture-catalog.js';
+
+/**
+ * AD-102: a trial product on the sofa, coffee table or chair faces the way the piece did, but its rotationY is in the
+ * product's own frame (replacementAngle). The way a placement faces, in the piece's frame, so the two compare.
+ */
+const isProductOn = (p, key) => Boolean(p?.quote) && Object.hasOwn(furnitureCategories, key ?? '');
+const facing = (p, key) => isProductOn(p, key) ? pieceRotation(key, p.rotationY) : p.rotationY;
+/** The rotationY that makes `p` face `angle` (in the piece's frame). */
+const facingAs = (p, key, angle) => isProductOn(p, key) ? productRotation(key, angle) : angle;
 
 /** The two photo-backed colourways of the living room: [the first style's, the alternate]. */
 export const COLOURWAYS = Object.freeze({ sofa: ['linen', 'fog'], chair: ['brick', 'green'] });
@@ -93,7 +103,8 @@ export function editedChanges(baseline, current, catalog = placementCatalog()) {
       : ['rug', 'pendant'].includes(keys[p.instanceId]) ? current.placements.filter(q => ['bed', 'dtable', 'desk'].includes(keys[q.instanceId])) : [];
     const carried = leaders.some(leader => leader && before.has(leader.instanceId) && carriedWith(b, p, before.get(leader.instanceId), leader));
     if (!carried && !samePose(b, p)) row('moved', p);
-    if (!carried && turn(b.rotationY - p.rotationY)) row('rotated', p, { by: turn(p.rotationY - b.rotationY) });
+    const key = keys[p.instanceId] ?? baseKeys[p.instanceId];
+    if (!carried && turn(facing(b, key) - facing(p, key))) row('rotated', p, { by: turn(facing(p, key) - facing(b, key)) });
     for (const flag of ['locked', 'hidden']) if (Boolean(b[flag]) !== Boolean(p[flag])) row(flag, p, { to: Boolean(p[flag]) });
   }
   // A group removed together is one row, named by its main piece.
@@ -133,12 +144,17 @@ export function undoChange(current, baseline, change) {
       next = transformPlacementGroup(next, p.instanceId, { position: { ...b.position } });
       break;
     case 'rotated':
-      next = transformPlacementGroup(next, p.instanceId, { rotationY: b.rotationY });
+      next = transformPlacementGroup(next, p.instanceId, { rotationY: facingAs(p, change.key, facing(b, change.key)) });
       break;
     case 'product':
     case 'variant':
     case 'finish':
     case 'size': {
+      if (change.kind === 'product') {
+        // The piece keeps facing the way it does now; only the frame of its rotationY follows the item (AD-102).
+        const now = facing(p, change.key);
+        p.rotationY = facingAs(b, change.key, now);
+      }
       if (change.kind === 'product' || change.kind === 'variant') { p.selection = structuredClone(b.selection); if (b.quote) p.quote = { ...b.quote }; else delete p.quote; }
       if (change.kind === 'product' || change.kind === 'size') { if (b.sizeMm) p.sizeMm = { ...b.sizeMm }; else delete p.sizeMm; }
       if (change.kind === 'finish') {

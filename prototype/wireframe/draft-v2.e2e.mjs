@@ -44,11 +44,11 @@ const v1Draft = {signedIn:true, seen3D:true, unlocked:true, editMode:'plan', ...
 const expected = foldColourways(convertV1ToV2(living, moved, catalog).state, {sofa:true, chair:false}, 0, catalog);
 const browser = await chromium.launch();
 
-// The conversion on opening is off by default (AD-089, option A); these pages turn it on, except where `convert` is false.
+// The conversion on opening is on by default since AD-102; `convert` false turns it off for that browser ('off').
 async function open(width, id, draft, route = '#edit?project=' + id, convert = true) {
   const context = await browser.newContext({viewport:{width, height:900}, reducedMotion:'reduce'});
   await context.addInitScript(([key, id, draft, convert]) => {
-    if (convert) localStorage.setItem('interior-design.roomstate-v2.convert-on-open', 'on');
+    if (!convert) localStorage.setItem('interior-design.roomstate-v2.convert-on-open', 'off');
     if (draft && !sessionStorage.getItem('seeded')) {
       localStorage.setItem(key, JSON.stringify({v:2, id, name:'舊的客廳', rev:1, draft}));
       sessionStorage.setItem('seeded', '1');
@@ -74,7 +74,7 @@ const undo = main => main.getByRole('button', {name:'復原上一步', exact:tru
 
 try {
   for (const width of [1440, 390]) {
-    // 0. Switched off (the default): the same old draft opens as v1, exactly as before.
+    // 0. Switched off in this browser: the same old draft opens as v1, exactly as before.
     const off = await open(width, 'demo-90', v1Draft, undefined, false);
     await off.main.locator('.panel-tab-body').waitFor();
     await off.page.evaluate(() => window.draftStore.idle());
@@ -162,7 +162,7 @@ try {
     // 4. Two tabs, one v2 room, both edited and saved (AD-091).
     const tabs = await browser.newContext({viewport:{width, height:900}, reducedMotion:'reduce'});
     await tabs.addInitScript(([key, draft]) => {
-      localStorage.setItem('interior-design.roomstate-v2.convert-on-open', 'on');
+      localStorage.removeItem('interior-design.roomstate-v2.convert-on-open');
       // Seeded once for the browser (both tabs share its storage), not once per tab.
       if (!localStorage.getItem('ad091-seeded')) {
         localStorage.setItem(key, JSON.stringify({v:2, id:'demo-96', name:'兩個分頁的客廳', rev:1, draft}));
@@ -239,7 +239,62 @@ try {
     }
     assert.deepEqual(tabErrors, []);
     await tabs.close();
-    console.log(`${width}px RoomState v2 draft conversion: open, undo stop, import check, two tabs: PASS`);
+
+    // 5. AD-102: a new room. Untouched it stays v1 (it follows the style and room size); its first change makes it v2 in
+    // that same step, so a reload keeps 「你改過的」 and undo, and nothing is converted or cleared again.
+    const fresh = {...v1Draft, edits:emptyRoomState(), changedRooms:{$set:[]}, history:[], future:[]};
+    const made = await open(width, 'demo-97', fresh);
+    await made.page.evaluate(() => window.draftStore.idle());
+    assert.equal((await stored(made.page, 'demo-97')).draft.edits.v, 1, 'an untouched room stays v1');
+    if (shots) await made.page.screenshot({path:`${shots}/${width}-new-room-before-edit.png`});
+    const madeTools = made.main.locator('.edit-advanced');
+    if (await madeTools.count() && !(await madeTools.evaluate(node => node.open))) await madeTools.locator('summary').click();
+    await made.main.getByRole('tab', {name:'選中', exact:true}).click();
+    await made.main.getByRole('combobox', {name:'正在編輯', exact:true}).selectOption({label:'茶几'});
+    await made.main.getByRole('button', {name:'位置', exact:true}).click();
+    await made.main.getByRole('button', {name:'往右移 5 公分', exact:true}).click();
+    const edited = await view(made.main);
+    const rows = await made.main.locator('.edited-rows li').allTextContents();
+    assert.equal(rows.length, 1, 'one row: ' + rows);
+    assert.match(rows[0], /^茶几 已移動配置/);
+    saved = await stored(made.page, 'demo-97');
+    assert.deepEqual([saved.draft.edits.v, saved.draft.history.length, saved.draft.v1Backup], [2, 1, undefined], 'v2 in the same step, its undo step kept');
+    assert.equal(saved.draft.catalogRevisionCreated, catalog.revision);
+    // The same room converted as the shared converter does it, then the same move: what this step must have drawn.
+    const moved2 = {...emptyRoomState(), positions:{table:{x:Math.round((at(system, 'table').position.x + 0.05) * 1000) / 1000, z:at(system, 'table').position.z}}};
+    assert.deepEqual(saved.draft.edits.placements.map(({origin, ...p}) => p), convertV1ToV2(living, moved2, catalog).state.placements.map(({origin, ...p}) => p),
+      'the step drew the room the converter would have');
+    await made.page.reload();
+    await made.main.locator('.panel-tab-body').waitFor();
+    await made.page.evaluate(() => window.draftStore.idle());
+    assert.equal(await made.page.locator('.history-cleared').count(), 0, 'nothing to tell: no undo step was dropped');
+    assert.deepEqual(await made.main.locator('.edited-rows li').allTextContents(), rows, '「你改過的」 after the reload');
+    assert.deepEqual(await view(made.main), edited, 'the same plan and quote after the reload');
+    assert.equal(await undo(made.main).isDisabled(), false, 'its undo step is still there');
+    if (shots) await made.page.screenshot({path:`${shots}/${width}-new-room-after-reload.png`});
+    saved = await stored(made.page, 'demo-97');
+    assert.deepEqual([saved.draft.edits.v, saved.draft.history.length, saved.draft.v1Backup], [2, 1, undefined]);
+    // Undo puts the untouched room back (v1 again); redo the edited v2 room.
+    await undo(made.main).click();
+    assert.deepEqual(await made.main.locator('.edited-rows li').allTextContents(), []);
+    assert.equal((await stored(made.page, 'demo-97')).draft.edits.v, 1);
+    await made.main.getByRole('button', {name:'重做', exact:true}).click();
+    assert.deepEqual(await view(made.main), edited, 'redo: the edited room again');
+    assert.deepEqual(await made.main.locator('.edited-rows li').allTextContents(), rows);
+    assert.deepEqual(made.errors, []);
+    await made.context.close();
+    // Switched off in this browser: the first change leaves the room v1, as before AD-102.
+    const off98 = await open(width, 'demo-98', fresh, undefined, false);
+    await off98.main.locator('.panel-tab-body').waitFor();
+    const off98Tools = off98.main.locator('.edit-advanced');
+    if (await off98Tools.count() && !(await off98Tools.evaluate(node => node.open))) await off98Tools.locator('summary').click();
+    await off98.main.getByRole('tab', {name:'選中', exact:true}).click();
+    await off98.main.getByRole('combobox', {name:'正在編輯', exact:true}).selectOption({label:'茶几'});
+    await off98.main.getByRole('button', {name:'位置', exact:true}).click();
+    await off98.main.getByRole('button', {name:'往右移 5 公分', exact:true}).click();
+    assert.equal((await stored(off98.page, 'demo-98')).draft.edits.v, 1);
+    await off98.context.close();
+    console.log(`${width}px RoomState v2 draft conversion: open, undo stop, import check, two tabs, new room: PASS`);
   }
 } finally {
   await browser.close();

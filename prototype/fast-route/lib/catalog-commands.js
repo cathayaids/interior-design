@@ -49,6 +49,12 @@ export function applyCatalogCommand(state,cmd,room,h) {
     next.placements.push(row);
   } else {
     row=p;row.selection=canonical;row.origin='user';delete row.custom;delete row.sizeMm;delete row.quote;
+    // AD-102: a trial product faces the way the illustrative piece's drawing does, which is not always the piece's own
+    // turn (the chair and the coffee table: replacementAngle). The page gives that angle; without it the pose is kept.
+    if (cmd.rotationY!==undefined) {
+      if (!Number.isFinite(cmd.rotationY)) reject('invalid_rotation');
+      row.rotationY=cmd.rotationY;
+    }
   }
   if (size && (cmd.sizeMm || ['room','range'].includes(found.sizeMode))) row.sizeMm=structuredClone(size);
   if (cmd.quote) row.quote=structuredClone(cmd.quote);

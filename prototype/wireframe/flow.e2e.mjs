@@ -230,6 +230,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const settled = tab => tab.evaluate(() => window.draftStore.idle());
   /** What is committed in the transaction store (IndexedDB), read through the page's read-only hook. */
   const stored = async (tab, id) => { await settled(tab); return tab.evaluate(key => window.draftStore.read(key), id); };
+  /** The record with each room's edits as the page reads them: v1 as stored, RoomState v2 through its read view (AD-102). */
+  // v1's turns and sizes are the owner's overrides; for a v2 room they are its differences from the baseline (D9 a).
+  const storedView = async (tab, id) => { await settled(tab); return tab.evaluate(async key => {
+    const record = await window.draftStore.read(key);
+    const {placementEdits, placementKeys} = await import('./fast-route/lib/placements-layout.js');
+    const read = (edits, baseline) => {
+      if (edits?.v !== 2) return edits;
+      const view = {...placementEdits(edits), v:2, rotations:{}, sizes:{}}, keys = placementKeys(edits);
+      const turn = a => { const n = ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI); return n < 1e-6 || 2 * Math.PI - n < 1e-6 ? 0 : n; };
+      for (const p of edits.placements) {
+        const b = (baseline ?? edits).placements.find(row => row.instanceId === p.instanceId);
+        if (!b || p.selection?.itemId !== b.selection?.itemId) continue;
+        if (turn(p.rotationY - b.rotationY)) view.rotations[keys[p.instanceId]] = turn(p.rotationY - b.rotationY);
+        if (p.sizeMm && JSON.stringify(p.sizeMm) !== JSON.stringify(b.sizeMm)) view.sizes[keys[p.instanceId]] = {w:p.sizeMm.w / 1000, d:p.sizeMm.d / 1000};
+      }
+      return view;
+    };
+    if (record?.draft) {
+      record.draft.edits = read(record.draft.edits, record.draft.editsBaseline);
+      for (const space of record.draft.spaces ?? []) if (space?.edits) space.edits = read(space.edits, space.editsBaseline);
+    }
+    return record;
+  }, id); };
   const storedAll = async tab => { await settled(tab); return tab.evaluate(() => window.draftStore.all()); };
   /** Write to the transaction store behind the page's back, as another writer would (no notice is sent). */
   const rawStore = (tab, change) => tab.evaluate(({change}) => new Promise((resolve, reject) => {
@@ -3136,7 +3159,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await options.getByRole('button', {name:/^省一點：換成/}).locator('img').getAttribute('src'), /mock-sofa-0[1-8]\.webp$/);
     await main.getByRole('group', {name:'選擇客廳家具'}).getByRole('button', {name:'單椅', exact:true}).click();
     await title('單椅的規格示例');
-    const chair = async () => (await stored(page, id)).draft.edits.curatedItems.filter(row => row.slotId === 'chair').map(row => [row.productId, row.name, row.unitPriceTwd]);
+    const chair = async () => (await storedView(page, id)).draft.edits.curatedItems.filter(row => row.slotId === 'chair').map(row => [row.productId, row.name, row.unitPriceTwd]);
     const chosen = await offered(options.getByRole('button', {pressed:true}));
     const chosenId = chosen.picture.match(/mock-chair-0\d/)[0], chosenName = chosen.lines[1].split('・')[0], chosenPrice = Number(chosen.lines[3].replace(/\D/g, ''));
     assert.deepEqual(await chair(), [[chosenId, chosenName, chosenPrice]], '房間存的是這一件商品');
@@ -3274,24 +3297,38 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal((await stored(page, id)).draft.materialTier, 'plus');
 
     // (3) The chair was turned 15° in the editor: products are still offered, and the one chosen keeps that angle.
-    const withEdits = async change => {
-      const record = await stored(page, id);
-      await rawStore(page, {put:{...record, draft:{...record.draft, materialTier:'base', edits:change(structuredClone(record.draft.edits))}}});
+    // The same edit in the room's own format: v1 overrides, or (AD-102: the room is v2 since its first change) placements.
+    const withEdits = async (change, changeV2) => {
+      const record = await stored(page, id), edits = structuredClone(record.draft.edits);
+      const keys = edits.v === 2 ? await page.evaluate(async state => (await import('./fast-route/lib/placements-layout.js')).placementKeys(state), edits) : null;
+      const idOf = key => Object.keys(keys).find(instanceId => keys[instanceId] === key);
+      await rawStore(page, {put:{...record, draft:{...record.draft, materialTier:'base', edits:edits.v === 2 ? changeV2(edits, idOf) : change(edits)}}});
       await page.reload();
     };
     await d1(id);
-    await withEdits(edits => ({...edits, rotations:{...edits.rotations, chair:15 * Math.PI / 180}}));
+    await withEdits(edits => ({...edits, rotations:{...edits.rotations, chair:15 * Math.PI / 180}}), (state, idOf) => {
+      const chair = state.placements.find(p => p.instanceId === idOf('chair'));
+      chair.rotationY = (chair.rotationY + 15 * Math.PI / 180) % (2 * Math.PI);
+      chair.origin = 'user';
+      return state;
+    });
     await title('單椅的規格示例');
     const turned = options.getByRole('button', {name:/：換成/});
     await turned.first().waitFor({timeout:15000});
     await turned.first().click();
     await main.locator('.materials-note').waitFor();
-    const row = (await stored(page, id)).draft.edits.curatedItems.find(item => item.slotId === 'chair');
+    const row = (await storedView(page, id)).draft.edits.curatedItems.find(item => item.slotId === 'chair');
     assert.equal(row.placement.rotationDegrees, 285, '換上的商品保留轉過的角度');
-    assert.equal((await stored(page, id)).draft.edits.rotations?.chair, undefined);
+    assert.equal((await storedView(page, id)).draft.edits.rotations?.chair, undefined);
 
     // (4) The chair was taken out in the editor: D1 says the room has none, with no specs and no current choice.
-    await withEdits(edits => ({...edits, removed:[...(edits.removed ?? []), 'chair']}));
+    await withEdits(edits => ({...edits, removed:[...(edits.removed ?? []), 'chair']}), (state, idOf) => {
+      // As the shared remove does it (placement-actions.js): the chair has no companion that goes with it.
+      const chair = state.placements.find(p => p.instanceId === idOf('chair'));
+      const {instanceId, selection, position, rotationY, sizeMm} = chair;
+      return {...state, placements:state.placements.filter(p => p !== chair),
+        removedDefaults:[...state.removedDefaults, {instanceId, selection, position, rotationY, ...(sizeMm && {sizeMm})}]};
+    });
     await title('單椅的規格示例');
     await main.locator('.product-spotlight.no-piece').getByText('房內沒有單椅', {exact:true}).waitFor();
     assert.equal(await main.locator('.spot-price, .sample-note').count(), 0, '沒有規格與價格');
@@ -3340,7 +3377,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await drawPlan();
     await title(/^客廳・/, 12000);
     const id = projectOf(page);
-    const row = async slot => (await stored(page, id)).draft.edits.curatedItems.find(item => item.slotId === slot);
+    const row = async slot => (await storedView(page, id)).draft.edits.curatedItems.find(item => item.slotId === slot);
 
     // The sofa button on D1: the cheapest sofa that fits stands against the left wall, turned 90°.
     await page.goto(base + '#materials?project=' + id);
@@ -6234,12 +6271,16 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await large.isDisabled(), false, 'without the own piece the large table fits');
     // The homeowner's own 60 × 60 cm piece stands 64 cm to the right of the table's centre (clear of the small table).
     const seeded = await stored(page, id);
-    seeded.draft.edits.own.push({id:'qa1', w:60, d:60, h:45, x:at.x + .64, z:at.z});
+    const ownPiece = {w:60, d:60, h:45, x:at.x + .64, z:at.z};
+    // v1: an own piece in the edits; v2 (the room is v2 since its first change, AD-102): a custom placement.
+    if (seeded.draft.edits.v === 2) seeded.draft.edits.placements.push({instanceId:'p' + seeded.draft.edits.nextInstance++,
+      custom:{kind:'own', sizeMm:{w:600, d:600, h:450}}, position:{x:ownPiece.x, z:ownPiece.z}, rotationY:0, origin:'user'});
+    else seeded.draft.edits.own.push({id:'qa1', ...ownPiece});
     await rawStore(page, {put:seeded});
     await page.reload();
     await main.locator('.arrangement-stage [data-piece^="own:"]').waitFor();
     const state = async () => {
-      const {draft, rev} = await stored(page, id);
+      const {draft, rev} = await storedView(page, id);
       return {rev, records:draft.history.length, version:draft.layoutVersion, product:draft.edits.curatedItems.find(row => row.slotId === 'table')?.productId};
     };
     const quote = main.locator('.quote-fold .stage-quote strong');
@@ -6299,7 +6340,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     /* -- an idle tab never writes -- */
     await tabB.goto(base + '#homes');
     const revA = (await stored(tabB, idA)).rev;
-    assert.ok((await stored(tabB, idA)).draft.edits.removed.includes('table'));
+    assert.ok((await storedView(tabB, idA)).draft.edits.removed.includes('table'));
     await tabB.evaluate(() => dispatchEvent(new HashChangeEvent('hashchange')));
     await tabB.goto(base + '#homes?section=help');
     assert.equal((await stored(tabB, idA)).rev, revA, 'looking around and redrawing make no design operation');
@@ -6370,7 +6411,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await tabB.waitForFunction(id => !location.hash.endsWith('project=' + id), idA);
     const idCopy = projectOf(tabB);
     await mainB.locator('.split-note').waitFor();
-    const main1 = await stored(tabB, idA), copy1 = await stored(tabB, idCopy);
+    const main1Stored = await stored(tabB, idA);
+    const main1 = await storedView(tabB, idA), copy1 = await storedView(tabB, idCopy);
     assert.ok(main1 && copy1, 'both designs are stored: ' + tabB.url() + ' / ' + (await ids(tabB)).join(', '));
     assert.equal(main1.draft.idea, '另一個寫者先存的版本', 'the first writer\'s design is whole');
     assert.ok(main1.draft.edits.removed.includes('table'));
@@ -6379,7 +6421,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // Each opens from 「我的家」, and a later change in one leaves the other alone.
     await mainB.getByRole('button',{name:'拿掉茶几',exact:true}).click();
     await mainB.getByRole('button',{name:'放回茶几',exact:true}).click();
-    assert.deepEqual(await stored(tabB, idA), main1, 'a change in the copy must not touch the original');
+    assert.deepEqual(await stored(tabB, idA), main1Stored, 'a change in the copy must not touch the original');
     assert.equal((await ids(tabB)).length, count + 1, 'exactly one more design');
     const homes = await context.newPage();
     await homes.goto(base + '#homes');
@@ -7198,7 +7240,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await swap.waitFor({timeout:15000});
     await swap.click();
     await main.locator('.materials-note').waitFor();
-    const chosen = (await stored(page, home)).draft.edits.curatedItems.find(item => item.slotId === 'chair');
+    const chosen = (await storedView(page, home)).draft.edits.curatedItems.find(item => item.slotId === 'chair');
     assert.ok(chosen, '換的商品存在這個家');
     // Both ways back lead to the editor of the same home, with the product in it.
     assert.equal(new URL(await main.locator('.addon-bar .back-link').evaluate(node => node.href)).hash, '#edit?project=' + home);
@@ -7406,13 +7448,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await openAdd();
     await button('＋ 立燈').click();
     await openRoom(1);
-    const downstairs = (await stored(page, home)).draft.edits;
+    const downstairs = (await storedView(page, home)).draft.edits;
     assert.ok(downstairs.added.length > 0);
     await pickPiece('單椅');
     await button('位置').click();
     await button('旋轉 90°').click();
     await button('還原這件的位置').click();
-    saved = (await stored(page, home)).draft;
+    saved = (await storedView(page, home)).draft;
     assert.equal(saved.spaces[1].edits.rotations.chair, undefined);
     assert.deepEqual(saved.edits, downstairs);
     await button('旋轉 90°').click();
@@ -7420,7 +7462,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await button('尺寸').click();
     await button('寬（左右）減 10 公分').click();
     await button('還原原本的尺寸').click();
-    saved = (await stored(page, home)).draft;
+    saved = (await storedView(page, home)).draft;
     assert.equal(saved.spaces[1].edits.sizes.rug, undefined);
     assert.ok(saved.spaces[1].edits.rotations.chair);
     assert.deepEqual(saved.edits, downstairs);
@@ -7446,12 +7488,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
 
     // An older draft: rooms without ids, one set of living-room edits on the draft, ticks kept by name. They all go to the
     // first room of that name; the second 「客廳」 starts clean.
-    const legacy = {...record, id:'demo-legacy-two-living', name:'舊的兩個客廳', draft:{...record.draft,
-      spaces:record.draft.spaces.slice(0, 2).map(({id, colourways, edits, ...space}) => ({...space, name:'客廳'})),
+    // Older drafts are RoomState v1 (AD-102: this home's first room is v2 since its first change, so it is written back
+    // as the v1 edits it reads as, without the v2 room's baseline and catalogue fields).
+    const {editsBaseline, editsCreated, productColourways, ownSketches, catalogRevisionCreated, catalogRevisionSeen, v1Backup, ...older} = record.draft;
+    const v1Edits = (await storedView(page, home)).draft.edits;
+    delete v1Edits.v;
+    const legacy = {...record, id:'demo-legacy-two-living', name:'舊的兩個客廳', draft:{...older, edits:{...v1Edits, v:1},
+      spaces:record.draft.spaces.slice(0, 2).map(({id, colourways, edits, editsBaseline, editsCreated, productColourways, ...space}) => ({...space, name:'客廳'})),
       activeSpace:1, chairChanged:true, excludedQuoteKeys:{$set:[JSON.stringify(['客廳', 'floor'])]}, history:[], future:[]}};
     delete legacy.draft.livingRoomId;
     delete legacy.draft.quoteKeysById;
     await rawStore(page, {put:legacy});
+    // First as before AD-102 (the conversion switched off): the v1 path draws the draft's edits in the first room.
+    await page.evaluate(() => localStorage.setItem('interior-design.roomstate-v2.convert-on-open', 'off'));
     await page.goto(base + '#homes');
     await page.reload();
     await title('我的空間');
@@ -7467,6 +7516,25 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await roomResult();
       assert.equal(await floorTicked(), floor, '舊案第 ' + (index + 1) + ' 間的地坪');
     }
+    // Then by default: opening converts the first room (its edits and the chair in 墨綠) and leaves the second clean.
+    // 「你改過的」 starts from the converted room (D9 a), so the chair is checked in what was saved.
+    await rawStore(page, {put:legacy});
+    await page.evaluate(() => localStorage.removeItem('interior-design.roomstate-v2.convert-on-open'));
+    await page.goto(base + '#homes');
+    await page.reload();
+    await title('我的空間');
+    for (const [index, floor] of [[0, false], [1, true]]) {
+      await legacyRoom(index);
+      assert.equal(await chairChanged(), 0, '舊案第 ' + (index + 1) + ' 間：轉換後「你改過的」從轉換後算起');
+      await roomResult();
+      assert.equal(await floorTicked(), floor, '舊案第 ' + (index + 1) + ' 間的地坪（轉換後）');
+    }
+    const converted = (await stored(page, 'demo-legacy-two-living')).draft;
+    assert.equal(converted.edits.v, 2, '第 1 間轉成 v2');
+    assert.deepEqual(converted.v1Backup.rooms.map(room => [room.spaceId, room.colourways?.chair]), [[converted.spaces[0].id, true]],
+      '轉換的是第 1 間，單椅的墨綠跟著它');
+    assert.ok(converted.edits.placements.some(p => p.selection?.finishOptionId?.endsWith('/green')), '第 1 間的單椅是墨綠');
+    assert.ok(!converted.spaces[1].edits || converted.spaces[1].edits.v !== 2, '第 2 間沒有修改，維持 v1');
     await rawStore(page, {remove:'demo-legacy-two-living'});
   });
 
@@ -7731,7 +7799,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.notDeepEqual(await place(chair), chairAt);
     await changes.getByRole('button', {name:'復原：單椅', exact:true}).click();
     await page.waitForFunction(() => !document.querySelector('.edited-rows li'));
-    assert.deepEqual(await place(main.locator('.arrangement-stage [data-piece="chair"]')), chairAt, '按復原回到原位');
+    // The first change made the room v2 (AD-102): its pieces are stored to the micrometre (room-convert.js), where the
+    // v1 layout drew 0.5500000000000003. Compared at that precision.
+    const micrometres = at => at.map(value => Math.round(value * 1e6) / 1e6);
+    assert.deepEqual(micrometres(await place(main.locator('.arrangement-stage [data-piece="chair"]'))), micrometres(chairAt), '按復原回到原位');
     // Say it: the sofa moves and the change is listed.
     const sofa = main.locator('.arrangement-stage [data-piece="sofa"]');
     const sofaAt = await place(sofa);
