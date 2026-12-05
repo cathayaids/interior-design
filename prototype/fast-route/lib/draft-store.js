@@ -24,6 +24,8 @@ export const STORES = ['projects', 'ops', 'imports', 'meta', 'media'];
 export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const SIGNED_IN = 'signedIn';
 const photoRenderKey = (id, gen) => 'photo-render|' + id + '|' + gen;
+const homeCoverKey = id => 'home-cover|' + id;
+export const LEGACY_COVER_PREFIXES = ['interior-design.thumb.v2:', 'interior-design.thumb.v1:'];
 export const OPENED_PREFIX = 'interior-design.opened.v1:';   // last-opened times written by an earlier S6 build (read-only)
 /** Seven full days after the last activity the project is over: at that instant, not one millisecond later. */
 const isExpired = (project, now) => !project.claimed && project.activeAt != null && now - project.activeAt >= KEEP_MS;
@@ -38,6 +40,7 @@ async function firstRev(tx, id) {
 async function removeExpired(tx, project, now) {
   await tx.delete('projects', project.id);
   if (project.gen) await tx.delete('meta', photoRenderKey(project.id, project.gen));
+  await tx.delete('meta', homeCoverKey(project.id));
   await dropCoordination(tx, project.id);
   await tx.put('meta', { key: 'expired|' + project.id, at: now, rev: project.rev });
 }
@@ -731,6 +734,15 @@ function keysOf(local) {
   return keys;
 }
 
+function legacyHomeCover(local, id) {
+  try {
+    const [v2, v1] = LEGACY_COVER_PREFIXES;
+    let picture;
+    try { picture = JSON.parse(local.getItem(v2 + id))?.picture; } catch { /* try the original format */ }
+    return typeof picture === 'string' && picture ? picture : local.getItem(v1 + id);
+  } catch { return null; }
+}
+
 /**
  * @param backend  {tx(mode, fn)}: runs fn(tx) in one transaction; tx has get(store, key), put(store, value), all(store)
  * @param local    a Storage (localStorage)
@@ -1192,6 +1204,34 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           return matches.length === 1 ? proven(matches[0]) : null;
         });
       } catch { return null; }
+    },
+    /** Replace the cover independently of draft edits. A later-opening view wins regardless of write order. */
+    async saveHomeCover({projectId, gen, openedAt, picture}, isCurrent = () => true) {
+      if (!Number.isFinite(openedAt) || typeof picture !== 'string' || !picture.startsWith('data:image/jpeg;base64,')) return false;
+      try {
+        return await backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!project || (project.gen ?? null) !== gen || isExpired(project, now())) return false;
+          const key = homeCoverKey(projectId);
+          const previous = await tx.get('meta', key);
+          if ((previous?.gen === gen && previous.openedAt >= openedAt) || !isCurrent()) return false;
+          await tx.put('meta', {key, gen, openedAt, picture});
+          return true;
+        });
+      } catch { return false; }
+    },
+    async readHomeCover(projectId, gen) {
+      const legacy = () => legacyHomeCover(local, projectId);
+      try {
+        return await backend.tx('readonly', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!project || (project.gen ?? null) !== gen || isExpired(project, now())) return null;
+          const cover = await tx.get('meta', homeCoverKey(projectId));
+          if (cover?.gen === gen) return cover.picture;
+          // Older covers are linked only by ID. An expired ID can now belong to a different home.
+          return await tx.get('meta', 'expired|' + projectId) ? null : legacy();
+        });
+      } catch { return legacy(); }
     },
     /** Every committed project, or null when the transaction store cannot be read. */
     async readAll() {

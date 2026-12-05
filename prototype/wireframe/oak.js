@@ -40,7 +40,7 @@ import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/library-thumbnails.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
 import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, remapMediaRefs, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX, MAX_DRAFT_BACKUP_BYTES,
-  CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS, canonical, textHash } from './fast-route/lib/draft-store.js';
+  CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS, LEGACY_COVER_PREFIXES, canonical, textHash } from './fast-route/lib/draft-store.js';
 
 const screen = document.querySelector('#screen');
 const furnitureCatalogCache = new Map(), furnitureCatalogState = new Map(), furnitureCatalogPending = new Set();
@@ -2288,25 +2288,19 @@ function favoriteButton(item) {
   return el('div', {class:'favorite-wrap'}, toggle, status);
 }
 
-/* A small picture of the home's own 3D, taken from the scene the user looked at last (result or this home's page).
- * It is a view of the design, not part of it: kept beside the drafts in localStorage. */
-const LEGACY_THUMB_PREFIX = 'interior-design.thumb.v1:';
-const THUMB_PREFIX = 'interior-design.thumb.v2:';
-function homeThumb(id) {
-  try { return readJson(localStorage, THUMB_PREFIX + id)?.picture ?? localStorage.getItem(LEGACY_THUMB_PREFIX + id); }
-  catch { return null; }
-}
+/* A small picture of the home's own 3D, kept beside the design in IndexedDB. */
 function saveHomeCover(id, container) {
-  if (!projects.get(id)?.isNew || !navigator.locks?.request) return undefined;
+  const project = projects.get(id);
+  if (!project?.isNew) return undefined;
   const openedAt = performance.timeOrigin + performance.now();
-  const key = THUMB_PREFIX + id;
-  return picture => navigator.locks.request(key, () => {
-    if (!container.isConnected || projectId !== id || !projects.get(id)?.isNew) return;
-    // Check the timestamp and replace the picture while holding the same cross-tab lock.
-    if (readJson(localStorage, key)?.openedAt > openedAt) return;
-    localStorage.setItem(key, JSON.stringify({openedAt, picture}));
-    localStorage.removeItem(LEGACY_THUMB_PREFIX + id);
-  }).catch(() => { /* Retain the previous picture when storage is full or unavailable. */ });
+  return async picture => {
+    if (!container.isConnected || projectId !== id) return;
+    // The first capture may arrive while the project is still being committed.
+    await draftStore.idle();
+    const gen = project.gen;
+    const isCurrent = () => container.isConnected && projectId === id && project.id === id && projects.get(id)?.gen === gen;
+    if (isCurrent()) await draftStore.saveHomeCover({projectId:id, gen, openedAt, picture}, isCurrent);
+  };
 }
 /** A picture whose home is gone (expired after seven days, removed, or never stored) goes too; every stored home,
  * conflict copies and waiting imports included, keeps its own. Runs after the store was read. */
@@ -2315,7 +2309,7 @@ function pruneHomeThumbs() {
   try {
     const keys = Array.from({length:localStorage.length}, (_, index) => localStorage.key(index));
     for (const key of keys) {
-      const prefix = [THUMB_PREFIX, LEGACY_THUMB_PREFIX].find(prefix => key?.startsWith(prefix));
+      const prefix = LEGACY_COVER_PREFIXES.find(prefix => key?.startsWith(prefix));
       if (prefix && !projects.get(key.slice(prefix.length))?.isNew) localStorage.removeItem(key);
     }
   } catch { /* nothing to clean when storage cannot be read */ }
@@ -2460,22 +2454,26 @@ function homesPage() {
   const projectCard = ([id, project]) => {
     const state = project.draft;
     const status = homeStatus(state);
-    const thumb = homeThumb(id);
     const rooms = state.spaces?.filter(space => space?.name).length ?? 0;
-    const referencePhoto = () => projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
+    const referencePhoto = projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
     // #117: the cover says where it comes from. The home's own 3D picture is shown whole (contain); without one (or when
     // it cannot be read), a style reference fills the same 3:2 frame, centred and never stretched, and is labelled so.
-    const tag = el('span', {class:'home-project-tag', 'aria-hidden':'true'}, thumb ? '你的 3D' : '風格參考圖');
-    const visual = el('div', {class:'home-project-visual', 'data-cover':thumb ? '3d' : 'reference'});
-    const asReference = picture => {
-      visual.dataset.cover = 'reference';
-      tag.textContent = '風格參考圖';
-      picture.alt = project.name + '・風格參考圖';
-      picture.src = referencePhoto();
-    };
-    const picture = el('img', {src:thumb ?? referencePhoto(), alt:project.name + (thumb ? '・3D 畫面' : '・風格參考圖'), decoding:'async',
-      ...(thumb ? {onerror:event => { if (visual.dataset.cover === '3d') asReference(event.target); }} : {})});
-    visual.append(picture, tag);
+    const tag = el('span', {class:'home-project-tag', 'aria-hidden':'true'});
+    const picture = el('img', {alt:'', decoding:'async', onerror:() => {
+      if (visual.dataset.cover === '3d') showCover(null);
+    }});
+    const visual = el('div', {class:'home-project-visual'}, picture);
+    function showCover(thumb) {
+      visual.dataset.cover = thumb ? '3d' : 'reference';
+      tag.textContent = thumb ? '你的 3D' : '風格參考圖';
+      picture.alt = project.name + (thumb ? '・3D 畫面' : '・風格參考圖');
+      picture.src = thumb || referencePhoto;
+      if (!tag.parentNode) visual.append(tag);
+    }
+    draftStore.readHomeCover(id, project.gen).then(thumb => {
+      if (!visual.isConnected || projects.get(id)?.gen !== project.gen) return;
+      showCover(thumb);
+    });
     return el('article', {class:'home-project', 'data-status':status},
       visual,
       el('div', {class:'home-project-info'},
