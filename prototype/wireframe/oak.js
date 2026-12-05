@@ -1710,7 +1710,7 @@ function preview({topPill = '', hotspots = false, onSpot = null, activeSpot = 'c
         el('small', {class:'reference-dimensions', 'aria-label':'配置尺寸（長、寬、高）'}, dims),
         el('small', {}, (size.windowType ?? '範例門窗') + '・待現場丈量')));
     if (isModel) {
-      const model = modelControls(content, size, look, hubTitle ? saveHomeCover(projectId) : undefined);
+      const model = modelControls(content, size, look, hubTitle ? saveHomeCover(projectId, content) : undefined);
       cameraControls = model.controls;
       model.restart();
     }
@@ -2296,19 +2296,17 @@ function homeThumb(id) {
   try { return readJson(localStorage, THUMB_PREFIX + id)?.picture ?? localStorage.getItem(LEGACY_THUMB_PREFIX + id); }
   catch { return null; }
 }
-function saveHomeCover(id) {
-  if (!projects.get(id)?.isNew) return undefined;
+function saveHomeCover(id, container) {
+  if (!projects.get(id)?.isNew || !navigator.locks?.request) return undefined;
   const openedAt = performance.timeOrigin + performance.now();
-  return picture => {
-    if (projectId !== id || !projects.get(id)?.isNew) return;
-    try {
-      const key = THUMB_PREFIX + id;
-      // A slow capture in another tab can't replace a design the user has opened more recently.
-      if (readJson(localStorage, key)?.openedAt > openedAt) return;
-      localStorage.setItem(key, JSON.stringify({openedAt, picture}));
-      localStorage.removeItem(LEGACY_THUMB_PREFIX + id);
-    } catch { /* Retain the previous picture when storage is full or unavailable. */ }
-  };
+  const key = THUMB_PREFIX + id;
+  return picture => navigator.locks.request(key, () => {
+    if (!container.isConnected || projectId !== id || !projects.get(id)?.isNew) return;
+    // Check the timestamp and replace the picture while holding the same cross-tab lock.
+    if (readJson(localStorage, key)?.openedAt > openedAt) return;
+    localStorage.setItem(key, JSON.stringify({openedAt, picture}));
+    localStorage.removeItem(LEGACY_THUMB_PREFIX + id);
+  }).catch(() => { /* Retain the previous picture when storage is full or unavailable. */ });
 }
 /** A picture whose home is gone (expired after seven days, removed, or never stored) goes too; every stored home,
  * conflict copies and waiting imports included, keeps its own. Runs after the store was read. */
@@ -3040,7 +3038,7 @@ function editModelStage(room, look) {
           render(false);
         },
       });
-      const onCover = saveHomeCover(projectId);
+      const onCover = saveHomeCover(projectId, container);
       if (onCover) own.api.requestCover?.(onCover);
       const zoom = delta => {
         const {index, atMin, atMax} = own.api.zoomBy(delta);
@@ -7074,7 +7072,7 @@ function firstDraftPage() {
     holder.replaceChildren();
     const byId = new Map(draftDesign.rooms.map(room => [room.id, room]));
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:firstDraftRoom, selectableRoomIds:rooms.map(room => room.id),
-      onCover:!state.generated && state.manualLayout !== 'ready' ? saveHomeCover(projectId) : undefined,
+      onCover:!state.generated && state.manualLayout !== 'ready' ? saveHomeCover(projectId, holder) : undefined,
       onSelectRoom:id => { if (id && id !== firstDraftRooms.get(draftDesign)) pick(id); },
       lookForRoom:room => {
         const drawn = byId.get(room.id);
@@ -7852,7 +7850,7 @@ function homeOverview({onPick, className = ''}) {
     if (!holder.isConnected) return;
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:current?.id, selectableRoomIds:[...byId.keys()],
-      onCover:saveHomeCover(projectId),
+      onCover:saveHomeCover(projectId, holder),
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
       // The library materials the room's edits chose, the map the single-room 3D gets (setMaterials).
@@ -7939,7 +7937,7 @@ function wholeLayoutPage(home) {
     if (!holder.isConnected || wholeView !== '3d') return;
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:selected?.id, selectableRoomIds:designRooms.map(room => room.id),
-      onCover:saveHomeCover(projectId),
+      onCover:saveHomeCover(projectId, holder),
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
       // The same room layout the single-room views use, so each room shows the furniture that really fits.
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
@@ -9435,7 +9433,7 @@ function focusedResultPage() {
       sceneApi = mountRoom3D(stage, look, 'A', size, failure, draft.zoomIndex,
         {mode,time:draft.daylight,lightsOn:draft.lightsOn,onPose,fullViewport:true,quickStart:designSessions.has(space)});
       scene = sceneApi;
-      const onCover = mode === 'orbit' && saveHomeCover(projectId);
+      const onCover = mode === 'orbit' && saveHomeCover(projectId, stage);
       if (onCover) sceneApi.requestCover?.(onCover);
       const showWhenReady = () => {
         if (!stage.dataset.ready) return;

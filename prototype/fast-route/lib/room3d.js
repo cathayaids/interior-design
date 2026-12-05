@@ -1443,12 +1443,13 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   if (experience?.materials) painter.set(null, experience.materials);
   let library = null, minimap = null;
   const libraryModels = () => (library ??= createModelLibrary({ models: experience?.libraryModels ?? globalThis.HB_CATALOG?.MODELS ?? {}, base: experience?.libraryBase }));
+  const coverModels = new Set();
   const hydrate = () => {
     const r = room;
     for (const it of Object.values(builtItems)) {
       const pivot = r?.pieces?.get(it.key);
       if (!it.model || !pivot || pivot.userData.libraryModel === it.model || !libraryModels().has(it.model)) continue;
-      libraryModels().instance(it.model).then((copy) => {
+      const loading = libraryModels().instance(it.model).then((copy) => {
         if (disposed || room !== r || pivot.userData.libraryModel === it.model) return;
         for (const child of [...pivot.children]) {
           if (child.isLight) continue;
@@ -1466,6 +1467,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
         editor?.moved();
         scheduler.request();
       }).catch(() => { /* offline: the stand-in block stays */ });
+      coverModels.add(loading);
+      loading.then(() => { if (coverModels.delete(loading)) queueCover(); });
     }
   };
   const minimapCamera = () => ({ x: camera.position.x, z: camera.position.z, tx: controls.target.x, tz: controls.target.z });
@@ -1473,13 +1476,13 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   let onCover, coverTimer;
   let coverReady = false;
   const queueCover = () => {
-    if (!onCover || !coverReady) return;
+    if (!onCover || !coverReady || coverModels.size) return;
     clearTimeout(coverTimer);
     const write = onCover;
     onCover = undefined;
     coverTimer = scheduleSceneCover(container, () => {
       if (disposed || gl.isContextLost()) return null;
-      if (moving) { onCover = write; queueCover(); return null; }
+      if (moving || coverModels.size) { onCover = write; queueCover(); return null; }
       const {w, d, cx, cz} = shapeExtent(size) ?? {...size, cx:0, cz:0};
       const bounds = new T.Box3(new T.Vector3(cx-w/2, 0, cz-d/2), new T.Vector3(cx+w/2, size.h, cz+d/2));
       const coverCamera = new T.OrthographicCamera();
@@ -1497,6 +1500,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const show = (assets, final = true, basic = false) => {
     if (disposed) return;
     room?.dispose();
+    coverModels.clear();
     shownAssets = assets;
     room = basic ? basicRoom(look,size) : buildScene(look, { assets, size, geometry: geometryNow, closed:walking, softDaylight:fullViewport || walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
       quietOak:Boolean(experience && look.name === '靜謐橡木' && size.space === '客廳'), windowBloom:fullViewport });
@@ -1824,7 +1828,7 @@ function locateOnScreen(target) {
     dispose() {
       if (disposed) return;
       cancelFastDrag();
-      disposed = true; clearTimeout(standIn); clearTimeout(coverTimer);
+      disposed = true; clearTimeout(standIn); clearTimeout(coverTimer); coverModels.clear();
       editor?.dispose(); painter.dispose(); library?.dispose(); minimap?.dispose();
       scheduler.cancel(); resize.disconnect(); controls.dispose(); room?.dispose();
       env?.dispose();
