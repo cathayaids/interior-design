@@ -10976,7 +10976,7 @@ function focusedResultPage() {
       wholeHome && draft.manualLayout === 'ready' && el('small', {},
         detachedManualRooms() ? '依房間尺寸呈現基本配置' : '依平面圖呈現基本配置'),
       missingDesk && el('small', {}, '工作桌需要更多空間'),
-      wholeHome ? link('看整間報價明細', 'whole', 'button secondary') : reportButton));
+      wholeHome ? el('a', {href:href('whole') + '&detail=1', class:'button secondary'}, '看報價明細') : reportButton));
   const quickHeader = quickResult && !walking && el('header', {class:'focus-scene-header quick-result-header'},
     el('div', {class:'quick-result-title'},
       backToHome(),
@@ -12218,6 +12218,7 @@ const pages = {
               ? projectReviewPlan({topPill:activeRoomName() + '・本案平面', whole:true})
               : preview({viewKey, topPill:activeRoomName()});
       const details = costs.length ? costDetails('本案工項明細', costs) : null;
+      if (details && new URLSearchParams(location.hash.split('?')[1]).get('detail') === '1') details.open = true;
       const openDetails = () => {
         details.open = true;
         details.querySelector('summary').focus();
