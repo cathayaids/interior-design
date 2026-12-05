@@ -160,6 +160,9 @@ export function editableItems(room) {
     key, label: info.label, piece, fixed: Boolean(info.fixed), removed: st.removed.includes(key),
     movable: Boolean(info.movable && !info.fixed), rotatable: Boolean(info.movable && !info.fixed),
     removable: Boolean(info.removable && !info.fixed), variants: info.variants ?? [], materials: info.materials ?? [],
+    // The living room's sofa and chair (AD-040): one shape each, a choice of two fabrics. Their `variants` are those
+    // fabrics' photo colourways, not other shapes, and the library's fabrics do not apply to them.
+    ...(info.legacy && (room.space ?? '客廳') === '客廳' ? { legacy: true } : {}),
   });
   const keys = ['sofa', 'bed', 'nightA', 'nightB', 'dtable', 'desk', 'counter', 'vanity', 'toilet', 'shower', 'fridge', 'island', 'chair', 'table', 'sideboard', 'rug', 'lamp', 'sidetable', 'plant'];
   // Pieces that are gone still appear (so they can be put back) when the unedited room would have them.

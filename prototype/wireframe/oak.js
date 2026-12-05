@@ -3221,6 +3221,11 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
   const room = editRoom(space);
   const verdict = validateEdit(room, cmd);
   if (!verdict.ok) return {ok:false, message:verdict.reason};
+  // AD-040: the living room's sofa and chair come in their own two fabrics; a library fabric would be dropped silently.
+  if (cmd.op === 'material' && legacyPiece(space, cmd.target)) {
+    const fabrics = piecesFor('客廳')[cmd.target].materials;
+    if (!fabrics.some(option => option.id === cmd.material)) return {ok:false, message:nameOf(cmd.target, room.space) + '可以換的布料只有' + fabrics.map(option => option.name).join('、') + '。'};
+  }
   const final = cmd.op === 'move' && verdict.clamped ? {...cmd, ...verdict.clamped} : cmd;
   const label = cmd.op === 'move' ? nameOf(cmd.target, room.space) + '已移動' : describeEdit(cmd, room);
   const before = backendBefore(space);
@@ -4354,6 +4359,13 @@ function editPage() {
   if (!PANEL_TABS.includes(draft.panelTab)) draft.panelTab = PANEL_TABS[0];
   const locked = edits.locked.includes(item.key), hidden = edits.hidden.includes(item.key);
   const legacy = legacyPiece(space, item.key);
+  // AD-040: 換一款 lists other shapes only. The living room's sofa and chair have one shape each: their two "variants" are
+  // the fabrics' photo colourways, which 換材質 lists. A sofa or chair with no other shape still has the 換一款 section,
+  // saying so, with the way to the library (and back from a trial product to the room's own piece).
+  const shapesOf = entry => legacyPiece(space, entry.key) ? [] : entry.variants ?? [];
+  const oneShape = entry => ['sofa', 'chair'].includes(entry.key) && shapesOf(entry).length <= 1 && !entry.own && !entry.key.includes(':');
+  const shapes = shapesOf(item);
+  const swapSection = entry => oneShape(entry) && ['sofa', 'chair'].includes(entry.key) && living && entry.piece && !entry.removed ? '換一件' : '換一款';
   const removed = item.removed;
   const variantNow = legacy ? Number(itemChanged(item.key)) : edits.variants[item.key] ?? 0;
   // A trial catalogue product on this piece takes the place of every illustrative variant.
@@ -4383,7 +4395,7 @@ function editPage() {
     rerender();
     const choices = screen.querySelector('.edit-section[data-section="' + section + '"]');
     if (!choices) return;
-    const sections = [['換一款','款式配色'], ['換一件','整件商品']]
+    const sections = [['換一款','款式'], ['換一件','整件商品']]
       .filter(([key]) => screen.querySelector('.edit-section[data-section="' + key + '"]'));
     const anchor = document.createComment('swap options');
     choices.before(anchor);
@@ -4518,7 +4530,9 @@ function editPage() {
   const floating = draft.pieceActive && item.piece && !item.surface && !locked && el('div', {class:'float-tools docked', role:'toolbar', 'aria-label':'選中物件的工具：' + item.label},
     el('strong', {class:'float-name'}, item.label),
     item.movable && button('轉 90°', () => run({op:'rotate', target:item.key, ry:(item.piece.turn ?? 0) + Math.PI / 2}, '.float-tools button'), null, 'pill-btn'),
-    item.variants.length > 1 && button('換款', () => phone() ? openSwapSheet() : run({op:'swap', target:item.key, variant:(variantNow + 1) % item.variants.length}, '.float-tools button'), null, 'pill-btn swap-trigger'),
+    (shapes.length > 1 || oneShape(item)) && button('換款', () => phone() ? openSwapSheet(swapSection(item))
+      : shapes.length > 1 ? run({op:'swap', target:item.key, variant:(variantNow + 1) % shapes.length}, '.float-tools button')
+      : (pick(item.key), draft.editTab = '換一款', rerender('.edit-section[data-section="換一款"] button, .edit-section[data-section="換一款"] a')), null, 'pill-btn swap-trigger'),
     (item.key.startsWith('added:') || item.key.startsWith('own:')) && button('複製', () => { const r = duplicateSelected(space); draft.editMessage = r.message; if (r.ok) showToast(r.message); rerender('.float-tools button'); }, null, 'pill-btn'),
     button('更多…', () => { draft.menu = {target:item.key}; rerender('.ctx-menu [role=menuitem]'); }, null, 'pill-btn'),
     item.removable && el('button', {type:'button', class:'pill-btn float-remove', 'aria-label':'拿掉這件', title:'拿掉這件',
@@ -4656,7 +4670,7 @@ function editPage() {
       group(mi(IC.unlock(), '解除鎖定', () => run({op:'lock', target:target.key, locked:false}, '.edit-views button'))),
     ] : [
       group(
-        target.variants?.length > 1 && mi(IC.swap(), '換一款…', () => { if (phone()) return openSwapSheet('換一款', target); pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
+        (shapesOf(target).length > 1 || oneShape(target)) && mi(IC.swap(), '換一款…', () => { if (phone()) return openSwapSheet(swapSection(target), target); pick(target.key); draft.editTab = '換一款'; rerender('.option-cards button'); }),
         RESIZE[target.key] && target.piece && mi(IC.resize(), '調整尺寸…', () => { pick(target.key); draft.editTab = '尺寸'; rerender('.size-row button'); }),
         (target.materials?.length > 0 || options.length > 0) && mi(IC.palette(), options.length ? '更多顏色與材質…' : '顏色與材質…', () => { pick(target.key); draft.editTab = '換材質'; rerender('.swatch-grid button'); })),
       group(
@@ -4905,7 +4919,8 @@ function editPage() {
       if (!lib()) return null;
       const altTargets = [['wall:north', '牆面'], ['floor', '地板'], ['sofa', '沙發'], ['cabinet:door', '系統櫃門片']];
       const nowMats = effectiveMaterials(lib(), {...edits, style:{name:style, ...(edits.style?.look ? {look:edits.style.look} : {})}});
-      const rows = altTargets.filter(([t]) => nowMats[t]);
+      // AD-040: the living room's sofa takes only its own two fabrics (換材質), not the library's.
+      const rows = altTargets.filter(([t]) => nowMats[t] && !legacyPiece(space, t));
       return rows.length > 0 && el('section', {class:'alt-fix', 'aria-label':'逐項建議'},
         el('h3', {class:'tab-h'}, '逐項建議'),
         el('ul', {class:'rows alt-rows'}, rows.map(([t, name]) => el('li', {},
@@ -4934,28 +4949,46 @@ function editPage() {
     // Loaded once per piece; after a failure only 「重新載入商品」 asks again (a redraw must not start a request loop).
     if (canSwapCatalog && !furnitureCatalogState.has(item.key) && !furnitureCatalogPending.has(item.key)) loadFurnitureCatalog(item.key);
     const tabs = [
-      item.variants.length > 1 && '換一款', canSwapCatalog && '換一件', RESIZE[item.key] && item.piece && '尺寸', item.materials.length > 0 && '換材質', '位置', (item.removable || removed) && '拿掉',
+      (shapes.length > 1 || oneShape(item)) && '換一款', canSwapCatalog && '換一件', RESIZE[item.key] && item.piece && '尺寸', item.materials.length > 0 && '換材質', '位置', (item.removable || removed) && '拿掉',
     ].filter(Boolean);
     if (!tabs.includes(draft.editTab)) draft.editTab = tabs[0];
     const verdictFor = cmd => validateEdit(room, cmd);
     const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價・示意';
-    const variantCards = el('div', {class:'option-cards', role:'group', 'aria-label':item.label + '的款式'},
-      item.variants.map((variant, index) => {
-        const verdict = legacy || index === variantNow ? {ok:true} : verdictFor({op:'swap', target:item.key, variant:index});
+    const ownCard = () => !item.fixed && el('a', {href:href('own'), class:'lib-item own-card'},
+      el('span', {class:'lib-thumb own-icon', 'aria-hidden':'true'}, IC.upload()),
+      el('strong', {}, '放你自己的'),
+      el('small', {}, '照片或連結'));
+    const variantCards = shapes.length > 1 ? el('div', {class:'option-cards', role:'group', 'aria-label':item.label + '的款式'},
+      shapes.map((variant, index) => {
+        const verdict = index === variantNow ? {ok:true} : verdictFor({op:'swap', target:item.key, variant:index});
         return el('button', {
           type:'button', class:'lib-item option-card', 'aria-pressed':String(!removed && !productNow && variantNow === index), ...(verdict.ok ? {} : {disabled:''}),
           onclick:() => run({op:'swap', target:item.key, variant:index}, '.option-cards [aria-pressed="true"]'),
         },
-        cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
-          : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
-        el('strong', {}, legacy ? item.materials[index].name : variant.name),
-        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的・示意' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra) + '・示意')
-          : verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) + '・示意款，不是商品' : verdict.reason));
+        cardThumb({src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
+        el('strong', {}, variant.name),
+        el('small', {}, verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) + '・示意款，不是商品' : verdict.reason));
       }),
-      !item.fixed && el('a', {href:href('own'), class:'lib-item own-card'},
-        el('span', {class:'lib-thumb own-icon', 'aria-hidden':'true'}, IC.upload()),
-        el('strong', {}, '放你自己的'),
-        el('small', {}, '照片或連結')));
+      ownCard())
+      // One shape (AD-040): the room's own piece, so a trial product can be swapped back; its fabric stays as chosen.
+      : el('div', {class:'option-cards', role:'group', 'aria-label':item.label + '的款式'},
+        el('button', {
+          type:'button', class:'lib-item option-card', 'aria-pressed':String(!removed && !productNow),
+          onclick:() => { if (removed || productNow) run({op:'swap', target:item.key, variant:legacy ? variantNow : 0}, '.option-cards [aria-pressed="true"]'); },
+        },
+        cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, variantNow)}} : {color:item.materials.find(m => m.id === materialNow)?.color}),
+        el('strong', {}, '原本的' + item.label),
+        el('small', {}, removed ? '放回來・示意' : productNow ? '換回這件・示意' : '目前的・示意')),
+        ownCard());
+    const noOtherShape = shapes.length <= 1 && stack(
+      el('p', {class:'muted no-other-shape'}, item.label + '目前沒有其他款式。布料和顏色在「換材質」' + (canSwapCatalog ? '，別的造型可以在「換一件」挑試用商品或到物件庫找。' : '，別的造型可以到物件庫找。')),
+      lib() && actions(button('到物件庫看' + (item.key === 'sofa' ? '沙發' : '椅子'), event => {
+        draft.libFilter = {category:item.key === 'sofa' ? 'sofa' : 'chair', text:'', style:null};
+        if (phone()) return openAddSheet(event.currentTarget);
+        draft.panelTab = '物件';
+        draft.addOpen = false;
+        rerender('.library input[type=search]');
+      }, null, 'secondary')));
     const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
     const swatches = el('div', {class:'swatch-grid', role:'group', 'aria-label':item.label + '的材質'},
       [...item.materials.map(m => ({...m, legacyIndex:item.materials.indexOf(m)})), ...libSwatches].map(m => el('button', {
@@ -5091,7 +5124,7 @@ function editPage() {
       return stack(list, el('small', {role:'note'}, '試用商品是測試用的示意資料，名稱、尺寸與價格都不是可購買的實體商品。'), reload);
     };
     const sectionTitle = {換一款:'換一款（示意）', 換一件:'換一件・試用商品（示意）', 尺寸:'尺寸', 換材質:'換材質', 位置:'位置與角度', 拿掉:removed ? '放回' : '拿掉'};
-    const sectionBody = {換一款:() => stack(variantCards, el('small', {}, '這裡的款式與價格都是示意，不是可購買的實體商品。')),
+    const sectionBody = {換一款:() => stack(variantCards, noOtherShape, el('small', {}, '這裡的款式與價格都是示意，不是可購買的實體商品。')),
       換一件:catalogCards, 尺寸:sizeTab, 換材質:() => swatches, 位置:() => positionTab, 拿掉:() => removeTab};
     const jump = name => {
       if (phone() && ['換一款', '換一件'].includes(name)) return openSwapSheet(name);

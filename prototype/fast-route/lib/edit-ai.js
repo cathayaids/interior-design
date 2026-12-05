@@ -159,8 +159,12 @@ function parseClause(text, room, items, geometry) {
   const material = options.length ? materialOf(text, options) : null;
   if (material) return { op: 'material', target: materialTarget, material };
 
+  // AD-040: the living room's sofa and chair have one shape each; their fabrics are 換材質.
+  if (item?.legacy && /換一款|換別款|換另一款|換款|換個(?!顏色|布)/.test(text)) {
+    return { error: `${item.label}目前沒有其他款式。可以換布料（${item.materials.map((m) => m.name).join('、')}），或到物件庫挑別的${item.label}。` };
+  }
   // 換款／尺寸：「床換加大雙人床」「餐桌換小一點」「換一款」
-  if (/換|改成|改用/.test(text) && item?.variants?.length > 1) {
+  if (/換|改成|改用/.test(text) && item?.variants?.length > 1 && !item.legacy) {
     const current = room.edits?.variants?.[target] ?? 0;
     const keys = (v) => {
       const head = v.name.replace(/[（(].*$/, '').split(/\s/)[0];
@@ -437,7 +441,7 @@ export function roomBrief(room) {
     items: editableItems(room).filter((i) => !i.finish).map((i) => ({ key: i.key, label: i.label,
       ...(i.piece ? { x: r2(i.piece.x), z: r2(i.piece.z), turnDeg: Math.round((i.piece.turn ?? 0) * 180 / Math.PI) } : {}),
       ...(i.movable ? { movable: true } : {}), ...(i.fixed ? { fixed: true } : {}), ...(i.removed ? { removed: true } : {}),
-      ...(i.variants.length > 1 ? { variants: i.variants.map((v) => v.name), variant: variantNow[i.key] ?? 0 } : {}),
+      ...(i.variants.length > 1 && !i.legacy ? { variants: i.variants.map((v) => v.name), variant: variantNow[i.key] ?? 0 } : {}),
       ...(i.materials.length ? { materials: i.materials.map((m) => m.name) } : {}),
       ...(i.materials.some((m) => m.id === chosen[i.key]) ? { material: i.materials.find((m) => m.id === chosen[i.key]).name } : {}) })),
     lights: lightFacts(geometry),
@@ -492,11 +496,15 @@ function libraryBrief(room) {
   const cat = catalog();
   if (!cat) return {};
   const names = (target) => surfaceOptions(cat, target).map((o) => o.name);
+  // AD-040: the living room's sofa takes only its own two fabrics (items[].materials), never the library's.
+  const ownSofa = editableItems(room).some((i) => i.key === 'sofa' && i.legacy);
+  const current = currentFinishes(cat, room);
+  if (ownSofa) delete current.sofa;
   return {
     surfaces: { wall: names('wall:north'), floor: names('floor'), ceiling: names('ceiling'),
-      'cabinet:door': names('cabinet:door'), 'cabinet:top': names('cabinet:top'), 'cabinet:handle': names('cabinet:handle'), sofa: names('sofa'),
-      rug: names('rug'), pendant: names('lamp') },
-    current: currentFinishes(cat, room),
+      'cabinet:door': names('cabinet:door'), 'cabinet:top': names('cabinet:top'), 'cabinet:handle': names('cabinet:handle'),
+      ...(ownSofa ? {} : { sofa: names('sofa') }), rug: names('rug'), pendant: names('lamp') },
+    current,
     styles: styleNames(cat),
     library: Object.values(cat.FURN).map((f) => f.n),
     currentStyle: room.edits?.style?.name ?? room.baseStyle ?? null,
@@ -612,6 +620,7 @@ export function normalizeModelPlan(body, room, text = '') {
       commands.push({ op: 'add', item: key ?? `lib:${lib}`, ...where });
     } else if (c.op === 'swap') {
       if (!item) { miss(`找不到「${c.target ?? ''}」。`); continue; }
+      if (item.legacy) { miss(`${item.label}目前沒有其他款式。可以換布料（${item.materials.map((m) => m.name).join('、')}），或到物件庫挑別的${item.label}。`); continue; }
       const v = num(c.variant);
       const byName = typeof c.variant === 'string' ? item.variants.findIndex((x) => x.name.includes(c.variant) || c.variant.includes(x.name.split(' ')[0])) : -1;
       const index = v !== null && item.variants[v] ? v : byName;
@@ -620,9 +629,15 @@ export function normalizeModelPlan(body, room, text = '') {
     } else if (c.op === 'material') {
       if (!target) { miss(`找不到要換材質的地方（${c.target ?? ''}）。`); continue; }
       const surfaceTarget = target === 'wall:all' ? 'wall:north' : target;
-      const options = [...(cat && /^(wall|floor|ceiling|cabinet:|sofa|rug|lamp)/.test(surfaceTarget) ? surfaceOptions(cat, surfaceTarget) : []), ...(item?.materials ?? [])];
+      const own = Boolean(item?.legacy);   // AD-040: the living room's sofa and chair, two fabrics each
+      const options = [...(!own && cat && /^(wall|floor|ceiling|cabinet:|sofa|rug|lamp)/.test(surfaceTarget) ? surfaceOptions(cat, surfaceTarget) : []), ...(item?.materials ?? [])];
       const wanted = c.material ?? c.color ?? '';
       let hit = bestOptions(wanted, options);
+      if (own && hit.length !== 1) {
+        choices.push({ text: said, reason: `${item.label}可以換的布料只有${options.map((o) => o.name).join('、')}，請選一個。`,
+          options: options.map((o) => ({ label: o.name, cmd: { op: 'material', target, material: o.id } })) });
+        continue;
+      }
       // the same name twice (library 灰綠 and the phase-1 灰綠乳膠漆) is one option: the library one, listed first
       hit = hit.filter((o, i) => hit.findIndex((x) => norm(x.name) === norm(o.name)) === i);
       const colorWord = /^#[0-9a-f]{6}$/i.test(String(c.color ?? '')) || COLOR_WORDS[norm(wanted)];

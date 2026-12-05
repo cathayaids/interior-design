@@ -68,15 +68,15 @@ try {
     const v2 = await open(width, {edits:converted()});
     const steps = [
       ['開始', async () => {}],
-      ['單椅換墨綠', async tab => { await tab.pick('單椅'); await tab.main.getByRole('group', {name:'單椅的款式'}).getByRole('button', {name:/^墨綠絨布/}).click(); }],
-      ['沙發換霧灰', async tab => { await tab.pick('沙發'); await tab.main.getByRole('group', {name:'沙發的款式'}).getByRole('button', {name:/^霧灰布/}).click(); }],
+      ['單椅換墨綠', async tab => { await tab.pick('單椅'); await tab.main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^墨綠絨布/}).click(); }],
+      ['沙發換霧灰', async tab => { await tab.pick('沙發'); await tab.main.getByRole('group', {name:'沙發的材質'}).getByRole('button', {name:/^霧灰布/}).click(); }],
       ['拿掉沙發', async tab => { await tab.button('拿掉').click(); await tab.button('拿掉沙發').click(); }],
       ['復原', async tab => { await tab.button('復原上一步').click(); }],
       ['重做', async tab => { await tab.button('重做').click(); }],
       ['再復原', async tab => { await tab.button('復原上一步').click(); }],
       ['移動茶几', async tab => { await tab.pick('茶几'); await tab.button('位置').click(); await tab.button('往右移 5 公分').click(); }],
       ['換茶几款式', async tab => { await tab.main.getByRole('group', {name:'茶几的款式'}).getByRole('button', {name:/^長茶几/}).click(); }],
-      ['單椅換回磚紅', async tab => { await tab.pick('單椅'); await tab.main.getByRole('group', {name:'單椅的款式'}).getByRole('button', {name:/^磚紅絨布/}).click(); }],
+      ['單椅換回磚紅', async tab => { await tab.pick('單椅'); await tab.main.getByRole('group', {name:'單椅的材質'}).getByRole('button', {name:/^磚紅絨布/}).click(); }],
     ];
     for (const [label, step] of steps) {
       await step(v1); await step(v2);
