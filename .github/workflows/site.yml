@@ -76,6 +76,9 @@ jobs:
             node prototype/fast-route/e2e/flow.e2e.mjs http://127.0.0.1:5173/fast-route/
             node prototype/wireframe/catalog.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/commands-v2.e2e.mjs http://127.0.0.1:5173/
+            node prototype/wireframe/access-key.e2e.mjs http://127.0.0.1:5173/
+            node prototype/wireframe/swap-choices.e2e.mjs http://127.0.0.1:5173/
+            node prototype/wireframe/library-styles.e2e.mjs http://127.0.0.1:5173/
           else
             node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/ "${{ matrix.suite }}"
           fi
