@@ -4600,3 +4600,18 @@ dialog.photo-render .button {width:100%}
 .flow-draft-options > summary {display:flex;align-items:center;min-height:44px;cursor:pointer;text-decoration:underline}
 .flow-draft-options[open] {display:grid;gap:8px}
 .flow-draft-options > .text-link {display:inline-flex;align-items:center;min-height:44px}
+
+.focused-result[data-view="orbit"][data-combined-report] .focus-scene-footer {
+  display:flex;justify-content:space-between;align-items:flex-end;
+}
+.focused-result[data-combined-report] .result-view-tools {
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;max-width:100%;
+}
+.focused-result[data-view="orbit"] .result-view-tools > .focus-zoom {
+  position:static;inset:auto;justify-self:auto;
+}
+@media(max-width:720px) {
+  .focused-result[data-view="orbit"][data-combined-report] .focus-scene-footer {align-items:stretch}
+  .focused-result[data-view="orbit"][data-combined-report] .focus-result-actions {align-self:stretch}
+  .focused-result .result-view-tools .walk-time {width:clamp(96px,35vw,180px)}
+}

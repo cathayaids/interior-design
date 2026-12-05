@@ -8531,6 +8531,16 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await main.locator('.focus-style').getByRole('button', {name:'霧灰極簡',exact:true}).click();
       await main.getByRole('group', {name:'整間或房間'}).getByRole('button', {name:'房間',exact:true}).click();
       await main.locator('.quick-result-title h1').filter({hasText:'霧灰極簡'}).waitFor();
+      const checks = main.getByRole('region', {name:'設計檢查'});
+      for (const label of ['消防法規','建築法規','風水']) await checks.getByText(label, {exact:true}).waitFor();
+      for (const control of ['放大 3D','縮小 3D']) {
+        const zoom = button(control);
+        await zoom.waitFor();
+        assert.equal(await zoom.evaluate(node => {
+          const {x,y,width,height} = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(x + width / 2,y + height / 2));
+        }), true, control + '可點，檢查摘要不遮住');
+      }
       assert.equal(generated.length, 1, 'restyling does not send another confirmed job');
       // The bundled sample is read without the reading service.
       await page.goto(base + '?flow=quick#entry');

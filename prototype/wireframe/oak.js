@@ -10600,7 +10600,7 @@ function focusedResultPage() {
         }
       }
     }},
-    mode === 'orbit' ? el('div', {class:'focus-orbit-frame'}, stage, zoomControls) : stage,
+    mode === 'orbit' ? el('div', {class:'focus-orbit-frame'}, stage, !visibleChecks && zoomControls) : stage,
     walking && el('span', {class:'focus-walk-target','aria-hidden':'true'}),
     quickHeader || el('header', {class:'focus-scene-header'},
       !walking && el('div', {class:'focus-room-heading'},
@@ -10619,7 +10619,7 @@ function focusedResultPage() {
           }, ic(icon, 16), label)))),
       walking && el('div', {class:'focus-walk-exit'}, el('button', {type:'button','aria-label':'離開',title:'離開走進去',
         onclick:() => switchMode('orbit')}, ic('<path d="m6 6 12 12M18 6 6 18"/>'))),
-      !walking && el('div', {class:'focus-header-action'}, save, action, saveStatus, accountMenu())),
+      !walking && el('div', {class:'focus-header-action'}, save, !combinedReport && action, saveStatus, accountMenu())),
     !walking && styleConfirm('pendingResultStyle'), aiPanel && aiReview, !walking && quoteHost, login, tune,
     map && el('figure', {class:'focus-walk-plan'}, el('div', {class:'focus-walk-map'}, map),
       el('small', {}, size.w + ' × ' + size.d + ' 公尺'),
@@ -10627,12 +10627,12 @@ function focusedResultPage() {
     help, stick,
     el('footer', {class:'focus-scene-footer'},
       mode === 'plan' ? el('div', {class:'focus-scene-caption'}, quickResult ? space.name + '・約 ' + floorAreaPing(size) + ' 坪' : (draft.manualLayout === 'ready' ? '單間示意配置・' : '單間平面・') + dimensionLabel(size))
-        : timeBar,
+        : visibleChecks && zoomControls ? el('div', {class:'result-view-tools'}, timeBar, zoomControls) : timeBar,
       !walking && el('div', {class:'focus-result-actions'},
         // #102: only for a room whose own photo is kept; the chosen look carries over.
         el('button', {type:'button', class:'button secondary photo-render-entry', 'aria-haspopup':'dialog', hidden:'',
           onclick:() => openPhotoRender(space)}, IC.camera(), el('span', {}, '看我的照片換成這個風格')),
-        quickResult ? compactActions : combinedReport ? reportButton : detail,
+        quickResult ? compactActions : combinedReport ? [reportButton, action] : detail,
         visibleChecks)));
   const summary = !walking && photoSummary(space, updateWindow);
   // #102: redrawn while its photo-render dialog was open (a sync from another tab): the same room's dialog comes back.
