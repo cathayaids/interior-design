@@ -7925,6 +7925,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     delete older.livingRoomId;
     for (const room of older.spaces) delete room.id;
     await rawStore(page, {put:{...record, draft:older}});
+    await page.goto(base + '#homes');
     await page.reload();
     await title('我的家');
     assert.match(await cardOf(paidHome).locator('.home-project-time').textContent(), /・3 天前改過$/);
