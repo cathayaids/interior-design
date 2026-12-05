@@ -42,6 +42,7 @@ import { STARTER_STYLES, alternatives, clashes, learn, learnFromCommand, prefere
 import { MODULES, evaluate, pinsOf } from './fast-route/lib/evaluate.js';
 import { loadLibraryData, thumbnailStyle } from './fast-route/lib/library-thumbnails.js';
 import { mockPlan } from './fast-route/lib/edit-ai.js';
+import { createTeamDemo, TEAM_DEMO_ROUTES } from './fast-route/lib/team-demo.js';
 import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV2, waitingSourceId, sourceExpired, withOpened, remapMediaRefs, OPENED_PREFIX, PENDING_PREFIX, V1_KEY, V2_PREFIX, MAX_DRAFT_BACKUP_BYTES,
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS, LEGACY_COVER_PREFIXES, canonical, textHash } from './fast-route/lib/draft-store.js';
 
@@ -278,7 +279,7 @@ let pressHold = null;
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices', 'model-stills'];
-const standalone = ['entry', 'capture-start', 'homes', 'home', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'pick', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing', 'model-stills', 'members', 'billing', 'settings'];
+const standalone = ['entry', 'capture-start', 'homes', 'home', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'pick', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing', 'model-stills', 'members', 'billing', 'settings', ...TEAM_DEMO_ROUTES];
 
 // Keep Chinese words and measurements together while preserving the original copy.
 const proseSegmenter = typeof Intl.Segmenter === 'function'
@@ -759,7 +760,10 @@ async function importOlder(sources = readSources(localStorage)) {
 let addressNote = '';
 let addressNoteFor = null;   // the project address the note was found for
 let addressNoteLink = null;  // {id, name}: the older draft this address may also mean, when it can be opened
-const addressProject = () => new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
+const addressProject = () => {
+  const [page, query] = location.hash.slice(1).split('?');
+  return TEAM_DEMO_ROUTES.includes(page) ? null : new URLSearchParams(query).get('project');
+};
 /**
  * Runs for every address that names a project (a cold start, and every change of address in an open tab). What it
  * finds belongs to that address only: the note is cleared first, and nothing is applied when the address has changed
@@ -2509,7 +2513,7 @@ function homeCardMenu(id, project) {
 /** A home leaves this tab: its view, its place in 「上次的家」 and its cover go with it (the cover by the cover module's own sweep). */
 function dropHome(id, project = projects.get(id)) {
   if (projects.get(id) === project) projects.delete(id);
-  for (const [opId, owner] of [...owners]) if (owner === project) owners.delete(opId);
+  if (project?.id === id) for (const [opId, owner] of [...owners]) if (owner === project) owners.delete(opId);
   try { sessionStorage.removeItem(VIEW_SESSION + id); localStorage.removeItem(VIEW_DEFAULT + id); } catch { /* the view is a convenience */ }
   for (const storage of [sessionStorage, localStorage]) {
     try { if (storage.getItem(LAST_HOME_KEY) === id) storage.removeItem(LAST_HOME_KEY); } catch { /* nothing remembered */ }
@@ -2629,7 +2633,7 @@ function membersPage() {
         !project && el('a', {href:'#entry', class:'button primary'}, '建立空間')),
       accountCard('邀請與交接',
         el('p', {class:'muted'}, '家人邀請與共同編輯尚未開放。'),
-        handover && el('a', {href:href('team-connect', project.id) + '&from=project', class:'button secondary'}, '查看團隊與交接'))));
+        handover && el('a', {href:href('team-connect', project.id) + '&from=members', class:'button secondary'}, '查看團隊與交接'))));
 }
 
 function billingPage() {
@@ -2866,7 +2870,7 @@ function homePage() {
   const invite = where => el('button', {type:'button', class:'button secondary home-invite', 'aria-expanded':String(inviteOpen), 'aria-controls':'home-invite-note',
     onclick:() => { homeInviteSaid = inviteOpen ? null : id; render(false); screen.querySelector(where + ' .home-invite')?.focus({preventScroll:true}); }},
     IC.copy(), '邀請家人');
-  const team = () => el('a', {href:href('team', id), class:'button primary home-team'}, IC.chat(), '連結設計團隊');
+  const team = () => el('a', {href:href('team-connect', id) + '&from=home', class:'button primary home-team'}, IC.chat(), '連結設計團隊');
   return accountShell('homes',
     el('div', {class:'dash-topbar home-top'},
       el('a', {href:'#entry', class:'account-phone-brand'}, brandMark(26), el('span', {}, '回首頁')),
@@ -11824,7 +11828,40 @@ function browsePage() {
       el('small', {}, '房間配置與報價為示意。')));
 }
 
+const teamDemoSize = roomSize({len:5.6,wid:4.7,height:2.8}, 0);
+const teamDemoPlan = () => el('img', {class:'team-demo-plan-view', alt:'試用客廳平面',
+  src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(teamDemoSize, STYLES.muji, false, true))});
+function teamDemoModel() {
+  const notice = el('small', {role:'status'}, '載入試用 3D');
+  const host = el('div', {class:'team-demo-model reference-stage'}, teamDemoPlan(), notice);
+  const fallback = () => {
+    if (!host.isConnected) return;
+    scene?.dispose();
+    scene = undefined;
+    delete host.dataset.ready;
+    notice.textContent = '無法開啟 3D，目前顯示試用平面。';
+  };
+  queueMicrotask(async () => {
+    try {
+      const {mountRoom3D} = await loadModel();
+      if (!host.isConnected) return;
+      scene = mountRoom3D(host, STYLES.muji, 'A', teamDemoSize, fallback);
+    } catch { fallback(); }
+  });
+  return host;
+}
+const renderTeamDemo = createTeamDemo({
+  el, button, pill, mark:brandMark, redraw:() => render(false), model:teamDemoModel, plan:teamDemoPlan,
+});
+function teamDemoPage(page) {
+  const params = new URLSearchParams(location.hash.split('?')[1]);
+  return renderTeamDemo(page, {
+    projectId:params.get('project'), from:params.get('from') ?? 'homes', side:params.get('as'), code:params.get('code') ?? '',
+  });
+}
+
 const pages = {
+  ...Object.fromEntries(TEAM_DEMO_ROUTES.map(page => [page, () => teamDemoPage(page)])),
   'capture-start': captureStartPage,
   entry: () => quickFlow() ? quickEntryPage() : el('section', {class:'hero', 'aria-labelledby':'entry-title'},
     el('header', {class:'hero-header'},
@@ -12789,6 +12826,7 @@ const pages = {
         el('ol', {class:'step-strip', 'aria-label':'接下來'},
           ['1 交接資料', '2 現場丈量', '3 正式報價', '4 簽約開工'].map((t, i) =>
             el('li', i === 0 ? {'aria-current':'step'} : {}, t))),
+        el('a', {href:href('team-connect') + '&from=team',class:'text-link'}, '試用團隊協作'),
       ],
       footer:[
         el('b', {role:'status', style:'white-space:nowrap;font-size:14px'}, '已選 ' + shownTeams.size + '／3 組'),
@@ -12853,6 +12891,7 @@ const pages = {
               i === 0 && pill('已建立', 'green')))),
           drifted && el('div', {class:'panel-note', role:'status'},
             '你之後已編輯到第 ' + draft.layoutVersion + ' 版（目前' + activeRoomName() + '初步報價 ' + estimate() + '）。這裡保留第 ' + sentVer + ' 版的交接預覽。可回團隊頁重設，再建立新版。'),
+          el('a', {href:href('team-connect') + '&from=sent',class:'text-link'}, '試用團隊協作'),
         ],
         footer:[
           link('看 LINE 通知長什麼樣', 'notices', 'button secondary'),
@@ -13041,7 +13080,7 @@ function render(focus = true) {
   const [route, query] = location.hash.slice(1).split('?');
   if (route !== 'edit' || !editScene?.container.isConnected && editScene?.api) disposeEditScene();
   const params = new URLSearchParams(query);
-  const id = params.get('project');
+  const id = TEAM_DEMO_ROUTES.includes(route) ? null : params.get('project');
   // #119: a plan being read for B2 is dropped once B2 of that home is left (its answer would land nowhere).
   for (const readId of [...quickReads.keys()]) if (route !== 'pick' || (id ?? projectId) !== readId) dropQuickRead(readId);
   if (route !== 'pick') planReadNotes.clear();   // B2 asks the store again when it is opened

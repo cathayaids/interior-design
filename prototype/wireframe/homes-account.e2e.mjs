@@ -127,7 +127,10 @@ async function run(mode) {
       assert.deepEqual(rows, ['v4 單椅換成墨綠絨布 目前', 'v3 沙發已移動', 'v2 套用風水建議：玄關加屏風櫃', 'v1 第一版（靜謐橡木）'],
         '只列客廳自己的步驟，主臥的不在');
       const visible = main.locator(phone ? '.home-phone-actions' : '.home-top');
-      assert.equal(await visible.getByRole('link', {name:'連結設計團隊'}).getAttribute('href'), '#team?project=e2e-home-a');
+      await visible.getByRole('link', {name:'連結設計團隊'}).click();
+      await page.waitForURL(url => url.hash === '#team-connect?project=e2e-home-a&from=home');
+      await page.getByRole('link', {name:'回作品',exact:true}).click();
+      await page.waitForURL(url => url.hash === '#home?project=e2e-home-a');
       await visible.getByRole('button', {name:'邀請家人'}).click();
       await main.getByText('邀家人一起看、一起改，要等正式帳號開放；試玩版還不能邀請。').waitFor();
       assert.ok(await main.getByRole('link', {name:'回首頁', exact:true}).isVisible());
