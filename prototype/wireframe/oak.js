@@ -365,6 +365,7 @@ const phoneBoardPhase = new Map([['compare', 2], ['whole', 2], ['own', 3], ['qui
 const workspaceGrid = (left, right, extra = '') => {
   const scoped = draft.spaces && scopedPages.includes(right.dataset.panel);
   const phase = phoneBoardPhase.get(right.dataset.panel);
+  if (scoped) right.prepend(backToHome('workspace-home'));
   return el('div', {class:'workspace-grid ' + extra + (scoped ? ' scoped-workspace' : '')},
     scoped && focusedHeader(phase ?? 3, phase === undefined ? undefined : phaseDefs.map(([label]) => label)), left, right);
 };
@@ -10033,8 +10034,8 @@ function focusedResultPage() {
   const mode = draft.sceneMode;
   const wholeHome = mode === 'home';
   const quickResult = draft.quickDesign === true;
-  const combinedReport = new URLSearchParams(location.search).get('flow') !== 'classic' &&
-    Boolean(generativeFlow() || draft.generated || generatedHome());
+  const combinedReport = quickResult || (new URLSearchParams(location.search).get('flow') !== 'classic' &&
+    Boolean(generativeFlow() || draft.generated || generatedHome()));
   let map;
   let onPose;
   if (mode === 'walk') {
