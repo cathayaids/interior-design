@@ -187,8 +187,9 @@ try {
       const sentRequests = [];
       const collect = req => { if (req.method() !== 'GET' || new URL(req.url()).origin !== base.origin) sentRequests.push(req.url()); };
       page.on('request', collect);
-      await button('送出整份資料，約現場丈量').click();
-      await title('送出了。接下來等團隊回覆。');
+      await button('建立本機交接預覽').click();
+      await title('交接預覽已建立');
+      await main.getByText('名單、圖面摘要與報價只存在這台裝置。', {exact:true}).waitFor();
       const snapshot = (await stored(page, id)).draft.sentSnapshot;
       assert.equal(snapshot.drawingCount, count);
       assert.deepEqual(snapshot.teams, [0]);
@@ -216,7 +217,7 @@ try {
       assert.deepEqual(sentRequests, [], '示意送出與 LINE 預覽沒有外送');
       const reopened = await context.newPage();
       await reopened.goto(sentUrl);
-      await reopened.getByRole('heading', {name:'送出了。接下來等團隊回覆。'}).waitFor();
+      await reopened.getByRole('heading', {name:'交接預覽已建立'}).waitFor();
       assert.equal(project(reopened), id);
       assert.deepEqual((await stored(reopened, id)).draft.sentSnapshot, snapshot);
       await reopened.goto(noticeUrl);
