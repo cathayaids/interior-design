@@ -10,11 +10,13 @@
 // A reload, a closed page and a browser without Web Locks all use this same path: whatever reached a pending record
 // is replayed by any tab. Consistency comes from the transaction, not from locks.
 //
-// The older stores (interior-design.projects.v1, interior-design.project.v2:<id>) are read-only sources. Each distinct
-// content of a source is imported once, inside a transaction; nothing in them is overwritten or removed.
+// The older stores (interior-design.projects.v1, interior-design.project.v2:<id>) are read-only import sources.
+// The only cleanup of these sources is when the homeowner explicitly deletes a home.
 //
 // The module has no DOM or browser dependency: the transaction backend and the key-value store are passed in, so the
 // same code runs in the unit tests with a backend that can pause and fail at chosen points.
+
+import { normalizeStillAnnotation } from './still-annotation.js';
 
 export const PENDING_PREFIX = 'interior-design.pending.v3:';
 export const V1_KEY = 'interior-design.projects.v1';
@@ -22,6 +24,11 @@ export const V2_PREFIX = 'interior-design.project.v2:';
 export const STORES = ['projects', 'ops', 'imports', 'meta', 'media'];
 /** A project nobody signed in for stays on this device for this long after its last activity (SPEC G3). */
 export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+/** #120 ①: the meta record of a project's latest plan pick ({key, projectId, gen, token, tab, name, mime, at}). */
+export const PLAN_READ_PREFIX = 'planRead|';
+export const planReadKey = projectId => PLAN_READ_PREFIX + projectId;
+/** A home the homeowner deleted (G3). Ids are never reused, so the record stays. */
+export const REMOVED_PREFIX = 'removed|';
 const SIGNED_IN = 'signedIn';
 const photoRenderKey = (id, gen) => 'photo-render|' + id + '|' + gen;
 const homeCoverKey = id => 'home-cover|' + id;
@@ -482,24 +489,36 @@ async function withPhotoFallback(media, write) {
   }
 }
 
+/** A child keeps the actual destination of its parent, including a conflict copy. */
+function operationDestination(tx, op) {
+  return op.parent ? tx.get('ops', op.parent) : {projectId:op.projectId, rev:op.baseRev ?? 0, gen:op.gen};
+}
+async function rejectRemovedOperation(tx, opId, projectId) {
+  const result = {projectId, rev:0, gen:null, removed:true};
+  await tx.put('ops', {opId, ...result});
+  return result;
+}
+
 /**
  * Commit one operation. Runs inside one read-write transaction (tx.get / tx.put only).
  * @returns {{projectId:string, rev:number, gen?:string|null, conflict?:boolean, repeated?:boolean, mediaAliases?:[string,string][],
  *   roomCaptures?:{roomId:string, capture:object, capturePhotos:object[]}[]}|{deferred:true}}
  */
-export async function commitOp(tx, op, { requireParent = false } = {}) {
+export async function commitOp(tx, op, { requireParent = false, media = [] } = {}) {
   const done = await tx.get('ops', op.opId);
+  if (done?.removed) return { projectId: done.projectId, rev: 0, gen: null, removed: true, repeated: true };
   if (done) return { projectId: done.projectId, rev: done.rev, ...(done.conflict ? { conflict: true } : {}),
     gen:done.gen ?? null, ...(done.mediaAliases ? {mediaAliases:done.mediaAliases} : {}),
     ...(done.roomCaptures ? {roomCaptures:done.roomCaptures} : {}), repeated:true };
-  let target = op.projectId, base = op.baseRev ?? 0, gen = op.gen;
-  if (op.parent) {
-    const parent = await tx.get('ops', op.parent);
-    // Later changes of a tab continue on whatever its previous change became (the project, or its conflict copy).
-    if (parent) { target = parent.projectId; base = parent.rev; gen = parent.gen ?? gen; }
-    else if (requireParent) return { deferred: true };
-  }
+  const destination = await operationDestination(tx, op);
+  if (!destination && requireParent) return { deferred: true };
+  const target = destination?.projectId ?? op.projectId;
+  const base = destination?.rev ?? op.baseRev ?? 0;
+  const gen = destination?.gen ?? op.gen;
   const main = await tx.get('projects', target);
+  // The homeowner deleted this home (G3): a change still on its way from any tab never brings it back.
+  if (!main && await tx.get('meta', REMOVED_PREFIX + target)) return rejectRemovedOperation(tx, op.opId, target);
+  for (const record of media) await tx.put('media', record);
   const sameGeneration = gen == null || main?.gen === gen;
   const aliasedDraft = main?.mediaAliases && sameGeneration ? remapMediaRefs(op.draft, new Map(main.mediaAliases)) : op.draft;
   const captureWrites = main?.captureWrites;
@@ -565,6 +584,9 @@ export async function commitOp(tx, op, { requireParent = false } = {}) {
  *    project when the id now holds another work; sending the same file again adds nothing.
  */
 export async function importSource(tx, source, now = 0, media = []) {
+  if (!source.explicit && await tx.get('meta', REMOVED_PREFIX + source.id)) {
+    return {projectId:null, repeated:true, removed:true};
+  }
   const hash = textHash(design(source));
   const key = source.id + '|' + hash;
   const seen = await tx.get('imports', key);
@@ -594,6 +616,8 @@ export async function importSource(tx, source, now = 0, media = []) {
   const place = async () => {
     const candidates = function* () { yield source.id; for (let n = 1; ; n++) yield sourceCopyId(source, hash) + (n > 1 ? '-' + n : ''); };
     for (const id of candidates()) {
+      // A backup deliberately imported after deletion gets a fresh id; old tabs stay blocked at the deleted id.
+      if (await tx.get('meta', REMOVED_PREFIX + id)) continue;
       const there = await tx.get('projects', id);
       if (there && !sameDesign(there, source)) continue;
       // The same content is already there. For a file the user imports, "there" must also still be valid: one whose
@@ -743,6 +767,18 @@ function legacyHomeCover(local, id) {
   } catch { return null; }
 }
 
+/** Remove only this home's entries from the older import sources after its removal is durable. */
+function forgetLegacyHome(local, id) {
+  try { local.removeItem(V2_PREFIX + id); } catch { /* the removal record still blocks import */ }
+  try { local.removeItem(OPENED_PREFIX + id); } catch { /* opening times are optional */ }
+  try {
+    const record = JSON.parse(local.getItem(V1_KEY));
+    if (!Array.isArray(record?.projects)) return;
+    const projects = record.projects.filter(project => project?.id !== id);
+    if (projects.length !== record.projects.length) local.setItem(V1_KEY, JSON.stringify({...record, projects}));
+  } catch { /* keep unreadable entries rather than guessing what belongs to this home */ }
+}
+
 /**
  * @param backend  {tx(mode, fn)}: runs fn(tx) in one transaction; tx has get(store, key), put(store, value), all(store)
  * @param local    a Storage (localStorage)
@@ -803,10 +839,7 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     if (!entry.stored && !media.length) entry.stored = writePending(op);
     let result;
     try {
-      result = await withPhotoFallback(media, records => backend.tx('readwrite', async tx => {
-        for (const record of records) await tx.put('media', record);
-        return commitOp(tx, op);
-      }));
+      result = await withPhotoFallback(media, records => backend.tx('readwrite', tx => commitOp(tx, op, {media:records})));
     } catch {
       // The transaction is not available. Without a pending record the full snapshot may still fit without its history.
       if (!entry.stored && !media.length) entry.stored = writePending(op);
@@ -988,6 +1021,93 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     },
     discardMedia(id) { return backend.tx('readwrite', tx => tx.delete('media', id)); },
     /**
+     * #120 ①: the plan file picked last for a project, stored with the token of its reading. A later pick, in any tab,
+     * replaces it. The file stays until that reading is committed or given up, so a reload can read it again.
+     */
+    async beginPlanRead({projectId, gen, token, tab = null, file, retryToken = null}) {
+      if (typeof projectId !== 'string' || !projectId || !gen || !validMediaId(token) || !(file instanceof Blob) || !file.size) return false;
+      const at = now();
+      const mime = file.type || (/\.pdf$/i.test(file.name ?? '') ? 'application/pdf' : '');
+      if (!allowedMime(mime, 'plan')) return false;
+      await chain;   // this tab's saved changes come first
+      try {
+        return await withPhotoFallback([{id:token, blob:file, mime, size:file.size, at}], ([media]) => backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!project || project.gen !== gen || isExpired(project, at)) return false;
+          const key = planReadKey(projectId), before = await tx.get('meta', key);
+          if (retryToken && (before?.token !== retryToken || before.gen !== gen)) return false;
+          if (before?.token && before.token !== token && !mediaIds(project.draft).has(before.token)) await tx.delete('media', before.token);
+          await tx.put('media', media);
+          await tx.put('meta', {key, projectId, gen, token, tab, name:String(file.name ?? '').slice(0, 120), mime, at});
+          return true;
+        }));
+      } catch { return false; }
+    },
+    /** The reading still waiting for this project ({token, name, tab, at}), or null. */
+    async readPlanRead(projectId) {
+      try {
+        return await backend.tx('readonly', async tx => {
+          const latest = await tx.get('meta', planReadKey(projectId));
+          const project = latest && await tx.get('projects', projectId);
+          return project && project.gen === latest.gen ? latest : null;
+        });
+      } catch { return null; }
+    },
+    /** The file of the reading still waiting, so it can be read again (a reload, another home opened meanwhile). */
+    async readPlanReadFile(projectId, token) {
+      try {
+        const record = await backend.tx('readonly', async tx => {
+          const latest = await tx.get('meta', planReadKey(projectId));
+          return latest?.token === token ? tx.get('media', token) : undefined;
+        });
+        return unpackMedia(record);
+      } catch { return undefined; }
+    },
+    /** Give up the reading `token` (unreadable file, or the earlier plan kept). Nothing when another pick replaced it. */
+    async clearPlanRead(projectId, token) {
+      try {
+        return await backend.tx('readwrite', async tx => {
+          const key = planReadKey(projectId), latest = await tx.get('meta', key);
+          if (latest?.token !== token) return false;
+          const project = await tx.get('projects', projectId);
+          if (!mediaIds(project?.draft).has(token)) await tx.delete('media', token);
+          await tx.delete('meta', key);
+          return true;
+        });
+      } catch { return false; }
+    },
+    /**
+     * Commit a reading in one transaction: only while `token` is still the latest pick of the project, applied to the
+     * stored design (whatever looks were picked meanwhile, in any tab) by `apply(project) -> {draft}`, which runs
+     * synchronously inside the transaction. The answer of an earlier pick never replaces a later one.
+     * @returns {Promise<{status:'done', record:object}|{status:'stale'}|{status:'unavailable'}>}
+     */
+    async commitPlanRead({projectId, gen, token}, apply) {
+      const run = chain.then(() => backend.tx('readwrite', async tx => {
+        const at = now(), key = planReadKey(projectId);
+        const latest = await tx.get('meta', key);
+        const project = await tx.get('projects', projectId);
+        if (latest?.token !== token || !project || project.gen !== gen || isExpired(project, at)) return {status:'stale'};
+        const change = apply(project);
+        if (!change?.draft) return {status:'stale'};
+        const refs = mediaIds(change.draft), previous = mediaIds(project.draft);
+        if (!refs.has(token)) await tx.delete('media', token);
+        for (const id of refs) if (!previous.has(id) && !await tx.get('media', id)) throw new Error('Missing draft media');
+        const record = {...project, draft:change.draft, at, activeAt:Math.max(project.activeAt ?? 0, at), rev:(Number(project.rev) || 0) + 1};
+        delete record.captureWrites;
+        await tx.put('projects', record);
+        await tx.delete('meta', key);
+        return {status:'done', record};
+      }));
+      // This tab's later changes are made on the committed reading, so they wait for it.
+      chain = run.then(() => {}, () => {});
+      try {
+        const out = await run;
+        if (out.status === 'done') onChange();
+        return out;
+      } catch { return {status:'unavailable'}; }
+    },
+    /**
      * #102: the photo-render identity (secret key, import id, the service's project id) of this project's generation,
      * made at most once in one transaction, so two tabs opening it together get the same one. Null when the project is
      * not committed yet. `make` returns the new {secret, importId} synchronously.
@@ -1046,6 +1166,68 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         await tx.put('projects', { ...project, photoRenders: [...renders, attachment] });
         return attachment;
       }));
+    },
+    /** Commit the stills of one capture together, beside the design's revision. */
+    async saveModelStills(projectId, gen, shots, isCurrent) {
+      if (!gen || !shots.length || shots.length > 4) return false;
+      const at = now();
+      const records = shots.map(({id, blob}) => ({id, blob, mime:'image/jpeg', size:blob?.size, at}));
+      if (new Set(records.map(({id}) => id)).size !== records.length ||
+        records.some(({id, blob}) => !validMediaId(id) || blob?.type !== 'image/jpeg' || !blob.size)) return false;
+      try {
+        return await withPhotoFallback(records, media => backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!project || project.gen !== gen || isExpired(project, now()) || !project.draft?.unlocked) return false;
+          const rooms = project.draft.spaces;
+          if (shots.some(({roomId}) => rooms?.length ? !rooms.some(room => room.id === roomId) : roomId != null)) return false;
+          for (const record of media) if (await tx.get('media', record.id)) return false;
+          if (!isCurrent()) return false;
+          const writes = media.map(record => tx.put('media', record));
+          const entries = shots.map(({id, roomId, label, angle, light}) => ({id, roomId, label, angle, light, at}));
+          await Promise.all([...writes, tx.put('projects', {...project, modelStills:[...entries, ...(project.modelStills ?? [])]})]);
+          return true;
+        }));
+      } catch { return false; }
+    },
+    async readModelStills(projectId, gen) {
+      try {
+        return await backend.tx('readonly', async tx => {
+          const project = await tx.get('projects', projectId);
+          return gen && project?.gen === gen && !isExpired(project, now()) && project.draft?.unlocked
+            ? project.modelStills ?? [] : null;
+        });
+      } catch { return null; }
+    },
+    async readModelStill(projectId, gen, id) {
+      try {
+        return await backend.tx('readonly', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!gen || project?.gen !== gen || isExpired(project, now()) || !project.draft?.unlocked ||
+            !project.modelStills?.some(shot => shot.id === id)) return null;
+          return unpackMedia(await tx.get('media', id))?.blob ?? null;
+        });
+      } catch { return null; }
+    },
+    /** Save only this still's markup. A stale annotation must not overwrite another tab's save. */
+    async saveModelStillAnnotation(projectId, gen, id, annotation, expectedRevision) {
+      const markup = normalizeStillAnnotation(annotation);
+      if (!gen || !validMediaId(id) || !markup || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        return {status:'unavailable'};
+      }
+      try {
+        return await backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (project?.gen !== gen || isExpired(project, now()) || !project.draft?.unlocked) return {status:'missing'};
+          const entries = project.modelStills ?? [];
+          const still = entries.find(shot => shot.id === id);
+          if (!still || !await tx.get('media', id)) return {status:'missing'};
+          if ((still.annotation?.revision ?? 0) !== expectedRevision) return {status:'changed'};
+          const next = {...markup, revision:expectedRevision + 1};
+          const modelStills = entries.map(shot => shot === still ? {...shot, annotation:next} : shot);
+          await tx.put('projects', {...project, modelStills});
+          return {status:'saved', annotation:next};
+        });
+      } catch { return {status:'unavailable'}; }
     },
     /** Accept a design change: pending record now, transaction next. Returns whether the pending record was written. */
     submit(op, {media = []} = {}) {
@@ -1130,6 +1312,67 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
     async claim() {
       try { const claimed = await backend.tx('readwrite', (tx) => claimProjects(tx, now())); onChange(); return claimed; } catch { return null; }
     },
+    /**
+     * G3: the homeowner deletes one home. One transaction removes the home, its photo-render identity, its design jobs,
+     * its waiting plan pick and the files only it used, and leaves a removal record, so a change still waiting in any tab
+     * (or in a pending record) is refused instead of making the home again. Claimed homes are deleted the same way: they
+     * live on this device only. This tab's own uncommitted changes of the home are dropped.
+     * Resolves to 'done', 'gone' (nothing was stored; the record still guards it) or null (the store is unavailable).
+     */
+    async removeProject(projectId) {
+      // This tab's changes made before the press are committed first, then removed with the home; later ones wait.
+      const run = chain.then(() => backend.tx('readwrite', async tx => {
+        const at = now();
+        const project = await tx.get('projects', projectId);
+        const pick = await tx.get('meta', planReadKey(projectId));
+        await tx.put('meta', { key: REMOVED_PREFIX + projectId, at, gen: project?.gen ?? null, rev: project?.rev ?? 0 });
+        if (pick) await tx.delete('meta', pick.key);
+        await tx.delete('meta', homeCoverKey(projectId));
+        const waiting = new Map(this.pending().map(op => [op.opId, op]));
+        for (const {op} of open.values()) waiting.set(op.opId, op);
+        const discarded = [], kept = [];
+        for (const op of waiting.values()) {
+          const committed = await tx.get('ops', op.opId);
+          const destination = committed ?? await operationDestination(tx, op);
+          if (destination?.projectId !== projectId) {
+            // An unresolved parent may still commit to a surviving copy. Protect its files until replay decides.
+            kept.push(op);
+            continue;
+          }
+          if (!committed) await rejectRemovedOperation(tx, op.opId, projectId);
+          discarded.push(op.opId);
+        }
+        if (!project) return {status:'gone', discarded};
+        await tx.delete('projects', projectId);
+        if (project.gen) await tx.delete('meta', photoRenderKey(projectId, project.gen));
+        await dropCoordination(tx, projectId);
+        // Files: only those no other home (a conflict copy can share them) and no waiting change still uses.
+        const mine = new Set([...mediaIds(project.draft), ...retainedPhotoRenders(project).map(item => item.mediaId),
+          ...(project.modelStills ?? []).map(still => still.id)]);
+        if (pick?.token) mine.add(pick.token);
+        const others = [...await tx.all('projects'), ...kept];
+        for (const other of others) {
+          for (const id of mediaIds(other.draft)) mine.delete(id);
+          for (const item of retainedPhotoRenders(other)) mine.delete(item.mediaId);
+          for (const still of other.modelStills ?? []) mine.delete(still.id);
+        }
+        for (const record of await tx.all('meta')) {
+          if (String(record?.key).startsWith(PLAN_READ_PREFIX) && record.token) mine.delete(record.token);
+        }
+        for (const id of mine) if (id) await tx.delete('media', id);
+        return {status:'done', discarded};
+      }));
+      chain = run.then(() => {}, () => {});
+      let out;
+      try { out = await run; } catch { return null; }
+      for (const opId of out.discarded) {
+        open.delete(opId);
+        clearPending(opId);
+      }
+      forgetLegacyHome(local, projectId);
+      onChange();
+      return out.status;
+    },
     /** Remove what expired. Run it after replay(), so a change that waits in a pending record counts first. */
     async expire() {
       try {
@@ -1141,9 +1384,17 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           if (!storedIds.length) return expired;
           const referenced = new Set();
           const drafts = [...await tx.all('projects'), ...this.pending(), ...[...open.values()].map(entry => entry.op)];
+          // A plan file waiting for its reading (#120 ①) is kept while its project is.
+          const projectIds = new Set(drafts.map(project => project.id ?? project.projectId));
+          for (const record of await tx.all('meta')) {
+            if (!String(record?.key).startsWith(PLAN_READ_PREFIX)) continue;
+            if (projectIds.has(record.projectId)) referenced.add(record.token);
+            else await tx.delete('meta', record.key);
+          }
           for (const project of drafts) {
             for (const id of mediaIds(project.draft)) referenced.add(id);
             for (const attachment of retainedPhotoRenders(project)) referenced.add(attachment.mediaId);
+            for (const still of project.modelStills ?? []) referenced.add(still.id);
           }
           // The picker stages its Blob before journalling the design operation.
           for (const id of storedIds) {

@@ -1,6 +1,7 @@
 import { LIMITS } from './layout.js';
 import { STYLES } from './taste.js';
 import { STYLE_LABELS, normalizeDesignStyles } from './generative-design.js';
+import { STYLE_CASES, styleCase } from './style-cases.js';
 
 const palettes = {
   warm:{label:'暖米色',color:'#eee0cd'},
@@ -49,7 +50,18 @@ const generatedLooks = [
   STYLES.warm,
   STYLES.muji,
   {...STYLES.nordic, cabinet:'#c5a77e', cabinetWood:true},
+  ...STYLE_CASES.map(({look}) => ({...look,
+    floorTex:null, wallTex:null, proposalFloor:true, proposalWall:true,
+  })),
 ];
+
+/** The four finishes a look is made of, in the colours its rooms are drawn with (#119: the swatches on B2／B3). */
+export function styleSwatches(index) {
+  const look = generatedLooks[index];
+  if (!look) return [];
+  return [['地板', look.floor], ['牆面', look.wall], ['布料', look.sofa], ['木作', look.cabinetWood ? look.cabinet : look.woodAccent]]
+    .map(([label, color]) => ({label, color}));
+}
 
 /** Match the six available looks to the reviewed brief. All are still offered and can be combined. */
 export function recommendGenerativeStyles({idea = '', household = '', secondRoom = '', preferences = [], needs = []} = {}) {
@@ -92,6 +104,8 @@ export function generatedRoomLook(base, finishes, selectedStyles, {leadSurfaces 
       }
     }
   }
+  // Case finishes are the explicit style choice. Generated furniture placement still uses its own room data.
+  if (styles && styleCase(styles[0].index)) return look;
   const proposed = proposedLook(look, finishes);
   if (finishes?.floor === 'tile') return {...proposed,floor:'#c6beb1',floorType:'tile',floorTex:null,proposalFloor:true};
   if (finishes?.floor === 'carpet') return {...proposed,floor:'#817e7a',floorType:'carpet',floorTex:null,proposalFloor:true};

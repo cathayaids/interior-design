@@ -6,7 +6,7 @@ const COVER_HEIGHT = 512;
 export const COVER_ASPECT = COVER_WIDTH / COVER_HEIGHT;
 
 /** Project the model bounds onto the camera axes, then center and fit them to the current viewport. */
-export function fitHomeOverview(camera, bounds, aspect, direction = new T.Vector3(0.85, 1.75, 1.25)) {
+export function fitHomeOverview(camera, bounds, aspect, direction = new T.Vector3(0.85, 1.75, 1.25), padding = 1.18) {
   const center = bounds.getCenter(new T.Vector3());
   const distance = Math.max(bounds.getSize(new T.Vector3()).length(), 1) * 2;
   camera.position.copy(direction).normalize().multiplyScalar(distance).add(center);
@@ -21,7 +21,7 @@ export function fitHomeOverview(camera, bounds, aspect, direction = new T.Vector
       halfHeight = Math.max(halfHeight, Math.abs(point.y));
     }
   }
-  halfHeight = Math.max(halfHeight, halfWidth / aspect) * 1.18;
+  halfHeight = Math.max(halfHeight, halfWidth / aspect) * padding;
   camera.left = -halfHeight * aspect;
   camera.right = halfHeight * aspect;
   camera.top = halfHeight;
@@ -34,25 +34,29 @@ export function fitHomeOverview(camera, bounds, aspect, direction = new T.Vector
 
 // Use the mounted renderer and a separate camera. The visible canvas and controls keep their size and pose.
 export function renderSceneCover(renderer, scene, camera) {
+  return renderSceneImage(renderer, scene, camera, COVER_WIDTH, COVER_HEIGHT, 4);
+}
+
+export function renderSceneImage(renderer, scene, camera, width, height, samples = 0) {
   const image = document.createElement('canvas');
-  image.width = COVER_WIDTH;
-  image.height = COVER_HEIGHT;
+  image.width = width;
+  image.height = height;
   const context = image.getContext('2d');
   if (!context) return null;
-  const source = new T.WebGLRenderTarget(COVER_WIDTH, COVER_HEIGHT, {type:T.HalfFloatType, samples:4});
-  const output = new T.WebGLRenderTarget(COVER_WIDTH, COVER_HEIGHT, {depthBuffer:false});
+  const source = new T.WebGLRenderTarget(width, height, {type:T.HalfFloatType, samples});
+  const output = new T.WebGLRenderTarget(width, height, {depthBuffer:false});
   const color = new OutputPass();
   const prior = renderer.getRenderTarget();
   try {
     renderer.setRenderTarget(source);
     renderer.render(scene, camera);
     color.render(renderer, output, source);
-    const pixels = new Uint8Array(COVER_WIDTH * COVER_HEIGHT * 4);
-    renderer.readRenderTargetPixels(output, 0, 0, COVER_WIDTH, COVER_HEIGHT, pixels);
-    const rowSize = COVER_WIDTH * 4;
-    const rgba = context.createImageData(COVER_WIDTH, COVER_HEIGHT);
-    for (let y = 0; y < COVER_HEIGHT; y++) {
-      const offset = (COVER_HEIGHT - 1 - y) * rowSize;
+    const pixels = new Uint8Array(width * height * 4);
+    renderer.readRenderTargetPixels(output, 0, 0, width, height, pixels);
+    const rowSize = width * 4;
+    const rgba = context.createImageData(width, height);
+    for (let y = 0; y < height; y++) {
+      const offset = (height - 1 - y) * rowSize;
       rgba.data.set(pixels.subarray(offset, offset + rowSize), y * rowSize);
     }
     // Do not replace a working cover if the GPU returns an empty buffer.
@@ -60,7 +64,7 @@ export function renderSceneCover(renderer, scene, camera) {
     context.putImageData(rgba, 0, 0);
     context.globalCompositeOperation = 'destination-over';
     context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--stage').trim() || '#eee9e2';
-    context.fillRect(0, 0, COVER_WIDTH, COVER_HEIGHT);
+    context.fillRect(0, 0, width, height);
     return image;
   } finally {
     renderer.setRenderTarget(prior);

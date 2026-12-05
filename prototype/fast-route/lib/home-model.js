@@ -119,7 +119,8 @@ export function inscribedRect(poly) {
     }
     return best;
   };
-  const uniq = (v) => [...new Set(v.map((n) => Math.round(n * 1000) / 1000))].sort((a, b) => a - b);
+  // Rounding a traced edge can move it outside its own polygon and make a rectangle fail the crossing check.
+  const uniq = (v) => [...new Set(v)].sort((a, b) => a - b);
   const exact = search(uniq(poly.map((p) => p[0])), uniq(poly.map((p) => p[1])));
   if (exact && poly.every((p, i) => { const q = poly[(i + 1) % poly.length]; return Math.abs(p[0] - q[0]) < 1e-6 || Math.abs(p[1] - q[1]) < 1e-6; })) return exact;
   const b = bbox(poly), grid = (lo, hi) => { const out = []; for (let v = lo; v <= hi + 1e-9; v += 0.05) out.push(Math.round(v * 1000) / 1000); return out; };
@@ -474,21 +475,21 @@ export function checkHome(home) {
 /**
  * An old project's rooms as a HomeModel (import-design.md §4). `spaces`: [{ id, name, space, w, d, h, windowType,
  * openKitchen }] with the sizes the page already resolved. Each room is a w × d rectangle with the window in the back
- * wall and the door in the right wall where roomLayout puts them; rooms stand in a row 1 m apart (old projects do not
- * know where rooms are: warning layout-unknown). Every room keeps its old inputs in `legacy`, so roomGeometry gives
+ * wall and the door in the right wall where roomLayout puts them. Rooms stay 1 m apart; a visual overview can
+ * request several rows. Their relative positions are unknown (warning layout-unknown). Every room keeps its old inputs in `legacy`, so roomGeometry gives
  * them back exactly. source.kind 'legacy', status 'confirmed'.
  */
-export function homeFromLegacy(spaces, { importedAt = null } = {}) {
+export function homeFromLegacy(spaces, { importedAt = null, columns = spaces.length } = {}) {
   const rooms = [], walls = [], openings = [];
-  let left = 0, n = 0;
+  let left = 0, top = 0, rowDepth = 0, n = 0;
   for (const s of spaces) {
     const { w, d, h = 2.8 } = s, id = s.id ?? `r${rooms.length + 1}`, x = left;
     const g = roomLayout({ w, d, h, space: s.space, windowType: s.windowType, openKitchen: s.openKitchen });
-    rooms.push({ id, name: s.name ?? s.space, type: s.space, storey: 's1', polygon: [[x, 0], [x + w, 0], [x + w, d], [x, d]].map((p) => p.map(r3)), ceiling: h,
+    rooms.push({ id, name: s.name ?? s.space, type: s.space, storey: 's1', polygon: [[x, top], [x + w, top], [x + w, top + d], [x, top + d]].map((p) => p.map(r3)), ceiling: h,
       confidence: 'stated', source: 'legacy', legacy: { w, d, windowType: s.windowType, openKitchen: Boolean(s.openKitchen) } });
     const t = 0.12, o = t / 2, wall = (a, b, side) => { const wid = `w${++n}`; walls.push({ id: wid, a: a.map(r3), b: b.map(r3), thickness: t, height: h, left: side === 'left' ? id : null, right: side === 'right' ? id : null, confidence: 'derived', source: 'legacy' }); return wid; };
-    const north = wall([x, -o], [x + w, -o], 'right'), east = wall([x + w + o, 0], [x + w + o, d], 'right');
-    wall([x + w, d + o], [x, d + o], 'right'); wall([x - o, d], [x - o, 0], 'right');
+    const north = wall([x, top - o], [x + w, top - o], 'right'), east = wall([x + w + o, top], [x + w + o, top + d], 'right');
+    wall([x + w, top + d + o], [x, top + d + o], 'right'); wall([x - o, top + d], [x - o, top], 'right');
     const win = g.window;
     if (!win.none) {
       openings.push({ id: `o${openings.length + 1}`, kind: win.passage ? 'opening' : 'window', wall: north, offset: r3((win.x0 + win.x1) / 2 + w / 2), width: r3(win.x1 - win.x0),
@@ -498,10 +499,15 @@ export function homeFromLegacy(spaces, { importedAt = null } = {}) {
     openings.push({ id: `o${openings.length + 1}`, kind: s.openKitchen ? 'opening' : 'door', wall: east, offset: r3((e.start + e.end) / 2 + d / 2), width: r3(e.end - e.start),
       height: s.openKitchen ? r3(Math.min(2.4, h)) : 2.1, sill: 0, door: s.openKitchen ? null : { swing: 'hinged', hinge: 'b', side: 'right', main: rooms.length === 1 },
       confidence: 'derived', source: 'legacy' });
-    left += w + 1;
+    rowDepth = Math.max(rowDepth, d);
+    if (rooms.length % columns === 0) {
+      left = 0;
+      top += rowDepth + 1;
+      rowDepth = 0;
+    } else left += w + 1;
   }
   return { schema: SCHEMA, units: 'm', north: null, storeys: [{ id: 's1', elevation: 0, height: Math.max(2.8, ...spaces.map((s) => s.h ?? 2.8)) }],
     rooms, walls, openings, columns: [], beams: [], scale: { method: 'file-units', detail: 'legacy project' }, status: 'confirmed', edits: [],
     source: { kind: 'legacy', fileName: null, sha256: null, importedAt, converter: 'legacy/1', page: null },
-    warnings: spaces.length > 1 ? [{ code: 'layout-unknown', target: null, message: '舊專案沒有房間之間的位置，先排成一列。' }] : [] };
+    warnings: spaces.length > 1 ? [{ code: 'layout-unknown', target: null, message: '房間相對位置未知，先分房顯示。' }] : [] };
 }

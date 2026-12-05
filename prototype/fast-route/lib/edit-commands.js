@@ -546,9 +546,10 @@ export function validate(room, cmd, pre = null) {
   const warnings = [];
   let clamped;
 
-  if (cmd.op === 'move') {
+  if (cmd.op === 'move' || cmd.op === 'rotate') {
     const moved = findPiece(after.layout, movedKey);
-    if (Math.abs(moved.x - cmd.x) > 0.01 || Math.abs(moved.z - cmd.z) > 0.01) {
+    if (!moved) return no(`放不下：${label ?? '這件家具'}無法放在修改後的位置。`);
+    if (cmd.op === 'move' && (Math.abs(moved.x - cmd.x) > 0.01 || Math.abs(moved.z - cmd.z) > 0.01)) {
       clamped = { x: moved.x, z: moved.z };
       if (Math.hypot(moved.x - piece.x, moved.z - piece.z) < 0.005) return no('已到這一側的房間邊界。');
       warnings.push('已到房間邊界，停在牆邊。');

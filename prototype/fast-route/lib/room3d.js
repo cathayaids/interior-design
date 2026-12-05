@@ -12,7 +12,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createRenderScheduler } from './render-scheduler.js';
-import { COVER_ASPECT, fitHomeOverview, renderSceneCover, scheduleSceneCover } from './scene-cover.js';
+import { COVER_ASPECT, fitHomeOverview, renderSceneCover, renderSceneImage, scheduleSceneCover } from './scene-cover.js';
 import { buildScene, loadAssets, loadCatalogModels, loadRoomShell, pieceItems } from './scene.js';
 import { pieceInfo, piecesFor, ADDABLE, RESIZE } from './edit-furniture-catalog.js';
 import { snapSize } from './edit-commands.js';
@@ -1475,6 +1475,24 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const syncMinimap = () => minimap?.update({ geometry: geometryNow, shape: room?.shape ?? null, camera: minimapCamera(), selected: editor?.selected() ?? null });
   let onCover, coverTimer;
   let coverReady = false;
+  const stillReady = () => coverReady && !disposed && !coverModels.size && !gl.isContextLost() && !moving;
+  const captureStill = angle => {
+    if (!stillReady()) return null;
+    const shot = camera.clone();
+    shot.aspect = COVER_ASPECT;
+    if (Object.hasOwn(VIEWS, angle)) {
+      shot.position.copy(viewPos(angle));
+      shot.lookAt(controls.target);
+    }
+    shot.updateProjectionMatrix();
+    if (room.shell) cutAway(room.shell.walls, shot, controls.target);
+    room.cutaway?.(shot.position);
+    try { return renderSceneImage(renderer, room.scene, shot, 1536, 1024, 2); }
+    finally {
+      if (room.shell) cutAway(room.shell.walls, camera, controls.target);
+      room.cutaway?.(camera.position);
+    }
+  };
   const queueCover = () => {
     if (!onCover || !coverReady || coverModels.size) return;
     clearTimeout(coverTimer);
@@ -1709,6 +1727,8 @@ function locateOnScreen(target) {
   }
   const api = {
     requestCover(save) { onCover = save; queueCover(); },
+    stillReady,
+    captureStill,
     walk,
     steer(side, front, distance) {
       if (!walking || Math.hypot(side, front) < 0.12 || distance <= 0) return;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import OpenAI, { APIError, toFile } from 'openai';
 import sharp from 'sharp';
+import { STYLE_CASES } from '../prototype/fast-route/lib/style-cases.js';
 
 export const PHOTO_RENDER_MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 export const PHOTO_RENDER_MAX_RESULT_BYTES = 2 * 1024 * 1024;
@@ -26,7 +27,7 @@ const IMAGE_MODELS = new Set([
   'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst',
 ]);
 
-// These keys are roomStyleLabel values from the result and editor style catalogue.
+// These fixed prompts cover project styles and the styles that can be applied to a single room.
 const STYLE_PROMPTS = new Map([
   ['靜謐橡木', 'pale natural oak, linen, soft warm whites, muted sand, and Japanese-inspired simplicity'],
   ['霧灰', 'soft mist-gray walls, white oak, silver-gray textiles, and low-contrast Nordic styling'],
@@ -51,7 +52,13 @@ const STYLE_PROMPTS = new Map([
   ['南洋峇里', 'natural timber, woven rattan, tropical greens, and warm Balinese-inspired finishes'],
   ['裝飾藝術', 'geometric motifs, brushed brass, muted jewel colors, and Art Deco furnishings'],
   ['鄉村農舍', 'matte white walls, visible wood grain, natural linen, and restrained handmade details'],
+  ['暖光木質', 'warm off-white walls, golden oak, muted sage linen, and simple warm timber furnishings'],
+  ['書牆收納', 'a wall of built-in natural-wood shelving, soft whites, and restrained storage details'],
+  ...STYLE_CASES.map(({name,photoPrompt}) => [name,photoPrompt]),
 ]);
+for (const [name, classic] of [['霧灰極簡','霧灰'], ['墨綠復古','墨綠'], ['日式無印','無印日式']]) {
+  STYLE_PROMPTS.set(name, STYLE_PROMPTS.get(classic));
+}
 
 export class PhotoRenderImageError extends Error {
   constructor(status, code, { noImage = false, providerRequestId } = {}) {

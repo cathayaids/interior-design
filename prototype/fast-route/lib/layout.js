@@ -103,7 +103,8 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   const chairX = Math.min(L + 3.35, R - 0.75);
   const chair = w >= 3.6 && d >= 3 ? { x: chairX, z: Math.max(sofa.z - 0.8, B + 0.95), sx: 0.85, sz: 0.85 } : null;
   const plantAt = (chair) => (w >= 3.2 && (!chair || Math.hypot(R - 0.4 - chair.x, B + 0.55 - chair.z) >= 1.25) ? { x: R - 0.4, z: B + 0.55 } : null);
-  const sideboardAt = () => placed('sideboard', x1 - x0 >= 1.8 && (!windowType || windowType === '半窗') ? { x: (x0 + x1) / 2, z: B + 0.2, sx: 1.6, sz: 0.4 } : null);
+  const baseSideboard = x1 - x0 >= 1.8 && (!windowType || windowType === '半窗') ? { x: (x0 + x1) / 2, z: B + 0.2, sx: 1.6, sz: 0.4 } : null;
+  const sideboardAt = () => placed('sideboard', baseSideboard);
   const empty = { sofa: null, table: null, lamp: null, sidetable: null, bed: null, nightA: null, nightB: null, chair: null };
   const box = (t, x, z, sx, sz, o = {}) => ({ t, x, z, sx, sz, ...o });
   const follow = (item, from, to) => item && (from === to ? item : {...item, x:item.x + (to.x - from.x), z:item.z + (to.z - from.z)});
@@ -152,27 +153,41 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
       noCabinet: space === '自訂空間', noCurtain: true, pendant: { x: 0, z: 0 },
     });
   }
-  if (space === '書房' && deskByWindow && !window.none && !window.passage) {
-    const deskWidth = Math.min(2.2, w - 0.5);
-    const dx = clamp((x0 + x1) / 2, L + deskWidth / 2 + 0.15, R - deskWidth / 2 - 0.15);
-    const dz = B + 0.43;
-    const desk = box('desk', dx, dz, deskWidth, 0.64, {ry:-Math.PI / 2});
-    const seat = box('dchair', dx, dz + 0.68, 0.46, 0.44, {ry:Math.PI});
-    const g = place('desk', desk, [seat], [{x:dx,z:0}]);
-    return done({...empty, noCabinet:true, noCurtain:true,
-      pendant:g.followers[0],anchor:g.item,fixtures:[g.item, ...g.companions].filter(Boolean)});
-  }
   if (space === '書房') {
-    // 書桌靠左牆、人面向牆；後牆的高櫃是書櫃；房間夠大再放一張閱讀椅
-    const dl = Math.max(1.0, Math.min(1.5, d - 1.2)), dz = Math.min(Math.max(B + cabinet.depth + 0.4 + dl / 2, 0.08 * d), F - dl / 2 - 0.1);
-    const desk = box('desk', L + 0.34, dz, 0.64, dl);
-    const seat = box('dchair', L + 0.95, dz, 0.46, 0.44, { ry: Math.PI / 2 });
+    const byWindow = deskByWindow && !window.none && !window.passage;
+    const usualLength = byWindow ? Math.min(2.2, w - 0.5) : Math.max(1.0, Math.min(1.5, d - 1.2));
     const reading = w >= 3.8 && d >= 3.2 ? { x: Math.min(L + 3.2, R - 0.75), z: B + 1.15, sx: 0.85, sz: 0.85 } : null;
-    const rug = { x: L + 0.7 + Math.min(1.8, w - 0.9) / 2, z: dz, sx: Math.min(1.8, w - 0.9), sz: Math.min(dl + 0.6, d - 0.5) };
-    const g = place('desk', desk, [seat], [{x:Math.min(0,R - 0.6),z:dz}, rug]);
-    return done({ ...empty, chair: placed('chair', reading), sideboard: sideboardAt(), plant: keep('plant', plantAt(reading)),
-      pendant:g.followers[0], anchor:g.item, fixtures: [g.item, ...g.companions].filter(Boolean),
-      rug: keep('rug', g.followers[1]) });
+    const background = byWindow ? {...empty, noCabinet:true, noCurtain:true}
+      : {...empty, chair:placed('chair', reading), sideboard:sideboardAt(), plant:keep('plant', plantAt(reading))};
+    const drawStudy = (length, ignorePose = false) => {
+      const x = byWindow ? clamp((x0 + x1) / 2, L + length / 2 + 0.15, R - length / 2 - 0.15) : L + 0.34;
+      const z = byWindow ? B + 0.43 : Math.min(Math.max(B + cabinet.depth + 0.4 + length / 2, 0.08 * d), F - length / 2 - 0.1);
+      const desk = byWindow ? box('desk', x, z, length, 0.64, {ry:-Math.PI / 2}) : box('desk', x, z, 0.64, length);
+      const seat = byWindow ? box('dchair', x, z + 0.68, 0.46, 0.44, {ry:Math.PI})
+        : box('dchair', L + 0.95, z, 0.46, 0.44, {ry:Math.PI / 2});
+      const pendant = byWindow ? {x,z:0} : {x:Math.min(0, R - 0.6),z};
+      const rug = {x:L + 0.7 + Math.min(1.8, w - 0.9) / 2, z, sx:Math.min(1.8, w - 0.9), sz:Math.min(length + 0.6, d - 0.5)};
+      const group = place('desk', desk, [seat], [pendant, rug], {ignorePose});
+      return done({...background, pendant:group.followers[0], anchor:group.item,
+        fixtures:[group.item, ...group.companions].filter(Boolean), ...(!byWindow ? {rug:keep('rug', group.followers[1])} : {})});
+    };
+    // Size the generated desk at its initial position, then apply the owner's move or rotation to that same size.
+    const automatic = ['window', 'side'].includes(designFurniture?.desk) && st.variants.desk == null && !gone('desk');
+    if (!automatic) return drawStudy(usualLength);
+    const usual = drawStudy(usualLength, true);
+    for (const length of usualLength > 0.8 ? [usualLength, 0.8] : [usualLength]) {
+      const result = length === usualLength ? usual : drawStudy(length, true);
+      const {layout} = result;
+      const [, seat] = layout.fixtures;
+      const pullBack = byWindow ? {x:seat.x,z:seat.z + seat.sz / 2 + 0.15,sx:seat.sx,sz:0.3}
+        : {x:seat.x + seat.sx / 2 + 0.15,z:seat.z,sx:0.3,sz:seat.sz};
+      const existing = occupiedRoomFurniture({...layout, fixtures:[]});
+      if (optionFits(geometry, result, layout.fixtures, [pullBack], 0.018, existing)) {
+        return hasPose('desk') ? drawStudy(length) : result;
+      }
+    }
+    if (hasPose('desk')) return drawStudy(usualLength);
+    return {...usual, layout:{...usual.layout, anchor:null, fixtures:[]}};
   }
   if (space === '廚房') {
     // 一字型：流理台沿左牆，上面是吊櫃，前端放冰箱。不放地毯和窗簾
@@ -222,12 +237,10 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
     const bz = Math.min(Math.max(B + cabinet.depth + 0.5 + bw / 2, 0.06 * d), F - bw / 2 - 0.05);
     const baseBed = sized('bed', { x: L + bl / 2, z: bz, sx: bl, sz: bw });
     const night = (z) => (z - 0.21 >= B + cabinet.depth + 0.03 && z + 0.21 <= F - 0.02 && w >= 2.4 ? { x: L + 0.24, z, sx: 0.42, sz: 0.42 } : null);
-    const nightA = night(baseBed.z - baseBed.sz / 2 - 0.27), nightB = night(baseBed.z + baseBed.sz / 2 + 0.27);
-    const rug = { x: L + 0.9 + Math.min(2.0, w - 0.95) / 2, z: Math.min(bz, F - Math.min(bw + 0.9, d - 0.5) / 2 - 0.05), sx: Math.min(2.0, w - 0.95), sz: Math.min(bw + 0.9, d - 0.5) };
-    const g = place('bed', baseBed, [nightA, nightB], [{ x: baseBed.x, z: baseBed.z }, rug]);
     // A bedside table follows the bed until the homeowner moves or turns it on its own; then it keeps its own spot.
-    const bedside = (key, p) => {
+    const bedside = (key, p, ignorePose) => {
       if (!p || gone(key)) return null;
+      if (ignorePose) return p;
       const at = st.positions[key], a = st.rotations[key];
       if (!at && a == null) return p;
       const q = a != null ? turnBy(p, p, a - (p.turn ?? 0)) : p;
@@ -235,13 +248,49 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
       return { ...q, x: clamp(at?.x ?? q.x, L + hx, R - hx), z: clamp(at?.z ?? q.z, B + hz, F - hz), detached: true };
     };
     const seat = w >= 4 && d >= 3.4 ? { x: Math.min(L + 3.3, R - 0.75), z: B + 1.1, sx: 0.85, sz: 0.85 } : null;
-    return done({
-        sofa: null, table: null, lamp: null, sidetable: null,
-        bed: g.item, nightA: bedside('nightA', g.companions[0]), nightB: bedside('nightB', g.companions[1]),
-        pendant: g.followers[0],
-        rug: keep('rug', g.followers[1]),
-        chair: placed('chair', seat), sideboard: sideboardAt(), plant: keep('plant', plantAt(seat)),
+    const bedPlacement = (offset = 0) => {
+      const bed = {...baseBed, z:baseBed.z + offset};
+      const nightA = night(bed.z - bed.sz / 2 - 0.27), nightB = night(bed.z + bed.sz / 2 + 0.27);
+      const rug = {x:L + 0.9 + Math.min(2.0, w - 0.95) / 2, z:Math.min(bz + offset, F - Math.min(bw + 0.9, d - 0.5) / 2 - 0.05), sx:Math.min(2.0, w - 0.95), sz:Math.min(bw + 0.9, d - 0.5)};
+      return [bed, [nightA, nightB], [{x:bed.x,z:bed.z}, rug]];
+    };
+    const bedroom = ({item, companions, followers}, ignoreBedsidePose = false) => done({
+      sofa:null, table:null, lamp:null, sidetable:null,
+      bed:item, nightA:bedside('nightA', companions[0], ignoreBedsidePose), nightB:bedside('nightB', companions[1], ignoreBedsidePose),
+      pendant:followers[0], rug:keep('rug', followers[1]),
+      chair:placed('chair', seat), sideboard:sideboardAt(), plant:keep('plant', plantAt(seat)),
     });
+    const standard = bedPlacement();
+    const usual = bedroom(place('bed', ...standard));
+    const automatic = designFurniture && shape && !shape.legacy && usual.layout.bed;
+    if (!automatic) return usual;
+
+    // Fit the initial bed before replaying any move or rotation. Locking only changes a flag on the fitted piece.
+    const posed = hasPose('bed');
+    const bedsideKeys = ['nightA','nightB'];
+    const initial = posed || bedsideKeys.some(hasPose) ? bedroom(place('bed', ...standard, {ignorePose:true}), true) : usual;
+    if (!fitToShape(geometry, initial).some(issue => issue.key === 'bed')) return usual;
+    // Saved furniture edits must not change the bed's starting position. Validate edits against the fitted layout instead.
+    const background = {sideboard:baseSideboard, chair:seat, plant:plantAt(seat)};
+    const obstacles = occupiedRoomFurniture(background);
+    for (const offset of [-0.15, 0.15, -0.30, 0.30, -0.45, 0.45, -0.60, 0.60]) {
+      const fitted = place('bed', ...bedPlacement(offset), {ignorePose:true});
+      const candidate = bedroom(fitted, true);
+      const {layout} = candidate;
+      const checking = {...candidate, layout:{...background, bed:layout.bed}};
+      if (!optionFits(geometry, checking, [layout.bed], [], 0, obstacles)) continue;
+      const misfit = new Set(fitToShape(geometry, candidate).map(issue => issue.key));
+      // A bedside table that still blocks an opening does not return when the bed is edited.
+      const companions = bedsideKeys.map((key, i) => misfit.has(key) ? null : fitted.companions[i]);
+      const attached = companions.map((piece, i) => st.positions[bedsideKeys[i]] ? null : piece);
+      const edited = posed ? place('bed', fitted.item, attached, fitted.followers, {prepared:true}) : {...fitted, companions:attached};
+      for (const [i, key] of bedsideKeys.entries()) {
+        const at = st.positions[key];
+        if (at) edited.companions[i] = companions[i] ?? {...at, sx:0.42, sz:0.42};
+      }
+      return bedroom(edited);
+    }
+    return usual;
   }
   const rug = { x: L + 0.8 + Math.min(2.0, w - 0.9) / 2, z: sofa.z, sx: Math.min(2.0, w - 0.9), sz: Math.min(2.6, d - 0.5) };
   const fullCuratedSet = space === '客廳' && curatedSet != null && curatedItems.length > 0 && curatedItems.every(item => !item.individual);
@@ -272,9 +321,22 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   };
   // AI living-room proposal (#44): a desk by the window or on the side wall, only where it fits; it moves and turns like other desks.
   if (proposalDesk === 'window' || proposalDesk === 'side') {
-    const desk = livingDesk(current, proposalDesk, windowType, openKitchen);
-    const placedDesk = desk && placed('desk', desk);
-    if (placedDesk) current.layout.fixtures = [placedDesk];
+    const generated = designFurniture?.desk === proposalDesk;
+    const edited = hasPose('desk') || st.variants.desk != null;
+    const widths = generated ? [1.1, 0.8] : [1.1];
+    for (const width of widths) {
+      const desk = livingDesk(current, proposalDesk, windowType, openKitchen, width);
+      // Choose the generated size at its initial position, then apply the owner's edits to it.
+      const item = desk && (generated ? place('desk', desk, [], [], {prepared:true, ignorePose:true}).item : placed('desk', desk));
+      if (!item) continue;
+      if (generated && shape && !shape.legacy) {
+        const candidate = {...item, key:'fixture:desk'};
+        const checking = {...current, layout:{...current.layout, fixtures:[candidate]}};
+        if (!optionFits(geometry, checking, [candidate], [], 0.018)) continue;
+      }
+      current.layout.fixtures = [generated && edited ? placed('desk', desk) : item];
+      break;
+    }
   }
   const result = finish(current, st, space);
   if (space === '客廳' && [4,6].includes(designFurniture?.tableSeats)) {
@@ -456,12 +518,12 @@ export function roomLayout(size) {
   return geometry;
 }
 
-function livingDesk({room:{w,d}, window, cabinet, layout}, placement, windowType, openKitchen) {
+function livingDesk({room:{w,d}, window, cabinet, layout}, placement, windowType, openKitchen, width) {
   const byWindow = placement === 'window';
-  if (byWindow && (!windowType || window.none || window.passage || window.x1 - window.x0 < 1.1)) return null;
+  if (byWindow && (!windowType || window.none || window.passage || window.x1 - window.x0 < width)) return null;
   const desk = byWindow
-    ? {t:'desk', x:(window.x0 + window.x1) / 2, z:-d / 2 + 0.76, sx:1.1, sz:0.54}
-    : {t:'desk', x:w / 2 - 0.52, z:-d / 2 + 0.91, sx:0.54, sz:1.1};
+    ? {t:'desk', x:(window.x0 + window.x1) / 2, z:-d / 2 + 0.76, sx:width, sz:0.54}
+    : {t:'desk', x:w / 2 - 0.52, z:-d / 2 + 0.91, sx:0.54, sz:width};
   const occupied = byWindow ? {...desk,z:desk.z + .14,sz:desk.sz + .28}
     : {...desk,x:desk.x - .26,sx:desk.sx + .52};
   const {start,end} = roomEntry(d, openKitchen);

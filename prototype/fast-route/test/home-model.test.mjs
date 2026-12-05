@@ -45,6 +45,17 @@ test('舊專案：轉出的 HomeModel 通過 checkHome，只有大門以外的�
   assert.deepEqual(homeFromLegacy([LEGACY[0]]).warnings, []);
 });
 
+test('手填尺寸概覽分列顯示，尺寸與門窗仍和分房原圖相同', () => {
+  const home = homeFromLegacy(LEGACY, { columns:3 });
+  assert.deepEqual(home.rooms.map(room => room.polygon[0][1]), [0, 0, 0, 6.1, 6.1, 6.1, 10.3]);
+  assert.deepEqual(checkHome(home).errors, []);
+  for (const input of LEGACY) {
+    const room = roomGeometry(home, input.id);
+    assert.deepEqual([room.w,room.d,room.h], [input.w,input.d,input.h]);
+    assert.equal(room.windowType, input.windowType);
+  }
+});
+
 test('舊專案：窗開在後牆、門開在右牆，位置和 roomLayout 一樣', () => {
   const s = LEGACY[0], home = homeFromLegacy([s]), g = roomLayout(s);
   const win = home.openings.find((o) => o.kind === 'window'), door = home.openings.find((o) => o.kind === 'door');
@@ -94,6 +105,16 @@ test('對位框：toFrame／fromFrame、ryToFrame／ryFromFrame 互為反函數�
     }
     for (const ry of [0, 0.7, -2]) assert.ok(Math.abs(ryFromFrame(ryToFrame(ry, frame), frame) - ry) < 1e-9);
   }
+});
+
+test('對位框：帶小數的直角圖面保留原始長寬和對位中心', () => {
+  const polygon = [[5.9571,2.5571],[8.5571,2.5571],[8.5571,4.5571],[5.9571,4.5571]];
+  const {x0,x1,z0,z1} = inscribedRect(polygon);
+  assert.deepEqual([x0,z0,x1,z1], [...polygon[0], ...polygon[2]]);
+  const home = {rooms:[{id:'bath', name:'衛浴', type:'衛浴', polygon}], walls:[], openings:[]};
+  const geometry = roomGeometry(home, 'bath');
+  assert.deepEqual([geometry.w, geometry.d], [2.6, 2]);
+  assert.ok(Math.hypot(geometry.shape.frame.origin[0] - 7.2571, geometry.shape.frame.origin[1] - 3.5571) < 1e-9);
 });
 
 test('和 3D 暫代版 home-size.mjs 一致：直角房間同一個方向時尺寸、牆段、開口都一樣', () => {

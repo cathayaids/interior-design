@@ -51,6 +51,17 @@ test('styles, lifestyle conditions and approved direct connections are carried t
   assert.equal(compile({...proposal,doors:proposal.doors.slice(1)},input).code,'adjacency');
 });
 
+test('a confirmed bedroom use survives request validation on the same room id', () => {
+  const rooms = [room('main','臥室'), room('second','臥室')];
+  for (const use of ['小孩房', '客房', '書房']) {
+    const input = generativeInput({step:'generate', brief:makeBrief(rooms), styleIndex:0,
+      conditions:{rooms:[rooms[0], {...rooms[1], use}]}});
+    assert.equal(input.rooms[1].id, 'second');
+    assert.equal(input.rooms[1].use, use);
+    assert.equal(input.rooms[0].use, undefined);
+  }
+});
+
 test('a single confirmed compact bathroom keeps the observed window and finishes in the model', () => {
   const bath = room('bath','衛浴',{w:1.8,d:2.5,window:'半窗',materials:{floor:'灰色磁磚'}});
   const input = generativeInput({step:'generate',brief:makeBrief([bath]),styleIndex:1,conditions:{rooms:[bath]}});

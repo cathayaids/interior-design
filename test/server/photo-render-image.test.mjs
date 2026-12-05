@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import OpenAI, { APIError, APIConnectionTimeoutError } from 'openai';
 import sharp from 'sharp';
+import { STYLE_LABELS } from '../../prototype/fast-route/lib/generative-design.js';
 import {
   createPhotoRenderProvider,
   isPhotoRenderStyle,
@@ -95,6 +96,32 @@ test('sends exactly one edit with a fixed style prompt and bounded JPEG', async 
   assert.ok(!isPhotoRenderStyle('__proto__'));
   await assert.rejects(provider.edit({ source, styleId: 'Use my custom prompt' }), { noImage: true, code: 'provider_input' });
   assert.equal(calls.length, 1);
+});
+
+test('project presets, case styles and old room keys select the right fixed photo prompts', async () => {
+  const prompts = new Map();
+  const client = {images:{async edit(options) {
+    prompts.set(currentStyle,options.prompt);
+    return {data:[{b64_json:jpeg.toString('base64')}]};
+  }}};
+  const provider = createPhotoRenderProvider({client});
+  let currentStyle;
+  for (const styleId of [...STYLE_LABELS, '霧灰', '墨綠', '無印日式', '工業風']) {
+    assert.ok(isPhotoRenderStyle(styleId), styleId);
+    currentStyle = styleId;
+    await provider.edit({source,styleId});
+  }
+  for (const [name, classic] of [['霧灰極簡','霧灰'], ['墨綠復古','墨綠'], ['日式無印','無印日式']]) {
+    assert.equal(prompts.get(name),prompts.get(classic));
+  }
+  for (const [name, details] of [
+    ['靜謐橡木',/natural oak/], ['暖光木質',/golden oak/], ['書牆收納',/built-in natural-wood shelving/],
+    ['日式木質',/smoked oak/], ['北歐清新',/pale ash wood/], ['日式跳色',/rust-orange velvet/],
+    ['現代黑白',/black trim.*monochrome/], ['度假混搭',/woven rattan/], ['沈穩輕奢',/dusty mauve velvet/], ['工業風',/blackened steel/],
+  ]) {
+    assert.match(prompts.get(name),details);
+    assert.match(prompts.get(name),/same room.*architectural openings/);
+  }
 });
 
 test('allows release only for confirmed pre-generation rejection', async () => {
