@@ -45,6 +45,17 @@ test('舊專案：轉出的 HomeModel 通過 checkHome，只有大門以外的�
   assert.deepEqual(homeFromLegacy([LEGACY[0]]).warnings, []);
 });
 
+test('手填尺寸概覽分列顯示，尺寸與門窗仍和分房原圖相同', () => {
+  const home = homeFromLegacy(LEGACY, { columns:3 });
+  assert.deepEqual(home.rooms.map(room => room.polygon[0][1]), [0, 0, 0, 6.1, 6.1, 6.1, 10.3]);
+  assert.deepEqual(checkHome(home).errors, []);
+  for (const input of LEGACY) {
+    const room = roomGeometry(home, input.id);
+    assert.deepEqual([room.w,room.d,room.h], [input.w,input.d,input.h]);
+    assert.equal(room.windowType, input.windowType);
+  }
+});
+
 test('舊專案：窗開在後牆、門開在右牆，位置和 roomLayout 一樣', () => {
   const s = LEGACY[0], home = homeFromLegacy([s]), g = roomLayout(s);
   const win = home.openings.find((o) => o.kind === 'window'), door = home.openings.find((o) => o.kind === 'door');

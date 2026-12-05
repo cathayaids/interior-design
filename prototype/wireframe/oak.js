@@ -8435,7 +8435,9 @@ const manualOverviewNote = '依目前尺寸分房顯示，房間相對位置待�
 function homeForOverview() {
   if (!detachedManualRooms()) return draft.homeModel;
   const spaces = overviewSpaces();
-  return spaces.length > 1 ? homeFromLegacy(spaces.map(space => ({...focusedRoomGeometry(space), id:space.id, name:space.name}))) : null;
+  if (spaces.length < 2) return null;
+  return homeFromLegacy(spaces.map(space => ({...focusedRoomGeometry(space), id:space.id, name:space.name})),
+    {columns:Math.ceil(Math.sqrt(spaces.length))});
 }
 function overviewRoomSize(home, space) {
   const size = focusedRoomGeometry(space);
