@@ -16,6 +16,8 @@
 // The module has no DOM or browser dependency: the transaction backend and the key-value store are passed in, so the
 // same code runs in the unit tests with a backend that can pause and fail at chosen points.
 
+import { normalizeStillAnnotation } from './still-annotation.js';
+
 export const PENDING_PREFIX = 'interior-design.pending.v3:';
 export const V1_KEY = 'interior-design.projects.v1';
 export const V2_PREFIX = 'interior-design.project.v2:';
@@ -1186,6 +1188,27 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           return unpackMedia(await tx.get('media', id))?.blob ?? null;
         });
       } catch { return null; }
+    },
+    /** Save only this still's markup. A stale annotation must not overwrite another tab's save. */
+    async saveModelStillAnnotation(projectId, gen, id, annotation, expectedRevision) {
+      const markup = normalizeStillAnnotation(annotation);
+      if (!gen || !validMediaId(id) || !markup || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        return {status:'unavailable'};
+      }
+      try {
+        return await backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (project?.gen !== gen || isExpired(project, now()) || !project.draft?.unlocked) return {status:'missing'};
+          const entries = project.modelStills ?? [];
+          const still = entries.find(shot => shot.id === id);
+          if (!still || !await tx.get('media', id)) return {status:'missing'};
+          if ((still.annotation?.revision ?? 0) !== expectedRevision) return {status:'changed'};
+          const next = {...markup, revision:expectedRevision + 1};
+          const modelStills = entries.map(shot => shot === still ? {...shot, annotation:next} : shot);
+          await tx.put('projects', {...project, modelStills});
+          return {status:'saved', annotation:next};
+        });
+      } catch { return {status:'unavailable'}; }
     },
     /** Accept a design change: pending record now, transaction next. Returns whether the pending record was written. */
     submit(op, {media = []} = {}) {

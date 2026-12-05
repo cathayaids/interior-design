@@ -118,6 +118,54 @@ test('a model still batch is stored atomically for one generation without editin
   assert.equal(await producer.store.readMedia(first.id), undefined);
 });
 
+test('still markup is bounded and scoped to its original JPEG, generation and revision', async () => {
+  const w = world(), clock = {now:() => 1000};
+  const writer = tab(w, 'photographer',clock), peer = tab(w, 'peer',clock);
+  const projectId = 'demo-1';
+  writer.edit(projectId, livingRoom({unlocked:true, spaces:[{id:'living', name:'客廳'}]}));
+  await writer.store.idle();
+  const before = await writer.store.read(projectId);
+  const make = (id, angle) => ({id, roomId:'living', label:'客廳', angle, light:'noon', blob:new Blob([id], {type:'image/jpeg'})});
+  const first = make('still-three', 'A'), second = make('still-four', 'C');
+  const {gen} = before;
+  await writer.store.saveModelStills(projectId, gen, [first, second], () => true);
+  const markup = {strokes:[[[110,205],[1420,240],[1100,865],[94,850]]], note:'  拿掉深色抱枕  '};
+  const save = (data = markup, revision = 0) => writer.store.saveModelStillAnnotation(projectId,gen,first.id,data,revision);
+  for (const invalid of [{...markup,note:'字'.repeat(281)}, {...markup,strokes:new Array(13).fill(markup.strokes[0])},
+    {...markup,strokes:[Array(129).fill([0,0])]}, {...markup,strokes:[Array(3)]}, {...markup,strokes:[[[0,0],[0,0],[1537,0]]]}]) {
+    assert.equal((await save(invalid)).status, 'unavailable');
+  }
+  assert.equal((await writer.store.saveModelStillAnnotation(projectId,'old-id',first.id,markup,0)).status,'missing');
+  assert.equal((await writer.store.saveModelStillAnnotation('outside-home',gen,first.id,markup,0)).status,'missing');
+  w.backend.gate = (phase,out) => {
+    if (phase === 'before-commit' && out?.annotation) throw new DOMException('test volume full','QuotaExceededError');
+  };
+  assert.equal((await save()).status, 'unavailable');
+  assert.equal((await writer.store.readModelStills(projectId,gen))[0].annotation, undefined);
+  w.backend.gate = null;
+  const [accepted, stale] = await Promise.all([save(), peer.store.saveModelStillAnnotation(projectId,gen,first.id,{...markup,note:'舊分頁'},0)]);
+  assert.equal(accepted.status,'saved');
+  assert.equal(stale.status,'changed');
+  const [annotated, unchanged] = await peer.store.readModelStills(projectId,gen);
+  assert.equal(annotated.id,first.id);
+  assert.deepEqual(annotated.annotation,{...markup, note:'拿掉深色抱枕', revision:1});
+  assert.equal(unchanged.id,second.id);
+  assert.equal(unchanged.annotation,undefined);
+  const after = await writer.store.read(projectId);
+  assert.equal(after.modelStills[1].annotation,undefined);
+  assert.equal(after.gen,gen);
+  assert.equal(after.rev,before.rev);
+  assert.deepEqual(after.draft,before.draft);
+  assert.equal(await (await writer.store.readModelStill(projectId,gen,first.id)).text(),first.id);
+  assert.equal(await (await writer.store.readModelStill(projectId,gen,second.id)).text(),second.id);
+  assert.equal((await save({strokes:[],note:''},1)).status,'saved');
+  assert.deepEqual((await writer.store.readModelStills(projectId,gen))[0].annotation,{strokes:[],note:'',revision:2});
+  assert.equal(await writer.store.removeProject(projectId),'done');
+  assert.equal((await save()).status,'missing');
+  assert.equal(await writer.store.readMedia(first.id),undefined);
+  assert.equal(await writer.store.readMedia(second.id),undefined);
+});
+
 test('two tabs keep the newer home cover when the older one finishes last', async () => {
   const w = world(), id = 'demo-1';
   await seed(w);

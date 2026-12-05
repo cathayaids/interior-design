@@ -14,6 +14,7 @@ import { createPhotoRenderClient, newProjectKey } from './fast-route/lib/photo-r
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
+import { STILL_MARKUP, normalizeStillAnnotation } from './fast-route/lib/still-annotation.js';
 import { STYLE_CASES, styleCase } from './fast-route/lib/style-cases.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
@@ -11060,6 +11061,152 @@ function modelStillsHref(fields = {}) {
   return query ? url + (url.includes('?') ? '&' : '?') + query : url;
 }
 
+function stillAnnotation(still, url, {caption, downloadName, reframeHref, saveMarkup, visible}) {
+  const empty = {strokes:[], note:''};
+  let saved = normalizeStillAnnotation(still.annotation) ?? empty;
+  let revision = still.annotation?.revision ?? 0;
+  let strokes = saved.strokes;
+  let pen = null;
+  let original = false;
+  let pending = false;
+  const history = [];
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const markup = document.createElementNS(svgNS, 'svg');
+  markup.classList.add('still-markup');
+  markup.setAttribute('viewBox', '0 0 ' + STILL_MARKUP.width + ' ' + STILL_MARKUP.height);
+  markup.setAttribute('aria-hidden', 'true');
+  const photo = el('img', {src:url, class:'still-adjust-image', alt:caption, draggable:'false'});
+  const stage = el('div', {class:'still-markup-stage'}, photo, markup);
+  const message = el('p', {class:'still-save-markup-status', role:'status'});
+  const count = el('small', {class:'still-markup-count'});
+  const note = el('textarea', {id:'still-markup-note', maxlength:STILL_MARKUP.note, rows:3,
+    placeholder:'例如：把右邊的抱枕拿掉', oninput:update}, saved.note);
+  const undo = button('撤銷', () => {
+    if (!history.length) return;
+    strokes = history.pop();
+    redraw();
+  }, null, 'button secondary');
+  const clear = button('清除圈選', () => mutate([]), null, 'button secondary');
+  const draw = button('圈選', () => { original = false; update(); }, true, 'button secondary');
+  const showOriginal = button('原圖', () => { original = true; cancel(); update(); }, false, 'button secondary');
+  const suggestions = ['拿掉', '換成真實商品', '暖一點'].map(text => button(text, () => {
+    note.value = [note.value.trim(),text].filter(Boolean).join('\n').slice(0, STILL_MARKUP.note);
+    note.focus({preventScroll:true});
+    update();
+  }, null, 'button secondary'));
+  const save = button('儲存標記', async () => {
+    cancel();
+    pending = true;
+    update();
+    message.textContent = '正在儲存標記…';
+    const result = await saveMarkup({strokes, note:note.value}, revision);
+    if (!visible()) return;
+    pending = false;
+    if (result.status === 'saved') {
+      saved = result.annotation;
+      revision = saved.revision;
+      note.value = saved.note;
+      message.textContent = '已存入這張截圖。';
+    } else {
+      message.textContent = result.status === 'changed' ? '另一個分頁已更新這張標記。請回原圖再開啟，讀取最新標記。'
+        : result.status === 'missing' ? '這張截圖已無法使用，標記沒有儲存。'
+          : '標記沒有儲存。請確認這台裝置的儲存空間，再試一次。';
+    }
+    update();
+  }, null, 'button primary');
+
+  function update() {
+    draw.setAttribute('aria-pressed', String(!original));
+    showOriginal.setAttribute('aria-pressed', String(original));
+    stage.classList.toggle('drawing', !original);
+    markup.style.display = original ? 'none' : '';
+    undo.disabled = pending || original || !history.length;
+    clear.disabled = pending || original || !strokes.length;
+    note.disabled = pending;
+    for (const suggestion of suggestions) suggestion.disabled = pending || note.value.length >= STILL_MARKUP.note;
+    save.disabled = pending || note.value.length > STILL_MARKUP.note ||
+      (note.value.trim() === saved.note && JSON.stringify(strokes) === JSON.stringify(saved.strokes));
+    count.textContent = strokes.length + '／' + STILL_MARKUP.strokes + ' 處圈選';
+  }
+  function pathFor(points) {
+    return 'M' + points.map(point => point.join(',')).join(' L') + ' Z';
+  }
+  function createPath(points) {
+    const path = document.createElementNS(svgNS, 'path');
+    path.setAttribute('d', pathFor(points));
+    path.setAttribute('vector-effect', 'non-scaling-stroke');
+    markup.append(path);
+    return path;
+  }
+  function redraw() {
+    markup.replaceChildren();
+    for (const stroke of strokes) createPath(stroke);
+    update();
+  }
+  function mutate(next) {
+    cancel();
+    history.push(strokes);
+    if (history.length > STILL_MARKUP.strokes + 1) history.shift();
+    strokes = next;
+    redraw();
+  }
+  function pointAt(event) {
+    const rect = stage.getBoundingClientRect();
+    const toPixel = (offset, length, pixels) => Math.round(Math.max(0,Math.min(1,offset / length)) * pixels);
+    return [toPixel(event.clientX - rect.left, rect.width, STILL_MARKUP.width),
+      toPixel(event.clientY - rect.top, rect.height, STILL_MARKUP.height)];
+  }
+  function track(event) {
+    if (event.pointerId !== pen?.id) return;
+    const point = pointAt(event);
+    const [x,y] = pen.points.at(-1);
+    if (Math.hypot(point[0] - x,point[1] - y) < 6) return;
+    if (pen.points.length === STILL_MARKUP.points) {
+      pen.points = pen.points.filter((point,index,points) => index % 2 === 0 || index === points.length - 1);
+    }
+    pen.points.push(point);
+    pen.path.setAttribute('d',pathFor(pen.points));
+  }
+  function cancel() {
+    pen?.path.remove();
+    pen = null;
+  }
+  stage.addEventListener('pointerdown', event => {
+    if (pending || original || pen || !event.isPrimary || event.button !== 0 || !photo.complete || !photo.naturalWidth) return;
+    if (strokes.length === STILL_MARKUP.strokes) {
+      message.textContent = '最多圈選 ' + STILL_MARKUP.strokes + ' 處，可撤銷或清除後再圈選。';
+      return;
+    }
+    const points = [pointAt(event)];
+    pen = {id:event.pointerId, points, path:createPath(points)};
+    stage.setPointerCapture(event.pointerId);
+  });
+  stage.addEventListener('pointermove',track);
+  stage.addEventListener('pointerup', event => {
+    if (event.pointerId !== pen?.id) return;
+    track(event);
+    const points = pen.points;
+    cancel();
+    if (points.length >= 3) mutate([...strokes,points]);
+  });
+  for (const stopped of ['pointercancel','lostpointercapture']) {
+    stage.addEventListener(stopped,event => { if (event.pointerId === pen?.id) cancel(); });
+  }
+  photo.addEventListener('error', () => { cancel(); message.textContent = '這張截圖無法顯示。'; });
+  if (revision) message.textContent = '已載入這張截圖的標記。';
+  redraw();
+  return el('div', {class:'still-studio still-markup-studio'},
+    el('div', {class:'still-markup-visual'}, stage,
+      el('div', {class:'actions still-markup-tools', role:'group', 'aria-label':'圈選工具'}, draw, showOriginal, undo, clear),
+      el('div', {class:'still-markup-meta'}, count, el('a', {href:reframeHref, class:'text-link'}, '另選角度與光線'))),
+    el('aside', {class:'still-controls'}, el('h2', {}, '圈起來，說要怎麼改'),
+      el('p', {}, '請用滑鼠或手指在截圖上圈選。標記僅存於這台裝置，AI 局部重繪尚未開放。'),
+      el('label', {for:'still-markup-note'}, '要怎麼改'), note,
+      el('div', {class:'actions still-markup-suggestions', 'aria-label':'建議文字'}, suggestions),
+      el('div', {class:'actions still-markup-actions'}, save,
+        el('a', {href:url, download:downloadName, class:'button secondary'}, '下載原圖 JPG')), message));
+}
+
 function modelStillsPage() {
   const hash = location.hash;
   const params = new URLSearchParams(hash.split('?')[1]);
@@ -11067,9 +11214,12 @@ function modelStillsPage() {
   const owner = projects.get(projectId);
   const body = el('div', {class:'still-body'});
   const status = el('p', {class:'still-status', role:'status'});
-  const layout = el('section', {class:'model-stills'}, el('header', {class:'still-header'},
-    backToHome(), link('‹ 回編輯', 'edit', 'text-link'), el('h1', {}, '高清 3D 截圖'),
-    el('nav', {'aria-label':'高清截圖'}, el('a', {href:modelStillsHref(), class:'button secondary'}, '選角度'),
+  const photoHref = id => modelStillsHref({panel:'result', photo:id});
+  const adjusting = panel === 'adjust';
+  const layout = el('section', {class:'model-stills' + (adjusting ? ' still-markup-page' : '')}, el('header', {class:'still-header'},
+    backToHome(), adjusting ? el('a', {href:photoHref(params.get('photo')), class:'text-link'}, '‹ 回結果') : link('‹ 回編輯', 'edit', 'text-link'),
+    el('h1', {}, adjusting ? '局部修改' : '高清 3D 截圖'),
+    el('nav', {'aria-label':'高清截圖'}, !adjusting && el('a', {href:modelStillsHref(), class:'button secondary'}, '選角度'),
       el('a', {href:modelStillsHref({panel:'album'}), class:'button secondary'}, '圖集'))), status, body);
   const visible = () => layout.isConnected && location.hash === hash && projectId === owner.id;
   const urls = new Set();
@@ -11085,7 +11235,6 @@ function modelStillsPage() {
     urls.add(url);
     return url;
   };
-  const photoHref = id => modelStillsHref({panel:'result', photo:id});
   const caption = still => [still.label, STILL_ANGLES[still.angle], STILL_LIGHTS[still.light]].join('・');
   const first = el('a', {href:modelStillsHref(), class:'button primary'}, '拍一張截圖');
   const downloadName = still => caption(still).replace(/[\\/:*?"<>|]/g, '') + '.jpg';
@@ -11117,7 +11266,7 @@ function modelStillsPage() {
         el('aside', {class:'still-controls'}, el('h2', {}, caption(still)),
           el('p', {}, '構圖與高清截圖使用同一個鏡頭。截圖已存於這台裝置。'),
           el('div', {class:'actions'}, el('a', {href:url, download:downloadName(still), class:'button primary'}, '下載 JPG'),
-            el('a', {href:modelStillsHref({panel:'adjust', photo:still.id}), class:'button secondary'}, '調整這張'),
+            el('a', {href:modelStillsHref({panel:'adjust', photo:still.id}), class:'button secondary'}, '局部修改'),
             entries.length > 1 && el('a', {href:photoHref(entries[(i + 1) % entries.length].id), class:'button secondary'}, '下一張')))));
       return;
     }
@@ -11125,12 +11274,11 @@ function modelStillsPage() {
       const url = urlOf(await draftStore.readModelStill(owner.id, owner.gen, still.id));
       if (!visible()) return;
       if (!url) { status.textContent = '這張截圖無法讀取。'; body.append(first); return; }
-      const fields = {angle:still.angle, light:still.light, ...(still.roomId ? {room:still.roomId} : {})};
-      body.append(el('div', {class:'still-studio'}, el('img', {src:url, class:'still-adjust-image', alt:caption(still)}),
-        el('aside', {class:'still-controls'}, el('h2', {}, '調整這張'),
-          el('p', {}, 'AI 圈選修圖仍在準備。可以調整角度或光線另拍一張，原圖會留在圖集。'),
-          el('div', {class:'actions'}, el('a', {href:modelStillsHref(fields), class:'button primary'}, '調整角度與光線'),
-            el('a', {href:photoHref(still.id), class:'button secondary'}, '回原圖')))));
+      body.append(stillAnnotation(still, url, {
+        caption:caption(still), downloadName:downloadName(still), visible,
+        reframeHref:modelStillsHref({angle:still.angle, light:still.light, ...(still.roomId ? {room:still.roomId} : {})}),
+        saveMarkup:(markup, revision) => draftStore.saveModelStillAnnotation(owner.id, owner.gen, still.id, markup, revision),
+      }));
       return;
     }
     const album = el('ul', {class:'still-album', 'aria-label':'本案圖集'});
