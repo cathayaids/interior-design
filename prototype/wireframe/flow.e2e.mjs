@@ -4703,6 +4703,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     else assert.equal(new Set(cardBoxes.map(box => box.top)).size, 1, 'C1 桌面其他方式同一列');
     await snap('C1-其他方式');
     await others.getByRole('button', {name:/手填尺寸/}).click();
+    assert.equal(await others.count(), 0, '開始手填時收起其他方式');
     assert.ok(await main.locator('.flow-sizes input').first().evaluate(input => input === document.activeElement), '點手填尺寸後聚焦在長度');
     await main.getByLabel('主臥長（公尺）').fill('4.5');
     await main.getByLabel('主臥長（公尺）').press('Tab');
@@ -4710,6 +4711,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByLabel('主臥寬（公尺）').press('Tab');
     // Entering mobile capture or opening the desktop QR placeholder does not assign a size.
     await main.locator('.flow-rooms').getByRole('button', {name:/^書房/}).click();
+    await button('其他方式').click();
     await others.getByRole('button', {name:new RegExp(walk)}).click();
     if (mobile) {
       await page.waitForURL(url => url.pathname === '/capture/');

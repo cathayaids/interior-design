@@ -4135,6 +4135,8 @@ dialog.photo-render .button {width:100%}
 .flow-gather #flow-other-ways {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:min(100%,720px)}
 #screen .flow-gather .flow-source-card {justify-content:flex-start;min-width:0;min-height:44px;padding:0 12px;gap:8px;text-align:left}
 .flow-gather .flow-source-card svg {flex:none}
+.flow-gather .flow-source-rooms li button {min-height:56px;padding:8px}
+.flow-gather .flow-source-rooms button small:empty {display:none}
 @media (max-width:767px) {
   /* Keep the two actions in reach when saved sizes expand the form. */
   .flow-gather>.focus-flow-panel {padding-bottom:calc(126px + env(safe-area-inset-bottom))}

@@ -7918,11 +7918,11 @@ function gatherPage() {
       el('ul', {}, state.spaces.map((space, index) => el('li', {},
         el('button', {type:'button', 'aria-pressed':String(index === state.activeSpace), onclick:refresh(() => { state.activeSpace = index; })},
           el('strong', {}, space.name), roomSizes.get(space),
-          el('small', {}, space.source === 'photo' ? '有照片' : space.source === 'plan' ? '平面圖' : space.assumed ? '先用客廳，可以改' : ''))))),
-      !usesMeasuredPlan && !choice && el('div', {class:'flow-add-room'}, addKind, button('加一個空間', refresh(() => {
-        state.spaces.push(namedSpace(addKind.value));
-        state.activeSpace = state.spaces.length - 1;
-      }), null, 'pill-btn')));
+          el('small', {}, space.source === 'photo' ? '有照片' : space.source === 'plan' ? '平面圖' : space.assumed ? '先用客廳，可以改' : ''))))));
+  const addRoom = !usesMeasuredPlan && !choice && el('div', {class:'flow-add-room'}, addKind, button('加一個空間', refresh(() => {
+    state.spaces.push(namedSpace(addKind.value));
+    state.activeSpace = state.spaces.length - 1;
+  }), null, 'pill-btn'));
   const othersOpen = Boolean(state.gatherOther);
   const showSizes = state.gatherManual || Boolean(choice) || Boolean(state.manualLayout) || capturedFrames > 0
     || state.spaces.some(space => ['plan', 'photo'].includes(space.source) || space.w || space.d || space.photos?.length
@@ -7934,10 +7934,9 @@ function gatherPage() {
     screen.querySelector('.flow-other-toggle')?.focus({preventScroll:true});
   };
   const typeSizes = () => {
-    if (!showSizes) {
-      state.gatherManual = true;
-      render(false);
-    }
+    state.gatherManual = true;
+    state.gatherOther = false;
+    render(false);
     screen.querySelector('.flow-sizes input')?.focus();
   };
   const captureLabel = handheld ? capturedFrames ? localCapture.phase === 'complete' ? '查看巡拍' : '繼續拍一圈' : '拍一圈' : '人在現場：拍一圈';
@@ -7983,6 +7982,7 @@ function gatherPage() {
         el('div', {class:'flow-size flow-window'}, roomWindowSelect('窗型', selected.window, value => {
           selected.window = value; selected.windowChosenByOwner = Boolean(value); saveProjects(); render(false);
         })),
+        addRoom,
         state.spaces.length > 1 && button('拿掉這個空間', refresh(() => {
           state.spaces.splice(state.activeSpace, 1);
           state.activeSpace = 0;
