@@ -7812,8 +7812,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('interior-design.favorites.v1'))), []);
     assert.ok(paidHome, 'the paid home of the step before is here');
-    // #117: a home without its own 3D picture shows a style reference that fills the 3:2 frame (centred, not stretched)
-    // and says 風格參考圖; the home's own 3D picture stays whole and says 你的 3D; one that cannot be read falls back.
+    // The updated homes design uses a shorter frame on phones; the reference fills it and the 3D image stays whole.
+    const coverRatio = mobile ? 2.4 : 1.5;
     const cardOf = homeId => main.locator('.recent-homes .home-project').filter({has:page.locator('a[href*="project=' + homeId + '"]')});
     const coverOf = homeId => cardOf(homeId).locator('.home-project-visual');
     const coverFacts = homeId => coverOf(homeId).evaluate(visual => {
@@ -7837,9 +7837,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await coverOf(id).locator('img').getAttribute('src'), /study-bedroom-finished\.jpg$/, '先選的房型決定參考圖');
     const referenceCover = await coverFacts(id);
     assert.deepEqual([referenceCover.cover, referenceCover.fit, referenceCover.position, referenceCover.tag, referenceCover.alt, referenceCover.ratio, referenceCover.fills, referenceCover.loaded],
-      ['reference', 'cover', '50% 50%', '風格參考圖', study.name + '・風格參考圖', 1.5, true, true], '參考圖填滿 3:2、置中不變形並標示：' + JSON.stringify(referenceCover));
+      ['reference', 'cover', '50% 50%', '風格參考圖', study.name + '・風格參考圖', coverRatio, true, true], '參考圖填滿圖框、置中不變形並標示：' + JSON.stringify(referenceCover));
     const ownCover = await coverFacts(paidHome);
-    assert.deepEqual([ownCover.cover, ownCover.fit, ownCover.tag, ownCover.ratio, ownCover.loaded], ['3d', 'contain', '你的 3D', 1.5, true], '3D 封面完整並標示來源：' + JSON.stringify(ownCover));
+    assert.deepEqual([ownCover.cover, ownCover.fit, ownCover.tag, ownCover.ratio, ownCover.loaded], ['3d', 'contain', '你的 3D', coverRatio, true], '3D 封面完整並標示來源：' + JSON.stringify(ownCover));
     assert.equal(await main.getByText('還沒看過 3D').count(), 0, '不再說還沒看過 3D');
     // A saved picture that cannot be read (an older, broken one) shows the reference with its label.
     await page.evaluate(withPicture => localStorage.setItem('interior-design.thumb.v1:' + withPicture, 'data:image/png;base64,AAAA'), paidHome);
