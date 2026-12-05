@@ -6856,24 +6856,25 @@ function quickBasicReason(rooms) {
 }
 /** #120 ①: every pick has a token, stored with its file in the home's record before the answer can land. Only the
  *  latest pick of the home (in any tab) is committed, in one transaction on the stored design; see draftStore.commitPlanRead. */
-function startQuickRead(id, file) {
+async function startQuickRead(id, file, retryToken = null) {
   const before = quickReads.get(id);
   before?.controller?.abort();
   if (before?.url) URL.revokeObjectURL(before.url);
   const run = {status:'reading', file, url:URL.createObjectURL(file), controller:new AbortController(), token:newId()};
   quickReads.set(id, run);
   planReadNotes.delete(id);
-  const staged = stagePlanRead(id, run);
-  readPlan(file, run.controller.signal).then(async result => { run.durable = await staged; finishQuickRead(id, run, result); });
-  return run;
+  run.durable = await stagePlanRead(id, run, retryToken);
+  if (quickReads.get(id) !== run) return;
+  if (retryToken && !run.durable) return refreshPlanRead(id, run);
+  await finishQuickRead(id, run, await readPlan(file, run.controller.signal));
 }
-async function stagePlanRead(id, run) {
+async function stagePlanRead(id, run, retryToken) {
   const project = projects.get(id);
   if (!project) return false;
   saveProjects();   // a new home is stored first, so the pick has a record to belong to
   await draftStore.idle();
-  if (!project.gen || draftStore.isOpen(project.lastOp)) return false;
-  const staged = await draftStore.beginPlanRead({projectId:project.id, gen:project.gen, token:run.token, tab:TAB_ID, file:run.file});
+  if (quickReads.get(id) !== run || !project.gen || draftStore.isOpen(project.lastOp)) return false;
+  const staged = await draftStore.beginPlanRead({projectId:project.id, gen:project.gen, token:run.token, tab:TAB_ID, file:run.file, retryToken});
   if (staged) announce();   // another tab showing this home stops offering the pick it replaced
   return staged;
 }
@@ -6891,9 +6892,16 @@ function loadPlanReadNote(id) {
 async function retryStoredPlanRead(id, note) {
   const project = projects.get(id);
   const media = project && await draftStore.readPlanReadFile(project.id, note.token);
-  if (!media?.blob) { planReadNotes.delete(id); render(false); return; }
-  startQuickRead(id, new File([media.blob], note.name || '平面圖', {type:media.mime || media.blob.type}));
+  if (projectId !== id || !location.hash.startsWith('#pick')) return;
+  if (!media?.blob) {
+    planReadNotes.delete(id);
+    await refreshFromStore(false);
+    if (projectId === id) render(false);
+    return;
+  }
+  const reading = startQuickRead(id, new File([media.blob], note.name || '平面圖', {type:media.mime || media.blob.type}), note.token);
   render(false);
+  await reading;
 }
 async function keepEarlierPlan(id, token) {
   const project = projects.get(id);
@@ -6909,6 +6917,13 @@ function dropQuickRead(id) {
   run.controller?.abort();
   if (run.url) URL.revokeObjectURL(run.url);
   quickReads.delete(id);
+}
+async function refreshPlanRead(id, run) {
+  if (quickReads.get(id) !== run) return;
+  dropQuickRead(id);
+  planReadNotes.delete(id);
+  await refreshFromStore(false);
+  if (projectId === id && location.hash.startsWith('#pick')) render(false);
 }
 /** #120 ④: the rooms of a read file on a design. Rooms of the earlier plan that the new one names the same (uniquely) stay
  *  the same rooms: their ids and the owner's corrections (sizes, ceiling) carry over. Other earlier rooms go. */
@@ -6926,11 +6941,16 @@ function applyPlanRead(state, file, result) {
   applySpaceFile(state, file, result, {preferReference:true, syncSelection:false});
   if (!state.spaces[state.activeSpace]?.name) state.activeSpace = 0;
 }
-function finishQuickRead(id, run, result) {
+async function finishQuickRead(id, run, result) {
   if (quickReads.get(id) !== run || run.controller.signal.aborted) return;   // another file, or B2 was left
   const project = projects.get(id);
   if (!project) return;
   if (!result.rooms) {
+    if (run.durable) {
+      const latest = await draftStore.readPlanRead(project.id);
+      if (quickReads.get(id) !== run) return;
+      if (latest?.token !== run.token) return refreshPlanRead(id, run);
+    }
     Object.assign(run, {status:'failed', error:result.error ?? 'failed'});
     // A file that cannot be read is not offered again after a reload; a reading that failed on the way can be.
     if (run.durable && ['notplan', 'toobig'].includes(run.error)) draftStore.clearPlanRead(project.id, run.token).then(announce);
@@ -6962,18 +6982,15 @@ function finishQuickRead(id, run, result) {
     return {draft:{...content, history:lightHistory(content.history), future:lightHistory(content.future)}};
   }).then(out => {
     delete project.planCommit;
-    if (quickReads.get(id) === run) dropQuickRead(id);
     if (out.status === 'unavailable') {
-      quickReads.set(id, {...run, status:'failed', error:'failed', controller:new AbortController(), url:URL.createObjectURL(run.file)});
-      if (projectId === id) render(false);
+      if (quickReads.get(id) === run) {
+        Object.assign(run, {status:'failed', error:'failed'});
+        if (projectId === id) render(false);
+      }
       return;
     }
-    if (out.status === 'stale') {
-      // A later pick (here or in another tab) owns the home's plan: show what is stored, not this answer.
-      planReadNotes.delete(id);
-      inBackground(async () => { await refreshFromStore(true); if (projectId === id) render(false); });
-      return;
-    }
+    if (out.status === 'stale') return refreshPlanRead(id, run);
+    if (quickReads.get(id) === run) dropQuickRead(id);
     const taken = projectFromRecord(out.record, place());
     taken.savedView = project.savedView;
     carryRoomAlbums(project, taken);
@@ -7015,7 +7032,7 @@ function quickReadPanel(state, id, run, note) {
       el('strong', {}, run.error === 'notplan' ? '這張圖讀不懂' : run.error === 'media' ? '這個檔案不能用' : '讀圖沒有完成'),
       el('p', {}, run.error === 'media' ? wrongPlanMedia : PLAN_ERRORS[run.error] ?? PLAN_ERRORS.failed),
       el('div', {class:'flow-failure-actions'},
-        retryable && button('重試', () => { startQuickRead(id, run.file); render(false); }, null, 'button primary'),
+        retryable && button('重試', () => { startQuickRead(id, run.file, run.durable ? run.token : null); render(false); }, null, 'button primary'),
         quickPlanInput(id, '換一張圖', retryable ? 'button secondary' : 'button primary'), earlier))];
   }
   if (note?.token) {

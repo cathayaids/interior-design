@@ -982,7 +982,7 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
      * #120 ①: the plan file picked last for a project, stored with the token of its reading. A later pick, in any tab,
      * replaces it. The file stays until that reading is committed or given up, so a reload can read it again.
      */
-    async beginPlanRead({projectId, gen, token, tab = null, file}) {
+    async beginPlanRead({projectId, gen, token, tab = null, file, retryToken = null}) {
       if (typeof projectId !== 'string' || !projectId || !gen || !validMediaId(token) || !(file instanceof Blob) || !file.size) return false;
       const at = now();
       const mime = file.type || (/\.pdf$/i.test(file.name ?? '') ? 'application/pdf' : '');
@@ -993,6 +993,7 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           const project = await tx.get('projects', projectId);
           if (!project || project.gen !== gen || isExpired(project, at)) return false;
           const key = planReadKey(projectId), before = await tx.get('meta', key);
+          if (retryToken && (before?.token !== retryToken || before.gen !== gen)) return false;
           if (before?.token && before.token !== token && !mediaIds(project.draft).has(before.token)) await tx.delete('media', before.token);
           await tx.put('media', media);
           await tx.put('meta', {key, projectId, gen, token, tab, name:String(file.name ?? '').slice(0, 120), mime, at});

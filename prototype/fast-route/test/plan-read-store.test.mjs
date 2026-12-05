@@ -121,3 +121,20 @@ test('a pick for a project made anew under the same id is refused', async () => 
   assert.equal(await a.beginPlanRead({projectId:'p1', gen:'another-generation', token:'tokenA', file:file('A.png')}), false);
   assert.equal(await a.beginPlanRead({projectId:'missing', gen:'x', token:'tokenA', file:file('A.png')}), false);
 });
+
+test('a retry can replace only the exact pending pick, even when another tab has already saved its replacement', async () => {
+  const {backend, a, b, gen} = await home();
+  const pick = (store, token, retryToken) => store.beginPlanRead({projectId:'p1', gen, token, retryToken, file:file(token + '.png')});
+  assert.equal(await pick(a, 'first'), true);
+  assert.equal(await pick(a, 'currentRetry', 'first'), true);
+  assert.equal(await pick(b, 'replacement'), true);
+  assert.equal(await pick(a, 'staleRetry', 'currentRetry'), false);
+  assert.equal((await b.readPlanRead('p1')).token, 'replacement');
+  const committed = await b.commitPlanRead({projectId:'p1', gen, token:'replacement'},
+    applyRooms(['客廳', '主臥'], 'replacement'));
+  assert.equal(committed.status, 'done');
+  assert.equal(await pick(a, 'lateRetry', 'currentRetry'), false);
+  assert.equal(backend.state.media.has('staleRetry'), false);
+  assert.equal(backend.state.media.has('lateRetry'), false);
+  assert.deepEqual((await a.read('p1')).draft.spaces.map(room => room.name), ['客廳', '主臥']);
+});
