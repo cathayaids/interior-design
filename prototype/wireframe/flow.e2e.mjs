@@ -6905,7 +6905,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal((await ids(tabB)).length, count + 1, 'exactly one more design');
     const homes = await context.newPage();
     await homes.goto(base + '#homes');
-    for (const id of [idA, idCopy]) await homes.locator('main a[href*="project=' + id + '"]').first().waitFor({state:'attached'});
+    for (const id of [idA, idCopy]) await homes.locator('main .home-project-link[href="#home?project=' + id + '"]').waitFor({state:'attached'});
     await homes.goto(base + '#edit?project=' + idCopy);
     await hasRemoved(homes, false);
     await homes.goto(base + '#edit?project=' + idA);
@@ -6984,7 +6984,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal((await stored(keeper, idKept)).activeAt, sixDays, '「新的家」 must not renew the previous home');
     await keeper.goto(base + '#homes');
     await settled(keeper);
-    await keeper.locator('main a[href*="project=' + idKept + '"]').first().click();
+    await keeper.locator('main .home-project-link[href="#home?project=' + idKept + '"]').click();
     await keeper.waitForFunction(id => location.hash.includes('project=' + id) && !location.hash.startsWith('#homes'), idKept);
     await settled(keeper);
     assert.ok((await stored(keeper, idKept)).activeAt > sixDays + 5 * DAY, 'going into the same home from the list renews its seven days');
@@ -7040,7 +7040,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await broken.locator('main').getByRole('textbox',{name:'想設計什麼空間？',exact:true}).inputValue().catch(() => ''), '', 'not the empty start page');
     await broken.goto(base + '#homes');
     await broken.locator('main').getByText('只進得了暫存區的案子', {exact:false}).first().waitFor().catch(() => {});
-    await broken.locator('main a[href*="project=' + idWaiting + '"]').first().waitFor({state:'attached'});
+    await broken.locator('main .home-project-link[href="#home?project=' + idWaiting + '"]').waitFor({state:'attached'});
     await broken.close();
     const later = await down.newPage();
     await later.goto(base + '#homes');
@@ -7102,7 +7102,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     for (const reload of [1, 2]) {
       await healed.reload();
       assert.deepEqual((await storedAll(healed)).map(record => record.id), [idLost], 'reload ' + reload + ': the imported home is still there');
-      await healed.locator('main a[href*="project=' + idLost + '"]').first().waitFor({state:'attached'});
+      await healed.locator('main .home-project-link[href="#home?project=' + idLost + '"]').waitFor({state:'attached'});
     }
     await none.close();
 
@@ -7772,14 +7772,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title(/有多大？$/);
     assert.equal(projectOf(page), paidHome);
     assert.deepEqual((await stored(page, paidHome)).draft.spaces.map(space => space.name), [...roomsBefore, '客房']);
+    // Use a dedicated study for the free-home and reference-cover assertions, independent of the earlier scenarios.
+    await say('我想設計一間書房', base + '?flow=classic#entry');
+    await title(/^書房・/, 15000);
+    const id = projectOf(page);
+    const study = await stored(page, id);
+    assert.equal(study.draft.spaces[0].room, 6, '明確建立書房測試案');
     // A free home: no room can be added before it is unlocked; the place says so and leads to unlocking.
     await page.goto(base + '#homes');
-    const freeCard = main.locator('.recent-homes .home-project').filter({has:page.locator('.pill', {hasText:'免費預覽'})}).first();
-    const id = new URLSearchParams((await freeCard.locator('a.home-project-link').getAttribute('href')).split('?')[1]).get('project');
+    const freeCard = main.locator('.recent-homes .home-project').filter({has:page.locator('a[href="#home?project=' + id + '"]')});
+    assert.equal(await freeCard.locator('.pill').textContent(), '免費預覽');
     await freeCard.locator('a.home-project-link').click();
     await page.waitForFunction(home => location.hash === '#home?project=' + home, id);
     assert.equal(await main.locator('a.home-room-add').getAttribute('href'), '#unlock?project=' + id);
-    assert.match(await main.locator('.home-versions').innerText(), /解鎖後，每次修改都會自動存一版/);
+    if (!mobile) await main.locator('.home-versions').getByText(/解鎖後，每次修改都會自動存一版/).waitFor();
+    await main.locator('.home-version.current').getByText('目前版本', {exact:true}).waitFor();
     await main.locator('.home-room-card').first().click();
     await page.waitForFunction(home => !location.hash.startsWith('#home?') && new URLSearchParams(location.hash.split('?')[1]).get('project') === home, id);
     assert.equal(projectOf(page), id, '空間卡回到同一個家上次的地方');
@@ -7830,7 +7837,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.match(await coverOf(id).locator('img').getAttribute('src'), /study-bedroom-finished\.jpg$/, '先選的房型決定參考圖');
     const referenceCover = await coverFacts(id);
     assert.deepEqual([referenceCover.cover, referenceCover.fit, referenceCover.position, referenceCover.tag, referenceCover.alt, referenceCover.ratio, referenceCover.fills, referenceCover.loaded],
-      ['reference', 'cover', '50% 50%', '風格參考圖', '小孩書房・風格參考圖', 1.5, true, true], '參考圖填滿 3:2、置中不變形並標示：' + JSON.stringify(referenceCover));
+      ['reference', 'cover', '50% 50%', '風格參考圖', study.name + '・風格參考圖', 1.5, true, true], '參考圖填滿 3:2、置中不變形並標示：' + JSON.stringify(referenceCover));
     const ownCover = await coverFacts(paidHome);
     assert.deepEqual([ownCover.cover, ownCover.fit, ownCover.tag, ownCover.ratio, ownCover.loaded], ['3d', 'contain', '你的 3D', 1.5, true], '3D 封面完整並標示來源：' + JSON.stringify(ownCover));
     assert.equal(await main.getByText('還沒看過 3D').count(), 0, '不再說還沒看過 3D');
@@ -8533,7 +8540,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(generated[0].conditions.rooms.map(room => room.name), ['客廳', '廚房', '衛浴', '主臥', '次臥']);
       assert.deepEqual(generated[0].styles.map(item => item.index), [3, 1, 0]);
       assert.equal(reads.length, 3, 'the busy answer, the held first file and the second file');
-      await main.locator('.quick-result-navigation .focus-style summary').click();
+      await main.locator('.quick-result-navigation .focus-style > summary').click();
       await main.locator('.focus-style').getByRole('button', {name:'霧灰極簡',exact:true}).click();
       await main.getByRole('group', {name:'整間或房間'}).getByRole('button', {name:'房間',exact:true}).click();
       await main.locator('.quick-result-title h1').filter({hasText:'霧灰極簡'}).waitFor();
