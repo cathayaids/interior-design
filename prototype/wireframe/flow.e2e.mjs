@@ -8363,9 +8363,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link(/^放你自己的/).click();
     await title('放你自己的家具');
     const fit = main.locator('.own-fit');
-    await main.getByLabel('深（公分）').fill('250');
-    await fit.filter({hasText:/^放不下/}).waitFor();
+    const height = main.getByLabel('高（公分）');
+    const originalHeight = await height.inputValue();
+    // A deep piece can fit after moving the sofa. This height stays within the form's range and exceeds the ceiling.
+    await height.fill('400');
+    await fit.filter({hasText:/^放不下：高度超過天花板高度/}).waitFor();
     assert.equal(await button('放進我家').isDisabled(), true, '放不下時不能按');
+    await height.fill(originalHeight);
     await main.getByLabel('深（公分）').fill('60');
     await main.getByLabel('寬（公分）').fill('60');
     await fit.filter({hasText:/^放得下。旁邊走道還有 \d+ 公分/}).waitFor();
