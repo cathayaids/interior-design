@@ -1137,6 +1137,47 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         return attachment;
       }));
     },
+    /** Commit the stills of one capture together, beside the design's revision. */
+    async saveModelStills(projectId, gen, shots, isCurrent) {
+      if (!gen || !shots.length || shots.length > 4) return false;
+      const at = now();
+      const records = shots.map(({id, blob}) => ({id, blob, mime:'image/jpeg', size:blob?.size, at}));
+      if (new Set(records.map(({id}) => id)).size !== records.length ||
+        records.some(({id, blob}) => !validMediaId(id) || blob?.type !== 'image/jpeg' || !blob.size)) return false;
+      try {
+        return await withPhotoFallback(records, media => backend.tx('readwrite', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!project || project.gen !== gen || isExpired(project, now()) || !project.draft?.unlocked) return false;
+          const rooms = project.draft.spaces;
+          if (shots.some(({roomId}) => rooms?.length ? !rooms.some(room => room.id === roomId) : roomId != null)) return false;
+          for (const record of media) if (await tx.get('media', record.id)) return false;
+          if (!isCurrent()) return false;
+          const writes = media.map(record => tx.put('media', record));
+          const entries = shots.map(({id, roomId, label, angle, light}) => ({id, roomId, label, angle, light, at}));
+          await Promise.all([...writes, tx.put('projects', {...project, modelStills:[...entries, ...(project.modelStills ?? [])]})]);
+          return true;
+        }));
+      } catch { return false; }
+    },
+    async readModelStills(projectId, gen) {
+      try {
+        return await backend.tx('readonly', async tx => {
+          const project = await tx.get('projects', projectId);
+          return gen && project?.gen === gen && !isExpired(project, now()) && project.draft?.unlocked
+            ? project.modelStills ?? [] : null;
+        });
+      } catch { return null; }
+    },
+    async readModelStill(projectId, gen, id) {
+      try {
+        return await backend.tx('readonly', async tx => {
+          const project = await tx.get('projects', projectId);
+          if (!gen || project?.gen !== gen || isExpired(project, now()) || !project.draft?.unlocked ||
+            !project.modelStills?.some(shot => shot.id === id)) return null;
+          return unpackMedia(await tx.get('media', id))?.blob ?? null;
+        });
+      } catch { return null; }
+    },
     /** Accept a design change: pending record now, transaction next. Returns whether the pending record was written. */
     submit(op, {media = []} = {}) {
       // IndexedDB commits the design and its new photos together. The localStorage fallback cannot carry Blobs.
@@ -1241,6 +1282,7 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
           for (const project of drafts) {
             for (const id of mediaIds(project.draft)) referenced.add(id);
             for (const attachment of retainedPhotoRenders(project)) referenced.add(attachment.mediaId);
+            for (const still of project.modelStills ?? []) referenced.add(still.id);
           }
           // The picker stages its Blob before journalling the design operation.
           for (const id of storedIds) {

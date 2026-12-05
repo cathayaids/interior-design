@@ -82,6 +82,42 @@ async function seed(w) {   // revision R of project demo-1, read by every tab of
 }
 const pendingKeys = (local) => local.keys().filter((key) => key.startsWith(PENDING_PREFIX));
 
+test('a model still batch is stored atomically for one generation without editing the design', async () => {
+  const w = world(), id = 'demo-1';
+  let at = 1000;
+  const producer = tab(w, 'producer', {now:() => at});
+  producer.edit(id, livingRoom({unlocked:true, spaces:[{id:'living', name:'客廳'}]}));
+  await producer.store.idle();
+  const before = await producer.store.read(id);
+  const {gen} = before;
+  const make = id => ({id, roomId:'living', label:'客廳', angle:'A', light:'noon', blob:new Blob([id], {type:'image/jpeg'})});
+  const first = make('still-a'), second = make('still-b');
+  w.backend.mediaQuotaFor = new Set([second.id]);
+  assert.equal(await producer.store.saveModelStills(id, gen, [first, second], () => true), false);
+  assert.deepEqual(await producer.store.readModelStills(id, gen), []);
+  assert.equal(await producer.store.readMedia(first.id), undefined);
+  w.backend.mediaQuotaFor.clear();
+  assert.equal(await producer.store.saveModelStills(id, gen, [first], () => false), false);
+  assert.equal(await producer.store.saveModelStills(id, 'stale-project', [first], () => true), false);
+  assert.equal(await producer.store.saveModelStills(id, gen, [{...first,roomId:'another-room'}], () => true), false);
+  w.backend.rejectBlobs = true;
+  assert.equal(await producer.store.saveModelStills(id, gen, [first, second], () => true), true);
+  const saved = await producer.store.read(id);
+  assert.deepEqual(saved.draft, before.draft);
+  assert.equal(saved.rev, before.rev);
+  assert.deepEqual((await producer.store.readModelStills(id, gen)).map(({id}) => id), [first.id, second.id]);
+  assert.equal(await (await producer.store.readModelStill(id, gen, first.id)).text(), first.id);
+  assert.equal(await producer.store.readModelStill(id, 'stale-project', first.id), null);
+  assert.equal(await producer.store.readModelStill('somewhere-else', gen, first.id), null);
+  at = before.activeAt + KEEP_MS - 1;
+  assert.deepEqual(await producer.store.expire(), []);
+  assert.ok(await producer.store.readModelStill(id, gen, first.id));
+  at += 1;
+  assert.deepEqual(await producer.store.expire(), [id]);
+  assert.equal(await producer.store.readModelStill(id, gen, first.id), null);
+  assert.equal(await producer.store.readMedia(first.id), undefined);
+});
+
 test('two tabs keep the newer home cover when the older one finishes last', async () => {
   const w = world(), id = 'demo-1';
   await seed(w);

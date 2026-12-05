@@ -275,8 +275,8 @@ const PRESS_PAGES = ['gather'];
 let pressHold = null;
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
-const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices'];
-const standalone = ['entry', 'capture-start', 'homes', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'pick', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing'];
+const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices', 'model-stills'];
+const standalone = ['entry', 'capture-start', 'homes', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'pick', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing', 'model-stills'];
 
 // Keep Chinese words and measurements together while preserving the original copy.
 const proseSegmenter = typeof Intl.Segmenter === 'function'
@@ -4618,7 +4618,7 @@ function editPage() {
       planLink('查看平面', 'text-link'), room3DLink('看成品頁（3D 與報價）', 'text-link')),
   ], [
     quoteFold(),
-    draft.quickDesign && el('a', {href:href('pricing') + '&feature=photos', class:'button secondary'}, '高清照片'),
+    draft.quickDesign && link('拍高清 3D 截圖', 'model-stills', 'button secondary'),
     link('改好了，出施工平面圖', 'drawings', 'button primary'),
   ]);
   if (wideEdit()) flow.querySelector('.focus-flow-header').append(heading);
@@ -10804,6 +10804,221 @@ function focusedUnlockPage(unlocked) {
     link('看方案', 'pricing', 'button primary')));
 }
 
+const STILL_ANGLES = {A:'斜前方', B:'正面', C:'高視角'};
+const STILL_LIGHTS = {noon:'白天', evening:'傍晚', night:'夜晚開燈'};
+function modelStillsHref(fields = {}) {
+  const url = href('model-stills'), query = new URLSearchParams(fields).toString();
+  return query ? url + (url.includes('?') ? '&' : '?') + query : url;
+}
+
+function modelStillsPage() {
+  const hash = location.hash;
+  const params = new URLSearchParams(hash.split('?')[1]);
+  const panel = params.get('panel');
+  const owner = projects.get(projectId);
+  const body = el('div', {class:'still-body'});
+  const status = el('p', {class:'still-status', role:'status'});
+  const layout = el('section', {class:'model-stills'}, el('header', {class:'still-header'},
+    link('‹ 回編輯', 'edit', 'text-link'), el('h1', {}, '高清 3D 截圖'),
+    el('nav', {'aria-label':'高清截圖'}, el('a', {href:modelStillsHref(), class:'button secondary'}, '選角度'),
+      el('a', {href:modelStillsHref({panel:'album'}), class:'button secondary'}, '圖集'))), status, body);
+  const visible = () => layout.isConnected && location.hash === hash && projectId === owner.id;
+  const urls = new Set();
+  let roomApi;
+  scene = {dispose() {
+    roomApi?.dispose();
+    roomApi = undefined;
+    for (const url of urls) URL.revokeObjectURL(url);
+  }};
+  const urlOf = blob => {
+    if (!blob || !visible()) return null;
+    const url = URL.createObjectURL(blob);
+    urls.add(url);
+    return url;
+  };
+  const photoHref = id => modelStillsHref({panel:'result', photo:id});
+  const caption = still => [still.label, STILL_ANGLES[still.angle], STILL_LIGHTS[still.light]].join('・');
+  const first = el('a', {href:modelStillsHref(), class:'button primary'}, '拍一張截圖');
+  const downloadName = still => caption(still).replace(/[\\/:*?"<>|]/g, '') + '.jpg';
+
+  async function showAlbum() {
+    status.textContent = '正在讀取這台裝置的截圖…';
+    await draftStore.idle();
+    const entries = await draftStore.readModelStills(owner.id, owner.gen);
+    if (!visible()) return;
+    status.textContent = entries === null ? '無法讀取這台裝置的圖集。' : '';
+    if (!entries?.length) {
+      if (entries) body.append(el('p', {}, '這個案子還沒有截圖。'), first);
+      return;
+    }
+    const still = entries.find(shot => shot.id === params.get('photo'));
+    if (panel === 'result' && still) {
+      const url = urlOf(await draftStore.readModelStill(owner.id, owner.gen, still.id));
+      if (!visible()) return;
+      if (!url) { status.textContent = '這張截圖無法讀取。'; body.append(first); return; }
+      const output = el('img', {src:url, alt:caption(still) + '・1536 × 1024 高解析輸出'});
+      const preview = el('canvas', {width:480, height:320, role:'img', 'aria-label':'構圖預覽'});
+      const comparison = el('div', {class:'still-comparison'}, preview, output);
+      output.addEventListener('load', () => preview.getContext('2d')?.drawImage(output, 0, 0, 480, 320));
+      const slider = el('input', {type:'range', min:0, max:100, value:45, 'aria-label':'比較構圖預覽與高解析輸出',
+        oninput:event => comparison.style.setProperty('--still-split', event.target.value + '%')});
+      const i = entries.indexOf(still);
+      body.append(el('div', {class:'still-studio'},
+        el('div', {}, comparison, el('div', {class:'still-range'}, el('span', {}, '構圖預覽'), slider, el('span', {}, '高解析輸出'))),
+        el('aside', {class:'still-controls'}, el('h2', {}, caption(still)),
+          el('p', {}, '構圖與高清截圖使用同一個鏡頭。截圖已存於這台裝置。'),
+          el('div', {class:'actions'}, el('a', {href:url, download:downloadName(still), class:'button primary'}, '下載 JPG'),
+            el('a', {href:modelStillsHref({panel:'adjust', photo:still.id}), class:'button secondary'}, '調整這張'),
+            entries.length > 1 && el('a', {href:photoHref(entries[(i + 1) % entries.length].id), class:'button secondary'}, '下一張')))));
+      return;
+    }
+    if (panel === 'adjust' && still) {
+      const url = urlOf(await draftStore.readModelStill(owner.id, owner.gen, still.id));
+      if (!visible()) return;
+      if (!url) { status.textContent = '這張截圖無法讀取。'; body.append(first); return; }
+      const fields = {angle:still.angle, light:still.light, ...(still.roomId ? {room:still.roomId} : {})};
+      body.append(el('div', {class:'still-studio'}, el('img', {src:url, class:'still-adjust-image', alt:caption(still)}),
+        el('aside', {class:'still-controls'}, el('h2', {}, '調整這張'),
+          el('p', {}, 'AI 圈選修圖仍在準備。可以調整角度或光線另拍一張，原圖會留在圖集。'),
+          el('div', {class:'actions'}, el('a', {href:modelStillsHref(fields), class:'button primary'}, '調整角度與光線'),
+            el('a', {href:photoHref(still.id), class:'button secondary'}, '回原圖')))));
+      return;
+    }
+    const album = el('ul', {class:'still-album', 'aria-label':'本案圖集'});
+    let offset = 0;
+    const addPage = () => {
+      const batch = entries.slice(offset, offset + 12);
+      offset += batch.length;
+      more.hidden = offset >= entries.length;
+      for (const item of batch) {
+        const frame = el('div', {class:'still-album-frame'});
+        album.append(el('li', {}, el('a', {href:photoHref(item.id)}, frame, el('strong', {}, caption(item)))));
+        draftStore.readModelStill(owner.id, owner.gen, item.id).then(blob => {
+          const url = urlOf(blob);
+          if (url) frame.append(el('img', {src:url, alt:'', loading:'lazy'}));
+          else if (visible()) frame.textContent = '圖檔暫時無法讀取';
+        });
+      }
+    };
+    const more = button('載入更多', addPage, null, 'button secondary');
+    body.append(el('h2', {}, '本案圖集'), el('p', {}, '這些截圖存於此裝置。打開一張即可下載。'),
+      album, el('div', {class:'actions'}, first, more, link('施工圖', 'drawings', 'button secondary')));
+    addPage();
+  }
+
+  if (['album', 'result', 'adjust'].includes(panel)) {
+    queueMicrotask(showAlbum);
+    return layout;
+  }
+
+  const rooms = draft.spaces?.filter(space => space.name) ?? [];
+  const room = rooms.find(space => space.id === params.get('room')) ?? activeSpace();
+  const label = room?.name ?? activeRoomName();
+  const initialAngle = Object.hasOwn(STILL_ANGLES, params.get('angle')) ? params.get('angle') : 'A';
+  const selection = new Set([initialAngle]);
+  let framing = initialAngle;
+  let light = Object.hasOwn(STILL_LIGHTS, params.get('light')) ? params.get('light') : 'noon';
+  const view = el('div', {class:'still-frame'}, el('span', {'aria-hidden':'true'}, '輸出構圖'));
+  const notice = el('small', {role:'status'});
+  const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  async function waitReady() {
+    const expires = performance.now() + 15000;
+    while (visible() && roomApi && !roomApi.stillReady() && performance.now() < expires) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    return visible() && roomApi?.stillReady();
+  }
+  const update = () => {
+    take.textContent = '拍成截圖（' + selection.size + ' 張）';
+    take.disabled = !selection.size || !roomApi;
+  };
+  const take = button('', async () => {
+    if (take.disabled) return;
+    const batch = [...selection];
+    take.disabled = controls.disabled = true;
+    layout.dataset.phase = 'capture';
+    progress.max = batch.length;
+    progress.value = 0;
+    status.textContent = '正在拍攝・0／' + batch.length;
+    let saved = false;
+    try {
+      await nextFrame();
+      await draftStore.idle();
+      const generation = owner.gen;
+      const shots = [];
+      for (const angle of batch) {
+        if (!await waitReady()) break;
+        const image = roomApi.captureStill(angle === framing ? 'current' : angle);
+        if (!image) break;
+        const blob = await new Promise(resolve => image.toBlob(resolve, 'image/jpeg', 0.92));
+        if (!blob || !visible()) break;
+        shots.push({id:'still-' + newId(), roomId:room?.id ?? null, label, angle, light, blob});
+        progress.value = shots.length;
+        status.textContent = '正在拍攝・' + shots.length + '／' + batch.length;
+        await nextFrame();
+      }
+      if (shots.length === batch.length && visible()) {
+        status.textContent = '正在存到這台裝置…';
+        saved = await draftStore.saveModelStills(owner.id, generation, shots, visible);
+        if (saved && visible()) location.hash = photoHref(shots[0].id);
+      }
+    } catch { /* An unavailable renderer or encoder leaves the prior album intact. */ }
+    if (!saved && visible()) {
+      delete layout.dataset.phase;
+      status.textContent = '這批截圖未存入。請確認 3D 與裝置空間後再試。';
+      controls.disabled = !roomApi;
+      update();
+    }
+  }, null, 'button primary');
+  const progress = el('progress', {class:'still-progress', value:0, 'aria-label':'已完成的截圖張數'});
+  take.disabled = true;
+  const roomPicker = rooms.length > 1 && el('label', {}, '要拍哪個房間',
+    el('select', {'aria-label':'要拍哪個房間', onchange:event => { location.hash = modelStillsHref({room:event.currentTarget.value}); }},
+      rooms.map(space => el('option', {value:space.id, selected:space === room ? '' : null}, space.name))));
+  const anglePicks = Object.entries(STILL_ANGLES).map(([angle, name]) => el('label', {class:'still-option'},
+    el('input', {type:'checkbox', checked:selection.has(angle) ? '' : null, onchange:event => {
+      if (event.currentTarget.checked) {
+        selection.add(angle);
+        framing = angle;
+        roomApi?.setView(angle);
+      } else selection.delete(angle);
+      update();
+    }}), name));
+  const lightPicks = Object.entries(STILL_LIGHTS).map(([key,name]) => el('label', {class:'still-option'},
+    el('input', {type:'radio', name:'still-light', checked:key === light ? '' : null, onchange:() => {
+      light = key;
+      roomApi?.setLighting(key, key === 'night');
+    }}), name));
+  const controls = el('fieldset', {class:'still-controls'}, el('legend', {}, label), roomPicker,
+    el('p', {}, '勾選角度後可拖曳構圖，再挑光線。'),
+    el('fieldset', {}, el('legend', {}, '要拍哪幾個角度'), anglePicks),
+    el('fieldset', {}, el('legend', {}, '光線'), lightPicks),
+    el('p', {}, '1536 × 1024・由 3D 模型輸出。AI 完工照片仍在準備。'), notice, take);
+  body.append(progress, el('p', {class:'still-progress-note'}, '離開這頁會停止本次拍攝。'),
+    el('div', {class:'still-studio'}, view, controls));
+  update();
+  queueMicrotask(async () => {
+    notice.textContent = '正在載入房間…';
+    const fail = () => {
+      if (!visible()) return;
+      roomApi?.dispose();
+      roomApi = undefined;
+      controls.disabled = true;
+      notice.textContent = '這台裝置目前無法拍攝 3D。可到圖集看之前的截圖。';
+    };
+    try {
+      const {mountRoom3D} = await loadModel();
+      if (!visible()) return;
+      roomApi = mountRoom3D(view, roomLook(draft, room), framing, room ? focusedRoomGeometry(room) : referenceRoom(),
+        fail, 1, {mode:'orbit', time:light, lightsOn:light === 'night', materials:libraryMaterials(room),
+          libraryModels:lib()?.MODELS, textureBase});
+      if (await waitReady()) { notice.textContent = ''; update(); }
+      else fail();
+    } catch { fail(); }
+  });
+  return layout;
+}
+
 function pricingPage() {
   const quick = draft.quickDesign === true;
   const feature = new URLSearchParams(location.hash.split('?')[1]).get('feature');
@@ -10826,7 +11041,9 @@ function pricingPage() {
           button(name, refresh(() => { draft.planCycle = key; }), draft.planCycle === key, 'seg-btn')))),
     el('div', {class:'pricing-select',role:'group','aria-label':'查看方案'}, planOptions.map(({name}, index) =>
       button(name, refresh(() => { draft.planTier = index; }), draft.planTier === index, 'secondary'))),
-    fromPhoto && el('p', {class:'pricing-note'}, '高清照片準備中。目前可以免費試玩家具編輯和查看示意施工圖。'),
+    fromPhoto && el('p', {class:'pricing-note'}, draft.unlocked
+      ? link('拍高清 3D 截圖', 'model-stills', 'text-link')
+      : '免費試玩可將 3D 存成高清截圖。AI 完工照片仍在準備。'),
     feature === 'checks' && el('p', {class:'pricing-note'}, '免費試玩可看本案的消防、建築法規和風水檢查明細。'),
     el('div', {class:'pricing-grid'}, planOptions.map(({name,description,features}, index) => {
       const amount = index === 0 ? 'NT$0' : index === 1 && !annual ? (quick ? 'NT$200–300' : 'NT$[200–300]') : (quick ? '待定' : 'NT$[ ]');
@@ -10980,7 +11197,7 @@ function openedLayer() {
     el('img', {src:projectPhoto(), alt:activeRoomName() + '風格參考照'}),
     pill('已打開', 'linen')));
   const features = quick
-    ? [['換家具', '用素材庫的試用商品調整家具', true, IC.pen], ['高清照片', '', false, IC.camera], ['施工圖', '查看示意圖面', true, IC.folder]]
+    ? [['換家具', '用素材庫的試用商品調整家具', true, IC.pen], ['高清 3D 截圖', '由模型輸出，可下載 JPG', true, IC.camera], ['施工圖', '查看示意圖面', true, IC.folder]]
     : ['自己動手改', '詳細風水規劃', '完整施工平面圖'].map(name => [name, '', true]);
   layer.append(el('div', {class:'opened-layer-card'},
     el('h2', {id:'opened-layer-title'}, quick ? '試玩開好了，開始變成你的。' : '已打開'),
@@ -11010,6 +11227,7 @@ const pages = {
   refine: refinePage,
   space: spacePage,
   pricing: pricingPage,
+  'model-stills': modelStillsPage,
   signup: signupPage,
   checkout: checkoutPage,
   sketching: () => focusedProgress(true),
