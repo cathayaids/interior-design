@@ -39,28 +39,7 @@ const port = Number(process.env.PORT) || 5182;
 const host = process.env.HOST || '127.0.0.1';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
-  '.glb': 'model/gltf-binary', '.hdr': 'application/octet-stream', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
-  '.mp4': 'video/mp4', '.webm': 'video/webm' };
-
-function sendVideo(req, res, body) {
-  res.setHeader('Accept-Ranges', 'bytes');
-  if (!req.headers.range) {
-    res.setHeader('Content-Length', body.length);
-    return res.end(body);
-  }
-  const [, first, last] = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range) ?? [];
-  const begin = first ? Number(first) : Math.max(0, body.length - Number(last));
-  const end = first && last ? Math.min(Number(last), body.length - 1) : body.length - 1;
-  if (begin > end || !(first || last)) {
-    res.writeHead(416, {'Content-Range':`bytes */${body.length}`});
-    return res.end();
-  }
-  res.writeHead(206, {
-    'Content-Length': end - begin + 1,
-    'Content-Range': `bytes ${begin}-${end}/${body.length}`,
-  });
-  return res.end(body.subarray(begin, end + 1));
-}
+  '.glb': 'model/gltf-binary', '.hdr': 'application/octet-stream', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 
 async function api(req, res, name) {
   if (!/^[a-z0-9-]+$/.test(name)) { res.statusCode = 404; return res.end(); }
@@ -82,11 +61,8 @@ createServer(async (req, res) => {
     if (file !== root && !file.startsWith(root + sep)) { res.statusCode = 403; return res.end(); }
     if ((await stat(file).catch(() => null))?.isDirectory()) file = join(file, 'index.html');
     const body = await readFile(file);
-    const suffix = extname(file).toLowerCase();
-    const type = TYPES[suffix] ?? 'application/octet-stream';
-    res.setHeader('content-type', type);
-    if (type.startsWith('video/')) sendVideo(req, res, body);
-    else res.end(body);
+    res.setHeader('content-type', TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream');
+    res.end(body);
   } catch (error) {
     res.statusCode = error?.code === 'ENOENT' ? 404 : 500;
     res.end();

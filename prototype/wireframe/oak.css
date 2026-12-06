@@ -5386,9 +5386,32 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .where-mine-card{min-height:96px}
   #screen .where-bar{position:fixed;left:0;right:0;bottom:0;z-index:5;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(246,244,239,0),var(--paper) 30%)}
   #screen .where-next{min-height:52px}
+  /* 12/07 NM01_Entry／NMS1_Local／NMS1_Mine: the board's sizes — a 52 px header, 30 px title, 40 px tabs, 12 px names,
+     36 px chips and 14 px between blocks. Weights map onto 400／600 (the board's 500 → 400, 700 → 600). */
+  #screen .where{gap:14px;padding-top:0}
+  #screen .where-header{height:52px;margin-bottom:-10px}
+  #screen .where-title{gap:2px}
+  #screen .where-title h1{font-size:30px;line-height:1.6}
+  #screen .where-title p{font-size:14px;line-height:1.6}
+  #screen .where-segment{padding:3px;gap:2px}
+  #screen .where-segment button{min-height:38px;padding:0 12px;gap:6px;font-size:13px;font-weight:400}
+  #screen .where-segment button[aria-pressed="true"]{font-weight:600}
+  #screen .where-tabs button{min-height:40px;padding:0 12px;font-size:13px}
+  #screen .where-tabs svg{width:18px;height:18px}
+  #screen .where-card{gap:4px}
+  #screen .where-card b{font-size:12px;line-height:1.6}
+  #screen .where-layouts .where-layout-svg{width:82px;height:58px}
+  #screen .where-label{margin-bottom:6px;font-size:12px;line-height:1.6}
+  #screen .where-chip{min-height:36px;padding:0 11px;font-size:13px;font-weight:400}
+  #screen .where-chip[aria-pressed="true"]{font-weight:600}
+  #screen .where-bar{padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+  #screen .where-next{font-size:15px}
+  #screen :is(.where-rooms,.where-mine) .where-card>svg{width:26px;height:26px}
+  #screen .where-upload{min-height:194px;gap:8px;background:var(--card)}
+  #screen .where-mine{row-gap:14px}
 }
 @media (max-width:360px){
-  #screen .where-tabs button{gap:4px;font-size:14px}
+  #screen .where-tabs button{gap:4px;font-size:13px;padding:0 6px}
   #screen .where-tabs svg{width:16px;height:16px}
 }
 
