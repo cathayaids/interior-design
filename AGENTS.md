@@ -8,6 +8,7 @@
 | --- | --- |
 | 首頁、專案流程、解鎖、編輯入口 | [`wireframe/oak.js`](prototype/wireframe/oak.js) 管理路由與畫面組裝，正依 AD-047 第 6 節拆分（AD-113）。DOM 小工具和圖示在 [`wireframe/ui/`](prototype/wireframe/ui/)。專案草稿只由 [`app/state/store.js`](prototype/wireframe/app/state/store.js) 寫入：其他程式讀 `draft`、`projects`、`projectId`，改的時候呼叫 `putDraft`、`setDraft`、`selectPiece`、`putProject` 等動作（邊界測試會擋直接寫入）。版面使用 [`oak.css`](prototype/wireframe/oak.css) 的共用元件與響應式規則。 |
 | 文字／語音需求、風格、平面圖匯入 | [`fast-route/lib/`](prototype/fast-route/lib/) 的 `intake.js`、`voice.js`、`taste.js`、`plan.js`、`plan-client.js`。`feel.js` 算「我聽到的」標籤、看圖投票的風格百分比和「更像哪一個？」的選項。伺服端平面圖辨識在 [`api/read-plan.js`](api/read-plan.js)，憑證留在服務端。 |
+| 頁面房間輸入、舊草稿 edits 與多房編輯歸屬 | [`room-inputs.js`](prototype/fast-route/lib/room-inputs.js) 的 `createRoomInputs(state)` 提供 `referenceRoom`、`focusedRoomGeometry`、`spaceSize`、`roomEdits`、`editRoom`、`placeLoose`。沒有 DOM 或 store 依賴；舊草稿遷移保留原本的原地更新，呼叫端負責存檔。AD-052 的 L 形／多邊形輸入接在這裡，輪廓模型與驗證仍在 `home-model.js`，編輯指令經過 `edit-session.js`。 |
 | 房型、尺寸、門窗、家具與移動限制 | [`layout.js`](prototype/fast-route/lib/layout.js) 的 `roomSize`、`roomLayout`、`movableRoomFurniture`、`furnitureBounds`。新增房型或家具時，先在這裡定義幾何與移動規則。 |
 | 環繞、走進去、光影與 3D 操作 | [`room3d.js`](prototype/fast-route/lib/room3d.js) 負責場景、相機與互動，房間幾何由 `layout.js` 提供。照片、場景素材選擇與前後對照集中在 [`room-scenes.js`](prototype/wireframe/room-scenes.js)。 |
 | 平面圖、施工圖、估價、法規 | [`drawings.js`](prototype/fast-route/lib/drawings.js) 從共用幾何產圖。`estimate.js` 提供估價公式，Wireframe 的 `projectCostItems` 與 `estimate` 組裝專案報價。`rules.js` 放可獨立驗證的規則。 |
