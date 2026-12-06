@@ -85,6 +85,47 @@ test('ui/ is the lowest layer: its modules import only each other', () => {
   assert.deepEqual(wrong, []);
 });
 
+test('app/state/ calls no page code: it imports only app/state/ (persist-local gets the page\'s rules passed in)', () => {
+  const files = pageModules('app/state'), wrong = [];
+  assert.ok(files.length >= 3, 'store.js, persist-local.js and new-draft.js');
+  for (const file of files) for (const spec of specifiers(readFileSync(file, 'utf8'))) {
+    if (!spec.startsWith('.') || !resolve(dirname(file), spec).startsWith(join(wireframe, 'app/state') + '/')) wrong.push(`${relative(wireframe, file)} -> ${spec}`);
+  }
+  assert.deepEqual(wrong, []);
+  // The store has no DOM and no network (AD-047 §1.2).
+  assert.deepEqual(globalsUsed(readFileSync(join(wireframe, 'app/state/store.js'), 'utf8')), []);
+});
+
+/** Writes to the open draft, the open project's id and the project list: code without comments and strings. */
+function stateWrites(source) {
+  const {code} = transformSync(source, {loader:'js', format:'esm', legalComments:'none'});
+  const bare = code.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""');
+  const patterns = [
+    /(?<![\w$.])draft(?:\s*(?:\.\s*[\w$]+|\[[^\]]*\]))+\s*(?:[-+*/%|&^]|\*\*|<<|>>>?|\?\?|\|\||&&)?=(?!=)/g,   // draft.x = …, draft[k] += …, draft.a.b ??= …
+    /(?<![\w$.])draft(?:\s*(?:\.\s*[\w$]+|\[[^\]]*\]))+\s*(?:\+\+|--)|(?:\+\+|--)\s*draft\b/g,                // draft.n++, --draft.n
+    /\bdelete\s+draft\b/g, /\bObject\.assign\(\s*draft\s*,/g,
+    /(?<![\w$.])(?:draft|projectId|projectCount|projects)\s*=(?!=)/g,                                    // rebinding (an import cannot be)
+    /(?<![\w$.])projects\s*\.\s*(?:set|delete|clear)\s*\(/g,
+  ];
+  return patterns.flatMap(pattern => bare.match(pattern) ?? []);
+}
+
+test('only the store writes the draft, the open project and the project list (AD-047 §1.2, §5)', () => {
+  const pages = ['oak.js', ...pageModules('ui'), ...pageModules('app')].map(file => file.startsWith('/') ? file : join(wireframe, file))
+    .filter(file => file !== join(wireframe, 'app/state/store.js'));
+  const wrong = pages.flatMap(file => stateWrites(readFileSync(file, 'utf8')).map(found => `${relative(wireframe, file)}: ${found}`));
+  assert.deepEqual(wrong, []);
+});
+
+test('the write check catches each form of write and lets reads and look-alikes pass', () => {
+  const caught = ['draft.menu = null;', 'draft[key] = 1;', 'draft.n += 2;', 'draft.n++;', 'draft.a.b ??= c;', 'delete draft.x;',
+    'Object.assign(draft, {a:1});', 'draft = other;', 'projectId = id;', 'projects.set(id, p);', 'projects.delete(id);'];
+  for (const source of caught) assert.equal(stateWrites(source).length, 1, source);
+  const passes = ['const a = draft.menu === null;', 'f(draft.x == 1, draft[k] != 2);', 'state.draft = d;', 'project.draft.menu = null;',
+    'const label = "draft.menu = null";', 'putDraft("menu", null);', 'projects.get(id);', 'const myProjects = new Map();'];
+  for (const source of passes) assert.deepEqual(stateWrites(source), [], source);
+});
+
 test('the check catches a global and lets a local, a key or a word in a string pass', () => {
   assert.deepEqual(globalsUsed('export const f = () => document.title;'), ['document']);
   assert.deepEqual(globalsUsed('export const f = k => localStorage.getItem(k) ?? fetch(k);'), ['localStorage', 'fetch']);
