@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>居家空間設計｜把家的想像變成真的</title>
-  <link rel="stylesheet" href="./oak.css?v=home-build-2">
+  <link rel="stylesheet" href="./oak.css?v=home-1207">
 </head>
 <body>
   <header class="site-header">
@@ -51,48 +51,37 @@
     </details>
   </header>
   <main id="screen" tabindex="-1"></main>
+  <!-- B0 before the script: the same markup as entryHomePage() in oak.js (the scene is kept, so it never restarts). -->
   <template id="quick-entry-preview">
     <section class="home0" aria-labelledby="entry-title" data-entry-preview>
       <header class="home0-header">
-        <a href="#entry" aria-label="首頁" data-focus-key="home-entry" data-keep-node="home-entry">
-          <svg width="30" height="30" viewBox="0 0 200 200" aria-hidden="true">
-            <rect x="8" y="8" width="184" height="184" rx="40" fill="#1F1D1A"/>
-            <path d="M100 28v26" stroke="#D6D1C8" stroke-width="3"/>
-            <path d="M68 116a32 32 0 0 0 64 0Z" fill="#FFFBD6"/>
-            <path d="M100 52C66 52 44 80 41 116H159C156 80 134 52 100 52Z" fill="#F6F4EF"/>
-          </svg>
-        </a>
-        <nav aria-label="首頁導覽"><a class="home0-homes" href="#homes" data-focus-key="home-homes" data-keep-node="home-homes">我的家</a></nav>
+        <a href="#entry" aria-label="首頁" data-focus-key="home-entry" data-keep-node="home-entry"><svg width="30" height="30" viewBox="0 0 200 200" aria-hidden="true"><rect x="8" y="8" width="184" height="184" rx="40" fill="#1F1D1A"/><path d="M100 28v26" stroke="#D6D1C8" stroke-width="3"/><path d="M68 116a32 32 0 0 0 64 0Z" fill="#FFFBD6"/><path d="M100 52C66 52 44 80 41 116H159C156 80 134 52 100 52Z" fill="#F6F4EF"/></svg></a>
+        <nav aria-label="首頁導覽"><a href="#pricing" class="home0-nav-link home0-pricing">方案</a><a href="#homes" class="home0-nav-link home0-homes" data-focus-key="home-homes" data-keep-node="home-homes">我的家</a></nav>
       </header>
       <div class="home0-copy">
         <h1 id="entry-title">一分鐘，<br>看見你家<br>裝好的樣子。</h1>
-        <p id="entry-description">選格局、挑風格，馬上變成 3D。</p>
-        <div class="home0-go">
-          <a href="#where" class="home0-start" data-focus-key="home-start" data-keep-node="home-start">開始設計<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></a>
-          <small role="status">免費・不用登入</small>
+        <p id="entry-description"><span class="home0-wide">選你的格局、挑喜歡的風格，<br>馬上變成可以走進去的 3D。</span><span class="home0-narrow">選格局、挑風格，馬上變成 3D。</span></p>
+        <div class="home0-go"><a href="#where" class="home0-start" data-focus-key="home-start" data-keep-node="home-start">開始設計<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></a><small role="status">免費・不用登入</small></div>
+      </div>
+      <div class="home0-scene" role="img" aria-label="同一間客餐廳，從地板、白牆蓋起，再換成木質、北歐、侘寂風格" data-keep-node="home-scene">
+        <div class="home0-house"><span class="home0-shadow"></span>
+          <picture class="home0-layer home0-slab"><source media="(max-width: 767px)" srcset="./imagery/home-layers/slab-700.webp"><img src="./imagery/home-layers/slab-1400.webp" alt="" width="1400" height="1050" decoding="async" fetchpriority="high"></picture>
+          <picture class="home0-layer home0-walls"><source media="(max-width: 767px)" srcset="./imagery/home-layers/walls-700.webp"><img src="./imagery/home-layers/walls-1400.webp" alt="" width="1400" height="1050" decoding="async" fetchpriority="high"></picture>
+          <picture class="home0-layer home0-oak"><source media="(max-width: 767px)" srcset="./imagery/home-layers/oak-700.webp"><img src="./imagery/home-layers/oak-1400.webp" alt="" width="1400" height="1050" decoding="async" fetchpriority="low"></picture>
+          <picture class="home0-layer home0-nord"><source media="(max-width: 767px)" srcset="./imagery/home-layers/nord-700.webp"><img src="./imagery/home-layers/nord-1400.webp" alt="" width="1400" height="1050" decoding="async" fetchpriority="low"></picture>
+          <picture class="home0-layer home0-wabi"><source media="(max-width: 767px)" srcset="./imagery/home-layers/wabi-700.webp"><img src="./imagery/home-layers/wabi-1400.webp" alt="" width="1400" height="1050" decoding="async" fetchpriority="low"></picture>
         </div>
-        <ol class="home0-steps" aria-label="三個步驟">
-          <li><span aria-hidden="true">1</span>選格局</li>
-          <li><span aria-hidden="true">2</span>挑風格</li>
-          <li><span aria-hidden="true">3</span>整間 3D</li>
-        </ol>
+        <span class="home0-cap">照你的格局，一間一間蓋起來</span>
+        <div class="home0-looks"><span class="home0-look home0-look-oak">木質</span><span class="home0-look home0-look-nord">北歐</span><span class="home0-look home0-look-wabi">侘寂</span><span class="home0-more">還有 18 種</span></div>
       </div>
-      <div class="home0-visual">
-        <figure class="home0-build">
-          <div class="home0-build-stage">
-            <img class="home0-build-final" alt="完成的 2房1廳整間 3D" width="1440" height="960" decoding="async" fetchpriority="high"
-                 sizes="(max-width: 767px) calc(100vw - 32px), min(800px, 50vw)"
-                 srcset="./imagery/home-build/final-768.webp 768w, ./imagery/home-build/final-1440.webp 1440w"
-                 src="./imagery/home-build/final-768.webp">
-          </div>
-          <figcaption class="home0-build-badge"><span class="home0-build-step">整間 3D</span><span class="home0-build-note">2房1廳・25 坪示範</span></figcaption>
-        </figure>
-      </div>
-      <div class="home0-styles" aria-hidden="true"></div>
     </section>
   </template>
   <script>
     {
+      // B0 pauses its animation while the page is hidden.
+      const hidden = () => document.documentElement.toggleAttribute('data-hidden', document.hidden);
+      document.addEventListener('visibilitychange', hidden);
+      hidden();
       const known = ['classic', 'generative', 'quick'];
       let flow = new URLSearchParams(location.search).get('flow');
       if (!known.includes(flow)) {
@@ -101,12 +90,6 @@
       const quick = known.includes(flow) ? flow === 'quick' : document.documentElement.dataset.defaultFlow === 'generative';
       if (quick && (!location.hash || location.hash === '#entry')) {
         const section = document.getElementById('quick-entry-preview').content.cloneNode(true);
-        if (matchMedia('(max-width: 767px)').matches) {
-          section.querySelector('.home0-steps').remove();
-          section.querySelector('.home0-visual').after(section.querySelector('.home0-go'));
-        } else {
-          section.getElementById('entry-description').replaceChildren('選你的格局、挑喜歡的風格，', document.createElement('br'), '馬上變成可以走進去的 3D。');
-        }
         section.querySelector('.home0-start').addEventListener('click', event => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           if (!event.currentTarget.closest('[data-entry-preview]')) return;
@@ -120,6 +103,6 @@
   <script type="importmap">{"imports":{"three":"./fast-route/vendor/three.module.min.js","three/addons/":"./fast-route/vendor/addons/"}}</script>
   <script defer src="./style-studio/prototype/catalog.js"></script>
   <script defer src="./style-studio/prototype/reco.js"></script>
-  <script type="module" src="./oak.js?v=home-build-3"></script>
+  <script type="module" src="./oak.js?v=home-1207"></script>
 </body>
 </html>

@@ -81,38 +81,23 @@ async function run(mode) {
       }
     });
 
-    await step('B0：一句話、一個開始設計、我的家；每款風格都有對應照片', async () => {
+    await step('B0：一句話、一個開始設計、我的家；同一間客餐廳蓋起來，木質、北歐、侘寂與還有 18 種', async () => {
       await page.goto(at('?flow=quick', '#entry'));
       await main.getByRole('heading', {level:1, name:/^一分鐘，\s*看見你家\s*裝好的樣子。$/}).waitFor();
       const start = main.getByRole('link', {name:'開始設計'});
       assert.equal(await start.getAttribute('href'), '#where');
       assert.equal(await main.getByRole('link', {name:'我的家', exact:true}).getAttribute('href'), '#homes');
       assert.equal(await main.getByText('免費・不用登入').count(), 1);
-      if (!phone) {
-        assert.equal(await main.getByRole('link', {name:'方案', exact:true}).getAttribute('href'), '#pricing');
-        const how = main.getByRole('button', {name:'怎麼運作'});
-        await how.click();
-        await main.getByRole('dialog', {name:'要生成 3D，只需要三件事'}).waitFor();
-        assert.equal(await how.getAttribute('aria-expanded'), 'true');
-        await page.keyboard.press('Escape');
-        await main.getByRole('dialog').waitFor({state:'hidden'});
-        assert.equal(await how.evaluate(node => document.activeElement === node), true, 'focus goes back to 怎麼運作');
-      }
-      const tiles = main.getByRole('list', {name:'風格'}).getByRole('listitem');
-      assert.equal(await tiles.count(), 21, 'the looks the style page offers');
-      assert.match(await main.locator('.home0-styles > p').innerText(), /^21 種風格/);
-      const photos = tiles.locator('img');
-      const urls = await photos.evaluateAll(images => images.map(image => image.getAttribute('src')));
-      assert.deepEqual(urls, Array.from({length:21}, (_, i) => './imagery/home-styles/' + (12 + i) + '.webp'));
-      for (const img of [photos.first(), photos.last()]) {
-        await img.scrollIntoViewIfNeeded();
-        assert.ok(await img.evaluate(image => image.decode().then(() => image.naturalWidth > 0)), 'the pictures load');
-      }
-      const poster = main.locator('.home0-visual img[srcset*="/home-build/final-"]');
-      assert.equal(await poster.evaluate(async image => {
-        await image.decode();
-        return image.naturalWidth > 0 && image.getBoundingClientRect().height > 0;
-      }), true, 'the finished 3D home is visible with reduced motion');
+      const pricing = main.getByRole('link', {name:'方案', exact:true});
+      if (phone) assert.equal(await pricing.isVisible(), false, 'the board has no 方案 on phones');
+      else assert.equal(await pricing.getAttribute('href'), '#pricing');
+      for (const gone of ['怎麼運作']) assert.equal(await main.getByText(gone).count(), 0, gone + ' is gone');
+      assert.equal(await main.locator('video, .home0-styles, .home0-steps').count(), 0);
+      const scene = main.getByRole('img', {name:/同一間客餐廳/});
+      assert.equal(await scene.locator('.home0-layer img').count(), 5);
+      assert.deepEqual((await scene.locator('.home0-looks > span').allInnerTexts()).map(text => text.trim()), ['木質', '北歐', '侘寂', '還有 18 種']);
+      assert.ok(await scene.locator('.home0-layer img').evaluateAll(images => Promise.all(images.map(image => image.decode().then(() => image.naturalWidth > 0)))
+        .then(loaded => loaded.every(Boolean))), 'the five pictures load');
       await start.click();
       await page.waitForFunction(() => location.hash.startsWith('#where'));
     });
@@ -190,6 +175,21 @@ async function run(mode) {
       assert.deepEqual(drawings[0].styles.map(style => style.index), [12,13]);
       assert.deepEqual(drawings[0].conditions.homeModel, before.draft.homeModel);
       assert.deepEqual((await stored(page, floorHome)).draft.homeModel, before.draft.homeModel);
+    });
+
+    await step('我的家：剛做好的家在清單裡，重新打開是同一案、同一份 3D，不再送生成', async () => {
+      const result = page.url();
+      const made = (await stored(page, floorHome)).draft;
+      await page.goto(at('?flow=quick', '#homes'));
+      const card = main.locator(`.home-project[data-id="${floorHome}"]`);
+      await card.getByRole('link').first().click();
+      await page.waitForFunction(id => location.hash.startsWith('#home?') && location.hash.includes('project=' + id), floorHome);
+      await page.goto(result);
+      await page.waitForFunction(() => location.hash.startsWith('#result?'));
+      assert.equal(projectOf(page), floorHome);
+      assert.equal(drawings.length, 1, 'reopening does not draw again');
+      const reopened = (await stored(page, floorHome)).draft;
+      assert.deepEqual([reopened.homeModel, reopened.styles], [made.homeModel, made.styles], 'the same 3D home and styles');
     });
 
     await step('短視窗挑風格保持捲動，途中斷線也接住同一次點擊', async () => {
