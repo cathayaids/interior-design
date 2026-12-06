@@ -23,7 +23,12 @@ async function run(mode) {
   const context = await browser.newContext({viewport:phone ? {width:390, height:844} : {width:1440, height:900}, hasTouch:phone, reducedMotion:'reduce'});
   const reads = [];
   const drawings = [];
-  await context.route('**/api/read-plan', route => { reads.push(1); return route.fulfill({json:planResponseFromAnalysis(SAMPLE_PLAN_ANALYSIS)}); });
+  let failRead = false;
+  await context.route('**/api/read-plan', route => {
+    reads.push(1);
+    return failRead ? route.fulfill({status:503, json:{error:'unavailable'}})
+      : route.fulfill({json:planResponseFromAnalysis(SAMPLE_PLAN_ANALYSIS)});
+  });
   await context.route('**/api/generate-space', route => {
     const body = route.request().postDataJSON();
     if (body.step === 'understand') return route.fulfill({json:fakeUnderstand(body.idea)});
@@ -215,6 +220,32 @@ async function run(mode) {
       const record = await stored(page, projectOf(page));
       assert.equal(record.draft.quickDesign, true);
       assert.deepEqual(record.draft.entry, {path:'say'});
+    });
+
+    await step('K3：讀圖失敗可在同案改用最接近的格局，保留已選風格', async () => {
+      failRead = true;
+      await page.goto(at('?flow=quick', '#where'));
+      if (phone) await tab('我有圖').click();
+      await main.getByLabel('上傳平面圖').setInputFiles({name:'unclear.jpg', mimeType:'image/jpeg', buffer:picture});
+      await main.getByRole('button', {name:'先選最接近的格局'}).waitFor();
+      const id = projectOf(page);
+      const beforeDrawings = drawings.length;
+      const look = main.locator('.quick-look').first();
+      const index = Number(await look.getAttribute('data-look'));
+      await look.click();
+      await main.getByRole('button', {name:'先選最接近的格局'}).click();
+      await page.waitForFunction(() => location.hash.startsWith('#where?'));
+      await layoutCard('2房1廳').click();
+      await next().click();
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      assert.equal(projectOf(page), id);
+      const kept = main.getByRole('group', {name:'沿用已選風格'}).getByRole('button');
+      assert.equal(await kept.getAttribute('aria-pressed'), 'true');
+      assert.equal((await stored(page, id)).draft.designStyles[0].index, index);
+      assert.equal(drawings.length, beforeDrawings);
+      await kept.click();
+      assert.ok(await main.getByRole('button', {name:'變成 3D'}).isDisabled());
+      failRead = false;
     });
 
     await step('C2：同機巡拍保存後才用量好的尺寸，桌機顯示交接狀態', async () => {

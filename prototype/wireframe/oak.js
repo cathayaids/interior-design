@@ -5597,9 +5597,14 @@ const whereChoice = {...WHERE_START};
 /** The home B1 was opened for (返回 from the style page): its choices are shown again and 下一步 changes it while no
  *  3D was made from it. */
 function whereHome() {
-  const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
+  const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  const id = params.get('project');
   const project = id && projects.get(id);
   const entry = project?.draft.quickDesign && project.draft.entry;
+  if (entry?.path === 'plan' && params.get('fallback') === 'layout' && !quickRooms(project.draft).length) {
+    if (whereChoice.from !== id) Object.assign(whereChoice, {...WHERE_START, from:id});
+    return project;
+  }
   if (!entry || !['preset', 'room'].includes(entry.path)) return null;
   if (whereChoice.from !== id) {
     Object.assign(whereChoice, {from:id, mode:entry.path === 'room' ? 'room' : 'floor', age:project.draft.houseAge === '新成屋' ? '新成屋' : '中古屋'},
@@ -7509,6 +7514,7 @@ function categoryStylePage(state) {
   const selected = picked.map(index => ({
     name:DESIGN_STYLES[index][0], picture:DESIGN_STYLES[index][1](), swatches:styleSwatches(index),
   }));
+  const fromOtherPicker = picked.filter(index => index < STYLE_CATEGORIES[0].index);
   const basic = quickBasicReason(rooms);
   const ready = picked.length > 0 && rooms.length > 0;
   return el('section', {class:'category-styles focus-flow'},
@@ -7539,6 +7545,8 @@ function categoryStylePage(state) {
         el('h1', {tabindex:'-1'}, '挑 1–3 個喜歡的'),
         el('span', {id:'category-style-status', role:'status'}, '已選 ' + picked.length)),
       el('div', {class:'category-look-grid', role:'group', 'aria-label':'風格'}, STYLE_CATEGORIES.slice(0, 12).map(style => select(style, true))),
+      fromOtherPicker.length > 0 && el('div', {class:'category-style-options', role:'group', 'aria-label':'沿用已選風格'},
+        fromOtherPicker.map(index => select({index, name:DESIGN_STYLES[index][0]}, false))),
       el('details', {class:'category-styles-more',
         open:(openCategoryLists.get(id) ?? matchMedia('(min-width: 768px)').matches) ? '' : null},
         el('summary', {onclick:event => {
@@ -7576,6 +7584,7 @@ function quickLookCards(state) {
   let shownOrder = lookOrders.get(projectId);
   if (!shownOrder || shownOrder.idea !== state.idea) lookOrders.set(projectId, shownOrder = {idea:state.idea, order:recommended});
   const shown = collection === 'original' ? STYLE_CASES.map(item => item.index) : shownOrder.order;
+  const otherSelected = picked.filter(index => index >= STYLE_CATEGORIES[0].index && !shown.includes(index));
   const cards = el('div', {class:'quick-look-grid', role:'group', 'aria-label':'風格（最多三個）'}, shown.map(index => {
     const [name, picture] = DESIGN_STYLES[index];
     const rank = picked.indexOf(index);
@@ -7592,7 +7601,9 @@ function quickLookCards(state) {
       [['default','精選風格'], ['original','原創案例']].map(([key, label]) => el('button', {type:'button',
         class:'button secondary', 'aria-pressed':String(collection === key), 'data-focus-key':'quick-collection:' + key,
         onclick:() => selectCollection(key)}, label))),
-    cards);
+    cards,
+    otherSelected.length > 0 && el('div', {class:'style-case-options', role:'group', 'aria-label':'沿用已選風格'},
+      otherSelected.map(index => button(DESIGN_STYLES[index][0], () => toggleLook(index), true, 'button secondary'))));
 }
 const quickRooms = state => (state.spaces ?? []).filter(space => space.name && !space.assumed);
 const measuredHome = state => state.homeModel?.source?.kind === 'plan' ? state.homeModel : null;
@@ -7661,6 +7672,24 @@ async function keepEarlierPlan(id, token) {
   announce();
   render(false);
 }
+
+async function chooseLayoutAfterReadFailure(id, run) {
+  const here = location.hash;
+  if (run?.token) {
+    const waiting = await draftStore.readPlanRead(id);
+    if (here !== location.hash || quickReads.get(id) !== run) return;
+    if (waiting && (waiting.token !== run.token || !await draftStore.clearPlanRead(id, run.token))) {
+      await refreshPlanRead(id, run);
+      return;
+    }
+  }
+  if (here !== location.hash || quickReads.get(id) !== run) return;
+  dropQuickRead(id);
+  planReadNotes.delete(id);
+  announce();
+  location.hash = href('where', id) + '&fallback=layout';
+}
+
 function dropQuickRead(id) {
   const run = quickReads.get(id);
   if (!run) return;
@@ -7776,6 +7805,8 @@ function quickReadPanel(state, id, run, note) {
   const rooms = quickRooms(state);
   const main = shownMain(state), swatches = styleSwatches(main);
   const earlier = rooms.some(hasPlanRoom) && button('先用剛才讀到的', () => keepEarlierPlan(id, run?.token ?? note?.token), null, 'button secondary');
+  const fallback = !rooms.length && state.entry?.path === 'plan' &&
+    button('先選最接近的格局', () => chooseLayoutAfterReadFailure(id, run), null, 'button secondary');
   if (run?.status === 'waiting' || run?.status === 'reading' || run?.status === 'saving') {
     return [el('div', {class:'quick-plan-reading', role:'status'},
       run.file.type.startsWith('image/') && el('img', {src:run.url, alt:'你放的平面圖'}),
@@ -7789,7 +7820,7 @@ function quickReadPanel(state, id, run, note) {
       el('p', {}, run.error === 'media' ? wrongPlanMedia : PLAN_ERRORS[run.error] ?? PLAN_ERRORS.failed),
       el('div', {class:'flow-failure-actions'},
         retryable && button('重試', () => { startQuickRead(id, run.file, run.durable ? run.token : null); render(false); }, null, 'button primary'),
-        quickPlanInput(id, '換一張圖', retryable ? 'button secondary' : 'button primary'), earlier))];
+        quickPlanInput(id, '換一張圖', retryable ? 'button secondary' : 'button primary'), earlier, fallback))];
   }
   if (note?.token) {
     // The pick was stored but its answer did not land here (a reload, another home opened meanwhile, or another tab).
@@ -7812,7 +7843,7 @@ function quickReadPanel(state, id, run, note) {
   if (!rooms.some(hasPlanRoom)) {
     return [el('div', {class:'quick-plan-empty'}, el('strong', {}, '還沒有平面圖'),
       el('p', {}, '剛才的讀圖沒有完成（重新整理或換了分頁）。再選一次平面圖，挑好的風格會留著。'),
-      quickPlanInput(id, '選平面圖', 'button primary'))];
+      el('div', {class:'flow-failure-actions'}, quickPlanInput(id, '選平面圖', 'button primary'), fallback))];
   }
   const home = measuredHome(state);
   const facts = planFacts(home, rooms.map(space => ({id:space.id, kind:space.kind, w:space.w, d:space.d})));

@@ -8622,24 +8622,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await at('#pick?');
       assert.match(await main.locator('.quick-read-facts').innerText(), /讀到：2 房 1 廳.*範例平面圖/s);
       assert.equal(reads.length, 3);
-      // B′: one sentence; 變成 3D once it is read, straight to B3; a failed build can be retried.
+      // B′: once the sentence is read, the shared 21-category picker opens for the same home.
       await page.goto(base + '?flow=quick#where');
       await mine();
       await button('說一句').click();
       await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('我想設計兩房一廳的房子');
       await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).press('Enter');
-      await at('#heard?');
-      await title(/挑 1–3 個喜歡的風格/);
-      assert.equal(await go3d().getAttribute('aria-disabled'), 'true');
-      await main.locator('.quick-text-said').getByText('要設計：主臥、次臥、客廳、廚房、衛浴。').waitFor();
-      await look(0).click();
-      await look(1).click();
-      await main.locator('.quick-mix-slider input').evaluate(node => {
+      await at('#styles?');
+      await title('挑 1–3 個喜歡的');
+      assert.ok(await go3d().isDisabled());
+      assert.deepEqual(await main.locator('.category-styles-layout li').allTextContents(), ['主臥','次臥','客廳','廚房','衛浴']);
+      await button('侘寂').click();
+      await button('北歐').click();
+      if (!mobile) await main.locator('.quick-mix-slider input').evaluate(node => {
         node.value = '60';
         node.dispatchEvent(new Event('input', {bubbles:true}));
         node.dispatchEvent(new Event('change', {bubbles:true}));
       });
-      await main.locator('.quick-mix-slider').getByText('靜謐橡木 60%').waitFor();
+      if (!mobile) await main.locator('.quick-mix-slider').getByText('侘寂 60%').waitFor();
       genFail = 1;
       await track();
       await go3d().click();
@@ -8650,7 +8650,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await page.waitForFunction(() => location.hash.startsWith('#result'), null, {timeout:20000});
       assert.equal(generated.length, 3);
       assert.ok(generated.slice(1).every(body => body.phase === 'confirmed' && body.idea === '我想設計兩房一廳的房子' && !body.conditions.homeModel));
-      assert.deepEqual(generated[2].styles, [{index:0, weight:60}, {index:1, weight:40}]);
+      assert.deepEqual(generated[2].styles, [{index:12, weight:mobile ? 70 : 60}, {index:13, weight:mobile ? 30 : 40}]);
       assert.ok(!(await page.evaluate(() => window.seenPages)).includes('#first-draft'));
       // Earlier addresses: ?flow=generative keeps the v120 sentence opening and its first draft.
       await page.goto(base + '?flow=generative#entry');
