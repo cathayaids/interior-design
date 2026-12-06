@@ -5544,183 +5544,44 @@ const ROOM_ICONS = {
 const roomIcon = (name, size = 32) => ic(ROOM_ICONS[name] ?? ROOM_ICONS.客廳, size);
 const sayIcon = () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 32);
 
-/* The hero picture: the same 2房1廳 as the B1 sample being built in 3D, as a short silent video rendered beforehand
-   (plan lines, walls rising, floors and furniture, the finished cut-away home). The finished home (its last frame, the
-   poster) shows at once; once the video can play it fades in at its first frame and plays once, then stays on its last
-   frame. One node per document, so a redraw or a return to B0 never plays it again (see homeBuild).
-   data-build: still (finished, not played) | playing | paused | done | single (no playable video: no control). */
-const BUILD_AUTOPLAY_WITHIN_MS = 5000;   // a video ready later (slow network) waits for 播放示範
-const BUILD_DONE_STEP = '整間 3D';
-// [from second, what is being built]: one at a time, in the corner, so the model stays clear.
-const BUILD_STEPS = [[0, '讀取格局'], [1.2, '建立牆面'], [2.7, '鋪上材質與家具'], [4.9, BUILD_DONE_STEP]];
-const buildStepAt = seconds => BUILD_STEPS.findLast(([from]) => seconds >= from)[1];
-const BUILD_ICONS = {
-  pause:() => ic('<path d="M9 5v14M15 5v14"/>', 18),
-  play:() => ic('<path d="M8 5l11 7-11 7z"/>', 18),
-  replay:() => IC.rotate(),
-};
-let homeBuild;
-function entryHomeBuild() {
-  if (homeBuild) {
-    queueMicrotask(homeBuild.loadVideo);
-    return homeBuild.node;
-  }
-  const createdAt = performance.now();
-  const posterAt = '.home0-build-final';
-  const poster = screen.querySelector('[data-entry-preview] ' + posterAt)
-    ?? document.getElementById('quick-entry-preview')?.content.querySelector(posterAt)?.cloneNode()
-    ?? el('img', {class:'home0-build-final', alt:'完成的 2房1廳整間 3D', width:1440, height:960,
-      decoding:'async', fetchpriority:'high', sizes:'(max-width: 767px) calc(100vw - 32px), min(800px, 50vw)',
-      srcset:'./imagery/home-build/final-768.webp 768w, ./imagery/home-build/final-1440.webp 1440w',
-      src:'./imagery/home-build/final-768.webp'});
-  const stage = el('div', {class:'home0-build-stage'}, poster);
-  const step = el('span', {class:'home0-build-step'}, BUILD_DONE_STEP);
-  const caption = el('figcaption', {class:'home0-build-badge'}, step, el('span', {class:'home0-build-note'}, '2房1廳・25 坪示範'));
-  const toggle = el('button', {type:'button', class:'home0-build-toggle', 'data-focus-key':'home-build', hidden:'', onclick:() => press()});
-  const node = el('figure', {class:'home0-build', role:'group', 'aria-label':'整間 3D 示範：同一間 2房1廳，從平面一步步建成 3D', 'data-build':'still'},
-    stage, caption, toggle);
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  let video, frame = 0;
-  let posterReady = poster.complete && Boolean(poster.currentSrc);
-  const label = text => { if (step.textContent !== text) step.textContent = text; };
-  const set = state => {
-    node.dataset.build = state;
-    const [name, icon] = state === 'playing' ? ['暫停示範', 'pause'] : state === 'done' ? ['重播示範', 'replay'] : ['播放示範', 'play'];
-    toggle.setAttribute('aria-label', name);
-    toggle.replaceChildren(BUILD_ICONS[icon]());
-    toggle.hidden = state === 'single' || !video || video.readyState < HTMLMediaElement.HAVE_METADATA;
-    if (state !== 'playing' && state !== 'paused') label(BUILD_DONE_STEP);
+/* ---- 12/07 B0 首頁 (boards NH0_Home／NMH0_Home) ----
+   One picture: a cut-away living and dining room floating on the page. In 14 s it is built and dressed in turn:
+   the floor rises, the white walls, then 木質, 北歐 and 侘寂; the label of the look on show lights up and is underlined.
+   It is CSS only (transform and opacity), so it runs before the script arrives: index.html has the same markup in
+   #quick-entry-preview and render keeps that scene (data-keep-node="home-scene"), so it never restarts or moves.
+   Reduced motion: it stands still on 木質. A hidden page pauses it (html[data-hidden], set in index.html). */
+const HOME_LAYERS = [['slab', 'high'], ['walls', 'high'], ['oak', 'low'], ['nord', 'low'], ['wabi', 'low']];
+const HOME_LOOKS = [['oak', '木質'], ['nord', '北歐'], ['wabi', '侘寂']];
+function entryHomeScene() {
+  // The phone takes the 700 px pictures, wider screens the 1400 px ones. The floor and walls are asked for first.
+  // src is set only once the <img> sits in its <picture> after the <source>: WebKit starts loading a detached <img> as
+  // soon as it has a src, so setting it earlier fetched the 1400 px file on phones too.
+  const layer = ([name, priority]) => {
+    const img = el('img', {alt:'', width:1400, height:1050, decoding:'async', fetchpriority:priority});
+    const picture = el('picture', {class:'home0-layer home0-' + name},
+      el('source', {media:'(max-width: 767px)', srcset:'./imagery/home-layers/' + name + '-700.webp'}), img);
+    img.setAttribute('src', './imagery/home-layers/' + name + '-1400.webp');
+    return picture;
   };
-  const tick = () => {
-    frame = 0;
-    label(buildStepAt(video.currentTime));
-    if (node.dataset.build === 'playing') frame = requestAnimationFrame(tick);
-  };
-  let attempt = 0;   // only the answer of the latest play() counts (a switch to the MP4 cuts the one before)
-  const play = () => {
-    homeBuild.played = true;
-    set('playing');
-    label(buildStepAt(video.currentTime));
-    const mine = ++attempt;
-    video.play().then(() => { if (mine === attempt && node.dataset.build === 'playing') frame ||= requestAnimationFrame(tick); }, () => {
-      // Not allowed to play now (a power saver, a page already hidden): the finished home stays, 播放示範 tries again.
-      if (mine === attempt && node.dataset.build === 'playing') { delete node.dataset.video; set('still'); }
-    });
-  };
-  const start = () => {
-    if (video.ended || video.currentTime > 0) video.currentTime = 0;
-    play();
-  };
-  const press = () => {
-    const state = node.dataset.build;
-    if (state === 'playing') { video.pause(); cancelAnimationFrame(frame); frame = 0; set('paused'); }
-    else if (state === 'paused') play();
-    else if (state !== 'single') start();
-  };
-  // Hidden (another tab, the phone locked) or B0 left: it does not go on playing later; the finished home shows.
-  const stop = () => {
-    if (node.dataset.build !== 'playing' && node.dataset.build !== 'paused') return;
-    video.pause();
-    cancelAnimationFrame(frame);
-    frame = 0;
-    delete node.dataset.video;
-    set('done');
-  };
-  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
-  window.addEventListener('hashchange', () => {
-    if (node.isConnected) return;
-    homeBuild.played = true;   // left before it was ready: it never starts by itself later
-    stop();
-  });
-  motion.addEventListener('change', () => { if (motion.matches) stop(); });
-  // The video is asked for after the poster, so the finished home and 開始設計 come first. The WebM (VP9, a third of the
-  // size) where it plays, else the MP4 (H.264, Safari). With reduced motion only its length is read until 播放示範.
-  const loadVideo = () => {
-    if (video || !posterReady || !node.isConnected) return;
-    const sources = [['build.webm', 'video/webm; codecs="vp9"'], ['build.mp4', 'video/mp4']].map(([file, type]) =>
-      el('source', {src:'./imagery/home-build/' + file, type}));
-    video = el('video', {class:'home0-build-video', playsinline:'', muted:'', disablepictureinpicture:'', disableremoteplayback:'',
-      preload:motion.matches ? 'metadata' : 'auto', width:1440, height:960, 'aria-hidden':'true', tabindex:'-1'}, sources);
-    video.muted = video.defaultMuted = true;
-    // A play that was already on its way when it was paused or B0 was left does not cover the finished home again.
-    video.addEventListener('playing', () => { if (node.dataset.build === 'playing') node.dataset.video = ''; else video.pause(); });
-    video.addEventListener('ended', () => {
-      cancelAnimationFrame(frame);
-      frame = 0;
-      if (node.dataset.build === 'playing') set('done');   // keep the same pixels on screen when playback ends
-    });
-    video.addEventListener('loadedmetadata', () => set(node.dataset.build));
-    video.addEventListener('canplaythrough', () => {
-      if (!motion.matches && !homeBuild.played && !document.hidden && node.isConnected && performance.now() - createdAt < BUILD_AUTOPLAY_WITHIN_MS) start();
-    }, {once:true});
-    const broken = () => {
-      if (video.networkState !== HTMLMediaElement.NETWORK_NO_SOURCE && !video.error) return;
-      // The WebM chosen but failing (WebKit can drop it after reading only its length): the MP4 next, from the start.
-      if (video.error && sources[0].isConnected && video.currentSrc.endsWith('.webm') && video.canPlayType('video/mp4')) {
-        sources[0].remove();
-        video.load();
-        if (node.dataset.build === 'playing') play();
-        return;
-      }
-      video.pause();
-      delete node.dataset.video;
-      cancelAnimationFrame(frame);
-      set('single');
-    };
-    sources.at(-1).addEventListener('error', broken);
-    video.addEventListener('error', broken);
-    stage.append(video);
-  };
-  set('still');
-  homeBuild = {node, loadVideo, played:false};
-  if (!posterReady) {
-    const posterSettled = () => {
-      posterReady = true;
-      loadVideo();
-    };
-    poster.addEventListener('load', posterSettled, {once:true});
-    poster.addEventListener('error', posterSettled, {once:true});
-  }
-  queueMicrotask(loadVideo);
-  return node;
+  return el('div', {class:'home0-scene', role:'img', 'aria-label':'同一間客餐廳，從地板、白牆蓋起，再換成木質、北歐、侘寂風格', 'data-keep-node':'home-scene'},
+    el('div', {class:'home0-house'}, el('span', {class:'home0-shadow'}), HOME_LAYERS.map(layer)),
+    el('span', {class:'home0-cap'}, '照你的格局，一間一間蓋起來'),
+    el('div', {class:'home0-looks'}, HOME_LOOKS.map(([key, name]) => el('span', {class:'home0-look home0-look-' + key}, name)),
+      el('span', {class:'home0-more'}, '還有 ' + (STYLE_CATEGORIES.length - HOME_LOOKS.length) + ' 種')));
 }
 function entryHomePage() {
-  const phone = matchMedia('(max-width: 767px)').matches;
-  const tiles = STYLE_CATEGORIES.map(({name, index}) => el('span', {class:'home0-tile', role:'listitem'},
-    el('img', {src:'./imagery/home-styles/' + index + '.webp', alt:'', width:384, height:288,
-      loading:'lazy', decoding:'async', fetchpriority:'low'}),
-    el('span', {}, name)));
-  const how = el('div', {class:'home0-how', id:'home0-how', role:'dialog', 'aria-labelledby':'home0-how-title', hidden:''},
-    el('h2', {id:'home0-how-title'}, '要生成 3D，只需要三件事'),
-    el('ol', {}, el('li', {}, el('strong', {}, '格局'), '選常見格局、上傳平面圖，或用手機拍一圈'),
-      el('li', {}, el('strong', {}, '要做的空間'), '整層或只做一間'),
-      el('li', {}, el('strong', {}, '風格'), '挑 1–3 個，可以合在一起')),
-    el('p', {}, '五條路最後都接到同一頁「挑風格」，再變成整間 3D。'),
-    button('知道了', () => { how.hidden = true; howToggle.setAttribute('aria-expanded', 'false'); howToggle.focus(); }, null, 'button secondary'));
-  const howToggle = el('button', {type:'button', class:'home0-nav-link link-button', 'aria-expanded':'false', 'aria-controls':'home0-how',
-    onclick:() => { how.hidden = !how.hidden; howToggle.setAttribute('aria-expanded', String(!how.hidden)); if (!how.hidden) how.querySelector('button').focus(); }}, '怎麼運作');
-  how.addEventListener('keydown', event => { if (event.key === 'Escape') { how.hidden = true; howToggle.setAttribute('aria-expanded', 'false'); howToggle.focus(); } });
-  const go = el('div', {class:'home0-go'}, el('a', {href:'#where', class:'home0-start', 'data-focus-key':'home-start',
-    'data-keep-node':'home-start'}, '開始設計', IC.arrow()), el('small', {}, '免費・不用登入'));
   return el('section', {class:'home0', 'aria-labelledby':'entry-title'},
     el('header', {class:'home0-header'},
       el('a', {href:'#entry', 'aria-label':'首頁', 'data-focus-key':'home-entry', 'data-keep-node':'home-entry'}, brandMark(30)),
-      el('nav', {'aria-label':'首頁導覽'}, !phone && howToggle, !phone && el('a', {href:'#pricing', class:'home0-nav-link'}, '方案'),
-        el('a', {href:'#homes', class:'home0-homes', 'data-focus-key':'home-homes', 'data-keep-node':'home-homes'}, '我的家'))),
-    how,
+      el('nav', {'aria-label':'首頁導覽'}, el('a', {href:'#pricing', class:'home0-nav-link home0-pricing'}, '方案'),
+        el('a', {href:'#homes', class:'home0-nav-link home0-homes', 'data-focus-key':'home-homes', 'data-keep-node':'home-homes'}, '我的家'))),
     el('div', {class:'home0-copy'},
       el('h1', {id:'entry-title'}, '一分鐘，', el('br'), '看見你家', el('br'), '裝好的樣子。'),
-      el('p', {id:'entry-description'}, phone ? '選格局、挑風格，馬上變成 3D。' : ['選你的格局、挑喜歡的風格，', el('br'), '馬上變成可以走進去的 3D。']),
-      !phone && go,
-      !phone && el('ol', {class:'home0-steps', 'aria-label':'三個步驟'}, ['選格局', '挑風格', '整間 3D'].map((name, i) =>
-        el('li', {}, el('span', {'aria-hidden':'true'}, String(i + 1)), name)))),
-    el('div', {class:'home0-visual'}, entryHomeBuild()),
-    // On the phone 開始設計 comes right under the picture, before the looks (the same order for Tab).
-    phone && go,
-    el('div', {class:'home0-styles'},
-      el('p', {}, tiles.length + ' 種風格，挑喜歡的就好'),
-      el('div', {class:'home0-strip', role:'region', 'aria-label':'風格，可以左右滑動', tabindex:'0', 'data-focus-key':'home-styles'},
-        el('div', {class:'home0-set', role:'list', 'aria-label':'風格'}, tiles))));
+      el('p', {id:'entry-description'}, el('span', {class:'home0-wide'}, '選你的格局、挑喜歡的風格，', el('br'), '馬上變成可以走進去的 3D。'),
+        el('span', {class:'home0-narrow'}, '選格局、挑風格，馬上變成 3D。')),
+      el('div', {class:'home0-go'}, el('a', {href:'#where', class:'home0-start', 'data-focus-key':'home-start', 'data-keep-node':'home-start'},
+        '開始設計', ic('<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>', 18)), el('small', {}, '免費・不用登入'))),
+    entryHomeScene());
 }
 
 /** B1's choices on this visit. `mode`: floor (整層), room (一間) or mine (我有圖). The first pick is the board's. */
@@ -13791,7 +13652,8 @@ function keepInPlace(old, fresh) {
   for (const {name, value} of [...fresh.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
   if (fresh.hasAttribute('data-keep-node')) {
     // The entry form owns its input, caret and voice status. A draft saved elsewhere does not change those.
-    if (fresh.dataset.keepNode !== 'entry-form' && old.innerHTML !== fresh.innerHTML) old.replaceChildren(...fresh.childNodes);
+    // The home scene runs its animation from when it was shown; rebuilding it would start it again.
+    if (!['entry-form', 'home-scene'].includes(fresh.dataset.keepNode) && old.innerHTML !== fresh.innerHTML) old.replaceChildren(...fresh.childNodes);
     return;
   }
   const keys = node => new Set([...(node.matches?.('[data-keep-node]') ? [node] : []), ...(node.querySelectorAll?.('[data-keep-node]') ?? [])]
@@ -13817,14 +13679,11 @@ function redrawPlace() {
   const key = active && screen.contains(active) ? active.closest('[data-focus-key]')?.dataset.focusKey : undefined;
   const caret = key && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
   const panel = screen.querySelector('.focus-flow-content');
-  const strip = screen.querySelector('.home0-strip');
-  return {key, caret, panelScroll:panel?.scrollTop ?? 0, pageScroll:window.scrollY, stripScroll:strip?.scrollLeft ?? 0};
+  return {key, caret, panelScroll:panel?.scrollTop ?? 0, pageScroll:window.scrollY};
 }
 function restorePlace(place) {
   const panel = screen.querySelector('.focus-flow-content');
   if (panel && place.panelScroll) panel.scrollTop = place.panelScroll;
-  const strip = screen.querySelector('.home0-strip');
-  if (strip && place.stripScroll) strip.scrollLeft = place.stripScroll;
   if (Math.abs(window.scrollY - place.pageScroll) > 1) window.scrollTo(window.scrollX, place.pageScroll);
   if (!place.key) return;
   const target = screen.querySelector('[data-focus-key="' + CSS.escape(place.key) + '"]');
@@ -14138,9 +13997,4 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
 
 matchMedia('(max-width: 720px)').addEventListener('change', () => {
   if (lastPage === 'refine') render(false);
-});
-// B0 puts 開始設計 under the picture on the phone and beside it wider: turning a tablet or resizing redraws it. The home
-// tour is the same node (it goes on, or stays finished) and the keyboard stays on its control (data-focus-key).
-matchMedia('(max-width: 767px)').addEventListener?.('change', () => {
-  if (lastPage === 'entry' && quickFlow()) render(false);
 });
