@@ -8778,6 +8778,25 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(await names(page), ['客廳', '書房', '廚房']);
       assert.equal(await button('變成 3D').getAttribute('aria-disabled'), null);
       assert.equal(await page.evaluate(id => window.draftStore.readPlanRead(id), home), null, 'the pick was given up');
+      // A reader changes files without saving a new draft revision. Its observer needs the new name and retry target.
+      other = await context.newPage();
+      await other.goto(pick);
+      await other.locator('main .quick-read-facts').waitFor();
+      answers.push({hold:true, json:planA}, {hold:true, json:planB}, {json:planB});
+      await panelFile(other).setInputFiles(plan('E-replaced.jpg'));
+      await waitReads(6);
+      await main.getByText('另一個分頁正在讀這張平面圖', {exact:true}).waitFor();
+      await main.locator('.quick-read-panel').getByText('E-replaced.jpg', {exact:true}).waitFor();
+      await panelFile(other).setInputFiles(plan('F-latest.jpg'));
+      await waitReads(7);
+      await main.locator('.quick-read-panel').getByText('F-latest.jpg', {exact:true}).waitFor();
+      await other.close();
+      other = null;
+      await main.getByText('上次選的平面圖還沒讀完', {exact:true}).waitFor();
+      assert.equal(reads, 7, 'a reader closing does not trigger an automatic retry');
+      await button('重試').click();
+      await waitReads(8);
+      await until(async () => (await stored(page, home)).draft.wholePlan?.name === 'F-latest.jpg', 'retry uses the replacement pick');
       await page.goto(base + '?flow=classic#entry');
     } finally {
       holds.splice(0).forEach(release => release());

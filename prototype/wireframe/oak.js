@@ -696,6 +696,8 @@ async function refreshFromStore(redraw = false) {
     const copyId = op.projectId + '~w' + op.opId;   // the whole operation id: the address stays resolvable after it is committed
     if (!projects.has(copyId)) { projects.set(copyId, {...projectFromRecord({...asRecord, id:copyId, name:op.name + '（待存的版本）'}), lastOp:op.opId, waitingCopy:op.opId}); changed = true; }
   }
+  // Picking a new file in another tab updates the pending read without revising the saved design.
+  if (lastPage === 'pick' && location.hash === lastHash && !quickReads.has(projectId)) loadPlanReadNote(projectId);
   if (!redraw) return changed;
   if (!projects.has(projectId)) projectId = 'oak';   // the shown project expired: the page says it cannot find the draft
   const current = projects.get(projectId);
