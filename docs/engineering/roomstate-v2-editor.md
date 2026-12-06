@@ -9,7 +9,7 @@ Pure helpers live in `prototype/fast-route/lib/editor-v2.js`; the page keeps his
 ## Edits, history and undo
 
 - `roomEdits(space)` returns the AD-086 read view of a v2 room; the saved object stays the v2 document.
-- Every write still goes through `runCommand` → `validate` → `apply` (AD-087/AD-084 dispatch on `v`).
+- Every write still goes through `runCommand` → `edit-session.js` (`checkEdit` → `validate`, `applyEditStep` → `apply`; AD-087/AD-084 dispatch on `v`). The rules around a command (clamped moves, restore on swap, the living room's sofa and chair, reset colourways, own sketches), the history list, snapshots and a new room's first conversion are in `edit-session.js` (AD-113); `oak.js` writes the result to the draft.
 - History snapshots hold the v2 document. Undo/redo restore it with `restorePlacementSnapshot`, so `nextInstance`
   never goes back.
 - A v2 room is not sent to room-edit and not included in a project import until the server stores v2

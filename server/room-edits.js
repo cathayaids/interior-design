@@ -1,8 +1,10 @@
-// Run edit commands against a room's state the way the editor does (oak.js runCommand), with the shared
-// edit-commands.js rules: validate each command against the evolving state, apply only the valid ones.
+// Run edit commands against a room's state the way the editor does (oak.js runCommand): the same editing step,
+// prototype/fast-route/lib/edit-session.js (AD-113), over the shared edit-commands.js rules. Each command is validated
+// against the evolving state and only the valid ones are applied.
 // Not here: the living room's sofa and chair colourways, which the editor keeps on the draft (meta), not in RoomState.
-import { apply, describe, nameOf, normalizeRoomState, setCatalog, validate } from '../prototype/fast-route/lib/edit-commands.js';
+import { normalizeRoomState, setCatalog } from '../prototype/fast-route/lib/edit-commands.js';
 import { piecesFor } from '../prototype/fast-route/lib/edit-furniture-catalog.js';
+import { applyEditStep, checkEdit, editLabel } from '../prototype/fast-route/lib/edit-session.js';
 import { projectCatalog } from './project-catalog.js';
 
 let catalogLoaded = false;
@@ -28,23 +30,22 @@ export function runCommands(room, state, commands) {
   const results = [], labels = [], applied = [];
   for (const cmd of commands) {
     const target = { ...room.geometry, space: room.space, edits: current };
-    const label = cmd?.op === 'move' ? `${nameOf(cmd.target, room.space)}已移動` : describe(cmd ?? {}, target);
+    const label = editLabel(cmd ?? {}, cmd ?? {}, target);
     if (room.space === '客廳' && piecesFor('客廳')[cmd?.target]?.legacy && (cmd.op === 'swap' || cmd.op === 'material')) {
       results.push({ ok: false, label, reason: LEGACY_REASON, warnings: [], clamped: null });
       continue;
     }
     let verdict;
-    try { verdict = validate(target, cmd); } catch { verdict = { ok: false, reason: '看不懂這個修改。', warnings: [] }; }
+    try { verdict = checkEdit(target, cmd); } catch { verdict = { ok: false, reason: '看不懂這個修改。', warnings: [] }; }
     if (!verdict.ok) {
       results.push({ ok: false, label, reason: verdict.reason, warnings: verdict.warnings ?? [], clamped: null });
       continue;
     }
-    // A move that the validator slid against a wall keeps the slid position, as on the page.
-    const final = cmd.op === 'move' && verdict.clamped ? { ...cmd, ...verdict.clamped } : cmd;
-    let next = apply(current, final, target);
-    if ((cmd.op === 'swap' || cmd.op === 'material') && next.removed.includes(cmd.target)) next = apply(next, { op: 'restore', target: cmd.target });
-    current = next;
-    results.push({ ok: true, label, reason: '', warnings: verdict.warnings ?? [], clamped: verdict.clamped ?? null });
+    // A move that the validator slid against a wall keeps the slid position, and a swap or material puts a removed
+    // piece back, as on the page (edit-session.js).
+    const { final } = verdict;
+    current = applyEditStep({ room: target, edits: current, cmd, final }).edits;
+    results.push({ ok: true, label, reason: '', warnings: verdict.warnings, clamped: verdict.clamped });
     labels.push(label);
     applied.push(final);
   }

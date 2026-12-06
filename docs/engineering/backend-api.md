@@ -216,7 +216,7 @@ Status: implemented locally (AD-004, 2026-12-02), RoomState v1. Owner only: `Aut
 
 Every action also takes `removeOutside` and `clampOutside` (see [Furniture outside the room](#furniture-outside-the-room)).
 
-`apply` works like the page does today (`oak.js` `runCommand`, through `server/room-edits.js`):
+`apply` runs the same editing step as the page (`prototype/fast-route/lib/edit-session.js`: `checkEdit` and `applyEditStep`, called by `oak.js` `runCommand` and by `server/room-edits.js`, AD-113):
 - Commands are validated one by one against the evolving state, and only the valid ones are applied.
   - A move the validator slid against a wall keeps the slid position.
   - A swap or material change on a removed piece puts it back.
