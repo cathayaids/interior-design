@@ -83,8 +83,9 @@ export function planSvg(home, {kinds = new Map(), names = new Map(), floor = '#d
     + rooms.join('') + walls.join('') + openings.join('') + labels.join('') + '</svg>';
 }
 
-/** The plan's walls and floors in an isometric cut while the design is prepared. */
-export function whiteModelSvg(home, {height = 1.1, label = '整間的白模'} = {}) {
+/** The plan's walls and floors in an isometric cut while the design is prepared. `floors` (room id → colour) and
+ *  `walls` ([facing, side] colours) paint it; without them it stays white. */
+export function whiteModelSvg(home, {height = 1.1, label = '整間的白模', floors:floorColours = null, walls:wallColours = null} = {}) {
   const cos = Math.cos(Math.PI / 6), sin = Math.sin(Math.PI / 6);
   const iso = ([x, z], y = 0) => [(x - z) * cos, (x + z) * sin - y];
   const all = [...home.rooms.flatMap(room => room.polygon), ...home.walls.flatMap(wall => [wall.a, wall.b])];
@@ -92,13 +93,14 @@ export function whiteModelSvg(home, {height = 1.1, label = '整間的白模'} = 
   const [x, y, w, d] = planBounds(projected, .6);
   const pts = list => list.map(p => p.map(n => Math.round(n * 1000) / 1000).join(',')).join(' ');
   const floors = home.rooms.map(room => `<polygon data-model-room="${escape(room.id)}" points="${pts(room.polygon.map(p => iso(p)))}"`
-    + ' fill="#f6f4ef" stroke="#e4e0d8" stroke-width="0.02"/>');
+    + ` fill="${escape(floorColours?.get(room.id) ?? '#f6f4ef')}" stroke="#e4e0d8" stroke-width="0.02"/>`);
   // Far walls first, so the near ones cover them.
   const depth = wall => (wall.a[0] + wall.a[1] + wall.b[0] + wall.b[1]) / 2;
   const walls = [...home.walls].sort((a, b) => depth(a) - depth(b)).map(wall => {
     const facing = Math.abs(wall.b[0] - wall.a[0]) >= Math.abs(wall.b[1] - wall.a[1]);
     const face = [iso(wall.a), iso(wall.b), iso(wall.b, height), iso(wall.a, height)];
-    return `<polygon points="${pts(face)}" fill="${facing ? '#ffffff' : '#eeeae3'}" stroke="#d9d4ca" stroke-width="0.02"/>`
+    const [front, side] = wallColours ?? ['#ffffff', '#eeeae3'];
+    return `<polygon points="${pts(face)}" fill="${escape(facing ? front : side)}" stroke="#d9d4ca" stroke-width="0.02"/>`
       + `<line x1="${face[3][0]}" y1="${face[3][1]}" x2="${face[2][0]}" y2="${face[2][1]}" stroke="#ffffff" stroke-width="${Math.max(.08, wall.thickness ?? .12)}" stroke-linecap="square"/>`;
   });
   return `<svg class="quick-model-svg" viewBox="${x} ${y} ${w} ${d}" role="img" aria-label="${escape(label)}" preserveAspectRatio="xMidYMid meet">`

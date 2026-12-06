@@ -16,6 +16,7 @@ import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { STILL_MARKUP, normalizeStillAnnotation } from './fast-route/lib/still-annotation.js';
 import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
+import { LAYOUTS, SINGLE_ROOMS, layoutAnalysis, layoutById, layoutSvg, pingLabel, singleRoom, singleRoomAnalysis } from './fast-route/lib/entry-presets.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
 import { curationRequest } from './fast-route/lib/curation.js';
@@ -279,7 +280,7 @@ let pressHold = null;
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices', 'model-stills'];
-const standalone = ['entry', 'capture-start', 'homes', 'home', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'pick', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing', 'model-stills', 'members', 'billing', 'settings', ...TEAM_DEMO_ROUTES];
+const standalone = ['entry', 'where', 'capture-start', 'homes', 'home', 'browse', 'tool', 'camera', 'pricing', 'signup', 'checkout', 'impression', 'sketching', 'layout-preview', 'draft-recovery', 'heard', 'pick', 'styles', 'first-draft', 'gather', 'size-guess', 'photo-album', 'composing', 'model-stills', 'members', 'billing', 'settings', ...TEAM_DEMO_ROUTES];
 
 // Keep Chinese words and measurements together while preserving the original copy.
 const proseSegmenter = typeof Intl.Segmenter === 'function'
@@ -5439,22 +5440,15 @@ function preloadLooks() {
 }
 const planMedia = file => MEDIA.includes(file.type) || (!file.type && /\.pdf$/i.test(file.name));
 const wrongPlanMedia = '請選擇 JPG、PNG、WebP、GIF 或 PDF。';
-function newQuickHome() {
-  const id = createProject('pick');
-  Object.assign(projects.get(id).draft, {quickDesign:true, idea:'', spaces:[Object.assign(namedSpace('客廳'), {assumed:true})], activeSpace:0,
-    sceneMode:'orbit', daylight:'noon', lightsOn:false});
-  entrySay = false;
-  return id;
-}
-function beginQuickPlan(file) {
-  const id = newQuickHome();
+function beginQuickPlan(file, extra = {}) {
+  const id = newQuickHome(extra);
   // Read on B2 (pickPage starts it), so the answer lands on the page that shows it.
   quickReads.set(id, {status:'waiting', file});
   go('pick', id);
 }
 /** 「先用範例平面圖試試」: the bundled sample, parsed like an upload; nothing is sent to the reading service. */
-function beginQuickSample(caseIndex) {
-  const id = newQuickHome();
+function beginQuickSample(caseIndex, extra = {}) {
+  const id = newQuickHome(extra);
   const project = projects.get(id);
   const result = planResponseFromAnalysis(SAMPLE_PLAN_ANALYSIS);
   applySpaceFile(project.draft, {name:'範例平面圖'}, result, {preferReference:true, syncSelection:false});
@@ -5503,64 +5497,225 @@ function captureStartPage() {
     el('a', {href:'#entry', class:'button secondary'}, '回首頁'));
 }
 
-async function beginQuickCapture(note) {
+async function beginQuickCapture(note, extra = {}) {
   if (!matchMedia('(max-width: 767px)').matches) {
     location.hash = '#capture-start';
     return;
   }
-  const id = newQuickHome();
+  const id = newQuickHome(extra);
   const project = projects.get(id);
   saveProjects([], project);
   await draftStore.idle();
   if (!project.gen || draftStore.isOpen(project.lastOp)) { entryNote = '草稿還沒存好。請確認這台裝置有可用空間，再開啟巡拍。'; render(false); return; }
   location.assign('/capture/?' + new URLSearchParams({project:id, room:project.draft.spaces[0].id}));
 }
-function quickEntryPage() {
-  const phone = matchMedia('(max-width: 720px)').matches;
+/* ---- 12/06 B0 首頁 → B1 選格局 (boards 111/112 B0／B0m, 2/9 B1／B1m, 102/103 B1′／B1′m, 104 B1″m) ----
+   B0 says what happens in one line and has one button. B1 asks 「你要設計哪裡？」: a common whole-floor layout (six) with
+   its rough size, one room with its size, or the person's own plan, walk-through or sentence. The house condition is
+   asked once, here. Every way ends in the same hand-over, toStylePage, with the home already holding its rooms.
+   A layout or a room is turned into the plan reader's own answer (entry-presets.js) and parsed like an upload. */
+/** Where the five ways hand over to choosing looks. The shared style page (B2) is wired here and nowhere else: a layout
+ *  or a room picked on B1 carries `draft.onboarding` ({label, returnPage}) for it; until it is merged, #pick shows them. */
+function toStylePage(id) {
+  go(projects.get(id)?.draft.entry?.path === 'say' ? 'heard' : 'pick', id);
+}
+/** The look pictures shown on B0, from the looks the style page offers. */
+const entryStyleTiles = () => DESIGN_STYLES.map(([name, picture]) => ({name, image:picture()}));
+const HOUSE_AGES = [['新成屋', () => ic('<path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-6h6v6"/><path d="M16 3l1 1M19 5l1-1M18 2v1"/>', 18)],
+  ['中古屋', () => ic('<path d="M3 21V10l6-5 6 5v11"/><path d="M15 21V13h6v8"/><path d="M7 21v-4h4v4"/><path d="M8 11h2"/>', 18)]];
+const ROOM_ICONS = {
+  客廳:'<path d="M4 11V9a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2"/><path d="M3 11h18v6H3z"/><path d="M5 17v2"/><path d="M19 17v2"/>',
+  臥室:'<path d="M3 18V7"/><path d="M3 13h18v5"/><path d="M21 18v-5a3 3 0 0 0-3-3h-7v3"/><circle cx="7" cy="10.5" r="1.6"/>',
+  廚房:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 10h16"/><circle cx="9" cy="6.5" r="1"/><circle cx="15" cy="6.5" r="1"/><path d="M9 14v3"/>',
+  衛浴:'<path d="M4 12h16v3a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z"/><path d="M6 12V6a2 2 0 0 1 4 0"/><path d="M7 19l-1 2"/><path d="M17 19l1 2"/>',
+  書房:'<path d="M3 9h18"/><path d="M5 9v10"/><path d="M19 9v10"/><path d="M14 9v5h5"/><path d="M8 5h4v4H8z"/>',
+  陽台:'<path d="M4 13h16"/><path d="M4 13v7"/><path d="M20 13v7"/><path d="M8 13v7M12 13v7M16 13v7"/><path d="M12 10c-2-1-2-4 0-6 2 2 2 5 0 6z"/>',
+};
+const roomIcon = (name, size = 32) => ic(ROOM_ICONS[name] ?? ROOM_ICONS.客廳, size);
+const sayIcon = () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 32);
+
+/** The hero picture: the 2房1廳 layout as a white model, painted with two of the looks as a light passes over it. */
+let heroModel;
+function entryHeroModel() {
+  heroModel ??= planResponseFromAnalysis(layoutAnalysis('2r1l', 25))?.homeModel ?? null;
+  if (!heroModel) return null;
+  const [first, second] = [STYLE_CASES[0].look, STYLE_CASES[1].look];
+  const floors = new Map(heroModel.rooms.map(room => [room.id, /衛|浴|廚/.test(room.name) ? second.wall : /臥/.test(room.name) ? second.floor : first.floor]));
+  return el('div', {class:'home0-model', 'aria-hidden':'true'},
+    el('div', {class:'home0-model-float'},
+      svg(whiteModelSvg(heroModel, {height:1.4, label:''})),
+      el('div', {class:'home0-model-colour'}, svg(whiteModelSvg(heroModel, {height:1.4, label:'', floors, walls:[first.wall, second.wall]}))),
+      el('span', {class:'home0-scan'})));
+}
+function entryHomePage() {
+  const phone = matchMedia('(max-width: 767px)').matches;
+  const tiles = entryStyleTiles();
+  const tile = ({name, image}) => el('span', {class:'home0-tile'}, el('img', {src:image, alt:'', loading:'lazy', decoding:'async'}), el('span', {}, name));
+  const chip = (text, n) => el('span', {class:'home0-chip home0-chip-' + n}, el('span', {class:'home0-chip-check'}, IC.check()), text);
+  const how = el('div', {class:'home0-how', id:'home0-how', role:'dialog', 'aria-labelledby':'home0-how-title', hidden:''},
+    el('h2', {id:'home0-how-title'}, '要生成 3D，只需要三件事'),
+    el('ol', {}, el('li', {}, el('strong', {}, '格局'), '選常見格局、上傳平面圖，或用手機拍一圈'),
+      el('li', {}, el('strong', {}, '要做的空間'), '整層或只做一間'),
+      el('li', {}, el('strong', {}, '風格'), '挑 1–3 個，可以合在一起')),
+    el('p', {}, '五條路最後都接到同一頁「挑風格」，再變成整間 3D。'),
+    button('知道了', () => { how.hidden = true; howToggle.setAttribute('aria-expanded', 'false'); howToggle.focus(); }, null, 'button secondary'));
+  const howToggle = el('button', {type:'button', class:'home0-nav-link link-button', 'aria-expanded':'false', 'aria-controls':'home0-how',
+    onclick:() => { how.hidden = !how.hidden; howToggle.setAttribute('aria-expanded', String(!how.hidden)); if (!how.hidden) how.querySelector('button').focus(); }}, '怎麼運作');
+  how.addEventListener('keydown', event => { if (event.key === 'Escape') { how.hidden = true; howToggle.setAttribute('aria-expanded', 'false'); howToggle.focus(); } });
+  const go = el('div', {class:'home0-go'}, el('a', {href:'#where', class:'home0-start'}, '開始設計', IC.arrow()), el('small', {}, '免費・不用登入'));
+  return el('section', {class:'home0', 'aria-labelledby':'entry-title'},
+    el('header', {class:'home0-header'},
+      el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
+      el('nav', {'aria-label':'首頁導覽'}, !phone && howToggle, !phone && el('a', {href:'#pricing', class:'home0-nav-link'}, '方案'),
+        el('a', {href:'#homes', class:'home0-homes'}, '我的家'))),
+    how,
+    el('div', {class:'home0-copy'},
+      el('h1', {id:'entry-title'}, '一分鐘，', el('br'), '看見你家', el('br'), '裝好的樣子。'),
+      el('p', {id:'entry-description'}, phone ? '選格局、挑風格，馬上變成 3D。' : ['選你的格局、挑喜歡的風格，', el('br'), '馬上變成可以走進去的 3D。']),
+      !phone && go,
+      !phone && el('ol', {class:'home0-steps', 'aria-label':'三個步驟'}, ['選格局', '挑風格', '整間 3D'].map((name, i) =>
+        el('li', {}, el('span', {'aria-hidden':'true'}, String(i + 1)), name)))),
+    el('div', {class:'home0-visual'}, entryHeroModel(),
+      chip('讀到 2房1廳・25 坪', 1), chip('套上 ' + STYLE_CASES[0].name + '＋' + STYLE_CASES[1].name, 2), chip('整間 3D・可以走進去', 3)),
+    el('div', {class:'home0-styles'},
+      el('p', {}, tiles.length + ' 種風格，挑喜歡的就好'),
+      el('div', {class:'home0-strip'}, el('div', {class:'home0-track'},
+        el('div', {class:'home0-set', role:'list', 'aria-label':'風格'}, tiles.map(item => Object.assign(tile(item), {role:'listitem'}))),
+        el('div', {class:'home0-set', 'aria-hidden':'true'}, tiles.map(tile))))),
+    phone && go);
+}
+
+/** B1's choices on this visit. `mode`: floor (整層), room (一間) or mine (我有圖). The first pick is the board's. */
+const whereChoice = {mode:'floor', layout:'2r1l', ping:25, room:'衛浴', roomPing:2, age:'中古屋', say:false, from:null};
+/** The home B1 was opened for (返回 from the style page): its choices are shown again and 下一步 changes it while no
+ *  3D was made from it. */
+function whereHome() {
+  const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('project');
+  const project = id && projects.get(id);
+  const entry = project?.draft.quickDesign && project.draft.entry;
+  if (!entry || !['preset', 'room'].includes(entry.path)) return null;
+  if (whereChoice.from !== id) {
+    Object.assign(whereChoice, {from:id, mode:entry.path === 'room' ? 'room' : 'floor', age:project.draft.houseAge === '新成屋' ? '新成屋' : '中古屋'},
+      entry.path === 'room' ? {room:entry.room, roomPing:entry.ping} : {layout:entry.layout, ping:entry.ping});
+  }
+  return project.draft.generated || project.draft.seen3D ? null : project;
+}
+function newQuickHome(extra = {}) {
+  const id = createProject('pick');
+  Object.assign(projects.get(id).draft, {quickDesign:true, idea:'', spaces:[Object.assign(namedSpace('客廳'), {assumed:true})], activeSpace:0,
+    sceneMode:'orbit', daylight:'noon', lightsOn:false}, extra);
+  entrySay = false;
+  return id;
+}
+const entryExtra = path => ({houseAge:whereChoice.age, entry:{path}});
+/** 下一步：挑風格 for a layout or a room: the home gets the rooms (and, for a layout, the floor plan), then the style page. */
+function finishWhere() {
+  const floor = whereChoice.mode === 'floor';
+  const layout = layoutById(whereChoice.layout), room = singleRoom(whereChoice.room);
+  const result = planResponseFromAnalysis(floor ? layoutAnalysis(layout.id, whereChoice.ping) : singleRoomAnalysis(room.name, whereChoice.roomPing));
+  if (!result) return;
+  const entry = floor ? {path:'preset', layout:layout.id, ping:whereChoice.ping} : {path:'room', room:room.name, ping:whereChoice.roomPing};
+  const label = floor ? layout.name + '・' + pingLabel(layout.pings, whereChoice.ping).replace(/\+$/, ' 坪以上') : room.name + '・' + pingLabel(room.pings, whereChoice.roomPing).replace(/\+$/, ' 坪以上');
+  const reuse = whereHome();
+  const id = reuse?.id ?? newQuickHome();
+  const project = projects.get(id);
+  const state = project.draft;
+  Object.assign(state, {spaces:[Object.assign(namedSpace('客廳'), {assumed:true})], activeSpace:0, homeModel:undefined, wholePlan:undefined,
+    samplePlan:undefined, houseAge:whereChoice.age, entry, onboarding:{label, returnPage:'where'}});
+  applySpaceFile(state, {name:label}, result, {preferReference:true, syncSelection:false});
+  state.activeSpace = 0;
+  project.name = state.spaces.filter(space => space.name).map(space => space.name).join('、');
+  saveProjects([], project);
+  whereChoice.from = null;
+  toStylePage(id);
+}
+function wherePage() {
+  const phone = matchMedia('(max-width: 767px)').matches;
   preloadLooks();
-  const note = el('small', {class:'quick-entry-note', role:'status'}, entryNote);
+  whereHome();
+  const choice = whereChoice;
+  const note = el('small', {class:'where-note', role:'status'}, entryNote);
   entryNote = '';
+  const pick = change => () => { Object.assign(choice, change); render(false); };
   const take = file => {
     if (!file) return;
     if (!planMedia(file)) { note.textContent = wrongPlanMedia; return; }
-    beginQuickPlan(file);
+    beginQuickPlan(file, entryExtra('plan'));
   };
-  const label = phone ? '上傳平面圖' : '把平面圖拖進來';
-  const input = el('input', {type:'file', accept:MEDIA.join(','), 'aria-label':label, 'aria-describedby':'quick-entry-hint quick-entry-privacy',
-    onchange:event => { const file = event.target.files[0]; event.target.value = ''; take(file); }});
-  const drop = el('label', {class:'quick-drop',
-    ondragover:event => { event.preventDefault(); drop.dataset.over = 'true'; },
-    ondragleave:() => { delete drop.dataset.over; },
-    ondrop:event => { event.preventDefault(); delete drop.dataset.over; take(event.dataTransfer?.files?.[0]); }},
-    input, el('span', {class:'quick-drop-icon', 'aria-hidden':'true'}, IC.upload()),
-    el('strong', {}, label), el('small', {id:'quick-entry-hint'}, '建商平面圖、手繪、截圖、拍照都可以'));
-  const links = el('div', {class:'quick-entry-links'},
-    button('沒有平面圖？說一句也行', () => {
-      entrySay = true;
-      render(false);
-      screen.querySelector('.quick-entry-say input')?.focus();
-    }, entrySay, 'text-link link-button'),
-    button(phone ? '人在現場？拍一圈' : '人在現場？用手機拍一圈', () => beginQuickCapture(note), null, 'text-link link-button'),
-    button(phone ? '用範例試試' : '先用範例平面圖試試', beginQuickSample, null, 'text-link link-button'),
+  const layout = layoutById(choice.layout), room = singleRoom(choice.room);
+  const card = (pressed, onclick, ...content) => el('button', {type:'button', class:'where-card', 'aria-pressed':String(pressed), onclick}, ...content);
+  const layouts = el('div', {class:'where-grid where-layouts', role:'group', 'aria-label':'整層格局'}, LAYOUTS.map(item =>
+    card(choice.mode === 'floor' && item.id === choice.layout, pick({mode:'floor', layout:item.id, say:false, ping:item.id === choice.layout ? choice.ping : item.pings[1]}),
+      svg(layoutSvg(item)), el('b', {}, item.name))));
+  const rooms = el('div', {class:'where-grid where-rooms', role:'group', 'aria-label':'只做一間'}, SINGLE_ROOMS.map(item =>
+    card(choice.mode === 'room' && item.name === choice.room, pick({mode:'room', room:item.name, say:false, roomPing:item.name === choice.room ? choice.roomPing : item.pings[1]}),
+      roomIcon(item.name), el('b', {}, item.name))));
+  const upload = el('label', {class:'where-upload',
+    ondragover:event => { event.preventDefault(); upload.dataset.over = 'true'; },
+    ondragleave:() => { delete upload.dataset.over; },
+    ondrop:event => { event.preventDefault(); delete upload.dataset.over; take(event.dataTransfer?.files?.[0]); }},
+    el('input', {type:'file', accept:MEDIA.join(','), 'aria-label':'上傳平面圖', 'aria-describedby':'where-upload-hint where-upload-privacy',
+      onchange:event => { const file = event.target.files[0]; event.target.value = ''; take(file); }}),
+    el('span', {class:'where-upload-icon', 'aria-hidden':'true'}, IC.upload()),
+    el('span', {class:'where-upload-text'}, el('b', {}, '上傳平面圖'),
+      el('small', {id:'where-upload-hint'}, phone ? '建商圖、手繪、截圖、拍照都可以' : '建商圖、手繪、拍照都行')));
+  const scan = el('button', {type:'button', class:'where-card where-mine-card', onclick:() => beginQuickCapture(note, entryExtra('scan'))}, ic('<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3.5"/>', 32), el('b', {}, phone ? '人在現場：拍一圈' : '拍一圈'));
+  const say = el('button', {type:'button', class:'where-card where-mine-card', 'aria-pressed':String(choice.say), 'aria-controls':'where-say',
+    onclick:() => { choice.say = !choice.say; if (choice.say && !phone) choice.mode = 'mine'; render(false); if (choice.say) screen.querySelector('#where-say input')?.focus(); }},
+    sayIcon(), el('b', {}, '說一句'));
+  const sayPanel = choice.say && el('div', {class:'where-say entry-form', id:'where-say'},
+    el('p', {}, '說說想設計的空間，會先用常見的格局排，之後可以換成你家的平面圖。'),
+    sayBox({label:'想設計什麼空間？', placeholder:'例如：兩房一廳的房子', state:entryBrief, empty:'先說一句想設計的空間。', send:idea => {
+      if (!meaningfulIdea(idea)) return missingIdeaMessage;
+      choice.say = false;
+      beginIdea('heard', idea, {quickDesign:true, ...entryExtra('say')});
+    }}));
+  const older = el('p', {class:'where-older'},
+    button('先用範例平面圖試試', () => beginQuickSample(undefined, entryExtra('sample')), null, 'text-link link-button'),
     el('a', {href:'#browse', class:'text-link'}, '逛風格範例'));
-  return el('section', {class:'hero quick-entry', 'aria-labelledby':'entry-title'},
-    el('header', {class:'hero-header'},
-      el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
-      el('nav', {'aria-label':'首頁導覽'}, accountMenu())),
-    el('div', {class:'hero-copy'},
-      el('h1', {id:'entry-title'}, '丟一張平面圖，', el('br'), '馬上看到你的家。'),
-      el('p', {id:'entry-description'}, phone ? '挑幾個喜歡的風格，整間配好變成 3D。不用填資料。' : '挑幾個喜歡的風格，就幫你整間配好，直接變成 3D。不用填資料。')),
-    el('div', {class:'hero-visual'},
-      el('img', {class:'hero-photo', src:photo, alt:'靜謐橡木客廳示意', width:1536, height:1024, fetchpriority:'high'})),
-    el('div', {class:'hero-start quick-entry-start'}, drop,
-      el('small', {id:'quick-entry-privacy', class:'quick-entry-privacy'}, '選擇平面圖後會送至 AI 讀圖服務。'),
-      note, links,
-      entrySay && el('div', {class:'quick-entry-say entry-form'},
-        sayBox({label:'想設計什麼空間？', placeholder:'例如：兩房一廳的房子', state:entryBrief, empty:'先說一句想設計的空間。', send:idea => {
-          if (!meaningfulIdea(idea)) return missingIdeaMessage;
-          entrySay = false;
-          beginIdea('heard', idea, {quickDesign:true});
-        }}))));
+  const mine = [el('div', {class:'where-grid where-mine'}, upload, scan, say),
+    el('small', {id:'where-upload-privacy', class:'where-privacy'}, '選擇平面圖後會送至 AI 讀圖服務。'), note, older];
+  const age = el('div', {class:'where-age'},
+    el('span', {class:'where-label', id:'where-age-label'}, '屋況'),
+    el('div', {class:'where-segment', role:'group', 'aria-labelledby':'where-age-label'}, HOUSE_AGES.map(([name, icon]) =>
+      button([icon(), name], pick({age:name}), choice.age === name))),
+    choice.age === '中古屋' && !phone && el('small', {class:'where-age-note'}, '中古屋會把拆除、水電更新算進報價'));
+  const sizes = (label, pings, current, key) => el('div', {class:'where-size'},
+    el('span', {class:'where-label', id:'where-size-label'}, label),
+    el('div', {class:'where-chips', role:'group', 'aria-labelledby':'where-size-label'}, pings.map(ping =>
+      button(pingLabel(pings, ping), pick({[key]:ping}), ping === current, 'where-chip'))));
+  const next = el('button', {type:'button', class:'where-next', onclick:finishWhere}, '下一步：挑風格', IC.arrow());
+  const floorSettings = [sizes('大約幾坪', layout.pings, choice.ping, 'ping'), age];
+  const roomSettings = [sizes('多大', room.pings, choice.roomPing, 'roomPing'), age];
+  const header = el('header', {class:'where-header'},
+    el('a', {href:'#entry', class:'where-home', 'aria-label':'回首頁'}, brandMark(30)),
+    el('a', {href:'#homes', class:'where-homes'}, '我的家'));
+  const title = el('div', {class:'where-title'}, el('h1', {id:'where-title-text', tabindex:'-1'}, '你要設計哪裡？'),
+    el('p', {}, phone ? '點一下就好' : '點一下就好，接著挑風格，馬上看到 3D。'));
+  if (phone) {
+    const tabs = el('div', {class:'where-segment where-tabs', role:'group', 'aria-label':'要設計的範圍'},
+      [['floor', IC.home(), '整層'], ['room', roomIcon('客廳', 20), '一間'], ['mine', IC.upload(), '我有圖']].map(([mode, icon, name]) =>
+        button([icon, name], pick({mode}), choice.mode === mode)));
+    const body = choice.mode === 'floor' ? [layouts, ...floorSettings] : choice.mode === 'room' ? [rooms, ...roomSettings] : [...mine, sayPanel];
+    return el('section', {class:'where where-phone', 'aria-labelledby':'where-title-text'},
+      header, title, tabs, ...body,
+      choice.mode !== 'mine' && el('div', {class:'where-bar'}, next));
+  }
+  const panel = choice.mode === 'mine' && choice.say ? [el('h2', {}, '說一句'), sayPanel]
+    : choice.mode === 'room' ? [
+      el('div', {class:'where-room-preview', 'aria-hidden':'true'}, roomIcon(room.name, 56)),
+      el('div', {class:'where-panel-head'}, el('h2', {}, room.name), el('small', {}, '只做這一間')), ...roomSettings]
+    : choice.mode === 'floor' ? [
+      el('figure', {class:'where-plan'}, svg(layoutSvg(layout, {labels:true, label:layout.name + '的常見格局：' + layout.rooms.map(([name]) => name).join('、')}))),
+      el('div', {class:'where-panel-head'}, el('h2', {}, layout.name), el('small', {}, '常見格局，之後可以拖改')), ...floorSettings]
+    : [el('h2', {}, '我有自己的'), el('p', {class:'muted'}, '上傳平面圖最準；人在現場可以用手機拍一圈；沒有圖也可以說一句。')];
+  return el('section', {class:'where', 'aria-labelledby':'where-title-text'},
+    el('div', {class:'where-main'}, header, title,
+      el('div', {class:'where-section'}, el('h2', {}, '整層', el('small', {}, '新成屋、中古屋都可以')), layouts),
+      el('div', {class:'where-section'}, el('h2', {}, '只做一間'), rooms),
+      el('div', {class:'where-section'}, el('h2', {}, '我有自己的', el('small', {}, '最準')), ...mine)),
+    el('aside', {class:'where-panel', 'aria-label':'你選的'}, ...panel,
+      (choice.mode === 'floor' || choice.mode === 'room') && el('div', {class:'where-panel-go'}, next)));
 }
 
 let entryImageRequest;
@@ -7597,14 +7752,17 @@ function quickReadPanel(state, id, run, note) {
   const home = measuredHome(state);
   const facts = planFacts(home, rooms.map(space => ({id:space.id, kind:space.kind, w:space.w, d:space.d})));
   const active = state.spaces[state.activeSpace];
+  // Picked on B1 (a common layout or one room), not read from a drawing.
+  const picked = ['preset', 'room'].includes(state.entry?.path);
   return [
-    el('p', {class:'quick-read-facts'}, IC.check(), el('strong', {}, '讀到：' + factsText(facts)),
-      state.samplePlan && el('small', {}, '範例平面圖')),
+    el('p', {class:'quick-read-facts'}, IC.check(), el('strong', {}, (picked ? '選了：' : '讀到：') + factsText(facts)),
+      state.samplePlan && el('small', {}, '範例平面圖'), state.entry?.path === 'preset' && el('small', {}, '常見格局'),
+      state.entry?.path === 'room' && el('small', {}, '只做這一間')),
     home ? el('figure', {class:'quick-plan-figure'}, svg(planSvg(home, {kinds:new Map(rooms.map(space => [space.id, space.kind])),
       names:new Map(rooms.map(space => [space.id, space.name])), floor:swatches[0].color, wall:swatches[1].color, selected:active?.id,
       label:'讀到的平面圖：' + rooms.map(space => space.name).join('、')})),
       el('figcaption', {}, svg(swatchSvg(swatches, 14)), '換風格，平面圖也會換色'))
-      : el('p', {class:'quick-plan-note'}, '這張圖只讀到房名和大小，3D 會先用示意格局排。'),
+      : el('p', {class:'quick-plan-note'}, picked ? '依你選的大小排這一間。' : '這張圖只讀到房名和大小，3D 會先用示意格局排。'),
     el('ul', {class:'quick-room-list', 'aria-label':'讀到的空間'}, rooms.map(space => {
       const ping = roomPing(home, space), index = state.spaces.indexOf(space);
       return el('li', {}, el('button', {type:'button', class:'quick-room', 'aria-pressed':String(index === state.activeSpace), 'data-focus-key':'room:' + space.id,
@@ -7612,8 +7770,9 @@ function quickReadPanel(state, id, run, note) {
     })),
     el('div', {class:'quick-read-actions'},
       button('讀錯了？點這裡改', () => openSpaceEditor(() => render(false), {sources:false}), null, 'text-link link-button quick-fix'),
-      !state.samplePlan && quickPlanInput(id, '換一張圖', 'text-link quick-reupload'),
-      state.samplePlan && quickPlanInput(id, '換成我家的平面圖', 'text-link quick-reupload')),
+      picked && el('a', {href:href('where', id), class:'text-link'}, '改選格局'),
+      !state.samplePlan && !picked && quickPlanInput(id, '換一張圖', 'text-link quick-reupload'),
+      (state.samplePlan || picked) && quickPlanInput(id, '換成我家的平面圖', 'text-link quick-reupload')),
   ];
 }
 /** B2 and B′'s main action: the rooms read (or heard) are designed as one confirmed job, then B3. */
@@ -12028,7 +12187,8 @@ function teamDemoPage(page) {
 const pages = {
   ...Object.fromEntries(TEAM_DEMO_ROUTES.map(page => [page, () => teamDemoPage(page)])),
   'capture-start': captureStartPage,
-  entry: () => quickFlow() ? quickEntryPage() : el('section', {class:'hero', 'aria-labelledby':'entry-title'},
+  where: wherePage,
+  entry: () => quickFlow() ? entryHomePage() : el('section', {class:'hero', 'aria-labelledby':'entry-title'},
     el('header', {class:'hero-header'},
       el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
       el('nav', {'aria-label':'首頁導覽'}, accountMenu())),

@@ -8534,17 +8534,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const plan = (name = 'plan-a.jpg') => ({name, mimeType:'image/jpeg', buffer:picture});
     const go3d = () => button('變成 3D');
     const look = index => main.locator('.quick-look[data-look="' + index + '"]');
+    const mine = async () => { if (mobile) await main.locator('.where-tabs').getByRole('button', {name:'我有圖', exact:true}).click(); };
     try {
-      // B1: the plan is the main way in; one sentence, the walk-through and the sample are small links.
+      // 12/06 B0 → B1 我有自己的: the plan, a walk-through and one sentence; the sample stays as a small link.
       await page.goto(base + '?flow=quick#entry');
-      await title(/^丟一張平面圖，\s*馬上看到你的家。$/);
-      assert.equal(await main.locator('.quick-drop input[type=file]').getAttribute('aria-label'), mobile ? '上傳平面圖' : '把平面圖拖進來');
-      assert.equal(await main.locator('.quick-drop').evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
-      assert.equal(await main.getByRole('textbox', {name:'想設計什麼空間？'}).count(), 0, 'the sentence is not the main way in');
-      for (const name of ['沒有平面圖？說一句也行', mobile ? '人在現場？拍一圈' : '人在現場？用手機拍一圈', mobile ? '用範例試試' : '先用範例平面圖試試']) assert.equal(await button(name).count(), 1, name);
+      await title(/^一分鐘，\s*看見你家\s*裝好的樣子。$/);
+      await link('開始設計').click();
+      await title('你要設計哪裡？');
+      await mine();
+      assert.equal(await main.locator('.where-upload input[type=file]').getAttribute('aria-label'), '上傳平面圖');
+      assert.equal(await main.locator('.where-upload').evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
+      assert.equal(await main.getByRole('textbox', {name:'想設計什麼空間？'}).count(), 0, 'the sentence opens on 說一句');
+      for (const name of ['說一句', mobile ? '人在現場：拍一圈' : '拍一圈', '先用範例平面圖試試']) assert.equal(await button(name).count(), 1, name);
       // B2: the plan is read right away; the looks can be picked meanwhile and 變成 3D waits for the reading.
       readBusy = 1;
-      await main.locator('.quick-drop input[type=file]').setInputFiles(plan());
+      await main.locator('.where-upload input[type=file]').setInputFiles(plan());
       await at('#pick?');
       const home = projectOf(page);
       await main.getByText('讀圖沒有完成', {exact:true}).waitFor();
@@ -8612,14 +8616,16 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }
       assert.equal(generated.length, 1, 'restyling does not send another confirmed job');
       // The bundled sample is read without the reading service.
-      await page.goto(base + '?flow=quick#entry');
-      await button(mobile ? '用範例試試' : '先用範例平面圖試試').click();
+      await page.goto(base + '?flow=quick#where');
+      await mine();
+      await button('先用範例平面圖試試').click();
       await at('#pick?');
       assert.match(await main.locator('.quick-read-facts').innerText(), /讀到：2 房 1 廳.*範例平面圖/s);
       assert.equal(reads.length, 3);
       // B′: one sentence; 變成 3D once it is read, straight to B3; a failed build can be retried.
-      await page.goto(base + '?flow=quick#entry');
-      await button('沒有平面圖？說一句也行').click();
+      await page.goto(base + '?flow=quick#where');
+      await mine();
+      await button('說一句').click();
       await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('我想設計兩房一廳的房子');
       await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).press('Enter');
       await at('#heard?');
@@ -8686,8 +8692,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const until = async (check, message) => { for (let i = 0; i < 100 && !await check(); i++) await page.waitForTimeout(50); assert.ok(await check(), message); };
     let other;
     try {
-      await page.goto(base + '?flow=quick#entry');
-      await button(mobile ? '用範例試試' : '先用範例平面圖試試').click();
+      await page.goto(base + '?flow=quick#where');
+      if (mobile) await main.locator('.where-tabs').getByRole('button', {name:'我有圖', exact:true}).click();
+      await button('先用範例平面圖試試').click();
       await main.locator('.quick-read-facts').waitFor();
       const home = projectOf(page), pick = page.url();
       // ④ The owner corrects a room; the same plan sent again keeps that room, its id and the correction.
