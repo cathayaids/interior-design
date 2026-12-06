@@ -195,7 +195,8 @@ async function run([width, height], layout) {
 
       await step('選房：在 3D 上點一間也會打開那一間', async () => {
         const frame = await page.locator('.result-home canvas').boundingBox();
-        await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height / 2);
+        // On desktop the framed centre may land on a wall. Tap inside the preset's living room.
+        await page.mouse.click(frame.x + frame.width * .5, frame.y + frame.height * (phone ? .5 : .36));
         await page.waitForFunction(() => document.querySelector('.focused-result')?.dataset.view === 'orbit', null, {timeout:5000});
         await page.getByRole('group', {name:'整間或房間'}).getByRole('button', {name:'整間', exact:true}).click();
         await wholeHomeShown();
