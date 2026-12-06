@@ -230,15 +230,31 @@ async function run(browser) {
     assert.deepEqual(markup.scriptLinks, markup.shellLinks, '首頁連結：頁殼與程式一致');
     await context.close();
   }
-  // Phone pictures are the 700 px ones, wider screens take 1400 px.
+  // Phone pictures are the 700 px ones, wider screens take 1400 px — and only those: the five layers once each, on the
+  // first load (the shell's markup, then the script takes over) and again when B0 is built by the script.
   for (const [size, file] of [[phone, '-700.webp'], [desktop, '-1400.webp']]) {
-    const context = await browser.newContext({viewport:size, deviceScaleFactor:3});
+    const context = await browser.newContext({viewport:size, deviceScaleFactor:3, hasTouch:size === phone});
     const page = await context.newPage();
+    let asked = [];
+    page.on('request', request => { if (request.url().includes('/home-layers/')) asked.push(new URL(request.url()).pathname.split('/').pop()); });
+    const expected = LAYERS.map(layer => layer + file).sort();
     await page.goto(url.href);
     await scripted(page);
+    await page.waitForFunction(() => window.draftStore);
     await layersIn(page);
+    await page.waitForTimeout(800);
+    assert.deepEqual(asked.sort(), expected, size.width + ' 第一次只抓 5 張 ' + file);
     const sources = await page.locator('.home0-layer img').evaluateAll(items => items.map(item => item.currentSrc));
     assert.ok(sources.every(source => source.endsWith(file)), size.width + ' 用 ' + file);
+    // Leave B0 and come back: the script builds the scene; nothing of the other size is asked for.
+    asked = [];
+    await start(page).click();
+    await page.getByRole('heading', {name:'你要設計哪裡？'}).waitFor();
+    await page.goBack();
+    await scripted(page);
+    await layersIn(page);
+    await page.waitForTimeout(800);
+    assert.ok(asked.every(name => name.endsWith(file)) && asked.length <= 5, size.width + ' 回首頁不抓別的尺寸：' + asked.join(','));
     await context.close();
   }
   console.log('PASS', name, '首頁：版位對畫板、14 秒五層與標籤同步、JS 前後不位移、減少動態、隱藏暫停、慢圖與擋圖、深連結');

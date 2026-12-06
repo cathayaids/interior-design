@@ -5409,6 +5409,13 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen :is(.where-rooms,.where-mine) .where-card>svg{width:26px;height:26px}
   #screen .where-upload{min-height:194px;gap:8px;background:var(--card)}
   #screen .where-mine{row-gap:14px}
+  /* NMS1_Mine: a 52 px round icon (clip-path keeps the radius on spec), then the name and the hint 8 px apart. */
+  #screen .where-upload-icon{width:52px;height:52px;clip-path:circle(50%)}
+  #screen .where-upload-icon svg{width:26px;height:26px}
+  #screen .where-upload-text{gap:8px}
+  #screen .where-upload-text :is(b,small){line-height:1.6}
+  /* NM01_Entry／NMS1_Local: the phone's 下一步 has no arrow (the desktop board keeps it). */
+  #screen .where-next svg{display:none}
 }
 @media (max-width:360px){
   #screen .where-tabs button{gap:4px;font-size:13px;padding:0 6px}

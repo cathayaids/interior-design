@@ -5554,9 +5554,15 @@ const HOME_LAYERS = [['slab', 'high'], ['walls', 'high'], ['oak', 'low'], ['nord
 const HOME_LOOKS = [['oak', '木質'], ['nord', '北歐'], ['wabi', '侘寂']];
 function entryHomeScene() {
   // The phone takes the 700 px pictures, wider screens the 1400 px ones. The floor and walls are asked for first.
-  const layer = ([name, priority]) => el('picture', {class:'home0-layer home0-' + name},
-    el('source', {media:'(max-width: 767px)', srcset:'./imagery/home-layers/' + name + '-700.webp'}),
-    el('img', {src:'./imagery/home-layers/' + name + '-1400.webp', alt:'', width:1400, height:1050, decoding:'async', fetchpriority:priority}));
+  // src is set only once the <img> sits in its <picture> after the <source>: WebKit starts loading a detached <img> as
+  // soon as it has a src, so setting it earlier fetched the 1400 px file on phones too.
+  const layer = ([name, priority]) => {
+    const img = el('img', {alt:'', width:1400, height:1050, decoding:'async', fetchpriority:priority});
+    const picture = el('picture', {class:'home0-layer home0-' + name},
+      el('source', {media:'(max-width: 767px)', srcset:'./imagery/home-layers/' + name + '-700.webp'}), img);
+    img.setAttribute('src', './imagery/home-layers/' + name + '-1400.webp');
+    return picture;
+  };
   return el('div', {class:'home0-scene', role:'img', 'aria-label':'同一間客餐廳，從地板、白牆蓋起，再換成木質、北歐、侘寂風格', 'data-keep-node':'home-scene'},
     el('div', {class:'home0-house'}, el('span', {class:'home0-shadow'}), HOME_LAYERS.map(layer)),
     el('span', {class:'home0-cap'}, '照你的格局，一間一間蓋起來'),
