@@ -5668,9 +5668,9 @@ function entryHomePage() {
     'data-keep-node':'home-start'}, '開始設計', IC.arrow()), el('small', {}, '免費・不用登入'));
   return el('section', {class:'home0', 'aria-labelledby':'entry-title'},
     el('header', {class:'home0-header'},
-      el('a', {href:'#entry', 'aria-label':'首頁', 'data-focus-key':'home-entry'}, brandMark(30)),
+      el('a', {href:'#entry', 'aria-label':'首頁', 'data-focus-key':'home-entry', 'data-keep-node':'home-entry'}, brandMark(30)),
       el('nav', {'aria-label':'首頁導覽'}, !phone && howToggle, !phone && el('a', {href:'#pricing', class:'home0-nav-link'}, '方案'),
-        el('a', {href:'#homes', class:'home0-homes', 'data-focus-key':'home-homes'}, '我的家'))),
+        el('a', {href:'#homes', class:'home0-homes', 'data-focus-key':'home-homes', 'data-keep-node':'home-homes'}, '我的家'))),
     how,
     el('div', {class:'home0-copy'},
       el('h1', {id:'entry-title'}, '一分鐘，', el('br'), '看見你家', el('br'), '裝好的樣子。'),

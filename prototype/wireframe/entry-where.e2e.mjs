@@ -220,6 +220,31 @@ async function run(mode) {
       await page.setViewportSize(viewport);
     });
 
+    await step('另一個分頁改變風格順序時仍能取消按住的風格', async () => {
+      await page.goto(at('?flow=quick', '#where'));
+      await next().click();
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      const current = main.getByRole('button', {name:'北歐', exact:true});
+      await main.getByRole('button', {name:'侘寂', exact:true}).click();
+      await current.click();
+      await page.evaluate(() => window.draftStore.idle());
+      const other = await context.newPage();
+      try {
+        await other.goto(page.url());
+        await other.locator('#category-style-status').filter({hasText:/^已選 2$/}).waitFor();
+        await current.scrollIntoViewIfNeeded();
+        const imageBox = await current.locator('img').boundingBox();
+        await page.mouse.move(imageBox.x + imageBox.width / 2, imageBox.y + imageBox.height / 2);
+        await page.mouse.down();
+        await other.getByRole('button', {name:'侘寂', exact:true}).click();
+        await current.locator('.quick-look-rank').filter({hasText:/^1$/}).waitFor();
+        await page.mouse.up();
+        assert.equal(await pressed(current), false);
+      } finally {
+        await other.close();
+      }
+    });
+
     await step('B1′ 只做一間：選空間與多大，下一步到挑風格', async () => {
       await page.goto(at('?flow=quick', '#where'));
       if (phone) await tab('一間').click();

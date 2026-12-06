@@ -4649,6 +4649,7 @@ dialog.photo-render .button {width:100%}
 }
 .category-look strong {font-size:14px;font-weight:600}
 .category-look-visual {display:block;position:relative;min-width:0}
+.category-look > :is(.category-look-visual, strong) {pointer-events:none}
 .category-look img {display:block;width:100%;aspect-ratio:4 / 3;object-fit:cover;border-radius:var(--radius-sm)}
 .category-look .quick-look-rank {top:6px;right:6px}
 .category-styles-more summary {padding-block:6px;cursor:pointer}
@@ -5194,6 +5195,7 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 }
 #screen .home0-header{grid-column:1/-1;position:relative;z-index:3;display:flex;align-items:center;justify-content:space-between}
 #screen .home0-header>a{display:grid;min-width:44px;min-height:44px;place-items:center;justify-items:start}
+#screen .home0-header>a svg{pointer-events:none}
 #screen .home0-header nav{display:flex;align-items:center;gap:28px}
 #screen .home0-nav-link{display:inline-flex;align-items:center;min-height:44px;padding:0;background:none;font-size:14px;font-weight:400;color:var(--muted);text-decoration:none}
 #screen .home0-nav-link:hover{color:var(--ink)}
@@ -5215,7 +5217,7 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 #screen .home0-start{display:inline-flex;align-items:center;gap:12px;min-height:64px;padding:0 34px;border-radius:24px;
   background:var(--ink);color:#FFFFFF;font-size:18px;font-weight:600;text-decoration:none;box-shadow:0 12px 30px rgba(31,29,26,.25)}
 #screen .home0-start:hover{background:rgba(31,29,26,.86);color:#FFFFFF}
-#screen .home0-start svg{width:20px;height:20px}
+#screen .home0-start svg{width:20px;height:20px;pointer-events:none}
 #screen .home0-steps{display:flex;flex-wrap:wrap;gap:22px;margin:8px 0 0;padding:0;list-style:none;font-size:13px;color:var(--muted)}
 #screen .home0-steps li{display:flex;align-items:center;gap:8px}
 #screen .home0-steps span{display:grid;place-items:center;width:24px;height:24px;border-radius:12px;background:var(--card);

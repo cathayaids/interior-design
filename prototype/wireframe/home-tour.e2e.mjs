@@ -37,7 +37,7 @@ async function delayedScript(browser, action, size = viewport) {
 }
 
 async function run(browser) {
-  for (const size of [viewport, {width:1440, height:900}, {width:1920, height:1080}]) {
+  for (const size of [viewport, {width:1280, height:720}, {width:1440, height:768}, {width:1440, height:900}, {width:1920, height:1080}]) {
     await delayedScript(browser, async (page, release) => {
       await start(page).focus();
       const initial = await start(page).boundingBox();
@@ -58,15 +58,17 @@ async function run(browser) {
     await page.getByRole('heading', {name:'你要設計哪裡？'}).waitFor();
     assert.equal(await page.locator('main').evaluate(main => document.activeElement === main), true);
   });
-  await delayedScript(browser, async (page, release) => {
-    const box = await start(page).boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    release();
-    await page.getByRole('list', {name:'風格'}).waitFor();
-    await page.mouse.up();
-    await page.getByRole('heading', {name:'你要設計哪裡？'}).waitFor();
-  });
+  for (const [label, destination] of [['開始設計', '你要設計哪裡？'], ['我的家', '我的家']]) {
+    await delayedScript(browser, async (page, release) => {
+      const box = await page.getByRole('link', {name:label, exact:true}).boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      release();
+      await page.getByRole('list', {name:'風格'}).waitFor();
+      await page.mouse.up();
+      await page.getByRole('heading', {name:destination, level:1, exact:true}).waitFor();
+    });
+  }
 
   const interactive = await browser.newContext({viewport});
   try {
