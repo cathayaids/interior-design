@@ -5,9 +5,9 @@
 //   weights   600 for emphasis and headings, 400 for body text
 // The rewrite is mechanical and idempotent, so a branch that was cut before the spec landed can run it on its own
 // copy of the files and then merge without hand-resolving every colour.
-//   node scripts/apply-visual-spec.mjs            rewrite prototype/wireframe/oak.css and the inline styles in oak.js
+//   node scripts/apply-visual-spec.mjs            rewrite prototype/wireframe/oak.css and the inline styles in oak.js and its modules
 //   node scripts/apply-visual-spec.mjs --check    exit 1 and list what is off-spec, change nothing
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const PALETTE = {ink:'#1F1D1A', oak:'#C9A77C', brick:'#A8482F', moss:'#6F7F68', linen:'#EEEAE3', paper:'#F6F4EF', card:'#FFFFFF'};
@@ -258,17 +258,29 @@ export const applySpecToScript = text => text.replace(STYLE_STRING, (match, head
 export const offSpecInScript = (text, name) => [...text.matchAll(STYLE_STRING)].flatMap(match =>
   offSpecDeclarations(match[3], name + ':' + text.slice(0, match.index).split('\n').length));
 
+/**
+ * The wireframe page's own scripts, as paths relative to prototype/wireframe/: oak.js and the modules split out of it
+ * (AD-113: ui/, app/). The e2e files and the room capture tool are not part of the page.
+ */
+export function wireframeScripts(root = new URL('../prototype/wireframe/', import.meta.url)) {
+  const modules = ['ui', 'app'].flatMap(dir => {
+    try { return readdirSync(new URL(dir + '/', root), {recursive:true}).filter(name => name.endsWith('.js')).map(name => dir + '/' + name); }
+    catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  });
+  return ['oak.js', ...modules.sort()];
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = new URL('../prototype/wireframe/', import.meta.url);
-  const css = new URL('oak.css', root), script = new URL('oak.js', root);
+  const css = new URL('oak.css', root), scripts = wireframeScripts(root);
   if (process.argv.includes('--check')) {
-    const found = [...offSpec(readFileSync(css, 'utf8'), 'oak.css'), ...offSpecInScript(readFileSync(script, 'utf8'), 'oak.js')];
+    const found = [...offSpec(readFileSync(css, 'utf8'), 'oak.css'), ...scripts.flatMap(name => offSpecInScript(readFileSync(new URL(name, root), 'utf8'), name))];
     console.log(found.length ? found.join('\n') + `\n${found.length} off-spec values` : 'on spec');
     process.exit(found.length ? 1 : 0);
   }
-  for (const [file, apply] of [[css, applySpec], [script, applySpecToScript]]) {
+  for (const [file, apply] of [[css, applySpec], ...scripts.map(name => [new URL(name, root), applySpecToScript])]) {
     const before = readFileSync(file, 'utf8'), after = apply(before);
     if (after !== before) writeFileSync(file, after);
-    console.log(file.pathname.split('/').pop(), after === before ? 'unchanged' : 'rewritten');
+    console.log(file.pathname.split('/wireframe/').pop(), after === before ? 'unchanged' : 'rewritten');
   }
 }
