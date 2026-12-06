@@ -5514,7 +5514,9 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
   }
 }
 @media (max-width:360px) {
-  #screen .focused-result[data-quick-result][data-home] .quick-result-title>a.return-home span {display:none}
-  #screen .focused-result[data-quick-result][data-home] .quick-result-title>a.return-home {padding:0;min-width:44px;justify-content:center}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-title>a.return-home svg {display:none}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-title>a.return-home {
+    padding:0 8px;min-width:44px;justify-content:center;font-size:12px;white-space:nowrap;
+  }
   #screen .focused-result[data-quick-result][data-home] .quick-tune-go {display:none}
 }

@@ -104,7 +104,7 @@ async function run([width, height]) {
       await assertFramed('first view', {1440:.6, 1920:.6, 1280:.5, 768:.45, 390:.8, 320:.6}[width]);
     });
 
-    await step('控制項照原稿：首屏三項檢查、報價、想更像你、高清截圖、回首頁、存下來、解鎖', async () => {
+    await step('控制項照原稿：首屏三項檢查、報價、想更像你、高清照片、回首頁、存下來、解鎖', async () => {
       const box = async locator => locator.boundingBox();
       const checks = page.getByRole('region', {name:'設計檢查'});
       assert.equal(await checks.locator('li strong').count(), 3);
@@ -115,7 +115,8 @@ async function run([width, height]) {
       const tune = page.getByRole('button', {name:'想更像你？', exact:true});
       assert.match(await tune.innerText(), /個問題・可以不答/);
       const tuneBox = await box(tune);
-      for (const name of ['回首頁', '存下來', '高清 3D 截圖（解鎖）', '解鎖完整設計']) {
+      assert.ok(await page.getByRole('link', {name:'回首頁', exact:true}).getByText('回首頁', {exact:true}).isVisible());
+      for (const name of ['回首頁', '存下來', '高清照片', '解鎖完整設計']) {
         const control = page.getByRole(name === '存下來' ? 'button' : 'link', {name, exact:true});
         assert.equal(await control.count(), 1, name);
         assert.ok(await control.isVisible(), name + ' visible');
@@ -139,7 +140,7 @@ async function run([width, height]) {
         assert.ok(unlock.width > width - 40 && unlock.y > tuneBox.y, '解鎖完整設計 full width under them');
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, 'no horizontal overflow');
-      assert.match(await page.getByRole('link', {name:'高清 3D 截圖（解鎖）', exact:true}).getAttribute('href'), /feature=photos$/);
+      assert.match(await page.getByRole('link', {name:'高清照片', exact:true}).getAttribute('href'), /feature=photos$/);
     });
 
     await step('想更像你：打開與關閉不換頁', async () => {
