@@ -8225,7 +8225,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.evaluate(() => localStorage.removeItem('interior-design.roomstate-v2.convert-on-open'));
     await page.goto(base + '#homes');
     await page.reload();
-    await title('我的空間');
+    await title('我的家');
     for (const [index, floor] of [[0, false], [1, true]]) {
       await legacyRoom(index);
       assert.equal(await chairChanged(), 0, '舊案第 ' + (index + 1) + ' 間：轉換後「你改過的」從轉換後算起');

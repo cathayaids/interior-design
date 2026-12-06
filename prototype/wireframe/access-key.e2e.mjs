@@ -135,7 +135,9 @@ try {
     assert.equal(await tab.panel.count(), 0);
     assert.equal(tab.server.seen.at(-1).key, SECOND);
 
-    // 4. Cleared from the account menu: asked again, without an error.
+    // 4. Cleared from the account menu: asked again, without an error. Since main #120 the 「我的家」 page has a side
+    //    navigation instead of the account menu, so the menu is opened from the home page.
+    await tab.page.goto(new URL('#entry', base).href);
     await tab.page.locator('.account-menu-btn:visible').first().click();
     await Promise.all([tab.page.waitForEvent('load'), tab.page.getByRole('menuitem', {name:'清除存取金鑰', exact:true}).click()]);
     await tab.panel.getByRole('heading', {name:'輸入存取金鑰', exact:true}).waitFor();

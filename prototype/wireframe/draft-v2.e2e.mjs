@@ -6,7 +6,7 @@
 //   3. A draft file whose v2 room is not valid is refused.
 //   4. AD-091: one v2 room open in two tabs of one browser, both edited and saved. The tab that saves second (it read the
 //      same version and heard nothing of the first) does not overwrite: its design becomes a copy, it says so, and both
-//      designs open whole from 「我的空間」.
+//      designs open whole from 「我的家」.
 // Usage: node prototype/wireframe/draft-v2.e2e.mjs <preview URL> [screenshot dir]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -214,7 +214,7 @@ try {
     await tabB.page.waitForFunction(() => !location.hash.endsWith('project=demo-96'));
     const copyId = new URLSearchParams(new URL(tabB.page.url()).hash.split('?')[1]).get('project');
     const note = tabB.page.locator('.split-note');
-    await note.getByText('另一個分頁先存了不同的修改。這一頁的版本已另存成「兩個分頁的客廳（另一個分頁的版本）」，兩份都在「我的空間」。', {exact:true}).waitFor();
+    await note.getByText('另一個分頁先存了不同的修改。這一頁的版本已另存成「兩個分頁的客廳（另一個分頁的版本）」，兩份都在「我的家」。', {exact:true}).waitFor();
     if (shots) await tabB.page.screenshot({path:`${shots}/${width}-after-two-tabs-conflict.png`});
     await tabB.page.evaluate(() => window.draftStore.idle());
     // Neither design is lost: A's is the project, B's is the copy, each whole and still v2.
@@ -227,7 +227,7 @@ try {
     assert.ok(copy.draft.edits.removedDefaults.some(row => row.instanceId === chairId), "tab B's design has its change");
     assert.deepEqual(at(copy.draft.edits, 'table').position, tableAt, "tab A's move is not in tab B's design");
     assert.deepEqual([copy.name, copy.origin], ['兩個分頁的客廳（另一個分頁的版本）', {kind:'conflict', of:'demo-96'}]);
-    // Both open from 「我的空間」 as they were saved.
+    // Both open from 「我的家」 as they were saved.
     const homes = await tabs.newPage();
     homes.on('pageerror', error => tabErrors.push(error.message));
     await homes.goto(new URL('#homes', base).href);
