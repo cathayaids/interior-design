@@ -4,10 +4,11 @@
 //   node prototype/wireframe/entry-where.e2e.mjs http://127.0.0.1:5173/ [desktop|phone|both]
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
+import { generativeInput } from '../fast-route/lib/generative-design.js';
 import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
 import { SAMPLE_PLAN_ANALYSIS } from '../fast-route/lib/quick-plan.js';
-import { fakeUnderstand } from './fixtures/generate-fixture.mjs';
+import { fakeGenerate, fakeUnderstand } from './fixtures/generate-fixture.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
 const which = process.argv[3] ?? 'both';
@@ -18,18 +19,25 @@ const picture = readFileSync(new URL('./imagery/hq-study.jpg', import.meta.url))
 
 async function run(mode) {
   const phone = mode === 'phone';
-  const browser = await chromium.launch();
+  const browser = await (phone ? webkit : chromium).launch();
   const context = await browser.newContext({viewport:phone ? {width:390, height:844} : {width:1440, height:900}, hasTouch:phone, reducedMotion:'reduce'});
   const reads = [];
+  const drawings = [];
   await context.route('**/api/read-plan', route => { reads.push(1); return route.fulfill({json:planResponseFromAnalysis(SAMPLE_PLAN_ANALYSIS)}); });
   await context.route('**/api/generate-space', route => {
     const body = route.request().postDataJSON();
-    return body.step === 'understand' ? route.fulfill({json:fakeUnderstand(body.idea)}) : route.fulfill({status:503, json:{error:'unavailable'}});
+    if (body.step === 'understand') return route.fulfill({json:fakeUnderstand(body.idea)});
+    drawings.push(body);
+    if (!generativeInput(body)) return route.fulfill({status:400, json:{error:'input'}});
+    const result = fakeGenerate(body);
+    return route.fulfill({json:{...result, homeModel:body.conditions.homeModel ?? result.homeModel}});
   });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error' && !/503/.test(message.text())) errors.push('console: ' + message.text()); });
+  page.on('console', message => {
+    if (message.type() === 'error' && !/503/.test(message.text())) errors.push('console: ' + message.text() + ' ' + message.location().url);
+  });
   const main = page.locator('main');
   const pressed = async locator => (await locator.getAttribute('aria-pressed')) === 'true';
   const layoutCard = name => main.getByRole('group', {name:'整層格局'}).getByRole('button', {name, exact:true});
@@ -39,6 +47,7 @@ async function run(mode) {
   const tab = name => main.locator('.where-tabs').getByRole('button', {name, exact:true});
   const next = () => main.getByRole('button', {name:'下一步：挑風格'});
   const facts = () => main.locator('.quick-read-facts').innerText();
+  const styleRooms = () => main.locator('.category-styles-layout li').allTextContents();
   const step = async (name, body) => {
     try { await body(); console.log('PASS', mode, name); }
     catch (error) { console.log('FAIL', mode, name); throw error; }
@@ -62,8 +71,8 @@ async function run(mode) {
         assert.equal(await how.evaluate(node => document.activeElement === node), true, 'focus goes back to 怎麼運作');
       }
       const tiles = main.getByRole('list', {name:'風格'}).getByRole('listitem');
-      assert.equal(await tiles.count(), 12, 'the looks the style page offers');
-      assert.match(await main.locator('.home0-styles > p').innerText(), /^12 種風格/);
+      assert.equal(await tiles.count(), 21, 'the looks the style page offers');
+      assert.match(await main.locator('.home0-styles > p').innerText(), /^21 種風格/);
       assert.ok(await main.locator('.home0-tile img').first().evaluate(img => img.decode().then(() => img.naturalWidth > 0)), 'the pictures load');
       assert.equal(await main.locator('.home0-model svg').count(), 2, 'the white model and its painted copy');
       await start.click();
@@ -74,7 +83,8 @@ async function run(mode) {
     await step('B1 整層：六種格局、大約幾坪、屋況；下一步到挑風格，格局與坪數接進同一案', async () => {
       await main.getByRole('heading', {level:1, name:'你要設計哪裡？'}).waitFor();
       if (phone) assert.equal(await pressed(tab('整層')), true);
-      assert.deepEqual(await main.getByRole('group', {name:'整層格局'}).getByRole('button').allInnerTexts(), ['套房', '1房1廳', '2房1廳', '2房2廳', '3房2廳', '4房以上']);
+      assert.deepEqual((await main.getByRole('group', {name:'整層格局'}).getByRole('button').allInnerTexts()).map(text => text.trim()),
+        ['套房', '1房1廳', '2房1廳', '2房2廳', '3房2廳', '4房以上']);
       assert.equal(await pressed(layoutCard('2房1廳')), true, 'the board\'s first pick');
       assert.equal(await pressed(chip('25 坪')), true);
       assert.equal(await pressed(age('中古屋')), true);
@@ -86,20 +96,20 @@ async function run(mode) {
       await age('新成屋').click();
       assert.equal(await pressed(age('新成屋')), true);
       await next().click();
-      await page.waitForFunction(() => location.hash.startsWith('#pick?'));
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
       floorHome = projectOf(page);
-      assert.match(await facts(), /選了：3 房 2 廳・約 40 坪/);
-      assert.deepEqual(await main.locator('.quick-room span').allTextContents(), ['主臥', '次臥', '小臥室', '客廳', '餐廳', '廚房', '衛浴']);
-      assert.equal(await main.getByRole('button', {name:'變成 3D'}).getAttribute('aria-disabled'), null, 'ready for the style step');
+      await main.locator('.category-styles-header').getByText(/3房2廳・約 40 坪/).waitFor();
+      assert.deepEqual(await styleRooms(), ['主臥', '次臥', '小臥室', '客廳', '餐廳', '廚房', '衛浴']);
+      assert.ok(await main.getByRole('button', {name:'變成 3D'}).isDisabled(), 'first pick at least one style');
       const record = await stored(page, floorHome);
-      assert.deepEqual(record.draft.entry, {path:'preset', layout:'3r2l', ping:40});
+      assert.deepEqual(record.draft.entry, {path:'preset', layout:'3r2l', ping:40, label:'3房2廳・約 40 坪'});
       assert.equal(record.draft.houseAge, '新成屋');
       assert.equal(record.draft.quickDesign, true);
-      assert.equal(record.draft.homeModel?.source?.kind, 'plan', 'the layout is a measured plan');
+      assert.equal(record.draft.homeModel?.source?.kind, 'preset', 'the layout is an estimate');
     });
 
     await step('返回 B1 改選：原選擇保留，改坪數仍是同一案', async () => {
-      await main.getByRole('link', {name:'改選格局'}).click();
+      await main.getByRole('link', {name:/改格局/}).click();
       await page.waitForFunction(id => location.hash === '#where?project=' + id, floorHome);
       assert.equal(await pressed(layoutCard('3房2廳')), true);
       assert.equal(await pressed(chip('40 坪')), true);
@@ -109,15 +119,15 @@ async function run(mode) {
       assert.equal(await pressed(chip('45+')), true);
       assert.equal(await chip('45+').evaluate(node => document.activeElement === node), true, 'the keyboard stays on the chip pressed');
       await next().click();
-      await page.waitForFunction(() => location.hash.startsWith('#pick?'));
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
       assert.equal(projectOf(page), floorHome, 'the same home');
-      assert.match(await facts(), /約 45 坪/);
-      assert.deepEqual((await stored(page, floorHome)).draft.entry, {path:'preset', layout:'3r2l', ping:45});
+      await main.locator('.category-styles-header').getByText(/約 45 坪以上/).waitFor();
+      assert.equal((await stored(page, floorHome)).draft.entry.ping, 45);
       // The browser's back button comes to this home's B1, so 下一步 again does not start a second home.
       await page.goBack();
       await page.waitForFunction(id => location.hash === '#where?project=' + id, floorHome);
       await next().click();
-      await page.waitForFunction(() => location.hash.startsWith('#pick?'));
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
       assert.equal(projectOf(page), floorHome);
       await page.evaluate(() => window.draftStore.idle());
       const presets = await page.evaluate(() => new Promise((done, fail) => {
@@ -131,6 +141,19 @@ async function run(mode) {
       assert.equal(presets, 1, 'one home from B1');
     });
 
+    await step('B3/B4：套用原創圖對應風格，同案保留七房格局', async () => {
+      const before = await stored(page, floorHome);
+      await main.getByRole('button', {name:'侘寂', exact:true}).click();
+      await main.getByRole('button', {name:'北歐', exact:true}).click();
+      await main.getByRole('button', {name:'變成 3D'}).click();
+      await page.waitForFunction(() => location.hash.startsWith('#result?'));
+      assert.equal(projectOf(page), floorHome);
+      assert.equal(drawings.length, 1);
+      assert.deepEqual(drawings[0].styles.map(style => style.index), [12,13]);
+      assert.deepEqual(drawings[0].conditions.homeModel, before.draft.homeModel);
+      assert.deepEqual((await stored(page, floorHome)).draft.homeModel, before.draft.homeModel);
+    });
+
     await step('B1′ 只做一間：選空間與多大，下一步到挑風格', async () => {
       await page.goto(at('?flow=quick', '#where'));
       if (phone) await tab('一間').click();
@@ -141,21 +164,28 @@ async function run(mode) {
       if (!phone) await main.locator('.where-panel').getByText('只做這一間').waitFor();
       assert.equal(await pressed(age('新成屋')), true, 'the house condition picked on this visit stays');
       await age('中古屋').click();
-      await chip('3+').click();
+      await chip('1.5 坪').click();
       await next().click();
-      await page.waitForFunction(() => location.hash.startsWith('#pick?'));
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
       const id = projectOf(page);
       assert.notEqual(id, floorHome, 'a new home');
-      assert.deepEqual(await main.locator('.quick-room span').allTextContents(), ['衛浴']);
-      assert.match(await main.locator('.quick-room small').innerText(), /約 3(\.\d)? 坪/);
-      await main.getByText('依你選的大小排這一間。').waitFor();
+      assert.deepEqual(await styleRooms(), ['衛浴']);
+      if (!phone) await main.getByText('依選定坪數暫估').waitFor();
       const record = await stored(page, id);
-      assert.deepEqual(record.draft.entry, {path:'room', room:'衛浴', ping:3});
+      assert.deepEqual(record.draft.entry, {path:'room', room:'衛浴', ping:1.5, label:'衛浴・約 1.5 坪'});
       assert.equal(record.draft.houseAge, '中古屋');
+      const size = record.draft.spaces[0];
+      assert.equal(Math.round(Number(size.w) * Number(size.d) / 3.305785 * 10) / 10, 1.5);
       // The owner's own plan replaces the room picked: it is no longer a B1 pick, so 改選格局 cannot overwrite it.
-      await main.getByLabel('換成我家的平面圖').setInputFiles({name:'my-plan.jpg', mimeType:'image/jpeg', buffer:picture});
+      if (!phone) await main.getByLabel('換成我家的平面圖').setInputFiles({name:'my-plan.jpg', mimeType:'image/jpeg', buffer:picture});
+      else {
+        await main.getByRole('link', {name:/改格局/}).click();
+        await tab('我有圖').click();
+        await main.getByLabel('上傳平面圖').setInputFiles({name:'my-plan.jpg', mimeType:'image/jpeg', buffer:picture});
+      }
       await page.waitForFunction(() => /讀到：/.test(document.querySelector('.quick-read-facts')?.textContent ?? ''));
       assert.equal(await main.getByRole('link', {name:'改選格局'}).count(), 0);
+      assert.equal(projectOf(page), id);
       await page.waitForFunction(async id => (await window.draftStore.read(id))?.draft.entry?.path === 'plan', id);
       reads.length = 0;
     });
@@ -180,11 +210,37 @@ async function run(mode) {
       const field = main.getByRole('textbox', {name:'想設計什麼空間？', exact:true});
       await field.fill('我想設計兩房一廳的房子');
       await field.press('Enter');
-      await page.waitForFunction(() => location.hash.startsWith('#heard?'));
-      await main.locator('.quick-text-said').getByText('要設計：主臥、次臥、客廳、廚房、衛浴。').waitFor();
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      assert.deepEqual(await styleRooms(), ['主臥','次臥','客廳','廚房','衛浴']);
       const record = await stored(page, projectOf(page));
       assert.equal(record.draft.quickDesign, true);
       assert.deepEqual(record.draft.entry, {path:'say'});
+    });
+
+    await step('C2：同機巡拍保存後才用量好的尺寸，桌機顯示交接狀態', async () => {
+      await page.goto(at('?flow=quick', '#where'));
+      if (!phone) {
+        await main.getByRole('button', {name:'拍一圈', exact:true}).click();
+        await main.getByRole('heading', {name:'用手機拍一圈'}).waitFor();
+        await main.getByText(/這裡還沒有這份巡拍/).waitFor();
+        assert.equal(await main.getByRole('link', {name:'手機拍好了，挑風格'}).count(), 0);
+        return;
+      }
+      await tab('我有圖').click();
+      await main.getByRole('button', {name:'人在現場：拍一圈'}).click();
+      await page.waitForURL('**/capture/?*');
+      const id = new URL(page.url()).searchParams.get('project');
+      await main.getByLabel('選擇空間照片').setInputFiles([1,2,3].map(view => ({
+        name:'view-' + view + '.jpg', mimeType:'image/jpeg',
+        buffer:readFileSync(new URL('./imagery/hq-living-' + view + '.jpg', import.meta.url)),
+      })));
+      await main.getByRole('button', {name:'拍好了'}).click();
+      await main.getByRole('heading', {name:'確認一個尺寸'}).waitFor();
+      await main.getByRole('spinbutton', {name:'房間長度（公尺）'}).fill('4.05');
+      await main.getByRole('button', {name:'確認長度，挑風格'}).click();
+      await main.getByText('客廳巡拍完成').waitFor();
+      assert.equal(projectOf(page), id);
+      assert.equal((await stored(page, id)).draft.spaces[0].w, '4.05');
     });
 
     await step('舊路徑入口：範例平面圖、逛風格範例、?flow=generative 的舊首頁', async () => {

@@ -5441,7 +5441,9 @@ function preloadLooks() {
 const planMedia = file => MEDIA.includes(file.type) || (!file.type && /\.pdf$/i.test(file.name));
 const wrongPlanMedia = '請選擇 JPG、PNG、WebP、GIF 或 PDF。';
 function beginQuickPlan(file, extra = {}) {
-  const id = newQuickHome(extra);
+  openQuickPlan(newQuickHome(extra), file);
+}
+function openQuickPlan(id, file) {
   // Read on B2 (pickPage starts it), so the answer lands on the page that shows it.
   quickReads.set(id, {status:'waiting', file});
   go('pick', id);
@@ -5470,7 +5472,7 @@ function captureStartPage() {
   if (handheld) {
     const start = button('在這支手機開始巡拍', async () => {
       start.disabled = true;
-      await beginQuickCapture(status);
+      await beginQuickCapture(status, entryExtra('scan'));
       if (start.isConnected) start.disabled = false;
     }, null, 'button primary');
     options = [el('p', {}, '跟著畫面指引拍房間。照片會存在這支手機。'), start, status];
@@ -5671,7 +5673,9 @@ function wherePage() {
   const take = file => {
     if (!file) return;
     if (!planMedia(file)) { note.textContent = wrongPlanMedia; return; }
-    beginQuickPlan(file, entryExtra('plan'));
+    const reuse = whereHome();
+    if (reuse) openQuickPlan(reuse.id, file);
+    else beginQuickPlan(file, entryExtra('plan'));
   };
   const layout = layoutById(choice.layout), room = singleRoom(choice.room);
   const card = (key, pressed, onclick, ...content) => el('button', {type:'button', class:'where-card', 'aria-pressed':String(pressed), 'data-focus-key':key, onclick}, ...content);
@@ -7509,7 +7513,7 @@ function categoryStylePage(state) {
   const ready = picked.length > 0 && rooms.length > 0;
   return el('section', {class:'category-styles focus-flow'},
     el('header', {class:'category-styles-header'},
-      link('‹ 改格局', fromLayout ? 'where' : 'entry', 'text-link'),
+      (!state.generated && !state.seen3D) && link('‹ 改格局', fromLayout ? 'where' : 'entry', 'text-link'),
       el('span', {}, title, state.entry?.ping && !state.entry.label ? '・約 ' + state.entry.ping + ' 坪' : '',
         state.houseAge ? '・' + state.houseAge : ''), backToHome()),
     el('aside', {class:'category-styles-summary'},
@@ -7518,7 +7522,10 @@ function categoryStylePage(state) {
           names:new Map(rooms.map(space => [space.id, space.name])), floor:swatches[0]?.color, wall:swatches[1]?.color,
           selected:active?.id, label:'目前格局'})),
         el('ul', {'aria-label':'這次要設計的空間'}, rooms.map(space => el('li', {}, space.name))),
-        ['preset', 'room'].includes(state.entry?.path) && el('small', {}, '依選定坪數暫估')),
+        ['preset', 'room'].includes(state.entry?.path) && [
+          el('small', {}, '依選定坪數暫估'),
+          !state.generated && !state.seen3D && quickPlanInput(id, '換成我家的平面圖', 'text-link quick-reupload'),
+        ]),
       el('div', {class:'category-styles-selection'},
         el('h2', {}, '你選的'),
         selected.length ? el('ul', {}, selected.map(({name, picture, swatches}) => el('li', {},
@@ -7590,7 +7597,8 @@ function quickLookCards(state) {
 const quickRooms = state => (state.spaces ?? []).filter(space => space.name && !space.assumed);
 const measuredHome = state => state.homeModel?.source?.kind === 'plan' ? state.homeModel : null;
 const fixedPlanOf = state => fixedHomePlan(state.homeModel) ? state.homeModel : null;
-const quickInputPage = state => state.quickStylePicker ? 'styles' : quickRooms(state).some(hasPlanRoom) ? 'pick' : 'heard';
+const quickInputPage = state => state.quickStylePicker ? 'styles'
+  : state.entry?.path === 'scan' || quickRooms(state).some(hasPlanRoom) ? 'pick' : 'heard';
 function quickBasicReason(rooms) {
   if (rooms.length > MAX_BRIEF_ROOMS) return '這張圖超過 ' + MAX_BRIEF_ROOMS + ' 間，先看整戶基本配置';
   if (rooms.some(room => !GENERATION_ROOM_KINDS.includes(room.kind))) return '包含自訂房型，先看整戶基本配置';
@@ -7753,6 +7761,11 @@ function quickPlanInput(id, label, className) {
     const file = event.target.files[0];
     event.target.value = '';
     if (!file) return;
+    if (location.hash.startsWith('#styles')) {
+      if (planMedia(file)) openQuickPlan(id, file);
+      else { quickReads.set(id, {status:'failed', error:'media'}); go('pick', id); }
+      return;
+    }
     if (!planMedia(file)) { const run = quickReads.get(id); quickReads.set(id, {...run, status:'failed', error:'media'}); render(false); return; }
     startQuickRead(id, file);
     render(false);

@@ -5251,7 +5251,7 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 #screen .home0-track{display:flex;width:max-content;animation:h0Marquee 60s linear infinite}
 #screen .home0-set{display:flex;gap:12px;padding-right:12px}
 #screen .home0-tile{flex:none;width:128px;display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted);text-align:center}
-#screen .home0-tile img{display:block;width:128px;height:96px;object-fit:cover;object-position:40% 60%;border-radius:12px;box-shadow:0 6px 18px rgba(31,29,26,.08)}
+#screen .home0-tile :is(img,svg){display:block;width:100%;height:auto;aspect-ratio:4 / 3;object-fit:cover;object-position:40% 60%;border-radius:12px;box-shadow:0 6px 18px rgba(31,29,26,.08)}
 @media (prefers-reduced-motion:reduce){
   #screen .home0-model-colour{clip-path:none}
   #screen .home0-scan{display:none}
@@ -5279,7 +5279,6 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
   #screen .home0-styles{grid-row:4;margin:8px -16px 0}
   #screen .home0-styles>p{display:none}
   #screen .home0-tile{width:86px}
-  #screen .home0-tile img{width:86px;height:64px}
   #screen .home0-start{justify-content:center;width:100%;min-height:58px;font-size:17px}
   #screen .home0-go small{text-align:center;font-size:13px}
   #screen .home0-how{top:64px;right:16px}
