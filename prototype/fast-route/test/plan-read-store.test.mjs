@@ -53,6 +53,31 @@ const file = name => new File([new Uint8Array([1, 2, 3])], name, {type:'image/pn
 const applyRooms = (names, token) => project => ({draft:{...project.draft,
   spaces:names.map(name => ({id:'r-' + name, name, source:'plan'})), ...(names.length > 1 ? {wholePlan:{name:'plan', mediaId:token}} : {wholePlan:undefined})}});
 
+test('another tab reading a newer plan blocks the old confirmed request before claim and dispatch', async () => {
+  const {a, b, gen} = await home();
+  const request = {projectId:'p1', gen, stage:'confirmed', digest:'older-plan', owner:'a'};
+  const older = await a.claimJob(request);
+  assert.equal(older.status, 'own');
+  assert.equal(await b.beginPlanRead({projectId:'p1', gen, token:'tokenB', tab:'b', file:file('new.png')}), true);
+  assert.equal((await a.claimJob(request)).status, 'plan-reading');
+  assert.equal(await a.dispatchJob({key:older.key, attemptId:older.job.attemptId, owner:'a'}, 'p1'), 'plan-reading');
+  await b.commitPlanRead({projectId:'p1', gen, token:'tokenB'}, applyRooms(['書房','衛浴'], 'tokenB'));
+  const next = await a.claimJob({...request, digest:'newer-plan'});
+  assert.equal(next.status, 'own');
+  assert.equal(await a.dispatchJob({key:next.key, attemptId:next.job.attemptId, owner:'a'}, 'p1'), true);
+});
+
+test('a confirmed response waits while a new plan is being read in another tab', async () => {
+  const {a, b, gen} = await home();
+  const older = await a.claimJob({projectId:'p1', gen, stage:'confirmed', digest:'older-plan', owner:'a'});
+  assert.equal(await a.dispatchJob({key:older.key, attemptId:older.job.attemptId, owner:'a'}, 'p1'), true);
+  await b.beginPlanRead({projectId:'p1', gen, token:'tokenB', tab:'b', file:file('new.png')});
+  const out = await a.settleJob({key:older.key, attemptId:older.job.attemptId, outcome:{ok:true,result:{}},
+    merge:project => ({...project.draft, generated:'older-plan'})}, 'p1');
+  assert.equal(out.merged,false);
+  assert.equal((await b.read('p1')).draft.generated,undefined);
+});
+
 test('the answer of an earlier pick never replaces a later pick, even from another tab', async () => {
   const {backend, a, b, gen} = await home();
   assert.equal(await a.beginPlanRead({projectId:'p1', gen, token:'tokenA', tab:'a', file:file('A-slow.png')}), true);

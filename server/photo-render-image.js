@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import OpenAI, { APIError, toFile } from 'openai';
 import sharp from 'sharp';
-import { STYLE_CASES } from '../prototype/fast-route/lib/style-cases.js';
+import { STYLE_CATEGORIES, STYLE_CASES } from '../prototype/fast-route/lib/style-cases.js';
 
 export const PHOTO_RENDER_MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 export const PHOTO_RENDER_MAX_RESULT_BYTES = 2 * 1024 * 1024;
@@ -58,6 +58,9 @@ const STYLE_PROMPTS = new Map([
 ]);
 for (const [name, classic] of [['霧灰極簡','霧灰'], ['墨綠復古','墨綠'], ['日式無印','無印日式']]) {
   STYLE_PROMPTS.set(name, STYLE_PROMPTS.get(classic));
+}
+for (const {name, photoPrompt} of STYLE_CATEGORIES) {
+  if (!STYLE_PROMPTS.has(name)) STYLE_PROMPTS.set(name, photoPrompt);
 }
 
 export class PhotoRenderImageError extends Error {

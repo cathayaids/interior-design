@@ -93,10 +93,12 @@ async function liveProject(tx, projectId, gen, at) {
 }
 const senderAlive = (job, owner, alive, at) => job.owner === owner
   || (alive ? alive.includes(job.owner) : at - (job.dispatchedAt ?? job.at ?? 0) < LIVE_WITHOUT_LOCKS_MS);
+const planReading = async (tx, projectId, gen) => (await tx.get('meta', planReadKey(projectId)))?.gen === gen;
 /** Merge a finished job into the project when the project still points at it and `merge` returns the new draft. */
 async function mergeInto(tx, project, job, merge) {
   const pointer = await tx.get('meta', pointerKeyOf(job.projectId, job.gen, job.stage));
   if (pointer?.job !== job.key || typeof merge !== 'function') return {merged:false, rev:project.rev};
+  if (job.stage === 'confirmed' && await planReading(tx, job.projectId, job.gen)) return {merged:false, rev:project.rev};
   const draft = merge(project, job);
   if (!draft) return {merged:false, rev:project.rev};
   const rev = project.rev + 1;
@@ -110,12 +112,13 @@ async function mergeInto(tx, project, job, merge) {
  *   the press meets the same request already sent or finished but the home does not have its inputs yet), merge(project, job)
  *   → draft|null: reading a finished job back into the project, explicit: a press (moves the project's pointer),
  *   intent: the waiting press this claim consumes, retryOf: the attempt id the person chose to retry}
- * @returns {{status:'own'|'follow'|'done'|'failed'|'unknown'|'stale'|'gone'|'not-owner', key?, job?, rev?, merged?}}
+ * @returns {{status:'own'|'follow'|'done'|'failed'|'unknown'|'stale'|'gone'|'not-owner'|'plan-reading', key?, job?, rev?, merged?}}
  */
 export async function claimJob(tx, request, at, attemptId) {
   const {projectId, gen, stage, digest, owner, alive = null, rev = null, patch = null, carry = false, merge = null, explicit = true, intent = null, retryOf = null} = request;
   const project = await liveProject(tx, projectId, gen, at);
   if (!project) return {status:'gone'};
+  if (stage === 'confirmed' && await planReading(tx, projectId, gen)) return {status:'plan-reading'};
   const intentKey = intent ? intentKeyOf(projectId, gen, intent) : null;
   if (intentKey && (await tx.get('meta', intentKey))?.owner !== owner) return {status:'not-owner'};
   const key = jobKeyOf({projectId, gen, stage, digest});
@@ -157,6 +160,10 @@ export async function dispatchJob(tx, {key, attemptId, owner}, at) {
   const job = await tx.get('meta', key);
   if (!job || job.attemptId !== attemptId || job.owner !== owner || job.state !== 'reserved') return false;
   if (!await liveProject(tx, job.projectId, job.gen, at)) { await tx.delete('meta', key); return false; }
+  if (job.stage === 'confirmed' && await planReading(tx, job.projectId, job.gen)) {
+    await tx.delete('meta', key);
+    return 'plan-reading';
+  }
   await tx.put('meta', {...job, state:'dispatched', dispatchedAt:at});
   return true;
 }
