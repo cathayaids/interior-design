@@ -81,7 +81,7 @@ async function run(mode) {
       }
     });
 
-    await step('B0：一句話、一個開始設計、我的家；風格帶用原創風格圖', async () => {
+    await step('B0：一句話、一個開始設計、我的家；每款風格都有對應照片', async () => {
       await page.goto(at('?flow=quick', '#entry'));
       await main.getByRole('heading', {level:1, name:/^一分鐘，\s*看見你家\s*裝好的樣子。$/}).waitFor();
       const start = main.getByRole('link', {name:'開始設計'});
@@ -101,7 +101,13 @@ async function run(mode) {
       const tiles = main.getByRole('list', {name:'風格'}).getByRole('listitem');
       assert.equal(await tiles.count(), 21, 'the looks the style page offers');
       assert.match(await main.locator('.home0-styles > p').innerText(), /^21 種風格/);
-      assert.ok(await main.locator('.home0-tile img').first().evaluate(img => img.decode().then(() => img.naturalWidth > 0)), 'the pictures load');
+      const photos = tiles.locator('img');
+      const urls = await photos.evaluateAll(images => images.map(image => image.getAttribute('src')));
+      assert.deepEqual(urls, Array.from({length:21}, (_, i) => './imagery/home-styles/' + (12 + i) + '.webp'));
+      for (const img of [photos.first(), photos.last()]) {
+        await img.scrollIntoViewIfNeeded();
+        assert.ok(await img.evaluate(image => image.decode().then(() => image.naturalWidth > 0)), 'the pictures load');
+      }
       const poster = main.locator('.home0-visual img[srcset*="/home-build/final-"]');
       assert.equal(await poster.evaluate(async image => {
         await image.decode();

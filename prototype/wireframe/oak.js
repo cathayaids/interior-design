@@ -5531,7 +5531,6 @@ function toStylePage(id) {
   go('styles', id);
 }
 /** The look pictures shown on B0, from the looks the style page offers. */
-const entryStyleTiles = () => STYLE_CATEGORIES.map(style => ({...style, image:caseThumbnail(style)}));
 const HOUSE_AGES = [['新成屋', () => ic('<path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-6h6v6"/><path d="M16 3l1 1M19 5l1-1M18 2v1"/>', 18)],
   ['中古屋', () => ic('<path d="M3 21V10l6-5 6 5v11"/><path d="M15 21V13h6v8"/><path d="M7 21v-4h4v4"/><path d="M8 11h2"/>', 18)]];
 const ROOM_ICONS = {
@@ -5648,7 +5647,10 @@ function entryHomeBuild() {
     video.addEventListener('ended', () => {
       cancelAnimationFrame(frame);
       frame = 0;
-      if (node.dataset.build === 'playing') set('done');   // stays on its last frame: the finished home
+      if (node.dataset.build === 'playing') {
+        delete node.dataset.video;
+        set('done');
+      }
     });
     video.addEventListener('loadedmetadata', () => set(node.dataset.build));
     video.addEventListener('canplaythrough', () => {
@@ -5687,11 +5689,10 @@ function entryHomeBuild() {
 }
 function entryHomePage() {
   const phone = matchMedia('(max-width: 767px)').matches;
-  const tiles = entryStyleTiles();
-  const tile = ({name, image, index}) => el('span', {class:'home0-tile'}, image
-    ? el('img', {src:image, alt:'', loading:'lazy', decoding:'async'})
-    : svg(swatchSvg(styleSwatches(index), 18)),
-    el('span', {}, name));
+  const tiles = STYLE_CATEGORIES.map(({name, index}) => el('span', {class:'home0-tile', role:'listitem'},
+    el('img', {src:'./imagery/home-styles/' + index + '.webp', alt:'', width:384, height:288,
+      loading:'lazy', decoding:'async', fetchpriority:'low'}),
+    el('span', {}, name)));
   const how = el('div', {class:'home0-how', id:'home0-how', role:'dialog', 'aria-labelledby':'home0-how-title', hidden:''},
     el('h2', {id:'home0-how-title'}, '要生成 3D，只需要三件事'),
     el('ol', {}, el('li', {}, el('strong', {}, '格局'), '選常見格局、上傳平面圖，或用手機拍一圈'),
@@ -5722,7 +5723,7 @@ function entryHomePage() {
     el('div', {class:'home0-styles'},
       el('p', {}, tiles.length + ' 種風格，挑喜歡的就好'),
       el('div', {class:'home0-strip', role:'region', 'aria-label':'風格，可以左右滑動', tabindex:'0', 'data-focus-key':'home-styles'},
-        el('div', {class:'home0-set', role:'list', 'aria-label':'風格'}, tiles.map(item => Object.assign(tile(item), {role:'listitem'}))))));
+        el('div', {class:'home0-set', role:'list', 'aria-label':'風格'}, tiles))));
 }
 
 /** B1's choices on this visit. `mode`: floor (整層), room (一間) or mine (我有圖). The first pick is the board's. */
