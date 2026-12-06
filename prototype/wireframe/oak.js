@@ -5545,106 +5545,144 @@ const ROOM_ICONS = {
 const roomIcon = (name, size = 32) => ic(ROOM_ICONS[name] ?? ROOM_ICONS.客廳, size);
 const sayIcon = () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 32);
 
-/* The hero picture: one real living room, finished and empty, taken from the same spot. The finished room shows at
-   once; once the empty one is ready the demo plays once: finished → empty → the same view revealed finished, and it
-   stays there. One node per document, so a redraw or a return to B0 never plays it again (see homeTour).
-   data-tour: still (finished, not played) | playing | paused | done | single (no empty picture: no control). */
-const TOUR_MS = 6400;
-const TOUR_AUTOPLAY_WITHIN_MS = 5000;   // an empty room that arrives later (slow network) waits for 播放示範
-const TOUR_ICONS = {
+/* The hero picture: the same 2房1廳 as the B1 sample being built in 3D, as a short silent video rendered beforehand
+   (plan lines, walls rising, floors and furniture, the finished cut-away home). The finished home (its last frame, the
+   poster) shows at once; once the video can play it fades in at its first frame and plays once, then stays on its last
+   frame. One node per document, so a redraw or a return to B0 never plays it again (see homeBuild).
+   data-build: still (finished, not played) | playing | paused | done | single (no playable video: no control). */
+const BUILD_AUTOPLAY_WITHIN_MS = 5000;   // a video ready later (slow network) waits for 播放示範
+const BUILD_DONE_STEP = '整間 3D';
+// [from second, what is being built]: one at a time, in the corner, so the model stays clear.
+const BUILD_STEPS = [[0, '讀取格局'], [1.0, '建立牆面'], [2.5, '鋪上材質與家具'], [4.9, BUILD_DONE_STEP]];
+const buildStepAt = seconds => BUILD_STEPS.findLast(([from]) => seconds >= from)[1];
+const BUILD_ICONS = {
   pause:() => ic('<path d="M9 5v14M15 5v14"/>', 18),
   play:() => ic('<path d="M8 5l11 7-11 7z"/>', 18),
   replay:() => IC.rotate(),
 };
-let homeTour;
-function entryHomeTour() {
-  if (homeTour) return homeTour.node;
+let homeBuild;
+function entryHomeBuild() {
+  if (homeBuild) {
+    queueMicrotask(homeBuild.loadVideo);
+    return homeBuild.node;
+  }
   const createdAt = performance.now();
-  const poster = '.home0-tour-after';
-  const after = screen.querySelector('[data-entry-preview] ' + poster)
-    ?? document.getElementById('quick-entry-preview').content.querySelector(poster).cloneNode();
-  const edge = el('span', {class:'home0-tour-edge', 'aria-hidden':'true'});
-  const stage = el('div', {class:'home0-tour-stage'}, after, edge);
-  const phase = el('span', {class:'home0-tour-phase'}, '裝潢後');
-  const toggle = el('button', {type:'button', class:'home0-tour-toggle', 'data-focus-key':'home-tour', hidden:'', onclick:() => press()});
-  const node = el('figure', {class:'home0-tour', role:'group', 'aria-label':'裝潢示範：同一個客廳，裝潢前與裝潢後', 'data-tour':'still'},
-    stage, el('figcaption', {class:'home0-tour-badge'}, '裝潢示範', phase), toggle);
-  let animations = [], frame = 0;
-  const reveal = 'cubic-bezier(.65,0,.35,1)';
+  const posterAt = '.home0-build-final';
+  const poster = screen.querySelector('[data-entry-preview] ' + posterAt)
+    ?? document.getElementById('quick-entry-preview')?.content.querySelector(posterAt)?.cloneNode()
+    ?? el('img', {class:'home0-build-final', alt:'完成的 2房1廳整間 3D', width:1440, height:960,
+      decoding:'async', fetchpriority:'high', sizes:'(max-width: 767px) calc(100vw - 32px), min(800px, 50vw)',
+      srcset:'./imagery/home-build/final-768.webp 768w, ./imagery/home-build/final-1440.webp 1440w',
+      src:'./imagery/home-build/final-768.webp'});
+  const stage = el('div', {class:'home0-build-stage'}, poster);
+  const step = el('span', {class:'home0-build-step'}, BUILD_DONE_STEP);
+  const caption = el('figcaption', {class:'home0-build-badge'}, step, el('span', {class:'home0-build-note'}, '2房1廳・25 坪示範'));
+  const toggle = el('button', {type:'button', class:'home0-build-toggle', 'data-focus-key':'home-build', hidden:'', onclick:() => press()});
+  const node = el('figure', {class:'home0-build', role:'group', 'aria-label':'整間 3D 示範：同一間 2房1廳，從平面一步步建成 3D', 'data-build':'still'},
+    stage, caption, toggle);
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let video, frame = 0;
+  let posterReady = poster.complete && Boolean(poster.currentSrc);
+  const label = text => { if (step.textContent !== text) step.textContent = text; };
   const set = state => {
-    node.dataset.tour = state;
+    node.dataset.build = state;
     const [name, icon] = state === 'playing' ? ['暫停示範', 'pause'] : state === 'done' ? ['重播示範', 'replay'] : ['播放示範', 'play'];
     toggle.setAttribute('aria-label', name);
-    toggle.replaceChildren(TOUR_ICONS[icon]());
-    toggle.hidden = state === 'single' || !node.querySelector('.home0-tour-before');
-    if (state !== 'playing' && state !== 'paused' && phase.textContent !== '裝潢後') phase.textContent = '裝潢後';
+    toggle.replaceChildren(BUILD_ICONS[icon]());
+    toggle.hidden = state === 'single' || !video || video.readyState < HTMLMediaElement.HAVE_METADATA;
+    if (state !== 'playing' && state !== 'paused') label(BUILD_DONE_STEP);
   };
   const tick = () => {
     frame = 0;
-    const t = animations[0]?.currentTime ?? 0;
-    const label = t > TOUR_MS * .25 && t < TOUR_MS * .62 ? '裝潢前' : '裝潢後';
-    if (phase.textContent !== label) phase.textContent = label;
-    if (node.dataset.tour === 'playing') frame = requestAnimationFrame(tick);
+    label(buildStepAt(video.currentTime));
+    if (node.dataset.build === 'playing') frame = requestAnimationFrame(tick);
   };
+  let attempt = 0;   // only the answer of the latest play() counts (a switch to the MP4 cuts the one before)
   const play = () => {
-    animations.forEach(animation => animation.cancel());
-    const timing = {duration:TOUR_MS, fill:'forwards'};
-    animations = [
-      after.animate([
-        {offset:0, opacity:1, clipPath:'inset(0 0 0 0)'}, {offset:.17, opacity:1, clipPath:'inset(0 0 0 0)', easing:'ease-in-out'},
-        {offset:.28, opacity:0, clipPath:'inset(0 0 0 0)'}, {offset:.285, opacity:0, clipPath:'inset(0 100% 0 0)'},
-        {offset:.29, opacity:1, clipPath:'inset(0 100% 0 0)'}, {offset:.42, opacity:1, clipPath:'inset(0 100% 0 0)', easing:reveal},
-        {offset:.8, opacity:1, clipPath:'inset(0 0 0 0)'}, {offset:1, opacity:1, clipPath:'inset(0 0 0 0)'}], timing),
-      edge.animate([
-        {offset:0, opacity:0, left:'0%'}, {offset:.42, opacity:0, left:'0%', easing:reveal}, {offset:.8, opacity:1, left:'100%'},
-        {offset:.84, opacity:0, left:'100%'}, {offset:1, opacity:0, left:'100%'}], timing),
-      stage.animate([
-        {offset:0, transform:'scale(1)', easing:'ease-in-out'}, {offset:.28, transform:'scale(1.035)'},
-        {offset:.42, transform:'scale(1.035)', easing:'ease-in-out'}, {offset:1, transform:'scale(1)'}], timing),
-    ];
-    animations[0].onfinish = () => { if (node.dataset.tour === 'playing') finish(); };
-    homeTour.played = true;
+    homeBuild.played = true;
     set('playing');
-    frame ||= requestAnimationFrame(tick);
+    label(buildStepAt(video.currentTime));
+    const mine = ++attempt;
+    video.play().then(() => { if (mine === attempt && node.dataset.build === 'playing') frame ||= requestAnimationFrame(tick); }, () => {
+      // Not allowed to play now (a power saver, a page already hidden): the finished home stays, 播放示範 tries again.
+      if (mine === attempt && node.dataset.build === 'playing') { delete node.dataset.video; set('still'); }
+    });
   };
-  const finish = () => {
-    animations.forEach(animation => animation.cancel());   // the finished room is the picture without any animation
-    animations = [];
-    cancelAnimationFrame(frame);
-    frame = 0;
-    set('done');
+  const start = () => {
+    if (video.ended || video.currentTime > 0) video.currentTime = 0;
+    play();
   };
   const press = () => {
-    const state = node.dataset.tour;
-    if (state === 'playing') { animations.forEach(animation => animation.pause()); cancelAnimationFrame(frame); frame = 0; set('paused'); }
-    else if (state === 'paused') { animations.forEach(animation => animation.play()); set('playing'); frame ||= requestAnimationFrame(tick); }
-    else if (state !== 'single') play();
+    const state = node.dataset.build;
+    if (state === 'playing') { video.pause(); cancelAnimationFrame(frame); frame = 0; set('paused'); }
+    else if (state === 'paused') play();
+    else if (state !== 'single') start();
   };
-  // Hidden (another tab, the phone locked) or B0 left: it does not go on playing later.
-  const stop = () => { if (node.dataset.tour === 'playing' || node.dataset.tour === 'paused') finish(); };
+  // Hidden (another tab, the phone locked) or B0 left: it does not go on playing later; the finished home shows.
+  const stop = () => {
+    if (node.dataset.build !== 'playing' && node.dataset.build !== 'paused') return;
+    video.pause();
+    cancelAnimationFrame(frame);
+    frame = 0;
+    delete node.dataset.video;
+    set('done');
+  };
   document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
-  window.addEventListener('hashchange', () => { if (!node.isConnected) stop(); });
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  window.addEventListener('hashchange', () => {
+    if (node.isConnected) return;
+    homeBuild.played = true;   // left before it was ready: it never starts by itself later
+    stop();
+  });
   motion.addEventListener('change', () => { if (motion.matches) stop(); });
-  // The empty room loads after the finished one, so the finished room and 開始設計 come first.
-  const loadEmpty = () => {
-    const before = el('img', {class:'home0-tour-before', alt:'裝潢前的空屋', width:1440, height:960, decoding:'async',
-      sizes:after.sizes, srcset:after.srcset.replaceAll('/after-', '/before-'), src:'./imagery/home-tour/before-768.webp'});
-    before.decode().then(() => {
-      stage.prepend(before);
-      set(node.dataset.tour);
-      if (!motion.matches && !homeTour.played && !document.hidden && node.isConnected && performance.now() - createdAt < TOUR_AUTOPLAY_WITHIN_MS) play();
-    }, () => set('single'));
+  // The video is asked for after the poster, so the finished home and 開始設計 come first. The WebM (VP9, a third of the
+  // size) where it plays, else the MP4 (H.264, Safari). With reduced motion only its length is read until 播放示範.
+  const loadVideo = () => {
+    if (video || !posterReady || !node.isConnected) return;
+    const sources = [['build.webm', 'video/webm; codecs="vp9"'], ['build.mp4', 'video/mp4']].map(([file, type]) =>
+      el('source', {src:'./imagery/home-build/' + file, type}));
+    video = el('video', {class:'home0-build-video', playsinline:'', muted:'', disablepictureinpicture:'', disableremoteplayback:'',
+      preload:motion.matches ? 'metadata' : 'auto', width:1440, height:960, 'aria-hidden':'true', tabindex:'-1'}, sources);
+    video.muted = video.defaultMuted = true;
+    // A play that was already on its way when it was paused or B0 was left does not cover the finished home again.
+    video.addEventListener('playing', () => { if (node.dataset.build === 'playing') node.dataset.video = ''; else video.pause(); });
+    video.addEventListener('ended', () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (node.dataset.build === 'playing') set('done');   // stays on its last frame: the finished home
+    });
+    video.addEventListener('loadedmetadata', () => set(node.dataset.build));
+    video.addEventListener('canplaythrough', () => {
+      if (!motion.matches && !homeBuild.played && !document.hidden && node.isConnected && performance.now() - createdAt < BUILD_AUTOPLAY_WITHIN_MS) start();
+    }, {once:true});
+    const broken = () => {
+      if (video.networkState !== HTMLMediaElement.NETWORK_NO_SOURCE && !video.error) return;
+      // The WebM chosen but failing (WebKit can drop it after reading only its length): the MP4 next, from the start.
+      if (video.error && sources[0].isConnected && video.currentSrc.endsWith('.webm') && video.canPlayType('video/mp4')) {
+        sources[0].remove();
+        video.load();
+        if (node.dataset.build === 'playing') play();
+        return;
+      }
+      video.pause();
+      delete node.dataset.video;
+      cancelAnimationFrame(frame);
+      set('single');
+    };
+    sources.at(-1).addEventListener('error', broken);
+    video.addEventListener('error', broken);
+    stage.append(video);
   };
   set('still');
-  homeTour = {node, played:false};
-  if (after.complete && after.currentSrc) {
-    if (after.naturalWidth) loadEmpty();
-    else set('single');
-  } else {
-    after.addEventListener('load', loadEmpty, {once:true});
-    after.addEventListener('error', () => set('single'), {once:true});
+  homeBuild = {node, loadVideo, played:false};
+  if (!posterReady) {
+    const posterSettled = () => {
+      posterReady = true;
+      loadVideo();
+    };
+    poster.addEventListener('load', posterSettled, {once:true});
+    poster.addEventListener('error', posterSettled, {once:true});
   }
+  queueMicrotask(loadVideo);
   return node;
 }
 function entryHomePage() {
@@ -5678,7 +5716,7 @@ function entryHomePage() {
       !phone && go,
       !phone && el('ol', {class:'home0-steps', 'aria-label':'三個步驟'}, ['選格局', '挑風格', '整間 3D'].map((name, i) =>
         el('li', {}, el('span', {'aria-hidden':'true'}, String(i + 1)), name)))),
-    el('div', {class:'home0-visual'}, entryHomeTour()),
+    el('div', {class:'home0-visual'}, entryHomeBuild()),
     // On the phone 開始設計 comes right under the picture, before the looks (the same order for Tab).
     phone && go,
     el('div', {class:'home0-styles'},

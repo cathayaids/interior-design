@@ -102,11 +102,11 @@ async function run(mode) {
       assert.equal(await tiles.count(), 21, 'the looks the style page offers');
       assert.match(await main.locator('.home0-styles > p').innerText(), /^21 種風格/);
       assert.ok(await main.locator('.home0-tile img').first().evaluate(img => img.decode().then(() => img.naturalWidth > 0)), 'the pictures load');
-      const poster = main.locator('.home0-visual img[srcset*="after-"]');
+      const poster = main.locator('.home0-visual img[srcset*="/home-build/final-"]');
       assert.equal(await poster.evaluate(async image => {
         await image.decode();
         return image.naturalWidth > 0 && image.getBoundingClientRect().height > 0;
-      }), true, 'the finished room is visible with reduced motion');
+      }), true, 'the finished 3D home is visible with reduced motion');
       await start.click();
       await page.waitForFunction(() => location.hash.startsWith('#where'));
     });
