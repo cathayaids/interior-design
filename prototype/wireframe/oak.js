@@ -21,7 +21,7 @@ import { heardTags, guessMark } from './fast-route/lib/feel.js';
 import { furnitureBounds } from './fast-route/lib/layout.js';
 import { hasSpaceRules, homeFindings, orientationFindings, spaceFindings } from './fast-route/lib/fengshui.js';
 import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fengshui/compass.js';
-import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState, findFreeSpot,
+import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState,
   findPiece, nameOf, normalizeRoomState, replacementVerdict, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
 import { ADDABLE, editedLook, FINISHES, installEditFurniture, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
 import { addPrices, addedCost, curatedAdjustments, editAdjustments, rugPricing } from './fast-route/lib/room-quote.js';
@@ -47,7 +47,7 @@ import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV
 
 import { adaptCatalogDocument } from './fast-route/lib/catalog-adapter.js';
 import { placementCatalog, placementKeys, placementReadView } from './fast-route/lib/placements-layout.js';
-import { colourwaysOf, editedChanges, newPlacementPoses, resetBaseline, sizeAdjustedNotice, undoChange, withColourway,
+import { editedChanges, newPlacementPoses, sizeAdjustedNotice, undoChange,
   withoutColourways } from './fast-route/lib/editor-v2.js';
 import { fitPlacements, reconcilePlacementSizes } from './fast-route/lib/placement-fit.js';
 import { convertV1ToV2 } from './fast-route/lib/room-convert.js';
@@ -66,6 +66,22 @@ import { bumpDraft, changeDraft, draft, dropProject, nextProjectNumber, noteProj
 import { briefTags, newDraft } from './app/state/new-draft.js';
 import { CHANGED_KEY, configurePersist, decodeDraft, draftParts, encodeDraft, lightHistory, projectFromRecord, projectText, readJson, saveViews,
   settleView, TRANSIENT, VIEW_DEFAULT, VIEW_FIELDS, VIEW_SESSION, viewText } from './app/state/persist-local.js';
+
+import { createRoomInputs, newSpaceId, spaceKey } from './fast-route/lib/room-inputs.js';
+// Page adapters supply the current store draft; the shared module never imports the page or store.
+const draftRoomId = (state = draft) => createRoomInputs(state).draftRoomId();
+const onDraft = (space, state = draft) => createRoomInputs(state).onDraft(space);
+const colourways = (space, state = draft) => createRoomInputs(state).colourways(space);
+const editsTarget = (space, state = draft) => createRoomInputs(state).editsTarget(space);
+const keepProductColourways = (target, colours) => createRoomInputs(draft).keepProductColourways(target, colours);
+const v2Colourways = (target, style) => createRoomInputs(draft).v2Colourways(target, style);
+const mirrorColourways = (state = draft) => createRoomInputs(state).mirrorColourways();
+const setColourway = (space, key, changed, state = draft) => createRoomInputs(state).setColourway(space, key, changed);
+const roomEdits = (space = activeSpace(), state = draft) => createRoomInputs(draft).roomEdits(space, state);
+const referenceRoom = () => createRoomInputs(draft).referenceRoom(activeSpace() ? undefined : roomCondition());
+const focusedRoomGeometry = (space, proposal = space.aiProposal) => createRoomInputs(draft).focusedRoomGeometry(space, proposal);
+const editRoom = (space = activeSpace()) => createRoomInputs(draft).editRoom(space, space || activeSpace() ? undefined : roomCondition());
+const spaceSize = space => createRoomInputs(draft).spaceSize(space);
 
 const screen = document.querySelector('#screen');
 const catalogueBackend = indexedDbBackend('interior-design.catalogue');
@@ -1277,67 +1293,6 @@ const roomCondition = () => {
 const livingTarget = space => !space || space.kind === '客廳';
 // Every room has an id that stays with it through renames, re-reads of a plan and reopening; edits and quote ticks
 // are kept per id, so two rooms of the same kind or the same name never share them.
-const newSpaceId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const spaceKey = space => space.id ??= newSpaceId();
-// The living room whose furniture edits and sofa／chair colourways live on the draft: the first living room of the
-// project, fixed once chosen. Older projects kept one set of living-room edits for the whole project; it stays with
-// that room. Every other room, a second living room included, has its own.
-function draftRoomId(state = draft) {
-  if (state.livingRoomId === undefined) {
-    const first = state.spaces?.find(space => space?.name && space.kind === '客廳');
-    if (first) state.livingRoomId = spaceKey(first);
-  }
-  return state.livingRoomId;
-}
-const onDraft = (space, state = draft) => !space || !state.spaces || spaceKey(space) === draftRoomId(state);
-// The sofa and chair colourways of a living room: on the draft for that first room, on the room for any other
-// (until changed there, they follow the style, as a fresh room does).
-function colourways(space, state = draft) {
-  // D11 (a): a v2 room keeps them as the sofa's and chair's finishOptionId (absent: the style's default).
-  const target = editsTarget(space, state);
-  if (target.edits?.v === 2) return v2Colourways(target, state.style);
-  if (onDraft(space, state)) return {sofa:state.changedRooms.has(0), chair:state.chairChanged};
-  return space.colourways ?? {sofa:state.style === 1, chair:state.style === 2};
-}
-/** The object that holds a space's edits: the draft for its first living room, the space for every other. */
-const editsTarget = (space, state = draft) => onDraft(space, state) ? state : space;
-/**
- * A v2 room's colourways. While a trial product stands in for the sofa or chair, the fabric chosen for the room's own
- * piece is kept beside the state (`productColourways`, AD-102): v1 kept it on the draft, so 換回這件 brings the piece
- * back in it.
- */
-/** After a conversion: the fabrics of a sofa or chair that a trial product stands in for (folded nowhere else). */
-function keepProductColourways(target, colours) {
-  const kept = Object.fromEntries(['sofa', 'chair'].filter(key => placementTarget(target.edits, key)?.quote).map(key => [key, Boolean(colours[key])]));
-  if (Object.keys(kept).length) target.productColourways = {...target.productColourways, ...kept};
-}
-function v2Colourways(target, style) {
-  const out = colourwaysOf(target.edits, style);
-  for (const key of ['sofa', 'chair']) {
-    if (target.productColourways?.[key] !== undefined && placementTarget(target.edits, key)?.quote) out[key] = target.productColourways[key];
-  }
-  return out;
-}
-/** A v2 room on the draft: keep the draft's v1 colourway fields (read by quotes and photos) in step with its placements. */
-function mirrorColourways(state = draft) {
-  if (state.edits?.v !== 2 || !(state.changedRooms instanceof Set)) return;
-  const {sofa, chair} = v2Colourways(state, state.style);
-  if (sofa) state.changedRooms.add(0); else state.changedRooms.delete(0);
-  state.chairChanged = chair;
-}
-function setColourway(space, key, changed, state = draft) {
-  const target = editsTarget(space, state);
-  if (target.edits?.v === 2) {
-    target.edits = withColourway(target.edits, key === 'chair' ? 'chair' : 'sofa', changed);
-    if (onDraft(space, state)) mirrorColourways(state);
-    return;
-  }
-  if (onDraft(space, state)) {
-    if (key === 'chair') state.chairChanged = changed;
-    else if (changed) state.changedRooms.add(0);
-    else state.changedRooms.delete(0);
-  } else space.colourways = {...colourways(space, state), [key]:changed};
-}
 // The draft as the living-room code reads it for one room: that room's edits and colourways.
 function roomView(space, state = draft) {
   if (onDraft(space, state)) return state;
@@ -1360,42 +1315,6 @@ function migrateQuoteKeys(state = draft) {
     } catch { return key; }
   }));
   state.quoteKeysById = true;
-}
-/** The saved edits of a space, migrating older drafts (positions on the space, removed Set and own pieces on the draft). */
-function roomEdits(space = activeSpace(), state = draft) {
-  const mineOnDraft = onDraft(space, state);
-  const target = mineOnDraft ? state : space;
-  if (!target.edits) {
-    const mine = (state.own ?? []).filter(piece => piece.space ? piece.space === space || (mineOnDraft && onDraft(piece.space, state)) : mineOnDraft);
-    target.edits = normalizeRoomState(null, {
-      positions:target.positions, removed:mineOnDraft ? [...(state.removed ?? [])] : [],
-      own:mine.map(({w, d, h, sketch}) => ({w, d, h, sketch})),
-    });
-    if (mine.length) state.own = state.own.filter(piece => !mine.includes(piece));
-  } else if (target.edits.v !== 2 && !Array.isArray(target.edits.removed)) {
-    target.edits = normalizeRoomState(target.edits);
-  }
-  if (target.edits.v === 2) {
-    // D9 (a): 「你改過的」 compares with the room as converted or created. A v2 room without one starts its baseline now.
-    target.editsBaseline ??= JSON.parse(JSON.stringify(target.edits));
-    if (mineOnDraft) mirrorColourways(state);
-    // Own pieces' sketches are kept on the room by instance id (AD-089), out of the v2 state and its snapshots.
-    const view = placementReadView(target.edits);
-    if (target.ownSketches) for (const piece of view.own) if (target.ownSketches[piece.id]) piece.sketch = target.ownSketches[piece.id];
-    return view;
-  }
-  return placementReadView(target.edits);
-}
-/** Give older own pieces (saved without a position) a free spot once the room size is known. */
-function placeLoose(room) {
-  const edits = room.edits;
-  for (const list of [edits.own, edits.added]) for (const piece of list) {
-    if (piece.x != null && piece.z != null) continue;
-    const spot = findFreeSpot({...room, edits:{...edits, own:edits.own.filter(p => p.x != null), added:edits.added.filter(p => p.x != null)}},
-      (piece.sx ?? piece.w / 100), (piece.sz ?? piece.d / 100));
-    Object.assign(piece, spot ?? {x:0, z:0});
-  }
-  return room;
 }
 
 const activeSpace = (state = draft) => state.spaces?.[state.activeSpace];
@@ -1420,42 +1339,6 @@ const handoverDrawingCount = (spaces = namedProjectSpaces()) => spaces
 const floorAreaPing = ({w,d,shape}) =>
   Math.round((shape && !shape.legacy ? signedArea(shape.polygon) : w * d) / 3.3058 * 10) / 10;
 
-function referenceRoom() {
-  const space = draft.spaces?.[draft.activeSpace];
-  if (space) return focusedRoomGeometry(space);
-  const condition = roomCondition();
-  return placeLoose({...roomSize(condition, condition.ping), space:condition.space, windowType:condition.windowType,
-    edits:condition.edits, openKitchen:condition.space === '廚房' && draft.appliedLayout, reference:true});
-}
-
-function focusedRoomGeometry(space, proposal = space.aiProposal) {
-  const living = space.kind === '客廳';
-  const home = draft.homeModel;
-  // The manual preview uses the room's saved sizes. Only an uploaded plan still supplies its actual outline.
-  const geometry = draft.manualLayout === 'ready' && home?.source?.kind !== 'plan' ? null : home;
-  const modeled = geometry?.rooms.find(room => room.id === space.id && room.type !== '走道');
-  const size = modeled ? roomGeometry(geometry, modeled.id, {space:space.kind}) : spaceSize(space);
-  // C1 accepts millimetres and small rooms. A generic room preset may round or clamp those axes.
-  if (draft.manualLayout === 'ready' && !modeled) {
-    for (const axis of ['w', 'd', 'h']) {
-      const value = Number(space[axis]);
-      const [min, max] = generativeDimensionLimits(axis, space.kind);
-      if (value >= min && value <= max) size[axis] = value;
-    }
-  }
-  // #98: a generated room's own finishes choose its kitchen island and desk; other rooms keep their rules.
-  const generated = space.generatedFinishes;
-  return placeLoose({...size, space:space.kind, h:Number(space.h) || size.h,
-    windowType:modeled ? size.windowType : space.window || undefined,
-    deskByWindow:generated && space.kind === '書房' ? generated.desk === 'window' : space.deskByWindow,
-    ...(generated && space.kind === '廚房' && typeof generated.kitchenIsland === 'boolean' ? {openKitchen:generated.kitchenIsland} : {}),
-    ...(generated ? {designFurniture:generated} : {}),
-    photoReference:space.source === 'photo',
-    proposalDesk:living ? proposal?.desk ?? (generated?.desk && generated.desk !== 'none' ? generated.desk : undefined) : undefined, reference:true,
-    // The catalogue products chosen in the editor are part of the edits (edits.curatedItems) and only there, so every
-    // page, and every simulated edit that passes new edits, builds the room from the same list.
-    edits:roomEdits(space)});
-}
 
 const dimensionLabel = size => {
   const {w, d, h} = roomDims(size);
@@ -2843,13 +2726,6 @@ function scanningPage() {
 }
 
 /* ===== EDITING: every change is an EditCommand → validate → write → history ===== */
-const editRoom = (space = activeSpace()) => {
-  const target = editsTarget(space);
-  const room = {...(space ? focusedRoomGeometry(space) : referenceRoom()), baseStyle:roomEdits(space).style?.name ?? STARTER_STYLES[draft.style] ?? '無印日式'};
-  // v2: reset {scope:'positions'} returns free pieces to their creation poses, which only the page knows.
-  if (target.edits?.v === 2) room.baselineState = resetBaseline(target.editsBaseline ?? target.edits, target.editsCreated);
-  return room;
-};
 /**
  * A v2 room against the catalogue and its own size, before the editor draws it. Not a history step (as v1 recomputed
  * the layout): runs again only when the saved state or the room size changed since it last ran.
@@ -6314,10 +6190,6 @@ function applySpaceBrief(space, brief) {
   return space;
 }
 
-function spaceSize(space) {
-  return {...roomSize({len:space.w || space.defaults[0], wid:space.d || space.defaults[1], height:space.h || 2.8}, 5),
-    ...(space.roomRef ? {roomRef:space.roomRef} : {})};
-}
 
 function useSelectedSpace() {
   const space = draft.spaces[draft.activeSpace];

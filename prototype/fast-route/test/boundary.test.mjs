@@ -14,7 +14,7 @@ import { transformSync } from 'esbuild';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const lib = join(repo, 'prototype/fast-route/lib');
 /** Shared before the server imports them (AD-047 §2): checked as if it did. */
-const SHARED = ['home-model.js'];
+const SHARED = ['home-model.js', 'room-inputs.js'];
 const GLOBALS = ['document', 'window', 'localStorage', 'sessionStorage', 'indexedDB', 'navigator', 'fetch'];
 
 const specifiers = text => [...text.matchAll(/(?:^|[;\s])(?:import|export)\s[^'";]*?from\s*['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s*['"]([^'"]+)['"]/gm)]
@@ -43,7 +43,7 @@ function sharedModules() {
 const modules = sharedModules();
 
 test('the shared layer is found: the edit commands, the editing step, the layout and the home model are in it', () => {
-  for (const name of ['edit-commands.js', 'edit-commands-v2.js', 'edit-session.js', 'layout.js', 'home-model.js']) assert.ok(modules.includes(join(lib, name)), name);
+  for (const name of ['edit-commands.js', 'edit-commands-v2.js', 'edit-session.js', 'layout.js', 'home-model.js', 'room-inputs.js']) assert.ok(modules.includes(join(lib, name)), name);
   for (const file of modules) assert.ok(existsSync(file), relative(repo, file));
 });
 
