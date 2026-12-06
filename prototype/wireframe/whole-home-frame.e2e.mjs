@@ -54,7 +54,7 @@ async function drawnHome(page) {
   };
 }
 
-async function run([width, height]) {
+async function run([width, height], layout) {
   const phone = width < 600;
   const browser = await (width === 390 ? webkit : chromium).launch();
   const context = await browser.newContext({viewport:{width, height}, hasTouch:phone, reducedMotion:'reduce'});
@@ -90,6 +90,7 @@ async function run([width, height]) {
     await step('B0 → B1 → 挑風格 → 變成 3D：同一案到整間 3D', async () => {
       await page.goto(base + '?flow=quick#entry');
       await main.getByRole('link', {name:/開始設計/}).first().click();
+      if (layout) await main.getByRole('group', {name:'整層格局'}).getByRole('button', {name:layout, exact:true}).click();
       await main.getByRole('button', {name:'下一步：挑風格'}).click();
       await page.waitForFunction(() => location.hash.startsWith('#styles?'));
       await main.getByRole('button', {name:'侘寂', exact:true}).click();
@@ -98,6 +99,25 @@ async function run([width, height]) {
       await wholeHomeShown();
       assert.equal(await view(), 'plan');
     });
+
+    if (layout) {
+      await step('四房兩廳：連續旋轉後避開左下設計檢查卡', async () => {
+        assert.equal(await page.locator('.home-overview-rooms button').count(), 8);
+        await assertFramed('before rotating the eight-space home');
+        for (const vertical of [0, -.16]) {
+          const frame = await page.locator('.result-home canvas').boundingBox();
+          const x = frame.x + frame.width * .45, y = frame.y + frame.height / 2;
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + frame.height / 7, y + frame.height * vertical, {steps:8});
+          await page.mouse.up();
+          await page.waitForTimeout(300);
+          await assertFramed('after rotating the eight-space home');
+        }
+        assert.deepEqual(errors, []);
+      });
+      return;
+    }
 
     await step('整間取景：放大、牆角與外影完整、沒有被控制項蓋住', async () => {
       // Before 12/06 the home was 372×297 at 1440 × 900 and 279×221 at 390 × 844.
@@ -221,5 +241,6 @@ async function run([width, height]) {
 }
 
 for (const screen of screens) await run(screen);
+if (only === 'all' || only === '1440') await run([1440, 900], '4房以上');
 console.log(failed ? failed + ' 項失敗' : '全部通過');
 process.exitCode = failed ? 1 : 0;

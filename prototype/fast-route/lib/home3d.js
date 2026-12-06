@@ -413,8 +413,29 @@ export function buildHomeOverview(home, {
   };
 }
 
+function unobstructedAreas(view, controls) {
+  let areas = [{left:0, top:0, right:view.width, bottom:view.height}];
+  for (const control of controls) {
+    const box = control.getBoundingClientRect();
+    if (!box.width || !box.height) continue;
+    // Reserve a small gap outside the card and its shadow.
+    const left = box.left - view.left - 8, top = box.top - view.top - 8;
+    const right = box.right - view.left + 8, bottom = box.bottom - view.top + 8;
+    areas = areas.flatMap(area => {
+      if (left >= area.right || right <= area.left || top >= area.bottom || bottom <= area.top) return [area];
+      return [
+        {...area, right:left},
+        {...area, left:right},
+        {...area, bottom:top},
+        {...area, top:bottom},
+      ].filter(rect => rect.right > rect.left && rect.bottom > rect.top);
+    });
+  }
+  return areas;
+}
+
 /** Fit the visible frame to the current orbit, including where the sun projects the model onto the ground. */
-function fitHomeViewport(camera, bounds, aspect, groundY, padding) {
+function fitHomeViewport(camera, bounds, view, groundY, padding, areas) {
   camera.updateMatrixWorld();
   const extent = new T.Box2();
   const point = new T.Vector3();
@@ -427,11 +448,23 @@ function fitHomeViewport(camera, bounds, aspect, groundY, padding) {
   }
   const size = extent.getSize(new T.Vector2());
   const center = extent.getCenter(new T.Vector2());
-  const halfHeight = Math.max(size.y, size.x / aspect) * padding / 2;
-  camera.left = center.x - halfHeight * aspect;
-  camera.right = center.x + halfHeight * aspect;
-  camera.top = center.y + halfHeight;
-  camera.bottom = center.y - halfHeight;
+  const midX = view.width / 2, midY = view.height / 2;
+  let fit;
+  for (const {left, top, right, bottom} of areas) {
+    const scale = Math.min((right - left) / size.x, (bottom - top) / size.y) / padding;
+    const halfWidth = size.x * scale / 2, halfHeight = size.y * scale / 2;
+    const x = T.MathUtils.clamp(midX, left + halfWidth, right - halfWidth);
+    const y = T.MathUtils.clamp(midY, top + halfHeight, bottom - halfHeight);
+    const shift = (x - midX) ** 2 + (y - midY) ** 2;
+    if (!fit || scale > fit.scale || (scale === fit.scale && shift < fit.shift)) fit = {scale, x, y, shift};
+  }
+  const {scale, x, y} = fit ?? {scale:Math.min(view.width / size.x, view.height / size.y) / padding, x:midX, y:midY};
+  const offsetScale = scale * camera.zoom;
+  const cameraX = center.x + (midX - x) / offsetScale, cameraY = center.y + (y - midY) / offsetScale;
+  camera.left = cameraX - midX / scale;
+  camera.right = cameraX + midX / scale;
+  camera.top = cameraY + midY / scale;
+  camera.bottom = cameraY - midY / scale;
   camera.updateProjectionMatrix();
 }
 
@@ -532,7 +565,9 @@ export function mountHome3D(container, home, options = {}) {
   controls.minZoom = 0.65;
   controls.maxZoom = 4;
   const framePadding = options.framePadding ?? 1.12;
+  const frameControls = options.frameControls ?? [];
   let aspect = 1;
+  let view, frameAreas;
   let frame = null, gesture = null, disposed = false, generation = 0;
   let assetFrame = null, assetTimer = null, coverTimer, orbiting = false, inputIdleAt = 0;
   const startOrbit = () => { orbiting = true; };
@@ -541,7 +576,8 @@ export function mountHome3D(container, home, options = {}) {
     if (disposed || frame !== null) return;
     frame = requestAnimationFrame(() => {
       frame = null;
-      fitHomeViewport(camera, overview.bounds, aspect, ground.position.y, framePadding);
+      if (!view) return;
+      fitHomeViewport(camera, overview.bounds, view, ground.position.y, framePadding, frameAreas);
       renderer.render(scene, camera);
     });
   };
@@ -555,8 +591,11 @@ export function mountHome3D(container, home, options = {}) {
     renderer.shadowMap.needsUpdate = true;
   };
   const resize = () => {
-    const {width, height} = container.getBoundingClientRect();
+    const bounds = container.getBoundingClientRect();
+    const {width, height} = bounds;
     if (width <= 0 || height <= 0) return;
+    view = bounds;
+    frameAreas = unobstructedAreas(bounds, frameControls);
     aspect = width / height;
     renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, coarse ? 1.5 : 1.75));
     renderer.setSize(width, height, false);
@@ -706,6 +745,7 @@ export function mountHome3D(container, home, options = {}) {
   controls.target.copy(fitHomeOverview(camera, overview.bounds, aspect, initialDirection(overview.bounds, aspect), framePadding));
   settle();
   observer.observe(container);
+  for (const control of frameControls) observer.observe(control);
   resize();
   upgrade();
   return {

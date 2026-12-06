@@ -9513,6 +9513,8 @@ function homeOverview({onPick, className = '', compact = false}) {
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:current?.id, selectableRoomIds:[...byId.keys()],
       framePadding:compact ? 1.09 : undefined,
+      frameControls:compact ? holder.closest('.focused-result')?.querySelectorAll(
+        '.focus-scene-footer :is(.result-assessment-preview, .quick-quote-card, .quick-tune-card)') : undefined,
       onCover,
       lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
