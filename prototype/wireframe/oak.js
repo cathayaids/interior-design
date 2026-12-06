@@ -2,7 +2,7 @@ import { designContext, designProposal, proposedLook, proposalLabels, styleSwatc
 import * as designProposalLib from './fast-route/lib/design-proposal.js';
 import { finishFilter, roomScene, stages } from './room-scenes.js';
 import { roomDims, roomNavigationPlan, roomReferencePlan, roomReferenceSection, wireframeDrawingSet } from './fast-route/lib/drawings.js';
-import { fitToShape, homeFromLegacy, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
+import { fitToShape, fixedHomePlan, homeFromLegacy, roomGeometry, signedArea, usableHomePlan } from './fast-route/lib/home-model.js';
 import { legacyStatedSizes, statedSizes } from './fast-route/lib/stated-sizes.js';
 import { pingFromDims } from './fast-route/lib/context.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
@@ -5483,6 +5483,7 @@ function captureStartPage() {
       if (code.isConnected) code.hidden = false;
     }).catch(() => { status.textContent = '請用下方連結在手機開始。'; });
     const field = el('input', {type:'url', value:url, readonly:'', 'aria-label':'手機巡拍連結', onfocus:event => event.target.select()});
+    const localRoom = draft.entry?.path === 'scan' && draft.spaces.find(space => space.capture?.phase === 'complete');
     options = [
       el('p', {}, '用手機相機掃描，從手機開始一份巡拍。照片與尺寸會保留在手機。'),
       code, field,
@@ -5490,11 +5491,13 @@ function captureStartPage() {
         try { await navigator.clipboard.writeText(url); status.textContent = '已複製手機連結。'; }
         catch { field.focus(); status.textContent = '已選取連結，可以手動複製。'; }
       }, null, 'button secondary'), status,
+      localRoom ? el('a', {class:'button primary', href:href('gather') + '&captureReview=' + encodeURIComponent(localRoom.id)}, '手機拍好了，挑風格')
+        : el('p', {class:'muted'}, '請在拍攝的手機上接著挑風格。這裡還沒有這份巡拍。'),
     ];
   }
   return focusedFlow('flow-capture-start', null, null,
-    [el('h1', {}, '人在現場？拍一圈'), ...options],
-    el('a', {href:'#entry', class:'button secondary'}, '回首頁'));
+    [el('h1', {}, '用手機拍一圈'), ...options],
+    el('a', {href:'#where', class:'button secondary'}, '‹ 換一種方式'));
 }
 
 async function beginQuickCapture(note, extra = {}) {
@@ -5514,13 +5517,11 @@ async function beginQuickCapture(note, extra = {}) {
    its rough size, one room with its size, or the person's own plan, walk-through or sentence. The house condition is
    asked once, here. Every way ends in the same hand-over, toStylePage, with the home already holding its rooms.
    A layout or a room is turned into the plan reader's own answer (entry-presets.js) and parsed like an upload. */
-/** Where the five ways hand over to choosing looks. The shared style page (B2) is wired here and nowhere else: a layout
- *  or a room picked on B1 carries `draft.onboarding` ({label, returnPage}) for it; until it is merged, #pick shows them. */
 function toStylePage(id) {
-  go(projects.get(id)?.draft.entry?.path === 'say' ? 'heard' : 'pick', id);
+  go('styles', id);
 }
 /** The look pictures shown on B0, from the looks the style page offers. */
-const entryStyleTiles = () => DESIGN_STYLES.map(([name, picture]) => ({name, image:picture()}));
+const entryStyleTiles = () => STYLE_CATEGORIES.map(style => ({...style, image:casePicture(style)}));
 const HOUSE_AGES = [['新成屋', () => ic('<path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-6h6v6"/><path d="M16 3l1 1M19 5l1-1M18 2v1"/>', 18)],
   ['中古屋', () => ic('<path d="M3 21V10l6-5 6 5v11"/><path d="M15 21V13h6v8"/><path d="M7 21v-4h4v4"/><path d="M8 11h2"/>', 18)]];
 const ROOM_ICONS = {
@@ -5550,7 +5551,10 @@ function entryHeroModel() {
 function entryHomePage() {
   const phone = matchMedia('(max-width: 767px)').matches;
   const tiles = entryStyleTiles();
-  const tile = ({name, image}) => el('span', {class:'home0-tile'}, el('img', {src:image, alt:'', loading:'lazy', decoding:'async'}), el('span', {}, name));
+  const tile = ({name, image, index}) => el('span', {class:'home0-tile'}, image
+    ? el('img', {src:image, alt:'', loading:'lazy', decoding:'async'})
+    : svg(swatchSvg(styleSwatches(index), 18)),
+    el('span', {}, name));
   const chip = (text, n) => el('span', {class:'home0-chip home0-chip-' + n}, el('span', {class:'home0-chip-check'}, IC.check()), text);
   const how = el('div', {class:'home0-how', id:'home0-how', role:'dialog', 'aria-labelledby':'home0-how-title', hidden:''},
     el('h2', {id:'home0-how-title'}, '要生成 3D，只需要三件事'),
@@ -5615,14 +5619,25 @@ function finishWhere() {
   const result = planResponseFromAnalysis(floor ? layoutAnalysis(layout.id, whereChoice.ping) : singleRoomAnalysis(room.name, whereChoice.roomPing));
   if (!result) return;
   const entry = floor ? {path:'preset', layout:layout.id, ping:whereChoice.ping} : {path:'room', room:room.name, ping:whereChoice.roomPing};
-  const label = floor ? layout.name + '・' + pingLabel(layout.pings, whereChoice.ping).replace(/\+$/, ' 坪以上') : room.name + '・' + pingLabel(room.pings, whereChoice.roomPing).replace(/\+$/, ' 坪以上');
+  const label = (floor ? layout.name : room.name) + '・約 ' + pingLabel(floor ? layout.pings : room.pings, entry.ping).replace(/\+$/, ' 坪以上');
   const reuse = whereHome();
   const id = reuse?.id ?? newQuickHome();
   const project = projects.get(id);
   const state = project.draft;
-  Object.assign(state, {spaces:[Object.assign(namedSpace('客廳'), {assumed:true})], activeSpace:0, homeModel:undefined, wholePlan:undefined,
-    samplePlan:undefined, houseAge:whereChoice.age, entry, onboarding:{label, returnPage:'where'}});
+  const sameLayout = state.entry?.path === entry.path && state.entry?.layout === entry.layout && state.entry?.room === entry.room;
+  if (!sameLayout) state.spaces = [Object.assign(namedSpace('客廳'), {assumed:true})];
+  Object.assign(state, {activeSpace:0, homeModel:undefined, wholePlan:undefined,
+    samplePlan:undefined, houseAge:whereChoice.age, entry:{...entry, label}});
   applySpaceFile(state, {name:label}, result, {preferReference:true, syncSelection:false});
+  if (state.homeModel) {
+    state.homeModel.source = {...state.homeModel.source, kind:'preset'};
+    state.homeModel.scale = {...state.homeModel.scale, detail:'常見格局的暫估尺寸'};
+  }
+  for (const space of state.spaces) {
+    space.source = 'preset';
+    delete space.planRoomName;
+    for (const field of ['w', 'd']) if (!space.manualDimensions?.has(field)) (space.estimated ??= new Set()).add(field);
+  }
   state.activeSpace = 0;
   project.name = state.spaces.filter(space => space.name).map(space => space.name).join('、');
   saveProjects([], project);
@@ -7282,6 +7297,14 @@ function heardPage() {
     }
   }
   const rooms = brief ? plannedRooms(state) : [];
+  if (state.entry?.path === 'say' && rooms.length && !trouble) {
+    later(() => {
+      if (projectId !== id || draft !== state || !location.hash.startsWith('#heard')) return;
+      assignBriefRooms(state, rooms);
+      saveProjects();
+      toStylePage(id);
+    });
+  }
   // #119 B′: a quick design started from one sentence picks its looks here and goes straight to B3 (no first draft).
   if (state.quickDesign) return quickTextView(state, {brief, rooms, reading, readJob, trouble, hasIdea});
   // 先看初稿 was pressed by this page (or the page it reloads) while the sentence was read: the same press goes on now (once),
@@ -7466,7 +7489,8 @@ function categoryStylePage(state) {
   const selected = picked.map(index => ({
     name:DESIGN_STYLES[index][0], picture:DESIGN_STYLES[index][1](), swatches:styleSwatches(index),
   }));
-  const ready = picked.length > 0;
+  const basic = quickBasicReason(rooms);
+  const ready = picked.length > 0 && rooms.length > 0;
   return el('section', {class:'category-styles focus-flow'},
     el('header', {class:'category-styles-header'},
       link('‹ 改格局', fromLayout ? 'where' : 'entry', 'text-link'),
@@ -7477,7 +7501,8 @@ function categoryStylePage(state) {
         home && svg(planSvg(home, {kinds:new Map(rooms.map(space => [space.id, space.kind])),
           names:new Map(rooms.map(space => [space.id, space.name])), floor:swatches[0]?.color, wall:swatches[1]?.color,
           selected:active?.id, label:'目前格局'})),
-        el('ul', {'aria-label':'這次要設計的空間'}, rooms.map(space => el('li', {}, space.name)))),
+        el('ul', {'aria-label':'這次要設計的空間'}, rooms.map(space => el('li', {}, space.name))),
+        ['preset', 'room'].includes(state.entry?.path) && el('small', {}, '依選定坪數暫估')),
       el('div', {class:'category-styles-selection'},
         el('h2', {}, '你選的'),
         selected.length ? el('ul', {}, selected.map(({name, picture, swatches}) => el('li', {},
@@ -7512,7 +7537,7 @@ function categoryStylePage(state) {
             onclick:() => choose(style.index)}, style.name))))),
     el('footer', {class:'category-styles-footer'},
       el('button', {type:'button', class:'button primary', disabled:!ready, onclick:pressQuickDesign,
-        'data-focus-key':'quick-go', 'data-keep-node':'quick-go'}, '變成 3D')));
+        'data-focus-key':'quick-go', 'data-keep-node':'quick-go'}, basic ? '看基本 3D 配置' : '變成 3D')));
 }
 
 const quickLookCollection = new Map();
@@ -7548,6 +7573,7 @@ function quickLookCards(state) {
 }
 const quickRooms = state => (state.spaces ?? []).filter(space => space.name && !space.assumed);
 const measuredHome = state => state.homeModel?.source?.kind === 'plan' ? state.homeModel : null;
+const fixedPlanOf = state => fixedHomePlan(state.homeModel) ? state.homeModel : null;
 const quickInputPage = state => state.quickStylePicker ? 'styles' : quickRooms(state).some(hasPlanRoom) ? 'pick' : 'heard';
 function quickBasicReason(rooms) {
   if (rooms.length > MAX_BRIEF_ROOMS) return '這張圖超過 ' + MAX_BRIEF_ROOMS + ' 間，先看整戶基本配置';
@@ -7744,6 +7770,15 @@ function quickReadPanel(state, id, run, note) {
         button(note.elsewhere ? '在這裡重讀' : '重試', () => retryStoredPlanRead(id, note), null, 'button primary'),
         quickPlanInput(id, '換一張圖', 'button secondary'), earlier))];
   }
+  if (state.entry?.path === 'scan') {
+    const room = rooms.find(space => space.capture?.phase === 'complete');
+    if (room) return [
+      el('p', {class:'quick-read-facts'}, IC.check(), el('strong', {}, room.name + '巡拍完成')),
+      el('p', {}, (room.capture.frames?.length ?? 0) + ' 張照片存在這台裝置。'),
+      el('p', {}, room.manualDimensions?.has('w') ? '你量的長度 ' + room.w + ' 公尺，其餘先用暫估。' : '房間尺寸先用暫估。'),
+      el('a', {href:href('gather', id) + '&captureReview=' + encodeURIComponent(room.id), class:'text-link'}, '核對尺寸'),
+    ];
+  }
   if (!rooms.some(hasPlanRoom)) {
     return [el('div', {class:'quick-plan-empty'}, el('strong', {}, '還沒有平面圖'),
       el('p', {}, '剛才的讀圖沒有完成（重新整理或換了分頁）。再選一次平面圖，挑好的風格會留著。'),
@@ -7775,6 +7810,17 @@ function quickReadPanel(state, id, run, note) {
       (state.samplePlan || picked) && quickPlanInput(id, '換成我家的平面圖', 'text-link quick-reupload')),
   ];
 }
+function assignBriefRooms(state, rooms) {
+  if (!(state.spaces ?? []).every(space => space.fromBrief || space.assumed)) return;
+  state.spaces = rooms.map(room => {
+    const space = state.spaces.find(space => space.id === room.id) ??
+      {...namedSpace(room.name), id:room.id, kind:namedSpace(room.kind || room.name).kind, fromBrief:true};
+    applyTextSizeSuggestions(space, room);
+    return space;
+  });
+  state.activeSpace = 0;
+}
+
 /** B2 and B′'s main action: the rooms read (or heard) are designed as one confirmed job, then B3. */
 function pressQuickDesign() {
   const state = draft;
@@ -7783,15 +7829,7 @@ function pressQuickDesign() {
   if (location.hash.startsWith('#heard')) {
     const rooms = state.briefFor === state.idea && state.brief ? plannedRooms(state) : [];
     if (!rooms.length) return;   // B′ goes on only with a room to draw (Owner #119)
-    // The rooms heard become the home's rooms, renewed while none of them was made the owner's own.
-    if ((state.spaces ?? []).every(space => space.fromBrief || space.assumed)) {
-      state.spaces = rooms.map(room => {
-        const space = {...namedSpace(room.name), id:room.id, kind:namedSpace(room.kind || room.name).kind, fromBrief:true};
-        applyTextSizeSuggestions(space, room);
-        return space;
-      });
-      state.activeSpace = 0;
-    }
+    assignBriefRooms(state, rooms);
   }
   if (!quickRooms(state).length) return;
   const taste = typedTaste(projectId).trim();
@@ -7809,10 +7847,11 @@ function pickPage() {
   if (!run) loadPlanReadNote(id);
   const note = run ? null : planReadNotes.get(id);
   const rooms = quickRooms(state);
-  const ready = !run && !note && rooms.some(hasPlanRoom);
+  const isScan = state.entry?.path === 'scan';
+  const ready = !run && !note && rooms.some(space => hasPlanRoom(space) || isScan && space.capture?.phase === 'complete');
   const basic = quickBasicReason(rooms);
   return focusedFlow('flow-pick', null,
-    el('aside', {class:'focus-flow-visual quick-read-panel', 'aria-label':'你的平面圖'}, ...quickReadPanel(state, id, run, note)),
+    el('aside', {class:'focus-flow-visual quick-read-panel', 'aria-label':isScan ? '巡拍結果' : '你的平面圖'}, ...quickReadPanel(state, id, run, note)),
     [
       el('h1', {tabindex:'-1'}, '挑 1–3 個喜歡的'),
       el('p', {class:'space-hint'}, '每款都能看到搭配的材質和家具'),
@@ -7905,13 +7944,14 @@ function confirmedRequest(state) {
     const finishes = photoFinishLook(space, roomEdits(space, state));
     const shot = (space.photos ?? []).find(item => item.mediaId === space.activePhotoId) ?? space.photos?.at(-1);
     // Only the owner's sizes and plan readings can constrain the geometry.
-    const hard = field => Boolean(space[field]) && (space.manualDimensions?.has(field) || sizeSource(space, field, state) === 'plan');
+    const hard = field => Boolean(space[field]) && (space.manualDimensions?.has(field)
+      || sizeSource(space, field, state) === 'plan' || space.source === 'preset' && field !== 'h');
     return {id:space.id, name:space.name, kind:space.kind, ...(space.use ? {use:space.use} : {}),
       ...Object.fromEntries(dimensionFields.filter(hard).map(field => [field, Number(space[field])])), ...(space.window ? {window:space.window} : {}),
       ...(finishes.floor || finishes.wall ? {materials:{...(finishes.floor ? {floor:shot?.analysis?.floorMaterial} : {}), ...(finishes.wall ? {wall:shot?.analysis?.wallMaterial} : {})}} : {}),
       ...(shot?.analysis ? {observations:[...(shot.analysis.largeFurniture ?? []).map(piece => piece.label), ...(shot.analysis.observations ?? [])].slice(0, 12)} : {})};
   });
-  const measuredPlan = state.homeModel?.source?.kind === 'plan';
+  const measuredPlan = Boolean(fixedPlanOf(state));
   const conditions = {...designConditions(state, base, measuredPlan), ...(measuredPlan ? {homeModel:state.homeModel} : {})};
   const sizeHints = measuredPlan ? [] : named.flatMap(space => {
     const planEstimate = field => field !== 'h' && hasPlanRoom(space) && space.unsure && sizeSource(space, field, state) === 'estimate';
@@ -7930,7 +7970,7 @@ function confirmedRequest(state) {
 }
 /** The confirmed answer into a draft: generated sizes only where the person gave none, its finishes, its layout. */
 function applyConfirmed(state, result, key, at) {
-  const measuredPlan = state.homeModel?.source?.kind === 'plan';
+  const measuredPlan = Boolean(fixedPlanOf(state));
   state.composeRequested = false;
   delete state.manualLayout;
   // A plan with its own scale stays the layout; otherwise the generated home is the project's model.
@@ -7940,7 +7980,7 @@ function applyConfirmed(state, result, key, at) {
     const space = byId.get(room.id);
     if (!space) continue;
     for (const field of dimensionFields) {
-      if (room[field] && !space.manualDimensions?.has(field) &&
+      if (room[field] && !space.manualDimensions?.has(field) && (space.source !== 'preset' || field === 'h') &&
           (!hasPlanRoom(space) || (!measuredPlan && sizeSource(space, field, state) === 'estimate'))) {
         // Once generation changes an axis, its number comes from the new design.
         if (Number(room[field]) !== Number(space[field])) {
@@ -8032,7 +8072,7 @@ function startConfirmedDesign(state) {
   if (state.quickDesign && quickBasicReason(quickRooms(state))) {
     state.composeRequested = false;
     state.manualLayout = 'ready';
-    state.sceneMode = 'home';
+    state.sceneMode = quickRooms(state).length > 1 ? 'home' : 'orbit';
     if (!state.spaces[state.activeSpace]?.name) state.activeSpace = state.spaces.findIndex(space => space.name);
     useSelectedSpace();
     go('result');
@@ -8066,13 +8106,15 @@ function confirmedComposing(state, id) {
   // by the job the home points at: the answer itself changes the request (sizes, windows), so its digest moves on.
   // Only once the home stopped waiting: a new press keeps the earlier answer closed until its own one is in.
   const doneKey = state.generated?.job;
-  const finishedPage = () => state.quickDesign ? href('result', id) + '&view=home' : href(wholePlanChosen(state) ? 'layout-preview' : 'result', id);
+  const finishedPage = () => state.quickDesign
+    ? href('result', id) + (quickRooms(state).length > 1 ? '&view=home' : '&view=orbit')
+    : href(wholePlanChosen(state) ? 'layout-preview' : 'result', id);
   if (doneKey && doneKey === view?.pointer && !state.composeRequested && !waiting && !confirmedOpened.has(doneKey)) {
     confirmedOpened.add(doneKey);
     const wholePlan = wholePlanChosen(state);
     const checked = state.spaces.findIndex(space => space.source === 'photo' || space.manualDimensions?.size);
     state.activeSpace = Math.max(0, checked);
-    state.sceneMode = state.quickDesign ? 'home' : wholePlan ? 'orbit' : 'plan';
+    state.sceneMode = state.quickDesign && quickRooms(state).length > 1 ? 'home' : state.quickDesign || wholePlan ? 'orbit' : 'plan';
     // The room's name goes into the home's name from the page that pressed only (one save, not one per open tab).
     if (pressedHere.has(doneKey) || view.jobs[doneKey]?.owner === handedFrom) useSelectedSpace(); else setRoom(state.spaces[state.activeSpace]?.room ?? 0);
     location.replace(finishedPage());
@@ -8147,13 +8189,14 @@ const QUICK_FURNITURE = {客廳:'沙發・茶几', 餐廳:'餐桌椅', 廚房:'�
 function quickBuilding(state, {base, busy, body2, otherTab, styles}) {
   const rooms = quickRooms(state);
   const measured = measuredHome(state);
-  const home = measured ?? wholeHomeFromBrief(rooms, state.idea) ?? homeFromLegacy(rooms.map(room =>
+  const home = fixedPlanOf(state) ?? wholeHomeFromBrief(rooms, state.idea) ?? homeFromLegacy(rooms.map(room =>
     ({...spaceSize(room), id:room.id, name:room.name, space:room.kind})));
   const swatches = styleSwatches(mainStyle(state));
   const visual = el('div', {class:'focus-flow-visual quick-build-visual'},
     rooms.length > 0 && svg(whiteModelSvg(home, {label:'整間的白模：' + rooms.map(space => space.name).join('、')})),
     el('p', {class:'quick-build-pill', role:'status'}, busy && el('span', {class:'quick-spinner','aria-hidden':'true'}),
-      el('strong', {}, !busy ? '還沒配好' : otherTab ? '另一個分頁正在配' : measured ? '照你的平面圖，把整間配好' : '照你說的，把整間配好')));
+      el('strong', {}, !busy ? '還沒配好' : otherTab ? '另一個分頁正在配' : measured ? '照你的平面圖，把整間配好'
+        : fixedPlanOf(state) || state.entry?.path === 'room' ? '照你選的格局，把整間配好' : '照你說的，把整間配好')));
   const list = el('ul', {class:'quick-build-rooms', 'aria-label':'這次要規劃的空間'}, rooms.map(space =>
     el('li', {}, el('strong', {}, space.name),
       el('small', {}, QUICK_FURNITURE[space.kind] ?? '家具'))));
@@ -8264,7 +8307,8 @@ const storageCard = retry => el('div', {class:'flow-failure', role:'alert'}, el(
 
 /** C7′ is for a plan read from an upload with more than one of its rooms chosen; one chosen room is C7. */
 function wholePlanChosen(state) {
-  return state.homeModel?.source?.kind === 'plan' && state.homeModel.rooms.length > 1 && state.spaces.filter(space => space.source === 'plan').length > 1;
+  return Boolean(fixedPlanOf(state) && state.homeModel.rooms.length > 1
+    && state.spaces.filter(space => ['plan', 'preset'].includes(space.source)).length > 1);
 }
 
 function draftRoomSpecs(room, home) {
@@ -8526,7 +8570,12 @@ function gatherPage() {
     const bounds = generativeDimensionLimits('w', selected.kind);
     const value = el('input', {type:'number', inputmode:'decimal', step:'0.001', min:bounds[0], max:bounds[1],
       value:selected.w || '', required:'', placeholder:'暫估 ' + usual(selected, 'w'), 'aria-label':'房間長度（公尺）'});
-    const done = () => location.replace(href('gather'));
+    const done = () => {
+      if (state.entry?.path !== 'scan') { location.replace(href('gather')); return; }
+      selected.assumed = false;
+      saveProjects();
+      go('pick');
+    };
     const photo = selected.capturePhotos?.at(-1);
     const picture = photo?.mediaId && el('img', {class:'capture-review-photo', alt:selected.name + '巡拍照片', hidden:''});
     if (picture) draftStore.readProjectMedia(photo.mediaId, projectMediaScope(projects.get(projectId))).then(record => {
@@ -8543,11 +8592,11 @@ function gatherPage() {
       gatherNotice = '已記下' + selected.name + '的長度。';
       done();
     }}, el('label', {class:'flow-size'}, '房間長度（公尺）', value),
-      el('button', {type:'submit', class:'button primary'}, '確認長度'));
+      el('button', {type:'submit', class:'button primary'}, state.entry?.path === 'scan' ? '確認長度，挑風格' : '確認長度'));
     return focusedFlow('flow-capture-review', 1, null, [el('h1', {}, '確認一個尺寸'),
       el('p', {}, selected.name + '已保存 ' + capturedFrames + ' 張照片。知道房間長度，就先填一個尺寸。'),
       picture, form],
-      button('先略過', done, null, 'button secondary'));
+      button(state.entry?.path === 'scan' ? '先用暫估，挑風格' : '先略過', done, null, 'button secondary'));
   }
   const sourceLabel = field => {
     if (pendingSizeReview(selected, field)) return selected.sizeText[field] === null ? '舊草稿尺寸，待確認' : '文字讀到，待確認';

@@ -1,4 +1,4 @@
-import { usableHomePlan, checkHome, roomGeometry, signedArea } from './home-model.js';
+import { usableHomePlan, checkHome, fixedHomePlan, roomGeometry, signedArea } from './home-model.js';
 import { GENERATIVE_ROOM_KINDS, generativeDimensionLimits } from './generative-home.js';
 import { parseHome } from './intake.js';
 import { STYLE_PRESETS } from './style-cases.js';
@@ -110,7 +110,7 @@ export function readGenerativeBrief(raw, idea = '') {
 
 function recognizedPlan(home) {
   // Bound the input before running geometric checks. Full measured input is always kept as a single model.
-  return home?.source?.kind === 'plan' && usableHomePlan(home) && !checkHome(home).errors.length ? home : null;
+  return fixedHomePlan(home) && usableHomePlan(home) && !checkHome(home).errors.length ? home : null;
 }
 
 export function normalizeDesignStyles(raw) {
