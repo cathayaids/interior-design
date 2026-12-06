@@ -15,6 +15,8 @@ node scripts/bundle-room.mjs
 mkdir -p dist/fast-route dist/style-studio
 mv dist/index.html dist/app.js dist/lib dist/vendor dist/assets dist/fast-route/
 cp prototype/wireframe/index.html prototype/wireframe/oak.css prototype/wireframe/oak.js prototype/wireframe/room-scenes.js dist/
+# AD-113: the modules split out of oak.js (AD-047 §1.2).
+cp -R prototype/wireframe/ui dist/ui
 if [ "${V120_PUBLIC_DEFAULT:-}" = '1' ]; then
   sed 's/data-default-flow="classic"/data-default-flow="generative"/' prototype/wireframe/index.html > dist/index.html
 fi

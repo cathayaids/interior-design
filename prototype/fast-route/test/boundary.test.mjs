@@ -71,6 +71,20 @@ test('shared modules use no browser globals and no fetch', () => {
   assert.deepEqual(wrong, []);
 });
 
+// AD-047 §1.2: the wireframe's modules split out of oak.js (AD-113) and the layers each may import.
+const wireframe = join(repo, 'prototype/wireframe');
+const pageModules = dir => existsSync(join(wireframe, dir))
+  ? readdirSync(join(wireframe, dir), {recursive:true}).filter(name => name.endsWith('.js')).map(name => join(wireframe, dir, name)) : [];
+
+test('ui/ is the lowest layer: its modules import only each other', () => {
+  const files = pageModules('ui'), wrong = [];
+  assert.ok(files.length >= 2, 'ui/dom.js and ui/icons.js');
+  for (const file of files) for (const spec of specifiers(readFileSync(file, 'utf8'))) {
+    if (!spec.startsWith('.') || !resolve(dirname(file), spec).startsWith(join(wireframe, 'ui') + '/')) wrong.push(`${relative(wireframe, file)} -> ${spec}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
 test('the check catches a global and lets a local, a key or a word in a string pass', () => {
   assert.deepEqual(globalsUsed('export const f = () => document.title;'), ['document']);
   assert.deepEqual(globalsUsed('export const f = k => localStorage.getItem(k) ?? fetch(k);'), ['localStorage', 'fetch']);
