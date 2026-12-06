@@ -11012,10 +11012,14 @@ async function persistResultSave(project, {deviceOnly = false} = {}) {
   return false;
 }
 
+/** The second bedroom 想更像你 asks about, if the home has one (the dialog then asks three questions, else two). */
+function tuneSecondRoom(state) {
+  const beds = state.spaces.filter(room => room.kind === '臥室' || /次臥/.test(room.name));
+  return state.spaces.find(room => room.id === state.answers?.secondRoomId) ?? beds.find(room => /次臥/.test(room.name)) ?? beds[1];
+}
 function quickDesignTune(state) {
   const initial = {...state.answers, musts:state.answers?.musts ?? []};
-  const beds = state.spaces.filter(room => room.kind === '臥室' || /次臥/.test(room.name));
-  const secondRoom = state.spaces.find(room => room.id === initial.secondRoomId) ?? beds.find(room => /次臥/.test(room.name)) ?? beds[1];
+  const secondRoom = tuneSecondRoom(state);
   const answers = {...initial, musts:[...(initial.musts ?? [])]};
   const choice = (label, field, values) => el('fieldset', {class:'quick-tune-field'}, el('legend', {}, label),
     el('div', {class:'segmented'}, values.map(value => button(value, event => {
@@ -11598,17 +11602,26 @@ function focusedResultPage() {
   const houseLayout = bedrooms && livingRooms
     ? bedrooms + ' 房 ' + livingRooms + ' 廳'
     : wholeResultSpaces.length + ' 個空間';
+  // 12/06 NQ4/NMQ4: on 整間 想更像你 is a card beside the quote (bottom right on a desktop), and a phone has
+  // 解鎖完整設計 as the last full-width bar instead of in its crowded top row.
+  const tuneCard = wholeHome && canTune && el('button', {type:'button', class:'quick-tune-entry quick-tune-card',
+    'aria-haspopup':'dialog', 'aria-label':'想更像你？', 'aria-describedby':'quick-tune-note', onclick:event => openTune(event.currentTarget)},
+    el('span', {class:'quick-tune-text'}, el('strong', {}, '想更像你？'),
+      el('small', {id:'quick-tune-note'}, (tuneSecondRoom(draft) ? 3 : 2) + ' 個問題・可以不答')),
+    el('span', {class:'quick-tune-go', 'aria-hidden':'true'}, IC.arrow()));
   const compactActions = quickResult && !walking && el('div', {class:'quick-result-summary'},
     el('div', {class:'quick-quote-card'}, el('small', {}, wholeHome ? '整間初步報價' : '初步報價'),
       quickTotal,
       wholeHome && draft.manualLayout === 'ready' && el('small', {},
         detachedManualRooms() ? '依房間尺寸呈現基本配置' : '依平面圖呈現基本配置'),
       missingDesk && el('small', {}, '工作桌需要更多空間'),
-      wholeHome ? el('a', {href:href('whole') + '&detail=1', class:'button secondary'}, '看報價明細') : reportButton));
+      wholeHome ? el('a', {href:href('whole') + '&detail=1', class:'button secondary'}, '看報價明細') : reportButton),
+    tuneCard,
+    wholeHome && !draft.unlocked && el('a', {href:href('pricing'), class:'button primary quick-result-unlock-bar'}, IC.lock(), '解鎖完整設計'));
   const quickHeader = quickResult && !walking && el('header', {class:'focus-scene-header quick-result-header'},
     el('div', {class:'quick-result-title'},
       backToHome(),
-      wholeHome ? el('h1', {}, '你的家・' + houseLayout) : styleMenu),
+      wholeHome ? el('h1', {}, el('span', {}, '你的家・'), el('span', {}, houseLayout)) : styleMenu),
     el('div', {class:'quick-result-top-actions'}, save,
       el('a', {class:'button secondary quick-result-stills',
         href:href('pricing') + '&from=result&feature=photos', 'aria-label':'高清照片'},
@@ -11617,8 +11630,7 @@ function focusedResultPage() {
     el('div', {class:'quick-result-navigation'},
       homeOverviewAvailable() && el('div', {class:'focus-modes', role:'group', 'aria-label':'整間或房間'},
         button('整間', () => switchMode('home'), wholeHome), button('房間', () => switchMode('orbit'), !wholeHome)),
-      wholeHome ? [styleMenu, canTune && el('button', {type:'button', class:'pill-btn quick-tune-entry',
-        'aria-haspopup':'dialog', onclick:event => openTune(event.currentTarget)}, '想更像你？')] : [roomsMenu,
+      wholeHome ? styleMenu : [roomsMenu,
         el('div', {class:'focus-modes', 'aria-label':'房間檢視', role:'group'},
           modes.filter(([key]) => key !== 'home').map(([key,label]) => button(label, () => switchMode(key), mode === key)))]));
   const resultView = el('section', {class:'focused-result','data-light':draft.daylight,'data-view':wholeHome ? 'plan' : mode,

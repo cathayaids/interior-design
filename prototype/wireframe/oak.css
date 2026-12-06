@@ -4498,11 +4498,11 @@ dialog.photo-render .button {width:100%}
 .focused-result[data-quick-result] .quick-result-navigation {display:flex;align-items:center;flex-wrap:wrap;gap:6px;grid-column:1/-1}
 .focused-result[data-quick-result] .quick-result-navigation .focus-modes {height:auto}
 .focused-result[data-quick-result] .quick-result-navigation .focus-modes button {height:auto;min-height:44px}
-.focused-result[data-quick-result] .quick-result-navigation .quick-tune-entry {min-height:44px;white-space:nowrap}
 .focused-result[data-quick-result] .quick-result-navigation>.focus-rooms {position:relative;inset:auto}
 .focused-result[data-quick-result][data-view="plan"] .focus-scene-stage {margin:0}
 .focused-result[data-quick-result][data-home]>.photo-summary,
-.focused-result[data-quick-result][data-home]>.photo-render-chip {display:none}
+.focused-result[data-quick-result][data-home]>.photo-render-chip,
+.focused-result[data-quick-result][data-home] .photo-render-entry {display:none}
 .focused-result[data-quick-result] .quick-result-summary {display:flex;align-items:end;gap:10px;flex-wrap:wrap}
 .focused-result[data-quick-result] .quick-quote-card {
   display:grid;gap:4px;padding:10px 14px;background:var(--card);border-radius:var(--radius-md);color:var(--ink);
@@ -5372,4 +5372,149 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 @media (max-width:360px){
   #screen .where-tabs button{gap:4px;font-size:14px}
   #screen .where-tabs svg{width:16px;height:16px}
+}
+
+/* ===== 12/06 NQ4_Home / NMQ4_Home: 整間 3D =====
+ * Wide screens: the whole home fills a rounded card and the controls float on its edges (top bar, room row centred
+ * at the bottom, checks and quote bottom left, 想更像你 bottom right). The 3D sits between the top bar and the room
+ * row, so its corners and shadow are never under a control. Narrower screens stack the same controls under the card. */
+#screen .focused-result[data-quick-result][data-home] {--b4-pad:16px;--b4-edge:20px;background:var(--paper)}
+#screen .focused-result[data-quick-result][data-home] .result-home-stage {margin:0;border-radius:24px;background:var(--linen)}
+#screen .focused-result[data-quick-result][data-home] .result-home .whole-home-3d {border-radius:0;background:transparent}
+#screen .focused-result[data-quick-result][data-home] .quick-result-title h1 {
+  display:flex;align-items:center;min-height:52px;margin:0;padding:0 18px;border-radius:24px;
+  background:var(--scene-glass);box-shadow:var(--scene-shadow);font-size:15px;font-weight:600;line-height:1.3;
+}
+#screen .focused-result[data-quick-result][data-home] .quick-result-title>a.return-home {
+  min-height:52px;padding:0 16px 0 10px;border-radius:24px;background:var(--scene-glass);box-shadow:var(--scene-shadow);
+}
+#screen .focused-result[data-quick-result][data-home] .quick-result-title h1 {flex-wrap:wrap;align-content:center}
+#screen .focused-result[data-quick-result][data-home] .quick-result-title h1>span {white-space:nowrap}
+#screen .focused-result[data-quick-result][data-home] .quick-result-top-actions {gap:12px}
+#screen .focused-result[data-quick-result][data-home] .quick-result-top-actions .button {
+  min-height:52px;padding:0 20px;border:0;border-radius:24px;font-size:15px;font-weight:600;box-shadow:var(--scene-shadow);
+}
+#screen .focused-result[data-quick-result][data-home] .quick-result-top-actions .button.secondary {background:var(--scene-glass);color:var(--ink)}
+#screen .focused-result[data-quick-result][data-home] .quick-result-navigation {justify-content:center;gap:8px}
+#screen .focused-result[data-quick-result][data-home] .quick-result-navigation .focus-modes {
+  padding:4px;border-radius:24px;background:var(--scene-glass);box-shadow:var(--scene-shadow);
+}
+#screen .focused-result[data-quick-result][data-home] .quick-result-navigation .focus-modes button {border-radius:24px;min-height:44px}
+#screen .focused-result[data-quick-result][data-home] .quick-result-navigation .focus-style>summary {
+  min-height:52px;border-radius:24px;background:var(--scene-glass);box-shadow:var(--scene-shadow);
+}
+#screen .focused-result[data-quick-result][data-home] .home-overview-rooms .pill-btn {
+  min-height:44px;padding:0 16px;border:0;border-radius:24px;background:var(--scene-glass);box-shadow:var(--scene-shadow);
+  font-size:14px;font-weight:600;color:var(--ink);
+}
+#screen .focused-result[data-quick-result][data-home] .home-overview-rooms .pill-btn[aria-pressed=true] {background:var(--ink);color:var(--card)}
+/* The room buttons wrap instead of scrolling, so their shadows are not clipped into a box. */
+#screen .focused-result[data-quick-result][data-home] .home-overview-rooms {flex-wrap:wrap;justify-content:center;overflow:visible;padding:0}
+#screen .focused-result[data-quick-result][data-home] .quick-overview-hint {
+  justify-self:center;width:max-content;max-width:100%;padding:4px 10px;border-radius:12px;background:rgba(255,255,255,.8);font-size:12px;
+}
+#screen .focused-result[data-quick-result][data-home] .result-assessment-preview {
+  width:min(380px,100%);background:var(--scene-glass);border-radius:16px;
+}
+#screen .focused-result[data-quick-result][data-home] .quick-quote-card {
+  grid-template-columns:auto auto;align-items:center;column-gap:16px;row-gap:0;padding:10px 12px 10px 18px;
+  border-radius:16px;background:var(--scene-glass);box-shadow:var(--scene-shadow);
+}
+#screen .focused-result[data-quick-result][data-home] .quick-quote-card>small {grid-column:1;font-size:11px;color:var(--muted)}
+#screen .focused-result[data-quick-result][data-home] .quick-quote-card>strong {grid-column:1;font-size:22px;font-weight:600;line-height:1.25;white-space:nowrap}
+#screen .focused-result[data-quick-result][data-home] .quick-quote-card>.button {grid-column:2;grid-row:1/span 2;min-height:44px;margin:0;padding:0 16px;border-radius:24px}
+#screen .focused-result[data-quick-result][data-home] .quick-tune-card {
+  display:flex;align-items:center;gap:12px;min-height:44px;margin:0;padding:12px 14px 12px 18px;border:0;border-radius:16px;
+  background:var(--scene-glass);box-shadow:var(--scene-shadow);color:var(--ink);text-align:start;cursor:pointer;
+}
+#screen .focused-result[data-quick-result][data-home] .quick-tune-text {display:flex;flex-direction:column;line-height:1.35}
+#screen .focused-result[data-quick-result][data-home] .quick-tune-text strong {font-size:15px;font-weight:600}
+#screen .focused-result[data-quick-result][data-home] .quick-tune-text small {font-size:12px;color:var(--muted)}
+#screen .focused-result[data-quick-result][data-home] .quick-tune-go {
+  display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:16px;background:var(--ink);color:var(--card);
+}
+#screen .focused-result[data-quick-result][data-home] .quick-result-unlock-bar {display:none}
+#screen .focused-result[data-quick-result][data-home] .focus-scene-footer :is(.focus-result-actions,.quick-result-summary) {display:contents}
+#screen .focused-result[data-quick-result][data-home] .focus-scene-footer {
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:end;gap:8px;
+}
+#screen .focused-result[data-quick-result][data-home] .result-assessment-preview {grid-column:1}
+#screen .focused-result[data-quick-result][data-home] .quick-quote-card {grid-column:1;justify-self:start}
+#screen .focused-result[data-quick-result][data-home] .quick-tune-card {grid-column:3;grid-row:2;justify-self:end}
+
+@media (min-width:1101px) {
+  #screen .focused-result[data-quick-result][data-home] {display:block;height:100dvh;min-height:600px;padding:0}
+  #screen .focused-result[data-quick-result][data-home] .result-home-stage {position:absolute;inset:var(--b4-pad)}
+  /* The 3D takes what is left under the top bar (20 + 52 + 12) and above the hint and the room row, which wraps
+   * (and so pushes the 3D up) when a home has more rooms than fit between the bottom corner cards. */
+  #screen .focused-result[data-quick-result][data-home] .result-home-stage>.result-home {
+    position:relative;height:100%;padding:84px var(--b4-edge) var(--b4-edge);gap:8px;
+  }
+  #screen .focused-result[data-quick-result][data-home] .home-overview-rooms {
+    justify-self:center;width:max-content;max-width:calc(100% - 2 * 400px);z-index:3;
+  }
+  #screen .focused-result[data-quick-result][data-home] .quick-overview-hint {z-index:3}
+  /* No WebGL: the flat plan stays clear of the bottom corner cards. */
+  #screen .focused-result[data-quick-result][data-home] .whole-home-3d[data-fallback="plan"]>svg {
+    max-width:calc(100% - 2 * 400px);padding-block:12px;box-sizing:border-box;
+  }
+  /* A note (no 3D here, rooms not placed yet) sits under the 3D, above the hint, never over the home. */
+  #screen .focused-result[data-quick-result][data-home] .home-overview-note {
+    justify-self:center;width:max-content;max-width:calc(100% - 2 * 400px);z-index:3;
+    padding:6px 12px;border-radius:12px;background:var(--scene-glass);
+  }
+  #screen .focused-result[data-quick-result][data-home] .quick-result-header {
+    position:absolute;inset:calc(var(--b4-pad) + var(--b4-edge)) calc(var(--b4-pad) + var(--b4-edge)) auto;z-index:4;
+    display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;pointer-events:none;
+  }
+  #screen .focused-result[data-quick-result][data-home] .quick-result-header>* {pointer-events:auto}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-title {grid-column:1;grid-row:1;justify-self:start;gap:12px}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-navigation {grid-column:2;grid-row:1}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-top-actions {grid-column:3;grid-row:1;justify-self:end}
+  #screen .focused-result[data-quick-result][data-home] .focus-scene-footer {
+    position:absolute;inset:auto calc(var(--b4-pad) + var(--b4-edge)) calc(var(--b4-pad) + var(--b4-edge));z-index:4;pointer-events:none;
+  }
+  #screen .focused-result[data-quick-result][data-home] .focus-scene-footer :is(.result-assessment-preview,.quick-quote-card,.quick-tune-card) {pointer-events:auto}
+}
+@media (max-width:1100px) {
+  #screen .focused-result[data-quick-result][data-home] {
+    display:grid;grid-template-rows:auto minmax(280px,1fr) auto;height:auto;min-height:100dvh;
+    padding:var(--b4-pad) var(--b4-pad) max(var(--b4-pad),env(safe-area-inset-bottom));gap:10px;
+  }
+  #screen .focused-result[data-quick-result][data-home] .quick-result-header {grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-title {grid-column:1;grid-row:1}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-top-actions {grid-column:2;grid-row:1;justify-self:end;gap:8px}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-navigation {grid-column:1/-1;grid-row:2}
+  #screen .focused-result[data-quick-result][data-home] .result-home-stage>.result-home {padding:12px 8px 4px}
+  #screen .focused-result[data-quick-result][data-home] .focus-scene-footer {grid-template-columns:minmax(0,1fr) auto;align-items:stretch}
+  #screen .focused-result[data-quick-result][data-home] .result-assessment-preview {grid-column:1/-1;width:auto}
+  #screen .focused-result[data-quick-result][data-home] .quick-quote-card {justify-self:stretch}
+  #screen .focused-result[data-quick-result][data-home] .quick-tune-card {grid-column:2;justify-self:stretch}
+}
+@media (max-width:720px) {
+  #screen .focused-result[data-quick-result][data-home] {--b4-pad:12px;grid-template-rows:auto minmax(300px,1fr) auto;gap:8px}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-title>a.return-home {min-height:44px;padding:0 12px 0 8px}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-title h1 {min-height:44px;padding:0 12px;font-size:14px}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-top-actions .button {min-height:44px;padding:0 14px;font-size:14px}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-top-actions .quick-result-stills {min-width:44px;padding:0}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-stills .quick-stills-compact {display:none}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-navigation .focus-style>summary {min-height:44px}
+  #screen .focused-result[data-quick-result][data-home] .home-overview-rooms .pill-btn {min-height:40px;padding:0 12px;font-size:13px}
+  #screen .focused-result[data-quick-result][data-home] .quick-overview-hint {display:none}
+  /* NMQ4: on a phone the model's backdrop runs edge to edge, so the home gets the full width. */
+  #screen .focused-result[data-quick-result][data-home] .result-home-stage {margin-inline:calc(-1 * var(--b4-pad));border-radius:0}
+  #screen .focused-result[data-quick-result][data-home] .result-home-stage>.result-home {padding:4px 0 10px}
+  #screen .focused-result[data-quick-result][data-home] .quick-quote-card {grid-template-columns:auto;padding:8px 14px}
+  #screen .focused-result[data-quick-result][data-home] .quick-quote-card>strong {font-size:17px}
+  #screen .focused-result[data-quick-result][data-home] .quick-quote-card>.button {grid-column:1;grid-row:auto;min-height:36px;justify-self:start;padding:0 12px;font-size:13px}
+  #screen .focused-result[data-quick-result][data-home] .quick-tune-card {padding:10px 12px}
+  #screen .focused-result[data-quick-result][data-home] .quick-tune-text strong {font-size:13px}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-unlock-bar {
+    display:flex;grid-column:1/-1;justify-self:stretch;width:auto;background:var(--ink);color:var(--card);justify-content:center;align-items:center;gap:8px;min-height:52px;margin:0;border-radius:24px;font-size:15px;
+  }
+}
+@media (max-width:360px) {
+  #screen .focused-result[data-quick-result][data-home] .quick-result-title>a.return-home span {display:none}
+  #screen .focused-result[data-quick-result][data-home] .quick-result-title>a.return-home {padding:0;min-width:44px;justify-content:center}
+  #screen .focused-result[data-quick-result][data-home] .quick-tune-go {display:none}
 }
