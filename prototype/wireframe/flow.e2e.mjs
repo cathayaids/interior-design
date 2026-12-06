@@ -8745,8 +8745,20 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await panelFile(page).setInputFiles(plan('C-reload.jpg'));
       await waitReads(3);
       await settled(page);
+      // The page before the reload may still hold its tab lock when the new one looks (the browser frees it a moment
+      // later). Held here on purpose: the pick shows as read elsewhere, then, once freed, as this tab's unread pick.
+      const lastTab = await page.evaluate(id => window.draftStore.readPlanRead(id).then(record => record.tab), home);
+      other = await context.newPage();
+      await other.goto(base + '?flow=classic#entry');
+      await other.evaluate(name => new Promise(held => navigator.locks.request(name, {steal:true},
+        () => { held(); return new Promise(free => { window.freeLastTab = free; }); })), 'interior-design.tab:' + lastTab);
       await page.reload();
+      await main.getByText('另一個分頁正在讀這張平面圖', {exact:true}).waitFor();
+      await other.evaluate(() => window.freeLastTab());
       await main.getByText('上次選的平面圖還沒讀完', {exact:true}).waitFor();
+      await other.close();
+      other = null;
+      assert.equal(reads, 3, 'nothing was read again by itself');
       assert.equal(await button('變成 3D').getAttribute('aria-disabled'), 'true');
       await button('重試').click();
       await waitReads(4);
@@ -8758,6 +8770,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await waitReads(5);
       await settled(page);
       await page.goto(base + '?flow=quick#entry');
+      await page.locator('body[data-page="entry"]').waitFor();
       await page.goto(pick);
       await main.getByText('上次選的平面圖還沒讀完', {exact:true}).waitFor();
       await button('先用剛才讀到的').click();

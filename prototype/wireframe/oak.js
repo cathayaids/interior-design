@@ -5430,6 +5430,7 @@ let entrySay = false;        // 「沒有平面圖？說一句也行」 was open
 const quickReads = new Map();
 /** A pick stored but not read in this tab (a reload, another home opened meanwhile, or another tab's pick): id -> note. */
 const planReadNotes = new Map();
+const watchedPlanReaders = new Set();
 let entryNote = '';
 let looksPreloaded = false;
 /** The six look pictures start loading on B1, so B2 shows them at once (A7 #9). */
@@ -7781,13 +7782,32 @@ async function stagePlanRead(id, run, retryToken) {
 function loadPlanReadNote(id) {
   const project = projects.get(id);
   if (!project?.gen || planReadNotes.has(id)) return;
-  planReadNotes.set(id, {loading:true});
+  const loading = {loading:true};
+  planReadNotes.set(id, loading);
   inBackground(async () => {
     const waiting = await draftStore.readPlanRead(project.id);
     const alive = waiting && waiting.tab !== TAB_ID && (await draftStore.liveTabs())?.includes(waiting.tab);
-    if (planReadNotes.get(id)?.loading) planReadNotes.set(id, waiting ? {...waiting, elsewhere:Boolean(alive)} : null);
+    if (planReadNotes.get(id) === loading) {
+      planReadNotes.set(id, waiting ? {...waiting, elsewhere:Boolean(alive)} : null);
+      if (alive) watchPlanReader(waiting.tab);
+    }
     if (projectId === id && location.hash.startsWith('#pick')) render(false);
   });
+}
+function watchPlanReader(tab) {
+  if (watchedPlanReaders.has(tab)) return;
+  watchedPlanReaders.add(tab);
+  // A reload can still see the old document's tab lock. When the reader goes away, offer the stored pick again.
+  navigator.locks.request(TAB_LOCK + tab, {mode:'shared'}, () => {}).then(() => {
+    watchedPlanReaders.delete(tab);
+    let refresh = false;
+    for (const [id, note] of planReadNotes) {
+      if (!note?.elsewhere || note.tab !== tab) continue;
+      planReadNotes.delete(id);
+      if (id === projectId) refresh = true;
+    }
+    if (refresh && location.hash.startsWith('#pick')) render(false);
+  }, () => watchedPlanReaders.delete(tab));
 }
 async function retryStoredPlanRead(id, note) {
   const project = projects.get(id);
