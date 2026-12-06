@@ -2021,7 +2021,7 @@ function roomSizeForm() {
   return el('form', {class:'stack', style:'padding-top:8px', onsubmit:event => {
     event.preventDefault();
     const [w, d] = [...event.currentTarget.querySelectorAll('input')].map(input => input.valueAsNumber);
-    changeDraft(d => d.roomSizes.set(index, {w, d}));
+    changeDraft($draft => $draft.roomSizes.set(index, {w, d}));
     render(false);
   }},
   el('small', {role:'status'}, size ? '已儲存手改尺寸，重選平面圖會保留。' : '點左邊平面圖房間可切換並修改尺寸。'),
@@ -2074,7 +2074,7 @@ function stylePrice(style) {
   const value = price(sumCosts(roomCostItems(0)));
   putDraft('edits', keep[3]);   // a v2 room's colourways are in its edits (setStyle replaced the object, never changed it)
   putDraft('style', keep[0]);
-  if (keep[1]) changeDraft(d => d.changedRooms.add(0)); else changeDraft(d => d.changedRooms.delete(0));
+  if (keep[1]) changeDraft($draft => $draft.changedRooms.add(0)); else changeDraft($draft => $draft.changedRooms.delete(0));
   putDraft('chairChanged', keep[2]);
   return value;
 }
@@ -2336,9 +2336,9 @@ function findingList(findings, prefix, filter = 'all') {
               reviewAdoption = {project:projectId, space:activeSpace()?.id, message:draft.editMessage};
               go('edit');
             }}, '採納，回編輯套用'),
-          el('button', {type:'button', 'aria-label':'不處理：' + item.name, onclick:refresh(() => changeDraft(d => d.dismissed.add(key)))}, '不處理')),
+          el('button', {type:'button', 'aria-label':'不處理：' + item.name, onclick:refresh(() => changeDraft($draft => $draft.dismissed.add(key)))}, '不處理')),
         dismissed && actions(el('button', {type:'button', 'aria-label':'改回要處理：' + item.name,
-          onclick:refresh(() => changeDraft(d => d.dismissed.delete(key)))}, '改回要處理'))),
+          onclick:refresh(() => changeDraft($draft => $draft.dismissed.delete(key)))}, '改回要處理'))),
       pill(displayStatus, tone));
     // Noted before the control's own handler redraws the page.
     const answering = event => { if (event.type !== 'click' || event.target.closest('.feng-question, form')) putDraft('reviewFollow', key); };
@@ -3882,7 +3882,7 @@ function aiPanel(trailing = null) {
             el('small', {class:'ai-blocked'}, '放不下：' + item.reason),
             alt
               ? button('改放到旁邊 ' + alt.dist + ' 公分處', () => {
-                  changeDraft(d => (d.aiPlan.items[index] = {...item, cmd:alt.cmd, ok:true, pick:true, reason:'', warnings:[], label:describeEdit(alt.cmd, room)}));
+                  changeDraft($draft => ($draft.aiPlan.items[index] = {...item, cmd:alt.cmd, ok:true, pick:true, reason:'', warnings:[], label:describeEdit(alt.cmd, room)}));
                   if (editScene?.api) syncEditScene(editScene.room);
                   render(false);
                 }, null, 'pill-btn secondary')
@@ -3897,7 +3897,7 @@ function aiPanel(trailing = null) {
         el('label', {class:'ai-pick'},
           el('input', {type:'checkbox', ...(item.pick ? {checked:''} : {}),
             onchange:event => {
-              changeDraft(d => (d.aiPlan.items[index].pick = event.target.checked));
+              changeDraft($draft => ($draft.aiPlan.items[index].pick = event.target.checked));
               if (editScene?.api) syncEditScene(editScene.room);
               render(false);
             }}),
@@ -10125,7 +10125,7 @@ const pages = {
     const closeTarget = space || !draft.source && !draft.roomSizes.size ? 'space' : 'read';
     const current = draft.shot;
     const captureNext = () => {
-      if (!draft.photos[current]) changeDraft(d => (d.photos[current] = shots[current] + '（示意拍攝）'));
+      if (!draft.photos[current]) changeDraft($draft => ($draft.photos[current] = shots[current] + '（示意拍攝）'));
       putDraft('shot', Math.min(shots.length - 1, current + 1));
       render(false);
     };
@@ -10160,7 +10160,7 @@ const pages = {
                 space.observations = space.suggestedWindow = undefined;
                 space.photo = URL.createObjectURL(file);
               }
-              changeDraft(d => (d.photos[draft.shot] = file.name));
+              changeDraft($draft => ($draft.photos[draft.shot] = file.name));
               putDraft('shot', Math.min(shots.length - 1, draft.shot + 1));
               render(false);
             }})),
@@ -10613,8 +10613,8 @@ const pages = {
                 draft.view !== '實景' && el('p', {class:'muted materials-quote'}, '目前' + name + '初步報價（示意）：', el('strong', {}, estimate())),
               ]
             : actions(button('換一款：' + roomOptions[draft.room][changedRoom() ? 0 : 1], refresh(() => {
-                if (changedRoom()) changeDraft(d => d.changedRooms.delete(draft.room));
-                else changeDraft(d => d.changedRooms.add(draft.room));
+                if (changedRoom()) changeDraft($draft => $draft.changedRooms.delete(draft.room));
+                else changeDraft($draft => $draft.changedRooms.add(draft.room));
                 bumpDraft('layoutVersion');
               }), changedRoom())),
           el('b', {class:'panel-subtitle'}, name + '用到的・同一份資料建 3D、算報價、列施工清單'),
@@ -10757,7 +10757,7 @@ const pages = {
           el('h1', {id:'layout-question', tabindex:'-1'}, prompt),
           el('div', {class:'quiz-choices', role:'group', 'aria-label':prompt}, choices.map(([name, note], i) =>
             el('button', {type:'button', class:'quiz-radio-btn choice-card', 'aria-pressed':String(draft.quizAnswers[step] === i),
-              onclick:refresh(() => { changeDraft(d => (d.quizAnswers[step] = i)); })},
+              onclick:refresh(() => { changeDraft($draft => ($draft.quizAnswers[step] = i)); })},
               el('span', {class:'quiz-radio-dot', 'aria-hidden':'true'}),
               el('span', {style:'display:flex;flex-direction:column;line-height:1.4'}, el('strong', {}, name), el('small', {}, note))))),
           liangBubble(answered
@@ -10986,8 +10986,8 @@ const pages = {
             onclick:refresh(() => {
               if (locked) return;
               teamNote = '';
-              if (draft.teams.has(i)) changeDraft(d => d.teams.delete(i));
-              else if (draft.teams.size < 3) changeDraft(d => d.teams.add(i));
+              if (draft.teams.has(i)) changeDraft($draft => $draft.teams.delete(i));
+              else if (draft.teams.size < 3) changeDraft($draft => $draft.teams.add(i));
               else teamNote = '最多選 3 組。要換的話，先取消一組。';   // a fourth one is not selected
             })},
             el('span', {class:'team-avatar', 'aria-hidden':'true'}, '照片'),
