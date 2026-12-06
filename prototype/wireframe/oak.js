@@ -7195,7 +7195,7 @@ setInterval(() => {
 }, 2000);
 
 /** This page sends one claimed attempt: dispatch first, then the request, then its answer (kept until it is stored). */
-async function runJob(id, claim, body, stage, idea = null) {
+async function runJob(id, claim, body, stage, {idea = null, pending = null} = {}) {
   const key = claim.key, attemptId = claim.job.attemptId;
   jobRuns.set(key, {attemptId, stage, body, idea, projectId:id});
   const sent = await draftStore.dispatchJob({key, attemptId, owner:TAB_ID}, id);
@@ -7204,6 +7204,11 @@ async function runJob(id, claim, body, stage, idea = null) {
     // The store could not mark it sent: nothing went out. Say so; 重試本機儲存 sends this same attempt's request then.
     if (sent === 'unavailable') { unsentHere.add(attemptId); storageTrouble.set(id, () => {}); }
     if (sent === 'plan-reading') reopenPendingPlan(id);
+    if (sent === 'stale' && pending) {
+      pressedHere.delete(key);
+      await refreshFromStore(false);
+      reopenOfflineConfirmation(id, pending);
+    }
     await refreshJobs(id, stage, [key]);
     if (sent === 'unavailable' && projectId === id) render(false);
     return;
@@ -7261,7 +7266,7 @@ async function claimReading(id, {retryOf = null} = {}) {
     storageTrouble.delete(id);
     readingFor.set(id, {idea, key:claim.key});
     rememberClaim(id, 'understand', claim);
-    if (claim.status === 'own') runJob(id, claim, body, 'understand', idea);
+    if (claim.status === 'own') runJob(id, claim, body, 'understand', {idea});
     if (claim.status === 'done') await refreshFromStore(true);
   } finally {
     claiming.delete(slot);
@@ -8267,6 +8272,9 @@ function reopenPendingPlan(id) {
   draft.composeRequested = false;
   go('pick', id);
 }
+function reopenOfflineConfirmation(id, pending) {
+  if (projectId === id && location.hash.startsWith('#composing')) location.replace(pending.hash);
+}
 /** C1's press (and 重新生成): one claim for every tab of this home; the sender sends, the others wait for its answer. */
 async function claimConfirmed(id, {retryOf = null, pending = null} = {}) {
   const slot = id + '|confirmed';
@@ -8279,20 +8287,17 @@ async function claimConfirmed(id, {retryOf = null, pending = null} = {}) {
       await draftStore.idle();
       const project = projects.get(id);
       if (!project?.gen) { storageTrouble.set(id, () => claimConfirmed(id, {retryOf, pending})); return; }
-      if (!project.draft.composeRequested) return;   // left B4 (or switched to the manual sizes) before the claim
       body = confirmedRequest(project.draft).body;
       if (pending && (project.gen !== pending.gen || canonical(body) !== pending.body || looksPicked(project.draft) !== pending.picked)) {
-        if (projectId === id && location.hash.startsWith('#composing')) {
-          project.draft.composeRequested = false;
-          saveProjects();
-          location.replace(pending.hash);
-        }
+        reopenOfflineConfirmation(id, pending);
         return;
       }
+      if (!project.draft.composeRequested) return;   // left B4 (or switched to the manual sizes) before the claim
       claim = await draftStore.claimJob({projectId:id, gen:project.gen, rev:project.rev, stage:'confirmed',
-        digest:await requestDigest(body), owner:TAB_ID, merge:await confirmedMergeCheck(id), retryOf});
+        checkRevision:Boolean(pending), digest:await requestDigest(body), owner:TAB_ID, merge:await confirmedMergeCheck(id), retryOf});
       if (claim.status !== 'stale') break;
       await refreshFromStore(false);   // another tab changed the home meanwhile: press again on what it is now
+      if (pending) { reopenOfflineConfirmation(id, pending); return; }
     }
     if (claim?.status === 'plan-reading') { reopenPendingPlan(id); return; }
     if (!claim || ['unavailable', 'gone'].includes(claim.status)) { storageTrouble.set(id, () => claimConfirmed(id, {retryOf, pending})); return; }
@@ -8300,7 +8305,7 @@ async function claimConfirmed(id, {retryOf = null, pending = null} = {}) {
     if (claim.merged) announce();
     pressedHere.add(claim.key);
     rememberClaim(id, 'confirmed', claim);
-    if (claim.status === 'own') runJob(id, claim, body, 'confirmed');
+    if (claim.status === 'own') runJob(id, claim, body, 'confirmed', {pending});
     await refreshFromStore(false);
   } finally {
     claiming.delete(slot);

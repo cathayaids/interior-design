@@ -111,14 +111,16 @@ async function mergeInto(tx, project, job, merge) {
  *   computed on, patch(draft) → draft: this press's own design change (written by the sender; with carry, also when
  *   the press meets the same request already sent or finished but the home does not have its inputs yet), merge(project, job)
  *   → draft|null: reading a finished job back into the project, explicit: a press (moves the project's pointer),
- *   intent: the waiting press this claim consumes, retryOf: the attempt id the person chose to retry}
+ *   intent: the waiting press this claim consumes, retryOf: the attempt id the person chose to retry,
+ *   checkRevision: bind this confirmation to the given revision through dispatch}
  * @returns {{status:'own'|'follow'|'done'|'failed'|'unknown'|'stale'|'gone'|'not-owner'|'plan-reading', key?, job?, rev?, merged?}}
  */
 export async function claimJob(tx, request, at, attemptId) {
-  const {projectId, gen, stage, digest, owner, alive = null, rev = null, patch = null, carry = false, merge = null, explicit = true, intent = null, retryOf = null} = request;
+  const {projectId, gen, stage, digest, owner, alive = null, rev = null, patch = null, carry = false, merge = null, explicit = true, intent = null, retryOf = null, checkRevision = false} = request;
   const project = await liveProject(tx, projectId, gen, at);
   if (!project) return {status:'gone'};
   if (stage === 'confirmed' && await planReading(tx, projectId, gen)) return {status:'plan-reading'};
+  if (checkRevision && rev !== project.rev) return {status:'stale', rev:project.rev};
   const intentKey = intent ? intentKeyOf(projectId, gen, intent) : null;
   if (intentKey && (await tx.get('meta', intentKey))?.owner !== owner) return {status:'not-owner'};
   const key = jobKeyOf({projectId, gen, stage, digest});
@@ -137,9 +139,10 @@ export async function claimJob(tx, request, at, attemptId) {
   }
   let current = job, written = project, merged = false, carried = false;
   if (status === 'own') {
-    current = {key, kind:'job', projectId, gen, stage, digest, attemptId, state:'reserved', owner, at, attempts:(job?.attempts ?? 0) + 1};
-    await tx.put('meta', current);
     if (patch) { written = {...project, draft:patch(project.draft), rev:project.rev + 1}; await tx.put('projects', written); }
+    current = {key, kind:'job', projectId, gen, stage, digest, attemptId, state:'reserved', owner, at,
+      attempts:(job?.attempts ?? 0) + 1, ...(checkRevision ? {dispatchRev:written.rev} : {})};
+    await tx.put('meta', current);
   } else if (carry && patch && explicit && rev === project.rev && ['follow', 'done'].includes(status)) {
     // The same request is already sent or finished, but this press asks for more than the home has (a taste typed
     // again): its own change goes in with it, on the revision it was made on, so the draft and its inputs stay together.
@@ -159,10 +162,17 @@ export async function claimJob(tx, request, at, attemptId) {
 export async function dispatchJob(tx, {key, attemptId, owner}, at) {
   const job = await tx.get('meta', key);
   if (!job || job.attemptId !== attemptId || job.owner !== owner || job.state !== 'reserved') return false;
-  if (!await liveProject(tx, job.projectId, job.gen, at)) { await tx.delete('meta', key); return false; }
+  const project = await liveProject(tx, job.projectId, job.gen, at);
+  if (!project) { await tx.delete('meta', key); return false; }
   if (job.stage === 'confirmed' && await planReading(tx, job.projectId, job.gen)) {
     await tx.delete('meta', key);
     return 'plan-reading';
+  }
+  if (job.dispatchRev !== undefined && job.dispatchRev !== project.rev) {
+    await tx.delete('meta', key);
+    const pointer = pointerKeyOf(job.projectId, job.gen, job.stage);
+    if ((await tx.get('meta', pointer))?.job === key) await tx.delete('meta', pointer);
+    return 'stale';
   }
   await tx.put('meta', {...job, state:'dispatched', dispatchedAt:at});
   return true;
