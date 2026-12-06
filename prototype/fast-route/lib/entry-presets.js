@@ -20,11 +20,11 @@ export const LAYOUTS = Object.freeze([
     ['客廳', 0, 0, 4.2, 4.4], ['餐廳', 4.2, 0, 7, 4.4], ['廚房', 7, 0, 9.4, 2.4], ['衛浴', 7, 2.4, 9.4, 4.4],
     ['主臥', 0, 4.4, 4.8, 8], ['次臥', 4.8, 4.4, 9.4, 8]]},
   {id:'3r2l', name:'3房2廳', pings:[30, 35, 40, 45], rooms:[
-    ['主臥', 0, 0, 4, 3.8], ['次臥', 4, 0, 7.4, 3.8], ['小臥室', 7.4, 0, 10.4, 3.8],
-    ['客廳', 0, 3.8, 5, 8.6], ['餐廳', 5, 3.8, 8, 8.6], ['廚房', 8, 3.8, 10.4, 6.4], ['衛浴', 8, 6.4, 10.4, 8.6]]},
+    ['主臥', 0, 0, 3.8, 3.8], ['次臥', 3.8, 0, 6.8, 3.8], ['小臥室', 6.8, 0, 10.4, 3.8],
+    ['客廳', 0, 3.8, 5, 8.6], ['餐廳', 5, 3.8, 8.4, 8.6], ['廚房', 8.4, 3.8, 10.4, 6.4], ['衛浴', 8.4, 6.4, 10.4, 8.6]]},
   {id:'4r+', name:'4房以上', pings:[35, 40, 50, 60], rooms:[
-    ['主臥', 0, 0, 3.8, 3.6], ['次臥', 3.8, 0, 6.8, 3.6], ['小臥室', 6.8, 0, 9.6, 3.6], ['臥室', 9.6, 0, 12.2, 3.6],
-    ['客廳', 0, 3.6, 5.6, 8.4], ['餐廳', 5.6, 3.6, 8.4, 8.4], ['廚房', 8.4, 3.6, 12.2, 5.8], ['衛浴', 8.4, 5.8, 10.3, 8.4], ['主衛', 10.3, 5.8, 12.2, 8.4]]},
+    ['主臥', 0, 0, 3.8, 3.6], ['次臥', 3.8, 0, 6.8, 3.6], ['小臥室', 6.8, 0, 9.8, 3.6], ['臥室', 9.8, 0, 13.2, 3.6],
+    ['客廳', 0, 3.6, 5.4, 8.4], ['餐廳', 5.4, 3.6, 11.2, 8.4], ['廚房', 11.2, 3.6, 13.2, 6], ['衛浴', 11.2, 6, 13.2, 8.4]]},
 ]);
 
 /** Single rooms (只做一間): the 「多大」 choices in 坪, the middle one picked first; the last means 「or more」. */
@@ -74,10 +74,11 @@ function wallPieces(rooms) {
     length:Math.hypot(piece.b[0] - piece.a[0], piece.b[1] - piece.a[1])})).filter(piece => piece.rooms.length);
 }
 
-/** The opening as fractions of its wall: `width` metres centred on the wall, or the wall's middle 40% if shorter. */
+/** The opening as fractions of its wall: `width` metres around `at`, kept 15 cm clear of each end. */
 function centred(piece, width, at = .5) {
-  const half = Math.min(width, piece.length * .4) / 2 / piece.length;
-  return {start:r2(Math.max(.05, at - half)), end:r2(Math.min(.95, at + half))};
+  const half = Math.min(width, piece.length - .3) / 2 / piece.length;
+  const middle = Math.min(1 - .15 / piece.length - half, Math.max(.15 / piece.length + half, at));
+  return {start:r2(middle - half), end:r2(middle + half)};
 }
 
 /**
@@ -107,10 +108,13 @@ export function layoutAnalysis(layoutId, ping) {
   const front = outside(living);
   const entrance = front[1] ?? front[0];
   if (entrance) openings.push({kind:'door', wall_number:wallNumber(entrance), ...centred(entrance, 1, entrance === front[0] ? .78 : .5)});
+  // Rooms open off the living and dining rooms where they can; only a room with no such wall opens off another.
   const reached = new Set([living]);
+  const shared = /客廳|餐廳/;
+  const fromShared = piece => shared.test(rooms[piece.rooms.find(i => reached.has(i))][0]) ? 0 : 1;
   while (reached.size < rooms.length) {
-    const links = pieces.filter(piece => piece.rooms.length === 2 && piece.length >= 1 && piece.rooms.filter(i => reached.has(i)).length === 1)
-      .sort((p, q) => (named('客廳') === p.rooms.find(i => reached.has(i)) ? -1 : 0) - (named('客廳') === q.rooms.find(i => reached.has(i)) ? -1 : 0) || q.length - p.length);
+    const links = pieces.filter(piece => piece.rooms.length === 2 && piece.length >= 1.2 && piece.rooms.filter(i => reached.has(i)).length === 1)
+      .sort((p, q) => fromShared(p) - fromShared(q) || q.length - p.length);
     if (!links.length) break;
     const [link] = links;
     reached.add(link.rooms.find(i => !reached.has(i)));

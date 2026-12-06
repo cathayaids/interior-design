@@ -4536,36 +4536,7 @@ dialog.photo-render .button {width:100%}
   #screen .focused-result[data-quick-result] .quick-result-top-actions .quick-result-stills {min-width:44px}
 }
 
-/* ===== #119 free path (12/05 boards): B1 drop a plan, B2 read it while picking looks, B′ one sentence, B3 the white model ===== */
-.quick-entry .hero-copy {max-width:760px}
-.quick-entry h1 {font-size:clamp(44px,5.6vw,84px)}
-.quick-entry-start {display:grid;justify-items:stretch;width:min(100%,640px);max-width:640px;gap:10px}
-.quick-drop {position:relative;display:grid;justify-items:center;gap:8px;padding:28px 24px;border:1.5px dashed rgba(31,29,26,.4);border-radius:24px;
-  background:rgba(255,255,255,.88);color:var(--ink);text-align:center;cursor:pointer}
-.quick-drop:hover,.quick-drop[data-over="true"] {border-color:var(--ink);background:#FFFFFF}
-.quick-drop:focus-within {outline:var(--focus-ring);outline-offset:3px}
-.quick-drop input[type=file] {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-.quick-drop-icon {display:grid;place-items:center;width:52px;height:52px;border-radius:24px;background:var(--ink);color:#FFFFFF}
-.quick-drop strong {font-size:20px;font-weight:600}
-.quick-drop small {font-size:13px;color:rgba(31,29,26,.62)}
-.quick-entry-privacy {font-size:12px;color:rgba(31,29,26,.62)}
-.quick-entry-note:empty {display:none}
-.quick-entry-note {font-size:13px;color:var(--red)}
-.quick-entry-links {display:flex;flex-wrap:wrap;gap:4px 20px}
-.quick-entry-links .text-link {display:inline-flex;align-items:center;min-height:44px;font-size:14px;color:rgba(31,29,26,.8)}
-.quick-entry-links .text-link[aria-pressed="true"] {color:var(--ink);font-weight:600}
-.quick-entry-say {width:100%}
-@media(max-width:720px) {
-  .quick-entry h1 {font-size:clamp(32px,9.6vw,40px)}
-  .quick-entry .hero-visual {aspect-ratio:auto;height:clamp(150px,26svh,220px);flex:none}
-  .quick-entry-start {width:100%;gap:6px;margin-top:calc(-1 * clamp(70px,12svh,110px));position:relative;z-index:1}
-  .quick-drop {padding:18px 16px;box-shadow:var(--shadow-card);background:#FFFFFF}
-  .quick-drop-icon {width:44px;height:44px}
-  .quick-drop strong {font-size:18px}
-  .quick-entry-links {flex-direction:column;gap:0}
-  .quick-entry-links .text-link {min-height:40px}
-}
-
+/* ===== #119 free path (12/05 boards): B2 read a plan while picking looks, B′ one sentence, B3 the white model ===== */
 /* B2: the plan on the left (visual), the looks on the right, the mix and 變成 3D in the footer. */
 @media(min-width:1024px) {.flow-pick {grid-template-columns:minmax(0,5fr) minmax(0,7fr)}}
 .quick-read-panel {display:flex;flex-direction:column;justify-content:center;gap:14px;padding:28px;background:#FFFFFF;overflow:auto}
@@ -5286,6 +5257,14 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
   #screen .home0-scan{display:none}
   #screen .home0-track{transform:none}
 }
+@media (max-width:1100px) and (min-width:768px){
+  #screen .home0{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  #screen .home0-copy{padding-left:0}
+  #screen .home0-visual{align-self:start;margin-top:clamp(48px,9vh,110px)}
+  #screen .home0-chip{font-size:12px;padding:7px 10px}
+  #screen .home0-chip-1{left:0}
+  #screen .home0-chip-2{right:0}
+}
 @media (max-width:767px){
   #screen .home0{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(240px,1fr) auto auto;padding:12px 16px calc(16px + env(safe-area-inset-bottom));column-gap:0}
   #screen .home0-copy{grid-row:2;margin-top:28px;padding-left:6px;gap:14px}
@@ -5378,6 +5357,7 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
   #screen .where-title p{font-size:15px}
   #screen .where-tabs button{min-height:44px;font-size:15px}
   #screen .where-tabs svg{width:20px;height:20px}
+  #screen .where-tabs button{white-space:nowrap;padding:0 8px}
   #screen .where-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   #screen .where-layouts .where-card{padding:8px 6px 6px}
   #screen .where-layouts .where-layout-svg{height:60px}
@@ -5389,4 +5369,8 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
   #screen .where-mine-card{min-height:96px}
   #screen .where-bar{position:fixed;left:0;right:0;bottom:0;z-index:5;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(246,244,239,0),var(--paper) 30%)}
   #screen .where-next{min-height:52px}
+}
+@media (max-width:360px){
+  #screen .where-tabs button{gap:4px;font-size:14px}
+  #screen .where-tabs svg{width:16px;height:16px}
 }

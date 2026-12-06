@@ -104,12 +104,31 @@ async function run(mode) {
       assert.equal(await pressed(layoutCard('3房2廳')), true);
       assert.equal(await pressed(chip('40 坪')), true);
       assert.equal(await pressed(age('新成屋')), true);
-      await chip('45+').click();
+      await chip('45+').focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await pressed(chip('45+')), true);
+      assert.equal(await chip('45+').evaluate(node => document.activeElement === node), true, 'the keyboard stays on the chip pressed');
       await next().click();
       await page.waitForFunction(() => location.hash.startsWith('#pick?'));
       assert.equal(projectOf(page), floorHome, 'the same home');
       assert.match(await facts(), /約 45 坪/);
       assert.deepEqual((await stored(page, floorHome)).draft.entry, {path:'preset', layout:'3r2l', ping:45});
+      // The browser's back button comes to this home's B1, so 下一步 again does not start a second home.
+      await page.goBack();
+      await page.waitForFunction(id => location.hash === '#where?project=' + id, floorHome);
+      await next().click();
+      await page.waitForFunction(() => location.hash.startsWith('#pick?'));
+      assert.equal(projectOf(page), floorHome);
+      await page.evaluate(() => window.draftStore.idle());
+      const presets = await page.evaluate(() => new Promise((done, fail) => {
+        const open = indexedDB.open('interior-design.drafts');
+        open.onerror = () => fail(open.error);
+        open.onsuccess = () => {
+          const all = open.result.transaction('projects').objectStore('projects').getAll();
+          all.onsuccess = () => { open.result.close(); done(all.result.filter(record => record.draft?.entry?.path === 'preset').length); };
+        };
+      }));
+      assert.equal(presets, 1, 'one home from B1');
     });
 
     await step('B1′ 只做一間：選空間與多大，下一步到挑風格', async () => {
@@ -133,9 +152,15 @@ async function run(mode) {
       const record = await stored(page, id);
       assert.deepEqual(record.draft.entry, {path:'room', room:'衛浴', ping:3});
       assert.equal(record.draft.houseAge, '中古屋');
+      // The owner's own plan replaces the room picked: it is no longer a B1 pick, so 改選格局 cannot overwrite it.
+      await main.getByLabel('換成我家的平面圖').setInputFiles({name:'my-plan.jpg', mimeType:'image/jpeg', buffer:picture});
+      await page.waitForFunction(() => /讀到：/.test(document.querySelector('.quick-read-facts')?.textContent ?? ''));
+      assert.equal(await main.getByRole('link', {name:'改選格局'}).count(), 0);
+      await page.waitForFunction(async id => (await window.draftStore.read(id))?.draft.entry?.path === 'plan', id);
+      reads.length = 0;
     });
 
-    await step('B1″ 我有圖：上傳平面圖照舊讀圖，屋況帶進同一案', async () => {
+    await step('B1″ 我有圖：上傳平面圖照舊讀圖，接進同一案', async () => {
       await page.goto(at('?flow=quick', '#where'));
       if (phone) { await tab('我有圖').click(); assert.equal(await next().count(), 0, 'no 下一步 for my own plan'); }
       await main.getByLabel('上傳平面圖').setInputFiles({name:'plan.jpg', mimeType:'image/jpeg', buffer:picture});
@@ -145,7 +170,7 @@ async function run(mode) {
       assert.equal(reads.length, 1);
       const record = await stored(page, projectOf(page));
       assert.deepEqual(record.draft.entry, {path:'plan'});
-      assert.equal(record.draft.houseAge, '中古屋');
+      assert.equal(record.draft.houseAge ?? null, null, 'not asked on this way, so the home keeps its default');
     });
 
     await step('B1″ 說一句：讀句子後到 B′ 挑風格', async () => {

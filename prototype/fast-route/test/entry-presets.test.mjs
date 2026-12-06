@@ -59,3 +59,21 @@ for (const room of SINGLE_ROOMS) {
     }
   });
 }
+
+test('every door is a real door, and rooms open off the living or dining room wherever they touch it', () => {
+  for (const layout of LAYOUTS) for (const ping of layout.pings) {
+    const home = planResponseFromAnalysis(layoutAnalysis(layout.id, ping)).homeModel;
+    const doors = home.openings.filter(opening => opening.kind === 'door');
+    assert.ok(doors.every(door => door.width >= .7), `${layout.name} ${ping}: doors ${doors.map(door => door.width.toFixed(2))}`);
+    const walls = new Map(home.walls.map(wall => [wall.id, wall]));
+    const byId = new Map(home.rooms.map(room => [room.id, room]));
+    const shared = new Set(home.rooms.filter(room => /客廳|餐廳/.test(room.name)).map(room => room.id));
+    for (const room of home.rooms.filter(room => !shared.has(room.id))) {
+      const touchesShared = home.walls.some(wall => [wall.left, wall.right].includes(room.id) && shared.has(wall.left === room.id ? wall.right : wall.left)
+        && Math.hypot(wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]) >= 1.2);
+      if (!touchesShared) continue;
+      const opensOnShared = doors.some(door => { const wall = walls.get(door.wall); return wall && [wall.left, wall.right].includes(room.id) && shared.has(wall.left === room.id ? wall.right : wall.left); });
+      assert.ok(opensOnShared, `${layout.name} ${ping}: ${byId.get(room.id).name} opens off the living or dining room`);
+    }
+  }
+});

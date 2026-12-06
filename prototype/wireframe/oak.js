@@ -5590,7 +5590,8 @@ function entryHomePage() {
 }
 
 /** B1's choices on this visit. `mode`: floor (整層), room (一間) or mine (我有圖). The first pick is the board's. */
-const whereChoice = {mode:'floor', layout:'2r1l', ping:25, room:'衛浴', roomPing:2, age:'中古屋', say:false, from:null};
+const WHERE_START = Object.freeze({mode:'floor', layout:'2r1l', ping:25, room:'衛浴', roomPing:2, age:'中古屋', say:false, from:null});
+const whereChoice = {...WHERE_START};
 /** The home B1 was opened for (返回 from the style page): its choices are shown again and 下一步 changes it while no
  *  3D was made from it. */
 function whereHome() {
@@ -5611,59 +5612,74 @@ function newQuickHome(extra = {}) {
   entrySay = false;
   return id;
 }
-const entryExtra = path => ({houseAge:whereChoice.age, entry:{path}});
+/** The own plan, walk-through and sentence do not ask the house condition on B1, so they keep the home's default. */
+const entryExtra = path => ({entry:{path}});
 /** 下一步：挑風格 for a layout or a room: the home gets the rooms (and, for a layout, the floor plan), then the style page. */
-function finishWhere() {
+async function finishWhere() {
+  const from = location.hash;
+  const reuse = whereHome();
+  const age = whereChoice.age;
   const floor = whereChoice.mode === 'floor';
   const layout = layoutById(whereChoice.layout), room = singleRoom(whereChoice.room);
   const result = planResponseFromAnalysis(floor ? layoutAnalysis(layout.id, whereChoice.ping) : singleRoomAnalysis(room.name, whereChoice.roomPing));
   if (!result) return;
   const entry = floor ? {path:'preset', layout:layout.id, ping:whereChoice.ping} : {path:'room', room:room.name, ping:whereChoice.roomPing};
   const label = (floor ? layout.name : room.name) + '・約 ' + pingLabel(floor ? layout.pings : room.pings, entry.ping).replace(/\+$/, ' 坪以上');
-  const reuse = whereHome();
+  if (reuse) {
+    const waiting = await draftStore.readPlanRead(reuse.id);
+    if (location.hash !== from || projects.get(reuse.id) !== reuse) return;
+    if (waiting) { go('pick', reuse.id); return; }
+  }
   const id = reuse?.id ?? newQuickHome();
   const project = projects.get(id);
   const state = project.draft;
   const sameLayout = state.entry?.path === entry.path && state.entry?.layout === entry.layout && state.entry?.room === entry.room;
-  if (!sameLayout) state.spaces = [Object.assign(namedSpace('客廳'), {assumed:true})];
-  Object.assign(state, {activeSpace:0, homeModel:undefined, wholePlan:undefined,
-    samplePlan:undefined, houseAge:whereChoice.age, entry:{...entry, label}});
-  applySpaceFile(state, {name:label}, result, {preferReference:true, syncSelection:false});
-  if (state.homeModel) {
-    state.homeModel.source = {...state.homeModel.source, kind:'preset'};
-    state.homeModel.scale = {...state.homeModel.scale, detail:'常見格局的暫估尺寸'};
+  if (!sameLayout || state.entry.ping !== entry.ping) {
+    if (!sameLayout) state.spaces = [Object.assign(namedSpace('客廳'), {assumed:true})];
+    Object.assign(state, {activeSpace:0, homeModel:undefined, wholePlan:undefined, samplePlan:undefined});
+    applySpaceFile(state, {name:label}, result, {preferReference:true, syncSelection:false});
+    if (state.homeModel) {
+      state.homeModel.source = {...state.homeModel.source, kind:'preset'};
+      state.homeModel.scale = {...state.homeModel.scale, detail:'常見格局的暫估尺寸'};
+    }
+    for (const space of state.spaces) {
+      space.source = 'preset';
+      delete space.planRoomName;
+      for (const field of ['w', 'd']) if (!space.manualDimensions?.has(field)) (space.estimated ??= new Set()).add(field);
+    }
+    state.activeSpace = 0;
+    project.name = state.spaces.filter(space => space.name).map(space => space.name).join('、');
   }
-  for (const space of state.spaces) {
-    space.source = 'preset';
-    delete space.planRoomName;
-    for (const field of ['w', 'd']) if (!space.manualDimensions?.has(field)) (space.estimated ??= new Set()).add(field);
-  }
-  state.activeSpace = 0;
-  project.name = state.spaces.filter(space => space.name).map(space => space.name).join('、');
+  Object.assign(state, {houseAge:age, entry:{...entry, label}});
   saveProjects([], project);
   whereChoice.from = null;
+  // Back from the style page comes to this home's B1, so pressing 下一步 again does not start a second home.
+  history.replaceState(history.state, '', href('where', id));
   toStylePage(id);
 }
 function wherePage() {
   const phone = matchMedia('(max-width: 767px)').matches;
   preloadLooks();
+  // Opened for a home and left without 下一步: a plain B1 starts from the board's first pick again.
+  if (whereChoice.from && !new URLSearchParams(location.hash.split('?')[1] ?? '').get('project')) Object.assign(whereChoice, WHERE_START);
   whereHome();
   const choice = whereChoice;
   const note = el('small', {class:'where-note', role:'status'}, entryNote);
   entryNote = '';
   const pick = change => () => { Object.assign(choice, change); render(false); };
+  const keyed = (node, key) => { node.dataset.focusKey = key; return node; };
   const take = file => {
     if (!file) return;
     if (!planMedia(file)) { note.textContent = wrongPlanMedia; return; }
     beginQuickPlan(file, entryExtra('plan'));
   };
   const layout = layoutById(choice.layout), room = singleRoom(choice.room);
-  const card = (pressed, onclick, ...content) => el('button', {type:'button', class:'where-card', 'aria-pressed':String(pressed), onclick}, ...content);
+  const card = (key, pressed, onclick, ...content) => el('button', {type:'button', class:'where-card', 'aria-pressed':String(pressed), 'data-focus-key':key, onclick}, ...content);
   const layouts = el('div', {class:'where-grid where-layouts', role:'group', 'aria-label':'整層格局'}, LAYOUTS.map(item =>
-    card(choice.mode === 'floor' && item.id === choice.layout, pick({mode:'floor', layout:item.id, say:false, ping:item.id === choice.layout ? choice.ping : item.pings[1]}),
+    card('layout:' + item.id, choice.mode === 'floor' && item.id === choice.layout, pick({mode:'floor', layout:item.id, say:false, ping:item.id === choice.layout ? choice.ping : item.pings[1]}),
       svg(layoutSvg(item)), el('b', {}, item.name))));
   const rooms = el('div', {class:'where-grid where-rooms', role:'group', 'aria-label':'只做一間'}, SINGLE_ROOMS.map(item =>
-    card(choice.mode === 'room' && item.name === choice.room, pick({mode:'room', room:item.name, say:false, roomPing:item.name === choice.room ? choice.roomPing : item.pings[1]}),
+    card('room:' + item.name, choice.mode === 'room' && item.name === choice.room, pick({mode:'room', room:item.name, say:false, roomPing:item.name === choice.room ? choice.roomPing : item.pings[1]}),
       roomIcon(item.name), el('b', {}, item.name))));
   const upload = el('label', {class:'where-upload',
     ondragover:event => { event.preventDefault(); upload.dataset.over = 'true'; },
@@ -5675,7 +5691,7 @@ function wherePage() {
     el('span', {class:'where-upload-text'}, el('b', {}, '上傳平面圖'),
       el('small', {id:'where-upload-hint'}, phone ? '建商圖、手繪、截圖、拍照都可以' : '建商圖、手繪、拍照都行')));
   const scan = el('button', {type:'button', class:'where-card where-mine-card', onclick:() => beginQuickCapture(note, entryExtra('scan'))}, ic('<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3.5"/>', 32), el('b', {}, phone ? '人在現場：拍一圈' : '拍一圈'));
-  const say = el('button', {type:'button', class:'where-card where-mine-card', 'aria-pressed':String(choice.say), 'aria-controls':'where-say',
+  const say = el('button', {type:'button', class:'where-card where-mine-card', 'aria-pressed':String(choice.say), 'aria-controls':choice.say ? 'where-say' : null, 'data-focus-key':'where-say',
     onclick:() => { choice.say = !choice.say; if (choice.say && !phone) choice.mode = 'mine'; render(false); if (choice.say) screen.querySelector('#where-say input')?.focus(); }},
     sayIcon(), el('b', {}, '說一句'));
   const sayPanel = choice.say && el('div', {class:'where-say entry-form', id:'where-say'},
@@ -5693,12 +5709,12 @@ function wherePage() {
   const age = el('div', {class:'where-age'},
     el('span', {class:'where-label', id:'where-age-label'}, '屋況'),
     el('div', {class:'where-segment', role:'group', 'aria-labelledby':'where-age-label'}, HOUSE_AGES.map(([name, icon]) =>
-      button([icon(), name], pick({age:name}), choice.age === name))),
+      keyed(button([icon(), name], pick({age:name}), choice.age === name), 'age:' + name))),
     choice.age === '中古屋' && !phone && el('small', {class:'where-age-note'}, '中古屋會把拆除、水電更新算進報價'));
   const sizes = (label, pings, current, key) => el('div', {class:'where-size'},
     el('span', {class:'where-label', id:'where-size-label'}, label),
     el('div', {class:'where-chips', role:'group', 'aria-labelledby':'where-size-label'}, pings.map(ping =>
-      button(pingLabel(pings, ping), pick({[key]:ping}), ping === current, 'where-chip'))));
+      keyed(button(pingLabel(pings, ping), pick({[key]:ping}), ping === current, 'where-chip'), key + ':' + ping))));
   const next = el('button', {type:'button', class:'where-next', onclick:finishWhere}, '下一步：挑風格', IC.arrow());
   const floorSettings = [sizes('大約幾坪', layout.pings, choice.ping, 'ping'), age];
   const roomSettings = [sizes('多大', room.pings, choice.roomPing, 'roomPing'), age];
@@ -5710,7 +5726,7 @@ function wherePage() {
   if (phone) {
     const tabs = el('div', {class:'where-segment where-tabs', role:'group', 'aria-label':'要設計的範圍'},
       [['floor', IC.home(), '整層'], ['room', roomIcon('客廳', 20), '一間'], ['mine', IC.upload(), '我有圖']].map(([mode, icon, name]) =>
-        button([icon, name], pick({mode}), choice.mode === mode)));
+        keyed(button([icon, name], pick({mode}), choice.mode === mode), 'mode:' + mode)));
     const body = choice.mode === 'floor' ? [layouts, ...floorSettings] : choice.mode === 'room' ? [rooms, ...roomSettings] : [...mine, sayPanel];
     return el('section', {class:'where where-phone', 'aria-labelledby':'where-title-text'},
       header, title, tabs, ...body,
@@ -7664,6 +7680,7 @@ function applyPlanRead(state, file, result) {
   }
   state.activeSpace = Math.max(0, state.spaces.indexOf(shown));
   Object.assign(state, {homeModel:undefined, wholePlan:undefined, samplePlan:undefined});
+  if (state.entry) state.entry = {path:'plan'};   // the owner's own plan now, not a layout picked on B1
   applySpaceFile(state, file, result, {preferReference:true, syncSelection:false});
   if (!state.spaces[state.activeSpace]?.name) state.activeSpace = 0;
 }
@@ -7805,7 +7822,7 @@ function quickReadPanel(state, id, run, note) {
     })),
     el('div', {class:'quick-read-actions'},
       button('讀錯了？點這裡改', () => openSpaceEditor(() => render(false), {sources:false}), null, 'text-link link-button quick-fix'),
-      picked && el('a', {href:href('where', id), class:'text-link'}, '改選格局'),
+      picked && !state.generated && !state.seen3D && el('a', {href:href('where', id), class:'text-link'}, '改選格局'),
       !state.samplePlan && !picked && quickPlanInput(id, '換一張圖', 'text-link quick-reupload'),
       (state.samplePlan || picked) && quickPlanInput(id, '換成我家的平面圖', 'text-link quick-reupload')),
   ];
@@ -13421,7 +13438,7 @@ function endPress(event) {
 }
 document.addEventListener('pointerdown', event => {
   endPress();   // a press whose release never reached the page (let go outside the window) gives back its redraw first
-  const entrySubmit = lastPage === 'entry' && event.target.closest('[data-focus-key="entry-send"]');
+  const entrySubmit = ['entry', 'where'].includes(lastPage) && event.target.closest('[data-focus-key="entry-send"]');
   if (event.isPrimary && (entrySubmit || PRESS_PAGES.includes(lastPage)) && screen.contains(event.target)) pressHold = {held:false};
 }, true);
 window.addEventListener('blur', () => endPress());
@@ -13436,7 +13453,7 @@ document.addEventListener('click', event => endPress(event), true);
 function render(focus = true) {
   if (!focus && pressHold && lastHash === location.hash) { pressHold.held = true; return; }
   // Only B2／B3 keep their place: other pages redraw from the top as before.
-  const place = !focus && lastHash === location.hash && ['heard', 'styles', 'pick'].includes(lastPage) ? redrawPlace() : null;
+  const place = !focus && lastHash === location.hash && ['heard', 'styles', 'pick', 'where'].includes(lastPage) ? redrawPlace() : null;
   refreshResultSaveControl = undefined;
   photoRenderEntry = null;
   photoRenderOpen?.dispose();
