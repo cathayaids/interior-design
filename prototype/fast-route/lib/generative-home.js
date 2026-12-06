@@ -1,6 +1,6 @@
 // Compile model-proposed rectangles into the same geometry used by the plan, 3D and saved drafts.
 // The proposal cannot declare its own requirements, measurements or source of truth.
-import { checkHome, SCHEMA, usableHomePlan } from './home-model.js';
+import { checkHome, fixedHomePlan, SCHEMA, usableHomePlan } from './home-model.js';
 import { KINDS } from './home.js';
 import { LIMITS } from './layout.js';
 import { buildPartitions } from './whole-home-brief.js';
@@ -138,7 +138,7 @@ function compileDoors(doors, requiredDoors, rooms, walls) {
 export function compileGenerativeHome(proposal, context = {}) {
   if (context?.confirmedHome != null) {
     const home = context.confirmedHome;
-    if (home?.source?.kind !== 'plan' || !usableHomePlan(home)) return reject('confirmed-plan', '已確認的原圖資料無法讀取，請先核對原圖。');
+    if (!fixedHomePlan(home) || !usableHomePlan(home)) return reject('confirmed-plan', '選定的格局資料無法讀取，請先核對格局。');
     return {ok:true, home};
   }
   const result = compileRooms(proposal?.rooms, context?.rooms, context?.allowCorridor !== false);

@@ -28,6 +28,7 @@ async function openRoom() {
     status.textContent = '這台裝置找不到這間房的草稿。請回原先的裝置開啟。';
     return;
   }
+  if (project.draft.entry?.path === 'scan') back.href = '/?flow=quick#gather?' + new URLSearchParams({project:projectId});
   const scope = {projectId, gen:project.gen, roomId};
   const saved = await store.readRoomCapture(scope);
   const capture = createSpaceCapture({...scope, saved, commit:update => store.commitRoomCapture(scope, update)});

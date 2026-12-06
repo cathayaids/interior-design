@@ -5571,7 +5571,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
   });
 
-  await step('#98 首頁按住送出時，另一分頁存檔不吞掉放手這次送出', async () => {
+  await step('#98 首頁輸入與按住送出時，另一分頁存檔都不吞掉這次送出', async () => {
     const {fakeUnderstand} = await import('./fixtures/generate-fixture.mjs');
     const visit = await browser.newContext({viewport, reducedMotion:'reduce'});
     const originalIdea = '我想要自然一點';
@@ -5597,7 +5597,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await noRoom(other);
       await front.bringToFront();
       await front.evaluate(() => { location.hash = '#entry'; });
-      await ideaBox(front).fill(newIdea);
+      await ideaBox(front).focus();
+      const header = await front.locator('.hero-header').elementHandle();
+      const revision = (await stored(front, id)).rev;
+      // A save while a browser is composing text must not detach the focused field before input is inserted.
+      await ideaBox(other).fill('我想要再自然一點');
+      await other.getByRole('button', {name:'確認需求', exact:true}).evaluate(button => button.click());
+      await other.waitForFunction(({id, revision}) => window.draftStore.read(id).then(record => record?.rev > revision), {id, revision});
+      await front.waitForFunction(node => !node.isConnected, header);
+      await noRoom(other);
+      await front.keyboard.insertText(newIdea);
+      assert.equal(await ideaBox(front).inputValue(), newIdea);
       await settled(front);
       const rev = (await stored(front, id)).rev;
       await submit.hover();
@@ -8534,17 +8544,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const plan = (name = 'plan-a.jpg') => ({name, mimeType:'image/jpeg', buffer:picture});
     const go3d = () => button('變成 3D');
     const look = index => main.locator('.quick-look[data-look="' + index + '"]');
+    const mine = async () => { if (mobile) await main.locator('.where-tabs').getByRole('button', {name:'我有圖', exact:true}).click(); };
     try {
-      // B1: the plan is the main way in; one sentence, the walk-through and the sample are small links.
+      // 12/06 B0 → B1 我有自己的: the plan, a walk-through and one sentence; the sample stays as a small link.
       await page.goto(base + '?flow=quick#entry');
-      await title(/^丟一張平面圖，\s*馬上看到你的家。$/);
-      assert.equal(await main.locator('.quick-drop input[type=file]').getAttribute('aria-label'), mobile ? '上傳平面圖' : '把平面圖拖進來');
-      assert.equal(await main.locator('.quick-drop').evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
-      assert.equal(await main.getByRole('textbox', {name:'想設計什麼空間？'}).count(), 0, 'the sentence is not the main way in');
-      for (const name of ['沒有平面圖？說一句也行', mobile ? '人在現場？拍一圈' : '人在現場？用手機拍一圈', mobile ? '用範例試試' : '先用範例平面圖試試']) assert.equal(await button(name).count(), 1, name);
+      await title(/^一分鐘，\s*看見你家\s*裝好的樣子。$/);
+      await link('開始設計').click();
+      await title('你要設計哪裡？');
+      await mine();
+      assert.equal(await main.locator('.where-upload input[type=file]').getAttribute('aria-label'), '上傳平面圖');
+      assert.equal(await main.locator('.where-upload').evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
+      assert.equal(await main.getByRole('textbox', {name:'想設計什麼空間？'}).count(), 0, 'the sentence opens on 說一句');
+      for (const name of ['說一句', mobile ? '人在現場：拍一圈' : '拍一圈', '先用範例平面圖試試']) assert.equal(await button(name).count(), 1, name);
       // B2: the plan is read right away; the looks can be picked meanwhile and 變成 3D waits for the reading.
       readBusy = 1;
-      await main.locator('.quick-drop input[type=file]').setInputFiles(plan());
+      await main.locator('.where-upload input[type=file]').setInputFiles(plan());
       await at('#pick?');
       const home = projectOf(page);
       await main.getByText('讀圖沒有完成', {exact:true}).waitFor();
@@ -8612,28 +8626,30 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }
       assert.equal(generated.length, 1, 'restyling does not send another confirmed job');
       // The bundled sample is read without the reading service.
-      await page.goto(base + '?flow=quick#entry');
-      await button(mobile ? '用範例試試' : '先用範例平面圖試試').click();
+      await page.goto(base + '?flow=quick#where');
+      await mine();
+      await button('先用範例平面圖試試').click();
       await at('#pick?');
       assert.match(await main.locator('.quick-read-facts').innerText(), /讀到：2 房 1 廳.*範例平面圖/s);
       assert.equal(reads.length, 3);
-      // B′: one sentence; 變成 3D once it is read, straight to B3; a failed build can be retried.
-      await page.goto(base + '?flow=quick#entry');
-      await button('沒有平面圖？說一句也行').click();
+      // B′: once the sentence is read, the shared 21-category picker opens for the same home.
+      await page.goto(base + '?flow=quick#where');
+      await mine();
+      await button('說一句').click();
       await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).fill('我想設計兩房一廳的房子');
       await main.getByRole('textbox', {name:'想設計什麼空間？', exact:true}).press('Enter');
-      await at('#heard?');
-      await title(/挑 1–3 個喜歡的風格/);
-      assert.equal(await go3d().getAttribute('aria-disabled'), 'true');
-      await main.locator('.quick-text-said').getByText('要設計：主臥、次臥、客廳、廚房、衛浴。').waitFor();
-      await look(0).click();
-      await look(1).click();
-      await main.locator('.quick-mix-slider input').evaluate(node => {
+      await at('#styles?');
+      await title('挑 1–3 個喜歡的');
+      assert.ok(await go3d().isDisabled());
+      assert.deepEqual(await main.locator('.category-styles-layout li').allTextContents(), ['主臥','次臥','客廳','廚房','衛浴']);
+      await button('侘寂').click();
+      await button('北歐').click();
+      if (!mobile) await main.locator('.quick-mix-slider input').evaluate(node => {
         node.value = '60';
         node.dispatchEvent(new Event('input', {bubbles:true}));
         node.dispatchEvent(new Event('change', {bubbles:true}));
       });
-      await main.locator('.quick-mix-slider').getByText('靜謐橡木 60%').waitFor();
+      if (!mobile) await main.locator('.quick-mix-slider').getByText('侘寂 60%').waitFor();
       genFail = 1;
       await track();
       await go3d().click();
@@ -8644,7 +8660,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await page.waitForFunction(() => location.hash.startsWith('#result'), null, {timeout:20000});
       assert.equal(generated.length, 3);
       assert.ok(generated.slice(1).every(body => body.phase === 'confirmed' && body.idea === '我想設計兩房一廳的房子' && !body.conditions.homeModel));
-      assert.deepEqual(generated[2].styles, [{index:0, weight:60}, {index:1, weight:40}]);
+      assert.deepEqual(generated[2].styles, [{index:12, weight:mobile ? 70 : 60}, {index:13, weight:mobile ? 30 : 40}]);
       assert.ok(!(await page.evaluate(() => window.seenPages)).includes('#first-draft'));
       // Earlier addresses: ?flow=generative keeps the v120 sentence opening and its first draft.
       await page.goto(base + '?flow=generative#entry');
@@ -8686,8 +8702,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const until = async (check, message) => { for (let i = 0; i < 100 && !await check(); i++) await page.waitForTimeout(50); assert.ok(await check(), message); };
     let other;
     try {
-      await page.goto(base + '?flow=quick#entry');
-      await button(mobile ? '用範例試試' : '先用範例平面圖試試').click();
+      await page.goto(base + '?flow=quick#where');
+      if (mobile) await main.locator('.where-tabs').getByRole('button', {name:'我有圖', exact:true}).click();
+      await button('先用範例平面圖試試').click();
       await main.locator('.quick-read-facts').waitFor();
       const home = projectOf(page), pick = page.url();
       // ④ The owner corrects a room; the same plan sent again keeps that room, its id and the correction.
@@ -8728,8 +8745,20 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await panelFile(page).setInputFiles(plan('C-reload.jpg'));
       await waitReads(3);
       await settled(page);
+      // The page before the reload may still hold its tab lock when the new one looks (the browser frees it a moment
+      // later). Held here on purpose: the pick shows as read elsewhere, then, once freed, as this tab's unread pick.
+      const lastTab = await page.evaluate(id => window.draftStore.readPlanRead(id).then(record => record.tab), home);
+      other = await context.newPage();
+      await other.goto(base + '?flow=classic#entry');
+      await other.evaluate(name => new Promise(held => navigator.locks.request(name, {steal:true},
+        () => { held(); return new Promise(free => { window.freeLastTab = free; }); })), 'interior-design.tab:' + lastTab);
       await page.reload();
+      await main.getByText('另一個分頁正在讀這張平面圖', {exact:true}).waitFor();
+      await other.evaluate(() => window.freeLastTab());
       await main.getByText('上次選的平面圖還沒讀完', {exact:true}).waitFor();
+      await other.close();
+      other = null;
+      assert.equal(reads, 3, 'nothing was read again by itself');
       assert.equal(await button('變成 3D').getAttribute('aria-disabled'), 'true');
       await button('重試').click();
       await waitReads(4);
@@ -8741,6 +8770,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await waitReads(5);
       await settled(page);
       await page.goto(base + '?flow=quick#entry');
+      await page.locator('body[data-page="entry"]').waitFor();
       await page.goto(pick);
       await main.getByText('上次選的平面圖還沒讀完', {exact:true}).waitFor();
       await button('先用剛才讀到的').click();
@@ -8748,6 +8778,25 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(await names(page), ['客廳', '書房', '廚房']);
       assert.equal(await button('變成 3D').getAttribute('aria-disabled'), null);
       assert.equal(await page.evaluate(id => window.draftStore.readPlanRead(id), home), null, 'the pick was given up');
+      // A reader changes files without saving a new draft revision. Its observer needs the new name and retry target.
+      other = await context.newPage();
+      await other.goto(pick);
+      await other.locator('main .quick-read-facts').waitFor();
+      answers.push({hold:true, json:planA}, {hold:true, json:planB}, {json:planB});
+      await panelFile(other).setInputFiles(plan('E-replaced.jpg'));
+      await waitReads(6);
+      await main.getByText('另一個分頁正在讀這張平面圖', {exact:true}).waitFor();
+      await main.locator('.quick-read-panel').getByText('E-replaced.jpg', {exact:true}).waitFor();
+      await panelFile(other).setInputFiles(plan('F-latest.jpg'));
+      await waitReads(7);
+      await main.locator('.quick-read-panel').getByText('F-latest.jpg', {exact:true}).waitFor();
+      await other.close();
+      other = null;
+      await main.getByText('上次選的平面圖還沒讀完', {exact:true}).waitFor();
+      assert.equal(reads, 7, 'a reader closing does not trigger an automatic retry');
+      await button('重試').click();
+      await waitReads(8);
+      await until(async () => (await stored(page, home)).draft.wholePlan?.name === 'F-latest.jpg', 'retry uses the replacement pick');
       await page.goto(base + '?flow=classic#entry');
     } finally {
       holds.splice(0).forEach(release => release());

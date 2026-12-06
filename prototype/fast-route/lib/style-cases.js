@@ -36,3 +36,37 @@ export const STYLE_CASES = [
 ];
 
 export const styleCase = index => STYLE_CASES[index - STYLE_CASES[0].index];
+
+// Category IDs are also stored in drafts. The six original cases above retain their IDs and gallery entries.
+const [japanese, nordic, retro, monochrome, resort, luxe] = STYLE_CASES;
+const studioImage = number => '../style-studio/key-visuals/app/style-' + number + '.jpg';
+const categories = [
+  ['侘寂', japanese.image, japanese.look, '礦物牆、煙燻木、低彩亞麻', japanese.photoPrompt],
+  ['北歐', nordic.image, nordic.look, '柔白牆、白蠟木、霧藍布料', nordic.photoPrompt],
+  ['日式', studioImage(0), STYLES.muji, '米白牆、淺木與低矮家具', 'warm whites, pale timber, and low Japanese furniture'],
+  ['木質', 'hq-dining.jpg', {...STYLES.warm, wall:'#f3e8d9', sofa:'#bfad93'}, '暖白牆、金橡木與麻布', 'warm white walls, golden oak, and natural linen'],
+  ['現代', studioImage(4), {...STYLES.dark, wall:'#efede7', floor:'#a09b90', sofa:'#686d71', floorType:'concrete'}, '中性灰、俐落輪廓與金屬', 'neutral gray, clean modern profiles, and restrained metal'],
+  ['簡約', 'hq-living-fog.jpg', {...STYLES.nordic, wall:'#efeee9', floor:'#cbc9c0', sofa:'#a0a4a4', accent:'#919693'}, '霧灰、留白與簡潔線條', 'mist gray, quiet whites, and minimal furnishings'],
+  ['工業', studioImage(3), STYLES.indus, '清水模、黑鐵與皮革', 'exposed concrete, black steel, and aged leather'],
+  ['復古', retro.image, retro.look, '深木地板、灰青與橘紅絨布', retro.photoPrompt],
+  ['美式', studioImage(14), {...STYLES.retro, wall:'#e0d6c4', floor:'#78543b', sofa:'#9e7252', accent:'#5d7468', fabric:'leather'}, '胡桃木、皮革與暖中性色', 'walnut, cognac leather, and warm American classic detailing'],
+  ['輕奢', luxe.image, luxe.look, '暖褐、胡桃木與低調黃銅', luxe.photoPrompt],
+  ['韓系', studioImage(7), {...STYLES.muji, wall:'#f6ebdd', floor:'#dec5a8', sofa:'#e6d3bd', rug:'#efe0cb', accent:'#b39c86'}, '奶油白、淡木與圓弧家具', 'cream, blonde wood, and rounded Korean interiors'],
+  ['黑白', monochrome.image, monochrome.look, '柔白、礦灰與墨黑線條', monochrome.photoPrompt],
+  ['度假', resort.image, resort.look, '沙色地面、藤木、亞麻', resort.photoPrompt],
+  ['歐式', studioImage(5), {...STYLES.dark, wall:'#e8e0d1', floor:'#987356', sofa:'#c7bbac', accent:'#9a8469', floorType:'wood'}, '淡灰泥、人字木地板與古典線條', 'soft plaster, herringbone wood, and restrained European classical details'],
+  ['沈穩', studioImage(13), {...STYLES.dark, wall:'#726960', floor:'#67584d', sofa:'#81766c', accent:'#a78a69'}, '深木、霧灰與暖金屬', 'dark timber, muted taupe fabrics, and warm brushed metal'],
+  ['波西米亞', studioImage(11), {...STYLES.warm, wall:'#e6d1b7', floor:'#b69069', sofa:'#c58962', rug:'#ba754d', accent:'#71816a'}, '陶土、藤編與層疊織物', 'terracotta, rattan, and layered natural textiles'],
+  ['混搭', studioImage(16), {...STYLES.nordic, wall:'#e7dccc', floor:'#a88763', sofa:'#89a198', accent:'#a0785b'}, '淺牆、暖木與灰綠布料', 'warm oak, pale walls, and mixed Nordic and Japanese fabrics'],
+  ['清新', studioImage(1), {...STYLES.nordic, wall:'#eff5ed', floor:'#e2d2b1', sofa:'#a8c2b8', accent:'#729887'}, '透白、淺木與清淡綠色', 'airy warm white, pale oak, and fresh muted green'],
+  ['粉色', null, {...STYLES.muji, wall:'#f3e2df', floor:'#d6bca1', sofa:'#c7989b', chairFabric:'#d9b9b0', accent:'#ad7480'}, '暖粉、淡木與灰粉布料', 'soft plaster pink, pale wood, and dusty rose upholstery'],
+  ['跳色', studioImage(18), {...STYLES.retro, wall:'#e9dbca', floor:'#9e7956', sofa:'#9f5546', rug:'#dbb360', accent:'#2e6f71'}, '暖木底色、磚紅與青藍點綴', 'warm timber, brick red, and blue-green accents'],
+  ['鄉村', studioImage(19), {...STYLES.warm, wall:'#f1ebdf', floor:'#b6966e', sofa:'#c5bda6', accent:'#74876b'}, '暖白、自然木紋與亞麻', 'matte white, natural wood grain, and soft farmhouse linen'],
+];
+
+export const STYLE_CATEGORIES = categories.map(([name,image,look,note,photoPrompt], order) => ({
+  index:12 + order, name, image, look, note, photoPrompt,
+}));
+
+export const STYLE_PRESETS = [...STYLE_CASES, ...STYLE_CATEGORIES];
+export const stylePreset = index => STYLE_PRESETS[index - STYLE_PRESETS[0].index];

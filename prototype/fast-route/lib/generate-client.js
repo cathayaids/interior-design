@@ -3,7 +3,7 @@
 //   {step:'generate', idea, brief, styleIndex, conditions}  → {homeModel, rooms, notes}
 // Answers are checked before the page uses them. A size the answer does not give, or gives out of range, stays
 // unknown (待補) instead of being guessed here. Failures keep their kind so the page can say what to do next.
-import { usableHomePlan } from './home-model.js';
+import { fixedHomePlan, usableHomePlan } from './home-model.js';
 import { LIMITS } from './layout.js';
 
 export const GENERATE_ENDPOINT = '/api/generate-space';
@@ -85,7 +85,7 @@ export function cleanGenerated(raw, {requireHome = false, planHome = null} = {})
   if (!rooms.length) throw new GenerateError('invalid', '回應裡沒有房間。');
   const home = raw.homeModel;
   // A verified plan that was sent comes back as the plan itself (source.kind 'plan') and is kept exactly as it is.
-  if (planHome && home?.source?.kind === 'plan') {
+  if (planHome && home?.source?.kind === planHome.source?.kind && fixedHomePlan(home)) {
     if (!usableHomePlan(home)) throw new GenerateError('invalid', '格局沒有通過檢查。');
     const notes = (Array.isArray(raw.notes) ? raw.notes : []).map(note => text(note, 160)).filter(Boolean).slice(0, 12);
     return {rooms, homeModel:home, notes};
@@ -134,5 +134,6 @@ export async function generateSpace(body, {signal, timeoutMs = 90000, fetchImpl 
     if (status === 504) throw new GenerateError('timeout', '等待設計服務回應逾時。', {status, known:false});
     throw new GenerateError('server', '設計服務暫時無法完成。', {status, known});
   }
-  return body.step === 'understand' ? cleanBrief(data) : cleanGenerated(data, {planHome:body.conditions?.homeModel?.source?.kind === 'plan' ? body.conditions.homeModel : null});
+  const planHome = body.conditions?.homeModel;
+  return body.step === 'understand' ? cleanBrief(data) : cleanGenerated(data, {planHome:fixedHomePlan(planHome) ? planHome : null});
 }

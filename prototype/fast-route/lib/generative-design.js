@@ -1,11 +1,11 @@
-import { usableHomePlan, checkHome, roomGeometry, signedArea } from './home-model.js';
+import { usableHomePlan, checkHome, fixedHomePlan, roomGeometry, signedArea } from './home-model.js';
 import { GENERATIVE_ROOM_KINDS, generativeDimensionLimits } from './generative-home.js';
 import { parseHome } from './intake.js';
-import { STYLE_CASES } from './style-cases.js';
+import { STYLE_PRESETS } from './style-cases.js';
 
 export const MAX_BRIEF_ROOMS = 12;
 export const ROOM_KINDS = GENERATIVE_ROOM_KINDS;
-export const STYLE_LABELS = Object.freeze(['靜謐橡木', '霧灰極簡', '墨綠復古', '暖光木質', '日式無印', '書牆收納', ...STYLE_CASES.map(item => item.name)]);
+export const STYLE_LABELS = Object.freeze(['靜謐橡木', '霧灰極簡', '墨綠復古', '暖光木質', '日式無印', '書牆收納', ...STYLE_PRESETS.map(item => item.name)]);
 export const DESIGN_PRIORITIES = Object.freeze(['在家工作', '大餐桌', '很多收納', '養寵物', '開放式廚房']);
 const WINDOWS = ['', '落地窗', '半窗', '無窗', '開放通道'];
 const REQUESTED_ROOM_USES = ['小孩房', '書房', '客房'];
@@ -110,7 +110,7 @@ export function readGenerativeBrief(raw, idea = '') {
 
 function recognizedPlan(home) {
   // Bound the input before running geometric checks. Full measured input is always kept as a single model.
-  return home?.source?.kind === 'plan' && usableHomePlan(home) && !checkHome(home).errors.length ? home : null;
+  return fixedHomePlan(home) && usableHomePlan(home) && !checkHome(home).errors.length ? home : null;
 }
 
 export function normalizeDesignStyles(raw) {

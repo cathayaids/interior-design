@@ -13,6 +13,8 @@ export const SCHEMA = 'homemodel/1';
 const SPACES = ['客廳', '臥室', '餐廳', '廚房', '衛浴', '書房'];
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
+export const fixedHomePlan = home => ['plan', 'preset'].includes(home?.source?.kind);
+
 /** Bound and type-check plan data before hydrating a saved draft or reading a wire response. */
 export function usableHomePlan(home) {
   const inRange = (number, min, max) => Number.isFinite(number) && number >= min && number <= max;
@@ -20,7 +22,7 @@ export function usableHomePlan(home) {
   const label = value => typeof value === 'string' && value.length > 0 && value.length <= 200;
   const point = value => count(value, 2, 2) && inRange(value[0], -60, 2000) && inRange(value[1], -60, 2000);
   const polygon = value => count(value, 3, 16) && value.every(point) && signedArea(value) >= 1 && !selfIntersects(value);
-  if (home?.schema !== SCHEMA || home.units !== 'm' || !['brief','plan'].includes(home.source?.kind) ||
+  if (home?.schema !== SCHEMA || home.units !== 'm' || (home.source?.kind !== 'brief' && !fixedHomePlan(home)) ||
       !label(home.scale?.method) || !count(home.rooms, home.source.converter === 'generative-home/1' ? 1 : 2, 36) || !count(home.storeys, 1, 1) ||
       !count(home.walls, 0, 256) || !count(home.openings, 0, 180) || !count(home.columns, 0, 64) ||
       !count(home.warnings, 0, 256)) return false;

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { designContext, designProposal, generatedRoomLook, proposedLook } from '../lib/design-proposal.js';
+import { STYLE_LABELS } from '../lib/generative-design.js';
 import { roomLayout } from '../lib/layout.js';
+import { STYLE_CASES, STYLE_CATEGORIES } from '../lib/style-cases.js';
 
 test('proposal validates choices and keeps manually selected furniture', () => {
   const choice = designProposal({palette:'warm',floor:'oak',desk:'window'});
@@ -38,6 +40,23 @@ test('main and second styles keep main finishes and bring the second style into 
   assert.equal(legacy.floorTex, null);
   assert.equal(legacy.sofaTex, null);
   assert.equal(legacy.chairModel, main.chairModel);
+});
+
+test('onboarding categories keep existing style IDs and apply 21 distinct room finishes', () => {
+  const base = {name:'原始配置'};
+  const colors = new Set();
+  for (const category of STYLE_CATEGORIES) {
+    const look = generatedRoomLook(base, {}, [{index:category.index, weight:100}], {leadSurfaces:true});
+    assert.equal(STYLE_LABELS[category.index], category.name);
+    assert.equal(look.name, category.name);
+    assert.deepEqual([look.wall, look.floor, look.sofa], [category.look.wall, category.look.floor, category.look.sofa]);
+    colors.add([look.wall, look.floor, look.sofa].join(','));
+  }
+  assert.equal(colors.size, 21);
+  for (const original of STYLE_CASES) {
+    assert.equal(STYLE_LABELS[original.index], original.name);
+    assert.ok(STYLE_CATEGORIES.some(category => category.image === original.image));
+  }
 });
 
 test('window desk keeps sofa placement and rejects missing windows and collisions', () => {

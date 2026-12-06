@@ -332,3 +332,29 @@ test('#108 a dispatch the store could not write says so (unavailable), unlike an
   assert.equal(retried.status, 'own');
   assert.equal(await a.store.dispatchJob({key:retried.key, attemptId:retried.job.attemptId, owner:'A'}, home.projectId), true);
 });
+
+for (const before of ['claim', 'dispatch']) {
+  test('an offline confirmation cannot send after another tab saves before ' + before, async () => {
+    const w = world(), home = await seed(w), a = tab(w, 'A'), b = tab(w, 'B');
+    const confirmation = request(home, 'confirmed', 'original-style', 'A', {rev:home.rev, checkRevision:true});
+    const earlier = before === 'dispatch' ? await a.store.claimJob(confirmation) : null;
+    if (earlier) assert.equal(earlier.status, 'own');
+    const project = await b.store.read(home.projectId);
+    b.store.submit({opId:'change-look', tab:'B', at:clock, projectId:home.projectId,
+      gen:home.gen, baseRev:project.rev, name:project.name, page:'styles',
+      draft:{...project.draft, stylePreferences:['較新的風格']}});
+    await b.store.idle();
+
+    const latest = await a.store.read(home.projectId);
+    assert.equal(latest.rev, home.rev + 1);
+    if (earlier) {
+      const status = await a.store.dispatchJob({key:earlier.key, attemptId:earlier.job.attemptId, owner:'A'}, home.projectId);
+      assert.equal(status, 'stale');
+    } else {
+      assert.equal((await a.store.claimJob(confirmation)).status, 'stale');
+    }
+    assert.equal(jobs(w).length, 0);
+    assert.equal(meta(w).some(record => record.kind === 'current'), false);
+    assert.deepEqual((await a.store.read(home.projectId)).draft.stylePreferences, ['較新的風格']);
+  });
+}
