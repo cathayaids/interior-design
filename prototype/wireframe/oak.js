@@ -5434,13 +5434,6 @@ const quickReads = new Map();
 const planReadNotes = new Map();
 const watchedPlanReaders = new Set();
 let entryNote = '';
-let looksPreloaded = false;
-/** The six look pictures start loading on B1, so B2 shows them at once (A7 #9). */
-function preloadLooks() {
-  if (looksPreloaded) return;
-  looksPreloaded = true;
-  for (const [, picture] of BASE_DESIGN_STYLES) Object.assign(new Image(), {decoding:'async', src:picture()});
-}
 const planMedia = file => MEDIA.includes(file.type) || (!file.type && /\.pdf$/i.test(file.name));
 const wrongPlanMedia = '請選擇 JPG、PNG、WebP、GIF 或 PDF。';
 function beginQuickPlan(file, extra = {}) {
@@ -5538,7 +5531,7 @@ function toStylePage(id) {
   go('styles', id);
 }
 /** The look pictures shown on B0, from the looks the style page offers. */
-const entryStyleTiles = () => STYLE_CATEGORIES.map(style => ({...style, image:casePicture(style)}));
+const entryStyleTiles = () => STYLE_CATEGORIES.map(style => ({...style, image:caseThumbnail(style)}));
 const HOUSE_AGES = [['新成屋', () => ic('<path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-6h6v6"/><path d="M16 3l1 1M19 5l1-1M18 2v1"/>', 18)],
   ['中古屋', () => ic('<path d="M3 21V10l6-5 6 5v11"/><path d="M15 21V13h6v8"/><path d="M7 21v-4h4v4"/><path d="M8 11h2"/>', 18)]];
 const ROOM_ICONS = {
@@ -5552,18 +5545,107 @@ const ROOM_ICONS = {
 const roomIcon = (name, size = 32) => ic(ROOM_ICONS[name] ?? ROOM_ICONS.客廳, size);
 const sayIcon = () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 32);
 
-/** The hero picture: the 2房1廳 layout as a white model, painted with two of the looks as a light passes over it. */
-let heroModel;
-function entryHeroModel() {
-  heroModel ??= planResponseFromAnalysis(layoutAnalysis('2r1l', 25))?.homeModel ?? null;
-  if (!heroModel) return null;
-  const [first, second] = [STYLE_CASES[0].look, STYLE_CASES[1].look];
-  const floors = new Map(heroModel.rooms.map(room => [room.id, /衛|浴|廚/.test(room.name) ? second.wall : /臥/.test(room.name) ? second.floor : first.floor]));
-  return el('div', {class:'home0-model', 'aria-hidden':'true'},
-    el('div', {class:'home0-model-float'},
-      svg(whiteModelSvg(heroModel, {height:1.4, label:''})),
-      el('div', {class:'home0-model-colour'}, svg(whiteModelSvg(heroModel, {height:1.4, label:'', floors, walls:[first.wall, second.wall]}))),
-      el('span', {class:'home0-scan'})));
+/* The hero picture: one real living room, finished and empty, taken from the same spot. The finished room shows at
+   once; once the empty one is ready the demo plays once: finished → empty → the same view revealed finished, and it
+   stays there. One node per document, so a redraw or a return to B0 never plays it again (see homeTour).
+   data-tour: still (finished, not played) | playing | paused | done | single (no empty picture: no control). */
+const TOUR_MS = 6400;
+const TOUR_AUTOPLAY_WITHIN_MS = 5000;   // an empty room that arrives later (slow network) waits for 播放示範
+const TOUR_ICONS = {
+  pause:() => ic('<path d="M9 5v14M15 5v14"/>', 18),
+  play:() => ic('<path d="M8 5l11 7-11 7z"/>', 18),
+  replay:() => IC.rotate(),
+};
+let homeTour;
+function entryHomeTour() {
+  if (homeTour) return homeTour.node;
+  const createdAt = performance.now();
+  const poster = '.home0-tour-after';
+  const after = screen.querySelector('[data-entry-preview] ' + poster)
+    ?? document.getElementById('quick-entry-preview').content.querySelector(poster).cloneNode();
+  const edge = el('span', {class:'home0-tour-edge', 'aria-hidden':'true'});
+  const stage = el('div', {class:'home0-tour-stage'}, after, edge);
+  const phase = el('span', {class:'home0-tour-phase'}, '裝潢後');
+  const toggle = el('button', {type:'button', class:'home0-tour-toggle', 'data-focus-key':'home-tour', hidden:'', onclick:() => press()});
+  const node = el('figure', {class:'home0-tour', role:'group', 'aria-label':'裝潢示範：同一個客廳，裝潢前與裝潢後', 'data-tour':'still'},
+    stage, el('figcaption', {class:'home0-tour-badge'}, '裝潢示範', phase), toggle);
+  let animations = [], frame = 0;
+  const reveal = 'cubic-bezier(.65,0,.35,1)';
+  const set = state => {
+    node.dataset.tour = state;
+    const [name, icon] = state === 'playing' ? ['暫停示範', 'pause'] : state === 'done' ? ['重播示範', 'replay'] : ['播放示範', 'play'];
+    toggle.setAttribute('aria-label', name);
+    toggle.replaceChildren(TOUR_ICONS[icon]());
+    toggle.hidden = state === 'single' || !node.querySelector('.home0-tour-before');
+    if (state !== 'playing' && state !== 'paused' && phase.textContent !== '裝潢後') phase.textContent = '裝潢後';
+  };
+  const tick = () => {
+    frame = 0;
+    const t = animations[0]?.currentTime ?? 0;
+    const label = t > TOUR_MS * .25 && t < TOUR_MS * .62 ? '裝潢前' : '裝潢後';
+    if (phase.textContent !== label) phase.textContent = label;
+    if (node.dataset.tour === 'playing') frame = requestAnimationFrame(tick);
+  };
+  const play = () => {
+    animations.forEach(animation => animation.cancel());
+    const timing = {duration:TOUR_MS, fill:'forwards'};
+    animations = [
+      after.animate([
+        {offset:0, opacity:1, clipPath:'inset(0 0 0 0)'}, {offset:.17, opacity:1, clipPath:'inset(0 0 0 0)', easing:'ease-in-out'},
+        {offset:.28, opacity:0, clipPath:'inset(0 0 0 0)'}, {offset:.285, opacity:0, clipPath:'inset(0 100% 0 0)'},
+        {offset:.29, opacity:1, clipPath:'inset(0 100% 0 0)'}, {offset:.42, opacity:1, clipPath:'inset(0 100% 0 0)', easing:reveal},
+        {offset:.8, opacity:1, clipPath:'inset(0 0 0 0)'}, {offset:1, opacity:1, clipPath:'inset(0 0 0 0)'}], timing),
+      edge.animate([
+        {offset:0, opacity:0, left:'0%'}, {offset:.42, opacity:0, left:'0%', easing:reveal}, {offset:.8, opacity:1, left:'100%'},
+        {offset:.84, opacity:0, left:'100%'}, {offset:1, opacity:0, left:'100%'}], timing),
+      stage.animate([
+        {offset:0, transform:'scale(1)', easing:'ease-in-out'}, {offset:.28, transform:'scale(1.035)'},
+        {offset:.42, transform:'scale(1.035)', easing:'ease-in-out'}, {offset:1, transform:'scale(1)'}], timing),
+    ];
+    animations[0].onfinish = () => { if (node.dataset.tour === 'playing') finish(); };
+    homeTour.played = true;
+    set('playing');
+    frame ||= requestAnimationFrame(tick);
+  };
+  const finish = () => {
+    animations.forEach(animation => animation.cancel());   // the finished room is the picture without any animation
+    animations = [];
+    cancelAnimationFrame(frame);
+    frame = 0;
+    set('done');
+  };
+  const press = () => {
+    const state = node.dataset.tour;
+    if (state === 'playing') { animations.forEach(animation => animation.pause()); cancelAnimationFrame(frame); frame = 0; set('paused'); }
+    else if (state === 'paused') { animations.forEach(animation => animation.play()); set('playing'); frame ||= requestAnimationFrame(tick); }
+    else if (state !== 'single') play();
+  };
+  // Hidden (another tab, the phone locked) or B0 left: it does not go on playing later.
+  const stop = () => { if (node.dataset.tour === 'playing' || node.dataset.tour === 'paused') finish(); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+  window.addEventListener('hashchange', () => { if (!node.isConnected) stop(); });
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  motion.addEventListener('change', () => { if (motion.matches) stop(); });
+  // The empty room loads after the finished one, so the finished room and 開始設計 come first.
+  const loadEmpty = () => {
+    const before = el('img', {class:'home0-tour-before', alt:'裝潢前的空屋', width:1440, height:960, decoding:'async',
+      sizes:after.sizes, srcset:after.srcset.replaceAll('/after-', '/before-'), src:'./imagery/home-tour/before-768.webp'});
+    before.decode().then(() => {
+      stage.prepend(before);
+      set(node.dataset.tour);
+      if (!motion.matches && !homeTour.played && !document.hidden && node.isConnected && performance.now() - createdAt < TOUR_AUTOPLAY_WITHIN_MS) play();
+    }, () => set('single'));
+  };
+  set('still');
+  homeTour = {node, played:false};
+  if (after.complete && after.currentSrc) {
+    if (after.naturalWidth) loadEmpty();
+    else set('single');
+  } else {
+    after.addEventListener('load', loadEmpty, {once:true});
+    after.addEventListener('error', () => set('single'), {once:true});
+  }
+  return node;
 }
 function entryHomePage() {
   const phone = matchMedia('(max-width: 767px)').matches;
@@ -5572,7 +5654,6 @@ function entryHomePage() {
     ? el('img', {src:image, alt:'', loading:'lazy', decoding:'async'})
     : svg(swatchSvg(styleSwatches(index), 18)),
     el('span', {}, name));
-  const chip = (text, n) => el('span', {class:'home0-chip home0-chip-' + n}, el('span', {class:'home0-chip-check'}, IC.check()), text);
   const how = el('div', {class:'home0-how', id:'home0-how', role:'dialog', 'aria-labelledby':'home0-how-title', hidden:''},
     el('h2', {id:'home0-how-title'}, '要生成 3D，只需要三件事'),
     el('ol', {}, el('li', {}, el('strong', {}, '格局'), '選常見格局、上傳平面圖，或用手機拍一圈'),
@@ -5583,12 +5664,13 @@ function entryHomePage() {
   const howToggle = el('button', {type:'button', class:'home0-nav-link link-button', 'aria-expanded':'false', 'aria-controls':'home0-how',
     onclick:() => { how.hidden = !how.hidden; howToggle.setAttribute('aria-expanded', String(!how.hidden)); if (!how.hidden) how.querySelector('button').focus(); }}, '怎麼運作');
   how.addEventListener('keydown', event => { if (event.key === 'Escape') { how.hidden = true; howToggle.setAttribute('aria-expanded', 'false'); howToggle.focus(); } });
-  const go = el('div', {class:'home0-go'}, el('a', {href:'#where', class:'home0-start'}, '開始設計', IC.arrow()), el('small', {}, '免費・不用登入'));
+  const go = el('div', {class:'home0-go'}, el('a', {href:'#where', class:'home0-start', 'data-focus-key':'home-start',
+    'data-keep-node':'home-start'}, '開始設計', IC.arrow()), el('small', {}, '免費・不用登入'));
   return el('section', {class:'home0', 'aria-labelledby':'entry-title'},
     el('header', {class:'home0-header'},
-      el('a', {href:'#entry', 'aria-label':'首頁'}, brandMark(30)),
+      el('a', {href:'#entry', 'aria-label':'首頁', 'data-focus-key':'home-entry', 'data-keep-node':'home-entry'}, brandMark(30)),
       el('nav', {'aria-label':'首頁導覽'}, !phone && howToggle, !phone && el('a', {href:'#pricing', class:'home0-nav-link'}, '方案'),
-        el('a', {href:'#homes', class:'home0-homes'}, '我的家'))),
+        el('a', {href:'#homes', class:'home0-homes', 'data-focus-key':'home-homes', 'data-keep-node':'home-homes'}, '我的家'))),
     how,
     el('div', {class:'home0-copy'},
       el('h1', {id:'entry-title'}, '一分鐘，', el('br'), '看見你家', el('br'), '裝好的樣子。'),
@@ -5596,14 +5678,13 @@ function entryHomePage() {
       !phone && go,
       !phone && el('ol', {class:'home0-steps', 'aria-label':'三個步驟'}, ['選格局', '挑風格', '整間 3D'].map((name, i) =>
         el('li', {}, el('span', {'aria-hidden':'true'}, String(i + 1)), name)))),
-    el('div', {class:'home0-visual'}, entryHeroModel(),
-      chip('讀到 2房1廳・25 坪', 1), chip('套上 ' + STYLE_CASES[0].name + '＋' + STYLE_CASES[1].name, 2), chip('整間 3D・可以走進去', 3)),
+    el('div', {class:'home0-visual'}, entryHomeTour()),
+    // On the phone 開始設計 comes right under the picture, before the looks (the same order for Tab).
+    phone && go,
     el('div', {class:'home0-styles'},
       el('p', {}, tiles.length + ' 種風格，挑喜歡的就好'),
-      el('div', {class:'home0-strip'}, el('div', {class:'home0-track'},
-        el('div', {class:'home0-set', role:'list', 'aria-label':'風格'}, tiles.map(item => Object.assign(tile(item), {role:'listitem'}))),
-        el('div', {class:'home0-set', 'aria-hidden':'true'}, tiles.map(tile))))),
-    phone && go);
+      el('div', {class:'home0-strip', role:'region', 'aria-label':'風格，可以左右滑動', tabindex:'0', 'data-focus-key':'home-styles'},
+        el('div', {class:'home0-set', role:'list', 'aria-label':'風格'}, tiles.map(item => Object.assign(tile(item), {role:'listitem'}))))));
 }
 
 /** B1's choices on this visit. `mode`: floor (整層), room (一間) or mine (我有圖). The first pick is the board's. */
@@ -5744,7 +5825,6 @@ async function finishWhere() {
 }
 function wherePage() {
   const phone = matchMedia('(max-width: 767px)').matches;
-  preloadLooks();
   // Opened for a home and left without 下一步: a plain B1 starts from the board's first pick again.
   if (whereChoice.from && !new URLSearchParams(location.hash.split('?')[1] ?? '').get('project')) Object.assign(whereChoice, WHERE_START);
   whereHome();
@@ -6660,6 +6740,11 @@ const BASE_DESIGN_STYLES = [
   ['暖光木質', () => './imagery/hq-dining.jpg'], ['日式無印', () => './imagery/hq-living-2.jpg'], ['書牆收納', () => './imagery/hq-study.jpg'],
 ];
 const casePicture = item => item?.image ? './imagery/' + item.image : null;
+const caseThumbnails = new Map([
+  ['hq-dining.jpg', './imagery/hq-dining-thumb.webp'],
+  ['hq-living-fog.jpg', './imagery/hq-living-fog-thumb.webp'],
+]);
+const caseThumbnail = style => caseThumbnails.get(style?.image) ?? casePicture(style);
 const DESIGN_STYLES = [...BASE_DESIGN_STYLES, ...STYLE_PRESETS.map(item => [item.name, () => casePicture(item)])];
 const pingText = label => label === '30 以上' ? '30 坪以上' : label + ' 坪';
 const designStylesOf = state => state.designStyles?.length ? state.designStyles : [{index:state.style ?? 0, weight:100}];
@@ -7642,7 +7727,8 @@ function categoryStylePage(state) {
   const title = state.entry?.label ?? (rooms.length === 1 ? rooms[0].name : '整層・' + rooms.length + ' 個空間');
   const fromLayout = state.entry && Object.hasOwn(pages, 'where');
   const choose = index => {
-    if (!picked.includes(index) && picked.length >= 3) {
+    const current = quickPicked(draft);
+    if (!current.includes(index) && current.length >= 3) {
       const status = screen.querySelector('#category-style-status');
       if (status) status.textContent = '已選三個風格，請先取消一個。';
       return;
@@ -7651,19 +7737,22 @@ function categoryStylePage(state) {
   };
   const select = (style, showPicture) => {
     const rank = picked.indexOf(style.index);
+    const key = 'category-look:' + style.index;
     return el('button', {
       type:'button', class:showPicture ? 'category-look' : 'button secondary',
-      'data-focus-key':'category-look:' + style.index, 'aria-pressed':String(rank >= 0),
+      'data-focus-key':key, 'data-keep-node':key, 'aria-pressed':String(rank >= 0),
       onclick:() => choose(style.index),
     },
     showPicture && el('span', {class:'category-look-visual'},
-      el('img', {src:casePicture(style), alt:'', decoding:'async'}),
+      el('img', {src:caseThumbnail(style), alt:'', decoding:'async'}),
       rank >= 0 && el('span', {class:'quick-look-rank', 'aria-hidden':'true'}, String(rank + 1))),
     el('strong', {}, style.name));
   };
-  const selected = picked.map(index => ({
-    name:DESIGN_STYLES[index][0], picture:DESIGN_STYLES[index][1](), swatches:styleSwatches(index),
-  }));
+  const selected = picked.map(index => {
+    const style = stylePreset(index);
+    const [name, picture] = DESIGN_STYLES[index];
+    return {name, picture:style ? caseThumbnail(style) : picture(), swatches:styleSwatches(index)};
+  });
   const fromOtherPicker = picked.filter(index => index < STYLE_CATEGORIES[0].index);
   const basic = quickBasicReason(rooms);
   const ready = quickDesignReady(state, 'styles', id);
@@ -7699,7 +7788,7 @@ function categoryStylePage(state) {
         fromOtherPicker.map(index => select({index, name:DESIGN_STYLES[index][0]}, false))),
       el('details', {class:'category-styles-more',
         open:(openCategoryLists.get(id) ?? matchMedia('(min-width: 768px)').matches) ? '' : null},
-        el('summary', {onclick:event => {
+        el('summary', {'data-focus-key':'category-more', 'data-keep-node':'category-more', onclick:event => {
           event.preventDefault();
           const details = event.currentTarget.parentElement;
           details.open = !details.open;
@@ -13692,11 +13781,14 @@ function redrawPlace() {
   const key = active && screen.contains(active) ? active.closest('[data-focus-key]')?.dataset.focusKey : undefined;
   const caret = key && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
   const panel = screen.querySelector('.focus-flow-content');
-  return {key, caret, panelScroll:panel?.scrollTop ?? 0, pageScroll:window.scrollY};
+  const strip = screen.querySelector('.home0-strip');
+  return {key, caret, panelScroll:panel?.scrollTop ?? 0, pageScroll:window.scrollY, stripScroll:strip?.scrollLeft ?? 0};
 }
 function restorePlace(place) {
   const panel = screen.querySelector('.focus-flow-content');
   if (panel && place.panelScroll) panel.scrollTop = place.panelScroll;
+  const strip = screen.querySelector('.home0-strip');
+  if (strip && place.stripScroll) strip.scrollLeft = place.stripScroll;
   if (Math.abs(window.scrollY - place.pageScroll) > 1) window.scrollTo(window.scrollX, place.pageScroll);
   if (!place.key) return;
   const target = screen.querySelector('[data-focus-key="' + CSS.escape(place.key) + '"]');
@@ -13742,7 +13834,9 @@ document.addEventListener('click', event => endPress(event), true);
 
 function render(focus = true) {
   if (!focus && pressHold && lastHash === location.hash) { pressHold.held = true; return; }
-  const place = !focus && lastHash === location.hash && ['entry', 'heard', 'styles', 'pick', 'where'].includes(lastPage) ? redrawPlace() : null;
+  const staticHome = screen.firstElementChild?.hasAttribute('data-entry-preview') && (!location.hash || location.hash === '#entry');
+  const sameScreen = lastHash === location.hash && ['entry', 'heard', 'styles', 'pick', 'where'].includes(lastPage);
+  const place = !focus && (staticHome || sameScreen) ? redrawPlace() : null;
   refreshResultSaveControl = undefined;
   photoRenderEntry = null;
   photoRenderOpen?.dispose();
@@ -13895,7 +13989,7 @@ function render(focus = true) {
   if (editorVoice && !layout.querySelector('.edit-voice-trigger')) closeEditorVoice();
   if (editScene && (page !== 'edit' || draft.editMode !== '3d' || !layout.contains(editScene.container))) disposeEditScene();
   // Keep the entry form and marked B2／B3 controls attached while the rest of the page updates.
-  const shown = page === 'entry' ? screen.querySelector(':scope > .hero') : screen.firstElementChild;
+  const shown = page === 'entry' ? screen.querySelector(':scope > :is(.hero, .home0)') : screen.firstElementChild;
   if (place && (page === 'entry' || !project.isExample) && shown && shown.tagName === layout.tagName && shown.className === layout.className
       && layout.querySelector('[data-keep-node]')) {
     keepInPlace(shown, layout);
@@ -13999,9 +14093,18 @@ if (/^#r=[A-Za-z0-9_-]+$/.test(location.hash)) {
       el('p', {role:'status'}, '若等候過久，請關閉其他設計分頁後重試。讀取完成後會自動繼續。'),
       button('重新載入再試一次', () => location.reload(), null, 'button secondary')));
   }
-  inBackground(() => catchUp(false)).then(() => render(false));
+  inBackground(() => catchUp(false)).then(() => {
+    const followedPreviewLink = screen.firstElementChild?.hasAttribute('data-entry-preview')
+      && Boolean(location.hash && location.hash !== '#entry');
+    render(followedPreviewLink);
+  });
 }
 
 matchMedia('(max-width: 720px)').addEventListener('change', () => {
   if (lastPage === 'refine') render(false);
+});
+// B0 puts 開始設計 under the picture on the phone and beside it wider: turning a tablet or resizing redraws it. The home
+// tour is the same node (it goes on, or stays finished) and the keyboard stays on its control (data-focus-key).
+matchMedia('(max-width: 767px)').addEventListener?.('change', () => {
+  if (lastPage === 'entry' && quickFlow()) render(false);
 });

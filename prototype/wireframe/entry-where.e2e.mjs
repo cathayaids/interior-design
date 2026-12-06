@@ -65,6 +65,22 @@ async function run(mode) {
     catch (error) { console.log('FAIL', mode, name); throw error; }
   };
   try {
+    await step('B1 不搶先下載其他流程的風格原圖', async () => {
+      const photos = [];
+      const track = request => {
+        const path = new URL(request.url()).pathname;
+        if (/\/imagery\/.*\.(?:jpe?g|webp)$/.test(path)) photos.push(path);
+      };
+      page.on('request', track);
+      try {
+        await page.goto(at('?flow=quick', '#where'), {waitUntil:'networkidle'});
+        await next().waitFor();
+        assert.deepEqual(photos, []);
+      } finally {
+        page.off('request', track);
+      }
+    });
+
     await step('B0：一句話、一個開始設計、我的家；風格帶用原創風格圖', async () => {
       await page.goto(at('?flow=quick', '#entry'));
       await main.getByRole('heading', {level:1, name:/^一分鐘，\s*看見你家\s*裝好的樣子。$/}).waitFor();
@@ -86,7 +102,11 @@ async function run(mode) {
       assert.equal(await tiles.count(), 21, 'the looks the style page offers');
       assert.match(await main.locator('.home0-styles > p').innerText(), /^21 種風格/);
       assert.ok(await main.locator('.home0-tile img').first().evaluate(img => img.decode().then(() => img.naturalWidth > 0)), 'the pictures load');
-      assert.equal(await main.locator('.home0-model svg').count(), 2, 'the white model and its painted copy');
+      const poster = main.locator('.home0-visual img[srcset*="after-"]');
+      assert.equal(await poster.evaluate(async image => {
+        await image.decode();
+        return image.naturalWidth > 0 && image.getBoundingClientRect().height > 0;
+      }), true, 'the finished room is visible with reduced motion');
       await start.click();
       await page.waitForFunction(() => location.hash.startsWith('#where'));
     });
@@ -164,6 +184,65 @@ async function run(mode) {
       assert.deepEqual(drawings[0].styles.map(style => style.index), [12,13]);
       assert.deepEqual(drawings[0].conditions.homeModel, before.draft.homeModel);
       assert.deepEqual((await stored(page, floorHome)).draft.homeModel, before.draft.homeModel);
+    });
+
+    await step('短視窗挑風格保持捲動，途中斷線也接住同一次點擊', async () => {
+      const viewport = page.viewportSize();
+      if (!phone) await page.setViewportSize({...viewport, height:440});
+      await page.goto(at('?flow=quick', '#where'));
+      await next().click();
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      if (!phone) {
+        const choices = main.locator('.category-styles-choices');
+        await choices.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())));
+        const end = await choices.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
+        assert.ok(end > 0, 'there is a short-window scroller');
+        const country = choices.getByRole('button', {name:'鄉村', exact:true});
+        await country.click();
+        assert.equal(await pressed(country), true);
+        assert.equal(await choices.evaluate(node => node.scrollTop), end, 'selection stays in the same part of the list');
+      }
+      const look = main.getByRole('button', {name:'侘寂', exact:true});
+      await look.scrollIntoViewIfNeeded();
+      const box = await look.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+      await page.mouse.up();
+      assert.equal(await pressed(look), true, 'redraw preserves the pressed card until the click arrives');
+      await main.getByRole('button', {name:'北歐', exact:true}).click();
+      const another = main.getByRole('button', {name:'日式', exact:true});
+      if (phone) await another.click();
+      const extra = main.getByRole('button', {name:'木質', exact:true});
+      await extra.click();
+      assert.equal(await pressed(extra), false);
+      assert.equal(await main.locator('#category-style-status').textContent(), '已選三個風格，請先取消一個。');
+      await page.setViewportSize(viewport);
+    });
+
+    await step('另一個分頁改變風格順序時仍能取消按住的風格', async () => {
+      await page.goto(at('?flow=quick', '#where'));
+      await next().click();
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      const current = main.getByRole('button', {name:'北歐', exact:true});
+      await main.getByRole('button', {name:'侘寂', exact:true}).click();
+      await current.click();
+      await page.evaluate(() => window.draftStore.idle());
+      const other = await context.newPage();
+      try {
+        await other.goto(page.url());
+        await other.locator('#category-style-status').filter({hasText:/^已選 2$/}).waitFor();
+        await current.scrollIntoViewIfNeeded();
+        const imageBox = await current.locator('img').boundingBox();
+        await page.mouse.move(imageBox.x + imageBox.width / 2, imageBox.y + imageBox.height / 2);
+        await page.mouse.down();
+        await other.getByRole('button', {name:'侘寂', exact:true}).click();
+        await current.locator('.quick-look-rank').filter({hasText:/^1$/}).waitFor();
+        await page.mouse.up();
+        assert.equal(await pressed(current), false);
+      } finally {
+        await other.close();
+      }
     });
 
     await step('B1′ 只做一間：選空間與多大，下一步到挑風格', async () => {

@@ -51,9 +51,75 @@
     </details>
   </header>
   <main id="screen" tabindex="-1"></main>
+  <template id="quick-entry-preview">
+    <section class="home0" aria-labelledby="entry-title" data-entry-preview>
+      <header class="home0-header">
+        <a href="#entry" aria-label="首頁" data-focus-key="home-entry" data-keep-node="home-entry">
+          <svg width="30" height="30" viewBox="0 0 200 200" aria-hidden="true">
+            <rect x="8" y="8" width="184" height="184" rx="40" fill="#1F1D1A"/>
+            <path d="M100 28v26" stroke="#D6D1C8" stroke-width="3"/>
+            <path d="M68 116a32 32 0 0 0 64 0Z" fill="#FFFBD6"/>
+            <path d="M100 52C66 52 44 80 41 116H159C156 80 134 52 100 52Z" fill="#F6F4EF"/>
+          </svg>
+        </a>
+        <nav aria-label="首頁導覽"><a class="home0-homes" href="#homes" data-focus-key="home-homes" data-keep-node="home-homes">我的家</a></nav>
+      </header>
+      <div class="home0-copy">
+        <h1 id="entry-title">一分鐘，<br>看見你家<br>裝好的樣子。</h1>
+        <p id="entry-description">選格局、挑風格，馬上變成 3D。</p>
+        <div class="home0-go">
+          <a href="#where" class="home0-start" data-focus-key="home-start" data-keep-node="home-start">開始設計<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></a>
+          <small role="status">免費・不用登入</small>
+        </div>
+        <ol class="home0-steps" aria-label="三個步驟">
+          <li><span aria-hidden="true">1</span>選格局</li>
+          <li><span aria-hidden="true">2</span>挑風格</li>
+          <li><span aria-hidden="true">3</span>整間 3D</li>
+        </ol>
+      </div>
+      <div class="home0-visual">
+        <figure class="home0-tour">
+          <div class="home0-tour-stage">
+            <img class="home0-tour-after" alt="裝潢後的客廳" width="1440" height="960" decoding="async" fetchpriority="high"
+                 sizes="(max-width: 767px) calc(100vw - 32px), min(800px, 50vw)"
+                 srcset="./imagery/home-tour/after-768.webp 768w, ./imagery/home-tour/after-1080.webp 1080w, ./imagery/home-tour/after-1440.webp 1440w"
+                 src="./imagery/home-tour/after-768.webp">
+          </div>
+          <figcaption class="home0-tour-badge">裝潢示範<span class="home0-tour-phase">裝潢後</span></figcaption>
+        </figure>
+      </div>
+      <div class="home0-styles" aria-hidden="true"></div>
+    </section>
+  </template>
+  <script>
+    {
+      const known = ['classic', 'generative', 'quick'];
+      let flow = new URLSearchParams(location.search).get('flow');
+      if (!known.includes(flow)) {
+        try { flow = sessionStorage.getItem('interior-design.flow'); } catch {}
+      }
+      const quick = known.includes(flow) ? flow === 'quick' : document.documentElement.dataset.defaultFlow === 'generative';
+      if (quick && (!location.hash || location.hash === '#entry')) {
+        const section = document.getElementById('quick-entry-preview').content.cloneNode(true);
+        if (matchMedia('(max-width: 767px)').matches) {
+          section.querySelector('.home0-steps').remove();
+          section.querySelector('.home0-visual').after(section.querySelector('.home0-go'));
+        } else {
+          section.getElementById('entry-description').replaceChildren('選你的格局、挑喜歡的風格，', document.createElement('br'), '馬上變成可以走進去的 3D。');
+        }
+        section.querySelector('.home0-start').addEventListener('click', event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          if (!event.currentTarget.closest('[data-entry-preview]')) return;
+          event.currentTarget.nextElementSibling.textContent = '正在開啟設計…';
+        });
+        document.body.dataset.page = 'entry';
+        document.getElementById('screen').append(section);
+      }
+    }
+  </script>
   <script type="importmap">{"imports":{"three":"./fast-route/vendor/three.module.min.js","three/addons/":"./fast-route/vendor/addons/"}}</script>
-  <script src="./style-studio/prototype/catalog.js"></script>
-  <script src="./style-studio/prototype/reco.js"></script>
+  <script defer src="./style-studio/prototype/catalog.js"></script>
+  <script defer src="./style-studio/prototype/reco.js"></script>
   <script type="module" src="./oak.js?v=20261125"></script>
 </body>
 </html>
