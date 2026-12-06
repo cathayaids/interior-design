@@ -39,8 +39,11 @@ async function run(mode) {
   });
   const page = await context.newPage();
   const errors = [];
+  let offlineCheck = false;
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
+    if (offlineCheck && /\.(?:jpe?g|webp)$/.test(message.location().url) &&
+      /INTERNET_DISCONNECTED|Internet connection appears to be offline/i.test(message.text())) return;
     if (message.type() === 'error' && !/503/.test(message.text())) errors.push('console: ' + message.text() + ' ' + message.location().url);
   });
   const main = page.locator('main');
@@ -52,7 +55,11 @@ async function run(mode) {
   const tab = name => main.locator('.where-tabs').getByRole('button', {name, exact:true});
   const next = () => main.getByRole('button', {name:'下一步：挑風格'});
   const facts = () => main.locator('.quick-read-facts').innerText();
-  const styleRooms = () => main.locator('.category-styles-layout li').allTextContents();
+  const styleRooms = async () => {
+    const items = main.locator('.category-styles-layout li');
+    await items.first().waitFor({state:'attached'});
+    return items.allTextContents();
+  };
   const step = async (name, body) => {
     try { await body(); console.log('PASS', mode, name); }
     catch (error) { console.log('FAIL', mode, name); throw error; }
@@ -206,6 +213,15 @@ async function run(mode) {
       const record = await stored(page, projectOf(page));
       assert.deepEqual(record.draft.entry, {path:'plan'});
       assert.equal(record.draft.houseAge ?? null, null, 'not asked on this way, so the home keeps its default');
+      const before = drawings.length;
+      await main.getByLabel('照這張找').setInputFiles({name:'inspiration.jpg', mimeType:'image/jpeg', buffer:picture});
+      const options = main.getByRole('group', {name:'照片色調推薦'}).getByRole('button');
+      await options.first().waitFor();
+      assert.equal(await options.count(),3);
+      await options.first().click();
+      assert.equal(await options.first().getAttribute('aria-pressed'),'true');
+      assert.equal(drawings.length,before);
+      assert.deepEqual((await stored(page, projectOf(page))).draft.homeModel,record.draft.homeModel);
     });
 
     await step('B1″ 說一句：讀句子後到 B′ 挑風格', async () => {
@@ -246,6 +262,25 @@ async function run(mode) {
       await kept.click();
       assert.ok(await main.getByRole('button', {name:'變成 3D'}).isDisabled());
       failRead = false;
+    });
+
+    await step('K3：離線時保留這次確認，恢復連線只送一筆', async () => {
+      await page.goto(at('?flow=quick', '#where'));
+      await next().click();
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      const id = projectOf(page);
+      await main.getByRole('button', {name:'侘寂',exact:true}).click();
+      offlineCheck = true;
+      await context.setOffline(true);
+      const before = drawings.length;
+      await main.getByRole('button', {name:'變成 3D'}).click();
+      await main.getByText('已保留你的設計。連線恢復後會繼續。').waitFor();
+      assert.equal(drawings.length,before);
+      await context.setOffline(false);
+      await page.waitForFunction(() => location.hash.startsWith('#result?'));
+      offlineCheck = false;
+      assert.equal(drawings.length,before + 1);
+      assert.equal(projectOf(page),id);
     });
 
     await step('C2：同機巡拍保存後才用量好的尺寸，桌機顯示交接狀態', async () => {
