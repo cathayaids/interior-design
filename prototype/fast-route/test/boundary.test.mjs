@@ -1,0 +1,80 @@
+// AD-113 (AD-047 §5, §6 step 0): the shared layer stays free of pages, DOM and the network.
+//   The shared layer is every prototype/fast-route/lib module that server/ or api/ imports, directly or through other
+//   modules, plus SHARED below (modules meant for both sides before the server uses them). Such a module may not:
+//     - import the wireframe pages, three.js or the vendored browser libraries;
+//     - use the browser's globals (document, window, localStorage, sessionStorage, indexedDB, navigator) or fetch.
+//   Globals are found in esbuild's minified output: it renames local names (a parameter called `window`), not globals.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { transformSync } from 'esbuild';
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const lib = join(repo, 'prototype/fast-route/lib');
+/** Shared before the server imports them (AD-047 §2): checked as if it did. */
+const SHARED = ['home-model.js'];
+const GLOBALS = ['document', 'window', 'localStorage', 'sessionStorage', 'indexedDB', 'navigator', 'fetch'];
+
+const specifiers = text => [...text.matchAll(/(?:^|[;\s])(?:import|export)\s[^'";]*?from\s*['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s*['"]([^'"]+)['"]/gm)]
+  .map(match => match[1] ?? match[2] ?? match[3]);
+
+function sharedModules() {
+  const queue = SHARED.map(name => join(lib, name)), seen = new Set();
+  for (const dir of ['server', 'api']) for (const name of readdirSync(join(repo, dir))) {
+    if (!name.endsWith('.js')) continue;
+    const file = join(repo, dir, name);
+    for (const spec of specifiers(readFileSync(file, 'utf8'))) {
+      if (!spec.startsWith('.')) continue;
+      const target = resolve(dirname(file), spec);
+      if (target.startsWith(lib + '/')) queue.push(target);
+    }
+  }
+  while (queue.length) {
+    const file = queue.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const spec of specifiers(readFileSync(file, 'utf8'))) if (spec.startsWith('.')) queue.push(resolve(dirname(file), spec));
+  }
+  return [...seen].sort();
+}
+
+const modules = sharedModules();
+
+test('the shared layer is found: the edit commands, the layout and the home model are in it', () => {
+  for (const name of ['edit-commands.js', 'edit-commands-v2.js', 'layout.js', 'home-model.js']) assert.ok(modules.includes(join(lib, name)), name);
+  for (const file of modules) assert.ok(existsSync(file), relative(repo, file));
+});
+
+test('shared modules stay inside the shared layer: no pages, three.js or vendored libraries', () => {
+  const wrong = [];
+  for (const file of modules) for (const spec of specifiers(readFileSync(file, 'utf8'))) {
+    const target = spec.startsWith('.') ? resolve(dirname(file), spec) : spec;
+    const inLib = spec.startsWith('.') && target.startsWith(lib + '/');
+    // Bare specifiers: node: built-ins only (a server-side helper); anything else (three, a package) is a browser or build dependency.
+    if (!(inLib || spec.startsWith('node:'))) wrong.push(`${relative(lib, file)} -> ${spec}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+/** The browser globals a module reads: minified (locals renamed), strings dropped, object keys (`{window:…}`) skipped. */
+function globalsUsed(source) {
+  const {code} = transformSync(source, {loader:'js', format:'esm', minify:true, legalComments:'none'});
+  const bare = code.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""');
+  return GLOBALS.filter(name => new RegExp(`(?<![\\w$.])${name}(?![\\w$]|:(?!:))`).test(bare));
+}
+
+test('shared modules use no browser globals and no fetch', () => {
+  const wrong = [];
+  for (const file of modules) for (const name of globalsUsed(readFileSync(file, 'utf8'))) wrong.push(`${relative(lib, file)}: ${name}`);
+  assert.deepEqual(wrong, []);
+});
+
+test('the check catches a global and lets a local, a key or a word in a string pass', () => {
+  assert.deepEqual(globalsUsed('export const f = () => document.title;'), ['document']);
+  assert.deepEqual(globalsUsed('export const f = k => localStorage.getItem(k) ?? fetch(k);'), ['localStorage', 'fetch']);
+  assert.deepEqual(globalsUsed('export const f = () => typeof window === "undefined";'), ['window']);
+  assert.deepEqual(globalsUsed('export function f(window) { return window.x0 + window.x1; }'), []);
+  assert.deepEqual(globalsUsed('export const f = o => ({window:o, kind:"window", t:`a window`}).window;'), []);
+});
