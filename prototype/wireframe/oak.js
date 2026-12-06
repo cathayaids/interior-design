@@ -5434,13 +5434,6 @@ const quickReads = new Map();
 const planReadNotes = new Map();
 const watchedPlanReaders = new Set();
 let entryNote = '';
-let looksPreloaded = false;
-/** The six look pictures start loading on B1, so B2 shows them at once (A7 #9). */
-function preloadLooks() {
-  if (looksPreloaded) return;
-  looksPreloaded = true;
-  for (const [, picture] of BASE_DESIGN_STYLES) Object.assign(new Image(), {decoding:'async', src:picture()});
-}
 const planMedia = file => MEDIA.includes(file.type) || (!file.type && /\.pdf$/i.test(file.name));
 const wrongPlanMedia = '請選擇 JPG、PNG、WebP、GIF 或 PDF。';
 function beginQuickPlan(file, extra = {}) {
@@ -5538,7 +5531,7 @@ function toStylePage(id) {
   go('styles', id);
 }
 /** The look pictures shown on B0, from the looks the style page offers. */
-const entryStyleTiles = () => STYLE_CATEGORIES.map(style => ({...style, image:casePicture(style)}));
+const entryStyleTiles = () => STYLE_CATEGORIES.map(style => ({...style, image:caseThumbnail(style)}));
 const HOUSE_AGES = [['新成屋', () => ic('<path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-6h6v6"/><path d="M16 3l1 1M19 5l1-1M18 2v1"/>', 18)],
   ['中古屋', () => ic('<path d="M3 21V10l6-5 6 5v11"/><path d="M15 21V13h6v8"/><path d="M7 21v-4h4v4"/><path d="M8 11h2"/>', 18)]];
 const ROOM_ICONS = {
@@ -5744,7 +5737,6 @@ async function finishWhere() {
 }
 function wherePage() {
   const phone = matchMedia('(max-width: 767px)').matches;
-  preloadLooks();
   // Opened for a home and left without 下一步: a plain B1 starts from the board's first pick again.
   if (whereChoice.from && !new URLSearchParams(location.hash.split('?')[1] ?? '').get('project')) Object.assign(whereChoice, WHERE_START);
   whereHome();
@@ -6660,6 +6652,11 @@ const BASE_DESIGN_STYLES = [
   ['暖光木質', () => './imagery/hq-dining.jpg'], ['日式無印', () => './imagery/hq-living-2.jpg'], ['書牆收納', () => './imagery/hq-study.jpg'],
 ];
 const casePicture = item => item?.image ? './imagery/' + item.image : null;
+const caseThumbnails = new Map([
+  ['hq-dining.jpg', './imagery/hq-dining-thumb.webp'],
+  ['hq-living-fog.jpg', './imagery/hq-living-fog-thumb.webp'],
+]);
+const caseThumbnail = style => caseThumbnails.get(style?.image) ?? casePicture(style);
 const DESIGN_STYLES = [...BASE_DESIGN_STYLES, ...STYLE_PRESETS.map(item => [item.name, () => casePicture(item)])];
 const pingText = label => label === '30 以上' ? '30 坪以上' : label + ' 坪';
 const designStylesOf = state => state.designStyles?.length ? state.designStyles : [{index:state.style ?? 0, weight:100}];
@@ -7642,7 +7639,8 @@ function categoryStylePage(state) {
   const title = state.entry?.label ?? (rooms.length === 1 ? rooms[0].name : '整層・' + rooms.length + ' 個空間');
   const fromLayout = state.entry && Object.hasOwn(pages, 'where');
   const choose = index => {
-    if (!picked.includes(index) && picked.length >= 3) {
+    const current = quickPicked(draft);
+    if (!current.includes(index) && current.length >= 3) {
       const status = screen.querySelector('#category-style-status');
       if (status) status.textContent = '已選三個風格，請先取消一個。';
       return;
@@ -7651,19 +7649,22 @@ function categoryStylePage(state) {
   };
   const select = (style, showPicture) => {
     const rank = picked.indexOf(style.index);
+    const key = 'category-look:' + style.index;
     return el('button', {
       type:'button', class:showPicture ? 'category-look' : 'button secondary',
-      'data-focus-key':'category-look:' + style.index, 'aria-pressed':String(rank >= 0),
+      'data-focus-key':key, 'data-keep-node':key, 'aria-pressed':String(rank >= 0),
       onclick:() => choose(style.index),
     },
     showPicture && el('span', {class:'category-look-visual'},
-      el('img', {src:casePicture(style), alt:'', decoding:'async'}),
+      el('img', {src:caseThumbnail(style), alt:'', decoding:'async'}),
       rank >= 0 && el('span', {class:'quick-look-rank', 'aria-hidden':'true'}, String(rank + 1))),
     el('strong', {}, style.name));
   };
-  const selected = picked.map(index => ({
-    name:DESIGN_STYLES[index][0], picture:DESIGN_STYLES[index][1](), swatches:styleSwatches(index),
-  }));
+  const selected = picked.map(index => {
+    const style = stylePreset(index);
+    const [name, picture] = DESIGN_STYLES[index];
+    return {name, picture:style ? caseThumbnail(style) : picture(), swatches:styleSwatches(index)};
+  });
   const fromOtherPicker = picked.filter(index => index < STYLE_CATEGORIES[0].index);
   const basic = quickBasicReason(rooms);
   const ready = quickDesignReady(state, 'styles', id);
@@ -7699,7 +7700,7 @@ function categoryStylePage(state) {
         fromOtherPicker.map(index => select({index, name:DESIGN_STYLES[index][0]}, false))),
       el('details', {class:'category-styles-more',
         open:(openCategoryLists.get(id) ?? matchMedia('(min-width: 768px)').matches) ? '' : null},
-        el('summary', {onclick:event => {
+        el('summary', {'data-focus-key':'category-more', 'data-keep-node':'category-more', onclick:event => {
           event.preventDefault();
           const details = event.currentTarget.parentElement;
           details.open = !details.open;
