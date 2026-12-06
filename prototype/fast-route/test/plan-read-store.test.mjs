@@ -53,6 +53,21 @@ const file = name => new File([new Uint8Array([1, 2, 3])], name, {type:'image/pn
 const applyRooms = (names, token) => project => ({draft:{...project.draft,
   spaces:names.map(name => ({id:'r-' + name, name, source:'plan'})), ...(names.length > 1 ? {wholePlan:{name:'plan', mediaId:token}} : {wholePlan:undefined})}});
 
+test('switching source or opening a local layout requires the same version and no pending plan', async () => {
+  const {a, b, gen} = await home();
+  const at = {projectId:'p1', gen, rev:1};
+  const finish = project => ({...project.draft, manualLayout:'ready'});
+  assert.equal(await b.beginPlanRead({projectId:'p1', gen, token:'new-plan', tab:'b', file:file('new.png')}), true);
+  assert.deepEqual(await a.updateQuickDesign(at, finish), {status:'plan-reading'});
+  assert.equal((await a.read('p1')).draft.manualLayout, undefined);
+  assert.equal((await b.commitPlanRead({...at, token:'new-plan'}, applyRooms(['書房']))).status, 'done');
+  assert.deepEqual(await a.updateQuickDesign(at, finish), {status:'stale'});
+  assert.equal((await a.read('p1')).draft.spaces[0].name, '書房');
+  const fresh = await a.updateQuickDesign({...at, rev:2}, finish);
+  assert.equal(fresh.status, 'done');
+  assert.equal(fresh.record.draft.manualLayout, 'ready');
+});
+
 test('another tab reading a newer plan blocks the old confirmed request before claim and dispatch', async () => {
   const {a, b, gen} = await home();
   const request = {projectId:'p1', gen, stage:'confirmed', digest:'older-plan', owner:'a'};

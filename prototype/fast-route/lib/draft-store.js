@@ -1114,6 +1114,27 @@ export function createDraftStore({ backend, local, now = () => Date.now(), isTab
         return out;
       } catch { return {status:'unavailable'}; }
     },
+    /** A source switch or local 3D result cannot replace the source another tab is reading. */
+    async updateQuickDesign({projectId, gen, rev}, update) {
+      const run = chain.then(() => backend.tx('readwrite', async tx => {
+        const at = now(), project = await tx.get('projects', projectId);
+        if (!project?.draft?.quickDesign || project.gen !== gen || isExpired(project, at)) return {status:'stale'};
+        if (await planReading(tx, projectId, gen)) return {status:'plan-reading'};
+        if (project.rev !== rev) return {status:'stale'};
+        const draft = update(project);
+        if (!draft) return {status:'stale'};
+        const record = {...project, draft, rev:rev + 1, at, activeAt:Math.max(project.activeAt ?? 0, at)};
+        delete record.captureWrites;
+        await tx.put('projects', record);
+        return {status:'done', record};
+      }));
+      chain = run.then(() => {}, () => {});
+      try {
+        const result = await run;
+        if (result.status === 'done') onChange();
+        return result;
+      } catch { return {status:'unavailable'}; }
+    },
     /**
      * #102: the photo-render identity (secret key, import id, the service's project id) of this project's generation,
      * made at most once in one transaction, so two tabs opening it together get the same one. Null when the project is

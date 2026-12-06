@@ -5472,7 +5472,7 @@ function captureStartPage() {
   if (handheld) {
     const start = button('在這支手機開始巡拍', async () => {
       start.disabled = true;
-      await beginQuickCapture(status, entryExtra('scan'));
+      await beginQuickCapture(status, entryExtra('scan'), whereHome());
       if (start.isConnected) start.disabled = false;
     }, null, 'button primary');
     options = [el('p', {}, '跟著畫面指引拍房間。照片會存在這支手機。'), start, status];
@@ -5499,19 +5499,30 @@ function captureStartPage() {
   }
   return focusedFlow('flow-capture-start', null, null,
     [el('h1', {}, '用手機拍一圈'), ...options],
-    el('a', {href:'#where', class:'button secondary'}, '‹ 換一種方式'));
+    el('a', {href:addressProject() && draft.entry ? href('where') : '#where', class:'button secondary'}, '‹ 換一種方式'));
 }
 
-async function beginQuickCapture(note, extra = {}) {
+async function beginQuickCapture(note, extra = {}, reuse = null) {
   if (!matchMedia('(max-width: 767px)').matches) {
-    location.hash = '#capture-start';
+    if (reuse) go('capture-start', reuse.id);
+    else location.hash = '#capture-start';
     return;
   }
-  const id = newQuickHome(extra);
+  const id = reuse?.id ?? newQuickHome(extra);
+  const from = location.hash;
+  if (reuse) {
+    const status = await changeQuickSource(reuse, 'scan');
+    if (from !== location.hash || !sourceChangeReady(id, status, note)) return;
+  } else {
+    saveProjects([], projects.get(id));
+    await draftStore.idle();
+  }
   const project = projects.get(id);
-  saveProjects([], project);
-  await draftStore.idle();
-  if (!project.gen || draftStore.isOpen(project.lastOp)) { entryNote = '草稿還沒存好。請確認這台裝置有可用空間，再開啟巡拍。'; render(false); return; }
+  if (from !== location.hash) return;
+  if (!project?.gen || draftStore.isOpen(project.lastOp) || !project.draft.spaces[0]) {
+    note.textContent = '草稿還沒存好。請確認這台裝置有可用空間，再開啟巡拍。';
+    return;
+  }
   location.assign('/capture/?' + new URLSearchParams({project:id, room:project.draft.spaces[0].id}));
 }
 /* ---- 12/06 B0 首頁 → B1 選格局 (boards 111/112 B0／B0m, 2/9 B1／B1m, 102/103 B1′／B1′m, 104 B1″m) ----
@@ -5605,6 +5616,11 @@ function whereHome() {
     if (whereChoice.from !== id) Object.assign(whereChoice, {...WHERE_START, from:id});
     return project;
   }
+  if (['say', 'scan'].includes(entry?.path) && !project.draft.generated && !project.draft.seen3D) {
+    if (whereChoice.from !== id) Object.assign(whereChoice, {...WHERE_START, from:id, mode:'mine',
+      age:project.draft.houseAge === '新成屋' ? '新成屋' : '中古屋'});
+    return project;
+  }
   if (!entry || !['preset', 'room'].includes(entry.path)) return null;
   if (whereChoice.from !== id) {
     Object.assign(whereChoice, {from:id, mode:entry.path === 'room' ? 'room' : 'floor', age:project.draft.houseAge === '新成屋' ? '新成屋' : '中古屋'},
@@ -5621,6 +5637,54 @@ function newQuickHome(extra = {}) {
 }
 /** The own plan, walk-through and sentence do not ask the house condition on B1, so they keep the home's default. */
 const entryExtra = path => ({entry:{path}});
+async function updateQuickDesign(project, update) {
+  await draftStore.idle();
+  if (!project?.gen || projects.get(project.id) !== project || draftStore.isOpen(project.lastOp) || project.planCommit) return 'stale';
+  project.planCommit = true;
+  let result;
+  try {
+    result = await draftStore.updateQuickDesign({projectId:project.id, gen:project.gen, rev:project.rev}, record => {
+      const current = projectFromRecord(record);
+      if (!update(current.draft)) return null;
+      current.draft.editedAt = Date.now();
+      const {content} = draftParts(current);
+      return {...content, history:lightHistory(content.history), future:lightHistory(content.future)};
+    });
+  } finally { delete project.planCommit; }
+  if (result.status === 'done') {
+    if (projects.get(project.id) === project) {
+      const taken = projectFromRecord(result.record, {page:project.page, view:draftParts(project).view});
+      projects.set(project.id, taken);
+      if (projectId === project.id) draft = taken.draft;
+    }
+    announce();
+  } else if (result.status === 'stale') await refreshFromStore(false);
+  return result.status;
+}
+
+function sourceChangeReady(id, status, note) {
+  if (status === 'done') return true;
+  if (status === 'plan-reading') go('pick', id);
+  else if (note) note.textContent = status === 'stale' ? '作品已更新，請確認內容後再試一次。' : '草稿還沒存好，請重試。';
+  return false;
+}
+
+function resetQuickLayout(state) {
+  Object.assign(state, {homeModel:undefined, wholePlan:undefined, samplePlan:undefined, manualLayout:undefined,
+    generated:undefined, composeRequested:false, brief:undefined, briefFor:undefined, briefJob:undefined});
+}
+
+function changeQuickSource(project, path, idea = '') {
+  return updateQuickDesign(project, state => {
+    if (state.generated || state.seen3D || !state.entry || state.entry.path === 'plan' && quickRooms(state).length) return false;
+    if (path === 'scan' && state.entry.path === 'scan') return true;
+    resetQuickLayout(state);
+    state.entry = {path};
+    state.idea = idea;
+    state.spaces = path === 'scan' ? [Object.assign(namedSpace('客廳'), {assumed:true})] : [];
+    return true;
+  });
+}
 /** 下一步：挑風格 for a layout or a room: the home gets the rooms (and, for a layout, the floor plan), then the style page. */
 async function finishWhere() {
   const from = location.hash;
@@ -5699,7 +5763,8 @@ function wherePage() {
     el('span', {class:'where-upload-icon', 'aria-hidden':'true'}, IC.upload()),
     el('span', {class:'where-upload-text'}, el('b', {}, '上傳平面圖'),
       el('small', {id:'where-upload-hint'}, phone ? '建商圖、手繪、截圖、拍照都可以' : '建商圖、手繪、拍照都行')));
-  const scan = el('button', {type:'button', class:'where-card where-mine-card', onclick:() => beginQuickCapture(note, entryExtra('scan'))}, ic('<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3.5"/>', 32), el('b', {}, phone ? '人在現場：拍一圈' : '拍一圈'));
+  const scan = el('button', {type:'button', class:'where-card where-mine-card',
+    onclick:() => beginQuickCapture(note, entryExtra('scan'), whereHome())}, ic('<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3.5"/>', 32), el('b', {}, phone ? '人在現場：拍一圈' : '拍一圈'));
   const say = el('button', {type:'button', class:'where-card where-mine-card', 'aria-pressed':String(choice.say), 'aria-controls':choice.say ? 'where-say' : null, 'data-focus-key':'where-say',
     onclick:() => { choice.say = !choice.say; if (choice.say && !phone) choice.mode = 'mine'; render(false); if (choice.say) screen.querySelector('#where-say input')?.focus(); }},
     sayIcon(), el('b', {}, '說一句'));
@@ -5707,8 +5772,20 @@ function wherePage() {
     el('p', {}, '說說想設計的空間，會先用常見的格局排，之後可以換成你家的平面圖。'),
     sayBox({label:'想設計什麼空間？', placeholder:'例如：兩房一廳的房子', state:entryBrief, empty:'先說一句想設計的空間。', send:idea => {
       if (!meaningfulIdea(idea)) return missingIdeaMessage;
-      choice.say = false;
-      beginIdea('heard', idea, {quickDesign:true, ...entryExtra('say')});
+      const reuse = whereHome();
+      if (!reuse) {
+        choice.say = false;
+        beginIdea('heard', idea, {quickDesign:true, ...entryExtra('say')});
+        return;
+      }
+      const from = location.hash;
+      inBackground(async () => {
+        const status = await changeQuickSource(reuse, 'say', idea);
+        if (from !== location.hash || !sourceChangeReady(reuse.id, status, note)) return;
+        choice.say = false;
+        entryBrief.idea = '';
+        go('heard', reuse.id);
+      });
     }}));
   const older = el('p', {class:'where-older'},
     button('先用範例平面圖試試', () => beginQuickSample(undefined, entryExtra('sample')), null, 'text-link link-button'),
@@ -7716,7 +7793,9 @@ function applyPlanRead(state, file, result) {
     state.spaces = [earlier.includes(same) ? same : fresh()];
   }
   state.activeSpace = Math.max(0, state.spaces.indexOf(shown));
-  Object.assign(state, {homeModel:undefined, wholePlan:undefined, samplePlan:undefined});
+  if (state.entry?.path && state.entry.path !== 'plan') resetQuickLayout(state);
+  else Object.assign(state, {homeModel:undefined, wholePlan:undefined, samplePlan:undefined});
+  if (state.quickDesign && state.manualLayout === 'ready') delete state.manualLayout;
   if (state.entry) state.entry = {path:'plan'};   // the owner's own plan now, not a layout picked on B1
   applySpaceFile(state, file, result, {preferReference:true, syncSelection:false});
   if (!state.spaces[state.activeSpace]?.name) state.activeSpace = 0;
@@ -8126,17 +8205,30 @@ async function claimConfirmed(id, {retryOf = null} = {}) {
 }
 const confirmPressed = new Set();   // projectId: C1 was pressed on this page and its claim is still to be made
 const confirmedOpened = new Set();  // confirmed job keys this page already opened the result of
+async function openBasicQuickLayout(id, state) {
+  const from = location.hash, project = projects.get(id);
+  const status = await updateQuickDesign(project, current => {
+    if (!quickBasicReason(quickRooms(current))) return false;
+    current.quickStylePicker = state.quickStylePicker;
+    current.stylePreferences = state.stylePreferences;
+    current.composeRequested = false;
+    current.manualLayout = 'ready';
+    return true;
+  });
+  if (projectId !== id || from !== location.hash) return;
+  if (!sourceChangeReady(id, status, screen.querySelector('#category-style-status, .quick-go-note, .quick-over'))) return;
+  const current = projects.get(id).draft;
+  current.sceneMode = quickRooms(current).length > 1 ? 'home' : 'orbit';
+  if (!current.spaces[current.activeSpace]?.name) current.activeSpace = current.spaces.findIndex(space => space.name);
+  location.hash = href('result', id) + '&view=' + current.sceneMode;
+}
+
 /** Open the same confirmed job from C1, B2, or a result's optional revision. */
 function startConfirmedDesign(state) {
   if (state !== draft || !state.spaces?.some(space => space.name)) return;
   setExpected(projectId, null);
   if (state.quickDesign && quickBasicReason(quickRooms(state))) {
-    state.composeRequested = false;
-    state.manualLayout = 'ready';
-    state.sceneMode = quickRooms(state).length > 1 ? 'home' : 'orbit';
-    if (!state.spaces[state.activeSpace]?.name) state.activeSpace = state.spaces.findIndex(space => space.name);
-    useSelectedSpace();
-    go('result');
+    inBackground(() => openBasicQuickLayout(projectId, state));
     return;
   }
   designJobs.delete(state);
