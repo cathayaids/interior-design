@@ -15,7 +15,7 @@ import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, normAngle, roomLayout, roomSize, setPlacementCatalog } from './fast-route/lib/layout.js';
-import { catalogPlacement, isCatalogProduct, pieceRotation, replacementAngle } from './fast-route/lib/furniture-catalog.js';
+import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
 import { curationRequest } from './fast-route/lib/curation.js';
 import { heardTags, guessMark } from './fast-route/lib/feel.js';
 import { furnitureBounds } from './fast-route/lib/layout.js';
@@ -46,8 +46,8 @@ import { createDraftStore, indexedDbBackend, readSources, sourcesOfV1, sourceOfV
   CONFLICT_SUFFIX, SOURCE_SUFFIX, KEEP_MS } from './fast-route/lib/draft-store.js';
 
 import { adaptCatalogDocument } from './fast-route/lib/catalog-adapter.js';
-import { comparePlacementIds, placementCatalog, placementKeys, placementReadView } from './fast-route/lib/placements-layout.js';
-import { colourwaysOf, editedChanges, foldColourways, newPlacementPoses, resetBaseline, sizeAdjustedNotice, undoChange, withColourway,
+import { placementCatalog, placementKeys, placementReadView } from './fast-route/lib/placements-layout.js';
+import { colourwaysOf, editedChanges, newPlacementPoses, resetBaseline, sizeAdjustedNotice, undoChange, withColourway,
   withoutColourways } from './fast-route/lib/editor-v2.js';
 import { fitPlacements, reconcilePlacementSizes } from './fast-route/lib/placement-fit.js';
 import { convertV1ToV2 } from './fast-route/lib/room-convert.js';
@@ -58,6 +58,7 @@ import { isSafariStorage, needsBackup, noteBackup, noteDesignChange, readBackup,
 import { HISTORY_CLEARED, checkImportedRoom, convertDraftRooms, expireV1Backup, noteCatalogRevision } from './fast-route/lib/draft-v2.js';
 import { catalogCache, loadEditorCatalogue } from './fast-route/lib/catalog-client.js';
 import { clearAccessKey, installAccessKey, saveAccessKey, validAccessKey } from './fast-route/lib/access-key.js';
+import { applyEditStep, checkEdit, convertFirstEdit, editLabel, recordStep, restoredEdits, snapshotOf, toV2Command, undoStep } from './fast-route/lib/edit-session.js';
 import { actions, button, el, picker, pill, proseParts, stack, svg } from './ui/dom.js';
 import { brandMark, IC, ic, liangBubble, liangSvg } from './ui/icons.js';
 import { bumpDraft, changeDraft, draft, dropProject, nextProjectNumber, noteProjectNumber, projectCount, projectId, projects, putDraft, putProject,
@@ -2961,29 +2962,18 @@ function convertOnFirstEdit(space, before) {
   const edits = roomEdits(space);
   if (!(filledEdits(edits) || edits.locked?.length || edits.hidden?.length)) return;
   const {edits:_, ...room} = space ? focusedRoomGeometry(space) : referenceRoom();
-  const living = room.space === '客廳';
-  const convert = (stateV1, colours) => {
-    const result = convertV1ToV2(room, stateV1, catalog);
-    return {...result, state:living ? foldColourways(result.state, colours, draft.style, catalog) : result.state};
-  };
-  let after, base;
   const colours = colourways(space);
-  try {
-    after = convert(edits, colours);
-    base = convert(before.edits, {sofa:Boolean(before.sofa), chair:Boolean(before.chair)});
-  } catch (error) { console.warn('RoomState v2 conversion skipped', error); return; }
-  if (after.losses.length > base.losses.length) { console.warn('RoomState v2 conversion skipped', after.losses); return; }
-  // Both conversions number pieces in the layout's order; the baseline takes the edited room's ids by v1 key.
-  const ids = new Map(Object.entries(base.keyMap).map(([key, id]) => [id, after.keyMap[key]]));
-  if ([...ids.values()].some(id => !id) || new Set(ids.values()).size !== ids.size) { console.warn('RoomState v2 conversion skipped: pieces differ'); return; }
-  const rekey = row => ({...row, instanceId:ids.get(row.instanceId), ...(row.attachedTo && {attachedTo:ids.get(row.attachedTo)})});
-  const baseline = {...base.state, nextInstance:after.state.nextInstance,
-    placements:base.state.placements.map(rekey).sort(comparePlacementIds), removedDefaults:base.state.removedDefaults.map(rekey).sort(comparePlacementIds)};
-  target.edits = after.state;
-  if (living) keepProductColourways(target, colours);
-  target.editsBaseline = baseline;
+  const converted = convertFirstEdit({room, edits, beforeEdits:before.edits, colours, beforeColours:{sofa:Boolean(before.sofa), chair:Boolean(before.chair)},
+    style:draft.style, catalog});
+  if (!converted.ok) {
+    console.warn(converted.reason === 'pieces differ' ? 'RoomState v2 conversion skipped: pieces differ' : 'RoomState v2 conversion skipped', converted.detail);
+    return;
+  }
+  target.edits = converted.edits;
+  if (room.space === '客廳') keepProductColourways(target, colours);
+  target.editsBaseline = converted.baseline;
   delete target.editsCreated;
-  if (Object.keys(after.sketches).length) target.ownSketches = {...target.ownSketches, ...after.sketches};
+  if (Object.keys(converted.sketches).length) target.ownSketches = {...target.ownSketches, ...converted.sketches};
   if (space && !onDraft(space)) delete space.colourways;
   (draft.catalogRevisionCreated ?? putDraft('catalogRevisionCreated', catalog.revision));
   noteCatalogRevision(draft, catalog, true);
@@ -3059,22 +3049,16 @@ const legacyPiece = (space, key) => livingTarget(space) && piecesFor('客廳')[k
 /** AD-110 AC7: why a library sofa style is off in the living room, and where another sofa shape is. */
 const SOFA_BY_PRODUCT = '客廳的沙發請用「換一件」換造型。';
 function snapshot(space) {
-  const {sofa, chair} = colourways(space);
-  return {edits:cloneEdits(roomEdits(space)), sofa, chair, tier:draft.materialTier};
+  return snapshotOf(roomEdits(space), colourways(space), draft.materialTier);
 }
 function restoreSnapshot(space, snap) {
-  const target = editsTarget(space), current = target.edits;
+  const target = editsTarget(space);
+  target.edits = restoredEdits(target.edits, snap);
   if (snap.edits?.v === 2) {
-    // Content goes back; the instance counter never does (ids of own sketches and receipts are not reused).
-    target.edits = current?.v === 2 ? restorePlacementSnapshot(current, snap.edits) : cloneEdits(snap.edits);
     // A step taken while a trial product stood in for the sofa or chair kept that piece's fabric (v2Colourways).
     if (snap.sofa !== undefined && livingTarget(space)) target.productColourways = {sofa:Boolean(snap.sofa), chair:Boolean(snap.chair)};
     if (onDraft(space)) mirrorColourways();
-    if (snap.tier !== undefined) putDraft('materialTier', snap.tier);
-    return;
-  }
-  target.edits = cloneEdits(snap.edits);
-  if (livingTarget(space)) {
+  } else if (livingTarget(space)) {
     setColourway(space, 'sofa', Boolean(snap.sofa));
     setColourway(space, 'chair', Boolean(snap.chair));
   }
@@ -3094,105 +3078,52 @@ function commit(space, label, source, change) {
     if (before.edits?.v === 2) target.editsCreated = {...newPlacementPoses(before.edits, target.edits), ...target.editsCreated};
   }
   bumpDraft('layoutVersion');
-  putDraft('history', [...(draft.history ?? []), {space:spaceIndexOf(space), spaceId:space ? spaceKey(space) : null, before, after:snapshot(space), label, source, at:Date.now()}].slice(-60));
-  putDraft('future', []);
+  setDraft(recordStep(draft.history, {space:spaceIndexOf(space), spaceId:space ? spaceKey(space) : null, before, after:snapshot(space), label, source, at:Date.now()}));
   putDraft('confirmReset', false);
   putDraft('sizeNotice', null);   // the size-check sentence is told once, until the next edit
   putDraft('historyNotice', null);   // so is the conversion's 「之前的復原步驟已清除」 (D10 a)
   return changeNote({before:costBefore, after:sumCosts(currentCosts(space)), rulesBefore, rulesAfter:ruleTitles()});
 }
 /** The single write path for the panel, the plan, the keyboard, the 3D view and the AI. */
-/**
- * AD-102: in a v2 room a library piece is a catalogue item, added with the catalogue command (AD-084): the same piece,
- * spot, turn and tint as v1's `add`. Other commands go as they are.
- */
-function v2Command(space, cmd) {
-  const catalog = placementCatalog();
-  if (cmd.op !== 'add' || editsTarget(space).edits?.v !== 2 || !catalog) return cmd;
-  const found = catalog.item({itemId:cmd.item, variantIndex:0});
-  if (found?.kind !== 'furniture') return cmd;
-  return {op:'addCatalogFurniture', selection:{itemId:found.itemId, variantIndex:0, ...(cmd.tint && {finishOptionId:'color/' + cmd.tint.toLowerCase()})},
-    ...(Number.isFinite(cmd.x) && Number.isFinite(cmd.z) && {position:{x:cmd.x, z:cmd.z}}), rotationY:normAngle(cmd.ry ?? 0)};
-}
 function runCommand(asked, {source = 'user', space = activeSpace()} = {}) {
   const room = editRoom(space);
-  const cmd = v2Command(space, asked);
-  const verdict = validateEdit(room, cmd);
+  const cmd = toV2Command(asked, editsTarget(space).edits, placementCatalog());
+  const legacy = Boolean(legacyPiece(space, cmd.target));
+  const verdict = checkEdit(room, cmd, {legacy});
   if (!verdict.ok) return {ok:false, message:verdict.reason};
-  // AD-040: the living room's sofa and chair come in their own two fabrics; a library fabric would be dropped silently.
-  if (cmd.op === 'material' && legacyPiece(space, cmd.target)) {
-    const fabrics = piecesFor('客廳')[cmd.target].materials;
-    if (!fabrics.some(option => option.id === cmd.material)) return {ok:false, message:nameOf(cmd.target, room.space) + '可以換的布料只有' + fabrics.map(option => option.name).join('、') + '。'};
-  }
-  const final = cmd.op === 'move' && verdict.clamped ? {...cmd, ...verdict.clamped} : cmd;
-  const label = cmd.op === 'move' ? nameOf(cmd.target, room.space) + '已移動' : describeEdit(asked, room);
+  const {final} = verdict;
+  const label = editLabel(asked, cmd, room);
   const before = backendBefore(space);
   const note = commit(space, label, source, () => {
     const edits = roomEdits(space);
     const target = editsTarget(space);
-    if (target.edits.v === 2 && legacyPiece(space, cmd.target) && (cmd.op === 'swap' || cmd.op === 'material')) {
-      // D11 (a): the colourway is the placement's finish. A removed piece comes back; a trial product on it goes back
-      // to the illustrative piece (with its baseline size), as v1 dropped the curatedItems row.
-      const options = piecesFor('客廳')[cmd.target].materials;
-      const changed = cmd.op === 'swap' ? Boolean(cmd.variant) : options.findIndex(option => option.id === cmd.material) === 1;
-      let next = target.edits;
-      const p = placementTarget(next, cmd.target);
-      if (p && next.removedDefaults.some(row => row.instanceId === p.instanceId)) next = applyEdit(next, {op:'restore', target:p.instanceId}, room);
-      const now = placementTarget(next, p?.instanceId ?? cmd.target);
-      if (cmd.op === 'swap' && now && now.selection?.itemId !== 'piece:' + cmd.target) {
-        const was = target.editsBaseline && placementTarget(target.editsBaseline, now.instanceId);
-        next = structuredClone(next);
-        const row = next.placements.find(item => item.instanceId === now.instanceId);
-        row.selection = {itemId:'piece:' + cmd.target, variantIndex:0};
-        // Facing the way the product did (AD-102): the inverse of the angle the product took over.
-        if (now.quote) row.rotationY = pieceRotation(cmd.target, row.rotationY);
-        delete row.quote;
-        if (was?.selection?.itemId === 'piece:' + cmd.target && was.sizeMm) row.sizeMm = {...was.sizeMm}; else delete row.sizeMm;
-      }
-      target.edits = withColourway(next, cmd.target, changed);
+    const step = applyEditStep({room, edits, cmd, final, legacy, living:livingTarget(space), locked:edits.locked, style:draft.style,
+      baseline:target.editsBaseline});
+    if (step.kind === 'colourway') {
+      // v1: the living room's sofa and chair keep their photo-backed colourways (and pricing) on the draft.
+      setColourway(space, step.key, step.changed);
+      Object.assign(edits, step.patch);
       return;
     }
-    if (legacyPiece(space, cmd.target) && (cmd.op === 'swap' || cmd.op === 'material')) {
-      // The living room's sofa and chair keep their photo-backed colourways (and pricing) on the draft.
-      const options = piecesFor('客廳')[cmd.target].materials;
-      selectItem(cmd.target, cmd.op === 'swap' ? Boolean(cmd.variant) : options.findIndex(option => option.id === cmd.material) === 1, space);
-      bumpDraft('layoutVersion', -1);
-      edits.removed = edits.removed.filter(key => key !== cmd.target);
-      // Picking an illustrative colourway replaces the catalogue product on this piece.
-      if (cmd.op === 'swap') edits.curatedItems = (edits.curatedItems ?? []).filter(row => row.slotId !== cmd.target);
-      return;
-    }
-    if (cmd.op === 'reset' && cmd.scope !== 'positions' && livingTarget(space)) {
-      // Locked pieces keep what they show: the sofa's and chair's photo colourways live on the draft.
-      const kept = roomEdits(space).locked;
-      if (!kept.includes('sofa')) setColourway(space, 'sofa', draft.style === 1);
-      if (!kept.includes('chair')) setColourway(space, 'chair', draft.style === 2);
-    }
-    let next = applyEdit(edits, final, room);
-    if (next.v !== 2 && (cmd.op === 'swap' || cmd.op === 'material') && next.removed.includes(cmd.target)) next = applyEdit(next, {op:'restore', target:cmd.target});
-    if (next.v === 2 && cmd.op === 'own' && cmd.sketch) {
-      // v2 keeps the sketch beside the state, under the new piece's instance id (never reused).
-      const id = Object.keys(newPlacementPoses(edits, next))[0];
-      if (id) target.ownSketches = {...target.ownSketches, [id]:cmd.sketch};
-    }
-    (onDraft(space) ? draft : space).edits = next;
+    for (const [key, changed] of Object.entries(step.colourways ?? {})) setColourway(space, key, changed);
+    if (step.sketch) target.ownSketches = {...target.ownSketches, [step.sketch.id]:step.sketch.sketch};
+    target.edits = step.edits;
   });
   // The same command goes to room-edit (AD-004 stage 2), in the background, right after it is applied here.
   backendPush(space, {action:'apply', commands:[final], source:source === 'ai' ? 'ai' : 'owner'}, before);
   return {ok:true, message:[label + '。', ...verdict.warnings, note].join(' ')};
 }
 function undoEdit(redo = false) {
-  const from = redo ? draft.future : draft.history;
-  const entry = from?.at(-1);
-  if (!entry) return '';
+  const step = undoStep(draft.history, draft.future, redo);
+  if (!step) return '';
+  const {entry} = step;
   // The room the step was made in, found by its id when rooms were added or reordered since.
   const space = (entry.spaceId && draft.spaces?.find(item => item?.id === entry.spaceId)) || spaceAt(entry.space);
   const before = backendBefore(space);
   restoreSnapshot(space, redo ? entry.after : entry.before);
   // Undo and redo are project-wide on the server too; a step that changed no furniture (a colourway) is not sent.
   backendPush(space, {action:redo ? 'redo' : 'undo'}, before);
-  if (redo) { putDraft('future', draft.future.slice(0, -1)); putDraft('history', [...draft.history, entry]); }
-  else { putDraft('history', draft.history.slice(0, -1)); putDraft('future', [...(draft.future ?? []), entry]); }
+  setDraft({history:step.history, future:step.future});
   bumpDraft('layoutVersion');
   return (redo ? '已重做：' : '已復原：') + entry.label + '。';
 }

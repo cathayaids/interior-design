@@ -42,8 +42,8 @@ function sharedModules() {
 
 const modules = sharedModules();
 
-test('the shared layer is found: the edit commands, the layout and the home model are in it', () => {
-  for (const name of ['edit-commands.js', 'edit-commands-v2.js', 'layout.js', 'home-model.js']) assert.ok(modules.includes(join(lib, name)), name);
+test('the shared layer is found: the edit commands, the editing step, the layout and the home model are in it', () => {
+  for (const name of ['edit-commands.js', 'edit-commands-v2.js', 'edit-session.js', 'layout.js', 'home-model.js']) assert.ok(modules.includes(join(lib, name)), name);
   for (const file of modules) assert.ok(existsSync(file), relative(repo, file));
 });
 
