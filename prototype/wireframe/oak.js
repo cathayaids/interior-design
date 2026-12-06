@@ -5409,7 +5409,7 @@ function sayBox({label, placeholder, state, send, empty}) {
 // Opening screen (B1): one sentence and nothing else. No room list, no look cards, no upload.
 function entryForm() {
   const phone = matchMedia('(max-width: 720px)').matches;
-  return el('div', {class:'hero-start entry-form'},
+  return el('div', {class:'hero-start entry-form', 'data-keep-node':'entry-form'},
     // v120 新作: one field only; the picture-first way stays for older addresses and projects.
     sayBox({label:'想設計什麼空間？', placeholder:generativeFlow() ? '例如：兩房一廳的房子' : phone ? '想設計什麼空間？' : '想設計什麼空間？說說看，或打字',
       state:entryBrief, empty:'先說一句想設計的空間。', send:idea => {
@@ -13643,7 +13643,8 @@ function keepInPlace(old, fresh) {
   for (const {name} of [...old.attributes]) if (!fresh.hasAttribute(name)) old.removeAttribute(name);
   for (const {name, value} of [...fresh.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
   if (fresh.hasAttribute('data-keep-node')) {
-    if (old.innerHTML !== fresh.innerHTML) old.replaceChildren(...fresh.childNodes);
+    // The entry form owns its input, caret and voice status. A draft saved elsewhere does not change those.
+    if (fresh.dataset.keepNode !== 'entry-form' && old.innerHTML !== fresh.innerHTML) old.replaceChildren(...fresh.childNodes);
     return;
   }
   const keys = node => new Set([...(node.matches?.('[data-keep-node]') ? [node] : []), ...(node.querySelectorAll?.('[data-keep-node]') ?? [])]
@@ -13719,8 +13720,7 @@ document.addEventListener('click', event => endPress(event), true);
 
 function render(focus = true) {
   if (!focus && pressHold && lastHash === location.hash) { pressHold.held = true; return; }
-  // Only B2／B3 keep their place: other pages redraw from the top as before.
-  const place = !focus && lastHash === location.hash && ['heard', 'styles', 'pick', 'where'].includes(lastPage) ? redrawPlace() : null;
+  const place = !focus && lastHash === location.hash && ['entry', 'heard', 'styles', 'pick', 'where'].includes(lastPage) ? redrawPlace() : null;
   refreshResultSaveControl = undefined;
   photoRenderEntry = null;
   photoRenderOpen?.dispose();
@@ -13872,10 +13872,9 @@ function render(focus = true) {
   const layout = pages[page](projects.has(id));
   if (editorVoice && !layout.querySelector('.edit-voice-trigger')) closeEditorVoice();
   if (editScene && (page !== 'edit' || draft.editMode !== '3d' || !layout.contains(editScene.container))) disposeEditScene();
-  // B2／B3 redraws keep the marked buttons and their containers in the page (never detached), so a press whose
-  // button-down came before the redraw still ends in a click.
-  const shown = screen.firstElementChild;
-  if (place && !project.isExample && shown && shown.tagName === layout.tagName && shown.className === layout.className
+  // Keep the entry form and marked B2／B3 controls attached while the rest of the page updates.
+  const shown = page === 'entry' ? screen.querySelector(':scope > .hero') : screen.firstElementChild;
+  if (place && (page === 'entry' || !project.isExample) && shown && shown.tagName === layout.tagName && shown.className === layout.className
       && layout.querySelector('[data-keep-node]')) {
     keepInPlace(shown, layout);
   } else if (project.isExample && !standalone.includes(page)) {

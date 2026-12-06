@@ -5571,7 +5571,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
   });
 
-  await step('#98 首頁按住送出時，另一分頁存檔不吞掉放手這次送出', async () => {
+  await step('#98 首頁輸入與按住送出時，另一分頁存檔都不吞掉這次送出', async () => {
     const {fakeUnderstand} = await import('./fixtures/generate-fixture.mjs');
     const visit = await browser.newContext({viewport, reducedMotion:'reduce'});
     const originalIdea = '我想要自然一點';
@@ -5597,7 +5597,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await noRoom(other);
       await front.bringToFront();
       await front.evaluate(() => { location.hash = '#entry'; });
-      await ideaBox(front).fill(newIdea);
+      await ideaBox(front).focus();
+      const header = await front.locator('.hero-header').elementHandle();
+      const revision = (await stored(front, id)).rev;
+      // A save while a browser is composing text must not detach the focused field before input is inserted.
+      await ideaBox(other).fill('我想要再自然一點');
+      await other.getByRole('button', {name:'確認需求', exact:true}).evaluate(button => button.click());
+      await other.waitForFunction(({id, revision}) => window.draftStore.read(id).then(record => record?.rev > revision), {id, revision});
+      await front.waitForFunction(node => !node.isConnected, header);
+      await noRoom(other);
+      await front.keyboard.insertText(newIdea);
+      assert.equal(await ideaBox(front).inputValue(), newIdea);
       await settled(front);
       const rev = (await stored(front, id)).rev;
       await submit.hover();
