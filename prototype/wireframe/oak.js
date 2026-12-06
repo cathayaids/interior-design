@@ -5552,7 +5552,7 @@ const sayIcon = () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 32);
 const BUILD_AUTOPLAY_WITHIN_MS = 5000;   // a video ready later (slow network) waits for 播放示範
 const BUILD_DONE_STEP = '整間 3D';
 // [from second, what is being built]: one at a time, in the corner, so the model stays clear.
-const BUILD_STEPS = [[0, '讀取格局'], [1.0, '建立牆面'], [2.5, '鋪上材質與家具'], [4.9, BUILD_DONE_STEP]];
+const BUILD_STEPS = [[0, '讀取格局'], [1.2, '建立牆面'], [2.7, '鋪上材質與家具'], [4.9, BUILD_DONE_STEP]];
 const buildStepAt = seconds => BUILD_STEPS.findLast(([from]) => seconds >= from)[1];
 const BUILD_ICONS = {
   pause:() => ic('<path d="M9 5v14M15 5v14"/>', 18),
@@ -5647,10 +5647,7 @@ function entryHomeBuild() {
     video.addEventListener('ended', () => {
       cancelAnimationFrame(frame);
       frame = 0;
-      if (node.dataset.build === 'playing') {
-        delete node.dataset.video;
-        set('done');
-      }
+      if (node.dataset.build === 'playing') set('done');   // keep the same pixels on screen when playback ends
     });
     video.addEventListener('loadedmetadata', () => set(node.dataset.build));
     video.addEventListener('canplaythrough', () => {

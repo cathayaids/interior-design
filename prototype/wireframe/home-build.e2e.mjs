@@ -162,7 +162,7 @@ async function run(browser) {
         console.log('NOTE', browser.browserType().name(), '不能播 H.264，也沒有 build.webm：驗證降級為完成靜圖');
         continue;
       }
-      // Each stage appears once in order, then the sharp still of the finished home returns.
+      // Each stage appears once in order, then the last video frame stays visible.
       await page.evaluate(() => {
         window.buildSeen = [];
         window.buildMost = 0;
@@ -188,7 +188,7 @@ async function run(browser) {
       });
       assert.deepEqual(end.seen, STEPS, '四個階段依序出現');
       assert.equal(end.most, 1, '同時只有一個階段文字');
-      assert.ok(end.ended && end.left < .05 && !end.shown, '播完回到相同構圖的高清完工畫面');
+      assert.ok(end.ended && end.left < .05 && end.shown, '播完維持最後一格，畫面不切回色調不同的封面');
       assert.ok(end.muted && end.inline && !end.controls, '無聲、行內播放、沒有原生控制列');
       assert.ok(end.stepWithin, '階段文字在角落');
       assert.equal(end.step, STEPS.at(-1));
