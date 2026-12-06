@@ -5223,22 +5223,21 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 #screen .home0-steps span{display:grid;place-items:center;width:24px;height:24px;border-radius:12px;background:var(--card);
   box-shadow:0 0 0 1px var(--line);color:var(--ink);font-size:12px;font-weight:600}
 #screen .home0-visual{grid-column:2;grid-row:2;position:relative;z-index:1;align-self:center;justify-self:end;width:min(800px,100%)}
-#screen .home0-tour{position:relative;margin:0;aspect-ratio:3/2;overflow:hidden;border-radius:24px;background:var(--linen);
-  box-shadow:0 30px 60px -24px rgba(31,29,26,.35),0 2px 6px rgba(31,29,26,.06);isolation:isolate}
-#screen .home0-tour-stage{position:absolute;inset:0;transform-origin:56% 58%}
-#screen .home0-tour-stage img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
-#screen .home0-tour-after{z-index:1}
-#screen .home0-tour-edge{position:absolute;z-index:2;top:0;bottom:0;left:0;width:2px;margin-left:-1px;opacity:0;pointer-events:none;
-  background:rgba(255,255,255,.9);box-shadow:0 0 24px 8px rgba(255,255,255,.55)}
-#screen .home0-tour-badge{position:absolute;z-index:3;left:14px;top:14px;display:inline-flex;align-items:center;gap:2px;padding:6px 12px;
-  border-radius:12px;background:rgba(246,244,239,.86);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);font-size:12px;color:var(--ink)}
-#screen .home0-tour-phase{color:var(--muted)}
-#screen .home0-tour-phase::before{content:"・"}
-#screen .home0-tour-toggle{position:absolute;z-index:3;right:12px;bottom:12px;display:grid;place-items:center;width:44px;height:44px;padding:0;
+#screen .home0-build{position:relative;margin:0;aspect-ratio:3/2;overflow:hidden;border-radius:24px;background:var(--linen);isolation:isolate}
+#screen .home0-build-stage{position:absolute;inset:0}
+#screen .home0-build-stage :is(img,video){position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
+#screen .home0-build-video{z-index:1;opacity:0;transition:opacity .3s ease-out;pointer-events:none}
+#screen .home0-build[data-video] .home0-build-video{opacity:1}
+#screen .home0-build-badge{position:absolute;z-index:3;left:12px;top:12px;display:inline-flex;align-items:center;gap:8px;padding:5px 10px;
+  border-radius:12px;background:rgba(246,244,239,.8);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);font-size:12px;color:var(--ink)}
+#screen .home0-build-step{display:inline-flex;align-items:center;gap:6px}
+#screen .home0-build-step::before{content:"";width:6px;height:6px;border-radius:12px;background:var(--green)}
+#screen .home0-build-note{color:var(--muted)}
+#screen .home0-build-toggle{position:absolute;z-index:3;right:12px;bottom:12px;display:grid;place-items:center;width:44px;height:44px;padding:0;
   border:0;border-radius:24px;background:rgba(246,244,239,.86);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:var(--ink);cursor:pointer}
-#screen .home0-tour-toggle[hidden]{display:none}
-#screen .home0-tour-toggle:hover{background:#FFFFFF}
-#screen .home0-tour-toggle:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#screen .home0-build-toggle[hidden]{display:none}
+#screen .home0-build-toggle:hover{background:#FFFFFF}
+#screen .home0-build-toggle:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 #screen .home0-styles{grid-column:1/-1;grid-row:3;position:relative;z-index:2;display:grid;gap:10px;margin:0 calc(-1 * clamp(32px,4.5vw,64px))}
 #screen .home0-styles>p{padding-left:calc(clamp(32px,4.5vw,64px) + clamp(0px,2.3vw,32px));font-size:13px;color:var(--muted)}
 #screen .home0-strip{overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scroll-padding-inline:clamp(32px,4.5vw,64px);
@@ -5264,7 +5263,9 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
   #screen .home0-copy>p{font-size:15px}
   #screen .home0-go{grid-row:4;display:grid;gap:8px;margin-top:14px}
   #screen .home0-visual{grid-column:1;grid-row:3;justify-self:stretch;width:100%;margin-top:18px}
-  #screen .home0-tour{border-radius:16px}
+  #screen .home0-build{aspect-ratio:auto;padding-top:28px;background:none}
+  #screen .home0-build-stage{position:relative;aspect-ratio:3/2;overflow:hidden;border-radius:16px;background:var(--linen)}
+  #screen .home0-build-badge{top:0;left:0;padding:3px 0;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}
   #screen .home0-styles{grid-row:5;align-self:start;margin:18px -16px 0}
   #screen .home0-set{padding:2px 16px 8px}
   #screen .home0-strip{scroll-padding-inline:16px}
