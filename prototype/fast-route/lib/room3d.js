@@ -1282,13 +1282,18 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const roomCorner = new T.Vector3();
   const ORBIT_PORTRAIT_WIDTH = 0.94;   // share of the width the room's outer corners (18 cm margin included) span
   const ORBIT_PORTRAIT_BAND = 0.5;     // share of the half-height: clear of the top controls and the bottom bars
+  // A frame the page keeps clear of controls (CSS --orbit-frame: clear, the phone room view): the room fills it,
+  // upright or on its side, limited by whichever side runs out first, never cut.
+  const ORBIT_CLEAR_WIDTH = 0.96;
+  const ORBIT_CLEAR_BAND = 0.98;      // under 1, so the corners of a tall room (3.6 m and up) stay inside the frame
+  let clearFrame = false;
   const fitOrbit = () => {
     if (experience?.mode !== 'orbit') {
       if (camera.filmOffset) { camera.filmOffset = 0; camera.updateProjectionMatrix(); }
       return;
     }
     let fit = 1, offset = 0;
-    if (camera.aspect < 1) {
+    if (camera.aspect < 1 || clearFrame) {
       // Portrait screens: the room (its outer corners) spans about 90% of the width, centred, and stays in the band
       // between the controls at the top and the bottom. 100% zoom is this framing; the pivot does not move.
       camera.updateMatrixWorld();
@@ -1309,7 +1314,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
           }
         }
       }
-      fit = Math.min(2 * ORBIT_PORTRAIT_WIDTH / (right - left), ORBIT_PORTRAIT_BAND / tall);
+      fit = clearFrame ? Math.min(2 * ORBIT_CLEAR_WIDTH / (right - left), ORBIT_CLEAR_BAND / tall)
+        : Math.min(2 * ORBIT_PORTRAIT_WIDTH / (right - left), ORBIT_PORTRAIT_BAND / tall);
       // Film offset moves the picture sideways without moving the camera (three.js: in film-gauge units).
       offset = (left + right) / 2 * camera.getFilmWidth() * camera.aspect * vertical;
     }
@@ -1575,9 +1581,19 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     if (room) { room.scene.environment = env; scheduler.request(); }
   }).catch(() => {});
 
-  const resize = new ResizeObserver(() => {
+  // Sized in the next frame, and only when the size really changed: WebKit can report a passing size while the page
+  // turns, and resizing the canvas inside the observer then raised "ResizeObserver loop completed…".
+  let sized = '', resizeFrame = 0;
+  const resize = new ResizeObserver(() => { if (!resizeFrame) resizeFrame = requestAnimationFrame(applySize); });
+  function applySize() {
+    resizeFrame = 0;
+    if (disposed) return;
     const w = container.clientWidth, h = container.clientHeight;
     if (!w || !h) return;
+    const clear = fullViewport && getComputedStyle(container).getPropertyValue('--orbit-frame').trim() === 'clear';
+    if (w + 'x' + h + clear === sized) return;
+    sized = w + 'x' + h + clear;
+    clearFrame = clear;
     renderer.setSize(w, h, false);
     composer?.setSize(w, h);
     camera.aspect = w / h;
@@ -1594,7 +1610,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     }
     camera.updateProjectionMatrix();
     scheduler.request();
-  });
+  }
+  applySize();   // sized at once on mount, as before; later changes come through the observer
   resize.observe(container);
   renderer.shadowMap.needsUpdate = true;
   renderer.domElement.addEventListener('webglcontextlost', (event) => {
@@ -1850,7 +1867,7 @@ function locateOnScreen(target) {
       cancelFastDrag();
       disposed = true; clearTimeout(standIn); clearTimeout(coverTimer); coverModels.clear();
       editor?.dispose(); painter.dispose(); library?.dispose(); minimap?.dispose();
-      scheduler.cancel(); resize.disconnect(); controls.dispose(); room?.dispose();
+      scheduler.cancel(); resize.disconnect(); cancelAnimationFrame(resizeFrame); controls.dispose(); room?.dispose();
       env?.dispose();
       composer?.dispose(); ao?.dispose();
       renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();
