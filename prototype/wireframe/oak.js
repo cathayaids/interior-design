@@ -181,8 +181,8 @@ function catalogueSwap(space, item, product, room = editRoom(space)) {
     const apply = () => commit(space, '將' + item.label + '換成' + product.name, 'user', () => {
       // The fabric of the room's own sofa or chair waits for 換回這件 (v2Colourways).
       if (legacyPiece(space, item.key)) target.productColourways = {...target.productColourways, [item.key]:colourways(space)[item.key]};
+      // The home's older price step stays (#76): this room is priced by the product (roomCostAdjustments).
       target.edits = applyEdit(target.edits, cmd, room);
-      putDraft('materialTier', 'base');
     });
     return {placement, isCurrent, verdict, apply};
   }

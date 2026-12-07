@@ -235,7 +235,11 @@ async function run([width, height], layout) {
         await page.waitForFunction(() => document.querySelector('.focused-result')?.dataset.view === 'orbit');
       });
     }
-    await step('沒有程式錯誤', async () => assert.deepEqual(errors, []));
+    // WebKit reports a request that a reload cut off as a page error. The no-WebGL step reloads while the editor
+    // catalogue (AD-075, fetched from the API on load) may still be on its way; the page handles that (it falls back to
+    // the bundled catalogue), so only that one message is left out.
+    const cutOff = message => /\/api\/catalog due to access control checks\.?$/.test(message);
+    await step('沒有程式錯誤', async () => assert.deepEqual(errors.filter(message => !cutOff(message)), []));
   } finally {
     await browser.close();
   }

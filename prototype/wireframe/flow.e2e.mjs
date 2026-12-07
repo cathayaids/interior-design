@@ -12,6 +12,7 @@ import { listFurniture } from '../../api/curate-space.js';
 import { createDemoCatalog } from '../../catalog/demo-catalog.mjs';
 import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
 import { generativeInput } from '../fast-route/lib/generative-design.js';
+import { pieceRotation } from '../fast-route/lib/furniture-catalog.js';
 import { houseAAnalysis } from '../fast-route/test/fixtures/plan/house-a.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
@@ -3284,7 +3285,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // its other rooms (#76).
     const withTier = async tier => {
       const record = await stored(page, id);
-      await rawStore(page, {put:{...record, draft:{...record.draft, materialTier:tier, edits:{...record.draft.edits, curatedItems:[]}}}});
+      // No product in the room yet: v1 keeps them as curatedItems; a v2 room (AD-102) as the piece's placement with a
+      // quote, which goes back to the illustrative chair facing the same way.
+      const edits = record.draft.edits;
+      const noProduct = edits?.v === 2 ? {...edits, placements:edits.placements.map(p => !p.quote ? p
+        : (({quote, sizeMm, ...rest}) => ({...rest, selection:{itemId:'piece:chair', variantIndex:0}, rotationY:pieceRotation('chair', p.rotationY)}))(p))} : {...edits, curatedItems:[]};
+      await rawStore(page, {put:{...record, draft:{...record.draft, materialTier:tier, edits:noProduct}}});
       await page.reload();
     };
     await d1(id);

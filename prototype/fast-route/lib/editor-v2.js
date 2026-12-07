@@ -55,12 +55,15 @@ export function withColourway(state, key, changed, catalog = placementCatalog())
   return normalizeRoomStateV2(next);
 }
 
-/** A new style: the sofa and chair follow its default again (v1 cleared the room's colourways the same way). */
-export function withoutColourways(state) {
+/** The sofa and chair follow the style's default again (all, or only `keys`: a reset of one piece). */
+export function withoutColourways(state, keys = ['sofa', 'chair']) {
   const next = structuredClone(normalizeRoomStateV2(state));
-  for (const key of ['sofa', 'chair']) { const p = pieceRow(next, key); if (p) delete p.selection.finishOptionId; }
+  for (const key of keys) { const p = pieceRow(next, key); if (p) delete p.selection.finishOptionId; }
   return normalizeRoomStateV2(next);
 }
+
+/** #76: the colourways the homeowner picked in a v2 room (a finishOptionId on the sofa or chair); they stay through a style change. */
+export const pickedColourwaysOf = state => ['sofa', 'chair'].filter(key => pieceRow(state, key)?.selection?.finishOptionId);
 
 /** Fold the page's v1 colourway booleans into a converted state (seeding/AD-089 conversion). */
 export function foldColourways(state, { sofa, chair }, style, catalog = placementCatalog()) {

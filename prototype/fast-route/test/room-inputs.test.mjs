@@ -125,7 +125,14 @@ test('v1 colourway changes stay on their owning room and retain the style defaul
   inputs.setColourway(b,'chair',true);
   assert.equal(draft.changedRooms.has(0),true);
   assert.equal(draft.chairChanged,false);
-  assert.deepEqual(b.colourways,{sofa:true,chair:true});
+  assert.deepEqual(draft.pickedColourways,['sofa']);
+  // #76: a room keeps only its picks; what was not picked follows the style.
+  assert.deepEqual(b.colourways,{chair:true});
+  assert.deepEqual(inputs.colourways(b),{sofa:true,chair:true});
+  assert.deepEqual(inputs.pickedColourways(b),['chair']);
+  inputs.setColourway(b,'chair',null);
+  assert.equal(b.colourways,undefined);
+  assert.deepEqual(inputs.colourways(b),{sofa:true,chair:false});
 });
 
 

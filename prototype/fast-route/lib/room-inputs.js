@@ -7,11 +7,13 @@ import { generativeDimensionLimits } from './generative-home.js';
 import { findFreeSpot, normalizeRoomState } from './edit-commands.js';
 import { placementReadView } from './placements-layout.js';
 import { placementTarget } from './placement-actions.js';
-import { colourwaysOf, resetBaseline, withColourway } from './editor-v2.js';
+import { colourwaysOf, pickedColourwaysOf, resetBaseline, withColourway, withoutColourways } from './editor-v2.js';
 import { STARTER_STYLES } from './style-advisor.js';
 
 export const newSpaceId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const spaceKey = space => space.id ??= newSpaceId();
+/** The colourway the style itself gives the living room's sofa (style 1: fog) or chair (style 2: green). */
+export const styleColourway = (key, state) => key === 'chair' ? state.style === 2 : state.style === 1;
 
 export function createRoomInputs(draft) {
   const activeSpace = (state = draft) => state.spaces?.[state.activeSpace];
@@ -26,14 +28,21 @@ export function createRoomInputs(draft) {
     return state.livingRoomId;
   }
   const onDraft = (space, state = draft) => !space || !state.spaces || spaceKey(space) === draftRoomId(state);
-  // The sofa and chair colourways of a living room: on the draft for that first room, on the room for any other
-  // (until changed there, they follow the style, as a fresh room does).
+  // The sofa and chair colourways of a living room: on the draft for that first room, on the room for any other. A
+  // colourway the homeowner picked stays through a style change (保留我的修改, or picking the current style, #76); the
+  // others follow the style, as in a fresh room. Picks: state.pickedColourways for the first room, the keys of
+  // space.colourways for any other; a v2 room's are the sofa's and chair's finishOptionId (D11 a).
   function colourways(space, state = draft) {
     // D11 (a): a v2 room keeps them as the sofa's and chair's finishOptionId (absent: the style's default).
     const target = editsTarget(space, state);
     if (target.edits?.v === 2) return v2Colourways(target, state.style);
     if (onDraft(space, state)) return {sofa:state.changedRooms.has(0), chair:state.chairChanged};
-    return space.colourways ?? {sofa:state.style === 1, chair:state.style === 2};
+    return {sofa:styleColourway('sofa', state), chair:styleColourway('chair', state), ...space.colourways};
+  }
+  function pickedColourways(space, state = draft) {
+    const target = editsTarget(space, state);
+    if (target.edits?.v === 2) return pickedColourwaysOf(target.edits);
+    return onDraft(space, state) ? [...(state.pickedColourways ?? [])] : Object.keys(space.colourways ?? {});
   }
   /** The object that holds a space's edits: the draft for its first living room, the space for every other. */
   const editsTarget = (space, state = draft) => onDraft(space, state) ? state : space;
@@ -61,18 +70,27 @@ export function createRoomInputs(draft) {
     if (sofa) state.changedRooms.add(0); else state.changedRooms.delete(0);
     state.chairChanged = chair;
   }
+  /** `changed` true／false is the homeowner's pick; null puts the piece back on the style's colourway (a reset, #76). */
   function setColourway(space, key, changed, state = draft) {
     const target = editsTarget(space, state);
     if (target.edits?.v === 2) {
-      target.edits = withColourway(target.edits, key === 'chair' ? 'chair' : 'sofa', changed);
+      const piece = key === 'chair' ? 'chair' : 'sofa';
+      target.edits = changed == null ? withoutColourways(target.edits, [piece]) : withColourway(target.edits, piece, changed);
       if (onDraft(space, state)) mirrorColourways(state);
       return;
     }
+    const value = changed ?? styleColourway(key, state);
     if (onDraft(space, state)) {
-      if (key === 'chair') state.chairChanged = changed;
-      else if (changed) state.changedRooms.add(0);
+      if (key === 'chair') state.chairChanged = value;
+      else if (value) state.changedRooms.add(0);
       else state.changedRooms.delete(0);
-    } else space.colourways = {...colourways(space, state), [key]:changed};
+      const picked = (state.pickedColourways ?? []).filter(item => item !== key);
+      state.pickedColourways = changed == null ? picked : [...picked, key];
+    } else {
+      const {[key]:_, ...others} = space.colourways ?? {};
+      space.colourways = changed == null ? others : {...others, [key]:changed};
+      if (!Object.keys(space.colourways).length) delete space.colourways;
+    }
   }
 
   /** The saved edits of a space, migrating older drafts (positions on the space, removed Set and own pieces on the draft). */
@@ -161,5 +179,5 @@ export function createRoomInputs(draft) {
       ...(space.roomRef ? {roomRef:space.roomRef} : {})};
   }
 
-  return {draftRoomId, onDraft, colourways, editsTarget, keepProductColourways, v2Colourways, mirrorColourways, setColourway, roomEdits, placeLoose, referenceRoom, focusedRoomGeometry, editRoom, spaceSize};
+  return {draftRoomId, onDraft, colourways, pickedColourways, editsTarget, keepProductColourways, v2Colourways, mirrorColourways, setColourway, roomEdits, placeLoose, referenceRoom, focusedRoomGeometry, editRoom, spaceSize};
 }
