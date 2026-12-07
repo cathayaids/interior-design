@@ -12,7 +12,8 @@ import { assertLocalDatabase, DEFAULT_TEST_URL } from './db-local-guard.mjs';
 
 export { DEFAULT_TEST_URL };
 
-export async function resetTestDatabase(url = process.env.TEST_DATABASE_URL || DEFAULT_TEST_URL, { log = () => {} } = {}) {
+/** Drops and recreates a local *_test database, empty (no migrations). Returns the URL. */
+export async function recreateTestDatabase(url = process.env.TEST_DATABASE_URL || DEFAULT_TEST_URL) {
   assertLocalDatabase(url, process.env.TEST_DATABASE_URL ? 'TEST_DATABASE_URL' : 'the test URL');
   const target = new URL(url);
   const name = decodeURIComponent(target.pathname.slice(1));
@@ -27,6 +28,11 @@ export async function resetTestDatabase(url = process.env.TEST_DATABASE_URL || D
   } finally {
     await client.end();
   }
+  return url;
+}
+
+export async function resetTestDatabase(url = process.env.TEST_DATABASE_URL || DEFAULT_TEST_URL, { log = () => {} } = {}) {
+  await recreateTestDatabase(url);
   await migrate(url, { log });
   return url;
 }

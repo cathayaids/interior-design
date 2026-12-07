@@ -19,7 +19,7 @@ Each JSON document occupies one column value in one row. A project has multiple 
 | `home_versions` | `(project_id, version)` | One `model JSONB` value per whole-home geometry revision, with status and source metadata in columns. |
 | `rooms` | `(project_id, room_key)` | One `state JSONB` value per room. Separate `geometry JSONB` and optional `frame JSONB` values hold room inputs and coordinates. Keep `version` and `home_room_id` as columns. Geometry derived from HomeModel has the confirmed HomeModel as its source. |
 | `layout_events` | Unique `(project_id, room_key, version)` | One `commands JSONB` array and an optional `state_after JSONB` snapshot per event. Read the current layout from `rooms.state`. |
-| `layout_events` receipt columns (`0004_room_edit_receipts.sql`) | Partial unique `(project_id, operation_id)` where `operation_id` is not null | Not a separate table: the migration adds `operation_id`, `request_sha256` and `receipt` to `layout_events`, so a resent operation returns the stored receipt instead of writing again (AD-046). |
+| `layout_events` receipt columns (`0006_room_edit_receipts.sql`) | Partial unique `(project_id, operation_id)` where `operation_id` is not null | Not a separate table: the migration adds `operation_id`, `request_sha256` and `receipt` to `layout_events`, so a resent operation returns the stored receipt instead of writing again (AD-046). |
 | Furniture catalog | Stable item ID and variant index | AD-045 proposes versioned catalog files as the source, with database projections for search when needed. Store asset references and placement rules in the catalog. |
 | `construction_revisions` (proposed) | `(project_id, version)` | See the construction section below. |
 
@@ -58,7 +58,7 @@ Proposed tables by trigger:
 
 | When needed | Tables and keys |
 | --- | --- |
-| Room-edit retry guarantees | Implemented by `0004_room_edit_receipts.sql`: `operation_id`, `request_sha256` and `receipt` columns on `layout_events` with a partial unique index on `(project_id, operation_id)`; no separate `room_edit_receipts` table. |
+| Room-edit retry guarantees | Implemented by `0006_room_edit_receipts.sql`: `operation_id`, `request_sha256` and `receipt` columns on `layout_events` with a partial unique index on `(project_id, operation_id)`; no separate `room_edit_receipts` table. |
 | Introduce account ownership | `users(id)` and `projects.owner_user_id`. A project-owner index supports listing owned projects. |
 | Introduce editable collaboration | `project_members(project_id, user_id, role)` with a composite primary key and foreign keys to both parents. |
 | Issue reviewed construction drawings | `site_surveys(project_id, version)`, `construction_revisions(project_id, version)`, and revision-scoped `construction_elements`, `service_points`, `finish_specs` and `drawing_issues`. |
