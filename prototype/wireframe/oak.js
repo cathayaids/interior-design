@@ -11593,7 +11593,11 @@ function focusedResultPage() {
       zoomButtons.push(control);
       return control;
     }).reverse().flatMap((control, index) => index ? [zoomLevel, control] : control));
-  const action = draft.unlocked ? link('編輯空間', 'edit', 'button primary')
+  // A quick result's 編輯空間 carries a pen that a phone room view shows instead of the words (its top row is full).
+  const action = draft.unlocked ? quickResult
+      ? el('a', {href:href('edit'), class:'button primary quick-result-edit', 'aria-label':'編輯空間'},
+        IC.pen(), el('span', {class:'quick-edit-label'}, '編輯空間'))
+      : link('編輯空間', 'edit', 'button primary')
     : link('解鎖完整設計', quickResult ? 'pricing' : 'unlock',
       quickResult ? 'button primary quick-result-upgrade' : 'button primary');
   const saveStatus = el('span', {class:'sr-only',role:'status'});

@@ -5217,7 +5217,11 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 #screen .home0 h1{flex:none;margin:32px 22px 0;font-size:38px;font-weight:600;line-height:1.15;letter-spacing:-.03em;color:var(--ink)}
 #screen .home0-copy>p{flex:none;margin:15px 22px 0;font-size:15px;line-height:1.6;color:var(--muted)}
 #screen .home0-scene{flex:1 1 0;min-height:0;container-type:size;display:flex;flex-direction:column;align-items:center;padding-top:22px}
-#screen .home0-house{position:relative;flex:none;width:min(115.385vw,calc((100cqh - 43px) * 4 / 3));aspect-ratio:4/3;animation:h0Float 7s ease-in-out infinite}
+/* The house takes what is left of the visible height (svh: Safari with its toolbars) after the labels (43 px) and at
+   least 20 px down to 開始設計, so nothing ever meets. A taller screen than the board (390×844) shares the extra
+   height above and below; up to the board's height it stays where NMH0 puts it. */
+#screen .home0-house{position:relative;flex:none;width:min(115.385vw,calc((100cqh - 63px) * 4 / 3));aspect-ratio:4/3;
+  margin-top:max(0px,calc((100cqh - min(86.539vw,100cqh - 63px) - 131px) / 2));animation:h0Float 7s ease-in-out infinite}
 #screen .home0-shadow{position:absolute;left:14%;right:14%;bottom:6%;height:16%;
   background:radial-gradient(closest-side,rgba(31,29,26,.2),rgba(31,29,26,0))}
 #screen .home0-layer{position:absolute;inset:0;animation:14s ease-in-out infinite}
@@ -5227,7 +5231,7 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 #screen .home0-oak{animation-name:h0Oak}
 #screen .home0-nord{animation-name:h0Nord}
 #screen .home0-wabi{animation-name:h0Wabi}
-#screen .home0-looks{flex:none;display:flex;align-items:center;gap:18px;margin-top:16px}
+#screen .home0-looks{flex:none;display:flex;align-items:baseline;gap:18px;margin-top:16px}
 #screen .home0-look{position:relative;padding-bottom:6px;font-size:13px;font-weight:600;line-height:1.6;color:var(--ink);animation:14s ease-in-out infinite}
 #screen .home0-look::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ink);transform-origin:left;animation:14s ease-in-out infinite}
 #screen .home0-look-oak{animation-name:h0LOak}
@@ -5257,11 +5261,17 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0 h1{margin-top:24px;font-size:32px}
   #screen .home0-copy>p{margin-top:10px}
 }
+/* iPhone SE with Safari's bars (375×553): smaller words, so the house keeps some size. */
+@media (max-width:767px) and (max-height:600px){
+  #screen .home0 h1{margin-top:16px;font-size:28px}
+  #screen .home0-copy>p{margin-top:8px;font-size:14px}
+  #screen .home0-scene{padding-top:12px}
+}
 @media (min-width:768px) and (max-width:1023px){
   #screen .home0-header{margin:18px 32px 0}
   #screen .home0 h1{margin:48px 48px 0;font-size:56px}
   #screen .home0-copy>p{margin:18px 48px 0;font-size:18px}
-  #screen .home0-house{width:min(760px,calc((100cqh - 43px) * 4 / 3))}
+  #screen .home0-house{width:min(760px,calc((100cqh - 43px) * 4 / 3));margin-top:0}
   #screen .home0-looks{gap:26px}
   #screen .home0-go{align-self:center;width:min(420px,calc(100% - 32px))}
 }
@@ -5275,7 +5285,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-go{grid-column:1;grid-row:4;align-self:start;align-items:flex-start;margin:14px 22px 0;gap:6px}
   #screen .home0-start{align-self:auto;min-height:52px}
   #screen .home0-scene{grid-column:2;grid-row:2/6;padding-top:4px}
-  #screen .home0-house{width:min(100cqw,calc((100cqh - 43px) * 4 / 3))}
+  #screen .home0-house{width:min(100cqw,calc((100cqh - 43px) * 4 / 3));margin-top:0}
 }
 /* Wider (NH0): the words on the left, the house floating on the right; the same numbers as the board at 1440×900.
    On a short window the house also shrinks with the height, so the style names under it stay on screen. */
@@ -5295,7 +5305,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-go small{font-size:14px}
   #screen .home0-scene{position:absolute;right:-10px;top:max(56px,calc(50svh - 380px));width:min(980px,calc(100vw - 460px),calc((100svh - 110px) * 1.3));
     aspect-ratio:4/3;display:block;padding:0;container-type:normal}
-  #screen .home0-house{width:100%}
+  #screen .home0-house{width:100%;margin-top:0}
   #screen .home0-cap{display:block;position:absolute;right:37.755%;top:6.803%;padding:6px 12px;border-radius:12px;background:#FFFFFF;
     box-shadow:0 0 0 1px rgba(31,29,26,.09);color:var(--muted);font-size:13px;line-height:1.6;white-space:nowrap;animation:h0Cap 14s ease-in-out infinite}
   #screen .home0-looks{position:absolute;right:26.53%;top:101.4%;margin:0;gap:26px}
@@ -5569,3 +5579,130 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   }
   #screen .focused-result[data-quick-result][data-home] .quick-tune-go {display:none}
 }
+
+/* 12/07 phone room view (環繞), after a real iPhone: the controls, the model and the cards each get their own space and
+   never overlap. Portrait (NM05): two control rows, the model, then the light and zoom row and the quote; 設計檢查 follows
+   below the fold. The model takes the visible height (svh) less those fixed rows (12 + 44 + 8 + 44 + 8 | 8 + 44 + 8 +
+   56 + 12 = 244 px). Landscape: one control row over the model, the light row under it, the quote and checks beside it. */
+@media (max-width:720px) and (orientation:portrait), (max-width:1023px) and (max-height:500px) and (orientation:landscape) {
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) {
+    --room-top:max(12px,env(safe-area-inset-top));--room-bottom:max(12px,env(safe-area-inset-bottom));
+    display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:8px;overflow:visible;
+    padding:var(--room-top) max(16px,env(safe-area-inset-right)) var(--room-bottom) max(16px,env(safe-area-inset-left));
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-header {
+    position:relative;inset:auto;grid-column:1/-1;grid-row:1;display:grid;grid-template-columns:minmax(0,1fr) auto;
+    align-items:center;gap:8px 6px;height:auto;pointer-events:auto;
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-title {grid-column:1;grid-row:1;min-width:0;gap:6px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-title>a.return-home {
+    min-width:44px;padding:0;justify-content:center;
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-title>a.return-home>span {display:none}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-title .focus-style {min-width:0}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-title .focus-style>summary {min-width:0;max-width:100%}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-title .focus-style h1 {
+    min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal;
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-top-actions {grid-column:2;grid-row:1;flex-wrap:nowrap;gap:4px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-top-actions .button {min-height:44px;padding-inline:9px;font-size:13px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-top-actions .quick-result-edit {width:44px;min-width:44px;padding:0;justify-content:center}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-edit svg {display:block;width:18px;height:18px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-edit .quick-edit-label {display:none}
+  /* NMQ4: the photo action is a camera, so the room and style name has the room it needs. */
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-top-actions .quick-result-stills {width:44px;min-width:44px;padding:0;justify-content:center}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-stills :is(.quick-stills-label,.quick-stills-compact) {display:none}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation .focus-rooms>summary {display:grid;place-items:center;width:44px;min-width:44px;padding:0}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation .focus-rooms>summary>svg {display:block}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation .focus-rooms>summary>span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-title .focus-style>summary {gap:4px;padding-inline:10px 6px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-title .focus-style h1 {font-size:14px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation {
+    grid-column:1/-1;grid-row:2;flex-wrap:nowrap;justify-content:space-between;gap:6px;min-width:0;
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation .focus-modes button {padding-inline:9px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation .focus-modes svg {display:none}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-orbit-frame {
+    position:relative;inset:auto;grid-column:1;grid-row:2;min-height:200px;border-radius:16px;overflow:hidden;
+    height:calc(100svh - var(--room-top) - var(--room-bottom) - 164px - var(--room-quote));
+  }
+  /* The quote with its 工作桌需要更多空間 line is one line taller. */
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) {--room-quote:56px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]):has(.quick-quote-card>small:nth-of-type(2)) {--room-quote:76px}
+  /* The plan drawn while the 3D loads, or instead of it, fills the frame (the full-screen insets would leave nothing). */
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-orbit-frame .focus-scene-plan {inset:12px;width:calc(100% - 24px);height:calc(100% - 24px)}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-orbit-frame .focus-scene-status {bottom:12px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-scene-footer {
+    position:relative;inset:auto;grid-column:1;grid-row:3;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;pointer-events:auto;
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .result-view-tools {
+    grid-column:1;grid-row:1;display:flex;flex-wrap:nowrap;justify-content:space-between;gap:8px;min-width:0;
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .result-view-tools>.focus-time {flex:1 1 auto;min-width:0;justify-self:auto}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .result-view-tools .walk-time {flex:1 1 auto;width:auto;min-width:0}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .result-view-tools>.focus-zoom {flex:none;position:static}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-result-actions {
+    grid-column:1;grid-row:2;display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch;gap:8px;max-width:none;justify-self:stretch;
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-summary {order:-1;display:grid;grid-template-columns:minmax(0,1fr)}
+  /* The quote is one 56 px row: 初步報價 and the range on the left, 看報價明細 on the right. */
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-quote-card {
+    grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:12px;row-gap:0;min-height:56px;padding:6px 6px 6px 14px;
+    box-shadow:var(--scene-shadow);
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-quote-card>:not(.button) {grid-column:1}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-quote-card>strong {font-size:20px;line-height:1.2}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-quote-card>.button {
+    grid-column:2;grid-row:1/span 3;min-height:44px;margin:0;padding-inline:14px;white-space:nowrap;
+  }
+  /* The four-second tip sits inside the top of the model, clear of every control. */
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-walk-help {
+    top:calc(var(--room-top) + 116px);bottom:auto;left:50%;max-width:calc(100% - 64px);
+  }
+}
+@media (max-width:1023px) and (max-height:500px) and (orientation:landscape) {
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) {
+    --room-side:clamp(290px,38vw,360px);
+    grid-template-columns:minmax(0,1fr) var(--room-side);grid-template-rows:auto minmax(0,1fr) auto;
+    column-gap:12px;height:100svh;overflow:hidden;
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-header {grid-template-columns:minmax(0,max-content) max-content max-content;justify-content:space-between}
+    #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation {grid-column:2;grid-row:1}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-top-actions {grid-column:3}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-orbit-frame {height:auto;min-height:0}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-scene-footer {display:contents}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .result-view-tools {grid-column:1;grid-row:3;pointer-events:auto}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-result-actions {
+    grid-column:2;grid-row:2/span 2;align-content:start;min-height:0;overflow-y:auto;pointer-events:auto;
+  }
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-walk-help {
+    top:calc(var(--room-top) + 64px);left:calc((100% - var(--room-side) - 12px) / 2);
+  }
+}
+
+/* Every phone room view (環繞 and 平面) lists the checks one per line, so a finding like 住宅用火災警報器 never leaves a
+   character alone (整間 keeps its three columns and balances the two lines); the walk tip stays above its light bar. */
+@media (max-width:720px), (max-width:1023px) and (max-height:500px) and (orientation:landscape) {
+  #screen .focused-result[data-quick-result]:not([data-home]) .result-assessment-preview ul {grid-template-columns:minmax(0,1fr)}
+  #screen .focused-result[data-quick-result]:not([data-home]) .result-assessment-preview li>:is(div,a) {
+    grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:10px;min-height:36px;padding:6px 10px;overflow-wrap:normal;
+  }
+  #screen .focused-result[data-quick-result]:not([data-home]) .result-assessment-preview li strong {white-space:nowrap;font-size:13px}
+  #screen .focused-result[data-quick-result]:not([data-home]) .result-assessment-preview li small {font-size:13px;text-wrap:pretty}
+  #screen .focused-result[data-quick-result]:not([data-home]) .result-assessment-state {white-space:nowrap}
+  #screen .focused-result[data-quick-result][data-home] .result-assessment-preview li small {text-wrap:balance}
+}
+@media (max-width:720px) {
+  .focused-result[data-view="walk"] .focus-walk-help {bottom:calc(var(--walk-bottom) + var(--scene-control) + 10px)}
+}
+@media (max-width:360px) {
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-title .focus-style>summary {padding-inline:10px 6px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-title .focus-style h1 {font-size:13px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-top-actions .button:not(.quick-result-stills, .quick-result-edit) {padding-inline:8px}
+  /* The light bar keeps its four words on one line; the zoom keeps − and + without the percentage. */
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .walk-time-ticks span {white-space:nowrap}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-zoom output {display:none}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation {gap:4px}
+  #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation .focus-modes button {padding-inline:6px}
+}
+.quick-result-edit svg {display:none}
