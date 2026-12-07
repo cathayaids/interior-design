@@ -5622,8 +5622,9 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   }
   #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation .focus-modes button {padding-inline:9px}
   #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation .focus-modes svg {display:none}
+  /* Nothing covers this frame, so the 3D fills it (room3d.js reads --orbit-frame). */
   #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .focus-orbit-frame {
-    position:relative;inset:auto;grid-column:1;grid-row:2;min-height:200px;border-radius:16px;overflow:hidden;
+    --orbit-frame:clear;position:relative;inset:auto;grid-column:1;grid-row:2;min-height:200px;border-radius:16px;overflow:hidden;
     height:calc(100svh - var(--room-top) - var(--room-bottom) - 164px - var(--room-quote));
   }
   /* The quote with its 工作桌需要更多空間 line is one line taller. */
