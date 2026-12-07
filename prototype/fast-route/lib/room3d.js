@@ -1285,7 +1285,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   // A frame the page keeps clear of controls (CSS --orbit-frame: clear, the phone room view): the room fills it,
   // upright or on its side, limited by whichever side runs out first, never cut.
   const ORBIT_CLEAR_WIDTH = 0.96;
-  const ORBIT_CLEAR_BAND = 1.04;
+  const ORBIT_CLEAR_BAND = 0.98;      // under 1, so the corners of a tall room (3.6 m and up) stay inside the frame
   let clearFrame = false;
   const fitOrbit = () => {
     if (experience?.mode !== 'orbit') {

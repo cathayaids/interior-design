@@ -8554,7 +8554,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await title('你要設計哪裡？');
       await mine();
       assert.equal(await main.locator('.where-upload input[type=file]').getAttribute('aria-label'), '上傳平面圖');
-      assert.equal(await main.locator('.where-upload').evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
+      // The tab redraws B1, so a box read mid-redraw is detached and has no style (''): wait for the box on the page to have one.
+      const uploadBorder = await page.waitForFunction(() => {
+        const node = document.querySelector('main .where-upload');
+        return node?.isConnected && getComputedStyle(node).borderTopStyle || false;
+      }, null, {timeout:5000}).then(handle => handle.jsonValue());
+      assert.equal(uploadBorder, 'dashed');
       assert.equal(await main.getByRole('textbox', {name:'想設計什麼空間？'}).count(), 0, 'the sentence opens on 說一句');
       for (const name of ['說一句', mobile ? '人在現場：拍一圈' : '拍一圈', '先用範例平面圖試試']) assert.equal(await button(name).count(), 1, name);
       // B2: the plan is read right away; the looks can be picked meanwhile and 變成 3D waits for the reading.

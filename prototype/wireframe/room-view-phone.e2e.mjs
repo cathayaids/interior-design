@@ -1,6 +1,7 @@
 // 12/07 手機 3D 房間頁（畫板 NM05_Result／NMQ4_Home）：元素不重疊。控制列最多兩排、模型可視區不被控制列、時段滑桿、縮放、
 // 報價和設計檢查蓋住，操作提示在模型裡、不碰任何控制，卡片文字沒有孤字換行；直放、橫放都一樣，桌機不變。
 // 12/07 第二輪：房間填滿模型框（直放占框寬 85–93%，橫放以限制的那一邊為準），旋轉和頁內轉向都不裁切、不報錯；觸控說「雙指縮放」。
+// 12/07 第四輪：挑高 4.2 m、6 m 的房間一開和往兩側轉到底都不裁切。
 // node prototype/wireframe/room-view-phone.e2e.mjs http://127.0.0.1:5173/
 import {strict as assert} from 'node:assert';
 import {chromium, webkit} from 'playwright';
@@ -19,10 +20,12 @@ const bigSpaces = [{id:'living', name:'客廳', room:0, kind:'客廳', w:7.2, d:
   {id:'dining', name:'餐廳', room:1, kind:'餐廳', w:4, d:3.6, h:2.8, defaults:[4, 3.6], window:'半窗'},
   ...['主臥', '次臥', '小孩房', '書房'].map((name, i) => ({id:'bed' + i, name, room:4, kind:'臥室', w:3.4 - i * .2, d:3.2, h:2.8, defaults:[3.4 - i * .2, 3.2], window:'半窗'}))];
 const bigHome = wholeHomeFromBrief(bigSpaces, '四房兩廳，房間都接到走道');
+// A 挑高 bedroom (4×3.6 m) in place of 次臥, with the given ceiling: its far wall tops are the room's highest points.
+const tallSpaces = h => [...spaces.slice(0, 2), {id:'loft', name:'挑高臥室', room:4, kind:'臥室', w:4, d:3.6, h, defaults:[4, 3.6], window:'半窗'}];
 const PORTRAIT = [[393, 659], [393, 740], [375, 553], [390, 844], [430, 932], [390, 664], [375, 667], [320, 568]];
 const LANDSCAPE = [[844, 390], [932, 430], [667, 375], [659, 393]];
 
-async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false} = {}) {
+async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0} = {}) {
   const context = await browser.newContext({viewport:{width, height}, hasTouch:width < 1024, reducedMotion:'reduce', serviceWorkers:'block'});
   await context.route(/^https?:\/\//, route => {
     const request = route.request(), address = new URL(request.url());
@@ -41,7 +44,8 @@ async function open(browser, [width, height], {room = 2, view = 'orbit', unlocke
     localStorage.setItem('interior-design.project.v2:' + id, JSON.stringify({v:2, id, name:'手機 3D', page:'result', rev:1, activeAt:Date.now(), draft}));
     localStorage.setItem('interior-design.opened.v1:' + id, String(Date.now()));
     sessionStorage.setItem('seeded', '1');
-  }, {id, spaces:big ? bigSpaces : spaces, homeModel:big ? bigHome : homeModel, room, unlocked});
+  }, {id, unlocked, room, ...big ? {spaces:bigSpaces, homeModel:bigHome}
+    : tall ? {spaces:tallSpaces(tall), homeModel:wholeHomeFromBrief(tallSpaces(tall), '三房兩廳，房間都接到走道')} : {spaces, homeModel}});
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -112,11 +116,12 @@ async function drawn(page) {
     page:{left:canvas.x + left * scale, top:canvas.y + top * scale, right:canvas.x + (right + 1) * scale, bottom:canvas.y + (bottom + 1) * scale},
     cut:left <= 1 || top <= 1 || right >= info.width - 2 || bottom >= info.height - 2};
 }
-// Upright frames: the room spans 85–94 % of the frame's width; wider frames: 80–94 % of the side that limits it.
+// Upright frames: the room spans 85–94 % of the frame's width; wider frames: 75–94 % of the side that limits it. (The room's
+// corners may reach 98 % of the half-height, under 1 so a tall room is never cut; on its side that leaves 77–79 %.)
 const filled = (room, label) => {
   const share = room.upright ? room.width : Math.max(room.width, room.height);
   assert.ok(!room.cut, `${label} 房間被框切到`);
-  assert.ok(share >= (room.upright ? .85 : .8) && share <= .94, `${label} 房間占框${room.upright ? '寬' : '（限制的那一邊）'} ${Math.round(share * 100)}%`);
+  assert.ok(share >= (room.upright ? .85 : .75) && share <= .94, `${label} 房間占框${room.upright ? '寬' : '（限制的那一邊）'} ${Math.round(share * 100)}%`);
 };
 const meet = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
 
@@ -187,6 +192,33 @@ async function run(browser) {
         const room = await drawn(page), label = `${name} ${size.join('×')} 四房兩廳客廳轉第 ${turn + 1} 次`;
         assert.ok(!room.cut, `${label} 房間被框切到`);
         assert.ok(room.upright ? room.width >= .84 : Math.max(room.width, room.height) >= .6, `${label} 房間占框 ${Math.round(room.width * 100)}% × ${Math.round(room.height * 100)}%`);
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+  // 挑高 rooms (4.2 m is common, 6 m a double-height loft): the far wall tops are the highest points, so they are the first
+  // to be cut. Never cut when the room opens, nor dragged to the far left and the far right (the camera's limits).
+  for (const tall of [4.2, 6]) for (const size of [[393, 659], [375, 553], [844, 390], [667, 375]]) {
+    const {context, page, errors} = await open(browser, size, {tall});
+    const label = `${name} ${size.join('×')} 挑高 ${tall} m`;
+    try {
+      const first = await drawn(page);
+      assert.ok(!first.cut, `${label} 一開，房間被框切到（${first.box}）`);
+      console.log('INFO', label, '一開', '房間占框', Math.round(first.width * 100) + '% × ' + Math.round(first.height * 100) + '%');
+      const canvas = await page.locator('main .focus-scene-stage canvas').boundingBox();
+      const [x, y] = [canvas.x + canvas.width / 2, canvas.y + canvas.height / 2];
+      for (const [end, dx] of [['左', -1], ['右', 1]]) {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        for (let i = 1; i <= 24; i++) await page.mouse.move(x + dx * i * canvas.width * .9 / 24, y);
+        await page.mouse.up();
+        await page.waitForTimeout(900);
+        const room = await drawn(page);
+        assert.ok(!room.cut, `${label} 轉到最${end}，房間被框切到（${room.box}）`);
+        assert.notDeepEqual(room.box, first.box, `${label} 拖曳後模型有轉`);
+        console.log('INFO', label, '轉到最' + end, '房間占框', Math.round(room.width * 100) + '% × ' + Math.round(room.height * 100) + '%');
       }
       assert.deepEqual(errors, []);
     } finally {
