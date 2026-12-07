@@ -4977,6 +4977,7 @@ dialog.photo-render .button {width:100%}
 .home-room-text{display:grid;line-height:1.35;min-width:0}
 .home-room-text b{font-weight:600}
 .home-room-text small{font-size:12px;color:var(--muted)}
+.home-room-text .home-room-last{justify-self:start;margin-top:4px}
 .home-room-add{justify-content:center;background:var(--card);border:2px solid var(--linen);color:var(--muted);cursor:pointer;font:inherit;font-size:14px}
 .home-room-add small{display:block;font-size:11px}
 .home-room-add svg{width:16px;height:16px}

@@ -3174,25 +3174,26 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByText(/客廳初步報價（示意）/).first().waitFor();
     assert.ok((await main.innerText()).replace(/\s+/g, ' ').includes(afterSwap.join('–') + ' 萬'), '施工圖頁同一個數字');
 
-    // (2) A home saved with the older price step (好一點): choosing a product ends the step inside the same change,
-    // so the note, the total and undo agree.
+    // (2) A home saved with the older price step (好一點), before any product was chosen: choosing a product ends the
+    // step in this room inside the same change, so the note, the total and undo agree. The step stays on the home for
+    // its other rooms (#76).
     const withTier = async tier => {
       const record = await stored(page, id);
-      await rawStore(page, {put:{...record, draft:{...record.draft, materialTier:tier}}});
+      await rawStore(page, {put:{...record, draft:{...record.draft, materialTier:tier, edits:{...record.draft.edits, curatedItems:[]}}}});
       await page.reload();
     };
     await d1(id);
     await withTier('plus');
     await title('單椅的規格示例');
     const stepped = await d1Quote();
-    assert.ok(stepped.every((value, index) => value > afterSwap[index]), '舊價階讓報價多一截：' + afterSwap + ' → ' + stepped);
+    assert.ok(stepped.every((value, index) => value > withoutFloor[index]), '舊價階讓報價多一截：' + withoutFloor + ' → ' + stepped);
     await options.getByRole('button', {name:/^好一點：換成/}).click();
     const tierNote = await main.locator('.materials-note').textContent();
     const afterTier = await d1Quote();
     assert.deepEqual(amounts(tierNote.match(/（([^）]*萬)）/)[1]), afterTier, '提示的合計和頁面上的報價一致：' + tierNote);
     assert.match(tierNote, /原本「好一點」的示意價差（\+2 萬）已改用這件商品的價格。$/, '提示說明舊價階結束，差額才對得上');
     assert.doesNotMatch(note, /示意價差/, '沒有舊價階時不提');
-    assert.equal((await stored(page, id)).draft.materialTier, 'base', '換成商品後不再有舊價階');
+    assert.equal((await stored(page, id)).draft.materialTier, 'plus', '價階留在這個家，只是這間改用商品價（#76）');
     await page.goto(base + '#edit?project=' + id);
     assert.deepEqual(await editorQuote(), afterTier);
     await button('復原上一步').click();
