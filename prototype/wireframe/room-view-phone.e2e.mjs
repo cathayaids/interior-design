@@ -20,7 +20,7 @@ const bigSpaces = [{id:'living', name:'客廳', room:0, kind:'客廳', w:7.2, d:
   ...['主臥', '次臥', '小孩房', '書房'].map((name, i) => ({id:'bed' + i, name, room:4, kind:'臥室', w:3.4 - i * .2, d:3.2, h:2.8, defaults:[3.4 - i * .2, 3.2], window:'半窗'}))];
 const bigHome = wholeHomeFromBrief(bigSpaces, '四房兩廳，房間都接到走道');
 const PORTRAIT = [[393, 659], [393, 740], [375, 553], [390, 844], [430, 932], [390, 664], [375, 667], [320, 568]];
-const LANDSCAPE = [[844, 390], [932, 430], [667, 375]];
+const LANDSCAPE = [[844, 390], [932, 430], [667, 375], [659, 393]];
 
 async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false} = {}) {
   const context = await browser.newContext({viewport:{width, height}, hasTouch:width < 1024, reducedMotion:'reduce', serviceWorkers:'block'});
@@ -88,7 +88,8 @@ async function drawn(page) {
     const node = document.querySelector('main .focus-scene-stage canvas');
     for (const other of document.querySelectorAll('main *')) if (!other.contains(node) && !node.contains(other) && other !== node) other.dataset.e2eHide = '';
     document.head.append(Object.assign(document.createElement('style'), {id:'e2e-hide', textContent:'[data-e2e-hide]{visibility:hidden!important}'}));
-    return node.getBoundingClientRect().toJSON();
+    const frame = (document.querySelector('main .focus-orbit-frame') ?? node).getBoundingClientRect().toJSON();
+    return {...node.getBoundingClientRect().toJSON(), frame};
   });
   await page.waitForTimeout(150);
   const shot = await page.screenshot({clip:{x:canvas.x, y:canvas.y, width:canvas.width, height:canvas.height}});
@@ -104,14 +105,18 @@ async function drawn(page) {
     }
   }
   assert.ok(right >= 0, '畫得出房間');
-  return {width:(right - left + 1) / info.width, height:(bottom - top + 1) / info.height, upright:canvas.width < canvas.height,
-    box:[left, top, right, bottom].map(v => Math.round(v * canvas.width / info.width)),
+  const scale = canvas.width / info.width, {frame} = canvas;
+  // Share of the model frame (the canvas may start below the tip's strip), and the room's box on the page.
+  return {width:(right - left + 1) * scale / frame.width, height:(bottom - top + 1) * scale / frame.height, upright:frame.width < frame.height,
+    box:[left, top, right, bottom].map(v => Math.round(v * scale)),
+    page:{left:canvas.x + left * scale, top:canvas.y + top * scale, right:canvas.x + (right + 1) * scale, bottom:canvas.y + (bottom + 1) * scale},
     cut:left <= 1 || top <= 1 || right >= info.width - 2 || bottom >= info.height - 2};
 }
+// Upright frames: the room spans 85–94 % of the frame's width; wider frames: 80–94 % of the side that limits it.
 const filled = (room, label) => {
   const share = room.upright ? room.width : Math.max(room.width, room.height);
   assert.ok(!room.cut, `${label} 房間被框切到`);
-  assert.ok(share >= .84 && share <= .94, `${label} 房間占框${room.upright ? '寬' : '（限制的那一邊）'} ${Math.round(share * 100)}%`);
+  assert.ok(share >= (room.upright ? .85 : .8) && share <= .94, `${label} 房間占框${room.upright ? '寬' : '（限制的那一邊）'} ${Math.round(share * 100)}%`);
 };
 const meet = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
 
@@ -139,7 +144,11 @@ async function run(browser) {
       assert.ok(model.height >= (width > height ? 220 : 280) && model.width >= width * (width > height ? .45 : .8), `${label} 模型 ${Math.round(model.width)}×${Math.round(model.height)}`);
       const tip = await page.locator('main .focus-walk-help').textContent();
       assert.equal(tip, '拖曳旋轉・雙指縮放', `${label} 觸控提示`);
-      filled(await drawn(page), label);
+      const room = await drawn(page);
+      filled(room, label);
+      // The tip shows over the frame for four seconds on arrival: it must not lie on a single pixel of the room.
+      assert.ok(!meet(hint, room.page), `${label} 操作提示壓到模型（提示 ${Math.round(hint.top)}–${Math.round(hint.bottom)}，房間從 ${Math.round(room.page.top)}）`);
+      console.log('INFO', label, '房間占框', Math.round(room.width * 100) + '% × ' + Math.round(room.height * 100) + '%', '提示底', Math.round(hint.bottom), '房間頂', Math.round(room.page.top));
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
@@ -229,8 +238,9 @@ async function run(browser) {
         stage.dataset.sceneState = 'failed';
       });
       const plan = await page.locator('main .focus-scene-plan').evaluate(node => node.getBoundingClientRect().toJSON());
-      const after = await page.locator('main .focus-orbit-frame').evaluate(node => node.getBoundingClientRect().toJSON());
-      assert.ok(plan.height >= after.height * .8 && plan.top >= after.top && plan.bottom <= after.bottom, `${label} 3D 失敗時平面圖填滿模型框（高 ${Math.round(plan.height)}）`);
+      // It fills the 3D's own area (the frame less the tip's strip at its top).
+      const after = await page.locator('main .focus-scene-stage').evaluate(node => node.getBoundingClientRect().toJSON());
+      assert.ok(plan.height >= after.height * .8 && plan.top >= after.top && plan.bottom <= after.bottom, `${label} 3D 失敗時平面圖填滿 3D 區（高 ${Math.round(plan.height)}／${Math.round(after.height)}）`);
     } finally {
       await context.close();
     }
