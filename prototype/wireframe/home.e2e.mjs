@@ -152,6 +152,41 @@ async function run(browser) {
     }
   }
 
+  // 元素不重疊 (12/07, a real iPhone): at every phone size, with Safari's bars (svh) or without, upright and on its side,
+  // the title, line, house, style labels and 開始設計 never meet, the labels keep at least 12 px above 開始設計 and share
+  // one baseline, through the whole float of the house.
+  for (const size of [{width:393, height:659}, {width:393, height:740}, {width:375, height:553}, phone, {width:430, height:932},
+    {width:390, height:664}, {width:375, height:667}, {width:320, height:568}, {width:844, height:390}, {width:932, height:430}, {width:667, height:375}]) {
+    const context = await browser.newContext({viewport:size, hasTouch:true});
+    try {
+      const page = await context.newPage();
+      await page.goto(url.href);
+      await scripted(page);
+      for (const t of [0, 1.75, 3.5, 5.25]) {
+        await at(page, t);
+        const parts = await page.evaluate(() => Object.fromEntries([['標題', '.home0 h1'], ['說明', '.home0-copy>p'], ['房屋', '.home0-house'],
+          ['風格標籤', '.home0-looks'], ['開始設計', '.home0-start']].map(([label, selector]) => [label, document.querySelector(selector).getBoundingClientRect().toJSON()])));
+        const label = `${size.width}×${size.height} t=${t}`;
+        const names = Object.keys(parts);
+        for (const [i, a] of names.entries()) for (const b of names.slice(i + 1)) {
+          const [p, q] = [parts[a], parts[b]];
+          const overlap = Math.min(p.right, q.right) - Math.max(p.left, q.left) > 0.5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 0.5;
+          assert.ok(!overlap, `${label} ${a}和${b}重疊`);
+        }
+        for (const [name, part] of Object.entries(parts)) assert.ok(part.left >= -60 && part.bottom <= size.height + 0.5, `${label} ${name}在畫面內`);
+        if (size.width < size.height) assert.ok(parts['開始設計'].top - parts['風格標籤'].bottom >= 12, `${label} 風格標籤離開始設計 ≥ 12 px`);
+      }
+      const baselines = await page.locator('.home0-looks :is(.home0-look, .home0-more)').evaluateAll(items => items.map(item => {
+        const range = document.createRange();
+        range.selectNodeContents(item);
+        return Math.round([...range.getClientRects()].filter(rect => rect.width > 0).at(-1).bottom * 2) / 2;
+      }));
+      assert.equal(new Set(baselines).size, 1, `${size.width}×${size.height} 風格標籤同一基線：${baselines}`);
+    } finally {
+      await context.close();
+    }
+  }
+
   // Runs on its own, and pauses while the page is hidden.
   {
     const context = await browser.newContext({viewport:phone});
