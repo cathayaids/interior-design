@@ -105,11 +105,10 @@ function catalogueSwap(space, item, product, room = editRoom(space)) {
   const verdict = !placement ? {ok:false, reason:'放不下：請檢查尺寸、門口與走道'}
     : isCurrent ? {ok:true, reason:''} : replacementVerdict(room, withProduct(), item.key);
   /** Puts the product in and returns the note about the quote and the rules. Call only when `verdict.ok` and not current. */
-  // A product has its own price: the older 省一點／好一點 price step of this home ends with the same change, so the
-  // note, the history and undo all see it (from the editor and from D1 alike).
+  // A product has its own price: the older 省一點／好一點 price step of this home no longer counts in this room (see
+  // roomCostAdjustments). The step itself stays on the home, so every other room keeps its estimate (#76).
   const apply = () => commit(space, '將' + item.label + '換成' + product.name, 'user', () => {
     (onDraft(space) ? draft : space).edits = withProduct();
-    draft.materialTier = 'base';
   });
   return {placement, isCurrent, verdict, apply};
 }
@@ -235,7 +234,7 @@ const buildSteps = [
 const newDraft = () => ({
   room: 0, style: 0, shot: 0, roomSizes: new Map(), zoomIndex: 1, editZoomIndex: 1, editRoomSize: false,
   filter: '', regFilter: 'all', fengFilter: 'all', view: '實景', wholeView: '等角', sceneMode:'orbit',
-  changedRooms: new Set(), chairChanged: false, materialTier: 'base', libItem: 'chair',
+  changedRooms: new Set(), chairChanged: false, pickedColourways: [], materialTier: 'base', libItem: 'chair',
   idea: '', referenceRound:0, referenceVotes:new Map(), referenceSeen:new Set(), planCycle:'month', planTier:1, planReturn:'result',
   tuneMessage: '', photos: [], supplementalPhotos: [], source: null, pendingSource: null, mepFile: '',
   houseAge: null, excludedQuoteKeys: new Set(), signedIn: false,
@@ -482,9 +481,13 @@ function restoreFirstDraftStyleMode(state) {
     (style, index) => style.index === picked[index].index && style.weight === picked[index].weight);
   first.designStylesMode = state.designStylesMode === 'lead' && sameStyles ? 'lead' : null;
 }
-function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION + record.id) ?? readJson(localStorage, VIEW_DEFAULT + record.id), flags = {}) {
+function projectFromRecord(record, place, flags = {}) {
+  // A tab that has not been in this home yet (no place of its own) opens the room edited last, found by its id (#76).
+  const ownPlace = place === undefined ? readJson(sessionStorage, VIEW_SESSION + record.id) : place;
+  if (place === undefined) place = ownPlace ?? readJson(localStorage, VIEW_DEFAULT + record.id);
   // Missing fields come from a fresh draft, so drafts saved by older versions open with today's defaults.
   const restored = {...newDraft(), ...decodeDraft(JSON.stringify(record.draft ?? {})), ...decodeDraft(JSON.stringify(place?.view ?? {}))};
+  if (!ownPlace && restored.lastEditedSpaceId) restored.activeSpaceId = restored.lastEditedSpaceId;
   if (restored.homeModel && !usableHomePlan(restored.homeModel)) delete restored.homeModel;
   for (const key of ['roomSizes', 'referenceVotes']) if (!(restored[key] instanceof Map)) restored[key] = new Map();
   for (const key of ['changedRooms', 'removed', 'referenceSeen', 'dismissed', 'teams', 'excludedQuoteKeys']) if (!(restored[key] instanceof Set)) restored[key] = new Set(restored[key] ?? []);
@@ -493,6 +496,16 @@ function projectFromRecord(record, place = readJson(sessionStorage, VIEW_SESSION
     number:Number(record.number) || 0, rev:Number(record.rev) || 0, lastOp:null, ...(record.origin ? {origin:record.origin} : {}),
     activeAt:Number(record.activeAt) || null, claimed:Boolean(record.claimed), gen:record.gen ?? null, ...flags};
   migrateQuoteKeys(restored);  // Upgrading stored selections is not a homeowner edit.
+  // Saved before picks were marked (#76): a first-room sofa or chair that is not on the style's colourway was picked.
+  // The other living rooms then saved both colourways at once: only the one off the style's colourway was picked.
+  if (!Array.isArray(record.draft?.pickedColourways)) {
+    restored.pickedColourways = [['sofa', restored.changedRooms.has(0)], ['chair', Boolean(restored.chairChanged)]]
+      .filter(([key, changed]) => changed !== styleColourway(key, restored)).map(([key]) => key);
+    for (const space of restored.spaces ?? []) if (space?.colourways) {
+      space.colourways = Object.fromEntries(Object.entries(space.colourways).filter(([key, changed]) => changed !== styleColourway(key, restored)));
+      if (!Object.keys(space.colourways).length) delete space.colourways;
+    }
+  }
   reviewSavedTextSizes(restored);
   restoreFirstDraftStyleMode(restored);
   project.savedText = projectText(project);
@@ -654,7 +667,9 @@ async function refreshFromStore(redraw = false) {
       if (!mine.isNew || busy.has(mine) || mine.planCommit || projectText(mine) !== mine.savedText) continue;   // this tab's own change comes first
       if ((Number(record.rev) || 0) === (mine.rev ?? 0) && !mine.fromSource) continue;
       // The design comes from the other tab; the room, page and selection stay this tab's own.
-      const taken = projectFromRecord(record, {page:mine.page, view:draftParts(mine).view});
+      // A home this tab only read in the background (never open here) still opens the room edited last (#76).
+      const visited = projectId === record.id || readJson(sessionStorage, VIEW_SESSION + record.id);
+      const taken = projectFromRecord(record, visited ? {page:mine.page, view:draftParts(mine).view} : undefined);
       taken.savedView = mine.savedView;   // what this tab last wrote to its session, not what it shows now
       carryRoomAlbums(mine, taken);
       projects.set(record.id, taken);
@@ -1067,18 +1082,30 @@ function draftRoomId(state = draft) {
   return state.livingRoomId;
 }
 const onDraft = (space, state = draft) => !space || !state.spaces || spaceKey(space) === draftRoomId(state);
-// The sofa and chair colourways of a living room: on the draft for that first room, on the room for any other
-// (until changed there, they follow the style, as a fresh room does).
+// The sofa and chair colourways of a living room: on the draft for that first room, on the room for any other. A
+// colourway the homeowner picked stays through a style change (保留我的修改, or picking the current style, #76); the
+// others follow the style, as in a fresh room. Picks: state.pickedColourways for the first room, the keys of
+// space.colourways for any other.
+function styleColourway(key, state = draft) { return key === 'chair' ? state.style === 2 : state.style === 1; }
 function colourways(space, state = draft) {
   if (onDraft(space, state)) return {sofa:state.changedRooms.has(0), chair:state.chairChanged};
-  return space.colourways ?? {sofa:state.style === 1, chair:state.style === 2};
+  return {sofa:styleColourway('sofa', state), chair:styleColourway('chair', state), ...space.colourways};
 }
+const pickedColourways = (space, state = draft) => onDraft(space, state) ? [...(state.pickedColourways ?? [])] : Object.keys(space.colourways ?? {});
+/** `changed` true／false is the homeowner's pick; null puts the piece back on the style's colourway (a reset). */
 function setColourway(space, key, changed, state = draft) {
+  const value = changed ?? styleColourway(key, state);
   if (onDraft(space, state)) {
-    if (key === 'chair') state.chairChanged = changed;
-    else if (changed) state.changedRooms.add(0);
+    if (key === 'chair') state.chairChanged = value;
+    else if (value) state.changedRooms.add(0);
     else state.changedRooms.delete(0);
-  } else space.colourways = {...colourways(space, state), [key]:changed};
+    const picked = (state.pickedColourways ?? []).filter(item => item !== key);
+    state.pickedColourways = changed == null ? picked : [...picked, key];
+  } else {
+    const {[key]:_, ...others} = space.colourways ?? {};
+    space.colourways = changed == null ? others : {...others, [key]:changed};
+    if (!Object.keys(space.colourways).length) delete space.colourways;
+  }
 }
 // The draft as the living-room code reads it for one room: that room's edits and colourways.
 function roomView(space, state = draft) {
@@ -1140,7 +1167,10 @@ function roomLookBase(state = draft, space = activeSpace(state), proposal = spac
   const generated = (space?.generatedFinishes || state.quickDesign && state.designStyles?.length) && typeof designProposalLib.generatedRoomLook === 'function'
     ? designProposalLib.generatedRoomLook(styled, space?.generatedFinishes, state.designStyles,
       ...(state.designStylesMode === 'lead' ? [{leadSurfaces:true}] : [])) : styled;
-  const look = proposedLook(generated, proposal);
+  // A sofa／chair colourway the homeowner picked is drawn over the generated style's own fabric (#76).
+  const picked = livingTarget(space) ? pickedColourways(space, state) : [];
+  const own = Object.fromEntries([['sofa', 'sofa'], ['chair', 'chairFabric']].filter(([key]) => picked.includes(key)).map(([, field]) => [field, styled[field]]));
+  const look = proposedLook({...generated, ...own}, proposal);
   return editedLook({...look, ...photoFinishLook(space, edits)}, edits, space?.kind ?? '客廳');
 }
 // …then the style library's finishes (only once the homeowner picked a style or a library material).
@@ -1266,7 +1296,8 @@ function roomCostAdjustments(index, changeKeys = draft.changes, projectDraft = d
     add(baseRoomCosts[index].furniture ? 'furniture' : 'cabinet', materialExtra);
   }
   if (index === 0 && projectDraft.chairChanged) add('furniture', livingFurniture[0].extra);
-  if (index === 0 && projectDraft.materialTier !== 'base') {
+  // The older price step of the home, for a room still priced by allowances: a room with a trial product is priced by it.
+  if (index === 0 && projectDraft.materialTier !== 'base' && !roomEdits(null, projectDraft).curatedItems?.length) {
     const t = tierOptions.find(x => x.key === projectDraft.materialTier);
     if (t) add('furniture', t.adjust);
   }
@@ -1428,7 +1459,8 @@ function hasRoomEdits(state = draft) {
   const filled = edits => edits && (Object.keys(edits.positions ?? {}).length || Object.keys(edits.rotations ?? {}).length
     || edits.removed?.length || Object.keys(edits.variants ?? {}).length || Object.keys(edits.materials ?? {}).length
     || edits.added?.length || edits.own?.length || edits.curatedItems?.length || Object.keys(edits.sizes ?? {}).length);
-  return Boolean(filled(state.edits) || state.spaces?.some(space => filled(space?.edits)));
+  // A sofa／chair colourway the homeowner picked is an edit too: the question offers to keep it or take the new style's.
+  return Boolean(filled(state.edits) || state.spaces?.some(space => filled(space?.edits) || space?.colourways) || state.pickedColourways?.length);
 }
 /** Picking another style asks first when the homeowner has already edited the room. */
 const chooseStyle = (style, before = () => {}, pending = 'pendingStyle') => refresh(() => {
@@ -1451,6 +1483,7 @@ function styleConfirm(pending = 'pendingStyle') {
     if (!keep) {
       draft.edits = null;
       for (const space of draft.spaces ?? []) if (space) { space.edits = null; space.positions = {}; delete space.colourways; }
+      draft.pickedColourways = [];
       draft.removed = new Set();
       draft.positions = {};
       draft.layoutVersion++;
@@ -1466,10 +1499,10 @@ function styleConfirm(pending = 'pendingStyle') {
 }
 function setStyle(style, state = draft) {
   state.style = style;
-  for (const space of state.spaces ?? []) if (space) delete space.colourways;   // the other living rooms follow the style too
-  if (style === 1) state.changedRooms.add(0);
-  else state.changedRooms.delete(0);
-  state.chairChanged = style === 2;
+  // What was not picked follows the new style; picks stay (the other living rooms keep theirs in space.colourways).
+  const picked = state.pickedColourways ?? [];
+  if (!picked.includes('sofa')) { if (style === 1) state.changedRooms.add(0); else state.changedRooms.delete(0); }
+  if (!picked.includes('chair')) state.chairChanged = style === 2;
 }
 const hqLivingVariants = {
   'sofa': './imagery/hq-living-fog.jpg',
@@ -2820,11 +2853,13 @@ function homePage() {
   const roomName = activeRoomName();
   const baseStyle = state.designStyles?.length ? DESIGN_STYLES[mainStyle(state)]?.[0] : null;
   const styleOf = room => roomEdits(room, state).style?.name ?? baseStyle ?? looks[state.style] ?? looks[0];
+  const lastEdited = spaces.length > 1 && spaces.find(([item]) => item.id && item.id === state.lastEditedSpaceId)?.[1];
   const roomCard = (name, cost, index, scene) => el('a', {href:resumeHref(id, project), class:'home-room-card',
     onclick:() => { if (index != null) state.activeSpace = index; }},
     el('span', {class:'home-room-thumb'}, el('img', {src:scene, alt:'', loading:'lazy'})),
     el('span', {class:'home-room-text'}, el('b', {}, name), el('small', {},
-      el('span', {class:'home-room-style'}, styleOf(state.spaces?.[index] ?? null) + '・'), cost)));
+      el('span', {class:'home-room-style'}, styleOf(state.spaces?.[index] ?? null) + '・'), cost),
+      index != null && index === lastEdited && el('span', {class:'pill linen home-room-last'}, '上次編輯')));
   const roomCards = spaces.length
     ? spaces.map(([item, index]) => roomCard(item.name, estimateRange(quotedRoomCosts(item)), index, roomScene(item.room ?? state.room ?? 0)))
     : [roomCard(roomName, estimate(), null, projectPhoto(stages.length - 1, state))];
@@ -2836,7 +2871,7 @@ function homePage() {
 
   // The room's versions: v1 is the layout it started with, then each of its own steps; the newest is the current one.
   const key = space ? spaceKey(space) : null;
-  const history = state.history ?? [];
+  const history = (state.history ?? []).filter(entry => !roomGone(entry, state));
   const inRoom = entry => !space || (entry.spaceId ? entry.spaceId === key : entry.space === state.activeSpace);
   const mine = history.map((entry, index) => ({...entry, step:index + 1})).filter(inRoom);
   const versions = [{step:mine.length ? mine[0].step - 1 : history.length, label:'第一版（' + (baseStyle ?? looks[state.style] ?? looks[0]) + '）', first:true}, ...mine];
@@ -2945,13 +2980,15 @@ const currentCosts = (space = activeSpace()) => space ? quotedRoomCosts(space) :
 const legacyPiece = (space, key) => livingTarget(space) && piecesFor('客廳')[key]?.legacy;
 function snapshot(space) {
   const {sofa, chair} = colourways(space);
-  return {edits:cloneEdits(roomEdits(space)), sofa, chair, tier:draft.materialTier};
+  return {edits:cloneEdits(roomEdits(space)), sofa, chair, picked:pickedColourways(space), tier:draft.materialTier};
 }
 function restoreSnapshot(space, snap) {
   (onDraft(space) ? draft : space).edits = cloneEdits(snap.edits);
-  if (livingTarget(space)) {
-    setColourway(space, 'sofa', Boolean(snap.sofa));
-    setColourway(space, 'chair', Boolean(snap.chair));
+  // Snapshots taken before picks were part of them (no `picked`): as when such a draft is opened, a colourway off the
+  // style's own was picked.
+  if (livingTarget(space)) for (const key of ['sofa', 'chair']) {
+    const picked = snap.picked ? snap.picked.includes(key) : Boolean(snap[key]) !== styleColourway(key);
+    setColourway(space, key, picked ? Boolean(snap[key]) : null);
   }
   // Snapshots taken before the price step was part of them have no `tier`: the step stays as it is.
   if (snap.tier !== undefined) draft.materialTier = snap.tier;
@@ -2962,6 +2999,7 @@ function commit(space, label, source, change) {
   const before = snapshot(space), costBefore = sumCosts(currentCosts(space)), rulesBefore = ruleTitles();
   change();
   draft.layoutVersion++;
+  if (space) draft.lastEditedSpaceId = spaceKey(space);   // saved with the design: a new tab opens this room
   draft.history = [...(draft.history ?? []), {space:spaceIndexOf(space), spaceId:space ? spaceKey(space) : null, before, after:snapshot(space), label, source, at:Date.now()}].slice(-60);
   draft.future = [];
   draft.confirmReset = false;
@@ -2989,8 +3027,8 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
     if (cmd.op === 'reset' && cmd.scope !== 'positions' && livingTarget(space)) {
       // Locked pieces keep what they show: the sofa's and chair's photo colourways live on the draft.
       const kept = roomEdits(space).locked;
-      if (!kept.includes('sofa')) setColourway(space, 'sofa', draft.style === 1);
-      if (!kept.includes('chair')) setColourway(space, 'chair', draft.style === 2);
+      if (!kept.includes('sofa')) setColourway(space, 'sofa', null);
+      if (!kept.includes('chair')) setColourway(space, 'chair', null);
     }
     let next = applyEdit(edits, final, room);
     if ((cmd.op === 'swap' || cmd.op === 'material') && next.removed.includes(cmd.target)) next = applyEdit(next, {op:'restore', target:cmd.target});
@@ -2998,12 +3036,22 @@ function runCommand(cmd, {source = 'user', space = activeSpace()} = {}) {
   });
   return {ok:true, message:[label + '。', ...verdict.warnings, note].join(' ')};
 }
+// A step made in a room that is no longer in the home (a new floor plan replaced it, #76) has nothing to go back to:
+// undo and redo skip it, so it never lands on another room that took its place.
+const roomGone = (entry, state = draft) => Boolean(entry?.spaceId) && Array.isArray(state.spaces) && !state.spaces.some(item => item?.id === entry.spaceId);
+function dropGoneRoomSteps(state = draft) {
+  if ([...(state.history ?? []), ...(state.future ?? [])].some(entry => roomGone(entry, state))) {
+    state.history = (state.history ?? []).filter(entry => !roomGone(entry, state));
+    state.future = (state.future ?? []).filter(entry => !roomGone(entry, state));
+  }
+}
 function undoEdit(redo = false) {
+  dropGoneRoomSteps();
   const from = redo ? draft.future : draft.history;
   const entry = from?.at(-1);
   if (!entry) return '';
   // The room the step was made in, found by its id when rooms were added or reordered since.
-  const space = (entry.spaceId && draft.spaces?.find(item => item?.id === entry.spaceId)) || spaceAt(entry.space);
+  const space = entry.spaceId ? draft.spaces?.find(item => item?.id === entry.spaceId) : spaceAt(entry.space);
   restoreSnapshot(space, redo ? entry.after : entry.before);
   if (redo) { draft.future = draft.future.slice(0, -1); draft.history = [...draft.history, entry]; }
   else { draft.history = draft.history.slice(0, -1); draft.future = [...(draft.future ?? []), entry]; }
@@ -3946,6 +3994,7 @@ function showToast(message, undoable = true) {
 }
 /** Go to step n of the edit history (0 = the system layout), back with undo or forward with redo. */
 function jumpToStep(n) {
+  dropGoneRoomSteps();   // n counts the steps as listed, without those of rooms that are gone
   while ((draft.history?.length ?? 0) > n && undoEdit()) {}
   while ((draft.history?.length ?? 0) < n && (draft.future?.length ?? 0) && undoEdit(true)) {}
   return n === 0 ? '已回到系統配置（可以再按重做拿回來）。' : '已跳回第 ' + n + ' 步：' + (draft.history.at(-1)?.label ?? '') + '。';
@@ -4161,7 +4210,7 @@ function editPage() {
   const visual = draft.editMode === '3d' ? editModelStage(room, roomLookBase())
     : draft.editMode === 'home' ? homeOverview({className:'edit-home', onPick:openHomeRoom})
     : draft.editMode === 'photo' ? photoStage() : arrangementStage(draft.pieceActive && item.piece ? item.key : null);
-  const history = draft.history ?? [], future = draft.future ?? [];
+  const history = (draft.history ?? []).filter(entry => !roomGone(entry)), future = (draft.future ?? []).filter(entry => !roomGone(entry));
   // One toolbar row: views · style · undo / redo (icons, what they do in the tooltip) · 紀錄 · checks · ⋯.
   const nextUndo = history.length ? '復原：' + history.at(-1).label : '沒有可以復原的';
   const nextRedo = future.length ? '重做：' + future.at(-1).label : '沒有可以重做的';
@@ -5020,7 +5069,7 @@ function editedRows(space, room, edits, range) {
     if (Number(itemChanged(entry.key, draft, space)) !== base) {
       const current = Number(itemChanged(entry.key, draft, space));
       list.push({name:entry.label, detail:entry.materials[base] + ' → ' + entry.materials[current],
-        cost:(current ? '＋' : '－') + range(entry.extra), undo:() => selectItem(entry.key, Boolean(base), space)});
+        cost:(current ? '＋' : '－') + range(entry.extra), undo:() => selectItem(entry.key, null, space)});
     }
   }
   for (const key of edits.removed) {
@@ -6522,6 +6571,7 @@ function projectSpacePicker(label = '換房間') {
     onchange:event => {
       draft.activeSpace = Number(event.target.value);
       useSelectedSpace();
+      draft.editMessage = '';   // the last change's note (its quote) belongs to the room it was made in, as in 整戶 (#76)
       draft.drawing = 'A-01';
       draft.drawingTab = '平面';
       render(false);
@@ -13029,8 +13079,9 @@ const pages = {
       options = [['省一點', cheaper, '沒有更省的合適款'], ['好一點', better, '沒有更好的合適款']];
     }
     const choose = swap => {
-      // A home saved with the older price step: the change ends it, and the note says so, or the difference would not add up.
-      const oldStep = tierOptions.find(option => option.key === draft.materialTier && option.key !== 'base');
+      // A home saved with the older price step: the first product in this room ends it here, and the note says so, or the
+      // difference would not add up.
+      const oldStep = !roomEdits(space).curatedItems?.length && tierOptions.find(option => option.key === draft.materialTier && option.key !== 'base');
       const note = swap.apply();
       draft.view = '等角';   // the room itself with the product in it, not the style reference photo
       materialsNote = {project:projectId, version:draft.layoutVersion, text:'已換成' + swap.product.name + '（' + swap.product.variant + '）；' + millimetres(swap.product.dimensionsMm) + '，' + twd(swap.product.priceTwd) + '。' + note
