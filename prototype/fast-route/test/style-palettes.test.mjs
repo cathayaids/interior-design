@@ -40,7 +40,11 @@ test('b. every finish is baked, listed in the manifest, and tinted within 0.6–
   const linear = hex => [1, 3, 5].map(i => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
   for (const [name, finish] of Object.entries(FINISHES)) {
     assert.ok(existsSync(new URL(name + '/diff.jpg', tex)), name + ' diff');
-    assert.ok(existsSync(new URL(name + '/nor.jpg', tex)), name + ' normal');
+    // One normal and roughness map per scan, not a copy per finish (the 3D reads them from the scan's folder).
+    for (const map of ['nor', 'rough']) {
+      assert.ok(existsSync(new URL(finish.source + '/' + map + '.jpg', tex)), name + ' ' + map + ' from ' + finish.source);
+      assert.ok(!existsSync(new URL(name + '/' + map + '.jpg', tex)), name + ' keeps no copy of its ' + map);
+    }
     assert.match(manifest[name] ?? '', /^#[0-9a-f]{6}$/, name + ' in manifest');
     const [want, mean] = [linear(finish.color), linear(manifest[name])];
     want.forEach((value, channel) => {

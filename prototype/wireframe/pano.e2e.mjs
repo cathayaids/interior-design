@@ -1,6 +1,7 @@
-// 12/07 風格要美 C：單間 360° 環景。WebKit 390 與 Chromium 1440：按鈕在單間 3D 好了才出現，進環景後拖滿一圈回到原方向、
+// 12/07 風格要美 C：單間 360° 環景。WebKit 390 與 Chromium 1440：按鈕在房間檢視工具列（round 2，不再浮在模型上），進環景後拖滿一圈回到原方向、
 // 滾輪和 +/− 縮放（最寬 90°，直式螢幕依比例較窄；最窄 40°）、「回 3D」與 Esc 都回到單間；同時只有一個 3D 畫布；環景只寫在網址，不寫進存檔，
 // 回我的家再開同一案是單間 3D。沒有 WebGL 時按鈕不在頁面上，直接開 &view=pano 也只看到平面，頁面其他功能照常。
+// 技審 5a23149：小臥室（3.0×2.8、2.6×2.4）開環景時看進房間，不是整片窗簾：第一個畫面的中心至少 1.2 m 才碰到東西。
 // node prototype/wireframe/pano.e2e.mjs http://127.0.0.1:5173/ [截圖資料夾]
 import {strict as assert} from 'node:assert';
 import {mkdirSync} from 'node:fs';
@@ -19,7 +20,7 @@ const homeModel = wholeHomeFromBrief(spaces, '兩房一廳，房間都接到走�
 const designStyles = [{index:15, weight:60}, {index:13, weight:40}];
 const FULL_TURN = Math.round(2 * Math.PI / 0.006);   // pixels of drag for one turn at the widest view
 
-async function open(browser, [width, height], {noWebGL = false, view = 'orbit', seed = true} = {}) {
+async function open(browser, [width, height], {noWebGL = false, view = 'orbit', seed = true, rooms = spaces, home = homeModel, active = 0} = {}) {
   const context = await browser.newContext({viewport:{width, height}, hasTouch:width < 1024, reducedMotion:'reduce', serviceWorkers:'block'});
   const posts = [];
   await context.route(/^https?:\/\//, route => {
@@ -37,14 +38,14 @@ async function open(browser, [width, height], {noWebGL = false, view = 'orbit', 
     const original = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return /webgl/i.test(kind) ? null : original.call(this, kind, ...rest); };
   });
-  if (seed) await context.addInitScript(({id, spaces, homeModel, designStyles}) => {
+  if (seed) await context.addInitScript(({id, spaces, homeModel, designStyles, active}) => {
     if (sessionStorage.getItem('seeded')) return;
-    const draft = {quickDesign:true, designStyles, designStylesFrom:'picked', spaces, homeModel, room:0, style:0,
-      activeSpace:0, unlocked:false, seen3D:true, sceneMode:'orbit', resultSaved:true};
+    const draft = {quickDesign:true, designStyles, designStylesFrom:'picked', spaces, homeModel:homeModel ?? undefined, room:0, style:0,
+      activeSpace:active, unlocked:false, seen3D:true, sceneMode:'orbit', resultSaved:true};
     localStorage.setItem('interior-design.project.v2:' + id, JSON.stringify({v:2, id, name:'環景測試', page:'result', rev:1, activeAt:Date.now(), draft}));
     localStorage.setItem('interior-design.opened.v1:' + id, String(Date.now()));
     sessionStorage.setItem('seeded', '1');
-  }, {id, spaces, homeModel, designStyles});
+  }, {id, spaces:rooms, homeModel:home, designStyles, active});
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -97,7 +98,10 @@ async function check(engine, size) {
     assert.ok(before.record, `${label}：案子在草稿庫裡`);
     const openButton = main.locator('.focus-pano-open');
     await openButton.waitFor({timeout:10000});
-    assert.equal(await openButton.textContent(), '360° 環景');
+    assert.equal(await openButton.textContent(), '360°');
+    assert.equal(await openButton.getAttribute('aria-label'), '360° 環景');
+    // QA 5a23149: it sits in the room's view toolbar, not over the model or a card.
+    assert.equal(await openButton.evaluate(node => Boolean(node.closest('.focus-modes[aria-label="房間檢視"]'))), true, `${label}：360° 在房間檢視工具列裡`);
     if (shots) await page.screenshot({path:`${shots}/pano-button-${size.join('x')}.png`});
 
     // Into 環景: same page, one canvas, the address says pano and the saved view stays 環繞.
@@ -106,7 +110,8 @@ async function check(engine, size) {
     await main.locator('.focused-result[data-pano] .focus-scene-stage[data-ready]').waitFor({timeout:30000});
     await main.locator('.focus-scene-stage[data-pano-yaw]').waitFor();
     assert.equal(await page.locator('canvas').evaluateAll(list => list.filter(canvas => canvas.getContext && canvas.isConnected && canvas.closest('main')).length), 1, `${label}：只有一個 3D 畫布`);
-    assert.equal(await main.locator('.focus-walk, .focus-walk-plan, .focus-pano-open').count(), 0, `${label}：環景沒有搖桿、小地圖或環景按鈕`);
+    assert.equal(await main.locator('.focus-walk, .focus-walk-plan').count(), 0, `${label}：環景沒有搖桿或小地圖`);
+    assert.equal(await main.locator('.focus-pano-open').getAttribute('aria-pressed'), 'true', `${label}：工具列的 360° 是按下的`);
     assert.equal(await main.locator('.focus-pano-back').textContent(), '回 3D');
     await page.waitForFunction(() => document.activeElement?.matches('main .focus-scene-stage canvas'));
     const label3d = await main.locator('.focus-scene-stage canvas').getAttribute('aria-label');
@@ -224,6 +229,38 @@ async function check(engine, size) {
   }
 }
 
+// Small bedrooms: the bed covers the centre, the window wall has curtains and a wardrobe. Both a lone room (the
+// review's case) and the same room inside a whole home (its own walls and door).
+async function bedrooms(engine, size) {
+  const browser = await engine.launch();
+  try {
+    for (const [w, d] of [[3, 2.8], [2.6, 2.4]]) for (const inHome of [false, true]) {
+      const label = `${engine.name()} ${size.join('×')} 臥室 ${w}×${d}${inHome ? '（整戶）' : '（單間）'}`;
+      const bed = {id:'bed', name:'次臥', room:5, kind:'臥室', w, d, h:2.8, defaults:[w, d], window:'半窗'};
+      const rooms = inHome ? [spaces[0], bed] : [bed];
+      const {context, page, errors} = await open(browser, size, {rooms, active:inHome ? 1 : 0,
+        home:inHome ? wholeHomeFromBrief(rooms, '兩房一廳，房間都接到走道') : null});
+      const main = page.locator('main');
+      await main.locator('.focus-scene-stage[data-ready]').waitFor({timeout:30000});
+      await main.locator('.focus-pano-open').click();
+      await main.locator('.focused-result[data-pano] .focus-scene-stage[data-pano-sight]').waitFor({timeout:30000});
+      const start = await main.locator('.focus-scene-stage').evaluate(stage => ({sight:Number(stage.dataset.panoSight), x:stage.dataset.panoX, z:stage.dataset.panoZ}));
+      const name = `pano-bed${Math.round(w * 10)}${inHome ? '-home' : ''}-${size.join('x')}`;
+      if (shots) await page.screenshot({path:`${shots}/${name}-start.png`});
+      assert.ok(start.sight >= 1.2, `${label}：一開的視線 ${start.sight} m 就碰到東西（站在 ${start.x}, ${start.z}）`);
+      assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
+      // Half a turn: what is behind the start (checked by eye in the screenshots).
+      if (shots) { await drag(page, Math.round(FULL_TURN / 2)); await page.waitForTimeout(300); await page.screenshot({path:`${shots}/${name}-behind.png`}); }
+      console.log(`PASS ${label}：視線 ${start.sight} m，站在 ${start.x}, ${start.z}`);
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+await bedrooms(chromium, [1440, 900]);
+await bedrooms(webkit, [390, 844]);
 await check(webkit, [390, 844]);
 await check(chromium, [1440, 900]);
 console.log('pano e2e passed');

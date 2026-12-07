@@ -1239,19 +1239,93 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     && walkShape.columns.every((c) => !pointIn([x, z], c.polygon));
   const clear = (x, z) => (walkShape ? clearOfShell(x, z) : Math.abs(x) <= size.w / 2 - 0.18 && Math.abs(z) <= size.d / 2 - 0.18)
     && !footprints.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + 0.08 && Math.abs(z - piece.z) < piece.sz / 2 + 0.08);
-  // 環景 stands at the room's centre, or the nearest spot (searched in a spiral) a quarter metre clear of furniture.
-  const panoClear = (x, z) => (walkShape ? clearOfShell(x, z) : Math.abs(x) <= size.w / 2 - 0.3 && Math.abs(z) <= size.d / 2 - 0.3)
-    && !footprints.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + 0.25 && Math.abs(z - piece.z) < piece.sz / 2 + 0.25);
+  // 環景's curtains hang along each window about 0.2 m into the room; they count as furniture for where it stands and
+  // as a wall for where it looks. Legacy rooms have their one window on the back wall.
+  const curtains = !pano || geometry.layout.noCurtain ? [] : walkShape
+    ? walkShape.openings.filter(op => op.kind === 'window').map(op => {
+      const w = walkShape.walls.find(wall => wall.id === op.wall);
+      return w && {w, from:op.offset - op.width / 2 - 0.3, to:op.offset + op.width / 2 + 0.3, depth:w.thickness / 2 + 0.22};
+    }).filter(Boolean)
+    : geometry.window.none || geometry.window.passage ? [] : [{from:geometry.window.x0 - 0.3, to:geometry.window.x1 + 0.3, depth:0.22}];
+  const inCurtain = (x, z, margin) => curtains.some(c => {
+    const along = c.w ? (x - c.w.a[0]) * c.w.ux + (z - c.w.a[1]) * c.w.uz : x;
+    const into = c.w ? (x - c.w.a[0]) * c.w.inward[0] + (z - c.w.a[1]) * c.w.inward[1] : z + size.d / 2;
+    return along > c.from - margin && along < c.to + margin && into < c.depth + margin;
+  });
+  // It stands clear of the walls, furniture and curtains by 0.45 m, so turning never brings anything up to the lens (a
+  // small room tries 0.35 and 0.25 m before giving up). Of those spots it takes the one farthest in front of the main
+  // piece (the bed, else the sofa; its back is the side nearest a wall) and not far off its axis, the way a room is
+  // photographed; without such a piece, the one nearest the centre.
+  const awayFromWalls = (x, z, margin) => walkShape
+    ? pointIn([x, z], walkShape.polygon) && walkShape.columns.every(c => !pointIn([x, z], c.polygon))
+      && walkShape.walls.every(w => { const t = Math.max(0, Math.min(w.len, (x - w.a[0]) * w.ux + (z - w.a[1]) * w.uz)); return Math.hypot(x - (w.a[0] + w.ux * t), z - (w.a[1] + w.uz * t)) > w.thickness / 2 + margin; })
+    : Math.abs(x) <= size.w / 2 - margin && Math.abs(z) <= size.d / 2 - margin;
+  const panoClear = (x, z, margin) => awayFromWalls(x, z, margin)
+    && !footprints.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + margin && Math.abs(z - piece.z) < piece.sz / 2 + margin)
+    && !inCurtain(x, z, margin);
   const panoSpot = () => {
     const centre = centreOf(size), reach = Math.max(shapeExtent(size)?.w ?? size.w, shapeExtent(size)?.d ?? size.d) / 2;
-    for (let r = 0; r <= reach; r += 0.1) {
-      const turns = Math.max(1, Math.round(2 * Math.PI * r / 0.1));
-      for (let i = 0; i < turns; i++) {
-        const x = centre.x + r * Math.cos(i / turns * 2 * Math.PI), z = centre.z + r * Math.sin(i / turns * 2 * Math.PI);
-        if (panoClear(x, z)) return [x, z];
+    const hero = geometry.layout.bed ?? geometry.layout.sofa;
+    let facing = null;
+    if (hero) {
+      let gap = Infinity;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const half = dx ? hero.sx / 2 : hero.sz / 2;
+        let behind = 0;
+        while (behind < 3 && awayFromWalls(hero.x - dx * (half + behind + 0.02), hero.z - dz * (half + behind + 0.02), 0)) behind += 0.05;
+        if (behind < gap) { gap = behind; facing = [dx, dz]; }
       }
     }
+    for (const margin of [0.45, 0.35, 0.25]) {
+      let best = null, bestScore = -Infinity;
+      for (let r = 0; r <= reach; r += 0.1) {
+        const turns = Math.max(1, Math.round(2 * Math.PI * r / 0.1));
+        for (let i = 0; i < turns; i++) {
+          const x = centre.x + r * Math.cos(i / turns * 2 * Math.PI), z = centre.z + r * Math.sin(i / turns * 2 * Math.PI);
+          if (!panoClear(x, z, margin)) continue;
+          const ahead = facing ? (x - hero.x) * facing[0] + (z - hero.z) * facing[1] : 0;
+          const aside = facing ? Math.abs((z - hero.z) * facing[0] - (x - hero.x) * facing[1]) : 0;
+          const score = facing ? ahead - 0.3 * aside - 0.05 * r : -r;
+          if (score > bestScore + 1e-6) { best = [x, z]; bestScore = score; }
+        }
+      }
+      if (best) return best;
+    }
     return null;
+  };
+  // What the eye (1.6 m) cannot see past: the walls, the curtains and the tall pieces (cabinets, wardrobes, a fridge).
+  // A bed, a sofa or a table sits below it.
+  const TALL = new Set(['cabinet', 'fridge', 'storageWall']);
+  const tall = !geometry ? [] : [
+    ...(geometry.layout.noCabinet ? [] : [{x:(geometry.cabinet.x0 + geometry.cabinet.x1) / 2, z:-size.d / 2 + geometry.cabinet.depth / 2,
+      sx:geometry.cabinet.x1 - geometry.cabinet.x0, sz:geometry.cabinet.depth}]),
+    ...(geometry.layout.fixtures ?? []).filter(piece => TALL.has(piece.t)),
+  ];
+  const sightClear = (x, z) => (walkShape ? pointIn([x, z], walkShape.polygon) && walkShape.columns.every(c => !pointIn([x, z], c.polygon))
+      : Math.abs(x) <= size.w / 2 - 0.05 && Math.abs(z) <= size.d / 2 - 0.05)
+    && !inCurtain(x, z, 0) && !tall.some(piece => Math.abs(x - piece.x) < piece.sx / 2 && Math.abs(z - piece.z) < piece.sz / 2);
+  const sightAlong = (x, z, angle) => {
+    const dx = Math.sin(angle), dz = -Math.cos(angle);
+    let free = 0;
+    while (free < 20 && sightClear(x + dx * (free + 0.05), z + dz * (free + 0.05))) free += 0.05;
+    return free;
+  };
+  // It opens on the room's main piece (the bed, else the sofa) when the view past it reaches 1.2 m; otherwise along the
+  // longest free line of sight, leaning towards the room's centre when two are close.
+  const panoYaw = (x, z) => {
+    const hero = geometry.layout.bed ?? geometry.layout.sofa;
+    if (hero) {
+      const aim = Math.atan2(hero.x - x, z - hero.z);
+      if (sightAlong(x, z, aim) >= 1.2) return aim;
+    }
+    const centre = centreOf(size), toCentre = Math.atan2(centre.x - x, z - centre.z);
+    let best = 0, bestScore = -Infinity;
+    for (let i = 0; i < 64; i++) {
+      const angle = i / 64 * 2 * Math.PI;
+      const score = sightAlong(x, z, angle) + (Math.hypot(centre.x - x, centre.z - z) > 0.2 ? 0.3 * Math.cos(angle - toCentre) : 0);
+      if (score > bestScore) { bestScore = score; best = angle; }
+    }
+    return best;
   };
   if (walking) {
     const {start:entryStart, end:entryEnd} = roomEntry(size.d, size.openKitchen);
@@ -1283,7 +1357,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     start ??= [0, 0];
     if (pano) start = panoSpot() ?? start;
     const eye = Math.min(1.6, size.h - 0.35);
-    yaw = Math.atan2(targetX - start[0], start[1] - targetZ);
+    yaw = pano ? panoYaw(start[0], start[1]) : Math.atan2(targetX - start[0], start[1] - targetZ);
     pitch = pano ? -0.08 : Math.atan2(0.88 - eye, Math.max(1, Math.hypot(targetX - start[0], targetZ - start[1])));
     camera.position.set(start[0], eye, start[1]);
     orient();
@@ -1605,7 +1679,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     coverModels.clear();
     shownAssets = assets;
     room = basic ? basicRoom(look,size) : buildScene(look, { assets, size, geometry: geometryNow, closed:walking, softDaylight:fullViewport || walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
-      quietOak:Boolean(experience && look.name === '靜謐橡木' && size.space === '客廳'), windowBloom:fullViewport });
+      quietOak:Boolean(experience && look.name === '靜謐橡木' && !look.paletteVersion && size.space === '客廳'), windowBloom:fullViewport });
     builtItems = pieceItems(geometryNow);
     for (const it of Object.values(builtItems)) if (it.hidden) { const p = room.pieces?.get(it.key); if (p) p.visible = false; }
     rebuilds += 1;
@@ -1836,6 +1910,16 @@ function locateOnScreen(target) {
     setLighting(time, on) { lightTime = time; lightsOn = on; paintLight(); },
     /** 環景's direction and field of view (also for the tests). */
     pose: () => ({yaw, pitch, width:panoWidth, x:camera.position.x, z:camera.position.z}),
+    /** How far the view's centre reaches before it meets anything drawn (metres): the tests check 環景 opens into the room. */
+    centreDistance() {
+      if (!room) return null;
+      const ray = new T.Raycaster();
+      // The room is built after the last frame; bring every piece to where it is drawn before casting.
+      room.scene.updateMatrixWorld(true); camera.updateMatrixWorld();
+      ray.setFromCamera(new T.Vector2(0, 0), camera);
+      const hit = ray.intersectObject(room.scene, true).find(h => { if (!h.object.isMesh) return false; for (let o = h.object; o; o = o.parent) if (!o.visible) return false; return true; });
+      return hit ? hit.distance : null;
+    },
     software: Boolean(software),
     zoomBy(delta) {
       if (pano) {

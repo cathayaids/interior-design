@@ -564,7 +564,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal((await main.getByRole('group',{name:'光影'}).boundingBox()).height, mobile ? 44 : 52);
     const target = await main.locator('.focus-walk-target').boundingBox();
     assert.equal(target.width, mobile ? 18 : 20);
-    assert.equal(await header.locator('.focus-modes button svg').count(), 3);
+    // The views' three icons; 360° 環景 (round 2) is the toolbar's last button.
+    assert.equal(await header.locator('.focus-modes button:not(.focus-pano-open) svg').count(), 3);
     for (const name of ['環繞','平面','走進去']) {
       const tab = await viewMode(name).boundingBox();
       assert.ok(tab.x >= 0 && tab.x + tab.width <= width, name + ' 須完整顯示');

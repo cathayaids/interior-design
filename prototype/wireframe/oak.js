@@ -6694,7 +6694,9 @@ const caseThumbnails = new Map([
 const stylePhoto = (photo, size) => './imagery/styles/' + photo + '-' + size + '.webp';
 /* The 挑風格 wall's photos. The first four load at once; the others when they come within 200 px of the screen (the
    browser's own lazy loading fetches the whole wall on a phone, past the 600 KB first-screen budget). A photo that has
-   loaded is drawn at once on every later redraw, so picking a style does not fade the wall in again. */
+   loaded is drawn at once on every later redraw, so picking a style does not fade the wall in again.
+   A redraw keeps a tile's old photo when nothing in it changed (data-keep-node), so what is watched is chosen after
+   the redraw, from the photos on screen, not from the ones just built. */
 const wallPhotosLoaded = new Set();
 const wallPhotoObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
   for (const {isIntersecting, target} of entries) if (isIntersecting) {
@@ -6711,8 +6713,12 @@ function wallPhoto(key, photo, order) {
     decoding:loaded ? 'sync' : 'async', 'data-loaded':loaded ? '' : null,
     onload:event => { wallPhotosLoaded.add(key); event.currentTarget.dataset.loaded = ''; },
     ...now ? {srcset, src} : {'data-srcset':srcset, 'data-src':src}});
-  if (!now) wallPhotoObserver.observe(image);
   return image;
+}
+function watchWallPhotos() {
+  if (!wallPhotoObserver) return;
+  wallPhotoObserver.disconnect();
+  for (const image of screen.querySelectorAll('.category-look img[data-src]:not([src])')) wallPhotoObserver.observe(image);
 }
 const caseThumbnail = style => style?.photo ? stylePhoto(style.photo, 600) : caseThumbnails.get(style?.image) ?? casePicture(style);
 const DESIGN_STYLES = [...BASE_DESIGN_STYLES, ...STYLE_PRESETS.map(item => [item.name, () => casePicture(item)])];
@@ -7686,8 +7692,8 @@ window.addEventListener('online', () => {
 });
 
 function categoryStylePage(state) {
-  // Each redraw makes new wall photos; the ones it replaced need no watching.
-  wallPhotoObserver?.disconnect();
+  // Once this redraw is on screen (render is synchronous).
+  queueMicrotask(watchWallPhotos);
   const id = projectId;
   const picked = quickPicked(state);
   const main = shownMain(state);
@@ -10326,8 +10332,9 @@ let orbitHintShown = false;
 let panoView = false;
 let panoHintShown = false;
 // Once a room's 3D has failed or lost its context, its 360° button is not offered again (key: project and room).
-let panoUnavailable = null;
-let panoReturn = false;
+const panoUnavailable = new Set();
+// Whether this device draws the 3D on a GPU: unknown until a room's 3D has drawn (or failed).
+let panoDevice = null;
 const LIGHT_TIMES = [['morning','早上'],['noon','中午'],['evening','傍晚'],['night','夜晚']];
 
 const resultQuoteKey = (space, item) => (migrateQuoteKeys(), quoteKey(space, item));   // the same key as in quotedRoomCosts
@@ -11150,7 +11157,7 @@ function focusedResultPage() {
   // #112 整戶: the whole home with this room marked (only for a home of two or more rooms).
   if (draft.sceneMode === 'home' && !homeOverviewAvailable()) draft.sceneMode = 'orbit';
   const panoKey = projectId + '|' + (space.id ?? draft.activeSpace);
-  const pano = panoView && draft.sceneMode === 'orbit' && panoUnavailable !== panoKey;
+  const pano = panoView && draft.sceneMode === 'orbit' && !panoUnavailable.has(panoKey);
   const mode = pano ? 'pano' : draft.sceneMode;
   const wholeHome = mode === 'home';
   const quickResult = draft.quickDesign === true;
@@ -11177,7 +11184,7 @@ function focusedResultPage() {
     }}))
     : el('div', {class:'focus-scene-stage', 'data-mode':pano ? 'walk' : mode, 'data-light':draft.daylight}, plan);
   // 環景's direction and width, readable on the stage (the end-to-end test turns it a full circle).
-  if (pano) onPose = (x, z, angle, {yaw, width, widest}) => Object.assign(stage.dataset, {panoYaw:yaw.toFixed(4), panoWidth:width.toFixed(1), panoWidest:widest.toFixed(1)});
+  if (pano) onPose = (x, z, angle, {yaw, width, widest}) => Object.assign(stage.dataset, {panoYaw:yaw.toFixed(4), panoWidth:width.toFixed(1), panoWidest:widest.toFixed(1), panoX:x.toFixed(2), panoZ:z.toFixed(2)});
   const status = el('div', {class:'focus-scene-status',role:'status',tabindex:'-1'}, '載入 3D…');
   const zoomLevel = el('output', {'aria-label':'3D 縮放比例'}, '—');
   const zoomButtons = [];
@@ -11218,8 +11225,7 @@ function focusedResultPage() {
         sceneApi?.dispose();
         if (scene === sceneApi) scene = undefined;
         sceneApi = undefined;
-        panoUnavailable = panoKey;
-        stage.closest('.focus-orbit-frame')?.querySelector('.focus-pano-open')?.remove();
+        dropPano();
         // 環景 that fails goes back to the room's 3D view, which shows the plan if the 3D cannot come back.
         if (pano) { closePano(); return; }
         if (previewDesign) {
@@ -11252,16 +11258,23 @@ function focusedResultPage() {
         syncProposal();
         focusBeforeLoss = undefined;
         observer.disconnect();
-        offerPano();
-        // In 環景 the keys turn and zoom at once: the canvas takes focus as soon as it has drawn.
+        // A software renderer draws the room but too slowly to turn it: 360° is not offered on this device. Drawn on a
+        // real GPU, the button is offered in every room view from now on.
+        if (sceneApi?.software) { panoDevice = false; dropPano(); if (pano) { closePano(); return; } }
+        else if (panoDevice == null) { panoDevice = true; if (!pano) offerPano(); }
+        // In 環景 the keys turn and zoom at once: the canvas takes focus as soon as it has drawn. How far its first view
+        // reaches is on the stage for the tests (it must open into the room, not at a curtain).
         if (pano && !status.contains(document.activeElement)) stage.querySelector('canvas')?.focus({preventScroll:true});
+        if (pano) stage.dataset.panoSight = String(sceneApi?.centreDistance?.()?.toFixed(2) ?? '');
       };
       const observer = new MutationObserver(showWhenReady);
       observer.observe(stage, {attributes:true,attributeFilter:['data-ready']});
       showWhenReady();
     } catch {
       if (!stage.isConnected || generation !== current) return;
-      panoUnavailable = panoKey;
+      // No renderer could be made: this device has no WebGL.
+      panoDevice = false;
+      dropPano();
       if (pano) { closePano(); return; }
       showFallback();
     }
@@ -11271,24 +11284,40 @@ function focusedResultPage() {
     queueMicrotask(mount);
   }
 
-  // The 360° button joins the room's 3D only once it has drawn on a real GPU; without that it is not in the page at all.
+  // 360° 環景 is the last button of the room's view toolbar (環繞／平面／走進去); it covers neither the model nor a card.
+  // It joins the toolbar once a 3D has drawn on this device's GPU, and from then on is in every room view, so the
+  // toolbar does not move between views. When a room's 3D fails or loses its context the button leaves that room; on a
+  // device without WebGL, or drawing in software, it is never shown.
+  function panoButton() {
+    if (wholeHome || !panoDevice || panoUnavailable.has(panoKey)) return null;
+    return el('button', {type:'button', class:'focus-pano-open', 'aria-pressed':String(pano), 'aria-label':'360° 環景',
+      'data-focus-key':'pano-open', onclick:() => pano ? closePano() : openPano()},
+    ic('<circle cx="12" cy="12" r="9"/><path d="M3 12c0 2 4 3.5 9 3.5s9-1.5 9-3.5M12 3c-2 2.4-3 5.4-3 9s1 6.6 3 9"/>', 16), '360°');
+  }
+  function dropPano() {
+    panoUnavailable.add(panoKey);
+    const button = stage.closest('.focused-result')?.querySelector('.focus-pano-open');
+    if (button?.contains(document.activeElement)) button.closest('.focus-modes')?.querySelector('button[aria-pressed="true"]')?.focus({preventScroll:true});
+    button?.remove();
+  }
+  // The first time a 3D draws on the GPU: the button joins this page's toolbar without a redraw.
   function offerPano() {
-    const frame = stage.closest('.focus-orbit-frame');
-    if (mode !== 'orbit' || !frame || !sceneApi || sceneApi.software || panoUnavailable === panoKey || frame.querySelector('.focus-pano-open')) return;
-    const open = el('button', {type:'button', class:'focus-pano-open', onclick:openPano},
-      ic('<circle cx="12" cy="12" r="9"/><path d="M3 12c0 2 4 3.5 9 3.5s9-1.5 9-3.5M12 3c-2 2.4-3 5.4-3 9s1 6.6 3 9"/>', 16), '360° 環景');
-    frame.append(open);
-    if (panoReturn) { panoReturn = false; open.focus({preventScroll:true}); }
+    const modesBar = stage.closest('.focused-result')?.querySelector('.focus-modes[aria-label="房間檢視"]');
+    const button = panoButton();
+    if (modesBar && button && !modesBar.querySelector('.focus-pano-open')) modesBar.append(button);
   }
   function openPano() {
+    draft.sceneMode = 'orbit';
     window.history.replaceState(window.history.state, '', href('result') + '&view=pano');
     render(false);
   }
   function closePano() {
-    panoReturn = true;
     window.history.replaceState(window.history.state, '', href('result') + '&view=orbit');
     render(false);
-    if (!screen.querySelector('.focus-pano-open')) screen.querySelector('.focus-modes button[aria-pressed="true"]')?.focus({preventScroll:true});
+    const back = screen.querySelector('.focus-pano-open') ?? screen.querySelector('.focus-modes button[aria-pressed="true"]');
+    back?.focus({preventScroll:true});
+    // A toolbar that scrolls sideways on a narrow phone brings the button into view.
+    back?.scrollIntoView({block:'nearest', inline:'nearest'});
   }
   const walking = mode === 'walk' || pano;
   const timeBar = el('div', {class:'focus-time','aria-label':'光影',role:'group'});
@@ -11758,7 +11787,7 @@ function focusedResultPage() {
         button('整間', () => switchMode('home'), wholeHome), button('房間', () => switchMode('orbit'), !wholeHome)),
       wholeHome ? styleMenu : [roomsMenu,
         el('div', {class:'focus-modes', 'aria-label':'房間檢視', role:'group'},
-          modes.filter(([key]) => key !== 'home').map(([key,label]) => button(label, () => switchMode(key), mode === key)))]));
+          modes.filter(([key]) => key !== 'home').map(([key,label]) => button(label, () => switchMode(key), mode === key)), panoButton())]));
   const resultView = el('section', {class:'focused-result','data-light':draft.daylight,'data-view':wholeHome ? 'plan' : pano ? 'walk' : mode,
     'data-pano':pano ? '' : null,
     'data-quick-result':quickResult ? '' : null,
@@ -11805,7 +11834,7 @@ function focusedResultPage() {
         el('div', {class:'focus-modes','aria-label':'房間檢視',role:'group'},
           modes.map(([key,label,icon]) => el('button', {
             type:'button','aria-pressed':String(key === mode),onclick:() => switchMode(key),
-          }, ic(icon, 16), label)))),
+          }, ic(icon, 16), label)), panoButton())),
       walking && el('div', {class:'focus-walk-exit'}, pano
         ? el('button', {type:'button', class:'focus-pano-back', onclick:closePano}, '回 3D')
         : el('button', {type:'button','aria-label':'離開',title:'離開走進去',

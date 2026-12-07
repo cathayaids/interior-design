@@ -252,6 +252,33 @@ async function run(mode) {
       }
     });
 
+    // QA 5a23149：選了風格後重畫整面牆，之後滑到的照片停在模糊色塊（21 張只載入 9–12 張）。
+    await step('選了一個風格後往下滑，21 張照片都會載入', async () => {
+      await page.goto(at('?flow=quick', '#where'));
+      await next().click();
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      const tiles = main.locator('.category-look');
+      assert.equal(await tiles.count(), 21);
+      await tiles.first().click();
+      await main.locator('#category-style-status').filter({hasText:/^已選 1$/}).waitFor();
+      // Down the wall the way a thumb or a wheel does: a screen at a time, over the wall (on a desktop the wall scrolls
+      // in its own column, the page on a phone).
+      const atBottom = () => page.evaluate(() => { const wall = document.querySelector('.category-styles-choices');
+        const own = wall && wall.scrollHeight > wall.clientHeight + 2;
+        return own ? wall.scrollTop + wall.clientHeight >= wall.scrollHeight - 2 : innerHeight + scrollY >= document.documentElement.scrollHeight - 2; });
+      const box = await main.locator('.category-styles-choices').boundingBox();
+      await page.mouse.move(box.x + box.width / 2, Math.min(box.y + box.height / 2, (phone ? 844 : 900) / 2));
+      for (let i = 0; i < 30 && !(await atBottom()); i++) {
+        await page.mouse.wheel(0, Math.round((phone ? 844 : 900) * 0.8));
+        await page.waitForTimeout(150);
+      }
+      await page.waitForFunction(() => [...document.querySelectorAll('.category-look img')].every(image => image.complete && image.naturalWidth > 0),
+        null, {timeout:15000}).catch(() => {});
+      const shown = await tiles.locator('img').evaluateAll(images => images.filter(image => image.complete && image.naturalWidth > 0).length);
+      assert.equal(shown, 21, `選了一個後滑到底，載入 ${shown}／21 張`);
+      await tiles.first().click();
+    });
+
     await step('B1′ 只做一間：選空間與多大，下一步到挑風格', async () => {
       await page.goto(at('?flow=quick', '#where'));
       if (phone) await tab('一間').click();

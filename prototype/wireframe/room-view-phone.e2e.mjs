@@ -2,6 +2,7 @@
 // 報價和設計檢查蓋住，操作提示在模型裡、不碰任何控制，卡片文字沒有孤字換行；直放、橫放都一樣，桌機不變。
 // 12/07 第二輪：房間填滿模型框（直放占框寬 85–93%，橫放以限制的那一邊為準），旋轉和頁內轉向都不裁切、不報錯；觸控說「雙指縮放」。
 // 12/07 第四輪：挑高 4.2 m、6 m 的房間一開和往兩側轉到底都不裁切。
+// 12/07 風格要美 round 2：360° 環景按鈕在房間檢視工具列裡，不蓋模型、控制列、卡片或提示。
 // node prototype/wireframe/room-view-phone.e2e.mjs http://127.0.0.1:5173/
 import {strict as assert} from 'node:assert';
 import {chromium, webkit} from 'playwright';
@@ -124,6 +125,28 @@ const filled = (room, label) => {
   assert.ok(share >= (room.upright ? .85 : .75) && share <= .94, `${label} 房間占框${room.upright ? '寬' : '（限制的那一邊）'} ${Math.round(share * 100)}%`);
 };
 const meet = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+// QA 5a23149：360° 環景 is in the room's view toolbar, never over the model frame (#131 had it at 0 px) nor over a tool, a
+// card or the tip. Its box is clipped to the toolbar, which may scroll sideways on the narrowest phones.
+async function panoClear(page, label, model, parts) {
+  await page.locator('main .focus-pano-open').waitFor({state:'attached', timeout:10000});
+  const button = await page.locator('main .focus-pano-open').evaluate(node => {
+    const own = node.getBoundingClientRect(), bar = node.closest('.focus-modes[aria-label="房間檢視"]')?.getBoundingClientRect();
+    return bar && {left:Math.max(own.left, bar.left), right:Math.min(own.right, bar.right), top:Math.max(own.top, bar.top), bottom:Math.min(own.bottom, bar.bottom)};
+  });
+  assert.ok(button, `${label} 360° 在房間檢視工具列裡`);
+  assert.ok(!meet(button, model), `${label} 360° 蓋住模型`);
+  for (const part of parts.filter(part => part.kind !== 'control')) assert.ok(!meet(button, part), `${label} 360° 和${part.name}重疊`);
+  // Whole on screen on a phone held upright from 375 px; at 320 px and on its side, where the views share the row with
+  // the room's name, the toolbar scrolls sideways to it.
+  const {width, height} = page.viewportSize();
+  if (width >= 375 && width < height) assert.ok(button.right - button.left >= 43, `${label} 360° 整顆看得到（${Math.round(button.right - button.left)} px）`);
+  else {
+    await page.locator('main .focus-pano-open').evaluate(node => node.scrollIntoView({block:'nearest', inline:'nearest'}));
+    const shown = await page.locator('main .focus-pano-open').evaluate(node => { const own = node.getBoundingClientRect(), bar = node.parentElement.getBoundingClientRect(); return Math.min(own.right, bar.right) - Math.max(own.left, bar.left); });
+    assert.ok(shown >= 43, `${label} 工具列捲過去看得到 360°（${Math.round(shown)} px）`);
+    await page.locator('main .focus-modes[aria-label="房間檢視"]').evaluate(node => { node.scrollLeft = 0; });
+  }
+}
 
 async function run(browser) {
   const name = browser.browserType().name();
@@ -135,6 +158,7 @@ async function run(browser) {
       const {parts, orphans, model, rows, scrollWidth, titleCut} = await layout(page);
       for (const [i, a] of parts.entries()) for (const b of parts.slice(i + 1)) assert.ok(!meet(a, b), `${label} ${a.name}和${b.name}重疊`);
       for (const part of parts.filter(part => part.kind !== 'hint')) assert.ok(!meet(part, model), `${label} ${part.name}蓋住模型`);
+      await panoClear(page, label, model, parts);
       const hint = parts.find(part => part.kind === 'hint');
       assert.ok(hint, `${label} 有操作提示`);
       assert.ok(hint.top >= model.top && hint.bottom <= model.bottom && hint.left >= model.left && hint.right <= model.right, `${label} 操作提示在模型裡`);
@@ -204,6 +228,8 @@ async function run(browser) {
     const {context, page, errors} = await open(browser, size, {tall});
     const label = `${name} ${size.join('×')} 挑高 ${tall} m`;
     try {
+      const {parts, model} = await layout(page);
+      await panoClear(page, label, model, parts);
       const first = await drawn(page);
       assert.ok(!first.cut, `${label} 一開，房間被框切到（${first.box}）`);
       console.log('INFO', label, '一開', '房間占框', Math.round(first.width * 100) + '% × ' + Math.round(first.height * 100) + '%');
@@ -248,6 +274,7 @@ async function run(browser) {
       assert.ok(await page.getByRole('link', {name:'編輯空間'}).isVisible(), `${label} 看得到編輯空間`);
       for (const [i, a] of parts.entries()) for (const b of parts.slice(i + 1)) assert.ok(!meet(a, b), `${label} ${a.name}和${b.name}重疊`);
       for (const part of parts.filter(part => part.kind !== 'hint')) assert.ok(!meet(part, model), `${label} ${part.name}蓋住模型`);
+      await panoClear(page, label, model, parts);
       assert.ok(rows <= 2 && titleCut <= 0 && scrollWidth <= size[0], `${label} 控制列 ${rows} 排、名稱截掉 ${titleCut} px、寬 ${scrollWidth}`);
     } finally {
       await context.close();

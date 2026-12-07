@@ -5,6 +5,8 @@
 - 色調一致的做法：先生成「侘寂」一張，之後 20 張都附這張當色調參考（只參考自然光與暖調去飽和的調色，不複製房間），並用同一段相機描述：眼睛高度約 1.2 m、35mm、垂直線拉正、柔和日光。
 - 原始 PNG（1024×1536 或 1024×1024）不放進 repo；`node scripts/build-style-photos.mjs <原圖資料夾>` 會轉出這個資料夾的 `<key>-600.webp`、`<key>-1000.webp`，並寫入 `prototype/fast-route/lib/style-photos.js`（寬高比、平均色、16 px 模糊小圖、主色）。
 
+- 第二輪（QA 回報牆面太米色）：工業、美式、復古、黑白、輕奢、跳色、粉色、波西米亞、鄉村、度假重新生成，**不附色調參考**，每張各自指定光線（陰天冷光、藍色黃昏、夜燈、正午硬光、夕陽）、主色與材質，避開「大窗＋白紗簾＋午後暖光」；提示用下方第二段。其餘 11 張不變。
+
 ## 共同提示
 
 ```
@@ -12,6 +14,14 @@ Editorial interior photograph of <主題>, in a Taiwanese apartment. Soft daylig
 Eye-level camera about 1.2 m high, 35mm lens, straight verticals, realistic materials and textures, calm high-end
 interior magazine look. No people, no text, no logos, no watermark, no brand names.
 （侘寂以外另附：The attached reference is only for photographic tone and grading … do not copy its room, layout or furniture.）
+```
+
+第二輪（不附參考圖）：
+
+```
+Editorial interior photograph of <主題>, in a Taiwanese apartment. Realistic materials and textures, straight verticals,
+high-end interior magazine photography with a strong distinct mood. Avoid the cliché of a big window with white sheer
+curtains and warm beige afternoon light. No people, no text, no logos, no watermark, no brand names.
 ```
 
 ## 每張的主題
@@ -24,18 +34,18 @@ interior magazine look. No people, no text, no logos, no watermark, no brand nam
 | 木質 | `oak` | 1024×1536 | a warm wood dining area: warm white walls, golden oak floor, golden oak built-in cabinetry and open shelves, solid oak dining table with oak chairs with woven paper-cord seats, natural linen, paper pendant lamp |
 | 現代 | `modern` | 1024×1024 | a contemporary modern living room: warm light-gray walls, large-format light concrete floor, low charcoal-gray sofa, slim black metal floor lamp, travertine round coffee table, a large abstract neutral canvas, clean lines |
 | 簡約 | `minimal` | 1024×1536 | a calm minimalist living room: misty pale-gray and white walls, light gray microcement floor, low light-gray modular sofa, hidden flush storage wall, one small olive tree, almost empty, serene |
-| 工業 | `industrial` | 1024×1536 | an industrial loft living room: exposed raw concrete walls and ceiling, black steel-framed windows, aged cognac leather sofa, dark smoked wood floor, reclaimed wood and black iron coffee table, black metal pendant with warm bulb |
-| 復古 | `retro` | 1024×1024 | a mid-century retro living and dining room: sage-teal painted walls, deep warm walnut floor, rust-orange velvet sofa, teak sideboard, mustard cushion, tulip pendant lamp, vintage record player |
-| 美式 | `american` | 1024×1536 | an American classic living room: warm cream walls with white wainscoting panels, dark walnut floor, cognac leather Chesterfield-style sofa, brass table lamp, navy and cream rug, white crown moulding |
-| 輕奢 | `luxe` | 1024×1536 | a quiet-luxury bedroom: warm taupe walls, dark walnut headboard wall panels, dusty mauve velvet bench, brushed brass bedside lamp, cream and taupe bedding, a slab of veined marble on the nightstand |
+| 工業 | `industrial` | 1024×1536 | （12/07 第二輪）an industrial loft at blue dusk: exposed raw concrete walls and ceiling, visible black ductwork, black steel-framed factory windows showing deep blue twilight outside, aged cognac leather sofa, dark smoked wood floor, reclaimed wood and black iron coffee table, bare filament bulbs casting warm pools of light against cool blue shadows, moody and dramatic |
+| 復古 | `retro` | 1024×1024 | （12/07 第二輪）a 1970s retro living room at golden hour: walnut wood wall paneling, mustard yellow and burnt orange velvet modular sofa, olive green shag rug, smoked glass coffee table, white globe pendant lights, record player on a teak sideboard, strong low sun casting long stripes of light across the room, saturated warm film colours |
+| 美式 | `american` | 1024×1536 | （12/07 第二輪）an American classic living room in evening lamplight: deep navy blue painted wainscoting and walls, crisp white trim and crown moulding, dark walnut floor, cognac leather Chesterfield sofa, red and navy plaid throw, brass table lamps glowing, framed botanical prints, a fireplace with white mantel, rich saturated colours |
+| 輕奢 | `luxe` | 1024×1536 | （12/07 第二輪）a quiet-luxury bedroom at night: dark smoky charcoal walls, book-matched black and white veined marble headboard wall, oxblood velvet bench, brushed brass wall sconces glowing, glossy dark walnut nightstands, ivory silk bedding, dramatic low-key lighting with reflections, deep and opulent |
 | 韓系 | `korean` | 1024×1024 | a Korean-style cozy living room: cream white walls, blonde light oak floor, rounded ivory boucle sofa, arched floor mirror, soft beige linen curtains, round cream ceramic side table, a small vase of white flowers |
-| 黑白 | `mono` | 1024×1536 | a monochrome modern bedroom: soft white walls, mineral-gray floor, crisp white bedding with charcoal throw, thin black metal trim and black framed glass partition, black reading lamp, graphic and calm |
-| 度假 | `resort` | 1024×1024 | a tropical resort-style dining area: sand-colored stone tile floor, soft gray-green walls, woven rattan chairs, warm teak dining table, natural linen curtains, large palm plant, relaxed holiday mood |
+| 黑白 | `mono` | 1024×1536 | （12/07 第二輪）a high-contrast black, white and gray living room: pure bright white walls, matte black steel shelving and black-framed steel windows, charcoal honed basalt stone floor, black leather lounge chair, white marble side table, gray wool rug, a black graphic floor lamp. Cool neutral overcast daylight, crisp shadows, strictly black, white and gray with no beige, no wood tones, no warm tint |
+| 度假 | `resort` | 1024×1024 | （12/07 第二輪）a tropical resort-style living pavilion: wide open sliding walls onto a turquoise pool and lush green palms, white lime-washed walls, polished teak floor, low teak daybed with white cushions, woven rattan pendant, bright tropical noon sun with strong contrast, vivid blue and green |
 | 歐式 | `european` | 1024×1536 | a European classic living room: soft warm-white plaster walls with classical panel mouldings, herringbone oak parquet floor, cream curved sofa, marble fireplace, gilded antique mirror, restrained and elegant |
 | 沈穩 | `moody` | 1024×1024 | a moody dark living room: deep warm taupe walls, dark smoked oak floor and cabinetry, muted mushroom-gray sofa, warm brushed bronze floor lamp, low warm light, sophisticated and calm |
-| 波西米亞 | `boho` | 1024×1536 | a bohemian living room: warm sand walls, terracotta and rust textiles, rattan armchair, layered kilim rugs, macrame wall hanging, many green plants, low wooden table, warm and lived-in |
+| 波西米亞 | `boho` | 1024×1536 | （12/07 第二輪）a vivid bohemian reading corner: terracotta clay tile floor, layered indigo blue and saffron patterned kilim rugs, rattan peacock chair, macrame hanging, embroidered cushions in cobalt, mustard and magenta, dense green hanging plants, a woven pendant lamp throwing patterned shadows, warm late-afternoon backlight |
 | 混搭 | `eclectic` | 1024×1024 | an eclectic Nordic-Japanese mix living room: pale warm walls, warm oak floor, sage gray-green linen sofa, a vintage wood armchair, paper lantern, mixed ceramics on a low oak bench |
 | 清新 | `fresh` | 1024×1536 | a fresh light living room: airy warm white walls, pale oak floor, soft muted green linen sofa, white sheer curtains, many leafy plants, light wood coffee table, bright morning light |
-| 粉色 | `pink` | 1024×1024 | a soft pink living room: soft plaster-pink walls, pale wood floor, dusty rose velvet sofa, cream boucle armchair, round pale oak coffee table, brass accents, tender and calm |
-| 跳色 | `colorpop` | 1024×1536 | a color-block living room: warm white walls with one deep teal-blue wall, warm timber floor, brick-red sofa, mustard rug, walnut sideboard, playful yet refined |
-| 鄉村 | `country` | 1024×1024 | a modern farmhouse living room: matte white walls, exposed natural wood ceiling beams, wide-plank natural oak floor, slipcovered soft linen sofa, wooden bench, woven baskets, wildflowers in a jug |
+| 粉色 | `pink` | 1024×1024 | （12/07 第二輪）a tonal pink living room at sunset: rose-pink plaster walls and ceiling, raspberry pink velvet curved sofa, blush terrazzo floor, sculptural pink travertine coffee table, arched doorway, a pink glass pendant, warm rosy sunset glow filling the room, everything in shades of pink and red |
+| 跳色 | `colorpop` | 1024×1536 | （12/07 第二輪）a bold colour-block living room in bright midday light: one cobalt blue wall and one sunflower yellow arch, white terrazzo floor with coloured chips, tomato red curved sofa, emerald green armchair, chunky pink side table, crisp hard shadows, playful Memphis-inspired, highly saturated primary colours |
+| 鄉村 | `country` | 1024×1024 | （12/07 第二輪）a European country farmhouse kitchen-dining room on a cool misty morning: sage green painted shaker cabinets, rough limestone floor, dark exposed oak ceiling beams, long scrubbed pine table with mismatched wooden chairs, red gingham cushions, copper pots hanging, wildflowers in an enamel jug, soft cool gray-blue morning light |

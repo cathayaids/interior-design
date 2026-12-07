@@ -2,7 +2,8 @@
 // Bake every finish of prototype/fast-route/lib/style-palettes.js into prototype/fast-route/assets/tex/<style>-<role>/:
 // the source scan's grain and weave (its brightness relative to its own average) carried by the palette colour, so
 // the texture's average colour is the palette colour and the 3D's tint stays near 1. Normal and roughness maps are
-// the source's, resized. Updates tex/manifest.json with each texture's average colour.
+// not copied per finish: the 3D reads them from the source scan's folder (tex/<source>/), which this writes, resized,
+// for a scan that lives only in the product-design prototype. Updates tex/manifest.json with each texture's average colour.
 //   node scripts/build-finish-textures.mjs            bake the finishes that are missing or whose colour changed
 //   node scripts/build-finish-textures.mjs --all      bake all of them again
 import { createRequire } from 'node:module';
@@ -64,8 +65,11 @@ for (const [name, finish] of Object.entries(FINISHES)) {
   }
   await sharp(pixels, {raw:{width:info.width, height:info.height, channels:3}}).jpeg({quality:80, mozjpeg:true}).toFile(join(out, 'diff.jpg'));
   for (const map of ['nor', 'rough']) {
-    const path = findMap(finish.source, map);
-    if (path) await sharp(path).resize(512, 512, {fit:'cover'}).removeAlpha().jpeg({quality:map === 'nor' ? 82 : 70, mozjpeg:true}).toFile(join(out, `${map}.jpg`));
+    const shared = join(tex, finish.source, `${map}.jpg`), path = findMap(finish.source, map);
+    // A scan already in tex/ is the shared map itself; the others are written once (again with --all).
+    if (!path || path === shared || (existsSync(shared) && !all)) continue;
+    mkdirSync(join(tex, finish.source), {recursive:true});
+    await sharp(path).resize(512, 512, {fit:'cover'}).removeAlpha().jpeg({quality:map === 'nor' ? 82 : 70, mozjpeg:true}).toFile(shared);
   }
   manifest[name] = hex(sum.map(v => v / lum.length));
   stamps[name] = stamp;

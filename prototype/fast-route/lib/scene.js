@@ -292,7 +292,10 @@ const loadMap = (name, map, srgb) => once(`t:${name}/${map}`, () => new T.Textur
 export const liteTextures = typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || (globalThis.navigator?.hardwareConcurrency || 4) <= 4);
 const FABRIC = new Set(['fabric', 'velvet', 'leather']);
 const skipMap = (name, map) => liteTextures && finishRoughness(name) != null && (map === 'rough' || (map === 'nor' && FABRIC.has(FINISHES[name].kind)));
-const loadTex = (name) => once('t:' + name, () => Promise.all(['diff', 'nor', 'rough'].map(map => skipMap(name, map) ? null : loadMap(name, map, map === 'diff'))).then(([diff, nor, rough]) => ({ diff, nor, rough })));
+// A finish bakes only its colour map; its normal and roughness maps are its source scan's, shared by every finish of
+// that scan (fetched and uploaded once).
+const loadTex = (name) => once('t:' + name, () => Promise.all(['diff', 'nor', 'rough'].map(map => skipMap(name, map) ? null
+  : loadMap(map === 'diff' ? name : FINISHES[name]?.source ?? name, map, map === 'diff'))).then(([diff, nor, rough]) => ({ diff, nor, rough })));
 const loadManifest = () => once('manifest', async () => {
   const response = await fetch(`${ASSETS}tex/manifest.json`);
   if (!response.ok) throw new Error(`Texture manifest request failed (${response.status})`);
