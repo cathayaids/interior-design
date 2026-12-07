@@ -200,7 +200,8 @@ async function run(mode) {
       await page.waitForFunction(() => location.hash.startsWith('#styles?'));
       if (!phone) {
         const choices = main.locator('.category-styles-choices');
-        await choices.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())));
+        // Photos below the fold have no src until they come near (the tiles keep their size either way).
+        await choices.locator('img[src]').evaluateAll(images => Promise.all(images.map(image => image.decode())));
         const end = await choices.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
         assert.ok(end > 0, 'there is a short-window scroller');
         const country = choices.getByRole('button', {name:'鄉村', exact:true});
@@ -243,7 +244,7 @@ async function run(mode) {
         await page.mouse.move(imageBox.x + imageBox.width / 2, imageBox.y + imageBox.height / 2);
         await page.mouse.down();
         await other.getByRole('button', {name:'侘寂', exact:true}).click();
-        await current.locator('.quick-look-rank').filter({hasText:/^1$/}).waitFor();
+        await current.locator('.category-look-check').filter({hasText:/^1$/}).waitFor();
         await page.mouse.up();
         assert.equal(await pressed(current), false);
       } finally {
