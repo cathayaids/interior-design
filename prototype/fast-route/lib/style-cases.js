@@ -34,8 +34,8 @@ const categories = [
   ['現代', 'modern', '中性灰、俐落輪廓與金屬', 'neutral gray, clean modern profiles, and restrained metal'],
   ['簡約', 'minimal', '霧灰、留白與簡潔線條', 'mist gray, quiet whites, and minimal furnishings'],
   ['工業', 'industrial', '清水模、黑鐵與皮革', 'exposed concrete, black steel, and aged leather'],
-  ['復古', 'retro', '深木地板、灰青與橘紅絨布', retro.photoPrompt],
-  ['美式', 'american', '胡桃木、皮革與暖中性色', 'walnut, cognac leather, and warm American classic detailing'],
+  ['復古', 'retro', '胡桃木牆板、芥末黃絨布、橄欖綠地毯', 'walnut-panelled walls, a mustard velvet sofa, burnt-orange armchairs, and an olive shag rug'],
+  ['美式', 'american', '深藍牆、胡桃木與焦糖皮革', 'navy walls with white trim, dark walnut floors, cognac leather, and a red Persian rug'],
   ['輕奢', 'luxe', '暖褐、胡桃木與低調黃銅', luxe.photoPrompt],
   ['韓系', 'korean', '奶油白、淡木與圓弧家具', 'cream, blonde wood, and rounded Korean interiors'],
   ['黑白', 'mono', '柔白、礦灰與墨黑線條', monochrome.photoPrompt],
@@ -45,15 +45,21 @@ const categories = [
   ['波西米亞', 'boho', '陶土、藤編與層疊織物', 'terracotta, rattan, and layered natural textiles'],
   ['混搭', 'eclectic', '淺牆、暖木與灰綠布料', 'warm oak, pale walls, and mixed Nordic and Japanese fabrics'],
   ['清新', 'fresh', '透白、淺木與清淡綠色', 'airy warm white, pale oak, and fresh muted green'],
-  ['粉色', 'pink', '暖粉、淡木與灰粉布料', 'soft plaster pink, pale wood, and dusty rose upholstery'],
-  ['跳色', 'colorpop', '暖木底色、磚紅與青藍點綴', 'warm timber, brick red, and blue-green accents'],
-  ['鄉村', 'country', '暖白、自然木紋與亞麻', 'matte white, natural wood grain, and soft farmhouse linen'],
+  ['粉色', 'pink', '暖粉牆、粉色磨石與莓紅絨布', 'plaster-pink walls, a pink terrazzo floor, and raspberry velvet upholstery'],
+  ['跳色', 'colorpop', '鈷藍牆、磨石地、紅與綠絨布', 'a cobalt-blue wall, a sunflower-yellow arch, a terrazzo floor, and red and green velvet'],
+  ['鄉村', 'country', '灰綠櫥櫃、石材地與自然木', 'sage-green shaker cabinets, a limestone floor, dark timber beams, and natural wood'],
 ];
 
 // Each category shows one photo on the 挑風格 wall (imagery/styles/<photo>-600|1000.webp, sources in ASSETS.md).
 export const STYLE_CATEGORIES = categories.map(([name,photo,note,photoPrompt], order) => ({
   index:12 + order, name, photo, image:'styles/' + photo + '-1000.webp', note, photoPrompt,
 }));
+
+// The order of the 挑風格 wall (display only; the numbers above never move). A phone's first screen mixes a dark and a
+// colourful photo (工業, 跳色) in with the calm ones, so the wall does not open as six beige rooms (QA 52fbcdb).
+const WALL_ORDER = ['侘寂', '北歐', '工業', '日式', '木質', '跳色', '現代', '簡約', '黑白', '復古', '美式', '輕奢', '韓系', '度假', '歐式',
+  '沈穩', '波西米亞', '混搭', '清新', '粉色', '鄉村'];
+export const STYLE_WALL = WALL_ORDER.map(name => STYLE_CATEGORIES.find(category => category.name === name));
 
 export const STYLE_PRESETS = [...STYLE_CASES, ...STYLE_CATEGORIES];
 export const stylePreset = index => STYLE_PRESETS[index - STYLE_PRESETS[0].index];

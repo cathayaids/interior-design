@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { FINISHES, PALETTES, PALETTE_OF_INDEX, paletteColors, paletteFor, paletteLook } from '../lib/style-palettes.js';
 import { STYLE_LABELS } from '../lib/generative-design.js';
 import { STYLE_CATEGORIES } from '../lib/style-cases.js';
+import { STYLE_PHOTOS } from '../lib/style-photos.js';
 import { generatedRoomLook } from '../lib/design-proposal.js';
 import { STYLES } from '../lib/taste.js';
 
@@ -67,4 +68,37 @@ test('a look keeps its own furniture sizes, never the base style\'s', () => {
     assert.equal(look.handles, paletteLook(15).handles);
   }
   assert.deepEqual([paletteLook(15).tableScale, paletteLook(15).handles], [1, false]);
+});
+
+// 技審 52fbcdb: the 3D is the room on the style's card. Each style's wall and floor in 3D are within CIE76 ΔE 20 of one
+// of its wall photo's main colours (style-photos.js), so a new photo cannot leave the 3D in other colours again.
+const lab = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92);
+  const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
+  const [x, y, z] = [(0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883].map(f);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+};
+const deltaE = (a, b) => Math.hypot(...lab(a).map((v, i) => v - lab(b)[i]));
+
+test('each style\'s 3D wall and floor are within ΔE 20 of a main colour of its wall photo (all 21)', () => {
+  assert.equal(STYLE_CATEGORIES.length, 21);
+  const far = [];
+  for (const category of STYLE_CATEGORIES) {
+    const look = paletteLook(category.index), colors = STYLE_PHOTOS[category.photo].colors.map(([color]) => color);
+    for (const field of ['wall', 'floor']) {
+      const nearest = Math.min(...colors.map(color => deltaE(look[field], color)));
+      if (nearest > 20) far.push(`${category.name} ${field} ${look[field]} ΔE ${nearest.toFixed(1)}`);
+    }
+  }
+  assert.deepEqual(far, []);
+});
+
+// Round 3 re-derived 復古 (19) from its new photo; 墨綠復古 (2) and the case 日式跳色 (8) shared that palette and keep
+// the first one: sage-teal walls and rust velvet, so their saved drafts draw as before.
+test('style numbers 2 and 8 keep the first 復古 look while 19 follows its new photo', () => {
+  for (const index of [2, 8]) {
+    const look = paletteLook(index);
+    assert.deepEqual([look.wall, look.sofa, look.floor, look.woodAccent, look.bed], ['#93a99b', '#a5512f', '#6b4430', '#7a4a30', '#d6c6a4'], 'index ' + index);
+  }
+  assert.notEqual(paletteLook(19).wall, '#93a99b');
 });

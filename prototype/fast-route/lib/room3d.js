@@ -1216,11 +1216,12 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const forward = new T.Vector3();
   const right = new T.Vector3();
   let yaw = 0, pitch = -0.1;
+  let panoAim = null;   // 環景's main piece and the direction to it from where it opens (for the tests)
   const orient = () => {
     forward.set(Math.sin(yaw), 0, -Math.cos(yaw));
     right.set(-forward.z, 0, forward.x);
     camera.lookAt(camera.position.clone().addScaledVector(forward, Math.cos(pitch)).add(new T.Vector3(0, Math.sin(pitch), 0)));
-    experience?.onPose?.(camera.position.x, camera.position.z, T.MathUtils.radToDeg(yaw), {yaw, pitch, width:panoWidth, widest:panoWidest});
+    experience?.onPose?.(camera.position.x, camera.position.z, T.MathUtils.radToDeg(yaw), {yaw, pitch, width:panoWidth, widest:panoWidest, aim:panoAim});
   };
   const geometry = walking ? roomLayout(size) : null;
   const footprints = geometry && fullViewport ? Object.values(pieceItems(geometry))
@@ -1252,20 +1253,33 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     const into = c.w ? (x - c.w.a[0]) * c.w.inward[0] + (z - c.w.a[1]) * c.w.inward[1] : z + size.d / 2;
     return along > c.from - margin && along < c.to + margin && into < c.depth + margin;
   });
-  // It stands clear of the walls, furniture and curtains by 0.45 m, so turning never brings anything up to the lens (a
-  // small room tries 0.35 and 0.25 m before giving up). Of those spots it takes the one farthest in front of the main
-  // piece (the bed, else the sofa; its back is the side nearest a wall) and not far off its axis, the way a room is
-  // photographed; without such a piece, the one nearest the centre.
+  // It stands clear of the walls, furniture, curtains and everything that hangs (the pendant, wall cabinets) by 0.45 m,
+  // so turning never brings anything up to the lens (a small room tries 0.35, 0.25 and 0.1 m before giving up). A pendant
+  // can hang below the eye (工業's cage lamp ends at 1.45 m), so it is never stood in. Of those spots it takes the one
+  // farthest in front of the main piece (its back is the side nearest a wall) and not far off its axis, the way a room
+  // is photographed, preferring spots whose view of it reaches 1.2 m; without a main piece, the one nearest the centre.
   const awayFromWalls = (x, z, margin) => walkShape
     ? pointIn([x, z], walkShape.polygon) && walkShape.columns.every(c => !pointIn([x, z], c.polygon))
       && walkShape.walls.every(w => { const t = Math.max(0, Math.min(w.len, (x - w.a[0]) * w.ux + (z - w.a[1]) * w.uz)); return Math.hypot(x - (w.a[0] + w.ux * t), z - (w.a[1] + w.uz * t)) > w.thickness / 2 + margin; })
     : Math.abs(x) <= size.w / 2 - margin && Math.abs(z) <= size.d / 2 - margin;
+  const hanging = pano ? Object.values(pieceItems(geometry)).filter(piece => piece.hanging && !piece.hidden) : [];
+  const panoBlocks = [...footprints, ...hanging];
   const panoClear = (x, z, margin) => awayFromWalls(x, z, margin)
-    && !footprints.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + margin && Math.abs(z - piece.z) < piece.sz / 2 + margin)
+    && !panoBlocks.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + margin && Math.abs(z - piece.z) < piece.sz / 2 + margin)
     && !inCurtain(x, z, margin);
+  // The room's main piece: the bed, else the sofa, else what the room is for (a kitchen's counter or island, a
+  // bathroom's vanity, a study's desk).
+  const fixtureOf = (...kinds) => (geometry?.layout.fixtures ?? []).find(piece => piece && !piece.hidden && kinds.includes(piece.t));
+  const panoHero = () => {
+    const {bed, sofa} = geometry.layout;
+    if (bed && !bed.hidden) return {piece:bed, kind:'bed'};
+    if (sofa && !sofa.hidden) return {piece:sofa, kind:'sofa'};
+    const piece = fixtureOf('counter', 'island') ?? fixtureOf('vanity') ?? fixtureOf('desk');
+    return piece ? {piece, kind:piece.t} : null;
+  };
   const panoSpot = () => {
     const centre = centreOf(size), reach = Math.max(shapeExtent(size)?.w ?? size.w, shapeExtent(size)?.d ?? size.d) / 2;
-    const hero = geometry.layout.bed ?? geometry.layout.sofa;
+    const hero = panoHero()?.piece;
     let facing = null;
     if (hero) {
       let gap = Infinity;
@@ -1276,7 +1290,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
         if (behind < gap) { gap = behind; facing = [dx, dz]; }
       }
     }
-    for (const margin of [0.45, 0.35, 0.25]) {
+    for (const margin of [0.45, 0.35, 0.25, 0.1]) {
       let best = null, bestScore = -Infinity;
       for (let r = 0; r <= reach; r += 0.1) {
         const turns = Math.max(1, Math.round(2 * Math.PI * r / 0.1));
@@ -1285,7 +1299,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
           if (!panoClear(x, z, margin)) continue;
           const ahead = facing ? (x - hero.x) * facing[0] + (z - hero.z) * facing[1] : 0;
           const aside = facing ? Math.abs((z - hero.z) * facing[0] - (x - hero.x) * facing[1]) : 0;
-          const score = facing ? ahead - 0.3 * aside - 0.05 * r : -r;
+          let score = facing ? ahead - 0.3 * aside - 0.05 * r : -r;
+          if (facing && score + 100 > bestScore + 1e-6 && sightAlong(x, z, Math.atan2(hero.x - x, z - hero.z)) >= 1.2) score += 100;
           if (score > bestScore + 1e-6) { best = [x, z]; bestScore = score; }
         }
       }
@@ -1293,13 +1308,14 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     }
     return null;
   };
-  // What the eye (1.6 m) cannot see past: the walls, the curtains and the tall pieces (cabinets, wardrobes, a fridge).
-  // A bed, a sofa or a table sits below it.
-  const TALL = new Set(['cabinet', 'fridge', 'storageWall']);
+  // What the eye (1.6 m) cannot see past: the walls, the curtains, the tall pieces (cabinets, wardrobes, a fridge, a
+  // shower's glass) and what hangs (wall cabinets, the pendant). A bed, a sofa, a counter or a table sits below it.
+  const TALL = new Set(['cabinet', 'fridge', 'storageWall', 'shower']);
   const tall = !geometry ? [] : [
     ...(geometry.layout.noCabinet ? [] : [{x:(geometry.cabinet.x0 + geometry.cabinet.x1) / 2, z:-size.d / 2 + geometry.cabinet.depth / 2,
       sx:geometry.cabinet.x1 - geometry.cabinet.x0, sz:geometry.cabinet.depth}]),
-    ...(geometry.layout.fixtures ?? []).filter(piece => TALL.has(piece.t)),
+    ...(geometry.layout.fixtures ?? []).filter(piece => piece && !piece.hidden && TALL.has(piece.t)),
+    ...hanging,
   ];
   const sightClear = (x, z) => (walkShape ? pointIn([x, z], walkShape.polygon) && walkShape.columns.every(c => !pointIn([x, z], c.polygon))
       : Math.abs(x) <= size.w / 2 - 0.05 && Math.abs(z) <= size.d / 2 - 0.05)
@@ -1310,13 +1326,17 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     while (free < 20 && sightClear(x + dx * (free + 0.05), z + dz * (free + 0.05))) free += 0.05;
     return free;
   };
-  // It opens on the room's main piece (the bed, else the sofa) when the view past it reaches 1.2 m; otherwise along the
-  // longest free line of sight, leaning towards the room's centre when two are close.
+  // It opens on the room's main piece when the view past it reaches 1.2 m, else turned up to 20° off it to where it
+  // does (the piece stays in the picture); otherwise along the longest free line of sight, leaning towards the room's
+  // centre when two are close.
   const panoYaw = (x, z) => {
-    const hero = geometry.layout.bed ?? geometry.layout.sofa;
+    const hero = panoHero();
     if (hero) {
-      const aim = Math.atan2(hero.x - x, z - hero.z);
-      if (sightAlong(x, z, aim) >= 1.2) return aim;
+      const aim = Math.atan2(hero.piece.x - x, z - hero.piece.z);
+      panoAim = {kind:hero.kind, yaw:aim};
+      for (let off = 0; off <= 0.35; off += 0.05) for (const side of off ? [1, -1] : [1]) {
+        if (sightAlong(x, z, aim + side * off) >= 1.2) return aim + side * off;
+      }
     }
     const centre = centreOf(size), toCentre = Math.atan2(centre.x - x, z - centre.z);
     let best = 0, bestScore = -Infinity;
@@ -1487,7 +1507,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     panoWidth = atStart ? panoWidest : Math.min(panoWidth, panoWidest);
     camera.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(panoWidth / 2)) / camera.aspect));
     camera.updateProjectionMatrix();
-    experience?.onPose?.(camera.position.x, camera.position.z, T.MathUtils.radToDeg(yaw), {yaw, pitch, width:panoWidth, widest:panoWidest});
+    experience?.onPose?.(camera.position.x, camera.position.z, T.MathUtils.radToDeg(yaw), {yaw, pitch, width:panoWidth, widest:panoWidest, aim:panoAim});
   }
   function panoZoom(scale) {
     const next = T.MathUtils.clamp(panoWidth * scale, PANO_NARROWEST, panoWidest);

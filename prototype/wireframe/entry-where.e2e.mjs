@@ -8,6 +8,8 @@ import { chromium, webkit } from 'playwright';
 import { generativeInput } from '../fast-route/lib/generative-design.js';
 import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
 import { SAMPLE_PLAN_ANALYSIS } from '../fast-route/lib/quick-plan.js';
+import { STYLE_CATEGORIES } from '../fast-route/lib/style-cases.js';
+import { STYLE_PHOTOS } from '../fast-route/lib/style-photos.js';
 import { fakeGenerate, fakeUnderstand } from './fixtures/generate-fixture.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
@@ -16,6 +18,17 @@ const at = (path, hash) => base + path + hash;
 const stored = (page, id) => page.evaluate(async id => { await window.draftStore.idle(); return window.draftStore.read(id); }, id);
 const projectOf = page => new URLSearchParams(new URL(page.url()).hash.split('?')[1] ?? '').get('project');
 const picture = readFileSync(new URL('./imagery/hq-study.jpg', import.meta.url));
+// A wall photo that is dark (its average lightness under L* 35) or colourful (vivid main colours, chroma over 40, cover
+// at least 30% of it), from the photo's own measured colours.
+const lab = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92);
+  const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
+  const [x, y, z] = [(0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883].map(f);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+};
+const STRIKING = STYLE_CATEGORIES.filter(({photo}) => { const {tone, colors} = STYLE_PHOTOS[photo];
+  return lab(tone)[0] < 35 || colors.filter(([color]) => Math.hypot(...lab(color).slice(1)) > 40).reduce((sum, [, share]) => sum + share, 0) >= 0.3; })
+  .map(({name}) => name);
 
 async function run(mode) {
   const phone = mode === 'phone';
@@ -277,6 +290,22 @@ async function run(mode) {
       const shown = await tiles.locator('img').evaluateAll(images => images.filter(image => image.complete && image.naturalWidth > 0).length);
       assert.equal(shown, 21, `選了一個後滑到底，載入 ${shown}／21 張`);
       await tiles.first().click();
+    });
+
+    // QA 52fbcdb P2: the wall's first screen was six beige rooms. It now mixes in one or two dark or colourful photos.
+    await step('挑風格的第一屏有 1–2 張深色或彩色的照片', async () => {
+      await page.goto(at('?flow=quick', '#where'));
+      await next().click();
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      await main.locator('.category-look').first().waitFor();
+      const firstScreen = await main.locator('.category-look').evaluateAll(tiles => tiles.filter(tile => {
+        const box = tile.getBoundingClientRect(), wall = tile.closest('.category-styles-choices').getBoundingClientRect();
+        return box.top < Math.min(innerHeight, wall.bottom) - box.height / 2 && box.bottom > wall.top;   // at least half of it in view
+      }).map(tile => tile.querySelector('strong').textContent));
+      const striking = firstScreen.filter(name => STRIKING.includes(name));
+      assert.ok(firstScreen.length >= 4, `第一屏 ${firstScreen.join('、')}`);
+      assert.ok(striking.length >= 1 && striking.length <= 2, `第一屏 ${firstScreen.join('、')}：深色或彩色 ${striking.join('、') || '0 張'}`);
+      console.log(`  第一屏 ${firstScreen.join('、')}（深色或彩色：${striking.join('、')}）`);
     });
 
     await step('B1′ 只做一間：選空間與多大，下一步到挑風格', async () => {

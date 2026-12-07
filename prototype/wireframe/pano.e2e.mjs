@@ -259,8 +259,132 @@ async function bedrooms(engine, size) {
   }
 }
 
-await bedrooms(chromium, [1440, 900]);
-await bedrooms(webkit, [390, 844]);
-await check(webkit, [390, 844]);
-await check(chromium, [1440, 900]);
+// QA 52fbcdb: rooms with no bed or sofa open on what the room is for, never inside a pendant or at a bare wall. The
+// home is the one a visitor makes (整層 → 3房2廳); each style's kitchen and bathroom open with the first view reaching
+// 1.2 m and turned at most 20° off the counter or island (kitchen) or the vanity (bathroom).
+const HERO = {廚房:['counter', 'island'], 衛浴:['vanity'], 書房:['desk'], 客廳:['sofa'], 主臥:['bed'], 次臥:['bed'], 小臥室:['bed']};
+const STYLE_NAMES = ['侘寂', '北歐', '日式', '木質', '現代', '簡約', '工業', '復古', '美式', '輕奢', '韓系', '黑白', '度假', '歐式', '沈穩', '波西米亞', '混搭', '清新', '粉色', '跳色', '鄉村'];
+async function panoStart(page, label, roomName) {
+  const main = page.locator('main');
+  if (await main.locator('.focused-result[data-home]').count()) await main.locator('.focus-modes button', {hasText:'房間'}).first().click();
+  await main.locator('.focus-scene-stage[data-ready]').waitFor({timeout:30000});
+  await main.locator('.focus-pano-open').click();
+  await main.locator('.focused-result[data-pano] .focus-scene-stage[data-pano-sight]').waitFor({timeout:30000});
+  const start = await main.locator('.focus-scene-stage').evaluate(stage => ({sight:Number(stage.dataset.panoSight), yaw:Number(stage.dataset.panoYaw),
+    hero:stage.dataset.panoHero, heroYaw:Number(stage.dataset.panoHeroYaw), x:stage.dataset.panoX, z:stage.dataset.panoZ}));
+  const where = `站在 ${start.x}, ${start.z}`;
+  assert.ok(start.sight >= 1.2, `${label}：一開的視線 ${start.sight} m 就碰到東西（${where}）`);
+  assert.ok(HERO[roomName].includes(start.hero), `${label}：主體是 ${HERO[roomName].join('／')}，實際是 ${start.hero}（${where}）`);
+  assert.ok(turnDistance(start.yaw, start.heroYaw) <= 0.36, `${label}：一開對著主體（偏 ${(turnDistance(start.yaw, start.heroYaw) * 180 / Math.PI).toFixed(0)}°，${where}）`);
+  return start;
+}
+async function presetHome(browser, size) {
+  const trip = await open(browser, size, {seed:false});
+  const main = trip.page.locator('main');
+  await trip.page.goto(`${site.origin}${site.pathname}?flow=quick#entry`);
+  await main.getByRole('link', {name:/開始設計/}).first().click();
+  await main.getByRole('heading', {name:'你要設計哪裡？'}).waitFor();
+  if (await main.getByRole('button', {name:'整層', exact:true}).isVisible().catch(() => false)) await main.getByRole('button', {name:'整層', exact:true}).click();
+  await main.getByRole('button', {name:'3房2廳', exact:true}).first().click();
+  await main.getByRole('button', {name:'下一步：挑風格'}).click();
+  await trip.page.waitForFunction(() => location.hash.startsWith('#styles?'));
+  await main.getByRole('button', {name:'工業', exact:true}).click();
+  await main.getByRole('button', {name:'變成 3D'}).click();
+  await trip.page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:30000});
+  const project = new URLSearchParams(trip.page.url().split('#result?')[1]).get('project');
+  await main.locator('.focused-result').waitFor({timeout:30000});
+  return {...trip, project};
+}
+// The visitor's own home in 工業 (QA's steps), then the same home in every style: copies of the project in the draft
+// store, each with one style and the kitchen or bathroom active. 工業's big low cage lamp also hangs in the living room
+// and bedrooms: those still open on the sofa or the bed.
+async function kitchensAndBaths(engine, size, styles) {
+  const browser = await engine.launch();
+  const label = `${engine.name()} ${size.join('×')}`;
+  try {
+    const {context, page, errors, project} = await presetHome(browser, size);
+    const results = [];
+    for (const roomName of ['廚房', '衛浴']) {
+      const main = page.locator('main');
+      if (await main.locator('.focused-result[data-pano]').count()) await main.locator('.focus-pano-back').click();
+      await main.locator('.focused-result:not([data-pano])').waitFor({timeout:30000});
+      if (await main.locator('.focused-result[data-home]').count()) await main.locator('.focus-modes button', {hasText:'房間'}).first().click();
+      const menu = main.locator('.focus-rooms > summary').first();
+      await menu.click();
+      await main.locator('.focus-rooms').getByText(new RegExp('^' + roomName)).first().click();
+      await main.locator('.focus-scene-stage[data-ready]').waitFor({timeout:30000});
+      const start = await panoStart(page, `${label} 3房2廳 工業 ${roomName}（照 QA 的步驟）`, roomName);
+      if (shots) await page.screenshot({path:`${shots}/pano-industrial-${roomName === '廚房' ? 'kitchen' : 'bath'}-${size.join('x')}.png`});
+      console.log(`PASS ${label} 3房2廳 工業 ${roomName}：視線 ${start.sight} m，對著 ${start.hero}`);
+    }
+    await page.evaluate(() => window.draftStore.idle());
+    const copies = await page.evaluate(({project, pairs}) => new Promise((resolve, reject) => {
+      const request = indexedDB.open('interior-design.drafts');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result, tx = db.transaction('projects', 'readwrite'), store = tx.objectStore('projects'), ids = [];
+        const read = store.get(project);
+        read.onsuccess = () => {
+          const record = read.result;
+          if (!record) { tx.abort(); return; }
+          for (const [index, room] of pairs) {
+            const draft = structuredClone(record.draft), active = draft.spaces.findIndex(space => space.name === room);
+            if (active < 0) { tx.abort(); return; }
+            Object.assign(draft, {designStyles:[{index, weight:100}], activeSpace:active, sceneMode:'orbit'});
+            delete draft.lastEditedSpaceId;
+            const id = `pano-${index}-${active}`;
+            store.put({...structuredClone(record), id, name:id, draft});
+            ids.push({id, index, room});
+          }
+        };
+        tx.oncomplete = () => { db.close(); resolve(ids); };
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => { db.close(); reject(tx.error ?? new Error('the project or one of its rooms is missing')); };
+      };
+    }), {project, pairs:[...styles.flatMap(index => [[index, '廚房'], [index, '衛浴']]), ...['客廳', '主臥', '次臥', '小臥室'].map(room => [18, room])]});
+    for (const [n, {id, index, room}] of copies.entries()) {
+      await page.goto(`${site.origin}${site.pathname}?flow=quick&copy=${n}#result?project=${id}&view=orbit`);
+      const name = `${label} ${STYLE_NAMES[index - 12]} ${room}`;
+      const start = await panoStart(page, name, room);
+      results.push({style:STYLE_NAMES[index - 12], room, ...start});
+      if (shots) await page.screenshot({path:`${shots}/pano-${index}-${{廚房:'kitchen', 衛浴:'bath', 客廳:'living', 主臥:'master', 次臥:'second', 小臥室:'small'}[room]}-${size.join('x')}.png`});
+    }
+    for (const r of results) console.log(`PASS ${label} ${r.style} ${r.room}：視線 ${r.sight} m，對著 ${r.hero}（偏 ${(turnDistance(r.yaw, r.heroYaw) * 180 / Math.PI).toFixed(0)}°）`);
+    assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+// 技審 52fbcdb: a 2.4×2.2 study with a half window opens on the desk, not at a bare corner.
+async function study(engine, size) {
+  const browser = await engine.launch();
+  const label = `${engine.name()} ${size.join('×')} 書房 2.4×2.2`;
+  try {
+    const room = {id:'study', name:'書房', room:6, kind:'書房', w:2.4, d:2.2, h:2.8, defaults:[2.4, 2.2], window:'半窗'};
+    const {context, page, errors} = await open(browser, size, {rooms:[room], home:null});
+    const start = await panoStart(page, label, '書房');
+    if (shots) await page.screenshot({path:`${shots}/pano-study-${size.join('x')}.png`});
+    assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
+    console.log(`PASS ${label}：視線 ${start.sight} m，對著 ${start.hero}`);
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
+const only = process.env.PANO_ONLY;
+const ALL_STYLES = STYLE_NAMES.map((_, i) => 12 + i);
+if (!only || only === 'rooms') {
+  await study(chromium, [1440, 900]);
+  await study(webkit, [390, 844]);
+  await kitchensAndBaths(webkit, [390, 844], [18]);
+  await kitchensAndBaths(chromium, [1440, 900], ALL_STYLES);
+}
+if (!only || only === 'main') {
+  await bedrooms(chromium, [1440, 900]);
+  await bedrooms(webkit, [390, 844]);
+  await check(webkit, [390, 844]);
+  await check(chromium, [1440, 900]);
+}
 console.log('pano e2e passed');

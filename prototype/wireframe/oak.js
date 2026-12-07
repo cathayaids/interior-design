@@ -15,7 +15,7 @@ import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { STILL_MARKUP, normalizeStillAnnotation } from './fast-route/lib/still-annotation.js';
-import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
+import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, STYLE_WALL, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
 import { STYLE_PHOTOS } from './fast-route/lib/style-photos.js';
 import { LAYOUTS, SINGLE_ROOMS, layoutAnalysis, layoutById, layoutSvg, pingLabel, singleRoom, singleRoomAnalysis } from './fast-route/lib/entry-presets.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
@@ -7765,7 +7765,7 @@ function categoryStylePage(state) {
       fromOtherPicker.length > 0 && el('div', {class:'category-style-options', role:'group', 'aria-label':'沿用已選風格'},
         fromOtherPicker.map(index => select({index, name:DESIGN_STYLES[index][0]}))),
       // All 21 on one wall (12/07 風格要美): columns of photos of their own heights, scrolled through to the end.
-      el('div', {class:'category-look-wall', role:'group', 'aria-label':'風格'}, STYLE_CATEGORIES.map((style, order) => select(style, order))),
+      el('div', {class:'category-look-wall', role:'group', 'aria-label':'風格'}, STYLE_WALL.map((style, order) => select(style, order))),
       stylePhotoReference(id, picked, choose)),
     el('footer', {class:'category-styles-footer'},
       !basic && quickOfflineStatus(id),
@@ -11184,7 +11184,8 @@ function focusedResultPage() {
     }}))
     : el('div', {class:'focus-scene-stage', 'data-mode':pano ? 'walk' : mode, 'data-light':draft.daylight}, plan);
   // 環景's direction and width, readable on the stage (the end-to-end test turns it a full circle).
-  if (pano) onPose = (x, z, angle, {yaw, width, widest}) => Object.assign(stage.dataset, {panoYaw:yaw.toFixed(4), panoWidth:width.toFixed(1), panoWidest:widest.toFixed(1), panoX:x.toFixed(2), panoZ:z.toFixed(2)});
+  if (pano) onPose = (x, z, angle, {yaw, width, widest, aim}) => Object.assign(stage.dataset, {panoYaw:yaw.toFixed(4), panoWidth:width.toFixed(1), panoWidest:widest.toFixed(1), panoX:x.toFixed(2), panoZ:z.toFixed(2),
+    ...(aim ? {panoHero:aim.kind, panoHeroYaw:aim.yaw.toFixed(4)} : {})});
   const status = el('div', {class:'focus-scene-status',role:'status',tabindex:'-1'}, '載入 3D…');
   const zoomLevel = el('output', {'aria-label':'3D 縮放比例'}, '—');
   const zoomButtons = [];
