@@ -11257,9 +11257,11 @@ function focusedResultPage() {
   timeBar.append(el('div', {class:'walk-time'}, timeOfDay, el('div', {class:'walk-time-ticks','aria-hidden':'true'}, timeTicks)), lamp);
 
   const showHint = walking ? !walkthroughHintShown : mode === 'orbit' && !orbitHintShown;
+  // Touch words wherever fingers are likely (as the editor's hint): a phone has no wheel, it pinches.
+  const touchWords = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 || matchMedia('(max-width:720px)').matches;
   const help = showHint && el('p', {class:'focus-walk-help',hidden:true},
     walking ? (matchMedia('(max-width: 720px)').matches ? '拖曳看四周・點地板或用搖桿移動'
-      : '拖曳看四周・點地板走過去・WASD 也可以') : '拖曳旋轉・滾輪縮放');
+      : '拖曳看四周・點地板走過去・WASD 也可以') : touchWords ? '拖曳旋轉・雙指縮放' : '拖曳旋轉・滾輪縮放');
   if (help) {
     const ready = new MutationObserver(() => {
       if (!stage.dataset.ready && stage.isConnected) return;
