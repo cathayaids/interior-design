@@ -11,6 +11,7 @@
 import {strict as assert} from 'node:assert';
 import {chromium, webkit} from 'playwright';
 import {wholeHomeFromBrief} from '../fast-route/lib/whole-home-brief.js';
+import {homeFromLegacy} from '../fast-route/lib/home-model.js';
 import {fakeGenerate} from './fixtures/generate-fixture.mjs';
 import sharp from 'sharp';
 
@@ -32,7 +33,7 @@ const storageSpaces = [...spaces.slice(0, 2), {id:'store', name:'儲藏室', roo
 const PORTRAIT = [[393, 659], [393, 740], [375, 553], [390, 844], [430, 932], [390, 664], [375, 667], [320, 568]];
 const LANDSCAPE = [[844, 390], [932, 430], [667, 375], [659, 393]];
 
-async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0, classic = false, guessed = false, storage = false} = {}) {
+async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0, classic = false, guessed = false, storage = false, legacy = false} = {}) {
   const context = await browser.newContext({viewport:{width, height}, hasTouch:width < 1024, reducedMotion:'reduce', serviceWorkers:'block'});
   await context.route(/^https?:\/\//, route => {
     const request = route.request(), address = new URL(request.url());
@@ -53,7 +54,7 @@ async function open(browser, [width, height], {room = 2, view = 'orbit', unlocke
     localStorage.setItem('interior-design.project.v2:' + id, JSON.stringify({v:2, id, name:'手機 3D', page:'result', rev:1, activeAt:Date.now(), draft}));
     localStorage.setItem('interior-design.opened.v1:' + id, String(Date.now()));
     sessionStorage.setItem('seeded', '1');
-  }, {id, unlocked, room, classic, guessed, ...storage ? {spaces:storageSpaces, homeModel:wholeHomeFromBrief(storageSpaces, '兩房一廳加儲藏室')} : big ? {spaces:bigSpaces, homeModel:bigHome}
+  }, {id, unlocked, room, classic, guessed, ...legacy ? {spaces, homeModel:homeFromLegacy(spaces)} : storage ? {spaces:storageSpaces, homeModel:wholeHomeFromBrief(storageSpaces, '兩房一廳加儲藏室')} : big ? {spaces:bigSpaces, homeModel:bigHome}
     : tall ? {spaces:tallSpaces(tall), homeModel:wholeHomeFromBrief(tallSpaces(tall), '三房兩廳，房間都接到走道')} : {spaces, homeModel}});
   const page = await context.newPage();
   const errors = [];
@@ -421,6 +422,29 @@ async function run(browser) {
       assert.equal(await ages.evaluate(node => getComputedStyle(node).backgroundColor), LINEN, `${label}：屋況軌道是 linen`);
       assert.deepEqual(await look('中古屋翻新'), ['true', WHITE, INK, '600'], `${label}：選中的屋況是白底、ink、600`);
       assert.deepEqual((await look('新成屋')).filter((value, index) => index !== 2), ['false', CLEAR, '400'], `${label}：沒選的屋況是透明、400`);
+      assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
+    } finally {
+      await context.close();
+    }
+  }
+  // An older project has no plan, so 報價明細 gives the room's 長 × 寬: 你的 when given, 暫估的 when still guesses.
+  for (const guessed of [false, true]) {
+    const label = `${name} 1440×900 沒有平面圖的報價明細（${guessed ? '暫估尺寸' : '給定尺寸'}）`;
+    const {context, page, errors} = await open(browser, [1440, 900], {legacy:true, guessed});
+    try {
+      const main = page.locator('main');
+      await main.locator('.board-quote').click();
+      await main.locator('dialog.board-info').getByRole('button', {name:/^看報價明細/}).click();
+      const quote = main.getByRole('dialog', {name:'次臥的報價明細'});
+      await quote.waitFor();
+      const [basis, range] = await Promise.all(['.bq-basis', '.bq-range'].map(selector => quote.locator(selector).textContent()));
+      if (guessed) {
+        assert.match(basis, /^照暫估的 3 × 2\.8 公尺（約 2\.5 坪）/, `${label}：尺寸是猜的就說暫估，不說「你的」`);
+        assert.match(range, /・尺寸是暫估的$/, `${label}：範圍旁邊說尺寸是暫估的`);
+      } else {
+        assert.match(basis, /^照你的 3 × 2\.8 公尺（約 2\.5 坪）/);
+        assert.doesNotMatch(basis + range, /暫估/);
+      }
       assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
     } finally {
       await context.close();
