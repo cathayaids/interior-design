@@ -7285,6 +7285,5 @@ body[data-page="model-stills"]:has(.photo-flow) .site-header{display:none}
 @media (hover:none) {
   #screen .photo-flow .still-photo-go:hover{background:var(--ink)}
 }
-/* E3: 看素材庫的款 reads the catalogue on tap (opening the editor sends nothing). */
-.board-title:has(.board-catalog-ask) {flex-wrap:wrap}
-#screen .board-title .board-catalog-ask {margin-left:auto;min-height:32px;padding:0;font-size:13px;font-weight:400;white-space:nowrap}
+/* E3: with 示意款 cards the subtitle is longer, so the title row may wrap. */
+.board-title:has(.board-subtitle-samples) {flex-wrap:wrap}
