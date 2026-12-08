@@ -5807,7 +5807,8 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 
 /* 12/08 D1, D2, D4, D5 (N4_Result, N43_Info, N44_Save, N41_Walk; phones NM05_Result, NM053_Info, NM044_Save,
    NM051_Walk): a quick result's room, drawn to the boards. A desktop's scene is a card 16 px in from the window with
-   its controls 20 px inside it; up to 1024 px the phone boards apply: the scene fills the screen, its controls 12 px in. */
+   its controls 20 px inside it; up to 1024 px the phone boards apply: the scene fills the screen, its controls 12 px in.
+   Radii 22/18/28 are N4_Result/NM05_Result's (dc.html values rule): kept by the 3D-overlay radius exemption, .focused-result only. */
 #screen .focused-result[data-board] {
   --b-glass:rgba(255,255,255,.92);--b-shadow:0 6px 24px rgba(0,0,0,.14);--b-muted:rgba(31,29,26,.62);--b-in:36px;
   height:100dvh;min-height:0;overflow:hidden;background:#F6F4EF;font-size:15px;line-height:1.6;
@@ -5982,6 +5983,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 #screen .focused-result[data-board] .board-info-badge[data-pending] {background:#EEEAE3;color:#1F1D1A}
 #screen .focused-result[data-board] .board-info-more {display:flex;align-items:center;gap:8px;margin-top:6px;color:#1F1D1A;font-size:13px;text-decoration:none}
 /* D4: sign-in is not open yet; the card says so and keeps the save on this device. */
+/* Radius 28 is N44_Save/NM044_Save's (dc.html values rule): kept by the 3D-overlay radius exemption, .focused-result only. */
 #screen .focused-result .board-save.board-save {
   --b-muted:rgba(31,29,26,.62);width:420px;max-width:calc(100% - 32px);margin:auto;padding:32px;border:0;border-radius:28px;background:#FFFFFF;color:#1F1D1A;
   box-shadow:0 20px 60px rgba(0,0,0,.25);flex-direction:column;gap:12px;font-size:15px;line-height:1.6;
@@ -6067,6 +6069,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 }
 
 /* 12/08 D3 (N47_Quote, NM047_Quote): 報價明細 is its own screen. */
+/* Radii 22/18/6 are N47_Quote/NM047_Quote's (dc.html values rule): kept by the 3D-overlay radius exemption, .focused-result only. */
 #screen .focused-result[data-board] .board-quote-page {
   position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:16px;border:0;background:#F6F4EF;color:#1F1D1A;
   font-size:15px;line-height:1.6;box-sizing:border-box;
