@@ -13,10 +13,6 @@ import { fileURLToPath } from 'node:url';
 export const PALETTE = {ink:'#1F1D1A', oak:'#C9A77C', brick:'#A8482F', moss:'#6F7F68', linen:'#EEEAE3', paper:'#F6F4EF', card:'#FFFFFF'};
 export const RADII = [12, 16, 24];
 export const WEIGHTS = [400, 600];
-// Brand colours allowed outside the palette, as these exact values only (Tech Lead, 12/08): the team blue and LINE's
-// green. They are not palette colours: the rewrite leaves them as written and nothing else maps to them.
-export const BRAND = {team:'#3F5A6B', line:'#06C755'};
-const isBrand = hex => Object.values(BRAND).some(value => value.toUpperCase() === hex.toUpperCase());
 
 const triple = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
 const TRIPLES = Object.fromEntries(Object.entries(PALETTE).map(([name, hex]) => [name, triple(hex)]));
@@ -65,7 +61,6 @@ const isBlack = rgb => rgb.every(part => part === 0);
 function colours(text, {keepBlack = false} = {}) {
   return text
     .replace(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g, (match, digits, at) => {
-      if (isBrand(match)) return match;
       const full = digits.length <= 4 ? [...digits].map(char => char + char).join('') : digits;
       const alpha = full.length === 8 ? parseInt(full.slice(6), 16) / 255 : 1;
       const rgb = triple('#' + full);
@@ -236,7 +231,7 @@ export function offSpecDeclarations(text, name, {radii:checkRadii = true, blackS
   const line = at => text.slice(0, at).split('\n').length - 1;
   const shadows = blackShadows ? [...text.matchAll(SHADOW)].map(match => [match.index, match.index + match[0].length]) : [];
   const blackInShadow = (at, rgb) => isBlack(rgb) && shadows.some(([from, to]) => at >= from && at < to);
-  const allowed = new Set([...Object.values(PALETTE), ...Object.values(BRAND)].map(value => value.toUpperCase()));
+  const allowed = new Set(Object.values(PALETTE).map(value => value.toUpperCase()));
   for (const match of text.matchAll(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g)) {
     const digits = match[1].length <= 4 ? [...match[1]].map(char => char + char).join('') : match[1];
     if (!allowed.has(match[0].toUpperCase()) && !blackInShadow(match.index, triple('#' + digits))) found.push(`${name}+${line(match.index)} colour ${match[0]}`);
