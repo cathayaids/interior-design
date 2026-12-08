@@ -13750,6 +13750,7 @@ const pages = {
     const costScope = spaces ? (singleRoom ? roomName : '本案已估價空間') : '整戶';
     const costs = singleRoom ? quotedRoomCosts(spaces[0]) : projectCostItems();
     const ownedCount = roomEdits(spaces ? activeSpace() : null).own.length;
+    const quick = draft.quickDesign === true;   // E5 (N8_Drawings／NM11_Draw): tabs, the sheet, its list and the stages only
 
     // v120 E6: a home of several rooms opens on the whole home (the example's plan, or this project's rooms as a
     // schematic); the sheets of the room picked below follow.
@@ -13766,7 +13767,7 @@ const pages = {
         drawnHome.description && el('small', {class:'whole-review-note'}, drawnHome.description),
         el('span', {class:'cad-whole-stamp'}, '先畫好・等設計師檢查')));
     const leftStage = el('div', {class:'cad-stage'},
-      el('div', {class:'cad-tabs', role:'tablist', 'aria-label':'圖別'},
+      el('div', {class:'cad-tabs' + (quick ? ' cad-tabs-quick' : ''), role:'tablist', 'aria-label':'圖別'},
         ...types.map(type => button(type + ' ' + sheets.filter(s => s.type === type).length + ' 張',
           refresh(() => { draft.drawingTab = type; draft.drawing = sheets.find(s => s.type === type).no; }),
           activeTab === type, 'pill-btn')),
@@ -13778,33 +13779,33 @@ const pages = {
             el('ul', {class:'rows'}, costs.map(({name, values}) => el('li', {}, el('span', {}, name), el('strong', {}, price(values))))),
             el('div', {class:'whole-total-box'}, el('small', {}, costScope + '初步報價・示意金額'), el('strong', {}, estimateRange(costs))))
         : cadFrame(selected, {stamp:'先畫好・等設計師檢查', showTitleblock:draft.quickDesign === true, roomName, review:sheetStatus(selected)}),
-      !showQuote && wholeFigure && el('details', {class:'cad-overview'},
+      !showQuote && !quick && wholeFigure && el('details', {class:'cad-overview'},
         el('summary', {}, '整戶平面一覽'), wholeFigure));
 
     return workspaceGrid(leftStage, workPanel({
-      page:'drawings', extraClass:'drawing-controls', eyebrowText:'03 示意施工圖', titleText:draft.quickDesign ? '你家的施工圖' : roomName + '示意施工圖', headerRight:projectSpacePicker(),
+      page:'drawings', extraClass:'drawing-controls', eyebrowText:quick ? null : '03 示意施工圖', titleText:quick ? '你家的施工圖' : roomName + '示意施工圖', headerRight:quick ? null : projectSpacePicker(),
       body:[
         el('ol', {class:'review-bars review-stages', 'aria-label':'圖面進度'},
           ['先畫好', '設計師檢查', '現場丈量', '完成'].map((name, i) =>
-            el('li', i === 0 ? {'aria-current':'step'} : {}, el('span', {class:'seg'}), name))),
-        liangBubble('這 ', el('span', {class:'text-unit'}, sheets.length + ' 張示意圖'), '用來示範交接。平面與等角', el('span', {class:'text-unit'}, '共用尺寸'), '和配置。另加、自備的家具以清單為準，現場仍須丈量，並由設計師檢查。'),
+            el('li', i === (quick ? 1 : 0) ? {'aria-current':'step'} : quick && i === 0 ? {'data-done':'true'} : {}, el('span', {class:'seg'}), name))),
+        !quick && liangBubble('這 ', el('span', {class:'text-unit'}, sheets.length + ' 張示意圖'), '用來示範交接。平面與等角', el('span', {class:'text-unit'}, '共用尺寸'), '和配置。另加、自備的家具以清單為準，現場仍須丈量，並由設計師檢查。'),
         // Every sheet of this home, by its own name and state; the one shown on the left is marked.
         el('ul', {class:'sheet-rows', 'aria-label':'圖面清單・共 ' + sheets.length + ' 張'}, sheets.map(sheet => el('li', {'data-type':sheet.type},
           el('button', {type:'button', class:'sheet-row-btn', 'aria-pressed':String(!showQuote && sheet.no === selected.no),
             onclick:refresh(() => { draft.drawing = sheet.no; draft.drawingTab = sheet.type; })},
             el('b', {}, sheet.title),
-            pill(sheetStatus(sheet), 'linen'))))),
-        el('a', {href:href('compliance'), class:'reg-callout'},
+            pill(sheetStatus(sheet), quick ? ({'設計師看過了':'green', '等現場量':'ink'}[sheetStatus(sheet)] ?? 'linen') : 'linen'))))),
+        ...(quick ? [] : [el('a', {href:href('compliance'), class:'reg-callout'},
           el('b', {}, '消防與裝修法規'), el('span', {}, compText), el('u', {}, '看細節')),
         el('ul', {class:'rows'}, [
           [roomName + '初步報價（示意）', estimate()],
           ...(!singleRoom ? [[costScope + '初步報價（示意）', estimateRange(costs)]] : []),
           ...(ownedCount ? [['屋主自備家具', ownedCount + ' 件・不計入報價']] : []),
         ].map(([k, v]) => el('li', {}, el('span', {}, k), el('strong', {}, v)))),
-        link('回編輯', 'edit', 'text-link'),
+        link('回編輯', 'edit', 'text-link')]),
       ],
       footer:[
-        button('下載 PDF', () => window.print(), null, 'button secondary'),
+        quick ? button(['下載', el('span', {class:'cad-wide-only'}, ' PDF')], () => window.print(), null, 'button secondary') : button('下載 PDF', () => window.print(), null, 'button secondary'),
         link('交給團隊做出來', 'team', 'button primary'),
       ],
     }));
@@ -13812,6 +13813,8 @@ const pages = {
 
   team: () => {
     if (lastPage !== 'team') teamNote = '';
+    const quick = draft.quickDesign === true;   // E6 (N9_Team／NM12_Team): three teams, 送整份資料, the board's words
+    const offered = quick ? teams.slice(0, 3) : teams;
     const locked = Boolean(draft.sent && draft.sentSnapshot);
     const shownTeams = locked ? new Set(draft.sentTeams) : draft.teams;
     const spaces = namedProjectSpaces();
@@ -13841,7 +13844,7 @@ const pages = {
           const toggle = event.currentTarget;
           toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
         }},
-        el('strong', {}, '整份資料預覽：3D、施工圖 ' + drawingCount + ' 張、報價清單')),
+        el('strong', {}, (quick ? '整份資料：3D、施工圖 ' : '整份資料預覽：3D、施工圖 ') + drawingCount + ' 張、報價清單')),
       // v120 E7m: on a phone the finished room is the picture under the 整份資料 label.
       el('img', {class:'handover-hero', alt:activeRoomName() + '風格參考照', src:draft.room === 0 && !spaces ? './imagery/hq-living-lighting.jpg'
         : roomScene(draft.room, stages.length - 1, draft.appliedLayout)}),
@@ -13850,29 +13853,30 @@ const pages = {
       el('div', {id:'handover-grid', class:'handover-grid'},
         el('div', {class:'handover-card'},
           model,
-          el('div', {class:'h-body'}, el('b', {}, '本案 3D 成品'),
-            el('span', {}, activeRoomName() + '・' + roomStyleLabel(activeSpace()) + '・' + (spaces?.length ?? rooms.length) + ' 個空間'),
+          el('div', {class:'h-body'}, el('b', {}, quick ? '3D 成品' : '本案 3D 成品'),
+            el('span', {}, quick ? (spaces?.length ?? rooms.length) + ' 個空間・' + roomStyleLabel(activeSpace())
+              : activeRoomName() + '・' + roomStyleLabel(activeSpace()) + '・' + (spaces?.length ?? rooms.length) + ' 個空間'),
             products.length > 0 && el('ul', {class:'handover-products', 'aria-label':'畫面上的試用商品'},
               products.map(item => el('li', {}, [item.name, item.variant].filter(Boolean).join('・')))),
-            viewer.controls, el('a', {href:href('result') + '&view=orbit', class:'text-link'}, '看本案成品'))),
+            !quick && viewer.controls, !quick && el('a', {href:href('result') + '&view=orbit', class:'text-link'}, '看本案成品'))),
         el('div', {class:'handover-card'},
           el('div', {class:'h-media plan-mini'}, el('div', {class:'handover-plans'}, planPreviews())),
-          el('div', {class:'h-body'}, el('b', {}, '施工圖 ' + drawingCount + ' 張（示意初稿）'), el('span', {}, '平面・立面・水電'),
-            button('放大平面配置', () => openHandoverPreview('平面配置', labeledPlans()), null, 'text-link'))),
+          el('div', {class:'h-body'}, el('b', {}, '施工圖 ' + drawingCount + ' 張' + (quick ? '' : '（示意初稿）')), el('span', {}, '平面・立面・水電'),
+            !quick && button('放大平面配置', () => openHandoverPreview('平面配置', labeledPlans()), null, 'text-link'))),
         el('div', {class:'handover-card'},
           el('div', {class:'h-body'}, el('b', {}, '報價與施工清單'), el('span', {}, (spaces ? projectCostItems().length : 13) + ' 類工項、材料與家具型號、數量'))),
         el('div', {class:'handover-card'},
           el('div', {class:'h-body'}, el('b', {}, '空間條件與法規'), el('span', {}, '尺寸、屋況、待補項目、要辦的許可')))));
 
     return workspaceGrid(handoverLeft, workPanel({
-      page:'team', eyebrowText:'03 交給團隊', titleText:'找人把它做出來',
+      page:'team', eyebrowText:quick ? null : '03 交給團隊', titleText:'找人把它做出來',
       body:[
-        el('div', {class:'segmented', role:'group', 'aria-label':'合作方式'},
+        el('div', {class:'segmented' + (quick ? ' segmented-light' : ''), role:'group', 'aria-label':'合作方式'},
           ['設計師＋工班', '只找統包工班'].map(name => button(name, refresh(() => { draft.teamType = name; }), draft.teamType === name, 'seg-btn'))),
-        liangBubble(locked
-          ? '這次的選擇已存在這台裝置。要改選團隊，請先重設交接預覽。'
-          : '選 1–3 組示意團隊。交接預覽只存在這台裝置。'),
-        el('div', {class:'team-list', role:'group', 'aria-label':'團隊'}, teams.map(([name, note], i) => {
+        liangBubble(...(locked
+          ? ['這次的選擇已存在這台裝置。要改選團隊，請先重設交接預覽。']
+          : quick ? ['最多選 3 組，只有你選的會聯絡你。', el('span', {class:'team-wide-only'}, '他們看得到整份資料，不用從頭再講。')] : ['選 1–3 組示意團隊。交接預覽只存在這台裝置。'])),
+        el('div', {class:'team-list' + (quick ? ' team-list-quick' : ''), role:'group', 'aria-label':'團隊'}, offered.map(([name, note], i) => {
           const picked = shownTeams.has(i);
           return el('button', {type:'button', class:'team-card', 'aria-pressed':String(picked), ...(locked ? {disabled:''} : {}),
             onclick:refresh(() => {
@@ -13886,13 +13890,13 @@ const pages = {
             el('span', {class:'team-meta'}, el('strong', {}, name), el('span', {}, note), el('small', {}, '服務區域・開工時間待確認')),
             el('span', {class:'team-check', 'aria-hidden':'true'}, picked ? '✓' : ''));
         })),
-        el('ol', {class:'step-strip', 'aria-label':'接下來'},
-          ['1 交接資料', '2 現場丈量', '3 正式報價', '4 簽約開工'].map((t, i) =>
+        el('ol', {class:'step-strip' + (quick ? ' step-strip-quick' : ''), 'aria-label':'接下來'},
+          [quick ? '1 送整份資料' : '1 交接資料', '2 現場丈量', '3 正式報價', '4 簽約開工'].map((t, i) =>
             el('li', i === 0 ? {'aria-current':'step'} : {}, t))),
-        el('a', {href:href('team-connect') + '&from=team',class:'text-link'}, '試用團隊協作'),
+        !quick && el('a', {href:href('team-connect') + '&from=team',class:'text-link'}, '試用團隊協作'),
       ],
       footer:[
-        el('b', {role:'status', style:'white-space:nowrap;font-size:14px'}, '已選 ' + shownTeams.size + '／3 組'),
+        el('b', {role:'status', class:quick ? 'team-wide-only' : null, style:'white-space:nowrap;font-size:14px'}, '已選 ' + shownTeams.size + '／3 組'),
         teamNote && el('small', {class:'team-limit', role:'alert'}, teamNote),
         ...(locked
           ? [link('看交接預覽', 'sent', 'button primary'),
@@ -13907,7 +13911,7 @@ const pages = {
               };
               draft.sent = true;
               go('sent');
-            }}, '建立本機交接預覽')]),
+            }}, quick ? '送出整份資料，約現場丈量' : '建立本機交接預覽')]),
       ],
     }));
   },
@@ -13930,7 +13934,14 @@ const pages = {
     const names = snap.teams.map(index => teams[index][0]).join('、');
     const sentVer = snap.layoutVersion;
     const drifted = draft.layoutVersion !== sentVer;
-    const steps = [
+    // E7 (N95_Done／NM125_Done): the board's steps, the second one under way. A demo: nothing is sent anywhere.
+    const quick = draft.quickDesign === true;
+    const steps = quick ? [
+      ['交接包送出了', names + ' 已收到 3D、施工圖和報價清單', '已完成'],
+      ['團隊回覆丈量時段', '通常 [N] 天內，會用 LINE 通知你', '下一步'],
+      ['現場丈量', '施工圖依實際尺寸定稿', '示意'],
+      ['正式報價與簽約', '由你和團隊直接談', '示意'],
+    ] : [
       ['這一版的交接資料', names + '・第 ' + sentVer + ' 版・施工圖 ' + snap.drawingCount + ' 張。', '已完成'],
       ['團隊回覆丈量時段', '可在 LINE 通知範例試選時段。', '示意'],
       ['現場丈量', '正式交接時，依現場尺寸更新圖面。', '示意'],
@@ -13939,24 +13950,28 @@ const pages = {
     return workspaceGrid(
       el('div', {class:'media sent-preview'},
         el('img', {src:snap.photo, alt:'建立交接預覽時的風格參考照'}),
-        el('div', {class:'stage-pill'}, '你家・' + snap.room + '・第 ' + sentVer + ' 版'),
+        el('div', {class:'stage-pill'}, '你家・' + snap.room + '・' + (quick ? snap.style : '第 ' + sentVer + ' 版')),
         el('div', {class:'stage-quote'},
-          el('small', {}, '第 ' + sentVer + ' 版・' + snap.room + '初步報價'),
+          el('small', {}, quick ? '你家' + snap.room + '・初步報價' : '第 ' + sentVer + ' 版・' + snap.room + '初步報價'),
           el('strong', {}, snap.estimate))),
       workPanel({
-        page:'sent', eyebrowText:'03 交給團隊', titleText:'交接預覽已建立',
+        page:'sent', eyebrowText:quick ? null : '03 交給團隊', titleText:quick ? ['送出了。', el('br'), '接下來等團隊回覆。'] : '交接預覽已建立',
         body:[
-          el('p', {class:'muted'}, '名單、圖面摘要與報價只存在這台裝置。'),
+          !quick && el('p', {class:'muted'}, '名單、圖面摘要與報價只存在這台裝置。'),
           el('ol', {class:'scan-steps', 'aria-label':'接下來'}, steps.map(([name, note, st], i) =>
             el('li', {class:'scan-step', 'data-state':st},
               el('span', {class:'scan-mark', 'aria-hidden':'true'}, i === 0 ? '✓' : String(i + 1)),
               el('span', {}, el('strong', {}, name), el('small', {}, note)),
-              i === 0 && pill('已建立', 'green')))),
+              i === 0 && !quick && pill('已建立', 'green')))),
           drifted && el('div', {class:'panel-note', role:'status'},
             '你之後已編輯到第 ' + draft.layoutVersion + ' 版（目前' + activeRoomName() + '初步報價 ' + estimate() + '）。這裡保留第 ' + sentVer + ' 版的交接預覽。可回團隊頁重設，再建立新版。'),
-          el('a', {href:href('team-connect') + '&from=sent',class:'text-link'}, '試用團隊協作'),
+          quick && el('p', {class:'sent-disclaimer'}, '最多只會有你選的團隊聯絡你。正式報價以團隊丈量後為準。'),
+          !quick && el('a', {href:href('team-connect') + '&from=sent',class:'text-link'}, '試用團隊協作'),
         ],
-        footer:[
+        footer:quick ? [
+          link('回你的家', 'project', 'button secondary'),
+          link('看 LINE 通知長什麼樣', 'notices', 'button primary'),
+        ] : [
           link('看 LINE 通知長什麼樣', 'notices', 'button secondary'),
           link('回你的家', 'project', 'button primary'),
         ],
@@ -13978,23 +13993,33 @@ const pages = {
       ['生成完成時', '範例設計預覽已就緒', '第 ' + ver + ' 版・' + (snap?.room ?? activeRoomName()) + '・' + (snap?.style ?? looks[draft.style]) + '，初步報價 ' + estText + '。', openLabel, 'result'],
       ['設計師檢查完成時', '可查看 ' + (snap?.drawingCount ?? handoverDrawingCount()) + ' 張示意施工圖', '這是設計師檢查完成後的通知示意，實際施工前仍需現場丈量。', drawLabel, 'drawings'],
     ];
+    // E7m2 (NM13_Line): the official account's three messages, without the demo labels; one 選時段.
+    const quick = draft.quickDesign === true;
+    if (quick) {
+      designNotes.splice(0, 2,
+        ['生成完成時', '你家的 3D 好了', (snap?.room ?? activeRoomName()) + '・' + (snap?.style ?? looks[draft.style]) + '，初步報價 ' + estText + '。', drifted ? openLabel : '打開看', 'result'],
+        ['設計師覆核完成時', '施工圖 ' + (snap?.drawingCount ?? handoverDrawingCount()) + ' 張都覆核好了', '可以下載，或直接交給團隊。', drifted ? drawLabel : '看施工圖', 'drawings']);
+      if (snap) thirdCard.splice(0, 5, '團隊回覆時', teams[snap.teams[0]][0] + ' 想約你丈量', '提了兩個時段。最多只會有 3 組團隊聯絡你。', '選時段', 'slot');
+    }
     const notes = [...(preferences.design ? designNotes : []), ...(preferences.team ? [thirdCard] : [])];
     return el('div', {class:'line-wrap'},
       drifted && el('div', {class:'panel-note', role:'status'},
         '通知範例對應第 ' + ver + ' 版的交接預覽（' + estText + '）。下方連結會開啟你目前的第 ' + draft.layoutVersion + ' 版。'),
       el('div', {class:'line-phone'},
-        el('header', {class:'line-chat-head'}, brandMark(30), el('h1', {}, 'LINE 通知長這樣'), el('small', {}, '通知示意')),
+        el('header', {class:'line-chat-head'}, brandMark(30), el('h1', {}, quick ? '[產品名稱]' : 'LINE 通知長這樣'), el('small', {}, quick ? 'LINE 官方帳號' : '通知示意')),
         el('ul', {class:'notice-list'}, notes.length === 0 && el('li', {}, '通知範例已隱藏。'), notes.map(([when, title, body, action, page]) =>
           el('li', {},
-            el('span', {class:'notice-time'}, when, ' ', el('small', {}, '（示意）')),
+            el('span', {class:'notice-time'}, when, !quick && ' ', !quick && el('small', {}, '（示意）')),
             el('div', {class:'notice-bubble'},
               el('strong', {}, title), el('p', {}, body),
-              page === 'slot'
+              page === 'slot' && quick
+                ? button(draft.slotPicked ? '已選：' + draft.slotPicked : '選時段', refresh(() => { draft.slotPicked = draft.slotPicked ? '' : '本週六 10:00'; }), Boolean(draft.slotPicked))
+                : page === 'slot'
                 ? el('div', {class:'slot-row'}, ['本週六 10:00', '本週日 14:00'].map(slot =>
                     button(draft.slotPicked === slot ? '已選：' + slot : '選時段：' + slot, refresh(() => { draft.slotPicked = slot; }), draft.slotPicked === slot)))
                 : link(action, page, 'button')))))),
       preferences.team && snap && draft.slotPicked && el('p', {role:'status', style:'font-size:13px;font-weight:600;text-align:center'}, '已選 ' + draft.slotPicked + '。這是示意，不會發送預約。'),
-      actions(snap ? link('回交接預覽', 'sent', 'button secondary') : link('去選團隊', 'team', 'button secondary'),
+      !quick && actions(snap ? link('回交接預覽', 'sent', 'button secondary') : link('去選團隊', 'team', 'button secondary'),
         link('回這個家', 'project', 'button primary')));
   },
 };
