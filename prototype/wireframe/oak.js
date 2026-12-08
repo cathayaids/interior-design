@@ -12071,6 +12071,7 @@ function focusedResultPage() {
     el('span', {class:'board-divider board-desktop', 'aria-hidden':'true'}), quoteNotes,
     el('span', {class:'board-go', 'aria-hidden':'true'}, IC.arrow()));
   const infoRange = el('span', {class:'board-info-number'});
+  const infoUnit = el('b', {}, '萬');
   // Only a tap outside the card closes it, as with 存下來: a tap on its padding or between its rows must not.
   const info = el('dialog', {class:'board-info', 'aria-labelledby':'board-info-title', onclick:event => {
     if (event.target !== info) return;
@@ -12079,7 +12080,7 @@ function focusedResultPage() {
   }},
   el('div', {class:'board-info-head'}, el('b', {id:'board-info-title'}, '這個' + space.name + '的重點'),
     el('button', {type:'button', class:'board-info-close', 'aria-label':'關閉', onclick:() => info.close()}, '✕')),
-  el('div', {class:'board-info-price'}, infoRange, el('b', {}, '萬'), el('span', {}, '初步報價・實際以現場丈量為準')),
+  el('div', {class:'board-info-price'}, infoRange, infoUnit, el('span', {}, '初步報價・實際以現場丈量為準')),
   el('button', {type:'button', class:'board-info-quote', onclick:() => { info.close(); openQuote(); }},
     el('span', {class:'board-desktop'}, '看報價明細：工程・設計・家具家電，每一項都列出來'),
     el('span', {class:'board-phone'}, '看報價明細，每一項都列出來'), IC.arrow()),
@@ -12092,7 +12093,10 @@ function focusedResultPage() {
     onclick:() => { info.close(); openPhotoRender(space); }}, IC.camera(), el('span', {}, '看我的照片換成這個風格')));
   // A desktop's card sits in the quote's corner and leaves the scene in reach; a phone's is a sheet over a dim scene.
   const openInfo = () => {
-    infoRange.textContent = quickEstimate().replace(/\s*萬$/, '');
+    // A room with no quote yet says 待補工項, with no 萬 after it.
+    const estimate = quickEstimate();
+    infoRange.textContent = estimate.replace(/\s*萬$/, '');
+    infoUnit.hidden = !/萬$/.test(estimate);
     syncBoardChecks();
     resultView.dataset.boardPanel = 'info';
     if (matchMedia('(max-width: 1024px)').matches) info.showModal(); else info.show();

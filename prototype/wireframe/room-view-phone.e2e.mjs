@@ -27,10 +27,12 @@ const bigSpaces = [{id:'living', name:'客廳', room:0, kind:'客廳', w:7.2, d:
 const bigHome = wholeHomeFromBrief(bigSpaces, '四房兩廳，房間都接到走道');
 // A 挑高 bedroom (4×3.6 m) in place of 次臥, with the given ceiling: its far wall tops are the room's highest points.
 const tallSpaces = h => [...spaces.slice(0, 2), {id:'loft', name:'挑高臥室', room:4, kind:'臥室', w:4, d:3.6, h, defaults:[4, 3.6], window:'半窗'}];
+// A home with a 儲藏室, which has no quote items yet.
+const storageSpaces = [...spaces.slice(0, 2), {id:'store', name:'儲藏室', room:null, kind:'儲藏室', w:2.6, d:2.4, h:2.8, defaults:[2.6, 2.4], window:'無窗'}];
 const PORTRAIT = [[393, 659], [393, 740], [375, 553], [390, 844], [430, 932], [390, 664], [375, 667], [320, 568]];
 const LANDSCAPE = [[844, 390], [932, 430], [667, 375], [659, 393]];
 
-async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0, classic = false, guessed = false} = {}) {
+async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0, classic = false, guessed = false, storage = false} = {}) {
   const context = await browser.newContext({viewport:{width, height}, hasTouch:width < 1024, reducedMotion:'reduce', serviceWorkers:'block'});
   await context.route(/^https?:\/\//, route => {
     const request = route.request(), address = new URL(request.url());
@@ -51,7 +53,7 @@ async function open(browser, [width, height], {room = 2, view = 'orbit', unlocke
     localStorage.setItem('interior-design.project.v2:' + id, JSON.stringify({v:2, id, name:'手機 3D', page:'result', rev:1, activeAt:Date.now(), draft}));
     localStorage.setItem('interior-design.opened.v1:' + id, String(Date.now()));
     sessionStorage.setItem('seeded', '1');
-  }, {id, unlocked, room, classic, guessed, ...big ? {spaces:bigSpaces, homeModel:bigHome}
+  }, {id, unlocked, room, classic, guessed, ...storage ? {spaces:storageSpaces, homeModel:wholeHomeFromBrief(storageSpaces, '兩房一廳加儲藏室')} : big ? {spaces:bigSpaces, homeModel:bigHome}
     : tall ? {spaces:tallSpaces(tall), homeModel:wholeHomeFromBrief(tallSpaces(tall), '三房兩廳，房間都接到走道')} : {spaces, homeModel}});
   const page = await context.newPage();
   const errors = [];
@@ -376,6 +378,21 @@ async function run(browser) {
       assert.equal(await ages.evaluate(node => getComputedStyle(node).backgroundColor), LINEN, `${label}：屋況軌道是 linen`);
       assert.deepEqual(await look('中古屋翻新'), ['true', WHITE, INK, '600'], `${label}：選中的屋況是白底、ink、600`);
       assert.deepEqual((await look('新成屋')).filter((value, index) => index !== 2), ['false', CLEAR, '400'], `${label}：沒選的屋況是透明、400`);
+      assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
+    } finally {
+      await context.close();
+    }
+  }
+  // A room with no quote items yet says 待補工項 in 重點, with no 萬 after it.
+  {
+    const label = `${name} 1440×900 儲藏室的重點`;
+    const {context, page, errors} = await open(browser, [1440, 900], {storage:true});
+    try {
+      const main = page.locator('main');
+      await main.locator('.board-quote').click();
+      const price = main.locator('dialog.board-info .board-info-price');
+      await price.waitFor();
+      assert.match(await price.innerText(), /^待補工項\s*初步報價/, `${label}：沒有報價時不寫「萬」`);
       assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
     } finally {
       await context.close();
