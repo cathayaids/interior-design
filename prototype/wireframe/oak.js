@@ -2951,6 +2951,7 @@ function homePage() {
       homePeople(), invite(), team()),
     el('section', {class:'home-rooms', 'aria-labelledby':'home-rooms-title'},
       el('h2', {id:'home-rooms-title'}, '空間'),
+      state.unlocked && el('a', {href:href('model-stills', id) + '&panel=album', class:'text-link home-photos-link'}, '新家的照片'),
       el('div', {class:'home-room-grid'}, roomCards, addRoom),
       newSpaceOpen && canAdd && newSpaceForm(() => { newSpaceOpen = false; render(false); screen.querySelector('.home-room-add')?.focus({preventScroll:true}); }, id)),
     el('section', {class:'home-versions', 'aria-labelledby':'home-versions-title'},
@@ -12823,13 +12824,34 @@ function modelStillsPage() {
   const photoHref = id => modelStillsHref({panel:'result', photo:id});
   const adjusting = panel === 'adjust';
   const returnToResult = params.get('from') === 'result';
-  const layout = el('section', {class:'model-stills' + (adjusting ? ' still-markup-page' : '')}, el('header', {class:'still-header'},
-    backToHome(),
-    adjusting ? el('a', {href:photoHref(params.get('photo')), class:'text-link'}, '‹ 回結果')
-      : returnToResult ? link('‹ 回成品', 'result', 'text-link') : link('‹ 回編輯', 'edit', 'text-link'),
-    el('h1', {}, adjusting ? '局部修改' : '高清 3D 截圖'),
-    el('nav', {'aria-label':'高清截圖'}, !adjusting && el('a', {href:modelStillsHref(), class:'button secondary'}, '選角度'),
-      el('a', {href:modelStillsHref({panel:'album'}), class:'button secondary'}, '圖集'))), status, body);
+  // E′0–E′5 (NR0–NR5／NMR1–NMR4): one header of its own (the site header is hidden on this page). AI photos are
+  // 即將開放: 拍成照片 and 局部修改 open a demo (示意) that sends nothing; the 3D screenshots stay on this device.
+  const albumPanel = panel === 'album';
+  const fixing = adjusting || panel === 'fix';
+  const backTo = (url, text) => el('a', {href:url, class:'board-chip still-back', 'aria-label':text},
+    '‹', el('span', {class:'still-wide-only'}, ' ' + text));
+  const downloadAll = button('全部下載', null, null, 'button secondary still-download-all');
+  downloadAll.disabled = true;
+  const layout = el('section', {class:'model-stills photo-flow' + (adjusting ? ' still-markup-page' : '')},
+    el('header', {class:'still-header'},
+      fixing ? backTo(adjusting ? photoHref(params.get('photo')) : modelStillsHref({panel:'sample'}), '回結果')
+        : albumPanel ? backTo(href('home'), '回我的家')
+          : returnToResult ? backTo(href('result'), '回成品') : backTo(href('edit'), '回編輯'),
+      el('h1', {}, fixing ? '局部修改' : albumPanel ? '新家的照片' : panel === 'how' ? '為什麼要拍成照片'
+        : panel === 'sample' ? [el('span', {class:'still-wide-only'}, '拍成照片'), el('span', {class:'still-narrow-only'},
+          photoSamples().label + '・' + (STILL_LIGHTS[params.get('light')] ?? STILL_LIGHTS.noon))] : '拍成照片'),
+      el('nav', {'aria-label':'照片'},
+        albumPanel && el('div', {class:'segmented still-tabs', role:'group', 'aria-label':'照片或施工圖'},
+          button('完工照片', null, true, 'seg-btn'), link('施工圖', 'drawings', 'seg-btn')),
+        albumPanel && comingSoon('分享連結'), albumPanel && downloadAll,
+        !panel && el('a', {href:modelStillsHref({panel:'how'}), class:'text-link'}, '怎麼拍的？'),
+        panel === 'rendering' && el('small', {class:'muted'}, '示意・不會送出任何東西'),
+        ['result', 'sample'].includes(panel) && el('a', {href:modelStillsHref({panel:'album'}), class:'text-link'}, '看全部照片'))),
+    status, body);
+  if (['how', 'rendering', 'sample', 'fix'].includes(panel)) {
+    body.append(photoDemo(panel, params));
+    return layout;
+  }
   const visible = () => layout.isConnected && location.hash === hash && projectId === owner.id;
   const urls = new Set();
   let roomApi;
@@ -12845,7 +12867,7 @@ function modelStillsPage() {
     return url;
   };
   const caption = still => [still.label, STILL_ANGLES[still.angle], STILL_LIGHTS[still.light]].join('・');
-  const first = el('a', {href:modelStillsHref(), class:'button primary'}, '拍一張截圖');
+  const first = el('a', {href:modelStillsHref(), class:'button primary'}, '去選角度');
   const downloadName = still => caption(still).replace(/[\\/:*?"<>|]/g, '') + '.jpg';
 
   async function showAlbum() {
@@ -12855,7 +12877,8 @@ function modelStillsPage() {
     if (!visible()) return;
     status.textContent = entries === null ? '無法讀取這台裝置的圖集。' : '';
     if (!entries?.length) {
-      if (entries) body.append(el('p', {}, '這個案子還沒有截圖。'), first);
+      if (entries) body.append(el('p', {}, albumPanel ? '還沒有照片。AI 照片即將開放，可以先看示意，或存 3D 截圖。' : '這個案子還沒有截圖。'), first);
+      if (entries && albumPanel) body.append(photoSampleTile(), el('p', {class:'still-disclaimer'}, PHOTO_DISCLAIMER));
       return;
     }
     const still = entries.find(shot => shot.id === params.get('photo'));
@@ -12898,7 +12921,7 @@ function modelStillsPage() {
       more.hidden = offset >= entries.length;
       for (const item of batch) {
         const frame = el('div', {class:'still-album-frame'});
-        album.append(el('li', {}, el('a', {href:photoHref(item.id)}, frame, el('strong', {}, caption(item)))));
+        album.append(el('li', {}, el('a', {href:photoHref(item.id)}, frame, el('strong', {class:'still-tag'}, caption(item)))));
         draftStore.readModelStill(owner.id, owner.gen, item.id).then(blob => {
           const url = urlOf(blob);
           if (url) frame.append(el('img', {src:url, alt:'', loading:'lazy'}));
@@ -12907,9 +12930,16 @@ function modelStillsPage() {
       }
     };
     const more = button('載入更多', addPage, null, 'button secondary');
-    body.append(el('h2', {}, '本案圖集'), el('p', {}, '這些截圖存於此裝置。打開一張即可下載。'),
-      album, el('div', {class:'actions'}, first, more, link('施工圖', 'drawings', 'button secondary')));
+    body.append(album, el('div', {class:'actions'}, more),
+      el('p', {class:'still-disclaimer'}, '目前是 3D 模型截圖，存在這台裝置。' + PHOTO_DISCLAIMER));
     addPage();
+    downloadAll.disabled = false;
+    downloadAll.onclick = async () => {
+      for (const item of entries) {
+        const url = urlOf(await draftStore.readModelStill(owner.id, owner.gen, item.id));
+        if (url) el('a', {href:url, download:downloadName(item)}).click();
+      }
+    };
   }
 
   if (['album', 'result', 'adjust'].includes(panel)) {
@@ -12924,7 +12954,9 @@ function modelStillsPage() {
   const selection = new Set([initialAngle]);
   let framing = initialAngle;
   let light = Object.hasOwn(STILL_LIGHTS, params.get('light')) ? params.get('light') : 'noon';
-  const view = el('div', {class:'still-frame'}, el('span', {'aria-hidden':'true'}, '輸出構圖'));
+  const view = el('div', {class:'still-frame'}, el('span', {class:'still-frame-box', 'aria-hidden':'true'}),
+    el('span', {class:'still-frame-label', 'aria-hidden':'true'}, '這一張會照這個框拍'),
+    el('span', {class:'still-frame-hint', 'aria-hidden':'true'}, '拖曳調角度'));
   const notice = el('small', {role:'status'});
   const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
   async function waitReady() {
@@ -12935,9 +12967,15 @@ function modelStillsPage() {
     return visible() && roomApi?.stillReady();
   }
   const update = () => {
-    take.textContent = '拍成截圖（' + selection.size + ' 張）';
+    take.textContent = '先存 3D 截圖（' + selection.size + ' 張）';
     take.disabled = !selection.size || !roomApi;
+    photoGo.textContent = '拍成照片（' + selection.size + ' 張）';
+    photoGo.href = modelStillsHref({panel:'rendering', angles:[...selection].join(''), light});
+    photoGo.toggleAttribute('aria-disabled', !selection.size);
+    picked.textContent = '已選 ' + selection.size;
   };
+  const photoGo = el('a', {class:'button primary still-photo-go', onclick:event => { if (!selection.size) event.preventDefault(); }});
+  const picked = el('small', {class:'muted'});
   const take = button('', async () => {
     if (take.disabled) return;
     const batch = [...selection];
@@ -12975,13 +13013,10 @@ function modelStillsPage() {
       controls.disabled = !roomApi;
       update();
     }
-  }, null, 'button primary');
+  }, null, 'text-link still-take');
   const progress = el('progress', {class:'still-progress', value:0, 'aria-label':'已完成的截圖張數'});
   take.disabled = true;
-  const roomPicker = rooms.length > 1 && el('label', {}, '要拍哪個房間',
-    el('select', {'aria-label':'要拍哪個房間', onchange:event => { location.hash = modelStillsHref({room:event.currentTarget.value}); }},
-      rooms.map(space => el('option', {value:space.id, selected:space === room ? '' : null}, space.name))));
-  const anglePicks = Object.entries(STILL_ANGLES).map(([angle, name]) => el('label', {class:'still-option'},
+  const angleCards = Object.entries(STILL_ANGLES).map(([angle, name]) => el('label', {class:'still-card'},
     el('input', {type:'checkbox', checked:selection.has(angle) ? '' : null, onchange:event => {
       if (event.currentTarget.checked) {
         selection.add(angle);
@@ -12989,17 +13024,28 @@ function modelStillsPage() {
         roomApi?.setView(angle);
       } else selection.delete(angle);
       update();
-    }}), name));
-  const lightPicks = Object.entries(STILL_LIGHTS).map(([key,name]) => el('label', {class:'still-option'},
-    el('input', {type:'radio', name:'still-light', checked:key === light ? '' : null, onchange:() => {
-      light = key;
-      roomApi?.setLighting(key, key === 'night');
-    }}), name));
-  const controls = el('fieldset', {class:'still-controls'}, el('legend', {}, label), roomPicker,
-    el('p', {}, '勾選角度後可拖曳構圖，再挑光線。'),
-    el('fieldset', {}, el('legend', {}, '要拍哪幾個角度'), anglePicks),
-    el('fieldset', {}, el('legend', {}, '光線'), lightPicks),
-    el('p', {}, '1536 × 1024・由 3D 模型輸出。AI 完工照片仍在準備。'), notice, take);
+    }}), el('span', {class:'still-card-check', 'aria-hidden':'true'}, IC.check()), el('b', {}, name), el('small', {}, label)));
+  const roomCards = rooms.filter(space => space !== room).slice(0, 3).map(space =>
+    el('a', {href:modelStillsHref({room:space.id}), class:'still-card'}, el('b', {}, space.name), el('small', {}, '換到這個空間')));
+  const lightPicks = Object.entries(STILL_LIGHTS).map(([key, name]) => button(name, event => {
+    light = key;
+    roomApi?.setLighting(key, key === 'night');
+    for (const other of event.currentTarget.parentElement.children) other.setAttribute('aria-pressed', String(other === event.currentTarget));
+    update();
+  }, key === light, 'seg-btn'));
+  const controls = el('fieldset', {class:'still-controls still-shot-panel'},
+    el('legend', {class:'still-sr'}, label),
+    el('h2', {}, '要拍哪幾個角度 ', picked),
+    el('div', {class:'still-cards'}, angleCards, roomCards),
+    el('h3', {class:'still-wide-only'}, '什麼時候'),
+    el('div', {class:'segmented still-tabs', role:'group', 'aria-label':'什麼時候'}, lightPicks),
+    el('label', {class:'still-switch'}, el('span', {}, el('b', {}, '只換材質和光', el('span', {class:'still-wide-only'}, '，不加東西')),
+      el('small', {}, el('span', {class:'still-wide-only'}, '不會多出你沒放的植栽、擺飾'), el('span', {class:'still-narrow-only'}, '不多加東西'))),
+      el('input', {type:'checkbox', role:'switch', checked:''})),
+    notice,
+    el('div', {class:'still-shot-foot'},
+      el('small', {class:'muted'}, '訂閱：每月張數待定・每張約 20 秒 ', pill('即將開放', 'linen')),
+      photoGo, take));
   body.append(progress, el('p', {class:'still-progress-note'}, '離開這頁會停止本次拍攝。'),
     el('div', {class:'still-studio'}, view, controls));
   update();
@@ -13023,6 +13069,125 @@ function modelStillsPage() {
     } catch { fail(); }
   });
   return layout;
+}
+
+const PHOTO_DISCLAIMER = 'AI 完工模擬供材質與氛圍討論；尺寸以模型、施工圖及現場丈量為準。';
+/** A photo action that is not open yet (E′): shown, never pressed. */
+function comingSoon(name, className = 'button secondary') {
+  const control = button([name, el('small', {class:'still-soon'}, '即將開放')], null, null, className);
+  control.disabled = true;
+  return control;
+}
+/** The E′ demo pictures (示意): one generated photo series, the model side is its furnished stage without colour. */
+function photoSamples() {
+  const space = activeSpace();
+  const scene = space?.room ?? draft.room ?? 0;
+  return {model:roomScene(scene, stages.length - 2), photo:roomScene(scene), label:space?.name ?? activeRoomName(),
+    style:roomEdits(space ?? null, draft).style?.name ?? looks[draft.style] ?? looks[0]};
+}
+function photoSampleTile() {
+  const {photo, label} = photoSamples();
+  return el('a', {href:modelStillsHref({panel:'sample'}), class:'still-sample-tile'}, el('img', {src:photo, alt:''}),
+    el('strong', {class:'still-tag'}, label + '・示意'));
+}
+
+/** E′0 為什麼拍成照片, E′2 拍照中, E′3 跟模型對照, E′4 局部修改: demos (示意) that send nothing. */
+function photoDemo(panel, params) {
+  const sample = photoSamples();
+  const modelImg = cls => el('img', {src:sample.model, alt:'', class:'still-model-img ' + (cls ?? '')});
+  const photoImg = cls => el('img', {src:sample.photo, alt:'', class:cls ?? ''});
+  const tag = (text, cls = '') => el('span', {class:'still-tag ' + cls}, text);
+  const light = STILL_LIGHTS[params.get('light')] ?? STILL_LIGHTS.noon;
+  if (panel === 'how') {
+    const card = (eyebrow, title, text) => el('li', {}, el('small', {}, eyebrow), el('b', {}, title), el('p', {}, text));
+    return el('div', {class:'still-how'},
+      el('h2', {}, '3D 看位置，照片看感覺。'),
+      el('p', {class:'muted'}, '3D 再好，看起來還是像模型。格局確定後，用同一個角度「拍成照片」：牆、門窗、家具位置都照模型，只把材質、光線、質感補成真的。'),
+      el('div', {class:'still-how-pair'},
+        el('figure', {}, modelImg(), tag('1　模型（你確定的格局）')),
+        el('span', {class:'still-how-arrow'}, IC.arrow(), el('small', {}, '約 20 秒')),
+        el('figure', {}, photoImg(), tag('2　照片（AI 完工模擬・示意）'))),
+      el('ul', {class:'still-how-cards'},
+        card('不變的', '幾何鎖住', '用同一個角度拍模型畫面、深度和線稿，只准改材質和光。'),
+        card('會變的', '材質、光線、質感', '照你選的風格、白天／傍晚／夜晚、真實商品的材質。'),
+        card('自動檢查', '跟模型比一比', '比對輪廓與家具位置；多了東西（植栽、擺飾）就標出來，一鍵拿掉。'),
+        card('說清楚', '標「AI 模擬」', '照片給你看氛圍；尺寸、施工以模型和施工圖為準。')),
+      el('p', {class:'still-how-foot'}, el('span', {}, el('b', {}, '從哪裡進來　'), '編輯完按「拍成高清照片」・我的家'),
+        el('span', {}, el('b', {class:'still-red'}, '訂閱　'), '才能用：每月張數待定、整套圖集、局部修改・即將開放')),
+      el('div', {class:'actions'}, el('a', {href:modelStillsHref(), class:'button primary'}, '去選角度')));
+  }
+  if (panel === 'rendering') {
+    const angles = [...(params.get('angles') ?? 'A')].filter(key => Object.hasOwn(STILL_ANGLES, key));
+    const shots = angles.length ? angles : ['A'];
+    return el('div', {class:'still-studio still-demo'},
+      el('figure', {class:'still-demo-stage'}, photoImg(), tag('示意', 'still-tag-corner'),
+        el('div', {class:'still-render-chip', role:'status'}, el('span', {class:'still-spinner', 'aria-hidden':'true'}),
+          el('b', {}, '正在把模型拍成照片'), el('small', {}, sample.label + '・1／' + shots.length)),
+        el('a', {href:modelStillsHref({panel:'sample', light:params.get('light') ?? 'noon'}), class:'button primary still-render-next'},
+          '拍好了，看照片（示意）', IC.arrow())),
+      el('aside', {class:'still-controls still-render-panel'}, el('h2', {}, '進度'),
+        el('ul', {class:'still-render-list'}, shots.map((angle, index) => el('li', {},
+          modelImg(), el('span', {}, el('b', {}, sample.label + '・' + STILL_ANGLES[angle]), el('small', {}, index ? '排隊中' : '補上材質與光線')),
+          !index && el('span', {class:'still-spinner', 'aria-hidden':'true'})))),
+        el('ul', {class:'still-render-steps'},
+          el('li', {class:'done'}, IC.check(), '從模型輸出畫面、深度和線稿'),
+          el('li', {class:'now'}, el('span', {class:'still-spinner', 'aria-hidden':'true'}), '補上材質與光線'),
+          el('li', {}, el('span', {class:'still-dot', 'aria-hidden':'true'}), '和模型比對，有沒有多東西')),
+        el('p', {class:'muted'}, 'AI 照片即將開放；這是示意，沒有送出任何東西。')));
+  }
+  if (panel === 'sample') {
+    const compare = el('figure', {class:'still-demo-stage still-compare', 'data-view':'split', style:'--still-split:42%'},
+      photoImg(), el('div', {class:'still-compare-model'}, modelImg()),
+      tag('模型', 'still-tag-left'), tag('照片・AI 模擬（示意）', 'still-tag-right'),
+      el('input', {type:'range', min:0, max:100, value:42, class:'still-compare-range', 'aria-label':'模型和照片對照',
+        oninput:event => compare.style.setProperty('--still-split', event.target.value + '%')}));
+    const views = [['split', '左右對照'], ['photo', '照片'], ['model', '模型']].map(([key, name]) => button(name, event => {
+      compare.dataset.view = key;
+      for (const other of event.currentTarget.parentElement.children) other.setAttribute('aria-pressed', String(other === event.currentTarget));
+    }, key === 'split', 'seg-btn'));
+    const check = (ok, title, note) => el('li', {class:ok ? 'ok' : 'warn'}, el('span', {class:'still-check-mark', 'aria-hidden':'true'}, ok ? IC.check() : '!'),
+      el('span', {}, el('b', {}, title), note && el('small', {}, note)), !ok && comingSoon('拿掉', 'text-link'));
+    return el('div', {class:'still-studio still-demo'},
+      el('div', {class:'still-demo-visual'},
+        el('div', {class:'segmented still-tabs still-view-tabs still-wide-only', role:'group', 'aria-label':'怎麼看'}, views), compare,
+        el('p', {class:'still-narrow-only still-compare-legend'}, el('span', {}, '← 模型'), el('span', {}, '照片・AI 模擬 →')),
+        el('div', {class:'still-thumbs still-wide-only'}, el('span', {class:'still-thumb current'}, photoImg()),
+          el('a', {href:modelStillsHref(), class:'still-thumb-add'}, '＋ 再拍一個角度'))),
+      el('aside', {class:'still-controls still-sample-panel'},
+        el('h2', {class:'still-wide-only'}, sample.label + '・' + light),
+        el('p', {class:'muted still-wide-only'}, '照' + sample.style + '・示意'),
+        el('h3', {}, '跟模型比一比'),
+        el('ul', {class:'still-checks'}, check(true, '牆、窗、樑的位置一致'), check(true, '家具位置一致'), check(false, '多了一個抱枕', '模型裡沒有')),
+        el('p', {class:'still-disclaimer-box'}, '這是 AI 完工模擬（示意），給你看材質和氛圍。紋理、反光、軟裝可能和實品不同；尺寸以模型和施工圖為準。'),
+        el('div', {class:'still-panel-foot'}, comingSoon('下載'),
+          el('a', {href:modelStillsHref({panel:'fix'}), class:'button secondary'}, el('span', {class:'still-wide-only'}, '局部'), '修改'),
+          el('a', {href:modelStillsHref({panel:'album'}), class:'button primary'}, el('span', {class:'still-wide-only'}, '好，'), '下一張'))));
+  }
+  // fix: 局部修改 (E′4); the circle and the versions show how it will work, the change itself is 即將開放.
+  const say = el('input', {type:'text', class:'still-say', 'aria-label':'要怎麼改', placeholder:'把這個抱枕拿掉'});
+  const hints = ['拿掉', '換成真實商品', '燈光暖一點', '地板顏色淺一點'].map((text, index) => button(text, () => {
+    say.value = text;
+    say.focus({preventScroll:true});
+  }, null, 'still-chip' + (index > 2 ? ' still-wide-only' : '')));
+  const sayRow = el('div', {class:'still-say-row'}, say,
+    comingSoon(IC.mic(), 'still-say-icon'), comingSoon(IC.arrow(), 'still-say-icon still-say-send'));
+  return el('div', {class:'still-studio still-demo'},
+    el('figure', {class:'still-demo-stage still-fix-stage'}, photoImg(),
+      el('span', {class:'still-fix-ring', 'aria-hidden':'true'}, tag('圈起來的地方', 'still-wide-only')),
+      tag('用手指圈起來', 'still-tag-corner still-narrow-only'),
+      el('div', {class:'still-fix-tools still-wide-only', role:'group', 'aria-label':'圈選工具'},
+        button('圈選', null, true, 'seg-btn'), comingSoon('擦掉', 'seg-btn'), comingSoon('復原', 'seg-btn'))),
+    el('aside', {class:'still-controls still-fix-panel'},
+      el('h2', {}, el('span', {class:'still-wide-only'}, '圈起來，'), '說要怎麼改 ', pill('即將開放', 'linen')),
+      el('p', {class:'muted still-wide-only'}, '只改圈起來的地方，其他不動'),
+      sayRow, el('div', {class:'still-chips'}, hints),
+      el('h3', {class:'still-wide-only'}, '版本'),
+      el('div', {class:'still-versions still-wide-only'},
+        el('figure', {class:'current'}, photoImg(), tag('v1 原本')),
+        el('figure', {class:'still-version-next'}, el('small', {}, '改好的 v2 會出現在這裡'))),
+      el('div', {class:'still-panel-foot'},
+        el('a', {href:modelStillsHref({panel:'sample'}), class:'button secondary still-wide-only'}, '用 v1'),
+        comingSoon('用這版', 'button primary still-wide-only'), comingSoon('改這裡', 'button primary still-narrow-only'))));
 }
 
 function pricingPage() {
