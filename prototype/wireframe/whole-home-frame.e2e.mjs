@@ -185,10 +185,12 @@ async function run([width, height], layout) {
         await assertFramed('after orbiting');
       });
 
+      // A room opens on the 12/08 D1 board, whose 平面 goes back to the whole home.
+      const backToHome = () => page.locator('main .board-modes').getByRole('button', {name:'平面', exact:true}).click();
       await step('選房：下方房間按鈕打開那一間，回整間仍完整取景', async () => {
         await page.locator('.home-overview-rooms').getByRole('button', {name:'主臥', exact:true}).click();
         await page.waitForFunction(() => document.querySelector('.focused-result')?.dataset.view === 'orbit');
-        await page.getByRole('group', {name:'整間或房間'}).getByRole('button', {name:'整間', exact:true}).click();
+        await backToHome();
         await wholeHomeShown();
         await assertFramed('back to 整間');
       });
@@ -198,7 +200,7 @@ async function run([width, height], layout) {
         // On desktop the framed centre may land on a wall. Tap inside the preset's living room.
         await page.mouse.click(frame.x + frame.width * .5, frame.y + frame.height * (phone ? .5 : .36));
         await page.waitForFunction(() => document.querySelector('.focused-result')?.dataset.view === 'orbit', null, {timeout:5000});
-        await page.getByRole('group', {name:'整間或房間'}).getByRole('button', {name:'整間', exact:true}).click();
+        await backToHome();
         await wholeHomeShown();
       });
 

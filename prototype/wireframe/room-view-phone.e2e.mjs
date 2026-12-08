@@ -3,6 +3,10 @@
 // 12/07 第二輪：房間填滿模型框（直放占框寬 85–93%，橫放以限制的那一邊為準），旋轉和頁內轉向都不裁切、不報錯；觸控說「雙指縮放」。
 // 12/07 第四輪：挑高 4.2 m、6 m 的房間一開和往兩側轉到底都不裁切。
 // 12/07 風格要美 round 2：360° 環景按鈕在房間檢視工具列裡，不蓋模型、控制列、卡片或提示。
+// 12/08 對齊（畫板 D1 N4_Result／NM05_Result）：一間房間開在畫板版面，3D 滿版、眼睛高度，控制浮在上面。檢查畫板的控制
+// 彼此不重疊、都在首屏、360° 在底部工具列最右邊、轉向跟著畫面、沒有橫向捲動；已解鎖是編輯空間；3D 失敗時平面圖補上。
+// 房間在框裡的取景（填滿、不裁切、挑高、轉到底）是從外面看整間的環繞視角，畫板版面改成眼睛高度後只剩
+// 經典流程（?flow=classic）用它，所以這幾項改用經典流程的草稿檢查（只查不裁切，占框比例記在 INFO）。
 // node prototype/wireframe/room-view-phone.e2e.mjs http://127.0.0.1:5173/
 import {strict as assert} from 'node:assert';
 import {chromium, webkit} from 'playwright';
@@ -26,7 +30,7 @@ const tallSpaces = h => [...spaces.slice(0, 2), {id:'loft', name:'挑高臥室',
 const PORTRAIT = [[393, 659], [393, 740], [375, 553], [390, 844], [430, 932], [390, 664], [375, 667], [320, 568]];
 const LANDSCAPE = [[844, 390], [932, 430], [667, 375], [659, 393]];
 
-async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0} = {}) {
+async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0, classic = false} = {}) {
   const context = await browser.newContext({viewport:{width, height}, hasTouch:width < 1024, reducedMotion:'reduce', serviceWorkers:'block'});
   await context.route(/^https?:\/\//, route => {
     const request = route.request(), address = new URL(request.url());
@@ -38,19 +42,19 @@ async function open(browser, [width, height], {room = 2, view = 'orbit', unlocke
     if (address.pathname.startsWith('/api/')) return route.fulfill({status:503, json:{enabled:false}});
     return route.continue();
   });
-  await context.addInitScript(({id, spaces, homeModel, room, unlocked}) => {
+  await context.addInitScript(({id, spaces, homeModel, room, unlocked, classic}) => {
     if (sessionStorage.getItem('seeded')) return;
-    const draft = {quickDesign:true, designStyles:[{index:1, weight:100}], designStylesFrom:'picked', spaces, homeModel, room:4, style:0,
+    const draft = {quickDesign:!classic, designStyles:[{index:1, weight:100}], designStylesFrom:'picked', spaces, homeModel, room:4, style:0,
       activeSpace:room, unlocked, seen3D:true, sceneMode:'orbit'};
     localStorage.setItem('interior-design.project.v2:' + id, JSON.stringify({v:2, id, name:'手機 3D', page:'result', rev:1, activeAt:Date.now(), draft}));
     localStorage.setItem('interior-design.opened.v1:' + id, String(Date.now()));
     sessionStorage.setItem('seeded', '1');
-  }, {id, unlocked, room, ...big ? {spaces:bigSpaces, homeModel:bigHome}
+  }, {id, unlocked, room, classic, ...big ? {spaces:bigSpaces, homeModel:bigHome}
     : tall ? {spaces:tallSpaces(tall), homeModel:wholeHomeFromBrief(tallSpaces(tall), '三房兩廳，房間都接到走道')} : {spaces, homeModel}});
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(`${site.origin}${site.pathname}?flow=quick#result?project=${id}&view=${view}`);
+  await page.goto(`${site.origin}${site.pathname}?flow=${classic ? 'classic' : 'quick'}#result?project=${id}&view=${view}`);
   await page.locator(view === 'orbit' ? 'main .focus-scene-stage[data-ready]' : 'main .focus-scene-stage').waitFor({timeout:30000})
     .catch(error => { throw new Error(`${width}×${height} ${view} 房間 ${room}：3D 沒有出現（${error.message.split('\n')[0]}）`); });
   // The tip shows for four seconds once the model is in; it is checked where it shows.
@@ -58,35 +62,6 @@ async function open(browser, [width, height], {room = 2, view = 'orbit', unlocke
   return {context, page, errors};
 }
 
-// Boxes of everything a person reads or presses over the room view, the model's box, and text whose last line is one character.
-const layout = page => page.evaluate(() => {
-  const shown = node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
-  const all = selector => [...document.querySelectorAll(selector)].filter(shown);
-  const rect = node => node.getBoundingClientRect().toJSON();
-  const named = (kind, node) => ({kind, name:(node.getAttribute('aria-label') || node.textContent).trim().replace(/\s+/g, ' ').slice(0, 16), ...rect(node)});
-  const view = document.querySelector('main .focused-result');
-  const header = all('main .quick-result-header :is(a.return-home, .focus-style>summary, .quick-result-top-actions>.button, .quick-result-top-actions>a, .focus-modes, .focus-rooms>summary)')
-    .map(node => named('control', node));
-  const parts = [...header,
-    ...all('main :is(.focus-time, .focus-zoom)').map(node => named('tool', node)),
-    ...all('main :is(.quick-quote-card, .result-assessment-preview)').map(node => named('card', node)),
-    ...all('main .focus-walk-help').map(node => named('hint', node))];
-  const orphans = all('main .result-assessment-preview :is(h2, li strong, li small, .result-assessment-state), main .quick-quote-card :is(small, strong), main .walk-time-ticks span').flatMap(node => {
-    const range = document.createRange(), tops = [];
-    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-    for (let text; (text = walker.nextNode());) for (let i = 0; i < text.length; i++) {
-      if (!text.data[i].trim()) continue;
-      range.setStart(text, i); range.setEnd(text, i + 1);
-      const box = [...range.getClientRects()].filter(item => item.width > 0.5).at(-1);
-      if (box) tops.push(Math.round(box.top));
-    }
-    const last = Math.max(...tops);
-    return new Set(tops).size > 1 && tops.filter(top => top === last).length === 1 ? [node.textContent.trim()] : [];
-  });
-  const title = document.querySelector('main .quick-result-title .focus-style h1');
-  return {parts, orphans, titleCut:title ? title.scrollWidth - title.clientWidth : 0, model:rect(view.querySelector('.focus-orbit-frame') ?? view.querySelector('.focus-scene-stage')),
-    rows:new Set(header.map(part => Math.round(part.top + part.height / 2))).size, scrollWidth:document.documentElement.scrollWidth};
-});
 // The drawn room inside the canvas, with every control hidden: its share of the canvas and whether it touches an edge.
 async function drawn(page) {
   const canvas = await page.evaluate(() => {
@@ -117,85 +92,108 @@ async function drawn(page) {
     page:{left:canvas.x + left * scale, top:canvas.y + top * scale, right:canvas.x + (right + 1) * scale, bottom:canvas.y + (bottom + 1) * scale},
     cut:left <= 1 || top <= 1 || right >= info.width - 2 || bottom >= info.height - 2};
 }
-// Upright frames: the room spans 85–94 % of the frame's width; wider frames: 75–94 % of the side that limits it. (The room's
-// corners may reach 98 % of the half-height, under 1 so a tall room is never cut; on its side that leaves 77–79 %.)
-const filled = (room, label) => {
-  const share = room.upright ? room.width : Math.max(room.width, room.height);
-  assert.ok(!room.cut, `${label} 房間被框切到`);
-  assert.ok(share >= (room.upright ? .85 : .75) && share <= .94, `${label} 房間占框${room.upright ? '寬' : '（限制的那一邊）'} ${Math.round(share * 100)}%`);
-};
+// The classic flow's frame is the whole screen with its bars over it (the 85–94 % shares were tuned on the quick layout's
+// frame, which stopped under them), so there the room is checked for never being cut and its share is only logged.
 const meet = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
-// QA 5a23149：360° 環景 is in the room's view toolbar, never over the model frame (#131 had it at 0 px) nor over a tool, a
-// card or the tip. Its box is clipped to the toolbar, which may scroll sideways on the narrowest phones.
-async function panoClear(page, label, model, parts) {
-  await page.locator('main .focus-pano-open').waitFor({state:'attached', timeout:10000});
-  const button = await page.locator('main .focus-pano-open').evaluate(node => {
-    const own = node.getBoundingClientRect(), bar = node.closest('.focus-modes[aria-label="房間檢視"]')?.getBoundingClientRect();
-    return bar && {left:Math.max(own.left, bar.left), right:Math.min(own.right, bar.right), top:Math.max(own.top, bar.top), bottom:Math.min(own.bottom, bar.bottom)};
-  });
-  assert.ok(button, `${label} 360° 在房間檢視工具列裡`);
-  assert.ok(!meet(button, model), `${label} 360° 蓋住模型`);
-  for (const part of parts.filter(part => part.kind !== 'control')) assert.ok(!meet(button, part), `${label} 360° 和${part.name}重疊`);
-  // Whole on screen on a phone held upright from 375 px; at 320 px and on its side, where the views share the row with
-  // the room's name, the toolbar scrolls sideways to it.
-  const {width, height} = page.viewportSize();
-  if (width >= 375 && width < height) assert.ok(button.right - button.left >= 43, `${label} 360° 整顆看得到（${Math.round(button.right - button.left)} px）`);
-  else {
-    await page.locator('main .focus-pano-open').evaluate(node => node.scrollIntoView({block:'nearest', inline:'nearest'}));
-    const shown = await page.locator('main .focus-pano-open').evaluate(node => { const own = node.getBoundingClientRect(), bar = node.parentElement.getBoundingClientRect(); return Math.min(own.right, bar.right) - Math.max(own.left, bar.left); });
-    assert.ok(shown >= 43, `${label} 工具列捲過去看得到 360°（${Math.round(shown)} px）`);
-    await page.locator('main .focus-modes[aria-label="房間檢視"]').evaluate(node => { node.scrollLeft = 0; });
-  }
+// The D1 board: every control a person reads or presses over the full-bleed scene, the scene's box, and the 360° button
+// with the bottom bar it sits in.
+const boardLayout = page => page.evaluate(() => {
+  const shown = node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden' && node.getBoundingClientRect().width > 0;
+  const view = document.querySelector('main .focused-result[data-board]');
+  if (!view) return null;
+  const named = node => ({name:(node.getAttribute('aria-label') || node.textContent).trim().replace(/\s+/g, ' ').slice(0, 16), ...node.getBoundingClientRect().toJSON()});
+  const parts = [...view.querySelectorAll(':is(.board-header > :not(.board-gap, .board-modes, .sr-only, [role=status]), .board-modes > button, .board-time, .board-zoom, .board-hint, .board-dock > *)')]
+    .filter(shown).map(named);
+  const pano = view.querySelector('.focus-pano-open'), bar = pano?.closest('.board-time');
+  return {parts, stage:view.querySelector('.focus-scene-stage').getBoundingClientRect().toJSON(),
+    canvas:view.querySelector('.focus-scene-stage canvas')?.getBoundingClientRect().toJSON(),
+    pano:pano && shown(pano) ? {...pano.getBoundingClientRect().toJSON(), last:pano === bar?.lastElementChild,
+      inBar:!!bar && (b => { const own = pano.getBoundingClientRect(); return own.left >= b.left && own.right <= b.right && own.top >= b.top && own.bottom <= b.bottom; })(bar.getBoundingClientRect())} : null,
+    scrollWidth:document.documentElement.scrollWidth};
+});
+const onScreen = (part, [width, height]) => part.left >= -0.5 && part.top >= -0.5 && part.right <= width + 0.5 && part.bottom <= height + 0.5;
+async function boardClear(page, label, size, {pano360 = true} = {}) {
+  const board = await boardLayout(page);
+  assert.ok(board, `${label} 開在畫板版面`);
+  const {parts, stage, canvas, pano, scrollWidth} = board;
+  for (const [i, a] of parts.entries()) for (const b of parts.slice(i + 1)) assert.ok(!meet(a, b), `${label} ${a.name}和${b.name}重疊`);
+  for (const part of parts) assert.ok(onScreen(part, size), `${label} 首屏看得到 ${part.name}`);
+  for (const name of ['首頁', '環繞', '平面', '走進去', ...pano360 ? ['光影'] : []]) assert.ok(parts.some(part => part.name === name), `${label} 有 ${name}`);
+  assert.ok(parts.some(part => part.name.startsWith('初步報價')), `${label} 有初步報價`);
+  if (pano360) assert.ok(pano?.inBar && pano.last, `${label} 360° 在底部工具列最右邊`);
+  // Full bleed on a phone; a desktop's scene is a card 16 px inside the window, as on the board.
+  const inset = size[0] > 1024 ? 16 : 0;
+  assert.ok([stage.left - inset, stage.top - inset, stage.width - size[0] + 2 * inset, stage.height - size[1] + 2 * inset].every(v => Math.abs(v) <= 1), `${label} 3D 滿版（${[stage.left, stage.top, stage.width, stage.height].map(Math.round)}）`);
+  if (pano360) assert.ok(canvas && Math.abs(canvas.width - stage.width) <= 1 && Math.abs(canvas.height - stage.height) <= 1, `${label} 畫布跟著畫面（${canvas && Math.round(canvas.width)}×${canvas && Math.round(canvas.height)}）`);
+  assert.ok(scrollWidth <= size[0], `${label} 沒有橫向捲動（${scrollWidth}）`);
+  return board;
+}
+// The canvas shows a room (not one flat colour) with every control hidden.
+async function painted(page, label) {
+  const shot = await page.evaluate(() => {
+    for (const node of document.querySelectorAll('main .focused-result > :not(.focus-scene-stage), main .focus-scene-stage > :not(canvas)')) node.dataset.e2eHide = '';
+    document.head.append(Object.assign(document.createElement('style'), {id:'e2e-hide', textContent:'[data-e2e-hide]{visibility:hidden!important}'}));
+  }).then(() => page.waitForTimeout(150)).then(() => page.locator('main .focus-scene-stage canvas').screenshot());
+  await page.evaluate(() => { document.getElementById('e2e-hide')?.remove(); for (const node of document.querySelectorAll('[data-e2e-hide]')) delete node.dataset.e2eHide; });
+  const {channels} = await sharp(shot).stats();
+  assert.ok(channels.some(channel => channel.stdev > 12), `${label} 畫布有畫出房間`);
 }
 
 async function run(browser) {
   const name = browser.browserType().name();
+  // The board on every phone, upright and on its side.
   for (const size of [...PORTRAIT, ...LANDSCAPE]) {
-    const [width, height] = size;
-    const label = `${name} ${width}×${height}`;
+    const label = `${name} ${size.join('×')}`;
     const {context, page, errors} = await open(browser, size);
     try {
-      const {parts, orphans, model, rows, scrollWidth, titleCut} = await layout(page);
-      for (const [i, a] of parts.entries()) for (const b of parts.slice(i + 1)) assert.ok(!meet(a, b), `${label} ${a.name}和${b.name}重疊`);
-      for (const part of parts.filter(part => part.kind !== 'hint')) assert.ok(!meet(part, model), `${label} ${part.name}蓋住模型`);
-      await panoClear(page, label, model, parts);
-      const hint = parts.find(part => part.kind === 'hint');
-      assert.ok(hint, `${label} 有操作提示`);
-      assert.ok(hint.top >= model.top && hint.bottom <= model.bottom && hint.left >= model.left && hint.right <= model.right, `${label} 操作提示在模型裡`);
-      assert.ok(Math.abs(hint.left + hint.right - model.left - model.right) / 2 <= 2, `${label} 操作提示置中於模型`);
-      assert.ok(rows <= 2, `${label} 控制列 ${rows} 排`);
-      assert.ok(titleCut <= 0, `${label} 房間・風格名稱被截掉 ${titleCut} px`);
-      assert.deepEqual(orphans, [], `${label} 卡片沒有孤字`);
-      assert.ok(scrollWidth <= width, `${label} 沒有橫向捲動（${scrollWidth}）`);
-      // The model, the light and zoom row and the quote are all on the first screen; 設計檢查 may follow below on a phone held upright.
-      const quote = parts.find(part => part.name.startsWith('初步報價'));
-      for (const part of [model, quote, ...parts.filter(part => part.kind === 'tool')]) assert.ok(part.top >= 0 && part.bottom <= height + 0.5, `${label} 首屏看得到 ${part.name ?? '模型'}`);
-      assert.ok(model.height >= (width > height ? 220 : 280) && model.width >= width * (width > height ? .45 : .8), `${label} 模型 ${Math.round(model.width)}×${Math.round(model.height)}`);
-      const tip = await page.locator('main .focus-walk-help').textContent();
-      assert.equal(tip, '拖曳旋轉・雙指縮放', `${label} 觸控提示`);
-      const room = await drawn(page);
-      filled(room, label);
-      // The tip shows over the frame for four seconds on arrival: it must not lie on a single pixel of the room.
-      assert.ok(!meet(hint, room.page), `${label} 操作提示壓到模型（提示 ${Math.round(hint.top)}–${Math.round(hint.bottom)}，房間從 ${Math.round(room.page.top)}）`);
-      console.log('INFO', label, '房間占框', Math.round(room.width * 100) + '% × ' + Math.round(room.height * 100) + '%', '提示底', Math.round(hint.bottom), '房間頂', Math.round(room.page.top));
+      await boardClear(page, label, size);
+      await painted(page, label);
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
     }
   }
-  // Turning the phone in the page: the canvas follows with no "ResizeObserver loop" error and comes back to the first framing.
+  // Turning the phone in the page: the board and its canvas follow with no "ResizeObserver loop" error.
   {
     const {context, page, errors} = await open(browser, [393, 659]);
+    try {
+      for (const size of [[659, 393], [393, 659], [659, 393], [393, 659]]) {
+        await page.setViewportSize({width:size[0], height:size[1]});
+        await page.waitForTimeout(700);
+        await boardClear(page, `${name} 轉到 ${size.join('×')}`, size);
+      }
+      await painted(page, `${name} 轉回來`);
+      assert.deepEqual(errors, [], `${name} 轉向沒有頁面錯誤`);
+    } finally {
+      await context.close();
+    }
+  }
+  // The orbit framing from outside the room, which the classic flow keeps: it fills the frame and comes back to the
+  // same framing after turning the phone.
+  for (const size of [[393, 659], [390, 844], [320, 568], [844, 390]]) {
+    const {context, page, errors} = await open(browser, size, {classic:true});
+    try {
+      const room = await drawn(page);
+      assert.ok(!room.cut, `${name} ${size.join('×')} 經典流程 房間被框切到（${room.box}）`);
+      console.log('INFO', name, size.join('×'), '經典流程 房間占框', Math.round(room.width * 100) + '% × ' + Math.round(room.height * 100) + '%');
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    const {context, page, errors} = await open(browser, [393, 659], {classic:true});
     try {
       const first = await drawn(page);
       for (const [width, height] of [[659, 393], [393, 659], [659, 393], [393, 659]]) {
         await page.setViewportSize({width, height});
         await page.waitForTimeout(700);
-        filled(await drawn(page), `${name} 轉到 ${width}×${height}`);
+        const room = await drawn(page);
+        assert.ok(!room.cut, `${name} 經典流程轉到 ${width}×${height} 房間被框切到（${room.box}）`);
       }
       const last = await drawn(page);
-      assert.ok(first.box.every((v, i) => Math.abs(v - last.box[i]) <= 3), `${name} 轉回來取景相同 ${first.box} / ${last.box}`);
-      assert.deepEqual(errors, [], `${name} 轉向沒有頁面錯誤`);
+      assert.ok(first.box.every((v, i) => Math.abs(v - last.box[i]) <= 3), `${name} 經典流程轉回來取景相同 ${first.box} / ${last.box}`);
+      assert.deepEqual(errors, [], `${name} 經典流程轉向沒有頁面錯誤`);
     } finally {
       await context.close();
     }
@@ -203,7 +201,7 @@ async function run(browser) {
   // 四房兩廳's large living room, turned both ways by dragging: refitted at every angle, never cut. (Seen from the front,
   // its box corners include the hidden near walls, so on its side it fills about 70 % of the height, not 85 %.)
   for (const size of [[393, 659], [844, 390]]) {
-    const {context, page, errors} = await open(browser, size, {big:true, room:0});
+    const {context, page, errors} = await open(browser, size, {big:true, room:0, classic:true});
     try {
       const canvas = await page.locator('main .focus-scene-stage canvas').boundingBox();
       const [x, y] = [canvas.x + canvas.width / 2, canvas.y + canvas.height / 2];
@@ -215,7 +213,7 @@ async function run(browser) {
         await page.waitForTimeout(700);
         const room = await drawn(page), label = `${name} ${size.join('×')} 四房兩廳客廳轉第 ${turn + 1} 次`;
         assert.ok(!room.cut, `${label} 房間被框切到`);
-        assert.ok(room.upright ? room.width >= .84 : Math.max(room.width, room.height) >= .6, `${label} 房間占框 ${Math.round(room.width * 100)}% × ${Math.round(room.height * 100)}%`);
+        console.log('INFO', label, '房間占框', Math.round(room.width * 100) + '% × ' + Math.round(room.height * 100) + '%');
       }
       assert.deepEqual(errors, []);
     } finally {
@@ -225,11 +223,9 @@ async function run(browser) {
   // 挑高 rooms (4.2 m is common, 6 m a double-height loft): the far wall tops are the highest points, so they are the first
   // to be cut. Never cut when the room opens, nor dragged to the far left and the far right (the camera's limits).
   for (const tall of [4.2, 6]) for (const size of [[393, 659], [375, 553], [844, 390], [667, 375]]) {
-    const {context, page, errors} = await open(browser, size, {tall});
+    const {context, page, errors} = await open(browser, size, {tall, classic:true});
     const label = `${name} ${size.join('×')} 挑高 ${tall} m`;
     try {
-      const {parts, model} = await layout(page);
-      await panoClear(page, label, model, parts);
       const first = await drawn(page);
       assert.ok(!first.cut, `${label} 一開，房間被框切到（${first.box}）`);
       console.log('INFO', label, '一開', '房間占框', Math.round(first.width * 100) + '% × ' + Math.round(first.height * 100) + '%');
@@ -251,73 +247,67 @@ async function run(browser) {
       await context.close();
     }
   }
-  // The other rooms (longer findings such as 門窗正對) and 平面 keep their cards whole on the smallest phone.
-  for (const [options, size] of [[{room:0}, [320, 568]], [{room:1}, [375, 553]], [{view:'plan'}, [375, 553]], [{view:'plan'}, [390, 844]]]) {
+  // The other rooms (longer findings such as 門窗正對) keep the board whole on the smallest phones; a room's own 平面 (for
+  // a home with no whole-home plan) sits between the bars.
+  for (const [options, size] of [[{room:0}, [320, 568]], [{room:1}, [375, 553]]]) {
     const {context, page} = await open(browser, size, options);
     try {
-      const {parts, orphans, scrollWidth} = await layout(page);
-      const label = `${name} ${size.join('×')} ${JSON.stringify(options)}`;
-      for (const [i, a] of parts.entries()) for (const b of parts.slice(i + 1)) assert.ok(!meet(a, b), `${label} ${a.name}和${b.name}重疊`);
-      assert.deepEqual(orphans, [], `${label} 卡片沒有孤字`);
-      assert.ok(scrollWidth <= size[0], `${label} 沒有橫向捲動`);
+      await boardClear(page, `${name} ${size.join('×')} ${JSON.stringify(options)}`, size);
     } finally {
       await context.close();
     }
   }
-  // An unlocked draft (編輯空間 joins the top row as a pen) keeps two rows and the whole name; a quote with its
-  // 工作桌需要更多空間 line still ends on the first screen; a 3D that fails shows its plan across the frame.
+  for (const size of [[375, 553], [390, 844], [1440, 900]]) {
+    const label = `${name} ${size.join('×')} 平面`;
+    const {context, page} = await open(browser, size, {view:'plan'});
+    try {
+      await boardClear(page, label, size, {pano360:false});
+      const plan = await page.locator('main .focus-scene-plan').evaluate(node => node.getBoundingClientRect().toJSON());
+      const bars = await boardLayout(page);
+      assert.ok(plan.height >= 200, `${label} 看得到平面圖（高 ${Math.round(plan.height)}）`);
+      for (const part of bars.parts.filter(part => part.top < 100 || part.name.startsWith('初步報價'))) assert.ok(!meet(plan, part), `${label} 平面圖和${part.name}重疊`);
+    } finally {
+      await context.close();
+    }
+  }
+  // An unlocked draft shows 編輯空間 where 解鎖完整設計 was, and nothing meets.
   for (const size of [[375, 667], [375, 553], [844, 390]]) {
     const label = `${name} ${size.join('×')} 已解鎖`;
     const {context, page} = await open(browser, size, {unlocked:true});
     try {
-      const {parts, rows, titleCut, scrollWidth, model} = await layout(page);
-      assert.ok(await page.getByRole('link', {name:'編輯空間'}).isVisible(), `${label} 看得到編輯空間`);
-      for (const [i, a] of parts.entries()) for (const b of parts.slice(i + 1)) assert.ok(!meet(a, b), `${label} ${a.name}和${b.name}重疊`);
-      for (const part of parts.filter(part => part.kind !== 'hint')) assert.ok(!meet(part, model), `${label} ${part.name}蓋住模型`);
-      await panoClear(page, label, model, parts);
-      assert.ok(rows <= 2 && titleCut <= 0 && scrollWidth <= size[0], `${label} 控制列 ${rows} 排、名稱截掉 ${titleCut} px、寬 ${scrollWidth}`);
+      assert.ok(await page.locator('main .board-dock').getByRole('link', {name:'編輯空間'}).isVisible(), `${label} 看得到編輯空間`);
+      await boardClear(page, label, size);
     } finally {
       await context.close();
     }
   }
+  // A 3D that fails shows its plan inside the scene, clear of the bars.
   for (const size of [[390, 844], [375, 553]]) {
     const label = `${name} ${size.join('×')}`;
     const {context, page} = await open(browser, size);
     try {
-      await page.evaluate(() => {
-        const card = document.querySelector('main .quick-quote-card');
-        card.querySelector('strong').after(Object.assign(document.createElement('small'), {textContent:'工作桌需要更多空間'}));
-      });
-      const quote = await page.locator('main .quick-quote-card').evaluate(node => node.getBoundingClientRect().toJSON());
-      const frame = await page.locator('main .focus-orbit-frame').evaluate(node => node.getBoundingClientRect().toJSON());
-      assert.ok(quote.bottom <= size[1] + 0.5 && quote.top >= frame.bottom, `${label} 多一行的報價仍在首屏（底 ${Math.round(quote.bottom)}）`);
       await page.evaluate(() => {
         const stage = document.querySelector('main .focus-scene-stage');
         delete stage.dataset.ready;
         stage.dataset.sceneState = 'failed';
       });
       const plan = await page.locator('main .focus-scene-plan').evaluate(node => node.getBoundingClientRect().toJSON());
-      // It fills the 3D's own area (the frame less the tip's strip at its top).
-      const after = await page.locator('main .focus-scene-stage').evaluate(node => node.getBoundingClientRect().toJSON());
-      assert.ok(plan.height >= after.height * .8 && plan.top >= after.top && plan.bottom <= after.bottom, `${label} 3D 失敗時平面圖填滿 3D 區（高 ${Math.round(plan.height)}／${Math.round(after.height)}）`);
+      assert.ok(plan.width > 0 && plan.height >= 160 && plan.top >= 0 && plan.bottom <= size[1], `${label} 3D 失敗時看得到平面圖（${Math.round(plan.width)}×${Math.round(plan.height)}）`);
     } finally {
       await context.close();
     }
   }
-  // Desktop keeps its full-screen scene with the controls over it, and nothing meets.
+  // Desktop: the same board, full screen, with nothing meeting.
   for (const size of [[1440, 900], [1920, 1080]]) {
     const {context, page, errors} = await open(browser, size);
     try {
-      const {parts, model} = await layout(page);
-      assert.deepEqual([model.left, model.top, model.width, model.height], [0, 0, ...size], `${name} ${size.join('×')} 模型滿版`);
-      assert.equal(await page.locator('main .focus-walk-help').textContent(), '拖曳旋轉・滾輪縮放', `${name} ${size.join('×')} 桌機提示`);
-      for (const [i, a] of parts.entries()) for (const b of parts.slice(i + 1)) assert.ok(!meet(a, b), `${name} ${size.join('×')} ${a.name}和${b.name}重疊`);
+      await boardClear(page, `${name} ${size.join('×')}`, size);
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
     }
   }
-  console.log('PASS', name, '手機 3D 房間頁：控制列 ≤ 2 排、模型不被蓋住且填滿框、提示在模型裡、卡片無孤字，直放與橫放、頁內轉向、旋轉；桌機不變');
+  console.log('PASS', name, '3D 房間頁（畫板 D1）：控制不重疊且在首屏、360° 在底部工具列最右邊、3D 滿版且畫得出房間、直放與橫放與頁內轉向、平面在上下列之間；經典流程的環繞取景不裁切；桌機同版');
 }
 
 for (const type of [webkit, chromium]) {

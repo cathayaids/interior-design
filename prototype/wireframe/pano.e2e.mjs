@@ -100,8 +100,11 @@ async function check(engine, size) {
     await openButton.waitFor({timeout:10000});
     assert.equal(await openButton.textContent(), '360°');
     assert.equal(await openButton.getAttribute('aria-label'), '360° 環景');
-    // QA 5a23149: it sits in the room's view toolbar, not over the model or a card.
-    assert.equal(await openButton.evaluate(node => Boolean(node.closest('.focus-modes[aria-label="房間檢視"]'))), true, `${label}：360° 在房間檢視工具列裡`);
+    // QA 5a23149: it sits in the room's view toolbar, not over the model or a card. On the 12/08 board (D1) that is the
+    // 光影 bar, where 360° is the last control.
+    assert.equal(await openButton.evaluate(node => node.closest('.focused-result[data-board]')
+      ? Boolean(node.closest('.board-time')) && node === node.closest('.board-time').lastElementChild
+      : Boolean(node.closest('.focus-modes[aria-label="房間檢視"]'))), true, `${label}：360° 在房間檢視工具列裡`);
     if (shots) await page.screenshot({path:`${shots}/pano-button-${size.join('x')}.png`});
 
     // Into 環景: same page, one canvas, the address says pano and the saved view stays 環繞.
@@ -188,7 +191,7 @@ async function check(engine, size) {
     assert.equal(await bareMain.locator('.focused-result[data-pano]').count(), 0, `${label}：沒有 WebGL 就不進環景`);
     assert.equal(await bareMain.locator('.focus-pano-open').count(), 0, `${label}：沒有 WebGL 時按鈕不在頁面上`);
     assert.ok(await bareMain.locator('.focus-scene-plan').isVisible(), `${label}：看得到平面`);
-    await bareMain.locator('.focus-modes button', {hasText:'平面'}).first().click();
+    await bareMain.locator(':is(.focus-modes,.board-modes) button', {hasText:'平面'}).first().click();
     await bareMain.locator('.focus-scene-stage[data-mode="plan"]').waitFor();
     assert.deepEqual(bare.errors, [], `${label}：沒有 WebGL 也沒有頁面錯誤`);
     await bare.context.close();
@@ -308,10 +311,11 @@ async function kitchensAndBaths(engine, size, styles) {
       const main = page.locator('main');
       if (await main.locator('.focused-result[data-pano]').count()) await main.locator('.focus-pano-back').click();
       await main.locator('.focused-result:not([data-pano])').waitFor({timeout:30000});
-      if (await main.locator('.focused-result[data-home]').count()) await main.locator('.focus-modes button', {hasText:'房間'}).first().click();
-      const menu = main.locator('.focus-rooms > summary').first();
-      await menu.click();
-      await main.locator('.focus-rooms').getByText(new RegExp('^' + roomName)).first().click();
+      // A room opens on the 12/08 D1 board, which has no room menu: its 平面 goes back to the whole home, where the
+      // room buttons open the next room.
+      if (await main.locator('.focused-result[data-board]').count()) await main.locator('.board-modes').getByRole('button', {name:'平面', exact:true}).click();
+      await main.locator('.focused-result[data-home]').waitFor({timeout:30000});
+      await main.locator('.home-overview-rooms').getByRole('button', {name:roomName, exact:true}).click();
       await main.locator('.focus-scene-stage[data-ready]').waitFor({timeout:30000});
       const start = await panoStart(page, `${label} 3房2廳 工業 ${roomName}（照 QA 的步驟）`, roomName);
       if (shots) await page.screenshot({path:`${shots}/pano-industrial-${roomName === '廚房' ? 'kitchen' : 'bath'}-${size.join('x')}.png`});
