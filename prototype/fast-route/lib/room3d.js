@@ -129,6 +129,14 @@ export const rotateAbout = (p, centre, angle) => {
  * Null for commands that do not place an existing piece.
  */
 export function ghostPoses(cmd, items, at = null, room = null) {
+  if (cmd?.op === 'moveGroup') {   // AD-099: every member and the companions that go along, all by the same shift
+    const out = new Map();
+    for (const target of cmd.targets ?? []) {
+      if (!items[target]) continue;
+      for (const k of [target, ...companionsOf(target, items)]) if (items[k] && !out.has(k)) out.set(k, { key: k, x: items[k].x + cmd.dx, z: items[k].z + cmd.dz, turn: items[k].turn ?? 0 });
+    }
+    return out.size ? [...out.values()] : null;
+  }
   const main = items[cmd?.target];
   if (!main) return null;
   const keys = [cmd.target, ...(cmd.op === 'remove' ? [] : companionsOf(cmd.target, items))];
@@ -229,7 +237,7 @@ function handleTexture() {
  */
 function createEditor(ctx) {
   const { canvas, camera, controls, scheduler, renderer } = ctx;
-  const { onCommand, validate, dragValidate, onSelect, onReject, onContextMenu, onPinClick } = ctx.options;
+  const { onCommand, validate, validateGroup, onGroup, dragValidate, onSelect, onReject, onContextMenu, onPinClick } = ctx.options;
   const ghosts = new T.Scene(), marks = new T.Scene();
   const ghostRoot = new T.Group(), markRoot = new T.Group();
   ghosts.add(new T.HemisphereLight('#ffffff', '#8c8378', 2.2), ghostRoot);
@@ -263,6 +271,7 @@ function createEditor(ctx) {
   const forget = (root) => root.traverse((o) => { if (o.geometry && owned.delete(o.geometry)) o.geometry.dispose(); });
 
   let selected = null, selection = null, drag = null, press = null, hoverQueued = false, flashTimer = null, disposed = false;
+  let together = new Set(), multiMode = false, groupMarks = null;   // AD-099: pieces picked to move together
   let grips = [], sizing = null;   // resize grips of the selected piece, and the resize gesture in progress
   // what the page asked for last: re-applied when the scene is (re)built, so a call made before the room is ready is not lost
   let wanted = null, lastPreview = null;
@@ -351,7 +360,7 @@ function createEditor(ctx) {
   const floorAt = (event, y) => { aim(event); return ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -y), new T.Vector3()); };
 
   /* ----- marks: selection frame, box and rotate handle ----- */
-  const clearSelectionMarks = () => { if (selection) { forget(selection); selection.removeFromParent(); selection = null; } handle.visible = false; ring = null; grips = []; };
+  const clearSelectionMarks = () => { if (selection) { forget(selection); selection.removeFromParent(); selection = null; } if (groupMarks) { forget(groupMarks); groupMarks.removeFromParent(); groupMarks = null; } handle.visible = false; ring = null; grips = []; };
   /** Outline of a surface: the edges of each of its meshes, drawn through everything. */
   const outline = (meshes, material, target = null) => {
     const g = new T.Group();
@@ -438,6 +447,13 @@ function createEditor(ctx) {
   const refreshSelection = () => {
     clearSelectionMarks();
     if (selected && !pickable(selected)) selected = null;
+    for (const k of [...together]) if (!isPiece(k) || !pickable(k)) together.delete(k);
+    if (together.size >= 2) {   // a group shows only its feet frames: no ring, grips or 90° button for one member
+      groupMarks = new T.Group();
+      for (const k of together) groupMarks.add(footFrame(items()[k], 0.05, 0.05, inkMat), footFrame(items()[k], 0.026, 0.038, paperMat));
+      markRoot.add(groupMarks);
+      return;
+    }
     if (!selected) return;
     const group = new T.Group();
     if (isSurface(selected)) {
@@ -485,12 +501,40 @@ function createEditor(ctx) {
     k = k && !isSurface(k) ? ownerOf(k, geo().layout) : k ?? null;
     wanted = k;
     if (k && !pickable(k)) k = null;
+    if (together.size && !(k && together.has(k))) setTogether([], user);
     if (k === selected) return;
     selected = k;
     if (hovered === k) setHover(null);
     refreshSelection();
     scheduler.request();
     if (user) tell(onSelect, k);
+  };
+
+  /* ----- several pieces to move together (AD-099): Shift-click, or the page's multi-select mode ----- */
+  const setTogether = (keys, user = false) => {
+    together = new Set(keys);
+    refreshSelection();
+    scheduler.request();
+    if (user) tell(onGroup, [...together]);
+  };
+  const toggleTogether = (k) => {
+    const next = new Set(together);
+    if (!next.size && selected && isPiece(selected) && selected !== k) next.add(selected);   // the piece already picked joins
+    if (next.has(k)) next.delete(k); else next.add(k);
+    if (next.size < 2) {   // one piece left is a plain selection
+      together = new Set();
+      const only = [...next][0] ?? null;
+      selected = null;     // so the page hears the selection again
+      setSelected(only, true);
+      tell(onGroup, []);
+      return;
+    }
+    together = next;
+    selected = null;
+    tell(onSelect, null);
+    refreshSelection();
+    scheduler.request();
+    tell(onGroup, [...together]);
   };
 
   /* ----- ghosts ----- */
@@ -552,7 +596,7 @@ function createEditor(ctx) {
 
   /* ----- commands ----- */
   const send = (cmd) => {
-    const result = check(cmd);
+    const result = check(cmd, cmd.op === 'moveGroup' ? validateGroup : validate);
     if (!result.ok) { tell(onReject, cmd, result); flash(cmd, result); return result; }
     const final = cmd.op === 'move' && result.clamped ? { ...cmd, x: cm(result.clamped.x), z: cm(result.clamped.z) } : cmd;
     tell(onCommand, final, result);
@@ -574,13 +618,19 @@ function createEditor(ctx) {
     const it = items()[k];
     const y = T.MathUtils.clamp(point?.y ?? 0.4, 0, 1.2);
     const p = point ?? floorAt(event, y) ?? new T.Vector3(it.x, y, it.z);
-    drag = { key: k, pointerId: event.pointerId, x0: event.clientX, y0: event.clientY, active: false, y, offset: { x: p.x - it.x, z: p.z - it.z }, want: null, queued: false,
+    const group = together.size >= 2 && together.has(k) ? [...together] : null;
+    drag = { group, key: k, pointerId: event.pointerId, x0: event.clientX, y0: event.clientY, active: false, y, offset: { x: p.x - it.x, z: p.z - it.z }, want: null, queued: false,
       preview: dragValidate?.() ?? null };   // caching validator for this drag's previews; the drop re-validates in full
     try { canvas.setPointerCapture(event.pointerId); } catch { /* already captured by the view controls */ }
   };
   const evaluate = (d, fresh = false) => {
     const it = items()[d.key];
     if (!it || !d.want) return null;
+    if (d.group) {   // the whole group by the lead piece's shift, to the centimetre; no sliding along walls
+      const at = { x: cm(d.want.x), z: cm(d.want.z) };
+      const cmd = { op: 'moveGroup', targets: d.group, dx: at.x - it.x, dz: at.z - it.z };
+      return { cmd, result: check(cmd, validateGroup), at };
+    }
     const at = ctx.shape?.() ? snapToShape(d.want, it, ctx.shape()) : snapToWalls(d.want, it, geo().room);
     const cmd = { op: 'move', target: d.key, x: at.x, z: at.z };
     return { cmd, result: check(cmd, fresh ? validate : d.preview ?? validate), at };
@@ -591,6 +641,7 @@ function createEditor(ctx) {
     const e = evaluate(drag);
     if (!e) return;
     showGhost('drag', ghostPoses(e.cmd, items(), e.result.clamped ?? e.at, geo().room), e.result.ok ? 'ok' : 'blocked');
+    if (drag.group) showReason(e.result.ok ? '' : e.result.reason);
     scheduler.request();
   };
   const moveDrag = (event) => {
@@ -601,6 +652,7 @@ function createEditor(ctx) {
       scheduler.start();                   // cheap frames while dragging
       canvas.style.cursor = 'grabbing';
     }
+    drag.last = { x: event.clientX, y: event.clientY };
     const p = floorAt(event, drag.y);
     if (!p) return;
     drag.want = { x: p.x - drag.offset.x, z: p.z - drag.offset.z };
@@ -613,6 +665,7 @@ function createEditor(ctx) {
     canvas.style.cursor = '';
     try { canvas.releasePointerCapture(d.pointerId); } catch { /* released already */ }
     clearSlot('drag');
+    if (d.group) showReason('');
     if (d.active) {
       scheduler.end();
       const e = commit && evaluate(d, true);   // the drop always runs the full validation, never the preview cache
@@ -632,6 +685,15 @@ function createEditor(ctx) {
     label.style.display = 'block';
   };
   const hideLabel = () => { label.style.display = 'none'; };
+  // why a group cannot go there, next to the pointer while it is dragged
+  const showReason = (text) => {
+    if (!text) { hideLabel(); return; }
+    if (!ctx.container || !drag) return;
+    const box = ctx.container.getBoundingClientRect();
+    label.textContent = text;
+    label.style.left = `${drag.last?.x - box.left}px`; label.style.top = `${drag.last?.y - box.top}px`;
+    label.style.display = 'block';
+  };
   const angleAt = (event, c) => { const p = floorAt(event, 0.012); return p ? Math.atan2(-(p.z - c.z), p.x - c.x) : null; };
   const beginRing = (event) => {
     const it = items()[selected];
@@ -743,6 +805,21 @@ function createEditor(ctx) {
     if (hit?.ring) { stop(event); beginRing(event); return; }
     if (hit?.grip) { stop(event); beginResize(event, hit.grip); return; }
     const touch = event.pointerType !== 'mouse';
+    const owner = hit?.key && !isSurface(hit.key) ? ownerOf(hit.key, geo().layout) : null;
+    if (owner && isPiece(owner) && pickable(owner)) {
+      const shiftPick = event.shiftKey && !touch;
+      if (together.size >= 2 && together.has(owner) && movable(owner) && !shiftPick) {   // carry the whole group; a tap in multi-select mode takes it out
+        stop(event);
+        beginDrag(event, owner, hit.point);
+        if (multiMode && drag) drag.tapKey = owner;
+        return;
+      }
+      if ((multiMode || shiftPick) && (movable(owner) || together.has(owner))) {   // build the group; not a drag
+        stop(event);                          // a fixed fitting or a locked piece never joins: it is picked on its own below
+        toggleTogether(owner);
+        return;
+      }
+    }
     if (hit?.key && (!touch || hit.key === selected)) {
       stop(event);                          // the view controls never see this gesture
       if (hit.key !== selected) setSelected(hit.key, true);
@@ -795,7 +872,9 @@ function createEditor(ctx) {
     if (sizing && event.pointerId === sizing.pointerId) { endResize(true); return; }
     if (drag && event.pointerId === drag.pointerId) {
       const carried = drag.active, held = press?.pointerId === event.pointerId && press.held, target = press?.menuTarget ?? drag.key;
+      const tapped = !carried && drag.tapKey ? drag.tapKey : null;
       endDrag(true); cancelPress();
+      if (tapped) { toggleTogether(tapped); return; }
       if (held && !carried) openMenu(target, { x: event.clientX, y: event.clientY });   // long-pressed, never moved: the menu
       return;
     }
@@ -819,7 +898,7 @@ function createEditor(ctx) {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key === 'Escape') {
       ctx.clearMaterialPreview?.();
-      if (sizing) endResize(false); else if (rot) endRing(false); else if (drag) endDrag(false); else if (selected) setSelected(null, true); else return;
+      if (sizing) endResize(false); else if (rot) endRing(false); else if (drag) endDrag(false); else if (together.size) { setTogether([], true); setSelected(null, true); } else if (selected) setSelected(null, true); else return;
       event.preventDefault();
       return;
     }
@@ -940,6 +1019,10 @@ function createEditor(ctx) {
 
   return {
     select(k) { setSelected(k, false); return selected; },
+    /** AD-099: the pieces picked to move together (two or more), the page's multi-select mode and a way to end it. */
+    group: () => [...together],
+    setGroup(keys) { setTogether(keys ?? []); },
+    setMulti(on) { multiMode = Boolean(on); if (!multiMode) { setTogether([]); } },
     openMenu,
     selected: () => selected,
     hovered: () => hovered,
@@ -1778,6 +1861,9 @@ function locateOnScreen(target) {
     },
     setLayout,
     select: (key) => editor?.select(key) ?? null,
+    group: () => editor?.group() ?? [],
+    setGroup: (keys) => editor?.setGroup(keys),
+    setMulti: (on) => editor?.setMulti(on),
     selected: () => editor?.selected() ?? null,
     preview: (commands, next) => editor?.preview(commands, next) ?? { shown: [], skipped: commands ?? [] },
     locate: (target) => locateOnScreen(target),

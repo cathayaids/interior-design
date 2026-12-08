@@ -137,3 +137,21 @@ All position reports use instance IDs, metres, and the legacy `room/id` aliases.
 `server/furniture-fit.js:fitRoomState` dispatches v2 to this exact function; existing
 v1 behavior is unchanged. PostgreSQL/API v2 persistence remains AD-061 B-061-6b;
 the page/draft integration remains AD-088/089.
+
+## Group move (AD-099)
+
+Several pieces can be moved by one shift as one step. It is a page-level step, not a new RoomState command: `lib/group-move.js`
+`planGroupMove(room, keys, dx, dz)` writes ordinary `move` commands for each member, so the state, the v1/v2 dispatch and the
+room-edit write (`commands:[…]`) are the ones a single move uses. Nothing in v1/v2 command handling changed.
+
+- **Who joins:** two or more pieces the owner picked (Shift-click, or the editor's 「多選」 tool, in the plan and in 3D). A fixed fitting,
+  a locked piece and a removed piece cannot join; the reason is the one a single move gives.
+- **How it is checked:** the group is written first, farthest in the direction of travel first, and then every member is validated
+  where it ends up in the finished room. Checking one by one against the room as it was would call two pieces that move together a
+  collision. A piece a bedside table follows with its bed is not shifted twice.
+- **All or nothing:** a member that would leave the room, slide along a wall (a `clamped` verdict), hit something or break the walkway
+  refuses the whole group, with that member's reason. Nothing is written.
+- **One step:** the page records one history row 「N 件家具已一起移動」 (one undo), and sends all the commands in one room-edit write.
+- **3D:** `createEditor` keeps the group (`group()`, `setGroup()`, `setMulti()`), draws feet frames for each member and, while dragging,
+  a ghost of every member (`ghostPoses` with `{op:'moveGroup', targets, dx, dz}`). The page answers with `validateGroup`.
+- A single piece's drag, key and menu paths are untouched; choosing a piece on its own ends a group.

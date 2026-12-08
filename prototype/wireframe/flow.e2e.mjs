@@ -8490,7 +8490,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('heading', {name:'剛剛改的', exact:true}).waitFor();
     // C3 as on the board: the five tools, the drag hint, the say box that is always there, and 「更多」.
     const tools = main.getByRole('toolbar', {name:'編輯工具', exact:true});
-    assert.deepEqual(await tools.getByRole('button').allTextContents(), ['移動', '加家具', '上傳', '拍照', '手繪']);
+    assert.deepEqual(await tools.getByRole('button').allTextContents(), ['移動', '多選', '加家具', '上傳', '拍照', '手繪']);
     assert.equal(await tools.getByRole('button', {name:'移動', exact:true}).getAttribute('aria-pressed'), 'true');
     assert.match(await main.locator('.edit-tool-hint').textContent(), mobile ? /^按住拖曳/ : /^拖曳移動/);
     assert.match(await main.locator('.edit-tool-quote').textContent(), /^改完的報價.+萬$/);

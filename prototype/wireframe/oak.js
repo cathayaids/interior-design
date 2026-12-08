@@ -63,6 +63,7 @@ import { isSafariStorage, needsBackup, noteBackup, noteDesignChange, readBackup,
 import { HISTORY_CLEARED, checkImportedRoom, convertDraftRooms, expireV1Backup, noteCatalogRevision } from './fast-route/lib/draft-v2.js';
 import { catalogCache, loadEditorCatalogue } from './fast-route/lib/catalog-client.js';
 import { clearAccessKey, installAccessKey, saveAccessKey, validAccessKey } from './fast-route/lib/access-key.js';
+import { planGroupMove, groupMoveLabel } from './fast-route/lib/group-move.js';
 import { applyEditStep, checkEdit, convertFirstEdit, editLabel, recordStep, restoredEdits, snapshotOf, toV2Command, undoStep } from './fast-route/lib/edit-session.js';
 import { actions, button, el, picker, pill, proseParts, stack, svg } from './ui/dom.js';
 import { brandMark, IC, ic, liangBubble, liangSvg } from './ui/icons.js';
@@ -3412,6 +3413,26 @@ function runCommand(asked, {source = 'user', space = activeSpace()} = {}) {
   backendPush(space, {action:'apply', commands:[final], source:source === 'ai' ? 'ai' : 'owner'}, before);
   return {ok:true, message:[label + '。', ...verdict.warnings, note].join(' ')};
 }
+/**
+ * AD-099: move several pieces by one shift as one step (one history row, one undo, one write to room-edit).
+ * The pieces keep their distance; one that cannot go, or would hit something there, refuses the whole group.
+ */
+function runGroupMove(targets, dx, dz, {source = 'user', space = activeSpace()} = {}) {
+  const room = editRoom(space);
+  const plan = planGroupMove(room, targets, dx, dz);
+  if (!plan.ok) return {ok:false, message:plan.reason};
+  const label = groupMoveLabel(plan.keys.length);
+  const before = backendBefore(space);
+  const note = commit(space, label, source, () => { editsTarget(space).edits = plan.edits; });
+  backendPush(space, {action:'apply', commands:plan.cmds, source:source === 'ai' ? 'ai' : 'owner'}, before);
+  return {ok:true, message:[label + '。', note].join(' ')};
+}
+/** The pieces picked to move together (AD-099): Shift-click or the 「多選」 button; two or more make a group. */
+const multiPick = {on:false, keys:new Set()};
+const resetMultiPick = () => { multiPick.on = false; multiPick.keys = new Set(); };
+function multiPickMessage() {
+  return multiPick.keys.size >= 2 ? '已選 ' + multiPick.keys.size + ' 件，拖動其中一件就會一起移動。' : multiPick.on ? '多選：點家具加入或取消，選兩件以上再拖動。' : '';
+}
 // A step made in a room that is no longer in the home (a new floor plan replaced it, #76) has nothing to go back to:
 // undo and redo skip it, so it never lands on another room that took its place.
 const roomGone = (entry, state = draft) => Boolean(entry?.spaceId) && Array.isArray(state.spaces) && !state.spaces.some(item => item?.id === entry.spaceId);
@@ -3631,36 +3652,73 @@ function arrangementStage(selected) {
     render(false);
     screen.querySelector('[data-piece="' + CSS.escape(key) + '"]')?.focus({preventScroll:true});
   };
+  const inGroup = key => multiPick.keys.size >= 2 && multiPick.keys.has(key);
+  const groupPieces = () => [...multiPick.keys].map(item => plan.querySelector('[data-piece="' + CSS.escape(item) + '"]')).filter(Boolean);
   for (const piece of plan.querySelectorAll('.move-piece')) {
     const key = piece.dataset.piece;
+    piece.classList.toggle('multi-picked', multiPick.keys.has(key));
     const select = () => {
+      if (multiPick.keys.size) { multiPick.keys = new Set(); editScene?.api?.setGroup?.([]); }   // choosing one piece ends a group
       selectEditorPiece(key);
       screen.querySelector('[data-piece="' + CSS.escape(key) + '"]')?.focus({preventScroll:true});
+    };
+    // Shift-click or the 「多選」 button: add the piece to the group, or take it out. The piece already picked joins.
+    const togglePick = () => {
+      // Fixed fittings and locked pieces never join a group (the reason is the one a single move would give).
+      const own = validateEdit(editRoom(), {op:'move', target:key, x, z});
+      if (!own.ok && /鎖定|固定|不能/.test(own.reason) && !multiPick.keys.has(key)) {
+        putDraft('editMessage', own.reason + ' 所以不能一起移動。');
+        render(false);
+        return;
+      }
+      const next = new Set(multiPick.keys);
+      if (!next.size && draft.pieceActive && draft.editItem && draft.editItem !== key) next.add(draft.editItem);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      multiPick.keys = next.size >= 2 ? next : new Set(next.size ? [key] : []);
+      putDraft('editMessage', multiPickMessage() || '點一件家具選取，用手指拖動；兩指縮放。');
+      if (next.size >= 2) putDraft('pieceActive', false);
+      editScene?.api?.setGroup?.(next.size >= 2 ? [...next] : []);
+      render(false);
     };
     const x = Number(piece.dataset.x), z = Number(piece.dataset.z);
     const point = event => new DOMPoint(event.clientX,event.clientY).matrixTransform(plan.getScreenCTM().inverse());
     let origin;
+    const clearPreview = () => { piece.removeAttribute('style'); for (const item of groupPieces()) item.removeAttribute('style'); };
     piece.addEventListener('pointerdown', event => {
       if (multiTouch || endedMultiTouch) return;
       if (event.button !== 0) return;
-      origin = {point:point(event), clientX:event.clientX, clientY:event.clientY};
+      origin = {point:point(event), clientX:event.clientX, clientY:event.clientY, shift:event.shiftKey};
       piece.setPointerCapture(event.pointerId);
     });
     piece.addEventListener('pointermove', event => {
-      if (multiTouch || endedMultiTouch) { origin = null; piece.removeAttribute('style'); return; }
+      if (multiTouch || endedMultiTouch) { origin = null; clearPreview(); return; }
       if (!origin) return;
       // The preview moves in the plan's own units: at any zoom one screen pixel is not one viewBox unit.
       const current = point(event);
-      piece.style.translate = (current.x - origin.point.x) + 'px ' + (current.y - origin.point.y) + 'px';
+      const shift = (current.x - origin.point.x) + 'px ' + (current.y - origin.point.y) + 'px';
+      if (inGroup(key) && !origin.shift) for (const item of groupPieces()) item.style.translate = shift;
+      else piece.style.translate = shift;
     });
-    piece.addEventListener('pointercancel', () => { origin = null; piece.removeAttribute('style'); });
+    piece.addEventListener('pointercancel', () => { origin = null; clearPreview(); });
     piece.addEventListener('pointerup', event => {
-      if (multiTouch || endedMultiTouch) { origin = null; piece.removeAttribute('style'); return; }
+      if (multiTouch || endedMultiTouch) { origin = null; clearPreview(); return; }
       if (!origin) return;
       const current = point(event);
       const dx = (current.x - origin.point.x) / scale, dz = (current.y - origin.point.y) / scale;
+      const shiftKey = origin.shift;
       origin = null;
-      if (Math.abs(dx) + Math.abs(dz) > 0.02) {
+      const moved = Math.abs(dx) + Math.abs(dz) > 0.02;
+      if (!moved && (shiftKey || multiPick.on)) { clearPreview(); togglePick(); return; }
+      if (moved && inGroup(key) && !shiftKey) {
+        const result = runGroupMove([...multiPick.keys], dx, dz);
+        clearPreview();
+        if (!result.ok) { refused(key, result.message); return; }
+        putDraft('editMessage', result.message);
+        render(false);
+        return;
+      }
+      if (moved) {
+        if (multiPick.keys.size) { multiPick.keys = new Set(); editScene?.api?.setGroup?.([]); }
         const result = runCommand({op:'move', target:key, x:x + dx, z:z + dz});
         if (!result.ok) { refused(key, result.message); return; }
         after(key, result);
@@ -3708,6 +3766,15 @@ let editScene = null;
 function disposeEditScene() {
   editScene?.api?.dispose();
   editScene = null;
+  resetMultiPick();
+}
+/** The 「多選」 tool of the editor: while on, a tap adds a piece to the group or takes it out (Shift-click does the same). */
+function toggleMultiPick() {
+  multiPick.on = !multiPick.on;
+  if (!multiPick.on) multiPick.keys = new Set();
+  editScene?.api?.setMulti?.(multiPick.on);
+  putDraft('editMessage', multiPickMessage());
+  render(false);
 }
 function aiPreviewGeometry(room) {
   let edits = room.edits;
@@ -3722,6 +3789,7 @@ function syncEditScene(room) {
   // draft.editItem is just the panel's default piece: selecting it silently made the first click on it do nothing (AD-042).
   // Esc or a click on empty floor clears the selection; keep it cleared until another piece is picked.
   api.select(draft.pieceActive && editScene.deselected !== draft.editItem ? draft.editItem : null);
+  api.setGroup?.([...multiPick.keys]);
   api.setMaterials?.(libraryMaterials());
   api.setPins?.(pinsOf(findingsFor()));
   if (draft.aiPlan) api.preview(draft.aiPlan.items.filter(item => item.pick).map(item => item.cmd), aiPreviewGeometry(room));
@@ -3786,9 +3854,18 @@ function editModelStage(room, look) {
         },
         validate:cmd => validateEdit(editScene?.room ?? room, cmd),
         dragValidate:() => dragValidator(editScene?.room ?? room),
+        validateGroup:cmd => {
+          const plan = planGroupMove(editScene?.room ?? room, cmd.targets, cmd.dx, cmd.dz);
+          return plan.ok ? {ok:true, reason:'', warnings:[]} : {ok:false, reason:plan.reason, warnings:[]};
+        },
+        onGroup:keys => {
+          multiPick.keys = new Set(keys);
+          putDraft('editMessage', multiPickMessage());
+          render(false);
+        },
         onCommand:cmd => {
           seen();
-          const result = runCommand(cmd);
+          const result = cmd.op === 'moveGroup' ? runGroupMove(cmd.targets, cmd.dx, cmd.dz) : runCommand(cmd);
           putDraft('editMessage', result.message);
           if (result.ok && cmd.target) putDraft('editItem', cmd.target);
           render(false);
@@ -3819,6 +3896,7 @@ function editModelStage(room, look) {
         },
       });
       if (onCover) own.api.requestCover?.(onCover);
+      if (multiPick.on) own.api.setMulti?.(true);
       const zoom = delta => {
         const {index, atMin, atMax} = own.api.zoomBy(delta);
         putDraft('zoomIndex', index);
@@ -3836,7 +3914,7 @@ function editModelStage(room, look) {
       }, {passive:false});
       notice.textContent = '';
       // Read-only hook for the end-to-end test (where a piece is on screen, render counters).
-      window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected(),
+      window.roomEditor3D = {locate:target => own.api?.locate(target), stats:() => own.api?.stats(), selected:() => own.api?.selected(), group:() => own.api?.group(),
         bounds:key => own.api?.bounds(key),
         catalog:() => (own.room.edits?.curatedItems ?? []).map(({slotId,productId,dimensionsMm,unitPriceTwd}) => ({slotId,productId,dimensionsMm,unitPriceTwd})),
         locateGrip:i => own.api?.locateGrip(i),
@@ -4736,6 +4814,7 @@ function editPage() {
     return el('div', {class:'room-edit-tools edit-tools'},
       el('div', {class:'edit-tool-row', role:'toolbar', 'aria-label':'編輯工具'},
         button('移動', () => { putDraft('panelTab', PANEL_TABS[0]); putDraft('addOpen', false); rerender('.edit-tool-row button'); }, !adding, 'pill-btn'),
+        button('多選', toggleMultiPick, multiPick.on, 'pill-btn'),
         button('加家具', event => { if (phone()) return openAddSheet(event.currentTarget); putDraft('panelTab', '物件'); putDraft('addOpen', true); rerender('.add-drawer summary'); }, adding, 'pill-btn'),
         button('上傳', toOwn('photo'), null, 'pill-btn'),
         button('拍照', toOwn('camera'), null, 'pill-btn'),

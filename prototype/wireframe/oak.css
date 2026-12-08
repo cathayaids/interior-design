@@ -3323,7 +3323,7 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .edit-stage>.room-edit-tools.edit-tools {
     position:static;max-width:none;margin:0 8px 6px;align-items:stretch;
   }
-  .edit-tool-row {display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+  .edit-tool-row {display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
   #screen .edit-tool-row button {min-width:0;padding-inline:4px;font-size:12px}
   .edit-tool-notes {gap:4px}
   .edit-stage .edit-tool-hint,.edit-stage .edit-tool-quote {white-space:nowrap}
@@ -5740,3 +5740,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation .focus-modes button {padding-inline:6px}
 }
 .quick-result-edit svg {display:none}
+
+/* AD-099: pieces picked to move together */
+.arrangement-stage .move-piece.multi-picked{outline:2px solid currentColor;outline-offset:2px}
+.arrangement-stage .move-piece.multi-picked *{stroke-width:2.5}

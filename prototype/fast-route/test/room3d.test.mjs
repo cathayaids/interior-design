@@ -174,3 +174,17 @@ test('a bedside table moved on its own no longer rides along in the bed ghost', 
   const poses = ghostPoses({ op: 'move', target: 'bed', x: items.bed.x, z: items.bed.z + 0.1 }, items);
   assert.deepEqual(poses.map((p) => p.key), ['bed', 'nightB']);
 });
+
+test('AD-099: a group move draws every member and the companions that go along, once, by the same shift', () => {
+  const items = {
+    bed: { x: 0, z: 0, sx: 1.5, sz: 2, turn: 0 },
+    nightA: { x: -1, z: -0.8, sx: 0.4, sz: 0.4, turn: 0 },
+    table: { x: 2, z: 1, sx: 1, sz: 0.5, turn: 0 },
+  };
+  const poses = ghostPoses({ op: 'moveGroup', targets: ['bed', 'nightA', 'table'], dx: 0.5, dz: -0.25 }, items);
+  assert.deepEqual(poses.map((p) => p.key).sort(), ['bed', 'nightA', 'table']);
+  for (const p of poses) {
+    assert.ok(Math.abs(p.x - (items[p.key].x + 0.5)) < 1e-9 && Math.abs(p.z - (items[p.key].z - 0.25)) < 1e-9, p.key);
+  }
+  assert.equal(ghostPoses({ op: 'moveGroup', targets: ['nothing'], dx: 1, dz: 0 }, items), null);
+});
