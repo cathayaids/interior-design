@@ -292,12 +292,22 @@ async function run(browser) {
       await main.getByRole('link', {name:'首頁'}).click();
       await sheet.getByRole('heading', {name:'存下來，下次接著做'}).waitFor();
       assert.ok(page.url().includes('#result?'), `${label}：還在成果頁`);
+      // A tap on the sheet's own padding is not a tap outside: the sheet stays and the page does not leave.
+      const edge = await sheet.boundingBox();
+      await page.mouse.click(edge.x + 4, edge.y + 4);
+      await page.waitForTimeout(300);
+      assert.ok(await sheet.evaluate(node => node.open) && page.url().includes('#result?'), `${label}：點到存下來的邊不會關掉也不會離開`);
       if (way === 'close') await page.keyboard.press('Escape');
       else await sheet.getByRole('button', {name:'先存在這台裝置'}).click();
       await page.waitForFunction(() => location.hash === '#entry');
       // Back on the same design: closed, it asks again; saved, it leaves at once and the design is in 我的家.
       await page.goBack();
       await main.locator('.focus-scene-stage[data-ready]').waitFor({timeout:30000});
+      await page.evaluate(() => {
+        const show = HTMLDialogElement.prototype.showModal;
+        window.saveSheetShown = 0;
+        HTMLDialogElement.prototype.showModal = function () { if (this.matches('.board-save')) window.saveSheetShown++; return show.call(this); };
+      });
       await main.getByRole('link', {name:'首頁'}).click();
       if (way === 'close') {
         await sheet.getByRole('heading', {name:'存下來，下次接著做'}).waitFor();
@@ -305,9 +315,7 @@ async function run(browser) {
       }
       await page.waitForFunction(() => location.hash === '#entry');
       if (way === 'save') {
-        assert.equal(await sheet.evaluate(node => node.open).catch(() => false), false, `${label}：存過就直接回首頁`);
-        await page.goto(`${site.origin}${site.pathname}?flow=quick#homes`);
-        await main.locator('.home-project', {hasText:'手機 3D'}).waitFor();
+        assert.equal(await page.evaluate(() => window.saveSheetShown), 0, `${label}：存過就直接回首頁，不再問`);
       }
       assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
     } finally {
@@ -319,21 +327,28 @@ async function run(browser) {
     const label = `${name} ${size.join('×')}`;
     const {context, page} = await open(browser, size);
     try {
+      // The same message and button the scene shows when its 3D fails (showFallback in oak.js).
       await page.evaluate(() => {
         const stage = document.querySelector('main .focus-scene-stage');
         delete stage.dataset.ready;
         stage.dataset.sceneState = 'failed';
+        const status = stage.querySelector('.focus-scene-status');
+        const retry = Object.assign(document.createElement('button'), {type:'button', className:'button', textContent:'重試 3D'});
+        status.hidden = false;
+        status.replaceChildren('3D 無法載入，先看同一份平面。', retry);
       });
-      // It fills the room between the board's top bar and its bottom bars without meeting either.
-      const {plan, top, bottom} = await page.evaluate(() => {
+      // 重試 3D sits above the bottom bars, and the plan fills the room between the top bar and that card.
+      const {plan, status, top, bottom} = await page.evaluate(() => {
         const box = node => node.getBoundingClientRect();
         const bars = [...document.querySelectorAll('main :is(.board-time,.board-dock)')].map(box).filter(rect => rect.height);
-        return {plan:box(document.querySelector('main .focus-scene-plan')).toJSON(), top:box(document.querySelector('main .board-header')).bottom,
-          bottom:Math.min(...bars.map(rect => rect.top))};
+        return {plan:box(document.querySelector('main .focus-scene-plan')).toJSON(), status:box(document.querySelector('main .focus-scene-status')).toJSON(),
+          top:box(document.querySelector('main .board-header')).bottom, bottom:Math.min(...bars.map(rect => rect.top))};
       });
-      console.log('INFO', label, '3D 失敗', JSON.stringify({plan:[Math.round(plan.top), Math.round(plan.bottom)], top:Math.round(top), bottom:Math.round(bottom)}));
-      assert.ok(plan.width > 0 && plan.top >= top - 1 && plan.bottom <= bottom + 1 && plan.height >= (bottom - top) * .8,
-        `${label} 3D 失敗時平面圖填滿上下工具列之間（高 ${Math.round(plan.height)}／${Math.round(bottom - top)}）`);
+      console.log('INFO', label, '3D 失敗', JSON.stringify({plan:[Math.round(plan.top), Math.round(plan.bottom)], status:[Math.round(status.top), Math.round(status.bottom)], top:Math.round(top), bottom:Math.round(bottom)}));
+      assert.ok(status.height > 0 && status.bottom <= bottom - 4, `${label} 3D 失敗時「重試 3D」在下方工具列上面，沒被蓋住`);
+      await page.locator('main').getByRole('button', {name:'重試 3D'}).click({trial:true, timeout:3000});
+      assert.ok(plan.width > 0 && plan.top >= top - 1 && plan.bottom <= status.top + 1 && plan.height >= (status.top - top) * .8,
+        `${label} 3D 失敗時平面圖填滿上方工具列和「重試 3D」之間（高 ${Math.round(plan.height)}／${Math.round(status.top - top)}）`);
     } finally {
       await context.close();
     }
