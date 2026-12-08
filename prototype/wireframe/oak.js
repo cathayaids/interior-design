@@ -2851,7 +2851,7 @@ function homesPage() {
       own.length > 0
         ? el('div', {class:'recent-homes'}, shown.map(projectCard))
         : stateCard({icon:'home', tone:'plain', role:'note', className:'home-empty', title:'還沒有家',
-            body:'點一下格局就能開始，大約 1 分鐘看到 3D。', actions:[el('a', {href:'#entry', class:'button primary'}, '開始設計')]}),
+            body:'點一下格局就能開始，大約 1 分鐘看到 3D。', actions:[el('a', {href:'#entry', class:'button secondary'}, '開始設計')]}),
       note && el('div', {class:'home-banner'}, IC.clock(), note));
   }
   return accountShell(tab === 'spaces' ? 'homes' : tab, top, body);
@@ -8070,25 +8070,25 @@ function stateCard({icon, tone = 'warm', title, body, extra, actions = [], role 
     el('div', {class:'state-card-actions'}, ...actions));
 }
 /** ① B2 could not read the plan: the closest common layout is offered to go on with (the same home, its looks kept). */
-function planReadFailureCard(state, id, run, earlier) {
+function planReadFailureCard(state, id, run, earlier, fallback) {
   const retryable = !['notplan', 'toobig', 'media'].includes(run.error);
   const closest = !quickRooms(state).length && state.entry?.path === 'plan' && run.error !== 'media' && layoutById(WHERE_START.layout);
   const replace = quickPlanInput(id, '換一張圖', retryable || closest ? 'button secondary' : 'button primary');
   return stateCard({icon:'plan', className:'quick-read-failure',
     title:run.error === 'notplan' ? '這張圖我看不太清楚' : run.error === 'media' ? '這個檔案不能用' : '讀圖沒有完成',
-    body:run.error === 'notplan' ? '可能太模糊或被裁到。' + (closest ? '先用最像的格局做，之後再換。' : '')
+    body:run.error === 'notplan' ? PLAN_ERRORS.notplan + (closest ? '先用最像的格局做，之後再換。' : '')
       : run.error === 'media' ? wrongPlanMedia : PLAN_ERRORS[run.error] ?? PLAN_ERRORS.failed,
     extra:closest && el('div', {class:'state-card-closest'},
       svg(layoutSvg(closest)), el('span', {}, '最像的：', el('strong', {}, closest.name + '・約 ' + WHERE_START.ping + ' 坪'))),
     actions:[
       retryable && button('重試', () => { startQuickRead(id, run.file, run.durable ? run.token : null); render(false); }, null, 'button primary'),
       closest && button('用最像的格局繼續', () => chooseLayoutAfterReadFailure(id, run, true), null, retryable ? 'button secondary' : 'button primary'),
-      replace, earlier]});
+      !closest && fallback, replace, earlier]});
 }
 /** ② The design was not drawn (a quick design): try again, or another look. */
-function quickDrawFailure(failure, retry, state) {
+function quickDrawFailure(failure, retry, state, back) {
   return stateCard({icon:'redo', tone:'moss', title:'這次沒畫好', body:failure.error.message + ' 你選的都還在。',
-    actions:[button('再試一次', retry, null, 'button primary'), link('換個風格', quickInputPage(state), 'button secondary')]});
+    actions:[button('再試一次', retry, null, 'button primary'), link('換個風格', quickInputPage(state), 'button secondary'), state.generated && back]});
 }
 /** ③ 變成 3D was pressed offline: the press is kept here and goes on by itself once online. */
 function offlineCard() {
@@ -8112,7 +8112,7 @@ function quickReadPanel(state, id, run, note) {
       el('p', {}, el('span', {class:'quick-spinner', 'aria-hidden':'true'}), el('strong', {}, '正在讀你的平面圖…')),
       el('small', {}, '可以先挑風格。'), quickPlanInput(id, '換一張圖', 'text-link quick-reupload'))];
   }
-  if (run?.status === 'failed') return [planReadFailureCard(state, id, run, earlier)];
+  if (run?.status === 'failed') return [planReadFailureCard(state, id, run, earlier, fallback)];
   if (note?.token) {
     // The pick was stored but its answer did not land here (a reload, another home opened meanwhile, or another tab).
     return [el('div', {class:'flow-failure quick-read-failure quick-read-waiting', role:'status'},
@@ -8720,7 +8720,7 @@ function confirmedComposing(state, id) {
   const failure = status === 'failed' ? failureOf(job) : null;
   const body2 = !base.length ? designFailure({error:new GenerateError('input', '先補上要設計的房間，或改用手填尺寸。')}, null, back, manualDesignOption(state))
     : trouble ? storageCard(trouble)
-    : status === 'failed' && state.quickDesign && failure.error.kind !== 'input' ? quickDrawFailure(failure, retry, state)
+    : status === 'failed' && state.quickDesign && failure.error.kind !== 'input' ? quickDrawFailure(failure, retry, state, back)
     : status === 'failed' ? designFailure(failure, failure.error.kind !== 'input' && retry, back, manualDesignOption(state))
     : status === 'unknown' ? card('還不確定有沒有畫好', '送出去之後沒有收到確定的結果（斷線、分頁關掉或服務中途出錯）。重新生成可能會多算一次。',
       button('重新生成', retry, null, 'button primary'), back, manualDesignOption(state))
