@@ -8620,6 +8620,13 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.equal(await main.locator('.plan-check-marker').count(), 5, 'a mark on each room read');
       assert.match(await main.locator('.plan-check-summary').innerText(), /^兩房一廳一衛/);
       assert.deepEqual(await main.locator('.plan-check-segments [role=radio]').allTextContents(), ['整戶', '只做客廳', '選幾間']);
+      // ‹ 換一種方式 goes back to B2 (#pick) of this home, where a new file or look is kept; #where would bounce and lose it.
+      assert.match(await main.getByRole('link', {name:'‹ 換一種方式', exact:true}).getAttribute('href'), /^#pick\?/);
+      // D2 radio capsule: the checked one is a white capsule in ink at 600; the others are transparent at 400.
+      assert.deepEqual(await main.locator('.plan-check-segments [role=radio]').evaluateAll(nodes => nodes.map(node => {
+        const css = getComputedStyle(node);
+        return [node.getAttribute('aria-checked'), css.backgroundColor, css.color, css.fontWeight];
+      })), [['true', 'rgb(255, 255, 255)', 'rgb(31, 29, 26)', '600'], ['false', 'rgba(0, 0, 0, 0)', 'rgb(31, 29, 26)', '400'], ['false', 'rgba(0, 0, 0, 0)', 'rgb(31, 29, 26)', '400']]);
       assert.equal(await page.getByRole('dialog').count(), 0, 'no 修改空間 panel on this path');
       await main.getByRole('button', {name:/^主臥：/}).click();
       assert.equal(await main.locator('.plan-check-editor h2').innerText(), '主臥');
