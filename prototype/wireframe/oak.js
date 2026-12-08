@@ -10559,10 +10559,10 @@ function boardQuote(space, size, look, onQuoteChange, onPickRoom) {
     drawRows();
     updateTotals();
   };
-  const ages = ['新成屋', '中古屋'].map((value, index) => el('button', {type:'button', role:'radio',
-    'aria-checked':String(value === houseAge()), onclick:() => {
+  const ages = ['新成屋', '中古屋'].map((value, index) => el('button', {type:'button',
+    'aria-pressed':String(value === houseAge()), onclick:() => {
       draft.houseAge = value;
-      ages.forEach((choice, i) => choice.setAttribute('aria-checked', String(i === index)));
+      ages.forEach((choice, i) => choice.setAttribute('aria-pressed', String(i === index)));
       load();
       onQuoteChange();
       saveProjects();
@@ -10598,7 +10598,7 @@ function boardQuote(space, size, look, onQuoteChange, onPickRoom) {
         el('div', {class:'bq-title'}, el('h1', {id:'board-quote-title'}, space.name + '的報價明細'),
           el('span', {class:'bq-basis'}, description))),
       empty ? el('p', {class:'bq-empty'}, '這個空間的工項與報價待補。') : el('div', {class:'bq-card'},
-        el('div', {class:'bq-age-row'}, el('div', {class:'bq-ages', role:'radiogroup', 'aria-label':'屋況'}, ages),
+        el('div', {class:'bq-age-row'}, el('div', {class:'bq-ages', role:'group', 'aria-label':'屋況'}, ages),
           el('span', {class:'bq-ping'}, '約 ' + ping + ' 坪')),
         el('div', {class:'bq-total'}, el('span', {class:'bq-ring-phone'}, rings[0]),
           el('div', {class:'bq-total-text'}, el('div', {class:'bq-number'}, total, el('b', {}, '萬')), range)),
@@ -11450,7 +11450,7 @@ function focusedResultPage() {
   function dropPano() {
     panoUnavailable.add(panoKey);
     const button = stage.closest('.focused-result')?.querySelector('.focus-pano-open');
-    if (button?.contains(document.activeElement)) button.closest('.focus-modes')?.querySelector('button[aria-pressed="true"]')?.focus({preventScroll:true});
+    if (button?.contains(document.activeElement)) (button.closest('.focus-modes') ?? button.closest('.focused-result')?.querySelector('.board-modes'))?.querySelector('button[aria-pressed="true"]')?.focus({preventScroll:true});
     button?.remove();
   }
   // The first time a 3D draws on the GPU: the button joins this page's toolbar without a redraw.
@@ -11993,7 +11993,12 @@ function focusedResultPage() {
       el('span', {class:'board-save-terms board-phone'}, '繼續即表示同意服務條款與隱私權政策'),
       soon),
     el('button', {type:'button', class:'board-save-local', onclick:saveDesign}, '先存在這台裝置'));
-    dialog.addEventListener('close', () => { soon.textContent = ''; });
+    dialog.addEventListener('close', () => {
+      soon.textContent = '';
+      if (!('leaving' in dialog.dataset)) return;
+      delete dialog.dataset.leaving;
+      location.hash = '#entry';
+    });
     return dialog;
   }
   // 12/08 D1 and D5: the boards' header (logo or 離開, the style, the three views, the paid photos, save and unlock)
@@ -12021,7 +12026,14 @@ function focusedResultPage() {
       ? [el('button', {type:'button', class:'board-exit', 'aria-label':'離開', onclick:() => switchMode('orbit')},
         ic('<path d="m6 6 12 12M18 6 6 18"/>', 18), el('span', {class:'board-desktop', 'aria-hidden':'true'}, '離開')),
       boardModes, el('span', {class:'board-gap'}), boardMap]
-      : [el('a', {href:'#entry', class:'board-home', 'aria-label':'首頁'}, brandMark(30)),
+      : [el('a', {href:'#entry', class:'board-home', 'aria-label':'首頁', onclick:event => {
+        // NM05 has no 存下來 on a phone, so leaving a design that is not saved yet asks first (NM044); closing the
+        // sheet, or saving, goes on to 首頁.
+        if (!matchMedia('(max-width: 1024px)').matches || isSaved() || !login.isConnected) return;
+        event.preventDefault();
+        login.dataset.leaving = '';
+        login.showModal();
+      }}, brandMark(30)),
         el('div', {class:'board-style board-desktop'}, styleMenu),
         el('span', {class:'board-gap board-desktop'}), boardModes, el('span', {class:'board-gap'}),
         el('a', {class:'board-stills board-desktop', href:href('pricing') + '&from=result&feature=photos', 'aria-label':'高清照片'},
@@ -12048,7 +12060,7 @@ function focusedResultPage() {
     }));
   }
   const quoteCorner = el('button', {type:'button', class:'board-quote', 'aria-haspopup':'dialog', onclick:() => openInfo()},
-    el('span', {class:'board-quote-total'}, el('span', {}, '初步報價'), (board && quickTotal) || el('strong', {}, quickEstimate())),
+    el('span', {class:'board-quote-total'}, el('span', {}, '初步報價'), (board && quickTotal) || el('strong', {}, board ? quickEstimate() : '')),
     el('span', {class:'board-divider board-desktop', 'aria-hidden':'true'}), quoteNotes,
     el('span', {class:'board-go', 'aria-hidden':'true'}, IC.arrow()));
   const infoRange = el('span', {class:'board-info-number'});
