@@ -12843,8 +12843,7 @@ function modelStillsPage() {
   const fixing = adjusting || panel === 'fix';
   const backTo = (url, text) => el('a', {href:url, class:'board-chip still-back', 'aria-label':text},
     '‹', el('span', {class:'still-wide-only'}, ' ' + text));
-  const downloadAll = button('全部下載', null, null, 'button secondary still-download-all');
-  downloadAll.disabled = true;
+  const downloadAll = comingSoon('全部下載', 'button secondary still-download-all');
   const layout = el('section', {class:'model-stills photo-flow' + (adjusting ? ' still-markup-page' : '')},
     el('header', {class:'still-header'},
       fixing ? backTo(adjusting ? photoHref(params.get('photo')) : modelStillsHref({panel:'sample'}), '回結果')
@@ -12947,13 +12946,6 @@ function modelStillsPage() {
     body.append(album, el('div', {class:'actions'}, more, first),
       el('p', {class:'still-disclaimer'}, '目前是 3D 模型截圖，存在這台裝置。' + PHOTO_DISCLAIMER));
     addPage();
-    downloadAll.disabled = false;
-    downloadAll.onclick = async () => {
-      for (const item of entries) {
-        const url = urlOf(await draftStore.readModelStill(owner.id, owner.gen, item.id));
-        if (url) el('a', {href:url, download:downloadName(item)}).click();
-      }
-    };
   }
 
   if (['album', 'result', 'adjust'].includes(panel)) {
