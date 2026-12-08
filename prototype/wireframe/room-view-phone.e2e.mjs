@@ -30,7 +30,7 @@ const tallSpaces = h => [...spaces.slice(0, 2), {id:'loft', name:'挑高臥室',
 const PORTRAIT = [[393, 659], [393, 740], [375, 553], [390, 844], [430, 932], [390, 664], [375, 667], [320, 568]];
 const LANDSCAPE = [[844, 390], [932, 430], [667, 375], [659, 393]];
 
-async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0, classic = false} = {}) {
+async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0, classic = false, guessed = false} = {}) {
   const context = await browser.newContext({viewport:{width, height}, hasTouch:width < 1024, reducedMotion:'reduce', serviceWorkers:'block'});
   await context.route(/^https?:\/\//, route => {
     const request = route.request(), address = new URL(request.url());
@@ -42,14 +42,16 @@ async function open(browser, [width, height], {room = 2, view = 'orbit', unlocke
     if (address.pathname.startsWith('/api/')) return route.fulfill({status:503, json:{enabled:false}});
     return route.continue();
   });
-  await context.addInitScript(({id, spaces, homeModel, room, unlocked, classic}) => {
+  await context.addInitScript(({id, spaces, homeModel, room, unlocked, classic, guessed}) => {
     if (sessionStorage.getItem('seeded')) return;
+    // A room whose 長 and 寬 are still guesses, as after 差不多 on a scan.
+    if (guessed) spaces = spaces.map((space, index) => index === room ? {...space, estimated:{$set:['w', 'd']}} : space);
     const draft = {quickDesign:!classic, designStyles:[{index:1, weight:100}], designStylesFrom:'picked', spaces, homeModel, room:4, style:0,
       activeSpace:room, unlocked, seen3D:true, sceneMode:'orbit'};
     localStorage.setItem('interior-design.project.v2:' + id, JSON.stringify({v:2, id, name:'手機 3D', page:'result', rev:1, activeAt:Date.now(), draft}));
     localStorage.setItem('interior-design.opened.v1:' + id, String(Date.now()));
     sessionStorage.setItem('seeded', '1');
-  }, {id, unlocked, room, classic, ...big ? {spaces:bigSpaces, homeModel:bigHome}
+  }, {id, unlocked, room, classic, guessed, ...big ? {spaces:bigSpaces, homeModel:bigHome}
     : tall ? {spaces:tallSpaces(tall), homeModel:wholeHomeFromBrief(tallSpaces(tall), '三房兩廳，房間都接到走道')} : {spaces, homeModel}});
   const page = await context.newPage();
   const errors = [];
@@ -316,6 +318,33 @@ async function run(browser) {
       await page.waitForFunction(() => location.hash === '#entry');
       if (way === 'save') {
         assert.equal(await page.evaluate(() => window.saveSheetShown), 0, `${label}：存過就直接回首頁，不再問`);
+      }
+      assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
+    } finally {
+      await context.close();
+    }
+  }
+  // 重點 (D2) and 報價明細 (D3), on a room with given sizes and on one with guessed sizes.
+  for (const [size, guessed] of [[[1440, 900], false], [[1440, 900], true], [[390, 844], true]]) {
+    const label = `${name} ${size.join('×')} 重點與報價明細（${guessed ? '暫估尺寸' : '給定尺寸'}）`;
+    const {context, page, errors} = await open(browser, size, {guessed});
+    try {
+      const main = page.locator('main');
+      const info = main.locator('dialog.board-info');
+      await main.locator('.board-quote').click();
+      await info.getByRole('button', {name:/^看報價明細/}).waitFor();
+      await info.getByRole('button', {name:/^看報價明細/}).click();
+      const quote = main.getByRole('dialog', {name:'次臥的報價明細'});
+      await quote.waitFor();
+      const [basis, range] = await Promise.all(['.bq-basis', '.bq-range'].map(selector => quote.locator(selector).textContent()));
+      // Guessed sizes are said as 暫估, never as the user's own (Tech Lead D-2427407 Important 4). This home has a plan, so
+      // the line gives the room's area (a room with no plan gives its 長 × 寬 the same way).
+      if (guessed) {
+        assert.match(basis, /^照暫估的面積約 2\.5 坪/, `${label}：尺寸是猜的就說暫估`);
+        assert.match(range, /・尺寸是暫估的$/, `${label}：範圍旁邊說尺寸是暫估的`);
+      } else {
+        assert.match(basis, /^照圖面面積約 2\.5 坪/);
+        assert.doesNotMatch(basis + range, /暫估/);
       }
       assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
     } finally {

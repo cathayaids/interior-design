@@ -10530,6 +10530,7 @@ function boardQuote(space, size, look, onQuoteChange, onPickRoom) {
   const isFurniture = item => ['furniture', 'extra'].includes(item.key);
   let items = [];
   const openKinds = new Set();
+  const guessedSize = ['w', 'd'].some(field => sizeSource(space, field) === 'estimate');
   const sheet = el('dialog', {class:'board-quote-page', 'aria-labelledby':'board-quote-title'});
   const close = () => sheet.close();
   const ring = () => el('span', {class:'bq-ring', 'aria-hidden':'true'}, el('span', {}));
@@ -10547,7 +10548,8 @@ function boardQuote(space, size, look, onQuoteChange, onPickRoom) {
     const build = sum(active.filter(item => !isFurniture(item)));
     const furniture = sum(active.filter(isFurniture));
     total.textContent = wan(amount);
-    range.textContent = '合計・範圍 ' + price(sumCosts(active).map(value => Math.round(value)));
+    // A room on guessed sizes says so next to its range, as the older quote sheet did.
+    range.textContent = '合計・範圍 ' + price(sumCosts(active).map(value => Math.round(value))) + (guessedSize ? '・尺寸是暫估的' : '');
     // 設計費 has no unit price yet: it says so instead of a number, and takes no share of the ring.
     [build, null, furniture].forEach((value, index) => parts[index].replaceChildren(...value === null ? ['待確認']
       : [wan(value), el('span', {}, ' 萬')]));
@@ -10607,7 +10609,9 @@ function boardQuote(space, size, look, onQuoteChange, onPickRoom) {
     }}, index ? '中古屋翻新' : value));
   load();
   const ping = floorAreaPing(size);
-  const basis = size.shape && !size.shape.legacy ? '圖面面積約 ' + ping + ' 坪' : '你的 ' + size.w + ' × ' + size.d + ' 公尺（約 ' + ping + ' 坪）';
+  // Sizes that are still guesses are said as 暫估, never as the user's own.
+  const basis = size.shape && !size.shape.legacy ? (guessedSize ? '暫估的面積約 ' : '圖面面積約 ') + ping + ' 坪'
+    : (guessedSize ? '暫估的 ' : '你的 ') + size.w + ' × ' + size.d + ' 公尺（約 ' + ping + ' 坪）';
   const description = '照' + basis + '、' + shownStyleName(space) + '估的';
   const download = () => {
     const rows = included(items);
