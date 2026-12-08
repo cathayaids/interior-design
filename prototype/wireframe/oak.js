@@ -12663,6 +12663,7 @@ function teamDemoModel() {
 }
 const renderTeamDemo = createTeamDemo({
   el, button, pill, mark:brandMark, redraw:() => render(false), model:teamDemoModel, plan:teamDemoPlan,
+  account:() => ({name:accountProject()?.claimed ? '本機保存' : '訪客', detail:'此裝置'}), // same card as accountPage
 });
 function teamDemoPage(page) {
   const params = new URLSearchParams(location.hash.split('?')[1]);
