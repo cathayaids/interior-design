@@ -8620,11 +8620,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await main.locator('.quick-result-navigation .focus-style > summary').click();
       await main.locator('.focus-style').getByRole('button', {name:'霧灰極簡',exact:true}).click();
       await main.getByRole('group', {name:'整間或房間'}).getByRole('button', {name:'房間',exact:true}).click();
-      await main.locator('.quick-result-title h1').filter({hasText:'霧灰極簡'}).waitFor();
-      const checks = main.getByRole('region', {name:'設計檢查'});
+      // One room opens on the 12/08 D1 board: the style pill names the look (a phone's board leaves it out of view),
+      // and the checks sit behind the quote corner.
+      const pill = main.locator('.board-style .focus-style > summary');
+      await pill.filter({hasText:'霧灰極簡'}).waitFor({state:mobile ? 'attached' : 'visible'});
+      await main.locator('.board-quote').click();
+      const checks = main.locator('dialog.board-info');
       for (const label of ['消防法規','建築法規','風水']) await checks.getByText(label, {exact:true}).waitFor();
-      for (const control of ['放大 3D','縮小 3D']) {
-        const zoom = button(control);
+      await checks.getByRole('button', {name:'關閉'}).click();
+      await checks.waitFor({state:'hidden'});
+      // A phone's board has no zoom buttons (NM05: pinch zooms), so only the desktop checks them.
+      for (const control of mobile ? [] : ['放大','縮小']) {
+        const zoom = main.getByRole('group', {name:'3D 縮放'}).getByRole('button', {name:control, exact:true});
         await zoom.waitFor();
         assert.equal(await zoom.evaluate(node => {
           const {x,y,width,height} = node.getBoundingClientRect();

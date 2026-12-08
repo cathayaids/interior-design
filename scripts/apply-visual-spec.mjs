@@ -11,6 +11,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const PALETTE = {ink:'#1F1D1A', oak:'#C9A77C', brick:'#A8482F', moss:'#6F7F68', linen:'#EEEAE3', paper:'#F6F4EF', card:'#FFFFFF'};
+// Brand colours allowed only as these exact hex values (Owner 12/08, see SPEC.md). Not part of the palette: nothing is mapped to them.
+export const BRAND = {team:'#3F5A6B', line:'#06C755'};
+const isBrand = hex => Object.values(BRAND).includes(hex.toUpperCase());
 export const RADII = [12, 16, 24];
 export const WEIGHTS = [400, 600];
 
@@ -64,6 +67,7 @@ function colours(text, {keepBlack = false} = {}) {
       const full = digits.length <= 4 ? [...digits].map(char => char + char).join('') : digits;
       const alpha = full.length === 8 ? parseInt(full.slice(6), 16) / 255 : 1;
       const rgb = triple('#' + full);
+      if (isBrand(match)) return match;
       return keepBlack && isBlack(rgb) ? match : paint(rgb, alpha, roleOf(text, at));
     })
     .replace(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*(?:[,/]\s*([\d.]+%?)\s*)?\)/g, (match, r, g, b, a, at) => {
@@ -231,7 +235,7 @@ export function offSpecDeclarations(text, name, {radii:checkRadii = true, blackS
   const line = at => text.slice(0, at).split('\n').length - 1;
   const shadows = blackShadows ? [...text.matchAll(SHADOW)].map(match => [match.index, match.index + match[0].length]) : [];
   const blackInShadow = (at, rgb) => isBlack(rgb) && shadows.some(([from, to]) => at >= from && at < to);
-  const allowed = new Set(Object.values(PALETTE).map(value => value.toUpperCase()));
+  const allowed = new Set([...Object.values(PALETTE), ...Object.values(BRAND)].map(value => value.toUpperCase()));
   for (const match of text.matchAll(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g)) {
     const digits = match[1].length <= 4 ? [...match[1]].map(char => char + char).join('') : match[1];
     if (!allowed.has(match[0].toUpperCase()) && !blackInShadow(match.index, triple('#' + digits))) found.push(`${name}+${line(match.index)} colour ${match[0]}`);

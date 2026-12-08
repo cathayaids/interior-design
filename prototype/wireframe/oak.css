@@ -5804,7 +5804,272 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .focused-result[data-quick-result][data-view="orbit"]:not([data-home]) .quick-result-navigation .focus-modes button {padding-inline:6px}
 }
 .quick-result-edit svg {display:none}
+
+/* 12/08 D1, D2, D4, D5 (N4_Result, N43_Info, N44_Save, N41_Walk; phones NM05_Result, NM053_Info, NM044_Save,
+   NM051_Walk): a quick result's room, drawn to the boards. A desktop's scene is a card 16 px in from the window with
+   its controls 20 px inside it; up to 1024 px the phone boards apply: the scene fills the screen, its controls 12 px in.
+   Radii 22/18/28 are N4_Result/NM05_Result's (dc.html values rule): kept by the 3D-overlay radius exemption, .focused-result only. */
+#screen .focused-result[data-board] {
+  --b-glass:rgba(255,255,255,.92);--b-shadow:0 6px 24px rgba(0,0,0,.14);--b-muted:rgba(31,29,26,.62);--b-in:36px;
+  height:100dvh;min-height:0;overflow:hidden;background:#F6F4EF;font-size:15px;line-height:1.6;
+}
+#screen .focused-result[data-board] :is(.board-home,.board-style>details>summary,.board-modes,.board-stills,.board-save-slot>*,
+  .board-exit,.board-map,.board-time,.board-quote,.board-hint,.board-zoom,.board-info) {
+  background:var(--b-glass);box-shadow:var(--b-shadow);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);color:#1F1D1A;
+}
+#screen .focused-result[data-board] .board-scene {position:absolute;inset:16px;border-radius:28px;overflow:hidden;background:#1F1D1A}
+#screen .focused-result[data-board] .board-scene .focus-scene-stage {position:absolute;inset:0;border-radius:0}
+/* A room's own 平面 (a room with no whole-home plan, or a 3D that failed) sits between the board's top bar and its bottom bars. */
+#screen .focused-result[data-board] .focus-scene-stage:is([data-mode="plan"],[data-scene-state="failed"]) .focus-scene-plan {inset:88px 24px 104px;width:calc(100% - 48px);height:calc(100% - 192px)}
+@media (max-width:1024px) {#screen .focused-result[data-board] .focus-scene-stage:is([data-mode="plan"],[data-scene-state="failed"]) .focus-scene-plan {inset:72px 12px 152px;width:calc(100% - 24px);height:calc(100% - 224px)}}
+/* When 3D fails, 重試 3D sits just above the 光影 bar (not behind it) and the plan stops above that card. */
+#screen .focused-result[data-board] .focus-scene-stage[data-scene-state="failed"] .focus-scene-status {bottom:108px}
+#screen .focused-result[data-board] .focus-scene-stage[data-scene-state="failed"] .focus-scene-plan {height:calc(100% - 296px)}
+@media (max-width:1024px) {
+  #screen .focused-result[data-board] .focus-scene-stage[data-scene-state="failed"] .focus-scene-status {bottom:152px}
+  #screen .focused-result[data-board] .focus-scene-stage[data-scene-state="failed"] .focus-scene-plan {height:calc(100% - 332px)}
+}
+@media (min-width:1025px) {#screen .focused-result[data-board] .board-phone.board-phone,#screen .focused-result .board-save .board-phone.board-phone {display:none}}
+#screen .focused-result[data-board] .board-header {
+  position:absolute;z-index:3;left:var(--b-in);right:var(--b-in);top:var(--b-in);display:flex;align-items:center;gap:12px;margin:0;padding:0;
+}
+#screen .focused-result[data-board] .board-header[data-mode="walk"] {align-items:flex-start;gap:10px}
+#screen .focused-result[data-board] .board-gap {flex:1;min-width:0}
+#screen .focused-result[data-board] .board-home {display:flex;flex:none;align-items:center;justify-content:center;width:52px;height:52px;border-radius:26px}
+#screen .focused-result[data-board] .board-style {position:relative;flex:none}
+#screen .focused-result[data-board] .board-style>details>summary {
+  display:flex;align-items:center;gap:0;min-height:52px;height:auto;padding:0 18px;border-radius:26px;list-style:none;cursor:pointer;
+}
+#screen .focused-result[data-board] .board-style>details>summary::-webkit-details-marker {display:none}
+#screen .focused-result[data-board] .board-style>details>summary h1 {margin:0;font-size:15px;font-weight:600;line-height:1.6;letter-spacing:0}
+#screen .focused-result[data-board] .board-style>details>summary svg {width:12px;height:12px}
+#screen .focused-result[data-board] .board-style>details>div {position:absolute;top:calc(100% + 8px);left:0;z-index:4}
+#screen .focused-result[data-board] .board-modes {display:flex;flex:none;gap:2px;padding:4px;border-radius:26px;height:auto;width:auto}
+#screen .focused-result[data-board] .board-modes button {
+  display:flex;align-items:center;gap:6px;min-height:44px;height:auto;min-width:0;padding:0 16px;border:0;border-radius:22px;
+  background:transparent;color:#1F1D1A;font:inherit;font-size:14px;font-weight:600;white-space:nowrap;
+}
+#screen .focused-result[data-board] .board-modes button[aria-pressed="true"] {background:#1F1D1A;color:#FFFFFF}
+#screen .focused-result[data-board] .board-stills {
+  display:flex;flex:none;align-items:center;gap:8px;min-height:52px;padding:0 20px;border-radius:26px;font-size:15px;font-weight:600;text-decoration:none;
+}
+#screen .focused-result[data-board] .board-save-slot,#screen .focused-result[data-board] .board-action {display:flex;flex:none}
+#screen .focused-result[data-board] .board-save-slot>* {
+  display:flex;align-items:center;min-height:52px;height:auto;padding:0 20px;border:0;border-radius:26px;font:inherit;font-size:15px;font-weight:600;
+  text-decoration:none;white-space:nowrap;
+}
+#screen .focused-result[data-board] .board-unlock {
+  display:flex;align-items:center;gap:8px;min-height:52px;padding:0 22px;border-radius:26px;background:#1F1D1A;color:#FFFFFF;
+  font-size:15px;font-weight:600;text-decoration:none;white-space:nowrap;box-shadow:0 0 0 1px rgba(255,255,255,.35),0 6px 24px rgba(0,0,0,.2);
+}
+#screen .focused-result[data-board] .board-exit {
+  display:flex;flex:none;align-items:center;gap:8px;height:52px;min-width:0;padding:0 20px;border:0;border-radius:26px;font:inherit;font-size:15px;font-weight:600;
+}
+#screen .focused-result[data-board] .board-map {display:flex;flex-direction:column;flex:none;margin:0;border-radius:18px;overflow:hidden;pointer-events:none}
+#screen .focused-result[data-board] .board-map-plan {width:200px;height:160px;padding:8px;box-sizing:border-box}
+#screen .focused-result[data-board] .board-map-plan svg {display:block;width:100%;height:100%}
+#screen .focused-result[data-board] .board-map figcaption {pointer-events:auto;padding:0 10px 7px;font-size:11px;line-height:1.6;color:var(--b-muted);text-align:left}
+#screen .focused-result[data-board] .board-footer {
+  position:absolute;z-index:3;left:50%;bottom:40px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:10px;
+  right:auto;width:max-content;max-width:calc(100% - 2 * var(--b-in));margin:0;padding:0;
+}
+#screen .focused-result[data-board] .board-time {display:flex;align-items:center;gap:16px;padding:10px 12px 10px 20px;border-radius:26px;height:auto;margin:0}
+#screen .focused-result[data-board] .board-sun {display:flex;flex:none}
+#screen .focused-result[data-board] .board-slider {position:relative;flex:none;width:260px;height:36px}
+#screen .focused-result[data-board] .board-slider input {
+  --day-track:linear-gradient(90deg,rgba(201,167,124,.4),#FFFFFF 35%,#C9A77C 65%,#1F1D1A);
+  position:absolute;left:0;top:0;display:block;width:100%;height:36px;margin:0;padding:0 0 12px;box-sizing:border-box;appearance:none;-webkit-appearance:none;
+  background:transparent;font-size:15px;cursor:pointer;
+}
+/* The Owner's 360° closes the bar on the right; the bar moves by half its width so the board's controls stay put. */
+@media (min-width:1025px) {
+  #screen .focused-result[data-board] .board-footer:has(.focus-pano-open) {transform:translateX(calc(-50% + 47px))}
+}
+#screen .focused-result[data-board] .board-slider input::-webkit-slider-runnable-track {height:4px;border-radius:2px;background:var(--day-track)}
+#screen .focused-result[data-board] .board-slider input::-moz-range-track {height:4px;border-radius:2px;background:var(--day-track)}
+#screen .focused-result[data-board] .board-slider input::-webkit-slider-thumb {
+  -webkit-appearance:none;appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:9px;background:#FFFFFF;box-shadow:0 0 0 2px #1F1D1A,0 2px 6px rgba(0,0,0,.25);
+}
+#screen .focused-result[data-board] .board-slider input::-moz-range-thumb {
+  width:18px;height:18px;border:0;border-radius:9px;background:#FFFFFF;box-shadow:0 0 0 2px #1F1D1A,0 2px 6px rgba(0,0,0,.25);
+}
+#screen .focused-result[data-board] .board-slider .walk-time-ticks {position:absolute;left:0;right:0;top:20px;display:block;height:18px;pointer-events:none}
+#screen .focused-result[data-board] .board-slider .walk-time-ticks span {pointer-events:auto;cursor:pointer}
+#screen .focused-result[data-board] .board-slider .walk-time-ticks span {
+  position:absolute;top:0;font-size:11px;line-height:1.6;white-space:nowrap;opacity:.7;color:#1F1D1A;font-weight:400;
+}
+#screen .focused-result[data-board] .board-slider .walk-time-ticks span:nth-child(1) {left:0}
+#screen .focused-result[data-board] .board-slider .walk-time-ticks span:nth-child(2) {left:33.3%;transform:translateX(-50%)}
+#screen .focused-result[data-board] .board-slider .walk-time-ticks span:nth-child(3) {left:66.6%;transform:translateX(-50%)}
+#screen .focused-result[data-board] .board-slider .walk-time-ticks span:nth-child(4) {right:0}
+#screen .focused-result[data-board] .board-slider .walk-time-ticks [data-current] {opacity:1;font-weight:600}
+#screen .focused-result[data-board] .board-divider {flex:none;width:1px;height:24px;background:#EEEAE3}
+#screen .focused-result[data-board] .board-tool {
+  display:flex;flex:none;align-items:center;gap:6px;min-height:40px;min-width:0;height:auto;padding:0 12px;margin:0;border:0;border-radius:20px;
+  background:transparent;color:#1F1D1A;font:inherit;font-size:13px;font-weight:600;
+}
+#screen .focused-result[data-board] .board-tool[aria-pressed="true"] {background:rgba(201,167,124,.4)}
+/* D5: one pill of 56, the slider 280 × 30 and a round 燈. */
+#screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-time {height:56px;padding:0 6px 0 20px;gap:12px;border-radius:28px}
+#screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-slider {width:280px;height:30px}
+#screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-slider input {height:30px;padding-bottom:10px}
+#screen .focused-result[data-board] .board-footer[data-mode="walk"] .walk-time-ticks {top:17px}
+#screen .focused-result[data-board] .board-footer[data-mode="walk"] .walk-time-ticks span {font-size:10px}
+#screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-lamp {
+  justify-content:center;width:44px;height:44px;min-height:44px;padding:0;border-radius:22px;background:#F6F4EF;font-size:13.3333px;font-weight:400;
+}
+#screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-lamp[aria-pressed="true"] {background:#C9A77C}
+#screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-hint {
+  padding:7px 14px;border-radius:16px;background:rgba(31,29,26,.62);color:#FFFFFF;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.3);white-space:nowrap;
+}
+#screen .focused-result[data-board] .board-caption {padding:10px 20px;border-radius:26px;background:var(--b-glass);box-shadow:var(--b-shadow);font-size:15px}
+#screen .focused-result[data-board] .board-dock {position:absolute;z-index:3;left:var(--b-in);bottom:var(--b-in);display:flex;gap:8px}
+#screen .focused-result[data-board] .board-quote {
+  display:flex;align-items:center;gap:12px;min-height:0;padding:10px 10px 10px 18px;border:0;border-radius:22px;font:inherit;text-align:left;cursor:pointer;
+}
+#screen .focused-result[data-board] .board-quote-total {display:flex;flex-direction:column;line-height:1.25}
+#screen .focused-result[data-board] .board-quote-total>span {font-size:11px;color:var(--b-muted)}
+#screen .focused-result[data-board] .board-quote-total>strong {font-size:22px;font-weight:600;white-space:nowrap}
+#screen .focused-result[data-board] .board-quote .board-divider {height:30px}
+#screen .focused-result[data-board] .board-quote-notes {font-size:13px;line-height:1.5;white-space:nowrap}
+#screen .focused-result[data-board] .board-go {display:flex;flex:none;align-items:center;justify-content:center;width:32px;height:32px;border-radius:16px;background:#F6F4EF}
+#screen .focused-result[data-board] .board-go svg {width:16px;height:16px}
+#screen .focused-result[data-board][data-board-panel] .board-quote {visibility:hidden}
+#screen .focused-result[data-board][data-board-panel] .board-stills {display:none}
+#screen .focused-result[data-board] .board-tools {
+  position:absolute;z-index:3;right:var(--b-in);bottom:var(--b-in);display:flex;flex-direction:column;align-items:flex-end;gap:8px;
+}
+#screen .focused-result[data-board] .board-tools .board-hint {padding:6px 12px;border-radius:12px;font-size:12px;white-space:nowrap}
+#screen .focused-result[data-board] .board-zoom {display:flex;flex-direction:column;border-radius:22px;overflow:hidden}
+#screen .focused-result[data-board] .board-zoom button {
+  width:44px;height:44px;min-width:0;min-height:0;padding:0;border:0;border-radius:0;background:transparent;color:#1F1D1A;font:inherit;font-size:20px;line-height:1;
+}
+#screen .focused-result[data-board] .board-zoom button:disabled {color:rgba(31,29,26,.4)}
+#screen .focused-result[data-board] .board-zoom-line {height:1px;background:#EEEAE3}
+#screen .focused-result[data-board] .board-stick {display:none}
+/* D2: the 重點 card takes the quote's corner. */
+#screen .focused-result[data-board] .board-info {
+  position:absolute;z-index:4;left:var(--b-in);bottom:var(--b-in);top:auto;right:auto;width:400px;max-width:calc(100% - 2 * var(--b-in));
+  max-height:calc(100% - 2 * var(--b-in));margin:0;padding:20px 22px 18px;border:0;border-radius:24px;flex-direction:column;gap:6px;overflow:auto;
+}
+#screen .focused-result[data-board] .board-info[open] {display:flex}
+/* A board sheet holds the focus itself when it opens (openBoardSheet). Opened by a tap or a click it draws no ring; opened
+   from the keyboard (data-key-open) it rings itself, inset so a sheet at the screen's edge keeps the whole ring. */
+#screen :is(.board-info,.board-save,.board-quote-page):focus {outline:none}
+#screen :is(.board-info,.board-save,.board-quote-page)[data-key-open]:focus {outline:var(--focus-ring);outline-offset:-4px}
+#screen .focused-result[data-board] .board-info::backdrop {background:rgba(31,29,26,.25)}
+#screen .focused-result[data-board] .board-info-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
+#screen .focused-result[data-board] .board-info-head b {font-size:15px;font-weight:600}
+#screen .focused-result[data-board] .board-info-close {
+  min-width:0;min-height:0;padding:0;border:0;background:transparent;color:var(--b-muted);font:inherit;font-size:18px;line-height:1.6;cursor:pointer;
+}
+#screen .focused-result[data-board] .board-info-price {display:flex;align-items:baseline;gap:8px}
+#screen .focused-result[data-board] .board-info-number {font-size:40px;font-weight:600;letter-spacing:-.03em;line-height:1.1;white-space:nowrap}
+#screen .focused-result[data-board] .board-info-price b {font-weight:600}
+#screen .focused-result[data-board] .board-info-price>span:last-child {font-size:12px;color:var(--b-muted)}
+#screen .focused-result[data-board] .board-info-quote {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:40px;padding:0 12px;border:0;border-radius:12px;
+  background:#F6F4EF;color:#1F1D1A;font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer;
+}
+#screen .focused-result[data-board] .board-info-quote svg {flex:none;width:16px;height:16px}
+#screen .focused-result[data-board] .board-info-row {
+  display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:59px;padding:4px 0;box-sizing:border-box;border-bottom:1px solid #EEEAE3;
+}
+#screen .focused-result[data-board] .board-info-icon {display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:12px;background:#F6F4EF}
+#screen .focused-result[data-board] .board-info-name {display:flex;flex-direction:column;min-width:0}
+#screen .focused-result[data-board] .board-info-name b {font-size:14px;font-weight:600;line-height:20px}
+#screen .focused-result[data-board] .board-info-name span {font-size:12px;line-height:17px;color:var(--b-muted);overflow-wrap:anywhere}
+#screen .focused-result[data-board] .board-info-badge {padding:0 9px;border-radius:10px;background:#6F7F68;color:#FFFFFF;font-size:12px;font-weight:600;white-space:nowrap}
+#screen .focused-result[data-board] .board-info-badge[data-pending] {background:#EEEAE3;color:#1F1D1A}
+#screen .focused-result[data-board] .board-info-more {display:flex;align-items:center;gap:8px;margin-top:6px;color:#1F1D1A;font-size:13px;text-decoration:none}
+/* D4: sign-in is not open yet; the card says so and keeps the save on this device. */
+/* Radius 28 is N44_Save/NM044_Save's (dc.html values rule): kept by the 3D-overlay radius exemption, .focused-result only. */
+#screen .focused-result .board-save.board-save {
+  --b-muted:rgba(31,29,26,.62);width:420px;max-width:calc(100% - 32px);margin:auto;padding:32px;border:0;border-radius:28px;background:#FFFFFF;color:#1F1D1A;
+  box-shadow:0 20px 60px rgba(0,0,0,.25);flex-direction:column;gap:12px;font-size:15px;line-height:1.6;
+}
+#screen .focused-result .board-save.board-save[open] {display:flex}
+#screen .focused-result .board-save.board-save::backdrop {background:rgba(31,29,26,.35)}
+#screen .focused-result .board-save .board-save-body {display:contents}
+#screen .focused-result .board-save.board-save h2 {margin:0;font-size:26px;font-weight:600;line-height:1.6;letter-spacing:0}
+#screen .focused-result .board-save .board-save-text {font-size:14px;color:var(--b-muted)}
+#screen .focused-result .board-save .board-save-provider {
+  display:flex;align-items:center;justify-content:center;min-height:52px;padding:0 16px;border:0;border-radius:26px;background:#FFFFFF;color:#1F1D1A;
+  box-shadow:0 0 0 1px #EEEAE3;font:inherit;font-size:15px;font-weight:600;cursor:pointer;
+}
+#screen .focused-result .board-save .board-save-provider.board-save-line {margin-top:8px;background:#06C755;color:#FFFFFF;box-shadow:none}
+#screen .focused-result .board-save .board-save-terms {font-size:12px;color:var(--b-muted);text-align:center}
+#screen .focused-result .board-save .board-save-soon {margin:0;font-size:13px;color:#1F1D1A}
+#screen .focused-result .board-save .board-save-soon:empty {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#screen .focused-result .board-save.board-save .result-save-note {margin:0;font-size:13px}
+#screen .focused-result .board-save .board-save-local {
+  min-height:44px;padding:0;border:0;background:transparent;color:var(--b-muted);font:inherit;font-size:14px;cursor:pointer;
+}
+@media (min-width:1025px) and (max-width:1240px) {
+  #screen .focused-result[data-board] .board-stills {padding:0 16px}
+  #screen .focused-result[data-board] .board-stills-label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+@media (max-width:1024px) {
+  #screen .focused-result[data-board] {--b-in:12px}
+  #screen .focused-result[data-board] .board-desktop.board-desktop,#screen .focused-result .board-save .board-desktop.board-desktop {display:none}
+  #screen .focused-result[data-board] .board-scene {inset:0;border-radius:0}
+  #screen .focused-result[data-board] .board-header {gap:8px;top:max(12px,env(safe-area-inset-top))}
+  #screen .focused-result[data-board] .board-header[data-mode="walk"] {align-items:center;gap:8px}
+  #screen .focused-result[data-board] .board-gap {display:none}
+  #screen .focused-result[data-board] .board-header:not([data-mode="walk"]) .board-modes {margin-left:auto}
+  #screen .focused-result[data-board] .board-home {width:44px;height:44px;border-radius:22px}
+  #screen .focused-result[data-board] .board-modes {border-radius:24px}
+  #screen .focused-result[data-board] .board-modes button {min-height:40px;padding:0 12px;border-radius:20px;font-size:13px}
+  #screen .focused-result[data-board] .board-exit {justify-content:center;width:44px;height:44px;padding:0;border-radius:22px}
+  #screen .focused-result[data-board] .board-map {position:absolute;right:0;top:56px;border-radius:16px}
+  #screen .focused-result[data-board] .board-map-plan {width:112px;height:92px}
+  #screen .focused-result[data-board] .board-footer {bottom:calc(88px + env(safe-area-inset-bottom))}
+  #screen .focused-result[data-board] .board-footer[data-mode="walk"] {bottom:calc(24px + env(safe-area-inset-bottom))}
+  #screen .focused-result[data-board] .board-time {gap:10px;padding:8px 10px 8px 14px}
+  #screen .focused-result[data-board] .board-slider {flex-shrink:1;min-width:0;width:150px;height:30px}
+  #screen .focused-result[data-board] .board-slider input {height:30px;padding:0}
+  #screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-slider input {padding-bottom:10px}
+  #screen .focused-result[data-board] .board-time .focus-pano-open svg {display:none}
+  #screen .focused-result[data-board] .board-footer:not([data-mode="walk"]) .walk-time-ticks {display:none}
+  #screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-time {height:48px;padding:0 6px 0 16px;border-radius:24px}
+  #screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-slider {flex-shrink:1;min-width:0;width:170px}
+  #screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-lamp {width:36px;height:36px;min-height:36px;border-radius:18px}
+  #screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-hint {display:none}
+  #screen .focused-result[data-board] .board-dock {right:12px;left:12px;bottom:calc(16px + env(safe-area-inset-bottom));align-items:stretch}
+  #screen .focused-result[data-board] .board-quote {padding:8px 10px 8px 14px}
+  #screen .focused-result[data-board] .board-quote-total>strong {font-size:18px}
+  #screen .focused-result[data-board] .board-dock .board-action {flex:1;min-width:0}
+  #screen .focused-result[data-board] .board-dock .board-unlock {flex:1;justify-content:center;min-height:0;padding:0 12px;border-radius:22px;box-shadow:none}
+  #screen .focused-result[data-board] .board-tools {display:none}
+  #screen .focused-result[data-board] .board-stick {
+    position:absolute;z-index:3;left:20px;bottom:calc(96px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:center;
+    width:88px;height:88px;padding:0;border:0;border-radius:44px;touch-action:none;cursor:grab;
+    background:rgba(255,255,255,.35);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 0 0 1px rgba(255,255,255,.5);
+  }
+  #screen .focused-result[data-board] .board-stick-knob {
+    width:36px;height:36px;border-radius:18px;background:#1F1D1A;box-shadow:0 3px 10px rgba(0,0,0,.3);
+    transform:translate(var(--stick-x,0px),var(--stick-y,0px));
+  }
+  #screen .focused-result[data-board] .board-info {
+    position:fixed;left:20px;right:20px;bottom:calc(16px + env(safe-area-inset-bottom));width:auto;max-width:none;max-height:calc(100% - 32px);padding:16px 16px 14px;
+  }
+  /* NM053 is a solid card: the 光影 bar and 解鎖完整設計 under it must not show through its rows (doubled class: the glass
+     rule above counts its :is() list as a class and two tags). */
+  #screen .focused-result[data-board] .board-info.board-info {background:var(--card);-webkit-backdrop-filter:none;backdrop-filter:none}
+  #screen .focused-result[data-board] .board-info-number {font-size:34px}
+  #screen .focused-result[data-board] .board-info-row {min-height:53px}
+  #screen .focused-result .board-save.board-save {
+    position:fixed;left:0;right:0;bottom:0;top:auto;width:100%;max-width:none;margin:0;padding:24px 20px calc(22px + env(safe-area-inset-bottom));
+    border-radius:24px 24px 0 0;gap:0;box-shadow:none;
+  }
+  #screen .focused-result .board-save .board-save-body {display:flex;flex-direction:column;gap:12px}
+  #screen .focused-result .board-save.board-save h2 {font-size:24px;line-height:1.3}
+  #screen .focused-result .board-save .board-save-provider.board-save-line {margin-top:6px}
+  #screen .focused-result .board-save .board-save-local {min-height:40px;margin-top:8px}
+}
+
 /* 12/08 D3 (N47_Quote, NM047_Quote): 報價明細 is its own screen. */
+/* Radii 22/18/6 are N47_Quote/NM047_Quote's (dc.html values rule): kept by the 3D-overlay radius exemption, .focused-result only. */
 #screen .focused-result[data-board] .board-quote-page {
   position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:16px;border:0;background:#F6F4EF;color:#1F1D1A;
   font-size:15px;line-height:1.6;box-sizing:border-box;
@@ -5822,11 +6087,11 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 #screen .focused-result[data-board] .bq-title h1 {margin:0;font-size:30px;font-weight:600;line-height:1.6;letter-spacing:-.02em}
 #screen .focused-result[data-board] .bq-basis {font-size:14px;color:rgba(31,29,26,.62)}
 #screen .focused-result[data-board] .bq-age-row {display:flex}
-#screen .focused-result[data-board] .bq-ages {display:flex;flex:1;gap:2px;padding:3px;border-radius:20px;background:#EEEAE3}
+#screen .focused-result[data-board] .bq-ages {display:flex;flex:1;gap:2px;padding:3px;border-radius:20px;background:var(--linen)}
 #screen .focused-result[data-board] .bq-ages button {
   min-height:36px;padding:0 14px;border:0;border-radius:17px;background:transparent;color:#1F1D1A;font:inherit;font-size:13px;cursor:pointer;
 }
-#screen .focused-result[data-board] .bq-ages button[aria-checked="true"] {background:#FFFFFF;font-weight:600}
+#screen .focused-result[data-board] .bq-ages button[aria-pressed="true"] {background:var(--card);color:var(--ink);font-weight:600}
 #screen .focused-result[data-board] .bq-total-text {display:flex;align-items:baseline;gap:10px}
 #screen .focused-result[data-board] .bq-total-text output {font-size:64px;font-weight:600;letter-spacing:-.03em;line-height:1}
 #screen .focused-result[data-board] .bq-total-text b {font-size:20px;font-weight:600}
@@ -5936,4 +6201,9 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .focused-result[data-board] .bq-item {grid-template-columns:20px minmax(0,1fr) 46px 64px}
   #screen .focused-result[data-board] .bq-list footer {position:sticky;bottom:0;padding:10px 16px calc(18px + env(safe-area-inset-bottom));background:#FFFFFF}
   #screen .focused-result[data-board] .bq-subscribe-phone {display:flex}
+}
+/* 12/08 D1m/D5m at 320: the bar with 360° keeps clear of the edges. */
+@media (max-width:374px) {
+  #screen .focused-result[data-board] .board-slider {width:100px}
+  #screen .focused-result[data-board] .board-footer[data-mode="walk"] .board-slider {width:130px}
 }
