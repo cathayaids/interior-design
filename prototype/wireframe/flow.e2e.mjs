@@ -6726,6 +6726,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // The catalogue is test data: the page calls it a trial product, never a real one.
     await main.getByRole('heading',{name:'換一件・試用商品',exact:true}).waitFor();
     assert.doesNotMatch(await main.locator('.panel-tab-body').innerText(), /實體商品(?!。)/, 'mock products must not be called real products');
+    assert.deepEqual(await page.locator('.demo-data-label').allTextContents(), ['示範資料'], 'the edit page says once that the prices are demo data');
     assert.equal(await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card[aria-pressed="true"]').count(), 0,
       'with a trial product on the sofa no illustrative variant is the current one');
     assert.doesNotMatch(await main.getByRole('group',{name:'沙發的款式'}).innerText(), /目前/, 'no illustrative variant may say it is the current one');
