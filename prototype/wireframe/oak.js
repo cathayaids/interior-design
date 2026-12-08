@@ -8087,7 +8087,8 @@ function planReadFailureCard(state, id, run, earlier, fallback) {
 }
 /** ② The design was not drawn (a quick design): try again, or another look. */
 function quickDrawFailure(failure, retry, state, back) {
-  return stateCard({icon:'redo', tone:'moss', className:'state-sheet', title:'這次沒畫好', body:failure.error.message + ' 你選的都還在。',
+  const said = failure.error.message.trim();   // a Chinese sentence ends in 。 and needs no space before the next one
+  return stateCard({icon:'redo', tone:'moss', className:'state-sheet', title:'這次沒畫好', body:said + (/[。！？]$/.test(said) ? '' : ' ') + '你選的都還在。',
     actions:[button('再試一次', retry, null, 'button primary'), link('換個風格', quickInputPage(state), 'button secondary'), state.generated && back]});
 }
 /** ③ 變成 3D was pressed offline: the press is kept here and goes on by itself once online. */
@@ -12376,7 +12377,7 @@ function stillAnnotation(still, url, {caption, downloadName, reframeHref, saveMa
 function photoQuotaMeter(localId, gen, roomId) {
   const host = el('div', {class:'photo-quota-slot'});
   const scope = {localId, gen, roomId};
-  const show = remaining => host.replaceChildren(remaining > 0 ? photoQuota(remaining) : photoQuotaUsedUp());
+  const show = remaining => host.replaceChildren(...(remaining > 0 ? [photoQuota(remaining)] : photoQuotaUsedUp()));
   const known = roomId && photoRenderRooms.get(photoRenderScopeKey(scope))?.remaining;
   if (Number.isInteger(known)) show(known);
   else if (roomId && gen) photoRenderRoomRecord(scope).then(record => record?.images.length ? photoRenders().status(scope) : null)
@@ -12390,12 +12391,17 @@ function photoQuota(remaining) {
     el('span', {}, el('strong', {}, '這個空間還有 ' + remaining + ' / ' + PHOTO_RENDER_LIMIT + ' 張'),
       el('small', {}, '照片換風格每個空間 ' + PHOTO_RENDER_LIMIT + ' 張・沒產生不扣')));
 }
-/** ④ None left: the photos taken are in the album; more can be added on the plans page (a demo, nothing is paid). */
+/** ④ None left: the photos taken are in the album; more can be added on the plans page (a demo, nothing is paid).
+ * On phones it is a sheet: the close button or a tap on the backdrop puts it back in the page as a card. */
 function photoQuotaUsedUp() {
-  return stateCard({icon:'photo', role:'status', className:'photo-quota-sheet state-sheet', title:'這個空間的照片用完了',
-    body:'已拍的都在圖集。可以加購，或改拍 3D 截圖。', actions:[
+  const dismiss = () => { card.classList.remove('state-sheet'); backdrop.remove(); close.remove(); card.querySelector('a')?.focus(); };
+  const backdrop = el('div', {class:'state-sheet-backdrop', 'aria-hidden':'true', onclick:dismiss});
+  const close = el('button', {type:'button', class:'state-sheet-close', 'aria-label':'關閉', onclick:dismiss}, IC.close());
+  const card = stateCard({icon:'photo', role:'status', className:'photo-quota-sheet state-sheet', title:'這個空間的照片用完了',
+    body:'已拍的都在圖集。可以加購，或改拍 3D 截圖。', extra:close, actions:[
       el('a', {href:href('pricing') + '&feature=photos', class:'button primary'}, '加購 10 張'),
       el('a', {href:modelStillsHref({panel:'album'}), class:'button secondary'}, '看圖集')]});
+  return [backdrop, card];
 }
 
 function modelStillsPage() {
