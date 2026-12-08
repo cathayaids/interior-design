@@ -120,6 +120,8 @@ const cataloguePicture = productId => './imagery/catalog/' + productId + '.webp'
 /** The products that have such a picture (the same ids that have a model, see loadCatalogModels in scene.js). */
 const hasCataloguePicture = productId => /^mock-(sofa|table|chair)-0[1-8]$/.test(productId);
 const millimetres = size => size.width + ' × ' + size.depth + ' × ' + size.height + ' mm';
+/** I1 (NQ_Review 04): the editor says once, in one small label, that its products and prices are demo data. */
+const demoDataLabel = () => el('small', {class:'demo-data-label'}, '示範資料');
 /** K1 (NL_Lib) 使用者看到的樣子: kind・room, the name, the model and its size in 公分, the price. Only what the catalogue
  *  gives is shown (style tags when it has them; no brand or delivery time). */
 function catalogueCardLines(product, kind, roomName) {
@@ -4166,7 +4168,7 @@ function editPage() {
   const surfaces = lib() ? SURFACES.filter(t => !t.startsWith('cabinet:') || !roomLayout(room).layout.noCabinet || ['廚房','衛浴'].includes(room.space))
     .map(key => ({key, label:SURFACE_NAMES[key], surface:true, piece:null, finish:true, variants:[], materials:[], movable:false, removable:false})) : [];
   const range = values => values[0] === values[1] ? values[0] + ' 萬' : price(values);
-  const signed = values => (values[0] + values[1] >= 0 ? '＋' : '－') + range(values.map(Math.abs)) + '・示意';
+  const signed = values => (values[0] + values[1] >= 0 ? '＋' : '－') + range(values.map(Math.abs));
   const all = [...items, ...surfaces];
   const item = all.find(entry => entry.key === draft.editItem) ?? items.find(entry => !entry.finish && entry.piece) ?? items[0];
   draft.editItem = item.key;
@@ -4437,9 +4439,9 @@ function editPage() {
   function quoteFold() {
     const rows = editedRows(space, room, edits, range).filter(r => r.cost && !/^未加價$/.test(r.cost));
     return el('details', {class:'quote-fold', ...(draft.quoteOpen ? {open:''} : {}), ontoggle:event => { draft.quoteOpen = event.target.open; }},
-      el('summary', {}, '看報價', el('small', {}, '示意')),
+      el('summary', {}, '看報價', demoDataLabel()),
       el('div', {class:'stage-quote', role:'status', 'aria-label':'改完的報價'},
-        el('small', {}, '改完的報價・示意'),
+        el('small', {}, '改完的報價'),
         el('strong', {}, estimate())),
       rows.length ? el('ul', {class:'quote-rows', 'aria-label':'影響報價的修改'}, rows.map(r => el('li', {}, el('span', {}, r.name), el('span', {}, r.cost))))
         : el('small', {}, '還沒有影響報價的修改。'));
@@ -4466,7 +4468,7 @@ function editPage() {
     const now = lib() && material(lib(), current);
     const p = target.piece;
     const size = p ? Math.round((p.sx ?? 0) * 100) + ' × ' + Math.round((p.sz ?? 0) * 100) + ' 公分' + (p.h ? '・高 ' + Math.round(p.h * 100) : '') : null;
-    const meta = [size, now && now.name, now && '$'.repeat(now.tier) + ' 示意'].filter(Boolean).join('・');
+    const meta = [size, now && now.name, now && '$'.repeat(now.tier)].filter(Boolean).join('・');
     const header = el('div', {class:'ctx-head'},
       el('div', {}, el('strong', {}, target.label), isLocked ? el('span', {class:'ctx-badge'}, IC.lock(12), '已鎖定') : null,
         meta ? el('small', {}, meta) : null),
@@ -4475,7 +4477,7 @@ function editPage() {
     const label = el('small', {class:'ctx-swatch-name', 'aria-live':'polite'}, now ? '目前：' + now.name : '滑過顏色先預覽');
     const preview = option => {
       editScene?.api?.previewMaterial(target.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})});
-      label.textContent = option.name + '・' + '$'.repeat(option.tier ?? 1) + ' 示意';
+      label.textContent = option.name + '・' + '$'.repeat(option.tier ?? 1);
     };
     const swatches = !isLocked && options.length > 0 && el('section', {class:'ctx-colors', 'aria-label':target.label + '的顏色與材質'},
       el('div', {class:'ctx-swatches', role:'group', 'aria-label':target.label + '的材質（滑過先預覽）'},
@@ -4643,7 +4645,7 @@ function editPage() {
           // Until a library style is applied the room keeps the look it was designed in; that is the current choice.
           !edits.style && el('option', {value:'', selected:'', disabled:''}, roomStyleLabel(space) + '（目前）'),
           looks.map(name => el('option', {value:name, selected:Boolean(edits.style) && name === style}, name)))),
-      el('small', {}, '造型、材質與價格等級都是示意資料；手動改過的項目會被「只換沒改過的」保留。'));
+      el('small', {}, '手動改過的項目會被「只換沒改過的」保留。'));
   }
   function lookItemsOf(card) {
     const lk = lib().LOOKS.find(entry => entry.style === card.style && entry.name === card.look);
@@ -4700,7 +4702,7 @@ function editPage() {
               rerender('.edit-form input');
             }, null, 'pill-btn')) : [])),
         el('a', {href:href('own'), class:'text-link'}, '帶入自備家具（屋主自備）'),
-        el('small', {}, '加的東西會自動找放得下的位置（留 60 公分走道），平面、3D、施工圖和報價一起更新；款式與金額為示意。')));
+        el('small', {}, '加的東西會自動找放得下的位置（留 60 公分走道），平面、3D、施工圖和報價一起更新。')));
     // AD-001: search first, then categories, the style filter on one line, quick adds, and the cards.
     const library = lib() && el('section', {class:'library', 'aria-label':'物件庫'},
         el('input', {type:'search', 'aria-label':'搜尋物件庫', placeholder:'搜尋名稱或標籤，例如 黃銅', value:filter.text,
@@ -4719,7 +4721,7 @@ function editPage() {
           ondragstart:event => { event.dataTransfer.setData('text/x-library', it.id); draft.dragItem = it.id; },
           onclick:() => addFromLibrary(it)},
           thumb(it), el('strong', {}, it.name),
-          el('small', {}, (it.kind === 'furniture' ? Math.round(it.sx * 100) + '×' + Math.round(it.sz * 100) + (it.sizeKnown ? '' : '（約）') + '・' : '') + '$'.repeat(it.tier) + '・示意'),
+          el('small', {}, (it.kind === 'furniture' ? Math.round(it.sx * 100) + '×' + Math.round(it.sz * 100) + (it.sizeKnown ? '' : '（約）') + '・' : '') + '$'.repeat(it.tier)),
           el('small', {class:'lib-styles'}, it.styles.slice(0, 3).join('、'))))
           : el('small', {}, '沒有符合的物件。')));
     if (refreshPicker) return stack(quickAdd(), library);
@@ -4753,7 +4755,7 @@ function editPage() {
               onmouseleave:() => editScene?.api?.clearPreview('material'),
               onclick:() => run({op:'material', target:item.key, material:option.id}, '.swatch-grid [aria-pressed="true"]'),
             }, el('span', {class:'swatch-dot', style:'background:' + option.color}),
-            el('span', {style:'display:flex;flex-direction:column;line-height:1.3'}, el('strong', {}, option.name), el('small', {}, '$'.repeat(option.tier) + '・示意'))))),
+            el('span', {style:'display:flex;flex-direction:column;line-height:1.3'}, el('strong', {}, option.name), el('small', {}, '$'.repeat(option.tier)))))),
         item.key.startsWith('wall:') && !locked && actions(button('這面材質套到每一面牆', () => run({op:'material', target:'wall:all', material:now}, '.tab-body button'), null, 'secondary')),
         lib() && alternatives(lib(), edits, style, item.key, 3).length > 0 && el('small', {}, '符合「' + style + '」的建議：' + alternatives(lib(), edits, style, item.key, 3).map(a => a.name).join('、')));
     }
@@ -4767,7 +4769,7 @@ function editPage() {
     ].filter(Boolean);
     if (!tabs.includes(draft.editTab)) draft.editTab = tabs[0];
     const verdictFor = cmd => validateEdit(room, cmd);
-    const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價・示意';
+    const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價';
     const variantCards = el('div', {class:'option-cards', role:'group', 'aria-label':item.label + '的款式'},
       item.variants.map((variant, index) => {
         const verdict = legacy || index === variantNow ? {ok:true} : verdictFor({op:'swap', target:item.key, variant:index});
@@ -4778,8 +4780,8 @@ function editPage() {
         cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
           : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
         el('strong', {}, legacy ? item.materials[index].name : variant.name),
-        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的・示意' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra) + '・示意')
-          : verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) + '・示意款，不是商品' : verdict.reason));
+        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
+          : verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) : verdict.reason));
       }),
       !item.fixed && el('a', {href:href('own'), class:'lib-item own-card'},
         el('span', {class:'lib-thumb own-icon', 'aria-hidden':'true'}, IC.upload()),
@@ -4794,7 +4796,7 @@ function editPage() {
       el('span', {style:'display:flex;flex-direction:column;line-height:1.3'},
         el('strong', {}, m.name),
         el('small', {}, legacy && m.legacyIndex != null && m.legacyIndex >= 0 ? (m.legacyIndex === baseVariant(item.key) ? '原本的' : (m.legacyIndex ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
-          : m.tier ? '$'.repeat(m.tier) + '・示意' : deltaText(m.delta, materialNow === m.id))))));
+          : m.tier ? '$'.repeat(m.tier) : deltaText(m.delta, materialNow === m.id))))));
     const piece = item.piece;
     const nudge = (label, dx, dz) => el('button', {type:'button', class:'nudge-btn', 'aria-label':label,
       onclick:() => run({op:'move', target:item.key, x:piece.x + dx, z:piece.z + dz}, '.nudge-btn[aria-label="' + label + '"]')},
@@ -4917,11 +4919,11 @@ function editPage() {
         if (focusedId) (list.querySelector('[data-product-id="' + CSS.escape(focusedId) + '"]:enabled') ?? reload).focus({preventScroll:true});
       }
       refresh();
-      return stack(list, el('small', {role:'note'}, '試用商品是測試用的示意資料，名稱、尺寸與價格都不是可購買的實體商品。'), reload);
+      return stack(list, reload);
     };
-    const sectionTitle = {換一款:'換一款（示意）', 換一件:draft.quickDesign ? '換一件' + item.label + '・試用素材庫' : '換一件・試用商品（示意）',
+    const sectionTitle = {換一款:'換一款', 換一件:draft.quickDesign ? '換一件' + item.label + '・試用素材庫' : '換一件・試用商品',
       尺寸:'尺寸', 換材質:'換材質', 位置:'位置與角度', 拿掉:removed ? '放回' : '拿掉'};
-    const sectionBody = {換一款:() => stack(variantCards, el('small', {}, '這裡的款式與價格都是示意，不是可購買的實體商品。')),
+    const sectionBody = {換一款:() => variantCards,
       換一件:catalogCards, 尺寸:sizeTab, 換材質:() => swatches, 位置:() => positionTab, 拿掉:() => removeTab};
     const jump = name => {
       if (phone() && ['換一款', '換一件'].includes(name)) return openSwapSheet(name);

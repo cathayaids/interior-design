@@ -7387,3 +7387,5 @@ button.plan-check-row {cursor:pointer}
 /* K1 素材卡 (NL_Lib) */
 .catalog-product .catalog-tags {color:rgba(31,29,26,.62)}
 .catalog-product .catalog-price {color:var(--ink);font-weight:600}
+/* I1 one small 示範資料 label instead of 示意 on every card */
+.demo-data-label {display:inline-block;margin-left:6px;padding:2px 8px;border-radius:12px;background:var(--linen);color:rgba(31,29,26,.62);font-size:11px;font-weight:400;line-height:1.5;vertical-align:middle;white-space:nowrap}
