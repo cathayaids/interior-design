@@ -281,6 +281,39 @@ async function run(browser) {
       await context.close();
     }
   }
+  // NM05 has no 存下來: on a phone, 首頁 on a design not saved yet opens 存下來 (NM044) first. Closing it goes on to 首頁
+  // with nothing saved; 先存在這台裝置 saves to 我的家 and then goes on. A saved design leaves at once.
+  for (const way of ['close', 'save']) {
+    const label = `${name} 390×844 首頁先問存下來（${way}）`;
+    const {context, page, errors} = await open(browser, [390, 844]);
+    try {
+      const main = page.locator('main');
+      const sheet = main.locator('dialog.board-save');
+      await main.getByRole('link', {name:'首頁'}).click();
+      await sheet.getByRole('heading', {name:'存下來，下次接著做'}).waitFor();
+      assert.ok(page.url().includes('#result?'), `${label}：還在成果頁`);
+      if (way === 'close') await page.keyboard.press('Escape');
+      else await sheet.getByRole('button', {name:'先存在這台裝置'}).click();
+      await page.waitForFunction(() => location.hash === '#entry');
+      // Back on the same design: closed, it asks again; saved, it leaves at once and the design is in 我的家.
+      await page.goBack();
+      await main.locator('.focus-scene-stage[data-ready]').waitFor({timeout:30000});
+      await main.getByRole('link', {name:'首頁'}).click();
+      if (way === 'close') {
+        await sheet.getByRole('heading', {name:'存下來，下次接著做'}).waitFor();
+        await page.keyboard.press('Escape');
+      }
+      await page.waitForFunction(() => location.hash === '#entry');
+      if (way === 'save') {
+        assert.equal(await sheet.evaluate(node => node.open).catch(() => false), false, `${label}：存過就直接回首頁`);
+        await page.goto(`${site.origin}${site.pathname}?flow=quick#homes`);
+        await main.locator('.home-project', {hasText:'手機 3D'}).waitFor();
+      }
+      assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
+    } finally {
+      await context.close();
+    }
+  }
   // A 3D that fails shows its plan inside the scene, clear of the bars.
   for (const size of [[390, 844], [375, 553]]) {
     const label = `${name} ${size.join('×')}`;
@@ -291,8 +324,16 @@ async function run(browser) {
         delete stage.dataset.ready;
         stage.dataset.sceneState = 'failed';
       });
-      const plan = await page.locator('main .focus-scene-plan').evaluate(node => node.getBoundingClientRect().toJSON());
-      assert.ok(plan.width > 0 && plan.height >= 160 && plan.top >= 0 && plan.bottom <= size[1], `${label} 3D 失敗時看得到平面圖（${Math.round(plan.width)}×${Math.round(plan.height)}）`);
+      // It fills the room between the board's top bar and its bottom bars without meeting either.
+      const {plan, top, bottom} = await page.evaluate(() => {
+        const box = node => node.getBoundingClientRect();
+        const bars = [...document.querySelectorAll('main :is(.board-time,.board-dock)')].map(box).filter(rect => rect.height);
+        return {plan:box(document.querySelector('main .focus-scene-plan')).toJSON(), top:box(document.querySelector('main .board-header')).bottom,
+          bottom:Math.min(...bars.map(rect => rect.top))};
+      });
+      console.log('INFO', label, '3D 失敗', JSON.stringify({plan:[Math.round(plan.top), Math.round(plan.bottom)], top:Math.round(top), bottom:Math.round(bottom)}));
+      assert.ok(plan.width > 0 && plan.top >= top - 1 && plan.bottom <= bottom + 1 && plan.height >= (bottom - top) * .8,
+        `${label} 3D 失敗時平面圖填滿上下工具列之間（高 ${Math.round(plan.height)}／${Math.round(bottom - top)}）`);
     } finally {
       await context.close();
     }

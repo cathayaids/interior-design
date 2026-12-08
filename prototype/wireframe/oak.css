@@ -5818,9 +5818,9 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 }
 #screen .focused-result[data-board] .board-scene {position:absolute;inset:16px;border-radius:28px;overflow:hidden;background:#1F1D1A}
 #screen .focused-result[data-board] .board-scene .focus-scene-stage {position:absolute;inset:0;border-radius:0}
-/* A room's own 平面 (a room with no whole-home plan) sits between the board's top bar and its bottom bars. */
-#screen .focused-result[data-board] .focus-scene-stage[data-mode="plan"] .focus-scene-plan {inset:88px 24px 104px;width:calc(100% - 48px);height:calc(100% - 192px)}
-@media (max-width:1024px) {#screen .focused-result[data-board] .focus-scene-stage[data-mode="plan"] .focus-scene-plan {inset:72px 12px 140px;width:calc(100% - 24px);height:calc(100% - 212px)}}
+/* A room's own 平面 (a room with no whole-home plan, or a 3D that failed) sits between the board's top bar and its bottom bars. */
+#screen .focused-result[data-board] .focus-scene-stage:is([data-mode="plan"],[data-scene-state="failed"]) .focus-scene-plan {inset:88px 24px 104px;width:calc(100% - 48px);height:calc(100% - 192px)}
+@media (max-width:1024px) {#screen .focused-result[data-board] .focus-scene-stage:is([data-mode="plan"],[data-scene-state="failed"]) .focus-scene-plan {inset:72px 12px 152px;width:calc(100% - 24px);height:calc(100% - 224px)}}
 @media (min-width:1025px) {#screen .focused-result[data-board] .board-phone.board-phone,#screen .focused-result .board-save .board-phone.board-phone {display:none}}
 #screen .focused-result[data-board] .board-header {
   position:absolute;z-index:3;left:var(--b-in);right:var(--b-in);top:var(--b-in);display:flex;align-items:center;gap:12px;margin:0;padding:0;
@@ -6074,7 +6074,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 #screen .focused-result[data-board] .bq-ages button {
   min-height:36px;padding:0 14px;border:0;border-radius:17px;background:transparent;color:#1F1D1A;font:inherit;font-size:13px;cursor:pointer;
 }
-#screen .focused-result[data-board] .bq-ages button[aria-checked="true"] {background:#FFFFFF;font-weight:600}
+#screen .focused-result[data-board] .bq-ages button[aria-pressed="true"] {background:#FFFFFF;font-weight:600}
 #screen .focused-result[data-board] .bq-total-text {display:flex;align-items:baseline;gap:10px}
 #screen .focused-result[data-board] .bq-total-text output {font-size:64px;font-weight:600;letter-spacing:-.03em;line-height:1}
 #screen .focused-result[data-board] .bq-total-text b {font-size:20px;font-weight:600}
