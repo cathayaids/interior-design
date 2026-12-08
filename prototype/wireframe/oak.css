@@ -5213,7 +5213,8 @@ a.team-demo-trial {min-height:24px}
 .team-demo-btn:hover {color:var(--ink)}
 .team-demo-btn.is-primary {background:var(--ink);color:#FFFFFF;box-shadow:none}
 .team-demo-btn.is-primary:hover {color:#FFFFFF}
-.team-demo-btn.is-line-app {background:#06C755;color:#FFFFFF;box-shadow:none}
+/* LINE green: SPEC contrast exception needs bold 15px+; 600 is the spec's bold weight. */
+.team-demo-btn.is-line-app {background:#06C755;color:#FFFFFF;box-shadow:none;font-size:15px;font-weight:600}
 .team-demo-btn.is-soft {background:var(--paper);box-shadow:none}
 .team-demo-btn.is-big {min-height:48px;padding:0 22px;font-size:15px}
 .team-demo-btn.is-small {min-height:34px;padding:0 12px;font-size:12px}
@@ -5464,12 +5465,12 @@ a.team-demo-case:hover {box-shadow:0 0 0 1.5px var(--ink)}
 .team-demo-stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
 .team-demo-stats>div {display:flex;flex-direction:column;padding:14px 16px;border-radius:16px;background:var(--paper)}
 .team-demo-stats small {font-size:12px}
-.team-demo-stats b {font-size:26px;font-weight:600;line-height:1.6}
+.team-demo-stats b {font-size:26px;font-weight:600;line-height:1.3}
 .team-demo-drawing {margin:0;display:flex;flex-direction:column;gap:6px;padding:16px;border-radius:16px;background:var(--paper)}
 .team-demo-drawing .team-demo-plan-view {max-height:320px}
 .team-demo-drawing figcaption {font-size:12px;color:var(--muted)}
 .team-demo-table {flex:1;display:flex;flex-direction:column}
-.team-demo-table>.team-demo-row:not(.is-head) {flex:1 0 57px;max-height:76px}
+.team-demo-table>.team-demo-row:not(.is-head) {flex:0 0 69px}
 .team-demo-sheet>.team-demo-foot {margin-top:auto}
 .team-demo-row {
   display:grid;grid-template-columns:36px minmax(0,.9fr) minmax(0,1.6fr) 150px 80px 90px;gap:12px;align-items:center;
