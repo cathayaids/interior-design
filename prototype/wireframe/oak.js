@@ -13516,19 +13516,29 @@ const pages = {
       const fromEditor = draft.unlocked && locationParams.get('from') === 'edit';
       if (details && locationParams.get('detail') === '1') details.open = true;
       // F1 (N45/NM0453) has no 「本案工項明細 ▾」 row: on the quick design the list shows only once asked for
-      // (「看報價明細」 here or on the result page).
-      if (details && draft.quickDesign) {
+      // (「看報價明細」 here or on the result page). Folding it leaves 「看報價明細」 in its place to open it again
+      // (a phone has that button in the footer already).
+      const reopen = details && draft.quickDesign
+        && el('button', {type:'button', class:'text-link whole-quote-reopen', hidden:'', onclick:() => openDetails()}, '看報價明細');
+      if (reopen) {
         details.hidden = !details.open;
-        details.addEventListener('toggle', () => { if (!details.open) details.hidden = true; });
+        details.addEventListener('toggle', () => {
+          if (details.open) return;
+          const hadFocus = details.contains(document.activeElement);
+          details.hidden = true;
+          reopen.hidden = false;
+          if (hadFocus) reopen.focus();
+        });
       }
       const openDetails = () => {
         details.hidden = false;
+        if (reopen) reopen.hidden = true;
         details.open = true;
         details.querySelector('summary').focus();
         details.scrollIntoView({block:'start'});
       };
       // F1 (N45/NM0453): the picture in a rounded card with the rooms along its foot, the rooms on one line each,
-      // the total at the foot of the panel, then 「下一間」 and the next step. The work items stay folded under the rooms.
+      // the total at the foot of the panel, then 「下一間」 and the next step. The work items sit under the rooms.
       const next = spaces[(spaces.indexOf(activeSpace()) + 1) % spaces.length] ?? spaces[0];
       const pickRoom = index => { if (showHome) draft[viewKey] = '實景'; select(index); };
       const editHref = href('edit') + (fromEditor && locationParams.get('room') ? '&room=' + encodeURIComponent(locationParams.get('room')) : '');
@@ -13555,7 +13565,7 @@ const pages = {
                 el('b', {}, space.name), el('small', {}, floorAreaPing(size) + ' 坪'),
                 el('span', {}, estimateRange(quotedRoomCosts(space, size))));
             })),
-            details,
+            details, reopen,
             details && !draft.quickDesign && link('回家具與材質', 'materials', 'text-link'),
             el('div', {class:'whole-total-box'},
               el('small', {}, '本案已估價空間・示意總額'), el('strong', {}, estimateRange(costs))),

@@ -5233,6 +5233,7 @@ body:has(main>.paid-board)>.site-header{display:none}
 #screen .whole-quote-tabs .whole-quote-tab[aria-pressed="true"]{background:var(--ink);color:var(--card)}
 .whole-quote-panel .panel-body h1{font-size:26px;font-weight:600}
 .whole-quote-panel .whole-title-phone,.whole-quote-panel .panel-footer .whole-quote-details{display:none}
+.whole-quote-panel .whole-quote-reopen{align-self:flex-start;justify-self:start;width:auto;padding:0;border:0;background:none;cursor:pointer}
 #screen .whole-quote-stage>.whole-quote-views .seg-btn{font-weight:400}
 .whole-quote-panel .panel-body{display:flex;flex-direction:column}
 .whole-quote-panel .panel-body>.whole-total-box{margin-top:auto;padding:14px 16px;border-radius:16px;background:var(--ink);color:var(--card)}
@@ -5257,6 +5258,7 @@ body:has(main>.paid-board)>.site-header{display:none}
   .whole-quote-panel .panel-footer .whole-quote-details{display:inline-flex;width:100%}
   .whole-quote-panel .panel-footer:has(.whole-quote-details) .whole-quote-next{display:none}
   .whole-quote-panel .panel-footer .whole-quote-next{width:100%}
+  .whole-quote-panel .whole-quote-reopen{display:none}
 }
 
 /* F2/F3 (N65/N7, NM095/NM10): the review sits right under 「‹ 回你的家」 (no home row); the filter is the white capsule
