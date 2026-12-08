@@ -8592,10 +8592,21 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await look(0).click();
       assert.deepEqual(await Promise.all([3, 1, 0, 5].map(index => look(index).locator('.quick-look-rank').textContent().catch(() => null))), ['1', '2', '3', null]);
       assert.match(await main.locator('.quick-mix strong').innerText(), /^暖光木質 50%・霧灰極簡 30%・靜謐橡木 20%$/);
-      // 讀錯了 opens the room editor of the room chosen in the list; 取消 leaves the reading as it was.
+      // 讀錯了 opens C1 讀到的格局: the plan with a mark on each room, three rows of what was read, and 要做哪裡;
+      // a room on the plan opens its sizes there. 畫出平面配置 with 整戶 goes back to B2 and keeps the reading as it was.
       await main.locator('.quick-room').nth(3).click();
-      await button('讀錯了？點這裡改').click();
-      await page.getByRole('dialog', {name:'修改空間'}).getByRole('button', {name:'取消', exact:true}).click();
+      await main.getByRole('link', {name:'讀錯了？點這裡改', exact:true}).click();
+      await at('#plan-check?');
+      assert.equal(await main.locator('h1').innerText(), '讀到的格局');
+      assert.equal(await main.locator('.plan-check-marker').count(), 5, 'a mark on each room read');
+      assert.match(await main.locator('.plan-check-summary').innerText(), /^兩房一廳一衛/);
+      assert.deepEqual(await main.locator('.plan-check-segments [role=radio]').allTextContents(), ['整戶', '只做客廳', '選幾間']);
+      assert.equal(await page.getByRole('dialog').count(), 0, 'no 修改空間 panel on this path');
+      await main.getByRole('button', {name:/^主臥：/}).click();
+      assert.equal(await main.locator('.plan-check-editor h2').innerText(), '主臥');
+      await button('畫出平面配置').click();
+      await at('#pick?');
+      await main.locator('.quick-read-facts').waitFor();
       const before = await stored(page, home);
       assert.equal(before.draft.quickDesign, true, 'a home started on B1 is a quick design');
       assert.equal(before.draft.quoteKeysById, true, 'the first plan save uses the same quote representation as a reopened plan');
@@ -8716,10 +8727,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const home = projectOf(page), pick = page.url();
       // ④ The owner corrects a room; the same plan sent again keeps that room, its id and the correction.
       await main.locator('.quick-room').last().click();
-      await button('讀錯了？點這裡改').click();
-      const dialog = page.getByRole('dialog', {name:'修改空間'});
-      await dialog.getByRole('spinbutton', {name:'天花板高度（公尺）', exact:true}).fill('3.17');
-      await dialog.getByRole('button', {name:/套用/}).click();
+      await main.getByRole('link', {name:'讀錯了？點這裡改', exact:true}).click();
+      await main.getByRole('button', {name:/^次臥：/}).click();
+      const ceiling = main.locator('.plan-check-editor').getByRole('spinbutton', {name:'天花板高度（公尺）', exact:true});
+      await ceiling.fill('3.17');
+      await ceiling.press('Tab');
+      await button('畫出平面配置').click();
       await main.locator('.quick-read-facts').waitFor();
       const corrected = (await stored(page, home)).draft.spaces.find(space => space.name === '次臥');
       assert.equal(corrected.h, '3.17');
