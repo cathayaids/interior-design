@@ -3220,14 +3220,9 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .paid-step-choices {display:grid;gap:10px}
 .paid-step-status:empty {display:none}
 .paid-step-status[role=alert] {padding:10px 12px;border-radius:12px;background:var(--red);color:#FFFFFF;font-weight:600}
-.paid-step-summary {display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0}
-.paid-step-summary dt {color:rgba(31,29,26,.62)}
-.paid-step-summary dd {margin:0;font-weight:600}
 .paid-step-methods {display:grid;gap:8px;margin:0;padding:0;border:0}
 .paid-step-methods legend {padding:0;margin-bottom:4px;font-weight:600}
 .paid-step-methods label,.paid-step-invoice {display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:12px;background:var(--linen)}
-.paid-step-footer {display:flex;gap:12px;justify-content:space-between}
-.paid-step-footer .button {min-height:52px}
 .opened-layer[open] {display:grid;place-items:center}
 .opened-layer {position:fixed;inset:0;margin:0;width:auto;height:auto;max-width:none;max-height:none;border:0;padding:20px;background:rgba(31,29,26,.36)}
 .opened-layer::backdrop {background:transparent}
@@ -3546,10 +3541,6 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .draft-import-status{order:5;flex-basis:100%;display:grid;justify-items:start;gap:8px;min-width:0}
 .draft-import-files{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0}
 .draft-import-files .pill-btn{max-width:100%;overflow-wrap:anywhere;text-align:left}
-.dash-more{position:relative;order:2}
-.dash-more summary{list-style:none;cursor:pointer;display:grid;place-items:center;width:44px;height:44px;border-radius:16px;background:var(--linen);color:var(--ink)}
-.dash-more summary::-webkit-details-marker{display:none}
-.dash-more-list{position:absolute;right:0;top:calc(100% + 6px);z-index:6;padding:8px;border-radius:16px;background:var(--card);box-shadow:var(--shadow-card)}
 .dash-topbar .dash-new-btn{order:3}
 @media(max-width:720px){
   .dash-nav-tab{display:none}
@@ -3598,31 +3589,13 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
   .account-menu-list{position:fixed;inset:auto 12px auto 12px;top:60px;min-width:0}
   .dash-aside .dash-nav-item{display:none}
   .dash-shell{position:relative}
-  .dash-topbar .account-menu{position:absolute;top:12px;right:12px;z-index:5}
 }
 
 /* G5–G7 account pages. */
 body:is([data-page="members"],[data-page="billing"],[data-page="settings"]) .site-header{display:none}
-.account-pages{display:grid;grid-template-columns:248px minmax(0,1fr);gap:12px;min-height:100svh;padding:16px}
-.account-pages-nav,.account-pages-main{background:var(--card);border-radius:var(--radius-lg);min-width:0}
-.account-pages-nav{display:flex;flex-direction:column;gap:12px;padding:12px;position:sticky;top:16px;height:calc(100svh - 32px)}
-.account-pages-nav nav{display:grid;gap:4px}
-.account-pages-brand,.account-pages-nav nav a{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;text-decoration:none;font-weight:600}
-.account-pages-brand{margin-bottom:4px}
-.account-pages-nav nav a{border-radius:var(--radius-sm)}
-.account-pages-nav nav a:hover{background:var(--paper)}
-.account-pages-nav nav a[aria-current="page"]{background:var(--ink);color:var(--card)}
-.account-pages-user,.account-member{display:flex;align-items:center;gap:10px;min-width:0}
-.account-pages-user{margin-top:auto;padding:10px;background:var(--paper);border-radius:var(--radius-md)}
-.account-pages-user>span,.account-member>span{width:36px;height:36px;flex:none;display:grid;place-items:center;border-radius:24px;background:var(--linen)}
-.account-pages-user small,.account-section-row small{display:block}
-.account-pages-main{padding:clamp(20px,3vw,36px);display:flex;flex-direction:column;align-items:stretch;gap:12px}
-.account-pages-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
-.account-pages-heading h1{font-size:26px}
-.account-project-picker{position:relative;display:grid;gap:4px;font-size:13px;font-weight:600;width:min(100%,300px)}
-.account-project-picker select{appearance:none;height:44px;padding-inline-end:36px}
-.account-project-picker::after{content:"";position:absolute;inset-inline-end:16px;bottom:20px;width:7px;height:7px;
-  border-right:1px solid var(--ink);border-bottom:1px solid var(--ink);transform:rotate(45deg);pointer-events:none}
+.account-member{display:flex;align-items:center;gap:10px;min-width:0}
+.account-member>span{width:36px;height:36px;flex:none;display:grid;place-items:center;border-radius:24px;background:var(--linen)}
+.account-section-row small{display:block}
 .account-section{display:grid;gap:12px;align-content:start;padding:16px;border:1px solid var(--line);border-radius:var(--radius-md);min-width:0}
 .account-section h2,.account-section h3{overflow-wrap:anywhere}
 .account-section h2{font-size:17px}
@@ -3642,17 +3615,6 @@ body:is([data-page="members"],[data-page="billing"],[data-page="settings"]) .sit
 .account-preview-option input:checked{background:var(--ink);border-color:var(--ink)}
 .account-preview-option input:checked::before{transform:translateX(18px)}
 @media(max-width:720px){
-  .account-pages{display:block;padding:0 0 calc(68px + env(safe-area-inset-bottom))}
-  .account-pages-nav{position:fixed;inset:auto 0 0;z-index:9;height:auto;padding:0 8px env(safe-area-inset-bottom);
-    border-radius:0;border-top:1px solid var(--line)}
-  .account-pages-brand,.account-pages-user{display:none}
-  .account-pages-nav nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
-  .account-pages-nav nav a{min-height:60px;flex-direction:column;justify-content:center;gap:1px;padding:4px 0;font-size:12px}
-  .account-pages-nav nav a[aria-current="page"]{color:var(--ink);background:var(--paper)}
-  .account-pages-main{padding:12px;min-height:calc(100svh - 68px - env(safe-area-inset-bottom));border-radius:0;background:var(--paper)}
-  .account-pages-heading{margin:0;padding:0 4px}
-  .account-pages-heading h1{font-size:20px}
-  .account-project-picker{width:100%}
   .account-members-grid{grid-template-columns:minmax(0,1fr)}
   .account-section{background:var(--card)}
 }
@@ -4461,7 +4423,6 @@ dialog.photo-render .button {width:100%}
   /* F5m: title with 納入, what is checked as one line, the findings, 回編輯. */
   body:is([data-page="compliance"],[data-page="feng"]) .work-panel .panel-note {padding:0;background:transparent;font-size:13px;color:rgba(31,29,26,.62)}
   body:is([data-page="compliance"],[data-page="feng"]) .work-panel .panel-note svg {display:none}
-  body[data-page="feng"] .work-panel .feng-counts {display:none}
   /* E6m / E7m: the title opens the panel. */
   body:is([data-page="drawings"],[data-page="team"]) .work-panel .panel-body>.eyebrow {display:none}
 }
@@ -4995,8 +4956,6 @@ dialog.photo-render .button {width:100%}
 .account-shell{grid-template-columns:248px minmax(0,1fr);gap:12px;padding:16px;background:var(--paper);min-height:100svh;align-items:stretch}
 .account-shell .dash-aside{background:var(--card);color:var(--ink);border-radius:24px;padding:20px 14px;gap:6px;position:sticky;top:16px;height:calc(100svh - 32px);overflow:auto}
 .account-shell .dash-aside .dash-brand{color:var(--ink);font-size:14px;padding:0 8px 6px}
-.account-home-link{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;margin-bottom:6px;border-radius:12px;color:var(--ink);font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
-.account-home-link:hover{background:var(--paper)}
 .account-shell .dash-nav-item{color:var(--ink);border-radius:16px;padding:0 14px;font-size:14px;font-weight:600}
 .account-shell .dash-nav-item:hover{background:var(--paper);color:var(--ink)}
 .account-shell .dash-nav-item[aria-current="page"]{background:var(--ink);color:#FFFFFF}
@@ -5016,8 +4975,6 @@ dialog.photo-render .button {width:100%}
 .account-tabbar{display:none}
 .account-shell .dash-new-btn{min-height:48px;padding:0 22px;border-radius:24px;gap:8px;align-self:center}
 .account-shell .dash-new-btn svg{width:18px;height:18px}
-@media(min-width:721px) {.account-shell .dash-topbar .account-menu{display:none}}
-.account-pages-heading .return-home {margin-inline-end:8px}
 
 /* G3 cards: picture, name with its state, rooms and time, the people and 「⋯」 */
 .account-shell .recent-homes{grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
@@ -5055,7 +5012,6 @@ dialog.photo-render .button {width:100%}
 .home-top .home-avatar{width:32px;height:32px}
 .home-top .button{min-height:44px;border-radius:24px;display:inline-flex;align-items:center;gap:8px}
 .home-top .button svg{width:16px;height:16px}
-.home-invite-note{margin:0;padding:12px 16px;border-radius:16px;background:var(--linen);font-size:14px}
 .home-rooms,.home-versions{display:grid;gap:10px}
 .home-rooms h2,.home-versions h2{font-size:15px;font-weight:600;margin:0}
 .home-room-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
@@ -5086,8 +5042,6 @@ dialog.photo-render .button {width:100%}
   .account-shell .dash-aside{display:none}
   .account-shell .dash-main{border-radius:0;background:var(--paper);padding:12px 16px 24px;gap:14px}
   .account-shell .dash-topbar{align-items:center;gap:8px}
-  .account-shell .dash-topbar .account-menu{position:relative;inset:auto;order:4}
-  .account-shell .dash-more{flex:none}
   .account-shell .dash-topbar .draft-import-status{flex-basis:100%}
   .account-shell .dash-topbar h1{font-size:24px}
   .account-shell .dash-sub{display:none}
@@ -5119,7 +5073,6 @@ dialog.photo-render .button {width:100%}
 
 @media(max-width:380px){
   .account-shell .dash-topbar:not(.home-top) .dash-title{order:5;flex-basis:100%}
-  .account-shell .dash-topbar .account-menu{margin-inline-start:auto}
   .account-shell .dash-topbar .draft-import-status{order:6}
 }
 
@@ -5138,8 +5091,6 @@ dialog.photo-render .button {width:100%}
 .account-shell .home-project-link{font-size:16px;line-height:26px;flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .account-shell .home-project-foot{margin:0;min-height:28px}
 .account-shell .home-project-foot .home-card-menu summary{margin-block:-8px}
-.dash-more-link{display:flex;align-items:center;min-height:44px;text-decoration:none;color:var(--ink);white-space:nowrap}
-.dash-more-list{display:grid;gap:4px}
 .home-back{min-height:40px;padding:0 14px;font-size:13px}
 .home-top{gap:12px}
 .home-top .dash-title h1{font-size:30px;line-height:48px}
@@ -5199,7 +5150,8 @@ body:has(main>.paid-board)>.site-header{display:none}
 .paid-board .paid-step-choices{display:grid;gap:12px}
 .paid-board .paid-step-choices .button,.paid-board .paid-main>.button{min-height:52px;border-radius:24px;font-size:15px;font-weight:600;width:100%;justify-content:center}
 #screen .paid-board .paid-step-choices .button.secondary{background:var(--card);border:0;box-shadow:var(--shadow-float);color:var(--ink)}
-#screen .paid-board .button.paid-line{background:var(--green);border-color:var(--green);color:#FFFFFF}
+/* NU1/NMU1, NU5/NMU5: LINE green (BRAND.line) with white text, bold and 15px (D1: the brand exception needs both). */
+#screen .paid-board .button.paid-line{background:#06C755;border-color:#06C755;color:#FFFFFF;font-size:15px;font-weight:600}
 .paid-demo-note{font-size:12px;color:var(--muted);line-height:19px}
 .paid-board .paid-step-status:empty{display:none}
 .paid-board .paid-step-status{margin:0;font-size:14px}
@@ -5253,13 +5205,12 @@ body:has(main>.paid-board)>.site-header{display:none}
   .paid-plan{padding:0 12px 12px;gap:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center}
   .paid-plan .paid-back{width:40px;min-height:40px;padding:0;justify-content:center;font-size:15px;font-weight:400;margin:6px 0}
   .paid-plan>.paid-step-count{grid-column:3;grid-row:1;font-size:12px}
-  .paid-plan .paid-step-count{content:none}
   .paid-plan-row{grid-column:1 / -1;background:var(--card);border-radius:16px;padding:16px;gap:8px}
   .paid-plan-row b{font-size:20px;line-height:32px}
   .paid-cycle{font-size:13px}
   .paid-unit{font-size:12px}
   .paid-features,.paid-plan .paid-step-demo{display:none}
-  .paid-checkout .paid-panel{padding:18px 16px calc(96px + env(safe-area-inset-bottom));gap:12px;margin-top:12px}
+  .paid-checkout .paid-panel{padding:18px 16px calc(120px + env(safe-area-inset-bottom));gap:12px;margin-top:12px}
   .paid-who{display:none}
   .paid-checkout h1{position:absolute;top:13px;left:62px;font-size:16px;line-height:26px}
   .paid-board .paid-step-methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:auto}
@@ -5280,6 +5231,8 @@ body:has(main>.paid-board)>.site-header{display:none}
 #screen .whole-quote-tabs .whole-quote-tab{min-height:44px;padding:0 16px;border:0;border-radius:12px;background:var(--card);color:var(--ink);font-size:13px;font-weight:400;box-shadow:0 1px 3px rgba(31,29,26,.12)}
 #screen .whole-quote-tabs .whole-quote-tab[aria-pressed="true"]{background:var(--ink);color:var(--card)}
 .whole-quote-panel .panel-body h1{font-size:26px;font-weight:600}
+.whole-quote-panel .whole-title-phone,.whole-quote-panel .panel-footer .whole-quote-details{display:none}
+#screen .whole-quote-stage>.whole-quote-views .seg-btn{font-weight:400}
 .whole-quote-panel .panel-body{display:flex;flex-direction:column}
 .whole-quote-panel .panel-body>.whole-total-box{margin-top:auto;padding:14px 16px;border-radius:16px;background:var(--ink);color:var(--card)}
 .whole-quote-panel .whole-total-box strong{font-size:32px;font-weight:600}
@@ -5289,8 +5242,6 @@ body:has(main>.paid-board)>.site-header{display:none}
 @media (max-width:720px){
   .whole-quote-stage{margin-inline:12px}
   .whole-quote-stage>.whole-quote-views{display:none}
-  .whole-quote-tabs{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;bottom:10px}
-  #screen .whole-quote-tabs .whole-quote-tab{flex:none;white-space:nowrap;padding:0 14px}
   .whole-quote-panel .panel-body>h1{order:-2}
   .whole-quote-panel .liang-bubble{display:none}
   .whole-quote-panel .panel-body h1{font-size:22px}
@@ -5298,6 +5249,12 @@ body:has(main>.paid-board)>.site-header{display:none}
   .whole-quote-panel .panel-body>.whole-total-box small{color:var(--muted)}
   .whole-quote-panel .whole-total-box strong{font-size:clamp(28px,9vw,40px)}
   .whole-quote-panel .panel-footer .whole-quote-next-room{display:none}
+  .scoped-workspace .whole-quote-panel .whole-room-row b{font-weight:400}
+  .whole-quote-tabs{display:none}
+  .whole-quote-panel .whole-title-wide{display:none}
+  .whole-quote-panel .whole-title-phone{display:inline}
+  .whole-quote-panel .panel-footer .whole-quote-details{display:inline-flex;width:100%}
+  .whole-quote-panel .panel-footer:has(.whole-quote-details) .whole-quote-next{display:none}
   .whole-quote-panel .panel-footer .whole-quote-next{width:100%}
 }
 
@@ -5307,6 +5264,13 @@ body:has(main>.paid-board)>.site-header{display:none}
 .work-panel:is([data-panel="compliance"],[data-panel="feng"])>.workspace-home{display:none}
 .work-panel:is([data-panel="compliance"],[data-panel="feng"]) .panel-body h1{font-size:28px;font-weight:600}
 .work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented .seg-btn{min-height:40px;font-size:14px}
+/* White-capsule filter (Tech Lead D2): a linen track, the chosen one a white capsule in ink at 600, the others
+   transparent at 400. The weight and aria-pressed carry the choice, not the background alone. One shared scope list:
+   F2/F3 (N65/N7) now; another section adds its own segmented to the same :is() lists (and to CAPSULE_SELECTED_SCOPE
+   in flow.e2e.mjs), not a second rule. */
+#screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented){padding:3px;gap:2px;background:var(--linen)}
+#screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented) .seg-btn{border-radius:12px;background:transparent;color:var(--ink);font-weight:400}
+#screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented) .seg-btn[aria-pressed="true"]{border-radius:12px;background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(31,29,26,.12)}
 .work-panel:is([data-panel="compliance"],[data-panel="feng"]) .review-counts{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media (max-width:720px){
   body:is([data-page="compliance"],[data-page="feng"]) .panel-footer a.secondary{display:none}
@@ -5336,8 +5300,11 @@ body:has(main>.paid-board)>.site-header{display:none}
 .account-invite h2{font-size:16px;font-weight:600}
 .account-invite-role{align-self:flex-start;padding:3px;gap:2px;border-radius:24px;background:var(--card)}
 .account-invite-role .seg-btn{min-height:36px;border-radius:24px;font-size:13px;padding:0 14px}
+/* NU5: the role not chosen is regular (400), the chosen one ink at 600. */
+#screen .account-invite-role .seg-btn{font-weight:400}
+#screen .account-invite-role .seg-btn[aria-pressed="true"]{font-weight:600}
 #screen .account-invite .button{min-height:52px;width:100%;border-radius:24px;font-size:15px;justify-content:center;gap:8px}
-#screen .account-invite .account-line{background:var(--green);border-color:var(--green);color:var(--card)}
+#screen .account-invite .account-line{background:#06C755;border-color:#06C755;color:#FFFFFF;font-size:15px;font-weight:600}
 #screen .account-invite .account-copy{background:var(--card);border-color:transparent;box-shadow:0 1px 3px rgba(31,29,26,.12)}
 .account-invite .account-copy svg{width:16px;height:16px}
 .account-invite-note{font-size:12px;line-height:1.6}
@@ -5371,7 +5338,6 @@ body:has(main>.paid-board)>.site-header{display:none}
 .account-settings .account-preview-option input::before{width:22px;height:22px;border-radius:12px}
 .account-settings .account-preview-option input:checked::before{transform:translateX(20px)}
 .account-settings .account-section>.text-link,.account-settings .account-section>small{margin-top:6px}
-.account-settings .account-project-picker{margin:4px 0 8px}
 @media (max-width:720px){
   .account-members-grid,.account-billing-grid,.account-settings-grid{grid-template-columns:minmax(0,1fr);gap:12px}
   .account-member-list,.account-records,.account-settings .account-section{padding:6px 18px 10px;border-radius:24px;background:var(--card);box-shadow:0 1px 3px rgba(31,29,26,.08)}

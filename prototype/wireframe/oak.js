@@ -979,7 +979,7 @@ function showStorageNotice() {
   if (unsaved.length) {
     const lost = [...new Set(unsaved.map(op => owners.get(op.opId)).filter(Boolean))];
     notes.push(el('div', {class:'storage-notice save-failed', role:'alert'},
-      el('p', {}, '這次的修改還沒有存到這台裝置：瀏覽器的儲存空間滿了，或不允許儲存。關掉或重新整理這一頁，剛才的修改會不見。可以先下載草稿檔，之後在「我的家」匯入。'),
+      el('p', {}, '這次的修改還沒有存到這台裝置：瀏覽器的儲存空間滿了，或不允許儲存。關掉或重新整理這一頁，剛才的修改會不見。可以先下載草稿檔，之後在「設定」匯入。'),
       backupActions('再存一次', lost)));
   }
   if (draftStore.waiting().length || (storeDown && draftStore.pending().length)) {
@@ -1000,23 +1000,19 @@ function showStorageNotice() {
     el('p', {}, addressNote, addressNoteLink && projects.has(addressNoteLink.id)
       && el('a', {href:href(lastPage && lastPage !== 'homes' ? lastPage : 'project', addressNoteLink.id), class:'text-link'}, '開啟「' + addressNoteLink.name + '」'))));
   if (splitNote) notes.push(el('div', {class:'storage-notice split-note', role:'status'}, el('p', {}, splitNote)));
-  if (lastPage === 'homes') {
+  if (lastPage === 'homes' || lastPage === 'settings') {
     const input = el('input', {type:'file', accept:'.json,application/json', hidden:'', 'aria-label':'選擇草稿檔'});
     input.addEventListener('change', async () => {
       if (!input.files?.[0]) return;
       importMessage = await importDraftFile(input.files[0]);
       redrawFromOthers();
     });
-    // On 「我的家」 the import sits in the 「⋯」 menu beside the title, not floating above the page.
-    const menu = el('details', {class:'dash-more'}, el('summary', {'aria-label':'更多操作', title:'更多操作'}, IC.more()),
-      el('div', {class:'dash-more-list'}, input, button('匯入草稿檔', () => { menu.open = false; input.click(); }, null, 'pill-btn'),
-        // NU3 keeps four places in the side column; the other pages of 「我的家」 are here (and in the account menu elsewhere).
-        [['收藏', '#homes?section=favorites'], ['逛範例', '#browse'], ['說明', '#homes?section=help']].map(([label, target]) =>
-          el('a', {href:target, class:'pill-btn dash-more-link', onclick:() => { menu.open = false; }}, label))));
+    // NU7: 「匯入草稿檔」 is a row of 設定's 資料與隱私 list (no board has a 「⋯」 on 我的家). 我的家 keeps the file input,
+    // without a button, so a file handed to it still lands there with its result.
     const said = importMessage ? [draftImportNotice(importMessage)] : [];
-    const tools = screen.querySelector('.dash-tools');
-    if (tools) tools.replaceChildren(menu, ...said);
-    else notes.push(el('div', {class:'storage-notice draft-import'}, menu, ...said));
+    const slot = screen.querySelector(lastPage === 'settings' ? '.account-import' : '.dash-tools');
+    if (slot) slot.replaceChildren(input, ...said);
+    else notes.push(el('div', {class:'storage-notice draft-import'}, input, ...said));
   }
   screen.prepend(...notes);
 }
@@ -2647,14 +2643,6 @@ function accountPage(page, project, sub, ...content) {
     el('section', {class:'account-page-body account-' + page, 'aria-label':title}, content));
 }
 
-function accountProjectPicker(page, project) {
-  const homes = ownHomes();
-  if (homes.length < 2) return null;
-  return el('label', {class:'account-project-picker'}, el('span', {}, '選擇作品'),
-    el('select', {onchange:event => go(page, event.currentTarget.value)}, homes.map(([id, home]) =>
-      el('option', {value:id, selected:id === project?.id ? '' : null}, home.name))));
-}
-
 function accountCard(title, ...content) {
   return el('section', {class:'account-section'}, el('h2', {}, title), ...content);
 }
@@ -2674,7 +2662,6 @@ function membersPage() {
   const said = accountSaid();
   const name = project ? project.name : '';
   return accountPage('members', project, '一起住的人一起決定。邀請的人不用付費，用你的方案。',
-    accountProjectPicker('members', project),
     el('div', {class:'account-members-grid'},
       el('section', {class:'account-member-list', 'aria-label':'成員'},
         el('div', {class:'account-member-head'}, el('h2', {}, project ? name + '的成員' : '作品成員'),
@@ -2732,6 +2719,7 @@ function notificationPreviewSettings() {
 
 function settingsPage() {
   const project = accountProject();
+  const homes = ownHomes();
   const preferences = notificationPreviewSettings();
   const preferenceStatus = el('small', {role:'status'});
   const said = accountSaid();
@@ -2764,19 +2752,28 @@ function settingsPage() {
       accountCard('通知',
         option('design', '3D、施工圖好了', '顯示設計與施工圖就緒的通知範例'),
         option('family', '家人改了設計', '有人存了新版本時通知我（共同編輯尚未開放）'),
-        option('team', '團隊回覆', '丈量時間和正式報價的通知範例'), preferenceStatus,
-        project?.draft.unlocked
-          ? el('a', {href:href('notices', project.id), class:'text-link'}, '看通知範例')
-          : project && el('small', {class:'muted'}, '這個作品開啟進階試玩後，就能查看通知範例。')),
-      el('section', {class:'account-section account-privacy'}, el('h2', {}, '資料與隱私'), accountProjectPicker('settings', project),
-        accountRow('下載我的資料', project ? project.name + '・照片、平面圖、每個版本和報價' : '建立作品後即可下載。',
-          project && el('button', {type:'button', class:'account-link', onclick:async event => {
+        option('team', '團隊回覆', '丈量時間和正式報價的通知範例'), preferenceStatus),
+      el('section', {class:'account-section account-privacy'}, el('h2', {}, '資料與隱私'),
+        // 「我的資料」 is every home on this device: one draft file each (with its photos and plan).
+        accountRow('下載我的資料', homes.length ? '照片、平面圖、每個版本和報價' : '建立作品後即可下載。',
+          homes.length > 0 && el('button', {type:'button', class:'account-link', onclick:async event => {
             const control = event.currentTarget;
             control.disabled = true;
-            try { await downloadDraft(project, backupStatus); }
-            finally { control.disabled = false; }
+            // One file per home; each home's result is kept, so an earlier failure is not overwritten by a later success.
+            const said = [];
+            try {
+              for (const [, home] of homes) {
+                const one = el('span');
+                backupStatus.textContent = '正在準備「' + home.name + '」的草稿檔。';
+                await downloadDraft(home, one);
+                said.push((homes.length > 1 ? '「' + home.name + '」：' : '') + one.textContent);
+              }
+            } finally { control.disabled = false; backupStatus.textContent = said.join(' '); }
           }}, '下載')),
         backupStatus,
+        accountRow('匯入草稿檔', '把下載的草稿檔放回這台裝置',
+          el('button', {type:'button', class:'account-link', onclick:() => screen.querySelector('.account-import input[type=file]')?.click()}, '匯入')),
+        el('div', {class:'account-import draft-import'}),
         accountRow('刪除帳號', '所有家、照片和版本會一起刪除，無法復原',
           accountSoon('刪除', said, '試玩沒有帳號可刪；要刪一個家，到「我的家」卡片的「⋯」。', 'account-link account-danger')))),
     said);
@@ -2867,8 +2864,7 @@ function homesPage() {
         ? el('div', {class:'recent-homes'}, own.map(projectCard))
         : el('div', {class:'dash-panel home-empty'},
             el('h2', {}, '還沒有自己的家'),
-            el('p', {class:'muted'}, '按「新的家」丟一張平面圖或說一句想法，就能看到它的 3D。想先看看別人的家，到「逛範例」。'),
-            el('a', {href:'#browse', class:'text-link'}, '逛範例')),
+            el('p', {class:'muted'}, '按「新的家」丟一張平面圖或說一句想法，就能看到它的 3D。')),
       note && el('div', {class:'home-banner'}, IC.clock(), note));
   }
   return accountShell(tab === 'spaces' ? 'homes' : tab, top, body);
@@ -12929,7 +12925,7 @@ function checkoutPage() {
   const price = annual ? ['待定', ''] : ['NT$200–300', '／月・預估'];
   const way = demoSignInWay();
   const field = (label, shown, className = '') => el('div', {class:'paid-field ' + className},
-    el('span', {class:'paid-field-label'}, label), el('span', {class:'paid-field-box', 'aria-label':label + '：示意，不用填'}, shown));
+    el('span', {class:'paid-field-label'}, label), el('span', {class:'paid-field-box', role:'img', 'aria-label':label + '：示意，不用填'}, shown));
   return el('div', {class:'paid-board paid-step paid-checkout'},
     el('section', {class:'paid-plan', 'aria-label':'方案'},
       backToPlans('paid-back'),
@@ -13536,7 +13532,9 @@ const pages = {
             !showHome && draft.spaces.indexOf(space) === draft.activeSpace, 'whole-quote-tab')))),
         workPanel({page:'whole', addon:!draft.quickDesign, back:fromEditor ? 'edit' : 'project',
           ...(fromEditor && {backLabel:'回編輯', backRoom:locationParams.get('room')}),
-          extraClass:'whole-quote-panel', titleText:draft.quickDesign ? '一間一間看，整戶一起算' : '本案空間清單',
+          extraClass:'whole-quote-panel',
+          // NM0453 titles the phone sheet 「整戶報價」; N45 keeps the longer line.
+          titleText:draft.quickDesign ? [el('span', {class:'whole-title-wide'}, '一間一間看，整戶一起算'), el('span', {class:'whole-title-phone'}, '整戶報價')] : '本案空間清單',
           body:[
             draft.quickDesign && spaces.length > 1 && liangBubble('點房間切換。整戶報價是每一間的暫估加總出來的。'),
             el('div', {class:'stack whole-quote-rooms'}, spaces.map(space => {
@@ -13555,7 +13553,9 @@ const pages = {
           footer:[spaces.length > 1
               ? button('下一間：' + next.name, () => pickRoom(draft.spaces.indexOf(next)), null, 'button secondary whole-quote-next-room')
               : details ? button('看報價明細', openDetails, null, 'button secondary whole-quote-more') : link('回家具與材質', 'materials', 'button secondary'),
-            draft.unlocked ? el('a', {href:editHref, class:'button primary whole-quote-next'}, '繼續編輯') : link('解鎖精修與施工', 'unlock', 'button premium-action whole-quote-next')],
+            draft.unlocked ? el('a', {href:editHref, class:'button primary whole-quote-next'}, '繼續編輯') : link('解鎖精修與施工', 'unlock', 'button premium-action whole-quote-next'),
+            // NM0453: on a phone the sheet ends with 「看報價明細」 alone (CSS shows it there and hides the two above).
+            spaces.length > 1 && details && button('看報價明細', openDetails, null, 'button primary whole-quote-details')],
         }));
     }
     const {byRoom:costsByRoom, wholeHome} = homeCosts();
@@ -13899,7 +13899,7 @@ const pages = {
           el('div', {class:'panel-note'}, IC.shield(), '檢核對象是目前的設計。法規檢查會提出建議，由你決定是否回編輯採納。'),
           el('div', {class:'segmented', role:'group', 'aria-label':'法規篩選'}, groups.map(([k, t, n]) =>
             button(t + ' ' + n, refresh(() => { draft.regFilter = k; }), shown === k, 'seg-btn'))),
-          el('small', {role:'status', class:'review-counts'}, findingCounts(findings, 'c:')),
+          el('small', {role:'status', class:/不處理|待覆核/.test(findingCounts(findings, 'c:')) ? null : 'review-counts'}, findingCounts(findings, 'c:')),
           ...findingList(findings, 'c:', shown),
           el('small', {}, '提醒，不是合格判定。以上皆為示意結果，交付前由專業人員複核。'),
         ],
@@ -13935,7 +13935,7 @@ const pages = {
           draft.fengOn && el('div', {class:'segmented', role:'group', 'aria-label':'風水篩選'}, groups.map(([k, t, n]) =>
             button(t + ' ' + n, refresh(() => { draft.fengFilter = k; }), shown === k, 'seg-btn'))),
           // The counts repeat the filter (hidden on a phone, as on the board) unless they say more (不處理／待覆核); 已略過 stays.
-          el('small', {role:'status', class:draft.fengOn ? 'review-counts' : null},
+          el('small', {role:'status', class:draft.fengOn && !/不處理|待覆核/.test(findingCounts(findings, 'f:')) ? 'review-counts' : null},
             draft.fengOn ? findingCounts(findings, 'f:') : '已略過風水，這一版不檢查。'),
           ...(draft.fengOn ? findingList(findings, 'f:', shown) : []),
           el('small', {}, '風水是傳統習俗的參考，不是安全或法規判定。採納後會出新的一版，法規會重查。'),
