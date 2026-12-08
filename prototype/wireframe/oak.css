@@ -5176,9 +5176,9 @@ body:has(main>.paid-board)>.site-header{display:none}
 .paid-who{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
 .paid-board .paid-step-methods{display:inline-flex;gap:2px;padding:3px;margin:0;border:0;border-radius:24px;background:var(--linen);width:max-content;max-width:100%}
 .paid-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.paid-board .paid-step-methods label{position:relative;display:flex;align-items:center;justify-content:center;min-height:38px;padding:0 16px;border-radius:16px;background:none;font-size:14px;cursor:pointer;white-space:nowrap}
+.paid-board .paid-step-methods label{position:relative;display:flex;align-items:center;justify-content:center;min-height:38px;padding:0 16px;border-radius:16px;background:transparent;color:var(--ink);font-size:14px;font-weight:400;cursor:pointer;white-space:nowrap}
 .paid-board .paid-step-methods input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
-.paid-board .paid-step-methods label:has(input:checked){background:var(--card);font-weight:600}
+.paid-board .paid-step-methods label:has(input:checked){background:var(--card);color:var(--ink);font-weight:600}
 .paid-board .paid-step-methods label:has(input:focus-visible){outline:2px solid var(--ink);outline-offset:1px}
 .paid-field{display:grid;gap:6px;font-size:13px;color:var(--muted)}
 .paid-field-box{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 14px;border-radius:12px;box-shadow:var(--shadow-float);font-size:15px;color:var(--ink);background:var(--card)}
