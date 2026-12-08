@@ -349,6 +349,20 @@ async function run(browser) {
       // No price changes by region, so the note calls them reference figures (Important 3).
       assert.match(await quote.locator('.bq-note').textContent(), /^單價為參考行情。/);
       assert.equal(await quote.getByText(/所在地區/).count(), 0, `${label}：價格不隨地區改變，不說「所在地區」`);
+      // 屋況 is a white capsule on a linen track (共用程式決定 D2 延伸：D3 屋況): the chosen one card, ink, 600; the other
+      // clear, 400. (flow.e2e's 中古屋翻新 step opens the classic quote sheet, not this page.)
+      const INK = 'rgb(31, 29, 26)', WHITE = 'rgb(255, 255, 255)', LINEN = 'rgb(238, 234, 227)', CLEAR = 'rgba(0, 0, 0, 0)';
+      const ages = quote.getByRole('group', {name:'屋況'});
+      const look = name => ages.getByRole('button', {name, exact:true}).evaluate(node => {
+        const style = getComputedStyle(node);
+        return [node.getAttribute('aria-pressed'), style.backgroundColor, style.color, style.fontWeight];
+      });
+      const before = await quote.getByLabel('報價合計').textContent();
+      await ages.getByRole('button', {name:'中古屋翻新', exact:true}).click();
+      assert.notEqual(await quote.getByLabel('報價合計').textContent(), before, `${label}：換屋況會改合計`);
+      assert.equal(await ages.evaluate(node => getComputedStyle(node).backgroundColor), LINEN, `${label}：屋況軌道是 linen`);
+      assert.deepEqual(await look('中古屋翻新'), ['true', WHITE, INK, '600'], `${label}：選中的屋況是白底、ink、600`);
+      assert.deepEqual((await look('新成屋')).filter((value, index) => index !== 2), ['false', CLEAR, '400'], `${label}：沒選的屋況是透明、400`);
       assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
     } finally {
       await context.close();
