@@ -7361,3 +7361,29 @@ button.plan-check-row {cursor:pointer}
   .plan-check-scope {margin:0}
   .flow-plan-check .focus-flow-footer {padding:10px 16px calc(18px + env(safe-area-inset-bottom))}
 }
+
+/* ===== K3 錯誤與空狀態 (NX_States): one card shape for every state ===== */
+.state-card {display:flex;flex-direction:column;align-items:stretch;gap:10px;padding:22px;border-radius:24px;background:#FFFFFF;border:1px solid var(--line);max-width:440px;text-align:left}
+.state-card-icon {display:grid;place-items:center;width:52px;height:52px;clip-path:circle(50%);color:var(--ink);background:rgba(201,167,124,.28)}
+.state-moss .state-card-icon {background:rgba(111,127,104,.16)}
+.state-plain .state-card-icon {background:var(--linen)}
+.state-card h2 {margin:2px 0 0;font-size:18px;font-weight:600;line-height:1.35}
+.state-card > p {margin:0;font-size:13px;line-height:1.6;color:rgba(31,29,26,.62)}
+.state-card-closest {display:flex;align-items:center;gap:12px;padding:10px;border-radius:12px;background:var(--paper);font-size:13px}
+.state-card-closest svg {width:54px;height:40px;flex:none}
+.state-card-closest strong {font-weight:600}
+.state-card-actions {display:grid;gap:8px;margin-top:12px}
+.state-card-actions:empty {display:none}
+.state-card-actions .button,.state-card-actions > label {min-height:46px;border-radius:12px;font-size:14px;font-weight:600;justify-content:center;width:100%;box-sizing:border-box}
+.state-card-actions .button.secondary {background:var(--linen);border-color:var(--linen);color:var(--ink)}
+.state-card-actions .button.primary {background:var(--ink);border-color:var(--ink);color:#FFFFFF}
+/* K2 照片額度 (NP_Photo) */
+.photo-quota {display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:16px;background:var(--paper);margin-top:12px}
+.photo-quota svg {flex:none}
+.photo-quota span {display:grid;gap:2px}
+.photo-quota strong {font-size:15px;font-weight:600}
+.photo-quota small {font-size:12px;color:rgba(31,29,26,.62)}
+.photo-quota-sheet {margin-top:12px;box-shadow:0 12px 32px rgba(31,29,26,.12)}
+/* K1 素材卡 (NL_Lib) */
+.catalog-product .catalog-tags {color:rgba(31,29,26,.62)}
+.catalog-product .catalog-price {color:var(--ink);font-weight:600}

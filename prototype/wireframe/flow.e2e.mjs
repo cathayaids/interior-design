@@ -374,7 +374,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap('page-homes');
     // WP4: a first visit lists none of the built-in examples as the user's own; they are under 逛範例.
     assert.equal(await main.locator('.recent-homes .home-project').count(), 0);
-    await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
+    await main.getByRole('heading', {name:'還沒有家', exact:true}).waitFor();
     // G3 (12/05): the menu is a white column on a desktop and a bar of four at the bottom on a phone.
     const nav = mobile ? main.getByRole('navigation', {name:'我的家分頁'}) : main.getByRole('complementary', {name:'我的家選單'});
     // NU3/NMU3: the four account destinations; the logo goes home (收藏 stays in the account menu elsewhere).
@@ -6716,7 +6716,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const currentProduct = await plan.getAttribute('data-product');
     const realProduct = products.locator('.catalog-product').first();
     const realName = await realProduct.locator('strong').textContent();
-    assert.match(await realProduct.innerText(), /\d+ × \d+ × \d+ mm/);
+    assert.match(await realProduct.innerText(), /\d+ × \d+ × \d+ 公分/);
     await realProduct.click();
     await main.locator('.edit-message').filter({hasText:'已換成' + realName}).waitFor();
     assert.equal(await planZoom.textContent(),'125%','changing a product must keep the plan zoom');

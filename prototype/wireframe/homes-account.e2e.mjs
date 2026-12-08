@@ -68,7 +68,7 @@ async function run(mode) {
     await step('G3 空白：沒有家時說怎麼開始，主要動作是新的家', async () => {
       await page.goto(base + '#homes');
       await main.getByRole('heading', {name:'我的家', level:1}).waitFor();
-      await main.getByRole('heading', {name:'還沒有自己的家'}).waitFor();
+      await main.getByRole('heading', {name:'還沒有家'}).waitFor();
       assert.equal(await main.locator('.home-filters').count(), 0);
       assert.equal(await main.getByRole('link', {name:'新的家'}).getAttribute('href'), '#entry');
       // NU3/NMU3: the logo is the way home (the menu's brand on a computer, the logo before the title on a phone).
@@ -261,7 +261,7 @@ async function run(mode) {
         await page.getByRole('dialog', {name:'刪除「' + name + '」？'}).getByRole('button', {name:'刪除', exact:true}).click();
         await main.getByRole('status').filter({hasText:'已刪除「' + name + '」。'}).waitFor();
       }
-      await main.getByRole('heading', {name:'還沒有自己的家'}).waitFor();
+      await main.getByRole('heading', {name:'還沒有家'}).waitFor();
       assert.equal(await main.locator('.home-filters').count(), 0);
     });
     assert.deepEqual(errors, []);
