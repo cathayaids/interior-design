@@ -7390,3 +7390,13 @@ button.plan-check-row {cursor:pointer}
 /* I1 one small 示範資料 label instead of 示意 on every card */
 .demo-data-label {display:inline-block;margin-left:6px;padding:2px 8px;border-radius:12px;background:var(--linen);color:rgba(31,29,26,.62);font-size:11px;font-weight:400;line-height:1.5;vertical-align:middle;white-space:nowrap}
 .quote-fold>summary .demo-data-label {margin-left:0;padding:0;background:none}
+
+/* K3 on phones: the card slides up from the bottom (NX_States: 手機從底部滑出) */
+@media (max-width:720px) {
+  .state-card.state-sheet {position:fixed;left:0;right:0;bottom:0;z-index:60;max-width:none;margin:0;border:0;border-radius:24px 24px 0 0;padding:26px 20px calc(20px + env(safe-area-inset-bottom));box-shadow:0 -12px 32px rgba(31,29,26,.16);animation:state-sheet-in .24s ease-out}
+  .quick-read-panel:has(> .state-sheet:only-child) {display:contents}
+  main:has(.state-card.state-sheet) {padding-bottom:340px}
+  .state-card.state-sheet::before {content:'';position:absolute;top:10px;left:50%;width:36px;height:4px;margin-left:-18px;border-radius:12px;background:var(--linen)}
+}
+@keyframes state-sheet-in {from {transform:translateY(100%)}}
+@media (prefers-reduced-motion:reduce) {.state-card.state-sheet {animation:none}}
