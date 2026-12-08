@@ -8698,9 +8698,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await track();
       await go3d().click();
       await at('#composing?');
-      await button('重試').waitFor({timeout:10000});
-      assert.equal(await link('回去改風格').count(), 1);
-      await button('重試').click();
+      // K3 ②: 這次沒畫好, with 再試一次 and 換個風格.
+      await button('再試一次').waitFor({timeout:10000});
+      assert.equal(await link('換個風格').count(), 1);
+      await button('再試一次').click();
       await page.waitForFunction(() => location.hash.startsWith('#result'), null, {timeout:20000});
       assert.equal(generated.length, 3);
       assert.ok(generated.slice(1).every(body => body.phase === 'confirmed' && body.idea === '我想設計兩房一廳的房子' && !body.conditions.homeModel));
