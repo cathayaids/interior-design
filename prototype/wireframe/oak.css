@@ -5805,6 +5805,93 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 }
 .quick-result-edit svg {display:none}
 
+/* ---------- E3 換家具 (NE1_Edit／NME1_Edit): the quick flow's editor, one screen per the board ---------- */
+.edit-board {display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:12px;padding:16px;height:100svh;min-height:560px;box-sizing:border-box;background:var(--paper)}
+.edit-board-stage {position:relative;min-width:0;min-height:0;border-radius:24px;overflow:hidden;background:var(--linen)}
+.edit-board-stage .edit-3d {position:absolute;inset:0;min-height:0}
+.edit-board-stage .edit-3d .model-controls > :not(small),.edit-board-stage .edit-3d-hint {display:none}
+.edit-board-stage .edit-3d .model-controls {left:50%;right:auto;top:auto;bottom:16px;transform:translateX(-50%);background:transparent;box-shadow:none}
+.board-chip {display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:24px;background:rgba(255,255,255,.92);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 6px 24px rgba(31,29,26,.14);color:var(--ink);font-size:13px;line-height:1.3;white-space:nowrap;box-sizing:border-box}
+#screen a.board-chip {text-decoration:none;color:var(--ink)}
+.board-stage-head {position:absolute;left:16px;right:16px;top:16px;z-index:3;display:flex;align-items:center;gap:10px;pointer-events:none}
+.board-stage-head > * {pointer-events:auto}
+.board-spacer {flex:1}
+#screen .board-back {padding:0 16px 0 12px;font-size:14px;font-weight:600;flex:none}
+.board-room-tabs {display:flex;gap:2px;padding:3px;border-radius:16px;background:rgba(255,255,255,.92);min-width:0;overflow-x:auto;scrollbar-width:none}
+.board-room-tabs::-webkit-scrollbar {display:none}
+#screen .board-room-tab {flex:none;min-height:38px;padding:0 14px;border:0;border-radius:16px;background:transparent;color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+#screen .board-room-tab[aria-pressed="true"] {background:var(--ink);color:#FFFFFF}
+.board-picked {position:absolute;z-index:2;min-height:0;padding:6px 12px;border-radius:12px;font-weight:600;pointer-events:none}
+.board-quote {position:absolute;left:16px;bottom:16px;z-index:2;flex-direction:column;align-items:flex-start;justify-content:center;padding:10px 16px;border-radius:24px}
+.board-quote small {font-size:11px;color:var(--muted)}
+.board-quote b {font-size:20px;font-weight:600}
+.edit-board-stage .edit-toast {top:76px}
+.board-sheet {display:flex;flex-direction:column;min-width:0;min-height:0;border-radius:24px;background:#FFFFFF;overflow:hidden}
+.board-sheet-body {flex:1;min-height:0;padding:22px 24px 0;display:flex;flex-direction:column;gap:14px;overflow-y:auto}
+.board-title {display:flex;align-items:baseline;gap:10px;min-width:0}
+#screen .board-title h1 {margin:0;font-size:22px;font-weight:600;line-height:1.3;letter-spacing:0}
+.board-title small {font-size:13px;color:var(--muted)}
+.board-cards {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#screen .board-card {display:flex;flex-direction:column;gap:4px;min-width:0;padding:6px;border:0;border-radius:16px;background:#FFFFFF;box-shadow:0 0 0 1px var(--linen);
+  font:inherit;color:var(--ink);text-align:left;align-items:stretch;justify-content:flex-start;cursor:pointer}
+#screen .board-card[aria-pressed="true"] {box-shadow:0 0 0 2px var(--ink)}
+#screen .board-card:disabled {opacity:.5;cursor:not-allowed}
+#screen .board-card .lib-thumb {display:block;width:100%;height:96px;border-radius:12px;background-color:var(--linen);overflow:hidden}
+#screen .board-card .lib-thumb img {width:100%;height:100%;object-fit:cover}
+.board-card b {font-size:13px;font-weight:600;padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.board-card small {font-size:11px;color:var(--muted);padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.board-card strong {font-size:12px;font-weight:600;padding:0 4px 2px}
+.board-status {margin:0;font-size:13px;color:var(--muted)}
+.board-tools {display:flex;gap:8px}
+#screen .board-tool {flex:1;min-height:44px;padding:0 8px;border:0;border-radius:24px;background:var(--paper);color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+#screen .board-tool[aria-pressed="true"] {background:var(--ink);color:#FFFFFF}
+#screen .board-tool:disabled {opacity:.45;cursor:not-allowed}
+.board-swatches {display:flex;flex-wrap:wrap;gap:6px}
+#screen .board-swatch {display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px 0 6px;border:0;border-radius:16px;background:#FFFFFF;box-shadow:0 0 0 1px var(--linen);font:inherit;font-size:12px;color:var(--ink);cursor:pointer}
+#screen .board-swatch[aria-pressed="true"] {box-shadow:0 0 0 2px var(--ink)}
+.board-swatch .swatch-dot {width:24px;height:24px;border-radius:12px;flex:none}
+.board-message {margin:0;font-size:12px;color:var(--muted)}
+.board-more {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.board-more > span {font-size:12px;color:var(--muted)}
+#screen .board-more-link {display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:16px;background:#FFFFFF;box-shadow:0 0 0 1px var(--linen);color:var(--ink);text-decoration:none;font-size:13px}
+.board-say {margin-top:auto;margin-bottom:14px;display:flex;flex-direction:column;gap:6px}
+.board-say > span {font-size:13px;color:var(--muted)}
+.board-say .stack {gap:8px}
+#screen .board-say .edit-form {display:flex;align-items:center;gap:6px;height:52px;margin:0;padding:0 6px 0 20px;border-radius:24px;background:#FFFFFF;box-shadow:0 0 0 1px var(--linen);box-sizing:border-box}
+#screen .board-say .edit-form input {flex:1;min-width:0;height:100%;padding:0;border:0;background:transparent;font:inherit;font-size:15px;color:var(--ink);box-shadow:none;outline-offset:-2px}
+#screen .board-say .edit-form :is(.board-say-icon,.board-say-send) {display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;min-height:40px;padding:0;border:0;border-radius:24px;background:transparent;color:var(--ink);cursor:pointer}
+#screen .board-say .edit-form .board-say-send {background:var(--ink);color:#FFFFFF}
+.board-sheet-foot {flex:none;display:flex;gap:8px;padding:14px 24px 20px;border-top:1px solid var(--linen)}
+#screen .board-sheet-foot .button {min-height:52px;border-radius:16px;font-size:15px;font-weight:600;white-space:nowrap}
+#screen .board-sheet-foot .secondary {flex:none;padding:0 20px}
+#screen .board-sheet-foot .primary {flex:1;justify-content:center}
+.edit-board .board-narrow-only {display:none !important}
+/* The board has no site header: 「‹ 整間」 is the way back. */
+body[data-page="edit"]:has(.edit-board) .site-header {display:none}
+@media (max-width: 899px) {
+  .edit-board .board-wide-only {display:none !important}
+  .edit-board .board-narrow-only {display:revert !important}
+  .edit-board {display:flex;flex-direction:column;gap:0;padding:0;height:100svh;min-height:640px}
+  .edit-board-stage {flex:none;height:340px;border-radius:0}
+  .board-stage-head {left:12px;right:12px;top:12px;gap:8px}
+  #screen .board-back {min-height:40px;padding:0 14px 0 10px;font-size:13px}
+  #screen .board-room-tab {min-height:34px;padding:0 10px;font-size:12px}
+  .board-sheet {flex:1;margin-top:-20px;position:relative;z-index:4;border-radius:24px 24px 0 0}
+  .board-sheet-body {padding:16px 14px 10px;gap:10px}
+  .board-title {gap:8px;padding:0 2px}
+  .board-title small {font-size:12px}
+  .board-cards {gap:6px}
+  #screen .board-card {padding:5px}
+  #screen .board-card .lib-thumb {height:50px}
+  .board-card b {font-size:12px}
+  .board-tools {gap:6px}
+  #screen .board-tool {min-height:40px;font-size:12px}
+  .board-more {margin-top:auto}
+  #screen .board-more-link {font-size:12px}
+  .board-sheet-foot {padding:10px 14px 18px}
+}
+
 /* ---------- E2 打開了 (N49_Unlocked／NM085_Unlocked): 468 wide, each line under its name, a moss 已打開 badge ---------- */
 .opened-layer[data-quick-open] {background:rgba(31,29,26,.35)}
 .opened-layer[data-quick-open] .opened-layer-card {width:min(468px,100%);gap:6px;box-sizing:border-box;box-shadow:0 20px 60px rgba(31,29,26,.25)}
