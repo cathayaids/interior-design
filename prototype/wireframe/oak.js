@@ -121,11 +121,11 @@ const cataloguePicture = productId => './imagery/catalog/' + productId + '.webp'
 const hasCataloguePicture = productId => /^mock-(sofa|table|chair)-0[1-8]$/.test(productId);
 const millimetres = size => size.width + ' × ' + size.depth + ' × ' + size.height + ' mm';
 /** K1 (NL_Lib) 使用者看到的樣子: kind・room, the name, the model and its size in 公分, the price. Only what the catalogue
- *  gives is shown (it has no brand, style tags or delivery time). */
+ *  gives is shown (style tags when it has them; no brand or delivery time). */
 function catalogueCardLines(product, kind, roomName) {
   const size = product.dimensionsMm, cm = value => Math.round(value / 10);
   const price = Number.isFinite(Number(product.priceTwd)) && product.priceTwd != null;
-  return [el('small', {class:'catalog-tags'}, [kind, roomName].filter(Boolean).join('・')),
+  return [el('small', {class:'catalog-tags'}, [kind, roomName, product.styleTags?.join(' ')].filter(Boolean).join('・')),
     el('strong', {}, product.name || '未命名商品'),
     el('small', {}, [product.variant, size ? cm(size.width) + ' × ' + cm(size.depth) + ' × ' + cm(size.height) + ' 公分' : '尺寸未提供']
       .filter(Boolean).join('・')),
@@ -133,11 +133,11 @@ function catalogueCardLines(product, kind, roomName) {
 }
 /** ⑥ K3: none of the products fits this spot. The closest ones are below; or the owner's own piece. */
 function noCatalogueMatch(products, fits, list) {
-  if (products.some(fits)) return null;
+  if (products.some(fits)) return [];
   const count = Math.min(3, products.length);
-  return stateCard({icon:'match', tone:'moss', role:'status', title:'沒有一模一樣的', body:'素材庫裡找到 ' + count + ' 款最像的，或放你自己的家具。',
+  return [stateCard({icon:'match', tone:'moss', role:'status', title:'沒有一模一樣的', body:'素材庫裡找到 ' + count + ' 款最像的，或放你自己的家具。',
     actions:[button('看最像的 ' + count + ' 款', () => list.querySelector('.catalog-product')?.scrollIntoView({block:'nearest'}), null, 'button primary'),
-      link('放我自己的', 'own', 'button secondary')]});
+      link('放我自己的', 'own', 'button secondary')]})];
 }
 const railLinks = document.querySelectorAll('[data-rail]');
 const rail = document.querySelector('.rail');
@@ -4911,7 +4911,7 @@ function editPage() {
             draft.quickDesign && disabled ? '這裡還沒有可替換的商品。可以先調整款式或材質。' : status,
             !draft.quickDesign && disabled && el('small', {}, '請在預覽環境設定 SPACE_CURATION_ENABLED=1。')));
         }
-        if (products.length) list.append(noCatalogueMatch(products, product => catalogueSwap(space, item, product, room).verdict.ok, list),
+        if (products.length) list.append(...noCatalogueMatch(products, product => catalogueSwap(space, item, product, room).verdict.ok, list),
           el('div', {class:'option-cards', role:'group', 'aria-label':'試用商品'}, products.map(cardFor)));
         else if (!status) list.append(el('small', {}, '目前沒有可選商品。'));
         if (focusedId) (list.querySelector('[data-product-id="' + CSS.escape(focusedId) + '"]:enabled') ?? reload).focus({preventScroll:true});
