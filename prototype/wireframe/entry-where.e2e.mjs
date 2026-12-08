@@ -430,8 +430,9 @@ async function run(mode) {
       if (!phone) {
         await main.getByRole('button', {name:'拍一圈', exact:true}).click();
         await main.getByRole('heading', {name:'用手機拍一圈'}).waitFor();
-        await main.getByText(/這裡還沒有這份巡拍/).waitFor();
-        assert.equal(await main.getByRole('link', {name:'手機拍好了，挑風格'}).count(), 0);
+        assert.equal(await main.getByRole('link', {name:/手機拍好了，挑風格/}).count(), 0);
+        await main.getByRole('button', {name:/手機拍好了，挑風格/}).click();
+        await main.getByText(/電腦接著做即將開放/).waitFor();
         return;
       }
       await tab('我有圖').click();
@@ -443,7 +444,8 @@ async function run(mode) {
         buffer:readFileSync(new URL('./imagery/hq-living-' + view + '.jpg', import.meta.url)),
       })));
       await main.getByRole('button', {name:'拍好了'}).click();
-      await main.getByRole('heading', {name:'確認一個尺寸'}).waitFor();
+      await main.getByRole('heading', {name:'客廳估好了'}).waitFor();
+      await main.getByRole('button', {name:'我量給你'}).click();
       await main.getByRole('spinbutton', {name:'房間長度（公尺）'}).fill('4.05');
       await main.getByRole('button', {name:'確認長度，挑風格'}).click();
       await main.getByText('客廳巡拍完成').waitFor();

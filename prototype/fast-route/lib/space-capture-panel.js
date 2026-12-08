@@ -94,31 +94,37 @@ export function mountSpaceCapturePanel(container, {capture, onFinish, onCancel, 
   title.id = 'space-capture-heading-' + ++panelNumber;
   title.tabIndex = -1;
   panel.setAttribute('aria-labelledby', title.id);
-  const leave = button('離開', 'secondary', () => { void leaveCapture(); });
+  // 12/08 C2m1 (NMS11_Scanning): the camera fills the screen; ✕, the room and the count sit on top, a ring of one
+  // segment per photo shows what is done, and the bottom sheet holds the last photos and 拍好了.
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const leave = button('', 'space-capture-leave', () => { void leaveCapture(); });
+  leave.setAttribute('aria-label', '離開');
+  leave.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
   const head = element('header', 'space-capture-head');
-  head.append(title, leave);
   const stage = element('div', 'space-capture-stage');
   const video = element('video', 'space-capture-video');
   video.autoplay = true;
   video.muted = true;
   video.playsInline = true;
   video.setAttribute('aria-hidden', 'true');
-  const target = element('div', 'space-capture-target');
-  target.setAttribute('aria-hidden', 'true');
+  const ring = document.createElementNS(svgNS, 'svg');
+  ring.setAttribute('class', 'space-capture-ring');
+  ring.setAttribute('viewBox', '0 0 220 220');
+  ring.setAttribute('aria-hidden', 'true');
   const room = element('span', 'space-capture-room', container.dataset.roomName?.trim());
   room.hidden = !room.textContent;
   const count = element('span', 'space-capture-count');
   const note = element('p', 'space-capture-hint');
   note.setAttribute('role', 'status');
   note.tabIndex = -1;
-  stage.append(video, target, room, count, note);
+  stage.append(video, ring, note);
+  head.append(leave, room, count);
   const progress = element('progress', 'space-capture-progress');
   progress.setAttribute('aria-label', '本房間已存照片');
   const cameraButton = button('開啟相機', 'secondary', () => {
     if (camera === 'live' && autoBlocked) { autoBlocked = false; notice = ''; update(); }
     else void requestCamera();
   });
-  const pauseButton = button('暫停', 'secondary', () => { void pauseCapture(); });
   const files = element('input');
   files.type = 'file';
   files.accept = 'image/jpeg,image/png,image/webp';
@@ -133,15 +139,43 @@ export function mountSpaceCapturePanel(container, {capture, onFinish, onCancel, 
   });
   const done = button('拍好了', 'primary', () => { void finishCapture(); });
   const controls = element('div', 'space-capture-controls');
-  controls.append(cameraButton, pauseButton, files, select, done);
-  const guidance = element('p', 'space-capture-guidance', '照片保留在這台裝置。實際尺寸可以之後手填。');
-  panel.append(head, stage, progress, controls, guidance);
+  controls.append(cameraButton, files, select, done);
+  const thumbs = element('div', 'space-capture-thumbs');
+  thumbs.setAttribute('aria-hidden', 'true');
+  const saved = element('span');
+  const guidance = element('p', 'space-capture-guidance');
+  guidance.append(element('span', '', '穩住就自動拍，照片存在這支手機'), saved);
+  const strip = element('div', 'space-capture-strip');
+  strip.append(thumbs, guidance);
+  const sheet = element('div', 'space-capture-sheet');
+  sheet.append(strip, controls);
+  panel.append(title, stage, head, progress, sheet);
   container.append(panel);
 
   const sample = document.createElement('canvas');
   const still = document.createElement('canvas');
   let disposed = false, transitioning = false, camera = 'off', stream = null, timer = null, generation = 0;
   let job = null, notice = '', autoBlocked = false, conflict = false, lastAuto = -Infinity;
+  const shots = [];   // object URLs of the photos added on this visit, newest last (the sheet shows three)
+  function addThumb(blob) {
+    shots.push(window.URL.createObjectURL(blob));
+    while (shots.length > 3) window.URL.revokeObjectURL(shots.shift());
+    thumbs.replaceChildren(...shots.map(url => { const image = element('img'); image.alt = ''; image.src = url; return image; }));
+  }
+  let ringShape = '';
+  function drawRing(total, filled, current) {
+    const shape = total + ':' + filled + ':' + current;
+    if (shape === ringShape) return;
+    ringShape = shape;
+    const point = degrees => { const r = (degrees - 90) * Math.PI / 180; return (110 + 100 * Math.cos(r)).toFixed(1) + ' ' + (110 + 100 * Math.sin(r)).toFixed(1); };
+    const step = 360 / Math.max(1, total);
+    ring.replaceChildren(...Array.from({length:total}, (_, index) => {
+      const arc = document.createElementNS(svgNS, 'path');
+      arc.setAttribute('d', 'M' + point(index * step + 4) + ' A100 100 0 0 1 ' + point((index + 1) * step - 4));
+      arc.setAttribute('class', index < filled ? 'done' : index === filled && current ? 'now' : 'left');
+      return arc;
+    }));
+  }
 
   function update() {
     if (disposed) return;
@@ -151,7 +185,10 @@ export function mountSpaceCapturePanel(container, {capture, onFinish, onCancel, 
     const waiting = transitioning || Boolean(job) || state.busy;
     panel.dataset.camera = camera;
     panel.dataset.quality = camera === 'live' ? state.quality : 'idle';
-    setText(count, '已拍 ' + state.count + ' / ' + state.maximum + ' 張');
+    setText(count, '已拍 ' + state.count + '/' + state.maximum);
+    count.classList.toggle('some', state.count > 0);
+    drawRing(state.maximum, state.count, camera === 'live' && !full);
+    setText(saved, '已存 ' + state.count + ' 張');
     progress.max = state.maximum;
     progress.value = state.count;
     progress.setAttribute('aria-valuetext', state.count + ' 張已存，上限 ' + state.maximum + ' 張');
@@ -167,8 +204,7 @@ export function mountSpaceCapturePanel(container, {capture, onFinish, onCancel, 
     cameraButton.hidden = camera === 'live' && !retry;
     cameraButton.disabled = waiting || camera === 'opening' || complete || full || conflict || state.error === 'invalid-snapshot';
     setText(cameraButton, retry ? '再試一次' : state.phase === 'paused' ? '繼續拍攝' : '開啟相機');
-    pauseButton.hidden = (camera === 'off' && state.phase !== 'capturing') || complete;
-    pauseButton.disabled = transitioning;
+    select.hidden = camera === 'live';   // the board's live screen has only 拍好了; ✕ pauses and leaves
     select.disabled = files.disabled = waiting || complete || full || conflict || state.error === 'invalid-snapshot';
     done.disabled = waiting || conflict || state.error === 'invalid-snapshot' || state.count < state.minimum;
     setText(done, complete ? '回到空間條件' : '拍好了');
@@ -292,6 +328,7 @@ export function mountSpaceCapturePanel(container, {capture, onFinish, onCancel, 
         if (disposed || camera !== 'live' || token !== generation) return;
         const accepted = await capture.addFrame(frame, {imageData:data, source:'camera'});
         if (accepted.ok) {
+          addThumb(frame);
           notice = '';
           if (accepted.status.count === accepted.status.maximum) stopCamera();
         } else if (accepted.reason === 'storage-error' || accepted.reason === 'conflict') {
@@ -318,7 +355,7 @@ export function mountSpaceCapturePanel(container, {capture, onFinish, onCancel, 
         try { data = await readImage(file); } catch { reportFailure('invalid-file'); continue; }
         if (disposed || transitioning) break;
         const accepted = await capture.addFrame(file, {imageData:data, source:'file'});
-        if (accepted.ok) notice = '已存第 ' + accepted.status.count + ' 張照片';
+        if (accepted.ok) { addThumb(file); notice = '已存第 ' + accepted.status.count + ' 張照片'; }
         else reportFailure(accepted.reason);
         if (conflict) break;
         update();
@@ -332,7 +369,6 @@ export function mountSpaceCapturePanel(container, {capture, onFinish, onCancel, 
 
   async function pauseCapture(exit = false) {
     if (disposed || transitioning) return;
-    const wasFocused = document.activeElement === pauseButton;
     transitioning = true;
     stopCamera();
     notice = '';
@@ -346,9 +382,6 @@ export function mountSpaceCapturePanel(container, {capture, onFinish, onCancel, 
     transitioning = false;
     update();
     if (exit && !disposed) onCancel?.(capture.snapshot());
-    else if (wasFocused && pauseButton.hidden) {
-      (cameraButton.disabled ? done : cameraButton).focus({preventScroll:true});
-    }
   }
   function leaveCapture() { return pauseCapture(true); }
 
@@ -393,6 +426,7 @@ export function mountSpaceCapturePanel(container, {capture, onFinish, onCancel, 
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
       panel.remove();
+      for (const url of shots.splice(0)) window.URL.revokeObjectURL(url);
     },
   };
 }
