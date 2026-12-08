@@ -4213,6 +4213,9 @@ function editPage() {
     return (parts && hqLivingVariants[parts]) || photo;
   };
   const findings = findingsFor(space);
+  // E3 (NE1_Edit／NME1_Edit): the quick flow's editor is the board's one screen. The CAD-style tools below stay with
+  // older drafts only.
+  if (draft.quickDesign && space) return boardEditor();
 
   /* ---------------- stage: top bar, view, floating tools, menu, toast, AI ---------------- */
   const views = [['3d','3D'], ['plan','平面'], ...(living ? [['photo','照片']] : []), ...(homeOverviewAvailable() ? [['home','整戶']] : [])];
@@ -5032,6 +5035,150 @@ function editPage() {
   ]);
   if (wideEdit()) flow.querySelector('.focus-flow-header').append(heading);
   return flow;
+
+  /**
+   * E3: the room in 3D with its tabs, the chosen piece and the room's quote over it; beside it (below it on a phone)
+   * four replacements for the chosen piece, 換材質／放自己的／拿掉, 更多, 或說一句, and 施工圖 + 拍成高清照片.
+   */
+  function boardEditor() {
+    draft.editMode = '3d';
+    if (!['', '換材質'].includes(draft.editTab ?? '')) draft.editTab = '';
+    const piece = item.piece && !item.surface ? item : null;
+    const visual = editModelStage(room, roomLookBase());
+    const chip = (text, cls = '') => el('span', {class:'board-chip ' + cls}, text);
+    const picked = piece && !removed && el('span', {class:'board-chip board-picked', role:'status', 'aria-live':'polite'}, '選中：' + item.label);
+    if (picked) followBoardChip(picked, item.key);
+    const rooms = draft.spaces.map((entry, index) => entry?.name && el('button', {type:'button', class:'board-room-tab',
+      'aria-pressed':String(index === draft.activeSpace), onclick:() => {
+        if (index === draft.activeSpace) return;
+        draft.activeSpace = index;
+        useSelectedSpace();
+        draft.editItem = undefined; draft.pieceActive = false; draft.menu = null; draft.editTab = ''; draft.editMessage = '';
+        rerender('.board-room-tab[aria-pressed="true"]');
+      }}, entry.name)).filter(Boolean);
+    const changed = editedRows(space, room, edits, range).length;
+    const backHref = href('result') + '&view=' + (homeOverviewAvailable() ? 'home' : 'orbit');
+    const toast = draft.toast && Date.now() - draft.toast.at < 6000 && el('div', {class:'edit-toast', role:'status'},
+      el('span', {}, draft.toast.message.split(' ')[0]),
+      draft.toast.undoable && button('復原這一步', () => { draft.toast = null; draft.editMessage = undoEdit(); rerender('.board-sheet h1'); }, null, 'pill-btn'));
+    if (toast) setTimeout(() => { if (toast.isConnected) { toast.remove(); draft.toast = null; } }, Math.max(0, 6000 - (Date.now() - draft.toast.at)));
+    const stage = el('div', {class:'edit-board-stage'}, visual, picked,
+      el('header', {class:'board-stage-head'},
+        el('a', {href:backHref, class:'board-chip board-back'}, '‹ 整間'),
+        rooms.length > 0 && el('div', {class:'board-room-tabs', role:'group', 'aria-label':'換房間'}, rooms),
+        el('span', {class:'board-spacer'}),
+        chip('拖曳家具可以移動', 'board-wide-only')),
+      el('a', {href:href('result') + '&quote=1', class:'board-chip board-quote board-wide-only', 'aria-label':'這間報價' + (changed ? '・已換 ' + changed + ' 件' : '') + '：' + estimate()},
+        el('small', {}, '這間報價' + (changed ? '・已換 ' + changed + ' 件' : '')), el('b', {}, estimate())),
+      toast);
+
+    // Four replacements: catalogue products for the living room's sofa, table and chair, else the piece's own styles.
+    const measure = mm => mm?.width ? Math.round(mm.width / 10) + ' 公分' : '尺寸待補';
+    const cardOf = ({pressed, disabled, title, onclick, thumb, name, line, cost, data = {}}) => el('button', {type:'button',
+      class:'board-card', 'aria-pressed':String(pressed), ...(disabled ? {disabled:''} : {}), ...(title ? {title} : {}), ...data, onclick},
+      thumb, el('b', {}, name), el('small', {}, line), el('strong', {}, cost));
+    let cards = [], status = '';
+    if (canSwapCatalog) {
+      if (!furnitureCatalogState.has(item.key) && !furnitureCatalogPending.has(item.key)) loadFurnitureCatalog(item.key);
+      const products = (furnitureCatalogCache.get(item.key) ?? []).slice(0, 4);
+      const state = furnitureCatalogState.get(item.key);
+      status = state ? (state.includes('SPACE_CURATION_ENABLED') ? '這裡還沒有可替換的商品。可以先換材質。' : state) : products.length ? '' : '目前沒有可選商品。';
+      cards = products.map(product => {
+        const {isCurrent, verdict, apply} = catalogueSwap(space, item, product, room);
+        const money = Number(product.priceTwd);
+        return cardOf({pressed:isCurrent, disabled:!verdict.ok, title:verdict.ok ? null : verdict.reason, data:{'data-product-id':product.id},
+          thumb:cardThumb({src:hasCataloguePicture(product.id) ? cataloguePicture(product.id) : null}),
+          name:product.name || '未命名商品', line:[product.variant, measure(product.dimensionsMm)].filter(Boolean).join('・'),
+          cost:product.priceTwd != null && Number.isFinite(money) ? 'NT$' + money.toLocaleString('zh-TW') : 'NT$[ ]',
+          onclick:() => {
+            if (!verdict.ok || isCurrent) return;
+            const message = apply();
+            draft.editMessage = '已換成' + product.name + '，報價已更新。' + message;
+            showToast('已換成' + product.name);
+            rerender('.board-card[aria-pressed="true"]');
+          }});
+      });
+    }
+    // No catalogue here (service off or empty): the piece's own styles fill the grid instead of an empty panel.
+    if (!cards.length && piece && item.variants.length > 1 && !furnitureCatalogPending.has(item.key)) {
+      status = '';
+      cards = item.variants.slice(0, 4).map((variant, index) => {
+        const verdict = legacy || index === variantNow ? {ok:true} : validateEdit(room, {op:'swap', target:item.key, variant:index});
+        return cardOf({pressed:!removed && !productNow && variantNow === index, disabled:!verdict.ok, title:verdict.ok ? null : verdict.reason,
+          thumb:cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
+            : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
+          name:legacy ? item.materials[index].name : variant.name, line:'示意款',
+          cost:index === variantNow ? '目前的' : variant.delta ? signed(variant.delta) : '同價・示意',
+          onclick:() => run({op:'swap', target:item.key, variant:index}, '.board-card[aria-pressed="true"]')});
+      });
+    }
+    if (!cards.length && !status) status = piece ? item.label + '沒有其他款式，可以換材質或放自己的。' : '在 3D 點一件家具，就能換。';
+    const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
+    const materials = item.surface && lib() ? surfaceOptions(lib(), item.key) : [...item.materials, ...libSwatches];
+    const materialOpen = draft.editTab === '換材質' && materials.length > 0 && !removed;
+    const swatchNow = item.surface && lib() ? effectiveMaterials(lib(), {...edits, style:{name:style}})[item.key] : materialNow;
+    const swatchRow = materialOpen && el('div', {class:'board-swatches', role:'group', 'aria-label':item.label + '的材質'},
+      materials.map(m => el('button', {type:'button', class:'board-swatch', 'aria-pressed':String(swatchNow === m.id),
+        onclick:() => run({op:'material', target:item.key, material:m.id}, '.board-swatch[aria-pressed="true"]')},
+        el('span', {class:'swatch-dot', style:'background:' + (m.color ?? m.look?.wall ?? m.look?.floor ?? m.look?.cabinet ?? '#E8E4DC')}), m.name)));
+    const classifier = ['sofa','chair','table','bed','desk','rug','tv','dining'].some(key => item.key.startsWith(key)) ? '張' : '個';
+    const title = piece ? '換一' + classifier + item.label : item.surface ? '換' + item.label : '換家具';
+    const own = () => { draft.ownStart = 'link'; go('own'); };
+    const toolRow = el('div', {class:'board-tools'},
+      button('換材質', () => { draft.editTab = draft.editTab === '換材質' ? '' : '換材質'; rerender('.board-tools button'); }, materialOpen, 'board-tool'),
+      button('放自己的', own, null, 'board-tool'),
+      button(removed ? '放回' : '拿掉', () => run({op:removed ? 'restore' : 'remove', target:item.key}, '.board-tools button'), null, 'board-tool'));
+    const [materialButton, , removeButton] = toolRow.querySelectorAll('button');
+    if (!materials.length || removed || locked) materialButton.disabled = true;
+    if (!(item.removable || removed) || locked) removeButton.disabled = true;
+    const more = el('nav', {class:'board-more', 'aria-label':'更多'}, el('span', {}, '更多'),
+      el('a', {href:href('drawings'), class:'board-more-link board-narrow-only'}, '施工圖'),
+      el('a', {href:href('whole') + '&from=edit&room=' + encodeURIComponent(space.id), class:'board-more-link'}, '整戶報價'),
+      el('a', {href:href('compliance'), class:'board-more-link'}, el('span', {class:'board-wide-only'}, '法規細評'), el('span', {class:'board-narrow-only'}, '法規')),
+      el('a', {href:href('feng'), class:'board-more-link'}, el('span', {class:'board-wide-only'}, '風水評估'), el('span', {class:'board-narrow-only'}, '風水')));
+    // 或說一句: the editor's own sentence box (same rules and preview), drawn as the board's pill with 語音 and 送出.
+    const say = aiPanel();
+    const field = say.querySelector('.edit-form input');
+    if (field) field.placeholder = '例如：' + (piece ? item.label : '沙發') + '往窗邊 50 公分';
+    const voice = say.querySelector('.edit-voice-trigger');
+    if (voice) { voice.replaceChildren(IC.mic()); voice.setAttribute('aria-label', '語音'); voice.className = 'edit-voice-trigger board-say-icon'; }
+    const send = say.querySelector('.edit-form button[type=submit]');
+    if (send) { send.replaceChildren(IC.arrow()); send.setAttribute('aria-label', '送出'); send.className = 'board-say-send'; }
+    const sheet = el('section', {class:'board-sheet edit-panel', 'aria-labelledby':'editor-title'},
+      el('div', {class:'board-sheet-body'},
+        el('div', {class:'board-title'}, el('h1', {id:'editor-title', tabindex:'-1'}, title),
+          el('small', {}, el('span', {class:'board-wide-only'}, '都是素材庫裡買得到的'), el('span', {class:'board-narrow-only'}, '買得到的'))),
+        cards.length > 0 && el('div', {class:'board-cards', role:'group', 'aria-label':item.label + '的替換選擇', 'data-catalog-slot':item.key,
+          oncatalogready:() => rerender()}, cards),
+        status && el('p', {class:'board-status', role:'status', 'data-catalog-slot':item.key, oncatalogready:() => rerender()}, status),
+        toolRow, swatchRow,
+        draft.editMessage && el('p', {class:'edit-message board-message', role:'status', tabindex:'-1'}, draft.editMessage),
+        more,
+        el('div', {class:'board-say board-wide-only'}, el('span', {}, '或說一句'), say)),
+      el('footer', {class:'board-sheet-foot'},
+        el('a', {href:href('drawings'), class:'button secondary board-wide-only'}, '施工圖'),
+        el('a', {href:modelStillsHref(), class:'button primary'}, '拍成高清照片')));
+    return el('section', {class:'edit-board'}, stage, sheet);
+  }
+}
+/** Keeps the 「選中」 chip just above the chosen piece in the 3D view (hidden while the piece is off screen). */
+function followBoardChip(node, key) {
+  const step = () => {
+    if (!node.isConnected) return;
+    const stage = node.closest('.edit-board-stage'), box = editScene?.api?.bounds?.(key);
+    const at = box && editScene?.api?.locate?.({x:(box.minX + box.maxX) / 2, y:box.height, z:(box.minZ + box.maxZ) / 2});
+    if (stage && at && Number.isFinite(at.x)) {
+      const r = stage.getBoundingClientRect();
+      const left = Math.max(8, Math.min(r.width - node.offsetWidth - 8, at.x - r.left - node.offsetWidth / 2));
+      const top = Math.max(64, Math.min(r.height - node.offsetHeight - 8, at.y - r.top - node.offsetHeight - 14));
+      node.style.left = left + 'px';
+      node.style.top = top + 'px';
+      node.hidden = false;
+    } else node.hidden = true;
+    requestAnimationFrame(step);
+  };
+  node.hidden = true;
+  requestAnimationFrame(step);
 }
 const wideEditQuery = matchMedia('(min-width: 1024px)');
 const wideEdit = () => wideEditQuery.matches;
