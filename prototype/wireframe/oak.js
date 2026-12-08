@@ -13415,15 +13415,15 @@ function openedLayer() {
     pill('已打開', 'linen')));
   const features = quick
     // E2 (N49_Unlocked／NM085_Unlocked): the board's three rows, each name over its line.
-    ? [['換家具', '點任何家具，換成素材庫裡的真實商品', true, IC.sofa], ['高清照片', '不同角度、高解析度', true, IC.camera], ['施工圖', '改好之後產出', true, IC.pen]]
+    ? [['換家具', '點任何家具，換成素材庫裡的真實商品', true, IC.sofa], ['高清照片', '不同角度、高解析度', false, IC.camera], ['施工圖', '改好之後產出', true, IC.pen]]
     : ['自己動手改', '詳細風水規劃', '完整施工平面圖'].map(name => [name, '', true]);
   layer.append(el('div', {class:'opened-layer-card'},
-    el('h2', {id:'opened-layer-title'}, quick ? '訂閱好了，開始變成你的。' : '已打開'),
+    el('h2', {id:'opened-layer-title'}, quick ? '試玩開好了，開始變成你的。' : '已打開'),
     !quick && phone() && el('p', {}, '現在可以把它變成你的。'),
     el('ul', {class:'feature-list'}, features.map(([name, description, ready, icon]) =>
       el('li', {}, icon && el('span', {class:'feature-ic ink', 'aria-hidden':'true'}, icon()),
         el('span', {}, el('b', {}, name), description && el('small', {}, description)),
-        pill(ready ? (quick ? '已打開' : '已開啟') : '準備中', ready ? (quick ? 'green' : 'red') : 'linen')))),
+        pill(ready ? (quick ? '已打開' : '已開啟') : (quick ? '即將開放' : '準備中'), ready ? (quick ? 'green' : 'red') : 'linen')))),
     button(quick ? '開始換家具' : '開始編輯', close, null, 'button primary')));
   return layer;
 }
