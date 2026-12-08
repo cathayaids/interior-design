@@ -13083,9 +13083,11 @@ function modelStillsPage() {
 
 const PHOTO_DISCLAIMER = 'AI 完工模擬供材質與氛圍討論；尺寸以模型、施工圖及現場丈量為準。';
 /** A photo action that is not open yet (E′): shown, never pressed. */
-function comingSoon(name, className = 'button secondary') {
+function comingSoon(name, className = 'button secondary', action = '') {
   const control = button([name, el('small', {class:'still-soon'}, '即將開放')], null, null, className);
   control.disabled = true;
+  // An icon-only control says which action is coming, not just 「即將開放」.
+  if (action) control.setAttribute('aria-label', action + ' 即將開放');
   return control;
 }
 /** The E′ demo pictures (示意): one generated photo series, the model side is its furnished stage without colour. */
@@ -13180,7 +13182,7 @@ function photoDemo(panel, params) {
     say.focus({preventScroll:true});
   }, null, 'still-chip' + (index > 2 ? ' still-wide-only' : '')));
   const sayRow = el('div', {class:'still-say-row'}, say,
-    comingSoon(IC.mic(), 'still-say-icon'), comingSoon(IC.arrow(), 'still-say-icon still-say-send'));
+    comingSoon(IC.mic(), 'still-say-icon', '語音'), comingSoon(IC.arrow(), 'still-say-icon still-say-send', '送出'));
   return el('div', {class:'still-studio still-demo'},
     el('figure', {class:'still-demo-stage still-fix-stage'}, photoImg(),
       el('span', {class:'still-fix-ring', 'aria-hidden':'true'}, tag('圈起來的地方', 'still-wide-only')),
