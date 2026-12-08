@@ -6188,7 +6188,7 @@ body[data-page="model-stills"]:has(.photo-flow) .site-header{display:none}
   .photo-flow .still-demo-stage.still-fix-stage{aspect-ratio:8/7}
   .photo-flow .still-demo:has(.still-render-panel) .still-demo-stage{aspect-ratio:auto;min-height:calc(100vh - 92px)}
   .photo-flow .still-render-panel{display:none}
-  .photo-flow .still-frame .still-frame-label,.photo-flow .still-frame .still-frame-hint{display:none}
+  .photo-flow .still-frame .still-frame-label,.photo-flow .still-frame .still-frame-chips{display:none}
   .photo-flow .still-controls{padding:18px 16px}
   .photo-flow .still-cards{grid-template-columns:repeat(3,minmax(0,1fr))}
   .photo-flow .still-card{min-height:116px}
@@ -6212,4 +6212,16 @@ body[data-page="model-stills"]:has(.photo-flow) .site-header{display:none}
 @media (max-width:599px){
   .photo-flow .still-how-cards,.photo-flow .still-album{grid-template-columns:minmax(0,1fr)}
   .photo-flow .still-header nav .still-tabs{display:none}
+}
+/* E′1 視角高度 chips（即將開放） */
+.photo-flow .still-frame .still-frame-chips{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:6px;border-radius:24px;background:#FFFFFF;box-shadow:0 8px 24px rgba(31,29,26,.12);z-index:2}
+.photo-flow .still-frame .still-frame-chips .still-frame-hint{position:static;transform:none;display:inline-flex;align-items:center;min-height:38px;padding:0 14px;background:none;border-radius:0;font-size:13px;font-weight:400;color:var(--ink);white-space:nowrap}
+.photo-flow .still-frame .still-chip{min-height:38px;padding:0 14px;border:0;border-radius:24px;background:none;color:var(--ink);font:inherit;font-size:13px;font-weight:400;white-space:nowrap;cursor:not-allowed}
+.photo-flow .still-frame .still-chip[aria-pressed="true"]{background:var(--paper)}
+/* 即將開放的 chip 照 board 的樣子，不套全站 disabled 灰底。 */
+#screen .photo-flow .still-frame .still-chip[aria-disabled="true"]{background:none !important;color:var(--ink) !important}
+#screen .photo-flow .still-frame .still-chip[aria-disabled="true"][aria-pressed="true"]{background:var(--paper) !important}
+.photo-flow .still-frame .still-chip:focus-visible{outline:var(--focus-ring);outline-offset:2px}
+@media (max-width:1023px){
+  .photo-flow .still-frame .still-frame-chips{display:none}
 }
