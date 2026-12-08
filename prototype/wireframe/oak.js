@@ -12820,7 +12820,10 @@ function pricingPage() {
         !quick && el('small', {class:'plan-trial-note'}, index === 0 ? '不用付費，現在就在用' : '免費試玩，不建立訂閱'),
         quick && index > 0 && el('p', {class:'plan-includes'}, index === 1 ? '免費的全部，再加上：' : '進階的全部，再加上：'),
         el('ul', {}, included.map(feature => el('li', {}, IC.check(), feature))),
-        quick && index === 0 && el('a', {class:'plan-foot-link', href:href(signedInHere() ? 'checkout' : 'signup')}, '已經有方案了？登入'),
+        // Signed in, there is nothing to sign in to: the link goes to the plan and bills instead of checkout.
+        quick && index === 0 && (signedInHere()
+          ? el('a', {class:'plan-foot-link', href:href('billing')}, '已經有方案了？方案與帳單')
+          : el('a', {class:'plan-foot-link', href:href('signup')}, '已經有方案了？登入')),
         quick && index === 1 && el('details', {class:'plan-policy'},
           el('summary', {}, '取消規則'),
           el('small', {}, '試玩無須取消。正式收費與取消條款待定。')),
