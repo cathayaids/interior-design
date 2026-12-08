@@ -2639,7 +2639,10 @@ const accountHref = (page, project) => project ? href(page, project.id) : '#' + 
 /** G5–G7 sit in the same shell as 「我的家」 (NU5–NU7): the title and one line under it, then the page. */
 function accountPage(page, project, sub, ...content) {
   const title = accountDestinations.find(([route]) => route === page)[1];
-  return accountShell(page, accountTop(title, sub),
+  const top = accountTop(title, sub);
+  // NMU5: on a phone 「家人與共用」 opens with 「‹」 back to 我的家 in place of the logo.
+  if (page === 'members') top.prepend(el('a', {href:'#homes', class:'account-phone-back', 'aria-label':'回我的家'}, '‹'));
+  return accountShell(page, top,
     el('section', {class:'account-page-body account-' + page, 'aria-label':title}, content));
 }
 

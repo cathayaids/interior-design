@@ -4971,7 +4971,7 @@ dialog.photo-render .button {width:100%}
 .account-shell .dash-title{flex:1;min-width:0;display:grid;gap:4px}
 .account-shell .dash-topbar h1{font-size:32px;line-height:1.25;min-width:0}
 .dash-sub{font-size:14px;margin:0}
-.account-phone-brand{display:none}
+.account-phone-brand,.account-phone-back{display:none}
 .account-tabbar{display:none}
 .account-shell .dash-new-btn{min-height:48px;padding:0 22px;border-radius:24px;gap:8px;align-self:center}
 .account-shell .dash-new-btn svg{width:18px;height:18px}
@@ -5350,6 +5350,15 @@ body:has(main>.paid-board)>.site-header{display:none}
   .account-record{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:8px 0}
   .account-records h2{padding-top:10px}
   .account-settings .account-privacy{grid-column:auto}
+  /* NMU5: 「‹」 in place of the logo; the members and the invite share one white card that fills the screen, the
+     invite at its foot. */
+  .account-shell .dash-topbar .account-phone-back{display:inline-flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;border-radius:24px;background:var(--card);color:var(--ink);font-size:15px;font-weight:400;text-decoration:none}
+  .account-shell .dash-topbar:has(.account-phone-back) .account-phone-brand{display:none}
+  .account-shell .dash-main:has(.account-members){min-height:calc(100svh - 76px - env(safe-area-inset-bottom))}
+  .account-members{flex:1}
+  .account-members .account-members-grid{display:flex;flex-direction:column;gap:20px;flex:1;padding:6px 16px 16px;border-radius:24px;background:var(--card);box-shadow:0 1px 3px rgba(31,29,26,.08)}
+  .account-members .account-member-list,.account-members .account-invite{padding:0;border-radius:0;background:none;box-shadow:none}
+  .account-members .account-invite{margin-top:auto}
 }
 
 /* Original cases share the look picker and can be applied to the current result. */
