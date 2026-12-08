@@ -86,6 +86,7 @@ test('sends exactly one edit with a fixed style prompt and bounded JPEG', async 
     },
   });
   const provider = createPhotoRenderProvider({ client });
+  assert.equal(provider.promptVersion, 'room-style-v2');
   const result = await provider.edit({ source, styleId: '靜謐橡木', safetyIdentifier: 'local-project-token', requestId });
   assert.deepEqual(calls, ['https://api.openai.com/v1/images/edits']);
   assert.equal(result.contentType, 'image/jpeg');
