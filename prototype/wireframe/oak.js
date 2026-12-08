@@ -8633,7 +8633,7 @@ function planCheckPage() {
     }
     planCheckScopes.delete(id);
     planCheckRoom = null;
-    go('pick', id);
+    location.replace(href('pick', id));
   };
   return el('section', {class:'focus-flow flow-plan-check'},
     el('header', {class:'focus-flow-header plan-check-header'},
