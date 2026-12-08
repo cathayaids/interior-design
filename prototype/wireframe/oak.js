@@ -8092,7 +8092,9 @@ function quickReadPanel(state, id, run, note) {
     if (room) return [
       el('p', {class:'quick-read-facts'}, IC.check(), el('strong', {}, room.name + '巡拍完成')),
       el('p', {}, (room.capture.frames?.length ?? 0) + ' 張照片存在這台裝置。'),
-      el('p', {}, room.manualDimensions?.has('w') ? '你量的長度 ' + room.w + ' 公尺，其餘先用暫估。' : '房間尺寸先用暫估。'),
+      // 長邊大約 saves to 長 (w) or 寬 (d), whichever is longer, so the note names the side that was measured.
+      el('p', {}, room.manualDimensions?.has('w') ? '你量的長度 ' + room.w + ' 公尺，其餘先用暫估。'
+        : room.manualDimensions?.has('d') ? '你量的寬度 ' + room.d + ' 公尺，其餘先用暫估。' : '房間尺寸先用暫估。'),
       el('a', {href:href('gather', id) + '&captureReview=' + encodeURIComponent(room.id), class:'text-link'}, '核對尺寸'),
     ];
   }
@@ -8942,7 +8944,7 @@ function gatherPage() {
     const longSide = d > w ? 'd' : 'w';
     const bounds = generativeDimensionLimits(longSide, selected.kind);
     const value = el('input', {type:'number', inputmode:'decimal', step:'0.001', min:bounds[0], max:bounds[1],
-      value:selected[longSide] || '', required:'', placeholder:'暫估 ' + usual(selected, longSide), 'aria-label':'房間長度（公尺）'});
+      value:selected[longSide] || '', required:'', placeholder:'暫估 ' + usual(selected, longSide), 'aria-label':'房間長邊（公尺）'});
     const done = () => {
       if (state.entry?.path !== 'scan') { location.replace(href('gather')); return; }
       selected.assumed = false;
@@ -8962,9 +8964,9 @@ function gatherPage() {
       event.preventDefault();
       recordSize(longSide, value.value);
       saveProjects();
-      gatherNotice = '已記下' + selected.name + '的長度。';
+      gatherNotice = '已記下' + selected.name + '的長邊。';
       done();
-    }}, el('label', {class:'flow-size'}, '房間長度（公尺）', value),
+    }}, el('label', {class:'flow-size'}, '房間長邊（公尺）', value),
       el('button', {type:'submit', class:'button primary'}, state.entry?.path === 'scan' ? '確認長度，挑風格' : '確認長度'));
     /* 12/08 C2m2 (NMS13_ScanReview): the room card, what this walk-through holds and one size to confirm. The photos
        are not read for doors, windows or walls, so the four numbers are the ones the draft really has. */

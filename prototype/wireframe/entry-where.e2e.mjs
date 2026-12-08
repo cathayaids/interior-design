@@ -446,7 +446,7 @@ async function run(mode) {
       await main.getByRole('button', {name:'拍好了'}).click();
       await main.getByRole('heading', {name:'客廳估好了'}).waitFor();
       await main.getByRole('button', {name:'我量給你'}).click();
-      await main.getByRole('spinbutton', {name:'房間長度（公尺）'}).fill('4.05');
+      await main.getByRole('spinbutton', {name:'房間長邊（公尺）'}).fill('4.05');
       await main.getByRole('button', {name:'確認長度，挑風格'}).click();
       await main.getByText('客廳巡拍完成').waitFor();
       assert.equal(projectOf(page), id);
