@@ -60,7 +60,7 @@ button,.button{
 :where(button,.button):hover{filter:brightness(.97)}
 a.button:hover,a.secondary:hover{color:var(--ink)}
 button:disabled,.button[aria-disabled="true"]{opacity:.45;cursor:default;filter:none}
-button[aria-pressed="true"]:not(.choice-card):not(.style-card):not(.team-card):not(.tier-card):not(.option-card):not(.plan-room):not(.seg-btn):not(.edit-spot):not(.swatch-btn):not(.stage-step-btn):not(.whole-room-row):not(.sheet-row-btn):not(.impression-option),
+button[aria-pressed="true"]:not(.choice-card):not(.style-card):not(.team-card):not(.tier-card):not(.option-card):not(.plan-room):not(.seg-btn):not(.edit-spot):not(.swatch-btn):not(.stage-step-btn):not(.whole-room-row):not(.sheet-row-btn):not(.impression-option):not(.still-chip),
 .primary,.premium-action,a.primary,a.premium-action,a.button.primary,a.button.premium-action{
   background:var(--ink);color:#FFFFFF;
 }
