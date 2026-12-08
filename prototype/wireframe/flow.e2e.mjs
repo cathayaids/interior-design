@@ -4465,9 +4465,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     try {
       const tab = await waiting.newPage();
       await tab.goto(base + '?flow=quick#where');
-      await tab.getByRole('button', {name:'下一步', exact:true}).click();
+      await tab.getByRole('button', {name:'下一步：挑風格'}).click();
       await tab.getByRole('button', {name:'侘寂'}).first().click();
-      await tab.getByRole('button', {name:'變成 3D', exact:true}).click();
+      // The drawing request is sent first (on phones a moment after the wait appears); only then is 先離開 pressed.
+      const drawing = tab.waitForRequest(request => new URL(request.url()).pathname === '/api/generate-space' && request.method() === 'POST');
+      await tab.getByRole('button', {name:'變成 3D'}).click();
+      await drawing;
       const leave = tab.getByRole('button', {name:'先離開，好了通知我', exact:true});
       await leave.waitFor();
       const requests = [];
