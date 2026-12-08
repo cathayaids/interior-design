@@ -5123,6 +5123,64 @@ dialog.photo-render .button {width:100%}
   .account-shell .dash-topbar .draft-import-status{order:6}
 }
 
+/* ===== G3／G4 realigned 12/08 (NU3／NU4, NMU3／NMU4): four places in the column, cards of 290, one-line rooms ===== */
+.account-shell .dash-aside .dash-brand{align-items:flex-start;height:44px;padding:0 8px 14px;box-sizing:border-box}
+.account-shell .dash-nav-item{min-height:44px;gap:10px}
+.account-shell .account-who{min-height:56px;padding:12px 10px;box-sizing:border-box}
+.account-shell .dash-main{padding:28px 32px;gap:18px}
+.account-shell .dash-topbar{gap:16px}
+.account-shell .dash-topbar h1{line-height:1.6}
+.account-shell .dash-sub{line-height:22px}
+.account-shell .dash-new-btn{align-self:flex-end;padding:0 20px;font-size:15px}
+.account-shell .home-project{border-radius:24px;overflow:hidden}
+.account-shell .home-project-visual{aspect-ratio:351 / 170}
+.account-shell .home-project-info{gap:6px;padding:14px 16px 16px}
+.account-shell .home-project-link{font-size:16px;line-height:26px;flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.account-shell .home-project-foot{margin:0;min-height:28px}
+.account-shell .home-project-foot .home-card-menu summary{margin-block:-8px}
+.dash-more-link{display:flex;align-items:center;min-height:44px;text-decoration:none;color:var(--ink);white-space:nowrap}
+.dash-more-list{display:grid;gap:4px}
+.home-back{min-height:40px;padding:0 14px;font-size:13px}
+.home-top{gap:12px}
+.home-top .dash-title h1{font-size:30px;line-height:48px}
+.home-top .button{padding:0 16px;font-size:14px;gap:8px}
+.account-shell .home-top .button{height:44px;min-height:44px;padding:0 16px;border-radius:24px}
+#screen .account-shell .button.home-invite{background:var(--card);border:0;box-shadow:var(--shadow-float);color:var(--ink)}
+.account-shell .home-project-time{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.home-rooms h2,.home-versions h2{font-size:15px;line-height:24px}
+.account-shell .home-room-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.home-room-card{padding:8px 14px 8px 8px}
+.home-room-add{border:0;box-shadow:var(--shadow-float)}
+.home-version{grid-template-columns:56px 32px minmax(0,1fr) auto;gap:12px;min-height:57px}
+@media(max-width:1100px) and (min-width:721px){.account-shell .home-room-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:720px){
+  .account-shell .dash-main{padding:0 12px 24px;gap:12px}
+  .account-shell .dash-topbar{min-height:56px;padding:0 4px;gap:10px;flex-wrap:nowrap}
+  .account-shell .dash-title{flex:1}
+  .account-shell .dash-topbar h1{font-size:20px;line-height:32px}
+  .account-phone-brand{min-height:44px;min-width:30px;padding:0;background:none;border-radius:0}
+  .account-shell .dash-new-btn{width:44px;min-height:44px;height:44px;padding:0;align-self:center}
+  .account-shell .home-project{background:var(--paper);box-shadow:var(--shadow-float)}
+  .account-shell .home-project-visual{aspect-ratio:12 / 5}   /* NMU3 366×150, kept at the earlier 2.4 (2 px) */
+  .account-shell .home-people .home-avatar{width:26px;height:26px;font-size:10px}
+  .account-tabbar{padding:6px 8px calc(14px + env(safe-area-inset-bottom))}
+  .account-tab{min-height:48px;padding:0;font-size:11px;align-content:center}
+  .account-tab svg{width:20px;height:20px}
+  .account-shell .home-top{flex-wrap:nowrap}
+  .home-top .dash-title{order:0;flex:1 1 auto;flex-basis:auto;min-width:0}
+  .home-top .dash-title h1{font-size:18px;line-height:29px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .home-back{width:40px;height:40px;min-height:40px;padding:0;justify-content:center;border-radius:24px;background:var(--card);font-size:15px;font-weight:400}
+  .home-back span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .home-top .home-avatar{width:28px;height:28px}
+  .account-shell .home-room-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .home-room-card{background:var(--paper);box-shadow:var(--shadow-float);min-height:56px}
+  .home-room-thumb{display:block;width:48px;height:40px}
+  .home-room-style{display:none}
+  .home-versions{border-radius:24px;padding:6px 14px}
+  .home-version{grid-template-columns:34px 28px minmax(0,1fr) auto;gap:12px}
+  .home-phone-actions{gap:8px}
+}
+
 /* F1 (N45/NM0453): the picture is a rounded card, the views sit on it top-right and the rooms along its foot;
    the panel has the four steps, one line per room and the total at its foot. */
 .work-panel[data-panel="whole"]>.workspace-home{display:none}

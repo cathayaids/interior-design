@@ -376,16 +376,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
     // G3 (12/05): the menu is a white column on a desktop and a bar of four at the bottom on a phone.
     const nav = mobile ? main.getByRole('navigation', {name:'我的家分頁'}) : main.getByRole('complementary', {name:'我的家選單'});
-    assert.deepEqual(await nav.getByRole('link').allTextContents(), mobile ? ['我的家', '收藏', '逛範例', '說明'] : ['空間設計', '‹回首頁', '我的家', '收藏', '逛範例', '說明', '家人與共用', '方案與帳單', '設定']);
-    assert.ok(await main.getByRole('link', {name:'回首頁', exact:true}).isVisible(), '一眼可見的「回首頁」');
+    // NU3/NMU3: the four account destinations; the logo goes home (收藏／逛範例／說明 are in the 「⋯」 menu).
+    assert.deepEqual(await nav.getByRole('link').allTextContents(), mobile ? ['我的家', '家人與共用', '方案與帳單', '設定'] : ['空間設計', '我的家', '家人與共用', '方案與帳單', '設定']);
+    const homeLogo = main.getByRole('link', {name:mobile ? '回首頁' : '空間設計・回首頁', exact:true});
+    assert.ok(await homeLogo.isVisible(), '一眼可見的回首頁 logo');
     for (const gone of ['從哪裡開始', '同一個家，三種看法', '你家用到的家具', '說明與客服']) assert.equal(await main.getByText(gone, {exact:true}).count(), 0, gone + '已拿掉');
     assert.deepEqual(await main.locator('.primary:visible, .dash-new-btn').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent)), ['新的家'], '一個主要動作');
     assert.equal(await main.locator('.dash-new-btn').getAttribute('href'), '#entry');
     assert.equal(await page.locator('main > .storage-notice.draft-import').count(), 0, '匯入草稿檔收在「⋯」選單，不浮在版面外');
     await main.locator('.dash-topbar .dash-more summary').click();
     await button('匯入草稿檔').waitFor();
-    await main.locator('.dash-topbar .dash-more summary').click();
-    await nav.getByRole('link', {name:'收藏', exact:true}).click();
+    await main.getByRole('link', {name:'收藏', exact:true}).click();
     await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
     assert.equal(await main.locator('.dash-new-btn').count(), 0, '收藏頁不放新的家');
     await main.locator('.dash-topbar .dash-more summary').click();
@@ -397,7 +398,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }), '展開選單時匯入按鈕須完整可點');
     }
     await main.locator('.dash-topbar .dash-more summary').click();
-    await link('回首頁').click();
+    await homeLogo.click();
     await page.locator('#entry-title').waitFor();
   });
 
@@ -3877,10 +3878,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.setViewportSize({width:viewport.width, height:viewport.height});
     const secondHome = projectOf(page);
     await accountGo('我的家');
-    const unlockedOnly = main.getByRole('button', {name:/^編輯中 \d+$/});
-    await unlockedOnly.click();
+    // NU3 has no status filters: the card's own word says what the home is; this one is not 編輯中.
     const savedProject = main.locator('.recent-homes .home-project-link[href*="project=' + secondHome + '"]');
-    assert.equal(await savedProject.count(), 0, '編輯中篩選不顯示仍是免費預覽的作品');
+    assert.equal(await main.locator('.recent-homes .home-project', {hasText:'編輯中'}).locator('.home-project-link[href*="project=' + secondHome + '"]').count(), 0, '仍是免費預覽的作品不標編輯中');
     await page.goBack();
     await button('存下來').click();
     await savedLink.waitFor();
@@ -7879,7 +7879,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('interior-design.favorites.v1'))), []);
     assert.ok(paidHome, 'the paid home of the step before is here');
     // The updated homes design uses a shorter frame on phones; the reference fills it and the 3D image stays whole.
-    const coverRatio = mobile ? 2.4 : 1.5;
+    const coverRatio = mobile ? 2.4 : 2.06;   // NU3: cards of 290 with a 351×170 picture
     const cardOf = homeId => main.locator('.recent-homes .home-project').filter({has:page.locator('a[href*="project=' + homeId + '"]')});
     const coverOf = homeId => cardOf(homeId).locator('.home-project-visual');
     const coverFacts = homeId => coverOf(homeId).evaluate(visual => {
@@ -7913,12 +7913,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('我的家');
     await page.waitForFunction(id => document.querySelector('.recent-homes a[href*="project=' + id + '"]')?.closest('.home-project').querySelector('.home-project-visual').dataset.cover === 'reference', paidHome);
     assert.equal((await coverFacts(paidHome)).tag, '風格參考圖');
-    // The filters and the card links still work with the new covers.
-    const filters = main.getByRole('group', {name:'依狀態篩選'});
-    await filters.getByRole('button', {name:/^編輯中/}).click();
+    // The card links still work with the new covers (NU3 lists every home; there are no status filters).
     assert.equal(await cardOf(paidHome).count(), 1);
-    assert.equal(await cardOf(id).count(), 0, '篩選照常');
-    await filters.getByRole('button', {name:/^全部/}).click();
     assert.equal(await cardOf(id).count(), 1);
     await page.evaluate(withPicture => localStorage.removeItem('interior-design.thumb.v1:' + withPicture), paidHome);
     const DAY = 86400000;
