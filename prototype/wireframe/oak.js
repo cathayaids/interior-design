@@ -2640,19 +2640,11 @@ const accountProject = () => {
 };
 const accountHref = (page, project) => project ? href(page, project.id) : '#' + page;
 
-function accountPage(page, project, ...cards) {
+/** G5–G7 sit in the same shell as 「我的家」 (NU5–NU7): the title and one line under it, then the page. */
+function accountPage(page, project, sub, ...content) {
   const title = accountDestinations.find(([route]) => route === page)[1];
-  const destinations = [['homes', '我的家', IC.home], ...accountDestinations];
-  return el('div', {class:'account-pages'},
-    el('div', {class:'account-pages-nav'},
-      el('a', {href:'#entry', class:'account-pages-brand'}, brandMark(30), '空間設計'),
-      el('nav', {'aria-label':'帳號頁面'}, destinations.map(([route, label, icon]) =>
-        el('a', {href:route === 'homes' ? '#homes' : accountHref(route, project),
-          'aria-current':route === page ? 'page' : null}, icon(), el('span', {}, label)))),
-      el('div', {class:'account-pages-user'}, el('span', {'aria-hidden':'true'}, IC.user()),
-        el('div', {}, el('strong', {}, project?.claimed ? '本機保存' : '訪客'), el('small', {}, '此裝置')))),
-    el('section', {class:'account-pages-main', 'aria-labelledby':'account-page-title'},
-      el('header', {class:'account-pages-heading'}, backToHome(), el('h1', {id:'account-page-title'}, title), accountMenu()), cards));
+  return accountShell(page, accountTop(title, sub),
+    el('section', {class:'account-page-body account-' + page, 'aria-label':title}, content));
 }
 
 function accountProjectPicker(page, project) {
@@ -2671,37 +2663,63 @@ function accountRow(title, detail, control) {
   return el('div', {class:'account-section-row'},
     el('div', {}, el('strong', {}, title), detail && el('small', {}, detail)), control);
 }
+/** A control the boards show whose service is not open in the demo: pressing it only says so, nothing is sent. */
+const accountSoon = (label, said, text, className = 'account-link') => el('button', {type:'button', class:className,
+  onclick:() => { said.textContent = '即將開放：' + text; }}, label);
+const accountSaid = () => el('p', {class:'account-said muted', role:'status'});
 
+let inviteRole = '可以改';   // G5: the role the next invite would give
 function membersPage() {
   const project = accountProject();
-  const handover = project?.draft.spaces?.length && Object.hasOwn(pages, 'team-connect');
-  return accountPage('members', project,
+  const said = accountSaid();
+  const name = project ? project.name : '';
+  return accountPage('members', project, '一起住的人一起決定。邀請的人不用付費，用你的方案。',
     accountProjectPicker('members', project),
     el('div', {class:'account-members-grid'},
-      accountCard(project ? `${project.name}的成員` : '作品成員', project
-        ? el('div', {class:'account-member'}, el('span', {'aria-hidden':'true'}, IC.user()),
-            accountRow('你', '此裝置的作品', pill('本機擁有者', 'linen')))
-        : el('p', {class:'muted'}, '建立作品後即可在這裡查看。'),
-        !project && el('a', {href:'#entry', class:'button primary'}, '建立空間')),
-      accountCard('邀請與交接',
-        el('p', {class:'muted'}, '家人邀請與共同編輯尚未開放。'),
-        handover && el('a', {href:href('team-connect', project.id) + '&from=members', class:'button secondary'}, '查看團隊與交接'))));
+      el('section', {class:'account-member-list', 'aria-label':'成員'},
+        el('div', {class:'account-member-head'}, el('h2', {}, project ? name + '的成員' : '作品成員'),
+          el('small', {class:'muted'}, '人數上限待定')),
+        project
+          ? el('div', {class:'account-member'}, el('span', {class:'home-avatar', 'aria-hidden':'true'}, '你'),
+              el('span', {class:'account-member-text'}, el('b', {}, '你'), el('small', {}, '擁有者，作品存在這台裝置')),
+              el('span', {class:'account-member-role'}, '擁有者'))
+          : [el('p', {class:'muted'}, '建立作品後即可在這裡查看。'), el('a', {href:'#entry', class:'button primary'}, '建立空間')]),
+      el('section', {class:'account-invite', 'aria-labelledby':'account-invite-title'},
+        el('h2', {id:'account-invite-title'}, '邀請一個人'),
+        el('div', {class:'segmented account-invite-role', role:'group', 'aria-label':'邀請的權限'},
+          ['可以改', '只能看'].map(role => button(role, refresh(() => { inviteRole = role; }), inviteRole === role, 'seg-btn'))),
+        accountSoon('用 LINE 傳邀請', said, '試玩版還不能邀請家人，不會傳出任何訊息。', 'button primary account-line'),
+        el('button', {type:'button', class:'button secondary account-copy', onclick:() => { said.textContent = '即將開放：試玩版還沒有邀請連結，沒有複製任何東西。'; }},
+          IC.link(), '複製邀請連結'),
+        said,
+        el('small', {class:'muted account-invite-note'}, '「可以改」會動到設計、存成新版本；「只能看」能看 3D、報價和施工圖，不能改。連結 7 天後失效。'))));
 }
 
 function billingPage() {
   const project = accountProject();
-  const trial = project?.draft.unlocked;
+  const trial = ownHomes().some(([, home]) => home.draft.unlocked);
   const planHref = href('pricing', project?.id ?? 'oak') + '&from=billing';
-  return accountPage('billing', project,
-    accountProjectPicker('billing', project),
-    accountCard('目前方案', el('div', {class:'account-plan'},
-      el('div', {}, el('h3', {}, trial ? '進階試玩' : '免費使用'),
-        el('p', {class:'muted'}, trial ? `${project.name}已開啟試玩。` : '可以查看 3D 設計、平面圖與初步報價。')),
-      pill('未扣款', 'linen')),
-      el('a', {href:planHref, class:'button primary'}, '查看方案'),
-      el('p', {class:'muted'}, '沒有付費訂閱，無須取消。')),
-    accountCard('付款方式', accountRow('尚未設定付款方式', '目前僅提供免費使用與試玩。')),
-    accountCard('付款紀錄', accountRow('目前沒有付款或發票')));
+  const said = accountSaid();
+  return accountPage('billing', project, null,
+    el('div', {class:'account-billing-grid'},
+      el('section', {class:'account-plan-card', 'aria-label':'目前方案'},
+        el('div', {class:'account-plan-name'}, el('b', {}, trial ? '進階' : '免費'), pill(trial ? '試玩中' : '使用中', 'green')),
+        el('p', {class:'muted'}, trial ? 'NT$200–300／月・預估・試玩不扣款' : '可以查看 3D 設計、平面圖與初步報價。'),
+        el('div', {class:'account-plan-actions'}, el('a', {href:planHref, class:'button secondary account-pill'}, '換方案'),
+          trial && accountSoon('取消訂閱', said, '試玩沒有訂閱，不用取消。', 'account-link muted'))),
+      el('section', {class:'account-pay-card', 'aria-labelledby':'account-pay-title'},
+        el('h2', {id:'account-pay-title'}, '付款方式'),
+        el('p', {class:'account-pay-line'}, IC.card(), el('span', {}, '信用卡・末四碼 ••••（示意）')),
+        el('small', {class:'muted'}, '發票：手機條碼載具（示意）'),
+        accountSoon('更改', said, '試玩不收費，還不能設定付款方式。'))),
+    said,
+    el('section', {class:'account-records', 'aria-labelledby':'account-records-title'},
+      el('h2', {id:'account-records-title'}, '付款紀錄'),
+      trial
+        ? el('div', {class:'account-record'}, el('span', {class:'muted'}, '試玩'), el('span', {}, '進階方案・試玩'), el('b', {}, 'NT$0'),
+            accountSoon('電子發票', said, '試玩不收費，不會開發票。', 'account-link muted'))
+        : el('p', {class:'muted'}, '目前沒有付款或發票')),
+    el('small', {class:'muted account-billing-note'}, '價格待定。試玩不收費，也不會建立訂閱；作品和版本都會留在這台裝置。'));
 }
 
 const NOTIFICATION_PREVIEW_KEY = 'interior-design.notification-preview.v1';
@@ -2709,13 +2727,15 @@ function notificationPreviewSettings() {
   let settings;
   try { settings = JSON.parse(localStorage.getItem(NOTIFICATION_PREVIEW_KEY)); }
   catch { /* Use the defaults when preferences cannot be read. */ }
-  return {design:settings?.design !== false, team:settings?.team !== false};
+  return {design:settings?.design !== false, family:settings?.family !== false, team:settings?.team !== false};
 }
 
 function settingsPage() {
   const project = accountProject();
   const preferences = notificationPreviewSettings();
   const preferenceStatus = el('small', {role:'status'});
+  const said = accountSaid();
+  const way = project?.claimed && demoSignInWay();
   const option = (key, label, description) => {
     const input = el('input', {type:'checkbox', role:'switch', checked:preferences[key] ? '' : null, 'aria-label':label,
       onchange:event => {
@@ -2732,27 +2752,34 @@ function settingsPage() {
     return el('label', {class:'account-section-row account-preview-option'},
       el('span', {}, el('strong', {}, label), el('small', {}, description)), input);
   };
+  const signIn = (provider, detail, action) => accountRow(provider, way === provider ? '示意登入' : detail,
+    way === provider ? el('span', {class:'account-linked'}, '已連結') : accountSoon(action, said, '試玩版還不能連結 ' + provider + '，不會傳出任何資料。'));
   const backupStatus = el('small', {role:'status'});
-  return accountPage('settings', project,
-    accountCard('登入方式', el('p', {class:'muted'}, '作品保存在此瀏覽器。帳號連結尚未開放。'),
-      ...['LINE', 'Google', '電子郵件'].map(provider => accountRow(provider, null, pill('未開放', 'linen')))),
-    accountCard('通知', el('p', {class:'muted'}, '選擇要顯示的站內通知範例，設定保存在此瀏覽器。'),
-      option('design', '3D、施工圖好了', '顯示設計與施工圖就緒的通知範例'),
-      accountRow('家人改了設計', '共同編輯尚未開放。', pill('未開放', 'linen')),
-      option('team', '團隊回覆', '顯示丈量與交接的通知範例'), preferenceStatus,
-      project?.draft.unlocked
-        ? el('a', {href:href('notices', project.id), class:'text-link'}, '看通知範例')
-        : project && el('small', {class:'muted'}, '這個作品開啟進階試玩後，就能查看通知範例。')),
-    accountCard('資料與隱私', accountProjectPicker('settings', project),
-      accountRow('下載作品備份', project ? project.name + '・草稿及可用的原始檔案' : '建立作品後即可下載。',
-        project && el('button', {type:'button', class:'button secondary', onclick:async event => {
-          const control = event.currentTarget;
-          control.disabled = true;
-          try { await downloadDraft(project, backupStatus); }
-          finally { control.disabled = false; }
-        }}, '下載')),
-      backupStatus,
-      accountRow('刪除帳號', '此裝置沒有連結帳號。', pill('未開放', 'linen'))));
+  return accountPage('settings', project, null,
+    el('div', {class:'account-settings-grid'},
+      accountCard('登入方式',
+        signIn('LINE', '用 LINE 登入', '連結'),
+        signIn('Google', '多一種登入方式，換手機也找得回來', '連結'),
+        signIn('Email', '收帳單和施工圖', '設定')),
+      accountCard('通知',
+        option('design', '3D、施工圖好了', '顯示設計與施工圖就緒的通知範例'),
+        option('family', '家人改了設計', '有人存了新版本時通知我（共同編輯尚未開放）'),
+        option('team', '團隊回覆', '丈量時間和正式報價的通知範例'), preferenceStatus,
+        project?.draft.unlocked
+          ? el('a', {href:href('notices', project.id), class:'text-link'}, '看通知範例')
+          : project && el('small', {class:'muted'}, '這個作品開啟進階試玩後，就能查看通知範例。')),
+      el('section', {class:'account-section account-privacy'}, el('h2', {}, '資料與隱私'), accountProjectPicker('settings', project),
+        accountRow('下載我的資料', project ? project.name + '・照片、平面圖、每個版本和報價' : '建立作品後即可下載。',
+          project && el('button', {type:'button', class:'account-link', onclick:async event => {
+            const control = event.currentTarget;
+            control.disabled = true;
+            try { await downloadDraft(project, backupStatus); }
+            finally { control.disabled = false; }
+          }}, '下載')),
+        backupStatus,
+        accountRow('刪除帳號', '所有家、照片和版本會一起刪除，無法復原',
+          accountSoon('刪除', said, '試玩沒有帳號可刪；要刪一個家，到「我的家」卡片的「⋯」。', 'account-link account-danger')))),
+    said);
 }
 
 function homesPage() {
