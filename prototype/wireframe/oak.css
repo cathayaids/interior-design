@@ -6863,3 +6863,60 @@ body:has(main>.scan-board)>.site-header {display:none}
 #screen .flow-capture-review .focus-flow-footer:has(.capture-review-more) {justify-items:center;border-top:0}
 #screen .flow-capture-review .focus-flow-footer>.capture-review-more {justify-self:center;display:inline-flex;align-items:center;height:40px;min-height:0;padding:0;font-size:13px;font-weight:400;color:rgba(31,29,26,.62)}
 @media (max-width:1024px) {.focus-flow.flow-capture-review>.focus-flow-visual {height:clamp(200px,33.2svh,280px)}}
+/* ---------- E2 打開了 (N49_Unlocked／NM085_Unlocked): 468 wide, each line under its name, a moss 已打開 badge ---------- */
+.opened-layer[data-quick-open] {background:rgba(31,29,26,.35)}
+.opened-layer[data-quick-open] .opened-layer-card {width:min(468px,100%);gap:6px;box-sizing:border-box;box-shadow:0 20px 60px rgba(31,29,26,.25)}
+.opened-layer[data-quick-open] .opened-layer-card h2 {font-size:22px;margin-bottom:8px}
+.opened-layer[data-quick-open] .feature-list li {min-height:52px;gap:12px;align-items:center}
+.opened-layer[data-quick-open] .feature-list li > span:nth-child(2) {display:flex;flex-direction:column;gap:2px;min-width:0}
+.opened-layer[data-quick-open] .feature-list b {font-size:15px}
+.opened-layer[data-quick-open] .feature-list small {font-size:12px;color:var(--muted)}
+.opened-layer[data-quick-open] .feature-list .feature-ic {display:grid;place-items:center;border-radius:12px;background:var(--ink);color:#FFFFFF}
+.opened-layer[data-quick-open] .feature-list .pill {background:var(--green);color:#FFFFFF;font-size:11px;border-radius:12px}
+.opened-layer[data-quick-open] .opened-layer-card > .button {min-height:52px;margin-top:10px;border-radius:16px;background:var(--ink);color:#FFFFFF}
+
+/* ---------- E1 方案 (NP1_Pricing／NMP1_Pricing) ---------- */
+.plan-picker .pricing-header h1 {font-size:36px;letter-spacing:-.02em}
+#screen .plan-picker .segmented {padding:3px;gap:2px;background:var(--linen)}
+#screen .plan-picker .seg-btn {min-height:44px;padding:0 18px}
+.plan-picker[data-quick-plans] .pricing-card {position:relative;padding:28px 28px 22px;gap:0;border:0;box-shadow:0 0 0 1px var(--linen)}
+.plan-picker[data-quick-plans] .pricing-card.featured {box-shadow:0 0 0 1.5px var(--ink)}
+.plan-picker[data-quick-plans] .pricing-card.later {background:transparent;color:var(--muted)}
+.plan-picker[data-quick-plans] .pricing-card h2 {font-size:30px;letter-spacing:-.01em;position:static}
+.plan-picker[data-quick-plans] .pricing-card.later h2 {font-size:24px}
+.plan-picker[data-quick-plans] .pricing-card h2 .pill {position:absolute;right:20px;top:20px;min-height:0;padding:3px 10px;border-radius:12px;font-size:12px}
+.plan-picker[data-quick-plans] .pricing-card h2+p {margin-top:4px;font-size:15px}
+.plan-picker[data-quick-plans] .plan-price {margin-top:26px;gap:8px}
+.plan-picker[data-quick-plans] .plan-price strong {font-size:44px;letter-spacing:-.03em;line-height:1}
+.plan-picker[data-quick-plans] .pricing-card:first-child .plan-price strong {font-size:56px}
+.plan-picker[data-quick-plans] .pricing-card.later .plan-price strong {font-size:40px}
+.plan-picker[data-quick-plans] .plan-price small {font-size:14px;color:var(--muted);min-height:0}
+#screen .plan-picker[data-quick-plans] .pricing-card > button {margin-top:24px;min-height:48px;border-radius:24px;font-size:15px}
+#screen .plan-picker[data-quick-plans] .pricing-card > button.secondary {background:#FFFFFF;color:var(--ink);box-shadow:0 0 0 1px var(--linen)}
+#screen .plan-picker[data-quick-plans] .pricing-card.later > button.secondary {background:transparent}
+.plan-picker[data-quick-plans] .pricing-card:first-child > button {margin-bottom:8px}
+.plan-picker[data-quick-plans] .plan-includes {padding:14px 0 10px;font-size:14px;border-bottom:1px solid var(--linen)}
+.plan-picker[data-quick-plans] .pricing-card ul {gap:0;padding-top:4px}
+.plan-picker[data-quick-plans] .pricing-card li {gap:12px;padding:6px 0;font-size:14px;line-height:1.5}
+.plan-picker[data-quick-plans] .pricing-card li svg {color:var(--muted)}
+#screen .plan-picker[data-quick-plans] .plan-foot-link,.plan-picker[data-quick-plans] .plan-policy summary {margin-top:auto;padding-top:14px;font-size:13px;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.plan-picker[data-quick-plans] .plan-policy summary {list-style:none;min-height:0;padding-top:0}
+.plan-picker[data-quick-plans] .plan-policy summary::-webkit-details-marker {display:none}
+.plan-picker[data-quick-plans] .plan-policy {padding-top:14px}
+.plan-picker[data-quick-plans] .pricing-note {font-size:12px}
+.plan-note-narrow {display:none}
+@media (max-width:720px){
+  .plan-picker .pricing-header h1 {font-size:26px}
+  #screen .plan-picker .seg-btn {padding:0 14px}
+  .plan-picker[data-quick-plans] .pricing-card {padding:22px 22px 18px}
+  .plan-picker[data-quick-plans] .pricing-card h2 {font-size:26px}
+  .plan-picker[data-quick-plans] .plan-price {margin-top:18px}
+  .plan-picker[data-quick-plans] .plan-price strong,.plan-picker[data-quick-plans] .pricing-card:first-child .plan-price strong {font-size:34px}
+  #screen .plan-picker[data-quick-plans] .pricing-card > button {margin-top:18px}
+  .plan-picker[data-quick-plans] .pricing-note {font-size:11px}
+  .plan-picker[data-quick-plans] .plan-note-wide {display:none}
+  .plan-picker[data-quick-plans] .plan-note-narrow {display:inline}
+  #screen .plan-picker[data-quick-plans] .pricing-select button {border-radius:16px;border:0;background:#FFFFFF}
+  #screen .plan-picker[data-quick-plans] .pricing-select button[aria-pressed="true"] {background:var(--ink);color:#FFFFFF}
+  #screen .plan-picker[data-quick-plans] .pricing-select button:last-child:not([aria-pressed="true"]) {background:transparent;color:var(--muted);box-shadow:0 0 0 1px var(--linen)}
+}
