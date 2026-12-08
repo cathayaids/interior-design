@@ -10479,11 +10479,18 @@ const BOARD_QUOTE_KINDS = [['地面', ['floor']], ['牆面與天花', ['wall']],
   ['水電', ['light', 'water', 'fixture']], ['窗簾', ['curtain']], ['基礎工程', ['base']], ['家具家電', ['furniture', 'extra']]];
 const BOARD_QUOTE_COLOURS = ['#1F1D1A', '#C9A77C', '#A8482F'];
 // A board sheet takes the focus itself when it opens, so a tap open puts no ring on its first button (✕, 用 LINE 繼續);
-// Tab from there still rings the next control, as :focus-visible does everywhere else.
+// Tab from there still rings the next control, as :focus-visible does everywhere else. Opened from the keyboard, the
+// sheet rings itself until the focus moves on. The last input decides, because WebKit counts a script focus after a
+// tap as :focus-visible.
+let boardSheetByKey = false;
+addEventListener('keydown', () => { boardSheetByKey = true; }, true);
+addEventListener('pointerdown', () => { boardSheetByKey = false; }, true);
 function openBoardSheet(dialog, modal = true) {
   dialog.tabIndex = -1;
+  dialog.toggleAttribute('data-key-open', boardSheetByKey);
   if (modal) dialog.showModal(); else dialog.show();
   dialog.focus({preventScroll:true});
+  dialog.addEventListener('blur', () => dialog.removeAttribute('data-key-open'), {once:true});
 }
 function boardQuote(space, size, look, onQuoteChange, onPickRoom) {
   const excluded = draft.excludedQuoteKeys;
