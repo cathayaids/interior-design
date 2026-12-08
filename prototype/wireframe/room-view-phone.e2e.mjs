@@ -346,6 +346,9 @@ async function run(browser) {
         assert.match(basis, /^照圖面面積約 2\.5 坪/);
         assert.doesNotMatch(basis + range, /暫估/);
       }
+      // No price changes by region, so the note calls them reference figures (Important 3).
+      assert.match(await quote.locator('.bq-note').textContent(), /^單價為參考行情。/);
+      assert.equal(await quote.getByText(/所在地區/).count(), 0, `${label}：價格不隨地區改變，不說「所在地區」`);
       assert.deepEqual(errors, [], `${label}：沒有頁面錯誤`);
     } finally {
       await context.close();
