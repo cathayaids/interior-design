@@ -142,7 +142,7 @@ async function run(mode) {
       const visible = main.locator(phone ? '.home-phone-actions' : '.home-top');
       await visible.getByRole('link', {name:'連結設計團隊'}).click();
       await page.waitForURL(url => url.hash === '#team-connect?project=e2e-home-a&from=home');
-      await page.getByRole('link', {name:'回作品',exact:true}).click();
+      await page.getByRole('link', {name:phone ? '返回' : '‹ 新家', exact:true}).click();
       await page.waitForURL(url => url.hash === '#home?project=e2e-home-a');
       await visible.getByRole('button', {name:'邀請家人'}).click();
       await main.getByText('邀家人一起看、一起改，要等正式帳號開放；試玩版還不能邀請。').waitFor();
