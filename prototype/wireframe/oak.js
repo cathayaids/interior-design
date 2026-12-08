@@ -2951,7 +2951,6 @@ function homePage() {
       homePeople(), invite(), team()),
     el('section', {class:'home-rooms', 'aria-labelledby':'home-rooms-title'},
       el('h2', {id:'home-rooms-title'}, '空間'),
-      state.unlocked && el('a', {href:href('model-stills', id) + '&panel=album', class:'text-link home-photos-link'}, '新家的照片'),
       el('div', {class:'home-room-grid'}, roomCards, addRoom),
       newSpaceOpen && canAdd && newSpaceForm(() => { newSpaceOpen = false; render(false); screen.querySelector('.home-room-add')?.focus({preventScroll:true}); }, id)),
     el('section', {class:'home-versions', 'aria-labelledby':'home-versions-title'},
@@ -13131,7 +13130,7 @@ function photoDemo(panel, params) {
         card('會變的', '材質、光線、質感', '照你選的風格、白天／傍晚／夜晚、真實商品的材質。'),
         card('自動檢查', '跟模型比一比', '比對輪廓與家具位置；多了東西（植栽、擺飾）就標出來，一鍵拿掉。'),
         card('說清楚', '標「AI 模擬」', '照片給你看氛圍；尺寸、施工以模型和施工圖為準。')),
-      el('p', {class:'still-how-foot'}, el('span', {}, el('b', {}, '從哪裡進來　'), '編輯完按「拍成高清照片」・我的家'),
+      el('p', {class:'still-how-foot'}, el('span', {}, el('b', {}, '從哪裡進來　'), '編輯完按「拍成高清照片」'),
         el('span', {}, el('b', {class:'still-red'}, '訂閱　'), '才能用：每月張數待定、整套圖集、局部修改・即將開放')),
       el('div', {class:'actions'}, el('a', {href:modelStillsHref(), class:'button primary'}, '去選角度')));
   }
