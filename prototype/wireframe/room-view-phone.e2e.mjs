@@ -143,6 +143,18 @@ async function painted(page, label) {
   assert.ok(channels.some(channel => channel.stdev > 12), `${label} 畫布有畫出房間`);
 }
 
+// A board sheet opened by a tap or a click holds the focus itself and draws no ring; Tab rings the control it reaches
+// (Owner 63fe377d item 7: no black ring on ✕ or 用 LINE 繼續 when a sheet opens on a phone).
+async function ringOnOpen(page, sheet, label) {
+  const look = () => sheet.evaluate(node => {
+    const focused = document.activeElement, style = getComputedStyle(focused);
+    return {self:focused === node, inside:node.contains(focused), ring:style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0};
+  });
+  assert.deepEqual(await look(), {self:true, inside:true, ring:false}, `${label}：點開時焦點在視窗本身，沒有黑框`);
+  // WebKit's Tab reaches buttons and links only with Option held (as Safari does by default).
+  await page.keyboard.press(page.context().browser().browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
+  assert.deepEqual(await look(), {self:false, inside:true, ring:true}, `${label}：按 Tab 才有焦點框`);
+}
 async function run(browser) {
   const name = browser.browserType().name();
   // The board on every phone, upright and on its side.
@@ -296,6 +308,7 @@ async function run(browser) {
       await main.getByRole('link', {name:'首頁'}).click();
       await sheet.getByRole('heading', {name:'存下來，下次接著做'}).waitFor();
       assert.ok(page.url().includes('#result?'), `${label}：還在成果頁`);
+      if (way === 'close') await ringOnOpen(page, sheet, label);
       // A tap on the sheet's own padding is not a tap outside: the sheet stays and the page does not leave.
       const edge = await sheet.boundingBox();
       await page.mouse.click(edge.x + 4, edge.y + 4);
@@ -335,6 +348,7 @@ async function run(browser) {
       const info = main.locator('dialog.board-info');
       await main.locator('.board-quote').click();
       await info.getByRole('button', {name:/^看報價明細/}).waitFor();
+      await ringOnOpen(page, info, label + ' 重點');
       if (size[0] < 1024) {
         // NM053 is a solid card (Owner 63fe377d item 6): nothing under it shows through, and its rows stack without overlap.
         assert.deepEqual(await info.evaluate(node => { const style = getComputedStyle(node);
@@ -361,6 +375,7 @@ async function run(browser) {
       await info.getByRole('button', {name:/^看報價明細/}).click();
       const quote = main.getByRole('dialog', {name:'次臥的報價明細'});
       await quote.waitFor();
+      await ringOnOpen(page, quote, label + ' 報價明細');
       const [basis, range] = await Promise.all(['.bq-basis', '.bq-range'].map(selector => quote.locator(selector).textContent()));
       // Guessed sizes are said as 暫估, never as the user's own (Tech Lead D-2427407 Important 4). This home has a plan, so
       // the line gives the room's area (a room with no plan gives its 長 × 寬 the same way).
