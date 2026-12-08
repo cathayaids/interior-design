@@ -100,11 +100,10 @@ async function run(mode) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
     });
 
-    await step('收藏照原來的路進得去：「⋯」與帳號選單', async () => {
-      await main.getByLabel('更多操作', {exact:true}).first().click();
-      await main.getByRole('link', {name:'收藏', exact:true}).click();
+    await step('收藏照原來的路進得去：帳號選單（NU3 沒有「⋯」）', async () => {
+      assert.equal(await main.getByLabel('更多操作', {exact:true}).count(), 0);
+      await page.goto(base + '#homes?section=favorites');
       await main.getByRole('heading', {name:'還沒有收藏'}).waitFor();
-      assert.equal(new URL(page.url()).hash, '#homes?section=favorites');
       await page.goto(base + '#browse');
       await page.getByRole('button', {name:'我的帳號選單'}).first().click();
       await page.getByRole('menuitem', {name:'收藏'}).click();
@@ -116,15 +115,13 @@ async function run(mode) {
       await main.getByRole('heading', {name:'我的家', level:1}).waitFor();
     });
 
-    await step('G7 通知範例依選取的作品顯示，不會跳到別的家', async () => {
+    await step('G7 設定照 NU7：沒有作品選單和通知範例，資料與隱私有下載與匯入', async () => {
       await page.goto(base + '#settings?project=e2e-home-a');
       await main.getByRole('heading', {name:'設定',exact:true}).waitFor();
-      const example = main.getByRole('link', {name:'看通知範例',exact:true});
-      assert.equal(await example.getAttribute('href'), '#notices?project=e2e-home-a');
-      await main.getByRole('combobox', {name:'選擇作品',exact:true}).selectOption('e2e-home-b');
-      await page.waitForURL(url => url.hash === '#settings?project=e2e-home-b');
-      await main.getByText('這個作品開啟進階試玩後，就能查看通知範例。',{exact:true}).waitFor();
-      assert.equal(await example.count(), 0);
+      assert.equal(await main.getByRole('combobox', {name:'選擇作品',exact:true}).count(), 0);
+      assert.equal(await main.getByRole('link', {name:'看通知範例',exact:true}).count(), 0);
+      const rows = await main.locator('.account-privacy .account-section-row strong').allTextContents();
+      assert.deepEqual(rows, ['下載我的資料', '匯入草稿檔', '刪除帳號']);
       await page.goto(base + '#homes');
       await main.getByRole('heading',{name:'我的家',exact:true}).waitFor();
     });
