@@ -6033,3 +6033,179 @@ body[data-page="edit"]:has(.edit-board) .site-header {display:none}
   #screen [data-panel="team"] .segmented-light,
   #screen [data-panel="team"] .step-strip-quick{display:none}
 }
+
+/* E′0–E′5 (NR0–NR5／NMR1–NMR4) 拍成照片: one header of its own; AI photos are 即將開放 (示意 only). */
+body[data-page="model-stills"]:has(.photo-flow) .site-header{display:none}
+.model-stills.photo-flow{width:min(100%,1440px);padding:12px 16px 16px;background:transparent;border-radius:0;box-sizing:border-box}
+.photo-flow .still-header{flex-wrap:nowrap;gap:14px;margin-bottom:12px;min-height:48px}
+.photo-flow .still-header h1{font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.photo-flow .still-header nav{align-items:center;gap:12px}
+.photo-flow .still-back{flex:none;gap:4px;min-width:44px;justify-content:center;box-shadow:none;background:#FFFFFF;font-size:14px}
+#screen .photo-flow .seg-btn{min-height:44px}
+#screen .photo-flow .still-fix-tools .seg-btn[aria-pressed="true"]{background:var(--ink);color:#FFFFFF}
+#screen .photo-flow .still-checks .text-link{background:none;color:var(--ink)}
+.photo-flow .still-tabs{align-self:flex-start;background:var(--linen)}
+.photo-flow a.seg-btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)}
+.photo-flow .still-body > .button{justify-self:start;text-decoration:none}
+.photo-flow .still-tag{display:inline-flex;align-items:center;padding:4px 10px;border-radius:12px;background:#FFFFFF;color:var(--ink);font-size:12px;font-weight:600}
+.photo-flow .still-soon{margin-inline-start:6px;font-size:11px;font-weight:400;color:var(--muted)}
+.photo-flow .still-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.photo-flow .still-narrow-only{display:none}
+.photo-flow .still-studio{grid-template-columns:minmax(0,1fr) minmax(320px,420px);gap:12px;align-items:stretch}
+.photo-flow .still-controls{display:flex;flex-direction:column;align-items:stretch;gap:14px;padding:24px;border-radius:24px;background:#FFFFFF}
+.photo-flow .still-controls h2{margin:0;font-size:20px;font-weight:600}
+.photo-flow .still-controls h3{margin:0;font-size:15px;font-weight:600}
+.photo-flow .still-disclaimer{color:var(--muted);font-size:13px}
+/* E′1 選角度 */
+.photo-flow .still-frame{position:relative;aspect-ratio:auto;min-height:min(820px,calc(100vh - 92px));border-radius:24px;overflow:hidden;background:var(--linen)}
+.photo-flow .still-frame span{background:none;padding:0;border-radius:0}
+.photo-flow .still-frame .still-frame-box{inset:7% 7% 7% 7%;left:7%;top:7%;border:1.5px solid #FFFFFF;border-radius:12px}
+.photo-flow .still-frame .still-frame-label{left:7%;top:calc(7% - 34px);padding:4px 10px;border-radius:12px;background:var(--ink);color:#FFFFFF;font-size:12px;font-weight:600}
+.photo-flow .still-frame .still-frame-hint{left:50%;top:auto;bottom:16px;transform:translateX(-50%);padding:10px 18px;border-radius:24px;background:#FFFFFF;font-size:13px}
+.photo-flow .still-shot-panel h2 .muted{font-size:13px;font-weight:400}
+.photo-flow .still-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.photo-flow .still-card{position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:4px;min-height:124px;padding:10px;border-radius:16px;
+  box-shadow:inset 0 0 0 1px var(--linen);background:#FFFFFF;color:var(--ink);cursor:pointer;text-decoration:none;box-sizing:border-box}
+.photo-flow .still-card b{font-size:14px;font-weight:600}
+.photo-flow .still-card small{font-size:12px;color:var(--muted)}
+.photo-flow .still-card input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.photo-flow .still-card:has(input:checked){box-shadow:inset 0 0 0 2px var(--ink)}
+.photo-flow .still-card:has(input:focus-visible){outline:var(--focus-ring);outline-offset:2px}
+.photo-flow .still-card-check{position:absolute;right:12px;top:12px;display:none;place-items:center;width:24px;height:24px;border-radius:24px;background:var(--ink);color:#FFFFFF}
+.photo-flow .still-card-check svg{width:14px;height:14px}
+.photo-flow .still-card:has(input:checked) .still-card-check{display:grid}
+.photo-flow .still-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer}
+.photo-flow .still-switch > span{display:grid;gap:2px}
+.photo-flow .still-switch b{font-size:15px;font-weight:600}
+.photo-flow .still-switch small{color:var(--muted);font-size:13px}
+.photo-flow .still-switch input{flex:none;appearance:none;width:44px;height:26px;margin:0;border-radius:24px;background:var(--linen);position:relative;cursor:pointer}
+.photo-flow .still-switch input::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:24px;background:#FFFFFF;transition:left .15s}
+.photo-flow .still-switch input:checked{background:var(--green)}
+.photo-flow .still-switch input:checked::after{left:21px}
+.photo-flow .still-shot-foot{display:grid;gap:10px;margin-top:auto;padding-top:16px;border-top:1px solid var(--linen)}
+.photo-flow .still-shot-foot .button.primary{min-height:52px;justify-content:center;text-decoration:none}
+.photo-flow .still-photo-go[aria-disabled]{opacity:.45;pointer-events:none}
+.photo-flow .still-take{justify-self:center;font-size:13px}
+/* E′2–E′4 示意 */
+.photo-flow .still-demo-stage{position:relative;margin:0;min-height:min(820px,calc(100vh - 92px));border-radius:24px;overflow:hidden;background:var(--linen)}
+.photo-flow .still-demo-stage > img,.photo-flow .still-compare-model img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.photo-flow .still-model-img{filter:grayscale(1) contrast(.82) brightness(1.12)}
+.photo-flow .still-tag-corner{position:absolute;right:14px;top:14px}
+.photo-flow .still-render-chip{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;min-height:44px;padding:0 20px;border-radius:24px;background:#FFFFFF;white-space:nowrap}
+.photo-flow .still-render-chip small{color:var(--muted)}
+.photo-flow .still-render-next{position:absolute;right:24px;bottom:16px;gap:8px;min-height:52px;border-radius:24px;text-decoration:none}
+.photo-flow .still-spinner{flex:none;width:16px;height:16px;border-radius:24px;border:2px solid var(--linen);border-top-color:var(--ink);animation:still-spin 1s linear infinite;box-sizing:border-box}
+@keyframes still-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.photo-flow .still-spinner{animation:none}}
+.photo-flow .still-render-list,.photo-flow .still-render-steps,.photo-flow .still-checks,.photo-flow .still-how-cards{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.photo-flow .still-render-list li{display:flex;align-items:center;gap:12px}
+.photo-flow .still-render-list img{width:72px;height:54px;object-fit:cover;border-radius:12px}
+.photo-flow .still-render-list li > span:nth-child(2){display:grid;gap:2px;flex:1;min-width:0}
+.photo-flow .still-render-list small{color:var(--muted);font-size:12px}
+.photo-flow .still-render-steps{margin-top:auto}
+.photo-flow .still-render-steps li{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
+.photo-flow .still-render-steps li.done,.photo-flow .still-render-steps li.now{color:var(--ink)}
+.photo-flow .still-render-steps li.done svg{width:16px;height:16px;padding:2px;border-radius:24px;background:var(--green);color:#FFFFFF}
+.photo-flow .still-dot{width:16px;height:16px;border-radius:24px;box-shadow:inset 0 0 0 1.5px var(--linen)}
+.photo-flow .still-demo-visual{display:grid;gap:10px;min-width:0;position:relative}
+.photo-flow .still-demo-visual .still-demo-stage{min-height:min(736px,calc(100vh - 176px))}
+.photo-flow .still-checks .text-link{min-height:44px;padding:0;border:0;background:none;color:var(--ink)}
+.photo-flow .still-view-tabs{position:absolute;left:16px;top:16px;z-index:2;background:#FFFFFF}
+.photo-flow .still-compare-model{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--still-split)) 0 0)}
+.photo-flow .still-compare::after{content:"";position:absolute;top:0;bottom:0;left:var(--still-split);width:2px;margin-left:-1px;background:#FFFFFF;pointer-events:none}
+.photo-flow .still-compare[data-view="photo"] .still-compare-model,.photo-flow .still-compare[data-view="photo"]::after{display:none}
+.photo-flow .still-compare[data-view="model"] .still-compare-model{clip-path:none}
+.photo-flow .still-compare[data-view="model"]::after{display:none}
+.photo-flow .still-compare:not([data-view="split"]) .still-compare-range{display:none}
+.photo-flow .still-compare-range{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+.photo-flow .still-tag-left{position:absolute;left:14px;bottom:14px;background:var(--ink);color:#FFFFFF}
+.photo-flow .still-tag-right{position:absolute;right:14px;bottom:14px;background:var(--ink);color:#FFFFFF}
+.photo-flow .still-thumbs{display:flex;gap:8px}
+.photo-flow .still-thumb{width:120px;height:72px;border-radius:12px;overflow:hidden;box-shadow:0 0 0 2px var(--ink)}
+.photo-flow .still-thumb img{width:100%;height:100%;object-fit:cover}
+.photo-flow .still-thumb-add{display:grid;place-items:center;width:120px;height:72px;border-radius:12px;border:1px dashed var(--linen);color:var(--muted);font-size:13px;text-decoration:none}
+.photo-flow .still-checks li{display:flex;align-items:center;gap:12px;padding-bottom:10px;border-bottom:1px solid var(--linen);font-size:14px}
+.photo-flow .still-checks li > span:nth-child(2){display:grid;gap:2px;flex:1}
+.photo-flow .still-checks small{color:var(--muted);font-size:12px}
+.photo-flow .still-check-mark{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:24px;background:var(--green);color:#FFFFFF;font-size:13px;font-weight:600}
+.photo-flow .still-check-mark svg{width:14px;height:14px}
+.photo-flow .still-checks li.warn .still-check-mark{background:var(--oak)}
+.photo-flow .still-disclaimer-box{margin:0;padding:12px 14px;border-radius:16px;background:var(--paper);color:var(--muted);font-size:13px;line-height:1.6}
+.photo-flow .still-panel-foot{display:flex;gap:8px;margin-top:auto;padding-top:16px;border-top:1px solid var(--linen)}
+.photo-flow .still-panel-foot > *{min-height:52px;justify-content:center;gap:0;text-decoration:none}
+.photo-flow .still-panel-foot > .button.primary{flex:1}
+.photo-flow .still-fix-ring{position:absolute;left:53%;top:60%;width:136px;height:136px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cellipse cx='50' cy='50' rx='48' ry='48' fill='none' stroke='%23FFFFFF' stroke-width='2' stroke-dasharray='6 5' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") center/100% 100% no-repeat}
+.photo-flow .still-fix-ring .still-tag{position:absolute;left:50%;top:-38px;transform:translateX(-50%);white-space:nowrap;background:var(--ink);color:#FFFFFF}
+.photo-flow .still-fix-tools{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:2px;padding:4px;border-radius:24px;background:#FFFFFF}
+.photo-flow .still-fix-tools .seg-btn[aria-pressed="true"]{background:var(--ink);color:#FFFFFF}
+.photo-flow .still-say-row{display:flex;align-items:center;gap:6px;padding:4px 4px 4px 18px;border-radius:24px;box-shadow:inset 0 0 0 1px var(--linen)}
+.photo-flow .still-say{flex:1;min-width:0;min-height:44px;border:0;background:transparent;font-size:15px}
+.photo-flow .still-say-icon{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:24px;background:transparent}
+.photo-flow .still-say-send{background:var(--ink);color:#FFFFFF}
+.photo-flow .still-say-icon .still-soon{display:none}
+.photo-flow .still-chips{display:flex;flex-wrap:wrap;gap:8px}
+.photo-flow .still-chip{min-height:44px;padding:0 14px;border:0;border-radius:24px;background:var(--paper);font-size:13px}
+.photo-flow .still-versions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.photo-flow .still-versions figure{position:relative;margin:0;height:100px;border-radius:12px;overflow:hidden}
+.photo-flow .still-versions img{width:100%;height:100%;object-fit:cover}
+.photo-flow .still-versions .still-tag{position:absolute;left:8px;top:8px}
+.photo-flow .still-versions .current{box-shadow:0 0 0 2px var(--ink)}
+.photo-flow .still-version-next{display:grid;place-items:center;padding:8px;background:var(--paper);color:var(--muted);text-align:center;font-size:12px}
+/* E′0 */
+.photo-flow .still-how{display:grid;gap:16px;padding:8px}
+.photo-flow .still-how h2{margin:0;font-size:32px;font-weight:600}
+.photo-flow .still-how-pair{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:20px}
+.photo-flow .still-how-pair figure{position:relative;margin:0;height:min(580px,calc(100vh - 330px));min-height:240px;border-radius:24px;overflow:hidden}
+.photo-flow .still-how-pair img{width:100%;height:100%;object-fit:cover}
+.photo-flow .still-how-pair .still-tag{position:absolute;left:14px;top:14px;background:var(--ink);color:#FFFFFF}
+.photo-flow .still-how-arrow{display:grid;justify-items:center;gap:6px;color:var(--muted)}
+.photo-flow .still-how-cards{grid-template-columns:repeat(4,minmax(0,1fr))}
+.photo-flow .still-how-cards li{display:grid;align-content:start;gap:6px;padding:16px;border-radius:16px;background:#FFFFFF}
+.photo-flow .still-how-cards small{color:var(--muted);font-size:12px}
+.photo-flow .still-how-cards p{margin:0;color:var(--muted);font-size:13px}
+.photo-flow .still-how-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:13px}
+.photo-flow .still-red{color:var(--red)}
+/* E′5 新家的照片 */
+.photo-flow .still-album{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.photo-flow .still-album a{position:relative;padding:0;border-radius:24px;overflow:hidden;background:var(--linen)}
+.photo-flow .still-album-frame{margin:0;aspect-ratio:6/5}
+.photo-flow .still-album-frame img{object-fit:cover}
+.photo-flow .still-album .still-tag,.photo-flow .still-sample-tile .still-tag{position:absolute;left:12px;bottom:12px}
+.photo-flow .still-sample-tile{position:relative;display:block;width:min(100%,456px);aspect-ratio:6/5;border-radius:24px;overflow:hidden}
+.photo-flow .still-sample-tile img{width:100%;height:100%;object-fit:cover}
+.photo-flow .still-download-all{min-height:44px}
+.home-photos-link{min-height:44px}
+@media (max-width:1023px){
+  .model-stills.photo-flow{padding:8px 12px 12px}
+  .photo-flow .still-wide-only{display:none}
+  .photo-flow .still-narrow-only{display:revert}
+  .photo-flow .still-header nav{margin-inline-start:auto}
+  .photo-flow .still-studio{grid-template-columns:minmax(0,1fr)}
+  .photo-flow .still-frame,.photo-flow .still-demo-stage,.photo-flow .still-demo-visual .still-demo-stage{min-height:0;aspect-ratio:16/10}
+  .photo-flow .still-demo-visual .still-demo-stage{aspect-ratio:6/5}
+  .photo-flow .still-demo-stage.still-fix-stage{aspect-ratio:8/7}
+  .photo-flow .still-demo:has(.still-render-panel) .still-demo-stage{aspect-ratio:auto;min-height:calc(100vh - 92px)}
+  .photo-flow .still-render-panel{display:none}
+  .photo-flow .still-frame .still-frame-label,.photo-flow .still-frame .still-frame-hint{display:none}
+  .photo-flow .still-controls{padding:18px 16px}
+  .photo-flow .still-cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .photo-flow .still-card{min-height:116px}
+  .photo-flow .still-card:nth-child(n+4){display:none}
+  .photo-flow .still-render-next{right:12px;bottom:84px}
+  .photo-flow .still-render-chip{left:12px;right:12px;transform:none;justify-content:flex-start}
+  .photo-flow .still-render-panel .still-render-list,.photo-flow .still-render-panel h2{display:none}
+  .photo-flow .still-compare-legend{display:flex;justify-content:space-between;margin:0;color:var(--muted);font-size:12px}
+  .photo-flow .still-fix-ring{left:58%;top:44%;width:96px;height:64px}
+  .photo-flow .still-fix-panel .still-say-row{order:8}
+  .photo-flow .still-fix-panel .still-panel-foot{order:9;padding-top:0;border-top:0}
+  .photo-flow .still-fix-panel .still-say-row{margin-top:auto}
+  .photo-flow .still-how h2{font-size:24px}
+  .photo-flow .still-how-pair{grid-template-columns:1fr}
+  .photo-flow .still-how-arrow svg{transform:rotate(90deg)}
+  .photo-flow .still-how-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .photo-flow .still-album{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:599px){
+  .photo-flow .still-how-cards,.photo-flow .still-album{grid-template-columns:minmax(0,1fr)}
+  .photo-flow .still-header nav .still-tabs{display:none}
+}
