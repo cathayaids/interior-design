@@ -7008,6 +7008,9 @@ body[data-page="edit"]:has(.edit-board) .site-header {display:none}
   #screen .plan-picker[data-quick-plans] .pricing-select button:last-child:not([aria-pressed="true"]) {background:transparent;color:var(--muted);box-shadow:0 0 0 1px var(--linen)}
 }
 
+/* ---------- E7 送出 (N95_Done): the note under the steps ---------- */
+.sent-disclaimer {margin:0;font-size:12px;color:var(--muted)}
+
 /* ===== E4 quick flow: own furniture board (N63 / NM063) ===== */
 .own-board .own-narrow-only{display:none !important}
 .own-board-stage{position:relative;margin:0;min-width:0;min-height:0;border-radius:24px;overflow:hidden;background:var(--linen);display:grid}
@@ -7068,4 +7071,23 @@ body[data-page="edit"]:has(.edit-board) .site-header {display:none}
   .own-board .own-media:not(.has-photo) .own-photo-name{display:none}
   .own-board .own-fit-card.own-fit-ok{display:none}
   .own-board .panel-footer{padding:10px 16px 18px}
+}
+/* E5 quick flow: idle drawing tabs sit on linen like the board */
+.cad-tabs-quick .pill-btn[aria-pressed="false"]{background:var(--linen)}
+/* E6 quick flow (N9_Team / NM12_Team): white chosen segment, white team cards, plain specialty line, every next step in ink */
+#screen .segmented-light .seg-btn[aria-pressed="true"]{background:#FFFFFF;color:var(--ink)}
+#screen .team-list-quick .team-card,#screen .team-list-quick .team-card[aria-pressed="true"]{background:#FFFFFF}
+#screen .team-list-quick .team-meta span{font-weight:400}
+#screen .step-strip-quick li{color:var(--ink);font-weight:600}
+/* E5 quick flow on a phone (NM11_Draw): the sheet alone up top, the list below picks the sheet; 下載 without PDF */
+@media(max-width:1023px){
+  body[data-page="drawings"] .cad-stage:has(.cad-tabs-quick) .cad-tabs-quick,
+  body[data-page="drawings"] .cad-stage:has(.cad-tabs-quick) .cad-titleblock{display:none}
+  .drawing-controls .cad-wide-only{display:none}
+}
+/* E6 quick flow on a phone (NM12_Team): teams and one button; the way of working, next steps and count stay on wide screens */
+@media(max-width:1023px){
+  #screen .team-wide-only,
+  #screen [data-panel="team"] .segmented-light,
+  #screen [data-panel="team"] .step-strip-quick{display:none}
 }
