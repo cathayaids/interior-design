@@ -8743,9 +8743,16 @@ function confirmedComposing(state, id) {
         conditionList(state, base, measuredPlan, false),
         sizeHints.length > 0 && el('p', {class:'muted'}, '暫估尺寸會用在排圖，可能隨格局與動線調整。')),
     ],
-    el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'));
+    [el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'),
+      busy && !otherTab && leaveAndNotify()]);
 }
 
+/** I3: 先離開，好了通知我 under each wait. Notices are not built yet: the press only says so and sends nothing. */
+function leaveAndNotify() {
+  const note = el('small', {class:'leave-notify-note', role:'status'});
+  return el('div', {class:'leave-notify'},
+    button('先離開，好了通知我', () => { note.textContent = '即將開放'; }, null, 'text-link link-button'), note);
+}
 
 /* B3 shows the measured walls while the confirmed request draws the whole home. */
 const QUICK_FURNITURE = {客廳:'沙發・茶几', 餐廳:'餐桌椅', 廚房:'流理台・冰箱', 衛浴:'浴櫃・淋浴', 臥室:'床・衣櫃', 書房:'書桌・書櫃', 儲藏室:'層架'};
@@ -8773,7 +8780,8 @@ function quickBuilding(state, {base, busy, body2, otherTab, styles}) {
         el('ul', {}, swatches.map(item => el('li', {}, svg(swatchSvg([item], 22)), el('small', {}, item.label)))),
         el('small', {}, styles.map(item => DESIGN_STYLES[item.index][0]).join('＋') + '・' + base.length + ' 個空間')),
     ],
-    el('small', {class:'muted'}, !busy ? '風格和讀到的房間都還在。' : otherTab ? '配好後這裡也會自動打開，不會多做一份。' : '模型在雲端運算，好了會自動打開。'));
+    [el('small', {class:'muted'}, !busy ? '風格和讀到的房間都還在。' : otherTab ? '配好後這裡也會自動打開，不會多做一份。' : '模型在雲端運算，好了會自動打開。'),
+      busy && !otherTab && leaveAndNotify()]);
 }
 
 /** B4 for the first draft: the job this tab expects, as the store has it. Only an explicit press (or the press this page
@@ -8851,7 +8859,8 @@ function draftComposing(state, id) {
         conditionList(state, preliminaryRooms, false, true),
         preliminaryRooms.some(room => Object.keys(textSizeValues(room)).length) && el('p', {class:'muted'}, '暫估尺寸會用在排圖，可能隨格局與動線調整。')),
     ],
-    el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'));
+    [el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'),
+      busy && !otherTab && leaveAndNotify()]);
 }
 /** A failed job's reason in designFailure's shape. */
 const failureOf = job => ({error:{kind:job?.failure?.kind ?? 'server', message:job?.failure?.message || '設計服務沒有回覆可用的結果。'}});

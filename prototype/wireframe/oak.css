@@ -5918,3 +5918,8 @@ button.plan-check-row {cursor:pointer}
 }
 @keyframes state-sheet-in {from {transform:translateY(100%)}}
 @media (prefers-reduced-motion:reduce) {.state-card.state-sheet {animation:none}}
+/* I3: 先離開，好了通知我 under the waits (a demo: 即將開放) */
+.leave-notify {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.leave-notify .link-button {font-size:14px;font-weight:600}
+.leave-notify-note {color:var(--muted);font-size:12px}
+.leave-notify-note:empty {display:none}
