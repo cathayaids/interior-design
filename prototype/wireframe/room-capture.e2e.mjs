@@ -28,7 +28,7 @@ for (const engine of [chromium, webkit]) {
     const button = name => page.getByRole('button', {name, exact:typeof name === 'string'});
     const onGather = () => page.waitForURL(url => url.hash.startsWith('#gather?'));
     const onCapture = () => page.waitForURL(url => url.pathname === '/capture/');
-    const count = number => page.getByText('已拍 ' + number + ' / 6 張', {exact:true}).waitFor();
+    const count = number => page.getByText('已拍 ' + number + '/6', {exact:true}).waitFor();
     const files = page.locator('.space-capture-controls input[type="file"]');
     await page.goto(new URL('?flow=generative#entry', base).href);
     await page.getByRole('textbox', {name:'想設計什麼空間？'}).fill('我想要設計一間安靜的書房');
@@ -63,7 +63,8 @@ for (const engine of [chromium, webkit]) {
     await count(3);
     await button('拍好了').click();
     await onGather();
-    await page.getByRole('heading', {name:'確認一個尺寸',exact:true}).waitFor();
+    await page.getByRole('heading', {name:'書房估好了',exact:true}).waitFor();
+    await button('我量給你').click();
     const reviewLength = page.getByRole('spinbutton', {name:'房間長度（公尺）',exact:true});
     await reviewLength.fill('4.05');
     await button('確認長度').click();
