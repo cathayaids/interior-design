@@ -56,7 +56,7 @@ Related: <!-- design doc / RFC / ticket / incident link -->
 
 ## Risk & rollout
 
-- **Risk level:** Low / Medium / High (High = auth, billing, DB migration, CI/deploy config, auto-update, data deletion; see `REVIEW.md`)
+- **Risk level:** Low / Medium / High (High = auth, billing, DB migration, CI/deploy config, auto-update, data deletion; see `REVIEW.md`). For High, add the risk note the product owner must read.
 - **How it was verified before the PR:** <!-- runnable proof: tests, build, screenshots vs design, real flow -->
 - **How to revert:** <!-- e.g. Vercel Instant Rollback, git revert <sha>; any step that cannot be undone -->
 - **Blast radius:** <!-- who/what is affected if this goes wrong -->

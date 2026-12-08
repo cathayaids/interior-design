@@ -25,7 +25,7 @@ Every change starts from a GitHub issue and ends in a reviewed, tested pull requ
 - No force-push or history rewrite on shared branches.
 
 ## 3. Pull requests
-- Use the PR template (`.github/pull_request_template.md`). Title: `<type>(<scope>): <imperative summary, ≤ 72 chars>`, type one of feat | fix | perf | refactor | docs | test | build | ci | chore | revert. A reviewer with zero context must understand what changed and why within 2 minutes without reading the diff. Fill Summary, Motivation (`Closes #n`), Changes, Design decisions & alternatives, Test plan, Results (before → after; screenshots at 390 and 1440 for UI), Risk & rollout and Security; delete sections that do not apply.
+- Use the PR template (`.github/pull_request_template.md`). Title: `<type>(<scope>): <imperative summary, ≤ 72 chars>`, type one of feat | fix | perf | refactor | docs | test | build | ci | chore | revert. A reviewer with zero context must understand what changed and why within 2 minutes without reading the diff. Fill Summary, Motivation (`Closes #n`), Changes, Design decisions & alternatives, Test plan, Results (before → after; screenshots at 390 and 1440 for UI), Risk & rollout, Security, Reviewer notes (same-head sign-off) and the Author checklist; delete other sections that do not apply, but never the sign-off block.
 - Required before merge, all on the same head SHA:
   1. CI green (unit, browser shards, database integration tests), plus the hand-off test. If GitHub cannot start jobs, run the same checks locally and add commands, results, and the GitHub error to the PR.
   2. Tech Lead: OK TO MERGE.
