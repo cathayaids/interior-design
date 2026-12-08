@@ -1465,10 +1465,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await button('試玩專業').waitFor();
       await button('進階').click();
     }
-    await button('年繳・省 [N]%').click();
-    await main.locator('.pricing-card.featured').getByText('NT$[ ]', {exact:true}).waitFor();
+    await button('年繳').click();
+    await main.locator('.pricing-card.featured').getByText('待定', {exact:true}).waitFor();
     await button('月繳').click();
-    await main.locator('.pricing-card.featured').getByText('NT$[200–300]', {exact:true}).waitFor();
+    await main.locator('.pricing-card.featured').getByText('NT$200–300', {exact:true}).waitFor();
     await snap('page-pricing');
     await openPaid({closeLayer:false});
     assert.equal(await route(), 'edit', 'C2: the plan opens straight into the editor');
@@ -7515,7 +7515,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     return {profile, tab, tabErrors, m, on, home};
     };
     const {profile, tab, tabErrors, m, on, home} = await freshProfile();
-    await on.button('年繳・省 [N]%').click();
+    await on.button('年繳').click();
     await on.button('試玩進階').click();
     // H1: the account step names the design the person just made.
     await on.title('先建立帳號');
@@ -7528,7 +7528,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await on.link('回上一步').click();
     await on.title('選一個方案');
     assert.equal(projectOf(tab), home);
-    assert.equal(await on.button('年繳・省 [N]%').getAttribute('aria-pressed'), 'true', '回到方案頁時保留年繳');
+    assert.equal(await on.button('年繳').getAttribute('aria-pressed'), 'true', '回到方案頁時保留年繳');
     await on.button('試玩進階').click();
     await on.title('先建立帳號');
     // The sign-in cannot be stored: nothing says signed in, H1 stays for another try and H2 stays closed.
@@ -8300,7 +8300,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await subscribe();
     // C1: three columns, their main buttons on one line, 進階 chosen and marked, 專業 quieter.
     await title('選一個方案');
-    for (const name of ['月繳', '年繳・省 [N]%']) await button(name).waitFor();
+    for (const name of ['月繳', '年繳']) await button(name).waitFor();
     const cards = main.locator('.pricing-card');
     assert.deepEqual(await cards.locator('h2').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent)), ['免費', '進階', '專業']);
     assert.equal(await cards.nth(1).getAttribute('data-active'), 'true', '進階預設選中');
