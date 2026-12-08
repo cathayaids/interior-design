@@ -5522,30 +5522,51 @@ function captureStartPage() {
       if (start.isConnected) start.disabled = false;
     }, null, 'button primary');
     options = [el('p', {}, '跟著畫面指引拍房間。照片會存在這支手機。'), start, status];
-  } else {
-    const url = new URL('/?flow=quick#capture-start', location.origin).href;
-    const code = el('canvas', {role:'img', 'aria-label':'手機巡拍 QR Code', hidden:''});
-    import('./capture-qr.js').then(async ({default:qr}) => {
-      if (!code.isConnected) return;
-      await qr.toCanvas(code, url, {width:224, margin:3});
-      if (code.isConnected) code.hidden = false;
-    }).catch(() => { status.textContent = '請用下方連結在手機開始。'; });
-    const field = el('input', {type:'url', value:url, readonly:'', 'aria-label':'手機巡拍連結', onfocus:event => event.target.select()});
-    const localRoom = draft.entry?.path === 'scan' && draft.spaces.find(space => space.capture?.phase === 'complete');
-    options = [
-      el('p', {}, '用手機相機掃描，從手機開始一份巡拍。照片與尺寸會保留在手機。'),
-      code, field,
-      button('複製手機連結', async () => {
-        try { await navigator.clipboard.writeText(url); status.textContent = '已複製手機連結。'; }
-        catch { field.focus(); status.textContent = '已選取連結，可以手動複製。'; }
-      }, null, 'button secondary'), status,
-      localRoom ? el('a', {class:'button primary', href:href('gather') + '&captureReview=' + encodeURIComponent(localRoom.id)}, '手機拍好了，挑風格')
-        : el('p', {class:'muted'}, '請在拍攝的手機上接著挑風格。這裡還沒有這份巡拍。'),
-    ];
-  }
+  } else return scanQrPage(status);
   return focusedFlow('flow-capture-start', null, null,
     [el('h1', {}, '用手機拍一圈'), ...options],
     el('a', {href:addressProject() && draft.entry ? href('where') : '#where', class:'button secondary'}, '‹ 換一種方式'));
+}
+
+/* 12/08 C2 (N17_Scan): the computer shows the QR beside a picture of what the phone shows. The phone keeps its own
+   walk-through, so the computer does not follow it live: 手機連線 says 即將開放 and nothing is sent. */
+function scanQrPage(status) {
+  const url = new URL('/?flow=quick#capture-start', location.origin).href;
+  const code = el('canvas', {role:'img', 'aria-label':'手機巡拍 QR Code', hidden:''});
+  import('./capture-qr.js').then(async ({default:qr}) => {
+    if (!code.isConnected) return;
+    await qr.toCanvas(code, url, {width:104, margin:0});
+    if (code.isConnected) code.hidden = false;
+  }).catch(() => { status.textContent = '請在手機打開 ' + url; });
+  const localRoom = draft.entry?.path === 'scan' && draft.spaces.find(space => space.capture?.phase === 'complete');
+  // The phone's own screen (space-capture-panel): one segment per photo, six at most. It does not read doors, windows
+  // or furniture, so the picture shows only the count.
+  const arc = index => {
+    const point = degrees => { const r = (degrees - 90) * Math.PI / 180; return (130 + 125 * Math.cos(r)).toFixed(1) + ' ' + (130 + 125 * Math.sin(r)).toFixed(1); };
+    return `<path class="${index < 5 ? 'done' : 'now'}" d="M${point(index * 60 + 4)} A125 125 0 0 1 ${point(index * 60 + 56)}"/>`;
+  };
+  const ready = localRoom
+    ? el('a', {class:'scan-board-ready', href:href('gather') + '&captureReview=' + encodeURIComponent(localRoom.id)}, '手機拍好了，挑風格 →')
+    : el('button', {type:'button', class:'scan-board-ready', onclick:() => {
+      status.textContent = '電腦接著做即將開放。請在拍攝的手機上接著挑風格。';
+    }}, '手機拍好了，挑風格 →');
+  return el('section', {class:'scan-board'},
+    el('div', {class:'scan-board-stage', role:'img', 'aria-label':'手機上看到的畫面示意'},
+      el('div', {class:'scan-board-chips'}, el('span', {class:'scan-board-chip'}, IC.check(), '已拍 5/6')),
+      svg(`<svg class="scan-board-ring" width="260" height="260" viewBox="0 0 260 260" aria-hidden="true">${[0, 1, 2, 3, 4, 5].map(arc).join('')}</svg>`),
+      el('div', {class:'scan-board-caption'}, '手機上看到的畫面：跟著圓圈轉，綠色就是拍好了')),
+    el('section', {class:'scan-board-panel'},
+      el('a', {class:'scan-board-back', href:addressProject() && draft.entry ? href('where') : '#where'}, '‹ 換一種方式'),
+      el('h1', {}, '用手機拍一圈'),
+      el('div', {class:'scan-board-qr'}, el('div', {class:'scan-board-code'}, code),
+        el('span', {}, '手機相機掃這個 QR，', el('b', {}, '直接在瀏覽器打開'), '，在手機上開始拍。', el('br'), '不用下載任何 App。')),
+      el('ol', {class:'scan-board-steps'},
+        ['站在房間中間，跟著圓圈慢慢轉一圈', '穩住手機，畫面清楚就會自動拍', '家具不用搬，各個角度拍到就好', '照片存在手機，拍完再確認一個尺寸'].map(text => el('li', {}, text))),
+      ready,
+      el('div', {class:'scan-board-status'}, IC.lock(16), el('div', {},
+        el('b', {}, '手機連線：即將開放'), el('span', {}, '現在請在拍攝的手機上接著挑風格'))),
+      status,
+      el('span', {class:'scan-board-note'}, '照片只存在拍攝的手機，不會公開。')));
 }
 
 async function beginQuickCapture(note, extra = {}, reuse = null) {
@@ -8071,7 +8092,9 @@ function quickReadPanel(state, id, run, note) {
     if (room) return [
       el('p', {class:'quick-read-facts'}, IC.check(), el('strong', {}, room.name + '巡拍完成')),
       el('p', {}, (room.capture.frames?.length ?? 0) + ' 張照片存在這台裝置。'),
-      el('p', {}, room.manualDimensions?.has('w') ? '你量的長度 ' + room.w + ' 公尺，其餘先用暫估。' : '房間尺寸先用暫估。'),
+      // 長邊大約 saves to 長 (w) or 寬 (d), whichever is longer, so the note names the side that was measured.
+      el('p', {}, room.manualDimensions?.has('w') ? '你量的長度 ' + room.w + ' 公尺，其餘先用暫估。'
+        : room.manualDimensions?.has('d') ? '你量的寬度 ' + room.d + ' 公尺，其餘先用暫估。' : '房間尺寸先用暫估。'),
       el('a', {href:href('gather', id) + '&captureReview=' + encodeURIComponent(room.id), class:'text-link'}, '核對尺寸'),
     ];
   }
@@ -8916,9 +8939,12 @@ function gatherPage() {
     if (selected.photoEstimateDims) delete selected.photoEstimateDims[field];
   };
   if (scannedSpace >= 0) {
-    const bounds = generativeDimensionLimits('w', selected.kind);
+    // The one size asked is the room's longer side, whichever of 長 (w) or 寬 (d) that is.
+    const [w, d, h] = ['w', 'd', 'h'].map(field => Number(selected[field] || usual(selected, field)));
+    const longSide = d > w ? 'd' : 'w';
+    const bounds = generativeDimensionLimits(longSide, selected.kind);
     const value = el('input', {type:'number', inputmode:'decimal', step:'0.001', min:bounds[0], max:bounds[1],
-      value:selected.w || '', required:'', placeholder:'暫估 ' + usual(selected, 'w'), 'aria-label':'房間長度（公尺）'});
+      value:selected[longSide] || '', required:'', placeholder:'暫估 ' + usual(selected, longSide), 'aria-label':'房間長邊（公尺）'});
     const done = () => {
       if (state.entry?.path !== 'scan') { location.replace(href('gather')); return; }
       selected.assumed = false;
@@ -8934,18 +8960,34 @@ function gatherPage() {
       picture.onerror = () => URL.revokeObjectURL(url);
       picture.src = url;
     });
-    const form = el('form', {class:'flow-size capture-review-size', onsubmit:event => {
+    const form = el('form', {class:'flow-size capture-review-size', hidden:'', onsubmit:event => {
       event.preventDefault();
-      recordSize('w', value.value);
+      recordSize(longSide, value.value);
       saveProjects();
-      gatherNotice = '已記下' + selected.name + '的長度。';
+      gatherNotice = '已記下' + selected.name + '的長邊。';
       done();
-    }}, el('label', {class:'flow-size'}, '房間長度（公尺）', value),
+    }}, el('label', {class:'flow-size'}, '房間長邊（公尺）', value),
       el('button', {type:'submit', class:'button primary'}, state.entry?.path === 'scan' ? '確認長度，挑風格' : '確認長度'));
-    return focusedFlow('flow-capture-review', 1, null, [el('h1', {}, '確認一個尺寸'),
-      el('p', {}, selected.name + '已保存 ' + capturedFrames + ' 張照片。知道房間長度，就先填一個尺寸。'),
-      picture, form],
-      button(state.entry?.path === 'scan' ? '先用暫估，挑風格' : '先略過', done, null, 'button secondary'));
+    /* 12/08 C2m2 (NMS13_ScanReview): the room card, what this walk-through holds and one size to confirm. The photos
+       are not read for doors, windows or walls, so the four numbers are the ones the draft really has. */
+    const stat = (value, label) => el('div', {}, el('b', {}, String(value)), el('span', {}, label));
+    const measure = button('我量給你', () => {
+      form.hidden = false;
+      measure.setAttribute('aria-expanded', 'true');
+      value.focus();
+    }, null, 'button secondary');
+    measure.setAttribute('aria-expanded', 'false');
+    return focusedFlow('flow-capture-review', 1,
+      el('div', {class:'focus-flow-visual capture-review-room'}, picture,
+        el('span', {class:'capture-review-pill'}, selected.name + '・約 ' + w + ' × ' + d + ' × ' + h + ' m')),
+      [el('h1', {}, selected.name + '估好了'),
+        el('div', {class:'capture-review-stats'}, stat(capturedFrames, '張照片'), stat(w, '長（公尺）'), stat(d, '寬（公尺）'), stat(h, '高（公尺）')),
+        el('div', {class:'capture-review-ask'},
+          el('b', {}, '長邊大約 ' + Math.max(w, d) + ' 公尺，對嗎？'),
+          el('span', {}, '確認一個尺寸，3D 和報價會更準'),
+          el('div', {}, button(state.entry?.path === 'scan' ? '差不多' : '先略過', done, null, 'button primary'), measure),
+          form)],
+      el('a', {class:'text-link capture-review-more', href:href('gather')}, '再拍一間'));
   }
   const sourceLabel = field => {
     if (pendingSizeReview(selected, field)) return selected.sizeText[field] === null ? '舊草稿尺寸，待確認' : '文字讀到，待確認';
