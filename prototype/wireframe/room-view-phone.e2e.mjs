@@ -145,11 +145,12 @@ async function painted(page, label) {
 
 // A board sheet opened by a tap or a click holds the focus itself and draws no ring; Tab rings the control it reaches
 // (Owner 63fe377d item 7: no black ring on ✕ or 用 LINE 繼續 when a sheet opens on a phone).
+const focusOn = sheet => sheet.evaluate(node => {
+  const focused = document.activeElement, style = getComputedStyle(focused);
+  return {self:focused === node, inside:node.contains(focused), ring:style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0};
+});
 async function ringOnOpen(page, sheet, label) {
-  const look = () => sheet.evaluate(node => {
-    const focused = document.activeElement, style = getComputedStyle(focused);
-    return {self:focused === node, inside:node.contains(focused), ring:style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0};
-  });
+  const look = () => focusOn(sheet);
   assert.deepEqual(await look(), {self:true, inside:true, ring:false}, `${label}：點開時焦點在視窗本身，沒有黑框`);
   // WebKit's Tab reaches buttons and links only with Option held (as Safari does by default).
   await page.keyboard.press(page.context().browser().browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
@@ -349,6 +350,23 @@ async function run(browser) {
       await main.locator('.board-quote').click();
       await info.getByRole('button', {name:/^看報價明細/}).waitFor();
       await ringOnOpen(page, info, label + ' 重點');
+      // Opened from the keyboard (the corner reached by Tab, then Enter), the sheet itself keeps a ring, so the focus is
+      // never lost from sight; Escape gives the focus back to the corner.
+      const corner = main.locator('.board-quote');
+      await page.keyboard.press('Escape');
+      // Wait for the close event (it clears data-board-panel and gives the focus back) before Tab-ing to the corner.
+      await page.waitForFunction(() => !document.querySelector('dialog.board-info').open && !document.querySelector('[data-board-panel]'));
+      await page.waitForTimeout(100);
+      await corner.focus();
+      await page.keyboard.press('Enter');
+      await info.getByRole('button', {name:/^看報價明細/}).waitFor();
+      assert.deepEqual(await focusOn(info), {self:true, inside:true, ring:true}, `${label}：用鍵盤打開重點，視窗本身有焦點框`);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.activeElement?.matches('main .board-quote'), null, {timeout:3000})
+        .catch(() => assert.fail(`${label}：按 Esc 關掉重點，焦點回到報價角`));
+      await corner.click();
+      await info.getByRole('button', {name:/^看報價明細/}).waitFor();
+      assert.deepEqual(await focusOn(info), {self:true, inside:true, ring:false}, `${label}：再用滑鼠點開，又沒有焦點框`);
       if (size[0] < 1024) {
         // NM053 is a solid card (Owner 63fe377d item 6): nothing under it shows through, and its rows stack without overlap.
         assert.deepEqual(await info.evaluate(node => { const style = getComputedStyle(node);
