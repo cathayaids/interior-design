@@ -360,6 +360,11 @@ const IC = {
   expand: () => ic('<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>', 18),
   clock: () => ic('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 18),
   ruler: () => ic('<path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/>', 18),
+  // G3–G7 (12/05 boards): the four account destinations and the invite link.
+  users: () => ic('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>', 18),
+  card: () => ic('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M7 15h4"/>', 18),
+  gear: () => ic('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>', 18),
+  link: () => ic('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', 18),
 };
 
 const liangBubble = (...content) => el('div', {class:'liang-bubble'}, liangSvg(30), el('span', {}, ...content.flatMap(proseParts)));
@@ -1004,7 +1009,10 @@ function showStorageNotice() {
     });
     // On 「我的家」 the import sits in the 「⋯」 menu beside the title, not floating above the page.
     const menu = el('details', {class:'dash-more'}, el('summary', {'aria-label':'更多操作', title:'更多操作'}, IC.more()),
-      el('div', {class:'dash-more-list'}, input, button('匯入草稿檔', () => { menu.open = false; input.click(); }, null, 'pill-btn')));
+      el('div', {class:'dash-more-list'}, input, button('匯入草稿檔', () => { menu.open = false; input.click(); }, null, 'pill-btn'),
+        // NU3 keeps four places in the side column; the other pages of 「我的家」 are here (and in the account menu elsewhere).
+        [['收藏', '#homes?section=favorites'], ['逛範例', '#browse'], ['說明', '#homes?section=help']].map(([label, target]) =>
+          el('a', {href:target, class:'pill-btn dash-more-link', onclick:() => { menu.open = false; }}, label))));
     const said = importMessage ? [draftImportNotice(importMessage)] : [];
     const tools = screen.querySelector('.dash-tools');
     if (tools) tools.replaceChildren(menu, ...said);
@@ -2413,8 +2421,7 @@ function resumeHref(id, project) {
 const editedTime = state => state.editedAt ?? state.history?.at(-1)?.at ?? null;
 // The words of the 12/05 boards (G3): a free home is a preview; an unlocked home is being edited; a sent home is with a team.
 const homeStatus = state => state.sent ? '交接預覽' : state.unlocked ? '編輯中' : '免費預覽';
-const homeFilters = ['全部', '免費預覽', '編輯中', '交接預覽'];
-let homeFilter = '全部';
+let homeFilter = '全部';   // NU3 has no status filters any more; kept for the result page's link, which resets it
 let newSpaceOpen = false;   // G4: the form for one more room of an unlocked home
 let homesSaid = '';         // what the last delete on 「我的家」 did, said once
 function editedAgo(at, now = Date.now()) {
@@ -2506,34 +2513,41 @@ function accountMenu() {
   return wrap;
 }
 
-/* G3／G4: the desktop navigation includes account pages. On phones the top menu holds secondary destinations. */
+/* G3–G7 (NU3–NU7／NMU3–NMU7): one white column of four on a desktop, the same four as a bar at the bottom of a phone.
+ * 收藏, 逛範例 and 說明 live in the 「⋯」 menu of 「我的家」 and in the account menu of every other page. */
+const accountNav = () => [['homes', '我的家', IC.home], ['members', '家人與共用', IC.users], ['billing', '方案與帳單', IC.card], ['settings', '設定', IC.gear]];
+// G0: a demo sign-in remembers only which way was pressed, on this device. Nothing is sent and no draft changes.
+const DEMO_SIGN_IN_KEY = 'interior-design.demo-sign-in.v1';
+const demoSignInWay = () => { try { return JSON.parse(localStorage.getItem(DEMO_SIGN_IN_KEY))?.way ?? null; } catch { return null; } };
+const rememberDemoSignIn = way => { try { localStorage.setItem(DEMO_SIGN_IN_KEY, JSON.stringify({way})); } catch { /* the label is a convenience */ } };
+/** Who is using the account pages: after the demo sign-in, the plan and the way in (NU3); before it, where the work is kept. */
+function accountWho(project) {
+  const way = project?.claimed && demoSignInWay();
+  if (way) return ['你', (ownHomes().some(([, home]) => home.draft.unlocked) ? '進階方案' : '免費方案') + '・' + way + ' 登入'];
+  return [project?.claimed ? '本機保存' : '訪客', '作品存在這台裝置'];
+}
 function accountShell(current, ...main) {
   const selected = accountProject();
-  const saved = selected?.claimed;
-  const items = cls => [['homes', IC.home(), '我的家', '#homes'], ['favorites', IC.heart(), '收藏', '#homes?section=favorites'],
-    ['browse', IC.cube(), '逛範例', '#browse'], ['help', IC.help(), '說明', '#homes?section=help']].map(([key, icon, label, target]) =>
-    el('a', {href:target, class:cls, ...(current === key ? {'aria-current':'page'} : {})}, icon, el('span', {}, label)));
+  const [who, whoSub] = accountWho(selected);
+  const items = cls => accountNav().map(([key, label, icon]) => el('a', {href:key === 'homes' ? '#homes' : accountHref(key, selected), class:cls,
+    ...(current === key ? {'aria-current':'page'} : {})}, icon(), el('span', {}, label)));
   return el('div', {class:'dash-shell account-shell'},
     el('aside', {class:'dash-aside', 'aria-label':'我的家選單'},
-      el('a', {href:'#entry', class:'dash-brand', 'aria-label':'空間設計・首頁'}, brandMark(30), el('span', {}, '空間設計')),
-      el('a', {href:'#entry', class:'account-home-link'}, el('span', {'aria-hidden':'true'}, '‹'), '回首頁'),
+      el('a', {href:'#entry', class:'dash-brand', 'aria-label':'空間設計・回首頁'}, brandMark(30), el('span', {}, '空間設計')),
       ...items('dash-nav-item'),
-      ...accountDestinations.map(([route, label, icon]) => el('a', {class:'dash-nav-item', href:accountHref(route, selected)},
-        icon(), el('span', {}, label))),
       el('div', {class:'account-who'}, el('span', {class:'home-avatar', 'aria-hidden':'true'}, '你'),
-        el('span', {class:'account-who-text'}, el('b', {}, saved ? '本機保存' : '訪客'),
-          el('small', {}, '作品存在這台裝置')))),
+        el('span', {class:'account-who-text'}, el('b', {}, who), el('small', {}, whoSub)))),
     el('div', {class:'dash-main'}, ...main),
     el('nav', {class:'account-tabbar', 'aria-label':'我的家分頁'}, items('account-tab')));
 }
-/** The top of an account page: the title (and one line under it) on the left, the page's actions on the right. */
+/** The top of an account page: the title (and one line under it) on the left, the page's actions on the right.
+ * On a phone the logo (home) sits before the title, as on NMU3. */
 const accountTop = (title, sub, ...actionsRight) => el('div', {class:'dash-topbar'},
-  el('a', {href:'#entry', class:'account-phone-brand'}, brandMark(26), el('span', {}, '回首頁')),
+  el('a', {href:'#entry', class:'account-phone-brand', 'aria-label':'回首頁'}, brandMark(30)),
   el('div', {class:'dash-title'}, el('h1', {}, title), sub && el('p', {class:'dash-sub muted'}, sub)),
-  el('div', {class:'dash-tools draft-import'}), ...actionsRight, accountMenu());
+  el('div', {class:'dash-tools draft-import'}), ...actionsRight);
 /** The people of a home. Only the person using this device: inviting family needs accounts (G5), not in this demo. */
 const homePeople = () => el('span', {class:'home-people', role:'img', 'aria-label':'成員：你'}, el('span', {class:'home-avatar'}, '你'));
-
 /** 「⋯」 on a card: 刪除空間. A home not stored yet (only in this tab, or waiting to be imported) cannot be deleted yet. */
 function homeCardMenu(id, project) {
   const stored = project.rev > 0 && !project.waitingCopy && !project.fromSource;
@@ -2754,7 +2768,6 @@ function homesPage() {
     const roomNames = state.spaces?.filter(space => space?.name).map(space => space.name) ?? [];
     const when = editedTime(state);
     const selectedPreset = state.quickDesign && stylePreset(mainStyle(state));
-    const selectedStyle = state.designStyles?.length ? DESIGN_STYLES[mainStyle(state)]?.[0] : null;
     const referencePhoto = casePicture(selectedPreset) ?? projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
     // #117: the cover says where it comes from. The home's own 3D picture is shown whole (contain); without one (or when
     // it cannot be read), a style reference fills the same 3:2 frame, centred and never stretched, and is labelled so.
@@ -2780,7 +2793,6 @@ function homesPage() {
         el('div', {class:'home-project-title'},
           el('a', {href:href('home', id), class:'home-project-link'}, project.name),
           pill(status, state.unlocked && !state.sent ? 'green' : 'linen')),
-        selectedStyle && el('small', {class:'home-project-style'}, selectedStyle),
         el('small', {class:'home-project-time'}, (roomNames.length ? roomNames.join('、') : rooms[state.room] ?? looks[state.style] ?? looks[0])
           + '・' + (when ? editedAgo(when) + '改過' : '剛建立')),
         el('div', {class:'home-project-foot'}, homePeople(), homeCardMenu(id, project))));
@@ -2818,19 +2830,14 @@ function homesPage() {
       el('p', {class:'muted'}, '還沒登入時，你做的空間存在這台裝置，最後一次使用後保留 ' + KEEP_MS / 86400000 + ' 天；收藏也只存在這台裝置。'),
       el('p', {class:'muted'}, '可查看方案和本機成員、設定通知範例及下載作品備份。正式帳號、家人邀請與付款尚未開放。'));
   } else {
-    const counts = Object.fromEntries(homeFilters.map(name => [name, name === '全部' ? own.length : own.filter(([, project]) => homeStatus(project.draft) === name).length]));
-    if (!counts[homeFilter]) homeFilter = '全部';
-    const shown = homeFilter === '全部' ? own : own.filter(([, project]) => homeStatus(project.draft) === homeFilter);
+    // NU3: every home at once, no status filters; the status is on each card.
     const note = deviceNote();
-    top = accountTop('我的家', '每個家可以有好幾個空間。',
+    top = accountTop('我的家', '每個家可以有好幾個空間，也可以邀家人一起看、一起改。',
       el('a', {href:'#entry', class:'dash-new-btn', 'aria-label':'新的家'}, IC.plus(), el('span', {class:'dash-new-label'}, '新的家')));
     body = el('section', {class:'stack home-section', 'aria-label':'我的家'},
       said && el('p', {class:'home-said', role:'status', tabindex:'-1'}, said),
-      own.length > 0 && el('div', {class:'segmented home-filters', role:'group', 'aria-label':'依狀態篩選'},
-        homeFilters.filter(name => name === '全部' || counts[name]).map(name =>
-          button(name + ' ' + counts[name], refresh(() => { homeFilter = name; }), homeFilter === name, 'seg-btn'))),
       own.length > 0
-        ? el('div', {class:'recent-homes'}, shown.map(projectCard))
+        ? el('div', {class:'recent-homes'}, own.map(projectCard))
         : el('div', {class:'dash-panel home-empty'},
             el('h2', {}, '還沒有自己的家'),
             el('p', {class:'muted'}, '按「新的家」丟一張平面圖或說一句想法，就能看到它的 3D。想先看看別人的家，到「逛範例」。'),
@@ -2845,7 +2852,6 @@ function homesPage() {
  * back is the editor's undo, so what comes after can still be taken back with 重做 there. */
 let homeVersionAsk = null;   // {id, step, others}: going back would also undo later steps of other rooms
 let homeVersionSaid = null;  // {id, text}: what going back did
-let homeInviteSaid = null;   // the home whose 邀請家人 note is open
 function homePage() {
   const project = projects.get(projectId);
   const id = projectId;
@@ -2907,20 +2913,14 @@ function homePage() {
       button('取消', () => { homeVersionAsk = null; render(false); }, null, 'button secondary')));
   const saidVersion = homeVersionSaid?.id === id ? homeVersionSaid.text : '';
 
-  const inviteOpen = homeInviteSaid === id;
-  const invite = where => el('button', {type:'button', class:'button secondary home-invite', 'aria-expanded':String(inviteOpen), 'aria-controls':'home-invite-note',
-    onclick:() => { homeInviteSaid = inviteOpen ? null : id; render(false); screen.querySelector(where + ' .home-invite')?.focus({preventScroll:true}); }},
-    IC.copy(), '邀請家人');
+  // NU4: 邀請家人 opens 「家人與共用」 for this home, where the invite panel is (G5).
+  const invite = () => el('a', {href:accountHref('members', project), class:'button secondary home-invite'}, IC.link(), '邀請家人');
   const team = () => el('a', {href:href('team-connect', id) + '&from=home', class:'button primary home-team'}, IC.chat(), '連結設計團隊');
   return accountShell('homes',
     el('div', {class:'dash-topbar home-top'},
-      el('a', {href:'#entry', class:'account-phone-brand'}, brandMark(26), el('span', {}, '回首頁')),
       el('a', {href:'#homes', class:'home-back', 'aria-label':'回我的家'}, '‹', el('span', {}, '我的家')),
       el('div', {class:'dash-title'}, el('h1', {}, project.name)),
-      homePeople(), invite('.home-top'), team()),
-    inviteOpen && el('div', {class:'home-invite-note', id:'home-invite-note'},
-      el('span', {role:'status'}, '邀家人一起看、一起改，要等正式帳號開放；試玩版還不能邀請。'),
-      ' ', el('a', {href:accountHref('members', project), class:'text-link'}, '查看家人與共用')),
+      homePeople(), invite(), team()),
     el('section', {class:'home-rooms', 'aria-labelledby':'home-rooms-title'},
       el('h2', {id:'home-rooms-title'}, '空間'),
       el('div', {class:'home-room-grid'}, roomCards, addRoom),
@@ -2931,7 +2931,7 @@ function homePage() {
       el('ol', {class:'home-version-list', reversed:''}, [...versions.map(versionRow)].reverse()),
       ask,
       saidVersion && el('p', {class:'muted', role:'status', tabindex:'-1'}, saidVersion)),
-    el('div', {class:'home-phone-actions'}, invite('.home-phone-actions'), team()));
+    el('div', {class:'home-phone-actions'}, invite(), team()));
 }
 
 // ===== SCANNING PAGE (N15_Reading) =====
