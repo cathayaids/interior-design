@@ -5046,7 +5046,8 @@ dialog.photo-render .button {width:100%}
   .account-shell .dash-topbar h1{font-size:24px}
   .account-shell .dash-sub{display:none}
   .account-phone-brand{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:44px;padding:0 12px 0 8px;border-radius:24px;background:var(--card);color:var(--ink);font-size:13px;font-weight:600;text-decoration:none}
-  .account-shell .dash-new-btn{width:48px;min-height:48px;padding:0;justify-content:center;flex:none}
+  /* NMU3: 「新的家」 is a round icon at 400, not a 600 label. */
+  .account-shell .dash-new-btn{width:48px;min-height:48px;padding:0;justify-content:center;flex:none;font-weight:400}
   .account-shell .dash-new-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .account-shell .recent-homes{grid-template-columns:minmax(0,1fr);gap:14px}
   .account-shell .home-project{background:var(--card)}
@@ -5271,6 +5272,8 @@ body:has(main>.paid-board)>.site-header{display:none}
 #screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented){padding:3px;gap:2px;background:var(--linen)}
 #screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented) .seg-btn{border-radius:12px;background:transparent;color:var(--ink);font-weight:400}
 #screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented) .seg-btn[aria-pressed="true"]{border-radius:12px;background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(31,29,26,.12)}
+/* N65/N7, NM095/NM10: 「不處理」 is a quiet linen button at 400. */
+#screen .work-panel:is([data-panel="compliance"],[data-panel="feng"]) button.review-dismiss{font-weight:400}
 .work-panel:is([data-panel="compliance"],[data-panel="feng"]) .review-counts{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media (max-width:720px){
   body:is([data-page="compliance"],[data-page="feng"]) .panel-footer a.secondary{display:none}
