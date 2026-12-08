@@ -4417,6 +4417,72 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.unroute(/\/api\/photo-render(\?|$)/);
   });
 
+  await step('K2／I3：照片額度只讀（只 GET status，不 register）；用完的卡在手機可關；先離開只說即將開放、不送任何請求', async () => {
+    // K2: the home from #102 has photos with the service. A fresh tab state (reload) has no cached count, so the
+    // meter under the angle picks looks it up. It may only read: GET status, never register or generate.
+    const home = projectOf(page);
+    const renderCalls = [];
+    await page.route(/\/api\/photo-render(\?|$)/, route => {
+      const request = route.request(), action = new URL(request.url()).searchParams.get('action');
+      renderCalls.push(request.method() + ' ' + action);
+      if (action === 'availability') return route.fulfill({json:{enabled:true}});
+      if (action === 'status') return route.fulfill({json:{remaining:0, actionToken:null, requests:[]}});
+      return route.fulfill({json:{}});
+    });
+    try {
+      await page.goto(base + '#model-stills?project=' + home);
+      await page.reload();
+      const used = main.locator('.photo-quota-sheet');
+      await used.getByRole('heading', {name:'這個空間的照片用完了', exact:true}).waitFor();
+      assert.ok(renderCalls.includes('GET status'), 'the meter looks the count up: ' + renderCalls.join(', '));
+      assert.deepEqual(renderCalls.filter(call => !call.startsWith('GET ')), [], 'the meter only reads (no register, no generate)');
+      assert.deepEqual(renderCalls.filter(call => !['GET status', 'GET availability'].includes(call)), [], 'only status and availability are read');
+      if (mobile) {
+        // On phones the used-up card is a bottom sheet; tapping the backdrop puts it back in the page as a card.
+        assert.equal(await used.evaluate(node => getComputedStyle(node).position), 'fixed');
+        const sent = renderCalls.length;
+        await page.mouse.click(20, 40);
+        await page.locator('.state-sheet-backdrop').waitFor({state:'detached'});
+        assert.equal(await used.evaluate(node => getComputedStyle(node).position), 'static');
+        assert.equal(await page.evaluate(() => document.activeElement?.textContent), '加購 10 張', 'focus stays in the card');
+        assert.equal(renderCalls.length, sent, 'closing the sheet sends nothing');
+      }
+    } finally {
+      await page.unroute(/\/api\/photo-render(\?|$)/);
+    }
+    // I3: while the model is drawn, 先離開，好了通知我 only says 即將開放. Notices are not built: nothing is sent.
+    const {fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    const waiting = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
+    const {promise:released, resolve:release} = Promise.withResolvers();
+    await waiting.route('**/api/**', async route => {
+      const request = route.request();
+      if (new URL(request.url()).pathname === '/api/generate-space' && request.method() === 'POST') {
+        await released;
+        return route.fulfill({json:fakeGenerate(request.postDataJSON())}).catch(() => {});
+      }
+      return route.fulfill({status:503, json:{error:'unavailable'}});
+    });
+    try {
+      const tab = await waiting.newPage();
+      await tab.goto(base + '?flow=quick#where');
+      await tab.getByRole('button', {name:'下一步', exact:true}).click();
+      await tab.getByRole('button', {name:'侘寂'}).first().click();
+      await tab.getByRole('button', {name:'變成 3D', exact:true}).click();
+      const leave = tab.getByRole('button', {name:'先離開，好了通知我', exact:true});
+      await leave.waitFor();
+      const requests = [];
+      tab.on('request', request => requests.push(request.method() + ' ' + request.url()));
+      await leave.click();
+      await tab.locator('.leave-notify-note').filter({hasText:'即將開放'}).waitFor();
+      await tab.waitForTimeout(500);
+      assert.deepEqual(requests, [], '先離開 sends nothing');
+      assert.match(new URL(tab.url()).hash, /^#composing\?/, 'the wait stays where it is');
+    } finally {
+      release();
+      await waiting.close();
+    }
+  });
+
   await step('v120：點報價與重點外側收起，放開後回到入口', async () => {
     if (!touch) return;
     await say('想要一間書房', base + '?flow=classic#entry');
