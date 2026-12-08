@@ -5123,6 +5123,50 @@ dialog.photo-render .button {width:100%}
   .account-shell .dash-topbar .draft-import-status{order:6}
 }
 
+/* F1 (N45/NM0453): the picture is a rounded card, the views sit on it top-right and the rooms along its foot;
+   the panel has the four steps, one line per room and the total at its foot. */
+.work-panel[data-panel="whole"]>.workspace-home{display:none}
+.whole-quote-stage{position:relative;border-radius:24px;overflow:hidden;background:var(--stage)}
+.whole-quote-stage>.whole-quote-views{position:absolute;top:16px;right:16px;z-index:3;background:var(--card);border-radius:16px}
+.whole-quote-stage>.whole-quote-views .seg-btn{min-height:44px;border-radius:12px;font-size:13px}
+.whole-quote-tabs{position:absolute;left:0;right:0;bottom:16px;z-index:3;display:flex;justify-content:center;flex-wrap:wrap;gap:6px;padding:0 16px}
+#screen .whole-quote-tabs .whole-quote-tab{min-height:44px;padding:0 16px;border:0;border-radius:12px;background:var(--card);color:var(--ink);font-size:13px;font-weight:400;box-shadow:0 1px 3px rgba(31,29,26,.12)}
+#screen .whole-quote-tabs .whole-quote-tab[aria-pressed="true"]{background:var(--ink);color:var(--card)}
+.whole-quote-panel .panel-body h1{font-size:26px;font-weight:600}
+.whole-quote-panel .panel-body{display:flex;flex-direction:column}
+.whole-quote-panel .panel-body>.whole-total-box{margin-top:auto;padding:14px 16px;border-radius:16px;background:var(--ink);color:var(--card)}
+.whole-quote-panel .whole-total-box strong{font-size:32px;font-weight:600}
+.scoped-workspace .whole-quote-panel .whole-room-row{grid-template-columns:minmax(0,1fr) auto auto;align-items:center;min-height:46px;gap:14px;padding:0 12px;border-radius:12px}
+.scoped-workspace .whole-quote-panel .whole-room-row small{grid-column:auto;grid-row:auto;color:var(--muted);font-size:13px}
+.scoped-workspace .whole-quote-panel .whole-room-row span{grid-column:auto;grid-row:auto;font-weight:600}
+@media (max-width:720px){
+  .whole-quote-stage{margin-inline:12px}
+  .whole-quote-stage>.whole-quote-views{display:none}
+  .whole-quote-tabs{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;bottom:10px}
+  #screen .whole-quote-tabs .whole-quote-tab{flex:none;white-space:nowrap;padding:0 14px}
+  .whole-quote-panel .panel-body>h1{order:-2}
+  .whole-quote-panel .liang-bubble{display:none}
+  .whole-quote-panel .panel-body h1{font-size:22px}
+  .whole-quote-panel .panel-body>.whole-total-box{order:-1;margin:0;padding:0;background:none;color:var(--ink);flex-direction:row;align-items:baseline;justify-content:space-between}
+  .whole-quote-panel .panel-body>.whole-total-box small{color:var(--muted)}
+  .whole-quote-panel .whole-total-box strong{font-size:clamp(28px,9vw,40px)}
+  .whole-quote-panel .panel-footer .whole-quote-next-room{display:none}
+  .whole-quote-panel .panel-footer .whole-quote-next{width:100%}
+}
+
+/* F2/F3 (N65/N7, NM095/NM10): the review sits right under 「‹ 回你的家」 (no home row); the picked filter keeps the
+   site's ink look (one selected style); the counts are read out but not shown (the filter carries them); a phone keeps
+   only 「回編輯」 at the foot (the 「‹ 回你的家」 bar and the filter stay, or the other groups could not be reached). */
+.work-panel:is([data-panel="compliance"],[data-panel="feng"])>.workspace-home{display:none}
+.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .panel-body h1{font-size:28px;font-weight:600}
+.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented .seg-btn{min-height:40px;font-size:14px}
+.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .review-counts{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (max-width:720px){
+  body:is([data-page="compliance"],[data-page="feng"]) .panel-footer a.secondary{display:none}
+  .work-panel:is([data-panel="compliance"],[data-panel="feng"]) .panel-body h1{font-size:22px}
+  .feng-toggle-word{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+}
+
 /* Original cases share the look picker and can be applied to the current result. */
 .quick-look-collections,.style-case-gallery,.browse-existing {display:grid;gap:12px;min-width:0}
 .style-case-filter {display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:start;gap:12px}

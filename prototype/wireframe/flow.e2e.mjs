@@ -756,7 +756,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(fit.inside, '平面圖須留在畫布內');
     assert.ok(Math.max(fit.across, fit.down) > .98, '平面圖須縮放到畫布可用範圍的寬或高，實際 ' + JSON.stringify(fit));
     if (!mobile) assert.ok(fit.canvas >= .6, '桌機平面圖須至少佔畫布寬度 60%，實際 ' + fit.canvas.toFixed(2));
-    await main.getByRole('group', {name:'風水篩選'}).getByRole('button', {name:/^待補／覆核/}).click();
+    await main.getByRole('group', {name:'風水篩選'}).getByRole('button', {name:/^待補 /}).click();
     await main.getByLabel('大門朝向（度）').fill('0');
     await main.getByLabel('入住或大修年份').fill('2025');
     await button('儲存並重算').click();
@@ -795,7 +795,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('逐條檢核，附來源');
     assert.deepEqual(await main.locator('[data-panel="compliance"] :is(.addon-bar, .panel-footer) a').evaluateAll(nodes =>
       nodes.map(node => node.textContent + ' ' + new URL(node.href).hash.slice(1).split('?')[0])), ['‹ 回你的家 edit', '回你的家 edit', '回編輯 edit']);
-    await link('回你的家').click();
+    await link(mobile ? '回編輯' : '回你的家').click();   // NM095: a phone keeps only 「回編輯」
     assert.equal(await route(), 'edit');
     await page.evaluate(() => { location.hash = location.hash.replace('#edit', '#project'); });
     await title('你家・辦公室');
@@ -806,7 +806,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看本案空間清單').click();
     await title('本案空間清單');
     assert.deepEqual(await main.locator('.whole-room-row b').allTextContents(), ['辦公室', '儲藏室']);
-    await button(/^儲藏室/).click();
+    await button(/^儲藏室 /).click();   // the room's row; F1's tab along the picture is 「儲藏室」 alone
     await main.getByRole('img', {name:/^(儲藏室平面配置|整戶示意平面（不是實際格局）・目前在看儲藏室)$/}).waitFor();
     await link('回家具與材質').click();
     await title('儲藏室用到的');
@@ -1567,7 +1567,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const rowsBeforeAdopt = await rowsChanged();
     await checkLink(0);
     await title('逐條檢核，附來源');
-    assert.equal(await main.locator('.plan-float-pin').count(), 3, '法規平面圖須有 1、2、3 標記');
+    // N65: the pins are the numbers of the list that is shown (at most three), so 1 on the plan is 1 in the list.
+    const shownChecks = await main.locator('.check-result').count();
+    assert.ok(shownChecks > 0);
+    assert.equal(await main.locator('.plan-float-pin').count(), Math.min(3, shownChecks), '法規平面圖的標記對應清單編號');
     // D4: three groups, the first one with anything in it is open; every finding names its source with the clause placeholder.
     const groups = main.getByRole('group', {name:'法規篩選'}).getByRole('button');
     assert.deepEqual((await groups.allTextContents()).map(text => text.replace(/ \d+$/, '')), ['要處理', '待補', '沒問題']);

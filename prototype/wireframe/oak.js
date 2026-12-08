@@ -2111,19 +2111,21 @@ function reviewGroup(groups, picked, findings = [], prefix = '') {
   return groups.some(([key]) => key === picked) ? picked : (groups.find(([, , count]) => count > 0) ?? groups[0])[0];
 }
 
+/** Whether a finding is listed under a review's filter (要處理 keeps the ones set aside as 不處理, so they can be taken back). */
+const findingShown = (item, filter) => filter === 'open' ? item.status === '要處理'
+  : filter === 'missing' ? ['待補資料', '待覆核'].includes(item.status) : filter === 'ok' ? item.status === '沒問題' : true;
+/** The listed findings, numbered 1, 2, 3… as on N65/N7, so a plan marker and its finding carry the same number. */
+const shownFindings = (findings, filter) => findings.filter(item => findingShown(item, filter));
+
 function findingList(findings, prefix, filter = 'all') {
   const adviceNote = prefix === 'c:'
     ? '（示意建議，是否需要申請由專業人員確認）'
     : '（傳統習俗參考，採納與否由你決定）';
-  return findings.map((item, index) => {
+  return shownFindings(findings, filter).map((item, index) => {
     const key = prefix + item.id;
     const dismissed = item.status === '要處理' && draft.dismissed.has(key);
     const open = item.status === '要處理' && !dismissed;
     const displayStatus = dismissed ? '不處理' : item.status;
-    // 要處理 keeps the ones set aside (不處理), so they can be taken back.
-    if (filter === 'open' && item.status !== '要處理') return null;
-    if (filter === 'missing' && !['待補資料', '待覆核'].includes(item.status)) return null;
-    if (filter === 'ok' && item.status !== '沒問題') return null;
     const tone = open ? 'red' : item.status === '沒問題' ? 'green' : 'linen';
     const article = el('article', {class:'check-result'},
       el('span', {class:'check-num' + (tone === 'green' ? ' ok' : tone === 'linen' ? ' linen' : '')}, String(index + 1)),
@@ -13072,16 +13074,24 @@ const pages = {
         details.querySelector('summary').focus();
         details.scrollIntoView({block:'start'});
       };
+      // F1 (N45/NM0453): the picture in a rounded card with the rooms along its foot, the rooms on one line each,
+      // the total at the foot of the panel, then 「下一間」 and the next step. The work items stay folded under the rooms.
+      const next = spaces[(spaces.indexOf(activeSpace()) + 1) % spaces.length] ?? spaces[0];
+      const pickRoom = index => { if (showHome) draft[viewKey] = '實景'; select(index); };
+      const editHref = href('edit') + (fromEditor && locationParams.get('room') ? '&room=' + encodeURIComponent(locationParams.get('room')) : '');
       return workspaceGrid(el('div', {class:'hub-stage whole-stage whole-quote-stage'},
         el('div', {class:'segmented whole-quote-views', role:'group', 'aria-label':'整戶報價檢視'},
           previewViews.map(view => button(view, refresh(() => { draft[viewKey] = view; }), quoteView === view, 'seg-btn'))),
-        previewStage),
-        workPanel({page:'whole', addon:true, back:fromEditor ? 'edit' : draft.quickDesign ? 'result' : 'project',
+        previewStage,
+        spaces.length > 1 && el('div', {class:'whole-quote-tabs', role:'group', 'aria-label':'切換房間'},
+          button('整戶', refresh(() => { draft[viewKey] = '等角'; }), showHome, 'whole-quote-tab'),
+          spaces.map(space => button(space.name, () => pickRoom(draft.spaces.indexOf(space)),
+            !showHome && draft.spaces.indexOf(space) === draft.activeSpace, 'whole-quote-tab')))),
+        workPanel({page:'whole', addon:!draft.quickDesign, back:fromEditor ? 'edit' : 'project',
           ...(fromEditor && {backLabel:'回編輯', backRoom:locationParams.get('room')}),
-          extraClass:'whole-quote-panel', titleText:draft.quickDesign ? '整戶報價' : '本案空間清單',
+          extraClass:'whole-quote-panel', titleText:draft.quickDesign ? '一間一間看，整戶一起算' : '本案空間清單',
           body:[
-            el('div', {class:'whole-total-box'},
-              el('small', {}, '本案已估價空間・示意總額'), el('strong', {}, estimateRange(costs))),
+            draft.quickDesign && spaces.length > 1 && liangBubble('點房間切換。整戶報價是每一間的暫估加總出來的。'),
             el('div', {class:'stack whole-quote-rooms'}, spaces.map(space => {
               const index = draft.spaces.indexOf(space);
               const size = focusedRoomGeometry(space);
@@ -13092,9 +13102,13 @@ const pages = {
             })),
             details,
             details && !draft.quickDesign && link('回家具與材質', 'materials', 'text-link'),
+            el('div', {class:'whole-total-box'},
+              el('small', {}, '本案已估價空間・示意總額'), el('strong', {}, estimateRange(costs))),
           ],
-          footer:[details ? button('看報價明細', openDetails, null, 'button secondary whole-quote-more') : link('回家具與材質', 'materials', 'button secondary'),
-            draft.unlocked ? link('繼續編輯', 'edit', 'button primary whole-quote-next') : link('解鎖精修與施工', 'unlock', 'button premium-action whole-quote-next')],
+          footer:[spaces.length > 1
+              ? button('下一間：' + next.name, () => pickRoom(draft.spaces.indexOf(next)), null, 'button secondary whole-quote-next-room')
+              : details ? button('看報價明細', openDetails, null, 'button secondary whole-quote-more') : link('回家具與材質', 'materials', 'button secondary'),
+            draft.unlocked ? el('a', {href:editHref, class:'button primary whole-quote-next'}, '繼續編輯') : link('解鎖精修與施工', 'unlock', 'button premium-action whole-quote-next')],
         }));
     }
     const {byRoom:costsByRoom, wholeHome} = homeCosts();
@@ -13423,13 +13437,13 @@ const pages = {
 
   compliance: () => {
     const findings = complianceFindings();
-    const pins = findings.filter(item => item.pin).slice(0, 3).map((item, idx) => [item.pin[0], item.pin[1], String(idx + 1),
-      item.status === '沒問題' ? 'green' : item.status === '待補資料' ? 'linen' : 'red']);
     const openN = openFindings(findings, 'c:');
     const missN = findings.filter(i => ['待補資料', '待覆核'].includes(i.status)).length;
     const okN = findings.filter(i => i.status === '沒問題').length;
     const groups = [['open', '要處理', openN], ['missing', '待補', missN], ['ok', '沒問題', okN]];
     const shown = draft.regFilter = reviewGroup(groups, draft.regFilter, findings, 'c:');
+    const pins = shownFindings(findings, shown).map((item, idx) => item.pin && [item.pin[0], item.pin[1], String(idx + 1),
+      item.status === '沒問題' ? 'green' : item.status === '待補資料' ? 'linen' : 'red']).filter(Boolean).slice(0, 3);
     return workspaceGrid(
       projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes, whole:draft.quickDesign === true}),
       workPanel({
@@ -13438,7 +13452,7 @@ const pages = {
           el('div', {class:'panel-note'}, IC.shield(), '檢核對象是目前的設計。法規檢查會提出建議，由你決定是否回編輯採納。'),
           el('div', {class:'segmented', role:'group', 'aria-label':'法規篩選'}, groups.map(([k, t, n]) =>
             button(t + ' ' + n, refresh(() => { draft.regFilter = k; }), shown === k, 'seg-btn'))),
-          el('small', {role:'status'}, findingCounts(findings, 'c:')),
+          el('small', {role:'status', class:'review-counts'}, findingCounts(findings, 'c:')),
           ...findingList(findings, 'c:', shown),
           el('small', {}, '提醒，不是合格判定。以上皆為示意結果，交付前由專業人員複核。'),
         ],
@@ -13448,32 +13462,33 @@ const pages = {
 
   feng: () => {
     const findings = fengFindings();
-    const pins = draft.fengOn
-      ? findings.map((item, idx) => Array.isArray(item.pin) && [item.pin[0], item.pin[1], String(idx + 1),
-        item.status === '沒問題' ? 'green' : item.status === '要處理' && !draft.dismissed.has('f:' + item.id) ? 'red' : 'linen'])
-        .filter(Boolean).slice(0, 3)
-      : [];
     const openN = openFindings(findings, 'f:');
     const okN = findings.filter(i => i.status === '沒問題').length;
     const missN = findings.filter(i => ['待補資料', '待覆核'].includes(i.status)).length;
-    const groups = [['open', '要處理', openN], ['ok', '沒問題', okN], ['missing', activeSpace() ? '待補／覆核' : '待補', missN]];
+    const groups = [['open', '要處理', openN], ['ok', '沒問題', okN], ['missing', '待補', missN]];
     const shown = draft.fengFilter = reviewGroup(groups, draft.fengFilter, findings, 'f:');
+    const listed = shownFindings(findings, shown);
+    const pins = draft.fengOn
+      ? listed.map((item, idx) => Array.isArray(item.pin) && [item.pin[0], item.pin[1], String(idx + 1),
+        item.status === '沒問題' ? 'green' : item.status === '要處理' && !draft.dismissed.has('f:' + item.id) ? 'red' : 'linen'])
+        .filter(Boolean).slice(0, 3)
+      : [];
     return workspaceGrid(
       projectReviewPlan({topPill:'檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）', pins, marks:draft.changes, whole:true,
         // Single spaces: number each finding on the room plan, red while it still needs handling.
-        notes:draft.fengOn ? findings.map((item, index) => item.pin && !Array.isArray(item.pin) && {...item.pin, n:index + 1,
+        notes:draft.fengOn ? listed.map((item, index) => item.pin && !Array.isArray(item.pin) && {...item.pin, n:index + 1,
           ok:item.status !== '要處理' || draft.dismissed.has('f:' + item.id)}).filter(Boolean) : []}),
       workPanel({
         page:'feng', addon:true, back:'edit', titleText:'逐項檢查與建議',
         headerRight: el('label', {class:'feng-toggle-label'},
           el('input', {type:'checkbox', ...(draft.fengOn ? {checked:''} : {}), onchange:() => { draft.fengOn = !draft.fengOn; render(false); }}),
-          '納入風水'),
+          el('span', {}, '納入', el('span', {class:'feng-toggle-word'}, '風水'))),
         body:[
           el('div', {class:'panel-note'}, IC.compass(), '檢核對象：目前的設計（第 ' + draft.layoutVersion + ' 版）。只檢查，不改格局；採納的建議會交回編輯。'),
           draft.fengOn && el('div', {class:'segmented', role:'group', 'aria-label':'風水篩選'}, groups.map(([k, t, n]) =>
             button(t + ' ' + n, refresh(() => { draft.fengFilter = k; }), shown === k, 'seg-btn'))),
           // The counts repeat the filter (hidden on a phone, as on the board) unless they say more (不處理／待覆核); 已略過 stays.
-          el('small', {role:'status', class:draft.fengOn && !/不處理|待覆核/.test(findingCounts(findings, 'f:')) ? 'feng-counts' : null},
+          el('small', {role:'status', class:draft.fengOn ? 'review-counts' : null},
             draft.fengOn ? findingCounts(findings, 'f:') : '已略過風水，這一版不檢查。'),
           ...(draft.fengOn ? findingList(findings, 'f:', shown) : []),
           el('small', {}, '風水是傳統習俗的參考，不是安全或法規判定。採納後會出新的一版，法規會重查。'),
