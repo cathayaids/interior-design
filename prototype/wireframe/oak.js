@@ -5411,6 +5411,7 @@ function ownPage() {
     oninput:event => { piece.link = event.target.value; }});
   const productField = el('label', {class:'own-product-field' + (piece.link ? ' open' : '')}, '商品連結（選填）', product);
   const enterLink = () => { productField.classList.add('open'); product.focus(); };
+  if (draft.quickDesign === true) return ownBoard();
   return workspaceGrid(
     el('figure', {class:'own-placement-stage'},
       plan,
@@ -5448,6 +5449,97 @@ function ownPage() {
       ],
       footer:[link('取消', 'edit', 'button secondary'), submit],
     }));
+
+  // The quick flow's board layout (N63 / NM063): the room in 3D with the piece in it, the photo or link, the size, one verdict.
+  function ownBoard() {
+    const size = edits => ({...room, edits:edits ?? room.edits});
+    const media = el('div', {class:'media reference-stage model own-board-model', role:'group', 'aria-label':activeRoomName() + '・自備家具放置預覽'},
+      el('img', {class:'reference-plan', src:previewSource(initial[3]), alt:activeRoomName() + '・自備家具放置預覽'}));
+    let model = modelControls(media, size(initial[3]), look);
+    queueMicrotask(() => model.restart());
+    const placed = el('span', {class:'own-board-chip own-board-placed'}, initial[0] ? '你的家具放進來了' : '這個尺寸放不下');
+    const aisle = el('span', {class:'own-board-chip own-board-aisle', 'aria-hidden':'true'}, initial[2]);
+    const stage = el('figure', {class:'own-board-stage'}, media, model.controls, placed,
+      el('span', {class:'own-board-chip own-board-hint'}, '放在這裡，照真實尺寸'), aisle);
+    // The 3D follows a committed size (change), the words follow every keystroke (input).
+    const reshape = () => {
+      const [ok, , cap, edits] = fit();
+      placed.textContent = ok ? '你的家具放進來了' : '這個尺寸放不下';
+      aisle.textContent = cap;
+      media.querySelector('.reference-plan').src = previewSource(edits);
+      scene?.dispose();
+      scene = undefined;
+      model.controls.remove();
+      media.querySelectorAll('canvas').forEach(node => node.remove());
+      model = modelControls(media, size(edits), look);
+      media.after(model.controls);
+      model.restart();
+    };
+    const sizeLine = el('span', {class:'own-size-line'});
+    const verdict = el('span', {class:'own-size-verdict'});
+    const sync = () => {
+      const ok = fit()[0];
+      sizeLine.textContent = [piece.w, piece.d, piece.h].map(value => value > 0 ? value : '–').join(' × ') + ' 公分';
+      verdict.textContent = ok ? '放得下' : '放不下';
+      verdict.classList.toggle('bad', !ok);
+      fitCard.classList.toggle('own-fit-ok', ok);
+      aisle.textContent = fit()[2];
+      placed.textContent = ok ? '你的家具放進來了' : '這個尺寸放不下';
+    };
+    const field = (name, key) => el('label', {class:'own-board-dim'}, el('span', {}, name),
+      el('span', {class:'own-board-box'},
+        el('input', {type:'number', min:'1', max:'400', step:'1', required:'', inputmode:'numeric', value:String(piece[key]), 'aria-label':name + '（公分）',
+          oninput:event => { piece[key] = event.target.valueAsNumber; update(); sync(); },
+          onchange:reshape}),
+        el('span', {'aria-hidden':'true'}, '公分')));
+    product.placeholder = '貼上連結';
+    const choose = event => { selectPhoto(event); mediaRow.classList.toggle('has-photo', Boolean(piece.photo)); };
+    const filePick = (cls, label, attrs, ...face) => el('label', {class:cls}, ...face,
+      el('input', {type:'file', 'aria-label':label, accept:'image/*', ...attrs, onchange:choose}));
+    const thumb = filePick('own-thumb', '選一張家具照片', {}, photo, el('span', {class:'own-thumb-empty', 'aria-hidden':'true'}, IC.camera(), '加照片'));
+    photoName.textContent = piece.photo ? '照片已上傳' : '照片（選填）';
+    photo.addEventListener('load', () => { photoName.textContent = '照片已上傳'; });
+    const mediaRow = el('div', {class:'own-media' + (piece.photo ? ' has-photo' : '')}, thumb,
+      el('div', {class:'own-media-fields'}, productField, photoName));
+    productField.classList.add('own-board-field');
+    const linkSource = el('button', {type:'button', class:'own-source-action', onclick:() => { mediaRow.classList.add('open'); enterLink(); }},
+      ic('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', 22), '貼商品連結');
+    const photoSource = filePick('own-source-action', '拍一張照', {capture:'environment'}, ic('<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3.5"/>', 22), el('span', {}, '拍一張照'));
+    submit.replaceChildren(el('span', {class:'own-wide-only'}, '放進我家'), el('span', {class:'own-narrow-only'}, '放進去'));
+    sync();
+    return workspaceGrid(stage,
+      workPanel({
+        page:'own', titleText:'放你自己的家具',
+        body:[
+          el('div', {class:'own-wide-only'}, liangBubble('給我一張照片或商品連結，再告訴我尺寸。我照真實大小放進去，放不下會跟你說。')),
+          el('form', {id:'own-form', class:'own-board-form', onsubmit:placeOwn},
+            el('div', {class:'own-source-actions own-narrow-only'}, photoSource, linkSource),
+            mediaRow,
+            el('div', {class:'own-board-dims own-wide-only'}, field('寬', 'w'), field('深', 'd'), field('高', 'h')),
+            el('details', {class:'own-size-row own-narrow-only'},
+              el('summary', {}, el('span', {class:'own-size-text'}, el('b', {}, '寬 × 深 × 高'), sizeLine), verdict),
+              el('div', {class:'own-board-dims'}, field('寬', 'w'), field('深', 'd'), field('高', 'h'))),
+            fitCard,
+            el('small', {class:'own-board-note'}, '自己帶的家具不算進報價，施工清單會標「屋主自備」。')),
+        ],
+        footer:[link('取消', 'edit', 'button secondary own-wide-only'), submit],
+      }), 'own-board');
+  }
+  function placeOwn(event) {
+    event.preventDefault();
+    if (!fit()[0]) return;
+    const result = runCommand(ownCommand());
+    if (!result.ok) {
+      fitText.textContent = result.message;
+      fitCard.classList.add('bad');
+      return;
+    }
+    piece.sketch = '';
+    const mine = roomEdits(space).own.at(-1);
+    draft.editItem = 'own:' + mine.id;
+    draft.editMessage = '你的家具放進來了（平面、3D、施工圖都看得到，標「屋主自備」，不計入報價）。 ' + result.message;
+    go('edit');
+  }
 }
 
 // ===== ONE HOME (WP5): opening a home is looking at its own 3D, with one main action =====
