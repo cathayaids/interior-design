@@ -7577,6 +7577,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await m.getByText('進階方案・第 2 步／2', {exact:true}).waitFor();
     assert.match(await m.locator('.paid-plan-row').innerText(), /進階\s*年繳/);
     await m.getByRole('radio', {name:'LINE Pay'}).check();
+    // 「D2 延伸：單選膠囊」: the chosen way to pay is the white capsule in ink at 600, the others transparent at 400.
+    const methods = await m.locator('.paid-board .paid-step-methods label').evaluateAll(labels => labels.map(label => {
+      const style = getComputedStyle(label);
+      return {text:label.innerText.trim(), checked:label.querySelector('input').checked, look:[style.backgroundColor, style.color, style.fontWeight]};
+    }));
+    assert.ok(methods.length > 1, 'H2 有好幾種付款方式');
+    for (const item of methods) assert.deepEqual(item.look, item.checked ? ['rgb(255, 255, 255)', 'rgb(31, 29, 26)', '600'] : ['rgba(0, 0, 0, 0)', 'rgb(31, 29, 26)', '400'],
+      'H2 付款方式「' + item.text + '」' + (item.checked ? '（選中，白膠囊）' : '（沒選）'));
+    assert.deepEqual(methods.filter(item => item.checked).map(item => item.text), ['LINE Pay']);
     await m.getByRole('checkbox', {name:'電子發票（示意）'}).uncheck();
     await on.link('回方案').click();   // NU2: back from H2 is the plans
     await on.title('選一個方案');
