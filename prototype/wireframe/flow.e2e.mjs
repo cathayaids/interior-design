@@ -7521,19 +7521,19 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await on.button('年繳・省 [N]%').click();
     await on.button('試玩進階').click();
     // H1: the account step names the design the person just made.
-    await on.title('先建立帳號');
+    await on.title('先建立帳號，再升級');
     assert.equal(await on.route(), 'signup');
     await m.getByText('進階方案・第 1 步／2', {exact:true}).waitFor();
-    const carried = await m.locator('.paid-step-carry strong').textContent();
+    const carried = await m.locator('.paid-step-carry strong').textContent() + ' ' + await m.locator('.paid-carry-detail').textContent();
     assert.match(carried, /^客廳・靜謐橡木 .+萬・5\.64 × 4\.74 公尺$/, 'H1 帶進帳號的是剛做的設計：' + carried);
     for (const name of ['用 LINE 繼續', '用 Google 繼續', '用 Email 繼續']) await on.button(name).waitFor();
     // Back from H1 is the plan tab of the same home, with the billing cycle as it was left.
-    await on.link('回上一步').click();
+    await on.link('回方案').click();
     await on.title('選一個方案');
     assert.equal(projectOf(tab), home);
     assert.equal(await on.button('年繳・省 [N]%').getAttribute('aria-pressed'), 'true', '回到方案頁時保留年繳');
     await on.button('試玩進階').click();
-    await on.title('先建立帳號');
+    await on.title('先建立帳號，再升級');
     // The sign-in cannot be stored: nothing says signed in, H1 stays for another try and H2 stays closed.
     await tab.evaluate(() => {
       const put = IDBObjectStore.prototype.put;
@@ -7553,39 +7553,39 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await retryClaim.click();
     await retryClaim.waitFor(); // still out of space, stays in H1 with one retry
     assert.equal(await on.route(), 'signup');
-    await on.link('回上一步').click();
+    await on.link('回方案').click();
     await on.title('選一個方案');
     await on.button('試玩進階').click();
-    await on.title('先建立帳號');   // not H2: the claim was never stored
+    await on.title('先建立帳號，再升級');   // not H2: the claim was never stored
     await tab.goto(base + '#checkout?project=' + home);
-    await on.title('先建立帳號');
+    await on.title('先建立帳號，再升級');
     assert.equal((await tab.evaluate(id => window.draftStore.read(id), home))?.claimed ?? false, false, '認領沒存成時作品仍未認領');
     await on.button('用 LINE 繼續').click();
     await retryClaim.waitFor();
     await tab.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
     await retryClaim.click();
     // H2: checkout. The choices made here survive going back and forth.
-    await on.title('結帳');
+    await on.title('付款');
     assert.equal(await on.route(), 'checkout');
     await m.getByText('進階方案・第 2 步／2', {exact:true}).waitFor();
-    await m.getByText('進階・年繳', {exact:true}).waitFor();
+    assert.match(await m.locator('.paid-plan-row').innerText(), /進階\s*年繳/);
     await m.getByRole('radio', {name:'LINE Pay'}).check();
     await m.getByRole('checkbox', {name:'電子發票（示意）'}).uncheck();
-    await on.link('回上一步').click();
-    await on.title('先建立帳號');
+    await on.link('回方案').click();   // NU2: back from H2 is the plans
+    await on.title('選一個方案');
     assert.equal(projectOf(tab), home);
     await tab.goBack();
-    await on.title('結帳');
+    await on.title('付款');
     assert.equal(await m.getByRole('radio', {name:'LINE Pay'}).isChecked(), true, '付款方式保留');
     assert.equal(await m.getByRole('checkbox', {name:'電子發票（示意）'}).isChecked(), false, '發票設定保留');
     await tab.reload();
-    await on.title('結帳');
+    await on.title('付款');
     assert.equal(await m.getByRole('radio', {name:'LINE Pay'}).isChecked(), true, '重新整理後付款方式仍保留');
-    // After the reload 「回上一步」 still leads to H1 of this home, as before it.
-    assert.equal(new URL(await on.link('回上一步').evaluate(node => node.href)).hash, '#signup?project=' + home, '重新整理後回上一步仍是同案的建立帳號');
-    // Cancel leaves the home as it was: not opened, back on the tab the plans were opened from.
-    await m.getByRole('link', {name:'取消，回到設計'}).click();
-    await on.title(/^客廳・/, 12000);
+    // After the reload 「回方案」 still leads to the plans of this home.
+    assert.equal(new URL(await on.link('回方案').evaluate(node => node.href)).hash, '#pricing?project=' + home, '重新整理後回方案仍是同案的方案');
+    // Leaving H2 leaves the home as it was: not opened.
+    await on.link('回方案').click();
+    await on.title('選一個方案');
     assert.equal(projectOf(tab), home);
     await tab.goto(base + '#edit?project=' + home);
     await tab.waitForFunction(() => document.body.dataset.page);
@@ -7593,7 +7593,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // Signed in already: the plans lead straight to H2. Confirming sends nothing outside this site.
     await tab.goto(base + '#pricing?project=' + home + '&from=layout-preview');
     await on.button('試玩進階').click();
-    await on.title('結帳');
+    await on.title('付款');
     const outside = [];
     const watch = request => { if (!request.url().startsWith(base) && !request.url().startsWith('data:') && !request.url().startsWith('blob:')) outside.push(request.method() + ' ' + request.url()); };
     const posts = [];
@@ -7652,7 +7652,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     {
       const {profile, tab, tabErrors, m, on, home} = await freshProfile();
       await on.button('試玩進階').click();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       await tab.evaluate(() => window.draftStore.idle());
       await holdStore(tab);
       await on.button('用 LINE 繼續').click();
@@ -7681,17 +7681,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     {
       const {profile, tab, m, on, home} = await freshProfile();
       await on.button('試玩進階').click();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       await tab.evaluate(() => window.draftStore.idle());
       await holdStore(tab);
       await on.button('用 Google 繼續').click();
       const retry = m.getByRole('button', {name:'重新載入再試一次'});
       await retry.waitFor({timeout:15000});
       await retry.click();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       assert.equal(projectOf(tab), home);
       await on.button('用 Google 繼續').click();
-      await on.title('結帳');
+      await on.title('付款');
       assert.equal(projectOf(tab), home);
       await profile.close();
     }
@@ -7699,7 +7699,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     {
       const {profile, tab, m, on, home} = await freshProfile();
       await on.button('試玩進階').click();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       await tab.evaluate(() => window.draftStore.idle());
       const holder = await profile.newPage();
       await holder.goto(base + 'oak.css');
@@ -7711,29 +7711,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.ok(await m.getByRole('button', {name:'重新載入再試一次'}).isEnabled());
       assert.equal(projectOf(tab), home);
       await holder.close();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       await on.button('用 Google 繼續').click();
-      await on.title('結帳');
+      await on.title('付款');
       assert.equal(projectOf(tab), home);
       await profile.close();
     }
-    // Cancelling while the sign-in is still being stored: the person stays where cancel took them.
+    // Leaving while the sign-in is still being stored: the person stays where 「回方案」 took them.
     {
       const {profile, tab, tabErrors, m, on, home} = await freshProfile();
       await on.button('試玩進階').click();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       await tab.evaluate(() => window.draftStore.idle());
       await holdStore(tab);
       await on.button('用 LINE 繼續').click();
       await m.getByText('正在把這台裝置的作品帶進帳號…', {exact:true}).waitFor();
-      await m.getByRole('link', {name:'取消，回到設計'}).click();
-      await on.title(/^客廳・/, 12000);
+      await on.link('回方案').click();
+      await on.title('選一個方案');
       await tab.evaluate(() => { window.__hold = false; });
       await tab.waitForFunction(id => window.draftStore.read(id).then(project => project?.claimed === true), home);
       await tab.evaluate(() => window.draftStore.idle());
       await tab.waitForTimeout(300);
-      assert.equal(await tab.evaluate(() => document.body.dataset.page), 'result', '取消後，稍後存好的登入不會把人帶去結帳');
-      await on.title(/^客廳・/, 12000);
+      assert.equal(await tab.evaluate(() => document.body.dataset.page), 'pricing', '離開後，稍後存好的登入不會把人帶去付款');
+      await on.title('選一個方案');
       assert.equal(projectOf(tab), home);
       assert.deepEqual(tabErrors, []);
       await profile.close();

@@ -12421,25 +12421,21 @@ const signedInHere = () => { const project = projects.get(projectId); return pro
 let justOpened = null;   // the project and deadline for its one-time C2 layer
 let teamNote = '';   // said when a fourth team is tried (C5)
 const paidTier = () => planOptions.find(option => option.name === draft.previewTier) ?? planOptions[1];
-/** What the homeowner takes into the account: the room, its style, its quote and its size, as they made it. */
-function designSummary() {
+/** What the homeowner takes into the account (NU1): the room and its style, then its quote and its size, as they made it. */
+function designCarry() {
   const space = activeSpace();
   const size = space ? focusedRoomGeometry(space) : referenceRoom();
   const metres = value => Math.round(value * 100) / 100;   // the size form takes centimetres
-  return activeRoomName() + '・' + roomStyleLabel(space) + ' ' + estimate() + '・' + metres(size.w) + ' × ' + metres(size.d) + ' 公尺';
+  return [activeRoomName() + '・' + roomStyleLabel(space), estimate() + '・' + metres(size.w) + ' × ' + metres(size.d) + ' 公尺'];
 }
-function paidStep(step, titleText, body, footer) {
-  return el('section', {class:'pricing-shell paid-step', 'aria-labelledby':'paid-step-title'},
-    el('header', {class:'pricing-header'},
-      backToHome('pricing-brand'),
-      el('a', {href:href(planOrigin()), 'aria-label':'取消，回到設計'}, '×'),
-      el('small', {class:'paid-step-count'}, paidTier().name + '方案・第 ' + step + ' 步／2'),
-      el('h1', {id:'paid-step-title'}, titleText)),
-    el('div', {class:'paid-step-body'}, body),
-    el('footer', {class:'paid-step-footer'}, footer),
-    el('p', {class:'pricing-note'}, '示意流程：不會建立帳號，也不會扣款。'));
-}
+/** The way back from H1／H2 (NU1／NU2 「‹ 回方案」): the plans of this home, opened from where they were opened before. */
+const backToPlans = (className, label = '回方案') => el('a', {href:href('pricing'), class:className, 'aria-label':label},
+  el('span', {'aria-hidden':'true'}, '‹'), el('span', {class:'paid-back-label'}, ' ' + label));
+const paidCount = step => paidTier().name + '方案・第 ' + step + ' 步／2';
+// Said under the main action of both steps: this is a demo (the boards' terms and card-processor lines would not be true here).
+const paidDemoNote = () => el('small', {class:'paid-demo-note'}, '示意流程：不會建立帳號，也不會扣款。');
 let signupVisit = null;   // one stay on H1 for one home; render() ends it when another page or home is shown
+/* ---- H1 (NU1／NMU1): a photo on the left (on top on a phone), the three ways in on the right. ---- */
 function signupPage() {
   const visit = signupVisit ??= {project:projectId, state:'idle'};
   const waiting = visit.state === 'waiting';
@@ -12447,9 +12443,10 @@ function signupPage() {
   const failed = visit.state === 'failed';
   const status = el('p', {class:'paid-step-status', role:failed ? 'alert' : 'status'},
     slow ? '儲存比平常久。你可以繼續等，或重新載入這個設計再試。' : waiting ? '正在把這台裝置的作品帶進帳號…' : failed ? '現在存不進這台裝置，作品還沒帶進帳號。請再試一次。' : '');
-  const signIn = async () => {
+  const signIn = way => async () => {
     if (visit !== signupVisit || visit.state === 'waiting') return;
     visit.state = 'waiting';
+    visit.way = way ?? visit.way ?? 'LINE';
     render(false);
     const timer = setTimeout(() => {
       if (signupVisit !== visit || visit.state !== 'waiting') return;
@@ -12467,25 +12464,36 @@ function signupPage() {
     }
     draft.signedIn = true;
     draft.paidFrom = 'signup';
+    rememberDemoSignIn(visit.way);
     saveProjects();
     go('checkout');
   };
-  return paidStep(1, '先建立帳號', [
-    el('p', {}, '先試玩帳號與結帳流程。這個設計會留在目前的裝置。'),
-    el('p', {class:'paid-step-carry'}, el('small', {}, '這次試玩的設計'), el('strong', {}, designSummary())),
-    status,
-    slow ? button('重新載入再試一次', () => location.reload(), null, 'button primary') : !waiting && el('div', {class:'paid-step-choices', role:'group', 'aria-label':failed ? '重試建立帳號' : '建立帳號的方式'},
-      failed ? button('再試一次', signIn, null, 'button primary') : [
-        button('用 LINE 繼續', signIn, null, 'button primary'),
-        button('用 Google 繼續', signIn, null, 'button secondary'),
-        button('用 Email 繼續', signIn, null, 'button secondary')]),
-
-  ], [link('回上一步', 'pricing', 'button secondary')]);
+  const [carryTitle, carryDetail] = designCarry();
+  const photo = projectPhoto(stages.length - 1, draft);
+  return el('div', {class:'paid-board paid-step paid-signup'},
+    el('div', {class:'paid-photo', style:'background-image:url("' + photo + '")'}, backToPlans('paid-back')),
+    el('section', {class:'paid-panel', 'aria-labelledby':'paid-step-title'},
+      el('div', {class:'paid-brand'}, brandMark(30), el('span', {class:'paid-step-count'}, paidCount(1))),
+      el('div', {class:'paid-main'},
+        el('h1', {id:'paid-step-title'}, '先建立帳號，再升級'),
+        el('p', {class:'paid-lead'}, '訂閱後的編輯、版本和施工圖，都要存在你的帳號裡。剛剛做的設計會一起帶進去。'),
+        status,
+        slow ? button('重新載入再試一次', () => location.reload(), null, 'button primary') : !waiting && el('div', {class:'paid-step-choices', role:'group', 'aria-label':failed ? '重試建立帳號' : '建立帳號的方式'},
+          failed ? button('再試一次', signIn(), null, 'button primary') : [
+            button('用 LINE 繼續', signIn('LINE'), null, 'button primary paid-line'),
+            button('用 Google 繼續', signIn('Google'), null, 'button secondary'),
+            button('用 Email 繼續', signIn('Email'), null, 'button secondary')]),
+        paidDemoNote()),
+      el('div', {class:'paid-step-carry'},
+        el('img', {src:photo, alt:'', class:'paid-carry-thumb'}),
+        el('span', {}, el('small', {}, '會一起帶進帳號'), el('strong', {}, carryTitle), el('small', {class:'paid-carry-detail'}, carryDetail)))));
 }
 const PAY_METHODS = ['信用卡', 'LINE Pay', 'Apple Pay'];
+/* ---- H2 (NU2／NMU2): the plan and what it opens on the left, the payment on the right. A demo: no card is asked for. ---- */
 function checkoutPage() {
   if (!signedInHere()) { location.replace(href('signup')); return el('section', {}); }
   const tier = paidTier(), annual = draft.planCycle === 'year';
+  const quick = draft.quickDesign === true;
   const method = PAY_METHODS.includes(draft.payMethod) ? draft.payMethod : PAY_METHODS[0];
   const pay = () => {
     // A demo: nothing is sent anywhere. The plan opens for this home and the editor says so once (C2).
@@ -12493,22 +12501,36 @@ function checkoutPage() {
     justOpened = {project:projectId, until:null};   // the three seconds start once the layer is on screen
     go('edit');
   };
-  return paidStep(2, '結帳', [
-    el('p', {class:'paid-step-demo'}, '這是進階試玩，無需付款，也不會寄發票。'),
-    el('dl', {class:'paid-step-summary'},
-      el('dt', {}, '方案'), el('dd', {}, tier.name + '・' + (annual ? '年繳' : '月繳')),
-      el('dt', {}, '本次試玩'), el('dd', {}, 'NT$0'),
-      el('dt', {}, '這個設計'), el('dd', {}, designSummary())),
-    el('fieldset', {class:'paid-step-methods'}, el('legend', {}, '示意付款方式'),
-      PAY_METHODS.map(name => el('label', {},
-        el('input', {type:'radio', name:'pay-method', value:name, ...(name === method ? {checked:''} : {}),
-          onchange:() => { draft.payMethod = name; saveProjects(); }}), name))),
-    el('label', {class:'paid-step-invoice'},
-      el('input', {type:'checkbox', ...(draft.payInvoice !== false ? {checked:''} : {}),
-        onchange:event => { draft.payInvoice = event.target.checked; saveProjects(); }}),
-      '電子發票（示意）'),
-  ], [link('回上一步', draft.paidFrom === 'signup' ? 'signup' : 'pricing', 'button secondary'),
-    button('開啟進階試玩，開始編輯', pay, null, 'button primary')]);
+  // The prices are not decided: the quick flow's words (SPEC 12/08), 「待定」 for a year.
+  const price = annual ? ['待定', ''] : ['NT$200–300', '／月・預估'];
+  const way = demoSignInWay();
+  const field = (label, shown, className = '') => el('div', {class:'paid-field ' + className},
+    el('span', {class:'paid-field-label'}, label), el('span', {class:'paid-field-box', 'aria-label':label + '：示意，不用填'}, shown));
+  return el('div', {class:'paid-board paid-step paid-checkout'},
+    el('section', {class:'paid-plan', 'aria-label':'方案'},
+      backToPlans('paid-back'),
+      el('span', {class:'paid-step-count'}, paidCount(2)),
+      el('div', {class:'paid-plan-row'}, el('b', {}, tier.name), el('span', {class:'paid-cycle'}, annual ? '年繳' : '月繳'),
+        el('b', {class:'paid-price'}, price[0]), price[1] && el('span', {class:'paid-unit'}, price[1])),
+      el('ul', {class:'paid-features'}, (quick ? quickPlanFeatures[1] : tier.features).slice(0, 4).map(item => el('li', {}, IC.check(), el('span', {}, item)))),
+      el('p', {class:'paid-step-demo'}, '這是進階試玩，無需付款，也不會寄發票。')),
+    el('section', {class:'paid-panel', 'aria-labelledby':'paid-step-title'},
+      el('div', {class:'paid-who'}, el('span', {class:'home-avatar', 'aria-hidden':'true'}, '你'),
+        el('span', {}, way ? '已用 ' + way + ' 登入（示意）' : '已登入（示意）')),
+      el('h1', {id:'paid-step-title'}, '付款'),
+      el('fieldset', {class:'paid-step-methods'}, el('legend', {class:'paid-sr'}, '示意付款方式'),
+        PAY_METHODS.map(name => el('label', {},
+          el('input', {type:'radio', name:'pay-method', value:name, ...(name === method ? {checked:''} : {}),
+            onchange:() => { draft.payMethod = name; saveProjects(); render(false); screen.querySelector('input[name=pay-method][value="' + name + '"]')?.focus({preventScroll:true}); }}), el('span', {}, name)))),
+      method === '信用卡'
+        ? [field('卡號', '•••• •••• •••• ••••'), el('div', {class:'paid-field-pair'}, field('到期日', '月／年'), field('安全碼', '•••'))]
+        : el('p', {class:'paid-method-note'}, '示意：不會轉到 ' + method + '，按下面的按鈕直接開始試玩。'),
+      el('label', {class:'paid-field paid-step-invoice'}, el('span', {class:'paid-field-label'}, '電子發票'),
+        el('span', {class:'paid-field-box'},
+          el('input', {type:'checkbox', 'aria-label':'電子發票（示意）', ...(draft.payInvoice !== false ? {checked:''} : {}),
+            onchange:event => { draft.payInvoice = event.target.checked; saveProjects(); }}),
+          el('span', {}, '手機條碼載具'))),
+      el('div', {class:'paid-cta'}, button('開啟進階試玩，開始編輯', pay, null, 'button primary'), paidDemoNote())));
 }
 /** The older demo advances after three seconds. The quick flow waits for its main action. */
 function openedLayer() {
