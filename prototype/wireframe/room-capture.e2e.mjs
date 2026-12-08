@@ -65,7 +65,7 @@ for (const engine of [chromium, webkit]) {
     await onGather();
     await page.getByRole('heading', {name:'書房估好了',exact:true}).waitFor();
     await button('我量給你').click();
-    const reviewLength = page.getByRole('spinbutton', {name:'房間長度（公尺）',exact:true});
+    const reviewLength = page.getByRole('spinbutton', {name:'房間長邊（公尺）',exact:true});
     await reviewLength.fill('4.05');
     await button('確認長度').click();
     await page.waitForURL(url => url.hash.startsWith('#gather?') && !url.hash.includes('captureReview'));
@@ -89,6 +89,7 @@ for (const engine of [chromium, webkit]) {
     await page.waitForURL(url => url.hash.startsWith('#gather?') && !url.hash.includes('captureReview'));
     const longer = (await page.evaluate(async id => { await window.draftStore.idle(); return window.draftStore.read(id); },projectId)).draft.spaces[0];
     assert.deepEqual([longer.w, longer.d], ['4.05', '5.2'], '長邊在寬那一邊時，量到的長邊記在寬');
+    assert.equal(await page.locator('.flow-gather-note').textContent(), '已記下書房的長邊。', '提示說長邊，不說長度');
     await button(/^查看巡拍.*3 張照片/).click();
     await onCapture();
     const saved = page.getByRole('region', {name:'已保存的巡拍照片'}).getByRole('img');
