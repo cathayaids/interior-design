@@ -5866,12 +5866,14 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 #screen .board-sheet-foot .button {min-height:52px;border-radius:16px;font-size:15px;font-weight:600;white-space:nowrap}
 #screen .board-sheet-foot .secondary {flex:none;padding:0 20px}
 #screen .board-sheet-foot .primary {flex:1;justify-content:center}
-.edit-board .board-narrow-only {display:none !important}
+/* Narrow-only parts are hidden only on wide screens, so on a phone each keeps its own display (the 施工圖 link stays inline-flex). */
+@media (min-width: 900px) {
+  #screen .edit-board .board-narrow-only {display:none}
+}
 /* The board has no site header: 「‹ 整間」 is the way back. */
 body[data-page="edit"]:has(.edit-board) .site-header {display:none}
 @media (max-width: 899px) {
   .edit-board .board-wide-only {display:none !important}
-  .edit-board .board-narrow-only {display:revert !important}
   .edit-board {display:flex;flex-direction:column;gap:0;padding:0;height:100svh;min-height:640px}
   .edit-board-stage {flex:none;height:340px;border-radius:0}
   .board-stage-head {left:12px;right:12px;top:12px;gap:8px}
