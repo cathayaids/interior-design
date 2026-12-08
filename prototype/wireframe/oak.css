@@ -2706,7 +2706,7 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 #screen .pill.red {background:var(--red);color:#FFFFFF}
 #screen .pill:is(.linen,.ink,.muted) {background:var(--linen);color:var(--ink)}
 /* Disabled wins over all of the above. */
-#screen :is(button,.button):is(:disabled,[aria-disabled="true"]):not(.impression-option):not(.choice-card):not(.style-card):not(.team-card):not(.tier-card):not(.option-card):not(.plan-room):not(.edit-spot) {
+#screen :is(button,.button):is(:disabled,[aria-disabled="true"]):not(.impression-option):not(.choice-card):not(.style-card):not(.team-card):not(.tier-card):not(.option-card):not(.plan-room):not(.edit-spot):not(.still-chip) {
   background:var(--disabled-fill);color:var(--disabled-ink);opacity:1;cursor:not-allowed;box-shadow:none;filter:none;
 }
 /* Compact actions inside a text field or a toolbar keep the colours at control height. */
@@ -7275,9 +7275,6 @@ body[data-page="model-stills"]:has(.photo-flow) .site-header{display:none}
 .photo-flow .still-frame .still-frame-chips .still-frame-hint{position:static;transform:none;display:inline-flex;align-items:center;min-height:38px;padding:0 14px;background:none;border-radius:0;font-size:13px;font-weight:400;color:var(--ink);white-space:nowrap}
 .photo-flow .still-frame .still-chip{min-height:38px;padding:0 14px;border:0;border-radius:24px;background:none;color:var(--ink);font:inherit;font-size:13px;font-weight:400;white-space:nowrap;cursor:not-allowed}
 .photo-flow .still-frame .still-chip[aria-pressed="true"]{background:var(--paper)}
-/* 即將開放的 chip 照 board 的樣子，不套全站 disabled 灰底。 */
-#screen .photo-flow .still-frame .still-chip[aria-disabled="true"]{background:none !important;color:var(--ink) !important}
-#screen .photo-flow .still-frame .still-chip[aria-disabled="true"][aria-pressed="true"]{background:var(--paper) !important}
 .photo-flow .still-frame .still-chip:focus-visible{outline:var(--focus-ring);outline-offset:2px}
 @media (max-width:1023px){
   .photo-flow .still-frame .still-frame-chips{display:none}
