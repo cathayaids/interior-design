@@ -380,22 +380,22 @@ async function run(mode) {
       assert.deepEqual(record.draft.entry, {path:'say'});
     });
 
-    await step('K3：讀圖失敗可在同案改用最接近的格局，保留已選風格', async () => {
+    await step('K3：讀圖失敗可在同案用最像的格局繼續，保留已選風格', async () => {
       failRead = true;
       await page.goto(at('?flow=quick', '#where'));
       if (phone) await tab('我有圖').click();
       await main.getByLabel('上傳平面圖').setInputFiles({name:'unclear.jpg', mimeType:'image/jpeg', buffer:picture});
-      await main.getByRole('button', {name:'先選最接近的格局'}).waitFor();
+      const closest = main.getByRole('button', {name:'用最像的格局繼續'});
+      await closest.waitFor();
+      assert.match(await main.locator('.state-card-closest').innerText(), /最像的：2房1廳・約 25 坪/);
       const id = projectOf(page);
       const beforeDrawings = drawings.length;
       const look = main.locator('.quick-look').first();
       const index = Number(await look.getAttribute('data-look'));
       await look.click();
-      await main.getByRole('button', {name:'先選最接近的格局'}).click();
-      await page.waitForFunction(() => location.hash.startsWith('#where?'));
-      await layoutCard('2房1廳').click();
-      await next().click();
+      await closest.click();
       await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      assert.equal((await stored(page, id)).draft.entry.layout, '2r1l');
       assert.equal(projectOf(page), id);
       const kept = main.getByRole('group', {name:'沿用已選風格'}).getByRole('button');
       assert.equal(await kept.getAttribute('aria-pressed'), 'true');
@@ -416,7 +416,7 @@ async function run(mode) {
       await context.setOffline(true);
       const before = drawings.length;
       await main.getByRole('button', {name:'變成 3D'}).click();
-      await main.getByText('已保留你的設計。連線恢復後會繼續。').waitFor();
+      await main.getByRole('heading', {name:'網路斷了'}).waitFor();
       assert.equal(drawings.length,before);
       await context.setOffline(false);
       await page.waitForFunction(() => location.hash.startsWith('#result?'));
