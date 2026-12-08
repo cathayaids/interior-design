@@ -1,5 +1,5 @@
 // 12/07 風格要美 B（技術計畫測試 c）：舊作品只換外觀，不動存檔。舊的雙風格草稿（第二風格不是主風格、0–11 號、
-// 有 edits.materials）走一遍：開 3D → 整間 → 單間 → 回我的家。草稿 JSON 逐位元相同、修訂號不變、沒有送出任何生成。
+// 有 edits.materials）走一遍：開 3D → 整間 → 單間 → 編輯頁 → 回我的家。草稿 JSON 逐位元相同、修訂號不變、沒有送出任何生成。
 // node prototype/wireframe/old-draft.e2e.mjs http://127.0.0.1:5173/ [截圖資料夾]
 import {strict as assert} from 'node:assert';
 import {mkdirSync} from 'node:fs';
@@ -79,6 +79,12 @@ async function check(engine, size) {
       if (shots) await page.screenshot({path:`${shots}/old-${project.id}-home-${size.join('x')}.png`});
       await main.locator('.focus-modes button', {hasText:'房間'}).first().click();
       await main.locator('.focus-scene-stage[data-ready]').waitFor({timeout:30000});
+      // Opening the editor (E3 board) reads nothing either: its swap cards load on the first swap tap, not on open.
+      await page.goto(`${site.origin}${site.pathname}?flow=quick#edit?project=${project.id}`);
+      await main.locator('.board-sheet #editor-title').waitFor({timeout:30000});
+      await page.waitForTimeout(1500);
+      assert.deepEqual(posts, [], `${label} ${project.name}：打開編輯頁 0 個 POST`);
+      if (shots) await page.screenshot({path:`${shots}/old-${project.id}-edit-${size.join('x')}.png`});
       await page.goto(`${site.origin}${site.pathname}?flow=quick#homes`);
       await main.locator('.home-project', {hasText:project.name}).waitFor();
       await page.waitForTimeout(500);

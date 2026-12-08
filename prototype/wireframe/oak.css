@@ -6225,3 +6225,6 @@ body[data-page="model-stills"]:has(.photo-flow) .site-header{display:none}
 @media (max-width:1023px){
   .photo-flow .still-frame .still-frame-chips{display:none}
 }
+/* E3: 看素材庫的款 reads the catalogue on tap (opening the editor sends nothing). */
+.board-title:has(.board-catalog-ask) {flex-wrap:wrap}
+#screen .board-title .board-catalog-ask {margin-left:auto;min-height:32px;padding:0;font-size:13px;font-weight:400;white-space:nowrap}

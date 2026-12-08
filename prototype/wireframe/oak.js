@@ -5051,7 +5051,10 @@ function editPage() {
       class:'board-card', 'aria-pressed':String(pressed), ...(disabled ? {disabled:''} : {}), ...(title ? {title} : {}), ...data, onclick},
       thumb, el('b', {}, name), el('small', {}, line), el('strong', {}, cost));
     let cards = [], status = '';
-    if (canSwapCatalog) {
+    // The catalogue is read on the first swap tap (a piece picked in 3D, or 看素材庫的款), never just by opening the
+    // editor: reopening a draft sends nothing. Until then the piece's own styles fill the grid.
+    const catalogAsked = draft.pieceActive || furnitureCatalogState.has(item.key) || furnitureCatalogPending.has(item.key);
+    if (canSwapCatalog && catalogAsked) {
       if (!furnitureCatalogState.has(item.key) && !furnitureCatalogPending.has(item.key)) loadFurnitureCatalog(item.key);
       const products = (furnitureCatalogCache.get(item.key) ?? []).slice(0, 4);
       const state = furnitureCatalogState.get(item.key);
@@ -5086,6 +5089,10 @@ function editPage() {
       });
     }
     if (!cards.length && !status) status = piece ? item.label + '沒有其他款式，可以換材質或放自己的。' : '在 3D 點一件家具，就能換。';
+    const askCatalog = canSwapCatalog && !catalogAsked && button('看素材庫的款', () => {
+      loadFurnitureCatalog(item.key);
+      rerender('.board-cards .board-card, .board-status');
+    }, null, 'text-link board-catalog-ask');
     const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
     const materials = item.surface && lib() ? surfaceOptions(lib(), item.key) : [...item.materials, ...libSwatches];
     const materialOpen = draft.editTab === '換材質' && materials.length > 0 && !removed;
@@ -5121,7 +5128,7 @@ function editPage() {
     const sheet = el('section', {class:'board-sheet edit-panel', 'aria-labelledby':'editor-title'},
       el('div', {class:'board-sheet-body'},
         el('div', {class:'board-title'}, el('h1', {id:'editor-title', tabindex:'-1'}, title),
-          el('small', {}, el('span', {class:'board-wide-only'}, '都是素材庫裡買得到的'), el('span', {class:'board-narrow-only'}, '買得到的'))),
+          el('small', {}, el('span', {class:'board-wide-only'}, '都是素材庫裡買得到的'), el('span', {class:'board-narrow-only'}, '買得到的')), askCatalog),
         cards.length > 0 && el('div', {class:'board-cards', role:'group', 'aria-label':item.label + '的替換選擇', 'data-catalog-slot':item.key,
           oncatalogready:() => rerender()}, cards),
         status && el('p', {class:'board-status', role:'status', 'data-catalog-slot':item.key, oncatalogready:() => rerender()}, status),
