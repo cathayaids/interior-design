@@ -13,6 +13,18 @@ import { fileURLToPath } from 'node:url';
 export const PALETTE = {ink:'#1F1D1A', oak:'#C9A77C', brick:'#A8482F', moss:'#6F7F68', linen:'#EEEAE3', paper:'#F6F4EF', card:'#FFFFFF'};
 export const RADII = [12, 16, 24];
 export const WEIGHTS = [400, 600];
+// A sign-in provider's own button keeps its brand colour (LINE's green, as on the boards N44_Save and NM044_Save). It
+// is allowed only in a rule whose every selector names that button's class, and the rewrite leaves it as written.
+export const BRAND = {'board-save-line':'#06C755'};
+const brandOf = selectors => {
+  const list = listOf(selectors.replace(/\/\*[\s\S]*?\*\//g, ''));
+  return Object.entries(BRAND).find(([name]) => list.length > 0 && list.every(selector => classNames(selector).includes(name)))?.[1];
+};
+const keepBrand = (body, brand, apply) => {
+  if (!brand) return apply(body);
+  const kept = new RegExp(brand + '\\b', 'gi');
+  return apply(body.replace(kept, '\u0001')).replaceAll('\u0001', brand);
+};
 
 const triple = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
 const TRIPLES = Object.fromEntries(Object.entries(PALETTE).map(([name, hex]) => [name, triple(hex)]));
@@ -212,7 +224,7 @@ const applyOverlay = body => {
 
 /** A whole stylesheet, rule by rule. */
 export const applySpec = text => text.replace(RULE, (match, selector, body) =>
-  selector + '{' + (isOverlayRule(selector) ? applyOverlay(body) : applyDeclarations(body)) + '}');
+  selector + '{' + keepBrand(body, brandOf(selector), isOverlayRule(selector) ? applyOverlay : applyDeclarations) + '}');
 
 /** Everything in a stylesheet that the spec does not allow, as readable findings. */
 export function offSpec(text, name) {
@@ -220,18 +232,18 @@ export function offSpec(text, name) {
   for (const rule of text.matchAll(RULE)) {
     const line = text.slice(0, rule.index + rule[1].length).split('\n').length;
     const overlay = isOverlayRule(rule[1]);
-    for (const finding of offSpecDeclarations(rule[2], name + ':' + line, {radii:!overlay, blackShadows:overlay})) found.push(finding);
+    for (const finding of offSpecDeclarations(rule[2], name + ':' + line, {radii:!overlay, blackShadows:overlay, brand:brandOf(rule[1])})) found.push(finding);
   }
   return found;
 }
 
 /** The same check for declarations only. `name` already says where they are. `blackShadows`: black is allowed in a shadow. */
-export function offSpecDeclarations(text, name, {radii:checkRadii = true, blackShadows = false} = {}) {
+export function offSpecDeclarations(text, name, {radii:checkRadii = true, blackShadows = false, brand} = {}) {
   const found = [];
   const line = at => text.slice(0, at).split('\n').length - 1;
   const shadows = blackShadows ? [...text.matchAll(SHADOW)].map(match => [match.index, match.index + match[0].length]) : [];
   const blackInShadow = (at, rgb) => isBlack(rgb) && shadows.some(([from, to]) => at >= from && at < to);
-  const allowed = new Set(Object.values(PALETTE).map(value => value.toUpperCase()));
+  const allowed = new Set([...Object.values(PALETTE), ...(brand ? [brand] : [])].map(value => value.toUpperCase()));
   for (const match of text.matchAll(/#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g)) {
     const digits = match[1].length <= 4 ? [...match[1]].map(char => char + char).join('') : match[1];
     if (!allowed.has(match[0].toUpperCase()) && !blackInShadow(match.index, triple('#' + digits))) found.push(`${name}+${line(match.index)} colour ${match[0]}`);
