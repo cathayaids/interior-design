@@ -12964,7 +12964,10 @@ function modelStillsPage() {
   let light = Object.hasOwn(STILL_LIGHTS, params.get('light')) ? params.get('light') : 'noon';
   const view = el('div', {class:'still-frame'}, el('span', {class:'still-frame-box', 'aria-hidden':'true'}),
     el('span', {class:'still-frame-label', 'aria-hidden':'true'}, '這一張會照這個框拍'),
-    el('span', {class:'still-frame-hint', 'aria-hidden':'true'}, '拖曳調角度'));
+    el('div', {class:'still-frame-chips', role:'group', 'aria-label':'視角高度', onpointerdown:event => event.stopPropagation()},
+      el('span', {class:'still-frame-hint'}, '拖曳調角度'),
+      ...[['站高 160', true], ['坐下 110', false]].map(([name, pressed]) => el('button', {type:'button', class:'still-chip',
+        'aria-pressed':String(pressed), 'aria-disabled':'true', onclick:() => { notice.textContent = name + ' 即將開放'; }}, name))));
   const notice = el('small', {role:'status'});
   const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
   async function waitReady() {
