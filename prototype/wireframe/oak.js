@@ -11981,8 +11981,11 @@ function focusedResultPage() {
     const soon = el('p', {class:'board-save-soon', role:'status'});
     const provider = (name, className) => el('button', {type:'button', class:'board-save-provider ' + className,
       onclick:() => { soon.textContent = '用 ' + name + ' 登入即將開放，可以先存在這台裝置。'; }}, '用 ' + name + ' 繼續');
+    // Only a tap outside the sheet closes it: on a phone a close also leaves the page, so a tap on its padding must not.
     const dialog = el('dialog', {class:'board-save', 'aria-labelledby':'result-save-title', onclick:event => {
-      if (event.target === dialog) dialog.close();
+      if (event.target !== dialog) return;
+      const box = dialog.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
     }},
     el('div', {class:'board-save-body'},
       el('h2', {id:'result-save-title'}, '存下來，下次接著做'),
@@ -11997,7 +12000,7 @@ function focusedResultPage() {
       soon.textContent = '';
       if (!('leaving' in dialog.dataset)) return;
       delete dialog.dataset.leaving;
-      location.hash = '#entry';
+      if (dialog.isConnected) location.hash = '#entry';   // a sheet from a screen already left must not move the page
     });
     return dialog;
   }

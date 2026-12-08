@@ -5821,6 +5821,13 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 /* A room's own 平面 (a room with no whole-home plan, or a 3D that failed) sits between the board's top bar and its bottom bars. */
 #screen .focused-result[data-board] .focus-scene-stage:is([data-mode="plan"],[data-scene-state="failed"]) .focus-scene-plan {inset:88px 24px 104px;width:calc(100% - 48px);height:calc(100% - 192px)}
 @media (max-width:1024px) {#screen .focused-result[data-board] .focus-scene-stage:is([data-mode="plan"],[data-scene-state="failed"]) .focus-scene-plan {inset:72px 12px 152px;width:calc(100% - 24px);height:calc(100% - 224px)}}
+/* When 3D fails, 重試 3D sits just above the 光影 bar (not behind it) and the plan stops above that card. */
+#screen .focused-result[data-board] .focus-scene-stage[data-scene-state="failed"] .focus-scene-status {bottom:108px}
+#screen .focused-result[data-board] .focus-scene-stage[data-scene-state="failed"] .focus-scene-plan {height:calc(100% - 296px)}
+@media (max-width:1024px) {
+  #screen .focused-result[data-board] .focus-scene-stage[data-scene-state="failed"] .focus-scene-status {bottom:152px}
+  #screen .focused-result[data-board] .focus-scene-stage[data-scene-state="failed"] .focus-scene-plan {height:calc(100% - 332px)}
+}
 @media (min-width:1025px) {#screen .focused-result[data-board] .board-phone.board-phone,#screen .focused-result .board-save .board-phone.board-phone {display:none}}
 #screen .focused-result[data-board] .board-header {
   position:absolute;z-index:3;left:var(--b-in);right:var(--b-in);top:var(--b-in);display:flex;align-items:center;gap:12px;margin:0;padding:0;
