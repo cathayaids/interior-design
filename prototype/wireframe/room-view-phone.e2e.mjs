@@ -335,6 +335,16 @@ async function run(browser) {
       const info = main.locator('dialog.board-info');
       await main.locator('.board-quote').click();
       await info.getByRole('button', {name:/^看報價明細/}).waitFor();
+      if (size[0] < 1024) {
+        // NM053 is a solid card (Owner 63fe377d item 6): nothing under it shows through, and its rows stack without overlap.
+        assert.deepEqual(await info.evaluate(node => { const style = getComputedStyle(node);
+          return [style.backgroundColor, style.backdropFilter || style.webkitBackdropFilter || 'none']; }), ['rgb(255, 255, 255)', 'none'], `${label}：手機重點卡片不透明`);
+        const boxes = await info.locator(':scope > :not([hidden])').evaluateAll(nodes => nodes.map(node => {
+          const box = node.getBoundingClientRect(); return [node.className, box.top, box.bottom]; }));
+        for (const [i, [name, , bottom]] of boxes.slice(0, -1).entries()) assert.ok(bottom <= boxes[i + 1][1] + .5, `${label}：${name}和${boxes[i + 1][0]}不重疊`);
+        const more = await info.locator('.board-info-more').boundingBox(), card = await info.boundingBox();
+        assert.ok(more.y + more.height <= card.y + card.height, `${label}：「訂閱後打開」在卡片裡`);
+      }
       // 重點 closes only on a tap outside the card, never on its padding. The point is the card's left padding halfway
       // down (its corners are rounded, so a corner point is outside it).
       const edge = await info.boundingBox();

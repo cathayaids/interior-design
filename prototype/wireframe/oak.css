@@ -6047,6 +6047,9 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .focused-result[data-board] .board-info {
     position:fixed;left:20px;right:20px;bottom:calc(16px + env(safe-area-inset-bottom));width:auto;max-width:none;max-height:calc(100% - 32px);padding:16px 16px 14px;
   }
+  /* NM053 is a solid card: the 光影 bar and 解鎖完整設計 under it must not show through its rows (doubled class: the glass
+     rule above counts its :is() list as a class and two tags). */
+  #screen .focused-result[data-board] .board-info.board-info {background:var(--card);-webkit-backdrop-filter:none;backdrop-filter:none}
   #screen .focused-result[data-board] .board-info-number {font-size:34px}
   #screen .focused-result[data-board] .board-info-row {min-height:53px}
   #screen .focused-result .board-save.board-save {
