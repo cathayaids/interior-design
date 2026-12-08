@@ -6077,11 +6077,11 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 #screen .focused-result[data-board] .bq-title h1 {margin:0;font-size:30px;font-weight:600;line-height:1.6;letter-spacing:-.02em}
 #screen .focused-result[data-board] .bq-basis {font-size:14px;color:rgba(31,29,26,.62)}
 #screen .focused-result[data-board] .bq-age-row {display:flex}
-#screen .focused-result[data-board] .bq-ages {display:flex;flex:1;gap:2px;padding:3px;border-radius:20px;background:#EEEAE3}
+#screen .focused-result[data-board] .bq-ages {display:flex;flex:1;gap:2px;padding:3px;border-radius:20px;background:var(--linen)}
 #screen .focused-result[data-board] .bq-ages button {
   min-height:36px;padding:0 14px;border:0;border-radius:17px;background:transparent;color:#1F1D1A;font:inherit;font-size:13px;cursor:pointer;
 }
-#screen .focused-result[data-board] .bq-ages button[aria-pressed="true"] {background:#FFFFFF;font-weight:600}
+#screen .focused-result[data-board] .bq-ages button[aria-pressed="true"] {background:var(--card);color:var(--ink);font-weight:600}
 #screen .focused-result[data-board] .bq-total-text {display:flex;align-items:baseline;gap:10px}
 #screen .focused-result[data-board] .bq-total-text output {font-size:64px;font-weight:600;letter-spacing:-.03em;line-height:1}
 #screen .focused-result[data-board] .bq-total-text b {font-size:20px;font-weight:600}
