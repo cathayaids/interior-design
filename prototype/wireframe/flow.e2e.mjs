@@ -8815,19 +8815,30 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   });
 
   group = 'scenarios';
-  await step('E3 看板式編輯：換一款報價會變、復原回原值；所有工具只在這次瀏覽有效，重新整理回看板，草稿不變；E′ 各頁 0 個 photo-render 請求', async () => {
+  await step('E3 看板式編輯：打開就有 4 張素材庫卡片、換一款報價會變、復原回原值、焦點不掉；所有工具只在這次瀏覽有效，重新整理回看板，草稿不變；素材庫讀不到時副標照實說；E′ 各頁 0 個 photo-render 請求', async () => {
     const {fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
     const device = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce', serviceWorkers:'block'});
     const api = [];
-    // Every request is answered here: generate-space gets the fixed fake answer, every other /api is 503.
+    // Every request is answered here, nothing reaches the server: generate-space gets the fixed fake answer, the catalogue
+    // list gets 4 fixed products from the test's own demo catalogue (until `catalogue` is turned off), every other /api is 503.
+    let catalogue = true;
     await device.route(/^https?:\/\//, route => {
       const request = route.request(), address = new URL(request.url());
       if (address.origin !== new URL(base).origin) return route.abort();
       if (!address.pathname.startsWith('/api/')) return route.continue();
       api.push(request.method() + ' ' + address.pathname + address.search);
       if (address.pathname === '/api/generate-space') return route.fulfill({json:fakeGenerate(request.postDataJSON())});
+      const body = request.method() === 'POST' ? request.postDataJSON() : null;
+      if (catalogue && address.pathname === '/api/curate-space' && body?.action === 'list-furniture') {
+        return route.fulfill({json:{products:(listFurniture(catalogPath, body.slotId) ?? []).slice(0, 4)}});
+      }
       return route.fulfill({status:503, json:{enabled:false}});
     });
+    // After a tap the keyboard focus stays on the page, never falling back to <body>.
+    const focusKept = async (tab, label) => {
+      await tab.waitForTimeout(200);
+      assert.notEqual(await tab.evaluate(() => document.activeElement?.tagName ?? 'BODY'), 'BODY', label + '：焦點沒有掉到 body');
+    };
     const id = 'demo-e3-board';
     const room = (materials = {}) => ({positions:{}, rotations:{}, removed:[], variants:{}, materials, added:[], own:[], nextId:1, style:null,
       locked:[], hidden:[], sizes:{}, curatedItems:[]});
@@ -8850,11 +8861,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       return JSON.stringify({draft:record.draft, rev:record.rev});
     }, id);
     try {
-      // Opening the board sends nothing: its swap cards are the piece's own styles until the first swap tap.
+      // Opening the board reads the catalogue once (SPEC 例外: one read-only POST /api/curate-space) and sends nothing else;
+      // its 4 cards are catalogue products on open, as on NE1/NME1.
       await tab.goto(base + '?flow=quick#edit?project=' + id);
       await sheet.locator('#editor-title').waitFor({timeout:30000});
+      await sheet.locator('.board-cards .board-card[data-product-id]').first().waitFor({timeout:15000});
       await tab.waitForTimeout(800);
-      assert.deepEqual(api.filter(line => !line.startsWith('GET ')), [], '打開看板式編輯不送 POST');
+      const sent = api.filter(line => !line.startsWith('GET '));
+      assert.ok(sent.filter(line => line === 'POST /api/curate-space').length <= 1, '打開看板式編輯最多讀 1 次素材庫：' + sent.join('、'));
+      assert.deepEqual(sent.filter(line => line !== 'POST /api/curate-space'), [], '打開看板式編輯不送其他非 GET 請求');
+      assert.equal(await sheet.locator('.board-cards .board-card[data-product-id]').count(), 4, '打開就是 4 張素材庫卡片');
+      assert.doesNotMatch(await sheet.locator('.board-title small').innerText(), /示意款/, '素材庫卡片的副標不寫示意款');
       const opened = await saved();
 
       // 所有工具 opens the full editor for this visit only; a reload is the board again; the draft is never written.
@@ -8878,8 +8895,26 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await other.click();
       await tab.waitForFunction(before => document.querySelector('main .board-quote')?.getAttribute('aria-label') !== before, start, {timeout:8000});
       assert.match(await quote(), /已換 1 件/, '換一款後報價標出已換');
+      await focusKept(tab, '換一款');
       await tab.locator('main .edit-toast').getByRole('button', {name:'復原這一步', exact:true}).click();
       await tab.waitForFunction(before => document.querySelector('main .board-quote')?.getAttribute('aria-label') === before, start, {timeout:8000});
+      await focusKept(tab, '復原這一步');
+
+      // The catalogue unreadable (503): the piece's own styles fill the grid and the subtitle says so, instead of
+      // 都是素材庫裡買得到的. A fresh tab, so nothing is cached from the first read.
+      catalogue = false;
+      const offline = await device.newPage();
+      try {
+        await offline.goto(base + '?flow=quick#edit?project=' + id);
+        const offlineSheet = offline.locator('main .board-sheet');
+        await offlineSheet.locator('.board-cards .board-card').first().waitFor({timeout:15000});
+        assert.equal(await offlineSheet.locator('.board-card[data-product-id]').count(), 0, '素材庫讀不到時沒有商品卡片');
+        assert.ok(await offlineSheet.locator('.board-card small', {hasText:'示意款'}).count() > 0, '素材庫讀不到時用示意款');
+        assert.equal((await offlineSheet.locator('.board-title small').innerText()).trim(), '素材庫暫時讀不到，先用示意款', '副標照實說是示意款');
+      } finally {
+        await offline.close();
+        catalogue = true;
+      }
 
       // E′ is a demo: no panel asks /api/photo-render (register included); its 即將開放 controls are disabled.
       for (const panel of ['', 'how', 'rendering&angles=AB&light=noon', 'sample', 'fix', 'album']) {

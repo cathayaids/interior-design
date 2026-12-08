@@ -5049,11 +5049,9 @@ function editPage() {
     const cardOf = ({pressed, disabled, title, onclick, thumb, name, line, cost, data = {}}) => el('button', {type:'button',
       class:'board-card', 'aria-pressed':String(pressed), ...(disabled ? {disabled:''} : {}), ...(title ? {title} : {}), ...data, onclick},
       thumb, el('b', {}, name), el('small', {}, line), el('strong', {}, cost));
-    let cards = [], status = '';
-    // The catalogue is read on the first swap tap (a piece picked in 3D, or 看素材庫的款), never just by opening the
-    // editor: reopening a draft sends nothing. Until then the piece's own styles fill the grid.
-    const catalogAsked = draft.pieceActive || furnitureCatalogState.has(item.key) || furnitureCatalogPending.has(item.key);
-    if (canSwapCatalog && catalogAsked) {
+    let cards = [], status = '', samples = false;
+    // The board shows catalogue cards on open, so the editor reads the catalogue (one read-only POST /api/curate-space).
+    if (canSwapCatalog) {
       if (!furnitureCatalogState.has(item.key) && !furnitureCatalogPending.has(item.key)) loadFurnitureCatalog(item.key);
       const products = (furnitureCatalogCache.get(item.key) ?? []).slice(0, 4);
       const state = furnitureCatalogState.get(item.key);
@@ -5077,6 +5075,7 @@ function editPage() {
     // No catalogue here (service off or empty): the piece's own styles fill the grid instead of an empty panel.
     if (!cards.length && piece && item.variants.length > 1 && !furnitureCatalogPending.has(item.key)) {
       status = '';
+      samples = true;
       cards = item.variants.slice(0, 4).map((variant, index) => {
         const verdict = legacy || index === variantNow ? {ok:true} : validateEdit(room, {op:'swap', target:item.key, variant:index});
         return cardOf({pressed:!removed && !productNow && variantNow === index, disabled:!verdict.ok, title:verdict.ok ? null : verdict.reason,
@@ -5088,10 +5087,10 @@ function editPage() {
       });
     }
     if (!cards.length && !status) status = piece ? item.label + '沒有其他款式，可以換材質或放自己的。' : '在 3D 點一件家具，就能換。';
-    const askCatalog = canSwapCatalog && !catalogAsked && button('看素材庫的款', () => {
-      loadFurnitureCatalog(item.key);
-      rerender('.board-cards .board-card, .board-status');
-    }, null, 'text-link board-catalog-ask');
+    // 示意款 cards are not catalogue products, so the subtitle says so instead of 都是素材庫裡買得到的.
+    const subtitle = samples
+      ? el('small', {class:'board-subtitle-samples'}, canSwapCatalog ? '素材庫暫時讀不到，先用示意款' : '示意款')
+      : el('small', {}, el('span', {class:'board-wide-only'}, '都是素材庫裡買得到的'), el('span', {class:'board-narrow-only'}, '買得到的'));
     const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
     const materials = item.surface && lib() ? surfaceOptions(lib(), item.key) : [...item.materials, ...libSwatches];
     const materialOpen = draft.editTab === '換材質' && materials.length > 0 && !removed;
@@ -5127,7 +5126,7 @@ function editPage() {
     const sheet = el('section', {class:'board-sheet edit-panel', 'aria-labelledby':'editor-title'},
       el('div', {class:'board-sheet-body'},
         el('div', {class:'board-title'}, el('h1', {id:'editor-title', tabindex:'-1'}, title),
-          el('small', {}, el('span', {class:'board-wide-only'}, '都是素材庫裡買得到的'), el('span', {class:'board-narrow-only'}, '買得到的')), askCatalog),
+          subtitle),
         cards.length > 0 && el('div', {class:'board-cards', role:'group', 'aria-label':item.label + '的替換選擇', 'data-catalog-slot':item.key,
           oncatalogready:() => rerender()}, cards),
         status && el('p', {class:'board-status', role:'status', 'data-catalog-slot':item.key, oncatalogready:() => rerender()}, status),
