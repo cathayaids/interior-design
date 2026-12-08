@@ -6710,7 +6710,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.notEqual(productId, currentProduct, 'the plan must render the selected catalogue product');
     assert.notEqual(await quote.textContent(), beforeQuote, 'the quotation must change after choosing its listed price');
     // The catalogue is test data: the page calls it a trial product, never a real one.
-    await main.getByRole('heading',{name:'換一件・試用商品（示意）',exact:true}).waitFor();
+    await main.getByRole('heading',{name:'換一件・試用商品',exact:true}).waitFor();
     assert.doesNotMatch(await main.locator('.panel-tab-body').innerText(), /實體商品(?!。)/, 'mock products must not be called real products');
     assert.equal(await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card[aria-pressed="true"]').count(), 0,
       'with a trial product on the sofa no illustrative variant is the current one');
@@ -8176,7 +8176,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await main.getByRole('button', {name:'復原上一步'}).tap();
       assert.equal(await pieces.count(), initialPieces);
       await main.locator('.arrangement-stage [data-piece="chair"]').tap();
-      const caption = main.locator('.option-card').getByText('原本的・示意', {exact:true}).first();
+      const caption = main.locator('.option-card').getByText('原本的', {exact:true}).first();
       for (const size of sizes) {
         await page.setViewportSize(size);
         const fits = await caption.evaluate(node => {
