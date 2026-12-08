@@ -13,6 +13,7 @@ import { createDemoCatalog } from '../../catalog/demo-catalog.mjs';
 import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
 import { generativeInput } from '../fast-route/lib/generative-design.js';
 import { houseAAnalysis } from '../fast-route/test/fixtures/plan/house-a.mjs';
+import { wholeHomeFromBrief } from '../fast-route/lib/whole-home-brief.js';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
 // Without a shard argument, local callers run the original suite in order.
@@ -8810,6 +8811,88 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await other?.close().catch(() => {});
       await context.unroute('**/api/read-plan', answer);
       await page.evaluate(() => sessionStorage.removeItem('interior-design.flow')).catch(() => {});
+    }
+  });
+
+  group = 'scenarios';
+  await step('E3 看板式編輯：換一款報價會變、復原回原值；所有工具只在這次瀏覽有效，重新整理回看板，草稿不變；E′ 各頁 0 個 photo-render 請求', async () => {
+    const {fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    const device = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce', serviceWorkers:'block'});
+    const api = [];
+    // Every request is answered here: generate-space gets the fixed fake answer, every other /api is 503.
+    await device.route(/^https?:\/\//, route => {
+      const request = route.request(), address = new URL(request.url());
+      if (address.origin !== new URL(base).origin) return route.abort();
+      if (!address.pathname.startsWith('/api/')) return route.continue();
+      api.push(request.method() + ' ' + address.pathname + address.search);
+      if (address.pathname === '/api/generate-space') return route.fulfill({json:fakeGenerate(request.postDataJSON())});
+      return route.fulfill({status:503, json:{enabled:false}});
+    });
+    const id = 'demo-e3-board';
+    const room = (materials = {}) => ({positions:{}, rotations:{}, removed:[], variants:{}, materials, added:[], own:[], nextId:1, style:null,
+      locked:[], hidden:[], sizes:{}, curatedItems:[]});
+    const spaces = [{id:'living', name:'客廳', room:0, kind:'客廳', w:5.4, d:4.6, h:2.8, defaults:[5.4, 4.6], window:'落地窗'},
+      {id:'bed', name:'主臥', room:4, kind:'臥室', w:3.6, d:3.2, h:2.8, defaults:[3.6, 3.2], window:'半窗', edits:room()}];
+    await device.addInitScript(({id, spaces, homeModel, edits}) => {
+      if (sessionStorage.getItem('e3-seeded')) return;
+      const draft = {quickDesign:true, designStyles:[{index:6, weight:100}], designStylesFrom:'picked', spaces, homeModel, room:0, style:0,
+        activeSpace:0, unlocked:true, seen3D:true, sceneMode:'orbit', resultSaved:true, edits};
+      localStorage.setItem('interior-design.project.v2:' + id, JSON.stringify({v:2, id, name:'看板編輯', page:'result', rev:3, activeAt:Date.now(), draft}));
+      sessionStorage.setItem('e3-seeded', '1');
+    }, {id, spaces, homeModel:wholeHomeFromBrief(spaces, '兩房一廳，房間都接到走道'), edits:room()});
+    const tab = await device.newPage();
+    const errorsHere = [];
+    tab.on('pageerror', error => errorsHere.push(error.message));
+    const sheet = tab.locator('main .board-sheet');
+    const saved = async () => tab.evaluate(async id => {
+      await window.draftStore.idle();
+      const record = await window.draftStore.read(id);
+      return JSON.stringify({draft:record.draft, rev:record.rev});
+    }, id);
+    try {
+      // Opening the board sends nothing: its swap cards are the piece's own styles until the first swap tap.
+      await tab.goto(base + '?flow=quick#edit?project=' + id);
+      await sheet.locator('#editor-title').waitFor({timeout:30000});
+      await tab.waitForTimeout(800);
+      assert.deepEqual(api.filter(line => !line.startsWith('GET ')), [], '打開看板式編輯不送 POST');
+      const opened = await saved();
+
+      // 所有工具 opens the full editor for this visit only; a reload is the board again; the draft is never written.
+      await tab.locator('main .board-more').getByRole('link', {name:'所有工具', exact:true}).click();
+      await tab.locator('main').getByRole('heading', {level:1, name:/^編輯/}).waitFor({timeout:15000});
+      assert.equal(await tab.locator('main .board-sheet').count(), 0, '所有工具是完整編輯');
+      assert.match(new URL(tab.url()).hash, /&tools=all$/);
+      await tab.goto(base + '?flow=quick#edit?project=' + id);
+      await tab.locator('main').getByRole('heading', {level:1, name:/^編輯/}).waitFor({timeout:15000});
+      assert.equal(await tab.locator('main .board-sheet').count(), 0, '同一次瀏覽不帶參數回來，還是完整編輯');
+      await tab.reload();
+      await sheet.locator('#editor-title').waitFor({timeout:30000});
+      assert.equal(await saved(), opened, '所有工具來回、重新整理，草稿 {draft, rev} 不變');
+
+      // A swap card changes the quote; 復原這一步 brings it back.
+      const cards = sheet.locator('.board-cards .board-card');
+      await cards.first().waitFor();
+      const quote = () => tab.locator('main .board-quote').getAttribute('aria-label');
+      const start = await quote();
+      const other = sheet.locator('.board-cards .board-card[aria-pressed="false"]:not([disabled])').first();
+      await other.click();
+      await tab.waitForFunction(before => document.querySelector('main .board-quote')?.getAttribute('aria-label') !== before, start, {timeout:8000});
+      assert.match(await quote(), /已換 1 件/, '換一款後報價標出已換');
+      await tab.locator('main .edit-toast').getByRole('button', {name:'復原這一步', exact:true}).click();
+      await tab.waitForFunction(before => document.querySelector('main .board-quote')?.getAttribute('aria-label') === before, start, {timeout:8000});
+
+      // E′ is a demo: no panel asks /api/photo-render (register included); its 即將開放 controls are disabled.
+      for (const panel of ['', 'how', 'rendering&angles=AB&light=noon', 'sample', 'fix', 'album']) {
+        await tab.goto(base + '?flow=quick#model-stills?project=' + id + (panel ? '&panel=' + panel : ''));
+        await tab.locator('main .photo-flow').waitFor({timeout:15000});
+        await tab.waitForTimeout(1200);
+        const soon = await tab.locator('main button:has(.still-soon)').evaluateAll(nodes => nodes.filter(node => !node.disabled).map(node => node.textContent.trim()));
+        assert.deepEqual(soon, [], (panel || 'shots') + '：即將開放的按鈕都停用');
+      }
+      assert.deepEqual(api.filter(line => line.includes('/api/photo-render')), [], 'E′ 各頁 0 個 /api/photo-render 請求（含 register）');
+      assert.deepEqual(errorsHere, [], '沒有頁面錯誤');
+    } finally {
+      await device.close();
     }
   });
 
