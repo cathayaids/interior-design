@@ -2510,7 +2510,7 @@ function accountMenu() {
 }
 
 /* G3–G7 (NU3–NU7／NMU3–NMU7): one white column of four on a desktop, the same four as a bar at the bottom of a phone.
- * 收藏, 逛範例 and 說明 live in the 「⋯」 menu of 「我的家」 and in the account menu of every other page. */
+ * No board shows 收藏, 逛範例 or 說明 here, so they stay in the account menu of the pages outside this shell. */
 const accountNav = () => [['homes', '我的家', IC.home], ['members', '家人與共用', IC.users], ['billing', '方案與帳單', IC.card], ['settings', '設定', IC.gear]];
 // G0: a demo sign-in remembers only which way was pressed, on this device. Nothing is sent and no draft changes.
 const DEMO_SIGN_IN_KEY = 'interior-design.demo-sign-in.v1';

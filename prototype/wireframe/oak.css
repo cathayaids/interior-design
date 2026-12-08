@@ -5258,8 +5258,8 @@ body:has(main>.paid-board)>.site-header{display:none}
   .whole-quote-panel .panel-footer .whole-quote-next{width:100%}
 }
 
-/* F2/F3 (N65/N7, NM095/NM10): the review sits right under 「‹ 回你的家」 (no home row); the picked filter keeps the
-   site's ink look (one selected style); the counts are read out but not shown (the filter carries them); a phone keeps
+/* F2/F3 (N65/N7, NM095/NM10): the review sits right under 「‹ 回你的家」 (no home row); the filter is the white capsule
+   below; the counts are read out but not shown (the filter carries them); a phone keeps
    only 「回編輯」 at the foot (the 「‹ 回你的家」 bar and the filter stay, or the other groups could not be reached). */
 .work-panel:is([data-panel="compliance"],[data-panel="feng"])>.workspace-home{display:none}
 .work-panel:is([data-panel="compliance"],[data-panel="feng"]) .panel-body h1{font-size:28px;font-weight:600}

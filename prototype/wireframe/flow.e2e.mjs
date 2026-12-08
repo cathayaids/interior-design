@@ -6338,6 +6338,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
           selected:[...root.querySelectorAll(':is(.seg-btn, .pill-btn, .space-chip, .space-tabs button, .view-modes button, .focus-modes button)[aria-pressed="true"]')].filter(shown)
             // Tech Lead D2: the filters in CAPSULE_SELECTED_SCOPE are a white capsule; everything else stays ink.
             .map(node => ({...look(node), capsule:Boolean(node.closest(scope))})),
+          // D2 nit: the others in a capsule track are transparent at 400, so the choice is not carried by the background alone.
+          capsuleOff:[...root.querySelectorAll(scope + ' .seg-btn:not([aria-pressed="true"])')].filter(shown).map(look),
           nativeFiles:[...root.querySelectorAll('input[type=file]')].filter(node => shown(node) && getComputedStyle(node).opacity !== '0').length,
           off:[...off], tags,
           footers:[...root.querySelectorAll('.panel-footer, .focus-flow-footer, .unlock-actions')].filter(shown).map(footer =>
@@ -6355,6 +6357,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         assert.ok(item.height >= 52, where + ' 次要動作「' + item.text + '」高度 ' + item.height);
       }
       for (const item of found.selected.filter(item => item.capsule)) assert.deepEqual([item.bg, item.color, item.weight], [WHITE, INK, '600'], where + ' 選取中的「' + item.text + '」（白膠囊）');
+      for (const item of found.capsuleOff) assert.deepEqual([item.bg, item.color, item.weight], ['rgba(0, 0, 0, 0)', INK, '400'], where + ' 沒選的「' + item.text + '」（白膠囊軌道）');
       for (const item of found.selected.filter(item => !item.capsule)) assert.deepEqual([item.bg, item.color], [INK, WHITE], where + ' 選取中的「' + item.text + '」');
       assert.equal(found.nativeFiles, 0, where + ' 不應露出瀏覽器原生選檔鈕');
       assert.deepEqual(found.off, [], where + ' 有不在視覺規格內的值');
