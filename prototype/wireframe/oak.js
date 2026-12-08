@@ -10610,7 +10610,7 @@ function boardQuote(space, size, look, onQuoteChange, onPickRoom) {
           el('div', {}, el('span', {}, el('i', {style:'background:' + BOARD_QUOTE_COLOURS[index]}), label), parts[index])])),
         el('div', {class:'bq-share'}, rings[1], el('div', {}, ['工程', '設計', '家具家電'].map((label, index) =>
           el('span', {}, el('i', {style:'background:' + BOARD_QUOTE_COLOURS[index]}), label, shares[index])))),
-        el('span', {class:'bq-note'}, '單價依你所在地區的近期行情。這是初步報價，正式報價以現場丈量為準。'))),
+        el('span', {class:'bq-note'}, '單價為參考行情。這是初步報價，正式報價以現場丈量為準。'))),
     !empty && el('section', {class:'bq-list'},
       el('div', {class:'bq-list-head'}, el('b', {}, '完整報價單'), roomPicker),
       el('div', {class:'bq-scroll'}, list, el('span', {class:'bq-tip'}, '勾掉不要的項目，合計會馬上更新。')),
