@@ -133,12 +133,12 @@ function catalogueCardLines(product, kind, roomName) {
       .filter(Boolean).join('・')),
     el('small', {class:'catalog-price'}, price ? 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW') : '價格未提供')];
 }
-/** ⑥ K3: none of the products fits this spot. The closest ones are below; or the owner's own piece. */
+/** ⑥ K3: none of the products fits this spot. They are listed below (none fits); or the owner's own piece. */
 function noCatalogueMatch(products, fits, list) {
   if (products.some(fits)) return [];
-  const count = Math.min(3, products.length);
-  return [stateCard({icon:'match', tone:'moss', role:'status', title:'沒有一模一樣的', body:'素材庫裡找到 ' + count + ' 款最像的，或放你自己的家具。',
-    actions:[button('看最像的 ' + count + ' 款', () => list.querySelector('.catalog-product')?.scrollIntoView({block:'nearest'}), null, 'button primary'),
+  const count = products.length;
+  return [stateCard({icon:'match', tone:'moss', role:'status', title:'沒有一模一樣的', body:'這一類的 ' + count + ' 款都放不下這個位置。可以看看尺寸，或放你自己的家具。',
+    actions:[button('看這 ' + count + ' 款的尺寸', () => list.querySelector('.catalog-product')?.scrollIntoView({block:'nearest'}), null, 'button primary'),
       link('放我自己的', 'own', 'button secondary')]})];
 }
 const railLinks = document.querySelectorAll('[data-rail]');
@@ -8074,7 +8074,7 @@ function planReadFailureCard(state, id, run, earlier, fallback) {
   const retryable = !['notplan', 'toobig', 'media'].includes(run.error);
   const closest = !quickRooms(state).length && state.entry?.path === 'plan' && run.error !== 'media' && layoutById(WHERE_START.layout);
   const replace = quickPlanInput(id, '換一張圖', retryable || closest ? 'button secondary' : 'button primary');
-  return stateCard({icon:'plan', className:'quick-read-failure',
+  return stateCard({icon:'plan', className:'quick-read-failure state-sheet',
     title:run.error === 'notplan' ? '這張圖我看不太清楚' : run.error === 'media' ? '這個檔案不能用' : '讀圖沒有完成',
     body:run.error === 'notplan' ? PLAN_ERRORS.notplan + (closest ? '先用最像的格局做，之後再換。' : '')
       : run.error === 'media' ? wrongPlanMedia : PLAN_ERRORS[run.error] ?? PLAN_ERRORS.failed,
@@ -8087,12 +8087,12 @@ function planReadFailureCard(state, id, run, earlier, fallback) {
 }
 /** ② The design was not drawn (a quick design): try again, or another look. */
 function quickDrawFailure(failure, retry, state, back) {
-  return stateCard({icon:'redo', tone:'moss', title:'這次沒畫好', body:failure.error.message + ' 你選的都還在。',
+  return stateCard({icon:'redo', tone:'moss', className:'state-sheet', title:'這次沒畫好', body:failure.error.message + ' 你選的都還在。',
     actions:[button('再試一次', retry, null, 'button primary'), link('換個風格', quickInputPage(state), 'button secondary'), state.generated && back]});
 }
 /** ③ 變成 3D was pressed offline: the press is kept here and goes on by itself once online. */
 function offlineCard() {
-  return stateCard({icon:'offline', tone:'plain', role:'status', title:'網路斷了', body:'你選的都存在這台裝置，連上後自動繼續，不用重來。',
+  return stateCard({icon:'offline', tone:'plain', role:'status', className:'state-sheet', title:'網路斷了', body:'你選的都存在這台裝置，連上後自動繼續，不用重來。',
     actions:[button('重新連線', () => { if (navigator.onLine) window.dispatchEvent(new Event('online')); }, null, 'button primary')]});
 }
 
@@ -8745,6 +8745,7 @@ function confirmedComposing(state, id) {
     ],
     el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'));
 }
+
 
 /* B3 shows the measured walls while the confirmed request draws the whole home. */
 const QUICK_FURNITURE = {客廳:'沙發・茶几', 餐廳:'餐桌椅', 廚房:'流理台・冰箱', 衛浴:'浴櫃・淋浴', 臥室:'床・衣櫃', 書房:'書桌・書櫃', 儲藏室:'層架'};
@@ -12382,7 +12383,7 @@ function photoQuota(remaining) {
 }
 /** ④ None left: the photos taken are in the album; more can be added on the plans page (a demo, nothing is paid). */
 function photoQuotaUsedUp() {
-  return stateCard({icon:'photo', role:'status', className:'photo-quota-sheet', title:'這個空間的照片用完了',
+  return stateCard({icon:'photo', role:'status', className:'photo-quota-sheet state-sheet', title:'這個空間的照片用完了',
     body:'已拍的都在圖集。可以加購，或改拍 3D 截圖。', actions:[
       el('a', {href:href('pricing') + '&feature=photos', class:'button primary'}, '加購 10 張'),
       el('a', {href:modelStillsHref({panel:'album'}), class:'button secondary'}, '看圖集')]});
