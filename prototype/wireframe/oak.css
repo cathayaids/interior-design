@@ -6176,7 +6176,6 @@ body[data-page="model-stills"]:has(.photo-flow) .site-header{display:none}
 .photo-flow .still-sample-tile{position:relative;display:block;width:min(100%,456px);aspect-ratio:6/5;border-radius:24px;overflow:hidden}
 .photo-flow .still-sample-tile img{width:100%;height:100%;object-fit:cover}
 .photo-flow .still-download-all{min-height:44px}
-.home-photos-link{min-height:44px}
 @media (max-width:1023px){
   .model-stills.photo-flow{padding:8px 12px 12px}
   .photo-flow .still-wide-only{display:none}
