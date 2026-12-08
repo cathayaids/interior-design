@@ -8950,6 +8950,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         assert.deepEqual(soon, [], (panel || 'shots') + '：即將開放的按鈕都停用');
       }
       assert.deepEqual(api.filter(line => line.includes('/api/photo-render')), [], 'E′ 各頁 0 個 /api/photo-render 請求（含 register）');
+      // E′1 視角高度 chips (desktop only): 即將開放 but drawn as the board (NR1) — pressed paper with ink text, the other clear.
+      if (viewport.width >= 1024) {
+        await tab.goto(base + '?flow=quick#model-stills?project=' + id);
+        const chips = tab.locator('main .still-frame-chips .still-chip');
+        await chips.first().waitFor({timeout:15000});
+        const looks = await chips.evaluateAll(nodes => nodes.map(node => {
+          const css = getComputedStyle(node);
+          return {name:node.textContent.trim(), pressed:node.getAttribute('aria-pressed'), background:css.backgroundColor, color:css.color, weight:css.fontWeight, cursor:css.cursor};
+        }));
+        assert.deepEqual(looks, [
+          {name:'站高 160', pressed:'true', background:'rgb(246, 244, 239)', color:'rgb(31, 29, 26)', weight:'400', cursor:'not-allowed'},
+          {name:'坐下 110', pressed:'false', background:'rgba(0, 0, 0, 0)', color:'rgb(31, 29, 26)', weight:'400', cursor:'not-allowed'},
+        ], '視角高度 chip 照 NR1：按下的是紙色底、墨色字，另一個透明');
+        await chips.nth(1).click({force:true});
+        await focusKept(tab, '坐下 110');
+      }
       assert.deepEqual(errorsHere, [], '沒有頁面錯誤');
     } finally {
       await device.close();
