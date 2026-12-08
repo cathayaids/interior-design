@@ -333,6 +333,19 @@ async function run(browser) {
       const info = main.locator('dialog.board-info');
       await main.locator('.board-quote').click();
       await info.getByRole('button', {name:/^看報價明細/}).waitFor();
+      // 重點 closes only on a tap outside the card, never on its padding. The point is the card's left padding halfway
+      // down (its corners are rounded, so a corner point is outside it).
+      const edge = await info.boundingBox();
+      assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.matches('dialog.board-info'), [edge.x + 4, edge.y + edge.height / 2]), true);
+      await page.mouse.click(edge.x + 4, edge.y + edge.height / 2);
+      await page.waitForTimeout(300);
+      assert.ok(await info.evaluate(node => node.open), `${label}：點到重點卡片的邊不會關掉`);
+      if (size[0] < 1024) {
+        await page.mouse.click(size[0] / 2, Math.max(4, edge.y - 20));
+        await page.waitForTimeout(300);
+        assert.ok(!await info.evaluate(node => node.open), `${label}：點卡片外面會關掉`);
+        await main.locator('.board-quote').click();
+      }
       await info.getByRole('button', {name:/^看報價明細/}).click();
       const quote = main.getByRole('dialog', {name:'次臥的報價明細'});
       await quote.waitFor();

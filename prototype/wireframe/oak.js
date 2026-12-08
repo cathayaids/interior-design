@@ -12109,8 +12109,11 @@ function focusedResultPage() {
     el('span', {class:'board-divider board-desktop', 'aria-hidden':'true'}), quoteNotes,
     el('span', {class:'board-go', 'aria-hidden':'true'}, IC.arrow()));
   const infoRange = el('span', {class:'board-info-number'});
+  // Only a tap outside the card closes it, as with 存下來: a tap on its padding or between its rows must not.
   const info = el('dialog', {class:'board-info', 'aria-labelledby':'board-info-title', onclick:event => {
-    if (event.target === info) info.close();
+    if (event.target !== info) return;
+    const box = info.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) info.close();
   }},
   el('div', {class:'board-info-head'}, el('b', {id:'board-info-title'}, '這個' + space.name + '的重點'),
     el('button', {type:'button', class:'board-info-close', 'aria-label':'關閉', onclick:() => info.close()}, '✕')),
