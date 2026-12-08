@@ -10518,6 +10518,13 @@ function resultQuote(space, size, look, onQuoteChange, assessment) {
 const BOARD_QUOTE_KINDS = [['地面', ['floor']], ['牆面與天花', ['wall']], ['木作櫃體', ['cabinet']],
   ['水電', ['light', 'water', 'fixture']], ['窗簾', ['curtain']], ['基礎工程', ['base']], ['家具家電', ['furniture', 'extra']]];
 const BOARD_QUOTE_COLOURS = ['#1F1D1A', '#C9A77C', '#A8482F'];
+// A board sheet takes the focus itself when it opens, so a tap open puts no ring on its first button (✕, 用 LINE 繼續);
+// Tab from there still rings the next control, as :focus-visible does everywhere else.
+function openBoardSheet(dialog, modal = true) {
+  dialog.tabIndex = -1;
+  if (modal) dialog.showModal(); else dialog.show();
+  dialog.focus({preventScroll:true});
+}
 function boardQuote(space, size, look, onQuoteChange, onPickRoom) {
   const excluded = draft.excludedQuoteKeys;
   const quoteKey = item => resultQuoteKey(space, item);
@@ -11654,7 +11661,7 @@ function focusedResultPage() {
         if (quoteCorner.isConnected) quoteCorner.focus({preventScroll:true});
       });
       quoteHost.replaceChildren(page);
-      page.showModal();
+      openBoardSheet(page);
       return;
     }
     const assessment = combinedReport && assessmentSummary();
@@ -11934,7 +11941,7 @@ function focusedResultPage() {
     if (savingResults.has(project)) return;
     const alreadySignedIn = combinedReport ? project.claimed : [...projects.values()].some(project => project.draft.signedIn);
     if (alreadySignedIn) saveDesign();
-    else login.showModal();
+    else openLogin();
   }, null, 'button secondary');
   let save = isSaved() ? savedLink : saveButton;
   // A render can queue changes after building the header. Keep its control in sync when writes
@@ -11959,7 +11966,7 @@ function focusedResultPage() {
     if (!stored) {
       saveStatus.textContent = loginNote.textContent = '現在存不進這台裝置，還沒有存到「我的家」。請再按一次。';
       loginNote.setAttribute('role', 'alert');
-      if (login.isConnected && !login.open) login.showModal();
+      if (login.isConnected && !login.open) openLogin();
       return;
     }
     loginNote.hidden = true;
@@ -11979,6 +11986,7 @@ function focusedResultPage() {
       ? button(project.claimed ? '再存一次' : '只存這台裝置', saveDesign, null, 'button primary')
       : [button('用 LINE 繼續', saveDesign, null, 'button primary'), button('用 Google 繼續', saveDesign, null, 'button secondary')],
     button(combinedReport ? '取消' : '之後再說', () => login.close(), null, 'button secondary'));
+  const openLogin = () => quickResult ? openBoardSheet(login) : login.showModal();
   const missingDesk = quickResult && !walking && !wholeHome && space.generatedFinishes?.desk
     && designItemsOf({...space, finishes:space.generatedFinishes}, draft.homeModel)
       .some(item => item.label === '工作桌' && !item.placed);
@@ -12079,7 +12087,7 @@ function focusedResultPage() {
         if (!matchMedia('(max-width: 1024px)').matches || isSaved() || !login.isConnected) return;
         event.preventDefault();
         login.dataset.leaving = '';
-        login.showModal();
+        openLogin();
       }}, brandMark(30)),
         el('div', {class:'board-style board-desktop'}, styleMenu),
         el('span', {class:'board-gap board-desktop'}), boardModes, el('span', {class:'board-gap'}),
@@ -12139,8 +12147,7 @@ function focusedResultPage() {
     infoUnit.hidden = !/萬$/.test(estimate);
     syncBoardChecks();
     resultView.dataset.boardPanel = 'info';
-    if (matchMedia('(max-width: 1024px)').matches) info.showModal(); else info.show();
-    info.querySelector('.board-info-close').focus({preventScroll:true});
+    openBoardSheet(info, matchMedia('(max-width: 1024px)').matches);
   };
   info.addEventListener('close', () => {
     delete resultView.dataset.boardPanel;

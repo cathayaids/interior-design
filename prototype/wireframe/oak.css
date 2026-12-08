@@ -5952,6 +5952,8 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   max-height:calc(100% - 2 * var(--b-in));margin:0;padding:20px 22px 18px;border:0;border-radius:24px;flex-direction:column;gap:6px;overflow:auto;
 }
 #screen .focused-result[data-board] .board-info[open] {display:flex}
+/* A board sheet holds the focus itself when it opens (openBoardSheet); the sheet draws no ring, its controls do on Tab. */
+#screen :is(.board-info,.board-save,.board-quote-page):focus {outline:none}
 #screen .focused-result[data-board] .board-info::backdrop {background:rgba(31,29,26,.25)}
 #screen .focused-result[data-board] .board-info-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
 #screen .focused-result[data-board] .board-info-head b {font-size:15px;font-weight:600}
