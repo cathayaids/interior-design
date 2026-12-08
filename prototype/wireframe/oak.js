@@ -10480,6 +10480,150 @@ new MutationObserver(() => {
     displayedPhotoUrls.delete(image);
   }
 }).observe(screen, {childList:true, subtree:true});
+/* 12/08 D3 (N47_Quote, NM047_Quote): a quick result's 報價明細 is its own full screen. The left column (a phone's
+   top card) is the total, its three parts and the ring; the right column (a phone's lower sheet) lists the items by
+   kind, each kind folding open, every item with its tick. Amounts are the middle of each range, in 元. */
+const BOARD_QUOTE_KINDS = [['地面', ['floor']], ['牆面與天花', ['wall']], ['木作櫃體', ['cabinet']],
+  ['水電', ['light', 'water', 'fixture']], ['窗簾', ['curtain']], ['基礎工程', ['base']], ['家具家電', ['furniture', 'extra']]];
+const BOARD_QUOTE_COLOURS = ['#1F1D1A', '#C9A77C', '#A8482F'];
+function boardQuote(space, size, look, onQuoteChange, onPickRoom) {
+  const excluded = draft.excludedQuoteKeys;
+  const quoteKey = item => resultQuoteKey(space, item);
+  const amountOf = ([low, high]) => Math.round((low + high) * 5000);
+  const yuan = value => Math.round(value).toLocaleString('zh-TW');
+  const wan = value => (value / 10000).toFixed(1);
+  const quantity = item => {
+    const area = item.basis?.match(/× ([\d.]+) 坪$/)?.[1];
+    return Number(area) > 0 ? [Number(area), area + ' 坪'] : [1, '1 式'];
+  };
+  const kindOf = item => BOARD_QUOTE_KINDS.find(([, keys]) => keys.includes(item.key))?.[0] ?? '其他';
+  const isFurniture = item => ['furniture', 'extra'].includes(item.key);
+  let items = [];
+  const openKinds = new Set();
+  const sheet = el('dialog', {class:'board-quote-page', 'aria-labelledby':'board-quote-title'});
+  const close = () => sheet.close();
+  const ring = () => el('span', {class:'bq-ring', 'aria-hidden':'true'}, el('span', {}));
+  const rings = [ring(), ring()];
+  const total = el('output', {'aria-label':'報價合計'});
+  const range = el('span', {class:'bq-range', role:'status'});
+  const parts = BOARD_QUOTE_COLOURS.map(() => el('b', {}));
+  const shares = BOARD_QUOTE_COLOURS.map(() => el('b', {}));
+  const list = el('div', {class:'bq-rows'});
+  const included = rows => rows.filter(item => !excluded.has(quoteKey(item)));
+  const sum = rows => rows.reduce((value, item) => value + amountOf(item.values), 0);
+  const updateTotals = () => {
+    const active = included(items);
+    const amount = sum(active);
+    const build = sum(active.filter(item => !isFurniture(item)));
+    const furniture = sum(active.filter(isFurniture));
+    total.textContent = wan(amount);
+    range.textContent = '合計・範圍 ' + price(sumCosts(active).map(value => Math.round(value)));
+    // 設計費 has no unit price yet: it says so instead of a number, and takes no share of the ring.
+    [build, null, furniture].forEach((value, index) => parts[index].replaceChildren(...value === null ? ['待確認']
+      : [wan(value), el('span', {}, ' 萬')]));
+    const percent = value => amount ? Math.round(value / amount * 100) : 0;
+    shares[0].textContent = percent(build) + '%';
+    shares[1].textContent = '待確認';
+    shares[2].textContent = (amount ? 100 - percent(build) : 0) + '%';
+    const cut = percent(build);
+    rings.forEach(node => node.style.setProperty('--bq-ring', `conic-gradient(#1F1D1A 0 ${cut}%, #A8482F ${cut}% 100%)`));
+  };
+  const drawRows = () => {
+    list.replaceChildren(...BOARD_QUOTE_KINDS.map(([name]) => name).concat('其他').flatMap(name => {
+      const rows = items.filter(item => kindOf(item) === name);
+      if (!rows.length) return [];
+      const open = openKinds.has(name);
+      const head = el('button', {type:'button', class:'bq-kind', 'aria-expanded':String(open), onclick:() => {
+        if (open) openKinds.delete(name); else openKinds.add(name);
+        drawRows();
+        list.querySelector(`.bq-kind[data-kind="${name}"]`)?.focus({preventScroll:true});
+      }, 'data-kind':name},
+      el('b', {}, name), el('span', {}, rows.length + ' 項'), el('b', {class:'bq-kind-total'}, yuan(sum(included(rows)))),
+      el('span', {class:'bq-chevron', 'aria-hidden':'true'}, ic('<path d="m9 6 6 6-6 6"/>', 16)));
+      return open ? [head, el('div', {class:'bq-items'},
+        el('div', {class:'bq-item bq-item-head', 'aria-hidden':'true'}, el('span'), el('span', {}, '施工項目'),
+          el('span', {}, '數量'), el('span', {class:'bq-unit'}, '單價'), el('span', {}, '小計')),
+        rows.map(item => {
+          const [count, label] = quantity(item);
+          const on = !excluded.has(quoteKey(item));
+          return el('label', {class:'bq-item', 'data-off':on ? null : ''},
+            el('input', {type:'checkbox', checked:on, onchange:event => {
+              const key = quoteKey(item);
+              if (event.target.checked) excluded.delete(key); else excluded.add(key);
+              event.target.closest('.bq-item').toggleAttribute('data-off', !event.target.checked);
+              head.querySelector('.bq-kind-total').textContent = yuan(sum(included(rows)));
+              updateTotals();
+              onQuoteChange();
+              saveProjects();
+            }}),
+            el('span', {}, item.name), el('span', {}, label),
+            el('span', {class:'bq-unit'}, yuan(amountOf(item.values) / count)), el('b', {}, yuan(amountOf(item.values))));
+        }))] : [head];
+    }));
+  };
+  const load = () => {
+    items = focusedRoomCosts(space, size, look);
+    if (!openKinds.size && items.length) openKinds.add(kindOf(items[0]));
+    drawRows();
+    updateTotals();
+  };
+  const ages = ['新成屋', '中古屋'].map((value, index) => el('button', {type:'button', role:'radio',
+    'aria-checked':String(value === houseAge()), onclick:() => {
+      draft.houseAge = value;
+      ages.forEach((choice, i) => choice.setAttribute('aria-checked', String(i === index)));
+      load();
+      onQuoteChange();
+      saveProjects();
+    }}, index ? '中古屋翻新' : value));
+  load();
+  const ping = floorAreaPing(size);
+  const basis = size.shape && !size.shape.legacy ? '圖面面積約 ' + ping + ' 坪' : '你的 ' + size.w + ' × ' + size.d + ' 公尺（約 ' + ping + ' 坪）';
+  const description = '照' + basis + '、' + shownStyleName(space) + '估的';
+  const download = () => {
+    const rows = included(items);
+    const columns = ['項目', '數量', '單價（元）', '小計（元）'];
+    const csv = [[space.name, description, houseAge(), '示範資料・實際以現場丈量為準'], columns,
+      ...rows.map(item => [item.name, quantity(item)[1], yuan(amountOf(item.values) / quantity(item)[0]), yuan(amountOf(item.values))]),
+      ['設計費', '', '', '待確認'], ['合計', '', '', yuan(sum(rows))]]
+      .map(row => row.map(value => '"' + String(value).replaceAll('"', '""') + '"').join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob(['﻿', csv], {type:'text/csv;charset=utf-8'}));
+    el('a', {href:url, download:'初步報價單.csv'}).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const named = draft.spaces.filter(item => item.name);
+  const roomPicker = el('details', {class:'bq-room'},
+    el('summary', {}, '只看' + space.name + ' ▾'),
+    el('div', {}, draft.spaces.map((item, index) => item.name && el('button', {type:'button',
+      'aria-pressed':String(item === space), onclick:() => { roomPicker.open = false; if (item !== space) onPickRoom(index); }}, item.name))));
+  if (named.length < 2) roomPicker.querySelector('div').hidden = true;
+  const subscribe = (text, className) => el('a', {href:href('pricing') + '&feature=quote', class:className}, IC.lock(16), text);
+  const empty = !items.length;
+  sheet.append(el('div', {class:'bq'},
+    el('section', {class:'bq-summary'},
+      el('div', {class:'bq-head'},
+        el('button', {type:'button', class:'bq-back', onclick:close}, '‹ 回 3D'),
+        el('button', {type:'button', class:'bq-back-phone', 'aria-label':'返回', onclick:close}, '‹'),
+        el('div', {class:'bq-title'}, el('h1', {id:'board-quote-title'}, space.name + '的報價明細'),
+          el('span', {class:'bq-basis'}, description))),
+      empty ? el('p', {class:'bq-empty'}, '這個空間的工項與報價待補。') : el('div', {class:'bq-card'},
+        el('div', {class:'bq-age-row'}, el('div', {class:'bq-ages', role:'radiogroup', 'aria-label':'屋況'}, ages),
+          el('span', {class:'bq-ping'}, '約 ' + ping + ' 坪')),
+        el('div', {class:'bq-total'}, el('span', {class:'bq-ring-phone'}, rings[0]),
+          el('div', {class:'bq-total-text'}, el('div', {class:'bq-number'}, total, el('b', {}, '萬')), range)),
+        el('div', {class:'bq-parts'}, ['工程費用', '設計費用', '家具家電'].flatMap((label, index) => [index ? el('span', {class:'bq-plus'}, '＋') : null,
+          el('div', {}, el('span', {}, el('i', {style:'background:' + BOARD_QUOTE_COLOURS[index]}), label), parts[index])])),
+        el('div', {class:'bq-share'}, rings[1], el('div', {}, ['工程', '設計', '家具家電'].map((label, index) =>
+          el('span', {}, el('i', {style:'background:' + BOARD_QUOTE_COLOURS[index]}), label, shares[index])))),
+        el('span', {class:'bq-note'}, '單價依你所在地區的近期行情。這是初步報價，正式報價以現場丈量為準。'))),
+    !empty && el('section', {class:'bq-list'},
+      el('div', {class:'bq-list-head'}, el('b', {}, '完整報價單'), roomPicker),
+      el('div', {class:'bq-scroll'}, list, el('span', {class:'bq-tip'}, '勾掉不要的項目，合計會馬上更新。')),
+      el('footer', {},
+        el('button', {type:'button', class:'bq-download', onclick:download}, '下載報價單'),
+        subscribe('換材質看價差、整戶一起算', 'bq-subscribe'),
+        subscribe('換材質看價差（訂閱）', 'bq-subscribe-phone')))));
+  return sheet;
+}
 function draftPhotoImage(shot, previewBlob) {
   const unavailable = () => el('small', {}, '請重新選取照片');
   if (previewBlob) {
