@@ -13114,7 +13114,14 @@ const pages = {
       const locationParams = new URLSearchParams(location.hash.split('?')[1]);
       const fromEditor = draft.unlocked && locationParams.get('from') === 'edit';
       if (details && locationParams.get('detail') === '1') details.open = true;
+      // F1 (N45/NM0453) has no 「本案工項明細 ▾」 row: on the quick design the list shows only once asked for
+      // (「看報價明細」 here or on the result page).
+      if (details && draft.quickDesign) {
+        details.hidden = !details.open;
+        details.addEventListener('toggle', () => { if (!details.open) details.hidden = true; });
+      }
       const openDetails = () => {
+        details.hidden = false;
         details.open = true;
         details.querySelector('summary').focus();
         details.scrollIntoView({block:'start'});
