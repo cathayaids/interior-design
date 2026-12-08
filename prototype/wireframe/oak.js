@@ -8937,9 +8937,12 @@ function gatherPage() {
     if (selected.photoEstimateDims) delete selected.photoEstimateDims[field];
   };
   if (scannedSpace >= 0) {
-    const bounds = generativeDimensionLimits('w', selected.kind);
+    // The one size asked is the room's longer side, whichever of 長 (w) or 寬 (d) that is.
+    const [w, d, h] = ['w', 'd', 'h'].map(field => Number(selected[field] || usual(selected, field)));
+    const longSide = d > w ? 'd' : 'w';
+    const bounds = generativeDimensionLimits(longSide, selected.kind);
     const value = el('input', {type:'number', inputmode:'decimal', step:'0.001', min:bounds[0], max:bounds[1],
-      value:selected.w || '', required:'', placeholder:'暫估 ' + usual(selected, 'w'), 'aria-label':'房間長度（公尺）'});
+      value:selected[longSide] || '', required:'', placeholder:'暫估 ' + usual(selected, longSide), 'aria-label':'房間長度（公尺）'});
     const done = () => {
       if (state.entry?.path !== 'scan') { location.replace(href('gather')); return; }
       selected.assumed = false;
@@ -8957,15 +8960,14 @@ function gatherPage() {
     });
     const form = el('form', {class:'flow-size capture-review-size', hidden:'', onsubmit:event => {
       event.preventDefault();
-      recordSize('w', value.value);
+      recordSize(longSide, value.value);
       saveProjects();
       gatherNotice = '已記下' + selected.name + '的長度。';
       done();
     }}, el('label', {class:'flow-size'}, '房間長度（公尺）', value),
       el('button', {type:'submit', class:'button primary'}, state.entry?.path === 'scan' ? '確認長度，挑風格' : '確認長度'));
     /* 12/08 C2m2 (NMS13_ScanReview): the room card, what this walk-through holds and one size to confirm. The photos
-       are not read for doors, windows or furniture, so the four numbers are the ones the draft really has. */
-    const [w, d, h] = ['w', 'd', 'h'].map(field => Number(selected[field] || usual(selected, field)));
+       are not read for doors, windows or walls, so the four numbers are the ones the draft really has. */
     const stat = (value, label) => el('div', {}, el('b', {}, String(value)), el('span', {}, label));
     const measure = button('我量給你', () => {
       form.hidden = false;
@@ -8977,9 +8979,9 @@ function gatherPage() {
       el('div', {class:'focus-flow-visual capture-review-room'}, picture,
         el('span', {class:'capture-review-pill'}, selected.name + '・約 ' + w + ' × ' + d + ' × ' + h + ' m')),
       [el('h1', {}, selected.name + '估好了'),
-        el('div', {class:'capture-review-stats'}, stat(4, '牆'), stat(capturedFrames, '張照片'), stat(w, '長（公尺）'), stat(d, '寬（公尺）')),
+        el('div', {class:'capture-review-stats'}, stat(capturedFrames, '張照片'), stat(w, '長（公尺）'), stat(d, '寬（公尺）'), stat(h, '高（公尺）')),
         el('div', {class:'capture-review-ask'},
-          el('b', {}, '長邊大約 ' + w + ' 公尺，對嗎？'),
+          el('b', {}, '長邊大約 ' + Math.max(w, d) + ' 公尺，對嗎？'),
           el('span', {}, '確認一個尺寸，3D 和報價會更準'),
           el('div', {}, button(state.entry?.path === 'scan' ? '差不多' : '先略過', done, null, 'button primary'), measure),
           form)],

@@ -72,6 +72,23 @@ for (const engine of [chromium, webkit]) {
     assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('project'), projectId);
     const afterReview = await page.evaluate(async id => { await window.draftStore.idle(); return window.draftStore.read(id); },projectId);
     assert.equal(afterReview.draft.spaces[0].w, '4.05', '只確認一個長度，存回原作品');
+    // C2m2 shows only numbers the draft has (no wall count) and asks for the longer side, whichever of 長 or 寬 it is.
+    const width = page.getByRole('spinbutton', {name:'書房寬（公尺）',exact:true});
+    await width.fill('5');
+    await width.press('Tab');
+    await page.goto(page.url() + '&captureReview=' + encodeURIComponent(afterReview.draft.spaces[0].id));
+    await page.getByRole('heading', {name:'書房估好了',exact:true}).waitFor();
+    const stats = page.locator('.capture-review-stats > div');
+    assert.deepEqual(await stats.locator('span').allTextContents(), ['張照片', '長（公尺）', '寬（公尺）', '高（公尺）'], '不寫沒讀到的牆數');
+    assert.deepEqual((await stats.locator('b').allTextContents()).slice(0, 3), ['3', '4.05', '5']);
+    await page.getByText('長邊大約 5 公尺，對嗎？', {exact:true}).waitFor();
+    await button('我量給你').click();
+    assert.equal(await reviewLength.inputValue(), '5');
+    await reviewLength.fill('5.2');
+    await button('確認長度').click();
+    await page.waitForURL(url => url.hash.startsWith('#gather?') && !url.hash.includes('captureReview'));
+    const longer = (await page.evaluate(async id => { await window.draftStore.idle(); return window.draftStore.read(id); },projectId)).draft.spaces[0];
+    assert.deepEqual([longer.w, longer.d], ['4.05', '5.2'], '長邊在寬那一邊時，量到的長邊記在寬');
     await button(/^查看巡拍.*3 張照片/).click();
     await onCapture();
     const saved = page.getByRole('region', {name:'已保存的巡拍照片'}).getByRole('img');
