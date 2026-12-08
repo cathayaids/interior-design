@@ -11502,7 +11502,9 @@ function focusedResultPage() {
   timeBar.append(...[lampLabel && el('span', {class:'board-sun', 'aria-hidden':'true'},
     ic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', 18)),
   el('div', {class:board ? 'board-slider' : 'walk-time'}, timeOfDay, el('div', {class:'walk-time-ticks','aria-hidden':'true'}, timeTicks)),
-  lampLabel && el('span', {class:'board-divider', 'aria-hidden':'true'}), lamp].filter(Boolean));
+  lampLabel && el('span', {class:'board-divider', 'aria-hidden':'true'}), lamp,
+  // Once a 3D has drawn on this device, every later room view's bar has 360° from the start (offerPano adds the first).
+  board && panoButton()].filter(Boolean));
 
   const showHint = board ? false : pano ? !panoHintShown : walking ? !walkthroughHintShown : mode === 'orbit' && !orbitHintShown;
   // Touch words wherever fingers are likely (as the editor's hint): a phone has no wheel, it pinches.
@@ -12046,7 +12048,7 @@ function focusedResultPage() {
     }));
   }
   const quoteCorner = el('button', {type:'button', class:'board-quote', 'aria-haspopup':'dialog', onclick:() => openInfo()},
-    el('span', {class:'board-quote-total'}, el('span', {}, '初步報價'), quickTotal || el('strong', {}, quickEstimate())),
+    el('span', {class:'board-quote-total'}, el('span', {}, '初步報價'), (board && quickTotal) || el('strong', {}, quickEstimate())),
     el('span', {class:'board-divider board-desktop', 'aria-hidden':'true'}), quoteNotes,
     el('span', {class:'board-go', 'aria-hidden':'true'}, IC.arrow()));
   const infoRange = el('span', {class:'board-info-number'});

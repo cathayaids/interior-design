@@ -73,7 +73,8 @@ async function check(engine, size) {
       const legacy = await page.evaluate(key => localStorage.getItem(key), key);
       if (shots) await page.screenshot({path:`${shots}/old-${project.id}-room-${size.join('x')}.png`});
 
-      await main.locator('.focus-modes button', {hasText:'整間'}).first().click();
+      // 12/08 D1: the room view is the board, whose 平面 opens the whole home.
+      await main.locator('.board-modes').getByRole('button', {name:'平面', exact:true}).click();
       await main.locator('.result-home canvas').waitFor({timeout:30000});
       await page.waitForTimeout(1500);
       if (shots) await page.screenshot({path:`${shots}/old-${project.id}-home-${size.join('x')}.png`});
