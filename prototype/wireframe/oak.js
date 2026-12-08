@@ -5062,7 +5062,7 @@ function editPage() {
         return cardOf({pressed:isCurrent, disabled:!verdict.ok, title:verdict.ok ? null : verdict.reason, data:{'data-product-id':product.id},
           thumb:cardThumb({src:hasCataloguePicture(product.id) ? cataloguePicture(product.id) : null}),
           name:product.name || '未命名商品', line:[product.variant, measure(product.dimensionsMm)].filter(Boolean).join('・'),
-          cost:product.priceTwd != null && Number.isFinite(money) ? 'NT$' + money.toLocaleString('zh-TW') : 'NT$[ ]',
+          cost:product.priceTwd != null && Number.isFinite(money) ? 'NT$' + money.toLocaleString('zh-TW') : '價格待補',
           onclick:() => {
             if (!verdict.ok || isCurrent) return;
             const message = apply();
@@ -12194,7 +12194,7 @@ const planOptions = [
 const quickPlanFeatures = [
   ['丟平面圖，整間 3D', '挑風格，每間都配好', '換風格不限次數', '初步報價區間', '消防、建築、風水重點提醒'],
   ['換家具：素材庫裡的真實商品', '拖拉、移動，或用說的改', '高清照片：不同角度、高解析度', '放進你自己的家具', '完整施工平面圖', '詳細法規與風水', '交給團隊報價與施工'],
-  ['無限個家、無限次編輯', 'CAD（DXF）與 PDF 匯出', '優先檢查，[N] 個工作天內', '和家人、設計師一起編輯', '整份資料加上你的品牌', '專人協助'],
+  ['無限個家、無限次編輯', 'CAD（DXF）與 PDF 匯出', '優先檢查', '和家人、設計師一起編輯', '整份資料加上你的品牌', '專人協助'],
 ];
 
 const planOrigins = ['entry','idea','refine','impression','space','result','project','whole','layout-preview','materials','compare','edit','billing'];
@@ -14118,7 +14118,7 @@ const pages = {
     const quick = draft.quickDesign === true;
     const steps = quick ? [
       ['交接包送出了', names + ' 已收到 3D、施工圖和報價清單', '已完成'],
-      ['團隊回覆丈量時段', '通常 [N] 天內，會用 LINE 通知你', '下一步'],
+      ['團隊回覆丈量時段', '團隊回覆後，會用 LINE 通知你', '下一步'],
       ['現場丈量', '施工圖依實際尺寸定稿', '示意'],
       ['正式報價與簽約', '由你和團隊直接談', '示意'],
     ] : [
@@ -14186,7 +14186,7 @@ const pages = {
       drifted && el('div', {class:'panel-note', role:'status'},
         '通知範例對應第 ' + ver + ' 版的交接預覽（' + estText + '）。下方連結會開啟你目前的第 ' + draft.layoutVersion + ' 版。'),
       el('div', {class:'line-phone'},
-        el('header', {class:'line-chat-head'}, brandMark(30), el('h1', {}, quick ? '[產品名稱]' : 'LINE 通知長這樣'), el('small', {}, quick ? 'LINE 官方帳號' : '通知示意')),
+        el('header', {class:'line-chat-head'}, brandMark(30), el('h1', {}, quick ? '空間設計' : 'LINE 通知長這樣'), el('small', {}, quick ? 'LINE 官方帳號' : '通知示意')),
         el('ul', {class:'notice-list'}, notes.length === 0 && el('li', {}, '通知範例已隱藏。'), notes.map(([when, title, body, action, page]) =>
           el('li', {},
             el('span', {class:'notice-time'}, when, !quick && ' ', !quick && el('small', {}, '（示意）')),
