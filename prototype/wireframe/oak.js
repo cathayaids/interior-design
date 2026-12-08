@@ -8337,7 +8337,7 @@ function planCheckPage() {
       el('p', {class:'plan-check-source'}, el('span', {}, source + '・' + (picked ? '' : '讀到 ') + rooms.length + ' 間')), stage),
     el('section', {class:'focus-flow-panel'},
       el('div', {class:'focus-flow-content plan-check-content'},
-        el('a', {href:href('where', id), class:'plan-check-back'}, '‹ 換一種方式'),
+        el('a', {href:href('pick', id), class:'plan-check-back'}, '‹ 換一種方式'),
         el('h1', {tabindex:'-1'}, '讀到的格局'),
         el('p', {class:'plan-check-summary'}, planCheckLayout(rooms), facts.ping && ['・', el('span', {class:'plan-check-wide'}, '室內'), '約 ' + facts.ping + ' 坪'],
           el('span', {class:'plan-check-wide'}, '。點平面圖上的房間可以改尺寸。')),
