@@ -13955,10 +13955,14 @@ const pages = {
         details.hidden = !details.open;
         details.addEventListener('toggle', () => {
           if (details.open) return;
-          const hadFocus = details.contains(document.activeElement);
+          // WebKit does not focus a clicked <summary>, so focus already on <body> moves too.
+          const hadFocus = details.contains(document.activeElement) || document.activeElement === document.body;
           details.hidden = true;
           reopen.hidden = false;
-          if (hadFocus) reopen.focus();
+          if (!hadFocus) return;
+          // A phone hides the in-place link (the footer has 看報價明細), so focus goes there instead of falling to <body>.
+          const footerDetails = details.closest('[data-panel="whole"]')?.querySelector('.panel-footer .whole-quote-details');
+          (reopen.getClientRects().length || !footerDetails ? reopen : footerDetails).focus({preventScroll:true});
         });
       }
       const openDetails = () => {
