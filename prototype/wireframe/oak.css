@@ -7287,3 +7287,77 @@ body[data-page="model-stills"]:has(.photo-flow) .site-header{display:none}
 }
 /* E3: with 示意款 cards the subtitle is longer, so the title row may wrap. */
 .board-title:has(.board-subtitle-samples) {flex-wrap:wrap}
+/* C1 讀到的格局 (boards N14_PlanUp 1440, NM024_PlanUp 390). */
+@media (min-width:1024px) {
+  .focus-flow.flow-plan-check {width:100%;grid-template-columns:minmax(0,1fr) 480px}
+}
+.flow-plan-check .plan-check-header {gap:18px;padding:16px 28px 0}
+.flow-plan-check .plan-check-header > a {width:30px;height:30px;margin:0}
+.plan-check-phases {flex:1;min-width:0;display:flex;gap:12px;margin:0;padding:0;list-style:none}
+.plan-check-phases li {flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;font-size:12px;line-height:1.6;color:rgba(31,29,26,.62)}
+.plan-check-phases li .bar {height:3px;border-radius:12px;background:var(--line)}
+.plan-check-phases li > span:last-child {display:flex;align-items:center;gap:4px;white-space:nowrap}
+.plan-check-phases li:last-child > span:last-child {color:var(--red)}
+.plan-check-phases li[data-done="true"],.plan-check-phases li[aria-current] {color:var(--ink)}
+.plan-check-phases li[data-done="true"] .bar,.plan-check-phases li[aria-current] .bar {background:var(--ink)}
+.plan-check-phases li[aria-current] {font-weight:600}
+.plan-check-menu {display:none}
+.plan-check-stage {position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#FFFFFF;
+  background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:24px 24px}
+.plan-check-source {position:absolute;left:24px;top:24px;z-index:1;display:flex;align-items:center;min-height:40px;margin:0;padding:0 16px;
+  border-radius:24px;background:#FFFFFF;box-shadow:0 2px 12px rgba(31,29,26,.12);font-size:13px;font-weight:600;color:var(--ink)}
+.plan-check-plan {position:relative;width:min(720px,calc(100% - 48px));line-height:0}
+.plan-check-plan .quick-plan-svg {display:block;width:100%;height:auto;max-height:min(528px,calc(100svh - 160px))}
+.plan-check-plan [data-plan-room] {cursor:pointer}
+.plan-check-marker {position:absolute;display:flex;align-items:center;justify-content:center;width:32px;height:32px;min-width:0;min-height:0;padding:0;
+  transform:translate(-50%,calc(-50% - 30px));border:2px solid #FFFFFF;border-radius:16px;background:var(--linen);color:var(--ink);
+  font-size:14px;font-weight:600;line-height:1;box-shadow:0 3px 8px rgba(31,29,26,.3);cursor:pointer}
+.plan-check-marker[data-ok="true"] {background:var(--green);color:#FFFFFF}
+.plan-check-marker[aria-pressed="true"] {outline:2px solid var(--ink);outline-offset:2px}
+.plan-check-rooms {display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;width:min(520px,calc(100% - 48px));margin:0;padding:0;list-style:none}
+.focus-flow-content.plan-check-content {gap:14px;padding:20px 28px 0}
+.plan-check-back {align-self:flex-start;display:flex;align-items:center;min-height:36px;padding:0 12px;border-radius:16px;background:var(--paper);
+  color:var(--ink);font-size:13px;font-weight:600;text-decoration:none}
+.plan-check-content h1 {margin:0;font-size:26px;line-height:1.3;letter-spacing:-.01em}
+.focus-flow-content .plan-check-summary {margin:-6px 0 0;font-size:14px;color:rgba(31,29,26,.62)}
+.plan-check-rows {display:flex;flex-direction:column}
+.plan-check-row {display:grid;grid-template-columns:1fr auto;gap:0 10px;align-items:center;width:100%;min-height:52px;margin:0;padding:6px 0;
+  border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;color:var(--ink);font:inherit;text-align:start}
+button.plan-check-row {cursor:pointer}
+.plan-check-row > span:first-child {display:flex;flex-direction:column;line-height:1.4}
+.plan-check-row b {font-size:15px;font-weight:600}
+.plan-check-row small {font-size:13px;line-height:1.5;color:rgba(31,29,26,.62)}
+.plan-check-badge {padding:0 9px;border-radius:12px;background:var(--linen);color:var(--ink);font-size:12px;font-weight:600;white-space:nowrap}
+.plan-check-badge[data-ok="true"] {background:var(--green);color:#FFFFFF}
+.plan-check-editor {display:grid;gap:8px;padding:12px 16px;border-radius:16px;background:var(--paper)}
+.plan-check-editor > header {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.plan-check-editor h2 {margin:0;font-size:15px}
+.plan-check-editor .space-row {gap:10px;min-height:44px;padding:0;border:0}
+.plan-check-editor .space-value {display:flex;align-items:center;gap:6px}
+.plan-check-editor input[type=number] {width:72px}
+.plan-check-scope {margin-top:auto;margin-bottom:14px;display:flex;flex-direction:column;gap:8px}
+.plan-check-scope > b {font-size:14px;font-weight:600}
+.plan-check-segments {align-self:flex-start;display:flex;gap:2px;padding:3px;border-radius:24px;background:var(--linen)}
+.plan-check-segments button {min-height:40px;padding:0 16px;border:0;border-radius:24px;background:transparent;color:var(--ink);font:inherit;font-size:14px;font-weight:400}
+.plan-check-segments button[aria-checked="true"] {background:#FFFFFF;font-weight:600}
+.plan-check-scope-note:empty {display:none}
+.flow-plan-check .focus-flow-footer > .button {min-height:52px;border-radius:16px;font-size:15px;font-weight:600}
+@media (max-width:1023px) {
+  .flow-plan-check .plan-check-header {display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:12px;height:52px;padding:0 8px 0 8px;background:transparent}
+  .flow-plan-check .plan-check-header > a {width:44px;height:44px;display:grid;place-items:center}
+  .plan-check-phases {justify-self:center;flex:none;gap:4px}
+  .plan-check-phases li {flex:none;width:22px;gap:0;overflow:hidden}
+  .plan-check-phases li > span:last-child {display:none}
+  .plan-check-menu {display:block;justify-self:end}
+  .plan-check-stage {height:268px;margin:0 12px;border-radius:24px;background-image:none}
+  .plan-check-source,.plan-check-wide,.plan-check-back {display:none}
+  .plan-check-plan .quick-plan-svg {max-height:244px}
+  .plan-check-marker {transform:translate(-50%,calc(-50% - 16px))}
+  .plan-check-plan {width:auto;max-width:calc(100% - 24px)}
+  .flow-plan-check .focus-flow-panel {margin-top:12px}
+  .focus-flow-content.plan-check-content {gap:12px;padding:18px 20px 0}
+  .plan-check-content h1 {font-size:22px}
+  .focus-flow-content .plan-check-summary {margin-top:-4px;font-size:13px}
+  .plan-check-scope {margin:0}
+  .flow-plan-check .focus-flow-footer {padding:10px 16px calc(18px + env(safe-area-inset-bottom))}
+}
