@@ -2984,7 +2984,7 @@ function homesPage() {
     const roomNames = state.spaces?.filter(space => space?.name).map(space => space.name) ?? [];
     const when = editedTime(state);
     const selectedPreset = state.quickDesign && stylePreset(mainStyle(state));
-    const referencePhoto = (selectedPreset && stylePictureSrc(selectedPreset.index, wallRoomType(quickRooms(state)))) ?? projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
+    const referencePhoto = (selectedPreset ? stylePictureSrc(selectedPreset.index, wallRoomType(quickRooms(state))) : null) ?? projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
     // #117: the cover says where it comes from. The home's own 3D picture is shown whole (contain); without one (or when
     // it cannot be read), a style reference fills the same 3:2 frame, centred and never stretched, and is labelled so.
     const tag = el('span', {class:'home-project-tag', 'aria-hidden':'true'});
@@ -7606,12 +7606,12 @@ function watchWallPhotos() {
 }
 /* 12/09: a style with no real photo for the room shows a board of its own 3D finishes (style-specs.js). Each tile is
    drawn in its colour first; its texture loads like the wall's photos. */
-function materialBoardView(id, order, cls = 'category-look-board') {
+function materialBoardView(id, order, cls = 'category-look-board', loading) {
   const board = materialBoard(id);
   if (!board) return null;
   return el('span', {class:cls, 'aria-hidden':'true'},
     board.tiles.map(({role, src, color}) => el('span', {class:'category-look-tile', 'data-role':role, style:`background-color:${color}`},
-      el('img', {alt:'', decoding:'async', width:256, height:256, onload:() => wallPhotosLoaded.add(src),
+      el('img', {alt:'', decoding:'async', loading, width:256, height:256, onload:() => wallPhotosLoaded.add(src),
         ...order < 4 || !wallPhotoObserver || wallPhotosLoaded.has(src) ? {src} : {'data-src':src}}))),
     el('span', {class:'category-look-dots'}, [board.metal, board.ceramic].map(color => el('i', {style:`background-color:${color}`}))));
 }
@@ -7621,7 +7621,8 @@ function styleVisual(index, {roomType, alt = '', ...attrs} = {}) {
   const src = stylePictureSrc(index, roomType);
   // No width/height: a height attribute would beat each spot's CSS aspect-ratio and stretch the photo.
   if (src) return el('img', {src, alt, decoding:'async', ...attrs});
-  const board = materialBoardView(index, 0, 'style-board');
+  // loading:'lazy' (the 逛範例 cards) goes on the board's tiles: set before their src, so they wait too.
+  const board = materialBoardView(index, 0, 'style-board', attrs.loading);
   if (board && alt) { board.removeAttribute('aria-hidden'); board.setAttribute('role', 'img'); board.setAttribute('aria-label', alt); }
   return board;
 }

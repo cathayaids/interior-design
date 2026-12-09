@@ -65,21 +65,21 @@ export function roomPhoto(id, roomType) {
 }
 
 /**
- * A real photo for any style number (0–32) away from the wall, where no single room is asked for: the given room
- * type's photo first, then the next room types that have one. Looks shown side by side (0–5, 6–11, 12–32) that share
- * a palette step on to the next room, so 靜謐橡木 and 暖光木質 (both oak) do not show the same photo. Null when the
- * style has none: show its material board. (#161, user 12/09: no generated style picture anywhere.)
+ * A real photo for any style number (0–32) away from the wall: the given room type's photo first, then the next room
+ * types that have one. Looks that share a palette (靜謐橡木, 暖光木質 and the wall's 木質 are all oak) each take their
+ * own room, the wall's style first (so it matches its wall card), then by number: no two looks show the same photo
+ * for one room type, in any list. Every shared palette has photos for at least as many rooms as it has looks
+ * (style-specs.test). Null when the style has none: show its material board. (#161, user 12/09: no generated style
+ * picture anywhere.)
  */
-const LOOK_GROUPS = [[0, 5], [6, 11], [12, 32]];
+const lookRank = (id, key) => Object.keys(PALETTE_OF_INDEX).map(Number).filter(other => PALETTE_OF_INDEX[other] === key)
+  .sort((a, b) => Number(!STYLE_SPECS[a]) - Number(!STYLE_SPECS[b]) || a - b).indexOf(Number(id));
 export function stylePhotoKey(id, roomType = '客廳') {
   const key = paletteFor(id)?.key;
   if (!key) return null;
   const rooms = [...new Set([roomType, ...ROOM_TYPES])].filter(type => Object.hasOwn(ROOM_PHOTOS, `${ROOM_SLUGS[type]}/${key}`));
-  if (!rooms.length) return null;
-  const [first] = LOOK_GROUPS.find(([low, high]) => id >= low && id <= high) ?? [id];
-  let shared = 0;
-  for (let other = first; other < id; other++) if (PALETTE_OF_INDEX[other] === key) shared++;
-  return `${ROOM_SLUGS[rooms[shared % rooms.length]]}/${key}`;
+  const room = rooms[lookRank(id, key)];
+  return room ? `${ROOM_SLUGS[room]}/${key}` : null;
 }
 
 /** The room type the wall is ranked for: a single room's own type, else (a whole home) the living room. */

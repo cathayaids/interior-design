@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-import { STYLE_CATEGORIES } from '../lib/style-cases.js';
+import { STYLE_CASES, STYLE_CATEGORIES } from '../lib/style-cases.js';
 import { ROOM_PHOTOS } from '../lib/room-photos.js';
 import { PALETTE_OF_INDEX, paletteFor } from '../lib/style-palettes.js';
 import { cardSwatches, materialBoard, ROOM_SLUGS, ROOM_TYPES, roomPhoto, roomPhotoSrc, STYLE_FAMILIES, STYLE_SPECS, stylePhotoKey, styleWall, wallRoomType } from '../lib/style-specs.js';
@@ -107,16 +107,25 @@ test('every look, not only the wall\'s, has a material board whose tiles exist (
   }
 });
 
-test('looks shown side by side never repeat a photo; a look with no photo gets null (its board)', () => {
-  for (const [low, high] of [[0, 5], [6, 11]]) {
-    for (const room of ROOM_TYPES) {
-      const keys = [];
-      for (let id = low; id <= high; id++) keys.push(stylePhotoKey(id, room));
-      const photos = keys.filter(Boolean);
-      assert.equal(new Set(photos).size, photos.length, `${low}–${high} in ${room}: ${keys.join(', ')}`);
-      for (const key of photos) assert.ok(Object.hasOwn(ROOM_PHOTOS, key), key);
-    }
+test('no two looks show the same photo for a room, in any mix; a look with no photo gets null (its board)', () => {
+  const ids = Object.keys(PALETTE_OF_INDEX).map(Number);
+  for (const room of ROOM_TYPES) {
+    const keys = ids.map(id => stylePhotoKey(id, room));
+    const photos = keys.filter(Boolean);
+    assert.equal(new Set(photos).size, photos.length, `${room}: ${keys.join(', ')}`);
+    for (const key of photos) assert.ok(Object.hasOwn(ROOM_PHOTOS, key), key);
+    // A wall style shows the same photo as its wall card.
+    for (const id of ids) if (STYLE_SPECS[id] && roomPhoto(id, room)) assert.equal(stylePhotoKey(id, room), roomPhoto(id, room), `${id} in ${room}`);
   }
-  assert.deepEqual([0, 3].map(id => stylePhotoKey(id, '客廳')), ['living/oak', 'bedroom/oak']);
+  // A look whose palette has any photo gets one (none is crowded out): each shared palette has enough rooms.
+  for (const id of ids) {
+    const hasPhoto = ROOM_TYPES.some(room => Object.hasOwn(ROOM_PHOTOS, `${ROOM_SLUGS[room]}/${paletteFor(id).key}`));
+    assert.equal(Boolean(stylePhotoKey(id)), hasPhoto, `${id}: ${stylePhotoKey(id)}`);
+  }
+  // A mixed pick (精選 and 原創 looks with the wall's 北歐, all nordic) and the 原創案例 gallery, each in its own room.
+  assert.deepEqual([13, 5, 7].map(id => stylePhotoKey(id, '客廳')), ['living/nordic', 'bedroom/nordic', 'dining/nordic']);
+  const cases = STYLE_CASES.map(item => stylePhotoKey(item.index, item.space)).filter(Boolean);
+  assert.equal(new Set(cases).size, cases.length, cases.join(', '));
+  assert.deepEqual([15, 0, 3].map(id => stylePhotoKey(id, '客廳')), ['living/oak', 'bedroom/oak', 'dining/oak']);
   assert.equal(stylePhotoKey(2), null, '墨綠復古 has no photo');
 });

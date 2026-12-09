@@ -4263,6 +4263,8 @@ dialog.photo-render .button {width:100%}
 .flow-look > img {width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
 .flow-look[aria-pressed="true"] {border-color:var(--ink)}
 .flow-look > span:last-child {font-weight:600;padding:0 4px 4px}
+/* A quick-look card ends in its note, so its picture and name get that spacing here, as before #161. */
+.quick-look > span {font-weight:600;padding:0 4px 4px}
 /* The card itself takes the press: its picture and name can be redrawn under the finger (#113). */
 .flow-look > * {pointer-events:none}
 .flow-steps {display:grid;gap:10px;margin:0;padding:0;list-style:none}
