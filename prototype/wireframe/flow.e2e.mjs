@@ -76,6 +76,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   // The design service's own 503 that a step sends on purpose (#108: only that answer counts as a known failure); the
   // browser logs each as a failed resource. Exactly that many such lines are set aside, nothing else.
   let expectedServiceFailures = 0;
+  // The design service's own 400 (an input error) that a step sends on purpose; set aside the same way.
+  let expectedInputRejections = 0;
   // A page that is going away (reload, page.goto) makes three.js give up textures it was still loading, and GLTFLoader
   // reports each as an error. Only that message, and only once the page has fired pagehide, is set aside as teardown;
   // every other error, and any error from a live or new page, still fails the run.
@@ -92,6 +94,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
     if (message.type() === 'error' && expectedServiceFailures > 0 && message.text().includes('the server responded with a status of 503')) expectedServiceFailures--;
+    else if (message.type() === 'error' && expectedInputRejections > 0 && message.text().includes('the server responded with a status of 400')) expectedInputRejections--;
     else if (message.type() === 'error') errors.push(message.text());
     else if (message.type() === 'warning' && message.text().startsWith('[teardown] ')) teardown.push(message.text().slice(11));
   });
@@ -9148,7 +9151,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const answered = [];
     await page.route('**/api/generate-space', route => {
       const body = route.request().postDataJSON();
-      if (failNext > 0) { failNext--; expectedServiceFailures++; answered.push({phase:body.phase, status:503}); return route.fulfill({status:503, json:{error:'unavailable'}}); }
+      if (failNext > 0) { failNext--; expectedInputRejections++; answered.push({phase:body.phase, status:400}); return route.fulfill({status:400, json:{error:'input'}}); }
       answered.push({phase:body.phase, status:200});
       return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)});
     });
@@ -9326,7 +9329,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await overlayShown(true, 'C 180°');
       await settled(page);
       // Unchanged sizes reuse the finished design and send nothing, so the living room's length is changed first
-      // (6.5 → 6.6): that is a new request, which the stand-in answers with a 503.
+      // (6.5 → 6.6): that is a new request, which the stand-in rejects as an input error (400). A quick design's
+      // service failure (503) only offers 再試一次／換個風格; an input error still offers 改用手填尺寸.
       await page.goto(base + '#gather?project=' + manualId);
       await title('用什麼尺寸畫？');
       await button(/^客廳/).click();
@@ -9339,7 +9343,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       failNext = 1;
       await button('用這些尺寸繼續').click();
       await button('改用手填尺寸').waitFor({timeout:15000});
-      assert.deepEqual(answered.slice(sent), [{phase:'confirmed', status:503}], 'C：改尺寸後送出一次新請求，替身回 503');
+      assert.deepEqual(answered.slice(sent), [{phase:'confirmed', status:400}], 'C：改尺寸後送出一次新請求，替身回 400');
       await button('改用手填尺寸').click();
       await button('看示意配置').click();
       await at('#layout-preview?');
