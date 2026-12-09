@@ -333,6 +333,7 @@ const IC = {
   plus: () => ic('<path d="M12 5v14M5 12h14"/>', 18),
   check: () => ic('<path d="m5 12 5 5 9-10"/>', 16),
   pen: () => ic('<path d="M4 20h4L19 9l-4-4L4 16z"/>', 20),
+  sofa: () => ic('<path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/><path d="M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v5H3z"/><path d="M6 18v2M18 18v2"/>', 20),
   folder: () => ic('<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>', 20),
   mic: () => ic('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>', 19),
   home: () => ic('<path d="M4 11l8-7 8 7v9H4z"/><path d="M12 15v2"/>', 18),
@@ -4212,6 +4213,9 @@ function editPage() {
     return (parts && hqLivingVariants[parts]) || photo;
   };
   const findings = findingsFor(space);
+  // E3 (NE1_Edit／NME1_Edit): the quick flow's editor is the board's one screen. The CAD-style tools below stay with
+  // older drafts only.
+  if (draft.quickDesign && space) return boardEditor();
 
   /* ---------------- stage: top bar, view, floating tools, menu, toast, AI ---------------- */
   const views = [['3d','3D'], ['plan','平面'], ...(living ? [['photo','照片']] : []), ...(homeOverviewAvailable() ? [['home','整戶']] : [])];
@@ -5031,6 +5035,150 @@ function editPage() {
   ]);
   if (wideEdit()) flow.querySelector('.focus-flow-header').append(heading);
   return flow;
+
+  /**
+   * E3: the room in 3D with its tabs, the chosen piece and the room's quote over it; beside it (below it on a phone)
+   * four replacements for the chosen piece, 換材質／放自己的／拿掉, 更多, 或說一句, and 施工圖 + 拍成高清照片.
+   */
+  function boardEditor() {
+    draft.editMode = '3d';
+    if (!['', '換材質'].includes(draft.editTab ?? '')) draft.editTab = '';
+    const piece = item.piece && !item.surface ? item : null;
+    const visual = editModelStage(room, roomLookBase());
+    const chip = (text, cls = '') => el('span', {class:'board-chip ' + cls}, text);
+    const picked = piece && !removed && el('span', {class:'board-chip board-picked', role:'status', 'aria-live':'polite'}, '選中：' + item.label);
+    if (picked) followBoardChip(picked, item.key);
+    const rooms = draft.spaces.map((entry, index) => entry?.name && el('button', {type:'button', class:'board-room-tab',
+      'aria-pressed':String(index === draft.activeSpace), onclick:() => {
+        if (index === draft.activeSpace) return;
+        draft.activeSpace = index;
+        useSelectedSpace();
+        draft.editItem = undefined; draft.pieceActive = false; draft.menu = null; draft.editTab = ''; draft.editMessage = '';
+        rerender('.board-room-tab[aria-pressed="true"]');
+      }}, entry.name)).filter(Boolean);
+    const changed = editedRows(space, room, edits, range).length;
+    const backHref = href('result') + '&view=' + (homeOverviewAvailable() ? 'home' : 'orbit');
+    const toast = draft.toast && Date.now() - draft.toast.at < 6000 && el('div', {class:'edit-toast', role:'status'},
+      el('span', {}, draft.toast.message.split(' ')[0]),
+      draft.toast.undoable && button('復原這一步', () => { draft.toast = null; draft.editMessage = undoEdit(); rerender('.board-sheet h1'); }, null, 'pill-btn'));
+    if (toast) setTimeout(() => { if (toast.isConnected) { toast.remove(); draft.toast = null; } }, Math.max(0, 6000 - (Date.now() - draft.toast.at)));
+    const stage = el('div', {class:'edit-board-stage'}, visual, picked,
+      el('header', {class:'board-stage-head'},
+        el('a', {href:backHref, class:'board-chip board-back'}, '‹ 整間'),
+        rooms.length > 0 && el('div', {class:'board-room-tabs', role:'group', 'aria-label':'換房間'}, rooms),
+        el('span', {class:'board-spacer'}),
+        chip('拖曳家具可以移動', 'board-wide-only')),
+      el('a', {href:href('result') + '&quote=1', class:'board-chip board-quote board-wide-only', 'aria-label':'這間報價' + (changed ? '・已換 ' + changed + ' 件' : '') + '：' + estimate()},
+        el('small', {}, '這間報價' + (changed ? '・已換 ' + changed + ' 件' : '')), el('b', {}, estimate())),
+      toast);
+
+    // Four replacements: catalogue products for the living room's sofa, table and chair, else the piece's own styles.
+    const measure = mm => mm?.width ? Math.round(mm.width / 10) + ' 公分' : '尺寸待補';
+    const cardOf = ({pressed, disabled, title, onclick, thumb, name, line, cost, data = {}}) => el('button', {type:'button',
+      class:'board-card', 'aria-pressed':String(pressed), ...(disabled ? {disabled:''} : {}), ...(title ? {title} : {}), ...data, onclick},
+      thumb, el('b', {}, name), el('small', {}, line), el('strong', {}, cost));
+    let cards = [], status = '';
+    if (canSwapCatalog) {
+      if (!furnitureCatalogState.has(item.key) && !furnitureCatalogPending.has(item.key)) loadFurnitureCatalog(item.key);
+      const products = (furnitureCatalogCache.get(item.key) ?? []).slice(0, 4);
+      const state = furnitureCatalogState.get(item.key);
+      status = state ? (state.includes('SPACE_CURATION_ENABLED') ? '這裡還沒有可替換的商品。可以先換材質。' : state) : products.length ? '' : '目前沒有可選商品。';
+      cards = products.map(product => {
+        const {isCurrent, verdict, apply} = catalogueSwap(space, item, product, room);
+        const money = Number(product.priceTwd);
+        return cardOf({pressed:isCurrent, disabled:!verdict.ok, title:verdict.ok ? null : verdict.reason, data:{'data-product-id':product.id},
+          thumb:cardThumb({src:hasCataloguePicture(product.id) ? cataloguePicture(product.id) : null}),
+          name:product.name || '未命名商品', line:[product.variant, measure(product.dimensionsMm)].filter(Boolean).join('・'),
+          cost:product.priceTwd != null && Number.isFinite(money) ? 'NT$' + money.toLocaleString('zh-TW') : 'NT$[ ]',
+          onclick:() => {
+            if (!verdict.ok || isCurrent) return;
+            const message = apply();
+            draft.editMessage = '已換成' + product.name + '，報價已更新。' + message;
+            showToast('已換成' + product.name);
+            rerender('.board-card[aria-pressed="true"]');
+          }});
+      });
+    }
+    // No catalogue here (service off or empty): the piece's own styles fill the grid instead of an empty panel.
+    if (!cards.length && piece && item.variants.length > 1 && !furnitureCatalogPending.has(item.key)) {
+      status = '';
+      cards = item.variants.slice(0, 4).map((variant, index) => {
+        const verdict = legacy || index === variantNow ? {ok:true} : validateEdit(room, {op:'swap', target:item.key, variant:index});
+        return cardOf({pressed:!removed && !productNow && variantNow === index, disabled:!verdict.ok, title:verdict.ok ? null : verdict.reason,
+          thumb:cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
+            : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
+          name:legacy ? item.materials[index].name : variant.name, line:'示意款',
+          cost:index === variantNow ? '目前的' : variant.delta ? signed(variant.delta) : '同價・示意',
+          onclick:() => run({op:'swap', target:item.key, variant:index}, '.board-card[aria-pressed="true"]')});
+      });
+    }
+    if (!cards.length && !status) status = piece ? item.label + '沒有其他款式，可以換材質或放自己的。' : '在 3D 點一件家具，就能換。';
+    const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
+    const materials = item.surface && lib() ? surfaceOptions(lib(), item.key) : [...item.materials, ...libSwatches];
+    const materialOpen = draft.editTab === '換材質' && materials.length > 0 && !removed;
+    const swatchNow = item.surface && lib() ? effectiveMaterials(lib(), {...edits, style:{name:style}})[item.key] : materialNow;
+    const swatchRow = materialOpen && el('div', {class:'board-swatches', role:'group', 'aria-label':item.label + '的材質'},
+      materials.map(m => el('button', {type:'button', class:'board-swatch', 'aria-pressed':String(swatchNow === m.id),
+        onclick:() => run({op:'material', target:item.key, material:m.id}, '.board-swatch[aria-pressed="true"]')},
+        el('span', {class:'swatch-dot', style:'background:' + (m.color ?? m.look?.wall ?? m.look?.floor ?? m.look?.cabinet ?? '#E8E4DC')}), m.name)));
+    const classifier = ['sofa','chair','table','bed','desk','rug','tv','dining'].some(key => item.key.startsWith(key)) ? '張' : '個';
+    const title = piece ? '換一' + classifier + item.label : item.surface ? '換' + item.label : '換家具';
+    const own = () => { draft.ownStart = 'link'; go('own'); };
+    const toolRow = el('div', {class:'board-tools'},
+      button('換材質', () => { draft.editTab = draft.editTab === '換材質' ? '' : '換材質'; rerender('.board-tools button'); }, materialOpen, 'board-tool'),
+      button('放自己的', own, null, 'board-tool'),
+      button(removed ? '放回' : '拿掉', () => run({op:removed ? 'restore' : 'remove', target:item.key}, '.board-tools button'), null, 'board-tool'));
+    const [materialButton, , removeButton] = toolRow.querySelectorAll('button');
+    if (!materials.length || removed || locked) materialButton.disabled = true;
+    if (!(item.removable || removed) || locked) removeButton.disabled = true;
+    const more = el('nav', {class:'board-more', 'aria-label':'更多'}, el('span', {}, '更多'),
+      el('a', {href:href('drawings'), class:'board-more-link board-narrow-only'}, '施工圖'),
+      el('a', {href:href('whole') + '&from=edit&room=' + encodeURIComponent(space.id), class:'board-more-link'}, '整戶報價'),
+      el('a', {href:href('compliance'), class:'board-more-link'}, el('span', {class:'board-wide-only'}, '法規細評'), el('span', {class:'board-narrow-only'}, '法規')),
+      el('a', {href:href('feng'), class:'board-more-link'}, el('span', {class:'board-wide-only'}, '風水評估'), el('span', {class:'board-narrow-only'}, '風水')));
+    // 或說一句: the editor's own sentence box (same rules and preview), drawn as the board's pill with 語音 and 送出.
+    const say = aiPanel();
+    const field = say.querySelector('.edit-form input');
+    if (field) field.placeholder = '例如：' + (piece ? item.label : '沙發') + '往窗邊 50 公分';
+    const voice = say.querySelector('.edit-voice-trigger');
+    if (voice) { voice.replaceChildren(IC.mic()); voice.setAttribute('aria-label', '語音'); voice.className = 'edit-voice-trigger board-say-icon'; }
+    const send = say.querySelector('.edit-form button[type=submit]');
+    if (send) { send.replaceChildren(IC.arrow()); send.setAttribute('aria-label', '送出'); send.className = 'board-say-send'; }
+    const sheet = el('section', {class:'board-sheet edit-panel', 'aria-labelledby':'editor-title'},
+      el('div', {class:'board-sheet-body'},
+        el('div', {class:'board-title'}, el('h1', {id:'editor-title', tabindex:'-1'}, title),
+          el('small', {}, el('span', {class:'board-wide-only'}, '都是素材庫裡買得到的'), el('span', {class:'board-narrow-only'}, '買得到的'))),
+        cards.length > 0 && el('div', {class:'board-cards', role:'group', 'aria-label':item.label + '的替換選擇', 'data-catalog-slot':item.key,
+          oncatalogready:() => rerender()}, cards),
+        status && el('p', {class:'board-status', role:'status', 'data-catalog-slot':item.key, oncatalogready:() => rerender()}, status),
+        toolRow, swatchRow,
+        draft.editMessage && el('p', {class:'edit-message board-message', role:'status', tabindex:'-1'}, draft.editMessage),
+        more,
+        el('div', {class:'board-say board-wide-only'}, el('span', {}, '或說一句'), say)),
+      el('footer', {class:'board-sheet-foot'},
+        el('a', {href:href('drawings'), class:'button secondary board-wide-only'}, '施工圖'),
+        el('a', {href:modelStillsHref(), class:'button primary'}, '拍成高清照片')));
+    return el('section', {class:'edit-board'}, stage, sheet);
+  }
+}
+/** Keeps the 「選中」 chip just above the chosen piece in the 3D view (hidden while the piece is off screen). */
+function followBoardChip(node, key) {
+  const step = () => {
+    if (!node.isConnected) return;
+    const stage = node.closest('.edit-board-stage'), box = editScene?.api?.bounds?.(key);
+    const at = box && editScene?.api?.locate?.({x:(box.minX + box.maxX) / 2, y:box.height, z:(box.minZ + box.maxZ) / 2});
+    if (stage && at && Number.isFinite(at.x)) {
+      const r = stage.getBoundingClientRect();
+      const left = Math.max(8, Math.min(r.width - node.offsetWidth - 8, at.x - r.left - node.offsetWidth / 2));
+      const top = Math.max(64, Math.min(r.height - node.offsetHeight - 8, at.y - r.top - node.offsetHeight - 14));
+      node.style.left = left + 'px';
+      node.style.top = top + 'px';
+      node.hidden = false;
+    } else node.hidden = true;
+    requestAnimationFrame(step);
+  };
+  node.hidden = true;
+  requestAnimationFrame(step);
 }
 const wideEditQuery = matchMedia('(min-width: 1024px)');
 const wideEdit = () => wideEditQuery.matches;
@@ -12370,9 +12518,9 @@ const planOptions = [
 ];
 
 const quickPlanFeatures = [
-  ['上傳平面圖，看整間 3D', '挑風格，為每間房搭配材質和家具', '初步報價區間', '消防、建築與風水重點提醒'],
-  ['換家具，試用素材庫商品', '拖拉、移動，或用一句話調整', '高清照片・準備中', '放進自己的家具', '查看示意施工圖', '詳細法規與風水提醒', '建立本機交接預覽'],
-  ['管理多個作品', 'CAD（DXF）、協作與覆核、品牌交接包・規劃中'],
+  ['丟平面圖，整間 3D', '挑風格，每間都配好', '換風格不限次數', '初步報價區間', '消防、建築、風水重點提醒'],
+  ['換家具：素材庫裡的真實商品', '拖拉、移動，或用說的改', '高清照片：不同角度、高解析度', '放進你自己的家具', '完整施工平面圖', '詳細法規與風水', '交給團隊報價與施工'],
+  ['無限個家、無限次編輯', 'CAD（DXF）與 PDF 匯出', '優先檢查，[N] 個工作天內', '和家人、設計師一起編輯', '整份資料加上你的品牌', '專人協助'],
 ];
 
 const planOrigins = ['entry','idea','refine','impression','space','result','project','whole','layout-preview','materials','compare','edit','billing'];
@@ -12801,14 +12949,15 @@ function pricingPage() {
     // H1 (an account first) unless this device already signed in; then H2 (checkout). Both are demos.
     go(signedInHere() ? 'checkout' : 'signup');
   };
+  // E1 (NP1_Pricing／NMP1_Pricing): prices stay the quick flow's placeholders on both branches (預估／年繳／待定).
   return el('section', {class:'pricing-shell plan-picker', ...(quick ? {'data-quick-plans':''} : {})},
     el('header', {class:'pricing-header'}, backToHome('pricing-brand'), el('a', {href:href(close),'aria-label':'關閉方案與價格'}, '×'),
       el('h1', {}, '選一個方案'),
       el('div', {class:'segmented',role:'group','aria-label':'付款週期'},
-        [['month','月繳'],['year',quick ? '年繳' : '年繳・省 [N]%']].map(([key,name]) =>
+        [['month','月繳'],['year','年繳']].map(([key,name]) =>
           button(name, refresh(() => { draft.planCycle = key; }), draft.planCycle === key, 'seg-btn')))),
     el('div', {class:'pricing-select',role:'group','aria-label':'查看方案'}, planOptions.map(({name}, index) =>
-      button(name, refresh(() => { draft.planTier = index; }), draft.planTier === index, 'secondary'))),
+      button(quick && index === 2 ? '設計師' : name, refresh(() => { draft.planTier = index; }), draft.planTier === index, 'secondary'))),
     fromPhoto && el('div', {class:'pricing-note'},
       el('p', {}, 'AI 完工照片尚未開放。免費方案可查看方案資訊，無法試拍 AI 照片。'),
       el('p', {}, draft.unlocked
@@ -12816,24 +12965,29 @@ function pricingPage() {
         : '進階試玩可另存 3D 模型 JPG 截圖。')),
     feature === 'checks' && el('p', {class:'pricing-note'}, '免費試玩可看本案的消防、建築法規和風水檢查明細。'),
     el('div', {class:'pricing-grid'}, planOptions.map(({name,description,features}, index) => {
-      const amount = index === 0 ? 'NT$0' : index === 1 && !annual ? (quick ? 'NT$200–300' : 'NT$[200–300]') : (quick ? '待定' : 'NT$[ ]');
-      const actionLabel = quick ? ['開始使用', '免費試玩進階', '設計師請看這裡'][index]
+      const amount = index === 0 ? 'NT$0' : index === 1 && !annual ? 'NT$200–300' : '待定';
+      const actionLabel = quick ? ['開始使用', '升級進階', '設計師請看這裡'][index]
         : index === 0 ? '繼續免費使用' : '試玩' + name;
       const included = quick ? quickPlanFeatures[index] : features;
       return el('article', {class:'pricing-card'+(index === 1 ? ' featured' : '') + (index === 2 ? ' later' : ''),'data-active':String(index === draft.planTier)},
-        el('h2', {}, name, index === 1 && pill(quick ? '免費試玩' : '最多人選', 'red')), el('p', {}, description),
+        el('h2', {}, name, index === 1 && pill('最多人選', 'red')), el('p', {}, description),
         el('p', {class:'plan-price'}, el('strong', {}, amount),
-          el('small', {}, quick && index === 1 && !annual ? '／月・預估' : index < 2 ? (annual ? '／年' : '／月') : '\u00a0')),
+          el('small', {}, index === 1 && !annual ? '／月・預估' : index === 0 ? (annual ? '／年' : '／月') : '\u00a0')),
         button(needsProject && index > 0 ? '先建立空間' : actionLabel, selectTier(index), null, index === 1 ? 'primary' : 'secondary'),
-        el('small', {class:'plan-trial-note'}, index === 0 ? '不用付費，現在就在用' : '免費試玩，不建立訂閱'),
-        quick && index > 0 && el('p', {class:'plan-includes'}, index === 1 ? '免費功能加上' : '專業方案規劃'),
+        !quick && el('small', {class:'plan-trial-note'}, index === 0 ? '不用付費，現在就在用' : '免費試玩，不建立訂閱'),
+        quick && index > 0 && el('p', {class:'plan-includes'}, index === 1 ? '免費的全部，再加上：' : '進階的全部，再加上：'),
         el('ul', {}, included.map(feature => el('li', {}, IC.check(), feature))),
+        quick && index === 0 && el('a', {class:'plan-foot-link', href:href(signedInHere() ? 'checkout' : 'signup')}, '已經有方案了？登入'),
         quick && index === 1 && el('details', {class:'plan-policy'},
           el('summary', {}, '取消規則'),
           el('small', {}, '試玩無須取消。正式收費與取消條款待定。')),
-        index === 2 && el('small', {}, '試玩可體驗進階功能。'));
+        quick && index === 2 && el('a', {class:'plan-foot-link', href:'#homes?section=help'}, '聯絡我們'),
+        !quick && index === 2 && el('small', {}, '試玩可體驗進階功能。'));
     })),
-    el('p', {class:'pricing-note'}, '價格待定。試玩不收費，也不會建立訂閱。施工圖須經設計師覆核與現場丈量。'));
+    el('p', {class:'pricing-note'}, quick
+      ? el('span', {}, el('span', {class:'plan-note-wide'}, '價格待成本試算後定案。初步報價不是正式報價；施工圖由設計師檢查，現場丈量後完成。隨時可以取消。'),
+        el('span', {class:'plan-note-narrow'}, '價格待定。隨時可以取消。'))
+      : '價格待定。試玩不收費，也不會建立訂閱。施工圖須經設計師覆核與現場丈量。'));
 }
 
 // What the furniture list (D1) just changed, said once on that page; not part of the design.
@@ -12990,15 +13144,16 @@ function openedLayer() {
     el('img', {src:projectPhoto(), alt:activeRoomName() + '風格參考照'}),
     pill('已打開', 'linen')));
   const features = quick
-    ? [['換家具', '用素材庫的試用商品調整家具', true, IC.pen], ['高清 3D 截圖', '由模型輸出，可下載 JPG', true, IC.camera], ['施工圖', '查看示意圖面', true, IC.folder]]
+    // E2 (N49_Unlocked／NM085_Unlocked): the board's three rows, each name over its line.
+    ? [['換家具', '點任何家具，換成素材庫裡的真實商品', true, IC.sofa], ['高清照片', '不同角度、高解析度', true, IC.camera], ['施工圖', '改好之後產出', true, IC.pen]]
     : ['自己動手改', '詳細風水規劃', '完整施工平面圖'].map(name => [name, '', true]);
   layer.append(el('div', {class:'opened-layer-card'},
-    el('h2', {id:'opened-layer-title'}, quick ? '試玩開好了，開始變成你的。' : '已打開'),
+    el('h2', {id:'opened-layer-title'}, quick ? '訂閱好了，開始變成你的。' : '已打開'),
     !quick && phone() && el('p', {}, '現在可以把它變成你的。'),
     el('ul', {class:'feature-list'}, features.map(([name, description, ready, icon]) =>
       el('li', {}, icon && el('span', {class:'feature-ic ink', 'aria-hidden':'true'}, icon()),
         el('span', {}, el('b', {}, name), description && el('small', {}, description)),
-        pill(ready ? '已開啟' : '準備中', ready ? (quick ? 'green' : 'red') : 'linen')))),
+        pill(ready ? (quick ? '已打開' : '已開啟') : '準備中', ready ? (quick ? 'green' : 'red') : 'linen')))),
     button(quick ? '開始換家具' : '開始編輯', close, null, 'button primary')));
   return layer;
 }
