@@ -140,6 +140,18 @@ function cellOf([x, z], {x0, x1, z0, z1}) {
 }
 
 /**
+ * 轉正後的點（grid.toNorthUp 的結果）所在的宮，宮界規則同大門（較北、再較東）。
+ * 超出外框多於 COORD_EPSILON 時回 null。
+ */
+export function palaceAt(grid, point) {
+  const {bounds} = grid;
+  const dx = Math.max(bounds.x0 - point[0], point[0] - bounds.x1, 0), dz = Math.max(bounds.z0 - point[1], point[1] - bounds.z1, 0);
+  if (Math.hypot(dx, dz) > COORD_EPSILON) return null;
+  const [row, col] = cellOf([Math.min(bounds.x1, Math.max(bounds.x0, point[0])), Math.min(bounds.z1, Math.max(bounds.z0, point[1]))], bounds);
+  return GRID[row][col];
+}
+
+/**
  * 依大門度數把平面圖轉到正北朝上，外框切三乘三九宮，算每間房落在各宮的比例。
  * @param home   通過 fengshuiHome 的格局
  * @param door   frontDoor(home).door
