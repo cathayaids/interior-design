@@ -4446,12 +4446,28 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       if (mobile) {
         // On phones the used-up card is a bottom sheet; tapping the backdrop puts it back in the page as a card.
         assert.equal(await used.evaluate(node => getComputedStyle(node).position), 'fixed');
+        await page.waitForFunction(() => document.activeElement?.matches('.photo-quota-sheet[role=dialog]'));
+        assert.equal(await used.evaluate(node => getComputedStyle(node).borderRadius), '24px 24px 0px 0px');
+        assert.equal(await used.locator('.state-sheet-close').evaluate(node => [getComputedStyle(node).borderRadius, getComputedStyle(node).clipPath].join(' ')), '24px none');
         const sent = renderCalls.length;
         await page.mouse.click(20, 40);
         await page.locator('.state-sheet-backdrop').waitFor({state:'detached'});
         assert.equal(await used.evaluate(node => getComputedStyle(node).position), 'static');
-        assert.equal(await page.evaluate(() => document.activeElement?.textContent), '加購 10 張', 'focus stays in the card');
-        assert.equal(renderCalls.length, sent, 'closing the sheet sends nothing');
+        assert.deepEqual(await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]),
+          ['加購 10 張', 'none'], 'focus stays in the card, without a ring after a tap');
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        assert.deepEqual(await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]),
+          ['加購 10 張', 'solid'], 'keyboard focus keeps the ring');
+        // Escape closes it too, and the ring stays for keyboard users.
+        await page.reload();
+        await page.waitForFunction(() => document.activeElement?.matches('.photo-quota-sheet[role=dialog]'));
+        await page.keyboard.press('Escape');
+        await page.locator('.state-sheet-backdrop').waitFor({state:'detached'});
+        assert.equal(await used.getAttribute('role'), 'status');
+        assert.deepEqual(await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]),
+          ['加購 10 張', 'solid']);
+        assert.deepEqual(renderCalls.slice(sent).filter(call => call !== 'GET status' && call !== 'GET availability'), [], 'closing the sheet sends nothing');
       }
     } finally {
       await page.unroute(/\/api\/photo-render(\?|$)/);
