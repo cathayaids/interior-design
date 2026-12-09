@@ -376,16 +376,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
     // G3 (12/05): the menu is a white column on a desktop and a bar of four at the bottom on a phone.
     const nav = mobile ? main.getByRole('navigation', {name:'我的家分頁'}) : main.getByRole('complementary', {name:'我的家選單'});
-    assert.deepEqual(await nav.getByRole('link').allTextContents(), mobile ? ['我的家', '收藏', '逛範例', '說明'] : ['空間設計', '‹回首頁', '我的家', '收藏', '逛範例', '說明', '家人與共用', '方案與帳單', '設定']);
-    assert.ok(await main.getByRole('link', {name:'回首頁', exact:true}).isVisible(), '一眼可見的「回首頁」');
+    // NU3/NMU3: the four account destinations; the logo goes home (收藏／逛範例／說明 are in the 「⋯」 menu).
+    assert.deepEqual(await nav.getByRole('link').allTextContents(), mobile ? ['我的家', '家人與共用', '方案與帳單', '設定'] : ['空間設計', '我的家', '家人與共用', '方案與帳單', '設定']);
+    const homeLogo = main.getByRole('link', {name:mobile ? '回首頁' : '空間設計・回首頁', exact:true});
+    assert.ok(await homeLogo.isVisible(), '一眼可見的回首頁 logo');
     for (const gone of ['從哪裡開始', '同一個家，三種看法', '你家用到的家具', '說明與客服']) assert.equal(await main.getByText(gone, {exact:true}).count(), 0, gone + '已拿掉');
     assert.deepEqual(await main.locator('.primary:visible, .dash-new-btn').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent)), ['新的家'], '一個主要動作');
     assert.equal(await main.locator('.dash-new-btn').getAttribute('href'), '#entry');
     assert.equal(await page.locator('main > .storage-notice.draft-import').count(), 0, '匯入草稿檔收在「⋯」選單，不浮在版面外');
     await main.locator('.dash-topbar .dash-more summary').click();
     await button('匯入草稿檔').waitFor();
-    await main.locator('.dash-topbar .dash-more summary').click();
-    await nav.getByRole('link', {name:'收藏', exact:true}).click();
+    await main.getByRole('link', {name:'收藏', exact:true}).click();
     await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
     assert.equal(await main.locator('.dash-new-btn').count(), 0, '收藏頁不放新的家');
     await main.locator('.dash-topbar .dash-more summary').click();
@@ -397,7 +398,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }), '展開選單時匯入按鈕須完整可點');
     }
     await main.locator('.dash-topbar .dash-more summary').click();
-    await link('回首頁').click();
+    await homeLogo.click();
     await page.locator('#entry-title').waitFor();
   });
 
@@ -756,7 +757,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(fit.inside, '平面圖須留在畫布內');
     assert.ok(Math.max(fit.across, fit.down) > .98, '平面圖須縮放到畫布可用範圍的寬或高，實際 ' + JSON.stringify(fit));
     if (!mobile) assert.ok(fit.canvas >= .6, '桌機平面圖須至少佔畫布寬度 60%，實際 ' + fit.canvas.toFixed(2));
-    await main.getByRole('group', {name:'風水篩選'}).getByRole('button', {name:/^待補／覆核/}).click();
+    await main.getByRole('group', {name:'風水篩選'}).getByRole('button', {name:/^待補 /}).click();
     await main.getByLabel('大門朝向（度）').fill('0');
     await main.getByLabel('入住或大修年份').fill('2025');
     await button('儲存並重算').click();
@@ -795,7 +796,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('逐條檢核，附來源');
     assert.deepEqual(await main.locator('[data-panel="compliance"] :is(.addon-bar, .panel-footer) a').evaluateAll(nodes =>
       nodes.map(node => node.textContent + ' ' + new URL(node.href).hash.slice(1).split('?')[0])), ['‹ 回你的家 edit', '回你的家 edit', '回編輯 edit']);
-    await link('回你的家').click();
+    await link(mobile ? '回編輯' : '回你的家').click();   // NM095: a phone keeps only 「回編輯」
     assert.equal(await route(), 'edit');
     await page.evaluate(() => { location.hash = location.hash.replace('#edit', '#project'); });
     await title('你家・辦公室');
@@ -806,7 +807,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看本案空間清單').click();
     await title('本案空間清單');
     assert.deepEqual(await main.locator('.whole-room-row b').allTextContents(), ['辦公室', '儲藏室']);
-    await button(/^儲藏室/).click();
+    await button(/^儲藏室 /).click();   // the room's row; F1's tab along the picture is 「儲藏室」 alone
     await main.getByRole('img', {name:/^(儲藏室平面配置|整戶示意平面（不是實際格局）・目前在看儲藏室)$/}).waitFor();
     await link('回家具與材質').click();
     await title('儲藏室用到的');
@@ -1567,7 +1568,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const rowsBeforeAdopt = await rowsChanged();
     await checkLink(0);
     await title('逐條檢核，附來源');
-    assert.equal(await main.locator('.plan-float-pin').count(), 3, '法規平面圖須有 1、2、3 標記');
+    // N65: the pins are the numbers of the list that is shown (at most three), so 1 on the plan is 1 in the list.
+    const shownChecks = await main.locator('.check-result').count();
+    assert.ok(shownChecks > 0);
+    assert.equal(await main.locator('.plan-float-pin').count(), Math.min(3, shownChecks), '法規平面圖的標記對應清單編號');
     // D4: three groups, the first one with anything in it is open; every finding names its source with the clause placeholder.
     const groups = main.getByRole('group', {name:'法規篩選'}).getByRole('button');
     assert.deepEqual((await groups.allTextContents()).map(text => text.replace(/ \d+$/, '')), ['要處理', '待補', '沒問題']);
@@ -3874,10 +3878,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.setViewportSize({width:viewport.width, height:viewport.height});
     const secondHome = projectOf(page);
     await accountGo('我的家');
-    const unlockedOnly = main.getByRole('button', {name:/^編輯中 \d+$/});
-    await unlockedOnly.click();
+    // NU3 has no status filters: the card's own word says what the home is; this one is not 編輯中.
     const savedProject = main.locator('.recent-homes .home-project-link[href*="project=' + secondHome + '"]');
-    assert.equal(await savedProject.count(), 0, '編輯中篩選不顯示仍是免費預覽的作品');
+    assert.equal(await main.locator('.recent-homes .home-project', {hasText:'編輯中'}).locator('.home-project-link[href*="project=' + secondHome + '"]').count(), 0, '仍是免費預覽的作品不標編輯中');
     await page.goBack();
     await button('存下來').click();
     await savedLink.waitFor();
@@ -7876,7 +7879,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('interior-design.favorites.v1'))), []);
     assert.ok(paidHome, 'the paid home of the step before is here');
     // The updated homes design uses a shorter frame on phones; the reference fills it and the 3D image stays whole.
-    const coverRatio = mobile ? 2.4 : 1.5;
+    const coverRatio = mobile ? 2.4 : 2.06;   // NU3: cards of 290 with a 351×170 picture
     const cardOf = homeId => main.locator('.recent-homes .home-project').filter({has:page.locator('a[href*="project=' + homeId + '"]')});
     const coverOf = homeId => cardOf(homeId).locator('.home-project-visual');
     const coverFacts = homeId => coverOf(homeId).evaluate(visual => {
@@ -7910,12 +7913,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('我的家');
     await page.waitForFunction(id => document.querySelector('.recent-homes a[href*="project=' + id + '"]')?.closest('.home-project').querySelector('.home-project-visual').dataset.cover === 'reference', paidHome);
     assert.equal((await coverFacts(paidHome)).tag, '風格參考圖');
-    // The filters and the card links still work with the new covers.
-    const filters = main.getByRole('group', {name:'依狀態篩選'});
-    await filters.getByRole('button', {name:/^編輯中/}).click();
+    // The card links still work with the new covers (NU3 lists every home; there are no status filters).
     assert.equal(await cardOf(paidHome).count(), 1);
-    assert.equal(await cardOf(id).count(), 0, '篩選照常');
-    await filters.getByRole('button', {name:/^全部/}).click();
     assert.equal(await cardOf(id).count(), 1);
     await page.evaluate(withPicture => localStorage.removeItem('interior-design.thumb.v1:' + withPicture), paidHome);
     const DAY = 86400000;
