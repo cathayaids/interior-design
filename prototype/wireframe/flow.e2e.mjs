@@ -179,7 +179,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   };
   // From the plan page to the editor: 試玩進階 → H1 account (skipped once this device signed in) → H2 checkout →
   // the editor with the C2 "opened" layer. All demos.
-  // The quick plans (data-quick-plans) name the same trial 「免費試玩進階」; its layer waits for 「開始換家具」.
+  // The quick plans (data-quick-plans) name the same trial 「升級進階」; its layer waits for 「開始換家具」.
   const openPaid = async ({closeLayer = true, trial = '試玩進階'} = {}) => {
     await button(trial).click();
     await page.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
@@ -9484,7 +9484,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await link('解鎖完整設計').first().click();
       await title('選一個方案');
       // The quick layer waits for its main action instead of closing after three seconds.
-      await openPaid({trial:'免費試玩進階', closeLayer:false});
+      await openPaid({trial:'升級進階', closeLayer:false});
       await page.locator('.opened-layer').getByRole('button', {name:'開始換家具', exact:true}).click();
       await page.locator('.opened-layer').waitFor({state:'detached'});
       await page.goto(base + '#feng?project=' + id);
