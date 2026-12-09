@@ -50,7 +50,7 @@
       </nav>
     </details>
   </header>
-  <main id="screen" tabindex="-1"></main>
+  <main id="screen" tabindex="-1"><p class="storage-notice" role="status">家具資料載入中</p></main>
   <!-- B0 before the script: the same markup as entryHomePage() in oak.js (the scene is kept, so it never restarts). -->
   <template id="quick-entry-preview">
     <section class="home0" aria-labelledby="entry-title" data-entry-preview>
@@ -96,13 +96,13 @@
           event.currentTarget.nextElementSibling.textContent = '正在開啟設計…';
         });
         document.body.dataset.page = 'entry';
-        document.getElementById('screen').append(section);
+        document.getElementById('screen').replaceChildren(section);
       }
     }
   </script>
   <script type="importmap">{"imports":{"three":"./fast-route/vendor/three.module.min.js","three/addons/":"./fast-route/vendor/addons/"}}</script>
-  <script defer src="./style-studio/prototype/catalog.js"></script>
-  <script defer src="./style-studio/prototype/reco.js"></script>
+  <link rel="preload" as="script" href="./style-studio/prototype/catalog.js">
+  <link rel="preload" as="script" href="./style-studio/prototype/reco.js">
   <script type="module" src="./oak.js?v=style-beauty-1"></script>
 </body>
 </html>

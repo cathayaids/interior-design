@@ -1,5 +1,5 @@
-// The SQL behind the room endpoints. Each function is one statement so it is atomic without an interactive
-// transaction (works through Neon's pooler and the HTTP driver alike). Contract: docs/engineering/backend-api.md.
+// The SQL behind the editor endpoints. Writes use one statement so related rows commit atomically.
+// Contract: docs/engineering/backend-api.md.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { query } from './db.js';
 
@@ -14,12 +14,12 @@ export const OWNER_KEY = /^[A-Za-z0-9_-]{43}$/;
  * Retrying with the same importId and ownerKey returns the existing project; a different key is a conflict.
  * @returns {{ id: string, created: boolean } | { conflict: 'already_imported' }}
  */
-export async function createProject({ id = newProjectId(), name, ownerKey, importId = null, meta = {}, catalogVersion, rooms, home = null }) {
+export async function createProject({ id = newProjectId(), name, ownerKey, importId = null, meta = {}, catalogVersion, rooms, home = null, importReceipt = null }) {
   const keyHash = sha256(ownerKey);
   const rows = await query(`
     with p as (
-      insert into projects (id, name, owner_key_hash, import_id, meta, catalog_version, home_version)
-      values ($1, $2, $3, $4, $5, $6, case when $8::jsonb is null then null else 1 end)
+      insert into projects (id, name, owner_key_hash, import_id, meta, catalog_version, home_version, import_receipt)
+      values ($1, $2, $3, $4, $5, $6, case when $8::jsonb is null then null else 1 end, $9)
       on conflict (import_id) do nothing
       returning id
     ), r as (
@@ -33,49 +33,87 @@ export async function createProject({ id = newProjectId(), name, ownerKey, impor
       from p, jsonb_to_recordset($7::jsonb) as x(key text, state jsonb)
       where exists (select 1 from r where r.room_key = x.key)
     ), h as (
-      insert into home_versions (project_id, version, status, model, source_kind, actor)
-      select p.id, 1, 'confirmed', $8::jsonb, coalesce($8::jsonb #>> '{source,kind}', 'legacy'), 'system' from p where $8::jsonb is not null
+      insert into home_versions (project_id, version, status, model, source_kind, source_sha256, actor)
+      select p.id, 1, 'confirmed', $8::jsonb, coalesce($8::jsonb #>> '{source,kind}', 'legacy'),
+        decode($8::jsonb #>> '{source,sha256}', 'hex'), 'system'
+      from p where $8::jsonb is not null
+    ), sketches as (
+      insert into room_sketches (project_id, room_key, piece_id, data_url)
+      select p.id, x.key, sketch.key, sketch.value
+      from p, jsonb_to_recordset($7::jsonb) as x(key text, sketches jsonb)
+      cross join lateral jsonb_each_text(x.sketches) as sketch
+      where exists (select 1 from r where r.room_key = x.key)
     )
-    select id, true as created from p
-    union all
-    select id, false from projects where import_id = $4 and $4 is not null and not exists (select 1 from p) and owner_key_hash = $3
-    union all
-    select null, false from projects where import_id = $4 and $4 is not null and not exists (select 1 from p) and owner_key_hash <> $3`,
-  [id, name, keyHash, importId, meta, catalogVersion, JSON.stringify(rooms.map((r, position) => ({ position, ...r }))), home === null ? null : JSON.stringify(home)]);
-  const row = rows[0];
-  if (!row) throw new Error('createProject: no row');
-  return row.id ? { id: row.id, created: row.created } : { conflict: 'already_imported' };
+    select id from p`,
+  [id, name, keyHash, importId, meta, catalogVersion, JSON.stringify(rooms.map((room, position) => ({ ...room, position }))),
+    home === null ? null : JSON.stringify(home), importReceipt]);
+  if (rows.length) return { id, created: true };
+
+  // INSERT may wait for a concurrent import whose row wasn't visible in its snapshot.
+  // Read in a new statement so that the winning import is visible after the wait.
+  const [existing] = await query('select id, owner_key_hash, import_receipt from projects where import_id = $1', [importId]);
+  if (!existing) throw new Error('Missing project after import conflict');
+  if (!timingSafeEqual(existing.owner_key_hash, keyHash)) return { conflict: 'already_imported' };
+  return { id: existing.id, created: false, ...(existing.import_receipt && { receipt: existing.import_receipt }) };
+}
+
+async function projectForKey(id, key, readOnly) {
+  if (typeof key !== 'string' || key.length !== 43 || !OWNER_KEY.test(key)) return null;
+  const [project] = await query(`select id, name, meta, meta_version, catalog_version, home_version,
+    home_draft_version, owner_key_hash, share_token_hash from projects where id = $1`, [id]);
+  const hash = readOnly ? project?.share_token_hash : project?.owner_key_hash;
+  if (!hash || !timingSafeEqual(hash, sha256(key))) return null;
+  return project;
 }
 
 /** The project when `ownerKey` matches; null otherwise (callers answer 404 either way). */
 export async function ownedProject(id, ownerKey) {
-  const rows = await query('select id, name, meta, meta_version, catalog_version, home_version, owner_key_hash from projects where id = $1', [id]);
-  const p = rows[0];
-  if (!p || !OWNER_KEY.test(ownerKey ?? '')) return null;
-  return timingSafeEqual(p.owner_key_hash, sha256(ownerKey)) ? p : null;
+  const project = await projectForKey(id, ownerKey, false);
+  if (!project) return null;
+  const { share_token_hash, home_draft_version, ...owned } = project;
+  return owned;
+}
+
+export async function readProject(id, key, readOnly) {
+  const project = await projectForKey(id, key, readOnly);
+  if (!project) return null;
+  const rooms = await query(`select room_key, space, name, geometry, frame, home_room_id, state, version, updated_at
+    from rooms where project_id = $1 order by position`, [id]);
+  return { project, rooms };
 }
 
 /**
  * Write a new room state if the room is still at `baseVersion`, and record the event — one statement.
+ * Optional: `geometry` (resize), `sketches` ({ pieceId: dataUrl } to upsert), and for room-edit idempotency
+ * `operationId`, `requestHash` (32-byte Buffer) and `receipt` (the 200 body without version and eventId).
  * @returns {{ version: number, eventId: number } | { conflict: number | null }} conflict carries the current version (null: no such room)
  */
-export async function writeRoomState({ projectId, roomKey, baseVersion, state, kind, actor, commands = [], label = null, aiRequestId = null, revertsEventId = null }) {
+export async function writeRoomState({ projectId, roomKey, baseVersion, state, kind, actor, commands = [], label = null, aiRequestId = null,
+  revertsEventId = null, geometry = null, sketches = null, operationId = null, requestHash = null, receipt = null }) {
   const rows = await query(`
     with upd as (
-      update rooms set state = $4, version = version + 1, updated_at = now()
+      update rooms set state = $4, version = version + 1, updated_at = now(), geometry = coalesce($11::jsonb, geometry)
       where project_id = $1 and room_key = $2 and version = $3
       returning version
     ), ev as (
-      insert into layout_events (project_id, room_key, version, kind, actor, commands, label, state_after, ai_request_id, reverts_event_id)
-      select $1, $2, upd.version, $5, $6, $7, $8, $4, $9, $10 from upd
+      insert into layout_events (project_id, room_key, version, kind, actor, commands, label, state_after, ai_request_id, reverts_event_id,
+        operation_id, request_sha256, receipt)
+      select $1, $2, upd.version, $5, $6, $7, $8, $4, $9, $10, $13, $14, $15 from upd
       returning id, version
     ), rev as (
       update layout_events set reverted = true where id = $10 and exists (select 1 from ev)
+    ), sk as (
+      insert into room_sketches (project_id, room_key, piece_id, data_url)
+      select $1, $2, sketch.key, sketch.value from jsonb_each_text(coalesce($12::jsonb, '{}'::jsonb)) as sketch
+      where exists (select 1 from ev)
+      on conflict (project_id, room_key, piece_id) do update set data_url = excluded.data_url
     ), touch as (
       update projects set updated_at = now() where id = $1 and exists (select 1 from ev)
     )
     select ev.version, ev.id as event_id from ev`,
-  [projectId, roomKey, baseVersion, state, kind, actor, JSON.stringify(commands), label, aiRequestId, revertsEventId]);
+  [projectId, roomKey, baseVersion, state, kind, actor, JSON.stringify(commands), label, aiRequestId, revertsEventId,
+    geometry === null ? null : JSON.stringify(geometry), sketches === null ? null : JSON.stringify(sketches),
+    operationId, requestHash, receipt === null ? null : JSON.stringify(receipt)]);
   const row = rows[0];
   if (row) return { version: row.version, eventId: Number(row.event_id) };
 
@@ -84,10 +122,59 @@ export async function writeRoomState({ projectId, roomKey, baseVersion, state, k
   return { conflict: current?.version ?? null };
 }
 
+/** The project (owner key checked) and one of its rooms, for room-edit. Null when either is missing or the key is wrong. */
+export async function roomForEdit(projectId, ownerKey, roomKey) {
+  const project = await ownedProject(projectId, ownerKey);
+  if (!project) return null;
+  if (roomKey === undefined) return { project, room: null };
+  const [room] = await query(`select room_key, space, name, geometry, frame, state, version from rooms
+    where project_id = $1 and room_key = $2`, [projectId, roomKey]);
+  return room ? { project, room } : null;
+}
+
+/** A room's current row (after the owner was checked). */
+export async function roomRow(projectId, roomKey) {
+  const [room] = await query(`select room_key, space, name, geometry, frame, state, version from rooms
+    where project_id = $1 and room_key = $2`, [projectId, roomKey]);
+  return room ?? null;
+}
+
+/** The event that committed `operationId` in this project, with what a replay needs. */
+export async function operationReceipt(projectId, operationId) {
+  const [row] = await query(`select id, room_key, version, request_sha256, receipt, state_after from layout_events
+    where project_id = $1 and operation_id = $2`, [projectId, operationId]);
+  return row ?? null;
+}
+
+/**
+ * The newest undo in the project that redo would re-apply (not redone yet), with the state the undone event produced.
+ * `stale` is true when its room has had a new apply or resize since: redo is then refused (undo/redo steps do not count).
+ */
+export async function redoTarget(projectId) {
+  const [row] = await query(`
+    select u.id, u.room_key, u.label, o.state_after as state_redo,
+      exists (select 1 from layout_events n where n.project_id = u.project_id and n.room_key = u.room_key and n.id > u.id
+        and n.kind in ('apply', 'resize')) as stale
+    from layout_events u join layout_events o on o.id = u.reverts_event_id
+    where u.project_id = $1 and u.kind = 'undo' and not u.reverted
+    order by u.id desc limit 1`, [projectId]);
+  return row ?? null;
+}
+
+/** Events of one room, newest first, at most `limit`, older than `before` (an event id) when given. */
+export async function roomHistory(projectId, roomKey, limit, before = null) {
+  const rows = await query(`
+    select e.id, e.version, e.kind, e.actor, e.label, e.created_at, a.sentence
+    from layout_events e left join ai_requests a on a.id = e.ai_request_id
+    where e.project_id = $1 and e.room_key = $2 and ($3::bigint is null or e.id < $3)
+    order by e.id desc limit $4`, [projectId, roomKey, before, limit + 1]);
+  return { rows: rows.slice(0, limit), more: rows.length > limit };
+}
+
 /** Keep full snapshots for the newest `keep` events of a room; older ones keep their commands and label only. */
 export async function trimSnapshots(projectId, roomKey, keep = 60) {
   await query(`
-    update layout_events set state_after = null
+    update layout_events set state_after = null, receipt = receipt - 'state'
     where project_id = $1 and room_key = $2 and state_after is not null
       and id < (select min(id) from (select id from layout_events where project_id = $1 and room_key = $2 order by id desc limit $3) newest)`,
   [projectId, roomKey, keep]);

@@ -87,7 +87,9 @@ test('a simulated edit builds the room from the new edits, not from a product li
 
 test('the wireframe keeps chosen products only in the room edits (no second list on the room)', async () => {
   const { readFileSync } = await import('node:fs');
-  const source = readFileSync(new URL('../../wireframe/oak.js', import.meta.url), 'utf8');
+  // AD-113: oak.js and the modules split out of it.
+  const { wireframeScripts } = await import('../../../scripts/apply-visual-spec.mjs');
+  const source = wireframeScripts().map(name => readFileSync(new URL('../../wireframe/' + name, import.meta.url), 'utf8')).join('\n');
   // A list copied onto the room goes stale as soon as an edit is simulated with new edits (validate, AI preview).
   assert.equal(/curatedItems:\s*(roomEdits\(|condition\.)/.test(source), false);
   assert.equal(/\broom\.curatedItems\b/.test(source), false);

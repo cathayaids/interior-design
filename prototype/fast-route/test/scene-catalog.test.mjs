@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const T = await import('three');
+const { fitModel } = await import('../lib/model-library.js');
 const { buildScene } = await import('../lib/scene.js');
 const { roomLayout, halfExtents } = await import('../lib/layout.js');
 const { catalogPlacement, furnitureCategories } = await import('../lib/furniture-catalog.js');
@@ -27,13 +28,32 @@ function standing(product, slot, degrees, at) {
   assert.ok(row, 'the product has a placement');
   const size = { ...ROOM, edits: { curatedItems: [{ ...row, dimensionsMm: product.dimensionsMm, individual: true }] } };
   const item = roomLayout(size).layout[slot];
-  const room = buildScene(LOOK, { size, assets: { tex: {}, mean: {}, models: { [product.id]: model(product.dimensionsMm) } } });
-  const box = new T.Box3().setFromObject(room.pieces.get(slot));
+  const room = buildScene(LOOK, { size, assets: { tex: {}, mean: {}, models: { [product.id]: fitModel(product.id, model(product.dimensionsMm)) } } });
+  const pivot = room.pieces.get(slot);
+  assert.ok(pivot.getObjectByName('library:' + product.id), 'placed the normalised model');
+  const box = new T.Box3().setFromObject(pivot);
   const extent = box.getSize(new T.Vector3());
   room.dispose();
   return { item, extent, box };
 }
 const near = (a, b) => Math.abs(a - b) < 0.005;
+
+test('單位：scene.js 只用公尺；模型外框來自 normalise，不讀商品的毫米尺寸', () => {
+  const anchor = { ...roomLayout(ROOM).layout.chair, rotationDegrees: 0 };
+  const row = catalogPlacement(CHAIR, 'chair', anchor, [], request);
+  const size = { ...ROOM, edits: { curatedItems: [{ ...row, dimensionsMm: CHAIR.dimensionsMm, individual: true }] } };
+  const item = roomLayout(size).layout.chair;
+  // A file authored in centimetres (100× too big): normalise is the only place that turns it into metres.
+  const inCm = model({ width: CHAIR.dimensionsMm.width * 100, depth: CHAIR.dimensionsMm.depth * 100, height: CHAIR.dimensionsMm.height * 100 });
+  const fitted = fitModel(CHAIR.id, inCm);
+  const { extent } = fitted.userData;
+  assert.ok(near(extent.x, 0.52) && near(extent.y, 0.74) && near(extent.z, 0.59), `normalised extent ${JSON.stringify(extent)}`);
+  const room = buildScene(LOOK, { size, assets: { tex: {}, mean: {}, models: { [CHAIR.id]: fitted } } });
+  const box = new T.Box3().setFromObject(room.pieces.get('chair')).getSize(new T.Vector3());
+  room.dispose();
+  assert.deepEqual([item.sx, item.height, item.sz], [0.52, 0.74, 0.59], 'layout hands the scene metres');
+  assert.ok(near(box.x, 0.52) && near(box.y, 0.74) && near(box.z, 0.59), `${box.x.toFixed(3)} × ${box.y.toFixed(3)} × ${box.z.toFixed(3)} m`);
+});
 
 test('試用沙發轉 90°：3D 模型的外框就是碰撞用的佔地，不會穿牆', () => {
   // Against the left wall as the room's own sofa stands: 710 mm out from the wall, 1260 mm along it.

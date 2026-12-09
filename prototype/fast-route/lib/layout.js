@@ -3,6 +3,8 @@ import { fitToShape } from './home-model.js';
 import { roomRegistry } from './room-registry.js';
 // Room and furniture dimensions (metres, origin at the floor centre; x = left→right, z = back→front).
 // Pure data: the 3D scene and the construction drawings are both drawn from it.
+import { placementsLayout, setPlacementCatalog } from './placements-layout.js';
+export { setPlacementCatalog };
 import { variantSize } from './edit-furniture-catalog.js';
 
 export const ROOM = { w: 5.0, d: 4.2, h: 2.8 };
@@ -59,6 +61,21 @@ export function roomSize(cond, ping) {
  * 餐廳／書房／廚房／衛浴 put their own pieces in `fixtures` (axis-aligned boxes: t = dtable, dchair, desk, counter, upper, fridge, vanity, toilet, shower),
  * name the main piece as `anchor`, and may set noCabinet / noCurtain; rug is null where a rug makes no sense.
  */
+// AD-084: the existing procedural lower bounds, shared with import reconciliation.
+const ROOM_MIN = { sofa: 1.5, desk: 1.0, counter: 1.2, shower: .75 };
+export function roomRuleMinimum(rule) {
+  switch (rule) {
+    case 'living.sofa': return {w:ROOM_MIN.sofa*1000,d:960};
+    case 'study.desk': return {w:ROOM_MIN.desk*1000,d:640};
+    case 'dining.table': return {w:1000,d:700};
+    case 'kitchen.counter': return {w:ROOM_MIN.counter*1000,d:620};
+    case 'kitchen.upper': return {w:ROOM_MIN.counter*1000,d:360};
+    case 'kitchen.island': return {w:620,d:1}; // no longitudinal lower bound in the procedural rule
+    case 'bath.shower': return {w:ROOM_MIN.shower*1000,d:ROOM_MIN.shower*1000};
+    default: throw new RangeError('Unknown room size rule');
+  }
+}
+
 function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, proposalDesk, designFurniture, shape, removed = [], positions = {}, edits = null, curatedItems: curatedSet }) {
   // A list passed with the room is a whole curated set (fast-route). Products in the room's edits each replace one
   // piece, whether or not a draft saved them with the `individual` flag.
@@ -96,7 +113,7 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   const x1 = R - 0.45, x0 = Math.max(cabinet.x1 + 0.3, x1 - Math.min(8, 2.4 * Math.max(1, w / ROOM.w)));
   const head = Math.min(2.55 + (h - ROOM.h) * 0.8, h - 0.25);
   const window = windowType === '無窗' ? {x0:0, x1:0, y0:0, y1:h, none:true} : { x0, x1, y0: windowType === '半窗' ? 0.95 : windowType ? 0 : 0.45, y1: head, passage: windowType === '開放通道' };
-  const sofaLen = Math.max(1.5, Math.min(2.3, d - 0.5));  // two-seater when the room is short
+  const sofaLen = Math.max(ROOM_MIN.sofa, Math.min(2.3, d - 0.5));  // two-seater when the room is short
   const sz = d >= 3.4 ? 0.06 * d : 0.15;                  // seating group sits a little forward of centre
   const sofa = { x: L + 0.48, z: Math.min(sz, F - sofaLen / 2 - 0.1), sx: 0.96, sz: sofaLen };
   const table = w >= 2.8 ? { x: L + 1.65, z: sofa.z, sx: 0.62, sz: Math.min(1.05, sofaLen - 0.4) } : null;
@@ -155,7 +172,7 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   }
   if (space === '書房') {
     const byWindow = deskByWindow && !window.none && !window.passage;
-    const usualLength = byWindow ? Math.min(2.2, w - 0.5) : Math.max(1.0, Math.min(1.5, d - 1.2));
+    const usualLength = byWindow ? Math.min(2.2, w - 0.5) : Math.max(ROOM_MIN.desk, Math.min(1.5, d - 1.2));
     const reading = w >= 3.8 && d >= 3.2 ? { x: Math.min(L + 3.2, R - 0.75), z: B + 1.15, sx: 0.85, sz: 0.85 } : null;
     const background = byWindow ? {...empty, noCabinet:true, noCurtain:true}
       : {...empty, chair:placed('chair', reading), sideboard:sideboardAt(), plant:keep('plant', plantAt(reading))};
@@ -191,7 +208,7 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   }
   if (space === '廚房') {
     // 一字型：流理台沿左牆，上面是吊櫃，前端放冰箱。不放地毯和窗簾
-    const fridge = d >= 2.6, cl = Math.max(1.2, d - 0.1 - (fridge ? 0.78 : 0)), cz = B + 0.05 + cl / 2;
+    const fridge = d >= 2.6, cl = Math.max(ROOM_MIN.counter, d - 0.1 - (fridge ? 0.78 : 0)), cz = B + 0.05 + cl / 2;
     const anchor = box('counter', L + 0.31, cz, 0.62, cl);
     const island = openKitchen && w >= 3 ? box('island', R - 0.7, 0, 0.62, Math.min(d - 0.8, 1.5)) : null;
     const result = done({ ...empty, sideboard: null, plant: null, rug: null, pendant: { x: Math.min(L + 1.5, R - 0.5), z: 0 }, anchor, noCabinet: true, noCurtain: true,
@@ -213,7 +230,7 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   if (space === '衛浴') {
     // 乾濕分離：洗手台與馬桶沿左牆，淋浴間在右後角。不放地毯和窗簾
     const vz = B + 0.25 + 0.4, anchor = sized('vanity', box('vanity', L + 0.26, vz, 0.52, 0.8)), toilet = box('toilet', L + 0.36, Math.min(anchor.z + anchor.sz / 2 + 0.2 + 0.2, F - 0.25), 0.7, 0.4);
-    const ss = Math.min(0.95, w - 0.9, d - 0.3), shower = ss >= 0.75 ? box('shower', R - ss / 2 - 0.02, B + ss / 2 + 0.02, ss, ss) : null;
+    const ss = Math.min(0.95, w - 0.9, d - 0.3), shower = ss >= ROOM_MIN.shower ? box('shower', R - ss / 2 - 0.02, B + ss / 2 + 0.02, ss, ss) : null;
     return done({ ...empty, sideboard: null, plant: null, rug: null, pendant: { x: 0, z: 0.1 * d }, anchor, noCabinet: true, noCurtain: true,
       fixtures: [anchor, toilet, ...(shower ? [shower] : [])] });
   }
@@ -485,7 +502,15 @@ function addOpenDining(size, result, count, place, state) {
   }
 }
 
+/** Draw frozen v2 placements; only the room shell uses the procedural layout. */
+export function layoutFromPlacements(size, catalog) {
+  const { edits, dragPositions, curatedItems, positions, removed, ...bare } = size;
+  const shell = roomLayout({ ...bare, edits: null });
+  return placementsLayout(size, shell, catalog);
+}
+
 export function roomLayout(size) {
+  if (size.edits?.v === 2) return layoutFromPlacements(size, size.catalog);
   const geometry = roomLayoutBase(size);
   const options = size.designFurniture;
   if (options?.storageWall === true && ['客廳','書房','儲藏室'].includes(size.space)) addStorageWall(size,geometry);
