@@ -3433,8 +3433,9 @@ main > .storage-notice ~ .focus-flow.focus-room-edit {flex:1 1 auto;height:auto;
 }
 /* Phone editor: the panel row never gets less than the footer plus the start of the panel, so 「改好了，出施工平面圖」 stays
    whole when the 3D view grows (a selected piece adds its tool row) or a notice takes height. The 3D view or plan gives
-   up that height first; the stage scrolls only when even its smallest 3D view does not fit. */
-@media (max-width:720px) {
+   up that height first; the stage scrolls only when even its smallest 3D view does not fit. Short and narrow phones
+   keep the compact layout below. */
+@media (min-width:361px) and (max-width:720px) and (min-height:701px) {
   .focus-flow.focus-room-edit {grid-template-rows:52px minmax(0,auto) minmax(min-content,1fr)}
   .focus-room-edit .focus-flow-visual.edit-stage {overflow-y:auto;overscroll-behavior-y:contain}
   .focus-room-edit .edit-stage>:is(.edit-3d,.arrangement-stage) {flex:0 1 auto;min-height:180px}

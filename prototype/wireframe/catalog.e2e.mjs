@@ -149,6 +149,8 @@ try {
     assert.equal(await tools.count(), 1, '390px a tap in the 3D view selects a piece');
     const done = await tab.getByRole('link', { name: '改好了，出施工平面圖', exact: true }).boundingBox();
     assert.ok(done.y >= 0 && done.y + done.height <= 844, `390px 改好了 stays whole with a piece selected: ${done.y}–${done.y + done.height}px`);
+    const panel = await tab.locator('.focus-room-edit .focus-flow-panel').boundingBox();
+    assert.ok(done.y >= panel.y && done.y + done.height <= panel.y + panel.height, `390px 改好了 is not clipped by the panel: ${done.y}–${done.y + done.height}px, panel ${panel.y}–${panel.y + panel.height}px`);
     await ctx.close();
   }
   // An already-v2 draft opens without auto-converting unrelated drafts (AD-088 owns migration).
