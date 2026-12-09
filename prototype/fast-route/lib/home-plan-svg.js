@@ -44,10 +44,16 @@ function labelPosition(polygon) {
   return polygon[0];
 }
 
-/** Interactive pointer targets reflect the room polygons. An adjacent HTML list provides all keyboard actions. */
-export function wholeHomePlan(home, selected, notes = []) {
+/**
+ * Interactive pointer targets reflect the room polygons. An adjacent HTML list provides all keyboard actions.
+ * overlay ({markup, points}, optional) is drawn under the walls; the view grows to hold its points, while room names
+ * and pins keep the size the rooms alone give them.
+ */
+export function wholeHomePlan(home, selected, notes = [], overlay) {
   const roomPoints = home.rooms.flatMap(room => room.polygon);
-  const bounds = planBounds([...roomPoints, ...home.walls.flatMap(wall => [wall.a, wall.b])], .55);
+  const planPoints = [...roomPoints, ...home.walls.flatMap(wall => [wall.a, wall.b])];
+  const bounds = planBounds(planPoints, .55);
+  const view = overlay ? planBounds([...planPoints, ...overlay.points], .55) : bounds;
   const roomShapes = home.rooms.map(room => {
     const circulation = room.type === '走道';
     const tag = circulation ? ' class="home-plan-circulation"' : ` data-plan-room="${escape(room.id)}"`;
@@ -61,5 +67,5 @@ export function wholeHomePlan(home, selected, notes = []) {
   const walls = home.walls.map(wall => wallDiagram(wall, home.openings));
   const radius = bounds[2] / 45;
   const pins = notes.map(({point:[x,z], n, ok}) => `<g class="home-plan-review-pin"><circle cx="${x}" cy="${z}" r="${radius}" fill="${ok ? '#6f7f68' : '#a04937'}" stroke="#fff" stroke-width="${radius / 5}"/><text x="${x}" y="${z}" text-anchor="middle" dominant-baseline="central" font-size="${radius}" fill="#fff">${escape(n)}</text></g>`);
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="whole-home-plan" viewBox="${bounds.join(' ')}" aria-hidden="true">${roomShapes.join('')}<g pointer-events="none">${walls.join('')}${labels.join('')}${pins.join('')}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="whole-home-plan" viewBox="${view.join(' ')}" aria-hidden="true">${roomShapes.join('')}<g pointer-events="none">${overlay ? overlay.markup : ''}${walls.join('')}${labels.join('')}${pins.join('')}</g></svg>`;
 }
