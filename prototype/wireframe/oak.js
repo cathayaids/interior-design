@@ -15,8 +15,9 @@ import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { STILL_MARKUP, normalizeStillAnnotation } from './fast-route/lib/still-annotation.js';
-import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, STYLE_WALL, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
+import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
 import { STYLE_PHOTOS } from './fast-route/lib/style-photos.js';
+import { cardSwatches, materialBoard, STYLE_SPECS, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
 import { LAYOUTS, SINGLE_ROOMS, layoutAnalysis, layoutById, layoutSvg, pingLabel, singleRoom, singleRoomAnalysis } from './fast-route/lib/entry-presets.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
@@ -7028,7 +7029,7 @@ const wallPhotosLoaded = new Set();
 const wallPhotoObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
   for (const {isIntersecting, target} of entries) if (isIntersecting) {
     wallPhotoObserver.unobserve(target);
-    target.srcset = target.dataset.srcset;
+    if (target.dataset.srcset) target.srcset = target.dataset.srcset;
     target.src = target.dataset.src;
   }
 }, {rootMargin:'200px 0px'}) : null;
@@ -7036,7 +7037,9 @@ function wallPhoto(key, photo, order) {
   const loaded = wallPhotosLoaded.has(key), now = loaded || order < 4 || !wallPhotoObserver;
   const srcset = `${stylePhoto(key, 600)} 600w, ${stylePhoto(key, 1000)} 1000w`, src = stylePhoto(key, 600);
   // sizes and srcset before src: WebKit starts loading when src is set, and would fetch both sizes.
-  const image = el('img', {sizes:'(max-width: 767px) 50vw, 360px', width:600, height:Math.round(600 * photo.ratio), alt:'',
+  // Cards are 16:10, one column on a phone, two on a tablet, three on a desktop (.category-look-grid).
+  const image = el('img', {class:'category-look-photo', sizes:'(max-width: 599px) 100vw, (max-width: 1050px) 50vw, 360px',
+    width:600, height:Math.round(600 * photo.ratio), alt:'',
     decoding:loaded ? 'sync' : 'async', 'data-loaded':loaded ? '' : null,
     onload:event => { wallPhotosLoaded.add(key); event.currentTarget.dataset.loaded = ''; },
     ...now ? {srcset, src} : {'data-srcset':srcset, 'data-src':src}});
@@ -7046,6 +7049,16 @@ function watchWallPhotos() {
   if (!wallPhotoObserver) return;
   wallPhotoObserver.disconnect();
   for (const image of screen.querySelectorAll('.category-look img[data-src]:not([src])')) wallPhotoObserver.observe(image);
+}
+/* 12/09: the eight styles whose photo was taken at night, at sunset or outdoors show a board of their own 3D finishes
+   instead (style-specs.js). Each tile is drawn in its colour first; its texture loads like the wall's photos. */
+function materialBoardView(id, order) {
+  const board = materialBoard(id);
+  return el('span', {class:'category-look-board', 'aria-hidden':'true'},
+    board.tiles.map(({role, src, color}) => el('span', {class:'category-look-tile', 'data-role':role, style:`background-color:${color}`},
+      el('img', {alt:'', decoding:'async', width:256, height:256, onload:() => wallPhotosLoaded.add(src),
+        ...order < 4 || !wallPhotoObserver || wallPhotosLoaded.has(src) ? {src} : {'data-src':src}}))),
+    el('span', {class:'category-look-dots'}, [board.metal, board.ceramic].map(color => el('i', {style:`background-color:${color}`}))));
 }
 const caseThumbnail = style => style?.photo ? stylePhoto(style.photo, 600) : caseThumbnails.get(style?.image) ?? casePicture(style);
 const DESIGN_STYLES = [...BASE_DESIGN_STYLES, ...STYLE_PRESETS.map(item => [item.name, () => casePicture(item)])];
@@ -8038,23 +8051,41 @@ function categoryStylePage(state) {
     }
     toggleLook(index);
   };
-  // A tile of the wall: the photo keeps its own height (known before it loads) over its blurred colour.
-  const select = (style, order = null) => {
+  // A style kept from another picker: a plain button.
+  const select = style => {
+    const key = 'category-look:' + style.index;
+    return el('button', {type:'button', class:'button secondary', 'data-focus-key':key, 'data-keep-node':key,
+      'aria-pressed':String(picked.includes(style.index)), onclick:() => choose(style.index)}, style.name);
+  };
+  // A card of the wall (12/09, photo-audit.md §4.1): a 16:10 picture with the name on it, then one line and five colours.
+  const card = (style, order) => {
     const rank = picked.indexOf(style.index);
     const key = 'category-look:' + style.index;
-    const photo = order != null && STYLE_PHOTOS[style.photo];
+    const spec = STYLE_SPECS[style.index];
+    const photo = spec.picture === 'photo' && STYLE_PHOTOS[style.photo];
+    const swatches = cardSwatches(style.index);
     return el('button', {
-      type:'button', class:photo ? 'category-look' : 'button secondary',
+      type:'button', class:'category-look', 'data-style':String(style.index),
       'data-focus-key':key, 'data-keep-node':key, 'aria-pressed':String(rank >= 0),
-      // Rows of a twentieth of the column's width, plus one for the gap below (see .category-look-wall).
-      style:photo ? `grid-row:span ${Math.round(photo.ratio * 20) + 1}` : null,
+      'aria-labelledby':'look-name-' + style.index, 'aria-describedby':'look-blurb-' + style.index,
       onclick:() => choose(style.index),
     },
-    photo && el('span', {class:'category-look-visual', style:`background-color:${photo.tone};background-image:url("${photo.blur}")`},
-      wallPhoto(style.photo, photo, order),
+    el('span', {class:'category-look-visual',
+      style:photo ? `background-color:${photo.tone};background-image:url("${photo.blur}")` : `background-color:${swatches[1]?.color}`},
+      photo ? wallPhoto(style.photo, photo, order) : materialBoardView(style.index, order),
+      el('strong', {id:'look-name-' + style.index}, style.name),
       rank >= 0 && el('span', {class:'category-look-check', 'aria-hidden':'true'}, ic('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 16), String(rank + 1))),
-    el('strong', {}, style.name));
+    el('span', {class:'category-look-text'},
+      el('span', {class:'category-look-blurb', id:'look-blurb-' + style.index}, spec.blurb),
+      el('span', {class:'category-look-meta', 'aria-hidden':'true'}, svg(swatchSvg(swatches, 12)), el('small', {}, spec.family))));
   };
+  // Ranked for the room being designed (a whole home: the living room): ◎ first, then ○, then the rest.
+  const roomType = wallRoomType(rooms);
+  const tierTitle = {2:'最適合' + roomType, 1:'也適合' + roomType, 0:'其他風格'};
+  let order = 0;
+  const wall = styleWall(roomType).map(({fit, styles}) => el('section', {class:'category-look-tier', 'data-fit':String(fit)},
+    el('h2', {}, tierTitle[fit], el('small', {}, String(styles.length))),
+    el('div', {class:'category-look-grid'}, styles.map(index => card(stylePreset(index), order++)))));
   const selected = picked.map(index => {
     const style = stylePreset(index);
     const [name, picture] = DESIGN_STYLES[index];
@@ -8090,8 +8121,8 @@ function categoryStylePage(state) {
       el('div', {class:'category-styles-title'}, el('h1', {tabindex:'-1'}, '挑 1–3 個喜歡的')),
       fromOtherPicker.length > 0 && el('div', {class:'category-style-options', role:'group', 'aria-label':'沿用已選風格'},
         fromOtherPicker.map(index => select({index, name:DESIGN_STYLES[index][0]}))),
-      // All 21 on one wall (12/07 風格要美): columns of photos of their own heights, scrolled through to the end.
-      el('div', {class:'category-look-wall', role:'group', 'aria-label':'風格'}, STYLE_WALL.map((style, order) => select(style, order))),
+      // All 21 on one wall of equal cards, in tiers of fit for the room (12/09, photo-audit.md §4).
+      el('div', {class:'category-look-wall', role:'group', 'aria-label':'風格'}, wall),
       stylePhotoReference(id, picked, choose)),
     el('footer', {class:'category-styles-footer'},
       !basic && quickOfflineStatus(id),

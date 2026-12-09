@@ -55,11 +55,7 @@ export const STYLE_CATEGORIES = categories.map(([name,photo,note,photoPrompt], o
   index:12 + order, name, photo, image:'styles/' + photo + '-1000.webp', note, photoPrompt,
 }));
 
-// The order of the 挑風格 wall (display only; the numbers above never move). A phone's first screen mixes a dark and a
-// colourful photo (工業, 跳色) in with the calm ones, so the wall does not open as six beige rooms (QA 52fbcdb).
-const WALL_ORDER = ['侘寂', '北歐', '工業', '日式', '木質', '跳色', '現代', '簡約', '黑白', '復古', '美式', '輕奢', '韓系', '度假', '歐式',
-  '沈穩', '波西米亞', '混搭', '清新', '粉色', '鄉村'];
-export const STYLE_WALL = WALL_ORDER.map(name => STYLE_CATEGORIES.find(category => category.name === name));
+// The 挑風格 wall's order, families, blurbs and room fit: style-specs.js.
 
 export const STYLE_PRESETS = [...STYLE_CASES, ...STYLE_CATEGORIES];
 export const stylePreset = index => STYLE_PRESETS[index - STYLE_PRESETS[0].index];

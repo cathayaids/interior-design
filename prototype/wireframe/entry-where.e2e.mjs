@@ -8,8 +8,6 @@ import { chromium, webkit } from 'playwright';
 import { generativeInput } from '../fast-route/lib/generative-design.js';
 import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
 import { SAMPLE_PLAN_ANALYSIS } from '../fast-route/lib/quick-plan.js';
-import { STYLE_CATEGORIES } from '../fast-route/lib/style-cases.js';
-import { STYLE_PHOTOS } from '../fast-route/lib/style-photos.js';
 import { fakeGenerate, fakeUnderstand } from './fixtures/generate-fixture.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
@@ -18,17 +16,6 @@ const at = (path, hash) => base + path + hash;
 const stored = (page, id) => page.evaluate(async id => { await window.draftStore.idle(); return window.draftStore.read(id); }, id);
 const projectOf = page => new URLSearchParams(new URL(page.url()).hash.split('?')[1] ?? '').get('project');
 const picture = readFileSync(new URL('./imagery/hq-study.jpg', import.meta.url));
-// A wall photo that is dark (its average lightness under L* 35) or colourful (vivid main colours, chroma over 40, cover
-// at least 30% of it), from the photo's own measured colours.
-const lab = hex => {
-  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92);
-  const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
-  const [x, y, z] = [(0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883].map(f);
-  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
-};
-const STRIKING = STYLE_CATEGORIES.filter(({photo}) => { const {tone, colors} = STYLE_PHOTOS[photo];
-  return lab(tone)[0] < 35 || colors.filter(([color]) => Math.hypot(...lab(color).slice(1)) > 40).reduce((sum, [, share]) => sum + share, 0) >= 0.3; })
-  .map(({name}) => name);
 
 async function run(mode) {
   const phone = mode === 'phone';
@@ -265,7 +252,7 @@ async function run(mode) {
       }
     });
 
-    // QA 5a23149：選了風格後重畫整面牆，之後滑到的照片停在模糊色塊（21 張只載入 9–12 張）。
+    // QA 5a23149：選了風格後重畫整面牆，之後滑到的照片停在模糊色塊（21 張只載入 9–12 張）。材質板的貼圖也一樣。
     await step('選了一個風格後往下滑，21 張照片都會載入', async () => {
       await page.goto(at('?flow=quick', '#where'));
       await next().click();
@@ -287,25 +274,46 @@ async function run(mode) {
       }
       await page.waitForFunction(() => [...document.querySelectorAll('.category-look img')].every(image => image.complete && image.naturalWidth > 0),
         null, {timeout:15000}).catch(() => {});
-      const shown = await tiles.locator('img').evaluateAll(images => images.filter(image => image.complete && image.naturalWidth > 0).length);
-      assert.equal(shown, 21, `選了一個後滑到底，載入 ${shown}／21 張`);
+      // 13 photos and 8 material boards of five textures each.
+      const [shown, all] = await tiles.locator('img').evaluateAll(images => [images.filter(image => image.complete && image.naturalWidth > 0).length, images.length]);
+      assert.equal(all, 13 + 8 * 5);
+      assert.equal(shown, all, `選了一個後滑到底，載入 ${shown}／${all} 張`);
       await tiles.first().click();
     });
 
-    // QA 52fbcdb P2: the wall's first screen was six beige rooms. It now mixes in one or two dark or colourful photos.
-    await step('挑風格的第一屏有 1–2 張深色或彩色的照片', async () => {
-      await page.goto(at('?flow=quick', '#where'));
-      await next().click();
-      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
-      await main.locator('.category-look').first().waitFor();
-      const firstScreen = await main.locator('.category-look').evaluateAll(tiles => tiles.filter(tile => {
-        const box = tile.getBoundingClientRect(), wall = tile.closest('.category-styles-choices').getBoundingClientRect();
-        return box.top < Math.min(innerHeight, wall.bottom) - box.height / 2 && box.bottom > wall.top;   // at least half of it in view
-      }).map(tile => tile.querySelector('strong').textContent));
-      const striking = firstScreen.filter(name => STRIKING.includes(name));
-      assert.ok(firstScreen.length >= 4, `第一屏 ${firstScreen.join('、')}`);
-      assert.ok(striking.length >= 1 && striking.length <= 2, `第一屏 ${firstScreen.join('、')}：深色或彩色 ${striking.join('、') || '0 張'}`);
-      console.log(`  第一屏 ${firstScreen.join('、')}（深色或彩色：${striking.join('、')}）`);
+    // 12/09 (photo-audit.md §4): equal cards, the name always on the picture, ranked for the room being designed.
+    await step('挑風格：每張卡圖框一樣大、名稱看得到，衛浴先列最適合衛浴的', async () => {
+      const wall = async room => {
+        await page.goto(at('?flow=quick', '#where'));
+        if (room) {
+          if (phone) await tab('一間').click();
+          await roomCard(room).click();
+        }
+        await next().click();
+        await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+        await main.locator('.category-look').first().waitFor();
+        return main.locator('.category-look').evaluateAll(cards => cards.map(card => {
+          const visual = card.querySelector('.category-look-visual').getBoundingClientRect();
+          const name = card.querySelector('strong'), box = name.getBoundingClientRect();
+          return {name:name.textContent, size:visual.width.toFixed(1) + '×' + visual.height.toFixed(1), ratio:visual.width / visual.height,
+            onPicture:box.width > 0 && box.left >= visual.left - 1 && box.bottom <= visual.bottom + 1 && box.top >= visual.top - 1
+              && getComputedStyle(name).color === 'rgb(255, 255, 255)',
+            blurb:card.querySelector('.category-look-blurb')?.textContent ?? '', swatches:card.querySelectorAll('.category-look-meta circle').length};
+        }));
+      };
+      const bath = await wall('衛浴');
+      assert.equal(bath.length, 21);
+      assert.deepEqual([...new Set(bath.map(card => card.size))].length, 1, `圖框尺寸：${[...new Set(bath.map(card => card.size))].join('、')}`);
+      assert.ok(Math.abs(bath[0].ratio - 1.6) < 0.01, `16:10，實際 ${bath[0].ratio}`);
+      assert.deepEqual(bath.filter(card => !card.onPicture).map(card => card.name), [], '名稱白字壓在圖上');
+      assert.ok(bath.every(card => card.blurb && card.swatches === 5), '每張一句描述、五個色票');
+      assert.deepEqual(bath.slice(0, 8).map(card => card.name), ['侘寂', '日式', '簡約', '現代', '黑白', '輕奢', '度假', '粉色']);
+      assert.deepEqual(await main.locator('.category-look-tier h2').allInnerTexts().then(list => list.map(text => text.replace(/\s+/g, ''))),
+        ['最適合衛浴8', '也適合衛浴6', '其他風格7']);
+      const living = await wall('客廳');
+      assert.deepEqual(living.slice(0, 3).map(card => card.name), ['侘寂', '日式', '北歐']);
+      assert.equal(living.at(-1).name, '鄉村', '鄉村 is the one style not suited to a living room');
+      console.log(`  衛浴前 8：${bath.slice(0, 8).map(card => card.name).join('、')}；圖框 ${bath[0].size}`);
     });
 
     await step('B1′ 只做一間：選空間與多大，下一步到挑風格', async () => {
