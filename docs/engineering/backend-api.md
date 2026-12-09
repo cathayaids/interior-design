@@ -69,6 +69,7 @@ The project routes (`projects`, `room-edit`, `room-history`) are off unless `PRO
 - Off: those routes answer `503 db_unavailable` after the origin check, and `GET /api/ai-status` answers `projects: false`. The page keeps its drafts in this browser and makes no project calls.
 - On: `ai-status` answers `projects: true` when `DATABASE_URL` is also set.
 - Keep it off in every deployment until the per-IP creation limit below is built. Without that limit, any client can create projects and sketches without bound, and `room_sketches` rows are never deleted.
+- On Vercel, also configure Upstash (`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`) before turning it on. `room-edit` counts writes on the Upstash counter there and has no PostgreSQL fallback, so without Upstash every edit answers `503 db_unavailable` (fail closed, see [`api/room-edit.js`](#apiroom-editjs-apply-undo-redo-resize)). The dev and standalone servers use their local counter instead.
 
 Rate limits (planned, not enforced yet by `api/projects.js`):
 - 20 project creations or imports per IP per hour. Required before `PROJECT_STORAGE_ENABLED=1` anywhere public.
