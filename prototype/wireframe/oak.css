@@ -4239,7 +4239,7 @@ dialog.photo-render .button {width:100%}
 /* #98 新作流程: #heard (B2/B3), #gather (B4/F4), #composing (B6), in the same split layout as the other focused pages. */
 .flow-visual {position:relative;overflow:hidden;border-radius:24px;background:var(--paper)}
 .flow-visual>img {display:block;width:100%;height:100%;object-fit:cover}
-.flow-visual-wait>img {filter:blur(18px) saturate(.9);transform:scale(1.08)}
+.flow-visual-wait>img,.flow-visual-wait>.style-board {filter:blur(18px) saturate(.9);transform:scale(1.08)}
 .flow-wait-card {position:absolute;inset:50% auto auto 50%;translate:-50% -50%;display:grid;gap:6px;justify-items:center;padding:20px 28px;border-radius:16px;background:#FFFFFF;box-shadow:0 6px 24px rgba(31,29,26,.14);text-align:center}
 .flow-visual-pill,.flow-visual-note {position:absolute;padding:8px 14px;border-radius:24px;background:rgba(255,255,255,.92);font-size:13px;font-weight:600}
 .flow-visual-pill {top:16px;left:16px}
@@ -4260,9 +4260,9 @@ dialog.photo-render .button {width:100%}
 .flow-questions ul {margin:0;padding-left:18px}
 .flow-look-row {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .flow-look {display:grid;gap:6px;padding:4px;border:2px solid transparent;border-radius:16px;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
-.flow-look img {width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
+.flow-look > img {width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
 .flow-look[aria-pressed="true"] {border-color:var(--ink)}
-.flow-look span {font-weight:600;padding:0 4px 4px}
+.flow-look > span:last-child {font-weight:600;padding:0 4px 4px}
 /* The card itself takes the press: its picture and name can be redrawn under the finger (#113). */
 .flow-look > * {pointer-events:none}
 .flow-steps {display:grid;gap:10px;margin:0;padding:0;list-style:none}
@@ -4634,7 +4634,7 @@ dialog.photo-render .button {width:100%}
 .quick-look {gap:4px;padding:6px 6px 10px;border:1.5px solid var(--line);background:#FFFFFF}
 .quick-look[aria-pressed="true"] {border:2px solid var(--ink);padding:5.5px 5.5px 9.5px}
 .quick-look-picture {position:relative;display:block}
-.quick-look-picture img {display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
+.quick-look-picture > img {display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
 .quick-look-rank {position:absolute;top:8px;right:8px;display:grid;place-items:center;width:28px;height:28px;border:2px solid #FFFFFF;border-radius:24px;background:var(--ink);color:#FFFFFF;font-size:14px;font-weight:600}
 .flow-look.quick-look span.quick-look-name {display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:4px 4px 0}
 .quick-look-name strong {font-size:15px;font-weight:600}
@@ -4702,9 +4702,9 @@ dialog.photo-render .button {width:100%}
 .category-look-tier {display:grid;gap:12px}
 .category-look-tier h2 {display:flex;align-items:baseline;gap:8px;margin:0;font-size:17px;font-weight:600}
 .category-look-tier h2 small {font-size:13px;font-weight:400;color:rgba(31,29,26,.62)}
-.category-look-grid {--cols:3;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:18px 12px}
-@container (max-width:719px) {.category-look-grid {--cols:2}}
-@container (max-width:479px) {.category-look-grid {--cols:1;row-gap:16px}}
+/* IKEA's room grid (user 12/09): equal 16:10 photos, the name in black under each, lots of white; two across on a phone. */
+.category-look-grid {--cols:3;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:24px 12px}
+@container (max-width:719px) {.category-look-grid {--cols:2;row-gap:20px}}
 .category-look {
   position:relative;
   display:grid;
@@ -4742,7 +4742,7 @@ dialog.photo-render .button {width:100%}
   .category-look:hover .category-look-visual > img {transform:none}
 }
 /* A material board: wall and wood on top, floor and the two fabrics below, metal and ceramic as two dots. */
-.category-look-board {
+.category-look-board,.style-board {
   position:absolute;
   inset:0;
   display:grid;
@@ -4751,28 +4751,20 @@ dialog.photo-render .button {width:100%}
   gap:2px;
   background:#FFFFFF;
 }
+/* The same board where a style's picture stands alone (styleVisual): it takes the place of the photo it stands for. */
+.style-board {position:relative;inset:auto;width:100%;aspect-ratio:4 / 3;overflow:hidden;border-radius:12px}
+.flow-visual>.style-board {height:100%;aspect-ratio:auto;border-radius:0}
+.style-case-card>.style-board {aspect-ratio:3 / 2;border-radius:0}
 .category-look-tile {position:relative;overflow:hidden}
 .category-look-tile[data-role=wall] {grid-column:1 / 3}
 .category-look-tile img {display:block;width:100%;height:100%;object-fit:cover}
 .category-look-dots {position:absolute;top:10px;left:10px;display:flex;gap:6px}
 .category-look-dots i {width:18px;height:18px;border:2px solid #FFFFFF;border-radius:12px}
-.category-look strong {
-  position:absolute;
-  inset:auto 0 0;
-  padding:28px 12px 10px;
-  background:linear-gradient(rgba(31,29,26,0), rgba(31,29,26,.5) 45%, rgba(31,29,26,.78));   /* white name ≥ 4.5:1 over light photos */
-  text-shadow:0 1px 2px rgba(31,29,26,.5);
-  color:#FFFFFF;
-  font-size:15px;
-  font-weight:600;
-  letter-spacing:.04em;
-  pointer-events:none;
-}
-.category-look-text {display:grid;gap:6px;min-width:0;padding:0 2px}
-.category-look-blurb {font-size:13px;line-height:1.4}   /* one line where it fits; a long line wraps rather than being cut */
-.category-look-meta {display:flex;align-items:center;justify-content:space-between;gap:8px}
-.category-look-meta svg {flex:none}
-.category-look-meta small {font-size:12px;color:rgba(31,29,26,.62)}
+/* Under the photo, never on it: the name, then one line of the life it suits. Each is one line, so every card is the same size. */
+.category-look-text {display:grid;gap:2px;min-width:0}
+.category-look-text strong,.category-look-blurb {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.category-look-text strong {font-size:15px;font-weight:600;line-height:1.4}
+.category-look-blurb {font-size:13px;line-height:1.4;color:rgba(31,29,26,.62)}
 .category-look > * {pointer-events:none}
 #screen .category-look {background:none;color:var(--ink)}   /* pressed shows on the picture, not as a dark button */
 #screen .category-look[aria-pressed=true] .category-look-visual {outline:3px solid var(--ink);outline-offset:2px}
@@ -4800,6 +4792,7 @@ dialog.photo-render .button {width:100%}
 .category-styles-footer {grid-area:3 / 1;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:5px 14px;padding:12px 16px;background:var(--card);border-radius:0 0 var(--radius-lg) var(--radius-lg)}
 .category-styles-footer > :not(button, #category-style-status) {grid-column:1 / -1}
 .category-styles-footer button {width:100%}
+#screen .category-styles-footer .button.primary {min-height:52px;border-radius:24px}   /* a black pill, as on IKEA's pages (user 12/09) */
 #category-style-status {max-width:12em;font-size:13px}
 @media (min-width:768px) and (max-width:1050px) {
   .category-styles {grid-template-columns:minmax(0,240px) minmax(0,1fr)}
@@ -4839,8 +4832,8 @@ dialog.photo-render .button {width:100%}
 .quick-text-mixed,.quick-text-taste {margin:0;font-size:16px;font-weight:600}
 .quick-text-picked {display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin:0;padding:0;list-style:none}
 .quick-text-picked li {position:relative}
-.quick-text-picked img {display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
-.quick-text-picked span {position:absolute;left:6px;bottom:6px;padding:2px 8px;border-radius:12px;background:rgba(255,255,255,.92);font-size:12px;font-weight:600}
+.quick-text-picked li > img {display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px}
+.quick-text-picked li > span:last-child {position:absolute;left:6px;bottom:6px;padding:2px 8px;border-radius:12px;background:rgba(255,255,255,.92);font-size:12px;font-weight:600}
 .quick-mix-slider {display:grid;gap:6px;padding:12px 14px;border-radius:16px;background:var(--paper)}
 .quick-mix-slider p {display:flex;justify-content:space-between;margin:0;color:var(--ink);font-size:13px}
 .quick-mix-slider input {width:100%;accent-color:var(--oak)}

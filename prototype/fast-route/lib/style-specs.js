@@ -2,7 +2,8 @@
 // Pure data, keyed by the style numbers 12–32 of STYLE_CATEGORIES (stored in drafts; never renumber).
 //
 // - family: one of STYLE_FAMILIES, shown on the card.
-// - blurb: one plain line under the picture.
+// - blurb: one short line under the name: the life it suits, not its materials (user 12/09, IKEA's room pages:
+//   「北歐｜明亮、好整理的小家」). At most 10 characters so it stays one line on a two-column phone.
 // - rooms: how well the style suits each room type: 2 = ◎ 最適合, 1 = ○ 也適合, 0 = 一般. The wall lists ◎ first.
 // - photos: the style's real photo for each room type, {衛浴:'bath/wabi', …}: the ROOM_PHOTOS of that room and the
 //   style's palette key (room-photos.js, built from assets/rooms/credits.json: free-license photos picked by Tech Lead,
@@ -10,7 +11,7 @@
 //   from the style's own 3D finishes (assets/tex/<palette>-<role>), never the old AI-generated wall photos (user,
 //   12/09: real photos only).
 import { ROOM_PHOTOS } from './room-photos.js';
-import { paletteFor } from './style-palettes.js';
+import { PALETTE_OF_INDEX, paletteFor } from './style-palettes.js';
 
 export const ROOM_TYPES = ['客廳', '臥室', '餐廳', '廚房', '衛浴', '書房'];
 // The folder of each room type's photos in assets/rooms.
@@ -31,27 +32,27 @@ const photosOf = id => Object.fromEntries(ROOM_TYPES.map(room => [room, `${ROOM_
   .filter(([, key]) => Object.hasOwn(ROOM_PHOTOS, key)));
 
 const SPECS = {
-  12:spec('礦物灰泥配老木，安靜得剛剛好', [2, 2, 1, 0, 2, 1]),               // 侘寂
-  14:spec('淺木、紙燈、低矮家具，乾淨不冷', [2, 2, 1, 1, 2, 1]),             // 日式
-  15:spec('一整片暖橡木，住起來最放鬆', [1, 1, 2, 2, 0, 1]),                 // 木質
-  13:spec('白牆淺木加一點霧藍，明亮好整理', [2, 1, 1, 2, 1, 2]),             // 北歐
-  22:spec('奶油白和圓弧家具，柔和又上鏡', [2, 2, 1, 0, 1, 0]),               // 韓系
-  29:spec('透白、淺木、滿滿綠意，像早晨的窗邊', [2, 1, 1, 1, 1, 2]),         // 清新
-  28:spec('北歐的亮加日式的木，不挑家具', [2, 1, 2, 1, 0, 1]),               // 混搭
-  17:spec('留白和隱藏收納，小坪數最不壓迫', [2, 2, 1, 2, 2, 2]),             // 簡約
-  16:spec('中性灰、石材、細金屬，俐落有質感', [2, 1, 1, 2, 2, 1]),           // 現代
-  23:spec('只用黑、白、灰，線條就是裝飾', [1, 1, 0, 2, 2, 2]),               // 黑白
-  26:spec('深木和暖灰，晚上回家最安心', [2, 2, 1, 0, 0, 2]),                 // 沈穩
-  21:spec('大理石、絨布、一點黃銅，低調的貴氣', [1, 2, 1, 0, 2, 0]), // 輕奢
-  18:spec('清水模、黑鐵、皮革，粗獷有個性', [2, 0, 1, 1, 1, 2]),     // 工業
-  20:spec('深藍牆、白線板、焦糖皮革，經典耐看', [2, 1, 2, 0, 0, 2]), // 美式
-  25:spec('線板、人字拼、柔和色，優雅不浮誇', [2, 2, 2, 0, 1, 0]),           // 歐式
-  19:spec('胡桃木和芥末黃，七〇年代的溫度', [2, 0, 1, 0, 0, 1]),     // 復古
-  32:spec('灰綠櫥櫃、石材地、老木樑，像郊外的廚房', [0, 1, 2, 2, 0, 0]),     // 鄉村
-  27:spec('陶土、藤編、層層織物，自由又熱鬧', [2, 1, 0, 0, 0, 1]),   // 波西米亞
-  24:spec('藤木、亞麻、沙色石材，在家也像度假', [1, 2, 0, 0, 2, 0]), // 度假
-  30:spec('暖粉灰泥配粉色磨石，甜而不膩', [1, 2, 0, 0, 2, 0]),       // 粉色
-  31:spec('一面鈷藍加磨石地，大膽又好玩', [2, 0, 1, 0, 1, 0]),       // 跳色
+  12:spec('安靜、慢下來的家', [2, 2, 1, 0, 2, 1]),               // 侘寂
+  14:spec('乾淨不冷的淺木小家', [2, 2, 1, 1, 2, 1]),             // 日式
+  15:spec('一整片暖木，最放鬆', [1, 1, 2, 2, 0, 1]),                 // 木質
+  13:spec('明亮、好整理的小家', [2, 1, 1, 2, 1, 2]),             // 北歐
+  22:spec('柔和上鏡的奶油色家', [2, 2, 1, 0, 1, 0]),               // 韓系
+  29:spec('綠意滿滿的早晨窗邊', [2, 1, 1, 1, 1, 2]),         // 清新
+  28:spec('不挑家具、好搭配', [2, 1, 2, 1, 0, 1]),               // 混搭
+  17:spec('小坪數也不壓迫', [2, 2, 1, 2, 2, 2]),             // 簡約
+  16:spec('俐落、好打理的家', [2, 1, 1, 2, 2, 1]),           // 現代
+  23:spec('黑白灰，線條就是裝飾', [1, 1, 0, 2, 2, 2]),               // 黑白
+  26:spec('晚上回家最安心', [2, 2, 1, 0, 0, 2]),                 // 沈穩
+  21:spec('低調有質感的家', [1, 2, 1, 0, 2, 0]), // 輕奢
+  18:spec('粗獷有個性的家', [2, 0, 1, 1, 1, 2]),     // 工業
+  20:spec('經典耐看的一家人', [2, 1, 2, 0, 0, 2]), // 美式
+  25:spec('優雅不浮誇的家', [2, 2, 2, 0, 1, 0]),           // 歐式
+  19:spec('有溫度的老味道', [2, 0, 1, 0, 0, 1]),     // 復古
+  32:spec('像郊外小屋的溫暖', [0, 1, 2, 2, 0, 0]),     // 鄉村
+  27:spec('自由又熱鬧的家', [2, 1, 0, 0, 0, 1]),   // 波西米亞
+  24:spec('在家也像度假', [1, 2, 0, 0, 2, 0]), // 度假
+  30:spec('甜而不膩的小窩', [1, 2, 0, 0, 2, 0]),       // 粉色
+  31:spec('大膽好玩的一面牆', [2, 0, 1, 0, 1, 0]),       // 跳色
 };
 
 export const STYLE_SPECS = Object.freeze(Object.fromEntries(STYLE_FAMILIES.flatMap(({name, styles}) =>
@@ -61,6 +62,24 @@ export const STYLE_SPECS = Object.freeze(Object.fromEntries(STYLE_FAMILIES.flatM
 export function roomPhoto(id, roomType) {
   const photos = STYLE_SPECS[id]?.photos;
   return photos && Object.hasOwn(photos, roomType) ? photos[roomType] : null;
+}
+
+/**
+ * A real photo for any style number (0–32) away from the wall, where no single room is asked for: the given room
+ * type's photo first, then the next room types that have one. Looks shown side by side (0–5, 6–11, 12–32) that share
+ * a palette step on to the next room, so 靜謐橡木 and 暖光木質 (both oak) do not show the same photo. Null when the
+ * style has none: show its material board. (#161, user 12/09: no generated style picture anywhere.)
+ */
+const LOOK_GROUPS = [[0, 5], [6, 11], [12, 32]];
+export function stylePhotoKey(id, roomType = '客廳') {
+  const key = paletteFor(id)?.key;
+  if (!key) return null;
+  const rooms = [...new Set([roomType, ...ROOM_TYPES])].filter(type => Object.hasOwn(ROOM_PHOTOS, `${ROOM_SLUGS[type]}/${key}`));
+  if (!rooms.length) return null;
+  const [first] = LOOK_GROUPS.find(([low, high]) => id >= low && id <= high) ?? [id];
+  let shared = 0;
+  for (let other = first; other < id; other++) if (PALETTE_OF_INDEX[other] === key) shared++;
+  return `${ROOM_SLUGS[rooms[shared % rooms.length]]}/${key}`;
 }
 
 /** The room type the wall is ranked for: a single room's own type, else (a whole home) the living room. */

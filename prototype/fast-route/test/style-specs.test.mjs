@@ -5,8 +5,8 @@ import test from 'node:test';
 
 import { STYLE_CATEGORIES } from '../lib/style-cases.js';
 import { ROOM_PHOTOS } from '../lib/room-photos.js';
-import { paletteFor } from '../lib/style-palettes.js';
-import { cardSwatches, materialBoard, ROOM_SLUGS, ROOM_TYPES, roomPhoto, roomPhotoSrc, STYLE_FAMILIES, STYLE_SPECS, styleWall, wallRoomType } from '../lib/style-specs.js';
+import { PALETTE_OF_INDEX, paletteFor } from '../lib/style-palettes.js';
+import { cardSwatches, materialBoard, ROOM_SLUGS, ROOM_TYPES, roomPhoto, roomPhotoSrc, STYLE_FAMILIES, STYLE_SPECS, stylePhotoKey, styleWall, wallRoomType } from '../lib/style-specs.js';
 
 const ids = STYLE_CATEGORIES.map(category => category.index);
 const named = list => list.map(id => STYLE_CATEGORIES.find(category => category.index === id).name);
@@ -23,11 +23,11 @@ test('style-specs covers the 21 styles 12–32, each in exactly one of five fami
 test('every style has one short blurb and a fit for each of the six room types', () => {
   for (const id of ids) {
     const {blurb, rooms} = STYLE_SPECS[id];
-    assert.ok(blurb && !blurb.includes('\n') && [...blurb].length <= 20, `${id}: ${blurb}`);
+    assert.ok(blurb && !blurb.includes('\n') && [...blurb].length <= 10, `${id}: ${blurb}`);
     assert.deepEqual(Object.keys(rooms), ROOM_TYPES);
     for (const fit of Object.values(rooms)) assert.ok([0, 1, 2].includes(fit));
   }
-  assert.equal(STYLE_SPECS[24].blurb, '藤木、亞麻、沙色石材，在家也像度假');
+  assert.equal(STYLE_SPECS[13].blurb, '明亮、好整理的小家');
 });
 
 test('photos are the credited real ones per room type; every style has a material board to fall back on', () => {
@@ -53,13 +53,15 @@ test('photos are the credited real ones per room type; every style has a materia
     for (const room of ROOM_TYPES) assert.equal(roomPhoto(id, room), photos[room] ?? null);
     for (const tile of materialBoard(id).tiles) assert.ok(existsSync(fileURLToPath(tile.src)), tile.src);
   }
-  // Batch 1 covers 衛浴 14, 客廳 19, 臥室 17, 廚房 9. On a board: 臥室 侘寂 and 廚房 日式 (no good photo), 客廳 復古 (a dining
-  // corner, for 餐廳 in batch 2). 衛浴 清新 is cropped above the washing machine's brand sticker.
+  // Tech Lead's final IKEA-standard pick (credits-ikea-v3, 12/10): 86 of 126 cells have a photo, the other 40 a board.
+  // 客廳 現代 is a board (the Owner dropped it) and 客廳 沈穩 keeps its photo (the Owner kept it). 衛浴 清新 is cropped
+  // above the washing machine's brand sticker.
   const count = room => ids.filter(id => roomPhoto(id, room)).length;
-  assert.deepEqual(ROOM_TYPES.map(count), [19, 17, 0, 9, 14, 0]);
-  assert.equal(roomPhoto(12, '臥室'), null);
+  assert.deepEqual(ROOM_TYPES.map(count), [18, 15, 14, 14, 18, 7]);
+  assert.equal(roomPhoto(16, '客廳'), null);
+  assert.equal(roomPhoto(26, '客廳'), 'living/moody');
   assert.equal(roomPhoto(14, '廚房'), null);
-  assert.equal(roomPhoto(19, '客廳'), null);
+  assert.equal(roomPhoto(20, '餐廳'), 'dining/american');
   assert.equal(roomPhoto(29, '衛浴'), 'bath/fresh');
   assert.equal(roomPhoto(999, '客廳'), null);
   assert.equal(roomPhoto(12, 'toString'), null);
@@ -91,10 +93,30 @@ test('a single room ranks the wall by its type; a whole home by the living room'
   assert.equal(wallRoomType([]), '客廳');
 });
 
-test('each card has a five-colour strip from its 3D palette', () => {
+test('each card has five colours from its 3D palette (a board card\'s backdrop while its tiles load)', () => {
   for (const id of ids) {
     const swatches = cardSwatches(id);
     assert.equal(swatches.length, 5);
     for (const {color} of swatches) assert.match(color, /^#[0-9a-f]{6}$/i);
   }
+});
+
+test('every look, not only the wall\'s, has a material board whose tiles exist (it stands in where a look has no photo)', () => {
+  for (const id of Object.keys(PALETTE_OF_INDEX).map(Number)) {
+    for (const tile of materialBoard(id).tiles) assert.ok(existsSync(fileURLToPath(tile.src)), `${id}: ${tile.src}`);
+  }
+});
+
+test('looks shown side by side never repeat a photo; a look with no photo gets null (its board)', () => {
+  for (const [low, high] of [[0, 5], [6, 11]]) {
+    for (const room of ROOM_TYPES) {
+      const keys = [];
+      for (let id = low; id <= high; id++) keys.push(stylePhotoKey(id, room));
+      const photos = keys.filter(Boolean);
+      assert.equal(new Set(photos).size, photos.length, `${low}–${high} in ${room}: ${keys.join(', ')}`);
+      for (const key of photos) assert.ok(Object.hasOwn(ROOM_PHOTOS, key), key);
+    }
+  }
+  assert.deepEqual([0, 3].map(id => stylePhotoKey(id, '客廳')), ['living/oak', 'bedroom/oak']);
+  assert.equal(stylePhotoKey(2), null, '墨綠復古 has no photo');
 });

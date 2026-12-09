@@ -10,6 +10,6 @@
 
 ## 挑風格牆的空間照片 `rooms/<空間>/<風格>-800.webp`、`-1200.webp`
 
-- 2026-12-09 由 Tech Lead 挑選的真實攝影，來自 [Pexels](https://www.pexels.com)（[Pexels License](https://www.pexels.com/license/)）與 [Unsplash](https://unsplash.com)（[Unsplash License](https://unsplash.com/license)，非 Unsplash+），授權逐張在照片頁確認。每張的原頁、攝影者、授權在 [`rooms/credits.json`](rooms/credits.json)。
+- 2026-12-10 由 Tech Lead 依 IKEA 的標準定案（白天光、有生活感、一般公寓尺度，Owner 校準）：6 個空間 × 21 種風格共 126 格，86 格用真實攝影，其餘 40 格用材質板。照片全部來自 [Pexels](https://www.pexels.com)（[Pexels License](https://www.pexels.com/license/)），授權逐張在照片頁確認；沒有生成圖，也沒有 IKEA 的圖。每張的原頁、攝影者、授權在 [`rooms/credits.json`](rooms/credits.json)。
 - 只當風格示意：不做下載按鈕或圖庫（授權禁止原樣重新散布），也不直接連到對方的 CDN。
 - 裁成 16:10；`credits.json` 的 `crop` 是避開品牌貼紙或電視的裁切框。換圖：改 `credits.json` 那一筆，再跑 `node scripts/build-room-photos.mjs`。

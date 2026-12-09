@@ -17,7 +17,7 @@ import { STYLES } from './fast-route/lib/taste.js';
 import { STILL_MARKUP, normalizeStillAnnotation } from './fast-route/lib/still-annotation.js';
 import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
 import { ROOM_PHOTOS } from './fast-route/lib/room-photos.js';
-import { cardSwatches, materialBoard, roomPhoto, roomPhotoSrc, STYLE_SPECS, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
+import { cardSwatches, materialBoard, roomPhoto, roomPhotoSrc, STYLE_SPECS, stylePhotoKey, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
 import { LAYOUTS, SINGLE_ROOMS, layoutAnalysis, layoutById, layoutSvg, pingLabel, singleRoom, singleRoomAnalysis } from './fast-route/lib/entry-presets.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, normAngle, roomLayout, roomSize, setPlacementCatalog } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
@@ -2984,7 +2984,7 @@ function homesPage() {
     const roomNames = state.spaces?.filter(space => space?.name).map(space => space.name) ?? [];
     const when = editedTime(state);
     const selectedPreset = state.quickDesign && stylePreset(mainStyle(state));
-    const referencePhoto = casePicture(selectedPreset) ?? projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
+    const referencePhoto = (selectedPreset && stylePictureSrc(selectedPreset.index, wallRoomType(quickRooms(state)))) ?? projectPhoto(stages.length - 1, {...state, room:activeSpace(state)?.room ?? state.room});
     // #117: the cover says where it comes from. The home's own 3D picture is shown whole (contain); without one (or when
     // it cannot be read), a style reference fills the same 3:2 frame, centred and never stretched, and is labelled so.
     const tag = el('span', {class:'home-project-tag', 'aria-hidden':'true'});
@@ -7568,16 +7568,12 @@ const jobKey = state => { for (const [id, project] of projects) if (project.draf
 const designJobs = {get:state => jobsByKey.get(jobKey(state)), set:(state, job) => jobsByKey.set(jobKey(state), job), delete:state => jobsByKey.delete(jobKey(state))};
 
 // draft.style (0–2) stays for photos and older pages. designStyles stores the full choice.
-const BASE_DESIGN_STYLES = [
-  ['靜謐橡木', () => image(0)], ['霧灰極簡', () => './imagery/hq-living-fog.jpg'], ['墨綠復古', () => './imagery/hq-living-green.jpg'],
-  ['暖光木質', () => './imagery/hq-dining.jpg'], ['日式無印', () => './imagery/hq-living-2.jpg'], ['書牆收納', () => './imagery/hq-study.jpg'],
-];
-const casePicture = item => item?.image ? './imagery/' + item.image : null;
-const caseThumbnails = new Map([
-  ['hq-dining.jpg', './imagery/hq-dining-thumb.webp'],
-  ['hq-living-fog.jpg', './imagery/hq-living-fog-thumb.webp'],
-]);
-const stylePhoto = (photo, size) => './imagery/styles/' + photo + '-' + size + '.webp';
+/* #161 (user 12/09): no generated style picture anywhere, 原創案例 included. A style shows a real room photo
+   (stylePhotoKey: the room asked for, else the first room that has one), else a board of its own 3D finishes
+   (styleVisual). Each entry: [name, roomType => photo address or null]. */
+const stylePictureSrc = (index, roomType) => { const key = stylePhotoKey(index, roomType); return key ? roomPhotoSrc(key, 800) : null; };
+const BASE_DESIGN_STYLES = ['靜謐橡木', '霧灰極簡', '墨綠復古', '暖光木質', '日式無印', '書牆收納']
+  .map((name, index) => [name, roomType => stylePictureSrc(index, roomType)]);
 /* The 挑風格 wall's real room photos (16:10, ROOM_PHOTOS). The first four load at once; the others when they come within 200 px of the screen (the
    browser's own lazy loading fetches the whole wall on a phone, past the 600 KB first-screen budget). A photo that has
    loaded is drawn at once on every later redraw, so picking a style does not fade the wall in again.
@@ -7595,8 +7591,8 @@ function wallPhoto(key, order) {
   const loaded = wallPhotosLoaded.has(key), now = loaded || order < 4 || !wallPhotoObserver;
   const srcset = `${roomPhotoSrc(key, 800)} 800w, ${roomPhotoSrc(key, 1200)} 1200w`, src = roomPhotoSrc(key, 800);
   // sizes and srcset before src: WebKit starts loading when src is set, and would fetch both sizes.
-  // Cards are 16:10, one column on a phone, two on a tablet, three on a desktop (.category-look-grid).
-  const image = el('img', {class:'category-look-photo', sizes:'(max-width: 599px) 100vw, (max-width: 1050px) 50vw, 360px',
+  // Cards are 16:10, two across on a phone or a tablet, three on a desktop (.category-look-grid).
+  const image = el('img', {class:'category-look-photo', sizes:'(max-width: 1050px) 50vw, 360px',
     width:800, height:500, alt:'',
     decoding:loaded ? 'sync' : 'async', 'data-loaded':loaded ? '' : null,
     onload:event => { wallPhotosLoaded.add(key); event.currentTarget.dataset.loaded = ''; },
@@ -7610,17 +7606,25 @@ function watchWallPhotos() {
 }
 /* 12/09: a style with no real photo for the room shows a board of its own 3D finishes (style-specs.js). Each tile is
    drawn in its colour first; its texture loads like the wall's photos. */
-function materialBoardView(id, order) {
+function materialBoardView(id, order, cls = 'category-look-board') {
   const board = materialBoard(id);
   if (!board) return null;
-  return el('span', {class:'category-look-board', 'aria-hidden':'true'},
+  return el('span', {class:cls, 'aria-hidden':'true'},
     board.tiles.map(({role, src, color}) => el('span', {class:'category-look-tile', 'data-role':role, style:`background-color:${color}`},
       el('img', {alt:'', decoding:'async', width:256, height:256, onload:() => wallPhotosLoaded.add(src),
         ...order < 4 || !wallPhotoObserver || wallPhotosLoaded.has(src) ? {src} : {'data-src':src}}))),
     el('span', {class:'category-look-dots'}, [board.metal, board.ceramic].map(color => el('i', {style:`background-color:${color}`}))));
 }
-const caseThumbnail = style => style?.photo ? stylePhoto(style.photo, 600) : caseThumbnails.get(style?.image) ?? casePicture(style);
-const DESIGN_STYLES = [...BASE_DESIGN_STYLES, ...STYLE_PRESETS.map(item => [item.name, () => casePicture(item)])];
+const DESIGN_STYLES = [...BASE_DESIGN_STYLES, ...STYLE_PRESETS.map(item => [item.name, roomType => stylePictureSrc(item.index, roomType)])];
+/** A style's picture away from the wall: its real photo, else its material board (read out as `alt` when given). */
+function styleVisual(index, {roomType, alt = '', ...attrs} = {}) {
+  const src = stylePictureSrc(index, roomType);
+  // No width/height: a height attribute would beat each spot's CSS aspect-ratio and stretch the photo.
+  if (src) return el('img', {src, alt, decoding:'async', ...attrs});
+  const board = materialBoardView(index, 0, 'style-board');
+  if (board && alt) { board.removeAttribute('aria-hidden'); board.setAttribute('role', 'img'); board.setAttribute('aria-label', alt); }
+  return board;
+}
 const pingText = label => label === '30 以上' ? '30 坪以上' : label + ' 坪';
 const designStylesOf = state => state.designStyles?.length ? state.designStyles : [{index:state.style ?? 0, weight:100}];
 const mainStyle = state => designStylesOf(state).reduce((best, item) => item.weight > best.weight ? item : best).index;
@@ -7977,11 +7981,11 @@ function lookPicker(state) {
   const names = chosen.map(index => DESIGN_STYLES[index][0]);
   return [
     el('div', {class:'flow-look-row', role:'group', 'aria-label':'風格'}, shownOrder.order.map(index => {
-      const [name, picture] = DESIGN_STYLES[index];
+      const [name] = DESIGN_STYLES[index];
       // Kept in place through redraws (the reading coming back, another tab): a press that started on a card ends on it.
       return el('button', {type:'button', class:'flow-look', 'data-look':String(index), 'data-focus-key':'look:' + index,
         'data-keep-node':'look:' + index, 'aria-pressed':String(chosen.includes(index)), onclick:() => toggleLook(index)},
-        el('img', {src:picture(), alt:''}), el('span', {}, name, index === recommended[0] && el('small', {class:'flow-recommended'}, '推薦')));
+        styleVisual(index), el('span', {}, name, index === recommended[0] && el('small', {class:'flow-recommended'}, '推薦')));
     })),
     state.designStylesMode !== 'lead' && chosen.length > 1
       // An older home mixed with the sliders: its shares, as saved; a tap makes it a pick of at most two.
@@ -8457,7 +8461,7 @@ function stylesPage() {
     return true;
   };
   return focusedFlow('flow-styles', 0,
-    el('div', {class:'focus-flow-visual flow-visual'}, el('img', {src:DESIGN_STYLES[main][1](), alt:DESIGN_STYLES[main][0] + '（示意）'}),
+    el('div', {class:'focus-flow-visual flow-visual'}, styleVisual(main, {alt:DESIGN_STYLES[main][0] + '風格參考'}),
       el('span', {class:'flow-visual-pill'}, '主風格：' + DESIGN_STYLES[main][0])),
     [
       el('h1', {tabindex:'-1'}, '換風格'),
@@ -8616,8 +8620,8 @@ function categoryStylePage(state) {
     return el('button', {type:'button', class:'button secondary', 'data-focus-key':key, 'data-keep-node':key,
       'aria-pressed':String(picked.includes(style.index)), onclick:() => choose(style.index)}, style.name);
   };
-  // A card of the wall (12/09, photo-audit.md §4.1): a 16:10 picture with the name on it, then one line and five colours.
-  // The picture is the style's real photo for this room, else its material board.
+  // A card of the wall, as on IKEA's room pages (user 12/09): a 16:10 picture, then the name and one line under it, in
+  // black on white. The picture is the style's real photo for this room, else its material board. The family is read out.
   const card = (style, order) => {
     const rank = picked.indexOf(style.index);
     const key = 'category-look:' + style.index;
@@ -8634,11 +8638,11 @@ function categoryStylePage(state) {
     el('span', {class:'category-look-visual',
       style:photo ? `background-color:${photo.tone};background-image:url("${photo.blur}")` : `background-color:${swatches[1]?.color}`},
       photo ? wallPhoto(photoKey, order) : materialBoardView(style.index, order),
-      el('strong', {id:'look-name-' + style.index}, style.name),
       rank >= 0 && el('span', {class:'category-look-check', 'aria-hidden':'true'}, ic('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 16), String(rank + 1))),
     el('span', {class:'category-look-text'},
+      el('strong', {id:'look-name-' + style.index}, style.name),
       el('span', {class:'category-look-blurb', id:'look-blurb-' + style.index}, spec.blurb),
-      el('span', {class:'category-look-meta', 'aria-hidden':'true'}, svg(swatchSvg(swatches, 12)), el('small', {id:'look-family-' + style.index}, spec.family))));
+      el('small', {class:'sr-only', id:'look-family-' + style.index}, spec.family)));
   };
   // Ranked for the room being designed (a whole home: the living room, families dealt in turn): ◎ first, then ○, then the rest.
   const roomType = wallRoomType(rooms);
@@ -8648,11 +8652,10 @@ function categoryStylePage(state) {
     el('h2', {}, tierTitle[fit], el('small', {}, String(styles.length))),
     el('div', {class:'category-look-grid'}, styles.map(index => card(stylePreset(index), order++)))));
   const selected = picked.map(index => {
-    const style = stylePreset(index);
     const [name, picture] = DESIGN_STYLES[index];
-    // A wall style: the same real photo as its card, else its colours (not the old AI photo).
+    // A wall style: the same real photo as its card, else its colours. Any other style: its real photo, else its colours.
     const photoKey = STYLE_SPECS[index] && roomPhoto(index, roomType);
-    return {name, picture:STYLE_SPECS[index] ? photoKey && ROOM_PHOTOS[photoKey] && roomPhotoSrc(photoKey, 800) : style ? caseThumbnail(style) : picture(),
+    return {name, picture:STYLE_SPECS[index] ? photoKey && ROOM_PHOTOS[photoKey] && roomPhotoSrc(photoKey, 800) : picture(roomType),
       swatches:styleSwatches(index)};
   });
   const fromOtherPicker = picked.filter(index => index < STYLE_CATEGORIES[0].index);
@@ -8710,11 +8713,11 @@ function quickLookCards(state) {
   const shown = collection === 'original' ? STYLE_CASES.map(item => item.index) : shownOrder.order;
   const otherSelected = picked.filter(index => index >= STYLE_CATEGORIES[0].index && !shown.includes(index));
   const cards = el('div', {class:'quick-look-grid', role:'group', 'aria-label':'風格（最多三個）'}, shown.map(index => {
-    const [name, picture] = DESIGN_STYLES[index];
+    const [name] = DESIGN_STYLES[index];
     const rank = picked.indexOf(index);
     return el('button', {type:'button', class:'flow-look quick-look', 'data-look':String(index), 'data-focus-key':'look:' + index,
       'data-keep-node':'look:' + index, 'aria-pressed':String(rank >= 0), onclick:() => toggleLook(index)},
-      el('span', {class:'quick-look-picture'}, el('img', {src:picture(), alt:'', decoding:'async'}),
+      el('span', {class:'quick-look-picture'}, styleVisual(index),
         rank >= 0 && el('b', {class:'quick-look-rank', 'aria-label':'第 ' + (rank + 1) + ' 個'}, String(rank + 1))),
       el('span', {class:'quick-look-name'}, el('strong', {}, name),
         !picked.length && index === recommended[0] && el('small', {class:'flow-recommended'}, '推薦'), svg(swatchSvg(styleSwatches(index), 14))),
@@ -9347,7 +9350,7 @@ function quickTextView(state, {brief, rooms, reading, readJob, trouble, hasIdea}
     [
       el('h2', {class:'quick-text-mixed'}, '你選的會合在一起'),
       el('ul', {class:'quick-text-picked', 'aria-label':'你選的風格'}, (picked.length ? picked : [shownMain(state)]).map(index =>
-        el('li', {}, el('img', {src:DESIGN_STYLES[index][1](), alt:''}), el('span', {}, DESIGN_STYLES[index][0])))),
+        el('li', {}, styleVisual(index), el('span', {}, DESIGN_STYLES[index][0])))),
       !picked.length && el('p', {class:'quick-mix', role:'status'}, el('strong', {}, quickMix(state))),
       picked.length > 2 && el('p', {class:'quick-mix', role:'status'}, el('strong', {}, quickMix(state))),
       mix,
@@ -9640,7 +9643,7 @@ function confirmedComposing(state, id) {
   const busy = body2.tagName === 'OL';
   if (state.quickDesign) return quickBuilding(state, {base, busy, body2, otherTab, styles});
   return focusedFlow('flow-composing', 1,
-    el('div', {class:'focus-flow-visual flow-visual flow-visual-wait'}, el('img', {src:DESIGN_STYLES[mainStyle(state)][1](), alt:''}),
+    el('div', {class:'focus-flow-visual flow-visual flow-visual-wait'}, styleVisual(mainStyle(state)),
       el('div', {class:'flow-wait-card', role:'status'}, el('strong', {}, busy ? '正在把空間蓋出來' : '還沒畫好'),
         busy && el('small', {}, otherTab ? '另一個分頁已經在畫' : base.length + ' 個空間・' + styles.map(item => DESIGN_STYLES[item.index][0]).join('＋')))),
     [
@@ -9756,7 +9759,7 @@ function draftComposing(state, id) {
     : progressList(['整理你說的與選的風格', '排出初稿格局', '放進家具與材質'], 1, true);
   const busy = body.tagName === 'OL';
   return focusedFlow('flow-composing', 0,
-    el('div', {class:'focus-flow-visual flow-visual flow-visual-wait'}, el('img', {src:DESIGN_STYLES[mainStyle(state)][1](), alt:''}),
+    el('div', {class:'focus-flow-visual flow-visual flow-visual-wait'}, styleVisual(mainStyle(state)),
       el('div', {class:'flow-wait-card', role:'status'}, el('strong', {}, busy ? '正在畫你說的空間' : '還沒畫好'),
         busy && el('small', {}, otherTab ? '另一個分頁已經在畫這份初稿' : preliminaryRooms.length + ' 個空間・' + styles.map(item => DESIGN_STYLES[item.index][0]).join('＋')))),
     [
@@ -14373,7 +14376,8 @@ function browsePage() {
       (!filters.space || item.space === filters.space));
     status.textContent = visible.length ? visible.length + ' 款案例' : '這組條件目前沒有案例';
     grid.replaceChildren(...visible.map(item => el('article', {class:'style-case-card'},
-      el('img', {src:casePicture(item), alt:item.name + '・' + item.space + '風格示意', loading:'lazy', decoding:'async', width:512,height:512}),
+      // When the case's room has no photo of this look, the photo is of another room, so the alt names the look only.
+      styleVisual(item.index, {roomType:item.space, alt:item.name + '風格參考', loading:'lazy'}),
       el('div', {class:'style-case-info'},
         el('small', {}, item.space + '・' + item.tags.join('／')),
         el('h3', {}, item.title, '・', item.name),
