@@ -3028,8 +3028,13 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 main > .storage-notice:has(~ .account-shell) {margin:16px 16px 0}
 @media(max-width:720px){main > .storage-notice:has(~ .account-shell) {margin:12px 12px 12px}}
 /* A notice above the room editor shares the screen with it: the editor takes the height left, so its footer stays in view. */
+/* It keeps a floor, so on a short screen with several notices the page scrolls to the footer instead of clipping it. */
 main:has(> .storage-notice ~ .focus-room-edit) {display:flex;flex-direction:column;height:100svh}
-main > .storage-notice ~ .focus-flow.focus-room-edit {flex:1 1 auto;height:auto}
+main > .storage-notice:has(~ .focus-room-edit) {margin:12px 16px 0}
+main > .storage-notice ~ .focus-flow.focus-room-edit {flex:1 1 auto;height:auto;min-height:min(460px,100svh)}
+@media(max-width:1023px){main:has(> .storage-notice ~ .focus-room-edit) {height:100dvh}
+  main > .storage-notice:has(~ .focus-room-edit) {margin:12px 12px 0}
+  main > .storage-notice ~ .focus-flow.focus-room-edit {min-height:min(460px,100dvh)}}
 /* AD-107: the access key for a shared API on another server */
 .access-key {margin:0 0 12px;padding:16px;border-radius:12px;background:var(--linen);color:var(--ink);display:grid;gap:8px;max-width:560px}
 .access-key h2 {margin:0;font-size:16px}
