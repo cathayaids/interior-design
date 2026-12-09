@@ -400,7 +400,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }), '匯入按鈕須完整可點');
     }
     await nav.getByRole('link', {name:'我的家', exact:true}).click();
-    await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
+    await main.getByRole('heading', {name:'還沒有家', exact:true}).waitFor();
     await homeLogo.click();
     await page.locator('#entry-title').waitFor();
   });
