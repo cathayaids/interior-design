@@ -6,9 +6,14 @@ import { DIRECTION_NAMES } from './liqi.js';
 
 /** 角度與面積的比對容差。 */
 const EXACT = 1e-9;
-/** 方位字與大門字樣的字級（公尺），依外框長邊換算後夾在上下限內，平面圖擴框時不會跟著縮小。 */
+/**
+ * 方位字與大門字樣的字級（公尺），夾在上下限內。依「外框長邊＋圖框留白」換算：標字會把圖框撐大，
+ * 字級跟著整張圖的寬度走，各種大小的格局在畫面上的字高才一樣（390 寬約 10.9px）。
+ */
 export const FONT_MIN = .36;
-export const FONT_MAX = .56;
+export const FONT_MAX = 1;
+const FONT_PER_METRE = 1 / 18;
+const FRAME_MARGIN = 1.1;
 export const DOOR_LABEL = '大門（推定）';
 /** 八方標示的位置：正北朝上時外框外側的哪一邊（-1 外框較小那側、0 中點、1 較大那側），中宮不標。 */
 export const DIRECTION_SLOTS = Object.freeze({
@@ -59,7 +64,7 @@ export function planOverlay(grid, home) {
   // grid.toNorthUp 的反函數：正北朝上 → 平面圖。
   const fromNorthUp = ([x, z]) => [x * cos + z * sin, -x * sin + z * cos];
   const {x0, x1, z0, z1} = grid.bounds;
-  const font = Math.min(FONT_MAX, Math.max(FONT_MIN, Math.max(x1 - x0, z1 - z0) / 20));
+  const font = Math.min(FONT_MAX, Math.max(FONT_MIN, (Math.max(x1 - x0, z1 - z0) + FRAME_MARGIN) * FONT_PER_METRE));
   const xy = ([x, z]) => `x="${x}" y="${z}"`;
   const points = [];
   const box = (text, [x, z]) => { const [hw, hh] = textHalfSize(text, font); points.push([x - hw, z - hh], [x + hw, z - hh], [x + hw, z + hh], [x - hw, z + hh]); };
@@ -85,7 +90,7 @@ export function planOverlay(grid, home) {
 
   // 推定大門：開口中點畫圈，往朝外方向畫短箭頭，字樣放在箭頭尖端外側。
   const [mx, mz] = door.midpoint, [ox, oz] = door.outward;
-  const radius = font * .6, length = font * 2.2, head = font * .5;
+  const radius = font * .6, length = font * 1.6, head = font * .5;
   const tip = [mx + ox * length, mz + oz * length];
   const wings = [1, -1].map(side => [tip[0] - ox * head - oz * head * .6 * side, tip[1] - oz * head + ox * head * .6 * side]);
   points.push([mx - radius, mz - radius], [mx + radius, mz + radius], tip, ...wings);

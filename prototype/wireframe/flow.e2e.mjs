@@ -170,8 +170,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   };
   // From the plan page to the editor: 試玩進階 → H1 account (skipped once this device signed in) → H2 checkout →
   // the editor with the C2 "opened" layer. All demos.
-  const openPaid = async ({closeLayer = true} = {}) => {
-    await button('試玩進階').click();
+  // The quick plans (data-quick-plans) name the same trial 「免費試玩進階」; its layer waits for 「開始換家具」.
+  const openPaid = async ({closeLayer = true, trial = '試玩進階'} = {}) => {
+    await button(trial).click();
     await page.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
     if (new URL(page.url()).hash.startsWith('#signup')) await button('用 LINE 繼續').click();
     await button('開啟進階試玩，開始編輯').click();
@@ -9143,9 +9144,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const {MESSAGES} = await import('../fast-route/lib/fengshui/plan-grid.js');
     const {fakeUnderstand, fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
     let failNext = 0;
+    // Every design request this step sends, as the stand-in answered it (no real AI).
+    const answered = [];
     await page.route('**/api/generate-space', route => {
       const body = route.request().postDataJSON();
-      if (failNext > 0) { failNext--; expectedServiceFailures++; return route.fulfill({status:503, json:{error:'unavailable'}}); }
+      if (failNext > 0) { failNext--; expectedServiceFailures++; answered.push({phase:body.phase, status:503}); return route.fulfill({status:503, json:{error:'unavailable'}}); }
+      answered.push({phase:body.phase, status:200});
       return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)});
     });
     const at = prefix => page.waitForFunction(p => location.hash.startsWith(p), prefix, {timeout:15000});
@@ -9192,6 +9196,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     };
     const toggleFeng = () => main.getByLabel('納入風水').click();
     // 2房1廳 25 坪 on the quick B1, one look, its 3D, the demo unlock, then the home's feng shui page.
+    // A quick home's 「解鎖完整設計」 opens the quick plans directly (no 「看方案」 step).
     const presetHome = async () => {
       await page.goto(base + '?flow=quick#where');
       await title('你要設計哪裡？');
@@ -9210,8 +9215,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.equal(draft.homeModel?.source?.kind, 'preset', 'the 3D keeps the preset plan');
       assert.deepEqual([draft.entry?.layout, draft.entry?.ping], ['2r1l', 25]);
       await link('解鎖完整設計').first().click();
-      await link('看方案').click();
-      await openPaid();
+      await title('選一個方案');
+      // The quick layer waits for its main action instead of closing after three seconds.
+      await openPaid({trial:'免費試玩進階', closeLayer:false});
+      await page.locator('.opened-layer').getByRole('button', {name:'開始換家具', exact:true}).click();
+      await page.locator('.opened-layer').waitFor({state:'detached'});
       await page.goto(base + '#feng?project=' + id);
       await filter.waitFor();
       return id;
@@ -9255,15 +9263,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.equal(markup.match(/data-feng-door=/g)?.length, 1, '大門圈一個');
       assert.ok(markup.includes('>大門（推定）<'), '標「大門（推定）」');
       // The direction names as drawn: the img's size on screen over the viewBox, times each name's font size.
-      const heights = await planImg.evaluate(async img => {
+      // The same SVG laid over the img (hidden) gives each name's drawn box: inside the picture, no two overlapping.
+      const {heights, boxes, picture, viewport} = await planImg.evaluate(async img => {
         await img.decode();
         const svg = new DOMParser().parseFromString(decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1)), 'image/svg+xml').documentElement;
         const [, , w, h] = svg.getAttribute('viewBox').trim().split(/[\s,]+/).map(Number);
         const rect = img.getBoundingClientRect(), scale = Math.min(rect.width / w, rect.height / h);
-        return [...svg.querySelectorAll('[data-feng-direction]')].map(node => Number(node.getAttribute('font-size')) * scale);
+        const layer = document.body.appendChild(Object.assign(document.createElement('div'), {style:`position:fixed;visibility:hidden;left:${rect.left}px;top:${rect.top}px`}));
+        const copy = layer.appendChild(document.importNode(svg, true));
+        Object.assign(copy.style, {width:rect.width + 'px', height:rect.height + 'px', display:'block'});
+        const box = node => { const {left, right, top, bottom} = node.getBoundingClientRect(); return {left, right, top, bottom}; };
+        const named = [...copy.querySelectorAll('[data-feng-direction], [data-feng-door-label]')].map(node => ({name:node.textContent, ...box(node)}));
+        layer.remove();
+        return {heights:[...svg.querySelectorAll('[data-feng-direction]')].map(node => Number(node.getAttribute('font-size')) * scale),
+          boxes:named, picture:{left:rect.left, right:rect.right, top:rect.top, bottom:rect.bottom}, viewport:innerWidth};
       });
       assert.equal(heights.length, 8);
       if (mobile) assert.ok(heights.every(px => px >= 10), '390 寬方位字至少 10px：' + heights.map(px => px.toFixed(1)).join(','));
+      assert.deepEqual(boxes.map(item => item.name).slice(0, 8).sort(), ['北', '東北', '東', '東南', '南', '西南', '西', '西北'].sort());
+      assert.ok(picture.left >= 0 && picture.right <= viewport + .5, '平面圖不超出畫面：' + JSON.stringify(picture));
+      for (const item of boxes) assert.ok(item.left >= picture.left - .5 && item.right <= picture.right + .5 && item.top >= picture.top - .5 && item.bottom <= picture.bottom + .5,
+        item.name + ' 沒有被裁切：' + JSON.stringify(item));
+      boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
+        a.name + ' 與 ' + b.name + ' 不重疊')));
       await snap('feng-plan-180');
       // 90°: the findings follow the new door bearing and the plan is drawn again.
       const src180 = await planImg.getAttribute('src');
@@ -9303,20 +9325,35 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:0, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'C 180°：' + JSON.stringify(tally(items)));
       await overlayShown(true, 'C 180°');
       await settled(page);
+      // Unchanged sizes reuse the finished design and send nothing, so the living room's length is changed first
+      // (6.5 → 6.6): that is a new request, which the stand-in answers with a 503.
       await page.goto(base + '#gather?project=' + manualId);
+      await title('用什麼尺寸畫？');
+      await button(/^客廳/).click();
+      const length = main.getByLabel('長（公尺）');
+      assert.equal(await length.inputValue(), '6.5', 'C：客廳長原本 6.5');
+      await length.fill('6.6');
+      await length.blur();
+      assert.equal(String((await stored(page, manualId)).draft.spaces.find(space => space.name === '客廳')?.w), '6.6', 'C：客廳長已存成 6.6');
+      const sent = answered.length;
       failNext = 1;
-      await button(/^用(?:推薦|這些)尺寸繼續$/).click();
+      await button('用這些尺寸繼續').click();
       await button('改用手填尺寸').waitFor({timeout:15000});
+      assert.deepEqual(answered.slice(sent), [{phase:'confirmed', status:503}], 'C：改尺寸後送出一次新請求，替身回 503');
       await button('改用手填尺寸').click();
       await button('看示意配置').click();
       await at('#layout-preview?');
+      await title('各房間的尺寸示意');
       await settled(page);
       await page.reload();
+      await title('各房間的尺寸示意');
       await page.goto(base + '#feng?project=' + manualId);
       await filter.waitFor();
       const {draft} = await stored(page, manualId);
       assert.deepEqual([draft.facing, draft.facingApprox, draft.manualLayout, draft.homeModel?.source?.kind], [180, false, 'ready', 'preset'],
         'C：朝向、手填與內建格局都保留');
+      assert.equal(String(draft.spaces.find(space => space.name === '客廳')?.w), '6.6', 'C：改過的客廳長保留');
+      assert.equal(answered.length, sent + 1, 'C：之後沒有再送設計請求');
       assert.equal(await (await shownIn(main.getByLabel('大門朝向（度）'))).inputValue(), '180');
       items = await fengItems();
       assert.deepEqual(tally(items), {八宅對照:0, 飛星對照:0, 流年五黃:0, 流年二黑:0, 方位對照:1}, 'C 手填後：' + JSON.stringify(tally(items)));
