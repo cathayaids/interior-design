@@ -6273,7 +6273,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.emulateMedia({reducedMotion:'reduce'});
     const INK = 'rgb(31, 29, 26)', WHITE = 'rgb(255, 255, 255)', LINEN = 'rgb(238, 234, 227)', FAINT = 'rgba(31, 29, 26, 0.4)';
     // Tech Lead D2: the same scope list as the white-capsule rule in oak.css.
-    const CAPSULE_SELECTED_SCOPE = ':is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented)';
+    const CAPSULE_SELECTED_SCOPE = ':is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented, .plan-picker > .pricing-header > .segmented)';
     // Visual spec A3 on every page: ink primary, linen secondary, ink selection, weight 600; text, backgrounds and
     // borders only in the seven colours; corners only 24, 16 or 12; headings 600 and body text 400; three kinds of tag;
     // no browser-native file control in sight, and a footer's actions on one line at one height.
