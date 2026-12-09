@@ -7054,6 +7054,7 @@ function watchWallPhotos() {
    instead (style-specs.js). Each tile is drawn in its colour first; its texture loads like the wall's photos. */
 function materialBoardView(id, order) {
   const board = materialBoard(id);
+  if (!board) return null;
   return el('span', {class:'category-look-board', 'aria-hidden':'true'},
     board.tiles.map(({role, src, color}) => el('span', {class:'category-look-tile', 'data-role':role, style:`background-color:${color}`},
       el('img', {alt:'', decoding:'async', width:256, height:256, onload:() => wallPhotosLoaded.add(src),
@@ -8067,7 +8068,7 @@ function categoryStylePage(state) {
     return el('button', {
       type:'button', class:'category-look', 'data-style':String(style.index),
       'data-focus-key':key, 'data-keep-node':key, 'aria-pressed':String(rank >= 0),
-      'aria-labelledby':'look-name-' + style.index, 'aria-describedby':'look-blurb-' + style.index,
+      'aria-labelledby':'look-name-' + style.index, 'aria-describedby':`look-blurb-${style.index} look-family-${style.index}`,
       onclick:() => choose(style.index),
     },
     el('span', {class:'category-look-visual',
@@ -8077,7 +8078,7 @@ function categoryStylePage(state) {
       rank >= 0 && el('span', {class:'category-look-check', 'aria-hidden':'true'}, ic('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 16), String(rank + 1))),
     el('span', {class:'category-look-text'},
       el('span', {class:'category-look-blurb', id:'look-blurb-' + style.index}, spec.blurb),
-      el('span', {class:'category-look-meta', 'aria-hidden':'true'}, svg(swatchSvg(swatches, 12)), el('small', {}, spec.family))));
+      el('span', {class:'category-look-meta', 'aria-hidden':'true'}, svg(swatchSvg(swatches, 12)), el('small', {id:'look-family-' + style.index}, spec.family))));
   };
   // Ranked for the room being designed (a whole home: the living room): ◎ first, then ○, then the rest.
   const roomType = wallRoomType(rooms);

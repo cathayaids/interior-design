@@ -295,7 +295,7 @@ async function run(mode) {
         return main.locator('.category-look').evaluateAll(cards => cards.map(card => {
           const visual = card.querySelector('.category-look-visual').getBoundingClientRect();
           const name = card.querySelector('strong'), box = name.getBoundingClientRect();
-          return {name:name.textContent, size:visual.width.toFixed(1) + '×' + visual.height.toFixed(1), ratio:visual.width / visual.height,
+          return {name:name.textContent, size:visual.width.toFixed(1) + '×' + visual.height.toFixed(1), ratio:visual.width / visual.height, left:Math.round(visual.left),
             onPicture:box.width > 0 && box.left >= visual.left - 1 && box.bottom <= visual.bottom + 1 && box.top >= visual.top - 1
               && getComputedStyle(name).color === 'rgb(255, 255, 255)',
             blurb:card.querySelector('.category-look-blurb')?.textContent ?? '', swatches:card.querySelectorAll('.category-look-meta circle').length};
@@ -305,6 +305,7 @@ async function run(mode) {
       assert.equal(bath.length, 21);
       assert.deepEqual([...new Set(bath.map(card => card.size))].length, 1, `圖框尺寸：${[...new Set(bath.map(card => card.size))].join('、')}`);
       assert.ok(Math.abs(bath[0].ratio - 1.6) < 0.01, `16:10，實際 ${bath[0].ratio}`);
+      if (phone) assert.equal(new Set(bath.map(card => card.left)).size, 1, '手機一欄');
       assert.deepEqual(bath.filter(card => !card.onPicture).map(card => card.name), [], '名稱白字壓在圖上');
       assert.ok(bath.every(card => card.blurb && card.swatches === 5), '每張一句描述、五個色票');
       assert.deepEqual(bath.slice(0, 8).map(card => card.name), ['侘寂', '日式', '簡約', '現代', '黑白', '輕奢', '度假', '粉色']);
@@ -488,6 +489,12 @@ async function run(mode) {
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
           assert.ok(overflow <= 1, hash + ' 有水平捲動 ' + overflow + 'px');
         }
+        // the style wall (12/09 cards) after it
+        await next().click();
+        await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+        await main.locator('.category-look').first().waitFor();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        assert.ok(overflow <= 1, '#styles 有水平捲動 ' + overflow + 'px');
       });
     }
     await step('沒有程式錯誤', async () => assert.deepEqual(errors, []));
