@@ -7727,11 +7727,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(projectOf(tab), home);
     const layer = tab.locator('.opened-layer');
     await layer.getByRole('heading', {name:'已打開', exact:true}).waitFor();
+    const shownAt = Date.now();   // timed from when the layer is seen, before the checks below take their time
     assert.deepEqual(await layer.locator('.feature-list b').allTextContents(), ['自己動手改', '詳細風水規劃', '完整施工平面圖']);
     assert.equal(await layer.locator('.feature-list').getByText('已開啟', {exact:true}).count(), 3);
     await on.title('編輯客廳');   // the editor is underneath, not a separate tab
     // It goes by itself after three seconds.
-    const shownAt = Date.now();
     await layer.waitFor({state:'detached', timeout:6000});
     const lasted = Date.now() - shownAt;
     assert.ok(lasted >= 1500 && lasted <= 5000, '「已打開」約 3 秒後自動關閉（實際 ' + lasted + ' ms）');
@@ -9004,6 +9004,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const errorsHere = [];
     tab.on('pageerror', error => errorsHere.push(error.message));
     const sheet = tab.locator('main .board-sheet');
+    // Three waits share this selector; each says which one timed out.
+    const editorOpens = (scope, which) => scope.locator('#editor-title').waitFor({timeout:30000})
+      .catch(error => { error.message = `E3 看板式編輯沒打開（${which}）：` + error.message; throw error; });
     const saved = async () => tab.evaluate(async id => {
       await window.draftStore.idle();
       const record = await window.draftStore.read(id);
@@ -9013,7 +9016,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       // Opening the board reads the catalogue once (SPEC 例外: one read-only POST /api/curate-space) and sends nothing else;
       // its 4 cards are catalogue products on open, as on NE1/NME1.
       await tab.goto(base + '?flow=quick#edit?project=' + id);
-      await sheet.locator('#editor-title').waitFor({timeout:30000});
+      await editorOpens(sheet, '第一次打開');
       await sheet.locator('.board-cards .board-card[data-product-id]').first().waitFor({timeout:15000});
       await tab.waitForTimeout(800);
       const sent = api.filter(line => !line.startsWith('GET '));
@@ -9032,7 +9035,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await tab.locator('main').getByRole('heading', {level:1, name:/^編輯/}).waitFor({timeout:15000});
       assert.equal(await tab.locator('main .board-sheet').count(), 0, '同一次瀏覽不帶參數回來，還是完整編輯');
       await tab.reload();
-      await sheet.locator('#editor-title').waitFor({timeout:30000});
+      await editorOpens(sheet, '所有工具來回後重新整理');
       assert.equal(await saved(), opened, '所有工具來回、重新整理，草稿 {draft, rev} 不變');
 
       // A swap card changes the quote; 復原這一步 brings it back.
@@ -9088,15 +9091,16 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       // A room with no piece to swap (儲藏室) has no cards, so no subtitle either (not 都是素材庫裡買得到的 over nothing).
       const bare = await device.newPage();
       try {
-        await bare.goto(base + '?flow=quick#entry');
-        await bare.evaluate(({spaces, edits}) => {
+        // Seed before the page starts: a record written into an open page is only picked up by the start-up import
+        // (or another tab's storage event), so writing it after #entry raced that import.
+        await bare.addInitScript(({spaces, edits}) => {
           const draft = {quickDesign:true, designStyles:[{index:6, weight:100}], designStylesFrom:'picked', spaces, room:0, style:0,
             activeSpace:0, unlocked:true, seen3D:true, sceneMode:'orbit', resultSaved:true, edits};
           localStorage.setItem('interior-design.project.v2:demo-e3-bare', JSON.stringify({v:2, id:'demo-e3-bare', name:'儲藏室', page:'result', rev:1, activeAt:Date.now(), draft}));
         }, {spaces:[{id:'store', name:'儲藏室', room:0, kind:'儲藏室', w:2, d:1.8, h:2.8, defaults:[2, 1.8], window:'無窗'}], edits:room()});
         await bare.goto(base + '?flow=quick#edit?project=demo-e3-bare');
         const bareSheet = bare.locator('main .board-sheet');
-        await bareSheet.locator('#editor-title').waitFor({timeout:30000});
+        await editorOpens(bareSheet, '儲藏室');
         await bare.waitForTimeout(800);
         assert.equal(await bareSheet.locator('.board-card').count(), 0, '儲藏室沒有可換的卡片');
         assert.equal(await bareSheet.locator('.board-title small').count(), 0, '0 張卡片時不放副標');
