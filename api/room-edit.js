@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { reserveWithCount } from '../server/design-quota.js';
 import { fitRoomState } from '../server/furniture-fit.js';
-import { ApiError, bearer, cors, fail, failFor, PROJECT_ID, readBody, sameOrigin, send, startJson } from '../server/api-http.js';
+import { ApiError, bearer, cors, fail, failFor, PROJECT_ID, projectStorageEnabled, readBody, sameOrigin, send, startJson } from '../server/api-http.js';
 import { parseOutsideOptions, ProjectInputError, ROOM_STATE_BYTES, SKETCH_LIMIT, SKETCH_URL, validateGeometry } from '../server/project-input.js';
 import { runCommands } from '../server/room-edits.js';
 import { isRoomHistory, roomHistoryHandler, withoutRewriteMarker } from '../server/room-history.js';
@@ -157,8 +157,10 @@ async function post(req, res, owner) {
   const earlier = await operationReceipt(body.projectId, body.operationId);
   if (earlier) return answerReplay(earlier);
 
-  // Fail open: a local server without a counter backend still saves (the limit protects the DB, not a paid API).
+  // Fail closed: without a counter backend nothing limits writes to the shared database, so nothing is written
+  // (the dev and Fly servers have a local counter).
   const quota = await reserveWithCount(`room-write:${body.projectId}`, WRITE_LIMIT.perMinute, 60);
+  if (quota.state === 'unavailable') return fail(res, 503);
   if (quota.state === 'limited') {
     res.setHeader('retry-after', '60');
     return send(res, 429, { error: { code: 'busy', message: '修改太頻繁，請稍後再試。', limit: 'project-write' } });
@@ -203,6 +205,7 @@ export default async function handler(req, res) {
     return fail(res, 405);
   }
   if (!sameOrigin(req)) return fail(res, 403);
+  if (!projectStorageEnabled()) return fail(res, 503);
   if (new URL(req.url, 'http://localhost').searchParams.has('t')) return fail(res, 403);
   const owner = bearer(req);
   if (owner === undefined) return fail(res, 401);

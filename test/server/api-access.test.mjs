@@ -170,7 +170,7 @@ test('real catalogue admin and project handlers preserve inner authentication an
   let url;
   try { url=await resetTestDatabase(); }
   catch(error) { if(error.code!=='ECONNREFUSED')throw error;t.skip('no local disposable PostgreSQL');return; }
-  const app=await start({DATABASE_URL:url,CATALOG_ADMIN_KEYS:JSON.stringify({admin:digest(admin)})});
+  const app=await start({DATABASE_URL:url,PROJECT_STORAGE_ENABLED:'1',CATALOG_ADMIN_KEYS:JSON.stringify({admin:digest(admin)})});
   try {
     const headers={...auth(alice),origin,'content-type':'application/json'};
     const created=await fetch(app.base+'/api/projects',{method:'POST',headers,body:JSON.stringify({ownerKey:owner,name:'Gate test',rooms:[{key:'living',space:'客廳',geometry:{w:5,d:4,h:2.8},state:{v:1}}]})});

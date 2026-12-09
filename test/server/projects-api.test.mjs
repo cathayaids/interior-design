@@ -21,7 +21,7 @@ const body = (overrides = {}) => ({ ownerKey: owner, name: '新家', rooms: [roo
 
 function startServer(databaseUrl) {
   // Do not load .env.local or any credentials. Run the real route through dev-server.
-  const env = { PATH: process.env.PATH, PORT: '0', HOST: '127.0.0.1' };
+  const env = { PATH: process.env.PATH, PORT: '0', HOST: '127.0.0.1', PROJECT_STORAGE_ENABLED: '1' };
   if (databaseUrl !== undefined) env.DATABASE_URL = databaseUrl;
   const child = spawn(process.execPath, ['scripts/dev-server.mjs'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const closed = once(child, 'close');

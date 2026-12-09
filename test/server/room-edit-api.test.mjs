@@ -15,7 +15,7 @@ const study = { key: 'study', name: '書房', space: '書房', geometry: { w: 3.
 
 function startServer(databaseUrl) {
   const child = spawn(process.execPath, ['scripts/dev-server.mjs'], {
-    env: { PATH: process.env.PATH, PORT: '0', HOST: '127.0.0.1', DATABASE_URL: databaseUrl }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { PATH: process.env.PATH, PORT: '0', HOST: '127.0.0.1', DATABASE_URL: databaseUrl, PROJECT_STORAGE_ENABLED: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const closed = once(child, 'close');
   let output = '';

@@ -109,7 +109,11 @@ test('production bounds legacy JSON bodies, normalizes client identity and repor
     const echoed=await (await fetch(app.base+'/api/echo',{method:'POST',body:'{"a":1}',headers:{'x-forwarded-for':'spoof','fly-client-ip':'spoof'}})).json();
     assert.deepEqual(echoed,{body:{a:1},ip:'127.0.0.1'});
     await app.stop();
-    app=await start('scripts/start-server.mjs',repo,{QUOTA_DB_PATH:join(dir,'quota.sqlite'),DATABASE_URL:'postgres://invalid@127.0.0.1:1/unused'});
+    const database={QUOTA_DB_PATH:join(dir,'quota.sqlite'),DATABASE_URL:'postgres://invalid@127.0.0.1:1/unused'};
+    app=await start('scripts/start-server.mjs',repo,database);
+    assert.equal((await (await fetch(app.base+'/api/ai-status')).json()).projects,false,'DATABASE_URL alone leaves project storage off');
+    await app.stop();
+    app=await start('scripts/start-server.mjs',repo,{...database,PROJECT_STORAGE_ENABLED:'1'});
     assert.equal((await (await fetch(app.base+'/api/ai-status')).json()).projects,true);
   } finally { if(app?.child.exitCode===null) await app.stop(); await rm(dir,{recursive:true,force:true}); }
 });

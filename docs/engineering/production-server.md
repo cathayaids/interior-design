@@ -17,7 +17,8 @@ The selected target is one Fly.io Machine in Singapore (`sin`) with one persiste
 | `MAX_BODY_BYTES` | Legacy JSON buffering limit, default 20 MiB. Stream-reading handlers retain their existing bounded body readers. |
 | `SHUTDOWN_TIMEOUT_MS` | Graceful drain deadline, default 30000; set Fly's kill timeout longer than this. |
 | `TRUST_FLY_PROXY` | Set `1` only behind Fly Proxy, with no directly exposed app port: replace `X-Forwarded-For` with Fly's `Fly-Client-IP`. Otherwise use the socket address and ignore forwarded headers. |
-| `DATABASE_URL` | Optional. Absent: `ai-status.projects=false`, project API unavailable, local drafts continue. Present: projects enabled, existing handlers report database errors normally. No automatic migration at startup. |
+| `DATABASE_URL` | Optional. Absent: `ai-status.projects=false`, project API unavailable, local drafts continue. Present: projects are enabled only with `PROJECT_STORAGE_ENABLED=1`; existing handlers report database errors normally. No automatic migration at startup. |
+| `PROJECT_STORAGE_ENABLED` | Off unless exactly `1`. Off: the project routes answer `503 db_unavailable` and `ai-status.projects=false`, even with `DATABASE_URL`. Keep it off until the per-IP project creation limit exists ([backend API](backend-api.md#project-storage-switch-project_storage_enabled)). |
 | `ALLOWED_ORIGINS` | Existing API CORS allowlist; with the gate on, exact browser origins allowed on every API, including catalogue/model responses. |
 | `API_ACCESS_KEYS` | Optional standalone gate: runtime JSON of per-person SHA-256 hashes. Unset preserves current behavior; invalid settings fail startup. See below. |
 
