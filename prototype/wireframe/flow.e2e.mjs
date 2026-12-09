@@ -374,7 +374,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap('page-homes');
     // WP4: a first visit lists none of the built-in examples as the user's own; they are under 逛範例.
     assert.equal(await main.locator('.recent-homes .home-project').count(), 0);
-    await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
+    await main.getByRole('heading', {name:'還沒有家', exact:true}).waitFor();
     // G3 (12/05): the menu is a white column on a desktop and a bar of four at the bottom on a phone.
     const nav = mobile ? main.getByRole('navigation', {name:'我的家分頁'}) : main.getByRole('complementary', {name:'我的家選單'});
     // NU3/NMU3: the four account destinations; the logo goes home (收藏 stays in the account menu elsewhere).
@@ -6716,7 +6716,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const currentProduct = await plan.getAttribute('data-product');
     const realProduct = products.locator('.catalog-product').first();
     const realName = await realProduct.locator('strong').textContent();
-    assert.match(await realProduct.innerText(), /\d+ × \d+ × \d+ mm/);
+    assert.match(await realProduct.innerText(), /\d+ × \d+ × \d+ 公分/);
     await realProduct.click();
     await main.locator('.edit-message').filter({hasText:'已換成' + realName}).waitFor();
     assert.equal(await planZoom.textContent(),'125%','changing a product must keep the plan zoom');
@@ -6724,7 +6724,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.notEqual(productId, currentProduct, 'the plan must render the selected catalogue product');
     assert.notEqual(await quote.textContent(), beforeQuote, 'the quotation must change after choosing its listed price');
     // The catalogue is test data: the page calls it a trial product, never a real one.
-    await main.getByRole('heading',{name:'換一件・試用商品（示意）',exact:true}).waitFor();
+    await main.getByRole('heading',{name:'換一件・試用商品',exact:true}).waitFor();
     assert.doesNotMatch(await main.locator('.panel-tab-body').innerText(), /實體商品(?!。)/, 'mock products must not be called real products');
     assert.equal(await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card[aria-pressed="true"]').count(), 0,
       'with a trial product on the sofa no illustrative variant is the current one');
@@ -8195,7 +8195,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await main.getByRole('button', {name:'復原上一步'}).tap();
       assert.equal(await pieces.count(), initialPieces);
       await main.locator('.arrangement-stage [data-piece="chair"]').tap();
-      const caption = main.locator('.option-card').getByText('原本的・示意', {exact:true}).first();
+      const caption = main.locator('.option-card').getByText('原本的', {exact:true}).first();
       for (const size of sizes) {
         await page.setViewportSize(size);
         const fits = await caption.evaluate(node => {
@@ -8698,9 +8698,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await track();
       await go3d().click();
       await at('#composing?');
-      await button('重試').waitFor({timeout:10000});
-      assert.equal(await link('回去改風格').count(), 1);
-      await button('重試').click();
+      // K3 ②: 這次沒畫好, with 再試一次 and 換個風格.
+      await button('再試一次').waitFor({timeout:10000});
+      assert.equal(await link('換個風格').count(), 1);
+      await button('再試一次').click();
       await page.waitForFunction(() => location.hash.startsWith('#result'), null, {timeout:20000});
       assert.equal(generated.length, 3);
       assert.ok(generated.slice(1).every(body => body.phase === 'confirmed' && body.idea === '我想設計兩房一廳的房子' && !body.conditions.homeModel));

@@ -10,7 +10,7 @@ import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-hom
 import { PLAN_ERRORS, MEDIA, planResponseFromAnalysis, savedPlanRoomSize } from './fast-route/lib/plan.js';
 import { ALBUM_MAX, ALBUM_MIN, ALBUM_TYPES, photoDigest, readPlan, readRoomPhotos, readSpaceImage } from './fast-route/lib/plan-client.js';
 import { factsText, planFacts, planSvg, roomPing, SAMPLE_PLAN_ANALYSIS, swatchSvg, whiteModelSvg } from './fast-route/lib/quick-plan.js';
-import { createPhotoRenderClient, newProjectKey } from './fast-route/lib/photo-render-client.js';
+import { PHOTO_RENDER_LIMIT, createPhotoRenderClient, newProjectKey } from './fast-route/lib/photo-render-client.js';
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
@@ -120,6 +120,27 @@ const cataloguePicture = productId => './imagery/catalog/' + productId + '.webp'
 /** The products that have such a picture (the same ids that have a model, see loadCatalogModels in scene.js). */
 const hasCataloguePicture = productId => /^mock-(sofa|table|chair)-0[1-8]$/.test(productId);
 const millimetres = size => size.width + ' × ' + size.depth + ' × ' + size.height + ' mm';
+/** I1 (NQ_Review 04): the editor says once, in one small label, that its products and prices are demo data. */
+const demoDataLabel = () => el('small', {class:'demo-data-label'}, '示範資料');
+/** K1 (NL_Lib) 使用者看到的樣子: kind・room, the name, the model and its size in 公分, the price. Only what the catalogue
+ *  gives is shown (style tags when it has them; no brand or delivery time). */
+function catalogueCardLines(product, kind, roomName) {
+  const size = product.dimensionsMm, cm = value => Math.round(value / 10);
+  const price = Number.isFinite(Number(product.priceTwd)) && product.priceTwd != null;
+  return [el('small', {class:'catalog-tags'}, [kind, roomName, product.styleTags?.join(' ')].filter(Boolean).join('・')),
+    el('strong', {}, product.name || '未命名商品'),
+    el('small', {}, [product.variant, size ? cm(size.width) + ' × ' + cm(size.depth) + ' × ' + cm(size.height) + ' 公分' : '尺寸未提供']
+      .filter(Boolean).join('・')),
+    el('small', {class:'catalog-price'}, price ? 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW') : '價格未提供')];
+}
+/** ⑥ K3: none of the products fits this spot. They are listed below (none fits); or the owner's own piece. */
+function noCatalogueMatch(products, fits, list) {
+  if (products.some(fits)) return [];
+  const count = products.length;
+  return [stateCard({icon:'match', tone:'moss', role:'status', title:'沒有一模一樣的', body:'這一類的 ' + count + ' 款都放不下這個位置。可以看看尺寸，或放你自己的家具。',
+    actions:[button('看這 ' + count + ' 款的尺寸', () => list.querySelector('.catalog-product')?.scrollIntoView({block:'nearest'}), null, 'button primary'),
+      link('放我自己的', 'own', 'button secondary')]})];
+}
 const railLinks = document.querySelectorAll('[data-rail]');
 const rail = document.querySelector('.rail');
 const menu = document.querySelector('.project-menu');
@@ -2867,9 +2888,8 @@ function homesPage() {
       said && el('p', {class:'home-said', role:'status', tabindex:'-1'}, said),
       own.length > 0
         ? el('div', {class:'recent-homes'}, own.map(projectCard))
-        : el('div', {class:'dash-panel home-empty'},
-            el('h2', {}, '還沒有自己的家'),
-            el('p', {class:'muted'}, '按「新的家」丟一張平面圖或說一句想法，就能看到它的 3D。')),
+        : stateCard({icon:'home', tone:'plain', role:'note', className:'home-empty', title:'還沒有家',
+            body:'點一下格局就能開始，大約 1 分鐘看到 3D。', actions:[el('a', {href:'#entry', class:'button secondary'}, '開始設計')]}),
       note && el('div', {class:'home-banner'}, IC.clock(), note));
   }
   return accountShell(tab === 'spaces' ? 'homes' : tab, top, body);
@@ -4148,7 +4168,7 @@ function editPage() {
   const surfaces = lib() ? SURFACES.filter(t => !t.startsWith('cabinet:') || !roomLayout(room).layout.noCabinet || ['廚房','衛浴'].includes(room.space))
     .map(key => ({key, label:SURFACE_NAMES[key], surface:true, piece:null, finish:true, variants:[], materials:[], movable:false, removable:false})) : [];
   const range = values => values[0] === values[1] ? values[0] + ' 萬' : price(values);
-  const signed = values => (values[0] + values[1] >= 0 ? '＋' : '－') + range(values.map(Math.abs)) + '・示意';
+  const signed = values => (values[0] + values[1] >= 0 ? '＋' : '－') + range(values.map(Math.abs));
   const all = [...items, ...surfaces];
   const item = all.find(entry => entry.key === draft.editItem) ?? items.find(entry => !entry.finish && entry.piece) ?? items[0];
   draft.editItem = item.key;
@@ -4419,9 +4439,9 @@ function editPage() {
   function quoteFold() {
     const rows = editedRows(space, room, edits, range).filter(r => r.cost && !/^未加價$/.test(r.cost));
     return el('details', {class:'quote-fold', ...(draft.quoteOpen ? {open:''} : {}), ontoggle:event => { draft.quoteOpen = event.target.open; }},
-      el('summary', {}, '看報價', el('small', {}, '示意')),
+      el('summary', {}, '看報價', demoDataLabel()),
       el('div', {class:'stage-quote', role:'status', 'aria-label':'改完的報價'},
-        el('small', {}, '改完的報價・示意'),
+        el('small', {}, '改完的報價'),
         el('strong', {}, estimate())),
       rows.length ? el('ul', {class:'quote-rows', 'aria-label':'影響報價的修改'}, rows.map(r => el('li', {}, el('span', {}, r.name), el('span', {}, r.cost))))
         : el('small', {}, '還沒有影響報價的修改。'));
@@ -4448,7 +4468,7 @@ function editPage() {
     const now = lib() && material(lib(), current);
     const p = target.piece;
     const size = p ? Math.round((p.sx ?? 0) * 100) + ' × ' + Math.round((p.sz ?? 0) * 100) + ' 公分' + (p.h ? '・高 ' + Math.round(p.h * 100) : '') : null;
-    const meta = [size, now && now.name, now && '$'.repeat(now.tier) + ' 示意'].filter(Boolean).join('・');
+    const meta = [size, now && now.name, now && '$'.repeat(now.tier)].filter(Boolean).join('・');
     const header = el('div', {class:'ctx-head'},
       el('div', {}, el('strong', {}, target.label), isLocked ? el('span', {class:'ctx-badge'}, IC.lock(12), '已鎖定') : null,
         meta ? el('small', {}, meta) : null),
@@ -4457,7 +4477,7 @@ function editPage() {
     const label = el('small', {class:'ctx-swatch-name', 'aria-live':'polite'}, now ? '目前：' + now.name : '滑過顏色先預覽');
     const preview = option => {
       editScene?.api?.previewMaterial(target.key, {n:option.name, c:option.color, ...(option.tex ? {tex:option.tex, rep:option.rep, url:textureBase + option.tex + '/'} : {})});
-      label.textContent = option.name + '・' + '$'.repeat(option.tier ?? 1) + ' 示意';
+      label.textContent = option.name + '・' + '$'.repeat(option.tier ?? 1);
     };
     const swatches = !isLocked && options.length > 0 && el('section', {class:'ctx-colors', 'aria-label':target.label + '的顏色與材質'},
       el('div', {class:'ctx-swatches', role:'group', 'aria-label':target.label + '的材質（滑過先預覽）'},
@@ -4625,7 +4645,7 @@ function editPage() {
           // Until a library style is applied the room keeps the look it was designed in; that is the current choice.
           !edits.style && el('option', {value:'', selected:'', disabled:''}, roomStyleLabel(space) + '（目前）'),
           looks.map(name => el('option', {value:name, selected:Boolean(edits.style) && name === style}, name)))),
-      el('small', {}, '造型、材質與價格等級都是示意資料；手動改過的項目會被「只換沒改過的」保留。'));
+      el('small', {}, '手動改過的項目會被「只換沒改過的」保留。'));
   }
   function lookItemsOf(card) {
     const lk = lib().LOOKS.find(entry => entry.style === card.style && entry.name === card.look);
@@ -4682,7 +4702,7 @@ function editPage() {
               rerender('.edit-form input');
             }, null, 'pill-btn')) : [])),
         el('a', {href:href('own'), class:'text-link'}, '帶入自備家具（屋主自備）'),
-        el('small', {}, '加的東西會自動找放得下的位置（留 60 公分走道），平面、3D、施工圖和報價一起更新；款式與金額為示意。')));
+        el('small', {}, '加的東西會自動找放得下的位置（留 60 公分走道），平面、3D、施工圖和報價一起更新。')));
     // AD-001: search first, then categories, the style filter on one line, quick adds, and the cards.
     const library = lib() && el('section', {class:'library', 'aria-label':'物件庫'},
         el('input', {type:'search', 'aria-label':'搜尋物件庫', placeholder:'搜尋名稱或標籤，例如 黃銅', value:filter.text,
@@ -4701,7 +4721,7 @@ function editPage() {
           ondragstart:event => { event.dataTransfer.setData('text/x-library', it.id); draft.dragItem = it.id; },
           onclick:() => addFromLibrary(it)},
           thumb(it), el('strong', {}, it.name),
-          el('small', {}, (it.kind === 'furniture' ? Math.round(it.sx * 100) + '×' + Math.round(it.sz * 100) + (it.sizeKnown ? '' : '（約）') + '・' : '') + '$'.repeat(it.tier) + '・示意'),
+          el('small', {}, (it.kind === 'furniture' ? Math.round(it.sx * 100) + '×' + Math.round(it.sz * 100) + (it.sizeKnown ? '' : '（約）') + '・' : '') + '$'.repeat(it.tier)),
           el('small', {class:'lib-styles'}, it.styles.slice(0, 3).join('、'))))
           : el('small', {}, '沒有符合的物件。')));
     if (refreshPicker) return stack(quickAdd(), library);
@@ -4735,7 +4755,7 @@ function editPage() {
               onmouseleave:() => editScene?.api?.clearPreview('material'),
               onclick:() => run({op:'material', target:item.key, material:option.id}, '.swatch-grid [aria-pressed="true"]'),
             }, el('span', {class:'swatch-dot', style:'background:' + option.color}),
-            el('span', {style:'display:flex;flex-direction:column;line-height:1.3'}, el('strong', {}, option.name), el('small', {}, '$'.repeat(option.tier) + '・示意'))))),
+            el('span', {style:'display:flex;flex-direction:column;line-height:1.3'}, el('strong', {}, option.name), el('small', {}, '$'.repeat(option.tier)))))),
         item.key.startsWith('wall:') && !locked && actions(button('這面材質套到每一面牆', () => run({op:'material', target:'wall:all', material:now}, '.tab-body button'), null, 'secondary')),
         lib() && alternatives(lib(), edits, style, item.key, 3).length > 0 && el('small', {}, '符合「' + style + '」的建議：' + alternatives(lib(), edits, style, item.key, 3).map(a => a.name).join('、')));
     }
@@ -4749,7 +4769,7 @@ function editPage() {
     ].filter(Boolean);
     if (!tabs.includes(draft.editTab)) draft.editTab = tabs[0];
     const verdictFor = cmd => validateEdit(room, cmd);
-    const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價・示意';
+    const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價';
     const variantCards = el('div', {class:'option-cards', role:'group', 'aria-label':item.label + '的款式'},
       item.variants.map((variant, index) => {
         const verdict = legacy || index === variantNow ? {ok:true} : verdictFor({op:'swap', target:item.key, variant:index});
@@ -4760,8 +4780,8 @@ function editPage() {
         cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
           : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
         el('strong', {}, legacy ? item.materials[index].name : variant.name),
-        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的・示意' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra) + '・示意')
-          : verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) + '・示意款，不是商品' : verdict.reason));
+        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
+          : verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) : verdict.reason));
       }),
       !item.fixed && el('a', {href:href('own'), class:'lib-item own-card'},
         el('span', {class:'lib-thumb own-icon', 'aria-hidden':'true'}, IC.upload()),
@@ -4776,7 +4796,7 @@ function editPage() {
       el('span', {style:'display:flex;flex-direction:column;line-height:1.3'},
         el('strong', {}, m.name),
         el('small', {}, legacy && m.legacyIndex != null && m.legacyIndex >= 0 ? (m.legacyIndex === baseVariant(item.key) ? '原本的' : (m.legacyIndex ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
-          : m.tier ? '$'.repeat(m.tier) + '・示意' : deltaText(m.delta, materialNow === m.id))))));
+          : m.tier ? '$'.repeat(m.tier) : deltaText(m.delta, materialNow === m.id))))));
     const piece = item.piece;
     const nudge = (label, dx, dz) => el('button', {type:'button', class:'nudge-btn', 'aria-label':label,
       onclick:() => run({op:'move', target:item.key, x:piece.x + dx, z:piece.z + dz}, '.nudge-btn[aria-label="' + label + '"]')},
@@ -4877,9 +4897,7 @@ function editPage() {
           // What the catalogue does not give is said, not left blank; everything on the card is trial data. The picture is
           // rendered from the product's own model; a product without one shows the library's colour tile.
           cardThumb({src:hasCataloguePicture(product.id) ? cataloguePicture(product.id) : null}),
-          el('strong', {}, product.name || '未命名商品（示意資料）'), el('small', {}, product.variant || '款式未提供（示意資料）'),
-          el('small', {}, dimensions ? millimetres(dimensions) : '尺寸未提供（示意資料）'),
-          el('small', {}, Number.isFinite(Number(product.priceTwd)) && product.priceTwd != null ? 'NT$ ' + Number(product.priceTwd).toLocaleString('zh-TW') + '・示意' : '價格未提供（示意資料）'),
+          ...catalogueCardLines(product, item.label, space?.name),
           !verdict.ok && el('small', {role:'note'}, verdict.reason));
       };
       const list = el('div', {class:'stack', 'data-catalog-slot':item.key, oncatalogready:refresh});
@@ -4895,16 +4913,17 @@ function editPage() {
             draft.quickDesign && disabled ? '這裡還沒有可替換的商品。可以先調整款式或材質。' : status,
             !draft.quickDesign && disabled && el('small', {}, '請在預覽環境設定 SPACE_CURATION_ENABLED=1。')));
         }
-        if (products.length) list.append(el('div', {class:'option-cards', role:'group', 'aria-label':'試用商品'}, products.map(cardFor)));
+        if (products.length) list.append(...noCatalogueMatch(products, product => catalogueSwap(space, item, product, room).verdict.ok, list),
+          el('div', {class:'option-cards', role:'group', 'aria-label':'試用商品'}, products.map(cardFor)));
         else if (!status) list.append(el('small', {}, '目前沒有可選商品。'));
         if (focusedId) (list.querySelector('[data-product-id="' + CSS.escape(focusedId) + '"]:enabled') ?? reload).focus({preventScroll:true});
       }
       refresh();
-      return stack(list, el('small', {role:'note'}, '試用商品是測試用的示意資料，名稱、尺寸與價格都不是可購買的實體商品。'), reload);
+      return stack(list, reload);
     };
-    const sectionTitle = {換一款:'換一款（示意）', 換一件:draft.quickDesign ? '換一件' + item.label + '・試用素材庫' : '換一件・試用商品（示意）',
+    const sectionTitle = {換一款:'換一款', 換一件:draft.quickDesign ? '換一件' + item.label + '・試用素材庫' : '換一件・試用商品',
       尺寸:'尺寸', 換材質:'換材質', 位置:'位置與角度', 拿掉:removed ? '放回' : '拿掉'};
-    const sectionBody = {換一款:() => stack(variantCards, el('small', {}, '這裡的款式與價格都是示意，不是可購買的實體商品。')),
+    const sectionBody = {換一款:() => variantCards,
       換一件:catalogCards, 尺寸:sizeTab, 換材質:() => swatches, 位置:() => positionTab, 拿掉:() => removeTab};
     const jump = name => {
       if (phone() && ['換一款', '換一件'].includes(name)) return openSwapSheet(name);
@@ -7963,9 +7982,8 @@ function stylePhotoReference(id, picked, choose, fromPlan = false) {
 }
 
 function quickOfflineStatus(id) {
-  return (navigator.onLine === false || offlineQuickStart.has(id)) &&
-    el('p', {class:'quick-go-note', role:'status'}, offlineQuickStart.has(id)
-      ? '已保留你的設計。連線恢復後會繼續。' : '目前離線。你可以先挑風格，連上後再生成。');
+  if (offlineQuickStart.has(id)) return offlineCard();
+  return navigator.onLine === false && el('p', {class:'quick-go-note', role:'status'}, '目前離線。你可以先挑風格，連上後再生成。');
 }
 
 window.addEventListener('offline', () => {
@@ -8209,7 +8227,7 @@ async function keepEarlierPlan(id, token, toStyles = false) {
   else render(false);
 }
 
-async function chooseLayoutAfterReadFailure(id, run) {
+async function chooseLayoutAfterReadFailure(id, run, direct = false) {
   const here = location.hash;
   if (run?.token) {
     const waiting = await draftStore.readPlanRead(id);
@@ -8223,7 +8241,11 @@ async function chooseLayoutAfterReadFailure(id, run) {
   dropQuickRead(id);
   planReadNotes.delete(id);
   announce();
-  location.hash = href('where', id) + '&fallback=layout';
+  if (!direct) { location.hash = href('where', id) + '&fallback=layout'; return; }
+  // K3 用最像的格局繼續: B1's closest layout (WHERE_START) is put in at once, as 下一步 there would.
+  history.replaceState(history.state, '', href('where', id) + '&fallback=layout');
+  Object.assign(whereChoice, {...WHERE_START, from:id, age:projects.get(id)?.draft.houseAge === '新成屋' ? '新成屋' : '中古屋'});
+  finishWhere();
 }
 
 function dropQuickRead(id) {
@@ -8338,6 +8360,49 @@ function quickPlanInput(id, label, className) {
     render(false);
   }}), label);
 }
+/* ===== K3 錯誤與空狀態 (NX_States): one card for every error and empty state — an icon, a title, one line, then
+ * what to do (ink first, linen second). ===== */
+const STATE_ICONS = {
+  plan:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+  redo:'<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>',
+  offline:'<path d="M2 9a15 15 0 0 1 5-3"/><path d="M11 5a15 15 0 0 1 11 4"/><path d="M5 12.5a10 10 0 0 1 4-2"/><path d="M15 11a10 10 0 0 1 4 1.5"/><path d="M8.5 16a5 5 0 0 1 7 0"/><path d="M3 3l18 18"/>',
+  photo:'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-9 8"/>',
+  home:'<path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/>',
+  match:'<path d="M5 11V9a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2"/><path d="M3 11h18v5H3z"/><path d="M5 16v2M19 16v2"/>',
+};
+function stateCard({icon, tone = 'warm', title, body, extra, actions = [], role = 'alert', className = ''}) {
+  return el('div', {class:('state-card state-' + tone + ' ' + className).trim(), role},
+    el('span', {class:'state-card-icon', 'aria-hidden':'true'}, ic(STATE_ICONS[icon], 22)),
+    el('h2', {}, title), el('p', {}, body), extra,
+    el('div', {class:'state-card-actions'}, ...actions));
+}
+/** ① B2 could not read the plan: the closest common layout is offered to go on with (the same home, its looks kept). */
+function planReadFailureCard(state, id, run, earlier, fallback) {
+  const retryable = !['notplan', 'toobig', 'media'].includes(run.error);
+  const closest = !quickRooms(state).length && state.entry?.path === 'plan' && run.error !== 'media' && layoutById(WHERE_START.layout);
+  const replace = quickPlanInput(id, '換一張圖', retryable || closest ? 'button secondary' : 'button primary');
+  return stateCard({icon:'plan', className:'quick-read-failure state-sheet',
+    title:run.error === 'notplan' ? '這張圖我看不太清楚' : run.error === 'media' ? '這個檔案不能用' : '讀圖沒有完成',
+    body:run.error === 'notplan' ? PLAN_ERRORS.notplan + (closest ? '先用最像的格局做，之後再換。' : '')
+      : run.error === 'media' ? wrongPlanMedia : PLAN_ERRORS[run.error] ?? PLAN_ERRORS.failed,
+    extra:closest && el('div', {class:'state-card-closest'},
+      svg(layoutSvg(closest)), el('span', {}, '最像的：', el('strong', {}, closest.name + '・約 ' + WHERE_START.ping + ' 坪'))),
+    actions:[
+      retryable && button('重試', () => { startQuickRead(id, run.file, run.durable ? run.token : null); render(false); }, null, 'button primary'),
+      closest && button('用最像的格局繼續', () => chooseLayoutAfterReadFailure(id, run, true), null, retryable ? 'button secondary' : 'button primary'),
+      !closest && fallback, replace, earlier]});
+}
+/** ② The design was not drawn (a quick design): try again, or another look. */
+function quickDrawFailure(failure, retry, state, back) {
+  return stateCard({icon:'redo', tone:'moss', className:'state-sheet', title:'這次沒畫好', body:failure.error.message + ' 你選的都還在。',
+    actions:[button('再試一次', retry, null, 'button primary'), link('換個風格', quickInputPage(state), 'button secondary'), state.generated && back]});
+}
+/** ③ 變成 3D was pressed offline: the press is kept here and goes on by itself once online. */
+function offlineCard() {
+  return stateCard({icon:'offline', tone:'plain', role:'status', className:'state-sheet', title:'網路斷了', body:'你選的都存在這台裝置，連上後自動繼續，不用重來。',
+    actions:[button('重新連線', () => { if (navigator.onLine) window.dispatchEvent(new Event('online')); }, null, 'button primary')]});
+}
+
 /** What was read, said once: the summary, the plan in the look's colours, each room in 坪, and how to correct it. */
 function quickReadPanel(state, id, run, note) {
   const rooms = quickRooms(state);
@@ -8354,15 +8419,7 @@ function quickReadPanel(state, id, run, note) {
       el('p', {}, el('span', {class:'quick-spinner', 'aria-hidden':'true'}), el('strong', {}, '正在讀你的平面圖…')),
       el('small', {}, '可以先挑風格。'), quickPlanInput(id, '換一張圖', 'text-link quick-reupload'))];
   }
-  if (run?.status === 'failed') {
-    const retryable = !['notplan', 'toobig', 'media'].includes(run.error);
-    return [el('div', {class:'flow-failure quick-read-failure', role:'alert'},
-      el('strong', {}, run.error === 'notplan' ? '這張圖讀不懂' : run.error === 'media' ? '這個檔案不能用' : '讀圖沒有完成'),
-      el('p', {}, run.error === 'media' ? wrongPlanMedia : PLAN_ERRORS[run.error] ?? PLAN_ERRORS.failed),
-      el('div', {class:'flow-failure-actions'},
-        retryable && button('重試', () => { startQuickRead(id, run.file, run.durable ? run.token : null); render(false); }, null, 'button primary'),
-        quickPlanInput(id, '換一張圖', retryable ? 'button secondary' : 'button primary'), earlier, fallback))];
-  }
+  if (run?.status === 'failed') return [planReadFailureCard(state, id, run, earlier, fallback)];
   if (note?.token) {
     // The pick was stored but its answer did not land here (a reload, another home opened meanwhile, or another tab).
     return [el('div', {class:'flow-failure quick-read-failure quick-read-waiting', role:'status'},
@@ -8576,7 +8633,7 @@ function planCheckPage() {
     }
     planCheckScopes.delete(id);
     planCheckRoom = null;
-    go('pick', id);
+    location.replace(href('pick', id));
   };
   return el('section', {class:'focus-flow flow-plan-check'},
     el('header', {class:'focus-flow-header plan-check-header'},
@@ -8972,6 +9029,7 @@ function confirmedComposing(state, id) {
   const failure = status === 'failed' ? failureOf(job) : null;
   const body2 = !base.length ? designFailure({error:new GenerateError('input', '先補上要設計的房間，或改用手填尺寸。')}, null, back, manualDesignOption(state))
     : trouble ? storageCard(trouble)
+    : status === 'failed' && state.quickDesign && failure.error.kind !== 'input' ? quickDrawFailure(failure, retry, state, back)
     : status === 'failed' ? designFailure(failure, failure.error.kind !== 'input' && retry, back, manualDesignOption(state))
     : status === 'unknown' ? card('還不確定有沒有畫好', '送出去之後沒有收到確定的結果（斷線、分頁關掉或服務中途出錯）。重新生成可能會多算一次。',
       button('重新生成', retry, null, 'button primary'), back, manualDesignOption(state))
@@ -8996,6 +9054,7 @@ function confirmedComposing(state, id) {
     ],
     el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'));
 }
+
 
 /* B3 shows the measured walls while the confirmed request draws the whole home. */
 const QUICK_FURNITURE = {客廳:'沙發・茶几', 餐廳:'餐桌椅', 廚房:'流理台・冰箱', 衛浴:'浴櫃・淋浴', 臥室:'床・衣櫃', 書房:'書桌・書櫃', 儲藏室:'層架'};
@@ -12985,6 +13044,34 @@ function stillAnnotation(still, url, {caption, downloadName, reframeHref, saveMa
         el('a', {href:url, download:downloadName, class:'button secondary'}, '下載原圖 JPG')), message));
 }
 
+/* ===== K2 照片額度 (NP_Photo): under the angle picks, what the photo service last said is left for this room. Read
+ * only: the answer this tab already has, or a status lookup for a room whose photos are already with the service.
+ * Nothing is registered or sent. ===== */
+function photoQuotaMeter(localId, gen, roomId) {
+  const host = el('div', {class:'photo-quota-slot'});
+  const scope = {localId, gen, roomId};
+  const show = remaining => host.replaceChildren(remaining > 0 ? photoQuota(remaining) : photoQuotaUsedUp());
+  const known = roomId && photoRenderRooms.get(photoRenderScopeKey(scope))?.remaining;
+  if (Number.isInteger(known)) show(known);
+  else if (roomId && gen) photoRenderRoomRecord(scope).then(record => record?.images.length ? photoRenders().status(scope) : null)
+    .then(answer => { if (host.isConnected && Number.isInteger(answer?.remaining)) show(answer.remaining); }).catch(() => {});
+  return host;
+}
+function photoQuota(remaining) {
+  const share = Math.min(1, remaining / PHOTO_RENDER_LIMIT), length = 2 * Math.PI * 16;
+  return el('div', {class:'photo-quota', role:'status'},
+    svg(`<svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="16" fill="none" stroke="#EEEAE3" stroke-width="5"/><circle cx="22" cy="22" r="16" fill="none" stroke="#1F1D1A" stroke-width="5" stroke-dasharray="${(share * length).toFixed(1)} ${length.toFixed(1)}" transform="rotate(-90 22 22)"/></svg>`),
+    el('span', {}, el('strong', {}, '這個空間還有 ' + remaining + ' / ' + PHOTO_RENDER_LIMIT + ' 張'),
+      el('small', {}, '照片換風格每個空間 ' + PHOTO_RENDER_LIMIT + ' 張・沒產生不扣')));
+}
+/** ④ None left: the photos taken are in the album; more can be added on the plans page (a demo, nothing is paid). */
+function photoQuotaUsedUp() {
+  return stateCard({icon:'photo', role:'status', className:'photo-quota-sheet state-sheet', title:'這個空間的照片用完了',
+    body:'已拍的都在圖集。可以加購，或改拍 3D 截圖。', actions:[
+      el('a', {href:href('pricing') + '&feature=photos', class:'button primary'}, '加購 10 張'),
+      el('a', {href:modelStillsHref({panel:'album'}), class:'button secondary'}, '看圖集')]});
+}
+
 function modelStillsPage() {
   const hash = location.hash;
   const params = new URLSearchParams(hash.split('?')[1]);
@@ -13211,6 +13298,7 @@ function modelStillsPage() {
       el('small', {}, el('span', {class:'still-wide-only'}, '不會多出你沒放的植栽、擺飾'), el('span', {class:'still-narrow-only'}, '不多加東西'))),
       el('input', {type:'checkbox', role:'switch', checked:''})),
     notice,
+    photoQuotaMeter(owner.id, owner.gen, room?.id),
     el('div', {class:'still-shot-foot'},
       el('small', {class:'muted'}, '訂閱：每月張數待定・每張約 20 秒 ', pill('即將開放', 'linen')),
       photoGo, take));
