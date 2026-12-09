@@ -76,8 +76,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   // The design service's own 503 that a step sends on purpose (#108: only that answer counts as a known failure); the
   // browser logs each as a failed resource. Exactly that many such lines are set aside, nothing else.
   let expectedServiceFailures = 0;
-  // The design service's own 400 (an input error) that a step sends on purpose; set aside the same way.
-  let expectedInputRejections = 0;
+  // The one design request a step rejects on purpose as an input error (400): while a step holds it open, the browser's
+  // failed-resource line for that very request (same URL as the stand-in answered) is set aside once; the step checks
+  // that it was used exactly once and closes it. Any other 400, and any 400 while it is closed, still fails the run.
+  let inputRejection = null;
   // A page that is going away (reload, page.goto) makes three.js give up textures it was still loading, and GLTFLoader
   // reports each as an error. Only that message, and only once the page has fired pagehide, is set aside as teardown;
   // every other error, and any error from a live or new page, still fails the run.
@@ -94,7 +96,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
     if (message.type() === 'error' && expectedServiceFailures > 0 && message.text().includes('the server responded with a status of 503')) expectedServiceFailures--;
-    else if (message.type() === 'error' && expectedInputRejections > 0 && message.text().includes('the server responded with a status of 400')) expectedInputRejections--;
+    else if (message.type() === 'error' && inputRejection?.url && inputRejection.used === 0 && message.location().url === inputRejection.url
+      && message.text().includes('the server responded with a status of 400')) inputRejection.used++;
     else if (message.type() === 'error') errors.push(message.text());
     else if (message.type() === 'warning' && message.text().startsWith('[teardown] ')) teardown.push(message.text().slice(11));
   });
@@ -9151,7 +9154,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const answered = [];
     await page.route('**/api/generate-space', route => {
       const body = route.request().postDataJSON();
-      if (failNext > 0) { failNext--; expectedInputRejections++; answered.push({phase:body.phase, status:400}); return route.fulfill({status:400, json:{error:'input'}}); }
+      if (failNext > 0) {
+        // Only an open, unused exception takes this request's URL; otherwise its 400 line fails the run.
+        if (inputRejection && !inputRejection.url) inputRejection.url = route.request().url();
+        failNext--; answered.push({phase:body.phase, status:400});
+        return route.fulfill({status:400, json:{error:'input'}});
+      }
       answered.push({phase:body.phase, status:200});
       return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)});
     });
@@ -9340,10 +9348,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await length.blur();
       assert.equal(String((await stored(page, manualId)).draft.spaces.find(space => space.name === '客廳')?.w), '6.6', 'C：客廳長已存成 6.6');
       const sent = answered.length;
+      inputRejection = {url:null, used:0};
       failNext = 1;
       await button('用這些尺寸繼續').click();
       await button('改用手填尺寸').waitFor({timeout:15000});
       assert.deepEqual(answered.slice(sent), [{phase:'confirmed', status:400}], 'C：改尺寸後送出一次新請求，替身回 400');
+      assert.equal(new URL(inputRejection.url).pathname, '/api/generate-space', 'C：例外綁在那次 generate-space 請求');
+      // The browser reports the failed resource a moment after the answer: give that one line time to arrive.
+      for (let i = 0; i < 100 && inputRejection.used === 0; i++) await page.waitForTimeout(50);
       await button('改用手填尺寸').click();
       await button('看示意配置').click();
       await at('#layout-preview?');
@@ -9364,7 +9376,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.deepEqual(items.filter(item => item.name === '方位對照').map(item => [item.status, item.detail]), [['待補資料', MESSAGES.unknown]]);
       kept(items, 'C');
       await overlayShown(false, 'C 手填後');
+      assert.equal(inputRejection.used, 1, 'C：那次 400 的瀏覽器錯誤訊息恰好排除一次');
     } finally {
+      inputRejection = null;
       await page.unroute('**/api/generate-space');
       await page.evaluate(() => sessionStorage.removeItem('interior-design.flow')).catch(() => {});
     }
