@@ -110,10 +110,28 @@ metadata. Generated `models[model].name` provides the same fallback for the edit
 Atlas cells, measured bounds, model files and material identities do not change.
 A cached library document without this optional field remains readable.
 
-For the reviewed preview-only rename, run
+For the reviewed rename, run
 `scripts/catalog/name-style-models.mjs --db <preview-copy>` to inspect the four
 operations. Apply only after a separate naming reviewer approves them, using
-`--apply --by <author> --reviewer <reviewer>`. The script rejects the master path.
+`--apply --by <author> --reviewer <reviewer>`. The script rejects the master path
+with the same message as before ("the master is never changed by this script"),
+unless SRE sets `CATALOG_ALLOW_MASTER=1` (AD-117, as in `approve-trial-models.mjs`
+and `legacy-settings.mjs`). With the switch, SRE first runs it without `--apply`
+against the master to see the same four operations as on the preview, then:
+
+```sh
+CATALOG_ALLOW_MASTER=1 node scripts/catalog/name-style-models.mjs \
+  --db ~/.local/share/interior-design/prod/catalog.sqlite \
+  --apply --by <author> --reviewer <reviewer>
+npm run catalog:check -- --db ~/.local/share/interior-design/prod/catalog.sqlite \
+  --models-dir ~/.local/share/interior-design/prod/models
+```
+
+Use the preview's author and reviewer (`dev-backend`, `UX-researcher`) so the
+master's r5 change set matches the preview's. The publish backs the master up first
+into `backups/before-publish/` next to `prod/` (`catalog-<date>-publish-r<N>.sqlite`)
+and publishes nothing when that backup fails. A second run prints "Names are
+already current" and publishes nothing.
 Publish through the change-set workflow, then export the fixture; do not edit SQL
 by hand. AD-110 changes only `model:glam` and `model:globe` item/default-variant
 names. Their material selections and quotes retain the original finish IDs.

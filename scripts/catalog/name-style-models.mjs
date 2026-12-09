@@ -1,5 +1,11 @@
 #!/usr/bin/env node
 // AD-110: display-only names; apply to the preview catalogue after a separate naming review.
+//
+//   node scripts/catalog/name-style-models.mjs --db <catalogue copy>                                   print the operations
+//   node scripts/catalog/name-style-models.mjs --db <catalogue copy> --apply --by <name> --reviewer <name>
+//
+// AD-117: on the master only with CATALOG_ALLOW_MASTER=1 (SRE), like approve-trial-models.mjs; the publish backs the
+// master up first (backups/before-publish/, see catalog-admin.js) and publishes nothing when that backup fails.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -26,7 +32,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const dbPath = args.includes('--db') && arg('--db');
   const { openCatalogWriter, admin } = await import('../../server/catalog-admin.js');
   const { isMasterPath } = await import('../../server/catalog-db.js');
-  if (!dbPath || isMasterPath(resolve(dbPath))) throw new Error('Use --db <preview copy>; the master is never changed by this script');
+  const master = dbPath && isMasterPath(resolve(dbPath));
+  if (!dbPath || (master && process.env.CATALOG_ALLOW_MASTER !== '1')) throw new Error('Use --db <preview copy>; the master is never changed by this script');
   const db = openCatalogWriter({ dbPath });
   try {
     const ops = styleNameOps(db);
