@@ -5110,15 +5110,18 @@ function editPage() {
         return cardOf({pressed:!removed && !productNow && variantNow === index, disabled:!verdict.ok, title:verdict.ok ? null : verdict.reason,
           thumb:cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
             : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
-          name:legacy ? item.materials[index].name : variant.name, line:'示意款',
+          // The piece's own name (霧灰模組沙發), the same one the toast and quote use, not its fabric (霧灰布).
+          name:variant.name, line:'示意款',
           cost:index === variantNow ? '目前的' : variant.delta ? signed(variant.delta) : '同價・示意',
           onclick:() => run({op:'swap', target:item.key, variant:index}, '.board-card[aria-pressed="true"]')});
       });
     }
     if (!cards.length && !status) status = piece ? item.label + '沒有其他款式，可以換材質或放自己的。' : '在 3D 點一件家具，就能換。';
     // 示意款 cards are not catalogue products, so the subtitle says so instead of 都是素材庫裡買得到的.
-    const subtitle = samples
-      ? el('small', {class:'board-subtitle-samples'}, canSwapCatalog ? '素材庫暫時讀不到，先用示意款' : '示意款')
+    // An empty catalogue answer is not a failed read, so it gets its own words; no cards at all, no subtitle.
+    const catalogueEmpty = canSwapCatalog && !furnitureCatalogState.get(item.key) && furnitureCatalogState.has(item.key);
+    const subtitle = !cards.length ? null : samples
+      ? el('small', {class:'board-subtitle-samples'}, !canSwapCatalog ? '示意款' : catalogueEmpty ? '素材庫還沒有這類商品，先用示意款' : '素材庫暫時讀不到，先用示意款')
       : el('small', {}, el('span', {class:'board-wide-only'}, '都是素材庫裡買得到的'), el('span', {class:'board-narrow-only'}, '買得到的'));
     const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
     const materials = item.surface && lib() ? surfaceOptions(lib(), item.key) : [...item.materials, ...libSwatches];

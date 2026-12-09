@@ -8846,7 +8846,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const api = [];
     // Every request is answered here, nothing reaches the server: generate-space gets the fixed fake answer, the catalogue
     // list gets 4 fixed products from the test's own demo catalogue (until `catalogue` is turned off), every other /api is 503.
-    let catalogue = true;
+    let catalogue = true, catalogueEmpty = false;
     await device.route(/^https?:\/\//, route => {
       const request = route.request(), address = new URL(request.url());
       if (address.origin !== new URL(base).origin) return route.abort();
@@ -8855,7 +8855,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       if (address.pathname === '/api/generate-space') return route.fulfill({json:fakeGenerate(request.postDataJSON())});
       const body = request.method() === 'POST' ? request.postDataJSON() : null;
       if (catalogue && address.pathname === '/api/curate-space' && body?.action === 'list-furniture') {
-        return route.fulfill({json:{products:(listFurniture(catalogPath, body.slotId) ?? []).slice(0, 4)}});
+        return route.fulfill({json:{products:catalogueEmpty ? [] : (listFurniture(catalogPath, body.slotId) ?? []).slice(0, 4)}});
       }
       return route.fulfill({status:503, json:{enabled:false}});
     });
@@ -8936,9 +8936,48 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         assert.equal(await offlineSheet.locator('.board-card[data-product-id]').count(), 0, '素材庫讀不到時沒有商品卡片');
         assert.ok(await offlineSheet.locator('.board-card small', {hasText:'示意款'}).count() > 0, '素材庫讀不到時用示意款');
         assert.equal((await offlineSheet.locator('.board-title small').innerText()).trim(), '素材庫暫時讀不到，先用示意款', '副標照實說是示意款');
+        // A 示意款 card is named like the piece the toast and quote name (霧灰模組沙發, 墨綠休閒椅), not by its fabric (霧灰布, 墨綠絨布).
+        const sampleNames = await offlineSheet.locator('.board-card b').allTextContents();
+        assert.ok(sampleNames.length > 0 && sampleNames.every(name => !name.endsWith('布')), '示意款卡片用家具的名字，不用布料：' + sampleNames.join('、'));
+        const sample = offlineSheet.locator('.board-card[aria-pressed="false"]:not([disabled])').first();
+        const sampleName = await sample.locator('b').innerText();
+        await sample.click();
+        await offline.locator('main .edit-toast').waitFor();
+        assert.ok((await offline.locator('main .edit-toast').innerText()).includes(sampleName), '提示和卡片同一個名字：' + sampleName);
       } finally {
         await offline.close();
         catalogue = true;
+      }
+      // The catalogue answers but has nothing for this piece: not a failed read, so the subtitle says the library is empty.
+      catalogueEmpty = true;
+      const empty = await device.newPage();
+      try {
+        await empty.goto(base + '?flow=quick#edit?project=' + id);
+        const emptySheet = empty.locator('main .board-sheet');
+        await emptySheet.locator('.board-cards .board-card').first().waitFor({timeout:15000});
+        assert.equal(await emptySheet.locator('.board-card[data-product-id]').count(), 0, '素材庫沒有商品時沒有商品卡片');
+        assert.equal((await emptySheet.locator('.board-title small').innerText()).trim(), '素材庫還沒有這類商品，先用示意款', '素材庫空的副標');
+      } finally {
+        await empty.close();
+        catalogueEmpty = false;
+      }
+      // A room with no piece to swap (儲藏室) has no cards, so no subtitle either (not 都是素材庫裡買得到的 over nothing).
+      const bare = await device.newPage();
+      try {
+        await bare.goto(base + '?flow=quick#entry');
+        await bare.evaluate(({spaces, edits}) => {
+          const draft = {quickDesign:true, designStyles:[{index:6, weight:100}], designStylesFrom:'picked', spaces, room:0, style:0,
+            activeSpace:0, unlocked:true, seen3D:true, sceneMode:'orbit', resultSaved:true, edits};
+          localStorage.setItem('interior-design.project.v2:demo-e3-bare', JSON.stringify({v:2, id:'demo-e3-bare', name:'儲藏室', page:'result', rev:1, activeAt:Date.now(), draft}));
+        }, {spaces:[{id:'store', name:'儲藏室', room:0, kind:'儲藏室', w:2, d:1.8, h:2.8, defaults:[2, 1.8], window:'無窗'}], edits:room()});
+        await bare.goto(base + '?flow=quick#edit?project=demo-e3-bare');
+        const bareSheet = bare.locator('main .board-sheet');
+        await bareSheet.locator('#editor-title').waitFor({timeout:30000});
+        await bare.waitForTimeout(800);
+        assert.equal(await bareSheet.locator('.board-card').count(), 0, '儲藏室沒有可換的卡片');
+        assert.equal(await bareSheet.locator('.board-title small').count(), 0, '0 張卡片時不放副標');
+      } finally {
+        await bare.close();
       }
 
       // E′ is a demo: no panel asks /api/photo-render (register included); its 即將開放 controls are disabled.
