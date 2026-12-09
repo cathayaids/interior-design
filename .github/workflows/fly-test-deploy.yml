@@ -1,0 +1,76 @@
+name: fly-test-deploy
+
+# AD-118: every push to the integration branch that passes all checks is deployed to the Fly test environment.
+#   trigger   push to feat/3d-asset-manager only. Pull requests (also from forks), main and every other branch never
+#             start this workflow.
+#   checks    the same jobs as site.yml (unit tests, build, all six browser shards, Postgres server tests), called as a
+#             reusable workflow and given no secrets. If any of them fails, the deploy job does not run.
+#   token     FLY_API_TOKEN is a deploy token limited to this one Fly app. It is kept as a secret of the GitHub
+#             environment `fly-test`, whose deployment branch rule allows only feat/3d-asset-manager, so a workflow on
+#             any other branch cannot read it. Until it is set, the deploy step is skipped with a note and the run stays
+#             green.
+#   safety    one deploy at a time; a newer push replaces a deploy that is still waiting. When a deploy fails, Fly keeps
+#             the previous release. The image is labelled with the short commit, so any earlier commit can be put back:
+#             fly deploy -a interior-design-test --image registry.fly.io/interior-design-test:<commit>
+#   scope     deploys the code only: machine size, region, volume, CORS, keys and the furniture catalogue stay as they are
+#             (fly.toml, docs/engineering/fly-test-environment.md).
+on:
+  push:
+    branches: [feat/3d-asset-manager]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "catalog/**", "package*.json", "db/**", "test/server/**", "scripts/db-*.mjs", "fly.toml", ".github/workflows/site.yml", ".github/workflows/fly-test-deploy.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    # The ceiling a called workflow may ask for. site.yml keeps contents: read for every job that runs on a push;
+    # only its automerge job asks for more, and that job never runs here (it needs a pull request). No secrets are passed.
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    uses: ./.github/workflows/site.yml
+
+  deploy:
+    needs: checks
+    if: github.ref == 'refs/heads/feat/3d-asset-manager' && github.repository == 'cathayaids/interior-design'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: fly-test
+      url: https://interior-design-test.fly.dev/health
+    concurrency:
+      group: fly-deploy-interior-design-test
+      cancel-in-progress: false
+    env:
+      APP: interior-design-test
+      HAS_TOKEN: ${{ secrets.FLY_API_TOKEN != '' }}
+    steps:
+      - name: Skip the deploy while FLY_API_TOKEN is not set
+        if: env.HAS_TOKEN != 'true'
+        run: |
+          echo "::notice title=Deploy skipped::All checks passed. FLY_API_TOKEN is not set in the fly-test environment, so nothing was deployed."
+          echo "All checks passed. **Deploy skipped**: FLY_API_TOKEN is not set in the \`fly-test\` environment." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.HAS_TOKEN == 'true'
+      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
+        if: env.HAS_TOKEN == 'true'
+        with:
+          version: 0.5.20
+      - name: Deploy to Fly (interior-design-test)
+        if: env.HAS_TOKEN == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --remote-only -a "$APP" --image-label "${GITHUB_SHA::7}" --wait-timeout 5m
+      - name: Check /health and the running commit
+        if: env.HAS_TOKEN == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          curl -fsS --retry 12 --retry-delay 5 --retry-all-errors --max-time 10 https://interior-design-test.fly.dev/health
+          echo
+          tag=$(flyctl image show -a "$APP" --json | jq -r '.[0].Tag')
+          release=$(flyctl releases -a "$APP" --json | jq -r '.[0].Version')
+          test "$tag" = "${GITHUB_SHA::7}" || { echo "::error::Fly runs image $tag, expected ${GITHUB_SHA::7}"; exit 1; }
+          echo "Deployed **${GITHUB_SHA::7}** to interior-design-test as release **v$release**; /health returned 200." >> "$GITHUB_STEP_SUMMARY"

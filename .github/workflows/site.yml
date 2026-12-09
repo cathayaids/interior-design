@@ -8,6 +8,7 @@ name: site
 #              starts the workflow again (pull_request_review), so no re-run is needed. A new push needs a new approval;
 #              any "changes requested" or the `hold` label keeps it open. Other pull requests are merged by a person.
 #   deploy     Vercel's Git integration builds main (production) and every pull request (preview); see vercel.json
+#              pushes to feat/3d-asset-manager that pass these checks go to the Fly test environment: fly-test-deploy.yml
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
@@ -18,6 +19,7 @@ on:
   pull_request_review:
     types: [submitted]
   workflow_dispatch:
+  workflow_call:              # AD-118: fly-test-deploy.yml runs these same checks before it deploys
 
 concurrency:
   # An eligible review queues behind the PR event run. Other reviews and

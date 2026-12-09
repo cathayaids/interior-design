@@ -77,6 +77,20 @@ fly status -a interior-design-test     # 1 machine, health check passing
 
 Deploy only commits from `feat/3d-asset-manager` that passed the integration checks.
 
+Automatic (AD-118): every push to `feat/3d-asset-manager` runs `.github/workflows/fly-test-deploy.yml`. It runs the
+same checks as `site.yml` (unit, build, six browser shards, Postgres server tests); only when all pass does it run
+`flyctl deploy --remote-only --image-label <short commit>`, then checks `/health` and that the machine runs that image.
+One deploy at a time; a newer push replaces a waiting one. The token is `FLY_API_TOKEN`, a deploy token for this app
+only, kept as a secret of the GitHub environment `fly-test` (deployment branches: `feat/3d-asset-manager` only).
+Without it the deploy step is skipped and the run stays green.
+
+Roll back to an earlier commit (a failed deploy keeps the previous release by itself):
+
+```sh
+fly releases -a interior-design-test                                         # image tag = short commit
+fly deploy -a interior-design-test --image registry.fly.io/interior-design-test:<commit>
+```
+
 ## Backup and restore
 
 A daily job copies both SQLite files with `VACUUM INTO` on the machine, downloads
