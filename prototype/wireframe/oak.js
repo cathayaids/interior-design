@@ -2951,7 +2951,6 @@ function homePage() {
       homePeople(), invite(), team()),
     el('section', {class:'home-rooms', 'aria-labelledby':'home-rooms-title'},
       el('h2', {id:'home-rooms-title'}, '空間'),
-      state.unlocked && el('a', {href:href('model-stills', id) + '&panel=album', class:'text-link home-photos-link'}, '新家的照片'),
       el('div', {class:'home-room-grid'}, roomCards, addRoom),
       newSpaceOpen && canAdd && newSpaceForm(() => { newSpaceOpen = false; render(false); screen.querySelector('.home-room-add')?.focus({preventScroll:true}); }, id)),
     el('section', {class:'home-versions', 'aria-labelledby':'home-versions-title'},
@@ -4214,9 +4213,10 @@ function editPage() {
     return (parts && hqLivingVariants[parts]) || photo;
   };
   const findings = findingsFor(space);
-  // E3 (NE1_Edit／NME1_Edit): the quick flow's editor is the board's one screen. The CAD-style tools below stay with
-  // older drafts only.
-  if (draft.quickDesign && space) return boardEditor();
+  // E3 (NE1_Edit／NME1_Edit): the quick flow's editor is the board's one screen. The full tools below stay with older
+  // drafts, and 更多 → 所有工具 (&tools=all) opens them for this project until the page reloads; nothing is saved.
+  if (new URLSearchParams(location.hash.split('?')[1] ?? '').get('tools') === 'all') fullEditorProject = projectId;
+  if (draft.quickDesign && space && fullEditorProject !== projectId) return boardEditor();
 
   /* ---------------- stage: top bar, view, floating tools, menu, toast, AI ---------------- */
   const views = [['3d','3D'], ['plan','平面'], ...(living ? [['photo','照片']] : []), ...(homeOverviewAvailable() ? [['home','整戶']] : [])];
@@ -5079,7 +5079,10 @@ function editPage() {
       class:'board-card', 'aria-pressed':String(pressed), ...(disabled ? {disabled:''} : {}), ...(title ? {title} : {}), ...data, onclick},
       thumb, el('b', {}, name), el('small', {}, line), el('strong', {}, cost));
     let cards = [], status = '';
-    if (canSwapCatalog) {
+    // The catalogue is read on the first swap tap (a piece picked in 3D, or 看素材庫的款), never just by opening the
+    // editor: reopening a draft sends nothing. Until then the piece's own styles fill the grid.
+    const catalogAsked = draft.pieceActive || furnitureCatalogState.has(item.key) || furnitureCatalogPending.has(item.key);
+    if (canSwapCatalog && catalogAsked) {
       if (!furnitureCatalogState.has(item.key) && !furnitureCatalogPending.has(item.key)) loadFurnitureCatalog(item.key);
       const products = (furnitureCatalogCache.get(item.key) ?? []).slice(0, 4);
       const state = furnitureCatalogState.get(item.key);
@@ -5090,7 +5093,7 @@ function editPage() {
         return cardOf({pressed:isCurrent, disabled:!verdict.ok, title:verdict.ok ? null : verdict.reason, data:{'data-product-id':product.id},
           thumb:cardThumb({src:hasCataloguePicture(product.id) ? cataloguePicture(product.id) : null}),
           name:product.name || '未命名商品', line:[product.variant, measure(product.dimensionsMm)].filter(Boolean).join('・'),
-          cost:product.priceTwd != null && Number.isFinite(money) ? 'NT$' + money.toLocaleString('zh-TW') : 'NT$[ ]',
+          cost:product.priceTwd != null && Number.isFinite(money) ? 'NT$' + money.toLocaleString('zh-TW') : '價格待補',
           onclick:() => {
             if (!verdict.ok || isCurrent) return;
             const message = apply();
@@ -5114,6 +5117,10 @@ function editPage() {
       });
     }
     if (!cards.length && !status) status = piece ? item.label + '沒有其他款式，可以換材質或放自己的。' : '在 3D 點一件家具，就能換。';
+    const askCatalog = canSwapCatalog && !catalogAsked && button('看素材庫的款', () => {
+      loadFurnitureCatalog(item.key);
+      rerender('.board-cards .board-card, .board-status');
+    }, null, 'text-link board-catalog-ask');
     const libSwatches = lib() && ['sofa','rug'].includes(item.key) && !legacy ? surfaceOptions(lib(), item.key) : [];
     const materials = item.surface && lib() ? surfaceOptions(lib(), item.key) : [...item.materials, ...libSwatches];
     const materialOpen = draft.editTab === '換材質' && materials.length > 0 && !removed;
@@ -5136,7 +5143,8 @@ function editPage() {
       el('a', {href:href('drawings'), class:'board-more-link board-narrow-only'}, '施工圖'),
       el('a', {href:href('whole') + '&from=edit&room=' + encodeURIComponent(space.id), class:'board-more-link'}, '整戶報價'),
       el('a', {href:href('compliance'), class:'board-more-link'}, el('span', {class:'board-wide-only'}, '法規細評'), el('span', {class:'board-narrow-only'}, '法規')),
-      el('a', {href:href('feng'), class:'board-more-link'}, el('span', {class:'board-wide-only'}, '風水評估'), el('span', {class:'board-narrow-only'}, '風水')));
+      el('a', {href:href('feng'), class:'board-more-link'}, el('span', {class:'board-wide-only'}, '風水評估'), el('span', {class:'board-narrow-only'}, '風水')),
+      el('a', {href:href('edit') + '&tools=all', class:'board-more-link'}, '所有工具'));
     // 或說一句: the editor's own sentence box (same rules and preview), drawn as the board's pill with 語音 and 送出.
     const say = aiPanel();
     const field = say.querySelector('.edit-form input');
@@ -5148,7 +5156,7 @@ function editPage() {
     const sheet = el('section', {class:'board-sheet edit-panel', 'aria-labelledby':'editor-title'},
       el('div', {class:'board-sheet-body'},
         el('div', {class:'board-title'}, el('h1', {id:'editor-title', tabindex:'-1'}, title),
-          el('small', {}, el('span', {class:'board-wide-only'}, '都是素材庫裡買得到的'), el('span', {class:'board-narrow-only'}, '買得到的'))),
+          el('small', {}, el('span', {class:'board-wide-only'}, '都是素材庫裡買得到的'), el('span', {class:'board-narrow-only'}, '買得到的')), askCatalog),
         cards.length > 0 && el('div', {class:'board-cards', role:'group', 'aria-label':item.label + '的替換選擇', 'data-catalog-slot':item.key,
           oncatalogready:() => rerender()}, cards),
         status && el('p', {class:'board-status', role:'status', 'data-catalog-slot':item.key, oncatalogready:() => rerender()}, status),
@@ -5489,8 +5497,13 @@ function ownPage() {
     };
     const field = (name, key) => el('label', {class:'own-board-dim'}, el('span', {}, name),
       el('span', {class:'own-board-box'},
-        el('input', {type:'number', min:'1', max:'400', step:'1', required:'', inputmode:'numeric', value:String(piece[key]), 'aria-label':name + '（公分）',
-          oninput:event => { piece[key] = event.target.valueAsNumber; update(); sync(); },
+        el('input', {type:'number', min:'1', max:'400', step:'1', required:'', inputmode:'numeric', value:String(piece[key]), 'aria-label':name + '（公分）', 'data-dim':key,
+          oninput:event => {
+            piece[key] = event.target.valueAsNumber;
+            // The wide and narrow layouts each hold a copy of this field; keep the hidden one in step.
+            for (const twin of (event.target.form ?? document).querySelectorAll('[data-dim="' + key + '"]')) if (twin !== event.target) twin.value = event.target.value;
+            update(); sync();
+          },
           onchange:reshape}),
         el('span', {'aria-hidden':'true'}, '公分')));
     product.placeholder = '貼上連結';
@@ -12613,7 +12626,7 @@ const planOptions = [
 const quickPlanFeatures = [
   ['丟平面圖，整間 3D', '挑風格，每間都配好', '換風格不限次數', '初步報價區間', '消防、建築、風水重點提醒'],
   ['換家具：素材庫裡的真實商品', '拖拉、移動，或用說的改', '高清照片：不同角度、高解析度', '放進你自己的家具', '完整施工平面圖', '詳細法規與風水', '交給團隊報價與施工'],
-  ['無限個家、無限次編輯', 'CAD（DXF）與 PDF 匯出', '優先檢查，[N] 個工作天內', '和家人、設計師一起編輯', '整份資料加上你的品牌', '專人協助'],
+  ['無限個家、無限次編輯', 'CAD（DXF）與 PDF 匯出', '優先檢查', '和家人、設計師一起編輯', '整份資料加上你的品牌', '專人協助'],
 ];
 
 const planOrigins = ['entry','idea','refine','impression','space','result','project','whole','layout-preview','materials','compare','edit','billing'];
@@ -12830,8 +12843,7 @@ function modelStillsPage() {
   const fixing = adjusting || panel === 'fix';
   const backTo = (url, text) => el('a', {href:url, class:'board-chip still-back', 'aria-label':text},
     '‹', el('span', {class:'still-wide-only'}, ' ' + text));
-  const downloadAll = button('全部下載', null, null, 'button secondary still-download-all');
-  downloadAll.disabled = true;
+  const downloadAll = comingSoon('全部下載', 'button secondary still-download-all');
   const layout = el('section', {class:'model-stills photo-flow' + (adjusting ? ' still-markup-page' : '')},
     el('header', {class:'still-header'},
       fixing ? backTo(adjusting ? photoHref(params.get('photo')) : modelStillsHref({panel:'sample'}), '回結果')
@@ -12845,6 +12857,7 @@ function modelStillsPage() {
           button('完工照片', null, true, 'seg-btn'), link('施工圖', 'drawings', 'seg-btn')),
         albumPanel && comingSoon('分享連結'), albumPanel && downloadAll,
         !panel && el('a', {href:modelStillsHref({panel:'how'}), class:'text-link'}, '怎麼拍的？'),
+        !panel && el('a', {href:modelStillsHref({panel:'album'}), class:'text-link'}, '看全部照片'),
         panel === 'rendering' && el('small', {class:'muted'}, '示意・不會送出任何東西'),
         ['result', 'sample'].includes(panel) && el('a', {href:modelStillsHref({panel:'album'}), class:'text-link'}, '看全部照片'))),
     status, body);
@@ -12930,16 +12943,9 @@ function modelStillsPage() {
       }
     };
     const more = button('載入更多', addPage, null, 'button secondary');
-    body.append(album, el('div', {class:'actions'}, more),
+    body.append(album, el('div', {class:'actions'}, more, first),
       el('p', {class:'still-disclaimer'}, '目前是 3D 模型截圖，存在這台裝置。' + PHOTO_DISCLAIMER));
     addPage();
-    downloadAll.disabled = false;
-    downloadAll.onclick = async () => {
-      for (const item of entries) {
-        const url = urlOf(await draftStore.readModelStill(owner.id, owner.gen, item.id));
-        if (url) el('a', {href:url, download:downloadName(item)}).click();
-      }
-    };
   }
 
   if (['album', 'result', 'adjust'].includes(panel)) {
@@ -12956,7 +12962,10 @@ function modelStillsPage() {
   let light = Object.hasOwn(STILL_LIGHTS, params.get('light')) ? params.get('light') : 'noon';
   const view = el('div', {class:'still-frame'}, el('span', {class:'still-frame-box', 'aria-hidden':'true'}),
     el('span', {class:'still-frame-label', 'aria-hidden':'true'}, '這一張會照這個框拍'),
-    el('span', {class:'still-frame-hint', 'aria-hidden':'true'}, '拖曳調角度'));
+    el('div', {class:'still-frame-chips', role:'group', 'aria-label':'視角高度', onpointerdown:event => event.stopPropagation()},
+      el('span', {class:'still-frame-hint'}, '拖曳調角度'),
+      ...[['站高 160', true], ['坐下 110', false]].map(([name, pressed]) => el('button', {type:'button', class:'still-chip',
+        'aria-pressed':String(pressed), 'aria-disabled':'true', onclick:() => { notice.textContent = name + ' 即將開放'; }}, name))));
   const notice = el('small', {role:'status'});
   const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
   async function waitReady() {
@@ -12971,7 +12980,7 @@ function modelStillsPage() {
     take.disabled = !selection.size || !roomApi;
     photoGo.textContent = '拍成照片（' + selection.size + ' 張）';
     photoGo.href = modelStillsHref({panel:'rendering', angles:[...selection].join(''), light});
-    photoGo.toggleAttribute('aria-disabled', !selection.size);
+    photoGo.setAttribute('aria-disabled', String(!selection.size));
     picked.textContent = '已選 ' + selection.size;
   };
   const photoGo = el('a', {class:'button primary still-photo-go', onclick:event => { if (!selection.size) event.preventDefault(); }});
@@ -13025,7 +13034,7 @@ function modelStillsPage() {
       } else selection.delete(angle);
       update();
     }}), el('span', {class:'still-card-check', 'aria-hidden':'true'}, IC.check()), el('b', {}, name), el('small', {}, label)));
-  const roomCards = rooms.filter(space => space !== room).slice(0, 3).map(space =>
+  const roomCards = rooms.filter(space => space !== room).map(space =>
     el('a', {href:modelStillsHref({room:space.id}), class:'still-card'}, el('b', {}, space.name), el('small', {}, '換到這個空間')));
   const lightPicks = Object.entries(STILL_LIGHTS).map(([key, name]) => button(name, event => {
     light = key;
@@ -13036,7 +13045,8 @@ function modelStillsPage() {
   const controls = el('fieldset', {class:'still-controls still-shot-panel'},
     el('legend', {class:'still-sr'}, label),
     el('h2', {}, '要拍哪幾個角度 ', picked),
-    el('div', {class:'still-cards'}, angleCards, roomCards),
+    el('div', {class:'still-cards'}, angleCards),
+    roomCards.length > 0 && el('nav', {class:'still-cards still-rooms', 'aria-label':'換空間'}, roomCards),
     el('h3', {class:'still-wide-only'}, '什麼時候'),
     el('div', {class:'segmented still-tabs', role:'group', 'aria-label':'什麼時候'}, lightPicks),
     el('label', {class:'still-switch'}, el('span', {}, el('b', {}, '只換材質和光', el('span', {class:'still-wide-only'}, '，不加東西')),
@@ -13073,9 +13083,11 @@ function modelStillsPage() {
 
 const PHOTO_DISCLAIMER = 'AI 完工模擬供材質與氛圍討論；尺寸以模型、施工圖及現場丈量為準。';
 /** A photo action that is not open yet (E′): shown, never pressed. */
-function comingSoon(name, className = 'button secondary') {
+function comingSoon(name, className = 'button secondary', action = '') {
   const control = button([name, el('small', {class:'still-soon'}, '即將開放')], null, null, className);
   control.disabled = true;
+  // An icon-only control says which action is coming, not just 「即將開放」.
+  if (action) control.setAttribute('aria-label', action + ' 即將開放');
   return control;
 }
 /** The E′ demo pictures (示意): one generated photo series, the model side is its furnished stage without colour. */
@@ -13112,7 +13124,7 @@ function photoDemo(panel, params) {
         card('會變的', '材質、光線、質感', '照你選的風格、白天／傍晚／夜晚、真實商品的材質。'),
         card('自動檢查', '跟模型比一比', '比對輪廓與家具位置；多了東西（植栽、擺飾）就標出來，一鍵拿掉。'),
         card('說清楚', '標「AI 模擬」', '照片給你看氛圍；尺寸、施工以模型和施工圖為準。')),
-      el('p', {class:'still-how-foot'}, el('span', {}, el('b', {}, '從哪裡進來　'), '編輯完按「拍成高清照片」・我的家'),
+      el('p', {class:'still-how-foot'}, el('span', {}, el('b', {}, '從哪裡進來　'), '編輯完按「拍成高清照片」'),
         el('span', {}, el('b', {class:'still-red'}, '訂閱　'), '才能用：每月張數待定、整套圖集、局部修改・即將開放')),
       el('div', {class:'actions'}, el('a', {href:modelStillsHref(), class:'button primary'}, '去選角度')));
   }
@@ -13170,7 +13182,7 @@ function photoDemo(panel, params) {
     say.focus({preventScroll:true});
   }, null, 'still-chip' + (index > 2 ? ' still-wide-only' : '')));
   const sayRow = el('div', {class:'still-say-row'}, say,
-    comingSoon(IC.mic(), 'still-say-icon'), comingSoon(IC.arrow(), 'still-say-icon still-say-send'));
+    comingSoon(IC.mic(), 'still-say-icon', '語音'), comingSoon(IC.arrow(), 'still-say-icon still-say-send', '送出'));
   return el('div', {class:'still-studio still-demo'},
     el('figure', {class:'still-demo-stage still-fix-stage'}, photoImg(),
       el('span', {class:'still-fix-ring', 'aria-hidden':'true'}, tag('圈起來的地方', 'still-wide-only')),
@@ -13234,7 +13246,10 @@ function pricingPage() {
         !quick && el('small', {class:'plan-trial-note'}, index === 0 ? '不用付費，現在就在用' : '免費試玩，不建立訂閱'),
         quick && index > 0 && el('p', {class:'plan-includes'}, index === 1 ? '免費的全部，再加上：' : '進階的全部，再加上：'),
         el('ul', {}, included.map(feature => el('li', {}, IC.check(), feature))),
-        quick && index === 0 && el('a', {class:'plan-foot-link', href:href(signedInHere() ? 'checkout' : 'signup')}, '已經有方案了？登入'),
+        // Signed in, there is nothing to sign in to: the link goes to the plan and bills instead of checkout.
+        quick && index === 0 && (signedInHere()
+          ? el('a', {class:'plan-foot-link', href:href('billing')}, '已經有方案了？方案與帳單')
+          : el('a', {class:'plan-foot-link', href:href('signup')}, '已經有方案了？登入')),
         quick && index === 1 && el('details', {class:'plan-policy'},
           el('summary', {}, '取消規則'),
           el('small', {}, '試玩無須取消。正式收費與取消條款待定。')),
@@ -13254,6 +13269,7 @@ let materialsNote = {project:null, version:0, text:''};
 // and is never stored, so there the demo sign-in of this visit is all there is.
 const signedInHere = () => { const project = projects.get(projectId); return project?.isNew ? Boolean(project.claimed) : Boolean(draft.signedIn); };
 let justOpened = null;   // the project and deadline for its one-time C2 layer
+let fullEditorProject = null;   // E3: the project whose quick-flow editor shows every tool (更多 → 所有工具)
 let teamNote = '';   // said when a fourth team is tried (C5)
 const paidTier = () => planOptions.find(option => option.name === draft.previewTier) ?? planOptions[1];
 /** What the homeowner takes into the account (NU1): the room and its style, then its quote and its size, as they made it. */
@@ -13402,15 +13418,15 @@ function openedLayer() {
     pill('已打開', 'linen')));
   const features = quick
     // E2 (N49_Unlocked／NM085_Unlocked): the board's three rows, each name over its line.
-    ? [['換家具', '點任何家具，換成素材庫裡的真實商品', true, IC.sofa], ['高清照片', '不同角度、高解析度', true, IC.camera], ['施工圖', '改好之後產出', true, IC.pen]]
+    ? [['換家具', '點任何家具，換成素材庫裡的真實商品', true, IC.sofa], ['高清照片', '不同角度、高解析度', false, IC.camera], ['施工圖', '改好之後產出', true, IC.pen]]
     : ['自己動手改', '詳細風水規劃', '完整施工平面圖'].map(name => [name, '', true]);
   layer.append(el('div', {class:'opened-layer-card'},
-    el('h2', {id:'opened-layer-title'}, quick ? '訂閱好了，開始變成你的。' : '已打開'),
+    el('h2', {id:'opened-layer-title'}, quick ? '試玩開好了，開始變成你的。' : '已打開'),
     !quick && phone() && el('p', {}, '現在可以把它變成你的。'),
     el('ul', {class:'feature-list'}, features.map(([name, description, ready, icon]) =>
       el('li', {}, icon && el('span', {class:'feature-ic ink', 'aria-hidden':'true'}, icon()),
         el('span', {}, el('b', {}, name), description && el('small', {}, description)),
-        pill(ready ? (quick ? '已打開' : '已開啟') : '準備中', ready ? (quick ? 'green' : 'red') : 'linen')))),
+        pill(ready ? (quick ? '已打開' : '已開啟') : (quick ? '即將開放' : '準備中'), ready ? (quick ? 'green' : 'red') : 'linen')))),
     button(quick ? '開始換家具' : '開始編輯', close, null, 'button primary')));
   return layer;
 }
@@ -14464,7 +14480,9 @@ const pages = {
     const quick = draft.quickDesign === true;   // E6 (N9_Team／NM12_Team): three teams, 送整份資料, the board's words
     const offered = quick ? teams.slice(0, 3) : teams;
     const locked = Boolean(draft.sent && draft.sentSnapshot);
-    const shownTeams = locked ? new Set(draft.sentTeams) : draft.teams;
+    // Quick drafts offer three teams; a fourth chosen before stays in the draft but is neither counted nor sent.
+    const liveTeams = quick ? new Set([...draft.teams].filter(i => i < offered.length)) : draft.teams;
+    const shownTeams = locked ? new Set(draft.sentTeams) : liveTeams;
     const spaces = namedProjectSpaces();
     const drawingCount = handoverDrawingCount(spaces);
     const size = referenceRoom();
@@ -14531,7 +14549,7 @@ const pages = {
               if (locked) return;
               teamNote = '';
               if (draft.teams.has(i)) draft.teams.delete(i);
-              else if (draft.teams.size < 3) draft.teams.add(i);
+              else if (liveTeams.size < 3) draft.teams.add(i);
               else teamNote = '最多選 3 組。要換的話，先取消一組。';   // a fourth one is not selected
             })},
             el('span', {class:'team-avatar', 'aria-hidden':'true'}, '照片'),
@@ -14549,8 +14567,8 @@ const pages = {
         ...(locked
           ? [link('看交接預覽', 'sent', 'button primary'),
              button('重設交接預覽', refresh(() => { draft.sent = false; draft.sentTeams = []; draft.sentSnapshot = null; draft.slotPicked = ''; }), null, 'secondary')]
-          : [el('button', {type:'button', class:'primary', ...(draft.teams.size ? {} : {disabled:''}), onclick:() => {
-              draft.sentTeams = [...draft.teams].sort();
+          : [el('button', {type:'button', class:'primary', ...(liveTeams.size ? {} : {disabled:''}), onclick:() => {
+              draft.sentTeams = [...liveTeams].sort();
               draft.sentSnapshot = {
                 teams: [...draft.sentTeams], room: activeRoomName(), estimate: estimate(),
                 style: roomStyleLabel(activeSpace()), drawingCount,
@@ -14586,7 +14604,7 @@ const pages = {
     const quick = draft.quickDesign === true;
     const steps = quick ? [
       ['交接包送出了', names + ' 已收到 3D、施工圖和報價清單', '已完成'],
-      ['團隊回覆丈量時段', '通常 [N] 天內，會用 LINE 通知你', '下一步'],
+      ['團隊回覆丈量時段', '團隊回覆後，會用 LINE 通知你', '下一步'],
       ['現場丈量', '施工圖依實際尺寸定稿', '示意'],
       ['正式報價與簽約', '由你和團隊直接談', '示意'],
     ] : [
@@ -14654,7 +14672,7 @@ const pages = {
       drifted && el('div', {class:'panel-note', role:'status'},
         '通知範例對應第 ' + ver + ' 版的交接預覽（' + estText + '）。下方連結會開啟你目前的第 ' + draft.layoutVersion + ' 版。'),
       el('div', {class:'line-phone'},
-        el('header', {class:'line-chat-head'}, brandMark(30), el('h1', {}, quick ? '[產品名稱]' : 'LINE 通知長這樣'), el('small', {}, quick ? 'LINE 官方帳號' : '通知示意')),
+        el('header', {class:'line-chat-head'}, brandMark(30), el('h1', {}, quick ? '空間設計' : 'LINE 通知長這樣'), el('small', {}, quick ? 'LINE 官方帳號' : '通知示意')),
         el('ul', {class:'notice-list'}, notes.length === 0 && el('li', {}, '通知範例已隱藏。'), notes.map(([when, title, body, action, page]) =>
           el('li', {},
             el('span', {class:'notice-time'}, when, !quick && ' ', !quick && el('small', {}, '（示意）')),
