@@ -2332,7 +2332,7 @@ function findingList(findings, prefix, filter = 'all') {
               reviewAdoption = {project:projectId, space:activeSpace()?.id, message:draft.editMessage};
               go('edit');
             }}, '採納，回編輯套用'),
-          el('button', {type:'button', class:'review-dismiss', 'aria-label':'不處理：' + item.name, onclick:refresh(() => draft.dismissed.add(key))}, '不處理')),
+          el('button', {type:'button', class:'review-dismiss', 'aria-label':'不處理：' + item.name, onclick:refresh(() => changeDraft($draft => $draft.dismissed.add(key)))}, '不處理')),
         dismissed && actions(el('button', {type:'button', 'aria-label':'改回要處理：' + item.name,
           onclick:refresh(() => changeDraft($draft => $draft.dismissed.delete(key)))}, '改回要處理'))),
       pill(displayStatus, tone));

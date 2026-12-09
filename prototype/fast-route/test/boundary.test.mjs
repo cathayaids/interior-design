@@ -104,6 +104,7 @@ function stateWrites(source) {
     /(?<![\w$.])draft(?:\s*(?:\.\s*[\w$]+|\[[^\]]*\]))+\s*(?:[-+*/%|&^]|\*\*|<<|>>>?|\?\?|\|\||&&)?=(?!=)/g,   // draft.x = …, draft[k] += …, draft.a.b ??= …
     /(?<![\w$.])draft(?:\s*(?:\.\s*[\w$]+|\[[^\]]*\]))+\s*(?:\+\+|--)|(?:\+\+|--)\s*draft\b/g,                // draft.n++, --draft.n
     /\bdelete\s+draft\b/g, /\bObject\.assign\(\s*draft\s*,/g,
+    /(?<![\w$.])draft(?:\s*(?:\.\s*[\w$]+|\[[^\]]*\]))+?\s*\.\s*(?:add|delete|set|clear|push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\s*\(/g,  // draft.dismissed.add(k), draft.list.push(x)
     /(?<![\w$.])(?:draft|projectId|projectCount|projects)\s*=(?!=)/g,                                    // rebinding (an import cannot be)
     /(?<![\w$.])projects\s*\.\s*(?:set|delete|clear)\s*\(/g,
   ];
@@ -119,10 +120,12 @@ test('only the store writes the draft, the open project and the project list (AD
 
 test('the write check catches each form of write and lets reads and look-alikes pass', () => {
   const caught = ['draft.menu = null;', 'draft[key] = 1;', 'draft.n += 2;', 'draft.n++;', 'draft.a.b ??= c;', 'delete draft.x;',
-    'Object.assign(draft, {a:1});', 'draft = other;', 'projectId = id;', 'projects.set(id, p);', 'projects.delete(id);'];
+    'Object.assign(draft, {a:1});', 'draft = other;', 'projectId = id;', 'projects.set(id, p);', 'projects.delete(id);',
+    'draft.dismissed.add(key);', 'draft.dismissed.delete(key);', 'draft.seen.set(k, v);', 'draft.history.push(step);', 'draft.a[k].splice(0, 1);'];
   for (const source of caught) assert.equal(stateWrites(source).length, 1, source);
   const passes = ['const a = draft.menu === null;', 'f(draft.x == 1, draft[k] != 2);', 'state.draft = d;', 'project.draft.menu = null;',
-    'const label = "draft.menu = null";', 'putDraft("menu", null);', 'projects.get(id);', 'const myProjects = new Map();'];
+    'const label = "draft.menu = null";', 'putDraft("menu", null);', 'projects.get(id);', 'const myProjects = new Map();',
+    'changeDraft($draft => $draft.dismissed.add(key));', 'draft.dismissed.has(key);', 'const list = draft.history.slice();'];
   for (const source of passes) assert.deepEqual(stateWrites(source), [], source);
 });
 
