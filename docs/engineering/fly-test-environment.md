@@ -11,26 +11,29 @@ catalogue, model files and the read-only API. It is a test environment, not prod
 | Machine | 1 × `shared-cpu-1x`, 256 MB, stops when idle (`auto_stop_machines = "stop"`) |
 | Volume | `interior_data`, 1 GB, mounted at `/data` |
 | Config | [`fly.toml`](../../fly.toml) at the repo root |
-| Secrets | none |
+| Secrets | `API_ACCESS_KEYS` only (SHA-256 hashes of per-person keys, never the keys) |
 | Budget | US$5 a month |
 
-## Current phase: private only
+## Current phase: public, key-gated (since 2026-12-09)
 
-The app has **no public address**. It has only a private Flycast IPv6 address, so only
-machines signed in to the Fly organisation can reach it, through `fly proxy`. The Vercel
-frontend cannot reach it yet.
+Public address: **https://interior-design-test.fly.dev**. Approved by the project owner
+on 2026-12-09 (AD-104 proposal v3, step 3).
 
-The public address opens only after per-person API keys exist: hashed keys on the
-server, a key-entry step in the frontend, an `Authorization` header on every API and
-model request, and `/health` exempt. Then:
+- Shared IPv4 and IPv6 only. Never allocate a dedicated IPv4 (US$2 a month).
+- `force_https = true`. Flycast has no TLS, so `fly proxy` checks of the private address
+  get a redirect now; check the public address instead.
+- Every API and model request needs a per-person key (`Authorization: Bearer <key>`);
+  the server stores only SHA-256 hashes in the `API_ACCESS_KEYS` secret. `/health` is exempt.
+- CORS allows only the Vercel integration branch (`ALLOWED_ORIGINS` in `fly.toml`).
+  Do not add local origins with `fly deploy -e`.
+- Expected: `/health` 200; an API request without a key or with a wrong key 401.
 
-1. Set `force_https = true` in `fly.toml`. Flycast has no TLS, so it is `false` while the
-   app is private.
-2. Allocate shared addresses only: `fly ips allocate-v4 --shared` and `fly ips allocate-v6`.
-   Do not allocate a dedicated IPv4 (US$2 a month).
-3. Deploy, then check CORS and the key check from the Vercel branch URL.
+Add or remove a person: they create the key on their own machine and send only the
+hash (production-server.md); update `API_ACCESS_KEYS` with the full list. Never ask for
+or accept the key itself.
 
-Opening the public address needs the project owner's approval.
+To go private again: `fly ips release <ipv4> <ipv6>` (keep the private Flycast address)
+and set `force_https = false`.
 
 ## Connect
 

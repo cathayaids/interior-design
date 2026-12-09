@@ -26,7 +26,7 @@ kill_timeout = "30s"            # longer than SHUTDOWN_TIMEOUT_MS
 
 [http_service]
   internal_port = 8080
-  force_https = false          # private-only phase (Flycast has no TLS). Set true when the public URL opens.
+  force_https = true           # public phase (AD-104 step 3, 2026-12-09): shared IPv4 + IPv6 only, per-person API keys
   auto_stop_machines = "stop"
   auto_start_machines = true
   min_machines_running = 0
