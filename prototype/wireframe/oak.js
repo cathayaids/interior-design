@@ -4168,7 +4168,7 @@ function editPage() {
   const surfaces = lib() ? SURFACES.filter(t => !t.startsWith('cabinet:') || !roomLayout(room).layout.noCabinet || ['廚房','衛浴'].includes(room.space))
     .map(key => ({key, label:SURFACE_NAMES[key], surface:true, piece:null, finish:true, variants:[], materials:[], movable:false, removable:false})) : [];
   const range = values => values[0] === values[1] ? values[0] + ' 萬' : price(values);
-  const signed = values => (values[0] + values[1] >= 0 ? '＋' : '－') + range(values.map(Math.abs));
+  const signed = values => (values[0] + values[1] >= 0 ? '＋' : '－') + range(values.map(Math.abs)) + '・示意';
   const all = [...items, ...surfaces];
   const item = all.find(entry => entry.key === draft.editItem) ?? items.find(entry => !entry.finish && entry.piece) ?? items[0];
   draft.editItem = item.key;
@@ -4769,7 +4769,7 @@ function editPage() {
     ].filter(Boolean);
     if (!tabs.includes(draft.editTab)) draft.editTab = tabs[0];
     const verdictFor = cmd => validateEdit(room, cmd);
-    const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價';
+    const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價・示意';
     const variantCards = el('div', {class:'option-cards', role:'group', 'aria-label':item.label + '的款式'},
       item.variants.map((variant, index) => {
         const verdict = legacy || index === variantNow ? {ok:true} : verdictFor({op:'swap', target:item.key, variant:index});
@@ -4779,8 +4779,10 @@ function editPage() {
         },
         cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
           : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
-        el('strong', {}, legacy ? item.materials[index].name : variant.name),
-        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
+        // E's 示意款 wording: the piece's own name (霧灰模組沙發), 示意款, then 目前的／同價・示意／＋1–2 萬・示意.
+        el('strong', {}, variant.name),
+        el('small', {}, '示意款'),
+        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra) + '・示意')
           : verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) : verdict.reason));
       }),
       !item.fixed && el('a', {href:href('own'), class:'lib-item own-card'},

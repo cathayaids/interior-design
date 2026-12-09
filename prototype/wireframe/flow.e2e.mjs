@@ -1505,12 +1505,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const quote = main.locator('.quote-fold .stage-quote');
     const before = await quote.textContent();
     assert.equal(await rowsChanged(), 0);
-    await main.getByRole('group', {name:'單椅的款式'}).getByRole('button', {name:/^墨綠絨布/}).click();
+    await main.getByRole('group', {name:'單椅的款式'}).getByRole('button', {name:/^墨綠休閒椅/}).click();   // 示意款 cards carry the piece's name (E)
     assert.equal(await rowsChanged(), 1);
     assert.notEqual(await quote.textContent(), before, '換款後報價要變');
     await button('選沙發').click();
     await title('沙發');
-    await main.getByRole('group', {name:'沙發的款式'}).getByRole('button', {name:/^霧灰布/}).click();
+    await main.getByRole('group', {name:'沙發的款式'}).getByRole('button', {name:/^霧灰模組沙發/}).click();
     assert.equal(await rowsChanged(), 2);
     await button('復原：沙發').click();
     assert.equal(await rowsChanged(), 1);
@@ -6799,6 +6799,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card[aria-pressed="true"]').count(), 0,
       'with a trial product on the sofa no illustrative variant is the current one');
     assert.doesNotMatch(await main.getByRole('group',{name:'沙發的款式'}).innerText(), /目前/, 'no illustrative variant may say it is the current one');
+    // E's wording on 示意款 cards: the piece's name (not its fabric), 示意款, and a 示意 price.
+    const sampleCards = await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card').evaluateAll(nodes => nodes.map(node =>
+      [node.querySelector('strong').textContent, ...[...node.querySelectorAll('small')].map(small => small.textContent)]));
+    assert.ok(sampleCards.length > 1 && sampleCards.every(([name, line, cost]) => !name.endsWith('布') && line === '示意款' && /^(同價・示意|原本的|[＋－].+・示意)$/.test(cost)),
+      '示意款卡片用 E 的說法：' + JSON.stringify(sampleCards));
     assert.equal(await main.locator('.edited-rows').getByText('換成試用商品 ' + realName, {exact:false}).count(), 1,
       '「你改過的」 must list the product right after the first change');
     const tooLarge = products.getByRole('button',{name:/測試用超大沙發/});
