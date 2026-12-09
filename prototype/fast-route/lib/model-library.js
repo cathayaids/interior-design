@@ -1,7 +1,5 @@
-// Furniture library models for the live view: the style studio's scanned GLBs (catalog MODELS), loaded only when a
-// piece is shown, fitted to real-world size by the same rules as the studio, measured, and cached for the session.
-// The library panel never needs a model to show a piece: library.json (sizes) and library-thumbs.webp (baked
-// thumbnails) are enough, so opening the library downloads a few hundred kilobytes instead of 21 MB of models.
+// Shared GLB fitting and thumbnail metadata for the live editor.
+import { models as libraryAssets, atlas } from './asset-records.generated.js';
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -51,7 +49,7 @@ export function fitModel(id, model, cfg = {}) {
     if (re && re.test(o.material?.name ?? '')) tint.push(o.material);
   });
   g.name = `library:${id}`;
-  g.userData = { id, size: footprintOf(size), tint };
+  g.userData = { id, size: footprintOf(size), extent: { x: size.x, y: size.y, z: size.z }, tint };
   return g;
 }
 
@@ -76,9 +74,9 @@ export function cloneLibraryModel(template) {
 /**
  * @param {{models?:Record<string,{file:string, slot?:string, maxH?:number, maxW?:number, scale?:number, rotY?:number, tint?:string}>,
  *   base?:string, loader?:{loadAsync:(url:string)=>Promise<{scene:T.Object3D}>}}} opts
- *   models: the catalog's MODELS (window.HB_CATALOG.MODELS on the site). base: folder holding models/.
+ *   models: catalogue asset records. base: folder holding models/.
  */
-export function createModelLibrary({ models = globalThis.HB_CATALOG?.MODELS ?? {}, base = STUDIO_BASE, loader } = {}) {
+export function createModelLibrary({ models = libraryAssets, base = STUDIO_BASE, loader } = {}) {
   const gltf = loader ?? new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const templates = new Map();   // id → Promise<Group>
   let disposed = false;
@@ -88,7 +86,7 @@ export function createModelLibrary({ models = globalThis.HB_CATALOG?.MODELS ?? {
     const cfg = models[id];
     if (!cfg || !cfg.file || cfg.file.startsWith('proc:')) return Promise.reject(new Error(`No library model "${id}"`));
     if (!templates.has(id)) {
-      const job = gltf.loadAsync(`${base}models/${cfg.file}`).then(({ scene }) => {
+      const job = gltf.loadAsync(cfg.url ?? `${base}models/${cfg.file}`).then(({ scene }) => {
         const fitted = fitModel(id, scene, cfg);
         fitted.traverse((o) => {
           if (!o.isMesh) return;

@@ -1,0 +1,15 @@
+.git
+node_modules
+dist
+.data
+.env*
+!.env.example
+*.log
+**/node_modules
+**/.DS_Store
+**/*.sqlite
+**/*.sqlite-*
+**/*.db
+**/*.db-*
+**/.env*
+!**/.env.example

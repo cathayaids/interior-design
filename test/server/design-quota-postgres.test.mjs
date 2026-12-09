@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {beforeEach, describe, test} from 'node:test';
 import generateSpace from '../../api/generate-space.js';
-import readPlan from '../../api/read-plan.js';
+import readPlan, {clientKey, resetRateWindow} from '../../api/read-plan.js';
 import {closeDb, query} from '../../server/db.js';
 import {reserveWithCount} from '../../server/design-quota.js';
 import {DEFAULT_TEST_URL, resetTestDatabase} from '../../scripts/db-test-reset.mjs';
@@ -68,6 +68,7 @@ test('missing or malformed database configuration fails closed before contacting
     else process.env.DATABASE_URL = database;
     assert.deepEqual(await submit(generateSpace, understand), {status:503,data:{error:'unavailable'}});
     assert.deepEqual(await submit(readPlan, album), {status:503,data:{error:'busy'}});
+    assert.deepEqual(await submit(readPlan, album.photos[0]), {status:503,data:{error:'unavailable'}});
   }
   assert.equal(model.mock.callCount(), 0);
 });
@@ -75,6 +76,7 @@ test('missing or malformed database configuration fails closed before contacting
 describe('durable layout and room-photo quotas in PostgreSQL', {skip:!url}, () => {
   beforeEach(async t => {
     fixtures(t);
+    resetRateWindow();
     await query('truncate ai_request_quota');
   });
 
@@ -101,7 +103,7 @@ describe('durable layout and room-photo quotas in PostgreSQL', {skip:!url}, () =
     assert.deepEqual(afterFollowup.expires_at, afterReset.expires_at);
   });
 
-  test('both opted-in routes enforce separate database counters and the single-photo route remains available', async t => {
+  test('layout, album and single-photo routes enforce separate durable counters', async t => {
     const responses = [
       {scope:'room',summary:'一間書房',rooms:[{id:'study',name:'書房',kind:'書房'}],needs:[],questions:[],requiredDoors:[]},
       {scene:'other'},
@@ -123,6 +125,28 @@ describe('durable layout and room-photo quotas in PostgreSQL', {skip:!url}, () =
     assert.equal(model.mock.callCount(), 2);
     assert.deepEqual(await submit(readPlan, album.photos[0]), {status:200,data:{error:'notplan'}});
     assert.equal(model.mock.callCount(), 3);
+    assert.equal((await query('select used from ai_request_quota where key = $1', ['interior-design:read-plan:v1']))[0].used, 1);
+  });
+
+
+  test('plan IP and daily limits survive reconnect and block before any provider call', async t => {
+    process.env.READ_PLAN_IP_HOURLY_LIMIT = '2';
+    process.env.READ_PLAN_DAILY_LIMIT = '3';
+    t.after(() => {delete process.env.READ_PLAN_IP_HOURLY_LIMIT; delete process.env.READ_PLAN_DAILY_LIMIT;});
+    const model = t.mock.method(globalThis, 'fetch', async () => Response.json({status:'completed',output:[],output_text:'{"is_floor_plan":false}'}));
+    const ipKey = `interior-design:read-plan:ip:${clientKey({headers:{}})}`;
+    const dayKey = 'interior-design:read-plan:v1';
+    assert.equal((await submit(readPlan, album.photos[0])).status,200);
+    await closeDb();
+    assert.equal((await submit(readPlan, {...album.photos[0],allowPhoto:true})).status,200);
+    assert.deepEqual(await submit(readPlan, album.photos[0]),{status:429,data:{error:'busy',limit:'hour'}});
+    assert.equal((await query('select used from ai_request_quota where key = $1',[dayKey]))[0].used,2);
+    await query("update ai_request_quota set expires_at = statement_timestamp() - interval '1 second' where key = $1",[ipKey]);
+    assert.equal((await submit(readPlan, {...album.photos[0],media:'application/pdf'})).status,200);
+    await closeDb();
+    assert.deepEqual(await submit(readPlan, album.photos[0]),{status:429,data:{error:'busy',limit:'day'}});
+    assert.equal(model.mock.callCount(),3);
+    assert.equal((await query('select used from ai_request_quota where key = $1',[dayKey]))[0].used,3);
   });
 
   test('missing migration fails both opted-in routes closed without dispatching to a provider', async t => {
@@ -133,6 +157,7 @@ describe('durable layout and room-photo quotas in PostgreSQL', {skip:!url}, () =
     const model = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected fetch'); });
     assert.deepEqual(await submit(generateSpace, understand), {status:503,data:{error:'unavailable'}});
     assert.deepEqual(await submit(readPlan, album), {status:503,data:{error:'busy'}});
+    assert.deepEqual(await submit(readPlan, album.photos[0]), {status:503,data:{error:'unavailable'}});
     assert.equal(model.mock.callCount(), 0);
   });
 

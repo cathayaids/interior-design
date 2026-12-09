@@ -8,8 +8,9 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 import { ROOM as DEFAULT_ROOM, roomEntry, roomLayout } from './layout.js';
 import { usesShape, frameShape, buildShell, shapeRoomId } from './home-shell.js';
+import { fitModel, cloneLibraryModel } from './model-library.js';
+import { trials } from './asset-records.generated.js';
 import { roomRegistry } from './room-registry.js';
-import { cloneLibraryModel } from './model-library.js';
 import { FINISHES, finishRoughness } from './style-palettes.js';
 
 // The room being built. buildScene sets these from the requested size before it places anything
@@ -271,13 +272,20 @@ export function loadRoomShell(ref) {
   if (!record) return Promise.reject(new Error('Unknown room shell'));
   return once('room:' + ref, () => gltf.loadAsync(`${ASSETS}models/${record.path}`).then(({scene}) => scene));
 }
+/** The products with a fitted model (AD-074: trial products listed in asset-records.generated.js). */
 export function catalogModelNames(items = []) {
-  return [...new Set(items.map(item => item?.productId).filter(id => typeof id === 'string' && /^mock-(sofa|table|chair)-0[1-8]$/.test(id)))];
+  return [...new Set(items.map(item => item?.productId).filter(id => typeof id === 'string' && Object.hasOwn(trials, id)))];
 }
+/** One trial product's model, scaled to its record (userData.extent); a failed load is not cached. */
+const loadCatalogModel = (id) => once('trial:' + id, async () => {
+  const record = trials[id];
+  const { scene } = await gltf.loadAsync(record.url ?? ASSETS + 'models/' + record.file);
+  return fitModel(id, scene, record);
+});
 export async function loadCatalogModels(items = []) {
   const ids = catalogModelNames(items);
   const models = await Promise.all(ids.map(async id => {
-    try { return [id, await loadModel(id)]; }
+    try { return [id, await loadCatalogModel(id)]; }
     catch { return [id, null]; }
   }));
   return Object.fromEntries(models);
@@ -344,7 +352,9 @@ export async function loadHomeAssets(looks, catalogModels, libraryIds, library, 
   ].filter(Boolean))];
   // One queue for overview GLBs keeps a quick close and reopen from starting a second decode batch.
   const modelBatch = homeModelLoads.then(async () => {
-    const foundModels = await loadHomeAssetBatches(models, 2, loadModel, isCurrent);
+    // Trial products load fitted to their records (AD-074), the same as in the single-room view.
+    const catalog = new Set(catalogModels);
+    const foundModels = await loadHomeAssetBatches(models, 2, name => catalog.has(name) ? loadCatalogModel(name) : loadModel(name), isCurrent);
     const libraryModels = await loadHomeAssetBatches(libraryIds, 2, library.load, isCurrent);
     return {models:foundModels, library:libraryModels};
   });
@@ -728,12 +738,12 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     // The keyed() pivot owns the item's world turn; keep the model local to avoid rotating twice.
     const root = group(item.x, 0, item.z);
     const model = A?.models?.[item.productId];
-    const dimensions = item.dimensionsMm;
+    const dimensions = model?.userData?.extent;
     // LAYOUT already holds the piece before its turn (`unturned`): sx is the product's own width, sz its own depth.
     const localWidth = item.sx, localDepth = item.sz;
-    if (model && dimensions?.width > 0 && dimensions.height > 0 && dimensions.depth > 0) {
+    if (model && dimensions?.x > 0 && dimensions.y > 0 && dimensions.z > 0) {
       const clone = model.clone(true);
-      clone.scale.set(localWidth * 1000 / dimensions.width, item.height * 1000 / dimensions.height, localDepth * 1000 / dimensions.depth);
+      clone.scale.set(localWidth / dimensions.x, item.height / dimensions.y, localDepth / dimensions.z);
       clone.traverse(part => { if (part.isMesh) { part.castShadow = part.receiveShadow = true; part.userData.shared = true; } });
       root.add(clone);
       return;
@@ -878,7 +888,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   };
   if (LAYOUT.sidetable) keyed('sidetable', () => sideTable(LAYOUT.sidetable));
   if (LAYOUT.lamp) keyed('lamp', () => floorLamp(LAYOUT.lamp));
-  keyed('pendant', () => {
+  if (LAYOUT.pendant) keyed('pendant', () => {
     if (has(look.pendantModel)) {
       const { x, z } = LAYOUT.pendant, top = place(look.pendantModel, x, z, { y: h, hang: true }).max.y;
       // 吊線與天花板上的吸頂座：看得出燈是從天花板垂下來的，不是飄在半空

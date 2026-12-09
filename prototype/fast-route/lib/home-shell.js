@@ -5,18 +5,9 @@
 //   wall:<id>, wall:<id>:left|right, floor:<roomId>, ceiling:<roomId>, column:<id>, plus the direction groups
 //   wall:north|west|east|south on the room side of each wall, and the legacy 'floor' / 'ceiling'.
 import * as T from 'three';
+import { toFrame } from './layout.js';
+import { signedArea, pointInPolygon } from './home-model.js';
 
-/* ---------- frame (same definition as layout.js toFrame / fromFrame; replaced by those imports once they land) ---------- */
-export function toFrame([x, z], { origin = [0, 0], rotation = 0, mirror = false } = {}) {
-  const dx = x - origin[0], dz = z - origin[1], c = Math.cos(-rotation), s = Math.sin(-rotation);
-  const fx = dx * c + dz * s, fz = -dx * s + dz * c;
-  return [mirror ? -fx : fx, fz];
-}
-export function fromFrame([x, z], { origin = [0, 0], rotation = 0, mirror = false } = {}) {
-  const fx = mirror ? -x : x, c = Math.cos(rotation), s = Math.sin(rotation);
-  return [fx * c + z * s + origin[0], -fx * s + z * c + origin[1]];
-}
-const signedArea = (p) => { let a = 0; for (let i = 0; i < p.length; i++) { const [x0, z0] = p[i], [x1, z1] = p[(i + 1) % p.length]; a += x0 * z1 - x1 * z0; } return a / 2; };
 const positive = (p) => (signedArea(p) < 0 ? p.slice().reverse() : p);
 
 /** The room a shape is about: shape.roomId, size.roomId, or the room most of its walls bound. */
@@ -80,7 +71,7 @@ export function frameShape(shape, roomId) {
     let inward = frameSide === 'left' ? [uz, -ux] : frameSide === 'right' ? [-uz, ux] : null;
     if (!inward) {   // not tagged: the side whose probe point lies inside the room
       const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], d = w.thickness / 2 + 0.1;
-      inward = pointIn([m[0] + uz * d, m[1] - ux * d], polygon) ? [uz, -ux] : [-uz, ux];
+      inward = pointInPolygon([m[0] + uz * d, m[1] - ux * d], polygon) ? [uz, -ux] : [-uz, ux];
     }
     const group = Math.abs(inward[1]) >= Math.abs(inward[0]) ? (inward[1] > 0 ? 'north' : 'south') : (inward[0] > 0 ? 'west' : 'east');
     return { ...w, a, b, len, ux, uz, inward, roomSide: globalSide, group };
@@ -92,11 +83,8 @@ export function frameShape(shape, roomId) {
   const bounds = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
   return { roomId, polygon, walls, openings, columns, bounds, frame };
 }
-export function pointIn([x, z], poly) {
-  let s = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) s = !s; }
-  return s;
-}
+/** Point-in-polygon for the editor and walk mode (HomeModel's test, kept under the name room3d.js uses). */
+export const pointIn = pointInPolygon;
 
 /** Hole rectangles on a wall (wall-local u from a, v from the floor), clipped and merged. */
 export function holesFor(openings, len, height) {

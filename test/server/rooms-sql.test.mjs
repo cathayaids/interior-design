@@ -7,7 +7,10 @@ import { resetTestDatabase } from '../../scripts/db-test-reset.mjs';
 import { migrate } from '../../scripts/db-migrate.mjs';
 
 let url = null;
-try { url = await resetTestDatabase(); } catch (error) { console.log(`# skipped: no local test database (${error.code ?? error.message})`); }
+try { url = await resetTestDatabase(); } catch (error) {
+  if (error.code === 'NON_LOCAL_DATABASE') throw error;   // never skip quietly past the guard
+  console.log(`# skipped: no local test database (${error.code ?? error.message})`);
+}
 
 describe('rooms-sql against Postgres', { skip: !url }, () => {
   let sql, db, closeDb, query;
@@ -25,6 +28,7 @@ describe('rooms-sql against Postgres', { skip: !url }, () => {
     const rows = await query('select name from schema_migrations order by name');
     assert.deepEqual(rows.map((r) => r.name), [
       '0001_init.sql', '0002_room_state_shape.sql', '0003_photo_renders.sql', '0004_ai_request_quota.sql',
+      '0005_project_import_receipt.sql', '0006_room_edit_receipts.sql',
     ]);
     assert.deepEqual(await migrate(url, { log() {} }), []);
   });

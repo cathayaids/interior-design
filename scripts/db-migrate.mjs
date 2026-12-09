@@ -1,5 +1,6 @@
 // Apply db/migrations/*.sql in name order, once each, recording them in schema_migrations.
 // A migration that was already applied and has since been edited stops the run (write a new file instead).
+// Two files with the same number stop the run before it connects (AD-115: main and this line once both used 0003, 0004).
 //
 //   node scripts/db-migrate.mjs                    uses DATABASE_URL_UNPOOLED, else DATABASE_URL
 //   node scripts/db-migrate.mjs --url <postgres>   explicit target (e.g. the local test database)
@@ -9,16 +10,35 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import pg from 'pg';
 
-const dir = new URL('../db/migrations/', import.meta.url);
+const defaultDir = new URL('../db/migrations/', import.meta.url);
+const MIGRATION_NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 
-export async function migrate(url, { log = console.log } = {}) {
+/** Throws when two migration files share their four-digit number; the error names every clash. */
+export function assertUniqueNumbers(files) {
+  const byNumber = new Map();
+  for (const name of files) byNumber.set(name.slice(0, 4), [...(byNumber.get(name.slice(0, 4)) ?? []), name]);
+  const clashes = [...byNumber.values()].filter((names) => names.length > 1);
+  if (clashes.length) {
+    throw new Error(`migration numbers must be unique: ${clashes.map((names) => names.join(' and ')).join('; ')}; ` +
+      'renumber the new file (never one that a shared database has already applied)');
+  }
+}
+
+/** The migration file names in a directory, in the order they run. Throws for a duplicate number. */
+export async function migrationFiles(dir = defaultDir) {
+  const files = (await readdir(dir)).filter((f) => MIGRATION_NAME.test(f)).sort();
+  assertUniqueNumbers(files);
+  return files;
+}
+
+export async function migrate(url, { log = console.log, dir = defaultDir } = {}) {
+  const files = await migrationFiles(dir);   // before connecting: a clash never touches the database
   const client = new pg.Client({ connectionString: url });
   await client.connect();
   try {
     await client.query(`create table if not exists schema_migrations (
       name text primary key, sha256 text not null, applied_at timestamptz not null default now())`);
     const done = new Map((await client.query('select name, sha256 from schema_migrations')).rows.map((r) => [r.name, r.sha256]));
-    const files = (await readdir(dir)).filter((f) => /^\d{4}_[a-z0-9_]+\.sql$/.test(f)).sort();
     const applied = [];
     for (const name of files) {
       const sql = await readFile(new URL(name, dir), 'utf8');

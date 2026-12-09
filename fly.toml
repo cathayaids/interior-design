@@ -1,0 +1,48 @@
+# Fly.io test environment for the API and furniture catalogue (AD-104). One machine in Singapore that stops when idle.
+# The catalogue SQLite, model files and request quotas live on the volume at /data: never run more than one machine.
+# No secrets here: the test environment sets none (no AI keys, no DATABASE_URL, no CATALOG_ADMIN_KEYS).
+# Operations, upload, backup and limits: docs/engineering/fly-test-environment.md.
+
+app = "interior-design-test"
+primary_region = "sin"
+kill_signal = "SIGTERM"
+kill_timeout = "30s"            # longer than SHUTDOWN_TIMEOUT_MS
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  APP_ENV = "preview"           # reads a preview copy of the catalogue, never the master
+  CATALOG_DB_PATH = "/data/catalog.sqlite"
+  CATALOG_MODELS_DIR = "/data/models"
+  QUOTA_DB_PATH = "/data/request-quota.sqlite"
+  SHUTDOWN_TIMEOUT_MS = "25000"
+  TRUST_FLY_PROXY = "1"
+  ALLOWED_ORIGINS = "https://interior-design-git-feat-3d-asset-manager-cathay-aids.vercel.app"
+
+[mounts]
+  source = "interior_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true           # public phase (AD-104 step 3, 2026-12-09): shared IPv4 + IPv6 only, per-person API keys
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 20
+    hard_limit = 40
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

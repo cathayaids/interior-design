@@ -12,12 +12,11 @@
 //
 // PORT (default 5182) and HOST (default 127.0.0.1) can be changed. Nothing paid is called unless you set a key yourself.
 // The daily AI quota is counted in memory here (same limits as production); on Vercel it is the shared Redis counter.
-import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
-import { extname, join, normalize, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import { createAppServer } from '../server/http-server.js';
 import { dailyBucket, setQuotaBackend } from '../server/design-quota.js';
 import { fileBackend, setAiLogBackend } from '../server/ai-log.js';
+import { assertCatalogConfig } from '../server/catalog-db.js';
 
 // Local daily quota: the same limits as the shared Redis counter (server/design-quota.js), kept in this process only
 // (a restart starts at zero). Calendar-day counters (the AI edit one) are filed by Taiwan date like their Redis keys, so
@@ -33,41 +32,12 @@ setQuotaBackend((key, limit, windowSeconds = 86400, options = {}) => {
 const aiLogDir = resolve(process.env.EDIT_AI_LOG_DIR || '.data/ai-log');
 setAiLogBackend(fileBackend(aiLogDir));
 
-const root = resolve('dist');
-const apiDir = resolve('api');
-const port = Number(process.env.PORT) || 5182;
+assertCatalogConfig();
+const port = process.env.PORT === '0' ? 0 : Number(process.env.PORT) || 5182;
 const host = process.env.HOST || '127.0.0.1';
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
-  '.glb': 'model/gltf-binary', '.hdr': 'application/octet-stream', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const server = createAppServer();
 
-async function api(req, res, name) {
-  if (!/^[a-z0-9-]+$/.test(name)) { res.statusCode = 404; return res.end(); }
-  let handler;
-  try { handler = (await import(pathToFileURL(join(apiDir, `${name}.js`)).href)).default; }
-  catch { res.statusCode = 404; return res.end(); }
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  try { req.body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined; }
-  catch { res.statusCode = 400; return res.end('{"error":"failed"}'); }
-  await handler(req, res);
-}
-
-createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
-  try {
-    if (url.pathname.startsWith('/api/')) return await api(req, res, url.pathname.slice(5));
-    let file = normalize(join(root, decodeURIComponent(url.pathname)));
-    if (file !== root && !file.startsWith(root + sep)) { res.statusCode = 403; return res.end(); }
-    if ((await stat(file).catch(() => null))?.isDirectory()) file = join(file, 'index.html');
-    const body = await readFile(file);
-    res.setHeader('content-type', TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream');
-    res.end(body);
-  } catch (error) {
-    res.statusCode = error?.code === 'ENOENT' ? 404 : 500;
-    res.end();
-  }
-}).listen(port, host, () => {
+server.listen(port, host, () => {
   // Never print a key: only whether one is set.
   const p = process.env.EDIT_AI_PROVIDER || 'openrouter';
   const keyed = (name) => (process.env[name] ? 'key set' : `no ${name}`);
@@ -75,5 +45,5 @@ createServer(async (req, res) => {
     : p === 'openrouter' ? `openrouter ${process.env.EDIT_AI_MODEL || 'openai/gpt-6.1-terra'} (${keyed('OPENROUTER_API_KEY')}, daily limit ${process.env.EDIT_AI_DAILY_LIMIT || 200}, local count)`
     : p === 'openai' ? `openai (${keyed('OPENAI_API_KEY')})` : p === 'anthropic' ? `anthropic (${keyed('ANTHROPIC_API_KEY')})` : `unknown provider ${p}`;
   const live = process.env.EDIT_AI_LIVE === '1';
-  console.log(`dev server http://${host}:${port}/  AI: ${provider}, EDIT_AI_LIVE=${live ? 'on (editor default: rules first, then the model)' : 'off (editor: rules only)'}, log: ${aiLogDir}`);
+  console.log(`dev server http://${host}:${server.address().port}/  AI: ${provider}, EDIT_AI_LIVE=${live ? 'on (editor default: rules first, then the model)' : 'off (editor: rules only)'}, log: ${aiLogDir}`);
 });

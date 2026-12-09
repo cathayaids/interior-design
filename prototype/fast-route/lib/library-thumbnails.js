@@ -1,11 +1,10 @@
+import { atlas } from './asset-records.generated.js';
 /** Baked furniture dimensions and thumbnails. The picker does not need the 3D engine. */
 export const LIBRARY_DATA = new URL('../assets/library/', import.meta.url).href;
-let dataJob = null;
 
-export function loadLibraryData(base = LIBRARY_DATA, fetchImpl = globalThis.fetch) {
-  dataJob ??= fetchImpl(`${base}library.json`).then(response => response.ok ? response.json() : null)
-    .then(data => data && {...data, atlasUrl:`${base}${data.atlas}`}).catch(() => null);
-  return dataJob;
+/** Thumbnail atlas generated from the furniture catalogue (AD-073); no fetch needed. */
+export async function loadLibraryData(base = LIBRARY_DATA) {
+  return { ...atlas, atlasUrl: base + atlas.atlas };
 }
 
 export function thumbnailStyle(data, id, px = 96) {

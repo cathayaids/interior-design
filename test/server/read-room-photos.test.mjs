@@ -155,7 +155,7 @@ test('each album reserves quota for a single provider attempt when a service is 
 });
 
 test('the existing plan and single-photo endpoints keep their existing response formats', async t => {
-  const {calls} = model(t,[houseAAnalysis,{is_floor_plan:false,rooms:[],photo}],{quota:'unavailable'});
+  const {calls} = model(t,[houseAAnalysis,{is_floor_plan:false,rooms:[],photo}],{quota:'allowed'});
   const plan = await submit(shots[0]);
   assert.equal(plan.status,200);
   assert.equal(plan.data.homeModel.source.kind,'plan');
