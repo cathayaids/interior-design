@@ -1,5 +1,6 @@
 // 12/07 風格要美 B（技術計畫測試 c）：舊作品只換外觀，不動存檔。舊的雙風格草稿（第二風格不是主風格、0–11 號、
-// 有 edits.materials）走一遍：開 3D → 整間 → 單間 → 回我的家。草稿 JSON 逐位元相同、修訂號不變、沒有送出任何生成。
+// 有 edits.materials）走一遍：開 3D → 整間 → 單間 → 編輯頁 → 回我的家。草稿 JSON 逐位元相同、修訂號不變、沒有送出任何生成。
+// 打開編輯頁只允許 1 次唯讀的 POST /api/curate-space（素材庫卡片），其他非 GET 請求一律失敗。
 // node prototype/wireframe/old-draft.e2e.mjs http://127.0.0.1:5173/ [截圖資料夾]
 import {strict as assert} from 'node:assert';
 import {mkdirSync} from 'node:fs';
@@ -44,7 +45,7 @@ async function check(engine, size) {
       await context.route(/^https?:\/\//, route => {
         const request = route.request(), address = new URL(request.url());
         if (address.origin !== site.origin) return route.abort();
-        if (address.pathname.startsWith('/api/') && request.method() === 'POST') posts.push(address.pathname);
+        if (request.method() !== 'GET' && request.method() !== 'HEAD') posts.push(request.method() + ' ' + address.pathname);
         if (address.pathname.startsWith('/api/')) return route.fulfill({status:503, json:{enabled:false}});
         return route.continue();
       });
@@ -80,6 +81,19 @@ async function check(engine, size) {
       if (shots) await page.screenshot({path:`${shots}/old-${project.id}-home-${size.join('x')}.png`});
       await main.locator('.focus-modes button', {hasText:'房間'}).first().click();
       await main.locator('.focus-scene-stage[data-ready]').waitFor({timeout:30000});
+      assert.deepEqual(posts, [], `${label} ${project.name}：3D、整間、單間 0 個非 GET 請求`);
+      // Opening the editor (E3 board) may read the catalogue once (SPEC「重開舊草稿 0 POST」的例外: one read-only
+      // POST /api/curate-space so the cards match the board); any other non-GET request still fails.
+      await page.goto(`${site.origin}${site.pathname}?flow=quick#edit?project=${project.id}`);
+      await main.locator('.board-sheet #editor-title').waitFor({timeout:30000});
+      await page.waitForTimeout(1500);
+      const catalogueReads = posts.filter(entry => entry === 'POST /api/curate-space');
+      assert.ok(catalogueReads.length <= 1, `${label} ${project.name}：打開編輯頁最多 1 次素材庫讀取（實際 ${catalogueReads.length}）`);
+      assert.deepEqual(posts.filter(entry => entry !== 'POST /api/curate-space'), [], `${label} ${project.name}：打開編輯頁沒有其他非 GET 請求`);
+      const opened = await storedRecord(page, project.id);
+      assert.equal(opened.record, before.record, `${label} ${project.name}：打開編輯頁後草稿與修訂號不變`);
+      const openPosts = posts.length;
+      if (shots) await page.screenshot({path:`${shots}/old-${project.id}-edit-${size.join('x')}.png`});
       await page.goto(`${site.origin}${site.pathname}?flow=quick#homes`);
       await main.locator('.home-project', {hasText:project.name}).waitFor();
       await page.waitForTimeout(500);
@@ -89,7 +103,7 @@ async function check(engine, size) {
       assert.equal(JSON.parse(after.record).rev, JSON.parse(before.record).rev, `${label} ${project.name}：修訂號不變`);
       assert.equal(after.ops, before.ops, `${label} ${project.name}：沒有新的設計操作`);
       assert.equal(await page.evaluate(key => localStorage.getItem(key), key), legacy, `${label} ${project.name}：舊版存檔沒被改寫`);
-      assert.deepEqual(posts, [], `${label} ${project.name}：沒有送出生成`);
+      assert.equal(posts.length, openPosts, `${label} ${project.name}：之後沒有再送任何非 GET 請求（沒有送出生成）`);
       assert.deepEqual(errors, [], `${label} ${project.name}：沒有頁面錯誤`);
       await context.close();
     }

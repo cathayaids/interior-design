@@ -20,6 +20,7 @@ export const IC = {
   plus: () => ic('<path d="M12 5v14M5 12h14"/>', 18),
   check: () => ic('<path d="m5 12 5 5 9-10"/>', 16),
   pen: () => ic('<path d="M4 20h4L19 9l-4-4L4 16z"/>', 20),
+  sofa: () => ic('<path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/><path d="M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v5H3z"/><path d="M6 18v2M18 18v2"/>', 20),
   folder: () => ic('<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>', 20),
   mic: () => ic('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>', 19),
   home: () => ic('<path d="M4 11l8-7 8 7v9H4z"/><path d="M12 15v2"/>', 18),

@@ -64,7 +64,7 @@ function helpers(page, id) {
   const saved = async () => { await page.evaluate(() => window.draftStore.idle()); return (await page.evaluate(key => window.draftStore.read(key), id)).draft; };
   const openTools = async () => { const tools = main.locator('.edit-advanced'); if (!(await tools.evaluate(node => node.open))) await tools.locator('summary').click(); };
   const pickPiece = async name => { await openTools(); await main.getByRole('tab', {name:'選中', exact:true}).click(); await main.getByRole('combobox', {name:'正在編輯', exact:true}).selectOption({label:name}); };
-  const editor = async () => { await page.goto(base + '#edit?project=' + id); await page.getByRole('heading', {name:/^編輯/}).waitFor(); };
+  const editor = async () => { await page.goto(base + '#edit?project=' + id + '&tools=all'); await page.getByRole('heading', {name:/^編輯/}).waitFor(); };
   const room = async name => {
     await editor();
     const picker = main.getByLabel('換房間').first();
@@ -348,12 +348,12 @@ async function resumeCase(browser, width, height, tag, quick) {
     await z.waitForTimeout(800);
     await z.locator('a.home-project-link[href*="project=' + id + '"]').first().click();
     await z.locator('main .home-room-card').first().waitFor();
-    await z.goto(base + '#edit?project=' + id);
+    await z.goto(base + '#edit?project=' + id + '&tools=all');
     await z.getByRole('heading', {name:'編輯樓上客廳', exact:true}).waitFor();
     if (shots) await b.screenshot({path:shots + '/' + label.replaceAll(' ', '-') + '-4-home-page.png'});
     // Tab C: the editor of this home, no room picked.
     const c = await s.open();
-    await c.goto(base + '#edit?project=' + id);
+    await c.goto(base + '#edit?project=' + id + '&tools=all');
     await c.getByRole('heading', {name:'編輯樓上客廳', exact:true}).waitFor();
     if (shots) await c.screenshot({path:shots + '/' + label.replaceAll(' ', '-') + '-4-new-tab-editor.png'});
     assert.equal((await A.saved()).lastEditedSpaceId, 'r-up', label + ' 存檔記下最後編輯的房間 id');
@@ -361,7 +361,7 @@ async function resumeCase(browser, width, height, tag, quick) {
     await a.bringToFront();
     await A.room('客廳');
     const d = await s.open();
-    await d.goto(base + '#edit?project=' + id);
+    await d.goto(base + '#edit?project=' + id + '&tools=all');
     await d.getByRole('heading', {name:'編輯樓上客廳', exact:true}).waitFor();
     // An edit downstairs in tab A: tab C, already open on the upstairs room, keeps it; a new tab now opens downstairs.
     await a.bringToFront();
@@ -376,7 +376,7 @@ async function resumeCase(browser, width, height, tag, quick) {
     await c.getByRole('heading', {name:/^編輯/}).waitFor();
     assert.equal(await roomOf(c), '樓上客廳', label + ' 已開著的分頁（重新整理後也是）維持自己的房間');
     const e = await s.open();
-    await e.goto(base + '#edit?project=' + id);
+    await e.goto(base + '#edit?project=' + id + '&tools=all');
     await e.getByRole('heading', {name:'編輯客廳', exact:true}).waitFor();
     assert.equal(await roomOf(a), '客廳', label + ' 原分頁維持自己的房間');
     assert.deepEqual(s.calls.posts, []);

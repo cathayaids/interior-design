@@ -246,10 +246,10 @@ try {
     } else assert.equal(await card.count(), 3);
     // v120 E1: the advanced plan lists editing the layout across rooms as a paid feature.
     await main.locator('.pricing-card.featured').getByRole('listitem').filter({hasText:'多房格局精修'}).waitFor();
-    await button('年繳・省 [N]%').click();
-    await main.locator('.pricing-card.featured').getByText('NT$[ ]', {exact:true}).waitFor();
+    await button('年繳').click();
+    await main.locator('.pricing-card.featured').getByText('待定', {exact:true}).waitFor();
     await button('月繳').click();
-    await main.locator('.pricing-card.featured').getByText('NT$[200–300]', {exact:true}).waitFor();
+    await main.locator('.pricing-card.featured').getByText('NT$200–300', {exact:true}).waitFor();
     assert.equal(await fits(), true);
     await shot('F9');
     await upgrade({first:true});
