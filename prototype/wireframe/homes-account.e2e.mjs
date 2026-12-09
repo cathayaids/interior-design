@@ -145,9 +145,16 @@ async function run(mode) {
       await page.waitForURL(url => url.hash === '#team-connect?project=e2e-home-a&from=home');
       await page.getByRole('link', {name:phone ? '返回' : '‹ 新家', exact:true}).click();
       await page.waitForURL(url => url.hash === '#home?project=e2e-home-a');
-      await visible.getByRole('button', {name:'邀請家人'}).click();
-      await main.getByText('邀家人一起看、一起改，要等正式帳號開放；試玩版還不能邀請。').waitFor();
-      assert.ok(await main.getByRole('link', {name:'回首頁', exact:true}).isVisible());
+      await visible.getByRole('link', {name:'邀請家人'}).click();
+      await page.waitForURL(url => url.hash === '#members?project=e2e-home-a');
+      await main.getByRole('heading', {name:'家人與共用', level:1}).waitFor();
+      await main.getByRole('button', {name:'用 LINE 傳邀請'}).click();
+      await main.getByText('即將開放：試玩版還不能邀請家人，不會傳出任何訊息。').waitFor();
+      await page.goto(base + '#home?project=e2e-home-a');
+      await main.getByRole('heading', {name:'新家', level:1}).waitFor();
+      // NU4: the menu's logo goes home; NMU4: the round 「‹」 goes back to 我的家.
+      if (phone) assert.equal(await main.locator('.home-back').getAttribute('href'), '#homes');
+      else assert.ok(await page.getByRole('link', {name:'空間設計・回首頁', exact:true}).isVisible());
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
       await main.locator('.home-room-add').click();
       await main.getByRole('heading', {name:'加一個空間'}).waitFor();

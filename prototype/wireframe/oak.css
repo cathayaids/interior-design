@@ -5314,6 +5314,78 @@ body:has(main>.paid-board)>.site-header{display:none}
   .feng-toggle-word{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 }
 
+/* G5–G7 (NU5–NU7, NMU5–NMU7): members, billing and settings in the 「我的家」 shell. */
+.account-page-body{display:flex;flex-direction:column;gap:18px;min-width:0}
+.account-page-body [role="status"]:empty{display:none}
+.account-said{margin:0;font-size:13px}
+.account-shell .account-link{min-height:44px;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-size:14px;font-weight:600;cursor:pointer;flex:none}
+.account-shell .account-link.muted{color:var(--muted);font-weight:400;font-size:13px}
+.account-shell .account-danger{color:var(--red)}
+.account-members-grid{display:grid;grid-template-columns:minmax(0,601fr) minmax(0,463fr);gap:20px;align-items:start}
+.account-member-list{display:flex;flex-direction:column;min-width:0}
+.account-member-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding-bottom:6px}
+.account-member-head h2{font-size:15px;font-weight:600}
+.account-member-head small{font-size:12px}
+.account-members .account-member{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:14px;align-items:center;min-height:65px;border-bottom:1px solid var(--line)}
+.account-members .account-member>.home-avatar{width:40px;height:40px;border-radius:24px;font-size:16px;background:var(--ink);color:var(--card)}
+.account-members .account-member>.account-member-text{display:grid;min-width:0;width:auto;height:auto;background:none;place-items:initial;justify-items:start}
+.account-member-text b{font-size:15px;font-weight:600}
+.account-member-text small{font-size:12px;color:var(--muted)}
+.account-members .account-member>.account-member-role{width:auto;height:auto;background:none;font-size:14px;color:var(--muted)}
+.account-invite{display:flex;flex-direction:column;gap:12px;padding:20px;border-radius:24px;background:var(--paper);min-width:0}
+.account-invite h2{font-size:16px;font-weight:600}
+.account-invite-role{align-self:flex-start;padding:3px;gap:2px;border-radius:24px;background:var(--card)}
+.account-invite-role .seg-btn{min-height:36px;border-radius:24px;font-size:13px;padding:0 14px}
+#screen .account-invite .button{min-height:52px;width:100%;border-radius:24px;font-size:15px;justify-content:center;gap:8px}
+#screen .account-invite .account-line{background:var(--green);border-color:var(--green);color:var(--card)}
+#screen .account-invite .account-copy{background:var(--card);border-color:transparent;box-shadow:0 1px 3px rgba(31,29,26,.12)}
+.account-invite .account-copy svg{width:16px;height:16px}
+.account-invite-note{font-size:12px;line-height:1.6}
+.account-billing-grid{display:grid;grid-template-columns:minmax(0,583fr) minmax(0,485fr);gap:16px}
+.account-plan-card,.account-pay-card{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:22px;border-radius:24px;background:var(--paper);min-width:0}
+.account-plan-name{display:flex;align-items:center;gap:8px}
+.account-plan-name b{font-size:22px;font-weight:600}
+.account-plan-name .pill{background:var(--green);color:var(--card);font-size:12px;font-weight:600;border-radius:12px;padding:0 9px}
+.account-plan-card p{margin:0;font-size:14px}
+.account-plan-actions{display:flex;align-items:center;gap:8px;margin-top:11px}
+#screen .account-plan-actions .account-pill{min-height:44px;padding:0 16px;border-radius:24px;background:var(--card);border-color:transparent;box-shadow:0 1px 3px rgba(31,29,26,.12);font-size:14px}
+.account-plan-actions .account-link.muted{padding:0 16px}
+.account-pay-card h2{font-size:15px;font-weight:600}
+.account-pay-line{display:flex;align-items:center;gap:10px;margin:0;font-size:14px}
+.account-pay-line svg{width:20px;height:20px}
+.account-pay-card small{font-size:13px}
+.account-records{display:flex;flex-direction:column}
+.account-records h2{font-size:15px;font-weight:600;padding-bottom:6px}
+.account-record{display:grid;grid-template-columns:110px minmax(0,1fr) auto auto;gap:14px;align-items:center;min-height:49px;font-size:14px;border-bottom:1px solid var(--line)}
+.account-records>p{margin:0;font-size:14px}
+.account-billing-note{font-size:12px}
+.account-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 32px}
+.account-settings .account-section{padding:0;border:0;border-radius:0;gap:0}
+.account-settings .account-section>h2{font-size:13px;font-weight:600;color:var(--muted);padding-bottom:4px}
+.account-settings .account-privacy{grid-column:1/-1}
+.account-settings .account-section-row,.account-settings .account-section-row+.account-section-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;min-height:65px;padding:0;border:0;border-bottom:1px solid var(--line)}
+.account-settings .account-section-row strong{font-size:15px;font-weight:600;display:block}
+.account-settings .account-section-row small{font-size:13px;color:var(--muted)}
+.account-linked{font-size:13px;font-weight:600;color:var(--green)}
+.account-settings .account-preview-option input{width:48px;height:28px;border:0}
+.account-settings .account-preview-option input::before{width:22px;height:22px;border-radius:12px}
+.account-settings .account-preview-option input:checked::before{transform:translateX(20px)}
+.account-settings .account-section>.text-link,.account-settings .account-section>small{margin-top:6px}
+.account-settings .account-project-picker{margin:4px 0 8px}
+@media (max-width:720px){
+  .account-members-grid,.account-billing-grid,.account-settings-grid{grid-template-columns:minmax(0,1fr);gap:12px}
+  .account-member-list,.account-records,.account-settings .account-section{padding:6px 18px 10px;border-radius:24px;background:var(--card);box-shadow:0 1px 3px rgba(31,29,26,.08)}
+  .account-settings .account-section{padding:14px 18px 6px}
+  .account-member-head{padding-top:10px}
+  .account-invite,.account-plan-card,.account-pay-card{padding:18px;background:var(--card);box-shadow:0 1px 3px rgba(31,29,26,.08)}
+  #screen .account-invite .account-copy,#screen .account-plan-actions .account-pill{background:var(--paper);box-shadow:none}
+  .account-invite-role{background:var(--paper)}
+  .account-plan-name b{font-size:20px}
+  .account-record{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:8px 0}
+  .account-records h2{padding-top:10px}
+  .account-settings .account-privacy{grid-column:auto}
+}
+
 /* Original cases share the look picker and can be applied to the current result. */
 .quick-look-collections,.style-case-gallery,.browse-existing {display:grid;gap:12px;min-width:0}
 .style-case-filter {display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:start;gap:12px}
