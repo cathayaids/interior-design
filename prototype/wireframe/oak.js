@@ -16,8 +16,8 @@ import { designEstimate } from './fast-route/lib/estimate.js';
 import { STYLES } from './fast-route/lib/taste.js';
 import { STILL_MARKUP, normalizeStillAnnotation } from './fast-route/lib/still-annotation.js';
 import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
-import { STYLE_PHOTOS } from './fast-route/lib/style-photos.js';
-import { cardSwatches, materialBoard, roomPhoto, STYLE_SPECS, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
+import { ROOM_PHOTOS } from './fast-route/lib/room-photos.js';
+import { cardSwatches, materialBoard, roomPhoto, roomPhotoSrc, STYLE_SPECS, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
 import { LAYOUTS, SINGLE_ROOMS, layoutAnalysis, layoutById, layoutSvg, pingLabel, singleRoom, singleRoomAnalysis } from './fast-route/lib/entry-presets.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
@@ -7020,7 +7020,7 @@ const caseThumbnails = new Map([
   ['hq-living-fog.jpg', './imagery/hq-living-fog-thumb.webp'],
 ]);
 const stylePhoto = (photo, size) => './imagery/styles/' + photo + '-' + size + '.webp';
-/* The 挑風格 wall's photos. The first four load at once; the others when they come within 200 px of the screen (the
+/* The 挑風格 wall's real room photos (16:10, ROOM_PHOTOS). The first four load at once; the others when they come within 200 px of the screen (the
    browser's own lazy loading fetches the whole wall on a phone, past the 600 KB first-screen budget). A photo that has
    loaded is drawn at once on every later redraw, so picking a style does not fade the wall in again.
    A redraw keeps a tile's old photo when nothing in it changed (data-keep-node), so what is watched is chosen after
@@ -7033,13 +7033,13 @@ const wallPhotoObserver = typeof IntersectionObserver === 'function' ? new Inter
     target.src = target.dataset.src;
   }
 }, {rootMargin:'200px 0px'}) : null;
-function wallPhoto(key, photo, order) {
+function wallPhoto(key, order) {
   const loaded = wallPhotosLoaded.has(key), now = loaded || order < 4 || !wallPhotoObserver;
-  const srcset = `${stylePhoto(key, 600)} 600w, ${stylePhoto(key, 1000)} 1000w`, src = stylePhoto(key, 600);
+  const srcset = `${roomPhotoSrc(key, 800)} 800w, ${roomPhotoSrc(key, 1200)} 1200w`, src = roomPhotoSrc(key, 800);
   // sizes and srcset before src: WebKit starts loading when src is set, and would fetch both sizes.
   // Cards are 16:10, one column on a phone, two on a tablet, three on a desktop (.category-look-grid).
   const image = el('img', {class:'category-look-photo', sizes:'(max-width: 599px) 100vw, (max-width: 1050px) 50vw, 360px',
-    width:600, height:Math.round(600 * photo.ratio), alt:'',
+    width:800, height:500, alt:'',
     decoding:loaded ? 'sync' : 'async', 'data-loaded':loaded ? '' : null,
     onload:event => { wallPhotosLoaded.add(key); event.currentTarget.dataset.loaded = ''; },
     ...now ? {srcset, src} : {'data-srcset':srcset, 'data-src':src}});
@@ -8065,7 +8065,7 @@ function categoryStylePage(state) {
     const key = 'category-look:' + style.index;
     const spec = STYLE_SPECS[style.index];
     const photoKey = roomPhoto(style.index, roomType);
-    const photo = photoKey && STYLE_PHOTOS[photoKey];
+    const photo = photoKey && ROOM_PHOTOS[photoKey];
     const swatches = cardSwatches(style.index);
     return el('button', {
       type:'button', class:'category-look', 'data-style':String(style.index),
@@ -8075,7 +8075,7 @@ function categoryStylePage(state) {
     },
     el('span', {class:'category-look-visual',
       style:photo ? `background-color:${photo.tone};background-image:url("${photo.blur}")` : `background-color:${swatches[1]?.color}`},
-      photo ? wallPhoto(photoKey, photo, order) : materialBoardView(style.index, order),
+      photo ? wallPhoto(photoKey, order) : materialBoardView(style.index, order),
       el('strong', {id:'look-name-' + style.index}, style.name),
       rank >= 0 && el('span', {class:'category-look-check', 'aria-hidden':'true'}, ic('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 16), String(rank + 1))),
     el('span', {class:'category-look-text'},
@@ -8094,7 +8094,7 @@ function categoryStylePage(state) {
     const [name, picture] = DESIGN_STYLES[index];
     // A wall style: the same real photo as its card, else its colours (not the old AI photo).
     const photoKey = STYLE_SPECS[index] && roomPhoto(index, roomType);
-    return {name, picture:STYLE_SPECS[index] ? photoKey && STYLE_PHOTOS[photoKey] && stylePhoto(photoKey, 600) : style ? caseThumbnail(style) : picture(),
+    return {name, picture:STYLE_SPECS[index] ? photoKey && ROOM_PHOTOS[photoKey] && roomPhotoSrc(photoKey, 800) : style ? caseThumbnail(style) : picture(),
       swatches:styleSwatches(index)};
   });
   const fromOtherPicker = picked.filter(index => index < STYLE_CATEGORIES[0].index);

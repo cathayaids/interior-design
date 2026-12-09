@@ -4,13 +4,17 @@
 // - family: one of STYLE_FAMILIES, shown on the card.
 // - blurb: one plain line under the picture.
 // - rooms: how well the style suits each room type: 2 = ◎ 最適合, 1 = ○ 也適合, 0 = 一般. The wall lists ◎ first.
-// - photos: a real photo of the style for each room type, {衛浴:'<key>', 客廳:'<key>', …}, keys of STYLE_PHOTOS. The
-//   card shows the photo for the job's room (a whole home: 客廳). With none it shows a material board drawn from the
-//   style's own 3D finishes (assets/tex/<palette>-<role>), never the old AI-generated wall photos (user, 12/09: real
-//   photos only). Empty until Tech Lead's manifest of free-license photos is cleared.
+// - photos: the style's real photo for each room type, {衛浴:'bath/wabi', …}: the ROOM_PHOTOS of that room and the
+//   style's palette key (room-photos.js, built from assets/rooms/credits.json: free-license photos picked by Tech Lead,
+//   12/09). The card shows the photo for the job's room (a whole home: 客廳). With none it shows a material board drawn
+//   from the style's own 3D finishes (assets/tex/<palette>-<role>), never the old AI-generated wall photos (user,
+//   12/09: real photos only).
+import { ROOM_PHOTOS } from './room-photos.js';
 import { paletteFor } from './style-palettes.js';
 
 export const ROOM_TYPES = ['客廳', '臥室', '餐廳', '廚房', '衛浴', '書房'];
+// The folder of each room type's photos in assets/rooms.
+export const ROOM_SLUGS = {客廳:'living', 臥室:'bedroom', 餐廳:'dining', 廚房:'kitchen', 衛浴:'bath', 書房:'study'};
 
 // The order here is the order on the wall, inside each tier of fit.
 export const STYLE_FAMILIES = [
@@ -22,8 +26,9 @@ export const STYLE_FAMILIES = [
 ];
 
 // [客廳, 臥室, 餐廳, 廚房, 衛浴, 書房]
-const spec = (blurb, fit, photos = {}) => ({blurb, photos,
-  rooms:Object.fromEntries(ROOM_TYPES.map((room, i) => [room, fit[i]]))});
+const spec = (blurb, fit) => ({blurb, rooms:Object.fromEntries(ROOM_TYPES.map((room, i) => [room, fit[i]]))});
+const photosOf = id => Object.fromEntries(ROOM_TYPES.map(room => [room, `${ROOM_SLUGS[room]}/${paletteFor(id)?.key}`])
+  .filter(([, key]) => Object.hasOwn(ROOM_PHOTOS, key)));
 
 const SPECS = {
   12:spec('礦物灰泥配老木，安靜得剛剛好', [2, 2, 1, 0, 2, 1]),               // 侘寂
@@ -50,9 +55,9 @@ const SPECS = {
 };
 
 export const STYLE_SPECS = Object.freeze(Object.fromEntries(STYLE_FAMILIES.flatMap(({name, styles}) =>
-  styles.map(id => [id, Object.freeze({...SPECS[id], photos:Object.freeze({...SPECS[id].photos}), family:name})]))));
+  styles.map(id => [id, Object.freeze({...SPECS[id], photos:Object.freeze(photosOf(id)), family:name})]))));
 
-/** The key of the style's photo for a room type (STYLE_PHOTOS), or null: the card then shows the material board. */
+/** The key of the style's photo for a room type (ROOM_PHOTOS), or null: the card then shows the material board. */
 export function roomPhoto(id, roomType) {
   const photos = STYLE_SPECS[id]?.photos;
   return photos && Object.hasOwn(photos, roomType) ? photos[roomType] : null;
@@ -87,11 +92,17 @@ export function cardSwatches(id) {
     ['點綴', palette.pillows[0]]].map(([label, color]) => ({label, color}));
 }
 
+const ROOM_PHOTO_DIR = new URL('../assets/rooms/', import.meta.url).href;
+/** The address of a room photo (a ROOM_PHOTOS key) at 800 or 1200 px wide, 16:10. */
+export const roomPhotoSrc = (key, size) => `${ROOM_PHOTO_DIR}${key}-${size}.webp`;
+
+export const BOARD_ROLES = ['wall', 'floor', 'wood', 'sofa', 'bed'];
 const TEXTURES = new URL('../assets/tex/', import.meta.url).href;
 /** A material board: the style's own finish textures (wall, floor, wood, two fabrics) plus metal and ceramic colours. */
 export function materialBoard(id) {
   const palette = paletteFor(id);
   if (!palette) return null;
-  const tile = role => ({role, src:`${TEXTURES}${palette.key}-${role}/diff.jpg`, color:palette[role][1]});
-  return {tiles:['wall', 'floor', 'wood', 'sofa', 'bed'].map(tile), metal:palette.metal, ceramic:palette.ceramic};
+  // thumb.webp: a 256 px copy of the 3D texture (scripts/build-board-thumbs.mjs).
+  const tile = role => ({role, src:`${TEXTURES}${palette.key}-${role}/thumb.webp`, color:palette[role][1]});
+  return {tiles:BOARD_ROLES.map(tile), metal:palette.metal, ceramic:palette.ceramic};
 }

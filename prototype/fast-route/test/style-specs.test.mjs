@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { STYLE_CATEGORIES } from '../lib/style-cases.js';
-import { STYLE_PHOTOS } from '../lib/style-photos.js';
-import { cardSwatches, materialBoard, ROOM_TYPES, roomPhoto, STYLE_FAMILIES, STYLE_SPECS, styleWall, wallRoomType } from '../lib/style-specs.js';
+import { ROOM_PHOTOS } from '../lib/room-photos.js';
+import { paletteFor } from '../lib/style-palettes.js';
+import { cardSwatches, materialBoard, ROOM_SLUGS, ROOM_TYPES, roomPhoto, roomPhotoSrc, STYLE_FAMILIES, STYLE_SPECS, styleWall, wallRoomType } from '../lib/style-specs.js';
 
 const ids = STYLE_CATEGORIES.map(category => category.index);
 const named = list => list.map(id => STYLE_CATEGORIES.find(category => category.index === id).name);
@@ -29,19 +30,37 @@ test('every style has one short blurb and a fit for each of the six room types',
   assert.equal(STYLE_SPECS[24].blurb, '藤木、亞麻、沙色石材，在家也像度假');
 });
 
-test('photos are real ones per room type; every style has a material board to fall back on', () => {
-  // The old wall photos are AI-generated (user, 12/09): no room may point at one.
-  const generated = new Set(STYLE_CATEGORIES.map(category => category.photo));
+test('photos are the credited real ones per room type; every style has a material board to fall back on', () => {
+  // Tech Lead's free-license photos (12/09): each one credited, stored at 800 and 1200 px, never the old AI photos.
+  const credits = JSON.parse(readFileSync(new URL('../assets/rooms/credits.json', import.meta.url), 'utf8'));
+  assert.deepEqual(credits.map(entry => entry.key).sort(), Object.keys(ROOM_PHOTOS).sort());
+  for (const entry of credits) {
+    const id = STYLE_CATEGORIES.find(category => category.name === entry.style)?.index;
+    assert.equal(entry.key, `${ROOM_SLUGS[entry.room]}/${paletteFor(id)?.key}`, `${entry.room} ${entry.style}`);
+    assert.ok(/^https:\/\/(www\.pexels\.com|unsplash\.com)\//.test(entry.url) && entry.photographer && /\/license\/?$/.test(entry.license), entry.key);
+    for (const size of [800, 1200]) {
+      const file = fileURLToPath(roomPhotoSrc(entry.key, size));
+      assert.ok(existsSync(file) && statSync(file).size < (size === 800 ? 120e3 : 200e3), `${file} is there and small`);
+    }
+  }
   for (const id of ids) {
     const {photos} = STYLE_SPECS[id];
     for (const [room, key] of Object.entries(photos)) {
       assert.ok(ROOM_TYPES.includes(room), `${id}: ${room}`);
-      assert.ok(STYLE_PHOTOS[key], `${id} ${room}: ${key} is in STYLE_PHOTOS`);
-      assert.ok(!generated.has(key), `${id} ${room}: ${key} is an AI-generated photo`);
+      assert.ok(Object.hasOwn(ROOM_PHOTOS, key), `${id} ${room}: ${key} is a room photo`);
+      assert.match(roomPhotoSrc(key, 800), /\/assets\/rooms\/[a-z]+\/[a-z]+-800\.webp$/);
     }
     for (const room of ROOM_TYPES) assert.equal(roomPhoto(id, room), photos[room] ?? null);
     for (const tile of materialBoard(id).tiles) assert.ok(existsSync(fileURLToPath(tile.src)), tile.src);
   }
+  // Batch 1 covers 衛浴 14, 客廳 19, 臥室 17, 廚房 9. On a board: 臥室 侘寂 and 廚房 日式 (no good photo), 客廳 復古 (a dining
+  // corner, for 餐廳 in batch 2). 衛浴 清新 is cropped above the washing machine's brand sticker.
+  const count = room => ids.filter(id => roomPhoto(id, room)).length;
+  assert.deepEqual(ROOM_TYPES.map(count), [19, 17, 0, 9, 14, 0]);
+  assert.equal(roomPhoto(12, '臥室'), null);
+  assert.equal(roomPhoto(14, '廚房'), null);
+  assert.equal(roomPhoto(19, '客廳'), null);
+  assert.equal(roomPhoto(29, '衛浴'), 'bath/fresh');
   assert.equal(roomPhoto(999, '客廳'), null);
   assert.equal(roomPhoto(12, 'toString'), null);
 });

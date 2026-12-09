@@ -278,9 +278,10 @@ async function run(mode) {
       }
       await page.waitForFunction(() => [...document.querySelectorAll('.category-look img')].every(image => image.complete && image.naturalWidth > 0),
         null, {timeout:15000}).catch(() => {});
-      // Until the real photos come (style-specs.js photos), 21 material boards of five textures each.
+      // A card is a real room photo, or a material board of five textures where the room has none.
       const [shown, all] = await tiles.locator('img').evaluateAll(images => [images.filter(image => image.complete && image.naturalWidth > 0).length, images.length]);
-      assert.equal(all, 21 * 5);
+      const photos = await tiles.locator('.category-look-photo').count(), boards = await tiles.locator('.category-look-board').count();
+      assert.ok(photos > 0 && photos + boards === 21 && all === photos + boards * 5, `照片 ${photos}、材質板 ${boards}、圖 ${all}`);
       assert.equal(shown, all, `選了一個後滑到底，載入 ${shown}／${all} 張`);
       await tiles.first().click();
     });
@@ -303,7 +304,8 @@ async function run(mode) {
               && getComputedStyle(name).color === 'rgb(255, 255, 255)',
             blurb:card.querySelector('.category-look-blurb')?.textContent ?? '', swatches:card.querySelectorAll('.category-look-meta circle').length,
             family:card.querySelector('.category-look-meta small')?.textContent ?? '',
-            generated:[...card.querySelectorAll('img')].some(image => new RegExp(oldPhotos).test(image.src || image.dataset.src || ''))};
+            generated:[...card.querySelectorAll('img')].some(image => new RegExp(oldPhotos).test(image.src || image.dataset.src || '')),
+            photo:(card.querySelector('.category-look-photo')?.dataset.src ?? card.querySelector('.category-look-photo')?.src ?? '').replace(/^.*\/assets\/rooms\//, '')};
         }), generatedPhotos);
       };
       const bath = await wall('衛浴');
@@ -317,15 +319,20 @@ async function run(mode) {
       assert.deepEqual(bath.filter(card => card.generated).map(card => card.name), [], '卡片不用 AI 生成的舊照片');
       await main.locator('.category-look').first().click();
       await main.locator('#category-style-status').filter({hasText:/^已選 1$/}).waitFor();
-      assert.equal(await main.locator('.category-styles-selection img').evaluateAll((images, oldPhotos) =>
-        images.filter(image => new RegExp(oldPhotos).test(image.src)).length, generatedPhotos), 0, '你選的也不用舊照片');
+      assert.deepEqual(await main.locator('.category-styles-selection img').evaluateAll(images => images.map(image => image.src.replace(/^.*\/assets\/rooms\//, ''))),
+        ['bath/wabi-800.webp'], '你選的用同一張衛浴照片，不用舊照片');
       await main.locator('.category-look').first().click();
       assert.deepEqual(bath.slice(0, 8).map(card => card.name), ['侘寂', '日式', '簡約', '現代', '黑白', '輕奢', '度假', '粉色']);
+      // Tech Lead's photos (12/09): 14 real 衛浴 photos (清新 cropped above a brand sticker); the other 7 on boards.
+      assert.deepEqual(bath.filter(card => !card.photo).map(card => card.name), ['木質', '混搭', '沈穩', '美式', '復古', '鄉村', '波西米亞']);
+      assert.ok(bath.every(card => !card.photo || card.photo.startsWith('bath/')), '衛浴的照片都是衛浴');
       assert.deepEqual(await main.locator('.category-look-tier h2').allInnerTexts().then(list => list.map(text => text.replace(/\s+/g, ''))),
         ['最適合衛浴8', '也適合衛浴6', '其他風格7']);
       const living = await wall('客廳');
       assert.deepEqual(living.slice(0, 3).map(card => card.name), ['侘寂', '日式', '北歐']);
       assert.equal(living.at(-1).name, '鄉村', '鄉村 is the one style not suited to a living room');
+      // 客廳: 19 photos; 復古's is a dining corner (on a board until 餐廳), 鄉村 has none.
+      assert.deepEqual(living.filter(card => !card.photo).map(card => card.name), ['復古', '鄉村']);
       // A whole home (no single room): the first six mix the families, light, dark and colour (Owner 12/09, QA 52fbcdb P2).
       const home = await wall(null);
       assert.ok((await styleRooms()).length > 1, 'a whole home');
@@ -334,6 +341,7 @@ async function run(mode) {
       assert.ok(new Set(firstSix.map(card => card.family)).size >= 3, `整戶前 6 張混到至少三個家族：${firstSix.map(card => card.name + '/' + card.family).join('、')}`);
       assert.equal(home.length, 21);
       assert.deepEqual(home.filter(card => card.generated).map(card => card.name), [], '整戶也不用舊照片');
+      assert.ok(home.every(card => !card.photo || card.photo.startsWith('living/')), '整戶用客廳的照片');
       console.log(`  整戶前 6：${firstSix.map(card => card.name + '（' + card.family + '）').join('、')}`);
       console.log(`  衛浴前 8：${bath.slice(0, 8).map(card => card.name).join('、')}；圖框 ${bath[0].size}`);
     });
