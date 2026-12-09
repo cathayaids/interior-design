@@ -11992,7 +11992,7 @@ function focusedResultPage() {
         // 環繞 opens on the whole room from outside and above, at every size; where it started is on the stage for the tests.
         if (mode === 'orbit') {
           const place = sceneApi?.cameraPlace?.();
-          if (place) stage.dataset.orbitStart = place.outside && place.above ? 'outside-above' : place.outside ? 'outside' : 'inside';
+          if (place) stage.dataset.orbitStart = place.outside && place.above ? 'outside-above' : place.outside ? 'outside' : place.above ? 'above' : 'inside';
         }
       };
       const observer = new MutationObserver(showWhenReady);

@@ -517,6 +517,13 @@ async function run(browser) {
         assert.equal(await page.locator('main .focus-scene-stage').getAttribute('data-orbit-start'), 'outside-above',
           `${name} ${size.join('×')} ${label}：環繞一開鏡頭在房間外、天花板上方`);
         await painted(page, `${name} ${size.join('×')} ${label} 環繞`);
+        // On a phone the whole room is in the picture, not cut by the screen's edges; how much it fills is only logged.
+        // (A desktop's scene is a card with rounded corners, whose corner pixel is the page, not the scene's background.)
+        if (size[0] < 900) {
+          const room = await drawn(page);
+          assert.ok(!room.cut, `${name} ${size.join('×')} ${label} 環繞 房間被畫面切到（${room.box}）`);
+          console.log('INFO', name, size.join('×'), label, '環繞 房間占框', Math.round(room.width * 100) + '% × ' + Math.round(room.height * 100) + '%');
+        }
         assert.deepEqual(errors, []);
       } finally {
         await context.close();
