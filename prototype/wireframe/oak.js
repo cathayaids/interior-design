@@ -1206,12 +1206,12 @@ function showStorageNotice() {
   for (const old of screen.querySelectorAll(':scope > .storage-notice')) old.remove();
   const retry = text => button(text, () => inBackground(() => catchUp(true)), null, 'pill-btn');
   const notes = [];
-  if (lastPage === 'edit' && roomEdits().v === 2 && roomLayout(editRoom()).unresolved.length) notes.push(el('p', {class:'storage-notice', role:'status'}, '型錄需要更新'));
+  if (lastPage === 'edit' && roomEdits().v === 2 && roomLayout(editRoom()).unresolved.length) notes.push(el('div', {class:'storage-notice', role:'status'}, el('p', {}, '型錄需要更新')));
   // 6.1: the catalogue check changed a size in this room (one short sentence, until the next edit).
   if (lastPage === 'edit' && draft.sizeNotice) notes.push(el('div', {class:'storage-notice size-adjusted', role:'status'}, el('p', {}, draft.sizeNotice)));
   // D10 (a): the rooms were converted to v2 on opening and the earlier undo steps are gone (told once, until the next edit).
   if (lastPage === 'edit' && draft.historyNotice) notes.push(el('div', {class:'storage-notice size-adjusted history-cleared', role:'status'}, el('p', {}, draft.historyNotice)));
-  if (!editorCatalogue && lastPage === 'edit') notes.push(el('p', {class:'storage-notice', role:'status'}, '家具資料可能不是最新'));
+  if (!editorCatalogue && lastPage === 'edit') notes.push(el('div', {class:'storage-notice', role:'status'}, el('p', {}, '家具資料可能不是最新')));
   const unsaved = draftStore.unsaved();
   const backupActions = (label, matches) => {
     const status = el('p', {role:'status'});

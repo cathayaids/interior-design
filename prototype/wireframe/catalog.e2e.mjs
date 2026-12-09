@@ -111,6 +111,22 @@ try {
   await fallback.getByText(notice, { exact: true }).waitFor();
   assert.equal(await visibleCatalogue(fallback), Object.values(fixture.editor.FURN)[0].n);
   await cold.close();
+  // The notice is one short line, and the room editor below it keeps its footer on screen (1440 and 390).
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    await ctx.addInitScript(() => localStorage.setItem('interior-design.project.v2:demo-91', JSON.stringify({ v: 2, id: 'demo-91', name: '型錄測試', rev: 1,
+      draft: { signedIn: true, seen3D: true, unlocked: true, editMode: 'plan', activeSpace: 0, livingRoomId: 's-living',
+        spaces: [{ id: 's-living', name: '客廳', kind: '客廳', room: 0, defaults: [5.6, 4.7], w: '5.6', d: '4.7', h: '2.8' }] } })));
+    await ctx.route('**/api/catalog**', route => route.abort('internetdisconnected'));
+    const tab = await ctx.newPage();
+    await tab.goto(startUrl);
+    await waitForEditor(tab);
+    const box = await tab.locator('.storage-notice').filter({ hasText: notice }).boundingBox();
+    assert.ok(box.height < 60, `${width}px the catalogue notice is one line: ${box.height}px`);
+    const done = await tab.getByRole('link', { name: '改好了，出施工平面圖', exact: true }).boundingBox();
+    assert.ok(done.y + done.height <= height, `${width}px 改好了 stays on screen below the notice: bottom ${done.y + done.height}px`);
+    await ctx.close();
+  }
   // An already-v2 draft opens without auto-converting unrelated drafts (AD-088 owns migration).
   const state = convertV1ToV2({w:5,d:4.2,h:2.8,space:'客廳'}, emptyRoomState(), createCatalogResolver(fixture)).state;
   for (const missing of [false,true]) {

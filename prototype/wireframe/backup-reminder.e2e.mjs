@@ -108,6 +108,10 @@ try {
     await card(safari.page).waitFor();
     assert.equal(await reminder(safari.page).count(), 0);
     await safari.page.locator('div.backup-safari').getByText('可能會被清掉', {exact:false}).waitFor();
+    // The sentence keeps the page's margins: not flush with the top or side edges of the screen.
+    const note = await safari.page.locator('div.backup-safari').boundingBox();
+    assert.ok(note.x >= 12 && note.y >= 12 && note.x + note.width <= width - 12, `${width}px the Safari note keeps the page margins: ${JSON.stringify(note)}`);
+    if (shots) await safari.page.screenshot({path:`${shots}/${width}-after-safari-note.png`});
     assert.deepEqual(safari.errors, []);
     await safari.context.close();
     console.log(`${width}px backup reminder: 我的家, editor, no persist(), Safari: PASS`);
