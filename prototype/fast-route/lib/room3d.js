@@ -1124,9 +1124,6 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const pano = experience?.mode === 'pano';
   const walking = experience?.mode === 'walk' || pano;
   const fullViewport = experience?.fullViewport === true;
-  // 12/08 D1: a room's 環繞 can open at eye height, standing inside the front wall and facing the far wall, as the
-  // board's photo does (the oblique dollhouse view stays for every other caller).
-  const eyeLevel = experience?.eyeLevel === true && experience.mode === 'orbit';
   const editable = Boolean(experience?.editable) && !walking;
   let geometryNow = { ...roomLayout(size), ...(size.shape ? { shape: size.shape } : {}) };   // what the scene shows; setLayout replaces it
   let builtItems = {};                  // key → item for every pivot in the scene (hidden:true when taken out)
@@ -1137,13 +1134,6 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   // a shaped room is framed around its whole shell; legacy rooms are centred on the frame as before
   const centreOf = (sz) => { const e = shapeExtent(sz); return e ? new T.Vector3(e.cx, 0, e.cz) : new T.Vector3(); };
   let f = scaleOf(size), gen = 0;
-  /** Eye height (1.45 m) just inside the front wall, a little right of centre, looking at the far wall. */
-  function eyePose(sz, ms = 0) {
-    const e = shapeExtent(sz) ?? { w: sz.w, d: sz.d, cx: 0, cz: 0 };
-    controls.target.set(e.cx - e.w * 0.04, Math.min(1.15, sz.h * 0.42), e.cz - e.d * 0.12);
-    const to = new T.Vector3(e.cx + e.w * 0.08, Math.min(1.45, sz.h - 0.4), e.cz + e.d / 2 - 0.25);
-    if (ms) flyTo(to, ms); else { camera.position.copy(to); controls.update(); }
-  }
   const viewPos = (v) => new T.Vector3(...VIEWS[v]).multiplyScalar(f * (experience ? 1.1 : 1)).add(centreOf(size));
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   const gl = renderer.getContext();
@@ -1181,10 +1171,6 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   controls.target.set(...TARGET).multiplyScalar(f).add(centreOf(size));
   Object.assign(controls, { enableDamping: false, enablePan: false, enableZoom: false, rotateSpeed: 0.6,
     minAzimuthAngle: 0.06, maxAzimuthAngle: 1.42, minPolarAngle: 0.8, maxPolarAngle: 1.45 });
-  if (eyeLevel) {
-    Object.assign(controls, { minPolarAngle: 1.25, maxPolarAngle: 1.56 });
-    eyePose(size);
-  }
   controls.update();
   controls.enabled = !walking;
   if (editable) {
@@ -1426,7 +1412,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       return;
     }
     let fit = 1, offset = 0;
-    if (!eyeLevel && (camera.aspect < 1 || clearFrame)) {
+    if (camera.aspect < 1 || clearFrame) {
       // Portrait screens: the room (its outer corners) spans about 90% of the width, centred, and stays in the band
       // between the controls at the top and the bottom. 100% zoom is this framing; the pivot does not move.
       camera.updateMatrixWorld();
@@ -1787,7 +1773,6 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     camera.aspect = w / h;
     // keep the whole room in frame on tall, narrow screens
     camera.fov = Math.min(62, (2 * Math.atan(Math.tan(T.MathUtils.degToRad(16)) * Math.max(1, 1.3 / camera.aspect)) * 180) / Math.PI);
-    if (eyeLevel) camera.fov = camera.aspect >= 1 ? 50 : 72;   // a 24 mm interior photo on a screen; wider upright
     if (pano) panoFov();
     else if (walking) {
       const verticalForWideView = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(35)) / camera.aspect));
@@ -1945,6 +1930,11 @@ function locateOnScreen(target) {
     setLighting(time, on) { lightTime = time; lightsOn = on; paintLight(); },
     /** 環景's direction and field of view (also for the tests). */
     pose: () => ({yaw, pitch, width:panoWidth, x:camera.position.x, z:camera.position.z}),
+    /** Where the camera is against the room's box: 環繞 always starts outside its walls and above its ceiling (tests). */
+    cameraPlace() {
+      const e = shapeExtent(size) ?? { w: size.w, d: size.d, cx: 0, cz: 0 }, p = camera.position;
+      return { outside: Math.abs(p.x - e.cx) > e.w / 2 || Math.abs(p.z - e.cz) > e.d / 2, above: p.y > size.h };
+    },
     /** How far the view's centre reaches before it meets anything drawn (metres): the tests check 環景 opens into the room. */
     centreDistance() {
       if (!room) return null;
@@ -1994,11 +1984,8 @@ function locateOnScreen(target) {
       if (resized) {                      // 房間變大變小：鏡頭跟著拉遠或拉近，讓整個房間留在畫面裡
         f = scaleOf(size);
         camera.far = 60 * f; camera.updateProjectionMatrix();
-        if (eyeLevel) eyePose(size, 600);
-        else {
-          controls.target.set(...TARGET).multiplyScalar(f).add(centreOf(size));
-          flyTo(viewPos(current), 600);
-        }
+        controls.target.set(...TARGET).multiplyScalar(f).add(centreOf(size));
+        flyTo(viewPos(current), 600);
       }
       if (onFrame && !walking && !size.roomRef) showBasicFirst(onFrame);
       else load();
