@@ -376,28 +376,30 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
     // G3 (12/05): the menu is a white column on a desktop and a bar of four at the bottom on a phone.
     const nav = mobile ? main.getByRole('navigation', {name:'我的家分頁'}) : main.getByRole('complementary', {name:'我的家選單'});
-    // NU3/NMU3: the four account destinations; the logo goes home (收藏／逛範例／說明 are in the 「⋯」 menu).
+    // NU3/NMU3: the four account destinations; the logo goes home (收藏 stays in the account menu elsewhere).
     assert.deepEqual(await nav.getByRole('link').allTextContents(), mobile ? ['我的家', '家人與共用', '方案與帳單', '設定'] : ['空間設計', '我的家', '家人與共用', '方案與帳單', '設定']);
     const homeLogo = main.getByRole('link', {name:mobile ? '回首頁' : '空間設計・回首頁', exact:true});
     assert.ok(await homeLogo.isVisible(), '一眼可見的回首頁 logo');
     for (const gone of ['從哪裡開始', '同一個家，三種看法', '你家用到的家具', '說明與客服']) assert.equal(await main.getByText(gone, {exact:true}).count(), 0, gone + '已拿掉');
     assert.deepEqual(await main.locator('.primary:visible, .dash-new-btn').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent)), ['新的家'], '一個主要動作');
     assert.equal(await main.locator('.dash-new-btn').getAttribute('href'), '#entry');
-    assert.equal(await page.locator('main > .storage-notice.draft-import').count(), 0, '匯入草稿檔收在「⋯」選單，不浮在版面外');
-    await main.locator('.dash-topbar .dash-more summary').click();
-    await button('匯入草稿檔').waitFor();
-    await main.getByRole('link', {name:'收藏', exact:true}).click();
-    await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
-    assert.equal(await main.locator('.dash-new-btn').count(), 0, '收藏頁不放新的家');
-    await main.locator('.dash-topbar .dash-more summary').click();
+    assert.equal(await page.locator('main > .storage-notice.draft-import').count(), 0, '匯入草稿檔不浮在版面外');
+    // NU3/NMU3 have no 「⋯」: 匯入草稿檔 is a row of 設定's 資料與隱私 list (NU7).
+    assert.equal(await main.locator('.dash-more').count(), 0, '我的家沒有「⋯」選單');
+    await nav.getByRole('link', {name:'設定', exact:true}).click();
+    await main.getByRole('heading', {name:'設定', exact:true}).waitFor();
+    const importRow = main.locator('.account-section-row').filter({hasText:'匯入草稿檔'});
+    await importRow.getByRole('button', {name:'匯入', exact:true}).waitFor();
     if (mobile) {
-      assert.ok(await button('匯入草稿檔').evaluate(node => {
+      assert.ok(await importRow.getByRole('button', {name:'匯入', exact:true}).evaluate(node => {
+        node.scrollIntoView({block:'center'});
         const r = node.getBoundingClientRect();
         return r.left >= 0 && r.right <= document.documentElement.clientWidth &&
           document.documentElement.scrollWidth <= innerWidth && node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-      }), '展開選單時匯入按鈕須完整可點');
+      }), '匯入按鈕須完整可點');
     }
-    await main.locator('.dash-topbar .dash-more summary').click();
+    await nav.getByRole('link', {name:'我的家', exact:true}).click();
+    await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
     await homeLogo.click();
     await page.locator('#entry-title').waitFor();
   });
@@ -6269,12 +6271,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('全站按鈕與元件規格、免費與加值說明', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     const INK = 'rgb(31, 29, 26)', WHITE = 'rgb(255, 255, 255)', LINEN = 'rgb(238, 234, 227)', FAINT = 'rgba(31, 29, 26, 0.4)';
+    // Tech Lead D2: the same scope list as the white-capsule rule in oak.css.
+    const CAPSULE_SELECTED_SCOPE = ':is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented)';
     // Visual spec A3 on every page: ink primary, linen secondary, ink selection, weight 600; text, backgrounds and
     // borders only in the seven colours; corners only 24, 16 or 12; headings 600 and body text 400; three kinds of tag;
     // no browser-native file control in sight, and a footer's actions on one line at one height.
     const spec = async where => {
       await page.mouse.move(0, 0);
-      const found = await main.evaluate(root => {
+      const found = await main.evaluate((root, scope) => {
         const shown = node => { const box = node.getBoundingClientRect(); return box.width > 0 && box.height > 0; };
         const look = node => { const style = getComputedStyle(node), box = node.getBoundingClientRect(); return {
           text:(node.getAttribute('aria-label') || node.textContent).trim().slice(0, 16), bg:style.backgroundColor, color:style.color,
@@ -6331,13 +6335,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         return {
           primary:actions.filter(node => node.matches('.primary, .premium-action, .start-upload') && !node.closest(compact)).map(look),
           secondary:actions.filter(node => node.matches('.secondary:not([aria-pressed="true"])') && !node.closest(compact)).map(look),
-          selected:[...root.querySelectorAll(':is(.seg-btn, .pill-btn, .space-chip, .space-tabs button, .view-modes button, .focus-modes button)[aria-pressed="true"]')].filter(shown).map(look),
+          selected:[...root.querySelectorAll(':is(.seg-btn, .pill-btn, .space-chip, .space-tabs button, .view-modes button, .focus-modes button)[aria-pressed="true"]')].filter(shown)
+            // Tech Lead D2: the filters in CAPSULE_SELECTED_SCOPE are a white capsule; everything else stays ink.
+            .map(node => ({...look(node), capsule:Boolean(node.closest(scope))})),
+          // D2 nit: the others in a capsule track are transparent at 400, so the choice is not carried by the background alone.
+          capsuleOff:[...root.querySelectorAll(scope + ' .seg-btn:not([aria-pressed="true"])')].filter(shown).map(look),
           nativeFiles:[...root.querySelectorAll('input[type=file]')].filter(node => shown(node) && getComputedStyle(node).opacity !== '0').length,
           off:[...off], tags,
           footers:[...root.querySelectorAll('.panel-footer, .focus-flow-footer, .unlock-actions')].filter(shown).map(footer =>
             [...footer.querySelectorAll(':scope > .button, :scope > button, :scope > .unlock-actions > .button')].filter(shown).map(look)),
         };
-      });
+      }, CAPSULE_SELECTED_SCOPE);
       for (const item of found.primary) {
         const want = item.disabled ? [LINEN, FAINT, '16px', '600'] : [INK, WHITE, '16px', '600'];
         assert.deepEqual([item.bg, item.color, item.radius, item.weight], want, where + ' 主要動作「' + item.text + '」');
@@ -6348,7 +6356,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         assert.deepEqual([item.bg, item.color, item.radius, item.weight], want, where + ' 次要動作「' + item.text + '」');
         assert.ok(item.height >= 52, where + ' 次要動作「' + item.text + '」高度 ' + item.height);
       }
-      for (const item of found.selected) assert.deepEqual([item.bg, item.color], [INK, WHITE], where + ' 選取中的「' + item.text + '」');
+      for (const item of found.selected.filter(item => item.capsule)) assert.deepEqual([item.bg, item.color, item.weight], [WHITE, INK, '600'], where + ' 選取中的「' + item.text + '」（白膠囊）');
+      for (const item of found.capsuleOff) assert.deepEqual([item.bg, item.color, item.weight], ['rgba(0, 0, 0, 0)', INK, '400'], where + ' 沒選的「' + item.text + '」（白膠囊軌道）');
+      for (const item of found.selected.filter(item => !item.capsule)) assert.deepEqual([item.bg, item.color], [INK, WHITE], where + ' 選取中的「' + item.text + '」');
       assert.equal(found.nativeFiles, 0, where + ' 不應露出瀏覽器原生選檔鈕');
       assert.deepEqual(found.off, [], where + ' 有不在視覺規格內的值');
       const tagLooks = ['rgb(111, 127, 104)', 'rgb(168, 72, 47)', LINEN];
@@ -7570,6 +7580,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await m.getByText('進階方案・第 2 步／2', {exact:true}).waitFor();
     assert.match(await m.locator('.paid-plan-row').innerText(), /進階\s*年繳/);
     await m.getByRole('radio', {name:'LINE Pay'}).check();
+    // 「D2 延伸：單選膠囊」: the chosen way to pay is the white capsule in ink at 600, the others transparent at 400.
+    const methods = await m.locator('.paid-board .paid-step-methods label').evaluateAll(labels => labels.map(label => {
+      const style = getComputedStyle(label);
+      return {text:label.innerText.trim(), checked:label.querySelector('input').checked, look:[style.backgroundColor, style.color, style.fontWeight]};
+    }));
+    assert.ok(methods.length > 1, 'H2 有好幾種付款方式');
+    for (const item of methods) assert.deepEqual(item.look, item.checked ? ['rgb(255, 255, 255)', 'rgb(31, 29, 26)', '600'] : ['rgba(0, 0, 0, 0)', 'rgb(31, 29, 26)', '400'],
+      'H2 付款方式「' + item.text + '」' + (item.checked ? '（選中，白膠囊）' : '（沒選）'));
+    assert.deepEqual(methods.filter(item => item.checked).map(item => item.text), ['LINE Pay']);
     await m.getByRole('checkbox', {name:'電子發票（示意）'}).uncheck();
     await on.link('回方案').click();   // NU2: back from H2 is the plans
     await on.title('選一個方案');

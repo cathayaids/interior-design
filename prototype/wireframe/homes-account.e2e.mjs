@@ -100,11 +100,10 @@ async function run(mode) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
     });
 
-    await step('收藏照原來的路進得去：「⋯」與帳號選單', async () => {
-      await main.getByLabel('更多操作', {exact:true}).first().click();
-      await main.getByRole('link', {name:'收藏', exact:true}).click();
+    await step('收藏照原來的路進得去：帳號選單（NU3 沒有「⋯」）', async () => {
+      assert.equal(await main.getByLabel('更多操作', {exact:true}).count(), 0);
+      await page.goto(base + '#homes?section=favorites');
       await main.getByRole('heading', {name:'還沒有收藏'}).waitFor();
-      assert.equal(new URL(page.url()).hash, '#homes?section=favorites');
       await page.goto(base + '#browse');
       await page.getByRole('button', {name:'我的帳號選單'}).first().click();
       await page.getByRole('menuitem', {name:'收藏'}).click();
@@ -116,15 +115,13 @@ async function run(mode) {
       await main.getByRole('heading', {name:'我的家', level:1}).waitFor();
     });
 
-    await step('G7 通知範例依選取的作品顯示，不會跳到別的家', async () => {
+    await step('G7 設定照 NU7：沒有作品選單和通知範例，資料與隱私有下載與匯入', async () => {
       await page.goto(base + '#settings?project=e2e-home-a');
       await main.getByRole('heading', {name:'設定',exact:true}).waitFor();
-      const example = main.getByRole('link', {name:'看通知範例',exact:true});
-      assert.equal(await example.getAttribute('href'), '#notices?project=e2e-home-a');
-      await main.getByRole('combobox', {name:'選擇作品',exact:true}).selectOption('e2e-home-b');
-      await page.waitForURL(url => url.hash === '#settings?project=e2e-home-b');
-      await main.getByText('這個作品開啟進階試玩後，就能查看通知範例。',{exact:true}).waitFor();
-      assert.equal(await example.count(), 0);
+      assert.equal(await main.getByRole('combobox', {name:'選擇作品',exact:true}).count(), 0);
+      assert.equal(await main.getByRole('link', {name:'看通知範例',exact:true}).count(), 0);
+      const rows = await main.locator('.account-privacy .account-section-row strong').allTextContents();
+      assert.deepEqual(rows, ['下載我的資料', '匯入草稿檔', '刪除帳號']);
       await page.goto(base + '#homes');
       await main.getByRole('heading',{name:'我的家',exact:true}).waitFor();
     });
@@ -147,9 +144,27 @@ async function run(mode) {
       await page.waitForURL(url => url.hash === '#home?project=e2e-home-a');
       await visible.getByRole('link', {name:'邀請家人'}).click();
       await page.waitForURL(url => url.hash === '#members?project=e2e-home-a');
-      await main.getByRole('heading', {name:'家人與共用', level:1}).waitFor();
+      // NMU5: the phone titles it 「新家的成員」 and opens with a 44px 「‹」 back to 我的家; the desktop keeps 家人與共用.
+      await main.getByRole('heading', {name:phone ? '新家的成員' : '家人與共用', level:1}).waitFor();
+      const back = main.locator('.account-phone-back');
+      assert.equal(await back.isVisible(), phone, '‹ only on the phone');
+      assert.equal(await main.getByRole('group', {name:'邀請的權限'}).isVisible(), !phone, 'the phone has no role switch, as on the board');
+      if (phone) {
+        const size = await back.boundingBox();
+        assert.deepEqual([Math.round(size.width), Math.round(size.height)], [44, 44], '‹ is a 44px target');
+        assert.equal(await back.getAttribute('href'), '#homes');
+        assert.equal(await back.getAttribute('aria-label'), '回我的家');
+        const invite = await main.locator('.account-invite .account-copy').boundingBox();
+        const tabbar = await page.getByRole('navigation', {name:'我的家分頁'}).boundingBox();
+        assert.ok(tabbar.y - (invite.y + invite.height) <= 32, 'the invite sits at the foot of the card: ' + (tabbar.y - invite.y - invite.height));
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
       await main.getByRole('button', {name:'用 LINE 傳邀請'}).click();
       await main.getByText('即將開放：試玩版還不能邀請家人，不會傳出任何訊息。').waitFor();
+      if (phone) {
+        await main.locator('.account-phone-back').click();
+        await page.waitForURL(url => url.hash === '#homes');
+      }
       await page.goto(base + '#home?project=e2e-home-a');
       await main.getByRole('heading', {name:'新家', level:1}).waitFor();
       // NU4: the menu's logo goes home; NMU4: the round 「‹」 goes back to 我的家.

@@ -218,6 +218,35 @@ async function run([width, height], layout) {
         await again.close();
       });
 
+      await step('F1 報價明細：沒有「本案工項明細」列；看報價明細才打開，收起後可以再打開', async () => {
+        const quote = await context.newPage();
+        quote.on('pageerror', error => errors.push(error.message));
+        await quote.goto(page.url());
+        await quote.locator('.quick-quote-card').getByRole('link', {name:'看報價明細', exact:true}).click();
+        await quote.waitForURL(url => url.hash.startsWith('#whole?') && url.hash.includes('detail=1'));
+        const details = quote.locator('[data-panel=whole] .cost-details');
+        await details.waitFor();
+        assert.equal(await details.evaluate(node => node.open), true, 'detail=1 opens the list');
+        await details.locator('summary').click();
+        await details.waitFor({state:'hidden'});
+        // N45: the fold leaves 「看報價明細」 in its place; NM0453: the phone footer has it already.
+        const again = quote.locator(phone ? '.whole-quote-details' : '.whole-quote-reopen');
+        assert.equal(await quote.locator('main').getByRole('button', {name:'看報價明細', exact:true}).count(), 1, 'one way back to the list');
+        assert.ok(await again.isVisible(), '看報價明細 shown after folding');
+        await again.click();
+        await details.waitFor();
+        assert.equal(await details.evaluate(node => node.open), true, 'reopened');
+        if (!phone) assert.equal(await again.isVisible(), false, 'the reopen control goes once the list is open');
+        // Without detail=1 the page is the board: no 「本案工項明細 ▾」 row and no extra control.
+        await quote.goto(quote.url().replace(/&detail=1/, ''));
+        await quote.reload();
+        await quote.locator('[data-panel=whole]').waitFor();
+        assert.equal(await details.isVisible(), false, 'no 本案工項明細 row');
+        assert.equal(await quote.locator('.whole-quote-reopen').isVisible(), false);
+        assert.equal(await quote.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+        await quote.close();
+      });
+
       await step('沒有 WebGL：顯示整戶平面，同樣不被蓋住、房間可選', async () => {
         const url = page.url();
         // The saved home is in this browser's storage: reopen it with WebGL turned off.
