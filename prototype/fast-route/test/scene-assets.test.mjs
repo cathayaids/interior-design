@@ -2,7 +2,7 @@ import './three-env.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
-const {Texture, TextureLoader} = await import('three');
+const {Group, Texture, TextureLoader} = await import('three');
 const {GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js');
 const {loadAssets, loadCatalogModels, loadHomeAssets} = await import('../lib/scene.js');
 
@@ -24,7 +24,7 @@ test('room view retries failed overview assets and shares successful assets with
   t.mock.method(GLTFLoader.prototype, 'loadAsync', async url => {
     const name = url.split('/').at(-1).replace(/\.glb$/, '');
     if (count(name) === 1 && (name === model || name === catalog)) throw new Error('model temporarily unavailable');
-    return {scene:{name}};
+    return {scene:Object.assign(new Group(), {name})};
   });
   t.mock.method(TextureLoader.prototype, 'loadAsync', async url => {
     const map = url.split('/').at(-1);
@@ -40,14 +40,15 @@ test('room view retries failed overview assets and shares successful assets with
   assert.deepEqual(await loadCatalogModels([{productId:catalog}]), {[catalog]:null});
 
   const [room, secondRoom, catalogModels] = await Promise.all([
-    loadAssets({...look, tableModel:catalog}),
+    loadAssets(look),
     loadAssets(look),
     loadCatalogModels([{productId:catalog}]),
   ]);
   assert.equal(room.mean[floor], '#e0ceaa');
   assert.equal(room.models[model].name, model);
   assert.equal(room.models[model], secondRoom.models[model]);
-  assert.equal(room.models[catalog], catalogModels[catalog]);
+  // AD-074: a trial product loads fitted to its record, apart from the room's own models.
+  assert.equal(catalogModels[catalog].userData.id, catalog);
   assert.ok(room.tex[floor].diff instanceof Texture);
   assert.equal(room.tex[floor], secondRoom.tex[floor]);
   assert.deepEqual(await loadAssets(look), secondRoom);

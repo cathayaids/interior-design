@@ -2,7 +2,9 @@
 
 Status: design record for review. The baseline is the AD-018 integration commit. The migrations linked below define the current tables and the new RoomState write constraint. The OpenAPI draft defines planned behavior where an operation is marked `x-status: planned`. The construction records and receipt storage described here are proposals.
 
-- [OpenAPI 3.1 contract (AD-046 draft)](editor-openapi.yaml)
+- [OpenAPI 3.1 contract v2.2 (current draft)](editor-openapi-v2.yaml), [what changed from v1](api-v2-changes.md)
+- [OpenAPI 3.1 contract v1 (AD-046, old version)](editor-openapi.yaml)
+- [Shared conventions for every module](module-conventions.md), [furniture catalogue tables](catalog-tables.md), [catalogue management API](catalog-admin.md)
 - [Base PostgreSQL tables](../../db/migrations/0001_init.sql)
 - [RoomState validation migration](../../db/migrations/0002_room_state_shape.sql)
 - [Current room-state implementation](../../prototype/fast-route/lib/edit-commands.js)
@@ -17,7 +19,7 @@ Each JSON document occupies one column value in one row. A project has multiple 
 | `home_versions` | `(project_id, version)` | One `model JSONB` value per whole-home geometry revision, with status and source metadata in columns. |
 | `rooms` | `(project_id, room_key)` | One `state JSONB` value per room. Separate `geometry JSONB` and optional `frame JSONB` values hold room inputs and coordinates. Keep `version` and `home_room_id` as columns. Geometry derived from HomeModel has the confirmed HomeModel as its source. |
 | `layout_events` | Unique `(project_id, room_key, version)` | One `commands JSONB` array and an optional `state_after JSONB` snapshot per event. Read the current layout from `rooms.state`. |
-| `room_edit_receipts` (proposed) | `(project_id, room_key, operation_id)` | Room foreign key, request digest, original response JSONB, and timestamp. Keep receipts with the project as specified by AD-046. |
+| `layout_events` receipt columns (`0006_room_edit_receipts.sql`) | Partial unique `(project_id, operation_id)` where `operation_id` is not null | Not a separate table: the migration adds `operation_id`, `request_sha256` and `receipt` to `layout_events`, so a resent operation returns the stored receipt instead of writing again (AD-046). |
 | Furniture catalog | Stable item ID and variant index | AD-045 proposes versioned catalog files as the source, with database projections for search when needed. Store asset references and placement rules in the catalog. |
 | `construction_revisions` (proposed) | `(project_id, version)` | See the construction section below. |
 
@@ -56,7 +58,7 @@ Proposed tables by trigger:
 
 | When needed | Tables and keys |
 | --- | --- |
-| Implement room-edit retry guarantees | `room_edit_receipts` with primary key `(project_id, room_key, operation_id)` and a room foreign key. |
+| Room-edit retry guarantees | Implemented by `0006_room_edit_receipts.sql`: `operation_id`, `request_sha256` and `receipt` columns on `layout_events` with a partial unique index on `(project_id, operation_id)`; no separate `room_edit_receipts` table. |
 | Introduce account ownership | `users(id)` and `projects.owner_user_id`. A project-owner index supports listing owned projects. |
 | Introduce editable collaboration | `project_members(project_id, user_id, role)` with a composite primary key and foreign keys to both parents. |
 | Issue reviewed construction drawings | `site_surveys(project_id, version)`, `construction_revisions(project_id, version)`, and revision-scoped `construction_elements`, `service_points`, `finish_specs` and `drawing_issues`. |
@@ -97,7 +99,7 @@ The planned OpenAPI write contract requires `target` and numeric room-local `x` 
 
 The OpenAPI contract separates catalog definitions from room placements. One catalog variant supplies physical dimensions in metres, a shared asset ID, editable material slots, and curated finish options. Each option maps slot IDs to shared finish IDs. The published release contains the referenced assets and finishes and stays available by version. Imported asset rotation is in degrees; placed rotation is in room-local radians.
 
-RoomState v2 references the project catalog version. Each placement contains a room-unique instance ID, an item ID and stable variant index, optional finish option, position and orientation. Omitting the finish option selects the pinned release's default, or the asset materials if no default is declared. No custom dimensions or free-form furniture materials are accepted in v2. Floors and walls can retain a separate map of catalog finish IDs.
+RoomState v2 references the project catalog version. Each placement contains a room-unique instance ID, an item ID and stable variant index, optional finish option, position and orientation. Omitting the finish option selects the pinned release's default, or the asset materials if no default is declared. Sizes are the catalogue's, except that range items (the rug) and room-sized pieces keep their own `sizeMm`, and the homeowner's own pieces are `custom` placements with their measured size (AD-081, decisions D1, D3, D15). Floors and walls keep a separate map of catalog finish IDs. The normaliser is `normalizeRoomStateV2` in `prototype/fast-route/lib/room-state-v2.js`; the schema is `RoomStateV2` in `editor-openapi-v2.yaml`. A v1 room becomes v2 through `convertV1ToV2(room, stateV1, catalog)` in `prototype/fast-route/lib/room-convert.js` (AD-083): every placement is computed with today's `roomLayout()`, so the converted room draws where v1 drew it, and everything v2 cannot keep as it was (an item not in the catalogue, a finish the item does not have, a size the catalogue corrects, a rug the homeowner resized off the size step, a piece the room was too small for or its shell did not fit, an edit that belongs to no piece) comes back in `losses` instead of disappearing.
 
 ```json
 {

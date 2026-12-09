@@ -1,0 +1,2878 @@
+{
+ "schema": "measured-assets/1",
+ "units": "mm",
+ "convention": "normalised model: metres in the scene, +y up, front facing +z, footprint centred on the origin, base at y = 0; bbox w along x, d along z, h along y",
+ "generatedBy": "node scripts/measure-assets.mjs",
+ "assets": [
+  {
+   "id": "asset:bigPlant",
+   "key": "bigPlant",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "plant",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/potted-plant-01.glb",
+   "sha256": "626a01fc60ab3caec84c059316820307997e74ebd1b8210fc9339b1092005a0f",
+   "bytes": 1562444,
+   "bbox": {
+    "w_mm": 587,
+    "d_mm": 634,
+    "h_mm": 1350
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 590,
+    "d_mm": 630,
+    "h_mm": 1350,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:blockSofa",
+   "key": "blockSofa",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": "fabric",
+   "placeOn": null,
+   "slot": "sofa",
+   "kind": "procedural",
+   "file": "proc:block",
+   "sha256": null,
+   "bytes": null,
+   "bbox": {
+    "w_mm": 2140,
+    "d_mm": 900,
+    "h_mm": 660
+   },
+   "bboxSource": "measured-procedural",
+   "recorded": null
+  },
+  {
+   "id": "asset:bust",
+   "key": "bust",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 350
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "accent",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/marble-bust.glb",
+   "sha256": "d7fb9a01585ea1fa3f9ce0134adee190a2a3166d0999d4bc0b2ab919929b5dcc",
+   "bytes": 193360,
+   "bbox": {
+    "w_mm": 185,
+    "d_mm": 204,
+    "h_mm": 350
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 180,
+    "d_mm": 200,
+    "h_mm": 350,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:caneChair",
+   "key": "caneChair",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/gallinera-chair.glb",
+   "sha256": "afbf4028034d58159d8f4f434e218ea75490202b85d74a9afc9c74e39b038bb0",
+   "bytes": 156676,
+   "bbox": {
+    "w_mm": 581,
+    "d_mm": 604,
+    "h_mm": 1034
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 580,
+    "d_mm": 600,
+    "h_mm": 1030,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:caneTable",
+   "key": "caneTable",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "table",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/gallinera-table.glb",
+   "sha256": "a2ce6a35da102d52752032793abb8870be11184877d7c3858555f28d36639e7f",
+   "bytes": 112232,
+   "bbox": {
+    "w_mm": 830,
+    "d_mm": 518,
+    "h_mm": 488
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 830,
+    "d_mm": 520,
+    "h_mm": 490,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:catStatue",
+   "key": "catStatue",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "accent",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/cat-statue.glb",
+   "sha256": "f92d688b07754a9beadb6a2ff439959a45473e17bd0b6002414b06a1d9adc3af",
+   "bytes": 238404,
+   "bbox": {
+    "w_mm": 153,
+    "d_mm": 250,
+    "h_mm": 283
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 150,
+    "d_mm": 250,
+    "h_mm": 280,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:chandelier01",
+   "key": "chandelier01",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 900
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "lamp",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/chandelier-01.glb",
+   "sha256": "7ee375e0ee569101ae73f3fd071702850793240485a7d8feff37444dfe5100ff",
+   "bytes": 964352,
+   "bbox": {
+    "w_mm": 746,
+    "d_mm": 816,
+    "h_mm": 798
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 750,
+    "d_mm": 820,
+    "h_mm": 800,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:chandelier02",
+   "key": "chandelier02",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "lamp",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/chandelier-02.glb",
+   "sha256": "53ab1cafbc3e6e0156b140624a0fe7b066ff87221181a81ff5bebf6645fb4093",
+   "bytes": 712896,
+   "bbox": {
+    "w_mm": 679,
+    "d_mm": 619,
+    "h_mm": 848
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 680,
+    "d_mm": 620,
+    "h_mm": 850,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:chandelier03",
+   "key": "chandelier03",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 900
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "lamp",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/chandelier-03.glb",
+   "sha256": "3eaf115502fb44944d7ab01d19e0bf7afb46ddcf6436def95f667c116b8534b8",
+   "bytes": 314548,
+   "bbox": {
+    "w_mm": 675,
+    "d_mm": 679,
+    "h_mm": 900
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 670,
+    "d_mm": 680,
+    "h_mm": 900,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:chineseSofa",
+   "key": "chineseSofa",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/chinese-sofa.glb",
+   "sha256": "faa5bc00302e19037c6acddd02ac101b3ca4abdb06934f3d1128e45389326f16",
+   "bytes": 60712,
+   "bbox": {
+    "w_mm": 2285,
+    "d_mm": 969,
+    "h_mm": 860
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 2290,
+    "d_mm": 970,
+    "h_mm": 860,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:classicTable",
+   "key": "classicTable",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": 1200,
+    "maxH_mm": 500
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "table",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/coffee-table-classic.glb",
+   "sha256": "85f8ecf0584f9ae088fea5c2de2564c0ff169772382ec920a02adf4de045e20b",
+   "bytes": 173516,
+   "bbox": {
+    "w_mm": 1200,
+    "d_mm": 758,
+    "h_mm": 408
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1200,
+    "d_mm": 760,
+    "h_mm": 410,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:clock",
+   "key": "clock",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": 360,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "accent",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/mantel-clock.glb",
+   "sha256": "70f095b1eea8fd0fa57a78a1460d06d83b2da094a0a091c97cd1d4380b5683e3",
+   "bytes": 182472,
+   "bbox": {
+    "w_mm": 342,
+    "d_mm": 126,
+    "h_mm": 160
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 340,
+    "d_mm": 130,
+    "h_mm": 160,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:cloudSofa",
+   "key": "cloudSofa",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": "fabric",
+   "placeOn": null,
+   "slot": "sofa",
+   "kind": "procedural",
+   "file": "proc:cloud",
+   "sha256": null,
+   "bytes": null,
+   "bbox": {
+    "w_mm": 2200,
+    "d_mm": 1000,
+    "h_mm": 850
+   },
+   "bboxSource": "measured-procedural",
+   "recorded": null
+  },
+  {
+   "id": "asset:cnCabinet",
+   "key": "cnCabinet",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 2000
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/chinese-cabinet.glb",
+   "sha256": "35624bf6ebb906e71dc4534e37dd1df552649bcf6a8493516a76f162d9e46b33",
+   "bytes": 200984,
+   "bbox": {
+    "w_mm": 879,
+    "d_mm": 380,
+    "h_mm": 2000
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 880,
+    "d_mm": 380,
+    "h_mm": 2000,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:cnChair",
+   "key": "cnChair",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 1000
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/chinese-armchair.glb",
+   "sha256": "27e1daeab21a6173cb594b2925f320a84ad6ea6e9b1f5b548612890c3c9177d5",
+   "bytes": 95396,
+   "bbox": {
+    "w_mm": 534,
+    "d_mm": 497,
+    "h_mm": 1000
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 530,
+    "d_mm": 500,
+    "h_mm": 1000,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:cnConsole",
+   "key": "cnConsole",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/chinese-console.glb",
+   "sha256": "7fe1da54c726b1ee4373eaeb21d5b602ecb5b9c8c36b3f9fb7ee0dfb32a0c881",
+   "bytes": 264052,
+   "bbox": {
+    "w_mm": 1720,
+    "d_mm": 339,
+    "h_mm": 661
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1720,
+    "d_mm": 340,
+    "h_mm": 660,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:cnLantern",
+   "key": "cnLantern",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 750
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "lamp",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/chinese-chandelier.glb",
+   "sha256": "2a905101c9f9a80f7e022f0aa3254494ff3bd030cfbd7a7ca0267be96e48a886",
+   "bytes": 182276,
+   "bbox": {
+    "w_mm": 878,
+    "d_mm": 879,
+    "h_mm": 748
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 880,
+    "d_mm": 880,
+    "h_mm": 750,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:cnStool",
+   "key": "cnStool",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/chinese-stool.glb",
+   "sha256": "2661053459c2ca82cc5f55e865170f8c8ba5620c647132003db0eca8b96db131",
+   "bytes": 66076,
+   "bbox": {
+    "w_mm": 599,
+    "d_mm": 506,
+    "h_mm": 631
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 600,
+    "d_mm": 510,
+    "h_mm": 630,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:coffee",
+   "key": "coffee",
+   "origin": "library",
+   "transform": {
+    "rotY": 90,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "table",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/coffee-table.glb",
+   "sha256": "b11ec5a58bae56929fc2f71a2368a89547e9c698dce06bc3d046127ca79574c2",
+   "bytes": 187076,
+   "bbox": {
+    "w_mm": 1202,
+    "d_mm": 600,
+    "h_mm": 390
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1200,
+    "d_mm": 600,
+    "h_mm": 390,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:commode",
+   "key": "commode",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/gothic-commode.glb",
+   "sha256": "4f00abd7a8ba5c37a02924c42ac509af04a96b31e981d1553474f1d9d52539a3",
+   "bytes": 105176,
+   "bbox": {
+    "w_mm": 1201,
+    "d_mm": 581,
+    "h_mm": 1212
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1200,
+    "d_mm": 580,
+    "h_mm": 1210,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:console",
+   "key": "console",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/classic-console.glb",
+   "sha256": "1a385d5d41f59f26333fec0fe4249e3b35e23c8b7221e5ff5c5048ca8997304f",
+   "bytes": 167536,
+   "bbox": {
+    "w_mm": 1543,
+    "d_mm": 589,
+    "h_mm": 949
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1540,
+    "d_mm": 590,
+    "h_mm": 950,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:dayBed",
+   "key": "dayBed",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/day-bed.glb",
+   "sha256": "6d9d92c57fc8a4084db48e376dcc214e40dc1674c4ac3257d472573ae8c1096a",
+   "bytes": 148088,
+   "bbox": {
+    "w_mm": 1973,
+    "d_mm": 855,
+    "h_mm": 1127
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1970,
+    "d_mm": 850,
+    "h_mm": 1130,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:dispShelf",
+   "key": "dispShelf",
+   "origin": "library",
+   "transform": {
+    "rotY": 90,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/display-shelves.glb",
+   "sha256": "4a19473eca36e7c78753f23935be48ab113a19606a6aea2fab9e4173bb235e12",
+   "bytes": 158288,
+   "bbox": {
+    "w_mm": 1078,
+    "d_mm": 372,
+    "h_mm": 1556
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1080,
+    "d_mm": 370,
+    "h_mm": 1560,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:drawer",
+   "key": "drawer",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": 1150,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/vintage-drawer.glb",
+   "sha256": "fb3b3a0f8a4383fe0b64a1078d46de046ac8321cc829f4d8e6d287d457ff8515",
+   "bytes": 288832,
+   "bbox": {
+    "w_mm": 1150,
+    "d_mm": 675,
+    "h_mm": 731
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1150,
+    "d_mm": 680,
+    "h_mm": 730,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:drawerCab",
+   "key": "drawerCab",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/drawer-cabinet.glb",
+   "sha256": "0d3cefc6bed2d9514082f7ddc2ba49c811ec8317614d4adba2e838979cbeb0a5",
+   "bytes": 161604,
+   "bbox": {
+    "w_mm": 1141,
+    "d_mm": 488,
+    "h_mm": 1881
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1140,
+    "d_mm": 490,
+    "h_mm": 1880,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:elephant",
+   "key": "elephant",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 2
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "accent",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/wooden-elephant.glb",
+   "sha256": "afca7b6336ca48127a4f82e4c9586e9554f7cf9c778a5e1994a6ca48493cadb6",
+   "bytes": 108852,
+   "bbox": {
+    "w_mm": 218,
+    "d_mm": 115,
+    "h_mm": 192
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 220,
+    "d_mm": 120,
+    "h_mm": 190,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:frenchChair",
+   "key": "frenchChair",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/armchair-01.glb",
+   "sha256": "15cf79d2977252503664028cbf98178e1c1411411d4554478185a3d951291273",
+   "bytes": 242568,
+   "bbox": {
+    "w_mm": 848,
+    "d_mm": 766,
+    "h_mm": 1065
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 850,
+    "d_mm": 770,
+    "h_mm": 1070,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:glam",
+   "key": "glam",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": "fabric",
+   "placeOn": null,
+   "slot": "sofa",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/sofa.glb",
+   "sha256": "2e956d54cb23391cb1227130a91bd9f576fbb6711f4ea7a55c2d640ea570e640",
+   "bytes": 514868,
+   "bbox": {
+    "w_mm": 2188,
+    "d_mm": 1023,
+    "h_mm": 788
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 2190,
+    "d_mm": 1020,
+    "h_mm": 790,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:globe",
+   "key": "globe",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": "globe|glass",
+   "placeOn": null,
+   "slot": "lamp",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/ceiling-lamp.glb",
+   "sha256": "0885c7e786f48c65de2d685a3dc440d44da052d110cd77071c74e40ea5f3b8ee",
+   "bytes": 190452,
+   "bbox": {
+    "w_mm": 432,
+    "d_mm": 432,
+    "h_mm": 952
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 430,
+    "d_mm": 430,
+    "h_mm": 950,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:gothicTable",
+   "key": "gothicTable",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": 1100,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "table",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/gothic-coffee-table.glb",
+   "sha256": "57d36f8af381f1e8af3e51b3e784d97a797b8901c4d4d0fda9808e4d32fb498b",
+   "bytes": 997652,
+   "bbox": {
+    "w_mm": 1100,
+    "d_mm": 1100,
+    "h_mm": 426
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1100,
+    "d_mm": 1100,
+    "h_mm": 430,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:greenChair",
+   "key": "greenChair",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 950
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/green-chair.glb",
+   "sha256": "e42080631b1a070a4ef382f90e791cd858afea88b7f825a65a3cda867688f538",
+   "bytes": 117068,
+   "bbox": {
+    "w_mm": 604,
+    "d_mm": 596,
+    "h_mm": 950
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 600,
+    "d_mm": 600,
+    "h_mm": 950,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:horse",
+   "key": "horse",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1.3
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "accent",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/horse-statue.glb",
+   "sha256": "4486f9e33be45be258bbaa81b93972756b7f267fc2ccf6e786db29fc8122e453",
+   "bytes": 220880,
+   "bbox": {
+    "w_mm": 212,
+    "d_mm": 140,
+    "h_mm": 286
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 210,
+    "d_mm": 140,
+    "h_mm": 290,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:industrialLamp",
+   "key": "industrialLamp",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "lamp",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/hanging-industrial-lamp.glb",
+   "sha256": "81018e148ad252b544f55d7241821af7d0046df417ce6bf31ef62bc930b91de8",
+   "bytes": 469296,
+   "bbox": {
+    "w_mm": 550,
+    "d_mm": 550,
+    "h_mm": 1355
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 550,
+    "d_mm": 550,
+    "h_mm": 1360,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:ironTable",
+   "key": "ironTable",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 500
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "table",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/industrial-coffee-table.glb",
+   "sha256": "30af615f387ef921ecca1a8b09d3814234e4cab61d15e95c5b7c11226bfc5a54",
+   "bytes": 1415460,
+   "bbox": {
+    "w_mm": 610,
+    "d_mm": 594,
+    "h_mm": 500
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 610,
+    "d_mm": 590,
+    "h_mm": 500,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:lantern",
+   "key": "lantern",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 850
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "lamp",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/lantern-chandelier-01.glb",
+   "sha256": "2d10cda560ac6d863d0e221e6ccd7bdaed77914cea653cde4c75293ed61cfb0d",
+   "bytes": 461784,
+   "bbox": {
+    "w_mm": 561,
+    "d_mm": 557,
+    "h_mm": 850
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 560,
+    "d_mm": 560,
+    "h_mm": 850,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:leatherChair",
+   "key": "leatherChair",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/modern-arm-chair-01.glb",
+   "sha256": "7acc23c114dd4ee16d22ab05577fdc640a832b6136c795223e3a774defeb79b5",
+   "bytes": 323156,
+   "bbox": {
+    "w_mm": 820,
+    "d_mm": 987,
+    "h_mm": 1023
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 820,
+    "d_mm": 990,
+    "h_mm": 1020,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:lightShelf",
+   "key": "lightShelf",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/light-shelves.glb",
+   "sha256": "951828d368102deb0cdce919bf8cc641c5b0db48ca830381e52dd17d2c420a99",
+   "bytes": 89284,
+   "bbox": {
+    "w_mm": 511,
+    "d_mm": 367,
+    "h_mm": 1125
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 510,
+    "d_mm": 370,
+    "h_mm": 1130,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:loungeChair",
+   "key": "loungeChair",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/mid-century-lounge-chair.glb",
+   "sha256": "be77d99f4178e44e78894c58e6140629250733b622075871442920d6f07067ef",
+   "bytes": 245704,
+   "bbox": {
+    "w_mm": 1009,
+    "d_mm": 1190,
+    "h_mm": 1169
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1010,
+    "d_mm": 1190,
+    "h_mm": 1170,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:ottoman",
+   "key": "ottoman",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/ottoman.glb",
+   "sha256": "4a958ff636f8c373bcd3d2352ac97fa28b5d58fdc92fd70322a5512abe0c2861",
+   "bytes": 173944,
+   "bbox": {
+    "w_mm": 885,
+    "d_mm": 621,
+    "h_mm": 624
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 880,
+    "d_mm": 620,
+    "h_mm": 620,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:paintCab",
+   "key": "paintCab",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/painted-cabinet.glb",
+   "sha256": "8988a38baaa7eb4ca792cda9663eb2489c2249483e375cbc4ff242515dccf6aa",
+   "bytes": 159344,
+   "bbox": {
+    "w_mm": 1195,
+    "d_mm": 617,
+    "h_mm": 1182
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1190,
+    "d_mm": 620,
+    "h_mm": 1180,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:paintChair",
+   "key": "paintChair",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/painted-chair.glb",
+   "sha256": "538c28b7c0df4c11be3af254aa20db2a1a715f13e67138d834423d98ec03a370",
+   "bytes": 79736,
+   "bbox": {
+    "w_mm": 432,
+    "d_mm": 540,
+    "h_mm": 956
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 430,
+    "d_mm": 540,
+    "h_mm": 960,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:paintTable",
+   "key": "paintTable",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": 1200,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "table",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/painted-table.glb",
+   "sha256": "aec31f7d19d785134e00bd5679618dd0d521662facd5cc810c2c609bb6f89d56",
+   "bytes": 51456,
+   "bbox": {
+    "w_mm": 1200,
+    "d_mm": 567,
+    "h_mm": 478
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1200,
+    "d_mm": 570,
+    "h_mm": 480,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:planterBox",
+   "key": "planterBox",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "plant",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/planter-box.glb",
+   "sha256": "ad2539ca32c89c54aae4a883acbad1a6873a63d85a3894df7db2fb2542cf8202",
+   "bytes": 151524,
+   "bbox": {
+    "w_mm": 913,
+    "d_mm": 414,
+    "h_mm": 425
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 910,
+    "d_mm": 410,
+    "h_mm": 420,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:potPlant",
+   "key": "potPlant",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "plant",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/potted-plant-02.glb",
+   "sha256": "dbf0116692e94c156445542dae298ffc42a1397b923bb3fc971310b658b94ca4",
+   "bytes": 1250188,
+   "bbox": {
+    "w_mm": 701,
+    "d_mm": 657,
+    "h_mm": 841
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 700,
+    "d_mm": 660,
+    "h_mm": 840,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:rockChair",
+   "key": "rockChair",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/rocking-chair.glb",
+   "sha256": "8031050e3beabc460b177cc671c6095843249948105a1b496ee25dc4d07c345c",
+   "bytes": 164504,
+   "bbox": {
+    "w_mm": 708,
+    "d_mm": 834,
+    "h_mm": 995
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 710,
+    "d_mm": 830,
+    "h_mm": 990,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:roundTable",
+   "key": "roundTable",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": 1000,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "table",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/coffee-table-round-01.glb",
+   "sha256": "39ae9f1c91333462df7b07909f404609a782e7ca92beb05ce275b5770cac7e8b",
+   "bytes": 186012,
+   "bbox": {
+    "w_mm": 1000,
+    "d_mm": 1000,
+    "h_mm": 377
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1000,
+    "d_mm": 1000,
+    "h_mm": 380,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:roundWoodTable",
+   "key": "roundWoodTable",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": 1000,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "table",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/coffee-table-02.glb",
+   "sha256": "67161ff279c6d8c225e271db22ab7d2586add3412637d37a9579c76e6f115a56",
+   "bytes": 281960,
+   "bbox": {
+    "w_mm": 1000,
+    "d_mm": 1000,
+    "h_mm": 308
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1000,
+    "d_mm": 1000,
+    "h_mm": 310,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:screenCn",
+   "key": "screenCn",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "screen",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/screen-panels.glb",
+   "sha256": "b89eff1c38c2de3f2c4a4fce7d9a4334f47bff92e964427177274b63de0f3e6a",
+   "bytes": 108784,
+   "bbox": {
+    "w_mm": 1294,
+    "d_mm": 377,
+    "h_mm": 1603
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1290,
+    "d_mm": 380,
+    "h_mm": 1600,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:sheenChair",
+   "key": "sheenChair",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/sheen-chair.glb",
+   "sha256": "e0e145322a7e7e6abbb73cf0b7849043854c3ddfdf43248e326646d640a70aa1",
+   "bytes": 1335440,
+   "bbox": {
+    "w_mm": 827,
+    "d_mm": 570,
+    "h_mm": 686
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 830,
+    "d_mm": 570,
+    "h_mm": 690,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:sheenSofa",
+   "key": "sheenSofa",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/sheen-wood-leather-sofa.glb",
+   "sha256": "bfdba4377be183d9108e8ea164c821e43e1ff3465deddc2d8a56890af11e99b3",
+   "bytes": 1835896,
+   "bbox": {
+    "w_mm": 2726,
+    "d_mm": 923,
+    "h_mm": 1117
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 2730,
+    "d_mm": 920,
+    "h_mm": 1120,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:sofa01",
+   "key": "sofa01",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/sofa-01.glb",
+   "sha256": "8f77c3b80f8c040306ecdef0d3f1ecbd4ad7780eedc50b10cd0ea11501eeafbd",
+   "bytes": 165920,
+   "bbox": {
+    "w_mm": 1571,
+    "d_mm": 658,
+    "h_mm": 797
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1570,
+    "d_mm": 660,
+    "h_mm": 800,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:sofa02",
+   "key": "sofa02",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/sofa-02.glb",
+   "sha256": "23b0ff2a87f72e5ef29c4ef7f271737f4c435e0b469f0b01413d34b78f0d51d2",
+   "bytes": 134000,
+   "bbox": {
+    "w_mm": 1807,
+    "d_mm": 818,
+    "h_mm": 709
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1810,
+    "d_mm": 820,
+    "h_mm": 710,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:steelShelf",
+   "key": "steelShelf",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": 1400,
+    "maxH_mm": 2000
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/steel-shelves.glb",
+   "sha256": "946945f2c47141c4f0cbb8c753377bfe5c2cc970064fc773eb597ee6ecaf3b75",
+   "bytes": 365848,
+   "bbox": {
+    "w_mm": 1400,
+    "d_mm": 429,
+    "h_mm": 1377
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1400,
+    "d_mm": 430,
+    "h_mm": 1380,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:succulent",
+   "key": "succulent",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1.6
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "plant",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/plant.glb",
+   "sha256": "56b4950453a47f0eed0f793971daec75d481fa4b65ad0f74a9b41446c922d320",
+   "bytes": 356552,
+   "bbox": {
+    "w_mm": 269,
+    "d_mm": 296,
+    "h_mm": 428
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 270,
+    "d_mm": 300,
+    "h_mm": 430,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:tallCab",
+   "key": "tallCab",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 1900
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/painted-cabinet-02.glb",
+   "sha256": "1216866b44256ef5419ebee30662ba816c7f29a4ef801d16686485fa4f638019",
+   "bytes": 64564,
+   "bbox": {
+    "w_mm": 737,
+    "d_mm": 534,
+    "h_mm": 1900
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 740,
+    "d_mm": 530,
+    "h_mm": 1900,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:teaSet",
+   "key": "teaSet",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": 500,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "accent",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/tea-set.glb",
+   "sha256": "db16797fb10f59922defedba090b581d302eecf160cb1d12f70d2d93db63212d",
+   "bytes": 233564,
+   "bbox": {
+    "w_mm": 500,
+    "d_mm": 263,
+    "h_mm": 90
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 500,
+    "d_mm": 260,
+    "h_mm": 90,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:teaTable",
+   "key": "teaTable",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "table",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/chinese-tea-table.glb",
+   "sha256": "ea4a8b758b80cbfd8eb45f9dbcfff0174966f7753f4f2c61996926fdf258644a",
+   "bytes": 124528,
+   "bbox": {
+    "w_mm": 841,
+    "d_mm": 836,
+    "h_mm": 499
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 840,
+    "d_mm": 840,
+    "h_mm": 500,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:vaseBrass",
+   "key": "vaseBrass",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "accent",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/vase-brass.glb",
+   "sha256": "4c43fca4b7cf4d6dfaedd080eadf8e822666d62e62c2cbc959095ef8ec84af96",
+   "bytes": 236444,
+   "bbox": {
+    "w_mm": 210,
+    "d_mm": 210,
+    "h_mm": 529
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 210,
+    "d_mm": 210,
+    "h_mm": 530,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:vaseJp",
+   "key": "vaseJp",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "accent",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/vase-ceramic.glb",
+   "sha256": "e67f1aab238bb6b8cb24460a20efe84a726192b03a5569302d1d32477b0b8425",
+   "bytes": 360456,
+   "bbox": {
+    "w_mm": 112,
+    "d_mm": 112,
+    "h_mm": 414
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 110,
+    "d_mm": 110,
+    "h_mm": 410,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:vaseOld",
+   "key": "vaseOld",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "accent",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/vase-antique.glb",
+   "sha256": "9085b43314eb79ea8e4fdcc600bb490d339ccbc6228947ff9a23f19f05e5ba5e",
+   "bytes": 264552,
+   "bbox": {
+    "w_mm": 255,
+    "d_mm": 255,
+    "h_mm": 440
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 260,
+    "d_mm": 260,
+    "h_mm": 440,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:vaseTall",
+   "key": "vaseTall",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 340
+   },
+   "tint": null,
+   "placeOn": "table",
+   "slot": "accent",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/vase-ceramic-01.glb",
+   "sha256": "d94cc3228a06ee26434b3e5af725d18637fdf5902ecb97d612ef8569b6df018f",
+   "bytes": 81192,
+   "bbox": {
+    "w_mm": 173,
+    "d_mm": 173,
+    "h_mm": 340
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 170,
+    "d_mm": 170,
+    "h_mm": 340,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:woodBench",
+   "key": "woodBench",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/wooden-bench.glb",
+   "sha256": "9c24e587d7f677ffc3338b682b0e24955d4c367b27098eb9e07831f8b8ad4e4e",
+   "bytes": 65824,
+   "bbox": {
+    "w_mm": 1165,
+    "d_mm": 496,
+    "h_mm": 889
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1160,
+    "d_mm": 500,
+    "h_mm": 890,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:woodChair",
+   "key": "woodChair",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 1300
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "chair",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/wooden-chair.glb",
+   "sha256": "1fa19a25cf3ee8884cf401a28e11953e09d492871fcc3ca59691019a94f82ff0",
+   "bytes": 236832,
+   "bbox": {
+    "w_mm": 393,
+    "d_mm": 376,
+    "h_mm": 1300
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 390,
+    "d_mm": 380,
+    "h_mm": 1300,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:woodSofa",
+   "key": "woodSofa",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/wood-sofa.glb",
+   "sha256": "672304ce848e8e04206286f920c277920f46b2c229cbb80d75b515bca59b3573",
+   "bytes": 270092,
+   "bbox": {
+    "w_mm": 2452,
+    "d_mm": 787,
+    "h_mm": 1281
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 2450,
+    "d_mm": 790,
+    "h_mm": 1280,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:woodTable",
+   "key": "woodTable",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "table",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/small-wooden-table-01.glb",
+   "sha256": "e9430fb8e9748377842f555ea5b95f1289a22ea76c4cc44977fb0f19e71dc836",
+   "bytes": 127288,
+   "bbox": {
+    "w_mm": 916,
+    "d_mm": 440,
+    "h_mm": 533
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 920,
+    "d_mm": 440,
+    "h_mm": 530,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:wornShelf",
+   "key": "wornShelf",
+   "origin": "library",
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": 2000
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "side",
+   "kind": "model",
+   "file": "docs/proposal/product-design/prototype/models/worn-bookshelf.glb",
+   "sha256": "134b5425d9fa87cbd27700bad7aca721c56c64609009aeb97b41b502aafa9335",
+   "bytes": 164168,
+   "bbox": {
+    "w_mm": 1332,
+    "d_mm": 564,
+    "h_mm": 2000
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1330,
+    "d_mm": 560,
+    "h_mm": 2000,
+    "from": "library.json"
+   }
+  },
+  {
+   "id": "asset:mock-chair-01",
+   "key": "mock-chair-01",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-chair-01.glb",
+   "sha256": "52419d54077bc5c7bc9f44fa68ceb19bb58a4a9d0d36e40142712ded72aee80c",
+   "bytes": 179236,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "armchair",
+   "bbox": {
+    "w_mm": 600,
+    "d_mm": 650,
+    "h_mm": 830
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 600,
+    "d_mm": 650,
+    "h_mm": 830,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-chair-02",
+   "key": "mock-chair-02",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-chair-02.glb",
+   "sha256": "49791064823237b5ff7ca9ad5be3d573b51d0d7d5161ec3415977a8d575005cd",
+   "bytes": 179252,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "armchair",
+   "bbox": {
+    "w_mm": 730,
+    "d_mm": 790,
+    "h_mm": 850
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 730,
+    "d_mm": 790,
+    "h_mm": 850,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-chair-03",
+   "key": "mock-chair-03",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-chair-03.glb",
+   "sha256": "c892b196e7902c64ab8b20563902729d62293a20166cd62c6410f724746305c9",
+   "bytes": 174204,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "armchair",
+   "bbox": {
+    "w_mm": 760,
+    "d_mm": 820,
+    "h_mm": 860
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 760,
+    "d_mm": 820,
+    "h_mm": 860,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-chair-04",
+   "key": "mock-chair-04",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-chair-04.glb",
+   "sha256": "c978734cbfa65bad85fe10c2ccc3ca06e310bd905edb5cab743cdb34e14b9fda",
+   "bytes": 174200,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "armchair",
+   "bbox": {
+    "w_mm": 820,
+    "d_mm": 987,
+    "h_mm": 1023
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 820,
+    "d_mm": 987,
+    "h_mm": 1023,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-chair-05",
+   "key": "mock-chair-05",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-chair-05.glb",
+   "sha256": "f35d91d7c696142efd7ec1a55831f86bff826737eea555f1124a0510deca9d78",
+   "bytes": 109392,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "armchair",
+   "bbox": {
+    "w_mm": 520,
+    "d_mm": 590,
+    "h_mm": 740
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 520,
+    "d_mm": 590,
+    "h_mm": 740,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-chair-06",
+   "key": "mock-chair-06",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-chair-06.glb",
+   "sha256": "d29863946f3ee1ba1294ac4d611578b6db4a9e9d9184b54da7d2b6fd8dd57579",
+   "bytes": 2951764,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "armchair",
+   "bbox": {
+    "w_mm": 630,
+    "d_mm": 700,
+    "h_mm": 810
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 630,
+    "d_mm": 700,
+    "h_mm": 810,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-chair-07",
+   "key": "mock-chair-07",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-chair-07.glb",
+   "sha256": "04803f6bf98433dabf9d8d11f655bd4143400c4b9701c14b3d25dc323e4c75f0",
+   "bytes": 109404,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "armchair",
+   "bbox": {
+    "w_mm": 720,
+    "d_mm": 730,
+    "h_mm": 680
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 720,
+    "d_mm": 730,
+    "h_mm": 680,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-chair-08",
+   "key": "mock-chair-08",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-chair-08.glb",
+   "sha256": "ce7d8b5581cba77b05786f37c5ca42ca11872a7f29d6f2ab7d793712093021fc",
+   "bytes": 174180,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "armchair",
+   "bbox": {
+    "w_mm": 790,
+    "d_mm": 840,
+    "h_mm": 1120
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 790,
+    "d_mm": 840,
+    "h_mm": 1120,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-sofa-01",
+   "key": "mock-sofa-01",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-sofa-01.glb",
+   "sha256": "46b2767371a6bfd6e7167af159a9bcfaa27605f819db58e3d73b04fde08959fa",
+   "bytes": 238960,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "bbox": {
+    "w_mm": 1500,
+    "d_mm": 800,
+    "h_mm": 800
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1500,
+    "d_mm": 800,
+    "h_mm": 800,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-sofa-02",
+   "key": "mock-sofa-02",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-sofa-02.glb",
+   "sha256": "57eb07be50e3e9444a07300031dd9f5b377c948ca2eacaca7c64b2dfac28d72e",
+   "bytes": 244028,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "bbox": {
+    "w_mm": 1780,
+    "d_mm": 860,
+    "h_mm": 810
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1780,
+    "d_mm": 860,
+    "h_mm": 810,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-sofa-03",
+   "key": "mock-sofa-03",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-sofa-03.glb",
+   "sha256": "d339c990f76d5d4e31a7bbe7d3162a7e4bdc34c73ac4de9196c80878cc59ce41",
+   "bytes": 303796,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "bbox": {
+    "w_mm": 2150,
+    "d_mm": 930,
+    "h_mm": 850
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 2150,
+    "d_mm": 930,
+    "h_mm": 850,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-sofa-04",
+   "key": "mock-sofa-04",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-sofa-04.glb",
+   "sha256": "28efc770e91c4e5c60471021a9f4d827355b3e3c69f2a25bf6bdb0f244487935",
+   "bytes": 303796,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "bbox": {
+    "w_mm": 2520,
+    "d_mm": 1010,
+    "h_mm": 880
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 2520,
+    "d_mm": 1010,
+    "h_mm": 880,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-sofa-05",
+   "key": "mock-sofa-05",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-sofa-05.glb",
+   "sha256": "f5e301b667b2eb46b18e4e7e3e6f4ed6c1ec63d89b05d5eede83e9a68f6b61e3",
+   "bytes": 174204,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "bbox": {
+    "w_mm": 1260,
+    "d_mm": 710,
+    "h_mm": 740
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1260,
+    "d_mm": 710,
+    "h_mm": 740,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-sofa-06",
+   "key": "mock-sofa-06",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-sofa-06.glb",
+   "sha256": "a7276923dc8217020458985100c398ee51c5e08af1ffc544007c9ef62197a0ed",
+   "bytes": 244052,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "bbox": {
+    "w_mm": 1620,
+    "d_mm": 780,
+    "h_mm": 690
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1620,
+    "d_mm": 780,
+    "h_mm": 690,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-sofa-07",
+   "key": "mock-sofa-07",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-sofa-07.glb",
+   "sha256": "70ca8ddc95bec79885378317e80426a61122497796c973f67602cf60b4aacdf7",
+   "bytes": 308864,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "bbox": {
+    "w_mm": 1960,
+    "d_mm": 790,
+    "h_mm": 840
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1960,
+    "d_mm": 790,
+    "h_mm": 840,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-sofa-08",
+   "key": "mock-sofa-08",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-sofa-08.glb",
+   "sha256": "5124942b7b7c23c7d1f2ec85a260b08c40163f0c8516a9d8a45cde203d8bdd7f",
+   "bytes": 303776,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "sofa",
+   "bbox": {
+    "w_mm": 2400,
+    "d_mm": 1550,
+    "h_mm": 790
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 2400,
+    "d_mm": 1550,
+    "h_mm": 790,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-table-01",
+   "key": "mock-table-01",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-table-01.glb",
+   "sha256": "12298eea395920a511450ee50c69b912dc9d5faadf23616a09bc7aa64d1b942d",
+   "bytes": 43800,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "coffee_table",
+   "bbox": {
+    "w_mm": 680,
+    "d_mm": 450,
+    "h_mm": 380
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 680,
+    "d_mm": 450,
+    "h_mm": 380,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-table-02",
+   "key": "mock-table-02",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-table-02.glb",
+   "sha256": "d6b1632d455aac9350a6295e4ac88f3fd5ef2c83c5942ad7e5e06641236ace92",
+   "bytes": 20164,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "coffee_table",
+   "bbox": {
+    "w_mm": 950,
+    "d_mm": 510,
+    "h_mm": 410
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 950,
+    "d_mm": 510,
+    "h_mm": 410,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-table-03",
+   "key": "mock-table-03",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-table-03.glb",
+   "sha256": "99431090a81f4c26ae5493d1d2047650799d19ae7a2f19cfe42637acb135037b",
+   "bytes": 18796,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "coffee_table",
+   "bbox": {
+    "w_mm": 560,
+    "d_mm": 560,
+    "h_mm": 400
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 560,
+    "d_mm": 560,
+    "h_mm": 400,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-table-04",
+   "key": "mock-table-04",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-table-04.glb",
+   "sha256": "b91d14659939e690fe02f49243c2456cfa6a0f235b6571f3cfaa8be535829a80",
+   "bytes": 99264,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "coffee_table",
+   "bbox": {
+    "w_mm": 1150,
+    "d_mm": 800,
+    "h_mm": 420
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1150,
+    "d_mm": 800,
+    "h_mm": 420,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-table-05",
+   "key": "mock-table-05",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-table-05.glb",
+   "sha256": "f5eb183474b608034996e165171d3dcb39e9c4c4390acdce65d08f5bc50e9a20",
+   "bytes": 76208,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "coffee_table",
+   "bbox": {
+    "w_mm": 850,
+    "d_mm": 340,
+    "h_mm": 390
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 850,
+    "d_mm": 340,
+    "h_mm": 390,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-table-06",
+   "key": "mock-table-06",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-table-06.glb",
+   "sha256": "ab93f10b3ccc739b892e7916dfa4ff23796d80cf11d0d0e8000a5acb71c44480",
+   "bytes": 20164,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "coffee_table",
+   "bbox": {
+    "w_mm": 540,
+    "d_mm": 540,
+    "h_mm": 320
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 540,
+    "d_mm": 540,
+    "h_mm": 320,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-table-07",
+   "key": "mock-table-07",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-table-07.glb",
+   "sha256": "d79194edb067243beca79d5279077d031608a202e8634f0e0cda796123c4aec2",
+   "bytes": 43780,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "coffee_table",
+   "bbox": {
+    "w_mm": 780,
+    "d_mm": 500,
+    "h_mm": 430
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 780,
+    "d_mm": 500,
+    "h_mm": 430,
+    "from": "render-assets.json"
+   }
+  },
+  {
+   "id": "asset:mock-table-08",
+   "key": "mock-table-08",
+   "origin": "trial",
+   "kind": "model",
+   "file": "prototype/fast-route/assets/models/mock-table-08.glb",
+   "sha256": "fd0bba013f7bfeaf976d72d54ad143e51d0614a5d8590d9cb7c0e08885f0ad88",
+   "bytes": 18800,
+   "transform": {
+    "rotY": 0,
+    "scale": 1
+   },
+   "fit": {
+    "maxW_mm": null,
+    "maxH_mm": null
+   },
+   "tint": null,
+   "placeOn": null,
+   "slot": "coffee_table",
+   "bbox": {
+    "w_mm": 1080,
+    "d_mm": 650,
+    "h_mm": 360
+   },
+   "bboxSource": "measured-normalised",
+   "recorded": {
+    "w_mm": 1080,
+    "d_mm": 650,
+    "h_mm": 360,
+    "from": "render-assets.json"
+   }
+  }
+ ]
+}

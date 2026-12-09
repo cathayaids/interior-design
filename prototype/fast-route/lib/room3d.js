@@ -1620,7 +1620,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const painter = createPainter({ textures: experience?.textureBase, request: () => scheduler.request() });
   if (experience?.materials) painter.set(null, experience.materials);
   let library = null, minimap = null;
-  const libraryModels = () => (library ??= createModelLibrary({ models: experience?.libraryModels ?? globalThis.HB_CATALOG?.MODELS ?? {}, base: experience?.libraryBase }));
+  const libraryModels = () => (library ??= createModelLibrary({ models: experience?.libraryModels, base: experience?.libraryBase }));
   const coverModels = new Set();
   const hydrate = () => {
     const r = room;

@@ -1,11 +1,9 @@
-// AD-018 M0: HomeModel v1 (lib/home-model.js) — old projects unchanged, the three sample homes, the checks H1–H8,
-// and agreement with the 3D view's stand-in (home-size.mjs) until 3D switches to roomGeometry.
+// AD-018 M0: HomeModel v1 (lib/home-model.js) — old projects unchanged, the three sample homes, the checks H1–H8.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkHome, roomGeometry, homeFromLegacy, surfaceKeys, inscribedRect, pointInPolygon, signedArea, fitToShape, shapePieces, usableHomePlan, SCHEMA } from '../lib/home-model.js';
+import { checkHome, roomGeometry, roomWalls, homeFromLegacy, surfaceKeys, inscribedRect, signedArea, pointInPolygon, fitToShape, shapePieces, usableHomePlan, SCHEMA } from '../lib/home-model.js';
 import { roomLayout, toFrame, fromFrame, ryToFrame, ryFromFrame } from '../lib/layout.js';
 import { fixture } from './home-fixtures.mjs';
-import { shapeSize } from './home-size.mjs';
 
 const codes = (list) => list.map((x) => x.code).sort();
 
@@ -117,26 +115,16 @@ test('對位框：帶小數的直角圖面保留原始長寬和對位中心', ()
   assert.ok(Math.hypot(geometry.shape.frame.origin[0] - 7.2571, geometry.shape.frame.origin[1] - 3.5571) < 1e-9);
 });
 
-test('和 3D 暫代版 home-size.mjs 一致：直角房間同一個方向時尺寸、牆段、開口都一樣', () => {
-  const strip = (s) => ({ ...s, shape: { ...s.shape, columns: undefined } });
-  for (const [name, id] of [['l-shape', 'living'], ['l-shape', 'bed']]) {
-    const home = fixture(name);
-    for (const frame of [{ rotation: 0, mirror: false }, { rotation: Math.PI / 2, mirror: true }]) {
-      const mine = roomGeometry(home, id, { frame }), theirs = shapeSize(home, id, frame);
-      assert.deepEqual([mine.w, mine.d, mine.h, mine.space], [theirs.w, theirs.d, theirs.h, theirs.space], `${name} ${id}`);
-      const { windowType, openKitchen, ...rest } = strip(mine);
-      assert.deepEqual(rest, strip(theirs), `${name} ${id} shape`);
-    }
-  }
-});
-
-test('斜牆房間（RoomPlan）：對位框用格點備案，比只看角點的暫代版大，而且仍在房間裡', () => {
-  const home = fixture('roomplan-living'), id = home.rooms[0].id;
-  const mine = roomGeometry(home, id, { frame: { rotation: 0, mirror: false } }), theirs = shapeSize(home, id);
-  assert.ok(mine.w * mine.d >= theirs.w * theirs.d);
-  assert.ok(mine.w * mine.d <= Math.abs(signedArea(home.rooms[0].polygon)));
-  assert.deepEqual(mine.shape.walls.map((w) => w.id), theirs.shape.walls.map((w) => w.id));
-  assert.deepEqual(mine.shape.openings.map((o) => o.id), theirs.shape.openings.map((o) => o.id));
+test('斜牆房間（RoomPlan）：對位框用格點備案，夠大（≥ 12 m²）而且整個在房間裡', () => {
+  const home = fixture('roomplan-living'), room = home.rooms[0];
+  const g = roomGeometry(home, room.id, { frame: { rotation: 0, mirror: false } });
+  assert.ok(g.w * g.d >= 12, `${g.w} × ${g.d}`);
+  assert.ok(g.w * g.d <= Math.abs(signedArea(room.polygon)));
+  const e = 1e-3, corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => fromFrame([sx * (g.w / 2 - e), sz * (g.d / 2 - e)], g.shape.frame));
+  for (const c of corners) assert.ok(pointInPolygon(c, room.polygon), JSON.stringify(c));
+  const { walls, openings } = roomWalls(home, room.id);
+  assert.deepEqual(g.shape.walls.map((w) => w.id), walls.map((w) => w.id));
+  assert.deepEqual(g.shape.openings.map((o) => o.id), openings.map((o) => o.id));
 });
 
 test('surfaceKeys：保留四個方向群組，另外列出每段牆和房間那一側', () => {

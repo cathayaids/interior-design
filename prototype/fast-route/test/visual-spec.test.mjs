@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { applySpec, applySpecToScript, isOverlayRule, offSpec, offSpecInScript, onPalette, PALETTE } from '../../../scripts/apply-visual-spec.mjs';
+import { applySpec, applySpecToScript, isOverlayRule, offSpec, offSpecInScript, onPalette, PALETTE, wireframeScripts } from '../../../scripts/apply-visual-spec.mjs';
 
 const read = name => readFileSync(new URL('../../wireframe/' + name, import.meta.url), 'utf8');
 
@@ -13,6 +13,10 @@ test('oak.css uses only the seven colours, three radii and two weights', () => {
 
 test('inline styles in oak.js are on the spec too', () => {
   assert.deepEqual(offSpecInScript(read('oak.js'), 'oak.js'), []);
+  // AD-113: and in the modules split out of it.
+  const scripts = wireframeScripts();
+  assert.ok(scripts.includes('ui/dom.js') && scripts.includes('ui/icons.js'), scripts.join());
+  for (const name of scripts) assert.deepEqual(offSpecInScript(read(name), name), [], name);
 });
 
 test('the seven colours are the ones named in the spec', () => {

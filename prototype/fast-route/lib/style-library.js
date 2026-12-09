@@ -1,3 +1,4 @@
+import { models as libraryAssets } from './asset-records.generated.js';
 // The editor's view of the style-studio furniture library (docs/proposal/product-design/prototype/catalog.js, loaded in
 // the page as window.HB_CATALOG). Pure functions over that catalogue: object-library items, surface options, what a
 // style puts on each surface, which surfaces the homeowner changed by hand, and illustrative (示意) price deltas.
@@ -169,21 +170,49 @@ export function libraryItems(cat, measured = {}) {
   const furniture = Object.values(cat.FURN).map((f) => {
     const [sx, sz, h] = SLOT_SIZE[f.slot] ?? [0.6, 0.6, 0.8];
     const size = measured[f.k] ? { sx: measured[f.k].sx, sz: measured[f.k].sz, h: measured[f.k].sy } : { sx, sz, h: TALL[f.k] ?? h };
-    return { id: `lib:${f.k}`, kind: 'furniture', category: SLOT_CAT[f.slot] ?? 'decor', name: f.n, model: f.k, file: cat.MODELS[f.k]?.file ?? null,
-      styles: f.s, tags: f.tags, tier: TALL[f.k] ? 3 : 2, ...size, sizeKnown: Boolean(measured[f.k]), onTable: cat.MODELS[f.k]?.at === 'table' };
+    return { id: `lib:${f.k}`, kind: 'furniture', category: SLOT_CAT[f.slot] ?? 'decor', name: f.n, model: f.k, file: libraryAssets[f.k]?.file ?? null,
+      styles: f.s, tags: f.tags, tier: TALL[f.k] ? 3 : 2, ...size, sizeKnown: Boolean(measured[f.k]), onTable: libraryAssets[f.k]?.at === 'table' };
   });
   const surfaces = [['floor', 'floor'], ['wall', 'wall:north']].flatMap(([category, target]) =>
     surfaceOptions(cat, target).map((o) => ({ ...o, kind: 'surface', category, target })));
-  const sofas = surfaceOptions(cat, 'sofa').map((o) => ({ ...o, kind: 'surface', category: 'sofa', target: 'sofa' }));
-  const lamps = surfaceOptions(cat, 'lamp').map((o) => ({ ...o, kind: 'surface', category: 'lamp', target: 'lamp' }));
+  const sofas = byModel(surfaceOptions(cat, 'sofa'), measured).map((o) => ({ ...o, kind: 'surface', category: 'sofa', target: 'sofa' }));
+  const lamps = byModel(surfaceOptions(cat, 'lamp'), measured).map((o) => ({ ...o, kind: 'surface', category: 'lamp', target: 'lamp' }));
   return [...furniture, ...sofas, ...lamps, ...surfaces];
+}
+
+/**
+ * AD-110: one library card per model (a style), not one per finish. Several sofa fabrics (lamp shades) share one model:
+ * the card takes the model's own name (library.json `items[model].name`, else the bundled asset record's), and stands
+ * for the model's first finish in catalogue order: its id, colour and price tier, so picking the card applies exactly
+ * what the first of those finish cards applied before. The model's other finishes are only in 換材質 (`finishes` and
+ * `finishNames` list them all, in order; a search for a fabric finds its style). An option without a model is a style of its own.
+ */
+function byModel(options, measured = {}) {
+  const out = [], cards = new Map();
+  for (const o of options) {
+    const card = o.model ? cards.get(o.model) : null;
+    if (card) {
+      card.finishes.push(o.id);
+      card.finishNames.push(o.name);
+      card.styles = [...new Set([...card.styles, ...o.styles])];
+      card.tags = [...new Set([...card.tags, ...o.tags])];
+      continue;
+    }
+    const next = { ...o, styles: [...o.styles], tags: [...o.tags], finishes: [o.id], finishNames: [o.name] };
+    if (o.model) {
+      next.name = measured[o.model]?.name ?? libraryAssets[o.model]?.name ?? o.name;
+      cards.set(o.model, next);
+    }
+    out.push(next);
+  }
+  return out;
 }
 
 /** Filter the library: category, free text (name or tag), style fit, price tier. */
 export function searchLibrary(items, { category = null, text = '', style = null, tier = null } = {}) {
   const q = text.trim();
   return items.filter((it) => (!category || it.category === category) && (!style || it.styles.includes(style)) && (!tier || it.tier === tier)
-    && (!q || it.name.includes(q) || it.tags.some((t) => t.includes(q))));
+    && (!q || it.name.includes(q) || it.tags.some((t) => t.includes(q)) || (it.finishNames ?? []).some((n) => n.includes(q))));
 }
 
 /** Attribution rows for the 素材來源 page: CC BY models must name their authors. */

@@ -1,5 +1,6 @@
 import { fitsCuration, slotLabels } from './curation.js';
-import { halfExtents, isQuarter, quarter } from './layout.js';
+import { halfExtents, isQuarter, normAngle, quarter } from './layout.js';
+import { frameTurn } from './catalog-frame.js';
 import { fitsRoomShell } from './room-shell.js';
 
 export const furnitureCategories = { sofa: 'sofa', table: 'coffee_table', chair: 'armchair' };
@@ -30,6 +31,21 @@ const defaultAngle = slotId => (slotId === 'chair' ? 270 : 90);
 export function replacementAngle(slotId, piece) {
   const turned = Math.round((piece?.turn ?? 0) * 180 / Math.PI);
   return (((piece?.curated ? turned : defaultAngle(slotId) + turned) % 360) + 360) % 360;
+}
+
+/**
+ * AD-102: the inverse of replacementAngle for a RoomState v2 placement. A trial product standing in for a piece goes
+ * back to the illustrative piece facing the same way: the piece's rotationY (catalogue frame, see catalog-frame.js)
+ * for a product at `productRotationY` (radians).
+ */
+export function pieceRotation(slotId, productRotationY) {
+  const turned = (productRotationY ?? 0) - defaultAngle(slotId) * Math.PI / 180;
+  return normAngle(turned + frameTurn(slotId));
+}
+
+/** The other way: the rotationY a trial product takes over from the piece at `pieceRotationY` (replacementAngle). */
+export function productRotation(slotId, pieceRotationY) {
+  return normAngle((pieceRotationY ?? 0) - frameTurn(slotId) + defaultAngle(slotId) * Math.PI / 180);
 }
 
 export function catalogPlacement(product, slotId, anchor, otherPieces, request) {

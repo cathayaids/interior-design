@@ -74,6 +74,9 @@ a.primary:hover,a.premium-action:hover,a.button.primary:hover,a.button.premium-a
   display:inline-flex;align-items:center;min-height:44px;
   color:var(--ink);font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:.2em;
 }
+button.text-link{background:none;border:0;padding:0;cursor:pointer;font:inherit;font-size:14px;font-weight:600}
+.alt-jump{align-self:start}
+.style-mode-hint{margin-top:-4px}
 .back-link{
   display:inline-flex;align-items:center;gap:6px;min-height:44px;
   color:var(--ink);text-decoration:none;font-size:13px;font-weight:600;
@@ -2284,7 +2287,7 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .edit-3d canvas{touch-action:none}
 .edit-3d .model-controls{top:12px;right:12px;left:auto;bottom:auto}
 .edit-3d .model-controls button{min-width:44px;min-height:44px}
-.edit-replace{position:absolute;left:12px;right:12px;top:64px;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+.edit-replace{position:relative;grid-area:2/1;align-self:start;margin:8px 12px 0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
   background:#F6F4EF;border:1px solid rgba(201,167,124,.4);border-radius:12px;padding:8px 12px;font-size:13px}
 .edit-picks{display:grid;gap:6px}
 .pick-row{display:flex;flex-wrap:wrap;gap:6px}
@@ -2393,6 +2396,17 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .ai-dock-panel{width:100%;max-height:min(60vh,520px);overflow:auto;padding:12px;border-radius:16px;background:#FFFFFF;box-shadow:0 12px 32px rgba(31,29,26,.14)}
 .ai-hints{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .ai-hints small{width:100%;color:var(--muted)}
+/* AD-051 (AD-041 plan A): the stage dock is a 360 px corner panel. Input state = one input row (with 收起 at its end)
+   and one line of hints; only a preview or the loading state grows it, up to 50vh, scrolling inside. */
+.ai-dock:not(.inline){width:min(360px,calc(100% - 24px))}
+.ai-dock:not(.inline) .ai-dock-panel{max-height:50vh;padding:8px}
+.ai-dock:not(.inline) .edit-form{grid-template-columns:minmax(0,1fr) auto auto auto;min-height:48px;gap:4px;padding:2px 2px 2px 14px;border-radius:16px}
+.ai-dock:not(.inline) .edit-form input{min-height:44px;font-size:14px}
+#screen .ai-dock:not(.inline) .edit-form button{width:auto;height:44px;min-height:44px;padding:0 12px;border-radius:12px;font-size:14px;white-space:nowrap}
+#screen .ai-dock:not(.inline) .edit-form .ai-close{display:grid;place-items:center;width:44px;padding:0;background:transparent;color:var(--ink)}
+#screen .ai-dock:not(.inline) .edit-form .ai-close:hover{background:var(--linen)}
+.ai-dock:not(.inline) .ai-hints{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;margin-top:6px}
+.ai-dock:not(.inline) .ai-hints .pill-btn{flex:none}
 .panel-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
 .panel-tabs [role=tab]{min-width:0;padding-inline:4px}
 .panel-tabs [role=tab]{min-height:44px}
@@ -2906,6 +2920,10 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .result-save-dialog :is(h2,p),.result-quote-sheet :is(h2,p) {margin:0}
 .result-save-dialog h2,.result-quote-sheet h2 {font-weight:600}
 .result-save-dialog .button,.result-quote-sheet .button {border-radius:16px}
+/* AD-004: furniture more than half outside its room (POST /api/projects, room-edit): one row per piece, its room and share outside. */
+.outside-dialog .outside-list {display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.outside-dialog .outside-list li {display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}
+.outside-dialog .outside-list small {color:var(--muted)}
 .result-quote-sheet {width:min(800px,calc(100% - 24px));font-variant-numeric:tabular-nums}
 /* Its dialog opens as a modal; the empty host must not add a fourth row (and a 12px gap) to the plan view's grid. */
 .result-quote-host {display:contents}
@@ -3004,6 +3022,39 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
 .storage-notice p {margin:0;font-weight:600}
 .storage-notice.save-failed {background:var(--red);color:#FFFFFF}
 .storage-notice.draft-import {background:transparent;padding:0}
+/* AD-090: the backup reminder; the Safari sentence reads as a note under it */
+.storage-notice .backup-safari, .storage-notice.backup-safari p {font-weight:400;color:var(--muted);line-height:1.5}
+/* 我的家 and the other account pages: a notice keeps the page's margins instead of touching the screen edges. */
+main > .storage-notice:has(~ .account-shell) {margin:16px 16px 0}
+@media(max-width:720px){main > .storage-notice:has(~ .account-shell) {margin:12px 12px 12px}}
+/* A notice above the room editor shares the screen with it: the editor takes the height left, so its footer stays in view. */
+/* It keeps a floor, so on a short screen with several notices the page scrolls to the footer instead of clipping it. */
+main:has(> .storage-notice ~ .focus-room-edit) {display:flex;flex-direction:column;height:100svh}
+main > .storage-notice:has(~ .focus-room-edit) {margin:12px 16px 0}
+main > .storage-notice ~ .focus-flow.focus-room-edit {flex:1 1 auto;height:auto;min-height:min(460px,100svh)}
+@media(max-width:1023px){main:has(> .storage-notice ~ .focus-room-edit) {height:100dvh}
+  main > .storage-notice:has(~ .focus-room-edit) {margin:12px 12px 0}
+  main > .storage-notice ~ .focus-flow.focus-room-edit {min-height:min(460px,100dvh)}}
+/* The same for the quick-design board (E3): the notice takes its height from the board, so 拍成高清照片 stays in view. */
+main:has(> .storage-notice ~ .edit-board) {display:flex;flex-direction:column;height:100svh}
+main > .storage-notice:has(~ .edit-board) {margin:12px 16px 0}
+main > .storage-notice ~ .edit-board {flex:1 1 auto;height:auto;min-height:min(560px,100svh)}
+@media(max-width:899px){main:has(> .storage-notice ~ .edit-board) {height:100dvh}
+  main > .storage-notice:has(~ .edit-board) {margin:12px 12px 0}
+  /* the picture gives up the notice's height, so the sheet (cards, 更多, 所有工具) keeps the room it has without one:
+     the floor is the 640 px board's less those 60 px (280 picture + 320 sheet − 20 overlap) */
+  main > .storage-notice ~ .edit-board {min-height:580px}
+  main > .storage-notice ~ .edit-board .edit-board-stage {height:280px}}
+/* AD-107: the access key for a shared API on another server */
+.access-key {margin:0 0 12px;padding:16px;border-radius:12px;background:var(--linen);color:var(--ink);display:grid;gap:8px;max-width:560px}
+.access-key h2 {margin:0;font-size:16px}
+.access-key p {margin:0;line-height:1.5}
+.access-key .access-key-error {font-weight:600;color:var(--red)}
+.access-key-form {display:grid;gap:8px}
+.access-key-form label {font-size:13px;font-weight:600}
+.access-key-form input {display:block;width:100%;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:12px;background:var(--paper);font:inherit;font-size:16px;color:var(--ink)}
+.access-key-form .actions {display:flex;flex-wrap:wrap;gap:8px}
+.home-project-backup {color:var(--muted)}
 
 /* ===== Opening and space steps (boards B1–B5′, F1–F5′, F20) =====
    B1 says one sentence, B2 draws, B3 shows the feel, B3′ rates pictures, B4 asks for sizes, B5 draws the plan.
@@ -3390,6 +3441,16 @@ h1,h2,h3,h4,b,strong,th,summary,legend {font-weight:600}
   .edit-tool-notes {flex-wrap:wrap}
   .edit-tool-hint,.edit-tool-quote {overflow:visible;text-overflow:clip}
 }
+/* Phone editor: the panel row never gets less than the footer plus the start of the panel, so 「改好了，出施工平面圖」 stays
+   whole when the 3D view grows (a selected piece adds its tool row) or a notice takes height. The 3D view or plan gives
+   up that height first; the stage scrolls only when even its smallest 3D view does not fit. Short and narrow phones
+   keep the compact layout below. */
+@media (min-width:361px) and (max-width:720px) and (min-height:701px) {
+  .focus-flow.focus-room-edit {grid-template-rows:52px minmax(0,auto) minmax(min-content,1fr)}
+  .focus-room-edit .focus-flow-visual.edit-stage {overflow-y:auto;overscroll-behavior-y:contain}
+  .focus-room-edit .edit-stage>:is(.edit-3d,.arrangement-stage) {flex:0 1 auto;min-height:200px}
+  .focus-room-edit .focus-flow-content {flex:1 1 72px;min-height:72px}
+}
 /* The regular phone editor needs about 690 px of height for its footer; 721–1023 px still stacks the editor,
    so landscape phones there need the compact rows too. */
 @media (max-width:360px), (max-width:720px) and (max-height:700px), (max-width:1023px) and (max-height:480px) {
@@ -3579,6 +3640,7 @@ body[data-page="project"] main{min-height:100svh;display:flex;flex-direction:col
 .account-menu-who small{color:rgba(31,29,26,.6);font-size:12px}
 .account-menu-item{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 16px;color:var(--ink);font-size:15px;text-decoration:none}
 .account-menu-item:hover,.account-menu-item:focus-visible{background:var(--paper);outline:none}
+button.account-menu-item{width:100%;border:0;background:none;font:inherit;font-size:15px;text-align:left;cursor:pointer}
 .account-menu-list hr{border:0;border-top:1px solid var(--line);margin:6px 0}
 .hero-header nav{display:flex;align-items:center}
 .focus-flow-header .account-menu{margin-inline-start:auto}
@@ -5867,6 +5929,9 @@ a.team-demo-case:hover {box-shadow:0 0 0 1.5px var(--ink)}
   .team-demo-rolecards {grid-template-columns:minmax(0,1fr)}
 }
 
+/* AD-110 AC7: why the library sofa styles are off in the living room, and the way to 換一件. */
+.library-note { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.library-note p { margin:0; }
 /* ===== 12/07 B0 首頁 (NH0_Home / NMH0_Home): the house built and dressed in 14 s, CSS only ===== */
 body[data-page="where"] .site-header{display:none}
 body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:column}
