@@ -4,8 +4,10 @@
 // - family: one of STYLE_FAMILIES, shown on the card.
 // - blurb: one plain line under the picture.
 // - rooms: how well the style suits each room type: 2 = ◎ 最適合, 1 = ○ 也適合, 0 = 一般. The wall lists ◎ first.
-// - picture: 'photo' shows its wall photo (imagery/styles/); 'board' a material board drawn from its own 3D finishes
-//   (assets/tex/<palette>-<role>), for the styles whose photo was taken at night, at sunset or outdoors.
+// - photos: a real photo of the style for each room type, {衛浴:'<key>', 客廳:'<key>', …}, keys of STYLE_PHOTOS. The
+//   card shows the photo for the job's room (a whole home: 客廳). With none it shows a material board drawn from the
+//   style's own 3D finishes (assets/tex/<palette>-<role>), never the old AI-generated wall photos (user, 12/09: real
+//   photos only). Empty until Tech Lead's manifest of free-license photos is cleared.
 import { paletteFor } from './style-palettes.js';
 
 export const ROOM_TYPES = ['客廳', '臥室', '餐廳', '廚房', '衛浴', '書房'];
@@ -20,7 +22,7 @@ export const STYLE_FAMILIES = [
 ];
 
 // [客廳, 臥室, 餐廳, 廚房, 衛浴, 書房]
-const spec = (blurb, fit, picture = 'photo') => ({blurb, picture,
+const spec = (blurb, fit, photos = {}) => ({blurb, photos,
   rooms:Object.fromEntries(ROOM_TYPES.map((room, i) => [room, fit[i]]))});
 
 const SPECS = {
@@ -35,20 +37,26 @@ const SPECS = {
   16:spec('中性灰、石材、細金屬，俐落有質感', [2, 1, 1, 2, 2, 1]),           // 現代
   23:spec('只用黑、白、灰，線條就是裝飾', [1, 1, 0, 2, 2, 2]),               // 黑白
   26:spec('深木和暖灰，晚上回家最安心', [2, 2, 1, 0, 0, 2]),                 // 沈穩
-  21:spec('大理石、絨布、一點黃銅，低調的貴氣', [1, 2, 1, 0, 2, 0], 'board'), // 輕奢
-  18:spec('清水模、黑鐵、皮革，粗獷有個性', [2, 0, 1, 1, 1, 2], 'board'),     // 工業
-  20:spec('深藍牆、白線板、焦糖皮革，經典耐看', [2, 1, 2, 0, 0, 2], 'board'), // 美式
+  21:spec('大理石、絨布、一點黃銅，低調的貴氣', [1, 2, 1, 0, 2, 0]), // 輕奢
+  18:spec('清水模、黑鐵、皮革，粗獷有個性', [2, 0, 1, 1, 1, 2]),     // 工業
+  20:spec('深藍牆、白線板、焦糖皮革，經典耐看', [2, 1, 2, 0, 0, 2]), // 美式
   25:spec('線板、人字拼、柔和色，優雅不浮誇', [2, 2, 2, 0, 1, 0]),           // 歐式
-  19:spec('胡桃木和芥末黃，七〇年代的溫度', [2, 0, 1, 0, 0, 1], 'board'),     // 復古
+  19:spec('胡桃木和芥末黃，七〇年代的溫度', [2, 0, 1, 0, 0, 1]),     // 復古
   32:spec('灰綠櫥櫃、石材地、老木樑，像郊外的廚房', [0, 1, 2, 2, 0, 0]),     // 鄉村
-  27:spec('陶土、藤編、層層織物，自由又熱鬧', [2, 1, 0, 0, 0, 1], 'board'),   // 波西米亞
-  24:spec('藤木、亞麻、沙色石材，在家也像度假', [1, 2, 0, 0, 2, 0], 'board'), // 度假
-  30:spec('暖粉灰泥配粉色磨石，甜而不膩', [1, 2, 0, 0, 2, 0], 'board'),       // 粉色
-  31:spec('一面鈷藍加磨石地，大膽又好玩', [2, 0, 1, 0, 1, 0], 'board'),       // 跳色
+  27:spec('陶土、藤編、層層織物，自由又熱鬧', [2, 1, 0, 0, 0, 1]),   // 波西米亞
+  24:spec('藤木、亞麻、沙色石材，在家也像度假', [1, 2, 0, 0, 2, 0]), // 度假
+  30:spec('暖粉灰泥配粉色磨石，甜而不膩', [1, 2, 0, 0, 2, 0]),       // 粉色
+  31:spec('一面鈷藍加磨石地，大膽又好玩', [2, 0, 1, 0, 1, 0]),       // 跳色
 };
 
 export const STYLE_SPECS = Object.freeze(Object.fromEntries(STYLE_FAMILIES.flatMap(({name, styles}) =>
-  styles.map(id => [id, Object.freeze({...SPECS[id], family:name})]))));
+  styles.map(id => [id, Object.freeze({...SPECS[id], photos:Object.freeze({...SPECS[id].photos}), family:name})]))));
+
+/** The key of the style's photo for a room type (STYLE_PHOTOS), or null: the card then shows the material board. */
+export function roomPhoto(id, roomType) {
+  const photos = STYLE_SPECS[id]?.photos;
+  return photos && Object.hasOwn(photos, roomType) ? photos[roomType] : null;
+}
 
 /** The room type the wall is ranked for: a single room's own type, else (a whole home) the living room. */
 export function wallRoomType(rooms = []) {
@@ -56,11 +64,19 @@ export function wallRoomType(rooms = []) {
   return ROOM_TYPES.includes(kind) ? kind : '客廳';
 }
 
-/** The wall for a room type: ◎, then ○, then the rest, each in family order. Empty tiers are left out. */
-export function styleWall(roomType = '客廳') {
-  const order = STYLE_FAMILIES.flatMap(family => family.styles);
-  return [2, 1, 0].map(fit => ({fit, styles:order.filter(id => STYLE_SPECS[id].rooms[roomType] === fit)}))
-    .filter(tier => tier.styles.length);
+/**
+ * The wall for a room type: ◎, then ○, then the rest. Empty tiers are left out.
+ * A room keeps family order inside each tier. A whole home (`mixed`) deals the families out in turn, one style from
+ * each, so its first screen mixes light, dark and colour instead of six light woods (Owner 12/09, QA 52fbcdb P2).
+ */
+export function styleWall(roomType = '客廳', {mixed = false} = {}) {
+  return [2, 1, 0].map(fit => {
+    const byFamily = STYLE_FAMILIES.map(family => family.styles.filter(id => STYLE_SPECS[id].rooms[roomType] === fit));
+    const styles = mixed
+      ? Array.from({length:Math.max(...byFamily.map(list => list.length))}, (_, i) => byFamily.map(list => list[i])).flat().filter(id => id !== undefined)
+      : byFamily.flat();
+    return {fit, styles};
+  }).filter(tier => tier.styles.length);
 }
 
 /** Five colours of a style, from its 3D palette: the strip under each card. */

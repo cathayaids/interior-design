@@ -17,7 +17,7 @@ import { STYLES } from './fast-route/lib/taste.js';
 import { STILL_MARKUP, normalizeStillAnnotation } from './fast-route/lib/still-annotation.js';
 import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
 import { STYLE_PHOTOS } from './fast-route/lib/style-photos.js';
-import { cardSwatches, materialBoard, STYLE_SPECS, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
+import { cardSwatches, materialBoard, roomPhoto, STYLE_SPECS, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
 import { LAYOUTS, SINGLE_ROOMS, layoutAnalysis, layoutById, layoutSvg, pingLabel, singleRoom, singleRoomAnalysis } from './fast-route/lib/entry-presets.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, roomLayout, roomSize } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
@@ -7050,8 +7050,8 @@ function watchWallPhotos() {
   wallPhotoObserver.disconnect();
   for (const image of screen.querySelectorAll('.category-look img[data-src]:not([src])')) wallPhotoObserver.observe(image);
 }
-/* 12/09: the eight styles whose photo was taken at night, at sunset or outdoors show a board of their own 3D finishes
-   instead (style-specs.js). Each tile is drawn in its colour first; its texture loads like the wall's photos. */
+/* 12/09: a style with no real photo for the room shows a board of its own 3D finishes (style-specs.js). Each tile is
+   drawn in its colour first; its texture loads like the wall's photos. */
 function materialBoardView(id, order) {
   const board = materialBoard(id);
   if (!board) return null;
@@ -8059,11 +8059,13 @@ function categoryStylePage(state) {
       'aria-pressed':String(picked.includes(style.index)), onclick:() => choose(style.index)}, style.name);
   };
   // A card of the wall (12/09, photo-audit.md §4.1): a 16:10 picture with the name on it, then one line and five colours.
+  // The picture is the style's real photo for this room, else its material board.
   const card = (style, order) => {
     const rank = picked.indexOf(style.index);
     const key = 'category-look:' + style.index;
     const spec = STYLE_SPECS[style.index];
-    const photo = spec.picture === 'photo' && STYLE_PHOTOS[style.photo];
+    const photoKey = roomPhoto(style.index, roomType);
+    const photo = photoKey && STYLE_PHOTOS[photoKey];
     const swatches = cardSwatches(style.index);
     return el('button', {
       type:'button', class:'category-look', 'data-style':String(style.index),
@@ -8073,24 +8075,27 @@ function categoryStylePage(state) {
     },
     el('span', {class:'category-look-visual',
       style:photo ? `background-color:${photo.tone};background-image:url("${photo.blur}")` : `background-color:${swatches[1]?.color}`},
-      photo ? wallPhoto(style.photo, photo, order) : materialBoardView(style.index, order),
+      photo ? wallPhoto(photoKey, photo, order) : materialBoardView(style.index, order),
       el('strong', {id:'look-name-' + style.index}, style.name),
       rank >= 0 && el('span', {class:'category-look-check', 'aria-hidden':'true'}, ic('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 16), String(rank + 1))),
     el('span', {class:'category-look-text'},
       el('span', {class:'category-look-blurb', id:'look-blurb-' + style.index}, spec.blurb),
       el('span', {class:'category-look-meta', 'aria-hidden':'true'}, svg(swatchSvg(swatches, 12)), el('small', {id:'look-family-' + style.index}, spec.family))));
   };
-  // Ranked for the room being designed (a whole home: the living room): ◎ first, then ○, then the rest.
+  // Ranked for the room being designed (a whole home: the living room, families dealt in turn): ◎ first, then ○, then the rest.
   const roomType = wallRoomType(rooms);
   const tierTitle = {2:'最適合' + roomType, 1:'也適合' + roomType, 0:'其他風格'};
   let order = 0;
-  const wall = styleWall(roomType).map(({fit, styles}) => el('section', {class:'category-look-tier', 'data-fit':String(fit)},
+  const wall = styleWall(roomType, {mixed:rooms.length !== 1}).map(({fit, styles}) => el('section', {class:'category-look-tier', 'data-fit':String(fit)},
     el('h2', {}, tierTitle[fit], el('small', {}, String(styles.length))),
     el('div', {class:'category-look-grid'}, styles.map(index => card(stylePreset(index), order++)))));
   const selected = picked.map(index => {
     const style = stylePreset(index);
     const [name, picture] = DESIGN_STYLES[index];
-    return {name, picture:style ? caseThumbnail(style) : picture(), swatches:styleSwatches(index)};
+    // A wall style: the same real photo as its card, else its colours (not the old AI photo).
+    const photoKey = STYLE_SPECS[index] && roomPhoto(index, roomType);
+    return {name, picture:STYLE_SPECS[index] ? photoKey && STYLE_PHOTOS[photoKey] && stylePhoto(photoKey, 600) : style ? caseThumbnail(style) : picture(),
+      swatches:styleSwatches(index)};
   });
   const fromOtherPicker = picked.filter(index => index < STYLE_CATEGORIES[0].index);
   const basic = quickBasicReason(rooms);

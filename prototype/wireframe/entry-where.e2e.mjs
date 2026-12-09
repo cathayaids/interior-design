@@ -8,7 +8,11 @@ import { chromium, webkit } from 'playwright';
 import { generativeInput } from '../fast-route/lib/generative-design.js';
 import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
 import { SAMPLE_PLAN_ANALYSIS } from '../fast-route/lib/quick-plan.js';
+import { STYLE_CATEGORIES } from '../fast-route/lib/style-cases.js';
 import { fakeGenerate, fakeUnderstand } from './fixtures/generate-fixture.mjs';
+
+// The old AI-generated wall photos (user 12/09: real photos only); real ones get other names in the same folder.
+const generatedPhotos = 'imagery/styles/(' + STYLE_CATEGORIES.map(category => category.photo).join('|') + ')-';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
 const which = process.argv[3] ?? 'both';
@@ -240,7 +244,7 @@ async function run(mode) {
         await other.goto(page.url());
         await other.locator('#category-style-status').filter({hasText:/^已選 2$/}).waitFor();
         await current.scrollIntoViewIfNeeded();
-        const imageBox = await current.locator('img').boundingBox();
+        const imageBox = await current.locator('.category-look-visual').boundingBox();
         await page.mouse.move(imageBox.x + imageBox.width / 2, imageBox.y + imageBox.height / 2);
         await page.mouse.down();
         await other.getByRole('button', {name:'侘寂', exact:true}).click();
@@ -274,9 +278,9 @@ async function run(mode) {
       }
       await page.waitForFunction(() => [...document.querySelectorAll('.category-look img')].every(image => image.complete && image.naturalWidth > 0),
         null, {timeout:15000}).catch(() => {});
-      // 13 photos and 8 material boards of five textures each.
+      // Until the real photos come (style-specs.js photos), 21 material boards of five textures each.
       const [shown, all] = await tiles.locator('img').evaluateAll(images => [images.filter(image => image.complete && image.naturalWidth > 0).length, images.length]);
-      assert.equal(all, 13 + 8 * 5);
+      assert.equal(all, 21 * 5);
       assert.equal(shown, all, `選了一個後滑到底，載入 ${shown}／${all} 張`);
       await tiles.first().click();
     });
@@ -285,21 +289,22 @@ async function run(mode) {
     await step('挑風格：每張卡圖框一樣大、名稱看得到，衛浴先列最適合衛浴的', async () => {
       const wall = async room => {
         await page.goto(at('?flow=quick', '#where'));
-        if (room) {
-          if (phone) await tab('一間').click();
-          await roomCard(room).click();
-        }
+        // The page does not reload between steps, so the choice is made each time: a room, or a whole-home layout.
+        if (phone) await tab(room ? '一間' : '整層').click();
+        await (room ? roomCard(room) : layoutCard('2房1廳')).click();
         await next().click();
         await page.waitForFunction(() => location.hash.startsWith('#styles?'));
         await main.locator('.category-look').first().waitFor();
-        return main.locator('.category-look').evaluateAll(cards => cards.map(card => {
+        return main.locator('.category-look').evaluateAll((cards, oldPhotos) => cards.map(card => {
           const visual = card.querySelector('.category-look-visual').getBoundingClientRect();
           const name = card.querySelector('strong'), box = name.getBoundingClientRect();
           return {name:name.textContent, size:visual.width.toFixed(1) + '×' + visual.height.toFixed(1), ratio:visual.width / visual.height, left:Math.round(visual.left),
             onPicture:box.width > 0 && box.left >= visual.left - 1 && box.bottom <= visual.bottom + 1 && box.top >= visual.top - 1
               && getComputedStyle(name).color === 'rgb(255, 255, 255)',
-            blurb:card.querySelector('.category-look-blurb')?.textContent ?? '', swatches:card.querySelectorAll('.category-look-meta circle').length};
-        }));
+            blurb:card.querySelector('.category-look-blurb')?.textContent ?? '', swatches:card.querySelectorAll('.category-look-meta circle').length,
+            family:card.querySelector('.category-look-meta small')?.textContent ?? '',
+            generated:[...card.querySelectorAll('img')].some(image => new RegExp(oldPhotos).test(image.src || image.dataset.src || ''))};
+        }), generatedPhotos);
       };
       const bath = await wall('衛浴');
       assert.equal(bath.length, 21);
@@ -308,12 +313,28 @@ async function run(mode) {
       if (phone) assert.equal(new Set(bath.map(card => card.left)).size, 1, '手機一欄');
       assert.deepEqual(bath.filter(card => !card.onPicture).map(card => card.name), [], '名稱白字壓在圖上');
       assert.ok(bath.every(card => card.blurb && card.swatches === 5), '每張一句描述、五個色票');
+      // User 12/09: real photos only. The old AI-generated wall photos are not shown, on the cards or under 你選的.
+      assert.deepEqual(bath.filter(card => card.generated).map(card => card.name), [], '卡片不用 AI 生成的舊照片');
+      await main.locator('.category-look').first().click();
+      await main.locator('#category-style-status').filter({hasText:/^已選 1$/}).waitFor();
+      assert.equal(await main.locator('.category-styles-selection img').evaluateAll((images, oldPhotos) =>
+        images.filter(image => new RegExp(oldPhotos).test(image.src)).length, generatedPhotos), 0, '你選的也不用舊照片');
+      await main.locator('.category-look').first().click();
       assert.deepEqual(bath.slice(0, 8).map(card => card.name), ['侘寂', '日式', '簡約', '現代', '黑白', '輕奢', '度假', '粉色']);
       assert.deepEqual(await main.locator('.category-look-tier h2').allInnerTexts().then(list => list.map(text => text.replace(/\s+/g, ''))),
         ['最適合衛浴8', '也適合衛浴6', '其他風格7']);
       const living = await wall('客廳');
       assert.deepEqual(living.slice(0, 3).map(card => card.name), ['侘寂', '日式', '北歐']);
       assert.equal(living.at(-1).name, '鄉村', '鄉村 is the one style not suited to a living room');
+      // A whole home (no single room): the first six mix the families, light, dark and colour (Owner 12/09, QA 52fbcdb P2).
+      const home = await wall(null);
+      assert.ok((await styleRooms()).length > 1, 'a whole home');
+      const firstSix = home.slice(0, 6);
+      // They are all ◎ (15 cards in that tier), so the mix is checked across families.
+      assert.ok(new Set(firstSix.map(card => card.family)).size >= 3, `整戶前 6 張混到至少三個家族：${firstSix.map(card => card.name + '/' + card.family).join('、')}`);
+      assert.equal(home.length, 21);
+      assert.deepEqual(home.filter(card => card.generated).map(card => card.name), [], '整戶也不用舊照片');
+      console.log(`  整戶前 6：${firstSix.map(card => card.name + '（' + card.family + '）').join('、')}`);
       console.log(`  衛浴前 8：${bath.slice(0, 8).map(card => card.name).join('、')}；圖框 ${bath[0].size}`);
     });
 
