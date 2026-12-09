@@ -13,6 +13,7 @@ import { createDemoCatalog } from '../../catalog/demo-catalog.mjs';
 import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
 import { generativeInput } from '../fast-route/lib/generative-design.js';
 import { houseAAnalysis } from '../fast-route/test/fixtures/plan/house-a.mjs';
+import { wholeHomeFromBrief } from '../fast-route/lib/whole-home-brief.js';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
 // Without a shard argument, local callers run the original suite in order.
@@ -6272,7 +6273,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.emulateMedia({reducedMotion:'reduce'});
     const INK = 'rgb(31, 29, 26)', WHITE = 'rgb(255, 255, 255)', LINEN = 'rgb(238, 234, 227)', FAINT = 'rgba(31, 29, 26, 0.4)';
     // Tech Lead D2: the same scope list as the white-capsule rule in oak.css.
-    const CAPSULE_SELECTED_SCOPE = ':is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented)';
+    const CAPSULE_SELECTED_SCOPE = ':is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented, .plan-picker > .pricing-header > .segmented)';
     // Visual spec A3 on every page: ink primary, linen secondary, ink selection, weight 600; text, backgrounds and
     // borders only in the seven colours; corners only 24, 16 or 12; headings 600 and body text 400; three kinds of tag;
     // no browser-native file control in sight, and a footer's actions on one line at one height.
@@ -7624,11 +7625,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(projectOf(tab), home);
     const layer = tab.locator('.opened-layer');
     await layer.getByRole('heading', {name:'已打開', exact:true}).waitFor();
+    const shownAt = Date.now();   // timed from when the layer is seen, before the checks below take their time
     assert.deepEqual(await layer.locator('.feature-list b').allTextContents(), ['自己動手改', '詳細風水規劃', '完整施工平面圖']);
     assert.equal(await layer.locator('.feature-list').getByText('已開啟', {exact:true}).count(), 3);
     await on.title('編輯客廳');   // the editor is underneath, not a separate tab
     // It goes by itself after three seconds.
-    const shownAt = Date.now();
     await layer.waitFor({state:'detached', timeout:6000});
     const lasted = Date.now() - shownAt;
     assert.ok(lasted >= 1500 && lasted <= 5000, '「已打開」約 3 秒後自動關閉（實際 ' + lasted + ' ms）');
@@ -8835,6 +8836,182 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await other?.close().catch(() => {});
       await context.unroute('**/api/read-plan', answer);
       await page.evaluate(() => sessionStorage.removeItem('interior-design.flow')).catch(() => {});
+    }
+  });
+
+  group = 'scenarios';
+  await step('E3 看板式編輯：打開就有 4 張素材庫卡片、換一款報價會變、復原回原值、焦點不掉；所有工具只在這次瀏覽有效，重新整理回看板，草稿不變；素材庫讀不到時副標照實說；E′ 各頁 0 個 photo-render 請求', async () => {
+    const {fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    const device = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce', serviceWorkers:'block'});
+    const api = [];
+    // Every request is answered here, nothing reaches the server: generate-space gets the fixed fake answer, the catalogue
+    // list gets 4 fixed products from the test's own demo catalogue (until `catalogue` is turned off), every other /api is 503.
+    let catalogue = true, catalogueEmpty = false;
+    await device.route(/^https?:\/\//, route => {
+      const request = route.request(), address = new URL(request.url());
+      if (address.origin !== new URL(base).origin) return route.abort();
+      if (!address.pathname.startsWith('/api/')) return route.continue();
+      api.push(request.method() + ' ' + address.pathname + address.search);
+      if (address.pathname === '/api/generate-space') return route.fulfill({json:fakeGenerate(request.postDataJSON())});
+      const body = request.method() === 'POST' ? request.postDataJSON() : null;
+      if (catalogue && address.pathname === '/api/curate-space' && body?.action === 'list-furniture') {
+        return route.fulfill({json:{products:catalogueEmpty ? [] : (listFurniture(catalogPath, body.slotId) ?? []).slice(0, 4)}});
+      }
+      return route.fulfill({status:503, json:{enabled:false}});
+    });
+    // After a tap the keyboard focus stays on the page, never falling back to <body>.
+    const focusKept = async (tab, label) => {
+      await tab.waitForTimeout(200);
+      assert.notEqual(await tab.evaluate(() => document.activeElement?.tagName ?? 'BODY'), 'BODY', label + '：焦點沒有掉到 body');
+    };
+    const id = 'demo-e3-board';
+    const room = (materials = {}) => ({positions:{}, rotations:{}, removed:[], variants:{}, materials, added:[], own:[], nextId:1, style:null,
+      locked:[], hidden:[], sizes:{}, curatedItems:[]});
+    const spaces = [{id:'living', name:'客廳', room:0, kind:'客廳', w:5.4, d:4.6, h:2.8, defaults:[5.4, 4.6], window:'落地窗'},
+      {id:'bed', name:'主臥', room:4, kind:'臥室', w:3.6, d:3.2, h:2.8, defaults:[3.6, 3.2], window:'半窗', edits:room()}];
+    await device.addInitScript(({id, spaces, homeModel, edits}) => {
+      if (sessionStorage.getItem('e3-seeded')) return;
+      const draft = {quickDesign:true, designStyles:[{index:6, weight:100}], designStylesFrom:'picked', spaces, homeModel, room:0, style:0,
+        activeSpace:0, unlocked:true, seen3D:true, sceneMode:'orbit', resultSaved:true, edits};
+      localStorage.setItem('interior-design.project.v2:' + id, JSON.stringify({v:2, id, name:'看板編輯', page:'result', rev:3, activeAt:Date.now(), draft}));
+      sessionStorage.setItem('e3-seeded', '1');
+    }, {id, spaces, homeModel:wholeHomeFromBrief(spaces, '兩房一廳，房間都接到走道'), edits:room()});
+    const tab = await device.newPage();
+    const errorsHere = [];
+    tab.on('pageerror', error => errorsHere.push(error.message));
+    const sheet = tab.locator('main .board-sheet');
+    // Three waits share this selector; each says which one timed out.
+    const editorOpens = (scope, which) => scope.locator('#editor-title').waitFor({timeout:30000})
+      .catch(error => { error.message = `E3 看板式編輯沒打開（${which}）：` + error.message; throw error; });
+    const saved = async () => tab.evaluate(async id => {
+      await window.draftStore.idle();
+      const record = await window.draftStore.read(id);
+      return JSON.stringify({draft:record.draft, rev:record.rev});
+    }, id);
+    try {
+      // Opening the board reads the catalogue once (SPEC 例外: one read-only POST /api/curate-space) and sends nothing else;
+      // its 4 cards are catalogue products on open, as on NE1/NME1.
+      await tab.goto(base + '?flow=quick#edit?project=' + id);
+      await editorOpens(sheet, '第一次打開');
+      await sheet.locator('.board-cards .board-card[data-product-id]').first().waitFor({timeout:15000});
+      await tab.waitForTimeout(800);
+      const sent = api.filter(line => !line.startsWith('GET '));
+      assert.ok(sent.filter(line => line === 'POST /api/curate-space').length <= 1, '打開看板式編輯最多讀 1 次素材庫：' + sent.join('、'));
+      assert.deepEqual(sent.filter(line => line !== 'POST /api/curate-space'), [], '打開看板式編輯不送其他非 GET 請求');
+      assert.equal(await sheet.locator('.board-cards .board-card[data-product-id]').count(), 4, '打開就是 4 張素材庫卡片');
+      assert.doesNotMatch(await sheet.locator('.board-title small').innerText(), /示意款/, '素材庫卡片的副標不寫示意款');
+      const opened = await saved();
+
+      // 所有工具 opens the full editor for this visit only; a reload is the board again; the draft is never written.
+      await tab.locator('main .board-more').getByRole('link', {name:'所有工具', exact:true}).click();
+      await tab.locator('main').getByRole('heading', {level:1, name:/^編輯/}).waitFor({timeout:15000});
+      assert.equal(await tab.locator('main .board-sheet').count(), 0, '所有工具是完整編輯');
+      assert.match(new URL(tab.url()).hash, /&tools=all$/);
+      await tab.goto(base + '?flow=quick#edit?project=' + id);
+      await tab.locator('main').getByRole('heading', {level:1, name:/^編輯/}).waitFor({timeout:15000});
+      assert.equal(await tab.locator('main .board-sheet').count(), 0, '同一次瀏覽不帶參數回來，還是完整編輯');
+      await tab.reload();
+      await editorOpens(sheet, '所有工具來回後重新整理');
+      assert.equal(await saved(), opened, '所有工具來回、重新整理，草稿 {draft, rev} 不變');
+
+      // A swap card changes the quote; 復原這一步 brings it back.
+      const cards = sheet.locator('.board-cards .board-card');
+      await cards.first().waitFor();
+      const quote = () => tab.locator('main .board-quote').getAttribute('aria-label');
+      const start = await quote();
+      const other = sheet.locator('.board-cards .board-card[aria-pressed="false"]:not([disabled])').first();
+      await other.click();
+      await tab.waitForFunction(before => document.querySelector('main .board-quote')?.getAttribute('aria-label') !== before, start, {timeout:8000});
+      assert.match(await quote(), /已換 1 件/, '換一款後報價標出已換');
+      await focusKept(tab, '換一款');
+      await tab.locator('main .edit-toast').getByRole('button', {name:'復原這一步', exact:true}).click();
+      await tab.waitForFunction(before => document.querySelector('main .board-quote')?.getAttribute('aria-label') === before, start, {timeout:8000});
+      await focusKept(tab, '復原這一步');
+
+      // The catalogue unreadable (503): the piece's own styles fill the grid and the subtitle says so, instead of
+      // 都是素材庫裡買得到的. A fresh tab, so nothing is cached from the first read.
+      catalogue = false;
+      const offline = await device.newPage();
+      try {
+        await offline.goto(base + '?flow=quick#edit?project=' + id);
+        const offlineSheet = offline.locator('main .board-sheet');
+        await offlineSheet.locator('.board-cards .board-card').first().waitFor({timeout:15000});
+        assert.equal(await offlineSheet.locator('.board-card[data-product-id]').count(), 0, '素材庫讀不到時沒有商品卡片');
+        assert.ok(await offlineSheet.locator('.board-card small', {hasText:'示意款'}).count() > 0, '素材庫讀不到時用示意款');
+        assert.equal((await offlineSheet.locator('.board-title small').innerText()).trim(), '素材庫暫時讀不到，先用示意款', '副標照實說是示意款');
+        // A 示意款 card is named like the piece the toast and quote name (霧灰模組沙發, 墨綠休閒椅), not by its fabric (霧灰布, 墨綠絨布).
+        const sampleNames = await offlineSheet.locator('.board-card b').allTextContents();
+        assert.ok(sampleNames.length > 0 && sampleNames.every(name => !name.endsWith('布')), '示意款卡片用家具的名字，不用布料：' + sampleNames.join('、'));
+        const sample = offlineSheet.locator('.board-card[aria-pressed="false"]:not([disabled])').first();
+        const sampleName = await sample.locator('b').innerText();
+        await sample.click();
+        await offline.locator('main .edit-toast').waitFor();
+        assert.ok((await offline.locator('main .edit-toast').innerText()).includes(sampleName), '提示和卡片同一個名字：' + sampleName);
+      } finally {
+        await offline.close();
+        catalogue = true;
+      }
+      // The catalogue answers but has nothing for this piece: not a failed read, so the subtitle says the library is empty.
+      catalogueEmpty = true;
+      const empty = await device.newPage();
+      try {
+        await empty.goto(base + '?flow=quick#edit?project=' + id);
+        const emptySheet = empty.locator('main .board-sheet');
+        await emptySheet.locator('.board-cards .board-card').first().waitFor({timeout:15000});
+        assert.equal(await emptySheet.locator('.board-card[data-product-id]').count(), 0, '素材庫沒有商品時沒有商品卡片');
+        assert.equal((await emptySheet.locator('.board-title small').innerText()).trim(), '素材庫還沒有這類商品，先用示意款', '素材庫空的副標');
+      } finally {
+        await empty.close();
+        catalogueEmpty = false;
+      }
+      // A room with no piece to swap (儲藏室) has no cards, so no subtitle either (not 都是素材庫裡買得到的 over nothing).
+      const bare = await device.newPage();
+      try {
+        // Seed before the page starts: a record written into an open page is only picked up by the start-up import
+        // (or another tab's storage event), so writing it after #entry raced that import.
+        await bare.addInitScript(({spaces, edits}) => {
+          const draft = {quickDesign:true, designStyles:[{index:6, weight:100}], designStylesFrom:'picked', spaces, room:0, style:0,
+            activeSpace:0, unlocked:true, seen3D:true, sceneMode:'orbit', resultSaved:true, edits};
+          localStorage.setItem('interior-design.project.v2:demo-e3-bare', JSON.stringify({v:2, id:'demo-e3-bare', name:'儲藏室', page:'result', rev:1, activeAt:Date.now(), draft}));
+        }, {spaces:[{id:'store', name:'儲藏室', room:0, kind:'儲藏室', w:2, d:1.8, h:2.8, defaults:[2, 1.8], window:'無窗'}], edits:room()});
+        await bare.goto(base + '?flow=quick#edit?project=demo-e3-bare');
+        const bareSheet = bare.locator('main .board-sheet');
+        await editorOpens(bareSheet, '儲藏室');
+        await bare.waitForTimeout(800);
+        assert.equal(await bareSheet.locator('.board-card').count(), 0, '儲藏室沒有可換的卡片');
+        assert.equal(await bareSheet.locator('.board-title small').count(), 0, '0 張卡片時不放副標');
+      } finally {
+        await bare.close();
+      }
+
+      // E′ is a demo: no panel asks /api/photo-render (register included); its 即將開放 controls are disabled.
+      for (const panel of ['', 'how', 'rendering&angles=AB&light=noon', 'sample', 'fix', 'album']) {
+        await tab.goto(base + '?flow=quick#model-stills?project=' + id + (panel ? '&panel=' + panel : ''));
+        await tab.locator('main .photo-flow').waitFor({timeout:15000});
+        await tab.waitForTimeout(1200);
+        const soon = await tab.locator('main button:has(.still-soon)').evaluateAll(nodes => nodes.filter(node => !node.disabled).map(node => node.textContent.trim()));
+        assert.deepEqual(soon, [], (panel || 'shots') + '：即將開放的按鈕都停用');
+      }
+      assert.deepEqual(api.filter(line => line.includes('/api/photo-render')), [], 'E′ 各頁 0 個 /api/photo-render 請求（含 register）');
+      // E′1 視角高度 chips (desktop only): 即將開放 but drawn as the board (NR1) — pressed paper with ink text, the other clear.
+      if (viewport.width >= 1024) {
+        await tab.goto(base + '?flow=quick#model-stills?project=' + id);
+        const chips = tab.locator('main .still-frame-chips .still-chip');
+        await chips.first().waitFor({timeout:15000});
+        const looks = await chips.evaluateAll(nodes => nodes.map(node => {
+          const css = getComputedStyle(node);
+          return {name:node.textContent.trim(), pressed:node.getAttribute('aria-pressed'), background:css.backgroundColor, color:css.color, weight:css.fontWeight, cursor:css.cursor};
+        }));
+        assert.deepEqual(looks, [
+          {name:'站高 160', pressed:'true', background:'rgb(246, 244, 239)', color:'rgb(31, 29, 26)', weight:'400', cursor:'not-allowed'},
+          {name:'坐下 110', pressed:'false', background:'rgba(0, 0, 0, 0)', color:'rgb(31, 29, 26)', weight:'400', cursor:'not-allowed'},
+        ], '視角高度 chip 照 NR1：按下的是紙色底、墨色字，另一個透明');
+        await chips.nth(1).click({force:true});
+        await focusKept(tab, '坐下 110');
+      }
+      assert.deepEqual(errorsHere, [], '沒有頁面錯誤');
+    } finally {
+      await device.close();
     }
   });
 

@@ -60,7 +60,7 @@ button,.button{
 :where(button,.button):hover{filter:brightness(.97)}
 a.button:hover,a.secondary:hover{color:var(--ink)}
 button:disabled,.button[aria-disabled="true"]{opacity:.45;cursor:default;filter:none}
-button[aria-pressed="true"]:not(.choice-card):not(.style-card):not(.team-card):not(.tier-card):not(.option-card):not(.plan-room):not(.seg-btn):not(.edit-spot):not(.swatch-btn):not(.stage-step-btn):not(.whole-room-row):not(.sheet-row-btn):not(.impression-option),
+button[aria-pressed="true"]:not(.choice-card):not(.style-card):not(.team-card):not(.tier-card):not(.option-card):not(.plan-room):not(.seg-btn):not(.edit-spot):not(.swatch-btn):not(.stage-step-btn):not(.whole-room-row):not(.sheet-row-btn):not(.impression-option):not(.still-chip),
 .primary,.premium-action,a.primary,a.premium-action,a.button.primary,a.button.premium-action{
   background:var(--ink);color:#FFFFFF;
 }
@@ -5271,9 +5271,9 @@ body:has(main>.paid-board)>.site-header{display:none}
    transparent at 400. The weight and aria-pressed carry the choice, not the background alone. One shared scope list:
    F2/F3 (N65/N7) now; another section adds its own segmented to the same :is() lists (and to CAPSULE_SELECTED_SCOPE
    in flow.e2e.mjs), not a second rule. */
-#screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented){padding:3px;gap:2px;background:var(--linen)}
-#screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented) .seg-btn{border-radius:12px;background:transparent;color:var(--ink);font-weight:400}
-#screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented) .seg-btn[aria-pressed="true"]{border-radius:12px;background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(31,29,26,.12)}
+#screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented, .plan-picker > .pricing-header > .segmented){padding:3px;gap:2px;background:var(--linen)}
+#screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented, .plan-picker > .pricing-header > .segmented) .seg-btn{border-radius:12px;background:transparent;color:var(--ink);font-weight:400}
+#screen :is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented, .plan-picker > .pricing-header > .segmented) .seg-btn[aria-pressed="true"]{border-radius:12px;background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(31,29,26,.12)}
 /* N65/N7, NM095/NM10: 「不處理」 is a quiet linen button at 400. */
 #screen .work-panel:is([data-panel="compliance"],[data-panel="feng"]) button.review-dismiss{font-weight:400}
 .work-panel:is([data-panel="compliance"],[data-panel="feng"]) .review-counts{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -6881,9 +6881,9 @@ body:has(main>.scan-board)>.site-header {display:none}
 #screen .board-room-tab {flex:none;min-height:38px;padding:0 14px;border:0;border-radius:16px;background:transparent;color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 #screen .board-room-tab[aria-pressed="true"] {background:var(--ink);color:#FFFFFF}
 .board-picked {position:absolute;z-index:2;min-height:0;padding:6px 12px;border-radius:12px;font-weight:600;pointer-events:none}
-.board-quote {position:absolute;left:16px;bottom:16px;z-index:2;flex-direction:column;align-items:flex-start;justify-content:center;padding:10px 16px;border-radius:24px}
-.board-quote small {font-size:11px;color:var(--muted)}
-.board-quote b {font-size:20px;font-weight:600}
+.edit-board-stage .board-quote {position:absolute;left:16px;bottom:16px;z-index:2;flex-direction:column;align-items:flex-start;justify-content:center;padding:10px 16px;border-radius:24px}
+.edit-board-stage .board-quote small {font-size:11px;color:var(--muted)}
+.edit-board-stage .board-quote b {font-size:20px;font-weight:600}
 .edit-board-stage .edit-toast {top:76px}
 .board-sheet {display:flex;flex-direction:column;min-width:0;min-height:0;border-radius:24px;background:#FFFFFF;overflow:hidden}
 .board-sheet-body {flex:1;min-height:0;padding:22px 24px 0;display:flex;flex-direction:column;gap:14px;overflow-y:auto}
@@ -6901,7 +6901,7 @@ body:has(main>.scan-board)>.site-header {display:none}
 .board-card small {font-size:11px;color:var(--muted);padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .board-card strong {font-size:12px;font-weight:600;padding:0 4px 2px}
 .board-status {margin:0;font-size:13px;color:var(--muted)}
-.board-tools {display:flex;gap:8px}
+.board-sheet .board-tools {display:flex;gap:8px}
 #screen .board-tool {flex:1;min-height:44px;padding:0 8px;border:0;border-radius:24px;background:var(--paper);color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 #screen .board-tool[aria-pressed="true"] {background:var(--ink);color:#FFFFFF}
 #screen .board-tool:disabled {opacity:.45;cursor:not-allowed}
@@ -6945,7 +6945,7 @@ body[data-page="edit"]:has(.edit-board) .site-header {display:none}
   #screen .board-card {padding:5px}
   #screen .board-card .lib-thumb {height:50px}
   .board-card b {font-size:12px}
-  .board-tools {gap:6px}
+  .board-sheet .board-tools {gap:6px}
   #screen .board-tool {min-height:40px;font-size:12px}
   .board-more {margin-top:auto;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .board-more > * {flex:none}
@@ -7285,6 +7285,5 @@ body[data-page="model-stills"]:has(.photo-flow) .site-header{display:none}
 @media (hover:none) {
   #screen .photo-flow .still-photo-go:hover{background:var(--ink)}
 }
-/* E3: 看素材庫的款 reads the catalogue on tap (opening the editor sends nothing). */
-.board-title:has(.board-catalog-ask) {flex-wrap:wrap}
-#screen .board-title .board-catalog-ask {margin-left:auto;min-height:32px;padding:0;font-size:13px;font-weight:400;white-space:nowrap}
+/* E3: with 示意款 cards the subtitle is longer, so the title row may wrap. */
+.board-title:has(.board-subtitle-samples) {flex-wrap:wrap}

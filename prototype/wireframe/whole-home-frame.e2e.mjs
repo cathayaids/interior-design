@@ -231,6 +231,9 @@ async function run([width, height], layout) {
         await details.waitFor({state:'hidden'});
         // N45: the fold leaves 「看報價明細」 in its place; NM0453: the phone footer has it already.
         const again = quote.locator(phone ? '.whole-quote-details' : '.whole-quote-reopen');
+        // Folding from the summary keeps the keyboard focus on 看報價明細 (the footer one on a phone), never on <body>.
+        assert.equal(await again.evaluate(node => node === document.activeElement), true,
+          'focus after folding: ' + await quote.evaluate(() => document.activeElement?.className || document.activeElement?.tagName));
         assert.equal(await quote.locator('main').getByRole('button', {name:'看報價明細', exact:true}).count(), 1, 'one way back to the list');
         assert.ok(await again.isVisible(), '看報價明細 shown after folding');
         await again.click();
