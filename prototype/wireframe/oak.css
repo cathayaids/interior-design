@@ -3438,7 +3438,7 @@ main > .storage-notice ~ .focus-flow.focus-room-edit {flex:1 1 auto;height:auto;
 @media (min-width:361px) and (max-width:720px) and (min-height:701px) {
   .focus-flow.focus-room-edit {grid-template-rows:52px minmax(0,auto) minmax(min-content,1fr)}
   .focus-room-edit .focus-flow-visual.edit-stage {overflow-y:auto;overscroll-behavior-y:contain}
-  .focus-room-edit .edit-stage>:is(.edit-3d,.arrangement-stage) {flex:0 1 auto;min-height:180px}
+  .focus-room-edit .edit-stage>:is(.edit-3d,.arrangement-stage) {flex:0 1 auto;min-height:200px}
   .focus-room-edit .focus-flow-content {flex:1 1 72px;min-height:72px}
 }
 /* The regular phone editor needs about 690 px of height for its footer; 721–1023 px still stacks the editor,
