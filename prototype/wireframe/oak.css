@@ -7339,7 +7339,7 @@ button.plan-check-row {cursor:pointer}
 .plan-check-scope > b {font-size:14px;font-weight:600}
 .plan-check-segments {align-self:flex-start;display:flex;gap:2px;padding:3px;border-radius:24px;background:var(--linen)}
 .plan-check-segments button {min-height:40px;padding:0 16px;border:0;border-radius:24px;background:transparent;color:var(--ink);font:inherit;font-size:14px;font-weight:400}
-.plan-check-segments button[aria-checked="true"] {background:#FFFFFF;font-weight:600}
+.plan-check-segments [role=radio][aria-checked="true"] {background:var(--card);color:var(--ink);font-weight:600}
 .plan-check-scope-note:empty {display:none}
 .flow-plan-check .focus-flow-footer > .button {min-height:52px;border-radius:16px;font-size:15px;font-weight:600}
 @media (max-width:1023px) {
@@ -7395,8 +7395,24 @@ button.plan-check-row {cursor:pointer}
 @media (max-width:720px) {
   .state-card.state-sheet {position:fixed;left:0;right:0;bottom:0;z-index:60;max-width:none;margin:0;border:0;border-radius:24px 24px 0 0;padding:26px 20px calc(20px + env(safe-area-inset-bottom));box-shadow:0 -12px 32px rgba(31,29,26,.16);animation:state-sheet-in .24s ease-out}
   .quick-read-panel:has(> .state-sheet:only-child) {display:contents}
-  main:has(.state-card.state-sheet) {padding-bottom:340px}
+  main:has(.state-card.state-sheet) {padding-bottom:calc(460px + env(safe-area-inset-bottom))}
   .state-card.state-sheet::before {content:'';position:absolute;top:10px;left:50%;width:36px;height:4px;margin-left:-18px;border-radius:12px;background:var(--linen)}
 }
+/* K2 ④ on phones: close button and backdrop put the used-up sheet back in the page */
+.state-sheet-backdrop, .state-sheet-close {display:none}
+@media (max-width:720px) {
+  .state-sheet-backdrop {display:block;position:fixed;inset:0;z-index:59;background:rgba(31,29,26,.32)}
+  .state-sheet .state-sheet-close {display:grid;place-items:center;position:absolute;top:12px;right:12px;width:44px;height:44px;padding:0;border:0;border-radius:24px;background:var(--paper);color:var(--ink)}
+}
 @keyframes state-sheet-in {from {transform:translateY(100%)}}
+/* K2 ④: the sheet itself takes focus when it opens (no ring round the whole card); after a tap closes it, the control
+   that gets focus back shows no ring, while keyboard focus keeps :focus-visible */
+.photo-quota-sheet:focus {outline:none}
+[data-tap-focus]:focus-visible {outline:none}
+.photo-quota-sheet a {scroll-margin-block:12px}   /* focus given back after Escape: the 2px ring and its offset stay in view */
 @media (prefers-reduced-motion:reduce) {.state-card.state-sheet {animation:none}}
+/* I3: 先離開，好了通知我 under the waits (a demo: 即將開放) */
+.leave-notify {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.leave-notify .link-button {font-size:14px;font-weight:600}
+.leave-notify-note {color:var(--muted);font-size:12px}
+.leave-notify-note:empty {display:none}

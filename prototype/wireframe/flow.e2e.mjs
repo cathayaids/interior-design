@@ -400,7 +400,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       }), '匯入按鈕須完整可點');
     }
     await nav.getByRole('link', {name:'我的家', exact:true}).click();
-    await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
+    await main.getByRole('heading', {name:'還沒有家', exact:true}).waitFor();
     await homeLogo.click();
     await page.locator('#entry-title').waitFor();
   });
@@ -1505,12 +1505,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const quote = main.locator('.quote-fold .stage-quote');
     const before = await quote.textContent();
     assert.equal(await rowsChanged(), 0);
-    await main.getByRole('group', {name:'單椅的款式'}).getByRole('button', {name:/^墨綠絨布/}).click();
+    await main.getByRole('group', {name:'單椅的款式'}).getByRole('button', {name:/^墨綠休閒椅/}).click();   // 示意款 cards carry the piece's name (E)
     assert.equal(await rowsChanged(), 1);
     assert.notEqual(await quote.textContent(), before, '換款後報價要變');
     await button('選沙發').click();
     await title('沙發');
-    await main.getByRole('group', {name:'沙發的款式'}).getByRole('button', {name:/^霧灰布/}).click();
+    await main.getByRole('group', {name:'沙發的款式'}).getByRole('button', {name:/^霧灰模組沙發/}).click();
     assert.equal(await rowsChanged(), 2);
     await button('復原：沙發').click();
     assert.equal(await rowsChanged(), 1);
@@ -4423,6 +4423,102 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.unroute(/\/api\/photo-render(\?|$)/);
   });
 
+  await step('K2／I3：照片額度只讀（只 GET status，不 register）；用完的卡在手機可關；先離開只說即將開放、不送任何請求', async () => {
+    // K2: the home from #102 has photos with the service. A fresh tab state (reload) has no cached count, so the
+    // meter under the angle picks looks it up. It may only read: GET status, never register or generate.
+    const home = projectOf(page);
+    const renderCalls = [];
+    await page.route(/\/api\/photo-render(\?|$)/, route => {
+      const request = route.request(), action = new URL(request.url()).searchParams.get('action');
+      renderCalls.push(request.method() + ' ' + action);
+      if (action === 'availability') return route.fulfill({json:{enabled:true}});
+      if (action === 'status') return route.fulfill({json:{remaining:0, actionToken:null, requests:[]}});
+      return route.fulfill({json:{}});
+    });
+    try {
+      await page.goto(base + '#model-stills?project=' + home);
+      await page.reload();
+      const used = main.locator('.photo-quota-sheet');
+      await used.getByRole('heading', {name:'這個空間的照片用完了', exact:true}).waitFor();
+      assert.ok(renderCalls.includes('GET status'), 'the meter looks the count up: ' + renderCalls.join(', '));
+      assert.deepEqual(renderCalls.filter(call => !call.startsWith('GET ')), [], 'the meter only reads (no register, no generate)');
+      assert.deepEqual(renderCalls.filter(call => !['GET status', 'GET availability'].includes(call)), [], 'only status and availability are read');
+      if (mobile) {
+        // On phones the used-up card is a bottom sheet; tapping the backdrop puts it back in the page as a card.
+        assert.equal(await used.evaluate(node => getComputedStyle(node).position), 'fixed');
+        await page.waitForFunction(() => document.activeElement?.matches('.photo-quota-sheet[role=dialog]'));
+        assert.equal(await used.evaluate(node => getComputedStyle(node).borderRadius), '24px 24px 0px 0px');
+        assert.equal(await used.locator('.state-sheet-close').evaluate(node => [getComputedStyle(node).borderRadius, getComputedStyle(node).clipPath].join(' ')), '24px none');
+        const sent = renderCalls.length;
+        await page.mouse.click(20, 40);
+        await page.locator('.state-sheet-backdrop').waitFor({state:'detached'});
+        assert.equal(await used.evaluate(node => getComputedStyle(node).position), 'static');
+        assert.deepEqual(await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]),
+          ['加購 10 張', 'none'], 'focus stays in the card, without a ring after a tap');
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        assert.deepEqual(await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]),
+          ['加購 10 張', 'solid'], 'keyboard focus keeps the ring');
+        // Escape closes it too, and the ring stays for keyboard users.
+        await page.reload();
+        await page.waitForFunction(() => document.activeElement?.matches('.photo-quota-sheet[role=dialog]'));
+        // aria-modal: Tab and Shift+Tab stay inside the sheet (never 拍成照片 or 先存 3D 截圖 behind the backdrop).
+        const focusName = () => page.evaluate(() => document.activeElement?.closest('.photo-quota-sheet')
+          ? document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent : 'outside: ' + document.activeElement?.textContent);
+        const tabs = [];
+        for (let i = 0; i < 4; i++) { await page.keyboard.press('Tab'); tabs.push(await focusName()); }
+        assert.deepEqual(tabs, ['關閉', '加購 10 張', '看圖集', '關閉'], 'Tab goes round the sheet');
+        const backTabs = [];
+        for (let i = 0; i < 3; i++) { await page.keyboard.press('Shift+Tab'); backTabs.push(await focusName()); }
+        assert.deepEqual(backTabs, ['看圖集', '加購 10 張', '關閉'], 'Shift+Tab goes round the sheet');
+        await page.keyboard.press('Escape');
+        await page.locator('.state-sheet-backdrop').waitFor({state:'detached'});
+        assert.equal(await used.getAttribute('role'), 'status');
+        assert.deepEqual(await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]),
+          ['加購 10 張', 'solid']);
+        assert.ok(await page.evaluate(() => { const box = document.activeElement.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }),
+          'the control that gets focus back is in view, so its ring is seen');
+        assert.deepEqual(renderCalls.slice(sent).filter(call => call !== 'GET status' && call !== 'GET availability'), [], 'closing the sheet sends nothing');
+      }
+    } finally {
+      await page.unroute(/\/api\/photo-render(\?|$)/);
+    }
+    // I3: while the model is drawn, 先離開，好了通知我 only says 即將開放. Notices are not built: nothing is sent.
+    const {fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    const waiting = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
+    const {promise:released, resolve:release} = Promise.withResolvers();
+    await waiting.route('**/api/**', async route => {
+      const request = route.request();
+      if (new URL(request.url()).pathname === '/api/generate-space' && request.method() === 'POST') {
+        await released;
+        return route.fulfill({json:fakeGenerate(request.postDataJSON())}).catch(() => {});
+      }
+      return route.fulfill({status:503, json:{error:'unavailable'}});
+    });
+    try {
+      const tab = await waiting.newPage();
+      await tab.goto(base + '?flow=quick#where');
+      await tab.getByRole('button', {name:'下一步：挑風格'}).click();
+      await tab.getByRole('button', {name:'侘寂'}).first().click();
+      // The drawing request is sent first (on phones a moment after the wait appears); only then is 先離開 pressed.
+      const drawing = tab.waitForRequest(request => new URL(request.url()).pathname === '/api/generate-space' && request.method() === 'POST');
+      await tab.getByRole('button', {name:'變成 3D'}).click();
+      await drawing;
+      const leave = tab.getByRole('button', {name:'先離開，好了通知我', exact:true});
+      await leave.waitFor();
+      const requests = [];
+      tab.on('request', request => requests.push(request.method() + ' ' + request.url()));
+      await leave.click();
+      await tab.locator('.leave-notify-note').filter({hasText:'即將開放'}).waitFor();
+      await tab.waitForTimeout(500);
+      assert.deepEqual(requests, [], '先離開 sends nothing');
+      assert.match(new URL(tab.url()).hash, /^#composing\?/, 'the wait stays where it is');
+    } finally {
+      release();
+      await waiting.close();
+    }
+  });
+
   await step('v120：點報價與重點外側收起，放開後回到入口', async () => {
     if (!touch) return;
     await say('想要一間書房', base + '?flow=classic#entry');
@@ -6726,9 +6822,15 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // The catalogue is test data: the page calls it a trial product, never a real one.
     await main.getByRole('heading',{name:'換一件・試用商品',exact:true}).waitFor();
     assert.doesNotMatch(await main.locator('.panel-tab-body').innerText(), /實體商品(?!。)/, 'mock products must not be called real products');
+    assert.deepEqual(await page.locator('.demo-data-label').allTextContents(), ['示範資料'], 'the edit page says once that the prices are demo data');
     assert.equal(await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card[aria-pressed="true"]').count(), 0,
       'with a trial product on the sofa no illustrative variant is the current one');
     assert.doesNotMatch(await main.getByRole('group',{name:'沙發的款式'}).innerText(), /目前/, 'no illustrative variant may say it is the current one');
+    // E's wording on 示意款 cards: the piece's name (not its fabric), 示意款, and a 示意 price.
+    const sampleCards = await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card').evaluateAll(nodes => nodes.map(node =>
+      [node.querySelector('strong').textContent, ...[...node.querySelectorAll('small')].map(small => small.textContent)]));
+    assert.ok(sampleCards.length > 1 && sampleCards.every(([name, line, cost]) => !name.endsWith('布') && line === '示意款' && /^(同價・示意|原本的|[＋－].+・示意)$/.test(cost)),
+      '示意款卡片用 E 的說法：' + JSON.stringify(sampleCards));
     assert.equal(await main.locator('.edited-rows').getByText('換成試用商品 ' + realName, {exact:false}).count(), 1,
       '「你改過的」 must list the product right after the first change');
     const tooLarge = products.getByRole('button',{name:/測試用超大沙發/});
@@ -8620,6 +8722,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.equal(await main.locator('.plan-check-marker').count(), 5, 'a mark on each room read');
       assert.match(await main.locator('.plan-check-summary').innerText(), /^兩房一廳一衛/);
       assert.deepEqual(await main.locator('.plan-check-segments [role=radio]').allTextContents(), ['整戶', '只做客廳', '選幾間']);
+      // ‹ 換一種方式 goes back to B2 (#pick) of this home, where a new file or look is kept; #where would bounce and lose it.
+      // (The link is hidden on phones; its target is checked on both.)
+      assert.deepEqual(await main.locator('a.plan-check-back').evaluate(node => [node.textContent, node.getAttribute('href').split('?')[0]]), ['‹ 換一種方式', '#pick']);
+      // D2 radio capsule: the checked one is a white capsule in ink at 600; the others are transparent at 400.
+      assert.deepEqual(await main.locator('.plan-check-segments [role=radio]').evaluateAll(nodes => nodes.map(node => {
+        const css = getComputedStyle(node);
+        return [node.getAttribute('aria-checked'), css.backgroundColor, css.color, css.fontWeight];
+      })), [['true', 'rgb(255, 255, 255)', 'rgb(31, 29, 26)', '600'], ['false', 'rgba(0, 0, 0, 0)', 'rgb(31, 29, 26)', '400'], ['false', 'rgba(0, 0, 0, 0)', 'rgb(31, 29, 26)', '400']]);
       assert.equal(await page.getByRole('dialog').count(), 0, 'no 修改空間 panel on this path');
       await main.getByRole('button', {name:/^主臥：/}).click();
       assert.equal(await main.locator('.plan-check-editor h2').innerText(), '主臥');

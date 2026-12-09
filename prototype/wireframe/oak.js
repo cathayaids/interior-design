@@ -4168,7 +4168,7 @@ function editPage() {
   const surfaces = lib() ? SURFACES.filter(t => !t.startsWith('cabinet:') || !roomLayout(room).layout.noCabinet || ['廚房','衛浴'].includes(room.space))
     .map(key => ({key, label:SURFACE_NAMES[key], surface:true, piece:null, finish:true, variants:[], materials:[], movable:false, removable:false})) : [];
   const range = values => values[0] === values[1] ? values[0] + ' 萬' : price(values);
-  const signed = values => (values[0] + values[1] >= 0 ? '＋' : '－') + range(values.map(Math.abs));
+  const signed = values => (values[0] + values[1] >= 0 ? '＋' : '－') + range(values.map(Math.abs)) + '・示意';
   const all = [...items, ...surfaces];
   const item = all.find(entry => entry.key === draft.editItem) ?? items.find(entry => !entry.finish && entry.piece) ?? items[0];
   draft.editItem = item.key;
@@ -4769,7 +4769,7 @@ function editPage() {
     ].filter(Boolean);
     if (!tabs.includes(draft.editTab)) draft.editTab = tabs[0];
     const verdictFor = cmd => validateEdit(room, cmd);
-    const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價';
+    const deltaText = (delta, current) => current ? '目前的' : delta ? signed(delta) : '同價・示意';
     const variantCards = el('div', {class:'option-cards', role:'group', 'aria-label':item.label + '的款式'},
       item.variants.map((variant, index) => {
         const verdict = legacy || index === variantNow ? {ok:true} : verdictFor({op:'swap', target:item.key, variant:index});
@@ -4779,8 +4779,10 @@ function editPage() {
         },
         cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
           : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
-        el('strong', {}, legacy ? item.materials[index].name : variant.name),
-        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra))
+        // E's 示意款 wording: the piece's own name (霧灰模組沙發), 示意款, then 目前的／同價・示意／＋1–2 萬・示意.
+        el('strong', {}, variant.name),
+        el('small', {}, '示意款'),
+        el('small', {}, legacy ? (index === baseVariant(item.key) ? '原本的' : (index ? '＋' : '－') + range(livingFurniture.find(entry => entry.key === item.key).extra) + '・示意')
           : verdict.ok ? deltaText(variant.delta, !productNow && index === variantNow) : verdict.reason));
       }),
       !item.fixed && el('a', {href:href('own'), class:'lib-item own-card'},
@@ -8394,7 +8396,8 @@ function planReadFailureCard(state, id, run, earlier, fallback) {
 }
 /** ② The design was not drawn (a quick design): try again, or another look. */
 function quickDrawFailure(failure, retry, state, back) {
-  return stateCard({icon:'redo', tone:'moss', className:'state-sheet', title:'這次沒畫好', body:failure.error.message + ' 你選的都還在。',
+  const said = failure.error.message.trim();   // a Chinese sentence ends in 。 and needs no space before the next one
+  return stateCard({icon:'redo', tone:'moss', className:'state-sheet', title:'這次沒畫好', body:said + (/[。！？]$/.test(said) ? '' : ' ') + '你選的都還在。',
     actions:[button('再試一次', retry, null, 'button primary'), link('換個風格', quickInputPage(state), 'button secondary'), state.generated && back]});
 }
 /** ③ 變成 3D was pressed offline: the press is kept here and goes on by itself once online. */
@@ -8646,7 +8649,7 @@ function planCheckPage() {
       el('p', {class:'plan-check-source'}, el('span', {}, source + '・' + (picked ? '' : '讀到 ') + rooms.length + ' 間')), stage),
     el('section', {class:'focus-flow-panel'},
       el('div', {class:'focus-flow-content plan-check-content'},
-        el('a', {href:href('where', id), class:'plan-check-back'}, '‹ 換一種方式'),
+        el('a', {href:href('pick', id), class:'plan-check-back'}, '‹ 換一種方式'),
         el('h1', {tabindex:'-1'}, '讀到的格局'),
         el('p', {class:'plan-check-summary'}, planCheckLayout(rooms), facts.ping && ['・', el('span', {class:'plan-check-wide'}, '室內'), '約 ' + facts.ping + ' 坪'],
           el('span', {class:'plan-check-wide'}, '。點平面圖上的房間可以改尺寸。')),
@@ -9052,9 +9055,16 @@ function confirmedComposing(state, id) {
         conditionList(state, base, measuredPlan, false),
         sizeHints.length > 0 && el('p', {class:'muted'}, '暫估尺寸會用在排圖，可能隨格局與動線調整。')),
     ],
-    el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'));
+    [el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'),
+      busy && !otherTab && leaveAndNotify()]);
 }
 
+/** I3: 先離開，好了通知我 under each wait. Notices are not built yet: the press only says so and sends nothing. */
+function leaveAndNotify() {
+  const note = el('small', {class:'leave-notify-note', role:'status'});
+  return el('div', {class:'leave-notify'},
+    button('先離開，好了通知我', () => { note.textContent = '即將開放'; }, null, 'text-link link-button'), note);
+}
 
 /* B3 shows the measured walls while the confirmed request draws the whole home. */
 const QUICK_FURNITURE = {客廳:'沙發・茶几', 餐廳:'餐桌椅', 廚房:'流理台・冰箱', 衛浴:'浴櫃・淋浴', 臥室:'床・衣櫃', 書房:'書桌・書櫃', 儲藏室:'層架'};
@@ -9082,7 +9092,8 @@ function quickBuilding(state, {base, busy, body2, otherTab, styles}) {
         el('ul', {}, swatches.map(item => el('li', {}, svg(swatchSvg([item], 22)), el('small', {}, item.label)))),
         el('small', {}, styles.map(item => DESIGN_STYLES[item.index][0]).join('＋') + '・' + base.length + ' 個空間')),
     ],
-    el('small', {class:'muted'}, !busy ? '風格和讀到的房間都還在。' : otherTab ? '配好後這裡也會自動打開，不會多做一份。' : '模型在雲端運算，好了會自動打開。'));
+    [el('small', {class:'muted'}, !busy ? '風格和讀到的房間都還在。' : otherTab ? '配好後這裡也會自動打開，不會多做一份。' : '模型在雲端運算，好了會自動打開。'),
+      busy && !otherTab && leaveAndNotify()]);
 }
 
 /** B4 for the first draft: the job this tab expects, as the store has it. Only an explicit press (or the press this page
@@ -9160,7 +9171,8 @@ function draftComposing(state, id) {
         conditionList(state, preliminaryRooms, false, true),
         preliminaryRooms.some(room => Object.keys(textSizeValues(room)).length) && el('p', {class:'muted'}, '暫估尺寸會用在排圖，可能隨格局與動線調整。')),
     ],
-    el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'));
+    [el('small', {class:'muted'}, !busy ? '問題的答案、風格和照片都還在。' : otherTab ? '畫好後這裡也會自動打開，不會多畫一份。' : '模型在雲端運算，好了會自動打開。'),
+      busy && !otherTab && leaveAndNotify()]);
 }
 /** A failed job's reason in designFailure's shape. */
 const failureOf = job => ({error:{kind:job?.failure?.kind ?? 'server', message:job?.failure?.message || '設計服務沒有回覆可用的結果。'}});
@@ -13050,7 +13062,7 @@ function stillAnnotation(still, url, {caption, downloadName, reframeHref, saveMa
 function photoQuotaMeter(localId, gen, roomId) {
   const host = el('div', {class:'photo-quota-slot'});
   const scope = {localId, gen, roomId};
-  const show = remaining => host.replaceChildren(remaining > 0 ? photoQuota(remaining) : photoQuotaUsedUp());
+  const show = remaining => host.replaceChildren(...(remaining > 0 ? [photoQuota(remaining)] : photoQuotaUsedUp()));
   const known = roomId && photoRenderRooms.get(photoRenderScopeKey(scope))?.remaining;
   if (Number.isInteger(known)) show(known);
   else if (roomId && gen) photoRenderRoomRecord(scope).then(record => record?.images.length ? photoRenders().status(scope) : null)
@@ -13064,12 +13076,65 @@ function photoQuota(remaining) {
     el('span', {}, el('strong', {}, '這個空間還有 ' + remaining + ' / ' + PHOTO_RENDER_LIMIT + ' 張'),
       el('small', {}, '照片換風格每個空間 ' + PHOTO_RENDER_LIMIT + ' 張・沒產生不扣')));
 }
-/** ④ None left: the photos taken are in the album; more can be added on the plans page (a demo, nothing is paid). */
+/** ④ None left: the photos taken are in the album; more can be added on the plans page (a demo, nothing is paid).
+ * On phones it is a sheet that takes focus; the close button, a tap on the backdrop or Escape puts it back in the page
+ * as a card and gives focus back to the control that opened it (加購 10 張 when that control is gone). */
 function photoQuotaUsedUp() {
-  return stateCard({icon:'photo', role:'status', className:'photo-quota-sheet state-sheet', title:'這個空間的照片用完了',
-    body:'已拍的都在圖集。可以加購，或改拍 3D 截圖。', actions:[
+  const before = document.activeElement;
+  const opener = before && before !== document.body && before !== screen ? before : null;
+  const isSheet = () => card.classList.contains('state-sheet') && matchMedia('(max-width:720px)').matches;
+  const onKey = event => {
+    if (!card.isConnected) document.removeEventListener('keydown', onKey);
+    else if (event.key === 'Escape' && isSheet()) { event.preventDefault(); dismiss(); }
+    else if (event.key === 'Tab' && isSheet()) {
+      // aria-modal: Tab and Shift+Tab go round 關閉, 加購 10 張, 看圖集 and never reach the page behind the backdrop.
+      const stops = [close, ...card.querySelectorAll('a[href]')];
+      const at = stops.indexOf(document.activeElement);
+      const next = event.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : (at < 0 || at === stops.length - 1 ? 0 : at + 1);
+      event.preventDefault();
+      stops[next].focus();
+    }
+  };
+  const dismiss = event => {
+    document.removeEventListener('keydown', onKey);
+    card.classList.remove('state-sheet');
+    card.setAttribute('role', 'status');
+    card.removeAttribute('aria-modal');
+    backdrop.remove();
+    close.remove();
+    const target = opener?.isConnected ? opener : card.querySelector('a');
+    if (!target) return;
+    // After a tap WebKit still matches :focus-visible on a scripted focus, so the ring is turned off for this one focus;
+    // Escape or Enter on the close button keeps it.
+    const tapped = event?.type === 'click' && event.detail > 0;
+    if (tapped) {
+      target.setAttribute('data-tap-focus', '');
+      const clear = () => { target.removeAttribute('data-tap-focus'); target.removeEventListener('keydown', clear); };
+      target.addEventListener('blur', clear, {once:true});
+      target.addEventListener('keydown', clear);
+    }
+    target.focus({preventScroll:true, focusVisible:!tapped});
+    // The card is back in the page, maybe below the fold: bring the focused control into view so its ring is seen.
+    const box = target.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > innerHeight) target.scrollIntoView({block:'nearest'});
+  };
+  const backdrop = el('div', {class:'state-sheet-backdrop', 'aria-hidden':'true', onclick:dismiss});
+  const close = el('button', {type:'button', class:'state-sheet-close', 'aria-label':'關閉', onclick:dismiss}, IC.close());
+  const card = stateCard({icon:'photo', role:'status', className:'photo-quota-sheet state-sheet', title:'這個空間的照片用完了',
+    body:'已拍的都在圖集。可以加購，或改拍 3D 截圖。', extra:close, actions:[
       el('a', {href:href('pricing') + '&feature=photos', class:'button primary'}, '加購 10 張'),
       el('a', {href:modelStillsHref({panel:'album'}), class:'button secondary'}, '看圖集')]});
+  card.setAttribute('tabindex', '-1');
+  // After the page has drawn (render focuses the page last): on a phone the sheet is a dialog and takes focus.
+  requestAnimationFrame(() => {
+    if (!card.isConnected || !isSheet()) return;
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', '這個空間的照片用完了');
+    document.addEventListener('keydown', onKey);
+    card.focus({preventScroll:true});
+  });
+  return [backdrop, card];
 }
 
 function modelStillsPage() {
