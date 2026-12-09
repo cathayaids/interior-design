@@ -13077,15 +13077,52 @@ function photoQuota(remaining) {
       el('small', {}, '照片換風格每個空間 ' + PHOTO_RENDER_LIMIT + ' 張・沒產生不扣')));
 }
 /** ④ None left: the photos taken are in the album; more can be added on the plans page (a demo, nothing is paid).
- * On phones it is a sheet: the close button or a tap on the backdrop puts it back in the page as a card. */
+ * On phones it is a sheet that takes focus; the close button, a tap on the backdrop or Escape puts it back in the page
+ * as a card and gives focus back to the control that opened it (加購 10 張 when that control is gone). */
 function photoQuotaUsedUp() {
-  const dismiss = () => { card.classList.remove('state-sheet'); backdrop.remove(); close.remove(); card.querySelector('a')?.focus(); };
+  const before = document.activeElement;
+  const opener = before && before !== document.body && before !== screen ? before : null;
+  const isSheet = () => card.classList.contains('state-sheet') && matchMedia('(max-width:720px)').matches;
+  const onKey = event => {
+    if (!card.isConnected) document.removeEventListener('keydown', onKey);
+    else if (event.key === 'Escape' && isSheet()) { event.preventDefault(); dismiss(); }
+  };
+  const dismiss = event => {
+    document.removeEventListener('keydown', onKey);
+    card.classList.remove('state-sheet');
+    card.setAttribute('role', 'status');
+    card.removeAttribute('aria-modal');
+    backdrop.remove();
+    close.remove();
+    const target = opener?.isConnected ? opener : card.querySelector('a');
+    if (!target) return;
+    // After a tap WebKit still matches :focus-visible on a scripted focus, so the ring is turned off for this one focus;
+    // Escape or Enter on the close button keeps it.
+    const tapped = event?.type === 'click' && event.detail > 0;
+    if (tapped) {
+      target.setAttribute('data-tap-focus', '');
+      const clear = () => { target.removeAttribute('data-tap-focus'); target.removeEventListener('keydown', clear); };
+      target.addEventListener('blur', clear, {once:true});
+      target.addEventListener('keydown', clear);
+    }
+    target.focus({preventScroll:true, focusVisible:!tapped});
+  };
   const backdrop = el('div', {class:'state-sheet-backdrop', 'aria-hidden':'true', onclick:dismiss});
   const close = el('button', {type:'button', class:'state-sheet-close', 'aria-label':'關閉', onclick:dismiss}, IC.close());
   const card = stateCard({icon:'photo', role:'status', className:'photo-quota-sheet state-sheet', title:'這個空間的照片用完了',
     body:'已拍的都在圖集。可以加購，或改拍 3D 截圖。', extra:close, actions:[
       el('a', {href:href('pricing') + '&feature=photos', class:'button primary'}, '加購 10 張'),
       el('a', {href:modelStillsHref({panel:'album'}), class:'button secondary'}, '看圖集')]});
+  card.setAttribute('tabindex', '-1');
+  // After the page has drawn (render focuses the page last): on a phone the sheet is a dialog and takes focus.
+  requestAnimationFrame(() => {
+    if (!card.isConnected || !isSheet()) return;
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', '這個空間的照片用完了');
+    document.addEventListener('keydown', onKey);
+    card.focus({preventScroll:true});
+  });
   return [backdrop, card];
 }
 
