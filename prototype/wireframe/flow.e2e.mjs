@@ -9139,6 +9139,196 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
   });
 
+  await step('風水方位：內建格局畫九宮、八方與推定大門並列方位對照；文字配置與改手填後只列一條待補', async () => {
+    const {MESSAGES} = await import('../fast-route/lib/fengshui/plan-grid.js');
+    const {fakeUnderstand, fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    let failNext = 0;
+    await page.route('**/api/generate-space', route => {
+      const body = route.request().postDataJSON();
+      if (failNext > 0) { failNext--; expectedServiceFailures++; return route.fulfill({status:503, json:{error:'unavailable'}}); }
+      return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)});
+    });
+    const at = prefix => page.waitForFunction(p => location.hash.startsWith(p), prefix, {timeout:15000});
+    const filter = main.getByRole('group', {name:'風水篩選'});
+    const GROUPS = [/^要處理 \d+$/, /^沒問題 \d+$/, /^待補(?:／覆核)? \d+$/];
+    // A target in whichever group shows it (the list shows one group at a time).
+    const shownIn = async target => {
+      for (const group of [null, ...GROUPS]) {
+        if (group) await filter.getByRole('button', {name:group}).click();
+        if (await target.count()) return target;
+      }
+      return target;
+    };
+    // Every finding of the three groups: name, where, detail and status as shown.
+    const fengItems = async () => {
+      const items = [];
+      for (const group of GROUPS) {
+        await filter.getByRole('button', {name:group}).click();
+        items.push(...await main.locator('article.check-result').evaluateAll(nodes => nodes.map(node => ({
+          name:node.querySelector('h3').firstChild.textContent.trim(), where:node.querySelector('h3 > small')?.textContent.trim() ?? '',
+          detail:node.querySelector('.check-body > p')?.textContent.trim() ?? '', status:node.lastElementChild.textContent.trim()}))));
+      }
+      return items;
+    };
+    const NEW_NAMES = ['八宅對照', '飛星對照', '流年五黃', '流年二黑', '方位對照'];
+    const tally = items => Object.fromEntries(NEW_NAMES.map(name => [name, items.filter(item => item.name === name).length]));
+    // The door and flying-star findings that were there before stay, once each.
+    const kept = (items, label) => {
+      assert.equal(items.filter(item => /^大門方位(（八宅）)?$/.test(item.name)).length, 1, label + '：大門方位恰好一條');
+      assert.equal(items.filter(item => item.name === '玄空飛星').length, 1, label + '：玄空飛星恰好一條');
+    };
+    const planImg = main.locator('.whole-review-plan .project-plan-preview img');
+    const planMarkup = async () => { const src = await planImg.getAttribute('src'); return decodeURIComponent(src.slice(src.indexOf(',') + 1)); };
+    const MARK = '九宮分界、八方標示，大門為推定';
+    const overlayShown = async (shown, label) => {
+      assert.equal((await planMarkup()).includes('data-feng-overlay'), shown, label + (shown ? '：平面圖有方位標示' : '：平面圖沒有方位標示'));
+      assert.equal((await planImg.getAttribute('alt')).includes(MARK), shown, label + '：替代文字' + (shown ? '' : '不') + '提方位標示');
+    };
+    const saveOrientation = async (facing, year) => {
+      await (await shownIn(main.getByLabel('大門朝向（度）'))).fill(facing);
+      await main.getByLabel('入住或大修年份').fill(year);
+      await button('儲存並重算').click();
+      await main.getByText('已儲存，已更新方位評估。', {exact:true}).waitFor();
+    };
+    const toggleFeng = () => main.getByLabel('納入風水').click();
+    // 2房1廳 25 坪 on the quick B1, one look, its 3D, the demo unlock, then the home's feng shui page.
+    const presetHome = async () => {
+      await page.goto(base + '?flow=quick#where');
+      await title('你要設計哪裡？');
+      if (mobile) await main.locator('.where-tabs').getByRole('button', {name:'整層', exact:true}).click();
+      const card = main.getByRole('group', {name:'整層格局'}).locator('.where-card').filter({hasText:'2房1廳'});
+      await card.click();
+      await main.getByRole('group', {name:'大約幾坪'}).getByRole('button', {name:'25 坪', exact:true}).click();
+      assert.equal(await card.getAttribute('aria-pressed'), 'true');
+      await button('下一步：挑風格').click();
+      await at('#styles?');
+      await button('侘寂').click();
+      await button('變成 3D').click();
+      await page.waitForFunction(() => location.hash.startsWith('#result'), null, {timeout:20000});
+      const id = projectOf(page);
+      const {draft} = await stored(page, id);
+      assert.equal(draft.homeModel?.source?.kind, 'preset', 'the 3D keeps the preset plan');
+      assert.deepEqual([draft.entry?.layout, draft.entry?.ping], ['2r1l', 25]);
+      await link('解鎖完整設計').first().click();
+      await link('看方案').click();
+      await openPaid();
+      await page.goto(base + '#feng?project=' + id);
+      await filter.waitFor();
+      return id;
+    };
+    try {
+      // B: a whole home from one sentence (a brief plan) has no checked room positions: one 方位對照, no marks.
+      await say('我想規劃整戶：客廳 4 × 3 公尺、書房 3 × 3 公尺、廚房 3 × 3 公尺。三間都接走道。');
+      await title('整戶的平面配置');
+      const briefId = projectOf(page);
+      await subscribe();
+      await openPaid();
+      await page.goto(base + '#feng?project=' + briefId);
+      await filter.waitFor();
+      await saveOrientation('180', '');
+      let items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:0, 飛星對照:0, 流年五黃:0, 流年二黑:0, 方位對照:1}, 'B：' + JSON.stringify(tally(items)));
+      assert.deepEqual(items.filter(item => item.name === '方位對照').map(item => [item.status, item.detail]), [['待補資料', MESSAGES.brief]]);
+      kept(items, 'B');
+      await overlayShown(false, 'B');
+      await toggleFeng();
+      await main.getByText('已略過風水，這一版不檢查。').waitFor();
+      assert.equal(await main.locator('article.check-result').count(), 0, 'B：關閉風水後不列方位對照');
+      await toggleFeng();
+      await filter.waitFor();
+
+      // A: the 2房1廳 preset with the door facing 180° and a year: the plan's marks and every new finding.
+      const id = await presetHome();
+      await saveOrientation('180', '2024');
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:2, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'A 180°：' + JSON.stringify(tally(items)));
+      const added = items.filter(item => NEW_NAMES.includes(item.name));
+      assert.deepEqual([...new Set(added.map(item => item.status))], ['待覆核'], 'A：新項目都待覆核');
+      assert.deepEqual(items.filter(item => item.name === '八宅對照').map(item => item.where).sort(), ['大門', '廚房', '衛浴', '主臥', '次臥'].sort());
+      assert.ok(items.filter(item => item.name === '八宅對照').every(item => item.detail.includes('大門 180°')), 'A：八宅依 180° 的大門');
+      kept(items, 'A');
+      await overlayShown(true, 'A');
+      const markup = await planMarkup();
+      assert.equal(markup.match(/data-feng-line=/g)?.length, 4, '九宮兩直兩橫');
+      const names = [...markup.matchAll(/data-feng-direction="[a-z]+"[^>]*>([^<]+)</g)].map(match => match[1]);
+      assert.deepEqual([...names].sort(), ['北', '東北', '東', '東南', '南', '西南', '西', '西北'].sort(), '八方各一次、完整名稱');
+      assert.equal(markup.match(/data-feng-door=/g)?.length, 1, '大門圈一個');
+      assert.ok(markup.includes('>大門（推定）<'), '標「大門（推定）」');
+      // The direction names as drawn: the img's size on screen over the viewBox, times each name's font size.
+      const heights = await planImg.evaluate(async img => {
+        await img.decode();
+        const svg = new DOMParser().parseFromString(decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1)), 'image/svg+xml').documentElement;
+        const [, , w, h] = svg.getAttribute('viewBox').trim().split(/[\s,]+/).map(Number);
+        const rect = img.getBoundingClientRect(), scale = Math.min(rect.width / w, rect.height / h);
+        return [...svg.querySelectorAll('[data-feng-direction]')].map(node => Number(node.getAttribute('font-size')) * scale);
+      });
+      assert.equal(heights.length, 8);
+      if (mobile) assert.ok(heights.every(px => px >= 10), '390 寬方位字至少 10px：' + heights.map(px => px.toFixed(1)).join(','));
+      await snap('feng-plan-180');
+      // 90°: the findings follow the new door bearing and the plan is drawn again.
+      const src180 = await planImg.getAttribute('src');
+      await saveOrientation('90', '2024');
+      await main.getByText('大門 90°', {exact:false}).first().waitFor();
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:2, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'A 90°：' + JSON.stringify(tally(items)));
+      assert.ok(items.filter(item => item.name === '八宅對照').every(item => item.detail.includes('大門 90°')), 'A：八宅依 90° 的大門');
+      assert.notEqual(await planImg.getAttribute('src'), src180, '改朝向後平面圖重畫');
+      await snap('feng-plan-90');
+      // A rough direction: no flying stars from the plan, 八宅 and the year's stars stay (approx row).
+      await (await shownIn(main.getByLabel('或選大約方位'))).selectOption({label:'東'});
+      await main.getByText('已選大約方位：東。飛星要量到度數。', {exact:true}).waitFor();
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:0, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'A 大約方位：' + JSON.stringify(tally(items)));
+      kept(items, 'A 大約方位');
+      await overlayShown(true, 'A 大約方位');
+      // Off: the new findings and the marks go; on again: they come back.
+      await toggleFeng();
+      await main.getByText('已略過風水，這一版不檢查。').waitFor();
+      assert.equal(await main.locator('article.check-result').count(), 0);
+      await overlayShown(false, 'A 關閉風水');
+      await toggleFeng();
+      await filter.waitFor();
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:0, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'A 重開風水：' + JSON.stringify(tally(items)));
+      await overlayShown(true, 'A 重開風水');
+      // The life quiz shows the same whole plan without the marks.
+      await page.goto(base + '#quiz?project=' + id);
+      await planImg.waitFor();
+      await overlayShown(false, 'A 生活測驗');
+
+      // C: the preset, then sizes typed by hand after a failed design: the room positions are unknown, one 方位對照.
+      const manualId = await presetHome();
+      await saveOrientation('180', '');
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:0, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'C 180°：' + JSON.stringify(tally(items)));
+      await overlayShown(true, 'C 180°');
+      await settled(page);
+      await page.goto(base + '#gather?project=' + manualId);
+      failNext = 1;
+      await button(/^用(?:推薦|這些)尺寸繼續$/).click();
+      await button('改用手填尺寸').waitFor({timeout:15000});
+      await button('改用手填尺寸').click();
+      await button('看示意配置').click();
+      await at('#layout-preview?');
+      await settled(page);
+      await page.reload();
+      await page.goto(base + '#feng?project=' + manualId);
+      await filter.waitFor();
+      const {draft} = await stored(page, manualId);
+      assert.deepEqual([draft.facing, draft.facingApprox, draft.manualLayout, draft.homeModel?.source?.kind], [180, false, 'ready', 'preset'],
+        'C：朝向、手填與內建格局都保留');
+      assert.equal(await (await shownIn(main.getByLabel('大門朝向（度）'))).inputValue(), '180');
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:0, 飛星對照:0, 流年五黃:0, 流年二黑:0, 方位對照:1}, 'C 手填後：' + JSON.stringify(tally(items)));
+      assert.deepEqual(items.filter(item => item.name === '方位對照').map(item => [item.status, item.detail]), [['待補資料', MESSAGES.unknown]]);
+      kept(items, 'C');
+      await overlayShown(false, 'C 手填後');
+    } finally {
+      await page.unroute('**/api/generate-space');
+      await page.evaluate(() => sessionStorage.removeItem('interior-design.flow')).catch(() => {});
+    }
+  });
+
   group = null;
   await step('沒有程式錯誤', async () => {
     if (teardown.length) console.log(width + ' px 離開中的頁面中止貼圖 ' + teardown.length + ' 筆（pagehide 之後，不算錯誤）');
