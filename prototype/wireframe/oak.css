@@ -7409,6 +7409,7 @@ button.plan-check-row {cursor:pointer}
    that gets focus back shows no ring, while keyboard focus keeps :focus-visible */
 .photo-quota-sheet:focus {outline:none}
 [data-tap-focus]:focus-visible {outline:none}
+.photo-quota-sheet a {scroll-margin-block:12px}   /* focus given back after Escape: the 2px ring and its offset stay in view */
 @media (prefers-reduced-motion:reduce) {.state-card.state-sheet {animation:none}}
 /* I3: 先離開，好了通知我 under the waits (a demo: 即將開放) */
 .leave-notify {display:flex;flex-wrap:wrap;align-items:center;gap:8px}

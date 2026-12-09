@@ -4462,11 +4462,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         // Escape closes it too, and the ring stays for keyboard users.
         await page.reload();
         await page.waitForFunction(() => document.activeElement?.matches('.photo-quota-sheet[role=dialog]'));
+        // aria-modal: Tab and Shift+Tab stay inside the sheet (never 拍成照片 or 先存 3D 截圖 behind the backdrop).
+        const focusName = () => page.evaluate(() => document.activeElement?.closest('.photo-quota-sheet')
+          ? document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent : 'outside: ' + document.activeElement?.textContent);
+        const tabs = [];
+        for (let i = 0; i < 4; i++) { await page.keyboard.press('Tab'); tabs.push(await focusName()); }
+        assert.deepEqual(tabs, ['關閉', '加購 10 張', '看圖集', '關閉'], 'Tab goes round the sheet');
+        const backTabs = [];
+        for (let i = 0; i < 3; i++) { await page.keyboard.press('Shift+Tab'); backTabs.push(await focusName()); }
+        assert.deepEqual(backTabs, ['看圖集', '加購 10 張', '關閉'], 'Shift+Tab goes round the sheet');
         await page.keyboard.press('Escape');
         await page.locator('.state-sheet-backdrop').waitFor({state:'detached'});
         assert.equal(await used.getAttribute('role'), 'status');
         assert.deepEqual(await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]),
           ['加購 10 張', 'solid']);
+        assert.ok(await page.evaluate(() => { const box = document.activeElement.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }),
+          'the control that gets focus back is in view, so its ring is seen');
         assert.deepEqual(renderCalls.slice(sent).filter(call => call !== 'GET status' && call !== 'GET availability'), [], 'closing the sheet sends nothing');
       }
     } finally {

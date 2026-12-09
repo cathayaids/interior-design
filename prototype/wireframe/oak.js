@@ -13086,6 +13086,14 @@ function photoQuotaUsedUp() {
   const onKey = event => {
     if (!card.isConnected) document.removeEventListener('keydown', onKey);
     else if (event.key === 'Escape' && isSheet()) { event.preventDefault(); dismiss(); }
+    else if (event.key === 'Tab' && isSheet()) {
+      // aria-modal: Tab and Shift+Tab go round 關閉, 加購 10 張, 看圖集 and never reach the page behind the backdrop.
+      const stops = [close, ...card.querySelectorAll('a[href]')];
+      const at = stops.indexOf(document.activeElement);
+      const next = event.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : (at < 0 || at === stops.length - 1 ? 0 : at + 1);
+      event.preventDefault();
+      stops[next].focus();
+    }
   };
   const dismiss = event => {
     document.removeEventListener('keydown', onKey);
@@ -13106,6 +13114,9 @@ function photoQuotaUsedUp() {
       target.addEventListener('keydown', clear);
     }
     target.focus({preventScroll:true, focusVisible:!tapped});
+    // The card is back in the page, maybe below the fold: bring the focused control into view so its ring is seen.
+    const box = target.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > innerHeight) target.scrollIntoView({block:'nearest'});
   };
   const backdrop = el('div', {class:'state-sheet-backdrop', 'aria-hidden':'true', onclick:dismiss});
   const close = el('button', {type:'button', class:'state-sheet-close', 'aria-label':'關閉', onclick:dismiss}, IC.close());
