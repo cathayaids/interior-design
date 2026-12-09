@@ -1,4 +1,4 @@
-/** H 設計團隊協作: a self-contained collaborative workflow for one fictional home (the board's 王先生・新家 and [團隊 A]).
+/** H 設計團隊協作: a self-contained collaborative workflow for one fictional home (the board's 王先生・新家 and 團隊 A).
  *  No account or project data enters it, and nothing is sent out: codes, requests and messages live in this browser. */
 export const TEAM_DEMO_ROUTES = ['team-mechanism', 'team-connect', 'team-cases', 'team-join', 'team-room', 'team-decisions', 'team-members'];
 
@@ -8,7 +8,7 @@ const CLOSED = {code:null, expires:0};
 const DAY = 24 * 60 * 60 * 1000;
 const HOME = '新家';
 const OWNER = '王先生';
-const TEAM = '[團隊 A]';
+const TEAM = '團隊 A';
 const ROLES = {
   manager:['管理者', '全部案件', 'ink'],
   designer:['設計師', '看全部資料、送提案、留言', 'team'],
@@ -25,21 +25,22 @@ const MEMBERS = [
 ];
 const AUTHOR = {manager:['A', '團隊負責人', '管理者', 'ink'], designer:['林', '林設計師', '設計師', 'team'],
   builder:['工', '工班主任', '工班', 'builder'], sales:['業', '業務', '業務', 'moss']};
-const PINS = [['1', '電視牆', 14, 46, 'team'], ['2', '單椅', 86, 60, 'ink'], ['3', '插座', 48, 82, 'builder']];
-// [initial, name, role tag, tone, time, text, pin, mine]
+// [label, name, x %, y %, tone, on the phone board (NMT4 shows pins 1 and 2)]
+const PINS = [['1', '電視牆', 14, 46, 'team', true], ['2', '單椅', 86, 60, 'ink', true], ['3', '插座', 48, 82, 'builder', false]];
+// [initial, name, role tag, tone, time, text, pin, mine, extra, phone text (NMT4's short copy; null: not on the phone board)]
 const NOTES = [
-  ['王', OWNER, '屋主', 'ink', '昨天 21:10', '電視牆可以不要那麼素嗎？想要有一點木頭的感覺。', '1', true],
-  ['林', '林設計師', '設計師', 'team', '10 分鐘前', '做了一版橡木格柵，價差和走道都標在提案裡，可以切「比較」看。', null, false, 'proposal'],
-  ['工', '工班主任', '工班', 'builder', '5 分鐘前', '格柵後面要留插座迴路，我先記在施工備註。', '3', false],
-  ['太', '太太', '屋主', 'ink', '剛剛', '單椅我換成墨綠了，這個顏色配格柵 OK 嗎？', '2', true],
+  ['王', OWNER, '屋主', 'ink', '昨天 21:10', '電視牆可以不要那麼素嗎？想要有一點木頭的感覺。', '1', true, null, null],
+  ['林', '林設計師', '設計師', 'team', '10 分鐘前', '做了一版橡木格柵，價差和走道都標在提案裡，可以切「比較」看。', null, false, 'proposal', '做了一版橡木格柵，價差標在提案裡。'],
+  ['工', '工班主任', '工班', 'builder', '5 分鐘前', '格柵後面要留插座迴路，我先記在施工備註。', '3', false, null, null],
+  ['太', '太太', '屋主', 'ink', '剛剛', '單椅我換成墨綠了，這個顏色配格柵 OK 嗎？', '2', true, null, '單椅換墨綠，配格柵 OK 嗎？'],
 ];
-// [#, item, decision, who, when, quote, phone line]
-const PENDING = ['13', '電視牆', '橡木格柵，寬 2.6 米，後方留插座迴路', '等 ' + OWNER, '提案 P2', '＋1.8 萬', '等' + OWNER + '確認・提案 P2'];
+// [#, item, decision, who, when, quote, phone line, phone decision (NMT5's short copy; null: not on the phone board)]
+const PENDING = ['13', '電視牆', '橡木格柵，寬 2.6 米，後方留插座迴路', '等 ' + OWNER, '提案 P2', '＋1.8 萬', '等' + OWNER + '確認・提案 P2', '橡木格柵 2.6 米，後方留插座迴路'];
 const CONFIRMED = [
-  ['12', '單椅', '墨綠絨布，寬 68 公分', '太太（屋主）', '今天 14:02・v4', '＋0', '太太確認・今天'],
-  ['11', '天花板', '降 10 公分，藏吊隱式冷氣', OWNER + ' ← 林設計師提案', '昨天・P1', '＋2.4 萬', OWNER + '確認・昨天'],
-  ['10', '沙發位置', '往窗邊 50 公分，走道留 95 公分', OWNER, '昨天・v3', '—', OWNER + '確認・昨天'],
-  ['9', '玄關', '加屏風櫃（風水建議）', OWNER, '11/24・v2', '＋1.2 萬', OWNER + '確認・11/24'],
+  ['12', '單椅', '墨綠絨布，寬 68 公分', '太太（屋主）', '今天 14:02・v4', '＋0', '太太確認・今天', null],
+  ['11', '天花板', '降 10 公分，藏吊隱式冷氣', OWNER + ' ← 林設計師提案', '昨天・P1', '＋2.4 萬', OWNER + '確認・昨天', '降 10 公分，藏吊隱式冷氣'],
+  ['10', '沙發位置', '往窗邊 50 公分，走道留 95 公分', OWNER, '昨天・v3', '—', OWNER + '確認・昨天', '往窗邊 50 公分，走道 95 公分'],
+  ['9', '玄關', '加屏風櫃（風水建議）', OWNER, '11/24・v2', '＋1.2 萬', OWNER + '確認・11/24', '加屏風櫃'],
 ];
 // [column, name, photo, line, initial, tag, tag tone, unread]
 const CASES = [
@@ -62,6 +63,7 @@ const PATHS = {
   plus:'<path d="M12 5v14M5 12h14"/>',
   pin:'<path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>',
   arrow:'<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+  user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>',
   mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
 };
 function icon(name, size = 18) {
@@ -93,7 +95,7 @@ function publishInvitation(invitation) {
 }
 
 function restore() {
-  // The board's first state: [團隊 A] is already waiting for the owner's answer (bound to the code on first show).
+  // The board's first state: 團隊 A is already waiting for the owner's answer (bound to the code on first show).
   const fresh = {localInvitation:null, pendingInvitation:null, request:'pending', seeded:true, sent:false, permission:'propose',
     role:'manager', proposal:'pending', notes:[]};
   try {
@@ -102,7 +104,7 @@ function restore() {
   } catch { return fresh; }
 }
 
-export function createTeamDemo({el, redraw, model, plan, mark}) {
+export function createTeamDemo({el, redraw, model, plan, mark, account = () => ({name:'訪客', detail:'此裝置'})}) {
   let state;
   let report = '';
   let lastPage;
@@ -173,7 +175,7 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
     const exitName = hasOrigin ? destinations[from] : '我的家';
     const link = (text, target, as, classes = 'team-demo-btn', extra) => el('a', {href:makeUrl(target, as, extra), class:classes}, text);
     const act = (text, click, classes = 'team-demo-btn') => el('button', {type:'button', class:classes, onclick:click}, text);
-    // The one 試用 mark per page (Owner decision 12/08). It opens H0, where every role's entry is.
+    // The one 試用 mark per page: SPEC.md, "Owner 12/08 決定的例外" (H 區). It opens H0, where every role's entry is.
     const trial = () => page === 'team-mechanism'
       ? el('span', {class:'team-demo-trial'}, '試用')
       : el('a', {class:'team-demo-trial', href:makeUrl('team-mechanism', 'owner'), 'aria-label':'試用：看協作機制'}, '試用');
@@ -189,7 +191,9 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
         el('nav', {'aria-label':'帳號'}, [['home', '我的家', '#homes'], ['people', '家人與共用', projectId ? '#members?project=' + encodeURIComponent(projectId) : '#members'],
           ['card', '方案與帳單', '#billing'], ['gear', '設定', '#settings']].map(([name, label, url]) =>
           el('a', {href:url, ...(name === 'people' ? {'aria-current':'true'} : {})}, icon(name), label))),
-        el('div', {class:'team-demo-who'}, avatar('你', 'ink', 'md'), el('span', {}, el('b', {}, '你的名字'), el('small', {}, '進階方案・LINE 登入')))),
+        // The same account card as oak's account pages (passed in), not a made-up profile.
+        ((who = account()) => el('div', {class:'team-demo-who'}, el('span', {class:'team-demo-avatar tone-ink size-md', 'aria-hidden':'true'}, icon('user', 16)),
+          el('span', {}, el('b', {}, who.name), el('small', {}, who.detail))))()),
       el('main', {class:'team-demo-main'}, ...main));
     const teamShell = (...main) => el('div', {class:'team-demo-shell is-team'},
       el('aside', {class:'team-demo-side', 'aria-label':'業者選單'},
@@ -279,7 +283,7 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
       const requestCard = el('section', {class:'team-demo-request' + (waiting ? ' is-waiting' : ''), 'aria-label':'團隊加入請求'},
         waiting ? [
           el('div', {class:'team-demo-request-top'}, el('b', {class:'wide-only'}, '有團隊想加入'), avatar('A', 'team', 'lg'),
-            el('span', {class:'team-demo-team'}, el('b', {}, TEAM, el('span', {class:'phone-only'}, ' 想加入')), el('small', {class:'wide-only'}, '設計＋統包・已在平台完成 [N] 案')),
+            el('span', {class:'team-demo-team'}, el('b', {}, TEAM, el('span', {class:'phone-only'}, ' 想加入')), el('small', {class:'wide-only'}, '設計＋統包・已在平台完成 12 案')),
             tag('待你決定', 'brick')),
           el('b', {class:'wide-only team-demo-label'}, '他們可以做什麼'), segment,
           el('div', {class:'team-demo-decide'}, act('允許', () => decide('allowed'), 'team-demo-btn is-primary'), act('不要', () => decide('denied'), 'team-demo-btn is-soft')),
@@ -386,11 +390,11 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
       el('div', {class:'team-demo-actions'},
         !team && !accepted() && act('確認採用', () => save({proposal:'accepted'}, '已確認採用，已確認清單更新為 v5。'), 'team-demo-btn is-primary is-small'),
         act(display === 'compare' ? '回到 3D' : '先看看 3D', () => { display = display === 'compare' ? 'model' : 'compare'; redraw(); document.querySelector('.team-demo-stage')?.scrollIntoView({block:'nearest'}); }, 'team-demo-btn is-soft is-small')));
-    const bubble = ([letter, name, role, tone, time, text, pin, mine, extra]) => el('div', {class:'team-demo-note' + (mine ? ' mine' : '')},
+    const bubble = ([letter, name, role, tone, time, text, pin, mine, extra, short]) => el('div', {class:'team-demo-note' + (mine ? ' mine' : '') + (short === null ? ' wide-only' : '')},
       avatar(letter, tone, 'sm'),
       el('div', {class:'team-demo-note-body'},
         el('span', {class:'team-demo-note-who'}, el('b', {}, name), tag(role, tone), time),
-        el('span', {class:'team-demo-bubble'}, text),
+        short ? [el('span', {class:'team-demo-bubble wide-only'}, text), el('span', {class:'team-demo-bubble phone-only'}, short)] : el('span', {class:'team-demo-bubble'}, text),
         extra === 'proposal' && proposalCard(),
         pin && el('span', {class:'team-demo-pin-chip'}, icon('pin', 12), PINS.find(([n]) => n === pin) ? pin + ' ' + PINS.find(([n]) => n === pin)[1] : pin)));
     const room = () => {
@@ -399,7 +403,7 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
       const userPins = state.notes.filter(note => note.pin).map((note, i) => ({...note.pin, label:note.pin.label ?? String(4 + i)}));
       const nextLabel = String(Math.max(3, ...userPins.map(pin => Number(pin.label) || 0)) + 1);
       const pinLabel = label => PINS.find(([n]) => n === label) ? label + ' ' + PINS.find(([n]) => n === label)[1] : label + ' 釘點';
-      const notes = [...NOTES, ...state.notes.map(note => [note.letter, note.name, note.role, note.tone, '剛剛', note.text, note.spot, note.mine])];
+      const notes = [...NOTES, ...state.notes.map(note => [note.letter, note.name, note.role, note.tone, '剛剛', note.text, note.spot, note.mine, null, undefined])];
       const input = el('input', {name:'message', maxlength:140, autocomplete:'off', 'aria-label':'留言',
         placeholder:matchMedia('(max-width: 900px)').matches ? '留言，或點 3D 釘一則' : '留言，或 @ 某個人', value:draft ?? (params.get('compose') === 'progress' ? '施工進度：' : ''), oninput:event => { draft = event.currentTarget.value; }});
       const chip = (spot || newPin) && el('span', {class:'team-demo-pin-chip is-picked'}, icon('pin', 12), newPin ? '釘在這裡' : pinLabel(spot),
@@ -417,7 +421,7 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
         el('button', {type:'button', class:'team-demo-icon-btn', 'aria-label':'語音', onclick:() => say('試用版還不能用語音留言。')}, icon('mic', 20)),
         el('button', {type:'submit', class:'team-demo-icon-btn send', 'aria-label':'送出'}, icon('arrow', 20))));
       if (params.get('compose') === 'progress' && draft === null) queueMicrotask(() => input.isConnected && input.focus());
-      const pinButton = (label, x, y, tone, name) => el('button', {type:'button', class:'team-demo-pin tone-' + tone, style:`left:${x}%;top:${y}%`,
+      const pinButton = (label, x, y, tone, name, extra = '') => el('button', {type:'button', class:'team-demo-pin tone-' + tone + (extra ? ' ' + extra : ''), style:`left:${x}%;top:${y}%`,
         'aria-label':'釘點 ' + label + (name ? ' ' + name : ''), onclick:() => { spot = label; newPin = null; redraw(); document.querySelector('.team-demo-compose input')?.focus(); }}, el('span', {}, label));
       let down = null;
       const stage = el('section', {class:'team-demo-stage', 'aria-label':'客廳 3D',
@@ -437,7 +441,7 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
       el('span', {class:'team-demo-float team-demo-where'}, '客廳・' + version()),
       el('span', {class:'team-demo-float team-demo-hint wide-only'}, icon('pin', 16), '點畫面任一處，釘一則留言'),
       display !== 'compare' && [
-        ...PINS.map(([label, name, x, y, tone]) => pinButton(label, x, y, tone, name)),
+        ...PINS.map(([label, name, x, y, tone, phone]) => pinButton(label, x, y, tone, name, phone ? '' : 'wide-only')),
         ...userPins.map(pin => pinButton(pin.label, pin.x, pin.y, 'oak')),
         newPin && el('span', {class:'team-demo-pin tone-oak is-new', style:`left:${newPin.x}%;top:${newPin.y}%`, 'aria-hidden':'true'}, el('span', {}, '＋')),
       ],
@@ -450,7 +454,8 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
         : [['P2', '提案', 'team', '電視牆改橡木格柵', TEAM + ' 林設計師・10 分鐘前'], ['v4', '目前', 'moss', '單椅換墨綠絨布', '太太・2 小時前', true],
           ['P1', '已採用', 'linen', '天花板降 10 公分藏冷氣', TEAM + ' 林設計師・昨天'], ['v3', '', '', '沙發往窗邊 50 公分', OWNER + '・昨天']];
       const list = el('div', {class:'team-demo-chat'}, notes.map(bubble));
-      queueMicrotask(() => { if (list.isConnected) list.scrollTop = list.scrollHeight; });
+      // Start at the top like the boards; once someone has posted, show the newest message.
+      if (state.notes.length) queueMicrotask(() => { if (list.isConnected) list.scrollTop = list.scrollHeight; });
       return el('div', {class:'team-demo-room'},
         el('aside', {class:'team-demo-versions', 'aria-label':'版本與提案'},
           team ? back('案件', makeUrl('team-cases', 'team'), 'team-demo-plain-back') : back(exitName, exitUrl, 'team-demo-plain-back'),
@@ -458,7 +463,7 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
           versions.map(([ver, label, tone, text, who, current]) => el('div', {class:'team-demo-version' + (current ? ' is-current' : ''), ...(current ? {'aria-current':'true'} : {})},
             el('span', {}, el('b', {}, ver), label && tag(label, tone)), el('span', {}, text), el('small', {}, who))),
           el('small', {class:'team-demo-versions-note'}, '團隊的修改先成為「提案」，屋主確認後才變成正式版本。')),
-        phoneBar(HOME + '・和 ' + TEAM + ' 討論', team ? makeUrl('team-cases', 'team') : exitUrl, avatars(people.slice(2))),
+        phoneBar(HOME + '・和' + TEAM + ' 討論', team ? makeUrl('team-cases', 'team') : exitUrl, avatars(people.slice(2))),
         stage,
         el('section', {class:'team-demo-talk', 'aria-label':'討論'},
           el('div', {class:'team-demo-talk-head'}, roomHead(), tabs('room')),
@@ -473,13 +478,13 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
       const summary = params.get('summary');
       const current = summary === 'quote' || summary === 'drawings' ? summary : 'decisions';
       const rows = [
-        accepted() ? [PENDING[0], PENDING[1], PENDING[2], OWNER, '剛剛・v5', PENDING[5], OWNER + '確認・剛剛', true] : [...PENDING, false, true],
+        accepted() ? [PENDING[0], PENDING[1], PENDING[2], OWNER, '剛剛・v5', PENDING[5], OWNER + '確認・剛剛', PENDING[7], true] : [...PENDING, false],
         ...CONFIRMED.map(row => [...row, true]),
       ];
       const count = accepted() ? 13 : 12;
       const exportList = () => {
         const url = URL.createObjectURL(new Blob([
-          [OWNER + '・' + HOME + '・已確認清單・' + version(), ...rows.map(([n, item, what, who, when, quote, , done]) =>
+          [OWNER + '・' + HOME + '・已確認清單・' + version(), ...rows.map(([n, item, what, who, when, quote, , , done]) =>
             [n, item, what, who + '（' + when + '）', ...(showQuote ? [quote] : []), done ? '已確認' : '待確認'].join('　'))].join('\n'),
         ], {type:'text/plain;charset=utf-8'}));
         const download = el('a', {href:url, download:'已確認清單.txt'});
@@ -500,8 +505,9 @@ export function createTeamDemo({el, redraw, model, plan, mark}) {
           el('div', {class:'team-demo-table' + (showQuote ? '' : ' no-quote'), role:'table', 'aria-label':'已確認的項目'},
             el('div', {class:'team-demo-row is-head', role:'row'}, ['#', '項目', '決定了什麼', '誰確認', ...(showQuote ? ['報價影響'] : []), '狀態'].map(text =>
               el('span', {role:'columnheader'}, text))),
-            rows.map(([n, item, what, who, when, quote, line, done]) => el('div', {class:'team-demo-row', role:'row'},
-              el('span', {role:'cell', class:'team-demo-n'}, n), el('b', {role:'cell'}, item), el('span', {role:'cell'}, what),
+            rows.map(([n, item, what, who, when, quote, line, short, done]) => el('div', {class:'team-demo-row' + (short ? '' : ' is-wide-row'), role:'row'},
+              el('span', {role:'cell', class:'team-demo-n'}, n), el('b', {role:'cell'}, item),
+              el('span', {role:'cell'}, short && short !== what ? [el('span', {class:'wide-only'}, what), el('span', {class:'phone-only'}, short)] : what),
               el('span', {role:'cell', class:'team-demo-who-cell'}, el('span', {}, who), el('small', {}, when)),
               showQuote && el('span', {role:'cell', class:'team-demo-quote'}, quote),
               el('span', {role:'cell', class:'team-demo-state'}, done ? tag('已確認', 'moss') : tag('待確認', 'oak')),
