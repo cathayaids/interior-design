@@ -47,6 +47,11 @@ export const IC = {
   expand: () => ic('<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>', 18),
   clock: () => ic('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 18),
   ruler: () => ic('<path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/>', 18),
+  // G3–G7 (12/05 boards): the four account destinations and the invite link.
+  users: () => ic('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>', 18),
+  card: () => ic('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M7 15h4"/>', 18),
+  gear: () => ic('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>', 18),
+  link: () => ic('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', 18),
 };
 
 export const liangBubble = (...content) => el('div', {class:'liang-bubble'}, liangSvg(30), el('span', {}, ...content.flatMap(proseParts)));

@@ -93,7 +93,7 @@ try {
       await button('試玩進階').click();
       await page.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
       if (first) {
-        await title('先建立帳號');
+        await title('先建立帳號，再升級');
         await page.evaluate(() => {
           const write = IDBObjectStore.prototype.put;
           window.__restorePut = () => { IDBObjectStore.prototype.put = write; };
@@ -114,7 +114,7 @@ try {
       } else if (new URL(page.url()).hash.startsWith('#signup?')) {
         await button('用 LINE 繼續').click();
       }
-      await title('結帳');
+      await title('付款');
       const checkoutRequests = [];
       const collect = req => { if (req.method() !== 'GET' || new URL(req.url()).origin !== base.origin) checkoutRequests.push(req.url()); };
       page.on('request', collect);

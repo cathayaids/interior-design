@@ -5,7 +5,7 @@ import { STYLE_CATEGORIES, STYLE_CASES } from '../prototype/fast-route/lib/style
 
 export const PHOTO_RENDER_MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 export const PHOTO_RENDER_MAX_RESULT_BYTES = 2 * 1024 * 1024;
-export const PHOTO_RENDER_PROMPT_VERSION = 'room-style-v1';
+export const PHOTO_RENDER_PROMPT_VERSION = 'room-style-v2';
 export const PHOTO_RENDER_DEFAULT_MODEL = 'gpt-image-2.6-flare';
 export const PHOTO_RENDER_TIMEOUT_MS = 90_000;
 

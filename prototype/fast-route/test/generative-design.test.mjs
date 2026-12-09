@@ -127,7 +127,8 @@ test('mix ratios change real materials; a proposed tile is not recorded as exist
   const second = generatedRoomLook({},null,[{index:1,weight:30},{index:2,weight:70}]);
   assert.notEqual(first.wall,second.wall);
   assert.notEqual(first.sofa,second.sofa);
-  assert.equal(first.wallTex,null);
+  assert.equal(first.wallTex,'minimal-wall','the main style keeps its textures');
+  assert.equal(second.sofaTex,'minimal-sofa','the second style brings its fabric');
   const tile = generatedRoomLook(first,{floor:'tile'});
   assert.equal(tile.floorType,'tile');
   assert.equal(tile.existingFloor,undefined);

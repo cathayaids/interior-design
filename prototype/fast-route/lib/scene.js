@@ -11,6 +11,7 @@ import { usesShape, frameShape, buildShell, shapeRoomId } from './home-shell.js'
 import { fitModel, cloneLibraryModel } from './model-library.js';
 import { trials } from './asset-records.generated.js';
 import { roomRegistry } from './room-registry.js';
+import { FINISHES, finishRoughness } from './style-palettes.js';
 
 // The room being built. buildScene sets these from the requested size before it places anything
 // (building is synchronous, so the helpers below can read them).
@@ -107,6 +108,22 @@ function tiles(base) {
   x.fillRect(size / 2, 0, 2, size);
   x.fillRect(0, size / 2, size, 2);
   return toTexture(c);
+}
+/**
+ * Grain for a floor or wall whose scan is not there (still downloading, failed, software rendering), drawn in white
+ * so the material's colour carries the look's colour and a recolour still works. One set per kind for the session.
+ */
+const surfaces = new Map();
+export function proceduralSurface(kind) {
+  kind = kind === 'tile' || kind === 'concrete' ? kind : kind === 'plaster' || kind === 'carpet' ? 'plaster' : 'wood';
+  if (!surfaces.has(kind)) {
+    const base = '#ffffff';
+    if (kind === 'tile') surfaces.set(kind, {map:tiles(base), roughness:0.58});
+    else if (kind === 'concrete') surfaces.set(kind, {map:concrete(base, 512), roughness:0.5});
+    else if (kind === 'plaster') surfaces.set(kind, {map:plaster(base), roughness:0.92});
+    else { const p = planks(base, {rows:4, size:512}); surfaces.set(kind, {map:p.map, bumpMap:p.bump, bumpScale:0.4, roughness:0.5}); }
+  }
+  return surfaces.get(kind);
 }
 function fabric(base, kind = 'linen', size = 256) {
   const c = canvas(size), b = canvas(size), x = c.getContext('2d'), y = b.getContext('2d');
@@ -278,7 +295,15 @@ const loadMap = (name, map, srgb) => once(`t:${name}/${map}`, () => new T.Textur
   t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8;
   return t;
 }));
-const loadTex = (name) => once('t:' + name, () => Promise.all([loadMap(name, 'diff', true), loadMap(name, 'nor'), loadMap(name, 'rough')]).then(([diff, nor, rough]) => ({ diff, nor, rough })));
+// Phones and 4-core machines (the same test as room3d's lite) skip roughness maps, which the finish's constant
+// replaces, and the normal maps of fabrics, whose weave already shows in the colour map.
+export const liteTextures = typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || (globalThis.navigator?.hardwareConcurrency || 4) <= 4);
+const FABRIC = new Set(['fabric', 'velvet', 'leather']);
+const skipMap = (name, map) => liteTextures && finishRoughness(name) != null && (map === 'rough' || (map === 'nor' && FABRIC.has(FINISHES[name].kind)));
+// A finish bakes only its colour map; its normal and roughness maps are its source scan's, shared by every finish of
+// that scan (fetched and uploaded once).
+const loadTex = (name) => once('t:' + name, () => Promise.all(['diff', 'nor', 'rough'].map(map => skipMap(name, map) ? null
+  : loadMap(map === 'diff' ? name : FINISHES[name]?.source ?? name, map, map === 'diff'))).then(([diff, nor, rough]) => ({ diff, nor, rough })));
 const loadManifest = () => once('manifest', async () => {
   const response = await fetch(`${ASSETS}tex/manifest.json`);
   if (!response.ok) throw new Error(`Texture manifest request failed (${response.status})`);
@@ -289,7 +314,7 @@ const loadManifest = () => once('manifest', async () => {
 export function assetNames(look) {
   return {
     models: [look.chairModel, look.tableModel, look.pendantModel, 'modern_wooden_cabinet', 'potted_plant_02', 'potted_plant_04', 'ceramic_vase_01', 'side_table_01'].filter(Boolean),
-    tex: [look.floorTex, look.wallTex, look.sofaTex, look.cabinetTex, look.woodTex].filter(Boolean),
+    tex: [...new Set([look.floorTex, look.wallTex, look.sofaTex, look.bedTex, look.cabinetTex, look.woodTex].filter(Boolean))],
   };
 }
 /**
@@ -439,7 +464,8 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   const pbr = (name, tint, o = {}) => {
     const t = A.tex[name], c = new T.Color('#ffffff');
     if (tint) { const want = new T.Color(tint), mean = new T.Color(A.mean[name]); c.setRGB(Math.min(2.2, want.r / Math.max(mean.r, 0.02)), Math.min(2.2, want.g / Math.max(mean.g, 0.02)), Math.min(2.2, want.b / Math.max(mean.b, 0.02))); }
-    return std({ map: t.diff, normalMap: t.nor, roughnessMap: t.rough, roughness: 1, color: c, ...o });
+    // Without its roughness map (phones) a finish takes its table constant, unless the caller sets one.
+    return std({ map: t.diff, normalMap: t.nor, roughnessMap: t.rough, roughness: t.rough ? 1 : finishRoughness(name) ?? 0.8, color: c, ...o, ...(t.rough ? {} : { roughnessMap: null }) });
   };
   const has = (n) => Boolean(A && n && (A.tex[n] || A.models[n]));
   // scanned model, dropped on the floor (or at height y) with its footprint centred on x/z
@@ -484,17 +510,23 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   };
   const wallMat = furnitureOnly ? null : wallFinish();
   const woodTone = (hex) => { const p = planks(hex, { rows: 2, size: 512, vary: 0.04, joints: false }); p.bump.dispose(); p.map.rotation = Math.PI / 2; return std({ map: tex(p.map), roughness: 0.5 }); };
-  const cabinetMat = quietOak ? woodTone('#dcc5a5') : has(look.cabinetTex) ? pbr(look.cabinetTex, null, { roughness: 0.75 }) : look.cabinetWood ? woodTone(look.cabinet) : std({ color: look.cabinet, roughness: 0.55 });
-  const accentWood = quietOak ? woodTone('#c09c74') : has(look.woodTex) ? pbr(look.woodTex, null, { roughness: 0.8 }) : has(look.cabinetTex) ? cabinetMat : woodTone(look.woodAccent ?? look.cabinet);
+  // A style palette's wood is baked in its colour, so tinting it to that colour keeps it there (ratio ≈ 1) and
+  // a recolour from the editor still moves it; the classic looks keep their scans untinted.
+  const palette = Boolean(look.paletteVersion);
+  const cabinetMat = quietOak ? woodTone('#dcc5a5') : has(look.cabinetTex) ? pbr(look.cabinetTex, palette ? look.cabinet : null, { roughness: 0.75 }) : look.cabinetWood ? woodTone(look.cabinet) : std({ color: look.cabinet, roughness: 0.55 });
+  const accentWood = quietOak ? woodTone('#c09c74') : has(look.woodTex) ? pbr(look.woodTex, palette ? look.woodAccent : null, { roughness: 0.8 }) : has(look.cabinetTex) ? cabinetMat : woodTone(look.woodAccent ?? look.cabinet);
   const upholsteryColor = quietOak && look.sofa === '#d5c7af' ? '#e8e1d5' : look.sofa;
   const fab = has(look.sofaTex) && !quietOak ? null : fabric(upholsteryColor, look.fabric ?? 'linen');
   const sofaMat = !fab ? pbr(look.sofaTex, look.sofa, look.fabric === 'leather' ? { roughness: 0.75, envMapIntensity: 0.6 } : { roughnessMap: null, roughness: 1, envMapIntensity: 0.25 }) : std({ map: tex(fab.map), bumpMap: tex(fab.bump), bumpScale: quietOak ? 0.035 : 0.4, roughness: look.fabric === 'leather' ? 0.48 : 0.95, ...(look.fabric === 'velvet' ? { sheen: 1 } : {}) });
   const pillowA = std({ map: tex(fabric(mix(look.accent, '#ffffff', 0.15)).map), roughness: 1 });
-  const pillowB = std({ map: tex(fabric(mix(look.rug ?? '#e8e0d2', '#ffffff', 0.1)).map), roughness: 1 });
+  // A palette names its second cushion colour; the classic looks derive it from the rug.
+  const pillowB = std({ map: tex(fabric(look.pillow ?? mix(look.rug ?? '#e8e0d2', '#ffffff', 0.1)).map), roughness: 1 });
+  // A palette's duvet is its own bed fabric; the classic looks use the second cushion.
+  const duvetMat = !look.bed ? pillowB : has(look.bedTex) && !quietOak ? pbr(look.bedTex, look.bed, { roughnessMap: null, roughness: 1, envMapIntensity: 0.25 }) : std({ map: tex(fabric(look.bed).map), roughness: 1 });
 
   /* what a recolour acts on: a piece's fabric before its wood, metal or stone (see room3d.js materialTargets) */
   const role = (m, r) => { m.userData.role ??= r; return m; };
-  role(sofaMat, 'fabric'); role(pillowA, 'pillow'); role(pillowB, 'pillow'); role(accentWood, 'wood'); role(cabinetMat, 'cabinet');
+  role(sofaMat, 'fabric'); role(pillowA, 'pillow'); role(pillowB, 'pillow'); role(duvetMat, 'pillow'); role(accentWood, 'wood'); role(cabinetMat, 'cabinet');
   role(metal, 'metal'); role(brass, 'metal'); role(white, 'paint');
   // Surfaces the homeowner can point at carry userData.surface; each has its own material, so one wall can change alone.
   const tag = (mesh, target) => { mesh.userData.surface = target; return mesh; };
@@ -746,7 +778,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     const linen = std({ map: tex(fabric(mix(look.wall, '#ffffff', 0.55)).map), roughness: 1 });
     const buildBed = B.bunk ? bunkBed : bed;
     keyed('bed', () => buildBed(group(B.x - B.sx / 2, 0, B.z), put, {
-      L: B.sx, W: B.sz, head: sofaMat, wood: accentWood, linen, duvet: pillowB, throwMat: pillowA, legs: look.legs, metal,
+      L: B.sx, W: B.sz, head: sofaMat, wood: accentWood, linen, duvet: duvetMat, throwMat: pillowA, legs: look.legs, metal,
     }));
     for (const [name, n] of [['nightA', LAYOUT.nightA], ['nightB', LAYOUT.nightB]]) keyed(n?.key ?? name, () => {
       if (!n) return;

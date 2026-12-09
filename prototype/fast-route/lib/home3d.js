@@ -10,7 +10,8 @@ import { slabGeometry } from './home-shell.js';
 import { STYLES } from './taste.js';
 import { roomLayout } from './layout.js';
 import { fitToShape, shapePieces } from './home-model.js';
-import { buildScene, loadHomeAssets, assetNames, catalogModelNames } from './scene.js';
+import { buildScene, loadHomeAssets, assetNames, catalogModelNames, proceduralSurface } from './scene.js';
+import { finishRoughness } from './style-palettes.js';
 import { createPainter, isSurface } from './materials3d.js';
 import { createModelLibrary } from './model-library.js';
 import { COVER_ASPECT, fitHomeOverview, renderSceneCover, scheduleSceneCover } from './scene-cover.js';
@@ -52,6 +53,8 @@ function wallParts(length, height, openings) {
 
 const color = (value, fallback) => new T.Color(value ?? fallback);
 const matte = value => new T.MeshStandardMaterial({color: value, roughness: 0.87});
+/** Planks, tiles or plaster painted in `tint` (a T.Color): the floor and walls before their scans arrive. */
+const drawnSurface = (kind, tint) => new T.MeshStandardMaterial({...proceduralSurface(kind), color: tint});
 
 /** Box whose UVs are in metres / tile, so a wall texture keeps its real scale on every face. */
 function worldBox(w, h, d, tile = WALL_TILE) {
@@ -105,7 +108,43 @@ function scanned(assets, name, tint, extra = {}) {
     const want = new T.Color(tint), have = new T.Color(mean);
     c.setRGB(Math.min(2.2, want.r / Math.max(have.r, 0.02)), Math.min(2.2, want.g / Math.max(have.g, 0.02)), Math.min(2.2, want.b / Math.max(have.b, 0.02)));
   }
-  return new T.MeshStandardMaterial({map: texture.diff, normalMap: texture.nor, roughnessMap: texture.rough, roughness: 1, color: c, ...extra});
+  // Without its roughness map (phones) a finish takes its table constant, as in scene.js.
+  return new T.MeshStandardMaterial({map: texture.diff, normalMap: texture.nor, roughnessMap: texture.rough,
+    roughness: texture.rough ? 1 : finishRoughness(name) ?? 1, color: c, ...extra});
+}
+
+/** `polygon` ([x, z] corners) moved `d` metres inwards along each edge, mitred at the corners. */
+export function insetPolygon(polygon, d) {
+  const n = polygon.length;
+  let area = 0;
+  for (let i = 0; i < n; i++) { const [x0, z0] = polygon[i], [x1, z1] = polygon[(i + 1) % n]; area += x0 * z1 - x1 * z0; }
+  const side = area > 0 ? 1 : -1;
+  const normal = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1; return [-dz / l * side, dx / l * side]; };
+  return polygon.map((p, i) => {
+    const na = normal(polygon[(i + n - 1) % n], p), nb = normal(p, polygon[(i + 1) % n]);
+    const k = d / Math.max(0.2, 1 + na[0] * nb[0] + na[1] * nb[1]);
+    return [p[0] + (na[0] + nb[0]) * k, p[1] + (na[1] + nb[1]) * k];
+  });
+}
+
+/** A flat ring on the floor between two insets of the room's outline. */
+function floorBand(polygon, from, to, material) {
+  const shape = new T.Shape(insetPolygon(polygon, from).map(([x, z]) => new T.Vector2(x, -z)));
+  shape.holes.push(new T.Path(insetPolygon(polygon, to).map(([x, z]) => new T.Vector2(x, -z))));
+  const mesh = new T.Mesh(new T.ShapeGeometry(shape, 1).rotateX(-Math.PI / 2), material);
+  mesh.renderOrder = 2;
+  return mesh;
+}
+
+/** The chosen room's outline: an ink band just inside the walls with a paper edge, so it reads on light and dark floors alike. */
+function selectionOutline(room, materials) {
+  const xs = room.polygon.map(([x]) => x), zs = room.polygon.map(([, z]) => z);
+  const span = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
+  const band = Math.min(0.14, span * 0.08), edge = 0.07;
+  const outline = new T.Group();
+  outline.add(floorBand(room.polygon, edge, edge + band, materials.ink));
+  outline.add(floorBand(room.polygon, edge + band, edge + band + 0.035, materials.paper));
+  return outline;
 }
 
 const overviewPieces = {
@@ -220,7 +259,11 @@ export function buildHomeOverview(home, {
   const model = new T.Group();
   const rooms = new Map();
   const targets = [];
-  const selectionMaterial = new T.MeshBasicMaterial({color: '#54795f', opacity: 0.3, transparent: true, depthWrite: false});
+  // The chosen room gets an outline, never a fill: a tinted floor reads as a green floor.
+  const selectionMaterials = {
+    ink: new T.MeshBasicMaterial({color: '#1f1d1a', opacity: 0.88, transparent: true, depthWrite: false}),
+    paper: new T.MeshBasicMaterial({color: '#f6f4ef', opacity: 0.95, transparent: true, depthWrite: false}),
+  };
   const selectables = selectableRoomIds == null ? null : new Set(selectableRoomIds);
   const storeys = new Map((home.storeys ?? []).map(storey => [storey.id, storey]));
   const defaultHeight = home.storeys?.[0]?.height ?? 2.8;
@@ -231,8 +274,8 @@ export function buildHomeOverview(home, {
     if (painted) return painted.clone();
     const tint = color(look.floor, STYLES.muji.floor);
     // A hallway shares the home's colour, a little lighter so it reads as passage.
-    if (room.type === '走道') return matte(tint.lerp(new T.Color('#ffffff'), 0.3));
-    return scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6}) || matte(tint);
+    if (room.type === '走道') return drawnSurface(look.floorType, tint.lerp(new T.Color('#ffffff'), 0.3));
+    return scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6}) || drawnSurface(look.floorType, tint);
   };
   const renderPieces = ({room, size, look, assets, materials}) => furnishRoom(room, size, look, assets, materials, requestRender);
 
@@ -254,8 +297,8 @@ export function buildHomeOverview(home, {
     if (!selectable) continue;
     if (view.pieces) model.add(view.pieces.group);
 
-    // The floor's texture remains visible beneath the highlight. A line on the polygon edge is hidden by the walls.
-    const highlight = new T.Mesh(floor.geometry, selectionMaterial);
+    // The floor stays its own colour. A line on the polygon edge would hide under the walls, so the band sits just inside.
+    const highlight = selectionOutline(room, selectionMaterials);
     highlight.name = `selection:${room.id}`;
     highlight.position.y = 0.012;
     highlight.visible = false;
@@ -277,7 +320,8 @@ export function buildHomeOverview(home, {
     const key = [feel?.wall, feel?.wallTex, assets?.tex?.[feel?.wallTex]?.diff?.uuid].join('|');
     if (wallMaterials.has(key)) return wallMaterials.get(key);
     const tint = color(feel?.wall, STYLES.muji.wall);
-    const material = scanned(assets, feel?.wallTex, '#' + tint.getHexString()) || matte(tint);
+    const wallKind = feel?.wallType === 'tile' || feel?.wallType === 'concrete' ? feel.wallType : 'plaster';
+    const material = scanned(assets, feel?.wallTex, '#' + tint.getHexString()) || drawnSurface(wallKind, tint);
     wallMaterials.set(key, material);
     return material;
   };
@@ -400,7 +444,7 @@ export function buildHomeOverview(home, {
       }
       rooms.clear();
       const geometries = new Set();
-      const materials = new Set([glass, threshold, capMaterial, columnMaterial, selectionMaterial, ...wallMaterials.values()]);
+      const materials = new Set([glass, threshold, capMaterial, columnMaterial, ...Object.values(selectionMaterials), ...wallMaterials.values()]);
       model.traverse(object => {
         if (object.geometry) geometries.add(object.geometry);
         if (object.material) for (const material of [object.material].flat()) materials.add(material);

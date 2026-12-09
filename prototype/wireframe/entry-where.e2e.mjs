@@ -8,6 +8,8 @@ import { chromium, webkit } from 'playwright';
 import { generativeInput } from '../fast-route/lib/generative-design.js';
 import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
 import { SAMPLE_PLAN_ANALYSIS } from '../fast-route/lib/quick-plan.js';
+import { STYLE_CATEGORIES } from '../fast-route/lib/style-cases.js';
+import { STYLE_PHOTOS } from '../fast-route/lib/style-photos.js';
 import { fakeGenerate, fakeUnderstand } from './fixtures/generate-fixture.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
@@ -16,6 +18,17 @@ const at = (path, hash) => base + path + hash;
 const stored = (page, id) => page.evaluate(async id => { await window.draftStore.idle(); return window.draftStore.read(id); }, id);
 const projectOf = page => new URLSearchParams(new URL(page.url()).hash.split('?')[1] ?? '').get('project');
 const picture = readFileSync(new URL('./imagery/hq-study.jpg', import.meta.url));
+// A wall photo that is dark (its average lightness under L* 35) or colourful (vivid main colours, chroma over 40, cover
+// at least 30% of it), from the photo's own measured colours.
+const lab = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92);
+  const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
+  const [x, y, z] = [(0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883].map(f);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+};
+const STRIKING = STYLE_CATEGORIES.filter(({photo}) => { const {tone, colors} = STYLE_PHOTOS[photo];
+  return lab(tone)[0] < 35 || colors.filter(([color]) => Math.hypot(...lab(color).slice(1)) > 40).reduce((sum, [, share]) => sum + share, 0) >= 0.3; })
+  .map(({name}) => name);
 
 async function run(mode) {
   const phone = mode === 'phone';
@@ -200,7 +213,8 @@ async function run(mode) {
       await page.waitForFunction(() => location.hash.startsWith('#styles?'));
       if (!phone) {
         const choices = main.locator('.category-styles-choices');
-        await choices.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())));
+        // Photos below the fold have no src until they come near (the tiles keep their size either way).
+        await choices.locator('img[src]').evaluateAll(images => Promise.all(images.map(image => image.decode())));
         const end = await choices.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
         assert.ok(end > 0, 'there is a short-window scroller');
         const country = choices.getByRole('button', {name:'鄉村', exact:true});
@@ -243,12 +257,55 @@ async function run(mode) {
         await page.mouse.move(imageBox.x + imageBox.width / 2, imageBox.y + imageBox.height / 2);
         await page.mouse.down();
         await other.getByRole('button', {name:'侘寂', exact:true}).click();
-        await current.locator('.quick-look-rank').filter({hasText:/^1$/}).waitFor();
+        await current.locator('.category-look-check').filter({hasText:/^1$/}).waitFor();
         await page.mouse.up();
         assert.equal(await pressed(current), false);
       } finally {
         await other.close();
       }
+    });
+
+    // QA 5a23149：選了風格後重畫整面牆，之後滑到的照片停在模糊色塊（21 張只載入 9–12 張）。
+    await step('選了一個風格後往下滑，21 張照片都會載入', async () => {
+      await page.goto(at('?flow=quick', '#where'));
+      await next().click();
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      const tiles = main.locator('.category-look');
+      assert.equal(await tiles.count(), 21);
+      await tiles.first().click();
+      await main.locator('#category-style-status').filter({hasText:/^已選 1$/}).waitFor();
+      // Down the wall the way a thumb or a wheel does: a screen at a time, over the wall (on a desktop the wall scrolls
+      // in its own column, the page on a phone).
+      const atBottom = () => page.evaluate(() => { const wall = document.querySelector('.category-styles-choices');
+        const own = wall && wall.scrollHeight > wall.clientHeight + 2;
+        return own ? wall.scrollTop + wall.clientHeight >= wall.scrollHeight - 2 : innerHeight + scrollY >= document.documentElement.scrollHeight - 2; });
+      const box = await main.locator('.category-styles-choices').boundingBox();
+      await page.mouse.move(box.x + box.width / 2, Math.min(box.y + box.height / 2, (phone ? 844 : 900) / 2));
+      for (let i = 0; i < 30 && !(await atBottom()); i++) {
+        await page.mouse.wheel(0, Math.round((phone ? 844 : 900) * 0.8));
+        await page.waitForTimeout(150);
+      }
+      await page.waitForFunction(() => [...document.querySelectorAll('.category-look img')].every(image => image.complete && image.naturalWidth > 0),
+        null, {timeout:15000}).catch(() => {});
+      const shown = await tiles.locator('img').evaluateAll(images => images.filter(image => image.complete && image.naturalWidth > 0).length);
+      assert.equal(shown, 21, `選了一個後滑到底，載入 ${shown}／21 張`);
+      await tiles.first().click();
+    });
+
+    // QA 52fbcdb P2: the wall's first screen was six beige rooms. It now mixes in one or two dark or colourful photos.
+    await step('挑風格的第一屏有 1–2 張深色或彩色的照片', async () => {
+      await page.goto(at('?flow=quick', '#where'));
+      await next().click();
+      await page.waitForFunction(() => location.hash.startsWith('#styles?'));
+      await main.locator('.category-look').first().waitFor();
+      const firstScreen = await main.locator('.category-look').evaluateAll(tiles => tiles.filter(tile => {
+        const box = tile.getBoundingClientRect(), wall = tile.closest('.category-styles-choices').getBoundingClientRect();
+        return box.top < Math.min(innerHeight, wall.bottom) - box.height / 2 && box.bottom > wall.top;   // at least half of it in view
+      }).map(tile => tile.querySelector('strong').textContent));
+      const striking = firstScreen.filter(name => STRIKING.includes(name));
+      assert.ok(firstScreen.length >= 4, `第一屏 ${firstScreen.join('、')}`);
+      assert.ok(striking.length >= 1 && striking.length <= 2, `第一屏 ${firstScreen.join('、')}：深色或彩色 ${striking.join('、') || '0 張'}`);
+      console.log(`  第一屏 ${firstScreen.join('、')}（深色或彩色：${striking.join('、')}）`);
     });
 
     await step('B1′ 只做一間：選空間與多大，下一步到挑風格', async () => {
@@ -373,8 +430,9 @@ async function run(mode) {
       if (!phone) {
         await main.getByRole('button', {name:'拍一圈', exact:true}).click();
         await main.getByRole('heading', {name:'用手機拍一圈'}).waitFor();
-        await main.getByText(/這裡還沒有這份巡拍/).waitFor();
-        assert.equal(await main.getByRole('link', {name:'手機拍好了，挑風格'}).count(), 0);
+        assert.equal(await main.getByRole('link', {name:/手機拍好了，挑風格/}).count(), 0);
+        await main.getByRole('button', {name:/手機拍好了，挑風格/}).click();
+        await main.getByText(/電腦接著做即將開放/).waitFor();
         return;
       }
       await tab('我有圖').click();
@@ -386,8 +444,9 @@ async function run(mode) {
         buffer:readFileSync(new URL('./imagery/hq-living-' + view + '.jpg', import.meta.url)),
       })));
       await main.getByRole('button', {name:'拍好了'}).click();
-      await main.getByRole('heading', {name:'確認一個尺寸'}).waitFor();
-      await main.getByRole('spinbutton', {name:'房間長度（公尺）'}).fill('4.05');
+      await main.getByRole('heading', {name:'客廳估好了'}).waitFor();
+      await main.getByRole('button', {name:'我量給你'}).click();
+      await main.getByRole('spinbutton', {name:'房間長邊（公尺）'}).fill('4.05');
       await main.getByRole('button', {name:'確認長度，挑風格'}).click();
       await main.getByText('客廳巡拍完成').waitFor();
       assert.equal(projectOf(page), id);

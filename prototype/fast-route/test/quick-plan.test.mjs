@@ -1,4 +1,5 @@
 // #119 B2／B3: what a read plan says, the plan in a look's colours, the white model and the bundled sample.
+import { paletteFor } from '../lib/style-palettes.js';
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { planResponseFromAnalysis } from '../lib/plan.js';
@@ -89,12 +90,12 @@ test('original case IDs append to saved styles and are accepted by the design se
 test('case swatches are the actual finishes even when generation suggests a general palette', () => {
   const proposedFinishes = {palette:'sage', floor:'oak', desk:'window'};
   const finishes = STYLE_CASES.map(({index}) => {
-    const look = generatedRoomLook({}, proposedFinishes, [{index, weight:100}], {leadSurfaces:true});
+    const look = generatedRoomLook({}, proposedFinishes, [{index, weight:100}]);
     assert.deepEqual(styleSwatches(index).slice(0, 3).map(item => item.color), [look.floor, look.wall, look.sofa]);
     return look.floor + look.wall + look.sofa;
   });
   assert.equal(new Set(finishes).size, STYLE_CASES.length);
+  // The first generative looks (0–5) have palettes too; a proposed palette or floor no longer repaints them.
   const legacy = generatedRoomLook({}, proposedFinishes, [{index:0, weight:100}]);
-  assert.equal(legacy.floor, '#d9c6a4');
-  assert.equal(legacy.wall, '#c2ccbc');
+  assert.deepEqual([legacy.floor, legacy.wall], [paletteFor(0).floor[1], paletteFor(0).wall[1]]);
 });

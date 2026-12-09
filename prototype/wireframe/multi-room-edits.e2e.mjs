@@ -156,12 +156,15 @@ async function fabricCase(browser, width, height, tag, quick, path) {
   const {main, button, saved, pickPiece, room, chairFabrics, shot} = helpers(page, id);
   const upstairs = async () => (await saved()).spaces.find(space => space.id === 'f-up');
   const label = tag + (quick ? ' 新版' : ' 舊版') + ' ' + path;
+  // A quick home's room opens on the 12/08 D1 board, whose phone layout (NM05_Result) has no style pill: the result
+  // page's style change is reached on a desktop only.
+  if (quick && width <= 1024 && path !== 'reset') { await s.context.close(); console.log('SKIP', label, '手機畫板沒有風格選單'); return; }
   const chairInEditor = async () => { await room(path === 'first' ? '客廳' : '樓上客廳'); await pickPiece('單椅'); return chairFabrics(); };
   const styleMenu = async () => {
     await main.getByRole('link', {name:'看成品頁（3D 與報價）'}).click();
     await page.waitForFunction(() => location.hash.startsWith('#result?'));
     await page.waitForTimeout(800);
-    const menu = main.locator('details.focus-style');
+    const menu = main.locator(quick ? '.board-style details.focus-style' : 'details.focus-style');
     await menu.locator(':scope > summary').click();
     return menu;
   };
