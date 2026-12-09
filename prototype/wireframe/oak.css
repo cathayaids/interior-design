@@ -3035,6 +3035,16 @@ main > .storage-notice ~ .focus-flow.focus-room-edit {flex:1 1 auto;height:auto;
 @media(max-width:1023px){main:has(> .storage-notice ~ .focus-room-edit) {height:100dvh}
   main > .storage-notice:has(~ .focus-room-edit) {margin:12px 12px 0}
   main > .storage-notice ~ .focus-flow.focus-room-edit {min-height:min(460px,100dvh)}}
+/* The same for the quick-design board (E3): the notice takes its height from the board, so 拍成高清照片 stays in view. */
+main:has(> .storage-notice ~ .edit-board) {display:flex;flex-direction:column;height:100svh}
+main > .storage-notice:has(~ .edit-board) {margin:12px 16px 0}
+main > .storage-notice ~ .edit-board {flex:1 1 auto;height:auto;min-height:min(560px,100svh)}
+@media(max-width:899px){main:has(> .storage-notice ~ .edit-board) {height:100dvh}
+  main > .storage-notice:has(~ .edit-board) {margin:12px 12px 0}
+  /* the picture gives up the notice's height, so the sheet (cards, 更多, 所有工具) keeps the room it has without one:
+     the floor is the 640 px board's less those 60 px (280 picture + 320 sheet − 20 overlap) */
+  main > .storage-notice ~ .edit-board {min-height:580px}
+  main > .storage-notice ~ .edit-board .edit-board-stage {height:280px}}
 /* AD-107: the access key for a shared API on another server */
 .access-key {margin:0 0 12px;padding:16px;border-radius:12px;background:var(--linen);color:var(--ink);display:grid;gap:8px;max-width:560px}
 .access-key h2 {margin:0;font-size:16px}

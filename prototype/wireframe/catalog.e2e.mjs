@@ -127,19 +127,45 @@ try {
     assert.ok(done.y + done.height <= height, `${width}px 改好了 stays on screen below the notice: bottom ${done.y + done.height}px`);
     await ctx.close();
   }
-  // Phone, 3D view, notice showing, a quick-design home (two-row footer) and a piece selected: the selected piece's tool
-  // row makes the 3D area taller, and 改好了 must still be whole on screen.
-  {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  // Phone, notice showing, a quick-design home with a piece selected: the finish action must be whole on screen.
+  // - The board (E3), which a quick-design home opens: 「選中」 a piece, 拍成高清照片 at the bottom of its sheet.
+  // - Its full editor (更多 → 所有工具), two-row footer: the selected piece's tool row makes the 3D area taller and
+  //   改好了 must still be whole, inside its panel.
+  const quickHome = async (hash, [width, height] = [390, 844]) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
     await ctx.addInitScript(() => localStorage.setItem('interior-design.project.v2:demo-91', JSON.stringify({ v: 2, id: 'demo-91', name: '型錄測試', rev: 1,
       draft: { signedIn: true, seen3D: true, unlocked: true, editMode: '3d', quickDesign: true, activeSpace: 0, livingRoomId: 's-living',
         spaces: [{ id: 's-living', name: '客廳', kind: '客廳', room: 0, defaults: [5.6, 4.7], w: '5.6', d: '4.7', h: '2.8' }] } })));
     await ctx.route('**/api/catalog**', route => route.abort('internetdisconnected'));
     const tab = await ctx.newPage();
-    await tab.goto(startUrl);
-    await waitForEditor(tab);
+    await tab.goto(new URL(hash, base).href);
+    await tab.locator('#editor-title').waitFor();
     await tab.getByText(notice, { exact: true }).waitFor();
     await tab.waitForTimeout(1500);
+    return { ctx, tab };
+  };
+  const whole = (box, within, label, width = 390) => assert.ok(box.y >= within.y && box.y + box.height <= within.y + within.height,
+    `${width}px ${label}: ${box.y}–${box.y + box.height}px, allowed ${within.y}–${within.y + within.height}px`);
+  // A tall phone and a short one (375×667): under the notice the picture gets shorter, not the sheet.
+  for (const [width, height] of [[390, 844], [375, 667]]) {
+    const { ctx, tab } = await quickHome('#edit?project=demo-91', [width, height]);
+    await tab.locator('.board-picked:not([hidden])').waitFor();
+    const go = await tab.getByRole('link', { name: '拍成高清照片', exact: true }).boundingBox();
+    whole(go, { y: 0, height }, 'board: 拍成高清照片 stays whole with a piece selected', width);
+    whole(go, await tab.locator('.board-sheet').boundingBox(), 'board: 拍成高清照片 is not clipped by its sheet', width);
+    // On the tall phone the sheet keeps all of its row: 所有工具 is inside it and nothing covers it. (On 375×667 the
+    // 更多 row collapses with or without a notice, a separate board issue, so it is not checked there.)
+    if (height >= 800) {
+      const tools = tab.locator('.board-more-link', { hasText: '所有工具' });
+      whole(await tools.boundingBox(), await tab.locator('.board-sheet-body').boundingBox(), 'board: 所有工具 stays inside the sheet', width);
+      assert.ok(await tools.evaluate(link => { const r = link.getBoundingClientRect(); return link.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }),
+        `${width}px board: 所有工具 can be pressed`);
+    }
+    await ctx.close();
+  }
+  {
+    const { ctx, tab } = await quickHome('#edit?project=demo-91&tools=all');
+    await waitForEditor(tab);
     const tools = tab.locator('.float-tools:not([hidden])');
     const canvas = await tab.locator('.edit-3d canvas').boundingBox();
     for (const [fx, fy] of [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].flatMap(x => [0.4, 0.5, 0.6, 0.7].map(y => [x, y]))) {
@@ -148,9 +174,8 @@ try {
     }
     assert.equal(await tools.count(), 1, '390px a tap in the 3D view selects a piece');
     const done = await tab.getByRole('link', { name: '改好了，出施工平面圖', exact: true }).boundingBox();
-    assert.ok(done.y >= 0 && done.y + done.height <= 844, `390px 改好了 stays whole with a piece selected: ${done.y}–${done.y + done.height}px`);
-    const panel = await tab.locator('.focus-room-edit .focus-flow-panel').boundingBox();
-    assert.ok(done.y >= panel.y && done.y + done.height <= panel.y + panel.height, `390px 改好了 is not clipped by the panel: ${done.y}–${done.y + done.height}px, panel ${panel.y}–${panel.y + panel.height}px`);
+    whole(done, { y: 0, height: 844 }, 'full editor: 改好了 stays whole with a piece selected');
+    whole(done, await tab.locator('.focus-room-edit .focus-flow-panel').boundingBox(), 'full editor: 改好了 is not clipped by the panel');
     await ctx.close();
   }
   // An already-v2 draft opens without auto-converting unrelated drafts (AD-088 owns migration).
