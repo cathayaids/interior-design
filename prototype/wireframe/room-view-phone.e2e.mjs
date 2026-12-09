@@ -3,10 +3,10 @@
 // 12/07 第二輪：房間填滿模型框（直放占框寬 85–93%，橫放以限制的那一邊為準），旋轉和頁內轉向都不裁切、不報錯；觸控說「雙指縮放」。
 // 12/07 第四輪：挑高 4.2 m、6 m 的房間一開和往兩側轉到底都不裁切。
 // 12/07 風格要美 round 2：360° 環景按鈕在房間檢視工具列裡，不蓋模型、控制列、卡片或提示。
-// 12/08 對齊（畫板 D1 N4_Result／NM05_Result）：一間房間開在畫板版面，3D 滿版、眼睛高度，控制浮在上面。檢查畫板的控制
+// 12/08 對齊（畫板 D1 N4_Result／NM05_Result）：一間房間開在畫板版面，3D 滿版，控制浮在上面。檢查畫板的控制
 // 彼此不重疊、都在首屏、360° 在底部工具列最右邊、轉向跟著畫面、沒有橫向捲動；已解鎖是編輯空間；3D 失敗時平面圖補上。
-// 房間在框裡的取景（填滿、不裁切、挑高、轉到底）是從外面看整間的環繞視角，畫板版面改成眼睛高度後只剩
-// 經典流程（?flow=classic）用它，所以這幾項改用經典流程的草稿檢查（只查不裁切，占框比例記在 INFO）。
+// 房間在框裡的取景（填滿、不裁切、挑高、轉到底）用經典流程（?flow=classic）的草稿檢查（只查不裁切，占框比例記在 INFO）。
+// 12/09 B2：畫板版面的環繞也一開就從房間外、天花板上方看整間（小衛浴、客廳、整戶裡的房間），不再是眼睛高度。
 // node prototype/wireframe/room-view-phone.e2e.mjs http://127.0.0.1:5173/
 import {strict as assert} from 'node:assert';
 import {chromium, webkit} from 'playwright';
@@ -28,12 +28,14 @@ const bigSpaces = [{id:'living', name:'客廳', room:0, kind:'客廳', w:7.2, d:
 const bigHome = wholeHomeFromBrief(bigSpaces, '四房兩廳，房間都接到走道');
 // A 挑高 bedroom (4×3.6 m) in place of 次臥, with the given ceiling: its far wall tops are the room's highest points.
 const tallSpaces = h => [...spaces.slice(0, 2), {id:'loft', name:'挑高臥室', room:4, kind:'臥室', w:4, d:3.6, h, defaults:[4, 3.6], window:'半窗'}];
+// A home with a small 衛浴 (2.2×1.6 m, about 1 坪), the smallest room 環繞 must still open on from outside.
+const bathSpaces = [...spaces.slice(0, 2), {id:'bath', name:'衛浴', room:null, kind:'衛浴', w:2.2, d:1.6, h:2.8, defaults:[2.2, 1.6], window:'小窗'}];
 // A home with a 儲藏室, which has no quote items yet.
 const storageSpaces = [...spaces.slice(0, 2), {id:'store', name:'儲藏室', room:null, kind:'儲藏室', w:2.6, d:2.4, h:2.8, defaults:[2.6, 2.4], window:'無窗'}];
 const PORTRAIT = [[393, 659], [393, 740], [375, 553], [390, 844], [430, 932], [390, 664], [375, 667], [320, 568]];
 const LANDSCAPE = [[844, 390], [932, 430], [667, 375], [659, 393]];
 
-async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0, classic = false, guessed = false, storage = false, legacy = false} = {}) {
+async function open(browser, [width, height], {room = 2, view = 'orbit', unlocked = false, big = false, tall = 0, classic = false, guessed = false, storage = false, legacy = false, bath = false} = {}) {
   const context = await browser.newContext({viewport:{width, height}, hasTouch:width < 1024, reducedMotion:'reduce', serviceWorkers:'block'});
   await context.route(/^https?:\/\//, route => {
     const request = route.request(), address = new URL(request.url());
@@ -54,7 +56,7 @@ async function open(browser, [width, height], {room = 2, view = 'orbit', unlocke
     localStorage.setItem('interior-design.project.v2:' + id, JSON.stringify({v:2, id, name:'手機 3D', page:'result', rev:1, activeAt:Date.now(), draft}));
     localStorage.setItem('interior-design.opened.v1:' + id, String(Date.now()));
     sessionStorage.setItem('seeded', '1');
-  }, {id, unlocked, room, classic, guessed, ...legacy ? {spaces, homeModel:homeFromLegacy(spaces)} : storage ? {spaces:storageSpaces, homeModel:wholeHomeFromBrief(storageSpaces, '兩房一廳加儲藏室')} : big ? {spaces:bigSpaces, homeModel:bigHome}
+  }, {id, unlocked, room, classic, guessed, ...legacy ? {spaces, homeModel:homeFromLegacy(spaces)} : bath ? {spaces:bathSpaces, homeModel:wholeHomeFromBrief(bathSpaces, '兩房一廳一衛')} : storage ? {spaces:storageSpaces, homeModel:wholeHomeFromBrief(storageSpaces, '兩房一廳加儲藏室')} : big ? {spaces:bigSpaces, homeModel:bigHome}
     : tall ? {spaces:tallSpaces(tall), homeModel:wholeHomeFromBrief(tallSpaces(tall), '三房兩廳，房間都接到走道')} : {spaces, homeModel}});
   const page = await context.newPage();
   const errors = [];
@@ -504,6 +506,28 @@ async function run(browser) {
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
+    }
+  }
+  // 12/09 B2: 環繞 opens on the whole room from outside its walls and above its ceiling (a dollhouse view), for a small
+  // 衛浴, a large 客廳 and a bedroom of the whole home alike; 走進去 is the only way inside.
+  for (const size of [[390, 844], [1440, 900]]) {
+    for (const [label, options] of [['小衛浴 2.2×1.6', {bath:true}], ['客廳 6×5.5', {room:0}], ['整戶裡的次臥', {room:2}]]) {
+      const {context, page, errors} = await open(browser, size, options);
+      try {
+        assert.equal(await page.locator('main .focus-scene-stage').getAttribute('data-orbit-start'), 'outside-above',
+          `${name} ${size.join('×')} ${label}：環繞一開鏡頭在房間外、天花板上方`);
+        await painted(page, `${name} ${size.join('×')} ${label} 環繞`);
+        // On a phone the whole room is in the picture, not cut by the screen's edges; how much it fills is only logged.
+        // (A desktop's scene is a card with rounded corners, whose corner pixel is the page, not the scene's background.)
+        if (size[0] < 900) {
+          const room = await drawn(page);
+          assert.ok(!room.cut, `${name} ${size.join('×')} ${label} 環繞 房間被畫面切到（${room.box}）`);
+          console.log('INFO', name, size.join('×'), label, '環繞 房間占框', Math.round(room.width * 100) + '% × ' + Math.round(room.height * 100) + '%');
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await context.close();
+      }
     }
   }
   console.log('PASS', name, '3D 房間頁（畫板 D1）：控制不重疊且在首屏、360° 在底部工具列最右邊、3D 滿版且畫得出房間、直放與橫放與頁內轉向、平面在上下列之間；經典流程的環繞取景不裁切；桌機同版');
