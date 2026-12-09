@@ -266,7 +266,7 @@ Limits:
 - RoomState ≤ 64 KB.
 - 120 writes per project per minute (`429 busy`, `limit: 'project-write'`, `Retry-After: 60`).
   - The counter is the shared quota counter (`server/design-quota.js`: Upstash, or the dev server's in-memory counter).
-  - When no counter is available, the write is refused with `503 db_unavailable` (fail closed): nothing else limits writes to the database.
+  - When no counter is available, the write is refused with `503 db_unavailable` (fail closed): nothing else limits writes to the database. This covers no counter configured and a counter that does not answer (an Upstash timeout or error): the page then keeps saving in this browser until it is reloaded.
 
 ### `GET /api/room-history` (served by `api/room-edit.js`)
 
