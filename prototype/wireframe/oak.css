@@ -6881,9 +6881,9 @@ body:has(main>.scan-board)>.site-header {display:none}
 #screen .board-room-tab {flex:none;min-height:38px;padding:0 14px;border:0;border-radius:16px;background:transparent;color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 #screen .board-room-tab[aria-pressed="true"] {background:var(--ink);color:#FFFFFF}
 .board-picked {position:absolute;z-index:2;min-height:0;padding:6px 12px;border-radius:12px;font-weight:600;pointer-events:none}
-.board-quote {position:absolute;left:16px;bottom:16px;z-index:2;flex-direction:column;align-items:flex-start;justify-content:center;padding:10px 16px;border-radius:24px}
-.board-quote small {font-size:11px;color:var(--muted)}
-.board-quote b {font-size:20px;font-weight:600}
+.edit-board-stage .board-quote {position:absolute;left:16px;bottom:16px;z-index:2;flex-direction:column;align-items:flex-start;justify-content:center;padding:10px 16px;border-radius:24px}
+.edit-board-stage .board-quote small {font-size:11px;color:var(--muted)}
+.edit-board-stage .board-quote b {font-size:20px;font-weight:600}
 .edit-board-stage .edit-toast {top:76px}
 .board-sheet {display:flex;flex-direction:column;min-width:0;min-height:0;border-radius:24px;background:#FFFFFF;overflow:hidden}
 .board-sheet-body {flex:1;min-height:0;padding:22px 24px 0;display:flex;flex-direction:column;gap:14px;overflow-y:auto}
@@ -6901,7 +6901,7 @@ body:has(main>.scan-board)>.site-header {display:none}
 .board-card small {font-size:11px;color:var(--muted);padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .board-card strong {font-size:12px;font-weight:600;padding:0 4px 2px}
 .board-status {margin:0;font-size:13px;color:var(--muted)}
-.board-tools {display:flex;gap:8px}
+.board-sheet .board-tools {display:flex;gap:8px}
 #screen .board-tool {flex:1;min-height:44px;padding:0 8px;border:0;border-radius:24px;background:var(--paper);color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 #screen .board-tool[aria-pressed="true"] {background:var(--ink);color:#FFFFFF}
 #screen .board-tool:disabled {opacity:.45;cursor:not-allowed}
@@ -6945,7 +6945,7 @@ body[data-page="edit"]:has(.edit-board) .site-header {display:none}
   #screen .board-card {padding:5px}
   #screen .board-card .lib-thumb {height:50px}
   .board-card b {font-size:12px}
-  .board-tools {gap:6px}
+  .board-sheet .board-tools {gap:6px}
   #screen .board-tool {min-height:40px;font-size:12px}
   .board-more {margin-top:auto;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .board-more > * {flex:none}
