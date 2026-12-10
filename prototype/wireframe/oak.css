@@ -3854,7 +3854,7 @@ body:is([data-page="members"],[data-page="billing"],[data-page="settings"]) .sit
   .focused-result .focus-info-panel {
     max-height:min(400px,calc(100cqh - var(--scene-top) - var(--scene-bottom) - 4 * var(--scene-control) - 40px));
   }
-  .focused-result:has(.focus-result-info[open]) :is(.focus-zoom,.focus-walk-help),
+  .focused-result:has(.focus-result-info[open]) :is(.focus-zoom,.focus-walk-help,.plan-zoom),
   .focused-result:has(.focus-result-info[open])>.photo-summary {visibility:hidden}
   .focused-result:has(>.photo-summary[open]) .focus-walk-help {visibility:hidden}
 }
@@ -4533,7 +4533,8 @@ dialog.photo-render .button {width:100%}
   .scoped-workspace .handover-grid .h-media {height:180px}
 }
 /* v120 F5 / F6 / E6: the whole home of a project with several rooms (a schematic, said under it). */
-.whole-review-plan .project-plan-preview img {width:100%;height:auto}
+/* #178: the plan keeps to its frame (height:auto let a tall home grow past the stage and get cut). */
+.whole-review-plan {grid-template-rows:minmax(0,1fr) auto}
 .whole-review-note {display:block;margin-top:6px;font-size:12px;color:rgba(31,29,26,.62);text-align:center}
 .cad-overview {margin:0 28px 16px;flex:none;border-radius:var(--radius-md);background:var(--card)}
 .cad-overview>summary {cursor:pointer;padding:10px 12px;font-weight:600}
@@ -7556,3 +7557,30 @@ button.plan-check-row {cursor:pointer}
 .leave-notify .link-button {font-size:14px;font-weight:600}
 .leave-notify-note {color:var(--muted);font-size:12px}
 .leave-notify-note:empty {display:none}
+/* #178: a plan zooms and pans in its own frame (ui/plan-zoom.js); one finger scrolls the page until it is zoomed. */
+[data-plan-zoom] {overflow:hidden;touch-action:pan-y}
+[data-plan-zoom][data-plan-zoomed] {touch-action:none;cursor:grab}
+[data-plan-zoom][data-plan-zoomed]:active {cursor:grabbing}
+.plan-zoom {position:absolute;z-index:3;display:flex;align-items:center;gap:2px;padding:2px;border-radius:24px;background:#FFFFFF;box-shadow:0 2px 10px rgba(31,29,26,.12)}
+#screen .plan-zoom button {min-width:44px;min-height:44px;padding:0;border:0;border-radius:24px;background:transparent;color:var(--ink);font:inherit;font-size:20px;line-height:1}
+#screen .plan-zoom .plan-zoom-fit {display:inline-flex;align-items:center;gap:6px;padding:0 14px;font-size:14px}
+.plan-zoom-level {min-width:44px;text-align:center;font-size:12px;color:rgba(31,29,26,.62);font-variant-numeric:tabular-nums}
+.review-plan-zoom {top:8px;right:12px}
+.focus-plan-zoom {top:12px;right:12px}
+#screen .focused-result[data-board] .board-plan-zoom {right:var(--b-in);bottom:var(--b-in)}
+/* #180: the room's 平面 on the board is drawn on paper, not on the dark 3D backdrop. */
+#screen .focused-result[data-board][data-view="plan"] .board-scene,
+#screen .focused-result[data-board] .board-scene:has(.focus-scene-stage[data-scene-state="failed"]) {background:#F6F4EF}
+/* The stage's label stops before the zoom buttons; a long one ends in an ellipsis instead of running under them.
+   A phone keeps the three buttons and drops the percentage and the word 適合畫面, so the label gets more room. */
+.scoped-review-plan:has(>.review-plan-zoom)>.stage-pill {display:block;max-width:calc(100% - 300px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:40px}
+@media (max-width:720px) {
+  .plan-zoom-level,#screen .plan-zoom .plan-zoom-fit>span {display:none}
+  #screen .plan-zoom .plan-zoom-fit {padding:0;justify-content:center}
+  .scoped-review-plan:has(>.review-plan-zoom)>.stage-pill {max-width:calc(100% - 176px)}
+  body:is([data-page="quiz"],[data-page="compliance"],[data-page="feng"]) .scoped-review-plan:has(>.review-plan-zoom)>.stage-pill {display:none}
+}
+@media (max-width:1024px) {
+  #screen .focused-result[data-board] .board-plan-zoom {top:calc(max(12px,env(safe-area-inset-top)) + 56px);right:12px;bottom:auto}
+  #screen .focused-result[data-board] .focus-scene-stage[data-mode="plan"] .focus-scene-plan {inset:128px 12px 152px;height:calc(100% - 280px)}
+}

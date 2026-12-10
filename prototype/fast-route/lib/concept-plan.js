@@ -4,6 +4,7 @@
 // estimates: the caption says so once. Pure functions returning an SVG string; colours come from oak.css classes.
 import { layoutAnalysis, layoutById, singleRoom } from './entry-presets.js';
 import { PING } from './quick-plan.js';
+import { PLAN_FONT } from './plan-font.js';
 
 const EXT = .2, INT = .1;
 const r2 = n => Math.round(n * 100) / 100;
@@ -360,7 +361,7 @@ export function conceptPlanSvg(rooms, {areaPing, work = false} = {}) {
       + `<text class="cp-area${floor}" x="${n(cx)}" y="${n(cz + size * .9)}" font-size="${n(size * AREA)}" text-anchor="middle">${area}</text>`;
   }).join('');
   const aria = '示意平面圖' + (spot ? '，含工作區' : '') + '。尺寸為估算。';
-  return `<svg class="concept-plan" viewBox="${vb.map(n).join(' ')}" role="img" aria-label="${escape(aria)}" preserveAspectRatio="xMidYMid meet">`
+  return `<svg class="concept-plan" viewBox="${vb.map(n).join(' ')}" role="img" aria-label="${escape(aria)}" font-family="${PLAN_FONT}" preserveAspectRatio="xMidYMid meet">`
     + `<g class="cp-floors">${floors}${tiles}${zone}</g>${spot ? deskSvg(spot) : ''}`
     + `<g class="cp-walls">${wallsSvg(plan)}</g>` + windowsSvg(plan) + doorsSvg(doors) + entranceSvg(entrance, fs)
     + scaleBarSvg(box.x0, box.z1 + EXT / 2 + .3 + (entranceSide === 'bottom' ? .55 + fs * 1.6 : 0), fs)

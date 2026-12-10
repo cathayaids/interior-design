@@ -3,6 +3,7 @@
 // 這是交給設計師與施工團隊覆核的草稿；每張圖上都標示「草稿・待專業覆核」。
 import { halfExtents, isQuarter, movableRoomFurniture, roomEntry, roomLayout, roomSize, toFrame } from './layout.js';
 import { planBounds, wallDiagram } from './home-plan-svg.js';
+import { PLAN_FONT } from './plan-font.js';
 
 const W = 840, H = 594;                     // sheet in px; printed on A3 landscape, 1 px = 0.5 mm
 const SCALES = [20, 25, 30, 40, 50, 60, 75, 100, 150, 200, 250, 300, 400, 500];
@@ -37,7 +38,7 @@ function dimV(y0, y1, x, label) {
 function sheet({ no, title, scale = `1 : ${N}`, project, date, label, demo }, body) {
   if (label) ({ no, title } = label);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}（草稿）">
-<style>.sh{font-family:"PingFang TC","Noto Sans TC",sans-serif;fill:#1d1d1b;font-size:10px}.sh path,.sh rect,.sh circle,.sh ellipse,.sh line{fill:none;stroke:#1d1d1b;stroke-width:1}.sh .wall{fill:#1d1d1b;stroke:none}.sh .thin path,.sh .thin rect,.sh .thin circle,.sh .thin line,.sh .thin ellipse{stroke-width:.6}.sh .dash{stroke-dasharray:5 4}.sh .dim path{stroke-width:.6}.sh .dim text{font-size:9px}.sh .fill{fill:#1d1d1b}.sh .tb text{font-size:9px}.sh .big{font-size:15px;font-weight:700}.sh .hatch path{stroke-width:.35;stroke:#6b6b68}.sh .red path,.sh .red circle,.sh .red rect,.sh .red line{stroke:#b3261e}.sh .red text{fill:#b3261e}.sh .blue path,.sh .blue circle,.sh .blue rect{stroke:#1d4f91}.sh .blue text{fill:#1d4f91}</style>
+<style>.sh{font-family:${PLAN_FONT};fill:#1d1d1b;font-size:10px}.sh path,.sh rect,.sh circle,.sh ellipse,.sh line{fill:none;stroke:#1d1d1b;stroke-width:1}.sh .wall{fill:#1d1d1b;stroke:none}.sh .thin path,.sh .thin rect,.sh .thin circle,.sh .thin line,.sh .thin ellipse{stroke-width:.6}.sh .dash{stroke-dasharray:5 4}.sh .dim path{stroke-width:.6}.sh .dim text{font-size:9px}.sh .fill{fill:#1d1d1b}.sh .tb text{font-size:9px}.sh .big{font-size:15px;font-weight:700}.sh .hatch path{stroke-width:.35;stroke:#6b6b68}.sh .red path,.sh .red circle,.sh .red rect,.sh .red line{stroke:#b3261e}.sh .red text{fill:#b3261e}.sh .blue path,.sh .blue circle,.sh .blue rect{stroke:#1d4f91}.sh .blue text{fill:#1d4f91}</style>
 <rect width="${W}" height="${H}" fill="#fdfdfb"/>
 <g class="sh">
 <rect x="14" y="14" width="${W - 28}" height="${H - 28}" style="stroke-width:1.6"/>
@@ -101,7 +102,7 @@ ${topWall}
 <rect class="wall" x="${x1}" y="${openingBottom}" width="${t}" height="${z1 - openingBottom + t}"/><rect class="wall" x="${x0}" y="${z1}" width="${x1 - x0}" height="${t}"/>
 <g class="thin">${WINDOW.passage || WINDOW.none ? '' : `<rect x="${wx0}" y="${z0 - t}" width="${wx1 - wx0}" height="${t}"/><path d="M${wx0} ${z0 - t / 2}H${wx1}M${(wx0 + wx1) / 2} ${z0 - t}v${t}"/>`}
 ${doorSwing}</g>
-${text(x1 + t + 6, (openingTop + openingBottom) / 2, openKitchen ? '開口（示意）' : '門（示意）', 'style="font-size:9px"')}${WINDOW.none ? '' : text(wx1 + 6, z0 - t - 4, windowLabel, 'style="font-size:9px"')}</g>`;
+${text(x1 + t + 6, (openingTop + openingBottom) / 2, openKitchen ? '開口（示意）' : '門（示意）', 'class="plan-opening-label" style="font-size:9px"')}${WINDOW.none ? '' : text(wx1 + 6, z0 - t - 4, windowLabel, 'class="plan-opening-label" style="font-size:9px"')}</g>`;
 }
 /** The same piece before its turn: `sx` is its own width, `sz` its own depth. */
 const unturned = p => (p?.turn && Math.round(p.turn / (Math.PI / 2)) % 2 ? { ...p, sx:p.sz, sz:p.sx } : p);
@@ -173,15 +174,19 @@ const legend = (rows, x = W - 234, y = 40) => `<g><rect x="${x}" y="${y}" width=
  * Numbered review pins (e.g. feng shui findings) drawn over the plan, in metres.
  * @param {{x:number, z:number, n:number, ok:boolean, from?:{x:number,z:number}}[]} notes
  */
-const reviewNotes = (notes) => notes.map(({x, z, n, ok, from}) => {
+const reviewNotes = (notes, labelFloor = 0) => notes.map(({x, z, n, ok, from}) => {
+  // A pin's number reads like the labels: it grows with the floor, and the circle with it.
+  const size = Math.max(11, labelFloor), r = size * 10 / 11;
   const color = ok ? '#6f7f68' : '#a04937';
   const line = from ? `<path d="M${px(from.x)} ${pz(from.z)}L${px(x)} ${pz(z)}" style="stroke:${color};stroke-width:2;stroke-dasharray:6 4"/>` : '';
-  return `<g class="review-note">${line}<circle cx="${px(x)}" cy="${pz(z)}" r="10" style="fill:${color};stroke:#fff;stroke-width:2"/>`
-    + text(px(x), pz(z) + 4, String(n), 'text-anchor="middle" style="fill:#fff;font-weight:700;font-size:11px"') + '</g>';
+  return `<g class="review-note">${line}<circle cx="${px(x)}" cy="${pz(z)}" r="${r}" style="fill:${color};stroke:#fff;stroke-width:2"/>`
+    + text(px(x), pz(z) + size * 4 / 11, String(n), `text-anchor="middle" style="fill:#fff;font-weight:700;font-size:${size}px"`) + '</g>';
 }).join('');
 
 /** Compact room plan for comparing placement with the matching 3D geometry. */
-export function roomReferencePlan(size, look, edit = false, labelFurniture = false, selectedOrNotes = null, reviewPins = []) {
+/** `labelFloor`: the smallest label size, in the drawing's units, so labels stay readable where the drawing is shown
+ *  small (a phone): every label grows to at least that, and the margins grow so the outside labels still fit. */
+export function roomReferencePlan(size, look, edit = false, labelFurniture = false, selectedOrNotes = null, reviewPins = [], labelFloor = 0) {
   // The editor passes a selected key in slot five; review pages pass numbered pins there.
   const selected = Array.isArray(selectedOrNotes) ? null : selectedOrNotes;
   const notes = Array.isArray(selectedOrNotes) ? selectedOrNotes : reviewPins;
@@ -211,24 +216,31 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
     ['高身收納櫃', LAYOUT.fixtures?.find(item => item.t === 'storageWall')],
   ].filter(([,item]) => item).map(([label,item]) =>
     text(px(item.x), pz(item.z) + 4, label, 'class="plan-furniture-label" text-anchor="middle"')).join('');
-  const viewBox = shape ? measuredBounds(shape, 24) : [OX - w / 2 - 51, OZ - d / 2 - 49, w + 158, d + 69].join(' ');
+  // Labels: dimensions 12, furniture 10, door and window 9, each at least the floor. The margins hold the dimension
+  // lines (left and top) and the door's label (right, up to six characters).
+  const dimSize = Math.max(12, labelFloor), pieceSize = Math.max(10, labelFloor), openingSize = Math.max(9, labelFloor);
+  const left = Math.max(51, 39 + dimSize), top = Math.max(49, 37 + dimSize), right = Math.max(107, 0.12 * S + 10 + 6 * openingSize);
+  const viewBox = shape ? measuredBounds(shape, 24 + Math.max(0, labelFloor - 12)) : [OX - w / 2 - left, OZ - d / 2 - top, w + left + right, d + top + 20].join(' ');
   const photoWindow = size.photoReference
     ? (size.windowType ? size.windowType + '（位置示意）' : '窗型待確認')
     : undefined;
+  // #180 style B: light floor tint, white furniture and dark walls, so the plan reads on the paper stage.
   return `<svg class="room-reference-plan" xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" ${edit ? `data-scale="${S}"` : ''}>
     <style>
-      .room-reference-plan text{fill:#29251f;font:12px sans-serif}
+      .room-reference-plan text{fill:#29251f;font:${dimSize}px ${PLAN_FONT}}
       .room-reference-plan :is(path,rect,circle,ellipse,line):not(.measured-room-shell *){fill:none;stroke:#29251f;stroke-width:1.2}
       .room-reference-plan .wall{fill:#29251f;stroke:none}
-      .room-reference-plan .thin :is(rect,ellipse){fill:#f2e8d9}
+      .room-reference-plan .thin :is(rect,ellipse){fill:#FFFFFF;stroke:rgba(31,29,26,.55)}
+      .room-reference-plan rect.plan-floor{fill:#EFE8DD;stroke:none;pointer-events:none}
       .room-reference-plan :is(.dash,.dash rect){fill:none;stroke-dasharray:5 4}
       .room-reference-plan .move-piece rect{fill:#6f7f6833;stroke:#6f7f68}
       .room-reference-plan .move-piece.selected rect{stroke:#a04937;stroke-width:3}
       .room-reference-plan .move-piece text{fill:#33433a;paint-order:stroke;stroke:#f2e8d9;stroke-width:3;pointer-events:none}
       .room-reference-plan .move-piece:focus rect{stroke:#a04937;stroke-width:3}
-      .room-reference-plan .plan-furniture-label{font-size:10px;paint-order:stroke;stroke:#f2e8d9;stroke-width:3px}
+      .room-reference-plan .plan-furniture-label{font-size:${pieceSize}px;font-weight:600;paint-order:stroke;stroke:#F6F4EF;stroke-width:3px}${openingSize > 9 ? `
+      .room-reference-plan .plan-opening-label{font-size:${openingSize}px !important}` : ''}
     </style>
-    ${shape ? measuredRoomShell(shape) : shell(OPEN_KITCHEN, photoWindow)}${furniture()}${shape ? '' : roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}${reviewNotes(notes)}
+    ${shape || SHELL ? '' : `<rect class="plan-floor" x="${OX - w / 2}" y="${OZ - d / 2}" width="${w}" height="${d}"/>`}${shape ? measuredRoomShell(shape) : shell(OPEN_KITCHEN, photoWindow)}${furniture()}${shape ? '' : roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}${reviewNotes(notes, labelFloor)}
   </svg>`;
 }
 
@@ -259,7 +271,7 @@ export function roomReferenceSection(size) {
   const dims = roomDims(size);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width + 90} ${height + 86}">
     <style>
-      text{font:12px sans-serif;fill:#29251f}
+      text{font:12px ${PLAN_FONT};fill:#29251f}
       path,rect{fill:none;stroke:#29251f;stroke-width:1.2}
       .section-cut{fill:#29251f;stroke:none}
       .section-opening{fill:${WINDOW.passage ? '#fdfcf9' : '#eaf1f2'}}
