@@ -161,6 +161,26 @@ function marble(size = 512) {
   x.filter = 'none';
   return toTexture(c);
 }
+// 石英石: fine even speckle with a few faint veins, a touch warmer and greyer than the plain solid surface.
+// Its own random stream, so drawing it does not shift the rest of the scene's textures.
+function speckle(size = 512) {
+  const c = canvas(size), x = c.getContext('2d');
+  let s = 7; const r = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+  x.fillStyle = '#ddd8cf'; x.fillRect(0, 0, size, size);
+  for (let i = 0; i < 9000; i++) {
+    const dark = r() < 0.6, d = 0.8 + r() * 2.2;
+    x.fillStyle = dark ? `rgba(70,64,56,${0.25 + r() * 0.45})` : `rgba(255,255,255,${0.4 + r() * 0.5})`;
+    x.fillRect(r() * size, r() * size, d, d);
+  }
+  for (let v = 0; v < 4; v++) {
+    let px = 0, py = r() * size;
+    x.strokeStyle = `rgba(120,112,100,${0.18 + r() * 0.2})`; x.lineWidth = 0.6 + r() * 1.2;
+    x.beginPath(); x.moveTo(px, py);
+    while (px < size) { px += 18 + r() * 36; py += (r() - 0.5) * 30; x.lineTo(px, py); }
+    x.stroke();
+  }
+  return toTexture(c);
+}
 function rugTexture(base, accent, size = 512) {
   const c = canvas(size, Math.round(size * 1.3)), x = c.getContext('2d'), H = c.height;
   x.fillStyle = base; x.fillRect(0, 0, size, H);
@@ -824,8 +844,13 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         }
       }
       else if (f.t === 'counter') {
+        // variant 0 人造石: one flat, even tone. Variant 1 石英石: fine speckle and faint veins, a little warmer.
+        // The speckle repeats about every 60 cm, so a long counter is not stretched.
+        const quartz = f.variant === 1 && tex(speckle());
+        if (quartz) quartz.repeat.set(Math.max(1, f.sx / 0.6), Math.max(1, f.sz / 0.6));
+        const top = quartz ? role(std({ map: quartz, roughness: 0.18 }), 'stone') : role(std({ color: '#efede8', roughness: 0.32 }), 'stone');
         tag(put(g, new T.BoxGeometry(f.sx - 0.04, 0.78, f.sz), doorMat, [-0.02, 0.49, 0]), 'cabinet:door'); put(g, new T.BoxGeometry(f.sx - 0.1, 0.1, f.sz), std({ color: '#2a2622', roughness: 0.9 }), [-0.05, 0.05, 0]);
-        tag(put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), stone, [0, 0.9, 0]), 'cabinet:top');
+        tag(put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), top, [0, 0.9, 0]), 'cabinet:top');
         for (let z = -f.sz / 2 + 0.3; z < f.sz / 2 - 0.1; z += 0.6) tag(put(g, new T.BoxGeometry(0.02, 0.014, 0.16), handleMat, [f.sx / 2 - 0.012, 0.8, z]), 'cabinet:handle');
         put(g, new T.BoxGeometry(0.4, 0.012, 0.56), steel, [0, 0.922, -f.sz / 2 + 0.55]); put(g, new T.CylinderGeometry(0.012, 0.012, 0.24, 10), steel, [-0.2, 1.04, -f.sz / 2 + 0.55]);   // 水槽與龍頭
         put(g, new T.BoxGeometry(0.5, 0.012, 0.56), std({ color: '#141414', roughness: 0.15 }), [0, 0.922, f.sz / 2 - 0.55]);                                                    // 爐具
@@ -842,10 +867,31 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         tag(put(g, new T.BoxGeometry(f.sx - 0.03, 0.5, f.sz), doorMat, [-0.015, 0.55, 0]), 'cabinet:door'); tag(put(g, new T.BoxGeometry(f.sx, 0.03, f.sz), stone, [0, 0.815, 0]), 'cabinet:top');
         put(g, new T.CylinderGeometry(0.2, 0.16, 0.12, 28), ceramic, [0.02, 0.89, 0]); put(g, new T.CylinderGeometry(0.012, 0.012, 0.2, 10), steel, [-0.19, 0.93, 0]);
         put(g, new T.BoxGeometry(0.02, 0.8, f.sz - 0.1), std({ color: '#cfd9dc', roughness: 0.05, metalness: 0.9 }), [-f.sx / 2 + 0.012, 1.55, 0], { cast: false });   // 鏡子
+      } else if (f.t === 'toilet' && f.variant === 1) {
+        // 壁掛: no tank, the bowl hangs off the wall with open floor under it; the cistern is in the wall behind a flush plate
+        put(g, soft(0.5, 0.26, 0.36, 0.1), ceramic, [0.08, 0.3, 0]); put(g, new T.BoxGeometry(0.16, 0.2, 0.26), ceramic, [-0.25, 0.32, 0]);
+        put(g, soft(0.44, 0.03, 0.36, 0.014), ceramic, [0.1, 0.445, 0]);
+        put(g, new T.BoxGeometry(0.03, 0.8, 0.38), std({ color: '#d6d0c5', roughness: 0.5 }), [-0.325, 0.4, 0]);   // 牆面包覆（水箱藏在牆裡）
+        put(g, new T.BoxGeometry(0.014, 0.15, 0.24), steel, [-0.303, 0.66, 0]);                                 // 沖水面板
+        put(g, new T.BoxGeometry(0.006, 0.12, 0.1), ceramic, [-0.294, 0.66, -0.058]); put(g, new T.BoxGeometry(0.006, 0.12, 0.1), ceramic, [-0.294, 0.66, 0.058]);
       } else if (f.t === 'toilet') { put(g, soft(0.5, 0.38, 0.36, 0.1), ceramic, [0.08, 0.21, 0]); put(g, soft(0.18, 0.4, 0.38, 0.04), ceramic, [-0.25, 0.6, 0]); put(g, soft(0.44, 0.03, 0.36, 0.014), ceramic, [0.1, 0.41, 0]); }
       else if (f.t === 'shower') {
         put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), ceramic, [0, 0.02, 0]);
-        put(g, new T.BoxGeometry(0.012, 1.95, f.sz), glass, [-f.sx / 2, 1.0, 0], { cast: false }); put(g, new T.BoxGeometry(f.sx, 1.95, 0.012), glass, [0, 1.0, f.sz / 2], { cast: false });
+        if (f.variant === 1) {
+          // 固定隔屏: one fixed panel from the back wall, the front left open as the way in, held by a bar to the wall
+          const len = f.sz * 0.6;
+          put(g, new T.BoxGeometry(0.012, 1.95, len), glass, [-f.sx / 2, 1.0, -f.sz / 2 + len / 2], { cast: false });
+          put(g, new T.BoxGeometry(0.02, 0.03, len), steel, [-f.sx / 2, 0.02, -f.sz / 2 + len / 2]);
+          put(g, new T.CylinderGeometry(0.008, 0.008, f.sx, 8), steel, [0, 1.95, -f.sz / 2 + len], { rot: [0, 0, Math.PI / 2] });
+        } else {
+          // 拉門: a fixed side panel and two overlapping sliding panels on a top rail
+          put(g, new T.BoxGeometry(0.012, 1.95, f.sz), glass, [-f.sx / 2, 1.0, 0], { cast: false });
+          const pw = f.sx * 0.56;
+          put(g, new T.BoxGeometry(pw, 1.9, 0.01), glass, [-f.sx / 2 + pw / 2, 0.99, f.sz / 2 - 0.012], { cast: false });
+          put(g, new T.BoxGeometry(pw, 1.9, 0.01), glass, [f.sx / 2 - pw / 2, 0.99, f.sz / 2 + 0.012], { cast: false });
+          put(g, new T.BoxGeometry(f.sx + 0.02, 0.04, 0.06), steel, [0, 1.97, f.sz / 2]);                       // 上軌
+          put(g, new T.BoxGeometry(0.02, 0.3, 0.02), steel, [f.sx / 2 - pw + 0.04, 1.05, f.sz / 2 + 0.03]);     // 把手
+        }
         put(g, new T.CylinderGeometry(0.01, 0.01, 1.1, 8), steel, [f.sx / 2 - 0.08, 1.5, -f.sz / 2 + 0.08]); put(g, new T.CylinderGeometry(0.09, 0.09, 0.02, 20), steel, [f.sx / 2 - 0.2, 2.02, -f.sz / 2 + 0.2]);
       }
     }));

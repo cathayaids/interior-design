@@ -1705,7 +1705,7 @@
   },
   "scene": {
    "(room)": "22:2378fefd8ff1ff0c",
-   "counter": "12:dbde1da8035fbc39",
+   "counter": "12:4a5365c223d2653c",
    "pendant": "3:61bfcb7853368d31",
    "upper": "5:c1ddfd67612c1509"
   },
@@ -1837,7 +1837,7 @@
   },
   "scene": {
    "(room)": "22:7940c82d7db5bb7b",
-   "counter": "12:155f7c8efd41b4ed",
+   "counter": "12:a01b654bb707977f",
    "fridge": "2:b9146d775d733ca7",
    "pendant": "3:f2202a98d1caa224",
    "upper": "5:7fe3a46e86eed2e6"
@@ -1970,7 +1970,7 @@
   },
   "scene": {
    "(room)": "22:7172f94c673f2c39",
-   "counter": "14:fba3fa5517ceba7d",
+   "counter": "14:d4004e02d61b5568",
    "fridge": "2:ea7a726456be9129",
    "pendant": "3:817a501dec78dcea",
    "upper": "6:642251fd520ea8cd"
@@ -2233,7 +2233,7 @@
   "scene": {
    "(room)": "22:b29e01f72164ea61",
    "pendant": "3:c0c8f27a49511d56",
-   "shower": "5:5ade2fbc7c4feda8",
+   "shower": "8:82d618f7b5b688b3",
    "toilet": "3:fb6e274900052717",
    "vanity": "5:8ca6d81b59aee490"
   },
@@ -2374,7 +2374,7 @@
   "scene": {
    "(room)": "22:2e256080993fb161",
    "pendant": "3:e4a46bc4535180cd",
-   "shower": "5:b3e920d504471550",
+   "shower": "8:664d610447bd2d61",
    "toilet": "3:c7b3169d7e3eb518",
    "vanity": "5:5ab0bca53404146a"
   },
@@ -2990,7 +2990,7 @@
   },
   "scene": {
    "(room)": "22:7940c82d7db5bb7b",
-   "counter": "12:155f7c8efd41b4ed",
+   "counter": "12:a01b654bb707977f",
    "fridge": "2:b9146d775d733ca7",
    "island": "2:49cb780c478a3a5d",
    "pendant": "3:f2202a98d1caa224",
@@ -3765,7 +3765,7 @@
   "scene": {
    "(room)": "22:2e256080993fb161",
    "pendant": "3:e4a46bc4535180cd",
-   "shower": "5:b3e920d504471550",
+   "shower": "8:664d610447bd2d61",
    "toilet": "3:621444fa8af17a65",
    "vanity": "5:631782a34c1c0d31"
   },
@@ -3905,7 +3905,7 @@
   },
   "scene": {
    "(room)": "22:7172f94c673f2c39",
-   "counter": "14:fba3fa5517ceba7d",
+   "counter": "14:d4004e02d61b5568",
    "fridge": "2:ea7a726456be9129",
    "pendant": "3:817a501dec78dcea",
    "upper": "6:642251fd520ea8cd"

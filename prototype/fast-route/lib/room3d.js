@@ -159,7 +159,7 @@ export function ghostPoses(cmd, items, at = null, room = null) {
 const shellOf = (g) => JSON.stringify([g.room, g.window, g.cabinet, g.space ?? null, Boolean(g.layout.noCabinet), Boolean(g.layout.noCurtain), g.shape && !g.shape.legacy ? g.shape : null]);
 const shapeOf = (it) => {
   const { bx, bz } = baseSize(it);
-  return [bx, bz, it.h, it.t, it.label, it.ry, it.own, it.model, it.productId]
+  return [bx, bz, it.h, it.t, it.label, it.ry, it.own, it.model, it.productId, it.variant]
     .map((v) => (typeof v === 'number' ? Math.round(v * 1000) : v ?? '')).join('|');
 };
 const sameAngle = (a, b) => { const d = Math.abs(normAngle(a ?? 0) - normAngle(b ?? 0)); return Math.min(d, TAU - d) < 1e-4; };
