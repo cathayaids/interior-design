@@ -3041,9 +3041,10 @@ main > .storage-notice:has(~ .edit-board) {margin:12px 16px 0}
 main > .storage-notice ~ .edit-board {flex:1 1 auto;height:auto;min-height:min(560px,100svh)}
 @media(max-width:899px){main:has(> .storage-notice ~ .edit-board) {height:100dvh}
   main > .storage-notice:has(~ .edit-board) {margin:12px 12px 0}
-  /* the picture gives up the notice's height, so the sheet (cards, 更多, 所有工具) keeps the room it has without one:
-     the floor is the 640 px board's less those 60 px (280 picture + 320 sheet − 20 overlap) */
-  main > .storage-notice ~ .edit-board {min-height:580px}
+  /* the picture gives up the notice's height, so the sheet (cards, 更多, 所有工具) keeps the room it has without one.
+     The floor is the 640 px board's less one notice (60 px), and never more than the screen less that notice, so a short
+     Safari (iPhone SE, 375×553) does not scroll the page; a notice that wraps to two lines, or more notices stacked on top, scroll it, as before (#165). */
+  main > .storage-notice ~ .edit-board {min-height:min(580px,calc(100svh - 60px))}
   main > .storage-notice ~ .edit-board .edit-board-stage {flex-basis:280px}}
 /* AD-107: the access key for a shared API on another server */
 .access-key {margin:0 0 12px;padding:16px;border-radius:12px;background:var(--linen);color:var(--ink);display:grid;gap:8px;max-width:560px}
@@ -6997,7 +6998,7 @@ body:has(main>.scan-board)>.site-header {display:none}
 body[data-page="edit"]:has(.edit-board) .site-header {display:none}
 @media (max-width: 899px) {
   .edit-board .board-wide-only {display:none !important}
-  .edit-board {display:flex;flex-direction:column;gap:0;padding:0;height:100svh;min-height:640px}
+  .edit-board {display:flex;flex-direction:column;gap:0;padding:0;height:100svh;min-height:min(640px,100svh)}
   /* On a short phone (375×667) the 3D picture gives way first (shrink 10000 against the sheet's 1: shrinking is
      weighted by size too, so a smaller factor would leave the sheet a px or two short), down to 160 px; only then does
      the sheet's body scroll, so 拍成高清照片 in its footer always stays on screen (#160). */
@@ -7030,6 +7031,11 @@ body[data-page="edit"]:has(.edit-board) .site-header {display:none}
   .board-sheet-body {gap:8px}
   #screen .board-card .lib-thumb {height:40px}
   .board-card b, .board-card small, .board-card strong {line-height:1.25}
+}
+/* An iPhone SE in Safari (375×553 under the toolbars): a 120 px 3D picture and a lower footer keep the 更多 row whole (#165). */
+@media (max-width: 899px) and (max-height: 600px) and (orientation: portrait) {
+  .edit-board-stage {min-height:120px}
+  .board-sheet-foot {padding-bottom:max(10px,env(safe-area-inset-bottom))}
 }
 /* A 320 phone: narrower 更多 links keep the row on one line, so 所有工具 is whole without scrolling the row. */
 @media (max-width: 359px) {
