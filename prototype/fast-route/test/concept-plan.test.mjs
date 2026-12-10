@@ -199,6 +199,23 @@ for (const [brief, list] of LAYOUTS) {
   }
 }
 
+test('#206 the scale bar digits hang clear of the bar (≥ 3 px) and of each other, ≥ 11 px, at every home size', () => {
+  const homes = [...LAYOUTS.map(([brief, list]) => [brief, list, undefined]), ['兩房 55 坪', TWO_ROOM, 55], ['兩房 8 坪', TWO_ROOM, 8], ['套房 3 坪', STUDIO, 3]];
+  for (const [brief, list, areaPing] of homes) for (const [phone, px] of [[false, DESK_PLAN_PX], [true, PHONE_PLAN_PX]]) for (const work of [false, true]) {
+    const svg = conceptPlanSvg(list, {areaPing, phone, work}), scale = px / viewBox(svg)[2], at = `${brief}${phone ? '（手機）' : ''}${work ? '＋工作區' : ''}`;
+    const bar = svg.match(/<g class="cp-scalebar">.*?<\/g>/)[0];
+    const barBottom = Math.max(...[...bar.matchAll(/<rect([^>]*)\/>/g)].map(([, attrs]) => num(attrs, 'y') + num(attrs, 'height')));
+    const digits = textBoxes(bar).sort((p, q) => p.x0 - q.x0);
+    assert.equal(digits.length, 3, at);
+    for (const digit of digits) {
+      const gap = (digit.z0 + digit.size * .28 - barBottom) * scale;   // a digit's top is about .72 em above its baseline
+      assert.ok(gap >= 3, `${at}「${digit.text}」 ${gap.toFixed(1)} px under the bar`);
+      assert.ok(digit.size * scale >= 11, `${at}「${digit.text}」 ${(digit.size * scale).toFixed(2)} px`);
+    }
+    for (let i = 1; i < digits.length; i++) assert.ok((digits[i].x0 - digits[i - 1].x1) * scale >= 3, `${at}「${digits[i - 1].text}」 runs into 「${digits[i].text}」`);
+  }
+});
+
 test('#186 a wide home stands upright on a phone; wide screens keep the plan as it was', () => {
   const [, , w, h] = viewBox(conceptPlanSvg(FOUR_ROOM));
   const [, , pw, ph] = viewBox(conceptPlanSvg(FOUR_ROOM, {phone:true}));

@@ -216,6 +216,8 @@ function upright(plan) {
 
 // ---- drawing ----------------------------------------------------------------------------------------------------
 const n = value => String(r2(value));
+/** A font size, rounded up to a thousandth so it never shows smaller than its floor. */
+const em = value => String(Math.ceil(value * 1000 - 1e-6) / 1000);
 const rectSvg = (r, cls, extra = '') => `<rect class="${cls}" x="${n(r.x)}" y="${n(r.z)}" width="${n(r.w)}" height="${n(r.h)}"${extra}/>`;
 const line = (a, b, cls) => `<line class="${cls}" x1="${n(a[0])}" y1="${n(a[1])}" x2="${n(b[0])}" y2="${n(b[1])}"/>`;
 
@@ -264,13 +266,19 @@ function entranceSvg(door, fs, font = fs * .85) {
   const head = [tip[0] + out[0] * .16 + side[0], tip[1] + out[1] * .16 + side[1]], head2 = [tip[0] + out[0] * .16 - side[0], tip[1] + out[1] * .16 - side[1]];
   const label = [door.mid[0] + out[0] * (t / 2 + .5 + fs * 1.1), door.mid[1] + out[1] * (t / 2 + .5 + fs * 1.1)];
   return line(tail, tip, 'cp-arrow') + `<path class="cp-arrow-head" d="M${n(tip[0])} ${n(tip[1])}L${n(head[0])} ${n(head[1])}L${n(head2[0])} ${n(head2[1])}Z"/>`
-    + `<text class="cp-entry" x="${n(label[0])}" y="${n(label[1])}" font-size="${n(font)}" text-anchor="middle" dominant-baseline="central">入口</text>`;
+    + `<text class="cp-entry" x="${n(label[0])}" y="${n(label[1])}" font-size="${em(font)}" text-anchor="middle" dominant-baseline="central">入口</text>`;
 }
 
+/**
+ * Two blocks of `step` metres with 0, step and 2·step 公尺 under them. The digits hang a third of their size below the
+ * bar (their tops about .72 em above the baseline) and each is centred under its mark, so neighbours keep at least
+ * half a block apart; a font so large that they would not (a very large home) doubles the step.
+ */
 function scaleBarSvg(x, z, fs, font = fs * .58) {
-  const blocks = [0, 1].map(i => rectSvg(rect(x + i, z, 1, .08), i ? 'cp-scale cp-scale-blank' : 'cp-scale')).join('');
-  const label = (value, at) => `<text class="cp-dim-text" x="${n(at)}" y="${n(z + .08 + fs * .75)}" font-size="${n(font)}" text-anchor="middle">${value}</text>`;
-  return `<g class="cp-scalebar">${blocks}${label('0', x)}${label('1', x + 1)}${label('2 公尺', x + 2.25)}</g>`;
+  const step = 1 - .6 * font < .5 ? 2 : 1;
+  const blocks = [0, 1].map(i => rectSvg(rect(x + i * step, z, step, .08), i ? 'cp-scale cp-scale-blank' : 'cp-scale')).join('');
+  const label = (value, at, anchor = 'middle') => `<text class="cp-dim-text" x="${n(at)}" y="${n(z + .08 + font * 1.05)}" font-size="${em(font)}" text-anchor="${anchor}">${value}</text>`;
+  return `<g class="cp-scalebar">${blocks}${label('0', x)}${label(String(step), x + step)}${label(2 * step + ' 公尺', x + 2 * step - .3 * font, 'start')}</g>`;
 }
 
 /** About how many em a label takes: CJK characters are one em, digits and dots about half, spaces a third. */
@@ -351,7 +359,7 @@ export function conceptPlanSvg(rooms, {areaPing, work = false, phone = false} = 
     const lx = horizontal ? d.x + d.w / 2 : d.side === 'left' ? c.x + c.w + .3 : c.x - .3;
     const lz = horizontal ? (d.side === 'top' ? c.z + c.h + .15 + fs * .6 : c.z - .15 - fs * .5) : d.z + d.h / 2;
     const wf = text(fs * .78);
-    workLabel = `<text class="cp-work" x="${n(lx)}" y="${n(lz)}" font-size="${n(wf)}" text-anchor="${horizontal ? 'middle' : d.side === 'left' ? 'start' : 'end'}" dominant-baseline="central">工作區</text>`;
+    workLabel = `<text class="cp-work" x="${n(lx)}" y="${n(lz)}" font-size="${em(wf)}" text-anchor="${horizontal ? 'middle' : d.side === 'left' ? 'start' : 'end'}" dominant-baseline="central">工作區</text>`;
     const lw = wf * 3 + .1, lh = wf * 1.15;
     workBox = rect(horizontal ? lx - lw / 2 : d.side === 'left' ? lx : lx - lw, lz - lh / 2, lw, lh);
   }
@@ -413,7 +421,7 @@ export function conceptPlanSvg(rooms, {areaPing, work = false, phone = false} = 
     // A room of the layout the owner did not mention keeps its usual name, muted and without a size.
     if (!room.from.length) {
       const {size, x:cx, z:cz} = spotFor('');
-      return `<text class="cp-name cp-unheard${wet}" x="${n(cx)}" y="${n(cz + size * .35)}" font-size="${n(size)}" text-anchor="middle">${escape(room.label)}</text>`;
+      return `<text class="cp-name cp-unheard${wet}" x="${n(cx)}" y="${n(cz + size * .35)}" font-size="${em(size)}" text-anchor="middle">${escape(room.label)}</text>`;
     }
     const full = spotFor(sizeText(room)), fitsFull = full.size === fs && full.covered === 0;
     const compact = fitsFull ? full : spotFor(sizeText(room).replace('約 ', ''));
@@ -423,8 +431,8 @@ export function conceptPlanSvg(rooms, {areaPing, work = false, phone = false} = 
       if (bare.touched < chosen.touched || (!chosen.fits && bare.touched <= chosen.touched)) chosen = bare;
     }
     const {area, size, small, x:cx, z:cz} = chosen;
-    const name = `<text class="cp-name${wet}" x="${n(cx)}" y="${n(cz - size * .2)}" font-size="${n(size)}" text-anchor="middle">${escape(room.label)}</text>`;
-    return name + (area ? `<text class="cp-area${wet}" x="${n(cx)}" y="${n(cz + size * .9 + (small - size * AREA))}" font-size="${n(small)}" text-anchor="middle">${area}</text>` : '');
+    const name = `<text class="cp-name${wet}" x="${n(cx)}" y="${n(cz - size * .2)}" font-size="${em(size)}" text-anchor="middle">${escape(room.label)}</text>`;
+    return name + (area ? `<text class="cp-area${wet}" x="${n(cx)}" y="${n(cz + size * .9 + (small - size * AREA))}" font-size="${em(small)}" text-anchor="middle">${area}</text>` : '');
   }).join('');
   const aria = '示意平面圖' + (spot ? '，含工作區' : '') + '。尺寸為估算。';
   return `<svg class="concept-plan" viewBox="${vb.map(n).join(' ')}" role="img" aria-label="${escape(aria)}" preserveAspectRatio="xMidYMid meet">`
