@@ -3044,7 +3044,7 @@ main > .storage-notice ~ .edit-board {flex:1 1 auto;height:auto;min-height:min(5
   /* the picture gives up the notice's height, so the sheet (cards, 更多, 所有工具) keeps the room it has without one:
      the floor is the 640 px board's less those 60 px (280 picture + 320 sheet − 20 overlap) */
   main > .storage-notice ~ .edit-board {min-height:580px}
-  main > .storage-notice ~ .edit-board .edit-board-stage {height:280px}}
+  main > .storage-notice ~ .edit-board .edit-board-stage {flex-basis:280px}}
 /* AD-107: the access key for a shared API on another server */
 .access-key {margin:0 0 12px;padding:16px;border-radius:12px;background:var(--linen);color:var(--ink);display:grid;gap:8px;max-width:560px}
 .access-key h2 {margin:0;font-size:16px}
@@ -6998,11 +6998,14 @@ body[data-page="edit"]:has(.edit-board) .site-header {display:none}
 @media (max-width: 899px) {
   .edit-board .board-wide-only {display:none !important}
   .edit-board {display:flex;flex-direction:column;gap:0;padding:0;height:100svh;min-height:640px}
-  .edit-board-stage {flex:none;height:340px;border-radius:0}
+  /* On a short phone (375×667) the 3D picture gives way first (shrink 10000 against the sheet's 1: shrinking is
+     weighted by size too, so a smaller factor would leave the sheet a px or two short), down to 160 px; only then does
+     the sheet's body scroll, so 拍成高清照片 in its footer always stays on screen (#160). */
+  .edit-board-stage {flex:0 10000 340px;min-height:160px;border-radius:0}
   .board-stage-head {left:12px;right:12px;top:12px;gap:8px}
   #screen .board-back {min-height:40px;padding:0 14px 0 10px;font-size:13px}
   #screen .board-room-tab {min-height:34px;padding:0 10px;font-size:12px}
-  .board-sheet {flex:1;margin-top:-20px;position:relative;z-index:4;border-radius:24px 24px 0 0}
+  .board-sheet {flex:1 1 auto;margin-top:-20px;position:relative;z-index:4;border-radius:24px 24px 0 0}
   .board-sheet-body {padding:16px 14px 10px;gap:10px}
   .board-title {gap:8px;padding:0 2px}
   .board-title small {font-size:12px}
@@ -7012,10 +7015,26 @@ body[data-page="edit"]:has(.edit-board) .site-header {display:none}
   .board-card b {font-size:12px}
   .board-sheet .board-tools {gap:6px}
   #screen .board-tool {min-height:40px;font-size:12px}
-  .board-more {margin-top:auto;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  /* flex:none: as a scroll box (overflow-x) the row would otherwise shrink to 0 px in the sheet's column (#160).
+     padding:1px keeps each link's 1 px outline (a box-shadow) inside the scroll box, so it is not cut off. */
+  .board-more {flex:none;gap:6px;margin-top:auto;padding:1px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .board-more > * {flex:none}
-  #screen .board-more-link {font-size:12px}
+  /* Narrow enough that 所有工具, the last link, is whole on a 375 phone without scrolling the row. */
+  #screen .board-more-link {padding:0 8px;font-size:12px}
   .board-sheet-foot {padding:10px 14px 18px}
+}
+/* A short phone (375×667, 320×640), also with the catalogue notice on top: smaller card pictures, tighter card lines and
+   a 140 px 3D picture, so the whole sheet (更多 row included) fits without scrolling (#160). */
+@media (max-width: 899px) and (max-height: 700px) and (orientation: portrait) {
+  .edit-board-stage {min-height:140px}
+  .board-sheet-body {gap:8px}
+  #screen .board-card .lib-thumb {height:40px}
+  .board-card b, .board-card small, .board-card strong {line-height:1.25}
+}
+/* A 320 phone: narrower 更多 links keep the row on one line, so 所有工具 is whole without scrolling the row. */
+@media (max-width: 359px) {
+  .board-more {gap:4px}
+  #screen .board-more-link {padding:0 6px}
 }
 
 /* ---------- E2 打開了 (N49_Unlocked／NM085_Unlocked): 468 wide, each line under its name, a moss 已打開 badge ---------- */
