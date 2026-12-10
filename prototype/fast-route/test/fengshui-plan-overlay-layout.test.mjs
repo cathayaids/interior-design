@@ -4,17 +4,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { FACINGS, LONG_FITTED, LONG_SAMPLES, LONG_SHRUNK, irregularCases, longCase, measure, presetCases } from './fixtures/fengshui/overlay-checks.mjs';
+import { FACINGS, LONG_FITTED, LONG_SAMPLES, LONG_SHRUNK, irregularCases, longCase, measure, presetCases, thickWallCase } from './fixtures/fengshui/overlay-checks.mjs';
+import { usableHomePlan } from '../lib/home-model.js';
+import { planGridPrerequisites } from '../lib/fengshui/plan-grid.js';
 
 const BASE = JSON.parse(fs.readFileSync(new URL('./fixtures/fengshui/plan-scale-5bb7783.json', import.meta.url), 'utf8'));
 const EXACT = 1e-9;
 
 /** Draws one case and returns how much bigger (> 1) or smaller (< 1) the plan is than at 5bb7783. */
-function check(key, home, facing) {
+function check(key, home, facing, baseKey = key) {
   const result = measure(home, facing), name = `${key}|${facing}`;
   assert.ok(result, `${name}: grid not ok`);
   assert.deepEqual(result.clashes, [], name);
-  const ratio = BASE[name] / result.viewWidth;
+  const ratio = BASE[`${baseKey}|${facing}`] / result.viewWidth;
   assert.ok(Number.isFinite(ratio), `${name}: no 5bb7783 width`);
   assert.equal(Boolean(result.overlay.shrunk), ratio < 1 - EXACT, `${name}: shrunk=${result.overlay.shrunk} ratio=${ratio}`);
   return {ratio, shrunk:Boolean(result.overlay.shrunk), dirPx:result.dirPx};
@@ -43,7 +45,21 @@ test('細長格局 40 m（寬 4、3、2.5 m）×24 個座向，以及需要細�
   assert.equal(LONG_FITTED.length, 8);
 });
 
-test('例外：80、96、128 m×4 m 正向四個座向，原比例排不出 → 標示照樣齊全不重疊、字 10px，平面圖只縮小一點（< 6%）', () => {
+test('上傳格局外牆厚 0.30、0.50 m（studio 8 坪輪廓，朝向 0°）：標示照常排出、字不壓到有厚度的牆，不走例外', () => {
+  for (const thickness of [.3, .5]) {
+    const {key, home} = thickWallCase('studio|8', thickness);
+    assert.equal(usableHomePlan(home), true, key);
+    assert.equal(planGridPrerequisites({homeModel:home, facing:0, approx:false}).status, 'ok', key);
+    assert.ok(measure(home, 0).overlay, `${key}: no overlay`);
+    // The 5bb7783 width does not depend on wall thickness (it read only the walls' lines), so the preset's width is the base.
+    const {ratio, shrunk, dirPx} = check(key, home, 0, 'studio|8');
+    assert.ok(dirPx >= 10 - EXACT, `${key}: ${dirPx}px`);
+    assert.equal(shrunk, false, key);
+    assert.ok(ratio >= 1 - EXACT, `${key}: ratio ${ratio}`);
+  }
+});
+
+test('例外：76 m（細找也放不下的兩個座向）與 80、96、128 m×4 m 正向四個座向，原比例排不出 → 標示照樣齊全不重疊、字 10px，平面圖只縮小一點（< 6%）', () => {
   for (const [length, depth, facing] of LONG_SHRUNK) {
     const {key, home} = longCase(length, depth), {ratio, shrunk, dirPx} = check(key, home, facing);
     assert.equal(shrunk, true, `${key}|${facing}`);
