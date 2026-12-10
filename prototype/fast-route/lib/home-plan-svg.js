@@ -46,9 +46,11 @@ function labelPosition(polygon) {
 
 /**
  * Interactive pointer targets reflect the room polygons. An adjacent HTML list provides all keyboard actions.
- * home.overlay ({markup, points}, optional; the feng shui page passes it) is drawn under the walls; the view grows to
- * hold its points, while room names and pins keep the size the rooms alone give them. It rides on `home` rather than a
- * parameter so the signature stays free for other options.
+ * home.overlay ({markup, points, font}, optional; the feng shui page passes it) is drawn under the walls and the view
+ * grows to hold its points. So that the wider view does not shrink them on a phone, room names are then at least the
+ * overlay's font (which planOverlay keeps >= 11px on a 318px-wide image) and pins keep their on-screen size; room names
+ * also get a halo in their room's floor colour, so the dashed palace lines never run through a name. With no overlay
+ * the output is unchanged. It rides on `home` rather than a parameter so the signature stays free for other options.
  */
 export function wholeHomePlan(home, selected, notes = []) {
   const {overlay} = home;
@@ -56,18 +58,20 @@ export function wholeHomePlan(home, selected, notes = []) {
   const planPoints = [...roomPoints, ...home.walls.flatMap(wall => [wall.a, wall.b])];
   const bounds = planBounds(planPoints, .55);
   const view = overlay ? planBounds([...planPoints, ...overlay.points], .55) : bounds;
+  const floorFill = room => room.id === selected ? '#d9dfcf' : room.type === '走道' ? '#eee9df' : '#f8f3e8';
   const roomShapes = home.rooms.map(room => {
     const circulation = room.type === '走道';
     const tag = circulation ? ' class="home-plan-circulation"' : ` data-plan-room="${escape(room.id)}"`;
-    const fill = room.id === selected ? '#d9dfcf' : circulation ? '#eee9df' : '#f8f3e8';
-    return `<polygon${tag} points="${escape(room.polygon.map(point => point.join(',')).join(' '))}" fill="${fill}"/>`;
+    return `<polygon${tag} points="${escape(room.polygon.map(point => point.join(',')).join(' '))}" fill="${floorFill(room)}"/>`;
   });
+  const size = Math.max(Math.min(.44, Math.max(.27, bounds[2] / 27)), overlay ? overlay.font : 0);
+  const halo = room => overlay ? ` stroke="${floorFill(room)}" stroke-width="${size / 4}" stroke-linejoin="round" paint-order="stroke"` : '';
   const labels = home.rooms.map(room => {
     const [x,z] = labelPosition(room.polygon);
-    return `<text x="${escape(x)}" y="${escape(z)}" font-size="${Math.min(.44, Math.max(.27, bounds[2] / 27))}" text-anchor="middle" dominant-baseline="central" fill="#302b24">${escape(room.name)}</text>`;
+    return `<text x="${escape(x)}" y="${escape(z)}" font-size="${size}" text-anchor="middle" dominant-baseline="central" fill="#302b24"${halo(room)}>${escape(room.name)}</text>`;
   });
   const walls = home.walls.map(wall => wallDiagram(wall, home.openings));
-  const radius = bounds[2] / 45;
+  const radius = view[2] / 45;
   const pins = notes.map(({point:[x,z], n, ok}) => `<g class="home-plan-review-pin"><circle cx="${x}" cy="${z}" r="${radius}" fill="${ok ? '#6f7f68' : '#a04937'}" stroke="#fff" stroke-width="${radius / 5}"/><text x="${x}" y="${z}" text-anchor="middle" dominant-baseline="central" font-size="${radius}" fill="#fff">${escape(n)}</text></g>`);
   return `<svg xmlns="http://www.w3.org/2000/svg" class="whole-home-plan" viewBox="${view.join(' ')}" aria-hidden="true">${roomShapes.join('')}<g pointer-events="none">${overlay ? overlay.markup : ''}${walls.join('')}${labels.join('')}${pins.join('')}</g></svg>`;
 }

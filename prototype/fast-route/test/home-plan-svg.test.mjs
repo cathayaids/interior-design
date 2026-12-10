@@ -1,4 +1,4 @@
-// wholeHomePlan: without an overlay the output stays byte for byte what it was before the overlay argument existed
+// wholeHomePlan: without an overlay the output stays byte for byte what it was before the overlay existed
 // (the baselines in fixtures/home-plan-svg were written from that version).
 //   node --test prototype/fast-route/test/home-plan-svg.test.mjs
 import { test } from 'node:test';
@@ -23,17 +23,25 @@ const viewBoxOf = svg => svg.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number
 const fontSizes = svg => [...svg.matchAll(/<text x="[^"]*" y="[^"]*" font-size="([^"]+)"/g)].map(([, size]) => size);
 const pinRadii = svg => [...svg.matchAll(/class="home-plan-review-pin"><circle [^>]* r="([^"]+)"/g)].map(([, r]) => r);
 
-test('有 overlay：房名字級與 pin 半徑和基準相同（不因擴框縮小），viewBox 包含全部 points，overlay 畫在牆底下', () => {
+test('有 overlay：手機上房名不因擴框縮小（≥ 方位字字級、≥ 11px）、pin 畫面大小不變，房名帶底色描邊；viewBox 包含全部 points，overlay 畫在牆底下', () => {
   const [home, selected, notes] = CASES['preset-2r1l-25']();
-  const before = baseline('preset-2r1l-25');
+  const before = baseline('preset-2r1l-25'), [, , beforeWidth] = viewBoxOf(before);
   assert.equal(fontSizes(before).length, home.rooms.length);
   assert.equal(pinRadii(before).length, notes.length);
+  const floor = room => room.id === selected ? '#d9dfcf' : room.type === '走道' ? '#eee9df' : '#f8f3e8';
   for (const facing of [180, 37]) {
     const {grid} = planGridPrerequisites({homeModel:home, facing});
     const overlay = planOverlay(grid, home), svg = wholeHomePlan({...home, overlay}, selected, notes);
-    assert.deepEqual(fontSizes(svg), fontSizes(before), `${facing} room names`);
-    assert.deepEqual(pinRadii(svg), pinRadii(before), `${facing} pins`);
     const [vx, vz, vw, vd] = viewBoxOf(svg);
+    // 390 寬時整張圖約 318px 寬：房名的畫面字高 = 字級 × 318 / viewBox 寬。
+    for (const size of fontSizes(svg).map(Number)) {
+      assert.ok(size >= overlay.font, `${facing} room name ${size} < direction ${overlay.font}`);
+      assert.ok(size * 318 / vw >= 11 - 1e-9, `${facing} room name ${size * 318 / vw}px`);
+    }
+    pinRadii(svg).forEach((r, i) => assert.ok(Math.abs(r / vw - pinRadii(before)[i] / beforeWidth) < 1e-12, `${facing} pin ${i}`));
+    const halos = [...svg.matchAll(/<text x="[^"]*" y="[^"]*" font-size="([^"]+)" [^>]*fill="#302b24" stroke="([^"]+)" stroke-width="([^"]+)" stroke-linejoin="round" paint-order="stroke">([^<]+)</g)];
+    assert.deepEqual(halos.map(m => m[4]), home.rooms.map(room => room.name), `${facing} every room name has a halo`);
+    halos.forEach((m, i) => { assert.equal(m[2], floor(home.rooms[i]), `${facing} halo colour ${m[4]}`); assert.equal(Number(m[3]), Number(m[1]) / 4); });
     for (const [x, z] of overlay.points) assert.ok(x >= vx && x <= vx + vw && z >= vz && z <= vz + vd, `${facing} ${x},${z}`);
     // 邊界留白照舊：房間、牆與 overlay 的點一起算。
     const points = [...home.rooms.flatMap(room => room.polygon), ...home.walls.flatMap(wall => [wall.a, wall.b]), ...overlay.points];
@@ -41,7 +49,9 @@ test('有 overlay：房名字級與 pin 半徑和基準相同（不因擴框縮�
     assert.notDeepEqual(viewBoxOf(svg), viewBoxOf(before));
     const at = svg.indexOf('data-feng-overlay');
     assert.ok(at > svg.indexOf('<g pointer-events="none">') && at < svg.indexOf('data-wall='), `${facing} under the walls, no pointer events`);
-    // 拿掉 overlay 之後其餘部分與基準只差在 viewBox。
-    assert.equal(svg.replace(overlay.markup, '').replace(/viewBox="[^"]+"/, ''), before.replace(/viewBox="[^"]+"/, ''));
+    // 房間與牆和基準逐字相同；只有 viewBox、房名與 pin 的大小、房名描邊跟著 overlay 變。
+    const shapes = text => [...text.matchAll(/<polygon [^>]*\/>|<g data-wall=.*?<\/g>/g)].map(([part]) => part);
+    assert.equal(shapes(before).length, home.rooms.length + home.walls.length);
+    assert.deepEqual(shapes(svg), shapes(before));
   }
 });

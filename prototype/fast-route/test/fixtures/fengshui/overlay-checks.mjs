@@ -143,7 +143,7 @@ export function measure(home, facing) {
   if (fcov.missing) clashes.push(`外框漏畫 ${fcov.missing}`);
   if (fcov.wrong) clashes.push(`外框畫錯 ${fcov.wrong}`);
   const dirPx = font * IMAGE_PX / vw;
-  if (!(dirPx >= 10 - EXACT)) clashes.push(`字小於 10px ${dirPx}`);
+  if (!(dirPx >= 11 - EXACT)) clashes.push(`字小於 11px ${dirPx}`);
   return {overlay, clashes, dirPx, viewWidth:vw, svg};
 }
 
@@ -156,10 +156,11 @@ export const longCase = (length, depth) => ({key:`long-${length}x${depth}`, home
 export const FACINGS = Array.from({length:24}, (_, i) => i * 15);
 
 /** Long homes [length, depth, facing] whose labels fit at the 5bb7783 scale only after the fine search. */
-export const LONG_FITTED = [[48, 4, 0], [48, 4, 15], [48, 4, 90], [56, 3, 180], [64, 2.5, 270], [128, 4, 45], [72, 4, 0], [72, 2.5, 90]];
+export const LONG_FITTED = [[48, 4, 0], [48, 4, 15], [48, 4, 90], [56, 3, 180], [64, 2.5, 270], [128, 4, 45]];
 /** Long homes [length, depth, facing] that cannot keep the 5bb7783 scale: the plan shrinks a little (the exception).
- *  76 m: the labels clear the drawn walls (half a wall's thickness beyond the wall's line), so they no longer fit. */
-export const LONG_SHRUNK = [[76, 4, 0], [76, 2.5, 90], ...[80, 96, 128].flatMap(length => [0, 90, 180, 270].map(facing => [length, 4, facing]))];
+ *  76 m: the labels clear the drawn walls (half a wall's thickness beyond the wall's line), so they no longer fit.
+ *  72 m: since the labels went from 10 to 11 px (PR #205 review), these two shrink by under 1%. */
+export const LONG_SHRUNK = [[72, 4, 0], [72, 2.5, 90], [76, 4, 0], [76, 2.5, 90], ...[80, 96, 128].flatMap(length => [0, 90, 180, 270].map(facing => [length, 4, facing]))];
 
 /** A preset home redrawn as an uploaded plan whose outer walls are `thickness` m thick (rooms, doors and facing unchanged). */
 export function thickWallCase(presetKey, thickness) {

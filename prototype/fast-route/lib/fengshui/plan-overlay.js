@@ -5,15 +5,15 @@ import { COORD_EPSILON, frontDoor, palaceGrid } from './plan-grid.js';
 import { DIRECTION_NAMES } from './liqi.js';
 
 const EXACT = 1e-9;
-/** 方位字字級＝整張圖寬的 1/30（390 寬的圖約 318px，換算約 10.6px）；同一份比例在各種格局的畫面字高相同。 */
-export const FONT_SHARE = 1 / 30;
-/** 可讀的下限：390 寬的圖 318px，方位字至少 10px，換成整張圖寬的比例。字級迴圈的結果低於這個比例就不採用。 */
-export const READABLE_SHARE = 10 / 318;
+/** 方位字字級＝整張圖寬的 1/28（390 寬的圖約 318px，換算約 11.4px）；同一份比例在各種格局的畫面字高相同。 */
+export const FONT_SHARE = 1 / 28;
+/** 可讀的下限：390 寬的圖 318px，方位字至少 11px（AESTHETIC-BAR 的手機字級下限），換成整張圖寬的比例。字級迴圈的結果低於這個比例就不採用。 */
+export const READABLE_SHARE = 11 / 318;
 /** 字級迴圈的上限（次數）；到上限還不合格時，字級每次放大 5%，最多 FONT_BOOSTS 次。 */
 const FONT_ROUNDS = 20, FONT_BOOSTS = 20;
-/** 放大也不合格時，在 10px 和目標字高之間細找：分幾格、找到的格子再二分幾次（見 fitFont 的 within）。 */
+/** 放大也不合格時，在 11px 和目標字高之間細找：分幾格、找到的格子再二分幾次（見 fitFont 的 within）。 */
 const FINE_STEPS = 128, FINE_HALVINGS = 20;
-/** 細找也排不出時的例外（見 fitFont 的 shrink）：字級從 10px 往上到兩倍分幾格，找到的格子再二分 FINE_HALVINGS 次。 */
+/** 細找也排不出時的例外（見 fitFont 的 shrink）：字級從 11px 往上到兩倍分幾格，找到的格子再二分 FINE_HALVINGS 次。 */
 const SHRINK_STEPS = 128;
 /** 標字避讓的步數上限：每步 .25 字高，400 步＝100 字高，遠超過平面圖旁所有標示的範圍。 */
 const PUSH_LIMIT = 400;
@@ -284,8 +284,8 @@ const viewWidth = view => {
 
 /**
  * 字級：從下限（只有平面圖時的圖寬 × FONT_SHARE）只往上調，直到字級與「排出來的圖寬 × FONT_SHARE」相差不到百萬分之一，
- * 停下來時字高約 10.6px（390 寬），是由下往上第一個合格的字級（圖最大）。到 FONT_ROUNDS 次還沒停：
- * 可讀（≥ READABLE_SHARE）又排得開就用；否則每次放大 5%，最多 FONT_BOOSTS 次；再不合格就在 10px 與目標字高之間細找（within）。
+ * 停下來時字高約 11.4px（390 寬），是由下往上第一個合格的字級（圖最大）。到 FONT_ROUNDS 次還沒停：
+ * 可讀（≥ READABLE_SHARE）又排得開就用；否則每次放大 5%，最多 FONT_BOOSTS 次；再不合格就在 11px 與目標字高之間細找（within）。
  * 「合格」在這幾條路上都一樣：標字互不重疊也不碰線（clear）、字高 ≥ READABLE_SHARE、圖寬 ≤ legacyWidthFloor。
  * 細找也不合格時，不分是證明排不下還是沒找到，一律走同一個例外（shrink）：只放寬「圖寬 ≤ legacyWidthFloor」，
  * 平面圖因此比 5bb7783 小，回傳值帶 shrunk:true。例外也排不出才回 null（不畫標示）。
@@ -314,8 +314,8 @@ function fitFont(grid, home, door) {
   }
 
   /**
-   * 目標字高（約 10.6px）排不進 5bb7783 的圖寬時，在「可讀下限 10px」和目標之間找：字級範圍從「只有平面圖時的圖寬 ×
-   * READABLE_SHARE」（再小一定不到 10px）到「5bb7783 圖寬 × FONT_SHARE」（目標字高），由大往小分 FINE_STEPS 格，
+   * 目標字高（約 11.4px）排不進 5bb7783 的圖寬時，在「可讀下限 11px」和目標之間找：字級範圍從「只有平面圖時的圖寬 ×
+   * READABLE_SHARE」（再小一定不到 11px）到「5bb7783 圖寬 × FONT_SHARE」（目標字高），由大往小分 FINE_STEPS 格，
    * 第一個合格的字級再和上一格（不合格）之間二分 FINE_HALVINGS 次往上逼近，取字最大的合格排法。
    * 合格＝ok()，而且字不超過目標字高（字級 ≤ 圖寬 × FONT_SHARE）：排緊以後圖變窄，字不會因此比一般格局的字大。
    */
@@ -337,9 +337,9 @@ function fitFont(grid, home, door) {
   }
 
   /**
-   * 例外：字維持 ≥ 10px、標字互不重疊、方位字在該宮、九宮與大門照畫，只放寬「圖寬 ≤ 5bb7783」。
+   * 例外：字維持 ≥ 11px、標字互不重疊、方位字在該宮、九宮與大門照畫，只放寬「圖寬 ≤ 5bb7783」。
    * 字級從可讀下限（只有平面圖時的圖寬 × READABLE_SHARE）往上到兩倍，由小往大分 SHRINK_STEPS 格，第一個「排得開、
-   * 字 ≥ 10px」的字級再和前一格（不合格）之間二分 FINE_HALVINGS 次往下逼近：字級越小，標示佔的寬度越少，平面圖縮得越少。
+   * 字 ≥ 11px」的字級再和前一格（不合格）之間二分 FINE_HALVINGS 次往下逼近：字級越小，標示佔的寬度越少，平面圖縮得越少。
    * 用細找的排法（tight），細長的家角落的字才放得到長邊外側。
    */
   function shrink() {
@@ -363,7 +363,8 @@ function fitFont(grid, home, door) {
 /**
  * @param grid planGridPrerequisites 回 ok 的分宮結果
  * @param home 算出這份 grid 的同一份 HomeModel
- * @returns {{markup:string, points:number[][], shrunk?:true}|null} shrunk：走了例外，平面圖比 5bb7783 小（見 fitFont）。
+ * @returns {{markup:string, points:number[][], font:number, shrunk?:true}|null} font：方位字的字級（平面圖單位），wholeHomePlan
+ *   讓房名不小於它，擴框後房名在手機上仍 ≥ 11px。shrunk：走了例外，平面圖比 5bb7783 小（見 fitFont）。
  *   連例外都排不出時回 null，頁面只畫平面圖（同對不上格局時）。
  */
 export function planOverlay(grid, home) {
@@ -387,6 +388,7 @@ export function planOverlay(grid, home) {
       + text('data-feng-door-label=""', DOOR_LABEL, view.label, COLORS.door)
       + '</g>',
     points:view.points,
+    font,
     ...(shrunk ? {shrunk} : {}),
   };
 }
