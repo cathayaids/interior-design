@@ -1841,7 +1841,8 @@ function openHandoverPreview(title, content) {
  * (a schematic: it says which rooms there are and about how big, not the real walls), the room on screen outlined,
  * a room to look at shaded, and numbered review notes placed in the room they belong to.
  */
-function projectWholePlan(spaces, {current = null, shaded = null, notes = []} = {}) {
+/** `floor`: the smallest label, in drawing units (readablePlan's phone floor). */
+function projectWholePlan(spaces, {current = null, shaded = null, notes = [], floor = 0} = {}) {
   const W = 600, H = 420, pad = 10;
   const list = spaces.map(space => {
     const w = Number(space.w) || space.defaults?.[0] || 3, d = Number(space.d) || space.defaults?.[1] || 3;
@@ -1859,16 +1860,17 @@ function projectWholePlan(spaces, {current = null, shaded = null, notes = []} = 
     let x = pad;
     for (const {space, w: roomW, d: roomD, a} of row) {
       const w = (W - pad * 2) * (a / rowArea), on = space.id === current, shade = space.id === shaded;
-      const size = Math.max(11, Math.min(17, w / (space.name.length + 1)));
+      const size = Math.max(11, floor, Math.min(17, w / (space.name.length + 1))), small = Math.max(size - 3, floor);
       const ping = pingFromDims(roomW, roomD);
       out.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${shade ? '#E8DFD3' : '#FFFFFF'}" stroke="#1F1D1A" stroke-width="${on ? 5 : 2.5}"/>`
         + `<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2).toFixed(1)}" text-anchor="middle" font-size="${size.toFixed(1)}" font-weight="600" fill="#1F1D1A">${escape(space.name)}</text>`
-        + (ping ? `<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + size + 2).toFixed(1)}" text-anchor="middle" font-size="${(size - 3).toFixed(1)}" fill="#6B655C">${ping} 坪</text>` : ''));
+        + (ping ? `<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + size + 2).toFixed(1)}" text-anchor="middle" font-size="${small.toFixed(1)}" fill="#6B655C">${ping} 坪</text>` : ''));
       // A note is in metres from the room's centre: it keeps its place in the room's block.
       if (on) for (const note of notes) {
         const cx = x + w * Math.min(.92, Math.max(.08, .5 + note.x / roomW)), cy = y + h * Math.min(.9, Math.max(.1, .5 + note.z / roomD));
-        marks.push(`<g><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="15" fill="${note.ok ? '#6F7F68' : '#A04937'}" stroke="#FFFFFF" stroke-width="3"/>`
-          + `<text x="${cx.toFixed(1)}" y="${(cy + 5).toFixed(1)}" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">${note.n}</text></g>`);
+        const n = Math.max(14, floor);   // a pin's number keeps to the phone's label floor too
+        marks.push(`<g><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(n + 1).toFixed(1)}" fill="${note.ok ? '#6F7F68' : '#A04937'}" stroke="#FFFFFF" stroke-width="3"/>`
+          + `<text x="${cx.toFixed(1)}" y="${(cy + n * 0.36).toFixed(1)}" text-anchor="middle" font-size="${n.toFixed(1)}" font-weight="700" fill="#FFFFFF">${note.n}</text></g>`);
       }
       x += w;
     }
@@ -1888,7 +1890,9 @@ function reviewHomePlan(spaces, {current, shaded = current, notes = []}) {
   const home = draft.homeModel;
   const room = home?.rooms.find(item => item.id === current);
   if (!room) {
-    return {markup:projectWholePlan(spaces, {current, shaded, notes}), label:'整戶示意平面（不是實際格局）',
+    // No home model: the sketch of blocks, drawn again with the phone's label floor like the real plan.
+    const build = floor => projectWholePlan(spaces, {current, shaded, notes, floor});
+    return {markup:build(0), build, label:'整戶示意平面（不是實際格局）',
       description:'整戶示意：只表示有哪些房間、大概多大。'};
   }
   const names = new Map(spaces.map(item => [item.id, item.name]));

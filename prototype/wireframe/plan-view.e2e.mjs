@@ -42,6 +42,13 @@ async function open(browser, [width, height], seeds) {
       localStorage.setItem('plan-view-seeded:' + id, '1');
     }
   }, seeds);
+  // Counts the screen-width listeners alive on the page, so a redraw that leaves its old ones behind shows.
+  await context.addInitScript(() => {
+    const proto = MediaQueryList.prototype, add = proto.addEventListener, remove = proto.removeEventListener;
+    window.__widthListeners = 0;
+    proto.addEventListener = function (type, ...rest) { if (type === 'change') window.__widthListeners++; return add.call(this, type, ...rest); };
+    proto.removeEventListener = function (type, ...rest) { if (type === 'change') window.__widthListeners--; return remove.call(this, type, ...rest); };
+  });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -296,7 +303,44 @@ async function fengPlan(browser, size) {
     assert.ok(await page.locator('.check-result').count() > 0, 'the findings are listed');
     await page.locator('.whole-review-plan .plan-zoom').getByRole('button', {name:'適合畫面'}).click();
   });
+  await step(`${width} 風水 整層平面: redrawing the plan leaves no listeners behind`, async () => {
+    const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const count = () => page.evaluate(() => window.__widthListeners);
+    const filters = page.getByRole('group', {name:'風水篩選'});
+    await frames();
+    const before = await count();
+    for (let k = 0; k < 10; k++) {
+      await filters.getByRole('button', {name:/^沒問題/}).click();
+      await filters.getByRole('button', {name:/^待補/}).click();
+    }
+    await frames();
+    assert.equal(await count(), before, `20 redraws: ${before} → ${await count()} listeners`);
+  });
   await step(`${width} 風水: no page errors`, async () => assert.deepEqual(errors, []));
+  await context.close();
+}
+
+/** A home of several rooms with no home model: the 風水 page draws the block sketch (整戶示意平面) with the same label
+ *  floor, zoom and frame, and the page still opens. */
+async function fengSketch(browser, size) {
+  const [width] = size;
+  const {homeModel, ...sketchDraft} = homeDraft;
+  const {context, page, errors, phone} = await open(browser, size, {'plan-sketch':sketchDraft});
+  const stage = page.locator('.whole-review-plan');
+  const img = stage.locator('.project-plan-preview img');
+  await step(`${width} 風水 without a home model: the page opens on the 整戶示意平面${phone ? ', labels of 11 px or more' : ''}`, async () => {
+    await page.goto(base + '#feng?project=plan-sketch');
+    await page.getByRole('heading', {name:'逐項檢查與建議', level:1}).waitFor({timeout:15000});
+    await img.waitFor();
+    await page.waitForTimeout(500);
+    assert.match(await img.getAttribute('alt'), /^整戶示意平面/);
+    const found = await drawing(context, img);
+    assertSans(found.fonts, '整戶示意平面');
+    await assertReadable(img, found, phone, '整戶示意平面');
+    assertInside(await drawnBox(img, found), await boxOf(stage.locator('.project-plan-preview')), 0, '整戶示意平面 in its frame');
+    assert.equal(await stage.locator('.plan-zoom').count(), 1, 'the sketch zooms like the plan');
+    assert.deepEqual(errors, []);
+  });
   await context.close();
 }
 
@@ -384,6 +428,7 @@ const sizes = [[390, 844], [1440, 900], [1920, 1080]].filter(([width]) => only =
 for (const size of sizes) {
   await resultPlan(browser, size);
   await fengPlan(browser, size);
+  await fengSketch(browser, size);
 }
 if (only === 'all' || only === 'scroll') for (const size of [[390, 664], [900, 700]]) await scrollPast(browser, size);
 if (only === 'all' || only === '3d') await scenes(browser);

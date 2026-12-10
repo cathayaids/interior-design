@@ -7593,9 +7593,12 @@ button.plan-check-row {cursor:pointer}
   .scoped-review-plan:has(>.review-plan-zoom)>.stage-pill {max-width:calc(100% - 176px)}
   body:is([data-page="quiz"],[data-page="compliance"],[data-page="feng"]) .scoped-review-plan:has(>.review-plan-zoom)>.stage-pill {display:none}
 }
+/* A phone or tablet stands the zoom buttons in a column at the lower right, level with the room's name, like a map's:
+   a second row of floating buttons under the view switch read as another toolbar. */
+/* The plan stops above that column, so the buttons never cover a wall or the door's label. */
 @media (max-width:1024px) {
-  #screen .focused-result[data-board] .board-plan-zoom {top:calc(max(12px,env(safe-area-inset-top)) + 56px);right:12px;bottom:auto}
-  #screen .focused-result[data-board] .focus-scene-stage[data-mode="plan"] .focus-scene-plan {inset:128px 12px 152px;height:calc(100% - 280px)}
+  #screen .focused-result[data-board] .board-plan-zoom {right:12px;bottom:88px;flex-direction:column}
+  #screen .focused-result[data-board] .focus-scene-stage:is([data-mode="plan"],[data-scene-state="failed"]) .focus-scene-plan {bottom:240px;height:calc(100% - 312px)}
 }
 
 /* #194: a piece picture is framed on the piece. The renders leave about 5% of air at each side of a wide piece and

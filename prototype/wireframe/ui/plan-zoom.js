@@ -143,7 +143,11 @@ export function planZoom(viewport, target, {key = '', className = ''} = {}) {
     moved = false;
   }, true);
   // A frame that changes size (a turned phone, a closed panel) keeps the drawing within its new edges.
-  if (typeof ResizeObserver === 'function') new ResizeObserver(() => view.s > 1 && show(view)).observe(viewport);
+  // A frame dropped by a redraw lets go of its observer.
+  if (typeof ResizeObserver === 'function') {
+    const frame = new ResizeObserver(() => viewport.isConnected ? view.s > 1 && show(view) : frame.disconnect());
+    frame.observe(viewport);
+  }
 
   // A dragged picture would start the browser's own image drag and cancel the pan.
   target.draggable = false;
@@ -162,6 +166,9 @@ export function planZoom(viewport, target, {key = '', className = ''} = {}) {
  * frame such as a thumbnail is a preview, not the place to read the plan. The margins grow with the labels, which shrinks
  * the fit a little, so the floor settles in a few rounds. Returns the redraw, for a plan whose content changed.
  */
+/** The plans drawn with `readablePlan` that still hold their listeners. */
+const livePlans = new Set();
+
 export function readablePlan(img, build, min = 11) {
   let floor = 0;
   const phone = matchMedia('(max-width: 720px)');
@@ -182,8 +189,19 @@ export function readablePlan(img, build, min = 11) {
     if (img.getAttribute('src') !== src) img.src = src;
   };
   draw();
-  if (typeof ResizeObserver === 'function') new ResizeObserver(draw).observe(img);
-  phone.addEventListener?.('change', draw);
+  // A page redraw drops the picture, and its listeners must go with it, or they pile up (and keep old pictures alive)
+  // across redraws. An observer's first call comes in the frame after the render: a picture not on the page by then is
+  // never shown (整戶 and 環景 build a plan they leave out), and one shown and since removed is gone. A picture removed
+  // while hidden gets no call at all, so the next plan drawn lets go of it.
+  for (const plan of livePlans) plan.prune();
+  let seen = false;
+  const changed = () => { if (!img.isConnected) return stop(); seen = true; draw(); };
+  const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(changed) : null;
+  const plan = {prune: () => seen && !img.isConnected && stop()};
+  const stop = () => { sized?.disconnect(); phone.removeEventListener?.('change', changed); livePlans.delete(plan); };
+  livePlans.add(plan);
+  sized?.observe(img);
+  phone.addEventListener?.('change', changed);
   return draw;
 }
 

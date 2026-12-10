@@ -68,7 +68,9 @@ const measuredBounds = (shape, pad) => planBounds(shape.polygon.map(point => {
   return [px(x), pz(z)];
 }), pad).join(' ');
 
-function shell(openKitchen = OPEN_KITCHEN, photoWindow) {
+/** `upright`, the opening labels' size when set: the door's label stands along its wall and the window's ends at the
+ *  window, so the plan needs no wide right margin for them (a phone, where that margin would shrink the whole plan). */
+function shell(openKitchen = OPEN_KITCHEN, photoWindow, upright = 0) {
   if (SHELL) {
     const points = polygon => polygon.map(([x,z]) => `${px(x)},${pz(z)}`).join(' ');
     const walls = SHELL.walls.map((wall,i) => {
@@ -102,8 +104,18 @@ ${topWall}
 <rect class="wall" x="${x1}" y="${openingBottom}" width="${t}" height="${z1 - openingBottom + t}"/><rect class="wall" x="${x0}" y="${z1}" width="${x1 - x0}" height="${t}"/>
 <g class="thin">${WINDOW.passage || WINDOW.none ? '' : `<rect x="${wx0}" y="${z0 - t}" width="${wx1 - wx0}" height="${t}"/><path d="M${wx0} ${z0 - t / 2}H${wx1}M${(wx0 + wx1) / 2} ${z0 - t}v${t}"/>`}
 ${doorSwing}</g>
-${text(x1 + t + 6, (openingTop + openingBottom) / 2, openKitchen ? '開口（示意）' : '門（示意）', 'class="plan-opening-label" style="font-size:9px"')}${WINDOW.none ? '' : text(wx1 + 6, z0 - t - 4, windowLabel, 'class="plan-opening-label" style="font-size:9px"')}</g>`;
+${upright
+  ? text(x1 + t + 4 + upright / 2, (openingTop + openingBottom) / 2, openKitchen ? '開口（示意）' : '門（示意）', 'class="plan-opening-label" text-anchor="middle" style="font-size:9px;writing-mode:vertical-rl"')
+  : text(x1 + t + 6, (openingTop + openingBottom) / 2, openKitchen ? '開口（示意）' : '門（示意）', 'class="plan-opening-label" style="font-size:9px"')}${WINDOW.none ? ''
+  : text(upright ? wx1 : wx1 + 6, z0 - t - 4, windowLabel, `class="plan-opening-label"${upright ? ' text-anchor="end"' : ''} style="font-size:9px"`)}</g>`;
 }
+/** Where a drawn sofa's label goes: in the middle of one seat, clear of the backrest line and the seat cuts that cross
+ *  its centre (a two-seat sofa is cut in half). A catalogue product is drawn whole, so its label stays in the middle. */
+const sofaLabelAt = sofa => {
+  if (!sofa || sofa.curated) return sofa;
+  const seats = sofa.sz < 1.9 ? 2 : 3;
+  return { x:sofa.x + 0.11, z:seats === 2 ? sofa.z - sofa.sz / 4 : sofa.z };
+};
 /** The same piece before its turn: `sx` is its own width, `sz` its own depth. */
 const unturned = p => (p?.turn && Math.round(p.turn / (Math.PI / 2)) % 2 ? { ...p, sx:p.sz, sz:p.sx } : p);
 /** True for a catalogue product standing at an angle that is not a quarter turn: sx/sz alone do not describe it. */
@@ -167,7 +179,9 @@ ${lamp ? `<circle cx="${px(lamp.x)}" cy="${pz(lamp.z)}" r="${0.2 * S}"/>` : ''}
 ${sidetable ? `<circle cx="${px(sidetable.x)}" cy="${pz(sidetable.z)}" r="${0.22 * S}"/>` : ''}
 ${plant ? `<circle cx="${px(plant.x)}" cy="${pz(plant.z)}" r="${pr}"/><path d="M${px(plant.x) - pr * 0.7} ${pz(plant.z) - pr * 0.7}l${pr * 1.4} ${pr * 1.4}M${px(plant.x) - pr * 0.7} ${pz(plant.z) + pr * 0.7}l${pr * 1.4} ${-pr * 1.4}"/>` : ''}${extras()}</g>`;
 }
-const roomDimsSVG = (dm) => dimH(px(-ROOM.w / 2), px(ROOM.w / 2), pz(-ROOM.d / 2) - 34, String(dm.w)) + dimV(pz(-ROOM.d / 2), pz(ROOM.d / 2), px(-ROOM.w / 2) - 34, String(dm.d));
+/** `side`: how far left of the room the depth's dimension line stands (the width's stays 34 above, over the window's
+ *  label). */
+const roomDimsSVG = (dm, side = 34) => dimH(px(-ROOM.w / 2), px(ROOM.w / 2), pz(-ROOM.d / 2) - 34, String(dm.w)) + dimV(pz(-ROOM.d / 2), pz(ROOM.d / 2), px(-ROOM.w / 2) - side, String(dm.d));
 const legend = (rows, x = W - 234, y = 40) => `<g><rect x="${x}" y="${y}" width="220" height="${rows.length * 22 + 30}" style="fill:#fdfdfb"/>${text(x + 10, y + 18, '圖例', 'style="font-weight:700"')}${rows.map(([sym, label], i) => `<g transform="translate(${x + 22} ${y + 40 + i * 22})">${sym}</g>${text(x + 44, y + 44 + i * 22, label)}`).join('')}</g>`;
 
 /**
@@ -206,7 +220,7 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
   }).join('') : '';
   const anchorName = {desk:'書桌',dtable:'餐桌',vanity:'洗手台',counter:'流理台'}[LAYOUT.anchor?.t];
   const labels = !labelFurniture ? '' : [
-    ['沙發', LAYOUT.sofa], ['茶几', LAYOUT.table], ['單椅', LAYOUT.chair], [LAYOUT.bed?.bunk ? '上下舖' : '床', LAYOUT.bed],
+    ['沙發', sofaLabelAt(LAYOUT.sofa)], ['茶几', LAYOUT.table], ['單椅', LAYOUT.chair], [LAYOUT.bed?.bunk ? '上下舖' : '床', LAYOUT.bed],
     ['收納櫃', LAYOUT.noCabinet ? null : {
       x:(CABINET.x0 + CABINET.x1) / 2, z:-ROOM.d / 2 + CABINET.depth / 2,
     }],
@@ -219,7 +233,11 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
   // Labels: dimensions 12, furniture 10, door and window 9, each at least the floor. The margins hold the dimension
   // lines (left and top) and the door's label (right, up to six characters).
   const dimSize = Math.max(12, labelFloor), pieceSize = Math.max(10, labelFloor), openingSize = Math.max(9, labelFloor);
-  const left = Math.max(51, 39 + dimSize), top = Math.max(49, 37 + dimSize), right = Math.max(107, 0.12 * S + 10 + 6 * openingSize);
+  // A phone (a label floor) stands the door's label along its wall, so the right margin is one character wide, and
+  // draws the depth's dimension just off the wall: the walls then span most of a phone's width.
+  const upright = labelFloor > 0, side = upright ? 0.12 * S + 6 : 34;
+  const left = upright ? side + 8 + dimSize : Math.max(51, 39 + dimSize), top = Math.max(49, 37 + dimSize);
+  const right = upright ? 0.12 * S + 6 + openingSize : Math.max(107, 0.12 * S + 10 + 6 * openingSize);
   const viewBox = shape ? measuredBounds(shape, 24 + Math.max(0, labelFloor - 12)) : [OX - w / 2 - left, OZ - d / 2 - top, w + left + right, d + top + 20].join(' ');
   const photoWindow = size.photoReference
     ? (size.windowType ? size.windowType + '（位置示意）' : '窗型待確認')
@@ -237,10 +255,10 @@ export function roomReferencePlan(size, look, edit = false, labelFurniture = fal
       .room-reference-plan .move-piece.selected rect{stroke:#a04937;stroke-width:3}
       .room-reference-plan .move-piece text{fill:#33433a;paint-order:stroke;stroke:#f2e8d9;stroke-width:3;pointer-events:none}
       .room-reference-plan .move-piece:focus rect{stroke:#a04937;stroke-width:3}
-      .room-reference-plan .plan-furniture-label{font-size:${pieceSize}px;font-weight:600;paint-order:stroke;stroke:#F6F4EF;stroke-width:3px}${openingSize > 9 ? `
+      .room-reference-plan .plan-furniture-label{font-size:${pieceSize}px;font-weight:600;paint-order:stroke;stroke:#FFFFFF;stroke-width:${Math.min(pieceSize * 0.8, 6).toFixed(1)}px;stroke-linejoin:round}${openingSize > 9 ? `
       .room-reference-plan .plan-opening-label{font-size:${openingSize}px !important}` : ''}
     </style>
-    ${shape || SHELL ? '' : `<rect class="plan-floor" x="${OX - w / 2}" y="${OZ - d / 2}" width="${w}" height="${d}"/>`}${shape ? measuredRoomShell(shape) : shell(OPEN_KITCHEN, photoWindow)}${furniture()}${shape ? '' : roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size))}${labels}${markers}${reviewNotes(notes, labelFloor)}
+    ${shape || SHELL ? '' : `<rect class="plan-floor" x="${OX - w / 2}" y="${OZ - d / 2}" width="${w}" height="${d}"/>`}${shape ? measuredRoomShell(shape) : shell(OPEN_KITCHEN, photoWindow, upright && openingSize)}${furniture()}${shape ? '' : roomDimsSVG(labelFurniture ? {w:size.w + ' 公尺',d:size.d + ' 公尺'} : roomDims(size), side)}${labels}${markers}${reviewNotes(notes, labelFloor)}
   </svg>`;
 }
 
