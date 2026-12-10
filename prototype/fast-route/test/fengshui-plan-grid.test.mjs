@@ -296,9 +296,9 @@ test('壞資料不拋例外，回 invalid，不會被當成可用格局', () => 
 
 test('找不到唯一大門：零扇或兩扇外牆門；door.main 不影響判斷', () => {
   const none = variant(home => { home.openings[0].kind = 'opening'; });   // the entrance is only a passage
-  assert.deepEqual(frontDoor(none), {found:false, reason:'no-unique-door', candidates:0, message:'平面圖上找不到唯一的大門'});
+  assert.deepEqual(frontDoor(none), {found:false, reason:'no-unique-door', candidates:0, message:'平面圖上找不到唯一的大門。'});
   const two = variant(home => { home.openings.push(door('d5', 'w2', 1)); });   // a second door in an outside wall
-  assert.deepEqual(frontDoor(two), {found:false, reason:'no-unique-door', candidates:2, message:'平面圖上找不到唯一的大門'});
+  assert.deepEqual(frontDoor(two), {found:false, reason:'no-unique-door', candidates:2, message:'平面圖上找不到唯一的大門。'});
   // main marked on an inner door: the one outside door is still the front door.
   const innerMain = variant(home => { home.openings[1].door = {swing:'hinged', main:true}; });
   assert.equal(frontDoor(innerMain).door.openingId, 'd1');
@@ -306,7 +306,7 @@ test('找不到唯一大門：零扇或兩扇外牆門；door.main 不影響判�
   const twoMain = variant(home => { home.openings.push({...door('d5', 'w2', 1), door:{swing:'hinged', main:true}}); });
   assert.equal(frontDoor(twoMain).found, false);
   assert.deepEqual(planGridPrerequisites(frozen({homeModel:two, facing:180})),
-    {status:'no-door', reason:'no-unique-door', candidates:2, message:'平面圖上找不到唯一的大門'});
+    {status:'no-door', reason:'no-unique-door', candidates:2, message:'平面圖上找不到唯一的大門。'});
 });
 
 /* ---------- 0-4: thresholds (unrounded ratios; a 1e-9 numeric tolerance only) ---------- */
@@ -418,7 +418,7 @@ test('大門判斷點超出外框：真的超出時不分宮；只超出數值�
   const result = planGridPrerequisites(frozen({homeModel:moved, facing:180}));
   assert.equal(result.status, 'door-outside');
   assert.equal(result.reason, 'door-outside');
-  assert.equal(result.message, '平面圖上大門的位置對不上房間範圍，請確認平面圖');
+  assert.equal(result.message, '平面圖上大門的位置對不上房間範圍，請確認平面圖。');
   near(result.outside, .03, 1e-9, 'how far outside');
 
   // Entrance on the living room's west wall at x = −0.1 − d: the point 0.1 m inside is d outside the outline.
