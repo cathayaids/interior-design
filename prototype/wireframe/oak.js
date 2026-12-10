@@ -1446,6 +1446,15 @@ function roomLookBase(state = draft, space = activeSpace(state), proposal = spac
   const look = proposedLook({...generated, ...own}, proposal);
   return editedLook({...look, ...photoFinishLook(space, edits)}, edits, space?.kind ?? '客廳');
 }
+// The whole-home 3D tiles kitchens, baths and balconies only by default: a floor the owner picked, or that a photo or
+// an applied proposal set, is drawn as chosen, the same as the room's own 3D and the quote.
+const homeRoomLook = (state, space) => {
+  // Generated finishes also set proposalFloor, so only the owner's own sources count here.
+  const edits = roomEdits(space, state);
+  const picked = FINISHES.floor.options.find(option => option.id === edits?.materials?.floor)?.look
+    || space?.aiProposal?.floor || photoFinishLook(space, edits).existingFloor;
+  return {...roomLookBase(state, space), floorPicked: Boolean(picked)};
+};
 // …then the style library's finishes (only once the homeowner picked a style or a library material).
 const roomLook = (state = draft, space = activeSpace(state)) => ({...roomLookBase(state, space),
   ...(window.HB_CATALOG ? libraryLook(window.HB_CATALOG, roomEdits(space, state)) : {})});
@@ -10812,7 +10821,7 @@ function homeOverview({onPick, className = '', compact = false}) {
       frameControls:compact ? holder.closest('.focused-result')?.querySelectorAll(
         '.focus-scene-footer :is(.result-assessment-preview, .quick-quote-card, .quick-tune-card)') : undefined,
       onCover,
-      lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
+      lookForRoom:room => { const space = byId.get(room.id); return space ? homeRoomLook(draft, space) : null; },
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
       // The library materials the room's edits chose, the map the single-room 3D gets (setMaterials).
       materialsForRoom:room => { const space = byId.get(room.id); return space ? libraryMaterials(space) : null; },
@@ -10902,7 +10911,7 @@ function wholeLayoutPage(home) {
     holder.replaceChildren();
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:selected?.id, selectableRoomIds:designRooms.map(room => room.id),
       onCover,
-      lookForRoom:room => { const space = byId.get(room.id); return space ? roomLookBase(draft, space) : null; },
+      lookForRoom:room => { const space = byId.get(room.id); return space ? homeRoomLook(draft, space) : null; },
       // The same room layout the single-room views use, so each room shows the furniture that really fits.
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
       materialsForRoom:room => { const space = byId.get(room.id); return space ? libraryMaterials(space) : null; },
