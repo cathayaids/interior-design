@@ -83,7 +83,8 @@ export function createPainter({ textures = `${STUDIO_BASE}textures/`, request = 
     m.color.copy(p.color); m.map = p.map; m.normalMap = p.normalMap; m.roughnessMap = p.roughnessMap; m.roughness = p.roughness;
     m.needsUpdate = true;
   };
-  /** Paint one material: a colour keeps the surface's relief (bump / normal) and drops its colour map; a scan replaces all maps. */
+  /** Paint one material: a colour keeps the surface's relief (bump / normal) and drops its colour map; a scan replaces all maps.
+   *  A `pattern` map is the piece's own look, not a finish (石英石's grains, #188): a colour tints it instead. */
   const paint = (m, raw) => {
     const spec = normalizeSpec(raw);
     if (!spec) return;
@@ -94,7 +95,7 @@ export function createPainter({ textures = `${STUDIO_BASE}textures/`, request = 
       m.map = t.diff; m.normalMap = t.nor; m.roughnessMap = t.rough; m.roughness = 1;
       m.color.set('#ffffff').multiplyScalar(shade);
     } else {
-      m.map = null; m.normalMap = p.normalMap; m.roughnessMap = p.roughnessMap;
+      m.map = m.userData.pattern ? p.map : null; m.normalMap = p.normalMap; m.roughnessMap = p.roughnessMap;
       m.color.set(spec.color).multiplyScalar(shade);
       m.roughness = spec.roughness ?? p.roughness;
     }
