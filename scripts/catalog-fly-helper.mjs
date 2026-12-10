@@ -11,10 +11,10 @@
 //       VACUUM INTO <dir>/<UTC time>-<label>.sqlite, then integrity_check on the copy; prints
 //       CATALOG_BACKUP {"path":…,"bytes":…}. Exit 1 when the copy is not "ok" (the copy is kept for a look).
 // Run it as the user that owns /data (fly ssh console -u node), so the server can still write what it creates.
-import { existsSync, mkdirSync, statSync, statfsSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, statSync, statfsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { isMain } from './lib/is-main.mjs';
+import { fileURLToPath } from 'node:url';
 
 export const CHANGE_FILE = /^\d{4}-[a-z0-9-]{1,48}\.json$/;
 const one = (db, sql) => Object.values(db.prepare(sql).get() ?? {})[0];
@@ -61,7 +61,11 @@ export function backup(dbPath, dir, label, now = new Date()) {
   return { path, bytes: statSync(path).size };
 }
 
-if (isMain(import.meta.url)) {
+// The same check as scripts/lib/is-main.mjs (real paths on both sides, so a symlinked path still runs), written out
+// here because this file is copied to the machine alone and cannot import anything from the repo.
+const real = (path) => { try { return realpathSync(path); } catch { return resolve(path); } };
+const started = process.argv[1] && real(resolve(process.argv[1])) === real(fileURLToPath(import.meta.url));
+if (started) {
   const [command, ...args] = process.argv.slice(2);
   const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
   try {

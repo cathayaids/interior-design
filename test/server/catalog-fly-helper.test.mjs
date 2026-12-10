@@ -1,8 +1,9 @@
 // AD-119: scripts/catalog-fly-helper.mjs, the read and backup steps the deploy workflow runs on the Fly machine.
 import { strict as assert } from 'node:assert';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, describe, test } from 'node:test';
 import { backup, inventory } from '../../scripts/catalog-fly-helper.mjs';
@@ -66,5 +67,21 @@ describe('catalog-fly-helper backup', () => {
     backup(path, join(dir, 'b'), 'one', when);
     assert.throws(() => backup(path, join(dir, 'b'), 'one', when), /already exists/);
     assert.ok(existsSync(join(dir, 'b', '20261210T000000Z-one.sqlite')));
+  });
+});
+
+describe('catalog-fly-helper on the machine', () => {
+  test('runs as one file copied alone (no repo imports), also through a symlinked path', () => {
+    const { path } = catalogue({ schema: 5 });
+    const dir = mkdtempSync(join(tmpdir(), 'ad119-helper-alone-'));
+    dirs.push(dir);
+    const copy = join(dir, 'catalog-fly-helper-run1-1-inventory.mjs');
+    copyFileSync(resolve('scripts/catalog-fly-helper.mjs'), copy);
+    symlinkSync(copy, join(dir, 'linked.mjs'));
+    for (const file of [copy, join(dir, 'linked.mjs')]) {
+      const r = spawnSync(process.execPath, ['--no-warnings', file, 'inventory', '--db', path], { cwd: dir, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^CATALOG_INVENTORY \{"schema":5,/m, file);
+    }
   });
 });

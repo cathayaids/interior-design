@@ -425,6 +425,8 @@ describe('scripts started through a symlink', () => {
     const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
       e.isDirectory() ? walk(join(dir, e.name)) : /\.(mjs|js|cjs)$/.test(e.name) ? [join(dir, e.name)] : []);
     const offenders = walk(join(REPO, 'scripts')).filter((f) => !f.endsWith('lib/is-main.mjs'))
+      // AD-119: copied to the Fly machine alone, so it carries its own copy of the real-path check (tested there).
+      .filter((f) => !f.endsWith('catalog-fly-helper.mjs'))
       .filter((f) => /process\.argv\[1\]/.test(readFileSync(f, 'utf8')) && /import\.meta\.url/.test(readFileSync(f, 'utf8'))
         && /^if \(.*process\.argv\[1\]/m.test(readFileSync(f, 'utf8')));
     assert.deepEqual(offenders, []);
