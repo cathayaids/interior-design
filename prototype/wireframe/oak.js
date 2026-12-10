@@ -36,7 +36,7 @@ import { changeNote } from './fast-route/lib/summary.js';
 import { GENERATIVE_CONVERTER, generateSpace, GenerateError, pruneBrief } from './fast-route/lib/generate-client.js';
 import { MAX_BRIEF_ROOMS, ROOM_KINDS as GENERATION_ROOM_KINDS, normalizeDesignStyles } from './fast-route/lib/generative-design.js';
 import { generativeDimensionLimits } from './fast-route/lib/generative-home.js';
-import { briefDiagram } from './fast-route/lib/brief-diagram.js';
+import { conceptPlanNote, conceptPlanRooms, conceptPlanSvg, wantsWorkspace } from './fast-route/lib/concept-plan.js';
 import { FALLBACK_REASONS, planEdits } from './fast-route/lib/edit-ai.js';
 import { buildEditReport, chooseProvider, providerFromParam, sendEditReport } from './fast-route/lib/edit-log.js';
 import { setCatalog } from './fast-route/lib/edit-commands.js';
@@ -7870,11 +7870,16 @@ function conditionList(state, rooms = plannedRooms(state), scopedPlan = false, d
   ].filter(Boolean).flatMap(([term, value]) => [el('dt', {}, term), el('dd', {}, value)]));
 }
 
-/** B2's sketch of what was heard. Set `briefDiagram` (a pure function returning an SVG string) to draw it; it says
- *  plainly that the real layout comes later (B4). */
-function briefDiagramView(rooms, answers = {}) {
-  const drawing = briefDiagram(rooms, {household:answers.household, areaPing:answers.areaPing ? Number(answers.areaPing) : undefined, preferences:answers.musts ?? []});
-  return drawing && el('figure', {class:'flow-brief-diagram'}, svg(drawing), el('figcaption', {}, '示意：格局在下一步才會畫出來'));
+/** #174 B2's sketch of what was heard: a concept plan on the closest common layout, with the work spot when the owner
+ *  asked for one, and one line saying the sizes are estimates. Screen readers get the rooms and their sizes as a list. */
+function briefDiagramView(rooms, state) {
+  const answers = state.answers ?? {};
+  const areaPing = answers.areaPing ? Number(answers.areaPing) : undefined;
+  const work = wantsWorkspace([state.idea, ...(state.brief?.needs ?? []), ...(answers.musts ?? []), ...(state.corrections ?? [])]);
+  const drawing = conceptPlanSvg(rooms, {areaPing, work});
+  return drawing && el('figure', {class:'flow-brief-diagram'}, svg(drawing),
+    el('ul', {class:'sr-only', 'aria-label':'要設計的空間'}, conceptPlanRooms(rooms, {areaPing}).map(room => el('li', {}, el('span', {}, room.name), el('small', {}, room.size)))),
+    el('figcaption', {}, conceptPlanNote(rooms)));
 }
 /* B2 先看初稿（2026-12-03 前段少按鈕）: the sentence is read in the background. By default the page shows what was
    understood and the look recommended for it, with one main action, 先看初稿: the home's 送出 and this press are the two
@@ -8417,11 +8422,8 @@ function heardPage() {
         el('div', {class:'flow-failure-actions'}, button('再存一次', () => storeOutcome(readKey), null, 'button primary')))
       : !brief ? [progressList(['聽懂你要的空間', '整理房間與生活需求'], 0, true), el('small', {class:'muted'}, '可以先按「先看初稿」，讀懂就開始畫。')]
       : [el('p', {class:'flow-summary'}, brief.scope === 'home' ? '整戶・' + rooms.length + ' 個空間' : brief.scope === 'room' ? '單一空間' : '範圍還不確定'),
-        // Slot for the brief diagram (Owner: briefDiagram(rooms, {household, areaPing, preferences}) → SVG string).
-        briefDiagramView(rooms, state.answers),
-        // 精簡流程 (#112): what was read, said once; a room to add or change is one sentence on the first draft.
-        el('ul', {class:'flow-chips', 'aria-label':'要設計的空間'}, rooms.map(room => el('li', {}, el('span', {}, room.name),
-          room.w && room.d ? el('small', {}, room.w + ' × ' + room.d + ' 公尺') : el('small', {}, '尺寸待補')))),
+        // #174: the rooms as a concept plan with their names and sizes on it, in place of the visible list of rooms.
+        briefDiagramView(rooms, state),
         brief.needs.length > 0 && el('ul', {class:'flow-heard-facts'}, brief.needs.map(text => el('li', {}, text))),
         el('small', {class:'muted'}, '想改房間或需求，看到初稿後說一句就好。')]);
   // A reload of the page that pressed shows its press as waiting while the store confirms it is still its own.
