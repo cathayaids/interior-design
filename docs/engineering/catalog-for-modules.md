@@ -51,6 +51,7 @@ try {
   ```
 
   匯入不需要網路或正本，每次結果相同。
+- **含最新變更檔的測試庫**：`npm run catalog:seed`（fixture＋之後的 migration＋還沒收進 fixture 的變更檔），測試裡用 `seedCatalog({ db })`（`scripts/catalog-fixture.mjs`）。
 - **本機手動試**：`node scripts/catalog-import.mjs --db /tmp/<資料夾>/catalog.sqlite`，再設 `CATALOG_DB_PATH=/tmp/<資料夾>/catalog.sqlite` 啟動 `scripts/dev-server.mjs`。
 - **預覽 5181** 讀 `preview/` 的副本，由 SRE 從備份更新，方向只有「正本 → 副本」。
 
@@ -60,11 +61,12 @@ try {
 
 1. **先查有沒有現成欄位**：`clearance_json`（前後左右要留的淨空）、`placement_category`、`specs_json`、`needs_json`、`data_json`。
 2. **沒有就開卡**，寫清楚：要什麼欄位、單位（毫米整數）、資料從哪來（`measured`、`stated`、`derived`）、缺資料時模組怎麼處理。
-3. **由 dev-backend 加新的 migration**，檔名 `catalog/migrations/NNNN_<名稱>.sql`，編號接下去，`PRAGMA user_version` 加 1。
+3. **加新的 migration**，檔名 `catalog/migrations/NNNN_<名稱>.sql`，編號接下去，`PRAGMA user_version` 加 1。
    - 不改已經套用過的 migration；
    - 新欄位要允許 NULL，NULL 代表「沒有資料」；
-   - 有變更就寫修訂紀錄，比照 0002 的觸發器。
-4. **資料寫進家具庫要走變更集**：用[型錄管理 API](catalog-admin.md)，草稿 → 送審 → 核准 → 發布，修訂號加 1。送審時會檢查尺寸公差、資產是否核准等規則。
+   - 有變更就寫修訂紀錄，比照 0002 的觸發器；
+   - 只能「加」，新舊結構都要能跑，見 [catalog-changes.md](catalog-changes.md) 第 2 節。
+4. **資料寫進家具庫用資料變更檔**：在同一個或之後的 PR 加 `catalog/changes/NNNN-說明.json`，部署到 Fly 時自動發布，修訂號加 1，見 [catalog-changes.md](catalog-changes.md)。發布前會檢查尺寸公差、資產是否核准等規則，和[型錄管理 API](catalog-admin.md) 一樣。
 5. **沒有資料時不擋使用者**：模組回報「無法確認」，不要自己假設一個數字。擺位引擎就是這樣處理 NULL 的。
 
 ## 5. 送審前檢查

@@ -24,6 +24,8 @@
     "catalog:migrate": "node --no-warnings scripts/catalog-migrate.mjs",
     "catalog:export-fixture": "node --no-warnings scripts/catalog-fixture.mjs export",
     "catalog:seed": "node --no-warnings scripts/catalog-fixture.mjs seed",
+    "catalog:fixture-refresh": "node --no-warnings scripts/catalog-fixture.mjs refresh",
+    "catalog:changes": "node --no-warnings scripts/catalog/changes.mjs",
     "catalog:generate": "node --no-warnings scripts/catalog-generate.mjs",
     "test:server": "node scripts/db-local-guard.mjs && node --no-warnings scripts/catalog-generate.mjs --no-dist && node --test --test-concurrency=1 test/server/*.test.mjs",
     "start": "node scripts/start-server.mjs"

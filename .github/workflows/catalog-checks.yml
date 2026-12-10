@@ -1,0 +1,53 @@
+# AD-119 / AD-121: checks for everything that changes the furniture catalogue, on every pull request, and called by
+# fly-test-deploy.yml on every push before anything reaches Fly. Only the files in the repo are used: no secrets, so a
+# pull request from a fork runs it too.
+#
+#   check-migrations  (SRE, AD-119) the file rules of catalog/migrations, db/migrations and catalog/changes
+#   change-files      (dev-backend, AD-121) build the test catalogue the way Fly is updated (fixture → later
+#                     migrations → change files the fixture does not hold) and list every change file's before and
+#                     after in the job summary. An ordinary pull request may not edit catalog/fixtures/catalog.sql;
+#                     one with the label catalog-fixture-refresh must hold exactly what npm run catalog:fixture-refresh
+#                     writes. Engineers' guide: docs/engineering/catalog-changes.md.
+name: Catalogue checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  change-files:
+    name: Catalogue change files on the test catalogue
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: An ordinary pull request does not edit the fixture
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'catalog-fixture-refresh')
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet "$BASE"...HEAD -- catalog/fixtures/catalog.sql; then exit 0; fi
+          echo "::error file=catalog/fixtures/catalog.sql::catalog/fixtures/catalog.sql: an ordinary pull request does not edit the fixture. Remove this change; the seed already applies the change files. The fixture is rewritten only by npm run catalog:fixture-refresh, in a pull request with the label catalog-fixture-refresh."
+          exit 1
+
+      - name: A fixture refresh holds exactly what catalog:fixture-refresh writes
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'catalog-fixture-refresh')
+        run: |
+          node --no-warnings scripts/catalog-fixture.mjs refresh
+          if git diff --quiet -- catalog/fixtures/catalog.sql; then exit 0; fi
+          echo "::error file=catalog/fixtures/catalog.sql::catalog/fixtures/catalog.sql is not what npm run catalog:fixture-refresh writes from this commit (edited by hand, or a change file merged since). Run it again on this branch and commit the result."
+          git diff --stat -- catalog/fixtures/catalog.sql
+          exit 1
+
+      - name: Seed → later migrations → change files
+        run: node --no-warnings scripts/catalog/changes.mjs check
