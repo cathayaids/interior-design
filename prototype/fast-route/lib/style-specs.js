@@ -64,22 +64,19 @@ export function roomPhoto(id, roomType) {
   return photos && Object.hasOwn(photos, roomType) ? photos[roomType] : null;
 }
 
+/** The room type of a label or a request (客餐廳 counts as the living room); null for a room with no photos (陽台). */
+export const photoRoomType = label => ROOM_TYPES.includes(label) ? label : label === '客餐廳' ? '客廳' : null;
+
 /**
- * A real photo for any style number (0–32) away from the wall: the given room type's photo first, then the next room
- * types that have one. Looks that share a palette (靜謐橡木, 暖光木質 and the wall's 木質 are all oak) each take their
- * own room, the wall's style first (so it matches its wall card), then by number: no two looks show the same photo
- * for one room type, in any list. Every shared palette has photos for at least as many rooms as it has looks
- * (style-specs.test). Null when the style has none: show its material board. (#161, user 12/09: no generated style
- * picture anywhere.)
+ * A real photo for any style number (0–32) away from the wall: always of the room the label or request names, so a
+ * 臥室 case never shows a bathroom (QA #161). Off the wall a photo may repeat (靜謐橡木, 暖光木質 and the wall's 木質
+ * are all oak); only the wall itself keeps one photo per card. Null when that room has no photo of the look: show its
+ * material board. (#161, user 12/09: no generated style picture anywhere.)
  */
-const lookRank = (id, key) => Object.keys(PALETTE_OF_INDEX).map(Number).filter(other => PALETTE_OF_INDEX[other] === key)
-  .sort((a, b) => Number(!STYLE_SPECS[a]) - Number(!STYLE_SPECS[b]) || a - b).indexOf(Number(id));
 export function stylePhotoKey(id, roomType = '客廳') {
-  const key = paletteFor(id)?.key;
-  if (!key) return null;
-  const rooms = [...new Set([roomType, ...ROOM_TYPES])].filter(type => Object.hasOwn(ROOM_PHOTOS, `${ROOM_SLUGS[type]}/${key}`));
-  const room = rooms[lookRank(id, key)];
-  return room ? `${ROOM_SLUGS[room]}/${key}` : null;
+  const key = paletteFor(id)?.key, room = photoRoomType(roomType);
+  const photo = key && room && `${ROOM_SLUGS[room]}/${key}`;
+  return photo && Object.hasOwn(ROOM_PHOTOS, photo) ? photo : null;
 }
 
 /** The room type the wall is ranked for: a single room's own type, else (a whole home) the living room. */
