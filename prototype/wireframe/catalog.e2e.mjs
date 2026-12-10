@@ -131,36 +131,55 @@ try {
   // - The board (E3), which a quick-design home opens: 「選中」 a piece, 拍成高清照片 at the bottom of its sheet.
   // - Its full editor (更多 → 所有工具), two-row footer: the selected piece's tool row makes the 3D area taller and
   //   改好了 must still be whole, inside its panel.
-  const quickHome = async (hash, [width, height] = [390, 844]) => {
+  const quickHome = async (hash, [width, height] = [390, 844], { offline = true } = {}) => {
     const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
     await ctx.addInitScript(() => localStorage.setItem('interior-design.project.v2:demo-91', JSON.stringify({ v: 2, id: 'demo-91', name: '型錄測試', rev: 1,
       draft: { signedIn: true, seen3D: true, unlocked: true, editMode: '3d', quickDesign: true, activeSpace: 0, livingRoomId: 's-living',
         spaces: [{ id: 's-living', name: '客廳', kind: '客廳', room: 0, defaults: [5.6, 4.7], w: '5.6', d: '4.7', h: '2.8' }] } })));
-    await ctx.route('**/api/catalog**', route => route.abort('internetdisconnected'));
+    if (offline) await ctx.route('**/api/catalog**', route => route.abort('internetdisconnected'));
     const tab = await ctx.newPage();
     await tab.goto(new URL(hash, base).href);
     await tab.locator('#editor-title').waitFor();
-    await tab.getByText(notice, { exact: true }).waitFor();
+    if (offline) await tab.getByText(notice, { exact: true }).waitFor();
     await tab.waitForTimeout(1500);
     return { ctx, tab };
   };
   const whole = (box, within, label, width = 390) => assert.ok(box.y >= within.y && box.y + box.height <= within.y + within.height,
     `${width}px ${label}: ${box.y}–${box.y + box.height}px, allowed ${within.y}–${within.y + within.height}px`);
-  // A tall phone and a short one (375×667): under the notice the picture gets shorter, not the sheet.
-  for (const [width, height] of [[390, 844], [375, 667]]) {
-    const { ctx, tab } = await quickHome('#edit?project=demo-91', [width, height]);
+  // A tall phone and short ones (375×667 with and without the notice, 320×640): the picture gets shorter, not the sheet.
+  for (const [width, height, offline] of [[390, 844, true], [375, 667, true], [375, 667, false], [320, 640, true]]) {
+    const { ctx, tab } = await quickHome('#edit?project=demo-91', [width, height], { offline });
     await tab.locator('.board-picked:not([hidden])').waitFor();
+    if (!offline) assert.equal(await tab.getByText(notice, { exact: true }).count(), 0, `${width}×${height}: no catalogue notice`);
     const go = await tab.getByRole('link', { name: '拍成高清照片', exact: true }).boundingBox();
     whole(go, { y: 0, height }, 'board: 拍成高清照片 stays whole with a piece selected', width);
     whole(go, await tab.locator('.board-sheet').boundingBox(), 'board: 拍成高清照片 is not clipped by its sheet', width);
-    // On the tall phone the sheet keeps all of its row: 所有工具 is inside it and nothing covers it. (On 375×667 the
-    // 更多 row collapses with or without a notice, a separate board issue, so it is not checked there.)
-    if (height >= 800) {
-      const tools = tab.locator('.board-more-link', { hasText: '所有工具' });
-      whole(await tools.boundingBox(), await tab.locator('.board-sheet-body').boundingBox(), 'board: 所有工具 stays inside the sheet', width);
-      assert.ok(await tools.evaluate(link => { const r = link.getBoundingClientRect(); return link.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }),
-        `${width}px board: 所有工具 can be pressed`);
+    // Tall phone and short one alike (#160): the 更多 row keeps its height, each link is whole inside the sheet
+    // (所有工具 too, without scrolling the row), and nothing covers it, so 施工圖 and 整戶報價 can be tapped.
+    const sheet = await tab.locator('.board-sheet-body').boundingBox();
+    const row = await tab.locator('.board-more').boundingBox();
+    const [scrolled, shown] = await tab.locator('.board-sheet-body').evaluate(node => [node.scrollHeight, node.clientHeight]);
+    assert.ok(scrolled <= shown, `${width}×${height} board: the sheet fits without scrolling: ${scrolled} > ${shown}px`);
+    for (const name of ['施工圖', '整戶報價', '所有工具']) {
+      const link = tab.locator('.board-more-link', { hasText: name });
+      const box = await link.boundingBox();
+      whole(box, sheet, `board: ${name} stays inside the sheet`, width);
+      assert.ok(box.x >= row.x && box.x + box.width <= row.x + row.width, `${width}px board: ${name} is whole across its row: ${box.x}–${box.x + box.width}px, row ${row.x}–${row.x + row.width}px`);
+      assert.ok(await link.evaluate(node => { const r = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }),
+        `${width}×${height} board: ${name} can be pressed`);
     }
+    // A real tap on 所有工具 opens the full editor.
+    await tab.locator('.board-more-link', { hasText: '所有工具' }).tap();
+    await waitForEditor(tab);
+    assert.equal(await tab.locator('.board-sheet').count(), 0, `${width}×${height}: 所有工具 opens the full editor`);
+    await ctx.close();
+  }
+  // 375×667: 施工圖 and 整戶報價 open their pages with a tap.
+  for (const [name, route] of [['施工圖', '#drawings'], ['整戶報價', '#whole']]) {
+    const { ctx, tab } = await quickHome('#edit?project=demo-91', [375, 667]);
+    await tab.locator('.board-picked:not([hidden])').waitFor();
+    await tab.locator('.board-more-link', { hasText: name }).tap();
+    await tab.waitForFunction(prefix => location.hash.startsWith(prefix), route);
     await ctx.close();
   }
   {
