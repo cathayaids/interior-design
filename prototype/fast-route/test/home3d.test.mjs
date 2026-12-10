@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const T = await import('three');
-const { buildHomeOverview, fitHomeOverview, CUT_HEIGHT } = await import('../lib/home3d.js');
+const { buildHomeOverview, fitHomeOverview, CUT_HEIGHT, strayPlants } = await import('../lib/home3d.js');
 const { roomGeometry } = await import('../lib/home-model.js');
 const { STYLES } = await import('../lib/taste.js');
 const { fitModel } = await import('../lib/model-library.js');
@@ -278,7 +278,7 @@ test('初始視角讓整戶長邊順著螢幕長邊', async () => {
   assert.equal(across(long, .46), false, 'portrait phone: long side runs up the screen');
 });
 
-test('整戶依房型鋪地板、有底座和每間的夜燈', async () => {
+test('整戶依房型鋪地板、有底座和每間的夜燈，陽台放植栽', async () => {
   const { floorKind, HOME_LIGHTS } = await import('../lib/home3d.js');
   assert.equal(floorKind({type: '衛浴'}), 'bath');
   assert.equal(floorKind({type: '廚房'}), 'kitchen');
@@ -291,6 +291,7 @@ test('整戶依房型鋪地板、有底座和每間的夜燈', async () => {
   const overview = buildHomeOverview(withBalcony);
   try {
     assert.ok(overview.model.getObjectByName('base'), 'the home stands on a slab');
+    assert.equal(overview.model.children.filter(item => item.name.startsWith('plant:' + balcony.id)).length, 3);
     const lamps = overview.model.children.filter(item => item.isPointLight);
     assert.equal(lamps.length, withBalcony.rooms.filter(room => room.type !== '走道').length);
     overview.setLamps(0);
@@ -319,4 +320,19 @@ test('選中的房間只鋪一層淡色地面，整片落在牆內，不會從�
       assert.ok(p.y < .05, 'tint lies on the floor');
     }
   } finally { overview.dispose(); }
+});
+
+test('植栽的範圍伸進牆裡就從整戶畫面拿掉，房內的植栽留著', () => {
+  const room = {polygon:[[0, 0], [3, 0], [3, 3], [0, 3]]};
+  const plant = (name, x, z) => {
+    const pivot = new T.Group();
+    pivot.name = name;
+    pivot.position.set(x, 0, z);
+    pivot.add(new T.Mesh(new T.BoxGeometry(.4, .8, .4)));
+    return pivot;
+  };
+  const group = new T.Group();
+  const inside = plant('plant:a', 1.5, 1.5), inWall = plant('plant:b', 1.5, 2.95), chair = plant('chair', 1.5, 2.95);
+  group.add(inside, inWall, chair);
+  assert.deepEqual(strayPlants(group, room), [inWall]);
 });

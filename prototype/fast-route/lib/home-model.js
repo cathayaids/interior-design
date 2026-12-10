@@ -275,6 +275,9 @@ const WALL_NEED = {
   vanity: { need: 'require', y: () => [0, 0.85] },
   toilet: { need: 'require', y: () => [0, 0.8] },
   shower: { need: 'require', y: () => [0, 2.0] },
+  wardrobe: { need: 'require', y: () => [0, 2.0] },
+  tvunit: { need: 'require', y: () => [0, 1.15] },
+  bookshelf: { need: 'require', y: () => [0, 2.0] },
 };
 // Floor pieces' heights for the window-sill rule (a piece taller than the sill may not stand in front of the window).
 const PIECE_H = { sofa: 0.85, chair: 0.8, table: 0.45, bed: 1.0, nightA: 0.55, nightB: 0.55, lamp: 1.6, sidetable: 0.55, plant: 1.0,
@@ -308,7 +311,8 @@ export function shapePieces({ layout, cabinet, room }) {
   for (const p of [...(layout.own ?? []), ...(layout.added ?? [])]) push(p.key, p);
   if (!layout.noCabinet && cabinet) push('cabinet', { x: (cabinet.x0 + cabinet.x1) / 2, z: -room.d / 2 + cabinet.depth / 2, sx: cabinet.x1 - cabinet.x0, sz: cabinet.depth, h: room.h });
   const host = layout.sofa ?? (layout.bed?.bunk ? null : layout.bed);   // no wall art behind the upper bunk
-  if (host) push('art', { x: -room.w / 2 + 0.03, z: host.z, sx: 0.06, sz: 0.98 }, { hanging: true });
+  const flip = host && Math.abs(Math.abs(host.turn ?? 0) - Math.PI) < 0.01;   // sofa on the right-hand wall, facing the room
+  if (host) push('art', { x: flip ? room.w / 2 - 0.03 : -room.w / 2 + 0.03, z: host.z, sx: 0.06, sz: 0.98 }, { hanging: true });
   return out;
 }
 
