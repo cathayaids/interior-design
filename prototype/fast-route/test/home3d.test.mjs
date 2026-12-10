@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const T = await import('three');
-const { buildHomeOverview, fitHomeOverview, CUT_HEIGHT } = await import('../lib/home3d.js');
+const { buildHomeOverview, fitHomeOverview, CUT_HEIGHT, isSoftwareRenderer } = await import('../lib/home3d.js');
 const { roomGeometry } = await import('../lib/home-model.js');
 const { STYLES } = await import('../lib/taste.js');
 const { fitModel } = await import('../lib/model-library.js');
@@ -312,4 +312,12 @@ test('選中的房間只鋪一層淡色地面，整片落在牆內，不會從�
       assert.ok(p.y < .05, 'tint lies on the floor');
     }
   } finally { overview.dispose(); }
+});
+
+test('a software WebGL renderer is told apart from a GPU, so it gets the light tier', () => {
+  const gl = name => ({getExtension: () => (name == null ? null : {UNMASKED_RENDERER_WEBGL: 1}), getParameter: () => name});
+  assert.equal(isSoftwareRenderer(gl('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)')), true);
+  assert.equal(isSoftwareRenderer(gl('llvmpipe (LLVM 15.0.7, 256 bits)')), true);
+  assert.equal(isSoftwareRenderer(gl('ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)')), false);
+  assert.equal(isSoftwareRenderer(gl(null)), false, 'no renderer name: assume a GPU');
 });
