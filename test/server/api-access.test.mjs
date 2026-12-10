@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { resetTestDatabase } from '../../scripts/db-test-reset.mjs';
 import { accessKeys, createApiAccess, expiryInstant, hasAccess, keySummary } from '../../server/api-access.js';
 import { addDays, taiwanDate } from '../../scripts/access-keys.mjs';
+import { latestExpiry } from '../../server/api-access.js';
 
 // Deliberately public dummy credentials for tests, never deployment secrets.
 const alice = 'test-alice-'.padEnd(43,'a'), bob = 'test-bob-'.padEnd(43,'b');
@@ -227,8 +228,8 @@ test('AD-123 an expired key is refused from midnight Taiwan time, exactly like a
   assert.equal(hasAccess({headers:auth(alice)},keys,end+86400000,{ignoreExpiry:true}),true,'ignoreExpiry still recognises an expired key');
   assert.throws(()=>accessKeys(JSON.stringify({['__proto__']:digest(alice)})),/API_ACCESS_KEYS must be/);
   assert.throws(()=>accessKeys('{"__proto__":{"hash":"'+digest(alice)+'","expires":"2027-03-11"}}'),/API_ACCESS_KEYS must be/);
-  assert.deepEqual(keySummary(keys,end),{total:2,noExpiry:1,expired:1,expiringSoon:0});
-  assert.deepEqual(keySummary(keys,end-86400000),{total:2,noExpiry:1,expired:0,expiringSoon:1});
+  assert.deepEqual(keySummary(keys,end),{total:2,noExpiry:1,tooFar:0,expired:1,expiringSoon:0});
+  assert.deepEqual(keySummary(keys,end-86400000),{total:2,noExpiry:1,tooFar:0,expired:0,expiringSoon:1});
   const bodies=[];
   let clock=end-1;
   const gate=createApiAccess({keys:JSON.stringify({alice:dated(alice,'2027-03-11'),bob:digest(bob)}),origins:[],now:()=>clock,warn:()=>{}});
@@ -284,4 +285,21 @@ test('AD-123 server: a legacy-only setting starts with one warning; an unparseab
       assert.ok(!error.message.includes(digest(alice)));return true;
     });
   }
+});
+
+test('AD-123 QA: a key more than 366 days ahead still works but is counted and logged like a key without expiry',async()=>{
+  const now=Date.parse('2026-12-11T10:00:00+08:00');
+  assert.equal(latestExpiry(now),'2027-12-12');
+  const at=expires=>keySummary(accessKeys(JSON.stringify({alice:dated(alice,expires)})),now);
+  assert.equal(at('2027-12-12').tooFar,0,'today + 366 is allowed');
+  assert.equal(at('2027-12-13').tooFar,1,'today + 367 is too far');
+  assert.deepEqual(at('9999-12-31'),{total:1,noExpiry:0,tooFar:1,expired:0,expiringSoon:0});
+  assert.equal(hasAccess({headers:auth(alice)},accessKeys(JSON.stringify({alice:dated(alice,'9999-12-31')})),now),true,'it is not refused');
+  const app=await start({API_ACCESS_KEYS:JSON.stringify({alice:dated(alice,'9999-12-31'),bob:dated(bob,addDays(today,90)),carol:digest(carol)})});
+  try {
+    assert.equal((await fetch(app.base+'/api/catalog',{headers:auth(alice)})).status,200,'the site keeps running');
+    assert.match(app.output(),/1 of 3 key\(s\) expire more than 366 days from today/);
+    assert.match(app.output(),/1 of 3 key\(s\) have no expiry date/);
+    assert.ok(!app.output().includes('9999')&&!app.output().includes(digest(alice)),'counts only');
+  } finally { await app.stop(); }
 });

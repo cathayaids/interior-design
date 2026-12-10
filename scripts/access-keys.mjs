@@ -11,7 +11,7 @@
 // Dates are Taiwan dates. `expires` is the last day the key works; it is refused from 00:00 the next day (UTC+8).
 // Exit codes: 0 success, 1 invalid setting or input, 2 usage error.
 import { createHash, randomBytes } from 'node:crypto';
-import { accessKeys, expiryInstant } from '../server/api-access.js';
+import { accessKeys, addDays, expiryInstant, latestExpiry, MAX_DAYS, taiwanDate } from '../server/api-access.js';
 import { isMain } from './lib/is-main.mjs';
 
 export const DEFAULT_DAYS = 90;
@@ -21,15 +21,7 @@ const NAME = /^[\w .-]{1,40}$/;
 
 class UsageError extends Error {}
 
-/** Today's date in Taiwan (UTC+8), as YYYY-MM-DD. */
-export function taiwanDate(now = Date.now()) {
-  return new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
-}
-
-/** The date `days` after `date` (both YYYY-MM-DD). */
-export function addDays(date, days) {
-  return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
-}
+export { addDays, taiwanDate };
 
 function parseArgs(argv, spec) {
   const out = { _: [] };
@@ -51,10 +43,11 @@ function expiryFrom({ days, expires }, today) {
   if (expires !== undefined) {
     if (Number.isNaN(expiryInstant(expires))) throw new UsageError('--expires must be a real date, YYYY-MM-DD');
     if (expires < today) throw new UsageError('--expires is already in the past');
+    if (expires > addDays(today, MAX_DAYS)) throw new UsageError(`--expires can be at most ${MAX_DAYS} days from today (${addDays(today, MAX_DAYS)})`);
     return expires;
   }
   const n = days === undefined ? DEFAULT_DAYS : Number(days);
-  if (!Number.isInteger(n) || n < 1 || n > 366) throw new UsageError('--days must be a whole number from 1 to 366');
+  if (!Number.isInteger(n) || n < 1 || n > MAX_DAYS) throw new UsageError(`--days must be a whole number from 1 to ${MAX_DAYS}`);
   return addDays(today, n);
 }
 
@@ -75,11 +68,11 @@ export function listKeys(value, now = Date.now()) {
     if (notAfter === null) return { name, expires: null, daysLeft: null, status: 'no-expiry' };
     // Whole Taiwan days from today to the last valid day: 0 means it stops working tonight.
     const daysLeft = Math.round((Date.parse(`${expires}T00:00:00Z`) - Date.parse(`${taiwanDate(now)}T00:00:00Z`)) / DAY_MS);
-    const status = notAfter <= now ? 'expired' : daysLeft < SOON_DAYS ? 'expiring' : 'ok';
+    const status = notAfter <= now ? 'expired' : expires > latestExpiry(now) ? 'too-far' : daysLeft < SOON_DAYS ? 'expiring' : 'ok';
     return { name, expires, daysLeft, status };
   });
   const count = status => rows.filter(r => r.status === status).length;
-  return { rows, summary: { total: rows.length, noExpiry: count('no-expiry'), expired: count('expired'), expiringSoon: count('expiring') } };
+  return { rows, summary: { total: rows.length, noExpiry: count('no-expiry'), tooFar: count('too-far'), expired: count('expired'), expiringSoon: count('expiring') } };
 }
 
 function formatList({ rows }) {
@@ -112,6 +105,7 @@ export function updateKeys(current, { set = [], remove = [] } = {}, now = Date.n
     const [[name, entry]] = entries;
     if (!entry || typeof entry !== 'object' || typeof entry.expires !== 'string') throw new UsageError(`--set ${name}: the entry needs a hash and an expiry date`);
     if (entry.expires < today) throw new UsageError(`--set ${name}: that key has already expired`);
+    if (entry.expires > addDays(today, MAX_DAYS)) throw new UsageError(`--set ${name}: the expiry date can be at most ${MAX_DAYS} days from today (${addDays(today, MAX_DAYS)}); ask for a new line with \`new\``);
     changes.push(`${Object.hasOwn(config, name) ? 'replaced' : 'added'} ${name} (expires ${entry.expires})`);
     config[name] = entry;
   }
@@ -150,8 +144,8 @@ export async function main(argv = process.argv.slice(2), { env = process.env, st
       if (args.json) out(JSON.stringify({ gate: 'on', today: taiwanDate(now), keys: result.rows, summary: result.summary }));
       else {
         out(formatList(result));
-        const { total, noExpiry, expired, expiringSoon } = result.summary;
-        out(`\n${total} key(s): ${expired} expired, ${expiringSoon} expiring within ${SOON_DAYS} days, ${noExpiry} without an expiry date.`);
+        const { total, noExpiry, tooFar, expired, expiringSoon } = result.summary;
+        out(`\n${total} key(s): ${expired} expired, ${expiringSoon} expiring within ${SOON_DAYS} days, ${noExpiry} without an expiry date, ${tooFar} more than ${MAX_DAYS} days ahead.`);
       }
       return 0;
     }

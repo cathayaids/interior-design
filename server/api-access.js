@@ -55,12 +55,34 @@ export function accessKeys(value) {
   return entries.map(({ hex, ...rest }) => ({ ...rest, hash: Buffer.from(hex, 'hex') }));
 }
 
-/** Counts for the startup log: never names, keys or hashes. */
+/** Longest allowed lifetime of a key: `new` and `update --set` refuse more; the server only warns (AD-123 QA). */
+export const MAX_DAYS = 366;
+
+/** Today's date in Taiwan (UTC+8), as YYYY-MM-DD. */
+export function taiwanDate(now = Date.now()) {
+  return new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** The date `days` after `date` (both YYYY-MM-DD). */
+export function addDays(date, days) {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** The latest last-valid-day allowed today: Taiwan today + MAX_DAYS. */
+export const latestExpiry = (now = Date.now()) => addDays(taiwanDate(now), MAX_DAYS);
+
+/**
+ * Counts for the startup log: never names, keys or hashes. `tooFar` keys expire more than MAX_DAYS from today
+ * (for example 9999-12-31): they still work, so a mistyped date cannot stop the whole site, but they are as good as
+ * keys without expiry and are reported the same way.
+ */
 export function keySummary(keys, now = Date.now(), soonDays = 14) {
-  const summary = { total: keys.length, noExpiry: 0, expired: 0, expiringSoon: 0 };
+  const summary = { total: keys.length, noExpiry: 0, tooFar: 0, expired: 0, expiringSoon: 0 };
+  const farLimit = expiryInstant(latestExpiry(now));
   for (const { notAfter } of keys) {
     if (notAfter === null) summary.noExpiry++;
     else if (notAfter <= now) summary.expired++;
+    else if (notAfter > farLimit) summary.tooFar++;
     else if (notAfter - now <= soonDays * DAY_MS) summary.expiringSoon++;
   }
   return summary;
@@ -128,8 +150,9 @@ export function createApiAccess({ keys = process.env.API_ACCESS_KEYS, origins, n
   const configured = accessKeys(keys);
   if (configured === null) return null;
   // AD-123: counts only. Names, keys and hashes stay out of the logs.
-  const { total, noExpiry, expired, expiringSoon } = keySummary(configured, now());
+  const { total, noExpiry, tooFar, expired, expiringSoon } = keySummary(configured, now());
   if (noExpiry) warn(`API access gate: ${noExpiry} of ${total} key(s) have no expiry date (legacy format); reissue them with one.`);
+  if (tooFar) warn(`API access gate: ${tooFar} of ${total} key(s) expire more than ${MAX_DAYS} days from today; reissue them with a nearer date.`);
   if (expired) warn(`API access gate: ${expired} of ${total} key(s) have expired and are refused.`);
   if (expiringSoon) warn(`API access gate: ${expiringSoon} of ${total} key(s) expire within 14 days.`);
   const originSet = new Set(origins ?? allowedOrigins());

@@ -66,13 +66,13 @@ test('list: names and dates only, from the environment or stdin; status and days
     ['alice', '2026-12-10', -1, 'expired'], ['bob', '2026-12-11', 0, 'expiring'], ['carol', '2026-12-24', 13, 'expiring'],
     ['dave', '2026-12-25', 14, 'ok'], ['erin', null, null, 'no-expiry'],
   ]);
-  assert.deepEqual(summary, { total: 5, noExpiry: 1, expired: 1, expiringSoon: 2 });
+  assert.deepEqual(summary, { total: 5, noExpiry: 1, tooFar: 0, expired: 1, expiringSoon: 2 });
 
   const text = await run(['list'], { env: { API_ACCESS_KEYS: setting } });
   assert.equal(text.code, 0);
   assert.match(text.out, /alice\s+2026-12-10\s+-1\s+expired/);
   assert.match(text.out, /erin\s+— \(legacy, no expiry\)/);
-  assert.match(text.out, /5 key\(s\): 1 expired, 2 expiring within 14 days, 1 without an expiry date\./);
+  assert.match(text.out, /5 key\(s\): 1 expired, 2 expiring within 14 days, 1 without an expiry date, 0 more than 366 days ahead\./);
   const json = JSON.parse((await run(['list', '--json', '--stdin'], { stdin: setting })).out);
   assert.equal(json.gate, 'on'); assert.equal(json.today, '2026-12-11'); assert.equal(json.keys.length, 5);
   for (const output of [text.out, JSON.stringify(json)]) for (const secret of [digest(alice), digest(bob), alice, bob]) assert.ok(!output.includes(secret));
@@ -123,4 +123,30 @@ test('the command runs through a symlinked path, and a usage error exits non-zer
     const usage = spawnSync(process.execPath, ['--no-warnings', 'scripts/access-keys.mjs', 'nope'], { env, encoding: 'utf8' });
     assert.equal(usage.status, 2); assert.match(usage.stderr, /unknown command/);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('AD-123 QA: no expiry more than 366 days ahead from new or update --set; list reports existing ones as too-far', async () => {
+  // NOW is 2026-12-11 in Taiwan: the latest allowed last day is 2027-12-12.
+  assert.equal(newKey({ name: 'a', expires: '2027-12-12', now: NOW }).entry.a.expires, '2027-12-12');
+  assert.equal(newKey({ name: 'a', days: '366', now: NOW }).entry.a.expires, '2027-12-12');
+  const tooFar = await run(['new', '--name', 'a', '--expires', '2027-12-13']);
+  assert.equal(tooFar.code, 2); assert.match(tooFar.err, /at most 366 days from today \(2027-12-12\)/); assert.equal(tooFar.out, '');
+
+  const current = JSON.stringify({ bob: { hash: digest(bob), expires: '2027-01-31' } });
+  const line = expires => JSON.stringify({ alice: { hash: digest(alice), expires } });
+  assert.equal((await run(['update', '--set', line('2027-12-12')], { stdin: current })).code, 0, 'today + 366 is allowed');
+  for (const expires of ['2027-12-13', '9999-12-31']) {
+    const r = await run(['update', '--set', line(expires)], { stdin: current });
+    assert.equal(r.code, 2, expires); assert.equal(r.out, '', 'no setting printed');
+    assert.match(r.err, /--set alice: the expiry date can be at most 366 days from today \(2027-12-12\)/);
+  }
+
+  const setting = JSON.stringify({ alice: { hash: digest(alice), expires: '9999-12-31' }, bob: { hash: digest(bob), expires: '2027-12-12' } });
+  const { rows, summary } = listKeys(setting, NOW);
+  assert.deepEqual(rows.map(r => [r.name, r.status]), [['alice', 'too-far'], ['bob', 'ok']]);
+  assert.deepEqual(summary, { total: 2, noExpiry: 0, tooFar: 1, expired: 0, expiringSoon: 0 });
+  const json = JSON.parse((await run(['list', '--json'], { env: { API_ACCESS_KEYS: setting } })).out);
+  assert.equal(json.summary.tooFar, 1); assert.equal(json.keys[0].status, 'too-far');
+  assert.match((await run(['list'], { env: { API_ACCESS_KEYS: setting } })).out, /1 more than 366 days ahead\./);
+  assert.equal((await run(['update', '--remove', 'bob'], { stdin: setting })).code, 0, 'an existing too-far entry does not block other changes');
 });

@@ -31,9 +31,9 @@ Only the standalone `npm start` entry installs this gate. Set `API_ACCESS_KEYS` 
 API_ACCESS_KEYS={"person-a":{"hash":"<64 lowercase hex characters>","expires":"2027-03-11"},"person-b":"<another unique SHA-256 hash>"}
 ```
 
-`expires` is the **last day the key works, in Taiwan time (UTC+8)**: the key is refused from 00:00 the next day. New keys get 90 days by default (see below); a person's date can be set individually. An expired key gets exactly the same `401` as a missing or wrong key (the response never says which), so the frontend asks for a key again as it does for any gate `401` (AD-107). `/health` is not affected. Expiry is checked on every request, so a key stops working at midnight without a restart.
+`expires` is the **last day the key works, in Taiwan time (UTC+8)**: the key is refused from 00:00 the next day. New keys get 90 days by default (see below); a person's date can be set individually, up to **366 days** from today. An expired key gets exactly the same `401` as a missing or wrong key (the response never says which), so the frontend asks for a key again as it does for any gate `401` (AD-107). `/health` is not affected. Expiry is checked on every request, so a key stops working at midnight without a restart.
 
-Old-format entries (no expiry) keep working, so an existing setting starts unchanged. At startup the server logs **counts only**, never names, keys or hashes: how many keys have no expiry date, how many have already expired and how many expire within 14 days. Reissue old-format keys with an expiry date as each person next rotates.
+Old-format entries (no expiry) keep working, so an existing setting starts unchanged. At startup the server logs **counts only**, never names, keys or hashes: how many keys have no expiry date, how many expire more than 366 days from today, how many have already expired and how many expire within 14 days. Reissue old-format keys with an expiry date as each person next rotates. A date more than 366 days ahead (for example a hand-typed `9999-12-31`) is as good as no expiry, so it is warned about the same way; the server still starts and the key still works, so a mistyped date cannot take the whole site down. `new` and `update --set` refuse such dates.
 
 Unset means the existing behavior, including public catalogue CORS, is unchanged. A present empty/malformed setting, non-hash value, duplicate hash, unknown field, missing `hash` or `expires`, or a date that is not a real `YYYY-MM-DD` calendar date stops startup with a generic configuration error; it never silently disables protection or echoes the setting. The development entry (including 5181) and individual Vercel functions do not install the gate, even if that variable exists in their environment. Do not put actual keys, hashes identifying real people, or secret settings in this public repo, image build arguments or frontend builds.
 
@@ -44,10 +44,10 @@ Unset means the existing behavior, including public catalogue CORS, is unchanged
 | Command | Who runs it, where | What it prints |
 | --- | --- | --- |
 | `new --name <label> [--days 90 \| --expires YYYY-MM-DD]` | The person, **on their own computer** | Their private key, then one line to send to SRE: `{"<label>":{"hash":"…","expires":"…"}}` |
-| `list [--json] [--stdin]` | SRE, where `API_ACCESS_KEYS` is set (or the JSON on stdin). Read-only | Each label, last valid day, days left and `ok` / `expiring` (under 14 days) / `expired` / `no-expiry`. Never keys or hashes |
+| `list [--json] [--stdin]` | SRE, where `API_ACCESS_KEYS` is set (or the JSON on stdin). Read-only | Each label, last valid day, days left and `ok` / `expiring` (under 14 days) / `expired` / `no-expiry` / `too-far` (more than 366 days ahead). Never keys or hashes. With `--json`, `"gate":"off"` means the secret is not set and the API is open: treat it as an alert |
 | `update [--set '<line>'] [--remove <label>]` | SRE, with the current setting on stdin | The new setting on stdout; what changed on stderr |
 
-`update` validates the result with the server's own rules. It refuses a duplicate hash, a bad or past date, an unknown label to remove, and a change that would leave no keys at all. **Never unset `API_ACCESS_KEYS` to remove the last person: an unset gate is open to everyone.**
+`update` validates the result with the server's own rules. It refuses a duplicate hash, a bad or past date, a date more than 366 days ahead, an unknown label to remove, and a change that would leave no keys at all. **Never unset `API_ACCESS_KEYS` to remove the last person: an unset gate is open to everyone.**
 
 **Issue or reissue a key for one person** (also the routine before a key expires):
 
@@ -58,9 +58,10 @@ Unset means the existing behavior, including public catalogue CORS, is unchanged
    They keep the first output, the private key, on their computer and paste it only into the app. They send **only the last line** (label, hash and expiry date) to SRE. Nobody sends, asks for or accepts the key itself.
 2. SRE takes the current setting, applies the line, and checks the result (labels and dates only):
    ```sh
-   node scripts/access-keys.mjs update --set '<the line they sent>' < current.json > new.json
+   node scripts/access-keys.mjs update --set '<the line they sent>' < current.json > new.json &&
    node scripts/access-keys.mjs list --stdin < new.json
    ```
+   **If `update` prints an error, stop there.** On an error `new.json` is left empty; never put it into the secret (an empty setting stops the server from starting).
    A reissue under the same label replaces the old entry. The old key stops working as soon as the server runs with the new setting; other people are not affected.
 3. SRE replaces the runtime secret with the whole content of `new.json` and lets the server restart, then checks `/health` (200), the person's new key (200) and the old key (401). Delete `current.json` and `new.json` afterwards. They hold hashes, not keys, but stay out of the repo.
 
