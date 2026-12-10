@@ -277,3 +277,26 @@ test('初始視角讓整戶長邊順著螢幕長邊', async () => {
   assert.equal(across(long, 1.6), true, 'wide screen: long side runs across');
   assert.equal(across(long, .46), false, 'portrait phone: long side runs up the screen');
 });
+
+test('整戶依房型鋪地板、有底座和每間的夜燈，陽台放植栽', async () => {
+  const { floorKind, HOME_LIGHTS } = await import('../lib/home3d.js');
+  assert.equal(floorKind({type: '衛浴'}), 'bath');
+  assert.equal(floorKind({type: '廚房'}), 'kitchen');
+  assert.equal(floorKind({type: '陽台'}), 'balcony');
+  assert.equal(floorKind({type: '主臥'}), 'room');
+  assert.deepEqual(Object.keys(HOME_LIGHTS), ['day', 'evening', 'night']);
+  const home = plan();
+  const balcony = home.rooms.find(room => room.type !== '走道');
+  const withBalcony = {...home, rooms: home.rooms.map(room => room === balcony ? {...room, type: '陽台', name: '陽台'} : room)};
+  const overview = buildHomeOverview(withBalcony);
+  try {
+    assert.ok(overview.model.getObjectByName('base'), 'the home stands on a slab');
+    assert.equal(overview.model.children.filter(item => item.name.startsWith('plant:' + balcony.id)).length, 3);
+    const lamps = overview.model.children.filter(item => item.isPointLight);
+    assert.equal(lamps.length, withBalcony.rooms.filter(room => room.type !== '走道').length);
+    overview.setLamps(0);
+    assert.ok(lamps.every(lamp => lamp.intensity === 0), 'lamps are off by day');
+    overview.setLamps(1);
+    assert.ok(lamps.every(lamp => lamp.intensity > 0), 'lamps are on at night');
+  } finally { overview.dispose(); }
+});
