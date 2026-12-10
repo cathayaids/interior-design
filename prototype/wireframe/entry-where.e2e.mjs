@@ -447,10 +447,21 @@ async function run(mode) {
       await main.getByRole('button', {name:'送出', exact:true}).click();
       const plan = main.locator('.concept-plan');
       await plan.waitFor({timeout:20000});
-      const texts = await plan.evaluate(svg => {
+      // Measure the laid-out plan: Linux WebKit (CI) can report a zero-width drawing right after it appears, and a redraw
+      // can replace it. Read until the drawing has a width and two reads a frame apart agree.
+      const read = () => plan.evaluate(async svg => {
+        await new Promise(requestAnimationFrame);
         const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
         return [...svg.querySelectorAll('text')].map(t => ({cls:t.getAttribute('class'), text:t.textContent, px:parseFloat(t.getAttribute('font-size')) * scale}));
       });
+      let texts = await read();
+      for (let tries = 0, last = ''; tries < 40; tries++) {
+        const key = JSON.stringify(texts);
+        if (key === last && texts.length && texts[0].px > 0) break;
+        last = key;
+        await page.waitForTimeout(100);
+        texts = await read();
+      }
       for (const cls of ['cp-name', 'cp-area', 'cp-dim-text', 'cp-work', 'cp-entry']) assert.ok(texts.some(t => t.cls?.split(' ').includes(cls)), cls + ' is drawn');
       const small = texts.filter(t => t.px < 11).map(t => `${t.text} ${t.px.toFixed(1)} px`);
       assert.deepEqual(small, [], 'every text on the plan is at least 11 px');
