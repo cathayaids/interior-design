@@ -184,7 +184,92 @@ const overviewPieces = {
   counter:[.9,'cabinet'], island:[.9,'cabinet'], fridge:[1.7,'metal'],
   vanity:[.85,'cabinet'], toilet:[.55,'wall'], shower:[.1,'accent'],
   petPerch:[.86,'cabinet'], storageWall:[1.85,'cabinet'],
+  wardrobe:[2.01,'cabinet'], tvunit:[.48,'cabinet'], bookshelf:[2.02,'cabinet'],
 };
+
+// Lamp shades and bulbs glow with the lamps (setLamps); a little by day so a shade still reads as fabric with light behind it.
+const GLOW_DAY = 0.12, GLOW_NIGHT = 0.9;
+const GLOWS = /^(lamp|night|pendant)/;
+/** The hanging pieces the whole-home view keeps: the dining pendant over its table and the kitchen's upper run. */
+const keepHanging = (key, room) => key.startsWith('upper') || (key === 'pendant' && room.type === '餐廳');
+
+/** A material's look, so code-built pieces that made their own copy of the same finish share one draw call. */
+function finishKey(material) {
+  if (material.type !== 'MeshStandardMaterial') return material.uuid;
+  const m = material, hex = c => c ? c.getHexString() : '-', id = t => t?.uuid ?? '-';
+  return [m.type, hex(m.color), m.roughness, m.metalness, hex(m.emissive), m.emissiveIntensity, m.transparent, m.opacity,
+    m.side, m.vertexColors, m.depthWrite, m.alphaTest, m.envMapIntensity, m.bumpScale, m.userData.glow ?? '-',
+    id(m.map), id(m.normalMap), id(m.roughnessMap), id(m.bumpMap), id(m.emissiveMap), id(m.metalnessMap), id(m.aoMap)].join('|');
+}
+/** The attribute layout a merge needs to match (names, sizes and an index or not); null when it cannot merge. */
+function layoutKey(geometry) {
+  if (Object.keys(geometry.morphAttributes).length) return null;
+  return Object.keys(geometry.attributes).sort().map(name => `${name}:${geometry.attributes[name].itemSize}`).join(',')
+    + (geometry.index ? ':i' : ':n');
+}
+/** A plain float copy of a geometry: scanned models keep quantised or interleaved attributes that cannot take a bake. */
+function floatGeometry(geometry) {
+  const copy = new T.BufferGeometry();
+  for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    const {count, itemSize} = attribute, array = new Float32Array(count * itemSize);
+    for (let i = 0; i < count; i++) for (let k = 0; k < itemSize; k++) array[i * itemSize + k] = attribute.getComponent(i, k);
+    copy.setAttribute(name, new T.BufferAttribute(array, itemSize));
+  }
+  if (geometry.index) copy.setIndex(geometry.index.clone());
+  return copy;
+}
+
+/**
+ * tech-plan §draw calls: bake a furnished room's static meshes into one mesh per finish (and shadow flags). The
+ * originals stay in place but hidden, so picking a room, the lamps' glow and release() work on them as before.
+ * Returns the merged meshes (the caller frees their geometry).
+ */
+function mergeRoom(group, accept = () => true) {
+  group.updateMatrixWorld(true);
+  const toGroup = new T.Matrix4().copy(group.matrixWorld).invert(), relative = new T.Matrix4();
+  const buckets = new Map();
+  group.traverse(part => {
+    if (!part.isMesh || part.isInstancedMesh || part.isSkinnedMesh || Array.isArray(part.material) || !part.visible || !accept(part)) return;
+    const layout = layoutKey(part.geometry);
+    if (!layout) return;
+    relative.multiplyMatrices(toGroup, part.matrixWorld);
+    if (relative.determinant() <= 0) return;
+    const key = `${finishKey(part.material)}#${layout}#${part.castShadow}${part.receiveShadow}`;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push({part, matrix: relative.clone()});
+  });
+  const merged = [];
+  for (const parts of buckets.values()) {
+    if (parts.length < 2) continue;
+    const geometries = parts.map(({part, matrix}) => floatGeometry(part.geometry).applyMatrix4(matrix));
+    const geometry = mergeGeometries(geometries, false);
+    for (const g of geometries) g.dispose();
+    if (!geometry) continue;
+    const mesh = new T.Mesh(geometry, parts[0].part.material);
+    mesh.castShadow = parts[0].part.castShadow;
+    mesh.receiveShadow = parts[0].part.receiveShadow;
+    mesh.name = 'merged';
+    mesh.raycast = () => {};
+    for (const {part} of parts) part.visible = false;
+    group.add(mesh);
+    merged.push(mesh);
+  }
+  return merged;
+}
+
+/** A soft round falloff (warm centre to clear edge) for the floor light pools; data, so no canvas is needed. */
+function poolTexture(size = 64) {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const r = Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / (size / 2);
+    const a = r >= 1 ? 0 : Math.pow(1 - r, 1.8) * (0.55 + 0.45 * Math.cos(Math.min(1, r) * Math.PI / 2));
+    data.set([255, 255, 255, Math.round(255 * a)], (y * size + x) * 4);
+  }
+  const texture = new T.DataTexture(data, size, size);
+  texture.magFilter = texture.minFilter = T.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 /** The room's frame as a transform: a child at frame [x, z] lands where fromFrame puts it. */
 function frameGroup(frame = {}) {
@@ -220,7 +305,7 @@ function furnishWithBlocks(group, pieces, excluded, look) {
  */
 function furnishRoom(room, size, look, assets, materials, request) {
   if (!size?.shape || size.shape.roomId !== room.id) return null;
-  const geometry = roomLayout(size);
+  const geometry = roomLayout({...size, dress: true});
   const excluded = new Set(fitToShape(size, geometry).map(issue => issue.key));
   const group = frameGroup(size.shape.frame);
   group.name = `furniture:${room.id}`;
@@ -229,6 +314,7 @@ function furnishRoom(room, size, look, assets, materials, request) {
   let painter = null;
   const surfaces = new Map();
   const moved = [];
+  let merged = [];
   try {
     const targets = Object.keys(materials ?? {});
     built = buildScene(look, {size, geometry, assets, furnitureOnly: !targets.some(isSurface)});
@@ -247,11 +333,15 @@ function furnishRoom(room, size, look, assets, materials, request) {
     }
     for (const [key, pivot] of built.pieces) {
       const item = pivot.userData.item ?? {};
-      if (excluded.has(key) || item.hanging || item.wall || item.hidden) continue;
+      if (excluded.has(key) || item.wall || item.hidden || (item.hanging && !keepHanging(key, room))) continue;
       moved.push(pivot);
     }
+    for (const pivot of moved) dressPivot(pivot);
     for (const pivot of moved) group.add(pivot);
+    merged = mergeRoom(group);
   } catch {
+    for (const mesh of merged) { group.remove(mesh); mesh.geometry.dispose(); }
+    merged = [];
     painter?.dispose();
     painter = null;
     surfaces.clear();
@@ -263,6 +353,8 @@ function furnishRoom(room, size, look, assets, materials, request) {
     furnishWithBlocks(group, shapePieces(geometry), excluded, look);
   }
   const release = () => {
+    for (const mesh of merged) { group.remove(mesh); mesh.geometry.dispose(); }
+    merged = [];
     painter?.dispose();
     if (built) {
       // Hand the pieces back to their build so its own dispose frees exactly what it made, once.
@@ -275,6 +367,48 @@ function furnishRoom(room, size, look, assets, materials, request) {
     group.clear();
   };
   return {group, release, surfaces};
+}
+
+/**
+ * Ready one room piece for the whole home: its own point lights go (the home lights each room once, and pools of
+ * light on the floor stand in for the lamps), its shades and bulbs are tagged to glow with setLamps, a pendant gets a
+ * bulb under its shade, and the kitchen's upper run gets the tiled wall it hangs on (the home's walls stop at 1.1 m).
+ */
+function dressPivot(pivot) {
+  const lights = [];
+  pivot.traverse(part => { if (part.isLight) lights.push(part); });
+  for (const light of lights) { light.removeFromParent(); light.dispose?.(); }
+  const key = pivot.userData.key ?? pivot.name, item = pivot.userData.item ?? {};
+  if (GLOWS.test(key)) {
+    pivot.traverse(part => {
+      if (!part.isMesh || part.userData.shared) return;
+      for (const material of [part.material].flat()) if (material?.emissive && material.emissiveIntensity > 0) {
+        material.userData.glow = material.userData.glow ?? material.emissiveIntensity;
+        material.emissive.set('#ffcf8f');
+        material.emissiveIntensity = GLOW_DAY;
+      }
+    });
+  }
+  if (key === 'pendant') {
+    pivot.updateMatrixWorld(true);
+    const box = new T.Box3().setFromObject(pivot);
+    if (!box.isEmpty()) {
+      const bulb = new T.Mesh(new T.SphereGeometry(0.07, 16, 10), new T.MeshStandardMaterial({color:'#fff6e6', emissive:'#ffcf8f', emissiveIntensity:GLOW_DAY, roughness:1}));
+      bulb.material.userData.glow = 1;
+      bulb.position.set(0, box.min.y + 0.05, 0);
+      bulb.name = 'pendant:bulb';
+      pivot.add(bulb);
+    }
+  }
+  if (key.startsWith('upper')) {
+    const odd = Math.abs(Math.round((item.turn ?? 0) / (Math.PI / 2))) % 2;
+    const [sx, sz] = odd ? [item.sz, item.sx] : [item.sx, item.sz];
+    const back = new T.Mesh(new T.BoxGeometry(0.02, 1.35, sz + 0.02), new T.MeshStandardMaterial({color:'#efebe4', roughness:0.45}));
+    back.position.set(-sx / 2 - 0.011, 0.9 + 1.35 / 2, 0);
+    back.name = 'upper:backsplash';
+    back.castShadow = back.receiveShadow = true;
+    pivot.add(back);
+  }
 }
 
 /**
@@ -446,6 +580,11 @@ export function buildHomeOverview(home, {
     }
   }
 
+  // The walls' caps, window frames, sills, panes and door thresholds share five finishes: one draw call each.
+  const trims = new Set([capMaterial, frameMaterial, sillMaterial, threshold, glass]);
+  const trimMeshes = mergeRoom(model, part => trims.has(part.material) && part.name !== 'merged');
+  for (const mesh of trimMeshes) mesh.name = 'merged:trim';
+
   const columnMaterial = matte(STYLES.muji.wall);
   for (const column of home.columns ?? []) {
     const height = Math.min(column.height ?? storeys.get(column.storey)?.height ?? defaultHeight, CUT_HEIGHT);
@@ -508,6 +647,45 @@ export function buildHomeOverview(home, {
     });
   }
 
+  // Night: a soft warm pool of light on the floor under each lamp, bedside lamp and kept pendant, faked with one
+  // instanced additive decal (no lights, no shadows), so phones get the look for one draw call.
+  let lampLevel = 0;
+  const POOL_MAX = 160;
+  const pools = new T.InstancedMesh(new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({
+    map: poolTexture(), color: '#ff9d4d', transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  }), POOL_MAX);
+  pools.name = 'light-pools';
+  pools.frustumCulled = false;
+  pools.raycast = () => {};
+  pools.visible = false;
+  pools.count = 0;
+  model.add(pools);
+  const POOL_SIZE = [[/^pendant/, 2.8, 1.3], [/^lamp/, 2.4, 1.4], [/^night/, 1.5, 1.1]];
+  function refreshPools() {
+    const at = new T.Vector3(), place = new T.Matrix4(), tint = new T.Color(), floorBox = new T.Box3();
+    let n = 0;
+    for (const view of rooms.values()) for (const pivot of view.pieces?.group.children ?? []) {
+      const rule = POOL_SIZE.find(([test]) => test.test(pivot.userData.key ?? ''));
+      if (!rule || n >= POOL_MAX) continue;
+      pivot.updateWorldMatrix(true, false);
+      pivot.getWorldPosition(at);
+      // keep the pool on this room's floor: a lamp by an outer wall would otherwise glow on the slab outside
+      floorBox.setFromObject(view.floor);
+      const inside = Math.min(at.x - floorBox.min.x, floorBox.max.x - at.x, at.z - floorBox.min.z, floorBox.max.z - at.z);
+      const size = Math.max(0.6, Math.min(rule[1], 2 * inside + 0.2));
+      place.compose(at.setY(at.y + 0.03), new T.Quaternion(), new T.Vector3(size, 1, size));
+      pools.setMatrixAt(n, place);
+      pools.setColorAt(n, tint.setScalar(rule[2]));
+      n += 1;
+    }
+    pools.count = n;
+    pools.instanceMatrix.needsUpdate = true;
+    if (pools.instanceColor) pools.instanceColor.needsUpdate = true;
+    pools.visible = lampLevel > 0.01 && n > 0;
+  }
+  refreshPools();
+
   model.updateMatrixWorld(true);
   const bounds = new T.Box3().setFromObject(model);
   const ray = new T.Raycaster();
@@ -516,23 +694,24 @@ export function buildHomeOverview(home, {
     selected = rooms.get(id)?.highlight ?? null;
     if (selected) selected.visible = true;
   }
+  /** Lamps on at `level` (0 off … 1 full); the furniture lamps' shades glow and pool light on the floor with them. */
+  function setLamps(level) {
+    lampLevel = level;
+    // the rooms' ceiling lights stay soft at night so the lamps' own pools read, as in a lived-in evening
+    for (const lamp of lamps) lamp.intensity = lamp.userData.power * level * 0.6;
+    for (const view of rooms.values()) view.pieces?.group.traverse(part => {
+      if (!part.isMesh) return;
+      for (const material of [part.material].flat()) if (material?.userData.glow !== undefined) {
+        material.emissiveIntensity = GLOW_DAY + level * GLOW_NIGHT * (material.userData.glow > 1 ? 1.6 : 1);
+      }
+    });
+    pools.material.opacity = Math.min(1, level);
+    pools.visible = level > 0.01 && pools.count > 0;
+  }
   setSelectedRoom(selectedRoomId);
   return {
     model, bounds, setSelectedRoom, lamps,
-    /** Lamps on at `level` (0 off … 1 full); the furniture lamps' shades glow with them. */
-    setLamps(level) {
-      for (const lamp of lamps) lamp.intensity = lamp.userData.power * level;
-      for (const view of rooms.values()) for (const pivot of view.pieces?.group.children ?? []) {
-        if (!/lamp/i.test(pivot.name)) continue;
-        pivot.traverse(part => {
-          if (!part.isMesh) return;
-          for (const material of [part.material].flat()) if (material?.emissive) {
-            material.emissive.set('#ffcf8f');
-            material.emissiveIntensity = level * 0.9;
-          }
-        });
-      }
-    },
+    setLamps,
     applyRoomAssets(id, assets) {
       const view = rooms.get(id);
       if (disposed || !view || view.room.type === '走道' || view.assets === assets) return;
@@ -551,6 +730,8 @@ export function buildHomeOverview(home, {
         model.add(view.pieces.group);
         view.pieces.group.updateWorldMatrix(false, true);
       }
+      refreshPools();
+      if (view.pieces) setLamps(lampLevel);
     },
     roomAt(camera, pointer) {
       ray.setFromCamera(pointer, camera);
@@ -580,6 +761,7 @@ export function buildHomeOverview(home, {
       });
       for (const geometry of geometries) geometry.dispose();
       for (const material of materials) material.dispose();
+      pools.material.map.dispose();
       targets.length = 0;
       model.clear();
     },

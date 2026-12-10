@@ -76,7 +76,7 @@ export function roomRuleMinimum(rule) {
   }
 }
 
-function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, proposalDesk, designFurniture, shape, removed = [], positions = {}, edits = null, curatedItems: curatedSet }) {
+function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, windowType, deskByWindow = false, proposalDesk, designFurniture, dress = false, shape, removed = [], positions = {}, edits = null, curatedItems: curatedSet }) {
   // A list passed with the room is a whole curated set (fast-route). Products in the room's edits each replace one
   // piece, whether or not a draft saved them with the `individual` flag.
   const curatedItems = curatedSet ?? edits?.curatedItems ?? [];
@@ -230,7 +230,10 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   if (space === '衛浴') {
     // 乾濕分離：洗手台與馬桶沿左牆，淋浴間在右後角。不放地毯和窗簾
     const vz = B + 0.25 + 0.4, anchor = sized('vanity', box('vanity', L + 0.26, vz, 0.52, 0.8)), toilet = box('toilet', L + 0.36, Math.min(anchor.z + anchor.sz / 2 + 0.2 + 0.2, F - 0.25), 0.7, 0.4);
-    const ss = Math.min(0.95, w - 0.9, d - 0.3), shower = ss >= ROOM_MIN.shower ? box('shower', R - ss / 2 - 0.02, B + ss / 2 + 0.02, ss, ss) : null;
+    const ss = Math.min(0.95, w - 0.9, d - 0.3);
+    let shower = ss >= ROOM_MIN.shower ? box('shower', R - ss / 2 - 0.02, B + ss / 2 + 0.02, ss, ss) : null;
+    if (shower && shape && !shape.legacy && !hasPose('fixture:2')) shower = fitShower(geometry, {room:{w, d, h}, window, cabinet,
+      layout:{...empty, noCabinet:true, fixtures:[anchor, toilet]}}, shower, [anchor, toilet]);
     return done({ ...empty, sideboard: null, plant: null, rug: null, pendant: { x: 0, z: 0.1 * d }, anchor, noCabinet: true, noCurtain: true,
       fixtures: [anchor, toilet, ...(shower ? [shower] : [])] });
   }
@@ -279,7 +282,8 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
     });
     const standard = bedPlacement();
     const usual = bedroom(place('bed', ...standard));
-    const automatic = designFurniture && shape && !shape.legacy && usual.layout.bed;
+    // the whole-home 3D (dress) fits the bed too: a bed in a door swing is dropped there and the bedroom reads empty
+    const automatic = (designFurniture || dress) && shape && !shape.legacy && usual.layout.bed;
     if (!automatic) return usual;
 
     // Fit the initial bed before replaying any move or rotation. Locking only changes a flag on the fitted piece.
@@ -355,11 +359,74 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
       break;
     }
   }
+  if (space === '客廳' && shape && !shape.legacy) refitSeating(geometry, current, curated, hasPose);
   const result = finish(current, st, space);
   if (space === '客廳' && [4,6].includes(designFurniture?.tableSeats)) {
     addOpenDining(geometry, result, designFurniture.tableSeats, place, st);
   }
   return result;
+}
+
+/**
+ * A shaped living room whose template sofa stands in a door's swing (fitToShape → 'door') would lose the sofa: the
+ * whole-home 3D drops misfits and the room reads empty. Slide the seating group (sofa, table, lamp, side table, rug,
+ * pendant) along its wall, then try the same on the opposite wall (sofa turned to face the room), and keep the first
+ * arrangement where the sofa and table fit. Pieces the owner moved, curated sets and rectangle rooms are left alone.
+ * On the opposite wall the armchair and plant swap sides too; any companion that still misfits is left out.
+ */
+function refitSeating(geometry, current, curated, hasPose) {
+  const {layout} = current;
+  const group = ['sofa','table','lamp','sidetable','rug','pendant'];
+  if (!layout.sofa || curated.sofa || curated.table || group.some(hasPose)) return;
+  const misfits = result => new Set(fitToShape(geometry, result).map(issue => issue.key));
+  if (!fitToShape(geometry, current).some(issue => issue.key === 'sofa' && issue.reason === 'door')) return;
+  const {d} = geometry, sofa = layout.sofa, reach = d / 2 - sofa.sz / 2 - 0.05;
+  const edge = d / 2 - 0.05;
+  const shift = (p, dz, mirror) => p && {...p, x:mirror ? -p.x : p.x, z:Math.max(-edge, Math.min(edge, p.z + dz))};
+  const offsets = [0, ...Array.from({length:10}, (_, i) => (i + 1) * 0.15).flatMap(v => [-v, v])];
+  for (const mirror of [false, true]) for (const dz of offsets) {
+    if ((!mirror && dz === 0) || Math.abs(sofa.z + dz) > reach) continue;
+    const moved = Object.fromEntries(group.map(key => [key, shift(layout[key], dz, mirror)]));
+    if (mirror) {
+      moved.sofa = {...moved.sofa, turn:Math.PI};
+      moved.chair = layout.chair && {...layout.chair, x:-layout.chair.x};
+      moved.plant = layout.plant && {...layout.plant, x:-layout.plant.x};
+    }
+    const candidate = {...current, layout:{...layout, ...moved}};
+    if (!optionFits(geometry, candidate, [moved.sofa, moved.table].filter(Boolean), [], 0)) continue;
+    const bad = misfits(candidate);
+    if (bad.has('sofa') || bad.has('table')) continue;
+    for (const key of ['lamp','sidetable','chair','plant']) if (bad.has(key)) candidate.layout[key] = null;
+    current.layout = candidate.layout;
+    return;
+  }
+}
+
+/**
+ * The template shower stands in the back-right corner; in a shaped bath whose door opens near that corner the shower
+ * is a 'door' misfit and the whole-home 3D drops it. Try the other free corners (glass turned to face the room) and
+ * then smaller trays down to ROOM_MIN.shower; keep the template when nothing fits.
+ */
+function fitShower(geometry, base, shower, others) {
+  const {w, d} = geometry, L = -w / 2, R = w / 2, B = -d / 2, F = d / 2;
+  const fits = piece => !others.some(other => floorOverlap(piece, other))
+    && !fitToShape(geometry, {...base, layout:{...base.layout, fixtures:[...base.layout.fixtures, piece]}}).some(issue => issue.key === piece.key);
+  const keyed = piece => ({...piece, key:'fixture:2'});
+  if (fits(keyed(shower))) return shower;
+  // world footprints [sx, sz]: square trays first, then 100×75 / 100×70 cm trays that clear a door in the middle of a wall
+  const s0 = shower.sx, squares = [s0, 0.85, 0.8, ROOM_MIN.shower].filter((s, i, all) => s <= s0 && all.indexOf(s) === i);
+  const trays = [...squares.map(s => [s, s]), [1.0, 0.75], [0.75, 1.0], [1.0, 0.7], [0.7, 1.0]];
+  for (const [sx, sz] of trays) {
+    const hx = sx / 2 + 0.02, hz = sz / 2 + 0.02;
+    // the four corners, then walk-in trays slid along the back and front walls (the glass still faces the room)
+    const slides = Array.from({length:Math.max(0, Math.floor((w - 2 * hx) / 0.1))}, (_, i) => R - hx - (i + 1) * 0.1)
+      .flatMap(x => [[x, B + hz, 0], [x, F - hz, -Math.PI / 2]]);
+    for (const [x, z, ry] of [[R - hx, B + hz, 0], [R - hx, F - hz, -Math.PI / 2], [L + hx, F - hz, Math.PI], [L + hx, B + hz, Math.PI / 2], ...slides]) {
+      const piece = {...shower, x, z, sx, sz, ...(ry ? {ry} : {})};
+      if (fits(keyed(piece))) return piece;
+    }
+  }
+  return shower;
 }
 
 function diningGroup(count, x, z, variant) {
@@ -509,12 +576,96 @@ export function layoutFromPlacements(size, catalog) {
   return placementsLayout(size, shell, catalog);
 }
 
+/**
+ * #183 room dressing for the whole-home 3D (shaped rooms, size.dress): the template leaves bedrooms
+ * without a wardrobe, living rooms without a TV, studies without shelves and short kitchens without a fridge, so the
+ * home reads empty. Each piece takes a free stretch of real wall (IKEA sizes) where fitToShape and the room's other
+ * pieces allow; nothing is added when no wall is free. Pieces are drawn facing +x with their back on the left wall,
+ * and `turn` puts them on the other walls (R: π, B: −π/2, F: π/2), so sx/sz below are the footprint as it stands.
+ */
+const DRESSING = {
+  臥室: [{t:'wardrobe', depth:0.6, widths:[1.5, 1.0], walls:['R','F','B'], clear:0.7}],
+  客廳: [{t:'tvunit', depth:0.42, widths:[1.8, 1.2], walls:'facing', clear:0.9}],
+  書房: [{t:'bookshelf', depth:0.3, widths:[1.6, 0.8], walls:['B','F','R','L'], clear:0.6}],
+  廚房: [{t:'fridge', depth:0.72, widths:[0.7], walls:['B','F','R'], clear:0.7, near:'L', unless:'fridge'}],
+};
+function dressRoom(size, result) {
+  const plan = DRESSING[size.space];
+  if (!plan) return;
+  const {w, d} = result.room, geometry = {w, d, h:result.room.h, shape:size.shape};
+  const {layout} = result;
+  for (const item of plan) {
+    if (item.unless && (layout.fixtures ?? []).some(f => f.t === item.unless)) continue;
+    const sofa = layout.sofa;
+    const walls = item.walls === 'facing' ? (!sofa ? ['R','L','F','B'] : Math.abs(sofa.turn ?? 0) > 1 ? ['L','R'] : ['R','L']) : item.walls;
+    const target = item.walls === 'facing' && sofa ? sofa.z : null;
+    const piece = wallSpot(geometry, result, item, walls, target);
+    if (piece) layout.fixtures = [...(layout.fixtures ?? []), piece];
+  }
+  if (size.space === '客廳') lampBySofa(geometry, result);
+}
+/** A living room whose floor lamp was left out (or stands in a door's swing) gets one beside an end of the sofa. */
+function lampBySofa(geometry, result) {
+  const {layout} = result, sofa = layout.sofa;
+  const bad = r => new Set(fitToShape(geometry, r).map(issue => issue.key));
+  if (!sofa || (layout.lamp && !bad(result).has('lamp'))) return;
+  const size = POINT_SIZE_LAMP, others = [...occupiedRoomFurniture({...layout, lamp:null}), ...(layout.fixtures ?? [])]
+    .filter(p => p && !p.hanging && p.t !== 'upper' && p.t !== 'access');
+  const back = Math.abs(sofa.turn ?? 0) > 1 ? 1 : -1, ends = [0, 0.3, 0.6].flatMap(gap => [1, -1].map(s => sofa.z + s * (sofa.sz / 2 + size / 2 + 0.04 + gap)));
+  for (const z of ends) for (const dx of [0, 0.25, 0.5]) {
+    const lamp = {x:sofa.x - back * (dx - (sofa.sx / 2 - size / 2 - 0.02)), z, sx:size, sz:size};
+    if (others.some(p => floorOverlap(lamp, p))) continue;
+    const candidate = {...result, layout:{...layout, lamp}};
+    if (bad(candidate).has('lamp')) continue;
+    layout.lamp = lamp;
+    return;
+  }
+  if (layout.lamp) layout.lamp = null;
+}
+const POINT_SIZE_LAMP = 0.44;
+function wallSpot(geometry, result, {t, depth, widths, clear, near}, walls, target) {
+  const {w, d} = geometry, {layout, cabinet} = result;
+  const occupied = [...occupiedRoomFurniture(layout), layout.sideboard, layout.nightA, layout.nightB,
+    !layout.noCabinet && cabinet && {x:(cabinet.x0 + cabinet.x1) / 2, z:-d / 2 + cabinet.depth / 2, sx:cabinet.x1 - cabinet.x0, sz:cabinet.depth}]
+    .filter(Boolean).filter(p => !p.hanging && p.t !== 'upper');
+  const key = `${t}:dress`;
+  for (const width of widths) for (const wall of walls) {
+    const side = wall === 'L' || wall === 'R', along = side ? d : w;
+    if (width > along - 0.2) continue;
+    const limit = along / 2 - width / 2 - 0.05, steps = [];
+    for (let v = -limit; v <= limit + 1e-9; v += 0.1) steps.push(v);
+    // try the spot nearest the goal first: the sofa's z for a TV, the counter's end for a fridge, else mid-wall
+    const goal = side ? target ?? 0 : near === 'L' ? -w / 2 : near === 'R' ? w / 2 : 0;
+    steps.sort((a, b) => Math.abs(a - goal) - Math.abs(b - goal));
+    for (const v of steps) {
+      const piece = wall === 'L' ? {x:-w / 2 + depth / 2 + 0.01, z:v, sx:depth, sz:width, turn:0}
+        : wall === 'R' ? {x:w / 2 - depth / 2 - 0.01, z:v, sx:depth, sz:width, turn:Math.PI}
+        : wall === 'B' ? {x:v, z:-d / 2 + depth / 2 + 0.01, sx:width, sz:depth, turn:-Math.PI / 2}
+        : {x:v, z:d / 2 - depth / 2 - 0.01, sx:width, sz:depth, turn:Math.PI / 2};
+      const front = wall === 'L' ? {x:piece.x + depth / 2 + clear / 2, z:v, sx:clear, sz:width}
+        : wall === 'R' ? {x:piece.x - depth / 2 - clear / 2, z:v, sx:clear, sz:width}
+        : wall === 'B' ? {x:v, z:piece.z + depth / 2 + clear / 2, sx:width, sz:clear}
+        : {x:v, z:piece.z - depth / 2 - clear / 2, sx:width, sz:clear};
+      if (occupied.some(p => floorOverlap(piece, p) || floorOverlap(front, p))) continue;
+      const candidate = {t, ...piece, key};
+      const checking = {...result, layout:{...layout, fixtures:[...(layout.fixtures ?? []), candidate,
+        {...front, t:'access', key:'access:dress', h:0}]}};
+      // the piece must fit the real walls; the space in front of it only has to be inside the room (a door may open into it)
+      if (fitToShape(geometry, checking).some(issue => issue.key === key || (issue.key === 'access:dress' && issue.reason !== 'door'))) continue;
+      return {t, ...piece, key:t};
+    }
+  }
+  return null;
+}
+
 export function roomLayout(size) {
   if (size.edits?.v === 2) return layoutFromPlacements(size, size.catalog);
   const geometry = roomLayoutBase(size);
   const options = size.designFurniture;
   if (options?.storageWall === true && ['客廳','書房','儲藏室'].includes(size.space)) addStorageWall(size,geometry);
   if (options?.petPerch === true && size.space === '客廳') addPetPerch(size,geometry);
+  // the whole-home 3D asks for it (size.dress); the single-room editor keeps its own pieces until the owner adds more
+  if (size.dress && size.shape && !size.shape.legacy && !size.roomRef) dressRoom(size, geometry);
   const registered = Object.hasOwn(roomRegistry, size.roomRef) && roomRegistry[size.roomRef];
   if (registered) {
     geometry.shell = registered.layout;

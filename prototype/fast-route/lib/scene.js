@@ -3,6 +3,7 @@
 // (scripts/render-refs.mjs, closed room + path tracing). No downloads besides one small HDRI.
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -402,7 +403,9 @@ export function pieceItems({ layout, room }) {
   (layout.fixtures ?? []).forEach((f, i) => take(keys[i], f, f?.t === 'upper' ? { hanging: true } : undefined));
   for (const p of [...(layout.own ?? []), ...(layout.added ?? [])]) take(p.key, p);
   const host = layout.sofa ?? (layout.bed?.bunk ? null : layout.bed);
-  if (host && room) out.art = { key: 'art', x: -room.w / 2 + 0.04, z: host.z, sx: 0.06, sz: 0.98, turn: 0, wall: true };
+  // a sofa turned to face the room from the right-hand wall (layout refitSeating) hangs its art on that wall
+  const flip = host && Math.abs(Math.abs(host.turn ?? 0) - Math.PI) < 0.01;
+  if (host && room) out.art = { key: 'art', x: flip ? room.w / 2 - 0.04 : -room.w / 2 + 0.04, z: host.z, sx: 0.06, sz: 0.98, turn: flip ? Math.PI : 0, wall: true };
   return out;
 }
 
@@ -837,6 +840,45 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         tag(put(g, new T.BoxGeometry(f.sx - 0.05, 0.86, f.sz - 0.05), doorMat, [0, 0.43, 0]), 'cabinet:door');
         tag(put(g, soft(f.sx, 0.05, f.sz, 0.013), stone, [0, 0.885, 0]), 'cabinet:top');
       }
+      else if (f.t === 'wardrobe') {
+        // IKEA-style two- or three-door wardrobe (PAX-like, 2.01 m): white carcass, light-oak handles, dark door seams
+        const doors = Math.max(2, Math.round(f.sz / 0.5)), dark = std({ color: '#3a352f', roughness: 0.9 });
+        put(g, new T.BoxGeometry(f.sx - 0.04, 0.07, f.sz - 0.04), dark, [0, 0.035, 0]);
+        tag(put(g, soft(f.sx, 1.94, f.sz, 0.008), white, [0, 0.07 + 0.97, 0]), 'cabinet:door');
+        for (let i = 1; i < doors; i++) put(g, new T.BoxGeometry(0.006, 1.86, 0.006), dark, [f.sx / 2 + 0.002, 1.04, -f.sz / 2 + i * f.sz / doors], { cast: false });
+        for (let i = 0; i < doors; i++) put(g, new T.BoxGeometry(0.022, 0.32, 0.022), accentWood, [f.sx / 2 + 0.012, 1.1, -f.sz / 2 + (i + (i % 2 ? 0.12 : 0.88)) * f.sz / doors]);
+      }
+      else if (f.t === 'tvunit') {
+        // low TV bench (BESTÅ-like) on oak legs, two light-oak drawer fronts, a 55" TV on a small foot
+        put(g, new T.BoxGeometry(f.sx, 0.36, f.sz), white, [0, 0.12 + 0.18, 0]);
+        for (const side of [-1, 1]) put(g, new T.BoxGeometry(0.012, 0.3, f.sz / 2 - 0.04), accentWood, [f.sx / 2 + 0.006, 0.3, side * f.sz / 4]);
+        legs(g, f.sx - 0.02, f.sz - 0.04, 0.12);
+        const tvW = Math.min(1.23, f.sz - 0.1), screen = std({ color: '#121314', roughness: 0.18, metalness: 0.2 });
+        put(g, new T.BoxGeometry(0.035, 0.71, tvW), screen, [-0.04, 0.48 + 0.06 + 0.355, 0]);
+        put(g, new T.BoxGeometry(0.16, 0.02, 0.3), screen, [-0.03, 0.49, 0]); put(g, new T.BoxGeometry(0.03, 0.08, 0.06), screen, [-0.05, 0.53, 0]);
+      }
+      else if (f.t === 'bookshelf') {
+        // BILLY-like white shelves (2.02 m), books as one vertex-coloured mesh per shelf unit
+        const units = Math.max(1, Math.round(f.sz / 0.8)), t = 0.018, H = 2.02, parts = [], spines = [];
+        for (let u = 0; u < units; u++) {
+          const z0 = -f.sz / 2 + u * f.sz / units, uw = f.sz / units;
+          parts.push(new T.BoxGeometry(f.sx, H, t).translate(0, H / 2, z0 + t / 2), new T.BoxGeometry(f.sx, H, t).translate(0, H / 2, z0 + uw - t / 2));
+          for (const y of [0.06, 0.42, 0.78, 1.14, 1.5, 1.86, H - t / 2]) parts.push(new T.BoxGeometry(f.sx, t, uw - 2 * t).translate(0, y, z0 + uw / 2));
+          for (const [k, y] of [0.07, 0.43, 0.79, 1.15, 1.51].entries()) {
+            let z = z0 + t + 0.02;
+            while (z < z0 + uw - t - 0.06 && (k + Math.floor(z * 10)) % 7 !== 6) {
+              const th = 0.022 + rand() * 0.02, bh = 0.2 + rand() * 0.09, depth = 0.17 + rand() * 0.05;
+              const c = new T.Color(BOOK_COLOURS[Math.floor(rand() * BOOK_COLOURS.length)]);
+              const b = new T.BoxGeometry(depth, bh, th).translate(-f.sx / 2 + depth / 2 + 0.02, y + t / 2 + bh / 2, z + th / 2).toNonIndexed();
+              b.setAttribute('color', new T.Float32BufferAttribute(Array.from({ length: b.attributes.position.count }, () => [c.r, c.g, c.b]).flat(), 3));
+              spines.push(b); z += th + 0.003;
+            }
+          }
+        }
+        parts.push(new T.BoxGeometry(0.006, H, f.sz).translate(-f.sx / 2 + 0.003, H / 2, 0));
+        put(g, mergeGeometries(parts), white, [0, 0, 0]); for (const part of parts) part.dispose();
+        if (spines.length) { put(g, mergeGeometries(spines), std({ vertexColors: true, roughness: 0.85 }), [0, 0, 0]); for (const b of spines) b.dispose(); }
+      }
       else if (f.t === 'fridge') { put(g, soft(f.sx, 1.82, f.sz, 0.02), steel, [0, 0.91, 0]); put(g, new T.BoxGeometry(0.01, 0.5, 0.02), metal, [f.sx / 2 + 0.006, 1.2, f.sz / 2 - 0.08]); }
       else if (f.t === 'vanity') {
         tag(put(g, new T.BoxGeometry(f.sx - 0.03, 0.5, f.sz), doorMat, [-0.015, 0.55, 0]), 'cabinet:door'); tag(put(g, new T.BoxGeometry(f.sx, 0.03, f.sz), stone, [0, 0.815, 0]), 'cabinet:top');
@@ -844,9 +886,11 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         put(g, new T.BoxGeometry(0.02, 0.8, f.sz - 0.1), std({ color: '#cfd9dc', roughness: 0.05, metalness: 0.9 }), [-f.sx / 2 + 0.012, 1.55, 0], { cast: false });   // 鏡子
       } else if (f.t === 'toilet') { put(g, soft(0.5, 0.38, 0.36, 0.1), ceramic, [0.08, 0.21, 0]); put(g, soft(0.18, 0.4, 0.38, 0.04), ceramic, [-0.25, 0.6, 0]); put(g, soft(0.44, 0.03, 0.36, 0.014), ceramic, [0.1, 0.41, 0]); }
       else if (f.t === 'shower') {
-        put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), ceramic, [0, 0.02, 0]);
-        put(g, new T.BoxGeometry(0.012, 1.95, f.sz), glass, [-f.sx / 2, 1.0, 0], { cast: false }); put(g, new T.BoxGeometry(f.sx, 1.95, 0.012), glass, [0, 1.0, f.sz / 2], { cast: false });
-        put(g, new T.CylinderGeometry(0.01, 0.01, 1.1, 8), steel, [f.sx / 2 - 0.08, 1.5, -f.sz / 2 + 0.08]); put(g, new T.CylinderGeometry(0.09, 0.09, 0.02, 20), steel, [f.sx / 2 - 0.2, 2.02, -f.sz / 2 + 0.2]);
+        // ry turns the tray into another corner; sx/sz are the world footprint, so swap them on a quarter turn
+        const [sx, sz] = Math.abs(Math.round((f.ry ?? 0) / (Math.PI / 2))) % 2 ? [f.sz, f.sx] : [f.sx, f.sz];
+        put(g, new T.BoxGeometry(sx, 0.04, sz), ceramic, [0, 0.02, 0]);
+        put(g, new T.BoxGeometry(0.012, 1.95, sz), glass, [-sx / 2, 1.0, 0], { cast: false }); put(g, new T.BoxGeometry(sx, 1.95, 0.012), glass, [0, 1.0, sz / 2], { cast: false });
+        put(g, new T.CylinderGeometry(0.01, 0.01, 1.1, 8), steel, [sx / 2 - 0.08, 1.5, -sz / 2 + 0.08]); put(g, new T.CylinderGeometry(0.09, 0.09, 0.02, 20), steel, [sx / 2 - 0.2, 2.02, -sz / 2 + 0.2]);
       }
     }));
   }
@@ -900,7 +944,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
 
   /* art above the sofa or the bed */
   if (!glbShell && (S || (B && !B.bunk))) keyed('art', () => {
-    const ax = -w / 2 + 0.02, ay = 1.62;
+    const ax = (ITEMS.art?.x ?? -w / 2 + 0.04) - 0.02, ay = 1.62;   // drawn unturned at the art's pivot; a flipped pivot puts it on the right wall
     add(new T.BoxGeometry(0.035, 0.72, 0.98), std({ color: look.frameArt ?? '#2a2622', roughness: 0.5 }), [ax + 0.0175, ay, (S ?? B).z]);
     add(new T.PlaneGeometry(0.9, 0.64), std({ map: tex(artTexture(look)), roughness: 0.95 }), [ax + 0.037, ay, (S ?? B).z], { rot: [0, Math.PI / 2, 0], cast: false });
   });
