@@ -871,7 +871,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         // 壁掛: no tank, the bowl hangs off the wall with open floor under it; the cistern is in the wall behind a flush plate
         put(g, soft(0.5, 0.26, 0.36, 0.1), ceramic, [0.08, 0.3, 0]); put(g, new T.BoxGeometry(0.16, 0.2, 0.26), ceramic, [-0.25, 0.32, 0]);
         put(g, soft(0.44, 0.03, 0.36, 0.014), ceramic, [0.1, 0.445, 0]);
-        put(g, new T.BoxGeometry(0.03, 0.8, 0.38), std({ color: '#e4e0d8', roughness: 0.5 }), [-0.325, 0.4, 0]);   // 牆面包覆（水箱藏在牆裡）
+        put(g, new T.BoxGeometry(0.03, 0.8, 0.38), std({ color: '#d6d0c5', roughness: 0.5 }), [-0.325, 0.4, 0]);   // 牆面包覆（水箱藏在牆裡）
         put(g, new T.BoxGeometry(0.014, 0.15, 0.24), steel, [-0.303, 0.66, 0]);                                 // 沖水面板
         put(g, new T.BoxGeometry(0.006, 0.12, 0.1), ceramic, [-0.294, 0.66, -0.058]); put(g, new T.BoxGeometry(0.006, 0.12, 0.1), ceramic, [-0.294, 0.66, 0.058]);
       } else if (f.t === 'toilet') { put(g, soft(0.5, 0.38, 0.36, 0.1), ceramic, [0.08, 0.21, 0]); put(g, soft(0.18, 0.4, 0.38, 0.04), ceramic, [-0.25, 0.6, 0]); put(g, soft(0.44, 0.03, 0.36, 0.014), ceramic, [0.1, 0.41, 0]); }

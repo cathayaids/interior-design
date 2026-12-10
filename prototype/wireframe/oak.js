@@ -217,6 +217,15 @@ const cataloguePicture = productId => './imagery/catalog/' + productId + '.webp'
 const hasCataloguePicture = productId => /^mock-(sofa|table|chair)-0[1-8]$/.test(productId);
 /** #179: the picture of a built-in variant: its trial product's picture, else the one rendered from its own 3D model. */
 const variantPicture = (key, variant, index) => variant?.picture ? {src:cataloguePicture(variant.picture)} : {piece:piecePicture(key, index)};
+// #179: the card of a size variant carries a small width mark, so 浴櫃 60 / 80 / 100 公分 read apart at a glance. The size
+// is the piece's footprint with that variant in this room, so 目前的床 shows the room's own bed. [word, which side]
+const SIZE_MARKS = {rug:['寬', Math.min], dtable:['寬', Math.max], vanity:['寬', Math.max], bed:['寬', Math.min], desk:['深', Math.min]};
+function sizeMark(room, key, index) {
+  const mark = SIZE_MARKS[key];
+  if (!mark) return null;
+  const piece = findPiece(roomLayout({...room, edits:{...room.edits, variants:{...room.edits?.variants, [key]:index}}}).layout, key);
+  return piece ? mark[0] + ' ' + Math.round(mark[1](piece.sx, piece.sz) * 100) : null;
+}
 const millimetres = size => size.width + ' × ' + size.depth + ' × ' + size.height + ' mm';
 /** I1 (NQ_Review 04): the editor says once, in one small label, that its products and prices are demo data. */
 const demoDataLabel = () => el('small', {class:'demo-data-label'}, '示範資料');
@@ -5043,14 +5052,15 @@ function editPage() {
    * thumbnail (`model`), a picture (`src`, drawn over the colour tile so a missing file still shows the tile), the
    * living room's variant photo (`photo`), or, with none of them, the library's colour tile.
    */
-  function cardThumb({model, src, piece, photo, color} = {}) {
+  function cardThumb({model, src, piece, photo, color, mark} = {}) {
     if (photo) return el('span', {class:'lib-thumb furniture-thumb ' + photo.key, 'aria-hidden':'true'}, el('img', {src:photo.src, alt:''}));
     const css = model && libraryData ? thumbnailStyle(libraryData, model, 64) : null;
     const tile = 'background:' + (color ?? '#e8e1d5');
     // #179: a picture rendered from the piece's 3D model is an <img> over the colour tile, so a file that fails to load
     // falls back to the tile.
     if (!css && piece) return el('span', {class:'lib-thumb piece-thumb', 'aria-hidden':'true', style:tile},
-      el('img', {src:piece, alt:'', decoding:'async', onerror:event => event.currentTarget.remove()}));
+      el('img', {src:piece, alt:'', decoding:'async', onerror:event => event.currentTarget.remove()}),
+      mark && el('span', {class:'size-mark'}, mark));
     return el('span', {class:'lib-thumb', 'aria-hidden':'true', style:css ? Object.entries(css).map(([k, v]) => k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ':' + v).join(';')
       : src ? tile + ' url("' + src + '") center / cover no-repeat' : tile});
   }
@@ -5198,7 +5208,7 @@ function editPage() {
           type:'button', class:'lib-item option-card', 'aria-pressed':String(!removed && !productNow && variantNow === index), ...(verdict.ok ? {} : {disabled:''}),
           onclick:() => run({op:'swap', target:item.key, variant:index}, '.option-cards [aria-pressed="true"]'),
         },
-        cardThumb({...variantPicture(item.key, variant, index), color:item.materials.find(m => m.id === materialNow)?.color}),
+        cardThumb({...variantPicture(item.key, variant, index), color:item.materials.find(m => m.id === materialNow)?.color, mark:sizeMark(room, item.key, index)}),
         // E's 示意款 wording: the piece's own name (霧灰模組沙發), 示意款, then the price change.
         el('strong', {}, variant.name),
         el('small', {}, '示意款'),
@@ -5574,7 +5584,7 @@ function editPage() {
         const verdict = legacy || index === variantNow ? {ok:true} : validateEdit(room, {op:'swap', target:item.key, variant:index});
         return cardOf({pressed:!removed && !productNow && variantNow === index, disabled:!verdict.ok, title:verdict.ok ? null : verdict.reason,
           thumb:cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
-            : {...variantPicture(item.key, variant, index), color:item.materials.find(m => m.id === materialNow)?.color}),
+            : {...variantPicture(item.key, variant, index), color:item.materials.find(m => m.id === materialNow)?.color, mark:sizeMark(room, item.key, index)}),
           // The piece's own name (霧灰模組沙發), the same one the toast and quote use, not its fabric (霧灰布).
           name:variant.name, line:'示意款',
           cost:index === variantNow ? '目前的' : variant.delta ? signed(variant.delta) : '同價・示意',
@@ -15007,7 +15017,7 @@ const pages = {
     // falls back to the plain note.
     const noPicture = () => el('span', {class:'no-product-picture'}, '示意款・沒有商品圖');
     const samplePicture = () => piecePicture(sampleKey, 0)
-      ? el('img', {src:piecePicture(sampleKey, 0), alt:piecesFor(PIECE_PICTURES[sampleKey])[sampleKey].label + '的示意模型圖',
+      ? el('img', {class:'piece-picture', src:piecePicture(sampleKey, 0), alt:piecesFor(PIECE_PICTURES[sampleKey])[sampleKey].label + '的示意模型圖',
         onerror:event => event.currentTarget.replaceWith(noPicture())})
       : noPicture();
     // A piece that was taken out of the room has nothing to show or to change here; a piece locked in the editor is shown

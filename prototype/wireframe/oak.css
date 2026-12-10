@@ -816,8 +816,10 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
 .own-card{border:1.5px dashed var(--muted)}
 .own-icon{display:grid;place-items:center;background:var(--linen)}
 .lib-thumb.furniture-thumb{overflow:hidden}
-.lib-thumb.piece-thumb{overflow:hidden}
-.lib-thumb.piece-thumb img{display:block;width:100%;height:100%;object-fit:contain;background:var(--paper)}
+.lib-thumb.piece-thumb{position:relative;overflow:hidden}
+.lib-thumb.piece-thumb img{display:block;width:100%;height:100%;object-fit:contain;background:var(--linen)}
+/* #179: a size variant's width, in 公分, in the picture's corner. */
+.piece-thumb .size-mark{position:absolute;right:4px;bottom:4px;padding:1px 6px;border-radius:12px;background:#FFFFFF;color:var(--ink);font-size:11px;font-weight:600;line-height:1.3;white-space:nowrap}
 .furniture-thumb img{width:100%;height:100%;object-fit:cover;transform:scale(2.8)}
 .furniture-thumb.chair img{object-position:100% 50%;transform-origin:61% 71%}
 .furniture-thumb.sofa img{transform-origin:47% 92%}
@@ -2299,7 +2301,10 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .edit-item-title{font-size:18px;margin:0}
 .nudge-pad{display:grid;grid-template-columns:repeat(4,44px);gap:6px}
 .nudge-btn{min-width:44px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:#FFFFFF;font-size:18px}
-.option-card[disabled]{opacity:.5;cursor:not-allowed}
+/* #179: a style that cannot be picked fades its words and keeps its picture readable. */
+.option-card[disabled]{opacity:1;cursor:not-allowed}
+.option-card[disabled]>:not(.lib-thumb){opacity:.5}
+.option-card[disabled]>.lib-thumb{opacity:.75}
 .ai-mode{color:var(--muted)}
 .ai-preview{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:16px;background:#F6F4EF}
 .ai-preview ul{margin:0;padding:0;list-style:none}
@@ -3251,6 +3256,8 @@ main > .storage-notice ~ .edit-board {flex:1 1 auto;height:auto;min-height:min(5
 }
 /* D1: a trial product is shown with the picture of its own model; a piece without a product has no picture. */
 .product-spotlight .spot-img.product-picture img,.tier-card .tier-img.product-picture img {transform:none;object-fit:contain;background:var(--paper)}
+/* #179: a piece picture is drawn on the cards' linen, so its frame runs on into the box. */
+.product-spotlight .spot-img.product-picture img.piece-picture {background:var(--linen)}
 .product-picture .no-product-picture {display:grid;place-items:center;width:100%;height:100%;padding:4px;font-size:11px;line-height:1.3;text-align:center;color:rgba(31,29,26,.62)}
 .tier-card small {overflow-wrap:anywhere;line-height:1.35}
 .tier-card:disabled {cursor:default}
