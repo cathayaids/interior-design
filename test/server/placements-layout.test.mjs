@@ -15,7 +15,7 @@ import { goldenRooms } from '../../prototype/fast-route/test/golden/rooms.mjs';
 import { goldenOutputs, diffGolden } from '../../prototype/fast-route/test/golden/outputs.mjs';
 const { sceneSpec } = await import('../../prototype/fast-route/lib/scene.js');
 import { STYLES } from '../../prototype/fast-route/lib/taste.js';
-import { editedLook } from '../../prototype/fast-route/lib/edit-furniture-catalog.js';
+import { editedLook, piecesFor } from '../../prototype/fast-route/lib/edit-furniture-catalog.js';
 import { loadCatalog } from '../../prototype/fast-route/test/catalog-env.mjs';
 const dir = mkdtempSync(join(tmpdir(), 'ad086-'));
 let doc;
@@ -54,6 +54,33 @@ for (const [name, room] of Object.entries(rooms)) test(`${name}: real v2 rendere
   const actual = goldenOutputs(v2, STYLES.muji, {catalog:cat});
   const diff = diffGolden({[name]:expected}, {[name]:actual});
   assert.deepEqual(diff, [], diff.join('\n'));
+});
+
+// #195: the golden rooms hold default pieces; a swap is an edit, and v2 rounds an edited rug to the catalogue's step.
+test('every swapped variant draws the same scene in v1 and v2, with no size snapped', () => {
+  let swaps = 0;
+  for (const [name, source] of Object.entries(rooms)) {
+    const {layout} = roomLayout(source), keys = new Set([...Object.keys(layout).filter(k => layout[k]?.sx), ...(layout.fixtures ?? []).map(f => f.key)]);
+    for (const [key, info] of Object.entries(piecesFor(source.space))) {
+      if (!keys.has(key) || source.edits.curatedItems?.some(row => row.slotId === key)) continue;
+      for (let variant = 1; variant < (info.variants?.length ?? 0); variant++) {
+        const room = structuredClone(source);
+        room.edits.variants = {...room.edits.variants, [key]:variant};
+        const out = convertV1ToV2(room, room.edits, catalog), v2 = {...room, catalog, edits:out.state};
+        const geom = roomLayout(v2);
+        const names = Object.fromEntries(Object.entries(out.keyMap).map(([k, id]) => [k, geom.instanceKeys[id]]));
+        const rename = value => JSON.parse(JSON.stringify(value).replace(/own:\d+|added:\d+/g, k => names[k] ?? k));
+        const groups = spec => Object.groupBy(spec, n => n.piece ?? '(room)');
+        const ga = groups(rename(sceneSpec(room, STYLES.muji))), gb = groups(sceneSpec(v2, STYLES.muji));
+        const changed = [...new Set([...Object.keys(ga), ...Object.keys(gb)])].filter(k => JSON.stringify(ga[k]) !== JSON.stringify(gb[k]));
+        // A catalogue product whose size the catalogue corrects (size_changed) is the only allowed difference.
+        assert.deepEqual(out.losses.filter(l => l.kind === 'size_snapped'), [], `${name} ${key} #${variant}`);
+        assert.deepEqual(changed.sort(), [...new Set(out.losses.filter(l => l.kind === 'size_changed').map(l => l.key))].sort(), `${name} ${key} #${variant}`);
+        swaps++;
+      }
+    }
+  }
+  assert.ok(swaps >= 24, `${swaps} swaps`);
 });
 
 test('materials resolve from v2 selections and surfaces without changing the saved state', async () => {

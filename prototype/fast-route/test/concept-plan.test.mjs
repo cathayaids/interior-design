@@ -2,7 +2,7 @@
 // 坪 estimate per room, and the work area only when they asked for one. Fixed briefs, no network.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { conceptPlanNote, conceptPlanRooms, conceptPlanSvg, planTemplate, wantsWorkspace } from '../lib/concept-plan.js';
+import { DESK_PLAN_PX, PHONE_PLAN_PX, conceptPlanNote, conceptPlanRooms, conceptPlanSvg, planTemplate, wantsWorkspace } from '../lib/concept-plan.js';
 
 const rooms = (...names) => names.map(name => ({name}));
 const TWO_ROOM = rooms('主臥', '次臥', '客廳', '廚房', '衛浴');
@@ -121,4 +121,87 @@ test('no rooms, no plan', () => {
   assert.equal(conceptPlanSvg([]), '');
   assert.equal(conceptPlanSvg(undefined), '');
   assert.deepEqual(conceptPlanRooms([]), []);
+});
+
+// ---- #186: labels a person can read on a phone, and never on a door swing -----------------------------------------
+const FOUR_ROOM = rooms('主臥', '次臥 1', '次臥 2', '次臥 3', '客廳', '餐廳', '廚房');            // 「四房兩廳」
+const THREE_LIVING = rooms('主臥', '次臥 1', '次臥 2', '客廳', '餐廳', '廚房');                   // 「三房兩廳」
+const THREE_AND_STUDY = rooms('主臥', '次臥 1', '次臥 2', '客廳', '餐廳', '廚房', '書房', '衛浴'); // 「三房兩廳，其中一間當書房」
+const LAYOUTS = [['套房', STUDIO], ['兩房一廳', TWO_ROOM], ['三房兩廳', THREE_LIVING], ['三房兩廳（書房、衛浴）', THREE_ROOM],
+  ['四房兩廳', FOUR_ROOM], ['三房兩廳＋書房', THREE_AND_STUDY]];
+const num = (tag, name) => Number(tag.match(new RegExp(`\\b${name}="([^"]*)"`))[1]);
+const viewBox = svg => svg.match(/viewBox="([^"]*)"/)[1].split(' ').map(Number);
+/** Every text with its font size and its box on the plan (a generous estimate: CJK 1 em, other characters .62 em). */
+const textBoxes = svg => [...svg.matchAll(/<text class="([^"]*)"([^>]*)>([^<]*)<\/text>/g)].map(([, cls, attrs, text]) => {
+  const size = num(attrs, 'font-size'), x = num(attrs, 'x'), y = num(attrs, 'y');
+  const wide = [...text].reduce((sum, char) => sum + (/[　-鿿＀-￯]/.test(char) ? 1 : char === ' ' ? .35 : .62), 0) * size;
+  const anchor = attrs.match(/text-anchor="([^"]*)"/)?.[1] ?? 'start', central = /dominant-baseline="central"/.test(attrs);
+  const left = anchor === 'middle' ? x - wide / 2 : anchor === 'end' ? x - wide : x;
+  const top = central ? y - size * .6 : y - size;
+  return {cls, text, size, x0:left, x1:left + wide, z0:top, z1:top + size * 1.2};
+});
+const roomLabels = svg => textBoxes(svg).filter(box => /^cp-(name|area)/.test(box.cls));
+/** Each door's swing: hinge and radius (its leaf is drawn from the hinge). */
+const swings = svg => [...svg.matchAll(/<line class="cp-leaf"([^>]*)\/>/g)].map(([, attrs]) => {
+  const hinge = [num(attrs, 'x1'), num(attrs, 'y1')];
+  return {hinge, radius:Math.hypot(num(attrs, 'x2') - hinge[0], num(attrs, 'y2') - hinge[1])};
+});
+/** A label box touches a swing when it reaches into the quarter circle the door sweeps (or its leaf). */
+const touchesSwing = (box, {hinge, radius}, svg) => {
+  const nearest = [Math.min(Math.max(hinge[0], box.x0), box.x1), Math.min(Math.max(hinge[1], box.z0), box.z1)];
+  if (Math.hypot(nearest[0] - hinge[0], nearest[1] - hinge[1]) >= radius) return false;
+  // Inside the circle: only the quarter on the door's side counts. The arc's two ends bound it.
+  const arcs = [...svg.matchAll(/<path class="cp-swing" d="M([\d.-]+) ([\d.-]+)A[^ ]+ [^ ]+ 0 0 [01] ([\d.-]+) ([\d.-]+)"/g)]
+    .map(match => match.slice(1).map(Number))
+    .filter(([lx, lz, ox, oz]) => Math.abs(Math.hypot(lx - hinge[0], lz - hinge[1]) - radius) < .02 && Math.abs(Math.hypot(ox - hinge[0], oz - hinge[1]) - radius) < .02);
+  return arcs.some(([lx, lz, ox, oz]) => {
+    const quad = {x0:Math.min(hinge[0], lx, ox), x1:Math.max(hinge[0], lx, ox), z0:Math.min(hinge[1], lz, oz), z1:Math.max(hinge[1], lz, oz)};
+    const part = {x0:Math.max(box.x0, quad.x0), x1:Math.min(box.x1, quad.x1), z0:Math.max(box.z0, quad.z0), z1:Math.min(box.z1, quad.z1)};
+    if (part.x0 >= part.x1 || part.z0 >= part.z1) return false;
+    const close = [Math.min(Math.max(hinge[0], part.x0), part.x1), Math.min(Math.max(hinge[1], part.z0), part.z1)];
+    return Math.hypot(close[0] - hinge[0], close[1] - hinge[1]) < radius;
+  });
+};
+const floorsOf = svg => [...svg.matchAll(/<rect class="cp-floor[^"]*"([^>]*)\/>/g)].map(([, attrs]) => {
+  const x = num(attrs, 'x'), z = num(attrs, 'y');
+  return {x0:x, z0:z, x1:x + num(attrs, 'width'), z1:z + num(attrs, 'height')};
+});
+
+for (const [brief, list] of LAYOUTS) {
+  test(`#186 ${brief}: in the narrowest phone and desktop columns every text is ≥ 11 px; the screen-reader list keeps every size`, () => {
+    for (const [phone, px] of [[false, DESK_PLAN_PX], [true, PHONE_PLAN_PX]]) {
+      const drawing = conceptPlanSvg(list, {phone, work:true}), scale = px / viewBox(drawing)[2];
+      for (const box of textBoxes(drawing)) assert.ok(box.size * scale >= 11, `${phone ? 'phone' : 'desktop'} ${box.text} ${(box.size * scale).toFixed(1)} px`);
+    }
+    const svg = conceptPlanSvg(list, {phone:true});
+    const names = roomLabels(svg).filter(box => box.cls.startsWith('cp-name')).map(box => box.text).join('・').split('・');
+    for (const room of list) assert.ok(names.includes(room.name), `${room.name} 在圖上`);
+    const listed = conceptPlanRooms(list);
+    assert.deepEqual(listed.map(room => room.name), list.map(room => room.name));
+    for (const room of listed) assert.match(room.size, /坪|公尺|初稿再排/);
+  });
+
+  for (const phone of [false, true]) {
+    test(`#186 ${brief}${phone ? '（手機）' : ''}: no room label touches a door swing, another label or a wall`, () => {
+      for (const work of [false, true]) {
+        const svg = conceptPlanSvg(list, {phone, work}), labels = roomLabels(svg), doors = swings(svg), floors = floorsOf(svg);
+        assert.ok(doors.length > 0);
+        for (const box of labels) {
+          for (const door of doors) assert.ok(!touchesSwing(box, door, svg), `「${box.text}」 on the swing at ${door.hinge}`);
+          assert.ok(floors.some(f => box.x0 >= f.x0 + .02 && box.x1 <= f.x1 - .02 && box.z0 >= f.z0 + .02 && box.z1 <= f.z1 - .02), `「${box.text}」 stays off the walls`);
+        }
+        for (let i = 0; i < labels.length; i++) for (let j = i + 1; j < labels.length; j++) {
+          const [p, q] = [labels[i], labels[j]];
+          assert.ok(p.x1 <= q.x0 || q.x1 <= p.x0 || p.z1 <= q.z0 || q.z1 <= p.z0, `「${p.text}」 overlaps 「${q.text}」`);
+        }
+      }
+    });
+  }
+}
+
+test('#186 a wide home stands upright on a phone; wide screens keep the plan as it was', () => {
+  const [, , w, h] = viewBox(conceptPlanSvg(FOUR_ROOM));
+  const [, , pw, ph] = viewBox(conceptPlanSvg(FOUR_ROOM, {phone:true}));
+  assert.ok(w > h && ph > pw, `${w}×${h} → ${pw}×${ph}`);
+  assert.match(conceptPlanSvg(FOUR_ROOM, {phone:true}), /^<svg class="concept-plan"/);
 });

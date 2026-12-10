@@ -117,6 +117,12 @@ try {
               size:parseFloat(getComputedStyle(name).fontSize)};
           }));
           for (const name of names) assert.ok(name.inside && name.size >= 12, `${room}${label}：「${name.text}」超出卡片或字太小`);
+          // The size mark (寬 80) tells the cards apart: ≥ 11 px and inside its picture (AESTHETIC-BAR, #194 post-merge nit).
+          const marks = await cards.locator('.size-mark').evaluateAll(nodes => nodes.map(node => {
+            const box = node.getBoundingClientRect(), picture = node.closest('.piece-thumb').getBoundingClientRect();
+            return {text:node.textContent, size:parseFloat(getComputedStyle(node).fontSize), inside:box.left >= picture.left - 1 && box.right <= picture.right + 1};
+          }));
+          for (const mark of marks) assert.ok(mark.size >= 11 && mark.inside, `${room}${label}：「${mark.text}」${mark.size} px${mark.inside ? '' : '、超出圖片'}`);
           assert.ok(await sidewaysOverflow(page) <= 0, `${room}${label}：頁面可以左右捲動`);
           assert.deepEqual(errors, [], room + label + '：沒有程式錯誤');
           if (shots && ['shower', 'bed'].includes(key)) await page.screenshot({path:`${shots}/board-${key}-${width}.png`});
@@ -235,8 +241,8 @@ try {
   });
   // The style wall uses the photos of the room asked for, as the screens after it do: a 書房 shows studies, a 儲藏室
   // (no photos) its boards, never the living room's photos.
-  for (const [kind, folder] of [['書房', 'study'], ['儲藏室', null]]) {
-    await step(`風格牆：只做一間${kind}，卡片是${folder ? kind + '的照片' : '材質板'}（#175）`, async () => {
+  for (const [kind, folder] of [['書房', 'study'], ['儲藏室', null], ['走道', null]]) {
+    await step(`風格牆：只做一間${kind}，卡片是${folder ? kind + '的照片' : '材質板'}、標題不寫客廳（#175、#199）`, async () => {
       const space = {id:'one', name:kind, room:6, kind, w:3, d:2.4, h:2.8, defaults:[3, 2.4], window:'半窗', edits:edits()};
       const draft = {quickDesign:true, quickStylePicker:true, spaces:[space], activeSpace:0, edits:edits()};
       const {context, page, errors} = await open(1440, 900, draft, 'styles?project={id}');
@@ -248,6 +254,10 @@ try {
           assert.ok(srcs.length > 0, kind + '：沒有照片');
           assert.deepEqual(srcs.filter(src => !src.includes('/rooms/' + folder + '/')), [], kind + '：有別的房間的照片');
         } else assert.deepEqual(srcs, [], kind + '：沒有照片可用，卻顯示了照片');
+        // #199: a heading names the room only when the wall is ranked for it; it never says 客廳 for another room.
+        const headings = await page.locator('main .category-look-tier h2').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent));
+        assert.ok(headings.length > 0 && headings.every(text => !text.includes('客廳')), kind + '：標題是 ' + headings.join('／'));
+        if (folder) assert.equal(headings[0], '最適合' + kind, kind + '：第一個標題');
         assert.deepEqual(errors, [], '沒有程式錯誤');
       } finally {
         await context.close();
