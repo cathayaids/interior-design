@@ -27,8 +27,9 @@ const projectDraft = (room, key) => ({quickDesign:true, designStyles:[{index:6, 
 // How many pixels of the 3D room must change for a pick to count as a different model. On a phone the room is drawn
 // above the panel at about a quarter of the size. For scale: in #187, picking 石英石 changed 26 px at 1440 and 128 px
 // at 1920 (QA, 2026-12-10-187-qa), and on main (494fc8d), where a v2 room
-// keeps the old toilet, picking 壁掛馬桶 changed 960 px at 1440 and none at 390.
-const MIN_CHANGE = {1440:2000, 390:300};
+// keeps the old toilet, picking 壁掛馬桶 changed 960 px at 1440 and none at 390. The glass shower is the smallest
+// change: 244 px at 390 in CI (software 3D), so 390 asks for 150, three times the 50 px allowed when nothing changed.
+const MIN_CHANGE = {1440:2000, 390:150};
 
 const browser = await chromium.launch();
 const failures = [];
