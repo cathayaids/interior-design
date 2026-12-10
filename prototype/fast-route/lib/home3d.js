@@ -5,6 +5,11 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { slabGeometry } from './home-shell.js';
 import { STYLES } from './taste.js';
@@ -24,6 +29,47 @@ const CAP_DEPTH = 0.012;
 const SPAN_EPSILON = 1e-7;
 const WALL_TILE = 1.6;
 const SUN_DIRECTION = new T.Vector3(-0.45, 1, 0.35);
+const BASE_MARGIN = 0.32;   // the floor slab the home stands on reaches this far past the outer walls (metres)
+const BASE_DEPTH = 0.22;
+
+/**
+ * #184 light presets for the whole home. The frame keeps the day sun's shadow (fitHomeViewport uses DAY_SUN); a preset
+ * only changes colour, strength and direction of the light, the environment, and whether the rooms' lamps are on.
+ */
+export const HOME_LIGHTS = {
+  day: {label:'白天', sun:'#fff1dc', sunPower:3.1, dir:[-0.55, 1, 0.42], sky:'#f6f2ea', ground:'#a39582', hemi:0.42, env:0.42,
+    exposure:1.0, lamps:0},
+  evening: {label:'傍晚', sun:'#ffb47a', sunPower:2.3, dir:[1.25, 0.62, 0.35], sky:'#f3d6bb', ground:'#6a5948', hemi:0.32, env:0.28,
+    exposure:1.02, lamps:0.55},
+  night: {label:'夜晚', sun:'#aab4d6', sunPower:0.32, dir:[0.45, 1, 0.6], sky:'#5d5560', ground:'#2a221b', hemi:0.3, env:0.1,
+    exposure:1.12, lamps:1},
+};
+
+const DAY_SUN = new T.Vector3(...HOME_LIGHTS.day.dir);
+
+/**
+ * Room kind from its type or name: decides the floor finish when the owner has not picked one.
+ * A floor the owner picked (or a photo showed), `look.floorPicked`, makes it 'room', so that floor is drawn as chosen.
+ */
+export function floorKind(room, look) {
+  if (look?.floorPicked) return 'room';
+  const text = `${room.type ?? ''} ${room.name ?? ''}`;
+  if (/衛|浴|廁/.test(text)) return 'bath';
+  if (/廚/.test(text)) return 'kitchen';
+  if (/陽台|露台|陽臺/.test(text)) return 'balcony';
+  return 'room';
+}
+const TILE_TINT = {bath:'#e6e2dc', kitchen:'#ece6dc', balcony:'#cfc8bd'};
+/** AESTHETIC-BAR palette: walls warm off-white, not grey. A pale, near-neutral style wall turns into WARM_WHITE. */
+const WARM_WHITE = '#f3eee6';
+function warmWall(tint) {
+  const hsl = tint.getHSL({});
+  return hsl.l > 0.78 && hsl.s < 0.35 ? new T.Color(WARM_WHITE).lerp(tint, 0.25) : tint;
+}
+/** Wood floors a touch richer (mid oak) in the whole-home view, multiplied over the style's scan or planks. */
+const FLOOR_WARMTH = '#ecd5b6';
+/** Warm lamp bounce on the walls when the lamps are on (setLamps). */
+const WALL_BOUNCE = '#ffcf9a';
 
 function wallParts(length, height, openings) {
   const cuts = openings.map(opening => ({
@@ -127,23 +173,16 @@ export function insetPolygon(polygon, d) {
   });
 }
 
-/** A flat ring on the floor between two insets of the room's outline. */
-function floorBand(polygon, from, to, material) {
-  const shape = new T.Shape(insetPolygon(polygon, from).map(([x, z]) => new T.Vector2(x, -z)));
-  shape.holes.push(new T.Path(insetPolygon(polygon, to).map(([x, z]) => new T.Vector2(x, -z))));
-  const mesh = new T.Mesh(new T.ShapeGeometry(shape, 1).rotateX(-Math.PI / 2), material);
-  mesh.renderOrder = 2;
-  return mesh;
-}
-
-/** The chosen room's outline: an ink band just inside the walls with a paper edge, so it reads on light and dark floors alike. */
+/**
+ * The chosen room: a soft warm tint over its floor, kept just inside the walls. A drawn ring showed as loose strips
+ * wherever a door gap or a low wall let it through; a tint there just reads as that room's floor.
+ */
 function selectionOutline(room, materials) {
-  const xs = room.polygon.map(([x]) => x), zs = room.polygon.map(([, z]) => z);
-  const span = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
-  const band = Math.min(0.14, span * 0.08), edge = 0.07;
+  const shape = new T.Shape(insetPolygon(room.polygon, 0.08).map(([x, z]) => new T.Vector2(x, -z)));
+  const tint = new T.Mesh(new T.ShapeGeometry(shape, 1).rotateX(-Math.PI / 2), materials.tint);
+  tint.renderOrder = 2;
   const outline = new T.Group();
-  outline.add(floorBand(room.polygon, edge, edge + band, materials.ink));
-  outline.add(floorBand(room.polygon, edge + band, edge + band + 0.035, materials.paper));
+  outline.add(tint);
   return outline;
 }
 
@@ -155,6 +194,23 @@ const overviewPieces = {
   vanity:[.85,'cabinet'], toilet:[.55,'wall'], shower:[.1,'accent'],
   petPerch:[.86,'cabinet'], storageWall:[1.85,'cabinet'],
 };
+
+// Lamp shades and bulbs glow with the lamps (setLamps); a little by day so a shade still reads as fabric with light behind it.
+const GLOW_DAY = 0.12, GLOW_NIGHT = 1.25, SHADE_GLOW = '#ffc07a';
+const GLOWS = /^(lamp|night|pendant)/;
+/** A soft round falloff (warm centre to clear edge) for the floor light pools; data, so no canvas is needed. */
+function poolTexture(size = 64) {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const r = Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / (size / 2);
+    const a = r >= 1 ? 0 : Math.pow(1 - r, 1.8) * (0.55 + 0.45 * Math.cos(Math.min(1, r) * Math.PI / 2));
+    data.set([255, 255, 255, Math.round(255 * a)], (y * size + x) * 4);
+  }
+  const texture = new T.DataTexture(data, size, size);
+  texture.magFilter = texture.minFilter = T.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 /** The room's frame as a transform: a child at frame [x, z] lands where fromFrame puts it. */
 function frameGroup(frame = {}) {
@@ -220,6 +276,7 @@ function furnishRoom(room, size, look, assets, materials, request) {
       if (excluded.has(key) || item.hanging || item.wall || item.hidden) continue;
       moved.push(pivot);
     }
+    for (const pivot of moved) dressPivot(pivot);
     for (const pivot of moved) group.add(pivot);
   } catch {
     painter?.dispose();
@@ -248,6 +305,39 @@ function furnishRoom(room, size, look, assets, materials, request) {
 }
 
 /**
+ * Ready one room piece for the whole home: its own point lights go (the home lights each room once, and pools of
+ * light on the floor stand in for the lamps), its shades and bulbs are tagged to glow with setLamps, a pendant gets a
+ * bulb under its shade.
+ */
+function dressPivot(pivot) {
+  const lights = [];
+  pivot.traverse(part => { if (part.isLight) lights.push(part); });
+  for (const light of lights) { light.removeFromParent(); light.dispose?.(); }
+  const key = pivot.userData.key ?? pivot.name;
+  if (GLOWS.test(key)) {
+    pivot.traverse(part => {
+      if (!part.isMesh || part.userData.shared) return;
+      for (const material of [part.material].flat()) if (material?.emissive && material.emissiveIntensity > 0) {
+        material.userData.glow = material.userData.glow ?? material.emissiveIntensity;
+        material.emissive.set(SHADE_GLOW);
+        material.emissiveIntensity = GLOW_DAY;
+      }
+    });
+  }
+  if (key === 'pendant') {
+    pivot.updateMatrixWorld(true);
+    const box = new T.Box3().setFromObject(pivot);
+    if (!box.isEmpty()) {
+      const bulb = new T.Mesh(new T.SphereGeometry(0.07, 16, 10), new T.MeshStandardMaterial({color:'#fff6e6', emissive:'#ffcf8f', emissiveIntensity:GLOW_DAY, roughness:1}));
+      bulb.material.userData.glow = 1;
+      bulb.position.set(0, box.min.y + 0.05, 0);
+      bulb.name = 'pendant:bulb';
+      pivot.add(bulb);
+    }
+  }
+}
+
+/**
  * Build the scene without a renderer, so the geometry and pointer behaviour are independently testable.
  * `assetsForRoom(room)` provides scanned assets when available; without it the rooms use their
  * style colours and the hand-built furniture, which needs no download.
@@ -259,10 +349,11 @@ export function buildHomeOverview(home, {
   const model = new T.Group();
   const rooms = new Map();
   const targets = [];
-  // The chosen room gets an outline, never a fill: a tinted floor reads as a green floor.
+  // The chosen room gets a light warm tint (selectionOutline), never a solid fill: a strong tint reads as a painted floor.
   const selectionMaterials = {
-    ink: new T.MeshBasicMaterial({color: '#1f1d1a', opacity: 0.88, transparent: true, depthWrite: false}),
-    paper: new T.MeshBasicMaterial({color: '#f6f4ef', opacity: 0.95, transparent: true, depthWrite: false}),
+    // warm and see-through: the floor, rugs and shadows still read through it, and it never draws a line into the model
+    tint: new T.MeshBasicMaterial({color: '#e8925c', opacity: 0.4, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1}),
   };
   const selectables = selectableRoomIds == null ? null : new Set(selectableRoomIds);
   const storeys = new Map((home.storeys ?? []).map(storey => [storey.id, storey]));
@@ -275,7 +366,16 @@ export function buildHomeOverview(home, {
     const tint = color(look.floor, STYLES.muji.floor);
     // A hallway shares the home's colour, a little lighter so it reads as passage.
     if (room.type === '走道') return drawnSurface(look.floorType, tint.lerp(new T.Color('#ffffff'), 0.3));
-    return scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6}) || drawnSurface(look.floorType, tint);
+    // Kitchens, bathrooms and balconies get tiles, the way they are built, unless the owner chose a floor there.
+    const kind = floorKind(room, look);
+    if (kind !== 'room') {
+      const tile = new T.MeshStandardMaterial({...proceduralSurface(kind === 'balcony' ? 'concrete' : 'tile'), color: new T.Color(TILE_TINT[kind])});
+      tile.roughness = kind === 'bath' ? 0.35 : 0.5;
+      return tile;
+    }
+    const wood = scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6}) || drawnSurface(look.floorType, tint);
+    if (!['tile', 'carpet', 'concrete'].includes(look.floorType)) wood.color.multiply(new T.Color(FLOOR_WARMTH));
+    return wood;
   };
   const renderPieces = ({room, size, look, assets, materials}) => furnishRoom(room, size, look, assets, materials, requestRender);
 
@@ -311,15 +411,18 @@ export function buildHomeOverview(home, {
     if (!openingsByWall.has(opening.wall)) openingsByWall.set(opening.wall, []);
     openingsByWall.get(opening.wall).push(opening);
   }
-  const glass = new T.MeshPhysicalMaterial({color: '#bcd3da', roughness: 0.08, metalness: 0, transparent: true, opacity: 0.38});
+  const glass = new T.MeshPhysicalMaterial({color: '#c9dde3', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.32, envMapIntensity: 1.4});
   const threshold = matte('#947756');
-  const capMaterial = matte('#3b3631');
+  // The cut top of a wall reads as fresh plaster, not a drawn line: light, so the home does not look framed in ink.
+  const capMaterial = matte(WARM_WHITE);
+  const frameMaterial = new T.MeshStandardMaterial({color:'#f7f5f0', roughness:0.55});
+  const sillMaterial = new T.MeshStandardMaterial({color:'#e9e4dc', roughness:0.6});
   const wallHeight = new Map(home.rooms.map(room => [room.id, room.ceiling ?? storeys.get(room.storey)?.height ?? defaultHeight]));
   const wallMaterials = new Map();
   const wallMaterial = (feel, assets) => {
     const key = [feel?.wall, feel?.wallTex, assets?.tex?.[feel?.wallTex]?.diff?.uuid].join('|');
     if (wallMaterials.has(key)) return wallMaterials.get(key);
-    const tint = color(feel?.wall, STYLES.muji.wall);
+    const tint = warmWall(color(feel?.wall, STYLES.muji.wall));
     const wallKind = feel?.wallType === 'tile' || feel?.wallType === 'concrete' ? feel.wallType : 'plaster';
     const material = scanned(assets, feel?.wallTex, '#' + tint.getHexString()) || drawnSurface(wallKind, tint);
     wallMaterials.set(key, material);
@@ -359,7 +462,9 @@ export function buildHomeOverview(home, {
       wallGroup.add(solid);
       targets.push(solid);
       // A dark band on the cut edge reads as a drawn section, like the plan's wall line.
-      const tops = parts.filter(part => Math.abs(part.top - height) < 1e-6);
+      // A window cut through the section line gets the same light cap, so the wall top reads unbroken instead of a dark slot.
+      const tops = [...parts.filter(part => Math.abs(part.top - height) < 1e-6),
+        ...cuts.filter(cut => cut.opening.kind === 'window' && cut.head >= height - 1e-6)];
       if (tops.length) {
         const caps = tops.map(({start, end}) => new T.BoxGeometry(end - start, CAP_DEPTH, wall.thickness + 0.004)
           .translate((start + end) / 2, height + CAP_DEPTH / 2, 0));
@@ -380,10 +485,33 @@ export function buildHomeOverview(home, {
       insert.position.set((start + end) / 2, window ? sill + paneHeight / 2 : sill + 0.003, 0);
       wallGroup.add(insert);
       targets.push(insert);
+      if (window) {
+        // A window reads as a window: a white frame round the pane and a sill that sticks out a little on both sides.
+        const w = end - start, mid = (start + end) / 2, f = 0.05, depth = Math.min(0.08, wall.thickness * 0.8);
+        const top = Math.min(head, height);
+        const pieces = [
+          [w, f, depth, mid, sill + f / 2], [f, top - sill, depth, start + f / 2, (sill + top) / 2], [f, top - sill, depth, end - f / 2, (sill + top) / 2],
+          [f * 0.6, top - sill, depth * 0.6, mid, (sill + top) / 2],
+        ];
+        if (head <= height) pieces.push([w, f, depth, mid, head - f / 2]);
+        for (const [sx, sy, sz, px, py] of pieces) {
+          if (sy <= 0) continue;
+          const bar = new T.Mesh(new T.BoxGeometry(sx, sy, sz), frameMaterial);
+          bar.position.set(px, py, 0);
+          bar.name = `frame:${opening.id}`;
+          bar.castShadow = true;
+          wallGroup.add(bar);
+        }
+        const ledge = new T.Mesh(new T.BoxGeometry(w + 0.08, 0.03, wall.thickness + 0.06), sillMaterial);
+        ledge.position.set(mid, sill - 0.015, 0);
+        ledge.name = `sill:${opening.id}`;
+        ledge.receiveShadow = ledge.castShadow = true;
+        wallGroup.add(ledge);
+      }
     }
   }
 
-  const columnMaterial = matte(STYLES.muji.wall);
+  const columnMaterial = matte(warmWall(color(STYLES.muji.wall)));
   for (const column of home.columns ?? []) {
     const height = Math.min(column.height ?? storeys.get(column.storey)?.height ?? defaultHeight, CUT_HEIGHT);
     const solid = new T.Mesh(slabGeometry(column.polygon, {depth: height, up: false}), columnMaterial);
@@ -393,6 +521,93 @@ export function buildHomeOverview(home, {
     targets.push(solid);
   }
 
+  // The home stands on its own floor slab, a little wider than the outer walls, so it reads as a built model.
+  const footprint = new T.Box3();
+  for (const room of home.rooms) for (const [x, z] of room.polygon) footprint.expandByPoint(new T.Vector3(x, 0, z));
+  const baseMaterial = new T.MeshStandardMaterial({color:'#ebe6de', roughness:0.9});
+  if (!footprint.isEmpty()) {
+    const size = footprint.getSize(new T.Vector3()), center = footprint.getCenter(new T.Vector3());
+    const base = new T.Mesh(new T.BoxGeometry(size.x + BASE_MARGIN * 2, BASE_DEPTH, size.z + BASE_MARGIN * 2), baseMaterial);
+    base.position.set(center.x, -FLOOR_DEPTH - BASE_DEPTH / 2 + 0.002, center.z);
+    base.name = 'base';
+    base.receiveShadow = base.castShadow = true;
+    model.add(base);
+  }
+
+  // One warm ceiling light per room (off by day): the evening and night presets turn them on. The light stays at
+  // ceiling height so it falls on the floor and the furniture as a room's own light does.
+  const lamps = [];
+  for (const view of rooms.values()) {
+    if (view.room.type === '走道') continue;
+    const xs = view.room.polygon.map(([x]) => x), zs = view.room.polygon.map(([, z]) => z);
+    const w = Math.max(...xs) - Math.min(...xs), d = Math.max(...zs) - Math.min(...zs);
+    const lamp = new T.PointLight('#ffc98a', 0, Math.max(w, d) * 1.4 + 1.5, 1.6);
+    lamp.position.set((Math.max(...xs) + Math.min(...xs)) / 2, 2.1, (Math.max(...zs) + Math.min(...zs)) / 2);
+    lamp.name = `lamp:${view.room.id}`;
+    lamp.userData.power = 2.2 + w * d * 0.35;
+    model.add(lamp);
+    lamps.push(lamp);
+  }
+
+  // Night: a soft warm pool of light on the floor under each lamp, bedside lamp and kept pendant, faked with one
+  // instanced additive decal (no lights, no shadows), so phones get the look for one draw call.
+  let lampLevel = 0;
+  const POOL_MAX = 160;
+  const pools = new T.InstancedMesh(new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({
+    map: poolTexture(), color: '#ff9d4d', transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  }), POOL_MAX);
+  pools.name = 'light-pools';
+  pools.frustumCulled = false;
+  pools.raycast = () => {};
+  pools.visible = false;
+  pools.count = 0;
+  model.add(pools);
+  // Night: a soft halo round each lit shade and bulb, so the light source itself reads at plan scale (one draw call,
+  // drawn over its own shade; size follows the camera, see setHaloScale).
+  const halos = new T.Points(new T.BufferGeometry(), new T.PointsMaterial({map: pools.material.map, color: '#ffc68a', size: 30,
+    sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, depthTest: false, blending: T.AdditiveBlending}));
+  halos.name = 'lamp-halos';
+  halos.frustumCulled = false;
+  halos.raycast = () => {};
+  halos.visible = false;
+  halos.renderOrder = 3;
+  model.add(halos);
+  const POOL_SIZE = [[/^pendant/, 2.8, 1.3], [/^lamp/, 2.4, 1.4], [/^night/, 1.5, 1.1]];
+  function refreshPools() {
+    const at = new T.Vector3(), place = new T.Matrix4(), tint = new T.Color(), floorBox = new T.Box3(), pieceBox = new T.Box3();
+    const glows = [];
+    let n = 0;
+    for (const view of rooms.values()) for (const pivot of view.pieces?.group.children ?? []) {
+      const rule = POOL_SIZE.find(([test]) => test.test(pivot.userData.key ?? ''));
+      if (!rule || n >= POOL_MAX) continue;
+      pivot.updateWorldMatrix(true, false);
+      pivot.getWorldPosition(at);
+      // keep the pool on this room's floor: a lamp by an outer wall would otherwise glow on the slab outside
+      floorBox.setFromObject(view.floor);
+      const inside = Math.min(at.x - floorBox.min.x, floorBox.max.x - at.x, at.z - floorBox.min.z, floorBox.max.z - at.z);
+      const size = Math.max(0.6, Math.min(rule[1], 2 * inside + 0.2));
+      place.compose(at.setY(at.y + 0.03), new T.Quaternion(), new T.Vector3(size, 1, size));
+      pieceBox.setFromObject(pivot);
+      if (!pieceBox.isEmpty()) {
+        const center = pieceBox.getCenter(new T.Vector3());
+        // a pendant's bulb hangs at its bottom; a lamp's shade is its top
+        glows.push(center.x, /^pendant/.test(pivot.userData.key ?? '') ? pieceBox.min.y + 0.05 : pieceBox.max.y - 0.12, center.z);
+      }
+      pools.setMatrixAt(n, place);
+      pools.setColorAt(n, tint.setScalar(rule[2]));
+      n += 1;
+    }
+    pools.count = n;
+    pools.instanceMatrix.needsUpdate = true;
+    if (pools.instanceColor) pools.instanceColor.needsUpdate = true;
+    pools.visible = lampLevel > 0.01 && n > 0;
+    halos.geometry.dispose();
+    halos.geometry = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(glows, 3));
+    halos.visible = pools.visible && glows.length > 0;
+  }
+  refreshPools();
+
   model.updateMatrixWorld(true);
   const bounds = new T.Box3().setFromObject(model);
   const ray = new T.Raycaster();
@@ -401,9 +616,53 @@ export function buildHomeOverview(home, {
     selected = rooms.get(id)?.highlight ?? null;
     if (selected) selected.visible = true;
   }
+  /** Lamps on at `level` (0 off … 1 full); the furniture lamps' shades glow and pool light on the floor with them. */
+  function setLamps(level) {
+    lampLevel = level;
+    // the rooms' ceiling lights stay soft at night so the lamps' own pools read, as in a lived-in evening
+    for (const lamp of lamps) lamp.intensity = lamp.userData.power * level * 0.6;
+    for (const view of rooms.values()) view.pieces?.group.traverse(part => {
+      if (!part.isMesh) return;
+      for (const material of [part.material].flat()) if (material?.userData.glow !== undefined) {
+        material.emissiveIntensity = GLOW_DAY + level * GLOW_NIGHT * (material.userData.glow > 1 ? 1.6 : 1);
+      }
+    });
+    pools.material.opacity = Math.min(1, level);
+    pools.visible = level > 0.01 && pools.count > 0;
+    halos.material.opacity = Math.min(1, level) * 0.85;
+    halos.visible = pools.visible && halos.geometry.attributes.position?.count > 0;
+    // keep the cut wall tops readable as light plaster at night, as the reference does
+    capMaterial.emissive.set(WARM_WHITE);
+    capMaterial.emissiveIntensity = level * 0.3;
+    // lamp-lit plaster: a faint warm bounce so night walls read as a lived-in home, not cool grey plastic
+    for (const material of wallMaterials.values()) if (material.emissive) {
+      material.emissive.set(WALL_BOUNCE);
+      material.emissiveIntensity = level * 0.07;
+    }
+  }
+  /** Halo size in CSS pixels for one metre on screen (the camera's current scale). */
+  function setHaloScale(pixelsPerMetre) {
+    halos.material.size = Math.max(6, 0.75 * pixelsPerMetre);
+  }
   setSelectedRoom(selectedRoomId);
+  /**
+   * Corners of every visible mesh's box: a much tighter outline than the home's one box, whose far top corners
+   * (lifted to the tallest wardrobe) are empty air and would make the framing leave a band of empty view.
+   */
+  function framePoints() {
+    const points = [], box = new T.Box3();
+    model.updateMatrixWorld(true);
+    model.traverseVisible(part => {
+      if (!part.isMesh || part.name.startsWith('selection:')) return;
+      box.setFromObject(part);
+      if (box.isEmpty()) return;
+      for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) points.push(new T.Vector3(x, y, z));
+    });
+    return points.length ? points : null;
+  }
   return {
-    model, bounds, setSelectedRoom,
+    model, bounds, setSelectedRoom, lamps, framePoints,
+    setLamps, setHaloScale,
     applyRoomAssets(id, assets) {
       const view = rooms.get(id);
       if (disposed || !view || view.room.type === '走道' || view.assets === assets) return;
@@ -422,6 +681,8 @@ export function buildHomeOverview(home, {
         model.add(view.pieces.group);
         view.pieces.group.updateWorldMatrix(false, true);
       }
+      refreshPools();
+      if (view.pieces) setLamps(lampLevel);
     },
     roomAt(camera, pointer) {
       ray.setFromCamera(pointer, camera);
@@ -444,64 +705,104 @@ export function buildHomeOverview(home, {
       }
       rooms.clear();
       const geometries = new Set();
-      const materials = new Set([glass, threshold, capMaterial, columnMaterial, ...Object.values(selectionMaterials), ...wallMaterials.values()]);
+      const materials = new Set([glass, threshold, capMaterial, frameMaterial, sillMaterial, baseMaterial, columnMaterial, ...Object.values(selectionMaterials), ...wallMaterials.values()]);
       model.traverse(object => {
         if (object.geometry) geometries.add(object.geometry);
         if (object.material) for (const material of [object.material].flat()) materials.add(material);
       });
       for (const geometry of geometries) geometry.dispose();
       for (const material of materials) material.dispose();
+      pools.material.map.dispose();   // the halos share it; their geometry and material go with the model above
       targets.length = 0;
       model.clear();
     },
   };
 }
 
-function unobstructedAreas(view, controls) {
-  let areas = [{left:0, top:0, right:view.width, bottom:view.height}];
+/** The page's cards over the 3D area, as rectangles in the container's pixels, with a small gap round each. */
+function obstacleRects(view, controls) {
+  const rects = [];
   for (const control of controls) {
     const box = control.getBoundingClientRect();
     if (!box.width || !box.height) continue;
-    // Reserve a small gap outside the card and its shadow.
-    const left = box.left - view.left - 8, top = box.top - view.top - 8;
-    const right = box.right - view.left + 8, bottom = box.bottom - view.top + 8;
-    areas = areas.flatMap(area => {
-      if (left >= area.right || right <= area.left || top >= area.bottom || bottom <= area.top) return [area];
-      return [
-        {...area, right:left},
-        {...area, left:right},
-        {...area, bottom:top},
-        {...area, top:bottom},
-      ].filter(rect => rect.right > rect.left && rect.bottom > rect.top);
-    });
+    const rect = {left:box.left - view.left - 8, top:box.top - view.top - 8, right:box.right - view.left + 8, bottom:box.bottom - view.top + 8};
+    if (rect.right > 0 && rect.left < view.width && rect.bottom > 0 && rect.top < view.height) rects.push(rect);
   }
-  return areas;
+  return rects;
 }
 
-/** Fit the visible frame to the current orbit, including where the sun projects the model onto the ground. */
-function fitHomeViewport(camera, bounds, view, groundY, padding, areas) {
+/** Convex hull (counter-clockwise) of 2D points, monotone chain. */
+function hull2(points) {
+  const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  if (p.length < 3) return p;
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower = [], upper = [];
+  for (const q of p) { while (lower.length >= 2 && cross(lower.at(-2), lower.at(-1), q) <= 0) lower.pop(); lower.push(q); }
+  for (const q of p.reverse()) { while (upper.length >= 2 && cross(upper.at(-2), upper.at(-1), q) <= 0) upper.pop(); upper.push(q); }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+/** Separating-axis test: does the convex polygon (screen pixels, y down) overlap the rectangle? */
+function hullHitsRect(poly, rect) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const q of poly) { minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y); }
+  if (maxX <= rect.left || minX >= rect.right || maxY <= rect.top || minY >= rect.bottom) return false;
+  const corners = [[rect.left, rect.top], [rect.right, rect.top], [rect.right, rect.bottom], [rect.left, rect.bottom]];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], nx = b.y - a.y, ny = a.x - b.x;
+    const side = poly.reduce((s, q) => s + (q.x - a.x) * nx + (q.y - a.y) * ny, 0);
+    // every rectangle corner on the far side of this edge (away from the polygon) separates them
+    if (corners.every(([x, y]) => ((x - a.x) * nx + (y - a.y) * ny) * side >= 0 ? false : true)) return false;
+  }
+  return true;
+}
+
+/**
+ * Fit the visible frame to the current orbit as large as the free space allows. The home's real outline (the hull of
+ * its box corners as seen from the camera), not its bounding rectangle, has to keep clear of the page's cards, so the
+ * empty corners of an oblique view may tuck in beside a card. The ground shadow may run under a card.
+ */
+function fitHomeViewport(camera, bounds, view, padding, obstacles, points = null) {
   camera.updateMatrixWorld();
   const extent = new T.Box2();
   const point = new T.Vector3();
-  const shadowDrop = (bounds.max.y - groundY) / SUN_DIRECTION.y;
+  const corners = [];
+  const world = points ?? [];
+  if (!points) for (const x of [bounds.min.x, bounds.max.x]) for (const z of [bounds.min.z, bounds.max.z]) for (const y of [bounds.min.y, bounds.max.y]) world.push(new T.Vector3(x, y, z));
+  for (const p of world) {
+    point.copy(p).applyMatrix4(camera.matrixWorldInverse);
+    extent.expandByPoint(point);
+    corners.push({x:point.x, y:point.y});
+  }
+  // The day sun's ground shadow stays inside the frame too (it may still run under a card: it is not in the outline).
+  const drop = (Math.min(bounds.max.y, CUT_HEIGHT) - bounds.min.y) / DAY_SUN.y; // the outer walls cast the edge
   for (const x of [bounds.min.x, bounds.max.x]) for (const z of [bounds.min.z, bounds.max.z]) {
-    extent.expandByPoint(point.set(x, bounds.min.y, z).applyMatrix4(camera.matrixWorldInverse));
-    extent.expandByPoint(point.set(x, bounds.max.y, z).applyMatrix4(camera.matrixWorldInverse));
-    extent.expandByPoint(point.set(x - SUN_DIRECTION.x * shadowDrop, groundY, z - SUN_DIRECTION.z * shadowDrop)
-      .applyMatrix4(camera.matrixWorldInverse));
+    extent.expandByPoint(point.set(x - DAY_SUN.x * drop, bounds.min.y, z - DAY_SUN.z * drop).applyMatrix4(camera.matrixWorldInverse));
   }
   const size = extent.getSize(new T.Vector2());
   const center = extent.getCenter(new T.Vector2());
   const midX = view.width / 2, midY = view.height / 2;
-  let fit;
-  for (const {left, top, right, bottom} of areas) {
-    const scale = Math.min((right - left) / size.x, (bottom - top) / size.y) / padding;
+  const outline = hull2(corners);
+  const margin = Math.min(view.width, view.height) * (padding - 1) / 2;
+  const place = (scale, x, y) => outline.map(q => ({x:x + (q.x - center.x) * scale, y:y - (q.y - center.y) * scale}));
+  const steps = 18;
+  const fits = scale => {
     const halfWidth = size.x * scale / 2, halfHeight = size.y * scale / 2;
-    const x = T.MathUtils.clamp(midX, left + halfWidth, right - halfWidth);
-    const y = T.MathUtils.clamp(midY, top + halfHeight, bottom - halfHeight);
-    const shift = (x - midX) ** 2 + (y - midY) ** 2;
-    if (!fit || scale > fit.scale || (scale === fit.scale && shift < fit.shift)) fit = {scale, x, y, shift};
-  }
+    const [x0, x1] = [margin + halfWidth, view.width - margin - halfWidth], [y0, y1] = [margin + halfHeight, view.height - margin - halfHeight];
+    if (x0 > x1 || y0 > y1) return null;
+    let best = null;
+    for (let i = 0; i <= steps; i++) for (let j = 0; j <= steps; j++) {
+      const x = x0 + (x1 - x0) * i / steps, y = y0 + (y1 - y0) * j / steps;
+      const shift = (x - midX) ** 2 + (y - midY) ** 2;
+      if (best && shift >= best.shift) continue;
+      const poly = place(scale, x, y);
+      if (!obstacles.some(rect => hullHitsRect(poly, rect))) best = {scale, x, y, shift};
+    }
+    return best;
+  };
+  let low = 0, high = Math.min((view.width - 2 * margin) / size.x, (view.height - 2 * margin) / size.y), fit = null;
+  if ((fit = fits(high))) low = high;
+  else for (let k = 0; k < 9; k++) { const mid = (low + high) / 2, found = fits(mid); if (found) { fit = found; low = mid; } else high = mid; }
   const {scale, x, y} = fit ?? {scale:Math.min(view.width / size.x, view.height / size.y) / padding, x:midX, y:midY};
   const offsetScale = scale * camera.zoom;
   const cameraX = center.x + (midX - x) / offsetScale, cameraY = center.y + (y - midY) / offsetScale;
@@ -519,14 +820,14 @@ function fitHomeViewport(camera, bounds, view, groundY, padding, areas) {
 export function initialDirection(bounds, aspect = 1) {
   const size = bounds.getSize(new T.Vector3());
   const acrossX = (size.x >= size.z) === (aspect >= 1);
-  return acrossX ? new T.Vector3(0.35, 1.45, 1) : new T.Vector3(1, 1.45, 0.35);
+  return acrossX ? new T.Vector3(0.6, 0.85, 1) : new T.Vector3(1, 0.85, 0.35);
 }
 
 /** Aim the sun's shadow camera at the whole home so every room casts and receives soft shadows. */
-function aimSun(sun, bounds) {
+function aimSun(sun, bounds, direction = SUN_DIRECTION) {
   const center = bounds.getCenter(new T.Vector3());
   const radius = Math.max(bounds.getSize(new T.Vector3()).length() / 2, 1);
-  sun.position.copy(SUN_DIRECTION).normalize().multiplyScalar(radius * 2.2).add(center);
+  sun.position.copy(direction).normalize().multiplyScalar(radius * 2.2).add(center);
   sun.target.position.copy(center);
   sun.target.updateMatrixWorld();
   const shadow = sun.shadow.camera;
@@ -543,15 +844,29 @@ function aimSun(sun, bounds) {
  * materials and models as they arrive (cached for the session). `update()` rebuilds from the same options, so a
  * caller that changed a room (furniture, finishes) can show the change without remounting.
  */
+/** True when WebGL draws on the CPU (SwiftShader, llvmpipe): no GPU to spend on AO or a large shadow map. */
+export function isSoftwareRenderer(gl) {
+  const chip = gl?.getExtension?.('WEBGL_debug_renderer_info');
+  return /swiftshader|llvmpipe|softpipe|software/i.test(chip ? String(gl.getParameter(chip.UNMASKED_RENDERER_WEBGL)) : '');
+}
+
 export function mountHome3D(container, home, options = {}) {
   if (!home?.rooms?.length) return null;
   let renderer;
   try { renderer = new T.WebGLRenderer({alpha: true, antialias: true}); } catch { return null; }
   if (!renderer.getContext?.()) { renderer.dispose(); return null; }
   const coarse = globalThis.matchMedia?.('(pointer: coarse), (max-width: 720px)')?.matches ?? false;
+  // A software renderer (no GPU: SwiftShader, llvmpipe) draws on the CPU, where AO, a 2048 shadow map and the HDR light
+  // keep the page from answering clicks for seconds: it gets the phone's light tier at any width.
+  const software = isSoftwareRenderer(renderer.getContext());
+  const lightTier = coarse || software;
+  const mountedAt = performance.now();
+  // tech-plan §stats: count every pass of a frame, so reset by hand before each frame.
+  renderer.info.autoReset = false;
+  const stats = {frames: 0, firstFrameMs: null};
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -562,19 +877,97 @@ export function mountHome3D(container, home, options = {}) {
   roomEnvironment.dispose();
   pmrem.dispose();
   scene.environment = environment.texture;
-  if ('environmentIntensity' in scene) scene.environmentIntensity = 0.55;
-  scene.add(new T.HemisphereLight('#fffaf2', '#b8ab98', 0.75));
-  const sun = new T.DirectionalLight('#fff3df', 2.4);
+  if ('environmentIntensity' in scene) scene.environmentIntensity = 0.42;
+  const hemi = new T.HemisphereLight('#fffaf2', '#b8ab98', 0.42);
+  scene.add(hemi);
+  const sun = new T.DirectionalLight('#fff3df', 3.1);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
+  sun.shadow.mapSize.set(lightTier ? 1024 : 2048, lightTier ? 1024 : 2048);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.02;
   sun.shadow.radius = 4;
   scene.add(sun, sun.target);
-  const ground = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShadowMaterial({opacity: 0.16}));
+  // The single-room view's apartment light (Poly Haven CC0, 100 KB) for reflections and soft fill, once it arrives.
+  let hdri = null;
+  if (!software) new EXRLoader().loadAsync(new URL('../assets/env/apartment.exr', import.meta.url).href).then(texture => {
+    if (disposed) { texture.dispose(); return; }
+    texture.mapping = T.EquirectangularReflectionMapping;
+    const generator = new T.PMREMGenerator(renderer);
+    hdri = generator.fromEquirectangular(texture);
+    generator.dispose();
+    texture.dispose();
+    scene.environment = hdri.texture;
+    invalidate();
+  }).catch(() => {});
+  const ground = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShadowMaterial({opacity: 0.22}));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
+
+  // Ambient occlusion (contact shadows in corners and under furniture) on larger screens only; phones skip it.
+  let composer = null, ao = null;
+  const wantAO = !lightTier && options.ambientOcclusion !== false;
+  const buildComposer = () => {
+    if (composer || !wantAO) return;
+    composer = new EffectComposer(renderer, new T.WebGLRenderTarget(1, 1, {type: T.HalfFloatType, samples: 4}));
+    composer.addPass(new RenderPass(scene, camera));
+    ao = new GTAOPass(scene, camera, 1, 1);
+    ao.blendIntensity = 0.85;
+    ao.updateGtaoMaterial({radius: 0.35, distanceExponent: 1.3, thickness: 1, scale: 1, samples: 12});
+    ao.updatePdMaterial({lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12});
+    composer.addPass(ao);
+    composer.addPass(new OutputPass());
+  };
+  let lightName = HOME_LIGHTS[options.light] ? options.light : 'day';
+  const paintLight = () => {
+    const preset = HOME_LIGHTS[lightName];
+    sun.color.set(preset.sun);
+    sun.intensity = preset.sunPower;
+    hemi.color.set(preset.sky);
+    hemi.groundColor.set(preset.ground);
+    hemi.intensity = preset.hemi;
+    if ('environmentIntensity' in scene) scene.environmentIntensity = preset.env;
+    renderer.toneMappingExposure = preset.exposure;
+    // The canvas stays see-through; the page's CSS darkens behind it from data-home-light (oak.css), so night fills the
+    // page's own rounded card instead of drawing a hard box inside it.
+    renderer.setClearColor('#000000', 0);
+    overview?.setLamps?.(preset.lamps);
+    aimSun(sun, overview.bounds, new T.Vector3(...preset.dir));
+    renderer.shadowMap.needsUpdate = true;
+    container.dataset.homeLight = lightName;
+    for (const button of toolbar?.querySelectorAll('[data-home-light]') ?? []) button.setAttribute('aria-pressed', String(button.dataset.homeLight === lightName));
+  };
+  // Spike: a small pill toolbar inside the viewport. The real one belongs to the page (#184).
+  let toolbar = null;
+  if (options.lightToolbar !== false) {
+    if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
+    toolbar = document.createElement('div');
+    toolbar.className = 'home-light-pills';
+    toolbar.setAttribute('role', 'group');
+    toolbar.setAttribute('aria-label', '光線');
+    // top-right corner, out of the way of the home (the framing tucks the home's outline beside it)
+    Object.assign(toolbar.style, {position:'absolute', right:'12px', top:'12px', display:'flex', gap:'2px',
+      padding:'4px', borderRadius:'999px', background:'rgba(255,255,255,.88)', boxShadow:'0 4px 18px rgba(30,25,20,.14)', zIndex:'2',
+      backdropFilter:'blur(8px)', font:'500 13px/1 system-ui, sans-serif'});
+    for (const [name, preset] of Object.entries(HOME_LIGHTS)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.homeLight = name;
+      button.textContent = preset.label;
+      Object.assign(button.style, {border:'0', borderRadius:'999px', padding:'7px 11px', cursor:'pointer', background:'transparent', color:'#2b2722'});
+      button.addEventListener('click', () => setLight(name));
+      toolbar.append(button);
+    }
+    const style = () => { for (const b of toolbar.children) Object.assign(b.style, b.dataset.homeLight === lightName ? {background:'#1f1d1a', color:'#fff'} : {background:'transparent', color:'#2b2722'}); };
+    toolbar.addEventListener('click', () => queueMicrotask(style));
+    queueMicrotask(style);
+  }
+  const setLight = name => {
+    if (disposed || !HOME_LIGHTS[name]) return;
+    lightName = name;
+    paintLight();
+    invalidate();
+  };
 
   // One look per room, asked for once, so the colours, the scanned materials and later updates agree.
   let looks = new Map(), sizes = new Map();
@@ -614,20 +1007,37 @@ export function mountHome3D(container, home, options = {}) {
   let view, frameAreas;
   let frame = null, gesture = null, disposed = false, generation = 0;
   let assetFrame = null, assetTimer = null, coverTimer, orbiting = false, inputIdleAt = 0;
-  const startOrbit = () => { orbiting = true; };
-  const endOrbit = () => { orbiting = false; inputIdleAt = performance.now() + 80; };
+  // tech-plan mobile tier: draw at 1x while a finger drags, back to 1.5x when it lets go.
+  const baseRatio = () => Math.min(globalThis.devicePixelRatio || 1, coarse ? 1.5 : 1.75);
+  const applyRatio = ratio => {
+    if (!view || renderer.getPixelRatio() === ratio) return;
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(view.width, view.height, false);
+    if (composer) { composer.setPixelRatio(ratio); composer.setSize(view.width, view.height); }
+  };
+  // A new pixel ratio resizes (and so clears) the canvas: draw again at once, or a tap without a drag shows a blank frame.
+  const startOrbit = () => { orbiting = true; if (coarse) applyRatio(1); invalidate(); };
+  const endOrbit = () => { orbiting = false; inputIdleAt = performance.now() + 80; if (coarse) applyRatio(baseRatio()); invalidate(); };
   const invalidate = () => {
     if (disposed || frame !== null) return;
     frame = requestAnimationFrame(() => {
       frame = null;
       if (!view) return;
-      fitHomeViewport(camera, overview.bounds, view, ground.position.y, framePadding, frameAreas);
-      renderer.render(scene, camera);
+      fitHomeViewport(camera, overview.bounds, view, framePadding, frameAreas, overview.framePoints?.());
+      overview.setHaloScale?.(view.height * camera.zoom / (camera.top - camera.bottom));
+      renderer.info.reset();
+      // AO only on a still frame: a drag skips the AO pass, the frame after it lets go adds the contact shadows. Stay on
+      // the composer either way: drawing straight to the screen needs other shader variants and stalls the first drag.
+      if (ao) ao.enabled = !orbiting;
+      if (composer) composer.render();
+      else renderer.render(scene, camera);
+      stats.frames += 1;
+      if (stats.firstFrameMs === null) stats.firstFrameMs = Math.round(performance.now() - mountedAt);
     });
   };
   requestPaint = invalidate;
   const settle = () => {
-    aimSun(sun, overview.bounds);
+    aimSun(sun, overview.bounds, new T.Vector3(...HOME_LIGHTS[lightName].dir));
     const size = overview.bounds.getSize(new T.Vector3());
     const center = overview.bounds.getCenter(new T.Vector3());
     ground.scale.set(size.x * 2 + 4, size.z * 2 + 4, 1);
@@ -639,10 +1049,13 @@ export function mountHome3D(container, home, options = {}) {
     const {width, height} = bounds;
     if (width <= 0 || height <= 0) return;
     view = bounds;
-    frameAreas = unobstructedAreas(bounds, frameControls);
+    frameAreas = obstacleRects(bounds, toolbar ? [...frameControls, toolbar] : frameControls);
     aspect = width / height;
-    renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, coarse ? 1.5 : 1.75));
+    const ratio = orbiting && coarse ? 1 : baseRatio();
+    renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
+    buildComposer();
+    if (composer) { composer.setPixelRatio(ratio); composer.setSize(width, height); }
     const direction = camera.position.clone().sub(controls.target);
     const center = fitHomeOverview(camera, overview.bounds, aspect, direction.lengthSq() ? direction : undefined, framePadding);
     controls.target.copy(center);
@@ -656,6 +1069,7 @@ export function mountHome3D(container, home, options = {}) {
     overview = next;
     scene.add(overview.model);
     settle();
+    paintLight();
     invalidate();
   };
   const cancelAssetWork = () => {
@@ -712,6 +1126,7 @@ export function mountHome3D(container, home, options = {}) {
             return;
           }
           overview.applyRoomAssets(pending.shift(), found);
+          overview.setLamps(HOME_LIGHTS[lightName].lamps);
           if (pending.length) queueAssetWork(nextRoom, 32);
           else {
             overview.bounds.setFromObject(overview.model);
@@ -766,6 +1181,12 @@ export function mountHome3D(container, home, options = {}) {
     canvas.removeEventListener('webglcontextlost', onLost);
     overview.dispose();
     library.dispose();
+    toolbar?.remove();
+    delete container.dataset.homeLight;
+    if (globalThis.home3D?.stats === readStats) delete globalThis.home3D;
+    composer?.dispose?.();
+    ao?.dispose?.();
+    hdri?.dispose();
     sun.shadow.dispose();
     ground.geometry.dispose();
     ground.material.dispose();
@@ -788,17 +1209,36 @@ export function mountHome3D(container, home, options = {}) {
   aspect = box.width > 0 && box.height > 0 ? box.width / box.height : 1;
   controls.target.copy(fitHomeOverview(camera, overview.bounds, aspect, initialDirection(overview.bounds, aspect), framePadding));
   settle();
+  if (toolbar) container.append(toolbar);
+  paintLight();
   observer.observe(container);
   for (const control of frameControls) observer.observe(control);
   resize();
   upgrade();
+  const readStats = () => ({ready: !disposed && stats.frames > 0, frames: stats.frames, calls: renderer.info.render.calls,
+    triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio(), tier: software ? 'software' : coarse ? 'phone' : 'desktop',
+    firstFrameMs: stats.firstFrameMs, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
+    framing: readFraming()});
+  // AESTHETIC-BAR framing: the share of the 3D area's width and height the home's outline spans (walls and slab, no shadow).
+  const readFraming = () => {
+    if (!view) return null;
+    const ndc = new T.Box2(), p = new T.Vector3();
+    for (const q of overview.framePoints()) ndc.expandByPoint(p.copy(q).project(camera));
+    const w = Math.min(ndc.max.x, 1) - Math.max(ndc.min.x, -1), h = Math.min(ndc.max.y, 1) - Math.max(ndc.min.y, -1);
+    return {width: +(w / 2).toFixed(3), height: +(h / 2).toFixed(3)};
+  };
+  globalThis.home3D = {stats: readStats};
   return {
+    stats: readStats,
     setSelectedRoom(id) {
       if (disposed) return;
       selectedId = id;
       overview.setSelectedRoom(id);
       invalidate();
     },
+    /** #184 light preset: 'day' | 'evening' | 'night'. */
+    setLight,
+    light: () => lightName,
     /** Rebuild from the caller's current looks and room sizes (after an edit). Scanned assets stay cached. */
     update() {
       if (disposed) return;
