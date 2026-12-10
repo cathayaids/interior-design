@@ -7913,13 +7913,16 @@ function conditionList(state, rooms = plannedRooms(state), scopedPlan = false, d
   ].filter(Boolean).flatMap(([term, value]) => [el('dt', {}, term), el('dd', {}, value)]));
 }
 
+const handheldPlan = matchMedia('(max-width: 1023px)');   // oak.css: the narrow plan column (phone, tablet)
+handheldPlan.addEventListener?.('change', () => { if (screen.querySelector('.flow-brief-diagram')) render(false); });
 /** #174 B2's sketch of what was heard: a concept plan on the closest common layout, with the work spot when the owner
  *  asked for one, and one line saying the sizes are estimates. Screen readers get the rooms and their sizes as a list. */
 function briefDiagramView(rooms, state) {
   const answers = state.answers ?? {};
   const areaPing = answers.areaPing ? Number(answers.areaPing) : undefined;
   const work = wantsWorkspace([state.idea, ...(state.brief?.needs ?? []), ...(answers.musts ?? []), ...(state.corrections ?? [])]);
-  const drawing = conceptPlanSvg(rooms, {areaPing, work});
+  // #186: a narrow column draws the plan for itself (a wide home upright, text ≥ 11 px); crossing 1023 px redraws it.
+  const drawing = conceptPlanSvg(rooms, {areaPing, work, phone:handheldPlan.matches});
   return drawing && el('figure', {class:'flow-brief-diagram'}, svg(drawing),
     el('ul', {class:'sr-only', 'aria-label':'要設計的空間'}, conceptPlanRooms(rooms, {areaPing}).map(room => el('li', {}, el('span', {}, room.name), el('small', {}, room.size)))),
     el('figcaption', {}, conceptPlanNote(rooms)));
@@ -8695,7 +8698,10 @@ function categoryStylePage(state) {
   const roomType = wallRoomType(rooms);
   // The cards' pictures: the photos of the room asked for, as on every later screen (a 儲藏室 shows boards, #175).
   const photoRoom = photoRoomOf(rooms);
-  const tierTitle = {2:'最適合' + roomType, 1:'也適合' + roomType, 0:'其他風格'};
+  // #199: name the room only when it was ranked for itself; a 走道, 儲藏室, 自訂空間 or whole home borrows the living
+  // room's ranking, so its headings stay neutral instead of saying 客廳.
+  const ownRanking = rooms.length === 1 && rooms[0]?.kind === roomType;
+  const tierTitle = ownRanking ? {2:'最適合' + roomType, 1:'也適合' + roomType, 0:'其他風格'} : {2:'最推薦', 1:'也推薦', 0:'其他風格'};
   let order = 0;
   const wall = styleWall(roomType, {mixed:rooms.length !== 1}).map(({fit, styles}) => el('section', {class:'category-look-tier', 'data-fit':String(fit)},
     el('h2', {}, tierTitle[fit], el('small', {}, String(styles.length))),
@@ -9409,10 +9415,12 @@ function quickTextView(state, {brief, rooms, reading, readJob, trouble, hasIdea}
       mix,
       el('h2', {class:'quick-text-taste'}, '都不太像？說一句話'),
       ...tasteField(state, () => render(false)),
-      status,
+      // status is one node or a [sentence, form] pair; a nested array would be printed as text (#171).
+      ...[status].flat(),
       el('section', {class:'quick-text-said', 'aria-label':'你說的'},
         el('strong', {}, '你說的'), el('p', {}, state.idea || '—'),
-        el('p', {}, brief ? '要設計：' + rooms.map(room => room.name).join('、') + '。' : reading === 'none' || reading === 'running' || reading === 'stale' ? '正在讀你說的…' : ''),
+        // No rooms read: the line above already says so, and 「要設計：。」 would be empty (#171).
+        !(brief && !rooms.length) && el('p', {}, brief ? '要設計：' + rooms.map(room => room.name).join('、') + '。' : reading === 'none' || reading === 'running' || reading === 'stale' ? '正在讀你說的…' : ''),
         el('small', {}, '沒有平面圖，先用常見的尺寸排；之後可以換成你家的平面圖。')),
     ],
     hasIdea && !(brief && !rooms.length) && el('div', {class:'quick-go'},
