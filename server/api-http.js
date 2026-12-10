@@ -89,6 +89,14 @@ export function listedOrigin(req) {
   return typeof origin === 'string' && allowedOrigins().has(origin);
 }
 
+/**
+ * Whether the project routes (api/projects.js, api/room-edit.js and its room history) may use the database. Off unless
+ * PROJECT_STORAGE_ENABLED is exactly "1", even when DATABASE_URL is set: nothing limits how many projects a client creates
+ * yet (docs/engineering/backend-api.md). Off, those routes answer 503 db_unavailable and /api/ai-status reports
+ * projects:false, so the page keeps its drafts in this browser.
+ */
+export const projectStorageEnabled = () => process.env.PROJECT_STORAGE_ENABLED === '1';
+
 export function sameOrigin(req) {
   const { origin, host, 'sec-fetch-site': fetchSite } = req.headers;
   if (listedOrigin(req)) return true;            // an explicitly allowed origin, even from another site

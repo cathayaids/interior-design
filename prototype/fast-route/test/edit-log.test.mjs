@@ -19,7 +19,7 @@ import { loadCatalog } from './catalog-env.mjs';
 // a real room (size and space), not just its edit state: moves need positions to move from
 const living = () => ({ w: 5, d: 4.2, h: 2.8, space: '客廳', edits: emptyRoomState(), baseStyle: '無印日式' });
 const res = () => ({ headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(t) { this.raw = t; this.body = t ? JSON.parse(t) : undefined; } });
-const ENV_KEYS = ['DATABASE_URL', 'EDIT_AI_PROVIDER', 'OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'EDIT_AI_LIVE', 'EDIT_AI_DAILY_LIMIT'];
+const ENV_KEYS = ['DATABASE_URL', 'PROJECT_STORAGE_ENABLED', 'EDIT_AI_PROVIDER', 'OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'EDIT_AI_LIVE', 'EDIT_AI_DAILY_LIMIT'];
 async function withEnv(env, fn) {
   const saved = { ...process.env };
   for (const k of ENV_KEYS) delete process.env[k];
@@ -59,8 +59,11 @@ test('/api/ai-status: live only with a provider key and EDIT_AI_LIVE=1; nothing 
   assert.deepEqual((await ask({ OPENROUTER_API_KEY: 'k' })).body, { live: false, projects: false }, 'switch off');
   assert.deepEqual((await ask({ EDIT_AI_LIVE: '1' })).body, { live: false, projects: false }, 'no key');
   assert.deepEqual((await ask({ EDIT_AI_LIVE: '1', EDIT_AI_PROVIDER: 'ollama' })).body, { live: true, projects: false }, 'local Ollama needs no key');
-  // AD-004: projects says whether a database is configured (the page then calls the project API); nothing about it leaks.
-  assert.deepEqual((await ask({ DATABASE_URL: 'postgres://u:secret@db/x' })).body, { live: false, projects: true });
+  // AD-004: projects says whether project storage is on (the page then calls the project API); nothing about it leaks.
+  // It needs both a database and PROJECT_STORAGE_ENABLED=1 (docs/engineering/backend-api.md).
+  assert.deepEqual((await ask({ DATABASE_URL: 'postgres://u:secret@db/x' })).body, { live: false, projects: false }, 'database alone');
+  assert.deepEqual((await ask({ PROJECT_STORAGE_ENABLED: '1' })).body, { live: false, projects: false }, 'switch alone');
+  assert.deepEqual((await ask({ DATABASE_URL: 'postgres://u:secret@db/x', PROJECT_STORAGE_ENABLED: '1' })).body, { live: false, projects: true });
   assert.equal((await ask({ OPENROUTER_API_KEY: 'k', EDIT_AI_LIVE: '1' }, 'POST')).statusCode, 405);
 });
 

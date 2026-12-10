@@ -1,7 +1,7 @@
 import { isGateCredential } from '../server/api-access.js';
 import { createProject, newProjectId, readProject, undoTarget } from '../server/rooms-sql.js';
 import { parseProject } from '../server/project-input.js';
-import { bearer, cors, fail, failFor, PROJECT_ID, readBody, sameOrigin, send, startJson } from '../server/api-http.js';
+import { bearer, cors, fail, failFor, PROJECT_ID, projectStorageEnabled, readBody, sameOrigin, send, startJson } from '../server/api-http.js';
 
 export const readsRequestBody = true;
 
@@ -72,6 +72,7 @@ export default async function handler(req, res) {
     return fail(res, 405);
   }
   if (!sameOrigin(req)) return fail(res, 403);
+  if (!projectStorageEnabled()) return fail(res, 503);
 
   const params = new URL(req.url, 'http://localhost').searchParams;
   try {

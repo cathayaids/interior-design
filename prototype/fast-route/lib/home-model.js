@@ -275,6 +275,9 @@ const WALL_NEED = {
   vanity: { need: 'require', y: () => [0, 0.85] },
   toilet: { need: 'require', y: () => [0, 0.8] },
   shower: { need: 'require', y: () => [0, 2.0] },
+  wardrobe: { need: 'require', y: () => [0, 2.0] },
+  tvunit: { need: 'require', y: () => [0, 1.15] },
+  bookshelf: { need: 'require', y: () => [0, 2.0] },
 };
 // Floor pieces' heights for the window-sill rule (a piece taller than the sill may not stand in front of the window).
 const PIECE_H = { sofa: 0.85, chair: 0.8, table: 0.45, bed: 1.0, nightA: 0.55, nightB: 0.55, lamp: 1.6, sidetable: 0.55, plant: 1.0,

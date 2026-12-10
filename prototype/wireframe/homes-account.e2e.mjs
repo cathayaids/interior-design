@@ -68,11 +68,12 @@ async function run(mode) {
     await step('G3 空白：沒有家時說怎麼開始，主要動作是新的家', async () => {
       await page.goto(base + '#homes');
       await main.getByRole('heading', {name:'我的家', level:1}).waitFor();
-      await main.getByRole('heading', {name:'還沒有自己的家'}).waitFor();
+      await main.getByRole('heading', {name:'還沒有家'}).waitFor();
       assert.equal(await main.locator('.home-filters').count(), 0);
       assert.equal(await main.getByRole('link', {name:'新的家'}).getAttribute('href'), '#entry');
-      const home = main.getByRole('link', {name:'回首頁', exact:true});
-      assert.equal(await home.count(), 1, '一眼可見的「回首頁」文字連結');
+      // NU3/NMU3: the logo is the way home (the menu's brand on a computer, the logo before the title on a phone).
+      const home = page.getByRole('link', {name:phone ? '回首頁' : '空間設計・回首頁', exact:true});
+      assert.equal(await home.count(), 1, '一眼可見的回首頁 logo');
       assert.ok(await home.isVisible());
       assert.equal(await home.getAttribute('href'), '#entry');
     });
@@ -91,19 +92,18 @@ async function run(mode) {
       assert.deepEqual(cards.map(card => card.meta), ['辦公室・剛建立', '客廳、主臥・2 小時前改過', '廚房・3 天前改過']);
       assert.ok(cards.every(card => card.menu && card.people === '成員：你'));
       assert.equal(cards[1].link, '#home?project=e2e-home-a', '卡片進到這個家（G4）');
-      assert.deepEqual(await main.locator('.home-filters button').allTextContents(), ['全部 3', '免費預覽 2', '編輯中 1']);
+      assert.equal(await main.locator('.home-filters').count(), 0, 'NU3 沒有狀態篩選');
       const nav = phone ? page.getByRole('navigation', {name:'我的家分頁'}) : page.getByRole('complementary', {name:'我的家選單'});
-      for (const name of ['我的家', '收藏', '逛範例', '說明']) assert.ok(await nav.getByRole('link', {name, exact:true}).isVisible(), name);
+      for (const name of ['我的家', '家人與共用', '方案與帳單', '設定']) assert.ok(await nav.getByRole('link', {name, exact:true}).isVisible(), name);
       assert.equal(await nav.getByRole('link', {name:'我的家', exact:true}).getAttribute('aria-current'), 'page');
-      assert.ok(await main.getByRole('link', {name:'回首頁', exact:true}).isVisible());
+      assert.ok(await page.getByRole('link', {name:phone ? '回首頁' : '空間設計・回首頁', exact:true}).isVisible());
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
     });
 
-    await step('收藏照原來的路進得去：選單與帳號選單', async () => {
-      const nav = phone ? page.getByRole('navigation', {name:'我的家分頁'}) : page.getByRole('complementary', {name:'我的家選單'});
-      await nav.getByRole('link', {name:'收藏', exact:true}).click();
+    await step('收藏照原來的路進得去：帳號選單（NU3 沒有「⋯」）', async () => {
+      assert.equal(await main.getByLabel('更多操作', {exact:true}).count(), 0);
+      await page.goto(base + '#homes?section=favorites');
       await main.getByRole('heading', {name:'還沒有收藏'}).waitFor();
-      assert.equal(new URL(page.url()).hash, '#homes?section=favorites');
       await page.goto(base + '#browse');
       await page.getByRole('button', {name:'我的帳號選單'}).first().click();
       await page.getByRole('menuitem', {name:'收藏'}).click();
@@ -115,15 +115,13 @@ async function run(mode) {
       await main.getByRole('heading', {name:'我的家', level:1}).waitFor();
     });
 
-    await step('G7 通知範例依選取的作品顯示，不會跳到別的家', async () => {
+    await step('G7 設定照 NU7：沒有作品選單和通知範例，資料與隱私有下載與匯入', async () => {
       await page.goto(base + '#settings?project=e2e-home-a');
       await main.getByRole('heading', {name:'設定',exact:true}).waitFor();
-      const example = main.getByRole('link', {name:'看通知範例',exact:true});
-      assert.equal(await example.getAttribute('href'), '#notices?project=e2e-home-a');
-      await main.getByRole('combobox', {name:'選擇作品',exact:true}).selectOption('e2e-home-b');
-      await page.waitForURL(url => url.hash === '#settings?project=e2e-home-b');
-      await main.getByText('這個作品開啟進階試玩後，就能查看通知範例。',{exact:true}).waitFor();
-      assert.equal(await example.count(), 0);
+      assert.equal(await main.getByRole('combobox', {name:'選擇作品',exact:true}).count(), 0);
+      assert.equal(await main.getByRole('link', {name:'看通知範例',exact:true}).count(), 0);
+      const rows = await main.locator('.account-privacy .account-section-row strong').allTextContents();
+      assert.deepEqual(rows, ['下載我的資料', '匯入草稿檔', '刪除帳號']);
       await page.goto(base + '#homes');
       await main.getByRole('heading',{name:'我的家',exact:true}).waitFor();
     });
@@ -142,11 +140,36 @@ async function run(mode) {
       const visible = main.locator(phone ? '.home-phone-actions' : '.home-top');
       await visible.getByRole('link', {name:'連結設計團隊'}).click();
       await page.waitForURL(url => url.hash === '#team-connect?project=e2e-home-a&from=home');
-      await page.getByRole('link', {name:'回作品',exact:true}).click();
+      await page.getByRole('link', {name:phone ? '返回' : '‹ 新家', exact:true}).click();
       await page.waitForURL(url => url.hash === '#home?project=e2e-home-a');
-      await visible.getByRole('button', {name:'邀請家人'}).click();
-      await main.getByText('邀家人一起看、一起改，要等正式帳號開放；試玩版還不能邀請。').waitFor();
-      assert.ok(await main.getByRole('link', {name:'回首頁', exact:true}).isVisible());
+      await visible.getByRole('link', {name:'邀請家人'}).click();
+      await page.waitForURL(url => url.hash === '#members?project=e2e-home-a');
+      // NMU5: the phone titles it 「新家的成員」 and opens with a 44px 「‹」 back to 我的家; the desktop keeps 家人與共用.
+      await main.getByRole('heading', {name:phone ? '新家的成員' : '家人與共用', level:1}).waitFor();
+      const back = main.locator('.account-phone-back');
+      assert.equal(await back.isVisible(), phone, '‹ only on the phone');
+      assert.equal(await main.getByRole('group', {name:'邀請的權限'}).isVisible(), !phone, 'the phone has no role switch, as on the board');
+      if (phone) {
+        const size = await back.boundingBox();
+        assert.deepEqual([Math.round(size.width), Math.round(size.height)], [44, 44], '‹ is a 44px target');
+        assert.equal(await back.getAttribute('href'), '#homes');
+        assert.equal(await back.getAttribute('aria-label'), '回我的家');
+        const invite = await main.locator('.account-invite .account-copy').boundingBox();
+        const tabbar = await page.getByRole('navigation', {name:'我的家分頁'}).boundingBox();
+        assert.ok(tabbar.y - (invite.y + invite.height) <= 32, 'the invite sits at the foot of the card: ' + (tabbar.y - invite.y - invite.height));
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+      await main.getByRole('button', {name:'用 LINE 傳邀請'}).click();
+      await main.getByText('即將開放：試玩版還不能邀請家人，不會傳出任何訊息。').waitFor();
+      if (phone) {
+        await main.locator('.account-phone-back').click();
+        await page.waitForURL(url => url.hash === '#homes');
+      }
+      await page.goto(base + '#home?project=e2e-home-a');
+      await main.getByRole('heading', {name:'新家', level:1}).waitFor();
+      // NU4: the menu's logo goes home; NMU4: the round 「‹」 goes back to 我的家.
+      if (phone) assert.equal(await main.locator('.home-back').getAttribute('href'), '#homes');
+      else assert.ok(await page.getByRole('link', {name:'空間設計・回首頁', exact:true}).isVisible());
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
       await main.locator('.home-room-add').click();
       await main.getByRole('heading', {name:'加一個空間'}).waitFor();
@@ -200,14 +223,13 @@ async function run(mode) {
       assert.equal((await stored(page)).projects.some(row => row.id === 'e2e-home-a'), true);
     });
 
-    await step('刪除空間：只刪選中的家，數量、篩選與照片／封面跟著更新，另一頁也不見', async () => {
+    await step('刪除空間：只刪選中的家，數量與照片／封面跟著更新，另一頁也不見', async () => {
       const card = main.locator('.home-project', {hasText:'新家'});
       await card.locator('summary').click();
       await card.getByRole('button', {name:'刪除空間'}).click();
       await page.getByRole('dialog', {name:'刪除「新家」？'}).getByRole('button', {name:'刪除', exact:true}).click();
       await main.getByRole('status').filter({hasText:'已刪除「新家」。'}).waitFor();
       assert.deepEqual((await main.locator('.home-project-link').allTextContents()).sort(), ['工作室', '爸媽家']);
-      assert.deepEqual(await main.locator('.home-filters button').allTextContents(), ['全部 2', '免費預覽 2'], '編輯中沒有了，篩選跟著少一個');
       await page.evaluate(() => window.draftStore.idle());
       const after = await stored(page);
       assert.deepEqual(after.projects.map(row => row.id).sort(), ['e2e-home-b', 'e2e-home-c']);
@@ -239,7 +261,7 @@ async function run(mode) {
         await page.getByRole('dialog', {name:'刪除「' + name + '」？'}).getByRole('button', {name:'刪除', exact:true}).click();
         await main.getByRole('status').filter({hasText:'已刪除「' + name + '」。'}).waitFor();
       }
-      await main.getByRole('heading', {name:'還沒有自己的家'}).waitFor();
+      await main.getByRole('heading', {name:'還沒有家'}).waitFor();
       assert.equal(await main.locator('.home-filters').count(), 0);
     });
     assert.deepEqual(errors, []);

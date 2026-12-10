@@ -139,8 +139,8 @@ try {
     const fileDraft = {...v1Draft, edits:rugState, history:[]};
     const importer = await open(width, 'demo-93', null, '#homes');
     const upload = async (id, draft) => {
-      await importer.main.locator('.dash-topbar .dash-more summary').click();
-      await importer.page.locator('input[type=file][aria-label="選擇草稿檔"]').setInputFiles({name:'draft.json', mimeType:'application/json',
+      // NU7: 我的家 has no 「⋯」 menu; its hidden file input still takes a dropped-in draft file.
+      await importer.page.getByLabel('選擇草稿檔').setInputFiles({name:'draft.json', mimeType:'application/json',
         buffer:Buffer.from(JSON.stringify({format:'interior-design.draft', v:1, id, name:'匯入的客廳', number:0, draft}))});
     };
     await upload('demo-94', fileDraft);

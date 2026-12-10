@@ -167,7 +167,7 @@ export function ghostPoses(cmd, items, at = null, room = null) {
 const shellOf = (g) => JSON.stringify([g.room, g.window, g.cabinet, g.space ?? null, Boolean(g.layout.noCabinet), Boolean(g.layout.noCurtain), g.shape && !g.shape.legacy ? g.shape : null]);
 const shapeOf = (it) => {
   const { bx, bz } = baseSize(it);
-  return [bx, bz, it.h, it.t, it.label, it.ry, it.own, it.model, it.productId]
+  return [bx, bz, it.h, it.t, it.label, it.ry, it.own, it.model, it.productId, it.variant]
     .map((v) => (typeof v === 'number' ? Math.round(v * 1000) : v ?? '')).join('|');
 };
 const sameAngle = (a, b) => { const d = Math.abs(normAngle(a ?? 0) - normAngle(b ?? 0)); return Math.min(d, TAU - d) < 1e-4; };
@@ -1121,7 +1121,8 @@ const loadHDRI = () => (hdri ??= new EXRLoader().loadAsync(new URL('../assets/en
  * @param {object} look one entry of STYLES (possibly edited)
  * @param {'A'|'B'|'C'} view
  * @param {{w:number, d:number, h:number}} size room size in metres
- * @param {object|null} experience focus-view options: {mode:'orbit'|'walk', time, lightsOn, onPose}. In orbit mode the
+ * @param {object|null} experience focus-view options: {mode:'orbit'|'walk'|'pano', time, lightsOn, onPose, onExit}. 'pano' is
+ *   walk without moving: the camera stands at the room's centre, turns freely and zooms by field of view; Esc calls onExit. In orbit mode the
  *   furniture can be edited with {editable:true, onCommand(cmd, result), validate(cmd) → {ok, reason, warnings, clamped?},
  *   dragValidate?() → (cmd) → verdict (a caching validator made at drag start and used only for drag previews; the
  *   drop still goes through validate), onSelect?(key|null), onReject?(cmd, result)}. The view never changes the room itself: it sends EditCommands and
@@ -1136,6 +1137,8 @@ const loadHDRI = () => (hdri ??= new EXRLoader().loadAsync(new URL('../assets/en
 export const preload = (look) => { loadAssets(look).catch(() => {}); loadHDRI().catch(() => {}); };
 
 const DEFAULT_ZOOM_INDEX = 1;
+/** The least sky light where software WebGL has no HDRI environment: an evening or night room keeps a lit look. */
+const SOFTWARE_SKY = 0.63;
 const DAYLIGHT = {
   morning: {color:'#ffe1b2', sun:2.6, sky:0.55, env:0.48, x:-0.4, y:0.75},
   noon: {color:'#fff0d6', sun:3.2, sky:0.65, env:0.55, x:0.3, y:1.2},
@@ -1202,7 +1205,9 @@ export function basicRoom(look, size) {
 
 export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, onContextLost, initialZoomIndex = DEFAULT_ZOOM_INDEX, experience = null) {
   const reference = Boolean(size.reference);
-  const walking = experience?.mode === 'walk';
+  // 360° 環景 is the first-person view standing still: same closed room, lights and finishes, no moving.
+  const pano = experience?.mode === 'pano';
+  const walking = experience?.mode === 'walk' || pano;
   const fullViewport = experience?.fullViewport === true;
   const editable = Boolean(experience?.editable) && !walking;
   let geometryNow = { ...roomLayout(size), ...(size.shape ? { shape: size.shape } : {}) };   // what the scene shows; setLayout replaces it
@@ -1217,7 +1222,9 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const viewPos = (v) => new T.Vector3(...VIEWS[v]).multiplyScalar(f * (experience ? 1.1 : 1)).add(centreOf(size));
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   const gl = renderer.getContext();
-  const adapter = reference && gl.getExtension('WEBGL_debug_renderer_info');
+  // Software WebGL (SwiftShader, llvmpipe) is detected for every view, so it skips shadows and scans everywhere and the
+  // page can leave out what needs a GPU (the 360° button).
+  const adapter = gl.getExtension('WEBGL_debug_renderer_info');
   const software = adapter && /swiftshader|llvmpipe|software rasterizer/i.test(gl.getParameter(adapter.UNMASKED_RENDERER_WEBGL));
   renderer.setClearColor(0x000000, 0);   // 背景透明：舞台的底色直接透出來，不被色調處理洗灰
   renderer.outputColorSpace = T.SRGBColorSpace;
@@ -1235,7 +1242,11 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   // the room appears as soon as its furniture models and materials are in (cached after the first time)
   let room = null, env = null, ready = false, fastDrag = null;
   const stage = new T.Scene();
-  const camera = new T.PerspectiveCamera(32, 1, 0.1, 60 * f);
+  const camera = new T.PerspectiveCamera(32, 1, pano ? 0.05 : 0.1, 60 * f);
+  // 環景 zooms by its horizontal field of view: 90° wide, down to 40°. A tall screen starts narrower, at the width a
+  // 100° vertical view shows, so every step of the zoom changes the picture.
+  const PANO_WIDEST = 90, PANO_NARROWEST = 40;
+  let panoWidth = PANO_WIDEST, panoWidest = PANO_WIDEST;
   const zoomSteps = [0.8, 1, 1.25, 1.5];
   let zoomIndex = T.MathUtils.clamp(initialZoomIndex, 0, zoomSteps.length - 1);
   camera.zoom = walking ? 1 : zoomSteps[zoomIndex];
@@ -1284,16 +1295,18 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     renderer.domElement.addEventListener('pointercancel', endPinch, true);
   }
   renderer.domElement.tabIndex = experience ? 0 : -1;
-  renderer.domElement.setAttribute('aria-label', walking ? '第一人稱空間，使用 WASD 移動'
+  renderer.domElement.setAttribute('aria-label', pano ? '360° 環景：拖曳環視，方向鍵轉向，+ 和 − 縮放，Esc 回 3D'
+    : walking ? '第一人稱空間，使用 WASD 移動'
     : editable ? '3D 空間：點選家具後可拖曳，方向鍵移動 5 公分，R 旋轉 90 度，Delete 拿掉，Esc 取消選取' : '3D 空間');
   const forward = new T.Vector3();
   const right = new T.Vector3();
   let yaw = 0, pitch = -0.1;
+  let panoAim = null;   // 環景's main piece and the direction to it from where it opens (for the tests)
   const orient = () => {
     forward.set(Math.sin(yaw), 0, -Math.cos(yaw));
     right.set(-forward.z, 0, forward.x);
     camera.lookAt(camera.position.clone().addScaledVector(forward, Math.cos(pitch)).add(new T.Vector3(0, Math.sin(pitch), 0)));
-    experience?.onPose?.(camera.position.x, camera.position.z, T.MathUtils.radToDeg(yaw));
+    experience?.onPose?.(camera.position.x, camera.position.z, T.MathUtils.radToDeg(yaw), {yaw, pitch, width:panoWidth, widest:panoWidest, aim:panoAim});
   };
   const geometry = walking ? roomLayout(size) : null;
   const footprints = geometry && fullViewport ? Object.values(pieceItems(geometry))
@@ -1312,6 +1325,113 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     && walkShape.columns.every((c) => !pointIn([x, z], c.polygon));
   const clear = (x, z) => (walkShape ? clearOfShell(x, z) : Math.abs(x) <= size.w / 2 - 0.18 && Math.abs(z) <= size.d / 2 - 0.18)
     && !footprints.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + 0.08 && Math.abs(z - piece.z) < piece.sz / 2 + 0.08);
+  // 環景's curtains hang along each window about 0.2 m into the room; they count as furniture for where it stands and
+  // as a wall for where it looks. Legacy rooms have their one window on the back wall.
+  const curtains = !pano || geometry.layout.noCurtain ? [] : walkShape
+    ? walkShape.openings.filter(op => op.kind === 'window').map(op => {
+      const w = walkShape.walls.find(wall => wall.id === op.wall);
+      return w && {w, from:op.offset - op.width / 2 - 0.3, to:op.offset + op.width / 2 + 0.3, depth:w.thickness / 2 + 0.22};
+    }).filter(Boolean)
+    : geometry.window.none || geometry.window.passage ? [] : [{from:geometry.window.x0 - 0.3, to:geometry.window.x1 + 0.3, depth:0.22}];
+  const inCurtain = (x, z, margin) => curtains.some(c => {
+    const along = c.w ? (x - c.w.a[0]) * c.w.ux + (z - c.w.a[1]) * c.w.uz : x;
+    const into = c.w ? (x - c.w.a[0]) * c.w.inward[0] + (z - c.w.a[1]) * c.w.inward[1] : z + size.d / 2;
+    return along > c.from - margin && along < c.to + margin && into < c.depth + margin;
+  });
+  // It stands clear of the walls, furniture, curtains and everything that hangs (the pendant, wall cabinets) by 0.45 m,
+  // so turning never brings anything up to the lens (a small room tries 0.35, 0.25 and 0.1 m before giving up). A pendant
+  // can hang below the eye (工業's cage lamp ends at 1.45 m), so it is never stood in. Of those spots it takes the one
+  // farthest in front of the main piece (its back is the side nearest a wall) and not far off its axis, the way a room
+  // is photographed, preferring spots whose view of it reaches 1.2 m; without a main piece, the one nearest the centre.
+  const awayFromWalls = (x, z, margin) => walkShape
+    ? pointIn([x, z], walkShape.polygon) && walkShape.columns.every(c => !pointIn([x, z], c.polygon))
+      && walkShape.walls.every(w => { const t = Math.max(0, Math.min(w.len, (x - w.a[0]) * w.ux + (z - w.a[1]) * w.uz)); return Math.hypot(x - (w.a[0] + w.ux * t), z - (w.a[1] + w.uz * t)) > w.thickness / 2 + margin; })
+    : Math.abs(x) <= size.w / 2 - margin && Math.abs(z) <= size.d / 2 - margin;
+  const hanging = pano ? Object.values(pieceItems(geometry)).filter(piece => piece.hanging && !piece.hidden) : [];
+  const panoBlocks = [...footprints, ...hanging];
+  const panoClear = (x, z, margin) => awayFromWalls(x, z, margin)
+    && !panoBlocks.some(piece => Math.abs(x - piece.x) < piece.sx / 2 + margin && Math.abs(z - piece.z) < piece.sz / 2 + margin)
+    && !inCurtain(x, z, margin);
+  // The room's main piece: the bed, else the sofa, else what the room is for (a kitchen's counter or island, a
+  // bathroom's vanity, a study's desk).
+  const fixtureOf = (...kinds) => (geometry?.layout.fixtures ?? []).find(piece => piece && !piece.hidden && kinds.includes(piece.t));
+  const panoHero = () => {
+    const {bed, sofa} = geometry.layout;
+    if (bed && !bed.hidden) return {piece:bed, kind:'bed'};
+    if (sofa && !sofa.hidden) return {piece:sofa, kind:'sofa'};
+    const piece = fixtureOf('counter', 'island') ?? fixtureOf('vanity') ?? fixtureOf('desk');
+    return piece ? {piece, kind:piece.t} : null;
+  };
+  const panoSpot = () => {
+    const centre = centreOf(size), reach = Math.max(shapeExtent(size)?.w ?? size.w, shapeExtent(size)?.d ?? size.d) / 2;
+    const hero = panoHero()?.piece;
+    let facing = null;
+    if (hero) {
+      let gap = Infinity;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const half = dx ? hero.sx / 2 : hero.sz / 2;
+        let behind = 0;
+        while (behind < 3 && awayFromWalls(hero.x - dx * (half + behind + 0.02), hero.z - dz * (half + behind + 0.02), 0)) behind += 0.05;
+        if (behind < gap) { gap = behind; facing = [dx, dz]; }
+      }
+    }
+    for (const margin of [0.45, 0.35, 0.25, 0.1]) {
+      let best = null, bestScore = -Infinity;
+      for (let r = 0; r <= reach; r += 0.1) {
+        const turns = Math.max(1, Math.round(2 * Math.PI * r / 0.1));
+        for (let i = 0; i < turns; i++) {
+          const x = centre.x + r * Math.cos(i / turns * 2 * Math.PI), z = centre.z + r * Math.sin(i / turns * 2 * Math.PI);
+          if (!panoClear(x, z, margin)) continue;
+          const ahead = facing ? (x - hero.x) * facing[0] + (z - hero.z) * facing[1] : 0;
+          const aside = facing ? Math.abs((z - hero.z) * facing[0] - (x - hero.x) * facing[1]) : 0;
+          let score = facing ? ahead - 0.3 * aside - 0.05 * r : -r;
+          if (facing && score + 100 > bestScore + 1e-6 && sightAlong(x, z, Math.atan2(hero.x - x, z - hero.z)) >= 1.2) score += 100;
+          if (score > bestScore + 1e-6) { best = [x, z]; bestScore = score; }
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  };
+  // What the eye (1.6 m) cannot see past: the walls, the curtains, the tall pieces (cabinets, wardrobes, a fridge, a
+  // shower's glass) and what hangs (wall cabinets, the pendant). A bed, a sofa, a counter or a table sits below it.
+  const TALL = new Set(['cabinet', 'fridge', 'storageWall', 'shower']);
+  const tall = !geometry ? [] : [
+    ...(geometry.layout.noCabinet ? [] : [{x:(geometry.cabinet.x0 + geometry.cabinet.x1) / 2, z:-size.d / 2 + geometry.cabinet.depth / 2,
+      sx:geometry.cabinet.x1 - geometry.cabinet.x0, sz:geometry.cabinet.depth}]),
+    ...(geometry.layout.fixtures ?? []).filter(piece => piece && !piece.hidden && TALL.has(piece.t)),
+    ...hanging,
+  ];
+  const sightClear = (x, z) => (walkShape ? pointIn([x, z], walkShape.polygon) && walkShape.columns.every(c => !pointIn([x, z], c.polygon))
+      : Math.abs(x) <= size.w / 2 - 0.05 && Math.abs(z) <= size.d / 2 - 0.05)
+    && !inCurtain(x, z, 0) && !tall.some(piece => Math.abs(x - piece.x) < piece.sx / 2 && Math.abs(z - piece.z) < piece.sz / 2);
+  const sightAlong = (x, z, angle) => {
+    const dx = Math.sin(angle), dz = -Math.cos(angle);
+    let free = 0;
+    while (free < 20 && sightClear(x + dx * (free + 0.05), z + dz * (free + 0.05))) free += 0.05;
+    return free;
+  };
+  // It opens on the room's main piece when the view past it reaches 1.2 m, else turned up to 20° off it to where it
+  // does (the piece stays in the picture); otherwise along the longest free line of sight, leaning towards the room's
+  // centre when two are close.
+  const panoYaw = (x, z) => {
+    const hero = panoHero();
+    if (hero) {
+      const aim = Math.atan2(hero.piece.x - x, z - hero.piece.z);
+      panoAim = {kind:hero.kind, yaw:aim};
+      for (let off = 0; off <= 0.35; off += 0.05) for (const side of off ? [1, -1] : [1]) {
+        if (sightAlong(x, z, aim + side * off) >= 1.2) return aim + side * off;
+      }
+    }
+    const centre = centreOf(size), toCentre = Math.atan2(centre.x - x, z - centre.z);
+    let best = 0, bestScore = -Infinity;
+    for (let i = 0; i < 64; i++) {
+      const angle = i / 64 * 2 * Math.PI;
+      const score = sightAlong(x, z, angle) + (Math.hypot(centre.x - x, centre.z - z) > 0.2 ? 0.3 * Math.cos(angle - toCentre) : 0);
+      if (score > bestScore) { bestScore = score; best = angle; }
+    }
+    return best;
+  };
   if (walking) {
     const {start:entryStart, end:entryEnd} = roomEntry(size.d, size.openKitchen);
     const depths = [0.43, 0.35, 0.22, 0.08, -0.08, -0.22, -0.35, -0.43];
@@ -1340,9 +1460,10 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       if (clearance >= 1.5) break;
     }
     start ??= [0, 0];
+    if (pano) start = panoSpot() ?? start;
     const eye = Math.min(1.6, size.h - 0.35);
-    yaw = Math.atan2(targetX - start[0], start[1] - targetZ);
-    pitch = Math.atan2(0.88 - eye, Math.max(1, Math.hypot(targetX - start[0], targetZ - start[1])));
+    yaw = pano ? panoYaw(start[0], start[1]) : Math.atan2(targetX - start[0], start[1] - targetZ);
+    pitch = pano ? -0.08 : Math.atan2(0.88 - eye, Math.max(1, Math.hypot(targetX - start[0], targetZ - start[1])));
     camera.position.set(start[0], eye, start[1]);
     orient();
   }
@@ -1365,13 +1486,18 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const roomCorner = new T.Vector3();
   const ORBIT_PORTRAIT_WIDTH = 0.94;   // share of the width the room's outer corners (18 cm margin included) span
   const ORBIT_PORTRAIT_BAND = 0.5;     // share of the half-height: clear of the top controls and the bottom bars
+  // A frame the page keeps clear of controls (CSS --orbit-frame: clear, the phone room view): the room fills it,
+  // upright or on its side, limited by whichever side runs out first, never cut.
+  const ORBIT_CLEAR_WIDTH = 0.96;
+  const ORBIT_CLEAR_BAND = 0.98;      // under 1, so the corners of a tall room (3.6 m and up) stay inside the frame
+  let clearFrame = false;
   const fitOrbit = () => {
     if (experience?.mode !== 'orbit') {
       if (camera.filmOffset) { camera.filmOffset = 0; camera.updateProjectionMatrix(); }
       return;
     }
     let fit = 1, offset = 0;
-    if (camera.aspect < 1) {
+    if (camera.aspect < 1 || clearFrame) {
       // Portrait screens: the room (its outer corners) spans about 90% of the width, centred, and stays in the band
       // between the controls at the top and the bottom. 100% zoom is this framing; the pivot does not move.
       camera.updateMatrixWorld();
@@ -1392,7 +1518,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
           }
         }
       }
-      fit = Math.min(2 * ORBIT_PORTRAIT_WIDTH / (right - left), ORBIT_PORTRAIT_BAND / tall);
+      fit = clearFrame ? Math.min(2 * ORBIT_CLEAR_WIDTH / (right - left), ORBIT_CLEAR_BAND / tall)
+        : Math.min(2 * ORBIT_PORTRAIT_WIDTH / (right - left), ORBIT_PORTRAIT_BAND / tall);
       // Film offset moves the picture sideways without moving the camera (three.js: in film-gauge units).
       offset = (left + right) / 2 * camera.getFilmWidth() * camera.aspect * vertical;
     }
@@ -1448,7 +1575,10 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     }
     if (room.windowBloom) room.windowBloom.material.opacity = {morning:0.34, noon:0.42, evening:0.19, night:0}[lightTime];
     room.scene.traverse((object) => {   // lamps hang inside their furniture's group
-      if (object.isHemisphereLight) object.intensity = preset.sky;
+      // Software WebGL loads no HDRI, so the environment's share of the light is missing: a floor on the sky light makes
+      // it up, or a night room drew near black on a machine without a GPU (91–94% dark pixels in CI, against a lit room).
+      // Day already has that much sky light, so it looks as before.
+      if (object.isHemisphereLight) object.intensity = software ? Math.max(preset.sky, SOFTWARE_SKY) : preset.sky;
       if (object.isPointLight) {
         object.userData.installedIntensity ??= object.intensity;
         object.intensity = lightsOn ? object.userData.installedIntensity * 3 : 0;
@@ -1458,6 +1588,22 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     scheduler.request();
   };
 
+  // The vertical field of view that shows `panoWidth` across, kept under 100° so a tall phone does not bend the room.
+  function panoFov() {
+    const atStart = panoWidth >= panoWidest - 0.01;
+    panoWidest = Math.max(PANO_NARROWEST, Math.min(PANO_WIDEST, T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(50)) * camera.aspect))));
+    panoWidth = atStart ? panoWidest : Math.min(panoWidth, panoWidest);
+    camera.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(panoWidth / 2)) / camera.aspect));
+    camera.updateProjectionMatrix();
+    experience?.onPose?.(camera.position.x, camera.position.z, T.MathUtils.radToDeg(yaw), {yaw, pitch, width:panoWidth, widest:panoWidest, aim:panoAim});
+  }
+  function panoZoom(scale) {
+    const next = T.MathUtils.clamp(panoWidth * scale, PANO_NARROWEST, panoWidest);
+    if (Math.abs(next - panoWidth) < 0.01) return;
+    panoWidth = next;
+    panoFov();
+    scheduler.request();
+  }
   const moveToward = (x, z) => {
     const dx = x - camera.position.x;
     const dz = z - camera.position.z;
@@ -1473,7 +1619,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     scheduler.request();
   };
   const walk = (direction) => {
-    if (!walking) return;
+    if (!walking || pano) return;
     const vector = {forward, back:forward.clone().negate(), left:right.clone().negate(), right}[direction];
     if (vector) moveToward(camera.position.x + vector.x * 0.28, camera.position.z + vector.z * 0.28);
   };
@@ -1492,14 +1638,16 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       const dy = event.clientY - pointer.y;
       if (!pointer.moved && Math.hypot(dx, dy) < 4) return;
       pointer = {x:event.clientX, y:event.clientY, moved:true};
-      yaw += dx * 0.006;
-      pitch = T.MathUtils.clamp(pitch + dy * 0.006, -1.35, 1.35);
+      // Drag a scene, not a camera: in 環景 the room follows the finger, and a narrower view turns slower.
+      const speed = pano ? 0.006 * panoWidth / panoWidest : 0.006;
+      yaw += dx * (pano ? -speed : speed);
+      pitch = T.MathUtils.clamp(pitch + dy * speed, pano ? -1.2 : -1.35, pano ? 1.2 : 1.35);
       orient();
       scheduler.request();
     });
     canvas.addEventListener('pointerup', event => {
       if (!event.isPrimary) return;
-      if (pointer && !pointer.moved) {
+      if (pointer && !pointer.moved && !pano) {
         const rect = canvas.getBoundingClientRect();
         const ray = new T.Raycaster();
         ray.setFromCamera(new T.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2), camera);
@@ -1509,9 +1657,44 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
       pointer = undefined;
     });
     canvas.addEventListener('pointercancel', () => { pointer = undefined; });
+    if (pano) {
+      // Pinch and wheel zoom the field of view.
+      const touches = new Map();
+      let spread = 0;
+      const between = () => { const [a, b] = [...touches.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
+      canvas.addEventListener('pointerdown', event => {
+        if (event.pointerType !== 'touch') return;
+        touches.set(event.pointerId, {x:event.clientX, y:event.clientY});
+        if (touches.size === 2) { spread = between(); pointer = undefined; }
+      }, true);
+      canvas.addEventListener('pointermove', event => {
+        if (!touches.has(event.pointerId)) return;
+        touches.set(event.pointerId, {x:event.clientX, y:event.clientY});
+        if (touches.size < 2) return;
+        const next = between();
+        if (spread > 0 && next > 0) panoZoom(spread / next);
+        spread = next;
+        event.stopImmediatePropagation();
+      }, true);
+      const lift = event => { touches.delete(event.pointerId); if (touches.size < 2) spread = 0; };
+      canvas.addEventListener('pointerup', lift, true);
+      canvas.addEventListener('pointercancel', lift, true);
+      canvas.addEventListener('wheel', event => { event.preventDefault(); panoZoom(Math.exp(event.deltaY * 0.0015)); }, {passive:false});
+    }
     canvas.addEventListener('keydown', event => {
+      if (event.altKey || event.metaKey || event.ctrlKey) return;
+      if (pano) {
+        const turn = {ArrowLeft:[-0.15, 0], ArrowRight:[0.15, 0], ArrowUp:[0, 0.1], ArrowDown:[0, -0.1]}[event.key];
+        const zoom = {'+':0.85, '=':0.85, '-':1 / 0.85, '_':1 / 0.85}[event.key];
+        if (turn) { yaw += turn[0]; pitch = T.MathUtils.clamp(pitch + turn[1], -1.2, 1.2); orient(); scheduler.request(); }
+        else if (zoom) panoZoom(zoom);
+        else if (event.key === 'Escape') experience?.onExit?.();
+        else return;
+        event.preventDefault();
+        return;
+      }
       const direction = {w:'forward', s:'back', a:'left', d:'right', ArrowUp:'forward', ArrowDown:'back', ArrowLeft:'left', ArrowRight:'right'}[event.key.length === 1 ? event.key.toLowerCase() : event.key];
-      if (direction && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      if (direction) {
         event.preventDefault();
         walk(direction);
       }
@@ -1604,7 +1787,7 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     coverModels.clear();
     shownAssets = assets;
     room = basic ? basicRoom(look,size) : buildScene(look, { assets, size, geometry: geometryNow, closed:walking, softDaylight:fullViewport || walking || (experience && look.name === '靜謐橡木' && size.space === '客廳'),
-      quietOak:Boolean(experience && look.name === '靜謐橡木' && size.space === '客廳'), windowBloom:fullViewport });
+      quietOak:Boolean(experience && look.name === '靜謐橡木' && !look.paletteVersion && size.space === '客廳'), windowBloom:fullViewport });
     builtItems = pieceItems(geometryNow);
     for (const it of Object.values(builtItems)) if (it.hidden) { const p = room.pieces?.get(it.key); if (p) p.visible = false; }
     rebuilds += 1;
@@ -1628,7 +1811,9 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
   const standIn = reference || size.roomRef ? undefined : setTimeout(() => { if (!room) show(null, false); }, 120);
   const load = () => {
     const mine = ++gen;
-    const base = software ? Promise.resolve(null) : loadAssets(look).catch(() => null);
+    // Software WebGL draws the furniture models with painted finishes (no scans); reference stills skip the models too.
+    const base = software && reference ? Promise.resolve(null)
+      : loadAssets(software ? {...look, floorTex:null, wallTex:null, sofaTex:null, bedTex:null, cabinetTex:null, woodTex:null} : look).catch(() => null);
     Promise.all([base, loadCatalogModels(size.curatedItems ?? size.edits?.curatedItems), size.roomRef ? loadRoomShell(size.roomRef) : Promise.resolve(null)]).then(([assets, products, roomShell]) => {
       clearTimeout(standIn);
       if (disposed || mine !== gen) return;
@@ -1658,15 +1843,26 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     if (room) { room.scene.environment = env; scheduler.request(); }
   }).catch(() => {});
 
-  const resize = new ResizeObserver(() => {
+  // Sized in the next frame, and only when the size really changed: WebKit can report a passing size while the page
+  // turns, and resizing the canvas inside the observer then raised "ResizeObserver loop completed…".
+  let sized = '', resizeFrame = 0;
+  const resize = new ResizeObserver(() => { if (!resizeFrame) resizeFrame = requestAnimationFrame(applySize); });
+  function applySize() {
+    resizeFrame = 0;
+    if (disposed) return;
     const w = container.clientWidth, h = container.clientHeight;
     if (!w || !h) return;
+    const clear = fullViewport && getComputedStyle(container).getPropertyValue('--orbit-frame').trim() === 'clear';
+    if (w + 'x' + h + clear === sized) return;
+    sized = w + 'x' + h + clear;
+    clearFrame = clear;
     renderer.setSize(w, h, false);
     composer?.setSize(w, h);
     camera.aspect = w / h;
     // keep the whole room in frame on tall, narrow screens
     camera.fov = Math.min(62, (2 * Math.atan(Math.tan(T.MathUtils.degToRad(16)) * Math.max(1, 1.3 / camera.aspect)) * 180) / Math.PI);
-    if (walking) {
+    if (pano) panoFov();
+    else if (walking) {
       const verticalForWideView = T.MathUtils.radToDeg(2 * Math.atan(Math.tan(T.MathUtils.degToRad(35)) / camera.aspect));
       camera.fov = Math.max(54, verticalForWideView);
       if (fullViewport && camera.fov > 85) {
@@ -1677,7 +1873,8 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     }
     camera.updateProjectionMatrix();
     scheduler.request();
-  });
+  }
+  applySize();   // sized at once on mount, as before; later changes come through the observer
   resize.observe(container);
   renderer.shadowMap.needsUpdate = true;
   renderer.domElement.addEventListener('webglcontextlost', (event) => {
@@ -1814,12 +2011,34 @@ function locateOnScreen(target) {
     captureStill,
     walk,
     steer(side, front, distance) {
-      if (!walking || Math.hypot(side, front) < 0.12 || distance <= 0) return;
+      if (!walking || pano || Math.hypot(side, front) < 0.12 || distance <= 0) return;
       moveToward(camera.position.x + (right.x * side + forward.x * front) * distance,
         camera.position.z + (right.z * side + forward.z * front) * distance);
     },
     setLighting(time, on) { lightTime = time; lightsOn = on; paintLight(); },
+    /** 環景's direction and field of view (also for the tests). */
+    pose: () => ({yaw, pitch, width:panoWidth, x:camera.position.x, z:camera.position.z}),
+    /** Where the camera is against the room's box: 環繞 always starts outside its walls and above its ceiling (tests). */
+    cameraPlace() {
+      const e = shapeExtent(size) ?? { w: size.w, d: size.d, cx: 0, cz: 0 }, p = camera.position;
+      return { outside: Math.abs(p.x - e.cx) > e.w / 2 || Math.abs(p.z - e.cz) > e.d / 2, above: p.y > size.h };
+    },
+    /** How far the view's centre reaches before it meets anything drawn (metres): the tests check 環景 opens into the room. */
+    centreDistance() {
+      if (!room) return null;
+      const ray = new T.Raycaster();
+      // The room is built after the last frame; bring every piece to where it is drawn before casting.
+      room.scene.updateMatrixWorld(true); camera.updateMatrixWorld();
+      ray.setFromCamera(new T.Vector2(0, 0), camera);
+      const hit = ray.intersectObject(room.scene, true).find(h => { if (!h.object.isMesh) return false; for (let o = h.object; o; o = o.parent) if (!o.visible) return false; return true; });
+      return hit ? hit.distance : null;
+    },
+    software: Boolean(software),
     zoomBy(delta) {
+      if (pano) {
+        if (delta) panoZoom(delta > 0 ? 0.8 : 1.25);
+        return { index: 0, factor: panoWidest / panoWidth, atMin: panoWidth >= panoWidest - 0.01, atMax: panoWidth <= PANO_NARROWEST + 0.01 };
+      }
       if (delta) setZoomIndex(zoomIndex + delta);
       return { index: zoomIndex, factor: zoomSteps[zoomIndex], atMin: zoomIndex === 0, atMax: zoomIndex === zoomSteps.length - 1 };
     },
@@ -1936,7 +2155,7 @@ function locateOnScreen(target) {
       cancelFastDrag();
       disposed = true; clearTimeout(standIn); clearTimeout(coverTimer); coverModels.clear();
       editor?.dispose(); painter.dispose(); library?.dispose(); minimap?.dispose();
-      scheduler.cancel(); resize.disconnect(); controls.dispose(); room?.dispose();
+      scheduler.cancel(); resize.disconnect(); cancelAnimationFrame(resizeFrame); controls.dispose(); room?.dispose();
       env?.dispose();
       composer?.dispose(); ao?.dispose();
       renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();

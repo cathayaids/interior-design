@@ -14,6 +14,7 @@ import { planResponseFromAnalysis } from '../fast-route/lib/plan.js';
 import { generativeInput } from '../fast-route/lib/generative-design.js';
 import { pieceRotation } from '../fast-route/lib/furniture-catalog.js';
 import { houseAAnalysis } from '../fast-route/test/fixtures/plan/house-a.mjs';
+import { wholeHomeFromBrief } from '../fast-route/lib/whole-home-brief.js';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
 // Without a shard argument, local callers run the original suite in order.
@@ -26,6 +27,14 @@ const catalogPath = join(catalogDir, 'asset-catalog.sqlite');
 createDemoCatalog(catalogPath);
 const browser = await chromium.launch();
 const failures = [];
+// #161 (user 12/09): no page may load a generated style picture (imagery/styles/*, imagery/case-*), in any context a
+// step opens, not only its main one.
+const guardStylePictures = target => target.on('request', request => {
+  if (/\/imagery\/(styles\/|case-)/.test(request.url())) failures.push('generated style picture: ' + request.url());
+});
+const [newContext, newPage] = [browser.newContext.bind(browser), browser.newPage.bind(browser)];
+browser.newContext = async options => { const context = await newContext(options); guardStylePictures(context); return context; };
+browser.newPage = async options => { const page = await newPage(options); guardStylePictures(page); return page; };
 
 for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const {width} = viewport;
@@ -76,6 +85,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   // The design service's own 503 that a step sends on purpose (#108: only that answer counts as a known failure); the
   // browser logs each as a failed resource. Exactly that many such lines are set aside, nothing else.
   let expectedServiceFailures = 0;
+  // The one design request a step rejects on purpose as an input error (400): while a step holds it open, the browser's
+  // failed-resource line for that very request (same URL as the stand-in answered) is set aside once; the step checks
+  // that it was used exactly once and closes it. Any other 400, and any 400 while it is closed, still fails the run.
+  let inputRejection = null;
   // A page that is going away (reload, page.goto) makes three.js give up textures it was still loading, and GLTFLoader
   // reports each as an error. Only that message, and only once the page has fired pagehide, is set aside as teardown;
   // every other error, and any error from a live or new page, still fails the run.
@@ -92,6 +105,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
     if (message.type() === 'error' && expectedServiceFailures > 0 && message.text().includes('the server responded with a status of 503')) expectedServiceFailures--;
+    else if (message.type() === 'error' && inputRejection?.url && inputRejection.used === 0 && message.location().url === inputRejection.url
+      && message.text().includes('the server responded with a status of 400')) inputRejection.used++;
     else if (message.type() === 'error') errors.push(message.text());
     else if (message.type() === 'warning' && message.text().startsWith('[teardown] ')) teardown.push(message.text().slice(11));
   });
@@ -170,8 +185,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   };
   // From the plan page to the editor: 試玩進階 → H1 account (skipped once this device signed in) → H2 checkout →
   // the editor with the C2 "opened" layer. All demos.
-  const openPaid = async ({closeLayer = true} = {}) => {
-    await button('試玩進階').click();
+  // The quick plans (data-quick-plans) name the same trial 「升級進階」; its layer waits for 「開始換家具」.
+  const openPaid = async ({closeLayer = true, trial = '試玩進階'} = {}) => {
+    await button(trial).click();
     await page.waitForFunction(() => /^#(signup|checkout)\?/.test(location.hash));
     if (new URL(page.url()).hash.startsWith('#signup')) await button('用 LINE 繼續').click();
     await button('開啟進階試玩，開始編輯').click();
@@ -399,31 +415,34 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await snap('page-homes');
     // WP4: a first visit lists none of the built-in examples as the user's own; they are under 逛範例.
     assert.equal(await main.locator('.recent-homes .home-project').count(), 0);
-    await main.getByRole('heading', {name:'還沒有自己的家', exact:true}).waitFor();
+    await main.getByRole('heading', {name:'還沒有家', exact:true}).waitFor();
     // G3 (12/05): the menu is a white column on a desktop and a bar of four at the bottom on a phone.
     const nav = mobile ? main.getByRole('navigation', {name:'我的家分頁'}) : main.getByRole('complementary', {name:'我的家選單'});
-    assert.deepEqual(await nav.getByRole('link').allTextContents(), mobile ? ['我的家', '收藏', '逛範例', '說明'] : ['空間設計', '‹回首頁', '我的家', '收藏', '逛範例', '說明', '家人與共用', '方案與帳單', '設定']);
-    assert.ok(await main.getByRole('link', {name:'回首頁', exact:true}).isVisible(), '一眼可見的「回首頁」');
+    // NU3/NMU3: the four account destinations; the logo goes home (收藏 stays in the account menu elsewhere).
+    assert.deepEqual(await nav.getByRole('link').allTextContents(), mobile ? ['我的家', '家人與共用', '方案與帳單', '設定'] : ['空間設計', '我的家', '家人與共用', '方案與帳單', '設定']);
+    const homeLogo = main.getByRole('link', {name:mobile ? '回首頁' : '空間設計・回首頁', exact:true});
+    assert.ok(await homeLogo.isVisible(), '一眼可見的回首頁 logo');
     for (const gone of ['從哪裡開始', '同一個家，三種看法', '你家用到的家具', '說明與客服']) assert.equal(await main.getByText(gone, {exact:true}).count(), 0, gone + '已拿掉');
     assert.deepEqual(await main.locator('.primary:visible, .dash-new-btn').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent)), ['新的家'], '一個主要動作');
     assert.equal(await main.locator('.dash-new-btn').getAttribute('href'), '#entry');
-    assert.equal(await page.locator('main > .storage-notice.draft-import').count(), 0, '匯入草稿檔收在「⋯」選單，不浮在版面外');
-    await main.locator('.dash-topbar .dash-more summary').click();
-    await button('匯入草稿檔').waitFor();
-    await main.locator('.dash-topbar .dash-more summary').click();
-    await nav.getByRole('link', {name:'收藏', exact:true}).click();
-    await main.getByRole('heading', {name:'還沒有收藏', exact:true}).waitFor();
-    assert.equal(await main.locator('.dash-new-btn').count(), 0, '收藏頁不放新的家');
-    await main.locator('.dash-topbar .dash-more summary').click();
+    assert.equal(await page.locator('main > .storage-notice.draft-import').count(), 0, '匯入草稿檔不浮在版面外');
+    // NU3/NMU3 have no 「⋯」: 匯入草稿檔 is a row of 設定's 資料與隱私 list (NU7).
+    assert.equal(await main.locator('.dash-more').count(), 0, '我的家沒有「⋯」選單');
+    await nav.getByRole('link', {name:'設定', exact:true}).click();
+    await main.getByRole('heading', {name:'設定', exact:true}).waitFor();
+    const importRow = main.locator('.account-section-row').filter({hasText:'匯入草稿檔'});
+    await importRow.getByRole('button', {name:'匯入', exact:true}).waitFor();
     if (mobile) {
-      assert.ok(await button('匯入草稿檔').evaluate(node => {
+      assert.ok(await importRow.getByRole('button', {name:'匯入', exact:true}).evaluate(node => {
+        node.scrollIntoView({block:'center'});
         const r = node.getBoundingClientRect();
         return r.left >= 0 && r.right <= document.documentElement.clientWidth &&
           document.documentElement.scrollWidth <= innerWidth && node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-      }), '展開選單時匯入按鈕須完整可點');
+      }), '匯入按鈕須完整可點');
     }
-    await main.locator('.dash-topbar .dash-more summary').click();
-    await link('回首頁').click();
+    await nav.getByRole('link', {name:'我的家', exact:true}).click();
+    await main.getByRole('heading', {name:'還沒有家', exact:true}).waitFor();
+    await homeLogo.click();
     await page.locator('#entry-title').waitFor();
   });
 
@@ -590,7 +609,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal((await main.getByRole('group',{name:'光影'}).boundingBox()).height, mobile ? 44 : 52);
     const target = await main.locator('.focus-walk-target').boundingBox();
     assert.equal(target.width, mobile ? 18 : 20);
-    assert.equal(await header.locator('.focus-modes button svg').count(), 3);
+    // The views' three icons; 360° 環景 (round 2) is the toolbar's last button.
+    assert.equal(await header.locator('.focus-modes button:not(.focus-pano-open) svg').count(), 3);
     for (const name of ['環繞','平面','走進去']) {
       const tab = await viewMode(name).boundingBox();
       assert.ok(tab.x >= 0 && tab.x + tab.width <= width, name + ' 須完整顯示');
@@ -700,7 +720,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await drawPlan();
     await viewMode('平面').click();
     const planImage = main.locator('.focus-scene-plan');
-    const original = await planImage.getAttribute('src');
+    // A phone redraws the plan with its readable labels in the frame after the plan is laid out: read it after that.
+    const planSource = async () => {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      return planImage.getAttribute('src');
+    };
+    const original = await planSource();
     await subscribe();
     await openPaid();
     await title('編輯房間');
@@ -723,7 +748,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('查看平面').click();
     assert.equal(await route(), 'result');
     assert.equal(await viewMode('平面').getAttribute('aria-pressed'), 'true');
-    const updated = await planImage.getAttribute('src');
+    const updated = await planSource();
     assert.notEqual(updated, original);
     await link('編輯空間').click();
     await link('改好了，出施工平面圖').click();
@@ -758,7 +783,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await route(), 'result');
     assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
     await viewMode('平面').click();
-    assert.equal(await main.locator('.focus-scene-plan').getAttribute('src'), updated);
+    assert.equal(await planSource(), updated);
     await viewMode('環繞').click();
     assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
     await viewMode('平面').click();
@@ -781,7 +806,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.ok(fit.inside, '平面圖須留在畫布內');
     assert.ok(Math.max(fit.across, fit.down) > .98, '平面圖須縮放到畫布可用範圍的寬或高，實際 ' + JSON.stringify(fit));
     if (!mobile) assert.ok(fit.canvas >= .6, '桌機平面圖須至少佔畫布寬度 60%，實際 ' + fit.canvas.toFixed(2));
-    await main.getByRole('group', {name:'風水篩選'}).getByRole('button', {name:/^待補／覆核/}).click();
+    await main.getByRole('group', {name:'風水篩選'}).getByRole('button', {name:/^待補 /}).click();
     await main.getByLabel('大門朝向（度）').fill('0');
     await main.getByLabel('入住或大修年份').fill('2025');
     await button('儲存並重算').click();
@@ -820,7 +845,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('逐條檢核，附來源');
     assert.deepEqual(await main.locator('[data-panel="compliance"] :is(.addon-bar, .panel-footer) a').evaluateAll(nodes =>
       nodes.map(node => node.textContent + ' ' + new URL(node.href).hash.slice(1).split('?')[0])), ['‹ 回你的家 edit', '回你的家 edit', '回編輯 edit']);
-    await link('回你的家').click();
+    await link(mobile ? '回編輯' : '回你的家').click();   // NM095: a phone keeps only 「回編輯」
     assert.equal(await route(), 'edit');
     await page.evaluate(() => { location.hash = location.hash.replace('#edit', '#project'); });
     await title('你家・辦公室');
@@ -831,7 +856,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('看本案空間清單').click();
     await title('本案空間清單');
     assert.deepEqual(await main.locator('.whole-room-row b').allTextContents(), ['辦公室', '儲藏室']);
-    await button(/^儲藏室/).click();
+    await button(/^儲藏室 /).click();   // the room's row; F1's tab along the picture is 「儲藏室」 alone
     await main.getByRole('img', {name:/^(儲藏室平面配置|整戶示意平面（不是實際格局）・目前在看儲藏室)$/}).waitFor();
     await link('回家具與材質').click();
     await title('儲藏室用到的');
@@ -1490,10 +1515,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await button('試玩專業').waitFor();
       await button('進階').click();
     }
-    await button('年繳・省 [N]%').click();
-    await main.locator('.pricing-card.featured').getByText('NT$[ ]', {exact:true}).waitFor();
+    await button('年繳').click();
+    await main.locator('.pricing-card.featured').getByText('待定', {exact:true}).waitFor();
     await button('月繳').click();
-    await main.locator('.pricing-card.featured').getByText('NT$[200–300]', {exact:true}).waitFor();
+    await main.locator('.pricing-card.featured').getByText('NT$200–300', {exact:true}).waitFor();
     await snap('page-pricing');
     await openPaid({closeLayer:false});
     assert.equal(await route(), 'edit', 'C2: the plan opens straight into the editor');
@@ -1592,7 +1617,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const rowsBeforeAdopt = await rowsChanged();
     await checkLink(0);
     await title('逐條檢核，附來源');
-    assert.equal(await main.locator('.plan-float-pin').count(), 3, '法規平面圖須有 1、2、3 標記');
+    // N65: the pins are the numbers of the list that is shown (at most three), so 1 on the plan is 1 in the list.
+    const shownChecks = await main.locator('.check-result').count();
+    assert.ok(shownChecks > 0);
+    assert.equal(await main.locator('.plan-float-pin').count(), Math.min(3, shownChecks), '法規平面圖的標記對應清單編號');
     // D4: three groups, the first one with anything in it is open; every finding names its source with the clause placeholder.
     const groups = main.getByRole('group', {name:'法規篩選'}).getByRole('button');
     assert.deepEqual((await groups.allTextContents()).map(text => text.replace(/ \d+$/, '')), ['要處理', '待補', '沒問題']);
@@ -3998,10 +4026,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await page.setViewportSize({width:viewport.width, height:viewport.height});
     const secondHome = projectOf(page);
     await accountGo('我的家');
-    const unlockedOnly = main.getByRole('button', {name:/^編輯中 \d+$/});
-    await unlockedOnly.click();
+    // NU3 has no status filters: the card's own word says what the home is; this one is not 編輯中.
     const savedProject = main.locator('.recent-homes .home-project-link[href*="project=' + secondHome + '"]');
-    assert.equal(await savedProject.count(), 0, '編輯中篩選不顯示仍是免費預覽的作品');
+    assert.equal(await main.locator('.recent-homes .home-project', {hasText:'編輯中'}).locator('.home-project-link[href*="project=' + secondHome + '"]').count(), 0, '仍是免費預覽的作品不標編輯中');
     await page.goBack();
     await button('存下來').click();
     await savedLink.waitFor();
@@ -4539,6 +4566,102 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await subscribe();
     await openPaid();
     await page.unroute(/\/api\/photo-render(\?|$)/);
+  });
+
+  await step('K2／I3：照片額度只讀（只 GET status，不 register）；用完的卡在手機可關；先離開只說即將開放、不送任何請求', async () => {
+    // K2: the home from #102 has photos with the service. A fresh tab state (reload) has no cached count, so the
+    // meter under the angle picks looks it up. It may only read: GET status, never register or generate.
+    const home = projectOf(page);
+    const renderCalls = [];
+    await page.route(/\/api\/photo-render(\?|$)/, route => {
+      const request = route.request(), action = new URL(request.url()).searchParams.get('action');
+      renderCalls.push(request.method() + ' ' + action);
+      if (action === 'availability') return route.fulfill({json:{enabled:true}});
+      if (action === 'status') return route.fulfill({json:{remaining:0, actionToken:null, requests:[]}});
+      return route.fulfill({json:{}});
+    });
+    try {
+      await page.goto(base + '#model-stills?project=' + home);
+      await page.reload();
+      const used = main.locator('.photo-quota-sheet');
+      await used.getByRole('heading', {name:'這個空間的照片用完了', exact:true}).waitFor();
+      assert.ok(renderCalls.includes('GET status'), 'the meter looks the count up: ' + renderCalls.join(', '));
+      assert.deepEqual(renderCalls.filter(call => !call.startsWith('GET ')), [], 'the meter only reads (no register, no generate)');
+      assert.deepEqual(renderCalls.filter(call => !['GET status', 'GET availability'].includes(call)), [], 'only status and availability are read');
+      if (mobile) {
+        // On phones the used-up card is a bottom sheet; tapping the backdrop puts it back in the page as a card.
+        assert.equal(await used.evaluate(node => getComputedStyle(node).position), 'fixed');
+        await page.waitForFunction(() => document.activeElement?.matches('.photo-quota-sheet[role=dialog]'));
+        assert.equal(await used.evaluate(node => getComputedStyle(node).borderRadius), '24px 24px 0px 0px');
+        assert.equal(await used.locator('.state-sheet-close').evaluate(node => [getComputedStyle(node).borderRadius, getComputedStyle(node).clipPath].join(' ')), '24px none');
+        const sent = renderCalls.length;
+        await page.mouse.click(20, 40);
+        await page.locator('.state-sheet-backdrop').waitFor({state:'detached'});
+        assert.equal(await used.evaluate(node => getComputedStyle(node).position), 'static');
+        assert.deepEqual(await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]),
+          ['加購 10 張', 'none'], 'focus stays in the card, without a ring after a tap');
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        assert.deepEqual(await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]),
+          ['加購 10 張', 'solid'], 'keyboard focus keeps the ring');
+        // Escape closes it too, and the ring stays for keyboard users.
+        await page.reload();
+        await page.waitForFunction(() => document.activeElement?.matches('.photo-quota-sheet[role=dialog]'));
+        // aria-modal: Tab and Shift+Tab stay inside the sheet (never 拍成照片 or 先存 3D 截圖 behind the backdrop).
+        const focusName = () => page.evaluate(() => document.activeElement?.closest('.photo-quota-sheet')
+          ? document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent : 'outside: ' + document.activeElement?.textContent);
+        const tabs = [];
+        for (let i = 0; i < 4; i++) { await page.keyboard.press('Tab'); tabs.push(await focusName()); }
+        assert.deepEqual(tabs, ['關閉', '加購 10 張', '看圖集', '關閉'], 'Tab goes round the sheet');
+        const backTabs = [];
+        for (let i = 0; i < 3; i++) { await page.keyboard.press('Shift+Tab'); backTabs.push(await focusName()); }
+        assert.deepEqual(backTabs, ['看圖集', '加購 10 張', '關閉'], 'Shift+Tab goes round the sheet');
+        await page.keyboard.press('Escape');
+        await page.locator('.state-sheet-backdrop').waitFor({state:'detached'});
+        assert.equal(await used.getAttribute('role'), 'status');
+        assert.deepEqual(await page.evaluate(() => [document.activeElement?.textContent, getComputedStyle(document.activeElement).outlineStyle]),
+          ['加購 10 張', 'solid']);
+        assert.ok(await page.evaluate(() => { const box = document.activeElement.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }),
+          'the control that gets focus back is in view, so its ring is seen');
+        assert.deepEqual(renderCalls.slice(sent).filter(call => call !== 'GET status' && call !== 'GET availability'), [], 'closing the sheet sends nothing');
+      }
+    } finally {
+      await page.unroute(/\/api\/photo-render(\?|$)/);
+    }
+    // I3: while the model is drawn, 先離開，好了通知我 only says 即將開放. Notices are not built: nothing is sent.
+    const {fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    const waiting = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
+    const {promise:released, resolve:release} = Promise.withResolvers();
+    await waiting.route('**/api/**', async route => {
+      const request = route.request();
+      if (new URL(request.url()).pathname === '/api/generate-space' && request.method() === 'POST') {
+        await released;
+        return route.fulfill({json:fakeGenerate(request.postDataJSON())}).catch(() => {});
+      }
+      return route.fulfill({status:503, json:{error:'unavailable'}});
+    });
+    try {
+      const tab = await waiting.newPage();
+      await tab.goto(base + '?flow=quick#where');
+      await tab.getByRole('button', {name:'下一步：挑風格'}).click();
+      await tab.getByRole('button', {name:'侘寂'}).first().click();
+      // The drawing request is sent first (on phones a moment after the wait appears); only then is 先離開 pressed.
+      const drawing = tab.waitForRequest(request => new URL(request.url()).pathname === '/api/generate-space' && request.method() === 'POST');
+      await tab.getByRole('button', {name:'變成 3D'}).click();
+      await drawing;
+      const leave = tab.getByRole('button', {name:'先離開，好了通知我', exact:true});
+      await leave.waitFor();
+      const requests = [];
+      tab.on('request', request => requests.push(request.method() + ' ' + request.url()));
+      await leave.click();
+      await tab.locator('.leave-notify-note').filter({hasText:'即將開放'}).waitFor();
+      await tab.waitForTimeout(500);
+      assert.deepEqual(requests, [], '先離開 sends nothing');
+      assert.match(new URL(tab.url()).hash, /^#composing\?/, 'the wait stays where it is');
+    } finally {
+      release();
+      await waiting.close();
+    }
   });
 
   await step('v120：點報價與重點外側收起，放開後回到入口', async () => {
@@ -5124,8 +5247,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('[aria-label="要設計的空間"]').waitFor();
     briefOverride = null;
     const heardSizes = await main.locator('[aria-label="要設計的空間"] li').evaluateAll(list => list.map(li => li.querySelector('span').textContent + '：' + li.querySelector('small').textContent));
-    assert.deepEqual(heardSizes.slice(0, 4), ['主臥：尺寸待補', '次臥：尺寸待補', '客廳：尺寸待補', '廚房：尺寸待補']);
-    assert.match(heardSizes[4], /^書房：.*4 × 3 公尺/);
+    // #174: one side alone (主臥 w=4) is not a size, so the plan estimates 坪; both sides (書房) show as said.
+    assert.deepEqual(heardSizes.slice(0, 4).map(text => text.split('：')[0]), ['主臥', '次臥', '客廳', '廚房']);
+    for (const text of heardSizes.slice(0, 4)) assert.match(text.split('：')[1], /^(約 )?[\d.]+ 坪$/, text);
+    assert.equal(heardSizes[4], '書房：4 × 3 公尺');
+    await main.locator('.concept-plan').waitFor({state:'visible'});
+    assert.equal(await main.locator('.flow-heard-panel .flow-chips').count(), 0, '房間清單換成平面圖');
+    const planText = await main.locator('.concept-plan').evaluate(svg => [...svg.querySelectorAll('.cp-name, .cp-area')].map(node => node.textContent));
+    assert.ok(planText.includes('書房') && planText.includes('4 × 3 公尺'), '平面圖上看得到書房和說過的尺寸');
     await page.evaluate(() => { window.noWebGL = true; });
     await button('先看初稿').click();
     await at('#first-draft?');
@@ -6390,12 +6519,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   await step('全站按鈕與元件規格、免費與加值說明', async () => {
     await page.emulateMedia({reducedMotion:'reduce'});
     const INK = 'rgb(31, 29, 26)', WHITE = 'rgb(255, 255, 255)', LINEN = 'rgb(238, 234, 227)', FAINT = 'rgba(31, 29, 26, 0.4)';
+    // Tech Lead D2: the same scope list as the white-capsule rule in oak.css.
+    const CAPSULE_SELECTED_SCOPE = ':is(.work-panel:is([data-panel="compliance"],[data-panel="feng"]) .segmented, .plan-picker > .pricing-header > .segmented)';
     // Visual spec A3 on every page: ink primary, linen secondary, ink selection, weight 600; text, backgrounds and
     // borders only in the seven colours; corners only 24, 16 or 12; headings 600 and body text 400; three kinds of tag;
     // no browser-native file control in sight, and a footer's actions on one line at one height.
     const spec = async where => {
       await page.mouse.move(0, 0);
-      const found = await main.evaluate(root => {
+      const found = await main.evaluate((root, scope) => {
         const shown = node => { const box = node.getBoundingClientRect(); return box.width > 0 && box.height > 0; };
         const look = node => { const style = getComputedStyle(node), box = node.getBoundingClientRect(); return {
           text:(node.getAttribute('aria-label') || node.textContent).trim().slice(0, 16), bg:style.backgroundColor, color:style.color,
@@ -6450,17 +6581,24 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         const compact = '.idea-composer, .reference-votes, .edit-form, .room-edit-tools, .space-custom, .focused-space-actions, .space-tabs, .focused-result .focus-header-action';
         const actions = [...root.querySelectorAll('.primary, .premium-action, .secondary, .start-upload')].filter(shown);
         return {
-          primary:actions.filter(node => node.matches('.primary, .premium-action, .start-upload') && !node.closest(compact)).map(look),
+          // The style wall's 下一步 is a black pill, as on IKEA's pages (user 12/09): radius 24 instead of 16.
+          primary:actions.filter(node => node.matches('.primary, .premium-action, .start-upload') && !node.closest(compact))
+            .map(node => ({...look(node), pill:Boolean(node.closest('.category-styles-footer'))})),
           secondary:actions.filter(node => node.matches('.secondary:not([aria-pressed="true"])') && !node.closest(compact)).map(look),
-          selected:[...root.querySelectorAll(':is(.seg-btn, .pill-btn, .space-chip, .space-tabs button, .view-modes button, .focus-modes button)[aria-pressed="true"]')].filter(shown).map(look),
+          selected:[...root.querySelectorAll(':is(.seg-btn, .pill-btn, .space-chip, .space-tabs button, .view-modes button, .focus-modes button)[aria-pressed="true"]')].filter(shown)
+            // Tech Lead D2: the filters in CAPSULE_SELECTED_SCOPE are a white capsule; everything else stays ink.
+            .map(node => ({...look(node), capsule:Boolean(node.closest(scope))})),
+          // D2 nit: the others in a capsule track are transparent at 400, so the choice is not carried by the background alone.
+          capsuleOff:[...root.querySelectorAll(scope + ' .seg-btn:not([aria-pressed="true"])')].filter(shown).map(look),
           nativeFiles:[...root.querySelectorAll('input[type=file]')].filter(node => shown(node) && getComputedStyle(node).opacity !== '0').length,
           off:[...off], tags,
           footers:[...root.querySelectorAll('.panel-footer, .focus-flow-footer, .unlock-actions')].filter(shown).map(footer =>
             [...footer.querySelectorAll(':scope > .button, :scope > button, :scope > .unlock-actions > .button')].filter(shown).map(look)),
         };
-      });
+      }, CAPSULE_SELECTED_SCOPE);
       for (const item of found.primary) {
-        const want = item.disabled ? [LINEN, FAINT, '16px', '600'] : [INK, WHITE, '16px', '600'];
+        const radius = item.pill ? '24px' : '16px';
+        const want = item.disabled ? [LINEN, FAINT, radius, '600'] : [INK, WHITE, radius, '600'];
         assert.deepEqual([item.bg, item.color, item.radius, item.weight], want, where + ' 主要動作「' + item.text + '」');
         assert.ok(item.height >= 52, where + ' 主要動作「' + item.text + '」高度 ' + item.height);
       }
@@ -6469,7 +6607,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         assert.deepEqual([item.bg, item.color, item.radius, item.weight], want, where + ' 次要動作「' + item.text + '」');
         assert.ok(item.height >= 52, where + ' 次要動作「' + item.text + '」高度 ' + item.height);
       }
-      for (const item of found.selected) assert.deepEqual([item.bg, item.color], [INK, WHITE], where + ' 選取中的「' + item.text + '」');
+      for (const item of found.selected.filter(item => item.capsule)) assert.deepEqual([item.bg, item.color, item.weight], [WHITE, INK, '600'], where + ' 選取中的「' + item.text + '」（白膠囊）');
+      for (const item of found.capsuleOff) assert.deepEqual([item.bg, item.color, item.weight], ['rgba(0, 0, 0, 0)', INK, '400'], where + ' 沒選的「' + item.text + '」（白膠囊軌道）');
+      for (const item of found.selected.filter(item => !item.capsule)) assert.deepEqual([item.bg, item.color], [INK, WHITE], where + ' 選取中的「' + item.text + '」');
       assert.equal(found.nativeFiles, 0, where + ' 不應露出瀏覽器原生選檔鈕');
       assert.deepEqual(found.off, [], where + ' 有不在視覺規格內的值');
       const tagLooks = ['rgb(111, 127, 104)', 'rgb(168, 72, 47)', LINEN];
@@ -6826,7 +6966,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     const currentProduct = await plan.getAttribute('data-product');
     const realProduct = products.locator('.catalog-product').first();
     const realName = await realProduct.locator('strong').textContent();
-    assert.match(await realProduct.innerText(), /\d+ × \d+ × \d+ mm/);
+    assert.match(await realProduct.innerText(), /\d+ × \d+ × \d+ 公分/);
     await realProduct.click();
     await main.locator('.edit-message').filter({hasText:'已換成' + realName}).waitFor();
     assert.equal(await planZoom.textContent(),'125%','changing a product must keep the plan zoom');
@@ -6834,11 +6974,20 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.notEqual(productId, currentProduct, 'the plan must render the selected catalogue product');
     assert.notEqual(await quote.textContent(), beforeQuote, 'the quotation must change after choosing its listed price');
     // The catalogue is test data: the page calls it a trial product, never a real one.
-    await main.getByRole('heading',{name:'換一件・試用商品（示意）',exact:true}).waitFor();
+    await main.getByRole('heading',{name:'換一件・試用商品',exact:true}).waitFor();
     assert.doesNotMatch(await main.locator('.panel-tab-body').innerText(), /實體商品(?!。)/, 'mock products must not be called real products');
+    assert.deepEqual(await page.locator('.demo-data-label').allTextContents(), ['示範資料'], 'the edit page says once that the prices are demo data');
     assert.equal(await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card[aria-pressed="true"]').count(), 0,
       'with a trial product on the sofa no illustrative variant is the current one');
     assert.doesNotMatch(await main.getByRole('group',{name:'沙發的款式'}).innerText(), /目前/, 'no illustrative variant may say it is the current one');
+    // AD-040 (#132): the living-room sofa has one shape, so 款式 holds only the room's own piece; its two fabrics are 換材質.
+    // Any 示意款 card that does show keeps E's wording: the piece's name (not its fabric), 示意款, and a 示意 price.
+    const sampleCards = await main.getByRole('group',{name:'沙發的款式'}).locator('.option-card').evaluateAll(nodes => nodes.map(node =>
+      [node.querySelector('strong').textContent, ...[...node.querySelectorAll('small')].map(small => small.textContent)]));
+    assert.deepEqual(sampleCards.filter(([, line]) => line !== '示意款'), [['原本的沙發', '換回這件・示意']],
+      '款式只有這個家原本的沙發（AD-040）：' + JSON.stringify(sampleCards));
+    assert.ok(sampleCards.filter(([, line]) => line === '示意款').every(([name, , cost]) => !name.endsWith('布') && /^(同價・示意|原本的|[＋－].+・示意)$/.test(cost)),
+      '示意款卡片用 E 的說法：' + JSON.stringify(sampleCards));
     assert.equal(await main.locator('.edited-rows').getByText('換成試用商品 ' + realName, {exact:false}).count(), 1,
       '「你改過的」 must list the product right after the first change');
     const tooLarge = products.getByRole('button',{name:/測試用超大沙發/});
@@ -7649,22 +7798,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     return {profile, tab, tabErrors, m, on, home};
     };
     const {profile, tab, tabErrors, m, on, home} = await freshProfile();
-    await on.button('年繳・省 [N]%').click();
+    await on.button('年繳').click();
     await on.button('試玩進階').click();
     // H1: the account step names the design the person just made.
-    await on.title('先建立帳號');
+    await on.title('先建立帳號，再升級');
     assert.equal(await on.route(), 'signup');
     await m.getByText('進階方案・第 1 步／2', {exact:true}).waitFor();
-    const carried = await m.locator('.paid-step-carry strong').textContent();
+    const carried = await m.locator('.paid-step-carry strong').textContent() + ' ' + await m.locator('.paid-carry-detail').textContent();
     assert.match(carried, /^客廳・靜謐橡木 .+萬・5\.64 × 4\.74 公尺$/, 'H1 帶進帳號的是剛做的設計：' + carried);
     for (const name of ['用 LINE 繼續', '用 Google 繼續', '用 Email 繼續']) await on.button(name).waitFor();
     // Back from H1 is the plan tab of the same home, with the billing cycle as it was left.
-    await on.link('回上一步').click();
+    await on.link('回方案').click();
     await on.title('選一個方案');
     assert.equal(projectOf(tab), home);
-    assert.equal(await on.button('年繳・省 [N]%').getAttribute('aria-pressed'), 'true', '回到方案頁時保留年繳');
+    assert.equal(await on.button('年繳').getAttribute('aria-pressed'), 'true', '回到方案頁時保留年繳');
     await on.button('試玩進階').click();
-    await on.title('先建立帳號');
+    await on.title('先建立帳號，再升級');
     // The sign-in cannot be stored: nothing says signed in, H1 stays for another try and H2 stays closed.
     await tab.evaluate(() => {
       const put = IDBObjectStore.prototype.put;
@@ -7684,39 +7833,48 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await retryClaim.click();
     await retryClaim.waitFor(); // still out of space, stays in H1 with one retry
     assert.equal(await on.route(), 'signup');
-    await on.link('回上一步').click();
+    await on.link('回方案').click();
     await on.title('選一個方案');
     await on.button('試玩進階').click();
-    await on.title('先建立帳號');   // not H2: the claim was never stored
+    await on.title('先建立帳號，再升級');   // not H2: the claim was never stored
     await tab.goto(base + '#checkout?project=' + home);
-    await on.title('先建立帳號');
+    await on.title('先建立帳號，再升級');
     assert.equal((await tab.evaluate(id => window.draftStore.read(id), home))?.claimed ?? false, false, '認領沒存成時作品仍未認領');
     await on.button('用 LINE 繼續').click();
     await retryClaim.waitFor();
     await tab.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
     await retryClaim.click();
     // H2: checkout. The choices made here survive going back and forth.
-    await on.title('結帳');
+    await on.title('付款');
     assert.equal(await on.route(), 'checkout');
     await m.getByText('進階方案・第 2 步／2', {exact:true}).waitFor();
-    await m.getByText('進階・年繳', {exact:true}).waitFor();
+    assert.match(await m.locator('.paid-plan-row').innerText(), /進階\s*年繳/);
     await m.getByRole('radio', {name:'LINE Pay'}).check();
+    // 「D2 延伸：單選膠囊」: the chosen way to pay is the white capsule in ink at 600, the others transparent at 400.
+    const methods = await m.locator('.paid-board .paid-step-methods label').evaluateAll(labels => labels.map(label => {
+      const style = getComputedStyle(label);
+      return {text:label.innerText.trim(), checked:label.querySelector('input').checked, look:[style.backgroundColor, style.color, style.fontWeight]};
+    }));
+    assert.ok(methods.length > 1, 'H2 有好幾種付款方式');
+    for (const item of methods) assert.deepEqual(item.look, item.checked ? ['rgb(255, 255, 255)', 'rgb(31, 29, 26)', '600'] : ['rgba(0, 0, 0, 0)', 'rgb(31, 29, 26)', '400'],
+      'H2 付款方式「' + item.text + '」' + (item.checked ? '（選中，白膠囊）' : '（沒選）'));
+    assert.deepEqual(methods.filter(item => item.checked).map(item => item.text), ['LINE Pay']);
     await m.getByRole('checkbox', {name:'電子發票（示意）'}).uncheck();
-    await on.link('回上一步').click();
-    await on.title('先建立帳號');
+    await on.link('回方案').click();   // NU2: back from H2 is the plans
+    await on.title('選一個方案');
     assert.equal(projectOf(tab), home);
     await tab.goBack();
-    await on.title('結帳');
+    await on.title('付款');
     assert.equal(await m.getByRole('radio', {name:'LINE Pay'}).isChecked(), true, '付款方式保留');
     assert.equal(await m.getByRole('checkbox', {name:'電子發票（示意）'}).isChecked(), false, '發票設定保留');
     await tab.reload();
-    await on.title('結帳');
+    await on.title('付款');
     assert.equal(await m.getByRole('radio', {name:'LINE Pay'}).isChecked(), true, '重新整理後付款方式仍保留');
-    // After the reload 「回上一步」 still leads to H1 of this home, as before it.
-    assert.equal(new URL(await on.link('回上一步').evaluate(node => node.href)).hash, '#signup?project=' + home, '重新整理後回上一步仍是同案的建立帳號');
-    // Cancel leaves the home as it was: not opened, back on the tab the plans were opened from.
-    await m.getByRole('link', {name:'取消，回到設計'}).click();
-    await on.title(/^客廳・/, 12000);
+    // After the reload 「回方案」 still leads to the plans of this home.
+    assert.equal(new URL(await on.link('回方案').evaluate(node => node.href)).hash, '#pricing?project=' + home, '重新整理後回方案仍是同案的方案');
+    // Leaving H2 leaves the home as it was: not opened.
+    await on.link('回方案').click();
+    await on.title('選一個方案');
     assert.equal(projectOf(tab), home);
     await tab.goto(base + '#edit?project=' + home);
     await tab.waitForFunction(() => document.body.dataset.page);
@@ -7724,7 +7882,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     // Signed in already: the plans lead straight to H2. Confirming sends nothing outside this site.
     await tab.goto(base + '#pricing?project=' + home + '&from=layout-preview');
     await on.button('試玩進階').click();
-    await on.title('結帳');
+    await on.title('付款');
     const outside = [];
     const watch = request => { if (!request.url().startsWith(base) && !request.url().startsWith('data:') && !request.url().startsWith('blob:')) outside.push(request.method() + ' ' + request.url()); };
     const posts = [];
@@ -7736,11 +7894,11 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(projectOf(tab), home);
     const layer = tab.locator('.opened-layer');
     await layer.getByRole('heading', {name:'已打開', exact:true}).waitFor();
+    const shownAt = Date.now();   // timed from when the layer is seen, before the checks below take their time
     assert.deepEqual(await layer.locator('.feature-list b').allTextContents(), ['自己動手改', '詳細風水規劃', '完整施工平面圖']);
     assert.equal(await layer.locator('.feature-list').getByText('已開啟', {exact:true}).count(), 3);
     await on.title('編輯客廳');   // the editor is underneath, not a separate tab
     // It goes by itself after three seconds.
-    const shownAt = Date.now();
     await layer.waitFor({state:'detached', timeout:6000});
     const lasted = Date.now() - shownAt;
     assert.ok(lasted >= 1500 && lasted <= 5000, '「已打開」約 3 秒後自動關閉（實際 ' + lasted + ' ms）');
@@ -7783,7 +7941,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     {
       const {profile, tab, tabErrors, m, on, home} = await freshProfile();
       await on.button('試玩進階').click();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       await tab.evaluate(() => window.draftStore.idle());
       await holdStore(tab);
       await on.button('用 LINE 繼續').click();
@@ -7812,17 +7970,17 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     {
       const {profile, tab, m, on, home} = await freshProfile();
       await on.button('試玩進階').click();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       await tab.evaluate(() => window.draftStore.idle());
       await holdStore(tab);
       await on.button('用 Google 繼續').click();
       const retry = m.getByRole('button', {name:'重新載入再試一次'});
       await retry.waitFor({timeout:15000});
       await retry.click();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       assert.equal(projectOf(tab), home);
       await on.button('用 Google 繼續').click();
-      await on.title('結帳');
+      await on.title('付款');
       assert.equal(projectOf(tab), home);
       await profile.close();
     }
@@ -7830,7 +7988,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     {
       const {profile, tab, m, on, home} = await freshProfile();
       await on.button('試玩進階').click();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       await tab.evaluate(() => window.draftStore.idle());
       const holder = await profile.newPage();
       await holder.goto(base + 'oak.css');
@@ -7842,29 +8000,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       assert.ok(await m.getByRole('button', {name:'重新載入再試一次'}).isEnabled());
       assert.equal(projectOf(tab), home);
       await holder.close();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       await on.button('用 Google 繼續').click();
-      await on.title('結帳');
+      await on.title('付款');
       assert.equal(projectOf(tab), home);
       await profile.close();
     }
-    // Cancelling while the sign-in is still being stored: the person stays where cancel took them.
+    // Leaving while the sign-in is still being stored: the person stays where 「回方案」 took them.
     {
       const {profile, tab, tabErrors, m, on, home} = await freshProfile();
       await on.button('試玩進階').click();
-      await on.title('先建立帳號');
+      await on.title('先建立帳號，再升級');
       await tab.evaluate(() => window.draftStore.idle());
       await holdStore(tab);
       await on.button('用 LINE 繼續').click();
       await m.getByText('正在把這台裝置的作品帶進帳號…', {exact:true}).waitFor();
-      await m.getByRole('link', {name:'取消，回到設計'}).click();
-      await on.title(/^客廳・/, 12000);
+      await on.link('回方案').click();
+      await on.title('選一個方案');
       await tab.evaluate(() => { window.__hold = false; });
       await tab.waitForFunction(id => window.draftStore.read(id).then(project => project?.claimed === true), home);
       await tab.evaluate(() => window.draftStore.idle());
       await tab.waitForTimeout(300);
-      assert.equal(await tab.evaluate(() => document.body.dataset.page), 'result', '取消後，稍後存好的登入不會把人帶去結帳');
-      await on.title(/^客廳・/, 12000);
+      assert.equal(await tab.evaluate(() => document.body.dataset.page), 'pricing', '離開後，稍後存好的登入不會把人帶去付款');
+      await on.title('選一個方案');
       assert.equal(projectOf(tab), home);
       assert.deepEqual(tabErrors, []);
       await profile.close();
@@ -8013,7 +8171,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('interior-design.favorites.v1'))), []);
     assert.ok(paidHome, 'the paid home of the step before is here');
     // The updated homes design uses a shorter frame on phones; the reference fills it and the 3D image stays whole.
-    const coverRatio = mobile ? 2.4 : 1.5;
+    const coverRatio = mobile ? 2.4 : 2.06;   // NU3: cards of 290 with a 351×170 picture
     const cardOf = homeId => main.locator('.recent-homes .home-project').filter({has:page.locator('a[href*="project=' + homeId + '"]')});
     const coverOf = homeId => cardOf(homeId).locator('.home-project-visual');
     const coverFacts = homeId => coverOf(homeId).evaluate(visual => {
@@ -8047,12 +8205,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await title('我的家');
     await page.waitForFunction(id => document.querySelector('.recent-homes a[href*="project=' + id + '"]')?.closest('.home-project').querySelector('.home-project-visual').dataset.cover === 'reference', paidHome);
     assert.equal((await coverFacts(paidHome)).tag, '風格參考圖');
-    // The filters and the card links still work with the new covers.
-    const filters = main.getByRole('group', {name:'依狀態篩選'});
-    await filters.getByRole('button', {name:/^編輯中/}).click();
+    // The card links still work with the new covers (NU3 lists every home; there are no status filters).
     assert.equal(await cardOf(paidHome).count(), 1);
-    assert.equal(await cardOf(id).count(), 0, '篩選照常');
-    await filters.getByRole('button', {name:/^全部/}).click();
     assert.equal(await cardOf(id).count(), 1);
     await page.evaluate(withPicture => localStorage.removeItem('interior-design.thumb.v1:' + withPicture), paidHome);
     const DAY = 86400000;
@@ -8469,7 +8623,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await subscribe();
     // C1: three columns, their main buttons on one line, 進階 chosen and marked, 專業 quieter.
     await title('選一個方案');
-    for (const name of ['月繳', '年繳・省 [N]%']) await button(name).waitFor();
+    for (const name of ['月繳', '年繳']) await button(name).waitFor();
     const cards = main.locator('.pricing-card');
     assert.deepEqual(await cards.locator('h2').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent)), ['免費', '進階', '專業']);
     assert.equal(await cards.nth(1).getAttribute('data-active'), 'true', '進階預設選中');
@@ -8801,7 +8955,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await title('你要設計哪裡？');
       await mine();
       assert.equal(await main.locator('.where-upload input[type=file]').getAttribute('aria-label'), '上傳平面圖');
-      assert.equal(await main.locator('.where-upload').evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
+      // The tab redraws B1, so a box read mid-redraw is detached and has no style (''): wait for the box on the page to have one.
+      const uploadBorder = await page.waitForFunction(() => {
+        const node = document.querySelector('main .where-upload');
+        return node?.isConnected && getComputedStyle(node).borderTopStyle || false;
+      }, null, {timeout:5000}).then(handle => handle.jsonValue());
+      assert.equal(uploadBorder, 'dashed');
       assert.equal(await main.getByRole('textbox', {name:'想設計什麼空間？'}).count(), 0, 'the sentence opens on 說一句');
       for (const name of ['說一句', mobile ? '人在現場：拍一圈' : '拍一圈', '先用範例平面圖試試']) assert.equal(await button(name).count(), 1, name);
       // B2: the plan is read right away; the looks can be picked meanwhile and 變成 3D waits for the reading.
@@ -8833,10 +8992,29 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await look(0).click();
       assert.deepEqual(await Promise.all([3, 1, 0, 5].map(index => look(index).locator('.quick-look-rank').textContent().catch(() => null))), ['1', '2', '3', null]);
       assert.match(await main.locator('.quick-mix strong').innerText(), /^暖光木質 50%・霧灰極簡 30%・靜謐橡木 20%$/);
-      // 讀錯了 opens the room editor of the room chosen in the list; 取消 leaves the reading as it was.
+      // 讀錯了 opens C1 讀到的格局: the plan with a mark on each room, three rows of what was read, and 要做哪裡;
+      // a room on the plan opens its sizes there. 畫出平面配置 with 整戶 goes back to B2 and keeps the reading as it was.
       await main.locator('.quick-room').nth(3).click();
-      await button('讀錯了？點這裡改').click();
-      await page.getByRole('dialog', {name:'修改空間'}).getByRole('button', {name:'取消', exact:true}).click();
+      await main.getByRole('link', {name:'讀錯了？點這裡改', exact:true}).click();
+      await at('#plan-check?');
+      assert.equal(await main.locator('h1').innerText(), '讀到的格局');
+      assert.equal(await main.locator('.plan-check-marker').count(), 5, 'a mark on each room read');
+      assert.match(await main.locator('.plan-check-summary').innerText(), /^兩房一廳一衛/);
+      assert.deepEqual(await main.locator('.plan-check-segments [role=radio]').allTextContents(), ['整戶', '只做客廳', '選幾間']);
+      // ‹ 換一種方式 goes back to B2 (#pick) of this home, where a new file or look is kept; #where would bounce and lose it.
+      // (The link is hidden on phones; its target is checked on both.)
+      assert.deepEqual(await main.locator('a.plan-check-back').evaluate(node => [node.textContent, node.getAttribute('href').split('?')[0]]), ['‹ 換一種方式', '#pick']);
+      // D2 radio capsule: the checked one is a white capsule in ink at 600; the others are transparent at 400.
+      assert.deepEqual(await main.locator('.plan-check-segments [role=radio]').evaluateAll(nodes => nodes.map(node => {
+        const css = getComputedStyle(node);
+        return [node.getAttribute('aria-checked'), css.backgroundColor, css.color, css.fontWeight];
+      })), [['true', 'rgb(255, 255, 255)', 'rgb(31, 29, 26)', '600'], ['false', 'rgba(0, 0, 0, 0)', 'rgb(31, 29, 26)', '400'], ['false', 'rgba(0, 0, 0, 0)', 'rgb(31, 29, 26)', '400']]);
+      assert.equal(await page.getByRole('dialog').count(), 0, 'no 修改空間 panel on this path');
+      await main.getByRole('button', {name:/^主臥：/}).click();
+      assert.equal(await main.locator('.plan-check-editor h2').innerText(), '主臥');
+      await button('畫出平面配置').click();
+      await at('#pick?');
+      await main.locator('.quick-read-facts').waitFor();
       const before = await stored(page, home);
       assert.equal(before.draft.quickDesign, true, 'a home started on B1 is a quick design');
       assert.equal(before.draft.quoteKeysById, true, 'the first plan save uses the same quote representation as a reopened plan');
@@ -8861,11 +9039,18 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await main.locator('.quick-result-navigation .focus-style > summary').click();
       await main.locator('.focus-style').getByRole('button', {name:'霧灰極簡',exact:true}).click();
       await main.getByRole('group', {name:'整間或房間'}).getByRole('button', {name:'房間',exact:true}).click();
-      await main.locator('.quick-result-title h1').filter({hasText:'霧灰極簡'}).waitFor();
-      const checks = main.getByRole('region', {name:'設計檢查'});
+      // One room opens on the 12/08 D1 board: the style pill names the look (a phone's board leaves it out of view),
+      // and the checks sit behind the quote corner.
+      const pill = main.locator('.board-style .focus-style > summary');
+      await pill.filter({hasText:'霧灰極簡'}).waitFor({state:mobile ? 'attached' : 'visible'});
+      await main.locator('.board-quote').click();
+      const checks = main.locator('dialog.board-info');
       for (const label of ['消防法規','建築法規','風水']) await checks.getByText(label, {exact:true}).waitFor();
-      for (const control of ['放大 3D','縮小 3D']) {
-        const zoom = button(control);
+      await checks.getByRole('button', {name:'關閉'}).click();
+      await checks.waitFor({state:'hidden'});
+      // A phone's board has no zoom buttons (NM05: pinch zooms), so only the desktop checks them.
+      for (const control of mobile ? [] : ['放大','縮小']) {
+        const zoom = main.getByRole('group', {name:'3D 縮放'}).getByRole('button', {name:control, exact:true});
         await zoom.waitFor();
         assert.equal(await zoom.evaluate(node => {
           const {x,y,width,height} = node.getBoundingClientRect();
@@ -8902,9 +9087,10 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       await track();
       await go3d().click();
       await at('#composing?');
-      await button('重試').waitFor({timeout:10000});
-      assert.equal(await link('回去改風格').count(), 1);
-      await button('重試').click();
+      // K3 ②: 這次沒畫好, with 再試一次 and 換個風格.
+      await button('再試一次').waitFor({timeout:10000});
+      assert.equal(await link('換個風格').count(), 1);
+      await button('再試一次').click();
       await page.waitForFunction(() => location.hash.startsWith('#result'), null, {timeout:20000});
       assert.equal(generated.length, 3);
       assert.ok(generated.slice(1).every(body => body.phase === 'confirmed' && body.idea === '我想設計兩房一廳的房子' && !body.conditions.homeModel));
@@ -8957,10 +9143,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       const home = projectOf(page), pick = page.url();
       // ④ The owner corrects a room; the same plan sent again keeps that room, its id and the correction.
       await main.locator('.quick-room').last().click();
-      await button('讀錯了？點這裡改').click();
-      const dialog = page.getByRole('dialog', {name:'修改空間'});
-      await dialog.getByRole('spinbutton', {name:'天花板高度（公尺）', exact:true}).fill('3.17');
-      await dialog.getByRole('button', {name:/套用/}).click();
+      await main.getByRole('link', {name:'讀錯了？點這裡改', exact:true}).click();
+      await main.getByRole('button', {name:/^次臥：/}).click();
+      const ceiling = main.locator('.plan-check-editor').getByRole('spinbutton', {name:'天花板高度（公尺）', exact:true});
+      await ceiling.fill('3.17');
+      await ceiling.press('Tab');
+      await button('畫出平面配置').click();
       await main.locator('.quick-read-facts').waitFor();
       const corrected = (await stored(page, home)).draft.spaces.find(space => space.name === '次臥');
       assert.equal(corrected.h, '3.17');
@@ -9050,6 +9238,433 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       holds.splice(0).forEach(release => release());
       await other?.close().catch(() => {});
       await context.unroute('**/api/read-plan', answer);
+      await page.evaluate(() => sessionStorage.removeItem('interior-design.flow')).catch(() => {});
+    }
+  });
+
+  group = 'scenarios';
+  await step('E3 看板式編輯：打開就有 4 張素材庫卡片、換一款報價會變、復原回原值、焦點不掉；所有工具只在這次瀏覽有效，重新整理回看板，草稿不變；素材庫讀不到時副標照實說；E′ 各頁 0 個 photo-render 請求', async () => {
+    const {fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    const device = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce', serviceWorkers:'block'});
+    const api = [];
+    // Every request is answered here, nothing reaches the server: generate-space gets the fixed fake answer, the catalogue
+    // list gets 4 fixed products from the test's own demo catalogue (until `catalogue` is turned off), every other /api is 503.
+    let catalogue = true, catalogueEmpty = false;
+    await device.route(/^https?:\/\//, route => {
+      const request = route.request(), address = new URL(request.url());
+      if (address.origin !== new URL(base).origin) return route.abort();
+      if (!address.pathname.startsWith('/api/')) return route.continue();
+      api.push(request.method() + ' ' + address.pathname + address.search);
+      if (address.pathname === '/api/generate-space') return route.fulfill({json:fakeGenerate(request.postDataJSON())});
+      const body = request.method() === 'POST' ? request.postDataJSON() : null;
+      if (catalogue && address.pathname === '/api/curate-space' && body?.action === 'list-furniture') {
+        return route.fulfill({json:{products:catalogueEmpty ? [] : (listFurniture(catalogPath, body.slotId) ?? []).slice(0, 4)}});
+      }
+      return route.fulfill({status:503, json:{enabled:false}});
+    });
+    // After a tap the keyboard focus stays on the page, never falling back to <body>.
+    const focusKept = async (tab, label) => {
+      await tab.waitForTimeout(200);
+      assert.notEqual(await tab.evaluate(() => document.activeElement?.tagName ?? 'BODY'), 'BODY', label + '：焦點沒有掉到 body');
+    };
+    const id = 'demo-e3-board';
+    const room = (materials = {}) => ({positions:{}, rotations:{}, removed:[], variants:{}, materials, added:[], own:[], nextId:1, style:null,
+      locked:[], hidden:[], sizes:{}, curatedItems:[]});
+    const spaces = [{id:'living', name:'客廳', room:0, kind:'客廳', w:5.4, d:4.6, h:2.8, defaults:[5.4, 4.6], window:'落地窗'},
+      {id:'bed', name:'主臥', room:4, kind:'臥室', w:3.6, d:3.2, h:2.8, defaults:[3.6, 3.2], window:'半窗', edits:room()}];
+    await device.addInitScript(({id, spaces, homeModel, edits}) => {
+      if (sessionStorage.getItem('e3-seeded')) return;
+      const draft = {quickDesign:true, designStyles:[{index:6, weight:100}], designStylesFrom:'picked', spaces, homeModel, room:0, style:0,
+        activeSpace:0, unlocked:true, seen3D:true, sceneMode:'orbit', resultSaved:true, edits};
+      localStorage.setItem('interior-design.project.v2:' + id, JSON.stringify({v:2, id, name:'看板編輯', page:'result', rev:3, activeAt:Date.now(), draft}));
+      sessionStorage.setItem('e3-seeded', '1');
+    }, {id, spaces, homeModel:wholeHomeFromBrief(spaces, '兩房一廳，房間都接到走道'), edits:room()});
+    const tab = await device.newPage();
+    const errorsHere = [];
+    tab.on('pageerror', error => errorsHere.push(error.message));
+    const sheet = tab.locator('main .board-sheet');
+    // Three waits share this selector; each says which one timed out.
+    const editorOpens = (scope, which) => scope.locator('#editor-title').waitFor({timeout:30000})
+      .catch(error => { error.message = `E3 看板式編輯沒打開（${which}）：` + error.message; throw error; });
+    const saved = async () => tab.evaluate(async id => {
+      await window.draftStore.idle();
+      const record = await window.draftStore.read(id);
+      return JSON.stringify({draft:record.draft, rev:record.rev});
+    }, id);
+    try {
+      // Opening the board reads the catalogue once (SPEC 例外: one read-only POST /api/curate-space) and sends nothing else;
+      // its 4 cards are catalogue products on open, as on NE1/NME1.
+      await tab.goto(base + '?flow=quick#edit?project=' + id);
+      await editorOpens(sheet, '第一次打開');
+      await sheet.locator('.board-cards .board-card[data-product-id]').first().waitFor({timeout:15000});
+      await tab.waitForTimeout(800);
+      const sent = api.filter(line => !line.startsWith('GET '));
+      assert.ok(sent.filter(line => line === 'POST /api/curate-space').length <= 1, '打開看板式編輯最多讀 1 次素材庫：' + sent.join('、'));
+      assert.deepEqual(sent.filter(line => line !== 'POST /api/curate-space'), [], '打開看板式編輯不送其他非 GET 請求');
+      assert.equal(await sheet.locator('.board-cards .board-card[data-product-id]').count(), 4, '打開就是 4 張素材庫卡片');
+      assert.doesNotMatch(await sheet.locator('.board-title small').innerText(), /示意款/, '素材庫卡片的副標不寫示意款');
+      const opened = await saved();
+
+      // 所有工具 opens the full editor for this visit only; a reload is the board again; the draft is never written.
+      await tab.locator('main .board-more').getByRole('link', {name:'所有工具', exact:true}).click();
+      await tab.locator('main').getByRole('heading', {level:1, name:/^編輯/}).waitFor({timeout:15000});
+      assert.equal(await tab.locator('main .board-sheet').count(), 0, '所有工具是完整編輯');
+      assert.match(new URL(tab.url()).hash, /&tools=all$/);
+      await tab.goto(base + '?flow=quick#edit?project=' + id);
+      await tab.locator('main').getByRole('heading', {level:1, name:/^編輯/}).waitFor({timeout:15000});
+      assert.equal(await tab.locator('main .board-sheet').count(), 0, '同一次瀏覽不帶參數回來，還是完整編輯');
+      await tab.reload();
+      await editorOpens(sheet, '所有工具來回後重新整理');
+      assert.equal(await saved(), opened, '所有工具來回、重新整理，草稿 {draft, rev} 不變');
+
+      // A swap card changes the quote; 復原這一步 brings it back.
+      const cards = sheet.locator('.board-cards .board-card');
+      await cards.first().waitFor();
+      const quote = () => tab.locator('main .board-quote').getAttribute('aria-label');
+      const start = await quote();
+      const other = sheet.locator('.board-cards .board-card[aria-pressed="false"]:not([disabled])').first();
+      await other.click();
+      await tab.waitForFunction(before => document.querySelector('main .board-quote')?.getAttribute('aria-label') !== before, start, {timeout:8000});
+      assert.match(await quote(), /已換 1 件/, '換一款後報價標出已換');
+      await focusKept(tab, '換一款');
+      await tab.locator('main .edit-toast').getByRole('button', {name:'復原這一步', exact:true}).click();
+      await tab.waitForFunction(before => document.querySelector('main .board-quote')?.getAttribute('aria-label') === before, start, {timeout:8000});
+      await focusKept(tab, '復原這一步');
+
+      // The catalogue unreadable (503): the piece's own styles fill the grid and the subtitle says so, instead of
+      // 都是素材庫裡買得到的. A fresh tab, so nothing is cached from the first read.
+      catalogue = false;
+      const offline = await device.newPage();
+      try {
+        await offline.goto(base + '?flow=quick#edit?project=' + id);
+        const offlineSheet = offline.locator('main .board-sheet');
+        await offlineSheet.locator('.board-cards .board-card').first().waitFor({timeout:15000});
+        assert.equal(await offlineSheet.locator('.board-card[data-product-id]').count(), 0, '素材庫讀不到時沒有商品卡片');
+        assert.ok(await offlineSheet.locator('.board-card small', {hasText:'示意款'}).count() > 0, '素材庫讀不到時用示意款');
+        assert.equal((await offlineSheet.locator('.board-title small').innerText()).trim(), '素材庫暫時讀不到，先用示意款', '副標照實說是示意款');
+        // A 示意款 card is named like the piece the toast and quote name (霧灰模組沙發, 墨綠休閒椅), not by its fabric (霧灰布, 墨綠絨布).
+        const sampleNames = await offlineSheet.locator('.board-card b').allTextContents();
+        assert.ok(sampleNames.length > 0 && sampleNames.every(name => !name.endsWith('布')), '示意款卡片用家具的名字，不用布料：' + sampleNames.join('、'));
+        const sample = offlineSheet.locator('.board-card[aria-pressed="false"]:not([disabled])').first();
+        const sampleName = await sample.locator('b').innerText();
+        await sample.click();
+        await offline.locator('main .edit-toast').waitFor();
+        assert.ok((await offline.locator('main .edit-toast').innerText()).includes(sampleName), '提示和卡片同一個名字：' + sampleName);
+      } finally {
+        await offline.close();
+        catalogue = true;
+      }
+      // The catalogue answers but has nothing for this piece: not a failed read, so the subtitle says the library is empty.
+      catalogueEmpty = true;
+      const empty = await device.newPage();
+      try {
+        await empty.goto(base + '?flow=quick#edit?project=' + id);
+        const emptySheet = empty.locator('main .board-sheet');
+        await emptySheet.locator('.board-cards .board-card').first().waitFor({timeout:15000});
+        assert.equal(await emptySheet.locator('.board-card[data-product-id]').count(), 0, '素材庫沒有商品時沒有商品卡片');
+        assert.equal((await emptySheet.locator('.board-title small').innerText()).trim(), '素材庫還沒有這類商品，先用示意款', '素材庫空的副標');
+      } finally {
+        await empty.close();
+        catalogueEmpty = false;
+      }
+      // A room with no piece to swap (儲藏室) has no cards, so no subtitle either (not 都是素材庫裡買得到的 over nothing).
+      const bare = await device.newPage();
+      try {
+        // Seed before the page starts: a record written into an open page is only picked up by the start-up import
+        // (or another tab's storage event), so writing it after #entry raced that import.
+        await bare.addInitScript(({spaces, edits}) => {
+          const draft = {quickDesign:true, designStyles:[{index:6, weight:100}], designStylesFrom:'picked', spaces, room:0, style:0,
+            activeSpace:0, unlocked:true, seen3D:true, sceneMode:'orbit', resultSaved:true, edits};
+          localStorage.setItem('interior-design.project.v2:demo-e3-bare', JSON.stringify({v:2, id:'demo-e3-bare', name:'儲藏室', page:'result', rev:1, activeAt:Date.now(), draft}));
+        }, {spaces:[{id:'store', name:'儲藏室', room:0, kind:'儲藏室', w:2, d:1.8, h:2.8, defaults:[2, 1.8], window:'無窗'}], edits:room()});
+        await bare.goto(base + '?flow=quick#edit?project=demo-e3-bare');
+        const bareSheet = bare.locator('main .board-sheet');
+        await editorOpens(bareSheet, '儲藏室');
+        await bare.waitForTimeout(800);
+        assert.equal(await bareSheet.locator('.board-card').count(), 0, '儲藏室沒有可換的卡片');
+        assert.equal(await bareSheet.locator('.board-title small').count(), 0, '0 張卡片時不放副標');
+      } finally {
+        await bare.close();
+      }
+
+      // E′ is a demo: no panel asks /api/photo-render (register included); its 即將開放 controls are disabled.
+      for (const panel of ['', 'how', 'rendering&angles=AB&light=noon', 'sample', 'fix', 'album']) {
+        await tab.goto(base + '?flow=quick#model-stills?project=' + id + (panel ? '&panel=' + panel : ''));
+        await tab.locator('main .photo-flow').waitFor({timeout:15000});
+        await tab.waitForTimeout(1200);
+        const soon = await tab.locator('main button:has(.still-soon)').evaluateAll(nodes => nodes.filter(node => !node.disabled).map(node => node.textContent.trim()));
+        assert.deepEqual(soon, [], (panel || 'shots') + '：即將開放的按鈕都停用');
+      }
+      assert.deepEqual(api.filter(line => line.includes('/api/photo-render')), [], 'E′ 各頁 0 個 /api/photo-render 請求（含 register）');
+      // E′1 視角高度 chips (desktop only): 即將開放 but drawn as the board (NR1) — pressed paper with ink text, the other clear.
+      if (viewport.width >= 1024) {
+        await tab.goto(base + '?flow=quick#model-stills?project=' + id);
+        const chips = tab.locator('main .still-frame-chips .still-chip');
+        await chips.first().waitFor({timeout:15000});
+        const looks = await chips.evaluateAll(nodes => nodes.map(node => {
+          const css = getComputedStyle(node);
+          return {name:node.textContent.trim(), pressed:node.getAttribute('aria-pressed'), background:css.backgroundColor, color:css.color, weight:css.fontWeight, cursor:css.cursor};
+        }));
+        assert.deepEqual(looks, [
+          {name:'站高 160', pressed:'true', background:'rgb(246, 244, 239)', color:'rgb(31, 29, 26)', weight:'400', cursor:'not-allowed'},
+          {name:'坐下 110', pressed:'false', background:'rgba(0, 0, 0, 0)', color:'rgb(31, 29, 26)', weight:'400', cursor:'not-allowed'},
+        ], '視角高度 chip 照 NR1：按下的是紙色底、墨色字，另一個透明');
+        await chips.nth(1).click({force:true});
+        await focusKept(tab, '坐下 110');
+      }
+      assert.deepEqual(errorsHere, [], '沒有頁面錯誤');
+    } finally {
+      await device.close();
+    }
+  });
+
+  await step('風水方位：內建格局畫九宮、八方與推定大門並列方位對照；文字配置與改手填後只列一條待補', async () => {
+    const {MESSAGES} = await import('../fast-route/lib/fengshui/plan-grid.js');
+    const {fakeUnderstand, fakeGenerate} = await import('./fixtures/generate-fixture.mjs');
+    let failNext = 0;
+    // Every design request this step sends, as the stand-in answered it (no real AI).
+    const answered = [];
+    await page.route('**/api/generate-space', route => {
+      const body = route.request().postDataJSON();
+      if (failNext > 0) {
+        // Only an open, unused exception takes this request's URL; otherwise its 400 line fails the run.
+        if (inputRejection && !inputRejection.url) inputRejection.url = route.request().url();
+        failNext--; answered.push({phase:body.phase, status:400});
+        return route.fulfill({status:400, json:{error:'input'}});
+      }
+      answered.push({phase:body.phase, status:200});
+      return route.fulfill({json:body.step === 'understand' ? fakeUnderstand(body.idea) : fakeGenerate(body)});
+    });
+    const at = prefix => page.waitForFunction(p => location.hash.startsWith(p), prefix, {timeout:15000});
+    const filter = main.getByRole('group', {name:'風水篩選'});
+    const GROUPS = [/^要處理 \d+$/, /^沒問題 \d+$/, /^待補(?:／覆核)? \d+$/];
+    // A target in whichever group shows it (the list shows one group at a time).
+    const shownIn = async target => {
+      for (const group of [null, ...GROUPS]) {
+        if (group) await filter.getByRole('button', {name:group}).click();
+        if (await target.count()) return target;
+      }
+      return target;
+    };
+    // Every finding of the three groups: name, where, detail and status as shown.
+    const fengItems = async () => {
+      const items = [];
+      for (const group of GROUPS) {
+        await filter.getByRole('button', {name:group}).click();
+        items.push(...await main.locator('article.check-result').evaluateAll(nodes => nodes.map(node => ({
+          name:node.querySelector('h3').firstChild.textContent.trim(), where:node.querySelector('h3 > small')?.textContent.trim() ?? '',
+          detail:node.querySelector('.check-body > p')?.textContent.trim() ?? '', status:node.lastElementChild.textContent.trim()}))));
+      }
+      return items;
+    };
+    const NEW_NAMES = ['八宅對照', '飛星對照', '流年五黃', '流年二黑', '方位對照'];
+    const tally = items => Object.fromEntries(NEW_NAMES.map(name => [name, items.filter(item => item.name === name).length]));
+    // The door and flying-star findings that were there before stay, once each.
+    const kept = (items, label) => {
+      assert.equal(items.filter(item => /^大門方位(（八宅）)?$/.test(item.name)).length, 1, label + '：大門方位恰好一條');
+      assert.equal(items.filter(item => item.name === '玄空飛星').length, 1, label + '：玄空飛星恰好一條');
+    };
+    const planImg = main.locator('.whole-review-plan .project-plan-preview img');
+    const planMarkup = async () => { const src = await planImg.getAttribute('src'); return decodeURIComponent(src.slice(src.indexOf(',') + 1)); };
+    const MARK = '九宮分界、八方標示，大門為推定';
+    const overlayShown = async (shown, label) => {
+      assert.equal((await planMarkup()).includes('data-feng-overlay'), shown, label + (shown ? '：平面圖有方位標示' : '：平面圖沒有方位標示'));
+      assert.equal((await planImg.getAttribute('alt')).includes(MARK), shown, label + '：替代文字' + (shown ? '' : '不') + '提方位標示');
+    };
+    const saveOrientation = async (facing, year) => {
+      await (await shownIn(main.getByLabel('大門朝向（度）'))).fill(facing);
+      await main.getByLabel('入住或大修年份').fill(year);
+      await button('儲存並重算').click();
+      await main.getByText('已儲存，已更新方位評估。', {exact:true}).waitFor();
+    };
+    const toggleFeng = () => main.getByLabel('納入風水').click();
+    // 2房1廳 25 坪 on the quick B1, one look, its 3D, the demo unlock, then the home's feng shui page.
+    // A quick home's 「解鎖完整設計」 opens the quick plans directly (no 「看方案」 step).
+    const presetHome = async () => {
+      await page.goto(base + '?flow=quick#where');
+      await title('你要設計哪裡？');
+      if (mobile) await main.locator('.where-tabs').getByRole('button', {name:'整層', exact:true}).click();
+      const card = main.getByRole('group', {name:'整層格局'}).locator('.where-card').filter({hasText:'2房1廳'});
+      await card.click();
+      await main.getByRole('group', {name:'大約幾坪'}).getByRole('button', {name:'25 坪', exact:true}).click();
+      assert.equal(await card.getAttribute('aria-pressed'), 'true');
+      await button('下一步：挑風格').click();
+      await at('#styles?');
+      await button('侘寂').click();
+      await button('變成 3D').click();
+      await page.waitForFunction(() => location.hash.startsWith('#result'), null, {timeout:20000});
+      const id = projectOf(page);
+      const {draft} = await stored(page, id);
+      assert.equal(draft.homeModel?.source?.kind, 'preset', 'the 3D keeps the preset plan');
+      assert.deepEqual([draft.entry?.layout, draft.entry?.ping], ['2r1l', 25]);
+      await link('解鎖完整設計').first().click();
+      await title('選一個方案');
+      // The quick layer waits for its main action instead of closing after three seconds.
+      await openPaid({trial:'升級進階', closeLayer:false});
+      await page.locator('.opened-layer').getByRole('button', {name:'開始換家具', exact:true}).click();
+      await page.locator('.opened-layer').waitFor({state:'detached'});
+      await page.goto(base + '#feng?project=' + id);
+      await filter.waitFor();
+      return id;
+    };
+    try {
+      // B: a whole home from one sentence (a brief plan) has no checked room positions: one 方位對照, no marks.
+      await say('我想規劃整戶：客廳 4 × 3 公尺、書房 3 × 3 公尺、廚房 3 × 3 公尺。三間都接走道。');
+      await title('整戶的平面配置');
+      const briefId = projectOf(page);
+      await subscribe();
+      await openPaid();
+      await page.goto(base + '#feng?project=' + briefId);
+      await filter.waitFor();
+      await saveOrientation('180', '');
+      let items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:0, 飛星對照:0, 流年五黃:0, 流年二黑:0, 方位對照:1}, 'B：' + JSON.stringify(tally(items)));
+      assert.deepEqual(items.filter(item => item.name === '方位對照').map(item => [item.status, item.detail]), [['待補資料', MESSAGES.brief]]);
+      kept(items, 'B');
+      await overlayShown(false, 'B');
+      await snap('feng-plan-brief');
+      await toggleFeng();
+      await main.getByText('已略過風水，這一版不檢查。').waitFor();
+      assert.equal(await main.locator('article.check-result').count(), 0, 'B：關閉風水後不列方位對照');
+      await toggleFeng();
+      await filter.waitFor();
+
+      // A: the 2房1廳 preset with the door facing 180° and a year: the plan's marks and every new finding.
+      const id = await presetHome();
+      await saveOrientation('180', '2024');
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:2, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'A 180°：' + JSON.stringify(tally(items)));
+      const added = items.filter(item => NEW_NAMES.includes(item.name));
+      assert.deepEqual([...new Set(added.map(item => item.status))], ['待覆核'], 'A：新項目都待覆核');
+      assert.deepEqual(items.filter(item => item.name === '八宅對照').map(item => item.where).sort(), ['大門', '廚房', '衛浴', '主臥', '次臥'].sort());
+      assert.ok(items.filter(item => item.name === '八宅對照').every(item => item.detail.includes('大門 180°')), 'A：八宅依 180° 的大門');
+      kept(items, 'A');
+      await overlayShown(true, 'A');
+      const markup = await planMarkup();
+      assert.equal(markup.match(/data-feng-line=/g)?.length, 4, '九宮兩直兩橫');
+      const names = [...markup.matchAll(/data-feng-direction="[a-z]+"[^>]*>([^<]+)</g)].map(match => match[1]);
+      assert.deepEqual([...names].sort(), ['北', '東北', '東', '東南', '南', '西南', '西', '西北'].sort(), '八方各一次、完整名稱');
+      assert.equal(markup.match(/data-feng-door=/g)?.length, 1, '大門圈一個');
+      assert.ok(markup.includes('>大門（推定）<'), '標「大門（推定）」');
+      // The direction names as drawn: the img's size on screen over the viewBox, times each name's font size.
+      // The same SVG laid over the img (hidden) gives each name's drawn box: inside the picture, no two overlapping.
+      // Room names are the <text> right under the plan's drawing group (the marks and the pins sit in their own groups).
+      const {heights, rooms, families, boxes, picture, viewport} = await planImg.evaluate(async img => {
+        await img.decode();
+        const svg = new DOMParser().parseFromString(decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1)), 'image/svg+xml').documentElement;
+        const [, , w, h] = svg.getAttribute('viewBox').trim().split(/[\s,]+/).map(Number);
+        const rect = img.getBoundingClientRect(), scale = Math.min(rect.width / w, rect.height / h);
+        const layer = document.body.appendChild(Object.assign(document.createElement('div'), {style:`position:fixed;visibility:hidden;left:${rect.left}px;top:${rect.top}px`}));
+        const copy = layer.appendChild(document.importNode(svg, true));
+        Object.assign(copy.style, {width:rect.width + 'px', height:rect.height + 'px', display:'block'});
+        const box = node => { const {left, right, top, bottom} = node.getBoundingClientRect(); return {left, right, top, bottom}; };
+        const named = [...copy.querySelectorAll('[data-feng-direction], [data-feng-door-label]')].map(node => ({name:node.textContent, ...box(node)}));
+        // The font each label actually resolves to: room names and pin numbers take the marks' sans family.
+        const families = {direction:getComputedStyle(copy.querySelector('[data-feng-direction]')).fontFamily,
+          labels:[...copy.querySelectorAll(':scope > g > text, .home-plan-review-pin text')].map(node => getComputedStyle(node).fontFamily)};
+        layer.remove();
+        return {heights:[...svg.querySelectorAll('[data-feng-direction]')].map(node => Number(node.getAttribute('font-size')) * scale),
+          rooms:[...svg.querySelectorAll(':scope > g > text')].map(node => ({name:node.textContent, px:Number(node.getAttribute('font-size')) * scale,
+            halo:node.getAttribute('paint-order') === 'stroke' && Boolean(node.getAttribute('stroke'))})),
+          families, boxes:named, picture:{left:rect.left, right:rect.right, top:rect.top, bottom:rect.bottom}, viewport:innerWidth};
+      });
+      assert.equal(heights.length, 8);
+      if (mobile) assert.ok(heights.every(px => px >= 11), '390 寬方位字至少 11px：' + heights.map(px => px.toFixed(1)).join(','));
+      assert.ok(['客廳', '廚房', '衛浴', '主臥', '次臥'].every(name => rooms.some(room => room.name === name)), '房名都畫出：' + rooms.map(room => room.name));
+      if (mobile) assert.ok(rooms.every(room => room.px >= 11), '390 寬疊上方位標示後房名仍至少 11px：' + rooms.map(room => room.name + room.px.toFixed(1)).join(','));
+      assert.ok(rooms.every(room => room.halo), '房名有底色描邊，九宮虛線不穿過字：' + JSON.stringify(rooms));
+      assert.ok(/sans-serif/.test(families.direction) && families.labels.length >= rooms.length && families.labels.every(family => family === families.direction),
+        '房名與釘號和方位字同一套無襯線字：' + JSON.stringify(families));
+      assert.deepEqual(boxes.map(item => item.name).slice(0, 8).sort(), ['北', '東北', '東', '東南', '南', '西南', '西', '西北'].sort());
+      assert.ok(picture.left >= 0 && picture.right <= viewport + .5, '平面圖不超出畫面：' + JSON.stringify(picture));
+      for (const item of boxes) assert.ok(item.left >= picture.left - .5 && item.right <= picture.right + .5 && item.top >= picture.top - .5 && item.bottom <= picture.bottom + .5,
+        item.name + ' 沒有被裁切：' + JSON.stringify(item));
+      boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
+        a.name + ' 與 ' + b.name + ' 不重疊')));
+      await snap('feng-plan-180');
+      // 90°: the findings follow the new door bearing and the plan is drawn again.
+      const src180 = await planImg.getAttribute('src');
+      await saveOrientation('90', '2024');
+      await main.getByText('大門 90°', {exact:false}).first().waitFor();
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:2, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'A 90°：' + JSON.stringify(tally(items)));
+      assert.ok(items.filter(item => item.name === '八宅對照').every(item => item.detail.includes('大門 90°')), 'A：八宅依 90° 的大門');
+      assert.notEqual(await planImg.getAttribute('src'), src180, '改朝向後平面圖重畫');
+      await snap('feng-plan-90');
+      // A rough direction: no flying stars from the plan, 八宅 and the year's stars stay (approx row).
+      await (await shownIn(main.getByLabel('或選大約方位'))).selectOption({label:'東'});
+      await main.getByText('已選大約方位：東。飛星要量到度數。', {exact:true}).waitFor();
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:0, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'A 大約方位：' + JSON.stringify(tally(items)));
+      kept(items, 'A 大約方位');
+      await overlayShown(true, 'A 大約方位');
+      // Off: the new findings and the marks go; on again: they come back.
+      await toggleFeng();
+      await main.getByText('已略過風水，這一版不檢查。').waitFor();
+      assert.equal(await main.locator('article.check-result').count(), 0);
+      await overlayShown(false, 'A 關閉風水');
+      await toggleFeng();
+      await filter.waitFor();
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:0, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'A 重開風水：' + JSON.stringify(tally(items)));
+      await overlayShown(true, 'A 重開風水');
+      // The life quiz shows the same whole plan without the marks.
+      await page.goto(base + '#quiz?project=' + id);
+      await planImg.waitFor();
+      await overlayShown(false, 'A 生活測驗');
+
+      // C: the preset, then sizes typed by hand after a failed design: the room positions are unknown, one 方位對照.
+      const manualId = await presetHome();
+      await saveOrientation('180', '');
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:5, 飛星對照:0, 流年五黃:1, 流年二黑:1, 方位對照:0}, 'C 180°：' + JSON.stringify(tally(items)));
+      await overlayShown(true, 'C 180°');
+      await settled(page);
+      // Unchanged sizes reuse the finished design and send nothing, so the living room's length is changed first
+      // (6.5 → 6.6): that is a new request, which the stand-in rejects as an input error (400). A quick design's
+      // service failure (503) only offers 再試一次／換個風格; an input error still offers 改用手填尺寸.
+      await page.goto(base + '#gather?project=' + manualId);
+      await title('用什麼尺寸畫？');
+      await button(/^客廳/).click();
+      const length = main.getByLabel('長（公尺）');
+      assert.equal(await length.inputValue(), '6.5', 'C：客廳長原本 6.5');
+      await length.fill('6.6');
+      await length.blur();
+      assert.equal(String((await stored(page, manualId)).draft.spaces.find(space => space.name === '客廳')?.w), '6.6', 'C：客廳長已存成 6.6');
+      const sent = answered.length;
+      inputRejection = {url:null, used:0};
+      failNext = 1;
+      await button('用這些尺寸繼續').click();
+      await button('改用手填尺寸').waitFor({timeout:15000});
+      assert.deepEqual(answered.slice(sent), [{phase:'confirmed', status:400}], 'C：改尺寸後送出一次新請求，替身回 400');
+      assert.equal(new URL(inputRejection.url).pathname, '/api/generate-space', 'C：例外綁在那次 generate-space 請求');
+      // The browser reports the failed resource a moment after the answer: give that one line time to arrive.
+      for (let i = 0; i < 100 && inputRejection.used === 0; i++) await page.waitForTimeout(50);
+      await button('改用手填尺寸').click();
+      await button('看示意配置').click();
+      await at('#layout-preview?');
+      await title('各房間的尺寸示意');
+      await settled(page);
+      await page.reload();
+      await title('各房間的尺寸示意');
+      await page.goto(base + '#feng?project=' + manualId);
+      await filter.waitFor();
+      const {draft} = await stored(page, manualId);
+      assert.deepEqual([draft.facing, draft.facingApprox, draft.manualLayout, draft.homeModel?.source?.kind], [180, false, 'ready', 'preset'],
+        'C：朝向、手填與內建格局都保留');
+      assert.equal(String(draft.spaces.find(space => space.name === '客廳')?.w), '6.6', 'C：改過的客廳長保留');
+      assert.equal(answered.length, sent + 1, 'C：之後沒有再送設計請求');
+      assert.equal(await (await shownIn(main.getByLabel('大門朝向（度）'))).inputValue(), '180');
+      items = await fengItems();
+      assert.deepEqual(tally(items), {八宅對照:0, 飛星對照:0, 流年五黃:0, 流年二黑:0, 方位對照:1}, 'C 手填後：' + JSON.stringify(tally(items)));
+      assert.deepEqual(items.filter(item => item.name === '方位對照').map(item => [item.status, item.detail]), [['待補資料', MESSAGES.unknown]]);
+      kept(items, 'C');
+      await overlayShown(false, 'C 手填後');
+      await snap('feng-plan-manual');
+      assert.equal(inputRejection.used, 1, 'C：那次 400 的瀏覽器錯誤訊息恰好排除一次');
+    } finally {
+      inputRejection = null;
+      await page.unroute('**/api/generate-space');
       await page.evaluate(() => sessionStorage.removeItem('interior-design.flow')).catch(() => {});
     }
   });

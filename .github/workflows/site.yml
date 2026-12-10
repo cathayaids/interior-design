@@ -53,7 +53,8 @@ jobs:
       fail-fast: false
       matrix:
         suite: [fast-route, desktop-journey, phone-journey, desktop-scenarios, phone-scenarios, overflow]
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.49.1's WebKit needs system packages that ubuntu 26.04 (ubuntu-latest) no longer ships.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -81,10 +82,19 @@ jobs:
             node prototype/wireframe/commands-v2.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/access-key.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/swap-choices.e2e.mjs http://127.0.0.1:5173/
+            node prototype/wireframe/swap-v2.e2e.mjs http://127.0.0.1:5173/
+            node prototype/wireframe/swap-pictures.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/library-styles.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/draft-v2.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/trial-products-v2.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/multi-move.e2e.mjs http://127.0.0.1:5173/
+            node prototype/wireframe/plan-view.e2e.mjs http://127.0.0.1:5173/
+            # The board's back-button check runs the phone in WebKit (Safari's engine).
+            npx playwright install --with-deps webkit
+            node prototype/wireframe/board-editor.e2e.mjs http://127.0.0.1:5173/
+            node prototype/wireframe/plan-rooms.e2e.mjs http://127.0.0.1:5173/
+            # Where-to-start entry, on the phone in WebKit and on desktop (#168).
+            node prototype/wireframe/entry-where.e2e.mjs http://127.0.0.1:5173/ both
           else
             node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/ "${{ matrix.suite }}"
           fi

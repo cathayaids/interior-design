@@ -59,12 +59,20 @@ Status: agreed contract for the AI room-editing backend, 2026-11-25. The design 
 | 422 | `furniture_outside` | A room state places furniture more than half outside its room. `pieces` lists them (see [Furniture outside the room](#furniture-outside-the-room)). |
 | 429 | `busy` | AI per-minute or daily quota, or the write rate limit. Sent with `Retry-After`. |
 | 503 | `ai_unavailable` | `reason` is one of `nokey`, `off`, `unavailable`, `credits`, `unreachable`. These are the existing `edit-room` reasons, so the page's `FALLBACK_REASONS` keep working. |
-| 503 | `db_unavailable` | The database is not configured or not reachable. |
+| 503 | `db_unavailable` | Project storage is switched off (`PROJECT_STORAGE_ENABLED` is not `1`), the database is not configured or not reachable, or `room-edit` has no write counter. |
 | 502 / 504 | `ai_failed` / `ai_timeout` | The model failed, returned a bad format, or timed out. |
 | 500 | `internal` | Anything else. Logged on the server, not described in the response. |
 
+### Project storage switch (`PROJECT_STORAGE_ENABLED`)
+
+The project routes (`projects`, `room-edit`, `room-history`) are off unless `PROJECT_STORAGE_ENABLED` is exactly `1`, even when `DATABASE_URL` is set.
+- Off: those routes answer `503 db_unavailable` after the origin check, and `GET /api/ai-status` answers `projects: false`. The page keeps its drafts in this browser and makes no project calls.
+- On: `ai-status` answers `projects: true` when `DATABASE_URL` is also set.
+- Keep it off in every deployment until the per-IP creation limit below is built. Without that limit, any client can create projects and sketches without bound, and `room_sketches` rows are never deleted.
+- On Vercel, also configure Upstash (`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`) before turning it on. `room-edit` counts writes on the Upstash counter there and has no PostgreSQL fallback, so without Upstash every edit answers `503 db_unavailable` (fail closed, see [`api/room-edit.js`](#apiroom-editjs-apply-undo-redo-resize)). The dev and standalone servers use their local counter instead.
+
 Rate limits (planned, not enforced yet by `api/projects.js`):
-- 20 project creations or imports per IP per hour.
+- 20 project creations or imports per IP per hour. Required before `PROJECT_STORAGE_ENABLED=1` anywhere public.
 - 120 writes per project per minute.
 - The AI quota is unchanged: 12 per minute and 200 per day. It runs on the Upstash counter in `server/design-quota.js`. See [Rate limits on the team server](#rate-limits-on-the-team-server).
 
@@ -259,7 +267,7 @@ Limits:
 - RoomState ≤ 64 KB.
 - 120 writes per project per minute (`429 busy`, `limit: 'project-write'`, `Retry-After: 60`).
   - The counter is the shared quota counter (`server/design-quota.js`: Upstash, or the dev server's in-memory counter).
-  - When no counter is available, writes are allowed: the limit protects the database, not a paid API.
+  - When no counter is available, the write is refused with `503 db_unavailable` (fail closed): nothing else limits writes to the database. This covers no counter configured and a counter that does not answer (an Upstash timeout or error): the page then keeps saving in this browser until it is reloaded.
 
 ### `GET /api/room-history` (served by `api/room-edit.js`)
 

@@ -3,6 +3,7 @@
 // (scripts/render-refs.mjs, closed room + path tracing). No downloads besides one small HDRI.
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -11,6 +12,7 @@ import { usesShape, frameShape, buildShell, shapeRoomId } from './home-shell.js'
 import { fitModel, cloneLibraryModel } from './model-library.js';
 import { trials } from './asset-records.generated.js';
 import { roomRegistry } from './room-registry.js';
+import { FINISHES, finishRoughness } from './style-palettes.js';
 
 // The room being built. buildScene sets these from the requested size before it places anything
 // (building is synchronous, so the helpers below can read them).
@@ -108,6 +110,22 @@ function tiles(base) {
   x.fillRect(0, size / 2, size, 2);
   return toTexture(c);
 }
+/**
+ * Grain for a floor or wall whose scan is not there (still downloading, failed, software rendering), drawn in white
+ * so the material's colour carries the look's colour and a recolour still works. One set per kind for the session.
+ */
+const surfaces = new Map();
+export function proceduralSurface(kind) {
+  kind = kind === 'tile' || kind === 'concrete' ? kind : kind === 'plaster' || kind === 'carpet' ? 'plaster' : 'wood';
+  if (!surfaces.has(kind)) {
+    const base = '#ffffff';
+    if (kind === 'tile') surfaces.set(kind, {map:tiles(base), roughness:0.58});
+    else if (kind === 'concrete') surfaces.set(kind, {map:concrete(base, 512), roughness:0.5});
+    else if (kind === 'plaster') surfaces.set(kind, {map:plaster(base), roughness:0.92});
+    else { const p = planks(base, {rows:4, size:512}); surfaces.set(kind, {map:p.map, bumpMap:p.bump, bumpScale:0.4, roughness:0.5}); }
+  }
+  return surfaces.get(kind);
+}
 function fabric(base, kind = 'linen', size = 256) {
   const c = canvas(size), b = canvas(size), x = c.getContext('2d'), y = b.getContext('2d');
   x.fillStyle = base; x.fillRect(0, 0, size, size);
@@ -142,6 +160,21 @@ function marble(size = 512) {
     x.stroke();
   }
   x.filter = 'none';
+  return toTexture(c);
+}
+// 石英石: a grey stone full of charcoal and pale grains, so it reads apart from the plain pale 人造石 at card size
+// and across a room (#188). The texture is the grains on near-white and the grey is the material's colour, so a
+// picked counter colour replaces the grey and keeps the grains (materials3d paint keeps a `pattern` map).
+// Its own random stream, so drawing it does not shift the scene's textures.
+function speckle(size = 512) {
+  const c = canvas(size), x = c.getContext('2d');
+  let s = 7; const r = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+  x.fillStyle = '#f4f1ec'; x.fillRect(0, 0, size, size);
+  for (let i = 0; i < 7000; i++) {
+    const dark = r() < 0.5, d = 1.5 + r() * 3.5;
+    x.fillStyle = dark ? `rgba(38,34,30,${0.55 + r() * 0.4})` : `rgba(150,144,136,${0.5 + r() * 0.4})`;
+    x.fillRect(r() * size, r() * size, d, d);
+  }
   return toTexture(c);
 }
 function rugTexture(base, accent, size = 512) {
@@ -278,7 +311,15 @@ const loadMap = (name, map, srgb) => once(`t:${name}/${map}`, () => new T.Textur
   t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8;
   return t;
 }));
-const loadTex = (name) => once('t:' + name, () => Promise.all([loadMap(name, 'diff', true), loadMap(name, 'nor'), loadMap(name, 'rough')]).then(([diff, nor, rough]) => ({ diff, nor, rough })));
+// Phones and 4-core machines (the same test as room3d's lite) skip roughness maps, which the finish's constant
+// replaces, and the normal maps of fabrics, whose weave already shows in the colour map.
+export const liteTextures = typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || (globalThis.navigator?.hardwareConcurrency || 4) <= 4);
+const FABRIC = new Set(['fabric', 'velvet', 'leather']);
+const skipMap = (name, map) => liteTextures && finishRoughness(name) != null && (map === 'rough' || (map === 'nor' && FABRIC.has(FINISHES[name].kind)));
+// A finish bakes only its colour map; its normal and roughness maps are its source scan's, shared by every finish of
+// that scan (fetched and uploaded once).
+const loadTex = (name) => once('t:' + name, () => Promise.all(['diff', 'nor', 'rough'].map(map => skipMap(name, map) ? null
+  : loadMap(map === 'diff' ? name : FINISHES[name]?.source ?? name, map, map === 'diff'))).then(([diff, nor, rough]) => ({ diff, nor, rough })));
 const loadManifest = () => once('manifest', async () => {
   const response = await fetch(`${ASSETS}tex/manifest.json`);
   if (!response.ok) throw new Error(`Texture manifest request failed (${response.status})`);
@@ -289,7 +330,7 @@ const loadManifest = () => once('manifest', async () => {
 export function assetNames(look) {
   return {
     models: [look.chairModel, look.tableModel, look.pendantModel, 'modern_wooden_cabinet', 'potted_plant_02', 'potted_plant_04', 'ceramic_vase_01', 'side_table_01'].filter(Boolean),
-    tex: [look.floorTex, look.wallTex, look.sofaTex, look.cabinetTex, look.woodTex].filter(Boolean),
+    tex: [...new Set([look.floorTex, look.wallTex, look.sofaTex, look.bedTex, look.cabinetTex, look.woodTex].filter(Boolean))],
   };
 }
 /**
@@ -394,9 +435,11 @@ const unturned = (it) => (it && oddTurn(it.turn) && it.sx != null ? { ...it, sx:
  *   assets: result of loadAssets(look). Without it the room falls back to hand-built furniture and painted textures.
  *   geometry: roomLayout(size) when the caller already has it (the live view does, to diff later edits).
  *   furnitureOnly: the whole-home view already draws its own shell and only needs the keyed furniture.
+ *   cut: the whole-home view's wall height (CUT_HEIGHT); wardrobes, bookshelves and shower screens are built no taller,
+ *     so they do not rise above the cut walls as white blocks or cast a shower head's shadow outside the home.
  * Returns `pieces`: key → pivot Group for every piece in pieceItems(geometry).
  */
-export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, geometry, softDaylight = false, quietOak = false, windowBloom = false, furnitureOnly = false } = {}) {
+export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, geometry, softDaylight = false, quietOak = false, windowBloom = false, furnitureOnly = false, cut = Infinity } = {}) {
   seed = 97;
   useRoom(size, geometry);
   const ITEMS = pieceItems({ layout: LAYOUT, room: ROOM });
@@ -439,7 +482,8 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   const pbr = (name, tint, o = {}) => {
     const t = A.tex[name], c = new T.Color('#ffffff');
     if (tint) { const want = new T.Color(tint), mean = new T.Color(A.mean[name]); c.setRGB(Math.min(2.2, want.r / Math.max(mean.r, 0.02)), Math.min(2.2, want.g / Math.max(mean.g, 0.02)), Math.min(2.2, want.b / Math.max(mean.b, 0.02))); }
-    return std({ map: t.diff, normalMap: t.nor, roughnessMap: t.rough, roughness: 1, color: c, ...o });
+    // Without its roughness map (phones) a finish takes its table constant, unless the caller sets one.
+    return std({ map: t.diff, normalMap: t.nor, roughnessMap: t.rough, roughness: t.rough ? 1 : finishRoughness(name) ?? 0.8, color: c, ...o, ...(t.rough ? {} : { roughnessMap: null }) });
   };
   const has = (n) => Boolean(A && n && (A.tex[n] || A.models[n]));
   // scanned model, dropped on the floor (or at height y) with its footprint centred on x/z
@@ -484,17 +528,23 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
   };
   const wallMat = furnitureOnly ? null : wallFinish();
   const woodTone = (hex) => { const p = planks(hex, { rows: 2, size: 512, vary: 0.04, joints: false }); p.bump.dispose(); p.map.rotation = Math.PI / 2; return std({ map: tex(p.map), roughness: 0.5 }); };
-  const cabinetMat = quietOak ? woodTone('#dcc5a5') : has(look.cabinetTex) ? pbr(look.cabinetTex, null, { roughness: 0.75 }) : look.cabinetWood ? woodTone(look.cabinet) : std({ color: look.cabinet, roughness: 0.55 });
-  const accentWood = quietOak ? woodTone('#c09c74') : has(look.woodTex) ? pbr(look.woodTex, null, { roughness: 0.8 }) : has(look.cabinetTex) ? cabinetMat : woodTone(look.woodAccent ?? look.cabinet);
+  // A style palette's wood is baked in its colour, so tinting it to that colour keeps it there (ratio ≈ 1) and
+  // a recolour from the editor still moves it; the classic looks keep their scans untinted.
+  const palette = Boolean(look.paletteVersion);
+  const cabinetMat = quietOak ? woodTone('#dcc5a5') : has(look.cabinetTex) ? pbr(look.cabinetTex, palette ? look.cabinet : null, { roughness: 0.75 }) : look.cabinetWood ? woodTone(look.cabinet) : std({ color: look.cabinet, roughness: 0.55 });
+  const accentWood = quietOak ? woodTone('#c09c74') : has(look.woodTex) ? pbr(look.woodTex, palette ? look.woodAccent : null, { roughness: 0.8 }) : has(look.cabinetTex) ? cabinetMat : woodTone(look.woodAccent ?? look.cabinet);
   const upholsteryColor = quietOak && look.sofa === '#d5c7af' ? '#e8e1d5' : look.sofa;
   const fab = has(look.sofaTex) && !quietOak ? null : fabric(upholsteryColor, look.fabric ?? 'linen');
   const sofaMat = !fab ? pbr(look.sofaTex, look.sofa, look.fabric === 'leather' ? { roughness: 0.75, envMapIntensity: 0.6 } : { roughnessMap: null, roughness: 1, envMapIntensity: 0.25 }) : std({ map: tex(fab.map), bumpMap: tex(fab.bump), bumpScale: quietOak ? 0.035 : 0.4, roughness: look.fabric === 'leather' ? 0.48 : 0.95, ...(look.fabric === 'velvet' ? { sheen: 1 } : {}) });
   const pillowA = std({ map: tex(fabric(mix(look.accent, '#ffffff', 0.15)).map), roughness: 1 });
-  const pillowB = std({ map: tex(fabric(mix(look.rug ?? '#e8e0d2', '#ffffff', 0.1)).map), roughness: 1 });
+  // A palette names its second cushion colour; the classic looks derive it from the rug.
+  const pillowB = std({ map: tex(fabric(look.pillow ?? mix(look.rug ?? '#e8e0d2', '#ffffff', 0.1)).map), roughness: 1 });
+  // A palette's duvet is its own bed fabric; the classic looks use the second cushion.
+  const duvetMat = !look.bed ? pillowB : has(look.bedTex) && !quietOak ? pbr(look.bedTex, look.bed, { roughnessMap: null, roughness: 1, envMapIntensity: 0.25 }) : std({ map: tex(fabric(look.bed).map), roughness: 1 });
 
   /* what a recolour acts on: a piece's fabric before its wood, metal or stone (see room3d.js materialTargets) */
   const role = (m, r) => { m.userData.role ??= r; return m; };
-  role(sofaMat, 'fabric'); role(pillowA, 'pillow'); role(pillowB, 'pillow'); role(accentWood, 'wood'); role(cabinetMat, 'cabinet');
+  role(sofaMat, 'fabric'); role(pillowA, 'pillow'); role(pillowB, 'pillow'); role(duvetMat, 'pillow'); role(accentWood, 'wood'); role(cabinetMat, 'cabinet');
   role(metal, 'metal'); role(brass, 'metal'); role(white, 'paint');
   // Surfaces the homeowner can point at carry userData.surface; each has its own material, so one wall can change alone.
   const tag = (mesh, target) => { mesh.userData.surface = target; return mesh; };
@@ -746,7 +796,7 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
     const linen = std({ map: tex(fabric(mix(look.wall, '#ffffff', 0.55)).map), roughness: 1 });
     const buildBed = B.bunk ? bunkBed : bed;
     keyed('bed', () => buildBed(group(B.x - B.sx / 2, 0, B.z), put, {
-      L: B.sx, W: B.sz, head: sofaMat, wood: accentWood, linen, duvet: pillowB, throwMat: pillowA, legs: look.legs, metal,
+      L: B.sx, W: B.sz, head: sofaMat, wood: accentWood, linen, duvet: duvetMat, throwMat: pillowA, legs: look.legs, metal,
     }));
     for (const [name, n] of [['nightA', LAYOUT.nightA], ['nightB', LAYOUT.nightB]]) keyed(n?.key ?? name, () => {
       if (!n) return;
@@ -792,8 +842,14 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         }
       }
       else if (f.t === 'counter') {
+        // variant 0 人造石: one flat, even pale tone. Variant 1 石英石: grey with white and charcoal grains (#188).
+        // The grains repeat about every 60 cm, so a long counter is not stretched.
+        const quartz = f.variant === 1 && tex(speckle());
+        if (quartz) quartz.repeat.set(Math.max(1, f.sx / 0.6), Math.max(1, f.sz / 0.6));
+        const top = quartz ? role(std({ map: quartz, color: '#aaa59d', roughness: 0.18 }), 'stone') : role(std({ color: '#efede8', roughness: 0.32 }), 'stone');
+        if (quartz) top.userData.pattern = true;
         tag(put(g, new T.BoxGeometry(f.sx - 0.04, 0.78, f.sz), doorMat, [-0.02, 0.49, 0]), 'cabinet:door'); put(g, new T.BoxGeometry(f.sx - 0.1, 0.1, f.sz), std({ color: '#2a2622', roughness: 0.9 }), [-0.05, 0.05, 0]);
-        tag(put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), stone, [0, 0.9, 0]), 'cabinet:top');
+        tag(put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), top, [0, 0.9, 0]), 'cabinet:top');
         for (let z = -f.sz / 2 + 0.3; z < f.sz / 2 - 0.1; z += 0.6) tag(put(g, new T.BoxGeometry(0.02, 0.014, 0.16), handleMat, [f.sx / 2 - 0.012, 0.8, z]), 'cabinet:handle');
         put(g, new T.BoxGeometry(0.4, 0.012, 0.56), steel, [0, 0.922, -f.sz / 2 + 0.55]); put(g, new T.CylinderGeometry(0.012, 0.012, 0.24, 10), steel, [-0.2, 1.04, -f.sz / 2 + 0.55]);   // 水槽與龍頭
         put(g, new T.BoxGeometry(0.5, 0.012, 0.56), std({ color: '#141414', roughness: 0.15 }), [0, 0.922, f.sz / 2 - 0.55]);                                                    // 爐具
@@ -805,16 +861,81 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         tag(put(g, new T.BoxGeometry(f.sx - 0.05, 0.86, f.sz - 0.05), doorMat, [0, 0.43, 0]), 'cabinet:door');
         tag(put(g, soft(f.sx, 0.05, f.sz, 0.013), stone, [0, 0.885, 0]), 'cabinet:top');
       }
+      else if (f.t === 'wardrobe') {
+        // IKEA-style two- or three-door wardrobe (PAX-like, 2.01 m): white carcass, light-oak handles, dark door seams
+        const doors = Math.max(2, Math.round(f.sz / 0.5)), dark = std({ color: '#3a352f', roughness: 0.9 });
+        const bh = Math.min(1.94, cut - 0.07), less = 1.94 - bh;   // body height: capped at the whole-home cut
+        put(g, new T.BoxGeometry(f.sx - 0.04, 0.07, f.sz - 0.04), dark, [0, 0.035, 0]);
+        tag(put(g, soft(f.sx, bh, f.sz, 0.008), white, [0, 0.07 + bh / 2, 0]), 'cabinet:door');
+        for (let i = 1; i < doors; i++) put(g, new T.BoxGeometry(0.006, bh - 0.08, 0.006), dark, [f.sx / 2 + 0.002, 1.04 - less / 2, -f.sz / 2 + i * f.sz / doors], { cast: false });
+        for (let i = 0; i < doors; i++) put(g, new T.BoxGeometry(0.022, 0.32, 0.022), accentWood, [f.sx / 2 + 0.012, 1.1 - less * 0.55, -f.sz / 2 + (i + (i % 2 ? 0.12 : 0.88)) * f.sz / doors]);
+      }
+      else if (f.t === 'tvunit') {
+        // low TV bench (BESTÅ-like) on oak legs, two light-oak drawer fronts, a 55" TV on a small foot
+        put(g, new T.BoxGeometry(f.sx, 0.36, f.sz), white, [0, 0.12 + 0.18, 0]);
+        for (const side of [-1, 1]) put(g, new T.BoxGeometry(0.012, 0.3, f.sz / 2 - 0.04), accentWood, [f.sx / 2 + 0.006, 0.3, side * f.sz / 4]);
+        legs(g, f.sx - 0.02, f.sz - 0.04, 0.12);
+        const tvW = Math.min(1.23, f.sz - 0.1), screen = std({ color: '#121314', roughness: 0.18, metalness: 0.2 });
+        put(g, new T.BoxGeometry(0.035, 0.71, tvW), screen, [-0.04, 0.48 + 0.06 + 0.355, 0]);
+        put(g, new T.BoxGeometry(0.16, 0.02, 0.3), screen, [-0.03, 0.49, 0]); put(g, new T.BoxGeometry(0.03, 0.08, 0.06), screen, [-0.05, 0.53, 0]);
+      }
+      else if (f.t === 'bookshelf') {
+        // BILLY-like white shelves (2.02 m), books as one vertex-coloured mesh per shelf unit
+        const units = Math.max(1, Math.round(f.sz / 0.8)), t = 0.018, H = Math.min(2.02, cut), parts = [], spines = [];
+        for (let u = 0; u < units; u++) {
+          const z0 = -f.sz / 2 + u * f.sz / units, uw = f.sz / units;
+          parts.push(new T.BoxGeometry(f.sx, H, t).translate(0, H / 2, z0 + t / 2), new T.BoxGeometry(f.sx, H, t).translate(0, H / 2, z0 + uw - t / 2));
+          for (const y of [...[0.06, 0.42, 0.78, 1.14, 1.5, 1.86].filter(y => y < H - 0.1), H - t / 2]) parts.push(new T.BoxGeometry(f.sx, t, uw - 2 * t).translate(0, y, z0 + uw / 2));
+          for (const [k, y] of [0.07, 0.43, 0.79, 1.15, 1.51].filter(y => y + 0.3 < H).entries()) {
+            let z = z0 + t + 0.02;
+            while (z < z0 + uw - t - 0.06 && (k + Math.floor(z * 10)) % 7 !== 6) {
+              const th = 0.022 + rand() * 0.02, bh = 0.2 + rand() * 0.09, depth = 0.17 + rand() * 0.05;
+              const c = new T.Color(BOOK_COLOURS[Math.floor(rand() * BOOK_COLOURS.length)]);
+              const b = new T.BoxGeometry(depth, bh, th).translate(-f.sx / 2 + depth / 2 + 0.02, y + t / 2 + bh / 2, z + th / 2).toNonIndexed();
+              b.setAttribute('color', new T.Float32BufferAttribute(Array.from({ length: b.attributes.position.count }, () => [c.r, c.g, c.b]).flat(), 3));
+              spines.push(b); z += th + 0.003;
+            }
+          }
+        }
+        parts.push(new T.BoxGeometry(0.006, H, f.sz).translate(-f.sx / 2 + 0.003, H / 2, 0));
+        put(g, mergeGeometries(parts), white, [0, 0, 0]); for (const part of parts) part.dispose();
+        if (spines.length) { put(g, mergeGeometries(spines), std({ vertexColors: true, roughness: 0.85 }), [0, 0, 0]); for (const b of spines) b.dispose(); }
+      }
       else if (f.t === 'fridge') { put(g, soft(f.sx, 1.82, f.sz, 0.02), steel, [0, 0.91, 0]); put(g, new T.BoxGeometry(0.01, 0.5, 0.02), metal, [f.sx / 2 + 0.006, 1.2, f.sz / 2 - 0.08]); }
       else if (f.t === 'vanity') {
         tag(put(g, new T.BoxGeometry(f.sx - 0.03, 0.5, f.sz), doorMat, [-0.015, 0.55, 0]), 'cabinet:door'); tag(put(g, new T.BoxGeometry(f.sx, 0.03, f.sz), stone, [0, 0.815, 0]), 'cabinet:top');
         put(g, new T.CylinderGeometry(0.2, 0.16, 0.12, 28), ceramic, [0.02, 0.89, 0]); put(g, new T.CylinderGeometry(0.012, 0.012, 0.2, 10), steel, [-0.19, 0.93, 0]);
         put(g, new T.BoxGeometry(0.02, 0.8, f.sz - 0.1), std({ color: '#cfd9dc', roughness: 0.05, metalness: 0.9 }), [-f.sx / 2 + 0.012, 1.55, 0], { cast: false });   // 鏡子
+      } else if (f.t === 'toilet' && f.variant === 1) {
+        // 壁掛: no tank, the bowl hangs off the wall with open floor under it; the cistern is in the wall behind a flush plate
+        put(g, soft(0.5, 0.26, 0.36, 0.1), ceramic, [0.08, 0.3, 0]); put(g, new T.BoxGeometry(0.16, 0.2, 0.26), ceramic, [-0.25, 0.32, 0]);
+        put(g, soft(0.44, 0.03, 0.36, 0.014), ceramic, [0.1, 0.445, 0]);
+        put(g, new T.BoxGeometry(0.03, 0.8, 0.38), std({ color: '#d6d0c5', roughness: 0.5 }), [-0.325, 0.4, 0]);   // 牆面包覆（水箱藏在牆裡）
+        put(g, new T.BoxGeometry(0.014, 0.15, 0.24), steel, [-0.303, 0.66, 0]);                                 // 沖水面板
+        put(g, new T.BoxGeometry(0.006, 0.12, 0.1), ceramic, [-0.294, 0.66, -0.058]); put(g, new T.BoxGeometry(0.006, 0.12, 0.1), ceramic, [-0.294, 0.66, 0.058]);
       } else if (f.t === 'toilet') { put(g, soft(0.5, 0.38, 0.36, 0.1), ceramic, [0.08, 0.21, 0]); put(g, soft(0.18, 0.4, 0.38, 0.04), ceramic, [-0.25, 0.6, 0]); put(g, soft(0.44, 0.03, 0.36, 0.014), ceramic, [0.1, 0.41, 0]); }
       else if (f.t === 'shower') {
-        put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), ceramic, [0, 0.02, 0]);
-        put(g, new T.BoxGeometry(0.012, 1.95, f.sz), glass, [-f.sx / 2, 1.0, 0], { cast: false }); put(g, new T.BoxGeometry(f.sx, 1.95, 0.012), glass, [0, 1.0, f.sz / 2], { cast: false });
-        put(g, new T.CylinderGeometry(0.01, 0.01, 1.1, 8), steel, [f.sx / 2 - 0.08, 1.5, -f.sz / 2 + 0.08]); put(g, new T.CylinderGeometry(0.09, 0.09, 0.02, 20), steel, [f.sx / 2 - 0.2, 2.02, -f.sz / 2 + 0.2]);
+        // ry turns the tray into another corner; sx/sz are the world footprint, so swap them on a quarter turn
+        const [sx, sz] = Math.abs(Math.round((f.ry ?? 0) / (Math.PI / 2))) % 2 ? [f.sz, f.sx] : [f.sx, f.sz];
+        put(g, new T.BoxGeometry(sx, 0.04, sz), ceramic, [0, 0.02, 0]);
+        const gh = Math.min(1.95, cut - 0.03), ph = Math.min(1.9, cut - 0.06);   // glass heights, capped at the whole-home cut
+        if (f.variant === 1) {
+          // 固定隔屏: one fixed panel from the back wall, the front left open as the way in, held by a bar to the wall
+          const len = sz * 0.6;
+          put(g, new T.BoxGeometry(0.012, gh, len), glass, [-sx / 2, 1.0 - (1.95 - gh) / 2, -sz / 2 + len / 2], { cast: false });
+          put(g, new T.BoxGeometry(0.02, 0.03, len), steel, [-sx / 2, 0.02, -sz / 2 + len / 2]);
+          put(g, new T.CylinderGeometry(0.008, 0.008, sx, 8), steel, [0, Math.min(1.95, cut - 0.03), -sz / 2 + len], { rot: [0, 0, Math.PI / 2] });
+        } else {
+          // 拉門: a fixed side panel and two overlapping sliding panels on a top rail
+          put(g, new T.BoxGeometry(0.012, gh, sz), glass, [-sx / 2, 1.0 - (1.95 - gh) / 2, 0], { cast: false });
+          const pw = sx * 0.56;
+          put(g, new T.BoxGeometry(pw, ph, 0.01), glass, [-sx / 2 + pw / 2, 0.99 - (1.9 - ph) / 2, sz / 2 - 0.012], { cast: false });
+          put(g, new T.BoxGeometry(pw, ph, 0.01), glass, [sx / 2 - pw / 2, 0.99 - (1.9 - ph) / 2, sz / 2 + 0.012], { cast: false });
+          put(g, new T.BoxGeometry(sx + 0.02, 0.04, 0.06), steel, [0, Math.min(1.97, cut - 0.02), sz / 2]);   // 上軌
+          put(g, new T.BoxGeometry(0.02, 0.3, 0.02), steel, [sx / 2 - pw + 0.04, Math.min(1.05, cut - 0.25), sz / 2 + 0.03]);     // 把手
+        }
+        // riser and rain head (up to 2.05 m): left out under a lower cut, where their shadow fell outside the home
+        if (cut >= 2.05) { put(g, new T.CylinderGeometry(0.01, 0.01, 1.1, 8), steel, [sx / 2 - 0.08, 1.5, -sz / 2 + 0.08]); put(g, new T.CylinderGeometry(0.09, 0.09, 0.02, 20), steel, [sx / 2 - 0.2, 2.02, -sz / 2 + 0.2]); }
       }
     }));
   }

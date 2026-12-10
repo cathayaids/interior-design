@@ -4,6 +4,8 @@ import { designContext, designProposal, generatedRoomLook, proposedLook } from '
 import { STYLE_LABELS } from '../lib/generative-design.js';
 import { roomLayout } from '../lib/layout.js';
 import { STYLE_CASES, STYLE_CATEGORIES } from '../lib/style-cases.js';
+import { STYLE_PHOTOS } from '../lib/style-photos.js';
+import { paletteFor } from '../lib/style-palettes.js';
 
 test('proposal validates choices and keeps manually selected furniture', () => {
   const choice = designProposal({palette:'warm',floor:'oak',desk:'window'});
@@ -18,45 +20,46 @@ test('proposal validates choices and keeps manually selected furniture', () => {
     {idea:'暖色',w:5.6,d:4.7,h:2.8,window:'半窗',hasSofa:true});
 });
 
-test('main and second styles keep main finishes and bring the second style into furniture', () => {
-  const options = {leadSurfaces:true};
+test('main and second styles: the main one gives the surfaces, the second the fabrics, nothing is averaged', () => {
   const warm = {index:3,weight:50}, retro = {index:2,weight:50};
-  const base = {name:'基準'};
-  const main = generatedRoomLook(base, {}, [warm], options);
-  const second = generatedRoomLook(base, {}, [retro], options);
-  const mixed = generatedRoomLook(base, {}, [warm,retro], options);
-  for (const key of ['wall','wallTex','floor','floorTex','cabinet','cabinetTex']) assert.equal(mixed[key], main[key], key);
-  for (const key of ['sofaTex','fabric','chairModel','chairScale']) assert.equal(mixed[key], second[key], key);
-  assert.notEqual(mixed.rug, main.rug);
-  assert.notEqual(mixed.accent, main.accent);
-  assert.equal(generatedRoomLook(base, {}, [retro,warm], options).floorTex, second.floorTex);
-  const explicit = generatedRoomLook(base, {floor:'tile',palette:'sage'}, [warm,retro], options);
-  assert.equal(explicit.floorType, 'tile');
-  assert.equal(explicit.floorTex, null);
-  assert.equal(explicit.wall, '#c2ccbc');
-
-  const legacy = generatedRoomLook(base, {}, [warm,retro]);
-  assert.notEqual(legacy.floor, main.floor);
-  assert.equal(legacy.floorTex, null);
-  assert.equal(legacy.sofaTex, null);
-  assert.equal(legacy.chairModel, main.chairModel);
+  const base = {name:'基準', rug:'#b5653a', accent:'#8f4c2a'};
+  const main = generatedRoomLook(base, {}, [warm]);
+  const second = generatedRoomLook(base, {}, [retro]);
+  const mixed = generatedRoomLook(base, {}, [warm,retro]);
+  for (const key of ['wall','wallTex','floor','floorTex','cabinet','cabinetTex','woodAccent','woodTex','chairModel']) assert.equal(mixed[key], main[key], key);
+  for (const key of ['sofa','sofaTex','fabric','bed','bedTex','chairFabric','rug','accent','pillow']) assert.equal(mixed[key], second[key], key);
+  assert.equal(generatedRoomLook(base, {}, [retro,warm]).floorTex, second.floorTex, 'the first of equal weights leads');
+  assert.equal(generatedRoomLook(base, {}, [{index:3,weight:30},{index:2,weight:70}]).floor, second.floor, 'the heavier leads');
+  // A proposal from the design service does not repaint a picked style, and the base look's colours never show.
+  assert.deepEqual(generatedRoomLook(base, {floor:'tile',palette:'sage'}, [warm,retro]), mixed);
+  assert.notEqual(main.rug, base.rug);
+  assert.notEqual(main.accent, base.accent);
 });
 
 test('onboarding categories keep existing style IDs and apply 21 distinct room finishes', () => {
   const base = {name:'原始配置'};
   const colors = new Set();
   for (const category of STYLE_CATEGORIES) {
-    const look = generatedRoomLook(base, {}, [{index:category.index, weight:100}], {leadSurfaces:true});
+    const look = generatedRoomLook(base, {}, [{index:category.index, weight:100}]);
     assert.equal(STYLE_LABELS[category.index], category.name);
     assert.equal(look.name, category.name);
-    assert.deepEqual([look.wall, look.floor, look.sofa], [category.look.wall, category.look.floor, category.look.sofa]);
+    assert.equal(paletteFor(category.index).label, category.name, 'index ' + category.index + ' is its own palette');
     colors.add([look.wall, look.floor, look.sofa].join(','));
   }
   assert.equal(colors.size, 21);
-  for (const original of STYLE_CASES) {
-    assert.equal(STYLE_LABELS[original.index], original.name);
-    assert.ok(STYLE_CATEGORIES.some(category => category.image === original.image));
+  for (const original of STYLE_CASES) assert.equal(STYLE_LABELS[original.index], original.name);
+});
+
+test('no category points at its old generated photo; each keeps that photo\'s colour data', () => {
+  // #161 (user 12/09): a style shows a real room photo or its material board (style-specs.js), never this picture.
+  const photos = new Set();
+  for (const category of STYLE_CATEGORIES) {
+    assert.equal(category.image, undefined, category.name);
+    assert.ok(STYLE_PHOTOS[category.photo]?.colors.length, category.name + ' colour data');
+    photos.add(category.photo);
   }
+  assert.equal(photos.size, 21);
+  for (const original of STYLE_CASES) assert.equal(original.image, undefined, original.name);
 });
 
 test('window desk keeps sofa placement and rejects missing windows and collisions', () => {

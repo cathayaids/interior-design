@@ -1,7 +1,6 @@
 import { LIMITS } from './layout.js';
-import { STYLES } from './taste.js';
 import { STYLE_LABELS, normalizeDesignStyles } from './generative-design.js';
-import { STYLE_PRESETS, stylePreset } from './style-cases.js';
+import { paletteLook } from './style-palettes.js';
 
 const palettes = {
   warm:{label:'暖米色',color:'#eee0cd'},
@@ -43,23 +42,11 @@ export function proposedLook(base, proposal) {
   };
 }
 
-const generatedLooks = [
-  {...STYLES.muji, chairFabric:'#a64c42'},
-  {...STYLES.nordic, sofa:'#919da4', chairFabric:'#a64c42'},
-  {...STYLES.retro, sofa:'#d5c7af', chairFabric:'#515936'},
-  STYLES.warm,
-  STYLES.muji,
-  {...STYLES.nordic, cabinet:'#c5a77e', cabinetWood:true},
-  ...STYLE_PRESETS.map(({look}) => ({...look,
-    floorTex:null, wallTex:null, proposalFloor:true, proposalWall:true,
-  })),
-];
-
 /** The four finishes a look is made of, in the colours its rooms are drawn with (#119: the swatches on B2／B3). */
 export function styleSwatches(index) {
-  const look = generatedLooks[index];
+  const look = paletteLook(index);
   if (!look) return [];
-  return [['地板', look.floor], ['牆面', look.wall], ['布料', look.sofa], ['木作', look.cabinetWood ? look.cabinet : look.woodAccent]]
+  return [['地板', look.floor], ['牆面', look.wall], ['布料', look.sofa], ['木作', look.woodAccent]]
     .map(([label, color]) => ({label, color}));
 }
 
@@ -78,35 +65,14 @@ export function recommendGenerativeStyles({idea = '', household = '', secondRoom
   return scores.map((score,index) => ({index,score})).sort((a,b) => b.score - a.score).map(({index}) => index);
 }
 
-export function generatedRoomLook(base, finishes, selectedStyles, {leadSurfaces = false} = {}) {
+// 12/07 風格要美: a picked style's look comes only from its palette (style-palettes.js), whatever finishes the design
+// service proposed. With two or three styles the heaviest is the main one and gives the floor, walls, wood and
+// cabinets; the next gives the fabrics. Colours are not averaged (an average of two palettes is a colour neither photo
+// has), so drafts saved in either mix mode (designStylesMode) are drawn the same way. Nothing is written back.
+export function generatedRoomLook(base, finishes, selectedStyles) {
   const styles = normalizeDesignStyles(selectedStyles);
-  const look = {...base};
-  if (styles) {
-    const lead = generatedLooks[styles[0].index];
-    Object.assign(look, lead, {name:STYLE_LABELS[styles[0].index]});
-    if (styles.length > 1) {
-      const accents = ['sofa','rug','accent','chairFabric'];
-      const colors = leadSurfaces ? accents : ['wall','floor','cabinet','woodAccent',...accents];
-      for (const key of colors) {
-        const values = styles.map(({index,weight}) => ({color:generatedLooks[index][key] ?? lead[key],weight}));
-        if (!values.every(({color}) => /^#[0-9a-f]{6}$/i.test(color))) continue;
-        const parts = [1,3,5].map(offset => Math.round(values.reduce((value, {color,weight}) =>
-          value + parseInt(color.slice(offset,offset + 2),16) * weight, 0)).toString(16).padStart(2,'0'));
-        look[key] = '#' + parts.join('');
-      }
-      if (leadSurfaces) {
-        // Keep the main style's finishes. Use the second style's fabric and chair with the blended accents.
-        const {sofaTex, fabric, chairModel, chairScale} = generatedLooks[styles[1].index];
-        Object.assign(look, {sofaTex,fabric,chairModel,chairScale});
-      } else {
-        // Older weighted styles use blended procedural materials.
-        Object.assign(look,{floorTex:null,wallTex:null,cabinetTex:null,woodTex:null,sofaTex:null,proposalFloor:true,proposalWall:true});
-      }
-    }
-  }
-  // Case finishes are the explicit style choice. Generated furniture placement still uses its own room data.
-  if (styles && stylePreset(styles[0].index)) return look;
-  const proposed = proposedLook(look, finishes);
+  if (styles) return {...base, ...paletteLook(styles[0].index, styles[1]?.index ?? null), name:STYLE_LABELS[styles[0].index]};
+  const proposed = proposedLook({...base}, finishes);
   if (finishes?.floor === 'tile') return {...proposed,floor:'#c6beb1',floorType:'tile',floorTex:null,proposalFloor:true};
   if (finishes?.floor === 'carpet') return {...proposed,floor:'#817e7a',floorType:'carpet',floorTex:null,proposalFloor:true};
   return proposed;

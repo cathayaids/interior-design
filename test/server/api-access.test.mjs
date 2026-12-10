@@ -173,7 +173,7 @@ test('real catalogue admin and project handlers preserve inner authentication an
   try { url=await resetTestDatabase(); }
   catch(error) { if(error.code!=='ECONNREFUSED')throw error;t.skip('no local disposable PostgreSQL');return; }
   const expired='test-expired-'.padEnd(43,'e');
-  const app=await start({DATABASE_URL:url,CATALOG_ADMIN_KEYS:JSON.stringify({admin:digest(admin)}),
+  const app=await start({DATABASE_URL:url,PROJECT_STORAGE_ENABLED:'1',CATALOG_ADMIN_KEYS:JSON.stringify({admin:digest(admin)}),
     API_ACCESS_KEYS:JSON.stringify({alice:digest(alice),bob:digest(bob),expired:{hash:digest(expired),expires:'2020-01-01'}})});
   try {
     const headers={...auth(alice),origin,'content-type':'application/json'};

@@ -1,7 +1,7 @@
 // GET /api/room-history?id=&room=&limit=&cursor=: one room's events, newest first (owner only).
 // AD-097: served by api/room-edit.js (Vercel allows 12 functions). vercel.json rewrites /api/room-history to
 // /api/room-edit?resource=history; scripts/dev-server.mjs applies the same rewrites. The handler below is unchanged.
-import { ApiError, bearer, cors, fail, failFor, PROJECT_ID, sameOrigin, send, startJson } from './api-http.js';
+import { ApiError, bearer, cors, fail, failFor, PROJECT_ID, projectStorageEnabled, sameOrigin, send, startJson } from './api-http.js';
 import { roomForEdit, roomHistory } from './rooms-sql.js';
 
 /** Whether a request to api/room-edit.js is a room-history request (the rewrite's ?resource=history, or the path). */
@@ -55,6 +55,7 @@ export async function roomHistoryHandler(req, res) {
     return fail(res, 405);
   }
   if (!sameOrigin(req)) return fail(res, 403);
+  if (!projectStorageEnabled()) return fail(res, 503);
   try {
     return await get(req, res, new URL(req.url, 'http://localhost').searchParams);
   } catch (error) {

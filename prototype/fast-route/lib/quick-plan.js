@@ -2,6 +2,7 @@
 // the white model shown while the home is laid out, and the bundled sample plan. Pure functions: SVG strings and numbers.
 import { signedArea } from './home-model.js';
 import { planBounds } from './home-plan-svg.js';
+import { PLAN_FONT } from './plan-font.js';
 
 /** One 坪 in square metres. */
 export const PING = 3.305785;
@@ -79,7 +80,7 @@ export function planSvg(home, {kinds = new Map(), names = new Map(), floor = '#d
     const [lx, lz] = labelAt(room.polygon);
     return `<text x="${lx}" y="${lz}" font-size="${size}" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="#1f1d1a">${escape(names.get(room.id) ?? room.name)}</text>`;
   });
-  return `<svg class="quick-plan-svg" viewBox="${x} ${z} ${w} ${d}" role="img" aria-label="${escape(label)}" preserveAspectRatio="xMidYMid meet">`
+  return `<svg class="quick-plan-svg" viewBox="${x} ${z} ${w} ${d}" font-family="${PLAN_FONT}" role="img" aria-label="${escape(label)}" preserveAspectRatio="xMidYMid meet">`
     + rooms.join('') + walls.join('') + openings.join('') + labels.join('') + '</svg>';
 }
 
