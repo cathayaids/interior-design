@@ -840,12 +840,22 @@ function aimSun(sun, bounds, direction = SUN_DIRECTION) {
  * materials and models as they arrive (cached for the session). `update()` rebuilds from the same options, so a
  * caller that changed a room (furniture, finishes) can show the change without remounting.
  */
+/** True when WebGL draws on the CPU (SwiftShader, llvmpipe): no GPU to spend on AO or a large shadow map. */
+export function isSoftwareRenderer(gl) {
+  const chip = gl?.getExtension?.('WEBGL_debug_renderer_info');
+  return /swiftshader|llvmpipe|softpipe|software/i.test(chip ? String(gl.getParameter(chip.UNMASKED_RENDERER_WEBGL)) : '');
+}
+
 export function mountHome3D(container, home, options = {}) {
   if (!home?.rooms?.length) return null;
   let renderer;
   try { renderer = new T.WebGLRenderer({alpha: true, antialias: true}); } catch { return null; }
   if (!renderer.getContext?.()) { renderer.dispose(); return null; }
   const coarse = globalThis.matchMedia?.('(pointer: coarse), (max-width: 720px)')?.matches ?? false;
+  // A software renderer (no GPU: SwiftShader, llvmpipe) draws on the CPU, where AO, a 2048 shadow map and the HDR light
+  // keep the page from answering clicks for seconds: it gets the phone's light tier at any width.
+  const software = isSoftwareRenderer(renderer.getContext());
+  const lightTier = coarse || software;
   const mountedAt = performance.now();
   // tech-plan §stats: count every pass of a frame, so reset by hand before each frame.
   renderer.info.autoReset = false;
@@ -868,14 +878,14 @@ export function mountHome3D(container, home, options = {}) {
   scene.add(hemi);
   const sun = new T.DirectionalLight('#fff3df', 3.1);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
+  sun.shadow.mapSize.set(lightTier ? 1024 : 2048, lightTier ? 1024 : 2048);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.02;
   sun.shadow.radius = 4;
   scene.add(sun, sun.target);
   // The single-room view's apartment light (Poly Haven CC0, 100 KB) for reflections and soft fill, once it arrives.
   let hdri = null;
-  new EXRLoader().loadAsync(new URL('../assets/env/apartment.exr', import.meta.url).href).then(texture => {
+  if (!software) new EXRLoader().loadAsync(new URL('../assets/env/apartment.exr', import.meta.url).href).then(texture => {
     if (disposed) { texture.dispose(); return; }
     texture.mapping = T.EquirectangularReflectionMapping;
     const generator = new T.PMREMGenerator(renderer);
@@ -892,7 +902,7 @@ export function mountHome3D(container, home, options = {}) {
 
   // Ambient occlusion (contact shadows in corners and under furniture) on larger screens only; phones skip it.
   let composer = null, ao = null;
-  const wantAO = !coarse && options.ambientOcclusion !== false;
+  const wantAO = !lightTier && options.ambientOcclusion !== false;
   const buildComposer = () => {
     if (composer || !wantAO) return;
     composer = new EffectComposer(renderer, new T.WebGLRenderTarget(1, 1, {type: T.HalfFloatType, samples: 4}));
@@ -1202,7 +1212,7 @@ export function mountHome3D(container, home, options = {}) {
   resize();
   upgrade();
   const readStats = () => ({ready: !disposed && stats.frames > 0, frames: stats.frames, calls: renderer.info.render.calls,
-    triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio(), tier: coarse ? 'phone' : 'desktop',
+    triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio(), tier: software ? 'software' : coarse ? 'phone' : 'desktop',
     firstFrameMs: stats.firstFrameMs, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
     framing: readFraming()});
   // AESTHETIC-BAR framing: the share of the 3D area's width and height the home's outline spans (walls and slab, no shadow).
