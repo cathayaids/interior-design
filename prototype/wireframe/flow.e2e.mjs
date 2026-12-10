@@ -9544,7 +9544,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
       // The direction names as drawn: the img's size on screen over the viewBox, times each name's font size.
       // The same SVG laid over the img (hidden) gives each name's drawn box: inside the picture, no two overlapping.
       // Room names are the <text> right under the plan's drawing group (the marks and the pins sit in their own groups).
-      const {heights, rooms, boxes, picture, viewport} = await planImg.evaluate(async img => {
+      const {heights, rooms, families, boxes, picture, viewport} = await planImg.evaluate(async img => {
         await img.decode();
         const svg = new DOMParser().parseFromString(decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1)), 'image/svg+xml').documentElement;
         const [, , w, h] = svg.getAttribute('viewBox').trim().split(/[\s,]+/).map(Number);
@@ -9554,17 +9554,22 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         Object.assign(copy.style, {width:rect.width + 'px', height:rect.height + 'px', display:'block'});
         const box = node => { const {left, right, top, bottom} = node.getBoundingClientRect(); return {left, right, top, bottom}; };
         const named = [...copy.querySelectorAll('[data-feng-direction], [data-feng-door-label]')].map(node => ({name:node.textContent, ...box(node)}));
+        // The font each label actually resolves to: room names and pin numbers take the marks' sans family.
+        const families = {direction:getComputedStyle(copy.querySelector('[data-feng-direction]')).fontFamily,
+          labels:[...copy.querySelectorAll(':scope > g > text, .home-plan-review-pin text')].map(node => getComputedStyle(node).fontFamily)};
         layer.remove();
         return {heights:[...svg.querySelectorAll('[data-feng-direction]')].map(node => Number(node.getAttribute('font-size')) * scale),
           rooms:[...svg.querySelectorAll(':scope > g > text')].map(node => ({name:node.textContent, px:Number(node.getAttribute('font-size')) * scale,
             halo:node.getAttribute('paint-order') === 'stroke' && Boolean(node.getAttribute('stroke'))})),
-          boxes:named, picture:{left:rect.left, right:rect.right, top:rect.top, bottom:rect.bottom}, viewport:innerWidth};
+          families, boxes:named, picture:{left:rect.left, right:rect.right, top:rect.top, bottom:rect.bottom}, viewport:innerWidth};
       });
       assert.equal(heights.length, 8);
       if (mobile) assert.ok(heights.every(px => px >= 11), '390 寬方位字至少 11px：' + heights.map(px => px.toFixed(1)).join(','));
       assert.ok(['客廳', '廚房', '衛浴', '主臥', '次臥'].every(name => rooms.some(room => room.name === name)), '房名都畫出：' + rooms.map(room => room.name));
       if (mobile) assert.ok(rooms.every(room => room.px >= 11), '390 寬疊上方位標示後房名仍至少 11px：' + rooms.map(room => room.name + room.px.toFixed(1)).join(','));
       assert.ok(rooms.every(room => room.halo), '房名有底色描邊，九宮虛線不穿過字：' + JSON.stringify(rooms));
+      assert.ok(/sans-serif/.test(families.direction) && families.labels.length >= rooms.length && families.labels.every(family => family === families.direction),
+        '房名與釘號和方位字同一套無襯線字：' + JSON.stringify(families));
       assert.deepEqual(boxes.map(item => item.name).slice(0, 8).sort(), ['北', '東北', '東', '東南', '南', '西南', '西', '西北'].sort());
       assert.ok(picture.left >= 0 && picture.right <= viewport + .5, '平面圖不超出畫面：' + JSON.stringify(picture));
       for (const item of boxes) assert.ok(item.left >= picture.left - .5 && item.right <= picture.right + .5 && item.top >= picture.top - .5 && item.bottom <= picture.bottom + .5,

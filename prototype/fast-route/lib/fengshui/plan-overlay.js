@@ -363,8 +363,8 @@ function fitFont(grid, home, door) {
 /**
  * @param grid planGridPrerequisites 回 ok 的分宮結果
  * @param home 算出這份 grid 的同一份 HomeModel
- * @returns {{markup:string, points:number[][], font:number, shrunk?:true}|null} font：方位字的字級（平面圖單位），wholeHomePlan
- *   讓房名不小於它，擴框後房名在手機上仍 ≥ 11px。shrunk：走了例外，平面圖比 5bb7783 小（見 fitFont）。
+ * @returns {{markup:string, points:number[][], font:number, family:string, shrunk?:true}|null} font：方位字的字級（平面圖單位），wholeHomePlan
+ *   讓房名不小於它，擴框後房名在手機上仍 ≥ 11px。family：方位字的字型，wholeHomePlan 讓房名與釘號用同一套無襯線字。shrunk：走了例外，平面圖比 5bb7783 小（見 fitFont）。
  *   連例外都排不出時回 null，頁面只畫平面圖（同對不上格局時）。
  */
 export function planOverlay(grid, home) {
@@ -389,6 +389,7 @@ export function planOverlay(grid, home) {
       + '</g>',
     points:view.points,
     font,
+    family:OVERLAY_FONT,
     ...(shrunk ? {shrunk} : {}),
   };
 }

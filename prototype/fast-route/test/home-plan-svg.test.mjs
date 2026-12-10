@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { planBounds, wholeHomePlan } from '../lib/home-plan-svg.js';
 import { planGridPrerequisites } from '../lib/fengshui/plan-grid.js';
-import { planOverlay } from '../lib/fengshui/plan-overlay.js';
+import { planOverlay, OVERLAY_FONT } from '../lib/fengshui/plan-overlay.js';
 import { CASES } from './fixtures/home-plan-svg/cases.mjs';
 
 const baseline = name => readFileSync(new URL(`./fixtures/home-plan-svg/${name}.svg`, import.meta.url), 'utf8');
@@ -23,7 +23,7 @@ const viewBoxOf = svg => svg.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number
 const fontSizes = svg => [...svg.matchAll(/<text x="[^"]*" y="[^"]*" font-size="([^"]+)"/g)].map(([, size]) => size);
 const pinRadii = svg => [...svg.matchAll(/class="home-plan-review-pin"><circle [^>]* r="([^"]+)"/g)].map(([, r]) => r);
 
-test('有 overlay：手機上房名不因擴框縮小（≥ 方位字字級、≥ 11px）、pin 畫面大小不變，房名帶底色描邊；viewBox 包含全部 points，overlay 畫在牆底下', () => {
+test('有 overlay：手機上房名不因擴框縮小（≥ 方位字字級、≥ 11px）、pin 畫面大小不變，房名帶底色描邊，房名與 pin 用方位字的無襯線字；viewBox 包含全部 points，overlay 畫在牆底下', () => {
   const [home, selected, notes] = CASES['preset-2r1l-25']();
   const before = baseline('preset-2r1l-25'), [, , beforeWidth] = viewBoxOf(before);
   assert.equal(fontSizes(before).length, home.rooms.length);
@@ -47,9 +47,14 @@ test('有 overlay：手機上房名不因擴框縮小（≥ 方位字字級、�
     const points = [...home.rooms.flatMap(room => room.polygon), ...home.walls.flatMap(wall => [wall.a, wall.b]), ...overlay.points];
     assert.deepEqual(viewBoxOf(svg), planBounds(points, .55));
     assert.notDeepEqual(viewBoxOf(svg), viewBoxOf(before));
-    const at = svg.indexOf('data-feng-overlay');
-    assert.ok(at > svg.indexOf('<g pointer-events="none">') && at < svg.indexOf('data-wall='), `${facing} under the walls, no pointer events`);
-    // 房間與牆和基準逐字相同；只有 viewBox、房名與 pin 的大小、房名描邊跟著 overlay 變。
+    const group = `<g pointer-events="none" font-family="${OVERLAY_FONT}">`, at = svg.indexOf('data-feng-overlay');
+    assert.equal(overlay.family, OVERLAY_FONT);
+    assert.ok(svg.indexOf(group) > 0 && at > svg.indexOf(group) && at < svg.indexOf('data-wall='), `${facing} under the walls, no pointer events`);
+    // 房名與 pin 數字都在這個 <g> 裡、沒有自己的 font-family，所以和方位字同一套無襯線字（AESTHETIC-BAR：2D 標示用無襯線）。
+    assert.equal(svg.split('font-family=').length - 1, 2, `${facing} only the label group and the overlay set a font`);
+    const labelsAndPins = svg.slice(svg.indexOf(group));
+    assert.ok(home.rooms.every(room => labelsAndPins.includes(`>${room.name}</text>`)) && notes.every(({n}) => labelsAndPins.includes(`>${n}</text>`)));
+    // 房間與牆和基準逐字相同；只有 viewBox、房名與 pin 的大小、房名描邊與字型跟著 overlay 變。
     const shapes = text => [...text.matchAll(/<polygon [^>]*\/>|<g data-wall=.*?<\/g>/g)].map(([part]) => part);
     assert.equal(shapes(before).length, home.rooms.length + home.walls.length);
     assert.deepEqual(shapes(svg), shapes(before));
