@@ -1903,8 +1903,9 @@ function reviewHomePlan(spaces, {current, shaded = current, notes = []}) {
     .map(note => ({...note, point:fromFrame([note.x,note.z], frame)}));
   const label = home.storeys.length > 1 ? '目前樓層平面' : '整戶平面';
   const overlay = document.body.dataset.page === 'feng' && draft.fengOn ? fengPlanOverlay() : null;
-  return {markup:wholeHomePlan({...home, rooms:floorRooms, walls}, shaded, pins, overlay ?? undefined), label:label + '・本案設計',
-    description:unplaced.length ? '尚未在平面上定位：' + unplaced.join('、') : '', ...(overlay ? {overlay:true} : {})};
+  return {markup:wholeHomePlan({...home, rooms:floorRooms, walls, overlay:overlay ?? undefined}, shaded, pins),
+    label:label + '・本案設計' + (overlay ? '・九宮分界、八方標示，大門為推定' : ''),
+    description:unplaced.length ? '尚未在平面上定位：' + unplaced.join('、') : ''};
 }
 
 /** 風水頁平面圖的九宮、八方與推定大門；grid 與 home 取自同一次 fengPlan()，萬一不是同一份格局就不畫。 */
@@ -1923,7 +1924,7 @@ function projectReviewPlan(options) {
     const shaded = options.highlightRoom != null ? projectRoomLike(options.highlightRoom, spaces) : current.id;
     const plan = reviewHomePlan(spaces, {current:current.id, shaded, notes:options.notes});
     return el('div', {class:'plan-stage scoped-review-plan whole-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
-      el('div', {class:'project-plan-preview'}, el('img', {alt:plan.label + '・目前在看' + current.name + (plan.overlay ? '・九宮分界、八方標示，大門為推定' : ''),
+      el('div', {class:'project-plan-preview'}, el('img', {alt:plan.label + '・目前在看' + current.name,
         src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(plan.markup)})),
       plan.description && el('small', {class:'whole-review-note'}, plan.description));
   }

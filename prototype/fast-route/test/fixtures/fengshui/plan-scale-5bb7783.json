@@ -1,5 +1,5 @@
 {
- "_how": "viewBox width of wholeHomePlan(home, null, [], planOverlay(grid, home)) at commit 5bb7783 (rooms-only view where it drew no overlay), keyed \"case|facing\"; regenerate with make-plan-scale.mjs",
+ "_how": "viewBox width of wholeHomePlan({...home, overlay:planOverlay(grid, home)}, null, []) at commit 5bb7783 (rooms-only view where it drew no overlay), keyed \"case|facing\"; regenerate with make-plan-scale.mjs",
  "studio|8|0": 9.296501579316637,
  "studio|8|15": 12.05638561050351,
  "studio|8|30": 14.00414756331267,

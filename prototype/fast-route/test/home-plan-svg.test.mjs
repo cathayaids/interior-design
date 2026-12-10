@@ -15,7 +15,7 @@ test('不傳 overlay：輸出與改動前的基準逐字相同', () => {
   for (const [name, make] of Object.entries(CASES)) {
     const [home, selected, notes] = make();
     assert.equal(wholeHomePlan(home, selected, notes), baseline(name), name);
-    assert.equal(wholeHomePlan(home, selected, notes, undefined), baseline(name), name + '（明確傳 undefined）');
+    assert.equal(wholeHomePlan({...home, overlay:undefined}, selected, notes), baseline(name), name + '（明確傳 undefined）');
   }
 });
 
@@ -30,7 +30,7 @@ test('有 overlay：房名字級與 pin 半徑和基準相同（不因擴框縮�
   assert.equal(pinRadii(before).length, notes.length);
   for (const facing of [180, 37]) {
     const {grid} = planGridPrerequisites({homeModel:home, facing});
-    const overlay = planOverlay(grid, home), svg = wholeHomePlan(home, selected, notes, overlay);
+    const overlay = planOverlay(grid, home), svg = wholeHomePlan({...home, overlay}, selected, notes);
     assert.deepEqual(fontSizes(svg), fontSizes(before), `${facing} room names`);
     assert.deepEqual(pinRadii(svg), pinRadii(before), `${facing} pins`);
     const [vx, vz, vw, vd] = viewBoxOf(svg);

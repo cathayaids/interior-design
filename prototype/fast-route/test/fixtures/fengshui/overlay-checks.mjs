@@ -91,7 +91,7 @@ export function draw(home, facing) {
   const r = planGridPrerequisites({homeModel:home, facing, approx:false});
   if (r.status !== 'ok') return null;
   const overlay = planOverlay(r.grid, home);
-  return {grid:r.grid, overlay, svg:wholeHomePlan(home, null, [], overlay ?? undefined)};
+  return {grid:r.grid, overlay, svg:wholeHomePlan({...home, overlay:overlay ?? undefined}, null, [])};
 }
 
 export const viewWidthOf = svg => nums(svg.match(/viewBox="([^"]+)"/)[1])[2];

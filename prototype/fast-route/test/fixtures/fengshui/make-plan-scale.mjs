@@ -14,11 +14,11 @@ const {wholeHomePlan} = await import(lib + 'home-plan-svg.js');
 
 function width(home, facing) {
   const r = planGridPrerequisites({homeModel:home, facing, approx:false});
-  const svg = wholeHomePlan(home, null, [], planOverlay(r.grid, home) ?? undefined);
+  const svg = wholeHomePlan({...home, overlay:planOverlay(r.grid, home) ?? undefined}, null, []);
   return Number(svg.match(/viewBox="([^"]+)"/)[1].trim().split(/[\s,]+/)[2]);
 }
 
-const out = {_how:'viewBox width of wholeHomePlan(home, null, [], planOverlay(grid, home)) at commit 5bb7783 (rooms-only view where it drew no overlay), keyed "case|facing"; regenerate with make-plan-scale.mjs'};
+const out = {_how:'viewBox width of wholeHomePlan({...home, overlay:planOverlay(grid, home)}, null, []) at commit 5bb7783 (rooms-only view where it drew no overlay), keyed "case|facing"; regenerate with make-plan-scale.mjs'};
 for (const {key, home} of [...presetCases(), ...irregularCases()]) for (const facing of FACINGS) out[`${key}|${facing}`] = width(home, facing);
 for (const [length, depth, facing] of LONG_SAMPLES) { const {key, home} = longCase(length, depth); out[`${key}|${facing}`] = width(home, facing); }
 fs.writeFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'plan-scale-5bb7783.json'), JSON.stringify(out, null, 1) + '\n');

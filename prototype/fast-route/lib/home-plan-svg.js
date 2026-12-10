@@ -46,10 +46,12 @@ function labelPosition(polygon) {
 
 /**
  * Interactive pointer targets reflect the room polygons. An adjacent HTML list provides all keyboard actions.
- * overlay ({markup, points}, optional) is drawn under the walls; the view grows to hold its points, while room names
- * and pins keep the size the rooms alone give them.
+ * home.overlay ({markup, points}, optional; the feng shui page passes it) is drawn under the walls; the view grows to
+ * hold its points, while room names and pins keep the size the rooms alone give them. It rides on `home` rather than a
+ * parameter so the signature stays free for other options.
  */
-export function wholeHomePlan(home, selected, notes = [], overlay) {
+export function wholeHomePlan(home, selected, notes = []) {
+  const {overlay} = home;
   const roomPoints = home.rooms.flatMap(room => room.polygon);
   const planPoints = [...roomPoints, ...home.walls.flatMap(wall => [wall.a, wall.b])];
   const bounds = planBounds(planPoints, .55);

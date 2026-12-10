@@ -173,7 +173,7 @@ test('points 涵蓋外框、分界、八方字框、大門字框、圈與箭頭�
     for (const point of [[cx - r, cz - r], [cx + r, cz + r]]) assert.ok(has(point), `${facing} circle box`);
     for (const point of [drawn.arrow.tip, ...drawn.arrow.wings]) assert.ok(has(point), `${facing} arrow`);
 
-    const view = viewBoxOf(wholeHomePlan(HOME, null, [], overlay));
+    const view = viewBoxOf(wholeHomePlan({...HOME, overlay}, null, []));
     for (const point of overlay.points) assert.ok(inView(point, view), `${facing} ${point} in ${view}`);
     const labelCorners = drawn.directions.flatMap(item => corners(boxOf(item.name, item.at, item.font)));
     assert.ok(labelCorners.some(point => !inView(point, plainView)), `${facing} the names leave the rooms-only view`);
@@ -187,7 +187,7 @@ test('字級：八方與大門同一個字級，是擴框後圖寬的 1/30（在
       const overlay = planOverlay(gridOf(home, facing), home), drawn = read(overlay);
       const fonts = new Set([...drawn.directions.map(item => item.font), drawn.label.font]);
       assert.equal(fonts.size, 1, `${id} ${facing}`);
-      const [font] = fonts, width = viewBoxOf(wholeHomePlan(home, null, [], overlay))[2];
+      const [font] = fonts, width = viewBoxOf(wholeHomePlan({...home, overlay}, null, []))[2];
       near(font / width, FONT_SHARE, 1e-5 * FONT_SHARE, `${id} ${facing} share`);
       assert.ok(font >= width * READABLE_SHARE, `${id} ${facing} readable`);
       assert.equal(overlay.shrunk, undefined, `${id} ${facing}`);
@@ -200,7 +200,7 @@ test('字型：方位標示自帶字型，平面圖根 <svg> 另設字型時仍�
   const group = overlay.markup.match(/^<g [^>]*>/)[0];
   assert.equal(attrs(group)['font-family'], OVERLAY_FONT);
   // A root font on the plan (#178 adds one) is overridden by the group's own attribute, which is closer to the text.
-  const svg = wholeHomePlan(HOME, null, [], overlay).replace('<svg ', '<svg font-family="serif" ');
+  const svg = wholeHomePlan({...HOME, overlay}, null, []).replace('<svg ', '<svg font-family="serif" ');
   assert.ok(svg.includes(group), 'the overlay group keeps its own font-family');
   // Nothing in the overlay is sized in screen units: no px, %, em, vw or CSS transform, so a wrapper that zooms or pans
   // the whole picture scales the marks with the rooms.
