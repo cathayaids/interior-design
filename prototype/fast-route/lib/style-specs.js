@@ -71,9 +71,10 @@ export const photoRoomType = label => ROOM_TYPES.includes(label) ? label : label
  * A real photo for any style number (0–32) away from the wall: always of the room the label or request names, so a
  * 臥室 case never shows a bathroom (QA #161). Off the wall a photo may repeat (靜謐橡木, 暖光木質 and the wall's 木質
  * are all oak); only the wall itself keeps one photo per card. Null when that room has no photo of the look: show its
- * material board. (#161, user 12/09: no generated style picture anywhere.)
+ * material board. (#161, user 12/09: no generated style picture anywhere.) No room, or an unknown one, is null too: a
+ * caller that drops the room shows the board, never the living room (#175).
  */
-export function stylePhotoKey(id, roomType = '客廳') {
+export function stylePhotoKey(id, roomType) {
   const key = paletteFor(id)?.key, room = photoRoomType(roomType);
   const photo = key && room && `${ROOM_SLUGS[room]}/${key}`;
   return photo && Object.hasOwn(ROOM_PHOTOS, photo) ? photo : null;
@@ -83,6 +84,14 @@ export function stylePhotoKey(id, roomType = '客廳') {
 export function wallRoomType(rooms = []) {
   const kind = rooms.length === 1 ? rooms[0]?.kind : null;
   return ROOM_TYPES.includes(kind) ? kind : '客廳';
+}
+
+/**
+ * The room type whose photos a request shows, on the wall and on every later screen alike (#175): a single room's own
+ * type, even one with no photos (儲藏室, 走道, 自訂空間: their boards), else (a whole home) the living room.
+ */
+export function photoRoomOf(rooms = []) {
+  return rooms.length === 1 ? rooms[0]?.kind ?? null : '客廳';
 }
 
 /**

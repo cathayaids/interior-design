@@ -17,7 +17,7 @@ import { STYLES } from './fast-route/lib/taste.js';
 import { STILL_MARKUP, normalizeStillAnnotation } from './fast-route/lib/still-annotation.js';
 import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
 import { ROOM_PHOTOS } from './fast-route/lib/room-photos.js';
-import { cardSwatches, materialBoard, roomPhoto, roomPhotoSrc, STYLE_SPECS, stylePhotoKey, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
+import { cardSwatches, materialBoard, photoRoomOf, roomPhoto, roomPhotoSrc, STYLE_SPECS, stylePhotoKey, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
 import { LAYOUTS, SINGLE_ROOMS, layoutAnalysis, layoutById, layoutSvg, pingLabel, singleRoom, singleRoomAnalysis } from './fast-route/lib/entry-presets.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, normAngle, roomLayout, roomSize, setPlacementCatalog } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
@@ -4625,8 +4625,14 @@ function editPage() {
   const findings = findingsFor(space);
   // E3 (NE1_Edit／NME1_Edit): the quick flow's editor is the board's one screen. The full tools below stay with older
   // drafts, and 更多 → 所有工具 (&tools=all) opens them for this project until the page reloads; nothing is saved.
+  // The board marks its own history entry, so the browser's back from the full editor returns to the board (#176),
+  // while a page that sends the full editor back to #edit (採納, 放自己的) adds a new entry and keeps every tool.
   if (new URLSearchParams(location.hash.split('?')[1] ?? '').get('tools') === 'all') fullEditorProject = projectId;
-  if (draft.quickDesign && space && fullEditorProject !== projectId) return boardEditor();
+  else if (fullEditorProject === projectId && window.history.state?.board === projectId) fullEditorProject = null;
+  if (draft.quickDesign && space && fullEditorProject !== projectId) {
+    if (window.history.state?.board !== projectId) window.history.replaceState({...window.history.state, board:projectId}, '');
+    return boardEditor();
+  }
 
   /* ---------------- stage: top bar, view, floating tools, menu, toast, AI ---------------- */
   const views = [['3d','3D'], ['plan','平面'], ...(living ? [['photo','照片']] : []), ...(homeOverviewAvailable() ? [['home','整戶']] : [])];
@@ -8647,7 +8653,7 @@ function categoryStylePage(state) {
     const rank = picked.indexOf(style.index);
     const key = 'category-look:' + style.index;
     const spec = STYLE_SPECS[style.index];
-    const photoKey = roomPhoto(style.index, roomType);
+    const photoKey = roomPhoto(style.index, photoRoom);
     const photo = photoKey && ROOM_PHOTOS[photoKey];
     const swatches = cardSwatches(style.index);
     return el('button', {
@@ -8667,6 +8673,8 @@ function categoryStylePage(state) {
   };
   // Ranked for the room being designed (a whole home: the living room, families dealt in turn): ◎ first, then ○, then the rest.
   const roomType = wallRoomType(rooms);
+  // The cards' pictures: the photos of the room asked for, as on every later screen (a 儲藏室 shows boards, #175).
+  const photoRoom = photoRoomOf(rooms);
   const tierTitle = {2:'最適合' + roomType, 1:'也適合' + roomType, 0:'其他風格'};
   let order = 0;
   const wall = styleWall(roomType, {mixed:rooms.length !== 1}).map(({fit, styles}) => el('section', {class:'category-look-tier', 'data-fit':String(fit)},
@@ -8675,8 +8683,8 @@ function categoryStylePage(state) {
   const selected = picked.map(index => {
     const [name, picture] = DESIGN_STYLES[index];
     // A wall style: the same real photo as its card, else its colours. Any other style: its real photo, else its colours.
-    const photoKey = STYLE_SPECS[index] && roomPhoto(index, roomType);
-    return {name, picture:STYLE_SPECS[index] ? photoKey && ROOM_PHOTOS[photoKey] && roomPhotoSrc(photoKey, 800) : picture(roomType),
+    const photoKey = STYLE_SPECS[index] && roomPhoto(index, photoRoom);
+    return {name, picture:STYLE_SPECS[index] ? photoKey && ROOM_PHOTOS[photoKey] && roomPhotoSrc(photoKey, 800) : picture(photoRoom),
       swatches:styleSwatches(index)};
   });
   const fromOtherPicker = picked.filter(index => index < STYLE_CATEGORIES[0].index);
@@ -8757,7 +8765,7 @@ function quickLookCards(state) {
 const quickRooms = state => (state.spaces ?? []).filter(space => space.name && !space.assumed);
 /** The room a request is for, for its style pictures: a single room's own type (陽台 has no photos: boards), else (a
     whole home) the living room. */
-const requestRoomType = state => { const rooms = quickRooms(state); return rooms.length === 1 ? rooms[0].kind : '客廳'; };
+const requestRoomType = state => photoRoomOf(quickRooms(state));
 const measuredHome = state => state.homeModel?.source?.kind === 'plan' ? state.homeModel : null;
 const fixedPlanOf = state => fixedHomePlan(state.homeModel) ? state.homeModel : null;
 const quickInputPage = state => state.quickStylePicker ? 'styles'
