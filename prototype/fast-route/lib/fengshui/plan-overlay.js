@@ -30,6 +30,8 @@ export const DIRECTION_SLOTS = Object.freeze({
   north:[0, -1], northeast:[1, -1], east:[1, 0], southeast:[1, 1], south:[0, 1], southwest:[-1, 1], west:[-1, 0], northwest:[-1, -1],
 });
 const COLORS = {line:'#6f7f68', text:'#302b24', door:'#8f6944'};
+/** 方位字自帶字型，不跟平面圖根 <svg> 的字型走：textHalfSize 的估計框是照這幾套中文字型量的，換根字型也不會擠出框。 */
+export const OVERLAY_FONT = "'PingFang TC','Noto Sans TC','Noto Sans CJK TC','Microsoft JhengHei',sans-serif";
 
 const escape = value => String(value).replace(/[&<>"']/g, char =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
@@ -376,7 +378,7 @@ export function planOverlay(grid, home) {
     `<line ${attr} x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${COLORS.line}" stroke-width="${width}"${dash}/>`;
   const {circle, tip, wings} = view, [mx, mz] = circle.center;
   return {
-    markup:'<g class="feng-plan-overlay" data-feng-overlay="">'
+    markup:`<g class="feng-plan-overlay" data-feng-overlay="" font-family="${OVERLAY_FONT}">`
       + view.frame.map(segment => line('data-feng-frame=""', segment, font / 12)).join('')
       + view.lines.map(segment => line('data-feng-line=""', segment, font / 18, ` stroke-dasharray="${font / 2} ${font / 3}"`)).join('')
       + view.directions.map(d => text(`data-feng-direction="${d.key}"`, d.name, d.at, COLORS.text)).join('')

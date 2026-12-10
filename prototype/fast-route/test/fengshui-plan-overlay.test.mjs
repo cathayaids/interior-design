@@ -2,7 +2,7 @@
 //   node --test prototype/fast-route/test/fengshui-plan-overlay.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DOOR_LABEL, FONT_SHARE, LayoutMismatchError, READABLE_SHARE, planOverlay, textHalfSize } from '../lib/fengshui/plan-overlay.js';
+import { DOOR_LABEL, FONT_SHARE, LayoutMismatchError, OVERLAY_FONT, READABLE_SHARE, planOverlay, textHalfSize } from '../lib/fengshui/plan-overlay.js';
 import { frontDoor, planBearing, planGridPrerequisites } from '../lib/fengshui/plan-grid.js';
 import { wholeHomePlan } from '../lib/home-plan-svg.js';
 import { presetHome } from './fixtures/home-plan-svg/cases.mjs';
@@ -193,4 +193,16 @@ test('字級：八方與大門同一個字級，是擴框後圖寬的 1/30（在
       assert.equal(overlay.shrunk, undefined, `${id} ${facing}`);
     }
   }
+});
+
+test('字型：方位標示自帶字型，平面圖根 <svg> 另設字型時仍用自己的；座標都在 viewBox 單位裡，縮放或平移整張圖時一起跟著變', () => {
+  const overlay = planOverlay(gridOf(HOME, 180), HOME);
+  const group = overlay.markup.match(/^<g [^>]*>/)[0];
+  assert.equal(attrs(group)['font-family'], OVERLAY_FONT);
+  // A root font on the plan (#178 adds one) is overridden by the group's own attribute, which is closer to the text.
+  const svg = wholeHomePlan(HOME, null, [], overlay).replace('<svg ', '<svg font-family="serif" ');
+  assert.ok(svg.includes(group), 'the overlay group keeps its own font-family');
+  // Nothing in the overlay is sized in screen units: no px, %, em, vw or CSS transform, so a wrapper that zooms or pans
+  // the whole picture scales the marks with the rooms.
+  assert.doesNotMatch(overlay.markup, /\d(px|%|em|vw|vh)\b|transform=|style=/);
 });
