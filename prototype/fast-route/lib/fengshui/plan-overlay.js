@@ -86,6 +86,10 @@ function layout(grid, home, door, font, tight = false) {
   const planPoints = [...home.rooms.flatMap(room => room.polygon), ...home.walls.flatMap(wall => [wall.a, wall.b])];
   const xs = planPoints.map(p => p[0]), zs = planPoints.map(p => p[1]);
   const plan = {x0:Math.min(...xs), x1:Math.max(...xs), z0:Math.min(...zs), z1:Math.max(...zs)};
+  // 畫出來的牆有厚度（wholeHomePlan 的 wallDiagram 以 wall.thickness 為線寬）。標字避讓、搬移與最後的合格判斷都用
+  // 「看得到的平面圖」：房間＋每道牆兩端各往四周擴半個牆厚（涵蓋平頭線端的整條牆線）。九宮線與外框仍裁到 plan。
+  const seen = visiblePlan(home);
+  const onWall = box => home.walls.some(wall => clipSegment([wall.a, wall.b], grow(box, wall.thickness / 2)));
 
   // 外框與兩直兩橫：正北朝上算好，轉回平面圖，再裁到平面圖外接矩形。
   const third = (lo, hi, k) => lo + (hi - lo) * k / 3;
@@ -104,7 +108,7 @@ function layout(grid, home, door, font, tight = false) {
   const doorBox = {x0:mx - radius, x1:mx + radius, z0:mz - radius, z1:mz + radius};
   const arrowHits = box => arrow.some(segment => clipSegment(segment, box));
 
-  // 八方：中心往該宮（外框角或邊中點）的射線上，字框剛好離開平面圖外接矩形＋間距；字的中心還沒進到自己那一宮
+  // 八方：中心往該宮（外框角或邊中點）的射線上，字框剛好離開看得到的平面圖（seen）＋間距；字的中心還沒進到自己那一宮
   // （正北朝上的九宮，外框以外照同一欄同一列延伸）就再往外移，碰到箭頭或大門圈也再往外移。
   const column = (v, lo, hi) => v < lo + (hi - lo) / 3 ? -1 : v > lo + (hi - lo) * 2 / 3 ? 1 : 0;
   const inPalace = (point, [sx, sz]) => { const [x, z] = toNorthUp(point); return column(x, x0, x1) === sx && column(z, z0, z1) === sz; };
@@ -118,17 +122,17 @@ function layout(grid, home, door, font, tight = false) {
     const n = Math.hypot(dx, dz); dx /= n; dz /= n;
     const [hw, hh] = textHalfSize(name, font);
     const exit = (d, c, lo, hi, half) => d > EXACT ? (hi + half + gap - c) / d : d < -EXACT ? (lo - half - gap - c) / d : Infinity;
-    let t = Math.min(exit(dx, center[0], plan.x0, plan.x1, hw), exit(dz, center[1], plan.z0, plan.z1, hh));
+    let t = Math.min(exit(dx, center[0], seen.x0, seen.x1, hw), exit(dz, center[1], seen.z0, seen.z1, hh));
     let at = [center[0] + dx * t, center[1] + dz * t];
     for (let i = 0; i < PUSH_LIMIT && !inPalace(at, [sx, sz]); i++) { t += step; at = [center[0] + dx * t, center[1] + dz * t]; }
     for (let i = 0; i < PUSH_LIMIT && nearDoor(name, at); i++) { t += step; at = [center[0] + dx * t, center[1] + dz * t]; }
     return {key, name, at, dir:[dx, dz], slot:[sx, sz], clear:!nearDoor(name, at) && inPalace(at, [sx, sz])};
   });
   // 相鄰兩個字撞在一起時，先移四個角的字，再移邊上的字。每個字在「沿自己的射線往外」「沿 x 往外」「沿 z 往外」三個方向、
-  // 各 CROWD_REACH 步內，找不碰其他字、仍在該宮、不碰平面圖外接矩形與大門標示的位置，挑整張圖最不變寬的（同寬取步數少的）。
+  // 各 CROWD_REACH 步內，找不碰其他字、仍在該宮、不碰看得到的平面圖（seen）與大門標示的位置，挑整張圖最不變寬的（同寬取步數少的）。
   // 細長的家短邊放不下三個字時，角落的字因此改往長邊外側移，圖不會變寬。都找不到才照舊沿射線一直往外推。
   const crowded = (d, i, at = d.at) => directions.some((o, j) => j !== i && boxesOverlap(boxAt(d.name, at, font), boxAt(o.name, o.at, font), gap));
-  const planGap = grow(plan, gap);
+  const planGap = grow(seen, gap);
   const fits = (d, i, at) => !crowded(d, i, at) && inPalace(at, d.slot) && !nearDoor(d.name, at) && !boxesOverlap(boxAt(d.name, at, font), planGap);
   const order = directions.map((d, i) => i).sort((a, b) => (directions[b].slot[0] && directions[b].slot[1] ? 1 : 0) - (directions[a].slot[0] && directions[a].slot[1] ? 1 : 0));
   for (const i of order) {
@@ -157,7 +161,7 @@ function layout(grid, home, door, font, tight = false) {
     const shown = withDirections ? directions : [];
     const blocked = box => shown.some(d => boxesOverlap(box, boxAt(d.name, d.at, font), gap))
       || [...frame, ...lines].some(segment => clipSegment(segment, box)) || arrowHits(box) || boxesOverlap(box, doorBox)
-      || home.rooms.some(room => polygonHitsBox(room.polygon, box));
+      || home.rooms.some(room => polygonHitsBox(room.polygon, box)) || onWall(box);
     const othersX = [...planPoints, ...frame.flat(), ...lines.flat(), ...corners(doorBox), tip, ...wings,
       ...shown.flatMap(d => corners(boxAt(d.name, d.at, font)))].map(p => p[0]);
     const lo = Math.min(...othersX), hi = Math.max(...othersX);
@@ -178,7 +182,7 @@ function layout(grid, home, door, font, tight = false) {
     return label;
   }
 
-  // 只有細找（tight）才做：字超出平面圖左右範圍時，沿平面圖外接矩形四邊的外側（每步 .25 字高、往外最多 TIGHT_OUT 步）
+  // 只有細找（tight）才做：字超出平面圖左右範圍時，沿看得到的平面圖（seen）四邊的外側（每步 .25 字高、往外最多 TIGHT_OUT 步）
   // 找仍在該宮、不碰其他字、平面圖、大門標示，也不佔大門字樣預留位置的地方，挑自己超出左右範圍最少的（一樣少時離原位置最近）。
   // 細長的家，角落的字這樣可以改放在長邊外側，不必放在短邊外面把圖撐寬；大門字樣先預留（不看方位字時它會放的位置），
   // 免得方位字搬過去後把它擠到短邊外面。一般的排法不走這一步，所以合格的格局結果不變。
@@ -193,8 +197,8 @@ function layout(grid, home, door, font, tight = false) {
       const candidates = [];
       for (let k = 0; k <= TIGHT_OUT; k++) {
         const out = gap + k * step + EXACT;
-        for (let x = plan.x0 - hw - out; x <= plan.x1 + hw + out; x += step) candidates.push([x, plan.z0 - hh - out], [x, plan.z1 + hh + out]);
-        for (let z = plan.z0 - hh - out; z <= plan.z1 + hh + out; z += step) candidates.push([plan.x0 - hw - out, z], [plan.x1 + hw + out, z]);
+        for (let x = seen.x0 - hw - out; x <= seen.x1 + hw + out; x += step) candidates.push([x, seen.z0 - hh - out], [x, seen.z1 + hh + out]);
+        for (let z = seen.z0 - hh - out; z <= seen.z1 + hh + out; z += step) candidates.push([seen.x0 - hw - out, z], [seen.x1 + hw + out, z]);
       }
       for (const x of [tip[0], ...wings.map(wing => wing[0]), doorBox.x0, doorBox.x1]) {
         candidates.push([x - gap - hw - EXACT, d.at[1]], [x + gap + hw + EXACT, d.at[1]]);
@@ -206,16 +210,28 @@ function layout(grid, home, door, font, tight = false) {
       if (found) { d.at = found; d.clear = true; }
     }
   }
-  const directionsClear = directions.every((d, i) => d.clear && !crowded(d, i) && inPalace(d.at, d.slot) && !nearDoor(d.name, d.at));
+  const directionsClear = directions.every((d, i) => d.clear && !crowded(d, i) && inPalace(d.at, d.slot) && !nearDoor(d.name, d.at)
+    && !boxesOverlap(boxAt(d.name, d.at, font), seen) && !onWall(boxAt(d.name, d.at, font)));
 
   let label = findLabel(true);
   // 找不到時 clear 為 false，planOverlay 不採用這個字級的排法。
-  const labelClear = label !== null;
+  const labelClear = label !== null && !onWall(boxAt(DOOR_LABEL, label, font));
   label ??= [tip[0] + ox * reach, tip[1] + oz * reach];
 
   const points = [...frame.flat(), ...lines.flat(), ...corners(doorBox), tip, ...wings, ...corners(boxAt(DOOR_LABEL, label, font)),
     ...directions.flatMap(d => corners(boxAt(d.name, d.at, font)))];
   return {frame, lines, directions, circle:{center:[mx, mz], radius}, tip, wings, label, points, planPoints, clear:directionsClear && labelClear};
+}
+
+/** 看得到的平面圖外接矩形：房間頂點，以及每道牆兩端往 x、z 各擴半個牆厚（平頭的牆線整條都在裡面）。 */
+function visiblePlan(home) {
+  const xs = [], zs = [];
+  for (const room of home.rooms) for (const [x, z] of room.polygon) { xs.push(x); zs.push(z); }
+  for (const wall of home.walls) for (const [x, z] of [wall.a, wall.b]) {
+    const half = wall.thickness / 2;
+    xs.push(x - half, x + half); zs.push(z - half, z + half);
+  }
+  return {x0:Math.min(...xs), x1:Math.max(...xs), z0:Math.min(...zs), z1:Math.max(...zs)};
 }
 
 /** 方框與多邊形是否相交（任一邊相交，或一方的頂點在另一方內）。 */
