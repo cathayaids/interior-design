@@ -1,4 +1,5 @@
 import { pointInPolygon } from './home-model.js';
+import { PLAN_FONT } from './plan-font.js';
 
 const escape = value => String(value).replace(/[&<>"']/g, char =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
@@ -44,8 +45,10 @@ function labelPosition(polygon) {
   return polygon[0];
 }
 
-/** Interactive pointer targets reflect the room polygons. An adjacent HTML list provides all keyboard actions. */
-export function wholeHomePlan(home, selected, notes = []) {
+/** Interactive pointer targets reflect the room polygons. An adjacent HTML list provides all keyboard actions.
+ *  `labelFloor`: the smallest room name, in metres, so names stay readable where the plan is shown small (a phone); a
+ *  name never grows past what its room holds with a margin, and a corridor too narrow for its name there goes unnamed. */
+export function wholeHomePlan(home, selected, notes = [], labelFloor = 0) {
   const roomPoints = home.rooms.flatMap(room => room.polygon);
   const bounds = planBounds([...roomPoints, ...home.walls.flatMap(wall => [wall.a, wall.b])], .55);
   const roomShapes = home.rooms.map(room => {
@@ -54,12 +57,17 @@ export function wholeHomePlan(home, selected, notes = []) {
     const fill = room.id === selected ? '#d9dfcf' : circulation ? '#eee9df' : '#f8f3e8';
     return `<polygon${tag} points="${escape(room.polygon.map(point => point.join(',')).join(' '))}" fill="${fill}"/>`;
   });
-  const labels = home.rooms.map(room => {
+  const base = Math.min(.44, Math.max(.27, bounds[2] / 27));
+  const labels = home.rooms.flatMap(room => {
     const [x,z] = labelPosition(room.polygon);
-    return `<text x="${escape(x)}" y="${escape(z)}" font-size="${Math.min(.44, Math.max(.27, bounds[2] / 27))}" text-anchor="middle" dominant-baseline="central" fill="#302b24">${escape(room.name)}</text>`;
+    const xs = room.polygon.map(point => point[0]), zs = room.polygon.map(point => point[1]);
+    const fits = Math.min((Math.max(...xs) - Math.min(...xs)) / ([...room.name].length + 1), (Math.max(...zs) - Math.min(...zs)) / 2);
+    if (room.type === '走道' && labelFloor > base && fits < labelFloor) return [];
+    const size = Math.max(base, Math.min(labelFloor, fits));
+    return `<text x="${escape(x)}" y="${escape(z)}" font-size="${size}" text-anchor="middle" dominant-baseline="central" fill="#302b24">${escape(room.name)}</text>`;
   });
   const walls = home.walls.map(wall => wallDiagram(wall, home.openings));
-  const radius = bounds[2] / 45;
+  const radius = Math.max(bounds[2] / 45, labelFloor);
   const pins = notes.map(({point:[x,z], n, ok}) => `<g class="home-plan-review-pin"><circle cx="${x}" cy="${z}" r="${radius}" fill="${ok ? '#6f7f68' : '#a04937'}" stroke="#fff" stroke-width="${radius / 5}"/><text x="${x}" y="${z}" text-anchor="middle" dominant-baseline="central" font-size="${radius}" fill="#fff">${escape(n)}</text></g>`);
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="whole-home-plan" viewBox="${bounds.join(' ')}" aria-hidden="true">${roomShapes.join('')}<g pointer-events="none">${walls.join('')}${labels.join('')}${pins.join('')}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="whole-home-plan" viewBox="${bounds.join(' ')}" font-family="${PLAN_FONT}" aria-hidden="true">${roomShapes.join('')}<g pointer-events="none">${walls.join('')}${labels.join('')}${pins.join('')}</g></svg>`;
 }

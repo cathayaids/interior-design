@@ -4,6 +4,7 @@
 // estimates: the caption says so once. Pure functions returning an SVG string; colours come from oak.css classes.
 import { layoutAnalysis, layoutById, singleRoom } from './entry-presets.js';
 import { PING } from './quick-plan.js';
+import { PLAN_FONT } from './plan-font.js';
 
 const EXT = .2, INT = .1;
 const r2 = n => Math.round(n * 100) / 100;
@@ -206,8 +207,18 @@ function workSpot(plan, doors) {
   return {room, desk, chair:inFront(desk, cw, ch, -.12)};
 }
 
+/** The plan turned a quarter turn (clockwise), so a wide home stands upright on a narrow phone. */
+function upright(plan) {
+  const h = plan.box.z1, turn = ([x, z]) => [r2(h - z), x];
+  return {...plan, box:{x0:0, z0:0, x1:h, z1:plan.box.x1},
+    rooms:plan.rooms.map(room => ({...room, x0:r2(h - room.z1), x1:r2(h - room.z0), z0:room.x0, z1:room.x1})),
+    walls:plan.walls.map(wall => ({...wall, a:turn(wall.a), b:turn(wall.b)}))};
+}
+
 // ---- drawing ----------------------------------------------------------------------------------------------------
 const n = value => String(r2(value));
+/** A font size, rounded up to a thousandth so it never shows smaller than its floor. */
+const em = value => String(Math.ceil(value * 1000 - 1e-6) / 1000);
 const rectSvg = (r, cls, extra = '') => `<rect class="${cls}" x="${n(r.x)}" y="${n(r.z)}" width="${n(r.w)}" height="${n(r.h)}"${extra}/>`;
 const line = (a, b, cls) => `<line class="${cls}" x1="${n(a[0])}" y1="${n(a[1])}" x2="${n(b[0])}" y2="${n(b[1])}"/>`;
 
@@ -247,7 +258,7 @@ function doorsSvg(doors) {
   }).join('');
 }
 
-function entranceSvg(door, fs) {
+function entranceSvg(door, fs, font = fs * .85) {
   if (!door) return '';
   const out = [-door.normal[0] * door.sign, -door.normal[1] * door.sign], t = door.wall.t;
   const tip = [door.mid[0] + out[0] * (t / 2 + .12), door.mid[1] + out[1] * (t / 2 + .12)];
@@ -256,18 +267,26 @@ function entranceSvg(door, fs) {
   const head = [tip[0] + out[0] * .16 + side[0], tip[1] + out[1] * .16 + side[1]], head2 = [tip[0] + out[0] * .16 - side[0], tip[1] + out[1] * .16 - side[1]];
   const label = [door.mid[0] + out[0] * (t / 2 + .5 + fs * 1.1), door.mid[1] + out[1] * (t / 2 + .5 + fs * 1.1)];
   return line(tail, tip, 'cp-arrow') + `<path class="cp-arrow-head" d="M${n(tip[0])} ${n(tip[1])}L${n(head[0])} ${n(head[1])}L${n(head2[0])} ${n(head2[1])}Z"/>`
-    + `<text class="cp-entry" x="${n(label[0])}" y="${n(label[1])}" font-size="${n(fs * .85)}" text-anchor="middle" dominant-baseline="central">入口</text>`;
+    + `<text class="cp-entry" x="${n(label[0])}" y="${n(label[1])}" font-size="${em(font)}" text-anchor="middle" dominant-baseline="central">入口</text>`;
 }
 
-function scaleBarSvg(x, z, fs) {
-  const blocks = [0, 1].map(i => rectSvg(rect(x + i, z, 1, .08), i ? 'cp-scale cp-scale-blank' : 'cp-scale')).join('');
-  const label = (value, at) => `<text class="cp-dim-text" x="${n(at)}" y="${n(z + .08 + fs * .75)}" font-size="${n(fs * .58)}" text-anchor="middle">${value}</text>`;
-  return `<g class="cp-scalebar">${blocks}${label('0', x)}${label('1', x + 1)}${label('2 公尺', x + 2.25)}</g>`;
+/**
+ * Two blocks of `step` metres with 0, step and 2·step 公尺 under them. The digits hang a third of their size below the
+ * bar (their tops about .72 em above the baseline) and each is centred under its mark, so neighbours keep at least
+ * half a block apart; a font so large that they would not (a very large home) doubles the step.
+ */
+function scaleBarSvg(x, z, fs, font = fs * .58) {
+  const step = 1 - .6 * font < .5 ? 2 : 1;
+  const blocks = [0, 1].map(i => rectSvg(rect(x + i * step, z, step, .08), i ? 'cp-scale cp-scale-blank' : 'cp-scale')).join('');
+  const label = (value, at, anchor = 'middle') => `<text class="cp-dim-text" x="${n(at)}" y="${n(z + .08 + font * 1.05)}" font-size="${em(font)}" text-anchor="${anchor}">${value}</text>`;
+  return `<g class="cp-scalebar">${blocks}${label('0', x)}${label(String(step), x + step)}${label(2 * step + ' 公尺', x + 2 * step - .3 * font, 'start')}</g>`;
 }
 
 /** About how many em a label takes: CJK characters are one em, digits and dots about half, spaces a third. */
 const ems = text => [...text].reduce((sum, char) => sum + (/[\u3000-\u9fff\uff00-\uffef]/.test(char) ? 1 : char === ' ' ? .35 : .6), 0);
 const AREA = .82;
+/** A label spot clear of what is drawn beats one that touches it; then the lower score (covered box, size, distance). */
+const better = (p, q) => (p.touched > 0) !== (q.touched > 0) ? q.touched > 0 : p.value < q.value;
 /** The second line of a room's label: the size the owner said, else the 坪 the plan estimates (to half a 坪). */
 const sizeText = room => {
   if (room.said) return room.said.join(' × ') + ' 公尺';
@@ -290,22 +309,41 @@ function deskSvg({desk, chair}) {
 }
 
 /**
+ * The plan's width on screen in the narrowest column of each drawing (oak.css takes the panel's and the figure's
+ * padding off): PHONE_PLAN_PX on a 320 px phone, and on tablets up to 1023 px, whose plan column is as narrow;
+ * DESK_PLAN_PX in the desktop column at 1024 px. PHONE_TEXT_PX and DESK_TEXT_PX are the smallest text each may show
+ * there (the aesthetic bar: ≥ 11 px; the desktop margin is thin so every 坪 there still fits).
+ */
+export const PHONE_PLAN_PX = 248, DESK_PLAN_PX = 422, PHONE_TEXT_PX = 11.5, DESK_TEXT_PX = 11.05;
+
+/**
  * The concept plan as an SVG string: walls, doors and windows over light floors by use (wet rooms tiled), room names
  * with estimated 坪, the entrance, and with `work` the desk and chair on a marked 工作區.
+ * No text is smaller than DESK_TEXT_PX when the plan is DESK_PLAN_PX wide, or with `phone` PHONE_TEXT_PX at PHONE_PLAN_PX, where
+ * a wide home also turns upright; a 坪 line that cannot fit at that size is left out (the screen-reader list keeps it).
  */
-export function conceptPlanSvg(rooms, {areaPing, work = false} = {}) {
-  const plan = conceptPlan(rooms, {areaPing});
+export function conceptPlanSvg(rooms, {areaPing, work = false, phone = false} = {}) {
+  let plan = conceptPlan(rooms, {areaPing});
   if (!plan) return '';
+  if (phone && plan.box.x1 > plan.box.z1 * 1.1) plan = upright(plan);
   const {box} = plan, span = Math.max(box.x1, box.z1);
-  const fs = Math.min(.6, Math.max(.2, (span + 2) / 23));
+  let fs = Math.min(.6, Math.max(.2, (span + 2) / 23));
   const doors = doorsOf(plan);
   const entrance = doors.find(door => door.opening.entrance);
   const spot = work ? workSpot(plan, doors) : null;
   const entranceSide = entrance ? (flat(entrance.wall) ? (entrance.mid[1] <= box.z0 ? 'top' : 'bottom') : (entrance.mid[0] <= box.x0 ? 'left' : 'right')) : null;
-  const pad = {top:.45, right:.45, bottom:.45, left:.45};
-  if (entranceSide) pad[entranceSide] += .55 + fs * 1.6;
-  pad.bottom += .45 + fs;
-  const vb = [box.x0 - EXT / 2 - pad.left, box.z0 - EXT / 2 - pad.top, box.x1 - box.x0 + EXT + pad.left + pad.right, box.z1 - box.z0 + EXT + pad.top + pad.bottom];
+  const frame = fs => {
+    const pad = {top:.45, right:.45, bottom:.45, left:.45};
+    if (entranceSide) pad[entranceSide] += .55 + fs * 1.6;
+    pad.bottom += .45 + fs;
+    return [box.x0 - EXT / 2 - pad.left, box.z0 - EXT / 2 - pad.top, box.x1 - box.x0 + EXT + pad.left + pad.right, box.z1 - box.z0 + EXT + pad.top + pad.bottom];
+  };
+  // `floor`: the smallest text, in metres: PHONE_TEXT_PX on screen in the narrowest column. The frame grows with the
+  // text, so settle the two together.
+  let floor = 0;
+  for (let i = 0; i < 4; i++) { floor = (phone ? PHONE_TEXT_PX / PHONE_PLAN_PX : DESK_TEXT_PX / DESK_PLAN_PX) * frame(fs)[2]; fs = Math.max(fs, floor); }
+  const text = size => Math.max(size, floor);
+  const vb = frame(fs);
   const floors = plan.rooms.map(room => rectSvg(rect(room.x0, room.z0, room.x1 - room.x0, room.z1 - room.z0), 'cp-floor cp-floor-' + (WET.has(room.k) ? 'wet' : 'dry'))).join('');
   const tiles = plan.rooms.filter(room => WET.has(room.k)).map(room => {
     const lines = [];
@@ -321,49 +359,87 @@ export function conceptPlanSvg(rooms, {areaPing, work = false} = {}) {
     // The work label sits beside the chair, inside the room.
     const lx = horizontal ? d.x + d.w / 2 : d.side === 'left' ? c.x + c.w + .3 : c.x - .3;
     const lz = horizontal ? (d.side === 'top' ? c.z + c.h + .15 + fs * .6 : c.z - .15 - fs * .5) : d.z + d.h / 2;
-    workLabel = `<text class="cp-work" x="${n(lx)}" y="${n(lz)}" font-size="${n(fs * .78)}" text-anchor="${horizontal ? 'middle' : d.side === 'left' ? 'start' : 'end'}" dominant-baseline="central">工作區</text>`;
-    const lw = fs * .78 * 3 + .1, lh = fs * .9;
+    const wf = text(fs * .78);
+    workLabel = `<text class="cp-work" x="${n(lx)}" y="${n(lz)}" font-size="${em(wf)}" text-anchor="${horizontal ? 'middle' : d.side === 'left' ? 'start' : 'end'}" dominant-baseline="central">工作區</text>`;
+    const lw = wf * 3 + .1, lh = wf * 1.15;
     workBox = rect(horizontal ? lx - lw / 2 : d.side === 'left' ? lx : lx - lw, lz - lh / 2, lw, lh);
   }
   // Each room's name and 坪 go on clear floor: the free spot nearest the room's centre, a margin inside the walls. When
   // the room is too narrow, or the label would cover a door swing or the desk, the 坪 drops its 約 (the caption already
-  // says sizes are estimates); then the text shrinks to fit, but not below 70%.
-  const taken = [...(spot ? [spot.desk, spot.chair, workBox] : []), ...doors.map(door => door.sweep)];
+  // says sizes are estimates) and the text shrinks until it is clear, but not below 70% (nor below `floor`). If it still
+  // is not clear (#186: a small bathroom behind its door), the 坪 line is left out before a label may touch a swing.
+  const taken = [...(spot ? [spot.desk, spot.chair, workBox] : []), ...doors.map(door => ({...door.sweep, hinge:door.hinge, radius:door.width}))];
+  // How much of a label box lies on something drawn: the box a door sweeps, the desk. `touched` counts only what the
+  // eye sees: for a door, the quarter circle of its swing (the corner past the arc is free floor).
+  const overlap = (label, other) => {
+    const x0 = Math.max(label.x, other.x), x1 = Math.min(label.x + label.w, other.x + other.w);
+    const z0 = Math.max(label.z, other.z), z1 = Math.min(label.z + label.h, other.z + other.h);
+    return x1 > x0 && z1 > z0 ? {x0, x1, z0, z1, area:(x1 - x0) * (z1 - z0)} : null;
+  };
+  const onSwing = (part, other) => !other.hinge || distance(other.hinge,
+    [Math.min(Math.max(other.hinge[0], part.x0), part.x1), Math.min(Math.max(other.hinge[1], part.z0), part.z1)]) < other.radius;
+  const clashes = label => taken.reduce(([covered, touched], other) => {
+    const part = overlap(label, other);
+    return part ? [covered + part.area, touched + (onSwing(part, other) ? part.area : 0)] : [covered, touched];
+  }, [0, 0]);
   const labels = plan.rooms.map(room => {
     const inner = innerOf(room, box), margin = .1, centre = [(inner.x0 + inner.x1) / 2, (inner.z0 + inner.z1) / 2];
-    const spotFor = area => {
-      const width = Math.max(ems(room.label), ems(area) * AREA);
-      const size = Math.max(fs * .7, Math.min(fs, (inner.x1 - inner.x0 - margin * 2) / width));
-      const wide = width * size, tall = size * 2.2;
-      let found = {area, size, x:centre[0], z:centre[1], covered:Infinity, value:Infinity};
+    const roomWidth = inner.x1 - inner.x0 - margin * 2;
+    // The label box at a name size: the 坪 line is AREA of it, and never below `floor`. `tight`: a name alone, with no
+    // room kept for a second line.
+    const measure = (area, size, tight) => {
+      const small = area ? text(size * AREA) : 0;
+      return {small, wide:Math.max(ems(room.label) * size, ems(area) * small), extra:area ? small - size * AREA : tight ? -size * AREA : 0};
+    };
+    const bestAt = (area, size, tight) => {
+      const {small, wide, extra} = measure(area, size, tight), tall = size * 2.2 + extra;
+      let found = {area, size, small, x:centre[0], z:centre[1], covered:Infinity, touched:Infinity, value:Infinity};
       for (let x = inner.x0 + margin + wide / 2; x <= inner.x1 - margin - wide / 2 + 1e-6; x += .05) {
-        for (let z = inner.z0 + margin + tall / 2; z <= inner.z1 - margin - tall / 2 + 1e-6; z += .05) {
-          const label = rect(x - wide / 2 - .05, z - tall / 2 - .05, wide + .1, tall + .1);
-          const covered = taken.reduce((sum, other) => sum + Math.max(0, Math.min(label.x + label.w, other.x + other.w) - Math.max(label.x, other.x))
-            * Math.max(0, Math.min(label.z + label.h, other.z + other.h) - Math.max(label.z, other.z)), 0);
+        // `z` is the label's middle; the name's glyphs reach 1.2 em above it (1 em over its baseline at z − .2 em).
+        for (let z = inner.z0 + margin + size * 1.2; z <= inner.z1 - margin - tall + size * 1.1 + 1e-6; z += .05) {
+          const label = rect(x - wide / 2 - .05, z - size * 1.2 - .05, wide + .1, tall + size * .1 + .1);
+          const [covered, touched] = clashes(label);
           const value = covered * 100 + (fs - size) * 10 + distance([x, z], centre);
-          if (value < found.value) found = {area, size, x, z, covered, value};
+          if (better({touched, value}, found)) found = {area, size, small, x, z, covered, touched, value};
         }
       }
       return found;
     };
-    const floor = WET.has(room.k) ? ' cp-on-wet' : '';
+    // The largest size that fits the room's width; smaller only while the label still covers a door swing or the desk.
+    const spotFor = (area, tight = false) => {
+      const lo = text(fs * .7);
+      let size = Math.min(fs, roomWidth / Math.max(ems(room.label), ems(area) * AREA));
+      if (measure(area, size).wide > roomWidth) size = Math.min(fs, roomWidth / ems(room.label));
+      size = Math.max(lo, size);
+      let best = bestAt(area, size, tight);
+      for (let next = size - .02; best.touched > 0 && next >= lo - 1e-6; next -= .02) {
+        const tried = bestAt(area, next, tight);
+        if (tried.touched < best.touched) best = tried;
+      }
+      return {...best, fits:measure(area, best.size).wide <= roomWidth + 1e-6};
+    };
+    const wet = WET.has(room.k) ? ' cp-on-wet' : '';
     // A room of the layout the owner did not mention keeps its usual name, muted and without a size.
     if (!room.from.length) {
       const {size, x:cx, z:cz} = spotFor('');
-      return `<text class="cp-name cp-unheard${floor}" x="${n(cx)}" y="${n(cz + size * .35)}" font-size="${n(size)}" text-anchor="middle">${escape(room.label)}</text>`;
+      return `<text class="cp-name cp-unheard${wet}" x="${n(cx)}" y="${n(cz + size * .35)}" font-size="${em(size)}" text-anchor="middle">${escape(room.label)}</text>`;
     }
     const full = spotFor(sizeText(room)), fitsFull = full.size === fs && full.covered === 0;
     const compact = fitsFull ? full : spotFor(sizeText(room).replace('約 ', ''));
-    const {area, size, x:cx, z:cz} = fitsFull || compact.value >= full.value ? full : compact;
-    return `<text class="cp-name${floor}" x="${n(cx)}" y="${n(cz - size * .2)}" font-size="${n(size)}" text-anchor="middle">${escape(room.label)}</text>`
-      + `<text class="cp-area${floor}" x="${n(cx)}" y="${n(cz + size * .9)}" font-size="${n(size * AREA)}" text-anchor="middle">${area}</text>`;
+    let chosen = fitsFull || !better(compact, full) ? full : compact;
+    if (chosen.touched > 0 || !chosen.fits) {
+      const bare = spotFor('', true);
+      if (bare.touched < chosen.touched || (!chosen.fits && bare.touched <= chosen.touched)) chosen = bare;
+    }
+    const {area, size, small, x:cx, z:cz} = chosen;
+    const name = `<text class="cp-name${wet}" x="${n(cx)}" y="${n(cz - size * .2)}" font-size="${em(size)}" text-anchor="middle">${escape(room.label)}</text>`;
+    return name + (area ? `<text class="cp-area${wet}" x="${n(cx)}" y="${n(cz + size * .9 + (small - size * AREA))}" font-size="${em(small)}" text-anchor="middle">${area}</text>` : '');
   }).join('');
   const aria = '示意平面圖' + (spot ? '，含工作區' : '') + '。尺寸為估算。';
-  return `<svg class="concept-plan" viewBox="${vb.map(n).join(' ')}" role="img" aria-label="${escape(aria)}" preserveAspectRatio="xMidYMid meet">`
+  return `<svg class="concept-plan" viewBox="${vb.map(n).join(' ')}" role="img" aria-label="${escape(aria)}" font-family="${PLAN_FONT}" preserveAspectRatio="xMidYMid meet">`
     + `<g class="cp-floors">${floors}${tiles}${zone}</g>${spot ? deskSvg(spot) : ''}`
-    + `<g class="cp-walls">${wallsSvg(plan)}</g>` + windowsSvg(plan) + doorsSvg(doors) + entranceSvg(entrance, fs)
-    + scaleBarSvg(box.x0, box.z1 + EXT / 2 + .3 + (entranceSide === 'bottom' ? .55 + fs * 1.6 : 0), fs)
+    + `<g class="cp-walls">${wallsSvg(plan)}</g>` + windowsSvg(plan) + doorsSvg(doors) + entranceSvg(entrance, fs, text(fs * .85))
+    + scaleBarSvg(box.x0, box.z1 + EXT / 2 + .3 + (entranceSide === 'bottom' ? .55 + fs * 1.6 : 0), fs, text(fs * .58))
     + `<g class="cp-labels">${labels}${workLabel}</g></svg>`;
 }
 

@@ -6,6 +6,7 @@ import { fitToShape, fixedHomePlan, homeFromLegacy, roomGeometry, signedArea, us
 import { legacyStatedSizes, statedSizes } from './fast-route/lib/stated-sizes.js';
 import { pingFromDims } from './fast-route/lib/context.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
+import { PLAN_FONT } from './fast-route/lib/plan-font.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
 import { PLAN_ERRORS, MEDIA, planResponseFromAnalysis, savedPlanRoomSize } from './fast-route/lib/plan.js';
 import { ALBUM_MAX, ALBUM_MIN, ALBUM_TYPES, photoDigest, readPlan, readRoomPhotos, readSpaceImage } from './fast-route/lib/plan-client.js';
@@ -68,6 +69,7 @@ import { clearAccessKey, installAccessKey, saveAccessKey, validAccessKey } from 
 import { applyEditStep, checkEdit, convertFirstEdit, editLabel, recordStep, restoredEdits, snapshotOf, toV2Command, undoStep } from './fast-route/lib/edit-session.js';
 import { actions, button, el, picker, pill, proseParts, stack, svg } from './ui/dom.js';
 import { brandMark, IC, ic, liangBubble, liangSvg } from './ui/icons.js';
+import { planZoom, readablePlan } from './ui/plan-zoom.js';
 import { bumpDraft, changeDraft, draft, dropProject, nextProjectNumber, noteProjectNumber, projectCount, projectId, projects, putDraft, putProject,
   selectPiece, setDraft, setProjectId, showProject, startStore } from './app/state/store.js';
 import { briefTags, newDraft } from './app/state/new-draft.js';
@@ -1827,10 +1829,10 @@ function planDiagram(projectDraft, openKitchen, selectRoom, marks = []) {
 
 // Floating pins over plan (left%, top%, text, tone)
 function projectPlanPreview(space = activeSpace(), notes = []) {
-  return el('div', {class:'project-plan-preview'}, el('img', {
-    src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(focusedRoomGeometry(space), roomLook(), false, true, notes)),
-    alt:space.name + '平面配置',
-  }));
+  const img = el('img', {alt:space.name + '平面配置'});
+  const size = focusedRoomGeometry(space), look = roomLook();
+  readablePlan(img, floor => roomReferencePlan(size, look, false, true, notes, [], floor));
+  return el('div', {class:'project-plan-preview'}, img);
 }
 
 function openHandoverPreview(title, content) {
@@ -1848,7 +1850,8 @@ function openHandoverPreview(title, content) {
  * (a schematic: it says which rooms there are and about how big, not the real walls), the room on screen outlined,
  * a room to look at shaded, and numbered review notes placed in the room they belong to.
  */
-function projectWholePlan(spaces, {current = null, shaded = null, notes = []} = {}) {
+/** `floor`: the smallest label, in drawing units (readablePlan's phone floor). */
+function projectWholePlan(spaces, {current = null, shaded = null, notes = [], floor = 0} = {}) {
   const W = 600, H = 420, pad = 10;
   const list = spaces.map(space => {
     const w = Number(space.w) || space.defaults?.[0] || 3, d = Number(space.d) || space.defaults?.[1] || 3;
@@ -1866,22 +1869,23 @@ function projectWholePlan(spaces, {current = null, shaded = null, notes = []} = 
     let x = pad;
     for (const {space, w: roomW, d: roomD, a} of row) {
       const w = (W - pad * 2) * (a / rowArea), on = space.id === current, shade = space.id === shaded;
-      const size = Math.max(11, Math.min(17, w / (space.name.length + 1)));
+      const size = Math.max(11, floor, Math.min(17, w / (space.name.length + 1))), small = Math.max(size - 3, floor);
       const ping = pingFromDims(roomW, roomD);
       out.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${shade ? '#E8DFD3' : '#FFFFFF'}" stroke="#1F1D1A" stroke-width="${on ? 5 : 2.5}"/>`
         + `<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2).toFixed(1)}" text-anchor="middle" font-size="${size.toFixed(1)}" font-weight="600" fill="#1F1D1A">${escape(space.name)}</text>`
-        + (ping ? `<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + size + 2).toFixed(1)}" text-anchor="middle" font-size="${(size - 3).toFixed(1)}" fill="#6B655C">${ping} 坪</text>` : ''));
+        + (ping ? `<text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + size + 2).toFixed(1)}" text-anchor="middle" font-size="${small.toFixed(1)}" fill="#6B655C">${ping} 坪</text>` : ''));
       // A note is in metres from the room's centre: it keeps its place in the room's block.
       if (on) for (const note of notes) {
         const cx = x + w * Math.min(.92, Math.max(.08, .5 + note.x / roomW)), cy = y + h * Math.min(.9, Math.max(.1, .5 + note.z / roomD));
-        marks.push(`<g><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="15" fill="${note.ok ? '#6F7F68' : '#A04937'}" stroke="#FFFFFF" stroke-width="3"/>`
-          + `<text x="${cx.toFixed(1)}" y="${(cy + 5).toFixed(1)}" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF">${note.n}</text></g>`);
+        const n = Math.max(14, floor);   // a pin's number keeps to the phone's label floor too
+        marks.push(`<g><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(n + 1).toFixed(1)}" fill="${note.ok ? '#6F7F68' : '#A04937'}" stroke="#FFFFFF" stroke-width="3"/>`
+          + `<text x="${cx.toFixed(1)}" y="${(cy + n * 0.36).toFixed(1)}" text-anchor="middle" font-size="${n.toFixed(1)}" font-weight="700" fill="#FFFFFF">${note.n}</text></g>`);
       }
       x += w;
     }
     y += h;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" style="font-family:-apple-system,'PingFang TC','Noto Sans TC',sans-serif">${out.join('')}${marks.join('')}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" font-family="${PLAN_FONT}">${out.join('')}${marks.join('')}</svg>`;
 }
 
 /** The room of this project that a question of the example's eight rooms is about (by kind: 廚房, 主臥…). */
@@ -1895,7 +1899,9 @@ function reviewHomePlan(spaces, {current, shaded = current, notes = []}) {
   const home = draft.homeModel;
   const room = home?.rooms.find(item => item.id === current);
   if (!room) {
-    return {markup:projectWholePlan(spaces, {current, shaded, notes}), label:'整戶示意平面（不是實際格局）',
+    // No home model: the sketch of blocks, drawn again with the phone's label floor like the real plan.
+    const build = floor => projectWholePlan(spaces, {current, shaded, notes, floor});
+    return {markup:build(0), build, label:'整戶示意平面（不是實際格局）',
       description:'整戶示意：只表示有哪些房間、大概多大。'};
   }
   const names = new Map(spaces.map(item => [item.id, item.name]));
@@ -1909,7 +1915,8 @@ function reviewHomePlan(spaces, {current, shaded = current, notes = []}) {
   const pins = notes.filter(note => Number.isFinite(note.x) && Number.isFinite(note.z))
     .map(note => ({...note, point:fromFrame([note.x,note.z], frame)}));
   const label = home.storeys.length > 1 ? '目前樓層平面' : '整戶平面';
-  return {markup:wholeHomePlan({...home, rooms:floorRooms, walls}, shaded, pins), label:label + '・本案設計',
+  const build = floor => wholeHomePlan({...home, rooms:floorRooms, walls}, shaded, pins, floor);
+  return {markup:build(0), build, label:label + '・本案設計',
     description:unplaced.length ? '尚未在平面上定位：' + unplaced.join('、') : ''};
 }
 
@@ -1920,15 +1927,25 @@ function projectReviewPlan(options) {
     const current = activeSpace();
     const shaded = options.highlightRoom != null ? projectRoomLike(options.highlightRoom, spaces) : current.id;
     const plan = reviewHomePlan(spaces, {current:current.id, shaded, notes:options.notes});
-    return el('div', {class:'plan-stage scoped-review-plan whole-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
-      el('div', {class:'project-plan-preview'}, el('img', {alt:plan.label + '・目前在看' + current.name,
-        src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(plan.markup)})),
-      plan.description && el('small', {class:'whole-review-note'}, plan.description));
+    const img = el('img', {alt:plan.label + '・目前在看' + current.name});
+    readablePlan(img, plan.build);
+    return zoomableReviewPlan(el('div', {class:'plan-stage scoped-review-plan whole-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
+      el('div', {class:'project-plan-preview'}, img),
+      plan.description && el('small', {class:'whole-review-note'}, plan.description)), 'whole');
   }
   return activeSpace()
-    ? el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
-      projectPlanPreview(activeSpace(), options.notes))
+    ? zoomableReviewPlan(el('div', {class:'plan-stage scoped-review-plan'}, options.topPill && el('div', {class:'stage-pill'}, options.topPill),
+      projectPlanPreview(activeSpace(), options.notes)), activeSpace().id ?? draft.activeSpace)
     : planStage({...options, fit:true});
+}
+
+// #178: a review page's plan zooms and pans inside its frame, with its controls at the stage's top right. The view is
+// kept per page, project and room, so a page drawn again (a picked finding, a filter) stays where it was.
+function zoomableReviewPlan(stage, room) {
+  const preview = stage.querySelector('.project-plan-preview');
+  stage.append(planZoom(preview, preview.querySelector('img'),
+    {key:[location.hash.split('?')[0], projectId, room].join('|'), className:'review-plan-zoom'}));
+  return stage;
 }
 
 function planStage({topPill, pins = [], legend = false, scanLine = false, editable = false, highlightRoom = null, marks = [], fit = false}) {
@@ -7905,13 +7922,16 @@ function conditionList(state, rooms = plannedRooms(state), scopedPlan = false, d
   ].filter(Boolean).flatMap(([term, value]) => [el('dt', {}, term), el('dd', {}, value)]));
 }
 
+const handheldPlan = matchMedia('(max-width: 1023px)');   // oak.css: the narrow plan column (phone, tablet)
+handheldPlan.addEventListener?.('change', () => { if (screen.querySelector('.flow-brief-diagram')) render(false); });
 /** #174 B2's sketch of what was heard: a concept plan on the closest common layout, with the work spot when the owner
  *  asked for one, and one line saying the sizes are estimates. Screen readers get the rooms and their sizes as a list. */
 function briefDiagramView(rooms, state) {
   const answers = state.answers ?? {};
   const areaPing = answers.areaPing ? Number(answers.areaPing) : undefined;
   const work = wantsWorkspace([state.idea, ...(state.brief?.needs ?? []), ...(answers.musts ?? []), ...(state.corrections ?? [])]);
-  const drawing = conceptPlanSvg(rooms, {areaPing, work});
+  // #186: a narrow column draws the plan for itself (a wide home upright, text ≥ 11 px); crossing 1023 px redraws it.
+  const drawing = conceptPlanSvg(rooms, {areaPing, work, phone:handheldPlan.matches});
   return drawing && el('figure', {class:'flow-brief-diagram'}, svg(drawing),
     el('ul', {class:'sr-only', 'aria-label':'要設計的空間'}, conceptPlanRooms(rooms, {areaPing}).map(room => el('li', {}, el('span', {}, room.name), el('small', {}, room.size)))),
     el('figcaption', {}, conceptPlanNote(rooms)));
@@ -8687,7 +8707,10 @@ function categoryStylePage(state) {
   const roomType = wallRoomType(rooms);
   // The cards' pictures: the photos of the room asked for, as on every later screen (a 儲藏室 shows boards, #175).
   const photoRoom = photoRoomOf(rooms);
-  const tierTitle = {2:'最適合' + roomType, 1:'也適合' + roomType, 0:'其他風格'};
+  // #199: name the room only when it was ranked for itself; a 走道, 儲藏室, 自訂空間 or whole home borrows the living
+  // room's ranking, so its headings stay neutral instead of saying 客廳.
+  const ownRanking = rooms.length === 1 && rooms[0]?.kind === roomType;
+  const tierTitle = ownRanking ? {2:'最適合' + roomType, 1:'也適合' + roomType, 0:'其他風格'} : {2:'最推薦', 1:'也推薦', 0:'其他風格'};
   let order = 0;
   const wall = styleWall(roomType, {mixed:rooms.length !== 1}).map(({fit, styles}) => el('section', {class:'category-look-tier', 'data-fit':String(fit)},
     el('h2', {}, tierTitle[fit], el('small', {}, String(styles.length))),
@@ -9401,10 +9424,12 @@ function quickTextView(state, {brief, rooms, reading, readJob, trouble, hasIdea}
       mix,
       el('h2', {class:'quick-text-taste'}, '都不太像？說一句話'),
       ...tasteField(state, () => render(false)),
-      status,
+      // status is one node or a [sentence, form] pair; a nested array would be printed as text (#171).
+      ...[status].flat(),
       el('section', {class:'quick-text-said', 'aria-label':'你說的'},
         el('strong', {}, '你說的'), el('p', {}, state.idea || '—'),
-        el('p', {}, brief ? '要設計：' + rooms.map(room => room.name).join('、') + '。' : reading === 'none' || reading === 'running' || reading === 'stale' ? '正在讀你說的…' : ''),
+        // No rooms read: the line above already says so, and 「要設計：。」 would be empty (#171).
+        !(brief && !rooms.length) && el('p', {}, brief ? '要設計：' + rooms.map(room => room.name).join('、') + '。' : reading === 'none' || reading === 'running' || reading === 'stale' ? '正在讀你說的…' : ''),
         el('small', {}, '沒有平面圖，先用常見的尺寸排；之後可以換成你家的平面圖。')),
     ],
     hasIdea && !(brief && !rooms.length) && el('div', {class:'quick-go'},
@@ -12537,9 +12562,9 @@ function focusedResultPage() {
     onPose = (x,z,angle) => marker.setAttribute('transform',
       `translate(${cx + x * scale} ${cz + z * scale}) rotate(${angle})`);
   }
-  const planSource = () => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(roomReferencePlan(size, look, false, true));
-  const plan = el('img', {class:'focus-scene-plan',src:planSource(),
+  const plan = el('img', {class:'focus-scene-plan',
     alt:quickResult ? space.name + '・約 ' + floorAreaPing(size) + ' 坪' : space.name + '平面配置・' + dimensionLabel(size)});
+  const drawPlan = readablePlan(plan, floor => roomReferencePlan(size, look, false, true, null, [], floor));
   // 整戶 takes the plan view's place on the page; a room picked there opens in 環繞, the room's own 3D.
   const stage = wholeHome ? el('div', {class:'focus-scene-stage result-home-stage', 'data-mode':'plan', 'data-light':draft.daylight},
     homeOverview({className:'result-home', compact:quickResult, onPick:index => {
@@ -12548,6 +12573,10 @@ function focusedResultPage() {
       switchMode('orbit');
     }}))
     : el('div', {class:'focus-scene-stage', 'data-mode':pano ? 'walk' : mode, 'data-light':draft.daylight}, plan);
+  // #178: the room's 平面 zooms and pans in its frame (the board keeps its controls with its other tools).
+  const planControls = mode === 'plan' && !wholeHome && !pano
+    && planZoom(stage, plan, {key:['result', projectId, space?.id ?? draft.activeSpace ?? '-'].join('|'), className:board ? 'board-plan-zoom' : 'focus-plan-zoom'});
+  if (planControls && !board) stage.append(planControls);
   // 環景's direction and width, readable on the stage (the end-to-end test turns it a full circle).
   if (pano) onPose = (x, z, angle, {yaw, width, widest, aim}) => Object.assign(stage.dataset, {panoYaw:yaw.toFixed(4), panoWidth:width.toFixed(1), panoWidest:widest.toFixed(1), panoX:x.toFixed(2), panoZ:z.toFixed(2),
     ...(aim ? {panoHero:aim.kind, panoHeroYaw:aim.yaw.toFixed(4)} : {})});
@@ -12878,7 +12907,7 @@ function focusedResultPage() {
   const syncScene = onFrame => {
     size = focusedRoomGeometry(space, previewDesign ?? space.aiProposal);
     look = previewDesign ? roomLookBase(draft, space, previewDesign) : roomLook();
-    plan.src = planSource();
+    drawPlan();
     if (mode === 'orbit') sceneApi?.update(look, size, onFrame);
   };
   const syncCosts = () => {
@@ -13375,6 +13404,7 @@ function focusedResultPage() {
         mode === 'plan' ? el('span', {class:'board-caption'}, space.name + '・約 ' + floorAreaPing(size) + ' 坪') : timeBar),
       boardDock,
       boardZoom && el('div', {class:'board-tools'}, boardHint, boardZoom),
+      planControls,
     ] : [
     mode === 'orbit' ? el('div', {class:'focus-orbit-frame'}, stage, !visibleChecks && zoomControls) : stage,
     mode === 'walk' && el('span', {class:'focus-walk-target','aria-hidden':'true'}),

@@ -423,6 +423,50 @@ async function run(mode) {
       assert.deepEqual(record.draft.entry, {path:'say'});
     });
 
+    // #171: a sentence with no room the reader knows printed "[object HTMLParagraphElement],[object HTMLFormElement]".
+    await step('B1″ 說一句沒讀到房間：顯示「還不知道要設計哪個空間」與補充表單，沒有 [object …]', async () => {
+      await page.goto(at('?flow=quick', '#where'));
+      if (phone) await tab('我有圖').click();
+      await main.getByRole('button', {name:'說一句'}).click();
+      const field = main.getByRole('textbox', {name:'想設計什麼空間？', exact:true});
+      await field.fill('我想把臥室改成日式的感覺');
+      await field.press('Enter');
+      const view = main.locator('.flow-quick-text');
+      await view.getByText('還不知道要設計哪個空間。', {exact:true}).waitFor();
+      const text = await view.innerText();
+      assert.doesNotMatch(text, /\[object /, 'no stringified element');
+      assert.doesNotMatch(text, /要設計：。/, 'no empty room list');
+      assert.equal(await view.locator('form.flow-edit-idea').count(), 1, 'the clarify form is shown');
+    });
+
+    // #186: QA measured the 我聽懂的 plan at 390 px: room labels 6–9 px, the scale bar 7.8 px, 工作區 10.4 px.
+    await step('B2 我聽懂的：四房兩廳加工作區，平面圖上每個字（房名、坪數、比例尺、工作區、入口）都 ≥ 11 px', async () => {
+      await page.goto(at('?flow=generative', '#entry'));
+      const field = main.getByRole('textbox', {name:'想設計什麼空間？', exact:true});
+      await field.fill('四房兩廳，要有在家工作的位置');
+      await main.getByRole('button', {name:'送出', exact:true}).click();
+      const plan = main.locator('.concept-plan');
+      await plan.waitFor({timeout:20000});
+      // Measure the laid-out plan: Linux WebKit (CI) can report a zero-width drawing right after it appears, and a redraw
+      // can replace it. Read until the drawing has a width and two reads a frame apart agree.
+      const read = () => plan.evaluate(async svg => {
+        await new Promise(requestAnimationFrame);
+        const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+        return [...svg.querySelectorAll('text')].map(t => ({cls:t.getAttribute('class'), text:t.textContent, px:parseFloat(t.getAttribute('font-size')) * scale}));
+      });
+      let texts = await read();
+      for (let tries = 0, last = ''; tries < 40; tries++) {
+        const key = JSON.stringify(texts);
+        if (key === last && texts.length && texts[0].px > 0) break;
+        last = key;
+        await page.waitForTimeout(100);
+        texts = await read();
+      }
+      for (const cls of ['cp-name', 'cp-area', 'cp-dim-text', 'cp-work', 'cp-entry']) assert.ok(texts.some(t => t.cls?.split(' ').includes(cls)), cls + ' is drawn');
+      const small = texts.filter(t => t.px < 11).map(t => `${t.text} ${t.px.toFixed(1)} px`);
+      assert.deepEqual(small, [], 'every text on the plan is at least 11 px');
+    });
+
     await step('K3：讀圖失敗可在同案用最像的格局繼續，保留已選風格', async () => {
       failRead = true;
       await page.goto(at('?flow=quick', '#where'));

@@ -5,7 +5,7 @@ import { roomRegistry } from './room-registry.js';
 // Pure data: the 3D scene and the construction drawings are both drawn from it.
 import { placementsLayout, setPlacementCatalog } from './placements-layout.js';
 export { setPlacementCatalog };
-import { variantSize } from './edit-furniture-catalog.js';
+import { RESIZE, variantSize } from './edit-furniture-catalog.js';
 
 export const ROOM = { w: 5.0, d: 4.2, h: 2.8 };
 /** Window opening in the back wall (x range, sill and head height, metres). */
@@ -767,6 +767,7 @@ function layoutEdits(edits, removed, positions) {
     positions: { ...(positions ?? {}), ...(e.positions ?? {}) },
     rotations: { ...(e.rotations ?? {}) },
     variants: { ...(e.variants ?? {}) },
+    materials: { ...(e.materials ?? {}) },
     own: e.own ?? [],
     added: e.added ?? [],
     locked: new Set(e.locked ?? []),
@@ -786,6 +787,15 @@ function finish(result, st, space) {
     const odd = quarter(p.turn ?? 0) % 2, sx = odd ? size.d : size.w, sz = odd ? size.w : size.d;
     const fit = (c, s, lo, hi) => (s >= hi - lo ? (lo + hi) / 2 : clamp(c, lo + s / 2, hi - s / 2));
     layout[key] = { ...p, sx, sz, x: fit(p.x, sx, L, R), z: fit(p.z, sz, B, F) };
+  }
+  // A rug the homeowner moved, turned, swapped or recoloured but did not size keeps the size its group gave it, rounded
+  // down to the catalogue's step, as v2 stores an edited rug (room-convert.js sizeFor): both formats draw the same rug
+  // (#195). A size the homeowner set stays as set; converting reports its rounding (size_snapped).
+  const rug = layout.rug, range = RESIZE.rug;
+  if (rug && !rug.curated && range && !Object.hasOwn(st.sizes, 'rug') && [st.positions, st.rotations, st.variants, st.materials].some((o) => Object.hasOwn(o, 'rug'))) {
+    const mm = (m) => Math.round(m * 1000), lo = mm(range.min), hi = mm(range.max), step = mm(range.step);
+    const down = (m) => (lo + Math.floor((Math.min(hi, Math.max(lo, mm(m))) - lo) / step) * step) / 1000;
+    layout.rug = { ...rug, sx: down(rug.sx), sz: down(rug.sz) };
   }
   const flags = (key) => ({ ...(st.locked.has(key) ? { locked: true } : {}), ...(st.hidden.has(key) ? { hidden: true } : {}) });
   for (const key of ['sofa', 'table', 'chair', 'rug', 'sideboard', 'lamp', 'sidetable', 'plant', 'pendant', 'bed', 'nightA', 'nightB']) {
