@@ -2,10 +2,11 @@
 //   node --test prototype/fast-route/test/fengshui-plan-overlay.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DOOR_LABEL, FONT_MAX, FONT_MIN, LayoutMismatchError, planOverlay, textHalfSize } from '../lib/fengshui/plan-overlay.js';
+import { DOOR_LABEL, FONT_SHARE, LayoutMismatchError, READABLE_SHARE, planOverlay, textHalfSize } from '../lib/fengshui/plan-overlay.js';
 import { frontDoor, planBearing, planGridPrerequisites } from '../lib/fengshui/plan-grid.js';
 import { wholeHomePlan } from '../lib/home-plan-svg.js';
 import { presetHome } from './fixtures/home-plan-svg/cases.mjs';
+import { planBox } from './fixtures/fengshui/overlay-checks.mjs';
 
 const EXACT = 1e-9;
 const HOME = presetHome('2r1l', 25);
@@ -28,15 +29,15 @@ const numbers = text => text.trim().split(/[\s,]+/).map(Number);
 
 function read(overlay) {
   const {markup} = overlay;
-  const frame = numbers(tags(markup, 'data-feng-frame')[0].points);
-  const lines = tags(markup, 'data-feng-line').map(line => [[+line.x1, +line.y1], [+line.x2, +line.y2]]);
+  const segments = marker => tags(markup, marker).map(line => [[+line.x1, +line.y1], [+line.x2, +line.y2]]);
+  const frame = segments('data-feng-frame'), lines = segments('data-feng-line');
   const directions = [...markup.matchAll(/<text data-feng-direction="(\w+)"([^>]*)>([^<]*)<\/text>/g)]
     .map(([, key, rest, name]) => ({key, name, at:[+attrs(rest).x, +attrs(rest).y], font:+attrs(rest)['font-size']}));
   const circle = tags(markup, 'data-feng-door')[0];
   const path = numbers(tags(markup, 'data-feng-arrow')[0].d.replace(/[ML]/g, ' '));
   const label = markup.match(/<text data-feng-door-label=""([^>]*)>([^<]*)<\/text>/);
   return {
-    frame:[0, 2, 4, 6].map(i => [frame[i], frame[i + 1]]), lines, directions,
+    frame, lines, directions,
     circle:{center:[+circle.cx, +circle.cy], r:+circle.r},
     arrow:{start:[path[0], path[1]], tip:[path[2], path[3]], wings:[[path[4], path[5]], [path[8], path[9]]]},
     label:{text:label[2], at:[+attrs(label[1]).x, +attrs(label[1]).y], font:+attrs(label[1])['font-size']},
@@ -100,46 +101,56 @@ test('一致性：不同格局（2房1廳 25 坪的 grid 配 3房2廳 30 坪）�
 
 /* ---------- the nine palaces and the eight directions ---------- */
 
-test('九宮分界：外框四角與兩直兩橫的線，轉正後等於 grid.cells 的三等分座標', () => {
+const insideBox = ([x, z], b) => x >= b.x0 - EXACT && x <= b.x1 + EXACT && z >= b.z0 - EXACT && z <= b.z1 + EXACT;
+
+test('九宮分界與外框：只畫在平面圖範圍內；轉正後外框在 grid.bounds 的邊上，分界在 grid.cells 的三等分座標上，兩直兩橫都有畫', () => {
   for (const facing of [180, 37]) {
-    const grid = gridOf(HOME, facing), drawn = read(planOverlay(grid, HOME));
+    const grid = gridOf(HOME, facing), drawn = read(planOverlay(grid, HOME)), plan = planBox(HOME);
     const {x0, x1, z0, z1} = grid.bounds;
-    drawn.frame.map(grid.toNorthUp).forEach((point, i) => nearPoint(point, [[x0, z0], [x1, z0], [x1, z1], [x0, z1]][i], `${facing} corner ${i}`));
     const cell = key => grid.cells.find(item => item.key === key);
     const xs = [cell('northwest').x1, cell('north').x1], zs = [cell('northwest').z1, cell('west').z1];
-    const expected = [
-      [[xs[0], z0], [xs[0], z1]], [[x0, zs[0]], [x1, zs[0]]],
-      [[xs[1], z0], [xs[1], z1]], [[x0, zs[1]], [x1, zs[1]]],
-    ];
-    assert.equal(drawn.lines.length, 4);
-    drawn.lines.forEach(([a, b], i) => {
-      nearPoint(grid.toNorthUp(a), expected[i][0], `${facing} line ${i} start`);
-      nearPoint(grid.toNorthUp(b), expected[i][1], `${facing} line ${i} end`);
-    });
+    const on = (value, target) => Math.abs(value - target) <= 1e-6;
+    /** Which full north-up line a drawn segment lies on (both ends on it), or null. */
+    const lineOf = (segment, lines) => lines.findIndex(([axis, value]) => segment.map(grid.toNorthUp).every(point => on(point[axis], value)));
+
+    // 外框只留落在平面圖範圍內的部分：37° 時轉正的外框整圈在範圍外，一段都不畫；180° 時與範圍的邊重合。
+    if (facing === 180) assert.ok(drawn.frame.length >= 1, `${facing} frame drawn`);
+    for (const segment of drawn.frame) {
+      assert.ok(segment.every(point => insideBox(point, plan)), `${facing} frame segment inside the plan`);
+      assert.notEqual(lineOf(segment, [[0, x0], [0, x1], [1, z0], [1, z1]]), -1, `${facing} frame segment on grid.bounds`);
+    }
+    const thirds = [[0, xs[0]], [0, xs[1]], [1, zs[0]], [1, zs[1]]], seen = new Set();
+    for (const segment of drawn.lines) {
+      assert.ok(segment.every(point => insideBox(point, plan)), `${facing} divider inside the plan`);
+      const index = lineOf(segment, thirds);
+      assert.notEqual(index, -1, `${facing} divider on a third`);
+      seen.add(index);
+    }
+    assert.equal(seen.size, 4, `${facing} two vertical and two horizontal dividers`);
   }
 });
 
-test('八方：8 個不同的完整名稱，各在外框外對應的區域，字框互不重疊也不碰框線；中宮不標', () => {
-  const regions = {
-    north:([x, z], b) => x >= b.x0 && x <= b.x1 && z < b.z0, northeast:([x, z], b) => x > b.x1 && z < b.z0,
-    east:([x, z], b) => x > b.x1 && z >= b.z0 && z <= b.z1, southeast:([x, z], b) => x > b.x1 && z > b.z1,
-    south:([x, z], b) => x >= b.x0 && x <= b.x1 && z > b.z1, southwest:([x, z], b) => x < b.x0 && z > b.z1,
-    west:([x, z], b) => x < b.x0 && z >= b.z0 && z <= b.z1, northwest:([x, z], b) => x < b.x0 && z < b.z0,
-  };
+test('八方：8 個不同的完整名稱，轉正後各在自己的宮、在平面圖範圍外，字框互不重疊也不碰線；中宮不標', () => {
   const names = {north:'北', northeast:'東北', east:'東', southeast:'東南', south:'南', southwest:'西南', west:'西', northwest:'西北'};
+  const palace = ([x, z], {x0, x1, z0, z1}) => {
+    const col = x < x0 + (x1 - x0) / 3 ? 0 : x > x0 + (x1 - x0) * 2 / 3 ? 2 : 1;
+    const row = z < z0 + (z1 - z0) / 3 ? 0 : z > z0 + (z1 - z0) * 2 / 3 ? 2 : 1;
+    return [['northwest', 'north', 'northeast'], ['west', 'center', 'east'], ['southwest', 'south', 'southeast']][row][col];
+  };
   for (const facing of [180, 37]) {
-    const grid = gridOf(HOME, facing), drawn = read(planOverlay(grid, HOME));
+    const grid = gridOf(HOME, facing), drawn = read(planOverlay(grid, HOME)), plan = planBox(HOME);
     assert.equal(drawn.directions.length, 8);
     assert.deepEqual(Object.fromEntries(drawn.directions.map(item => [item.key, item.name])), names);
     assert.equal(new Set(drawn.directions.map(item => item.name)).size, 8);
     assert.ok(!drawn.directions.some(item => item.name === '中'));
-    for (const item of drawn.directions) assert.ok(regions[item.key](grid.toNorthUp(item.at), grid.bounds), `${facing} ${item.key}`);
+    for (const item of drawn.directions) assert.equal(palace(grid.toNorthUp(item.at), grid.bounds), item.key, `${facing} ${item.key} palace`);
 
     const boxes = drawn.directions.map(item => ({key:item.key, box:boxOf(item.name, item.at, item.font)}));
-    const edges = drawn.frame.map((point, i) => [point, drawn.frame[(i + 1) % 4]]);
+    const segments = [...drawn.frame, ...drawn.lines];
     for (const [i, a] of boxes.entries()) {
+      assert.ok(!overlaps(a.box, plan), `${facing} ${a.key} is on the plan`);
       for (const b of boxes.slice(i + 1)) assert.ok(!overlaps(a.box, b.box), `${facing} ${a.key} × ${b.key}`);
-      for (const edge of edges) assert.ok(!segmentHitsBox(edge, a.box), `${facing} ${a.key} touches the frame`);
+      for (const segment of segments) assert.ok(!segmentHitsBox(segment, a.box), `${facing} ${a.key} touches a line`);
     }
     // 大門字樣也不壓到八方字。
     const doorBox = boxOf(drawn.label.text, drawn.label.at, drawn.label.font);
@@ -149,13 +160,13 @@ test('八方：8 個不同的完整名稱，各在外框外對應的區域，字
 
 /* ---------- the view grows, names and pins keep their size ---------- */
 
-test('points 涵蓋外框、八方字框、大門字框、圈與箭頭；37° 需要擴框，全部 points 都在 viewBox 內', () => {
+test('points 涵蓋外框、分界、八方字框、大門字框、圈與箭頭；八方字在平面圖外，需要擴框，全部 points 都在 viewBox 內', () => {
   const plainView = viewBoxOf(wholeHomePlan(HOME, null, []));
   for (const facing of [180, 37]) {
     const grid = gridOf(HOME, facing), overlay = planOverlay(grid, HOME), drawn = read(overlay);
     const has = point => overlay.points.some(item => Math.hypot(item[0] - point[0], item[1] - point[1]) <= EXACT);
     const corners = box => [[box.x0, box.z0], [box.x1, box.z0], [box.x1, box.z1], [box.x0, box.z1]];
-    for (const point of drawn.frame) assert.ok(has(point), `${facing} frame corner`);
+    for (const point of [...drawn.frame, ...drawn.lines].flat()) assert.ok(has(point), `${facing} line end`);
     for (const item of drawn.directions) for (const point of corners(boxOf(item.name, item.at, item.font))) assert.ok(has(point), `${facing} ${item.key} box`);
     for (const point of corners(boxOf(drawn.label.text, drawn.label.at, drawn.label.font))) assert.ok(has(point), `${facing} door label box`);
     const [cx, cz] = drawn.circle.center, r = drawn.circle.r;
@@ -164,19 +175,22 @@ test('points 涵蓋外框、八方字框、大門字框、圈與箭頭；37° �
 
     const view = viewBoxOf(wholeHomePlan(HOME, null, [], overlay));
     for (const point of overlay.points) assert.ok(inView(point, view), `${facing} ${point} in ${view}`);
-    if (facing === 37) assert.ok(drawn.frame.some(point => !inView(point, plainView)), 'at 37° the frame leaves the rooms-only view');
+    const labelCorners = drawn.directions.flatMap(item => corners(boxOf(item.name, item.at, item.font)));
+    assert.ok(labelCorners.some(point => !inView(point, plainView)), `${facing} the names leave the rooms-only view`);
   }
 });
 
-test('字級以公尺計，夾在上下限內；擴框後不變', () => {
+test('字級：八方與大門同一個字級，是擴框後圖寬的 1/30（在 318px 寬的圖上約 10.6px），不低於 10px；一般格局不走例外', () => {
   for (const [id, ping] of [['studio', 8], ['2r1l', 25], ['4r+', 50]]) {
     const home = presetHome(id, ping);
     for (const facing of [180, 37]) {
-      const drawn = read(planOverlay(gridOf(home, facing), home));
+      const overlay = planOverlay(gridOf(home, facing), home), drawn = read(overlay);
       const fonts = new Set([...drawn.directions.map(item => item.font), drawn.label.font]);
       assert.equal(fonts.size, 1, `${id} ${facing}`);
-      const [font] = fonts;
-      assert.ok(font >= FONT_MIN && font <= FONT_MAX, `${id} ${facing}: ${font}`);
+      const [font] = fonts, width = viewBoxOf(wholeHomePlan(home, null, [], overlay))[2];
+      near(font / width, FONT_SHARE, 1e-5 * FONT_SHARE, `${id} ${facing} share`);
+      assert.ok(font >= width * READABLE_SHARE, `${id} ${facing} readable`);
+      assert.equal(overlay.shrunk, undefined, `${id} ${facing}`);
     }
   }
 });
