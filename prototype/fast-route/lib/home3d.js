@@ -5,6 +5,11 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { slabGeometry } from './home-shell.js';
 import { STYLES } from './taste.js';
@@ -24,6 +29,26 @@ const CAP_DEPTH = 0.012;
 const SPAN_EPSILON = 1e-7;
 const WALL_TILE = 1.6;
 const SUN_DIRECTION = new T.Vector3(-0.45, 1, 0.35);
+const BASE_MARGIN = 0.32;   // the floor slab the home stands on reaches this far past the outer walls (metres)
+const BASE_DEPTH = 0.22;
+
+/** Room kind from its type or name: decides the floor finish when the owner has not picked one. */
+export function floorKind(room) {
+  const text = `${room.type ?? ''} ${room.name ?? ''}`;
+  if (/衛|浴|廁/.test(text)) return 'bath';
+  if (/廚/.test(text)) return 'kitchen';
+  if (/陽台|露台|陽臺/.test(text)) return 'balcony';
+  return 'room';
+}
+const TILE_TINT = {bath:'#e6e2dc', kitchen:'#ece6dc', balcony:'#cfc8bd'};
+/** AESTHETIC-BAR palette: walls warm off-white, not grey. A pale, near-neutral style wall turns into WARM_WHITE. */
+const WARM_WHITE = '#f3eee6';
+function warmWall(tint) {
+  const hsl = tint.getHSL({});
+  return hsl.l > 0.78 && hsl.s < 0.35 ? new T.Color(WARM_WHITE).lerp(tint, 0.25) : tint;
+}
+/** Wood floors a touch richer (mid oak) in the whole-home view, multiplied over the style's scan or planks. */
+const FLOOR_WARMTH = '#ecd5b6';
 
 function wallParts(length, height, openings) {
   const cuts = openings.map(opening => ({
@@ -127,23 +152,16 @@ export function insetPolygon(polygon, d) {
   });
 }
 
-/** A flat ring on the floor between two insets of the room's outline. */
-function floorBand(polygon, from, to, material) {
-  const shape = new T.Shape(insetPolygon(polygon, from).map(([x, z]) => new T.Vector2(x, -z)));
-  shape.holes.push(new T.Path(insetPolygon(polygon, to).map(([x, z]) => new T.Vector2(x, -z))));
-  const mesh = new T.Mesh(new T.ShapeGeometry(shape, 1).rotateX(-Math.PI / 2), material);
-  mesh.renderOrder = 2;
-  return mesh;
-}
-
-/** The chosen room's outline: an ink band just inside the walls with a paper edge, so it reads on light and dark floors alike. */
+/**
+ * The chosen room: a soft warm tint over its floor, kept just inside the walls. A drawn ring showed as loose strips
+ * wherever a door gap or a low wall let it through; a tint there just reads as that room's floor.
+ */
 function selectionOutline(room, materials) {
-  const xs = room.polygon.map(([x]) => x), zs = room.polygon.map(([, z]) => z);
-  const span = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
-  const band = Math.min(0.14, span * 0.08), edge = 0.07;
+  const shape = new T.Shape(insetPolygon(room.polygon, 0.08).map(([x, z]) => new T.Vector2(x, -z)));
+  const tint = new T.Mesh(new T.ShapeGeometry(shape, 1).rotateX(-Math.PI / 2), materials.tint);
+  tint.renderOrder = 2;
   const outline = new T.Group();
-  outline.add(floorBand(room.polygon, edge, edge + band, materials.ink));
-  outline.add(floorBand(room.polygon, edge + band, edge + band + 0.035, materials.paper));
+  outline.add(tint);
   return outline;
 }
 
@@ -259,10 +277,11 @@ export function buildHomeOverview(home, {
   const model = new T.Group();
   const rooms = new Map();
   const targets = [];
-  // The chosen room gets an outline, never a fill: a tinted floor reads as a green floor.
+  // The chosen room gets a light warm tint (selectionOutline), never a solid fill: a strong tint reads as a painted floor.
   const selectionMaterials = {
-    ink: new T.MeshBasicMaterial({color: '#1f1d1a', opacity: 0.88, transparent: true, depthWrite: false}),
-    paper: new T.MeshBasicMaterial({color: '#f6f4ef', opacity: 0.95, transparent: true, depthWrite: false}),
+    // warm and see-through: the floor, rugs and shadows still read through it, and it never draws a line into the model
+    tint: new T.MeshBasicMaterial({color: '#e8925c', opacity: 0.4, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1}),
   };
   const selectables = selectableRoomIds == null ? null : new Set(selectableRoomIds);
   const storeys = new Map((home.storeys ?? []).map(storey => [storey.id, storey]));
@@ -275,7 +294,16 @@ export function buildHomeOverview(home, {
     const tint = color(look.floor, STYLES.muji.floor);
     // A hallway shares the home's colour, a little lighter so it reads as passage.
     if (room.type === '走道') return drawnSurface(look.floorType, tint.lerp(new T.Color('#ffffff'), 0.3));
-    return scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6}) || drawnSurface(look.floorType, tint);
+    // Kitchens, bathrooms and balconies get tiles, the way they are built, unless the owner chose a floor there.
+    const kind = floorKind(room);
+    if (kind !== 'room') {
+      const tile = new T.MeshStandardMaterial({...proceduralSurface(kind === 'balcony' ? 'concrete' : 'tile'), color: new T.Color(TILE_TINT[kind])});
+      tile.roughness = kind === 'bath' ? 0.35 : 0.5;
+      return tile;
+    }
+    const wood = scanned(assets, look.floorTex, look.floor, {envMapIntensity: 0.6}) || drawnSurface(look.floorType, tint);
+    if (!['tile', 'carpet', 'concrete'].includes(look.floorType)) wood.color.multiply(new T.Color(FLOOR_WARMTH));
+    return wood;
   };
   const renderPieces = ({room, size, look, assets, materials}) => furnishRoom(room, size, look, assets, materials, requestRender);
 
@@ -311,15 +339,18 @@ export function buildHomeOverview(home, {
     if (!openingsByWall.has(opening.wall)) openingsByWall.set(opening.wall, []);
     openingsByWall.get(opening.wall).push(opening);
   }
-  const glass = new T.MeshPhysicalMaterial({color: '#bcd3da', roughness: 0.08, metalness: 0, transparent: true, opacity: 0.38});
+  const glass = new T.MeshPhysicalMaterial({color: '#c9dde3', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.32, envMapIntensity: 1.4});
   const threshold = matte('#947756');
-  const capMaterial = matte('#3b3631');
+  // The cut top of a wall reads as fresh plaster, not a drawn line: light, so the home does not look framed in ink.
+  const capMaterial = matte(WARM_WHITE);
+  const frameMaterial = new T.MeshStandardMaterial({color:'#f7f5f0', roughness:0.55});
+  const sillMaterial = new T.MeshStandardMaterial({color:'#e9e4dc', roughness:0.6});
   const wallHeight = new Map(home.rooms.map(room => [room.id, room.ceiling ?? storeys.get(room.storey)?.height ?? defaultHeight]));
   const wallMaterials = new Map();
   const wallMaterial = (feel, assets) => {
     const key = [feel?.wall, feel?.wallTex, assets?.tex?.[feel?.wallTex]?.diff?.uuid].join('|');
     if (wallMaterials.has(key)) return wallMaterials.get(key);
-    const tint = color(feel?.wall, STYLES.muji.wall);
+    const tint = warmWall(color(feel?.wall, STYLES.muji.wall));
     const wallKind = feel?.wallType === 'tile' || feel?.wallType === 'concrete' ? feel.wallType : 'plaster';
     const material = scanned(assets, feel?.wallTex, '#' + tint.getHexString()) || drawnSurface(wallKind, tint);
     wallMaterials.set(key, material);
@@ -359,7 +390,9 @@ export function buildHomeOverview(home, {
       wallGroup.add(solid);
       targets.push(solid);
       // A dark band on the cut edge reads as a drawn section, like the plan's wall line.
-      const tops = parts.filter(part => Math.abs(part.top - height) < 1e-6);
+      // A window cut through the section line gets the same light cap, so the wall top reads unbroken instead of a dark slot.
+      const tops = [...parts.filter(part => Math.abs(part.top - height) < 1e-6),
+        ...cuts.filter(cut => cut.opening.kind === 'window' && cut.head >= height - 1e-6)];
       if (tops.length) {
         const caps = tops.map(({start, end}) => new T.BoxGeometry(end - start, CAP_DEPTH, wall.thickness + 0.004)
           .translate((start + end) / 2, height + CAP_DEPTH / 2, 0));
@@ -380,10 +413,33 @@ export function buildHomeOverview(home, {
       insert.position.set((start + end) / 2, window ? sill + paneHeight / 2 : sill + 0.003, 0);
       wallGroup.add(insert);
       targets.push(insert);
+      if (window) {
+        // A window reads as a window: a white frame round the pane and a sill that sticks out a little on both sides.
+        const w = end - start, mid = (start + end) / 2, f = 0.05, depth = Math.min(0.08, wall.thickness * 0.8);
+        const top = Math.min(head, height);
+        const pieces = [
+          [w, f, depth, mid, sill + f / 2], [f, top - sill, depth, start + f / 2, (sill + top) / 2], [f, top - sill, depth, end - f / 2, (sill + top) / 2],
+          [f * 0.6, top - sill, depth * 0.6, mid, (sill + top) / 2],
+        ];
+        if (head <= height) pieces.push([w, f, depth, mid, head - f / 2]);
+        for (const [sx, sy, sz, px, py] of pieces) {
+          if (sy <= 0) continue;
+          const bar = new T.Mesh(new T.BoxGeometry(sx, sy, sz), frameMaterial);
+          bar.position.set(px, py, 0);
+          bar.name = `frame:${opening.id}`;
+          bar.castShadow = true;
+          wallGroup.add(bar);
+        }
+        const ledge = new T.Mesh(new T.BoxGeometry(w + 0.08, 0.03, wall.thickness + 0.06), sillMaterial);
+        ledge.position.set(mid, sill - 0.015, 0);
+        ledge.name = `sill:${opening.id}`;
+        ledge.receiveShadow = ledge.castShadow = true;
+        wallGroup.add(ledge);
+      }
     }
   }
 
-  const columnMaterial = matte(STYLES.muji.wall);
+  const columnMaterial = matte(warmWall(color(STYLES.muji.wall)));
   for (const column of home.columns ?? []) {
     const height = Math.min(column.height ?? storeys.get(column.storey)?.height ?? defaultHeight, CUT_HEIGHT);
     const solid = new T.Mesh(slabGeometry(column.polygon, {depth: height, up: false}), columnMaterial);
@@ -391,6 +447,19 @@ export function buildHomeOverview(home, {
     solid.castShadow = true;
     model.add(solid);
     targets.push(solid);
+  }
+
+  // The home stands on its own floor slab, a little wider than the outer walls, so it reads as a built model.
+  const footprint = new T.Box3();
+  for (const room of home.rooms) for (const [x, z] of room.polygon) footprint.expandByPoint(new T.Vector3(x, 0, z));
+  const baseMaterial = new T.MeshStandardMaterial({color:'#ebe6de', roughness:0.9});
+  if (!footprint.isEmpty()) {
+    const size = footprint.getSize(new T.Vector3()), center = footprint.getCenter(new T.Vector3());
+    const base = new T.Mesh(new T.BoxGeometry(size.x + BASE_MARGIN * 2, BASE_DEPTH, size.z + BASE_MARGIN * 2), baseMaterial);
+    base.position.set(center.x, -FLOOR_DEPTH - BASE_DEPTH / 2 + 0.002, center.z);
+    base.name = 'base';
+    base.receiveShadow = base.castShadow = true;
+    model.add(base);
   }
 
   model.updateMatrixWorld(true);
@@ -402,8 +471,23 @@ export function buildHomeOverview(home, {
     if (selected) selected.visible = true;
   }
   setSelectedRoom(selectedRoomId);
+  /**
+   * Corners of every visible mesh's box: a much tighter outline than the home's one box, whose far top corners
+   * (lifted to the tallest wardrobe) are empty air and would make the framing leave a band of empty view.
+   */
+  function framePoints() {
+    const points = [], box = new T.Box3();
+    model.updateMatrixWorld(true);
+    model.traverseVisible(part => {
+      if (!part.isMesh || part.name.startsWith('selection:')) return;
+      box.setFromObject(part);
+      if (box.isEmpty()) return;
+      for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) points.push(new T.Vector3(x, y, z));
+    });
+    return points.length ? points : null;
+  }
   return {
-    model, bounds, setSelectedRoom,
+    model, bounds, setSelectedRoom, framePoints,
     applyRoomAssets(id, assets) {
       const view = rooms.get(id);
       if (disposed || !view || view.room.type === '走道' || view.assets === assets) return;
@@ -444,7 +528,7 @@ export function buildHomeOverview(home, {
       }
       rooms.clear();
       const geometries = new Set();
-      const materials = new Set([glass, threshold, capMaterial, columnMaterial, ...Object.values(selectionMaterials), ...wallMaterials.values()]);
+      const materials = new Set([glass, threshold, capMaterial, frameMaterial, sillMaterial, baseMaterial, columnMaterial, ...Object.values(selectionMaterials), ...wallMaterials.values()]);
       model.traverse(object => {
         if (object.geometry) geometries.add(object.geometry);
         if (object.material) for (const material of [object.material].flat()) materials.add(material);
@@ -457,51 +541,90 @@ export function buildHomeOverview(home, {
   };
 }
 
-function unobstructedAreas(view, controls) {
-  let areas = [{left:0, top:0, right:view.width, bottom:view.height}];
+/** The page's cards over the 3D area, as rectangles in the container's pixels, with a small gap round each. */
+function obstacleRects(view, controls) {
+  const rects = [];
   for (const control of controls) {
     const box = control.getBoundingClientRect();
     if (!box.width || !box.height) continue;
-    // Reserve a small gap outside the card and its shadow.
-    const left = box.left - view.left - 8, top = box.top - view.top - 8;
-    const right = box.right - view.left + 8, bottom = box.bottom - view.top + 8;
-    areas = areas.flatMap(area => {
-      if (left >= area.right || right <= area.left || top >= area.bottom || bottom <= area.top) return [area];
-      return [
-        {...area, right:left},
-        {...area, left:right},
-        {...area, bottom:top},
-        {...area, top:bottom},
-      ].filter(rect => rect.right > rect.left && rect.bottom > rect.top);
-    });
+    const rect = {left:box.left - view.left - 8, top:box.top - view.top - 8, right:box.right - view.left + 8, bottom:box.bottom - view.top + 8};
+    if (rect.right > 0 && rect.left < view.width && rect.bottom > 0 && rect.top < view.height) rects.push(rect);
   }
-  return areas;
+  return rects;
 }
 
-/** Fit the visible frame to the current orbit, including where the sun projects the model onto the ground. */
-function fitHomeViewport(camera, bounds, view, groundY, padding, areas) {
+/** Convex hull (counter-clockwise) of 2D points, monotone chain. */
+function hull2(points) {
+  const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  if (p.length < 3) return p;
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower = [], upper = [];
+  for (const q of p) { while (lower.length >= 2 && cross(lower.at(-2), lower.at(-1), q) <= 0) lower.pop(); lower.push(q); }
+  for (const q of p.reverse()) { while (upper.length >= 2 && cross(upper.at(-2), upper.at(-1), q) <= 0) upper.pop(); upper.push(q); }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+/** Separating-axis test: does the convex polygon (screen pixels, y down) overlap the rectangle? */
+function hullHitsRect(poly, rect) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const q of poly) { minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y); }
+  if (maxX <= rect.left || minX >= rect.right || maxY <= rect.top || minY >= rect.bottom) return false;
+  const corners = [[rect.left, rect.top], [rect.right, rect.top], [rect.right, rect.bottom], [rect.left, rect.bottom]];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], nx = b.y - a.y, ny = a.x - b.x;
+    const side = poly.reduce((s, q) => s + (q.x - a.x) * nx + (q.y - a.y) * ny, 0);
+    // every rectangle corner on the far side of this edge (away from the polygon) separates them
+    if (corners.every(([x, y]) => ((x - a.x) * nx + (y - a.y) * ny) * side >= 0 ? false : true)) return false;
+  }
+  return true;
+}
+
+/**
+ * Fit the visible frame to the current orbit as large as the free space allows. The home's real outline (the hull of
+ * its box corners as seen from the camera), not its bounding rectangle, has to keep clear of the page's cards, so the
+ * empty corners of an oblique view may tuck in beside a card. The ground shadow may run under a card.
+ */
+function fitHomeViewport(camera, bounds, view, padding, obstacles, points = null) {
   camera.updateMatrixWorld();
   const extent = new T.Box2();
   const point = new T.Vector3();
-  const shadowDrop = (bounds.max.y - groundY) / SUN_DIRECTION.y;
+  const corners = [];
+  const world = points ?? [];
+  if (!points) for (const x of [bounds.min.x, bounds.max.x]) for (const z of [bounds.min.z, bounds.max.z]) for (const y of [bounds.min.y, bounds.max.y]) world.push(new T.Vector3(x, y, z));
+  for (const p of world) {
+    point.copy(p).applyMatrix4(camera.matrixWorldInverse);
+    extent.expandByPoint(point);
+    corners.push({x:point.x, y:point.y});
+  }
+  // The day sun's ground shadow stays inside the frame too (it may still run under a card: it is not in the outline).
+  const drop = (Math.min(bounds.max.y, CUT_HEIGHT) - bounds.min.y) / SUN_DIRECTION.y; // the outer walls cast the edge
   for (const x of [bounds.min.x, bounds.max.x]) for (const z of [bounds.min.z, bounds.max.z]) {
-    extent.expandByPoint(point.set(x, bounds.min.y, z).applyMatrix4(camera.matrixWorldInverse));
-    extent.expandByPoint(point.set(x, bounds.max.y, z).applyMatrix4(camera.matrixWorldInverse));
-    extent.expandByPoint(point.set(x - SUN_DIRECTION.x * shadowDrop, groundY, z - SUN_DIRECTION.z * shadowDrop)
-      .applyMatrix4(camera.matrixWorldInverse));
+    extent.expandByPoint(point.set(x - SUN_DIRECTION.x * drop, bounds.min.y, z - SUN_DIRECTION.z * drop).applyMatrix4(camera.matrixWorldInverse));
   }
   const size = extent.getSize(new T.Vector2());
   const center = extent.getCenter(new T.Vector2());
   const midX = view.width / 2, midY = view.height / 2;
-  let fit;
-  for (const {left, top, right, bottom} of areas) {
-    const scale = Math.min((right - left) / size.x, (bottom - top) / size.y) / padding;
+  const outline = hull2(corners);
+  const margin = Math.min(view.width, view.height) * (padding - 1) / 2;
+  const place = (scale, x, y) => outline.map(q => ({x:x + (q.x - center.x) * scale, y:y - (q.y - center.y) * scale}));
+  const steps = 18;
+  const fits = scale => {
     const halfWidth = size.x * scale / 2, halfHeight = size.y * scale / 2;
-    const x = T.MathUtils.clamp(midX, left + halfWidth, right - halfWidth);
-    const y = T.MathUtils.clamp(midY, top + halfHeight, bottom - halfHeight);
-    const shift = (x - midX) ** 2 + (y - midY) ** 2;
-    if (!fit || scale > fit.scale || (scale === fit.scale && shift < fit.shift)) fit = {scale, x, y, shift};
-  }
+    const [x0, x1] = [margin + halfWidth, view.width - margin - halfWidth], [y0, y1] = [margin + halfHeight, view.height - margin - halfHeight];
+    if (x0 > x1 || y0 > y1) return null;
+    let best = null;
+    for (let i = 0; i <= steps; i++) for (let j = 0; j <= steps; j++) {
+      const x = x0 + (x1 - x0) * i / steps, y = y0 + (y1 - y0) * j / steps;
+      const shift = (x - midX) ** 2 + (y - midY) ** 2;
+      if (best && shift >= best.shift) continue;
+      const poly = place(scale, x, y);
+      if (!obstacles.some(rect => hullHitsRect(poly, rect))) best = {scale, x, y, shift};
+    }
+    return best;
+  };
+  let low = 0, high = Math.min((view.width - 2 * margin) / size.x, (view.height - 2 * margin) / size.y), fit = null;
+  if ((fit = fits(high))) low = high;
+  else for (let k = 0; k < 9; k++) { const mid = (low + high) / 2, found = fits(mid); if (found) { fit = found; low = mid; } else high = mid; }
   const {scale, x, y} = fit ?? {scale:Math.min(view.width / size.x, view.height / size.y) / padding, x:midX, y:midY};
   const offsetScale = scale * camera.zoom;
   const cameraX = center.x + (midX - x) / offsetScale, cameraY = center.y + (y - midY) / offsetScale;
@@ -519,7 +642,7 @@ function fitHomeViewport(camera, bounds, view, groundY, padding, areas) {
 export function initialDirection(bounds, aspect = 1) {
   const size = bounds.getSize(new T.Vector3());
   const acrossX = (size.x >= size.z) === (aspect >= 1);
-  return acrossX ? new T.Vector3(0.35, 1.45, 1) : new T.Vector3(1, 1.45, 0.35);
+  return acrossX ? new T.Vector3(0.6, 0.85, 1) : new T.Vector3(1, 0.85, 0.35);
 }
 
 /** Aim the sun's shadow camera at the whole home so every room casts and receives soft shadows. */
@@ -549,9 +672,13 @@ export function mountHome3D(container, home, options = {}) {
   try { renderer = new T.WebGLRenderer({alpha: true, antialias: true}); } catch { return null; }
   if (!renderer.getContext?.()) { renderer.dispose(); return null; }
   const coarse = globalThis.matchMedia?.('(pointer: coarse), (max-width: 720px)')?.matches ?? false;
+  const mountedAt = performance.now();
+  // tech-plan §stats: count every pass of a frame, so reset by hand before each frame.
+  renderer.info.autoReset = false;
+  const stats = {frames: 0, firstFrameMs: null};
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -562,20 +689,46 @@ export function mountHome3D(container, home, options = {}) {
   roomEnvironment.dispose();
   pmrem.dispose();
   scene.environment = environment.texture;
-  if ('environmentIntensity' in scene) scene.environmentIntensity = 0.55;
-  scene.add(new T.HemisphereLight('#fffaf2', '#b8ab98', 0.75));
-  const sun = new T.DirectionalLight('#fff3df', 2.4);
+  if ('environmentIntensity' in scene) scene.environmentIntensity = 0.42;
+  scene.add(new T.HemisphereLight('#fffaf2', '#b8ab98', 0.42));
+  const sun = new T.DirectionalLight('#fff3df', 3.1);
   sun.castShadow = true;
   sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.02;
   sun.shadow.radius = 4;
   scene.add(sun, sun.target);
-  const ground = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShadowMaterial({opacity: 0.16}));
+  // The single-room view's apartment light (Poly Haven CC0, 100 KB) for reflections and soft fill, once it arrives.
+  let hdri = null;
+  new EXRLoader().loadAsync(new URL('../assets/env/apartment.exr', import.meta.url).href).then(texture => {
+    if (disposed) { texture.dispose(); return; }
+    texture.mapping = T.EquirectangularReflectionMapping;
+    const generator = new T.PMREMGenerator(renderer);
+    hdri = generator.fromEquirectangular(texture);
+    generator.dispose();
+    texture.dispose();
+    scene.environment = hdri.texture;
+    invalidate();
+  }).catch(() => {});
+  const ground = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShadowMaterial({opacity: 0.22}));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
 
+  // Ambient occlusion (contact shadows in corners and under furniture) on larger screens only; phones skip it.
+  let composer = null, ao = null;
+  const wantAO = !coarse && options.ambientOcclusion !== false;
+  const buildComposer = () => {
+    if (composer || !wantAO) return;
+    composer = new EffectComposer(renderer, new T.WebGLRenderTarget(1, 1, {type: T.HalfFloatType, samples: 4}));
+    composer.addPass(new RenderPass(scene, camera));
+    ao = new GTAOPass(scene, camera, 1, 1);
+    ao.blendIntensity = 0.85;
+    ao.updateGtaoMaterial({radius: 0.35, distanceExponent: 1.3, thickness: 1, scale: 1, samples: 12});
+    ao.updatePdMaterial({lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 12});
+    composer.addPass(ao);
+    composer.addPass(new OutputPass());
+  };
   // One look per room, asked for once, so the colours, the scanned materials and later updates agree.
   let looks = new Map(), sizes = new Map();
   let assets = null;
@@ -614,15 +767,30 @@ export function mountHome3D(container, home, options = {}) {
   let view, frameAreas;
   let frame = null, gesture = null, disposed = false, generation = 0;
   let assetFrame = null, assetTimer = null, coverTimer, orbiting = false, inputIdleAt = 0;
-  const startOrbit = () => { orbiting = true; };
-  const endOrbit = () => { orbiting = false; inputIdleAt = performance.now() + 80; };
+  // tech-plan mobile tier: draw at 1x while a finger drags, back to 1.5x when it lets go.
+  const baseRatio = () => Math.min(globalThis.devicePixelRatio || 1, coarse ? 1.5 : 1.75);
+  const applyRatio = ratio => {
+    if (!view || renderer.getPixelRatio() === ratio) return;
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(view.width, view.height, false);
+    if (composer) { composer.setPixelRatio(ratio); composer.setSize(view.width, view.height); }
+  };
+  const startOrbit = () => { orbiting = true; if (coarse) applyRatio(1); };
+  const endOrbit = () => { orbiting = false; inputIdleAt = performance.now() + 80; if (coarse) applyRatio(baseRatio()); invalidate(); };
   const invalidate = () => {
     if (disposed || frame !== null) return;
     frame = requestAnimationFrame(() => {
       frame = null;
       if (!view) return;
-      fitHomeViewport(camera, overview.bounds, view, ground.position.y, framePadding, frameAreas);
-      renderer.render(scene, camera);
+      fitHomeViewport(camera, overview.bounds, view, framePadding, frameAreas, overview.framePoints?.());
+      renderer.info.reset();
+      // AO only on a still frame: a drag skips the AO pass, the frame after it lets go adds the contact shadows. Stay on
+      // the composer either way: drawing straight to the screen needs other shader variants and stalls the first drag.
+      if (ao) ao.enabled = !orbiting;
+      if (composer) composer.render();
+      else renderer.render(scene, camera);
+      stats.frames += 1;
+      if (stats.firstFrameMs === null) stats.firstFrameMs = Math.round(performance.now() - mountedAt);
     });
   };
   requestPaint = invalidate;
@@ -639,10 +807,13 @@ export function mountHome3D(container, home, options = {}) {
     const {width, height} = bounds;
     if (width <= 0 || height <= 0) return;
     view = bounds;
-    frameAreas = unobstructedAreas(bounds, frameControls);
+    frameAreas = obstacleRects(bounds, frameControls);
     aspect = width / height;
-    renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, coarse ? 1.5 : 1.75));
+    const ratio = orbiting && coarse ? 1 : baseRatio();
+    renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
+    buildComposer();
+    if (composer) { composer.setPixelRatio(ratio); composer.setSize(width, height); }
     const direction = camera.position.clone().sub(controls.target);
     const center = fitHomeOverview(camera, overview.bounds, aspect, direction.lengthSq() ? direction : undefined, framePadding);
     controls.target.copy(center);
@@ -766,6 +937,10 @@ export function mountHome3D(container, home, options = {}) {
     canvas.removeEventListener('webglcontextlost', onLost);
     overview.dispose();
     library.dispose();
+    if (globalThis.home3D?.stats === readStats) delete globalThis.home3D;
+    composer?.dispose?.();
+    ao?.dispose?.();
+    hdri?.dispose();
     sun.shadow.dispose();
     ground.geometry.dispose();
     ground.material.dispose();
@@ -792,7 +967,21 @@ export function mountHome3D(container, home, options = {}) {
   for (const control of frameControls) observer.observe(control);
   resize();
   upgrade();
+  const readStats = () => ({ready: !disposed && stats.frames > 0, frames: stats.frames, calls: renderer.info.render.calls,
+    triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio(), tier: coarse ? 'phone' : 'desktop',
+    firstFrameMs: stats.firstFrameMs, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures,
+    framing: readFraming()});
+  // AESTHETIC-BAR framing: the share of the 3D area's width and height the home's outline spans (walls and slab, no shadow).
+  const readFraming = () => {
+    if (!view) return null;
+    const ndc = new T.Box2(), p = new T.Vector3();
+    for (const q of overview.framePoints()) ndc.expandByPoint(p.copy(q).project(camera));
+    const w = Math.min(ndc.max.x, 1) - Math.max(ndc.min.x, -1), h = Math.min(ndc.max.y, 1) - Math.max(ndc.min.y, -1);
+    return {width: +(w / 2).toFixed(3), height: +(h / 2).toFixed(3)};
+  };
+  globalThis.home3D = {stats: readStats};
   return {
+    stats: readStats,
     setSelectedRoom(id) {
       if (disposed) return;
       selectedId = id;
