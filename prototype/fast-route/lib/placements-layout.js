@@ -9,6 +9,8 @@ const tau = 2 * Math.PI;
 const angle = a => { const n = ((a % tau) + tau) % tau; return n < 1e-9 || tau - n < 1e-9 ? 0 : n; };
 const odd = a => Math.round(a / (Math.PI / 2)) % 2 !== 0;
 let installedCatalog = null;
+/** Fixtures drawn by style (scene.js reads `variant`); the same pieces as layout.js `styled`. */
+const STYLED = new Set(['toilet', 'shower', 'counter']);
 /** Install the resolver of the API/cached document before rendering a browser room. */
 export function setPlacementCatalog(catalog) { installedCatalog = catalog; }
 export const placementCatalog = () => installedCatalog;
@@ -74,7 +76,12 @@ export function placementsLayout(input, shell, catalog = installedCatalog) {
         h: size.h / 1000, label: found.name, ...(lib && { model: found.itemId.slice(4) }),
         ...(found.finish?.color && p.selection.finishOptionId?.startsWith('color/') && { tint: found.finish.color }) });
     } else {
-      if (fixture) { Object.assign(piece, { t }, ry && { ry }); layout.fixtures.push(piece); }
+      if (fixture) {
+        // The style of a fixture whose variants change its look (壁掛馬桶, 固定淋浴隔屏, 石英石), as layout.js `styled`
+        // gives it in v1 (#188). Size variants (浴櫃) already are the size; style 0 stays absent.
+        Object.assign(piece, { t }, ry && { ry }, STYLED.has(t) && p.selection?.variantIndex && { variant: p.selection.variantIndex });
+        layout.fixtures.push(piece);
+      }
       else {
         if ((t === 'nightA' || t === 'nightB') && !p.attachedTo) piece.detached = true;
         if (!used.has(t)) layout[t] = piece;

@@ -816,6 +816,10 @@ body[data-page="drawings"] .cad-stage{overflow-y:auto}
 .own-card{border:1.5px dashed var(--muted)}
 .own-icon{display:grid;place-items:center;background:var(--linen)}
 .lib-thumb.furniture-thumb{overflow:hidden}
+.lib-thumb.piece-thumb{position:relative;overflow:hidden}
+.lib-thumb.piece-thumb img{display:block;width:100%;height:100%;object-fit:contain;background:var(--linen)}
+/* #179: a size variant's width, in 公分, in the picture's corner. */
+.piece-thumb .size-mark{position:absolute;right:4px;bottom:4px;padding:1px 6px;border-radius:12px;background:#FFFFFF;color:var(--ink);font-size:11px;font-weight:600;line-height:1.3;white-space:nowrap}
 .furniture-thumb img{width:100%;height:100%;object-fit:cover;transform:scale(2.8)}
 .furniture-thumb.chair img{object-position:100% 50%;transform-origin:61% 71%}
 .furniture-thumb.sofa img{transform-origin:47% 92%}
@@ -2297,7 +2301,10 @@ body.focused-design[data-page="notices"]>.site-header {display:none}
 .edit-item-title{font-size:18px;margin:0}
 .nudge-pad{display:grid;grid-template-columns:repeat(4,44px);gap:6px}
 .nudge-btn{min-width:44px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:#FFFFFF;font-size:18px}
-.option-card[disabled]{opacity:.5;cursor:not-allowed}
+/* #179: a style that cannot be picked fades its words and keeps its picture readable. */
+.option-card[disabled]{opacity:1;cursor:not-allowed}
+.option-card[disabled]>:not(.lib-thumb){opacity:.5}
+.option-card[disabled]>.lib-thumb{opacity:.75}
 .ai-mode{color:var(--muted)}
 .ai-preview{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:16px;background:#F6F4EF}
 .ai-preview ul{margin:0;padding:0;list-style:none}
@@ -3250,6 +3257,8 @@ main > .storage-notice ~ .edit-board {flex:1 1 auto;height:auto;min-height:min(5
 }
 /* D1: a trial product is shown with the picture of its own model; a piece without a product has no picture. */
 .product-spotlight .spot-img.product-picture img,.tier-card .tier-img.product-picture img {transform:none;object-fit:contain;background:var(--paper)}
+/* #179: a piece picture is drawn on the cards' linen, so its frame runs on into the box. */
+.product-spotlight .spot-img.product-picture img.piece-picture {background:var(--linen)}
 .product-picture .no-product-picture {display:grid;place-items:center;width:100%;height:100%;padding:4px;font-size:11px;line-height:1.3;text-align:center;color:rgba(31,29,26,.62)}
 .tier-card small {overflow-wrap:anywhere;line-height:1.35}
 .tier-card:disabled {cursor:default}
@@ -7011,9 +7020,13 @@ body:has(main>.scan-board)>.site-header {display:none}
 #screen .board-card {display:flex;flex-direction:column;gap:4px;min-width:0;padding:6px;border:0;border-radius:16px;background:#FFFFFF;box-shadow:0 0 0 1px var(--linen);
   font:inherit;color:var(--ink);text-align:left;align-items:stretch;justify-content:flex-start;cursor:pointer}
 #screen .board-card[aria-pressed="true"] {box-shadow:0 0 0 2px var(--ink)}
-#screen .board-card:disabled {opacity:.5;cursor:not-allowed}
+/* #188: a card that does not fit keeps the app's disabled fill, but its name and price stay readable (≥ 3:1 on linen). */
+#screen .board-card:disabled {cursor:not-allowed}
+#screen .board-card:disabled :is(b,strong) {color:var(--muted)}
 #screen .board-card .lib-thumb {display:block;width:100%;height:96px;border-radius:12px;background-color:var(--linen);overflow:hidden}
 #screen .board-card .lib-thumb img {width:100%;height:100%;object-fit:cover}
+/* #179: a piece picture is drawn whole (a short card on a phone would cut a tall shower in half). */
+#screen .board-card .lib-thumb.piece-thumb img {object-fit:contain}
 .board-card b {font-size:13px;font-weight:600;padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .board-card small {font-size:11px;color:var(--muted);padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .board-card strong {font-size:12px;font-weight:600;padding:0 4px 2px}
@@ -7583,4 +7596,42 @@ button.plan-check-row {cursor:pointer}
 @media (max-width:1024px) {
   #screen .focused-result[data-board] .board-plan-zoom {top:calc(max(12px,env(safe-area-inset-top)) + 56px);right:12px;bottom:auto}
   #screen .focused-result[data-board] .focus-scene-stage[data-mode="plan"] .focus-scene-plan {inset:128px 12px 152px;height:calc(100% - 280px)}
+}
+
+/* #194: a piece picture is framed on the piece. The renders leave about 5% of air at each side of a wide piece and
+   8–10% above and below a tall one, so the picture is inset more at the sides than at the top: the piece then fills
+   76–84% of the card's limiting side, wide or tall, and nothing is cut off. A board card's picture is 6:5, the shape
+   of the renders, not a wide strip; on a phone the picture sits left of the name so the sheet keeps its height (#160). */
+.lib-thumb.piece-thumb img {box-sizing:border-box;padding:2% 6.5%}
+#screen .board-card .lib-thumb.piece-thumb {height:auto;aspect-ratio:6 / 5}
+@media (max-width: 899px) {
+  #screen .board-card:has(> .piece-thumb) {display:grid;grid-template-columns:68px minmax(0,1fr);grid-auto-rows:min-content;column-gap:8px;row-gap:2px;align-content:start}
+  #screen .board-card > .piece-thumb {grid-row:1 / span 3;align-self:start;width:68px}
+  #screen .board-card:has(> .piece-thumb) :is(b,strong) {padding:0;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  #screen .board-card:has(> .piece-thumb) small {padding:0}
+  #screen .board-card .piece-thumb .size-mark {right:2px;bottom:2px;padding:0 4px;font-size:10px}
+}
+@media (max-width: 899px) and (max-height: 700px) and (orientation: portrait) {
+  #screen .board-card:has(> .piece-thumb) {grid-template-columns:56px minmax(0,1fr)}
+  #screen .board-card > .piece-thumb {width:56px;height:auto}
+}
+/* #189: on a phone the full editor's 換一款 cards are one row that scrolls sideways, and the panel's scroll strip is
+   never shorter than that row, so a card's picture and name are never under the 3D view's hint or the 看報價 row. */
+@media (max-width: 720px) {
+  .focus-room-edit .edit-sections .option-cards {display:flex;gap:8px;margin:-2px;padding:2px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none}
+  .focus-room-edit .edit-sections .option-cards::-webkit-scrollbar {display:none}
+  .focus-room-edit .edit-sections .option-cards>.lib-item {flex:0 0 120px;scroll-snap-align:start}
+  /* A long reason (放不下：走道不足…) keeps its first two lines, so every card in the row stays one height. */
+  .focus-room-edit .edit-sections .option-cards>.lib-item>:is(strong,small) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .focus-room-edit .option-card {scroll-margin:12px}
+}
+@media (min-width:361px) and (max-width:720px) and (min-height:701px) {
+  .focus-room-edit .edit-stage>:is(.edit-3d,.arrangement-stage) {min-height:140px}
+  .focus-room-edit .focus-flow-content {flex-basis:184px;min-height:184px}
+}
+/* A short phone (375×667) already scrolls its 3D stage: the stage gives the panel a little more, and each card keeps
+   one line per fact, so a whole card still fits the strip with a notice on top. */
+@media (max-width:720px) and (max-height:700px) and (orientation:portrait) {
+  .focus-flow.focus-room-edit {grid-template-rows:44px minmax(0,45dvh) minmax(0,1fr)}
+  .focus-room-edit .edit-sections .option-cards>.lib-item>small {-webkit-line-clamp:1}
 }

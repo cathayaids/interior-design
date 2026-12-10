@@ -18,7 +18,7 @@ import { STYLES } from './fast-route/lib/taste.js';
 import { STILL_MARKUP, normalizeStillAnnotation } from './fast-route/lib/still-annotation.js';
 import { STYLE_CATEGORIES, STYLE_CASES, STYLE_PRESETS, styleCase, stylePreset } from './fast-route/lib/style-cases.js';
 import { ROOM_PHOTOS } from './fast-route/lib/room-photos.js';
-import { cardSwatches, materialBoard, roomPhoto, roomPhotoSrc, STYLE_SPECS, stylePhotoKey, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
+import { cardSwatches, materialBoard, photoRoomOf, roomPhoto, roomPhotoSrc, STYLE_SPECS, stylePhotoKey, styleWall, wallRoomType } from './fast-route/lib/style-specs.js';
 import { LAYOUTS, SINGLE_ROOMS, layoutAnalysis, layoutById, layoutSvg, pingLabel, singleRoom, singleRoomAnalysis } from './fast-route/lib/entry-presets.js';
 import { fromFrame, LIMITS, movableObjects, movableRoomFurniture, normAngle, roomLayout, roomSize, setPlacementCatalog } from './fast-route/lib/layout.js';
 import { catalogPlacement, isCatalogProduct, replacementAngle } from './fast-route/lib/furniture-catalog.js';
@@ -29,7 +29,7 @@ import { hasSpaceRules, homeFindings, orientationFindings, spaceFindings } from 
 import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fengshui/compass.js';
 import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState,
   findPiece, nameOf, normalizeRoomState, replacementVerdict, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
-import { ADDABLE, editedLook, FINISHES, installEditFurniture, RESIZE, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
+import { ADDABLE, editedLook, FINISHES, installEditFurniture, PIECE_PICTURES, RESIZE, piecePicture, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
 import { addPrices, addedCost, curatedAdjustments, editAdjustments, rugPricing } from './fast-route/lib/room-quote.js';
 import { photoFinish, photoFinishFields, photoFinishLook } from './fast-route/lib/photo-finish.js';
 import { layoutFindings } from './fast-route/lib/rules.js';
@@ -217,6 +217,20 @@ const catalogueRow = (space, slotId) => roomEdits(space || undefined).curatedIte
 const cataloguePicture = productId => './imagery/catalog/' + productId + '.webp';
 /** The products that have such a picture (the same ids that have a model, see loadCatalogModels in scene.js). */
 const hasCataloguePicture = productId => /^mock-(sofa|table|chair)-0[1-8]$/.test(productId);
+/** #179: the picture of a built-in variant: its trial product's picture, else the one rendered from its own 3D model. */
+const variantPicture = (key, variant, index) => variant?.picture ? {src:cataloguePicture(variant.picture)} : {piece:piecePicture(key, index)};
+// #179: the card of a size variant carries a small width mark, so 浴櫃 60 / 80 / 100 公分 read apart at a glance. The size
+// is the piece's footprint with that variant in this room, so 目前的床 shows the room's own bed. [word, which side]
+const SIZE_MARKS = {rug:['寬', Math.min], dtable:['寬', Math.max], vanity:['寬', Math.max], bed:['寬', Math.min], desk:['深', Math.min]};
+function sizeMark(room, key, index) {
+  const mark = SIZE_MARKS[key];
+  if (!mark) return null;
+  // The room as the swap would leave it: v1 keeps the style in `variants`, v2 on the placement's selection (#188).
+  let piece = null;
+  try { piece = findPiece(roomLayout({...room, edits:applyEdit(room.edits, {op:'swap', target:key, variant:index}, room)}).layout, key); }
+  catch (error) { console.warn('換一款尺寸標示：', key, index, error); return null; }   // a card without a mark, not a broken board
+  return piece ? mark[0] + ' ' + Math.round(mark[1](piece.sx, piece.sz) * 100) : null;
+}
 const millimetres = size => size.width + ' × ' + size.depth + ' × ' + size.height + ' mm';
 /** I1 (NQ_Review 04): the editor says once, in one small label, that its products and prices are demo data. */
 const demoDataLabel = () => el('small', {class:'demo-data-label'}, '示範資料');
@@ -4627,8 +4641,14 @@ function editPage() {
   const findings = findingsFor(space);
   // E3 (NE1_Edit／NME1_Edit): the quick flow's editor is the board's one screen. The full tools below stay with older
   // drafts, and 更多 → 所有工具 (&tools=all) opens them for this project until the page reloads; nothing is saved.
+  // The board marks its own history entry, so the browser's back from the full editor returns to the board (#176),
+  // while a page that sends the full editor back to #edit (採納, 放自己的) adds a new entry and keeps every tool.
   if (new URLSearchParams(location.hash.split('?')[1] ?? '').get('tools') === 'all') fullEditorProject = projectId;
-  if (draft.quickDesign && space && fullEditorProject !== projectId) return boardEditor();
+  else if (fullEditorProject === projectId && window.history.state?.board === projectId) fullEditorProject = null;
+  if (draft.quickDesign && space && fullEditorProject !== projectId) {
+    if (window.history.state?.board !== projectId) window.history.replaceState({...window.history.state, board:projectId}, '');
+    return boardEditor();
+  }
 
   /* ---------------- stage: top bar, view, floating tools, menu, toast, AI ---------------- */
   const views = [['3d','3D'], ['plan','平面'], ...(living ? [['photo','照片']] : []), ...(homeOverviewAvailable() ? [['home','整戶']] : [])];
@@ -5055,10 +5075,15 @@ function editPage() {
    * thumbnail (`model`), a picture (`src`, drawn over the colour tile so a missing file still shows the tile), the
    * living room's variant photo (`photo`), or, with none of them, the library's colour tile.
    */
-  function cardThumb({model, src, photo, color} = {}) {
+  function cardThumb({model, src, piece, photo, color, mark} = {}) {
     if (photo) return el('span', {class:'lib-thumb furniture-thumb ' + photo.key, 'aria-hidden':'true'}, el('img', {src:photo.src, alt:''}));
     const css = model && libraryData ? thumbnailStyle(libraryData, model, 64) : null;
     const tile = 'background:' + (color ?? '#e8e1d5');
+    // #179: a picture rendered from the piece's 3D model is an <img> over the colour tile, so a file that fails to load
+    // falls back to the tile.
+    if (!css && piece) return el('span', {class:'lib-thumb piece-thumb', 'aria-hidden':'true', style:tile},
+      el('img', {src:piece, alt:'', decoding:'async', onerror:event => event.currentTarget.remove()}),
+      mark && el('span', {class:'size-mark'}, mark));
     return el('span', {class:'lib-thumb', 'aria-hidden':'true', style:css ? Object.entries(css).map(([k, v]) => k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ':' + v).join(';')
       : src ? tile + ' url("' + src + '") center / cover no-repeat' : tile});
   }
@@ -5206,7 +5231,7 @@ function editPage() {
           type:'button', class:'lib-item option-card', 'aria-pressed':String(!removed && !productNow && variantNow === index), ...(verdict.ok ? {} : {disabled:''}),
           onclick:() => run({op:'swap', target:item.key, variant:index}, '.option-cards [aria-pressed="true"]'),
         },
-        cardThumb({src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
+        cardThumb({...variantPicture(item.key, variant, index), color:item.materials.find(m => m.id === materialNow)?.color, mark:sizeMark(room, item.key, index)}),
         // E's 示意款 wording: the piece's own name (霧灰模組沙發), 示意款, then the price change.
         el('strong', {}, variant.name),
         el('small', {}, '示意款'),
@@ -5219,7 +5244,7 @@ function editPage() {
           type:'button', class:'lib-item option-card', 'aria-pressed':String(!removed && !productNow),
           onclick:() => { if (removed || productNow) run({op:'swap', target:item.key, variant:legacy ? variantNow : 0}, '.option-cards [aria-pressed="true"]'); },
         },
-        cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, variantNow)}} : {color:item.materials.find(m => m.id === materialNow)?.color}),
+        cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, variantNow)}} : {...variantPicture(item.key, shapes[0], 0), color:item.materials.find(m => m.id === materialNow)?.color}),
         el('strong', {}, '原本的' + item.label),
         el('small', {}, removed ? '放回來・示意' : productNow ? '換回這件・示意' : '目前的・示意')),
         ownCard());
@@ -5582,7 +5607,7 @@ function editPage() {
         const verdict = legacy || index === variantNow ? {ok:true} : validateEdit(room, {op:'swap', target:item.key, variant:index});
         return cardOf({pressed:!removed && !productNow && variantNow === index, disabled:!verdict.ok, title:verdict.ok ? null : verdict.reason,
           thumb:cardThumb(legacy ? {photo:{key:item.key, src:variantPhoto(item.key, index)}}
-            : {src:variant.picture && cataloguePicture(variant.picture), color:item.materials.find(m => m.id === materialNow)?.color}),
+            : {...variantPicture(item.key, variant, index), color:item.materials.find(m => m.id === materialNow)?.color, mark:sizeMark(room, item.key, index)}),
           // The piece's own name (霧灰模組沙發), the same one the toast and quote use, not its fabric (霧灰布).
           name:variant.name, line:'示意款',
           cost:index === variantNow ? '目前的' : variant.delta ? signed(variant.delta) : '同價・示意',
@@ -8644,7 +8669,7 @@ function categoryStylePage(state) {
     const rank = picked.indexOf(style.index);
     const key = 'category-look:' + style.index;
     const spec = STYLE_SPECS[style.index];
-    const photoKey = roomPhoto(style.index, roomType);
+    const photoKey = roomPhoto(style.index, photoRoom);
     const photo = photoKey && ROOM_PHOTOS[photoKey];
     const swatches = cardSwatches(style.index);
     return el('button', {
@@ -8664,6 +8689,8 @@ function categoryStylePage(state) {
   };
   // Ranked for the room being designed (a whole home: the living room, families dealt in turn): ◎ first, then ○, then the rest.
   const roomType = wallRoomType(rooms);
+  // The cards' pictures: the photos of the room asked for, as on every later screen (a 儲藏室 shows boards, #175).
+  const photoRoom = photoRoomOf(rooms);
   const tierTitle = {2:'最適合' + roomType, 1:'也適合' + roomType, 0:'其他風格'};
   let order = 0;
   const wall = styleWall(roomType, {mixed:rooms.length !== 1}).map(({fit, styles}) => el('section', {class:'category-look-tier', 'data-fit':String(fit)},
@@ -8672,8 +8699,8 @@ function categoryStylePage(state) {
   const selected = picked.map(index => {
     const [name, picture] = DESIGN_STYLES[index];
     // A wall style: the same real photo as its card, else its colours. Any other style: its real photo, else its colours.
-    const photoKey = STYLE_SPECS[index] && roomPhoto(index, roomType);
-    return {name, picture:STYLE_SPECS[index] ? photoKey && ROOM_PHOTOS[photoKey] && roomPhotoSrc(photoKey, 800) : picture(roomType),
+    const photoKey = STYLE_SPECS[index] && roomPhoto(index, photoRoom);
+    return {name, picture:STYLE_SPECS[index] ? photoKey && ROOM_PHOTOS[photoKey] && roomPhotoSrc(photoKey, 800) : picture(photoRoom),
       swatches:styleSwatches(index)};
   });
   const fromOtherPicker = picked.filter(index => index < STYLE_CATEGORIES[0].index);
@@ -8754,7 +8781,7 @@ function quickLookCards(state) {
 const quickRooms = state => (state.spaces ?? []).filter(space => space.name && !space.assumed);
 /** The room a request is for, for its style pictures: a single room's own type (陽台 has no photos: boards), else (a
     whole home) the living room. */
-const requestRoomType = state => { const rooms = quickRooms(state); return rooms.length === 1 ? rooms[0].kind : '客廳'; };
+const requestRoomType = state => photoRoomOf(quickRooms(state));
 const measuredHome = state => state.homeModel?.source?.kind === 'plan' ? state.homeModel : null;
 const fixedPlanOf = state => fixedHomePlan(state.homeModel) ? state.homeModel : null;
 const quickInputPage = state => state.quickStylePicker ? 'styles'
@@ -15016,6 +15043,15 @@ const pages = {
     const picture = (productId, name) => productId
       ? el('img', {src:cataloguePicture(productId), alt:name + '的模型圖'})
       : el('span', {class:'no-product-picture'}, '示意款・沒有商品圖');
+    // #179: outside the living room the featured piece (roomOptions) is a 示意款: its picture is rendered from its 3D model.
+    const sampleKey = ['', 'dtable', 'counter', 'vanity', 'bed', 'vanity', 'desk', 'bed'][draft.room];
+    // It shows the piece's first style, so its text names the piece, not the style picked; a file that fails to load
+    // falls back to the plain note.
+    const noPicture = () => el('span', {class:'no-product-picture'}, '示意款・沒有商品圖');
+    const samplePicture = () => piecePicture(sampleKey, 0)
+      ? el('img', {class:'piece-picture', src:piecePicture(sampleKey, 0), alt:piecesFor(PIECE_PICTURES[sampleKey])[sampleKey].label + '的示意模型圖',
+        onerror:event => event.currentTarget.replaceWith(noPicture())})
+      : noPicture();
     // A piece that was taken out of the room has nothing to show or to change here; a piece locked in the editor is shown
     // but not changed from here.
     const gone = isLiving && (!piece || piece.removed);
@@ -15092,7 +15128,7 @@ const pages = {
             el('div', {class:'spot-meta'}, el('b', {}, '房內沒有' + activeItem.label),
               el('small', {}, '這件家具已在編輯頁拿掉。放回之後，這裡才有它的規格和可以換的款。'))),
           !gone && el('div', {class:'product-spotlight'},
-            el('span', {class:'spot-img product-picture'}, isLiving ? picture(row?.productId, row?.name) : el('span', {class:'no-product-picture'}, '示意款・沒有商品圖')),
+            el('span', {class:'spot-img product-picture'}, isLiving ? picture(row?.productId, row?.name) : samplePicture()),
             el('div', {class:'spot-meta'},
               el('b', {}, (row ? '[品牌]・' + row.variant : '[品牌・型號]') + ' ' + (row?.name ?? itemName)),
               el('small', {}, row ? centimetres(row.dimensionsMm) : isLiving ? (activeItem.size + '・' + activeItem.materialSpec) : roomItemSpecs[draft.room]),
