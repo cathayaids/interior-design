@@ -222,8 +222,43 @@ function against(wall, box, reach) {
   const along = ([x, z]) => (x - wall.a[0]) * wall.u[0] + (z - wall.a[1]) * wall.u[1];
   const gap = Math.min(...corners.map(inward)), ss = corners.map(along);
   const s0 = Math.max(0, Math.min(...ss)), s1 = Math.min(wall.length, Math.max(...ss));
-  if (gap < -0.05 || gap > reach || s1 - s0 < 0.2) return null;
+  if (gap < -half - 0.05 || gap > reach || s1 - s0 < 0.2) return null;
   return {s: (s0 + s1) / 2, gap, span: [s0, s1]};
+}
+
+/**
+ * One straight outer wall is often cut into pieces where another room's corner meets it (a plan's wall pieces). Join
+ * the pieces that continue each other, so a print can hang centred over a bed that crosses the joint.
+ */
+export function joinWalls(walls) {
+  const groups = [];
+  for (const w of walls) {
+    const group = groups.find(g => g.ref.n[0] * w.n[0] + g.ref.n[1] * w.n[1] > 0.999 && g.ref.tall === w.tall
+      && Math.abs(g.ref.thickness - w.thickness) < 1e-3 && Math.abs((w.a[0] - g.ref.a[0]) * g.ref.n[0] + (w.a[1] - g.ref.a[1]) * g.ref.n[1]) < 0.02);
+    if (group) group.list.push(w); else groups.push({ref: w, list: [w]});
+  }
+  const out = [];
+  for (const {ref, list} of groups) {
+    const u = ref.u;
+    const spans = list.map(w => {
+      const sa = (w.a[0] - ref.a[0]) * u[0] + (w.a[1] - ref.a[1]) * u[1], dir = Math.sign(w.u[0] * u[0] + w.u[1] * u[1]) || 1;
+      const ends = [sa, sa + dir * w.length].sort((p, q) => p - q);
+      const cuts = w.cuts.map(c => { const e = [sa + dir * c.start, sa + dir * c.end].sort((p, q) => p - q); return {...c, start: e[0], end: e[1]}; });
+      return {from: ends[0], to: ends[1], cuts};
+    }).sort((p, q) => p.from - q.from);
+    let run = null;
+    const flush = () => {
+      if (!run) return;
+      out.push({...ref, a: [ref.a[0] + u[0] * run.from, ref.a[1] + u[1] * run.from], length: run.to - run.from,
+        cuts: run.cuts.map(c => ({...c, start: c.start - run.from, end: c.end - run.from}))});
+    };
+    for (const span of spans) {
+      if (run && span.from <= run.to + 0.05) { run.to = Math.max(run.to, span.to); run.cuts.push(...span.cuts); }
+      else { flush(); run = {from: span.from, to: span.to, cuts: [...span.cuts]}; }
+    }
+    flush();
+  }
+  return out;
 }
 
 const pieceBox = pivot => { pivot.updateWorldMatrix(true, true); return new T.Box3().setFromObject(pivot); };
@@ -239,6 +274,7 @@ const keyOf = pivot => pivot.userData.key ?? pivot.name ?? '';
 export function buildRoomDecor({room, walls, pieces, order = 0, decorMaterial, washMaterial, modelSpace}) {
   const out = {meshes: [], washes: null};
   if (!walls.length) return out;
+  walls = joinWalls(walls);
   const pivots = pieces?.group.children ?? [];
   const parts = [];
   const hang = (wall, s, y, built) => {
