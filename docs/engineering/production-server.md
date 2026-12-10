@@ -19,27 +19,61 @@ The selected target is one Fly.io Machine in Singapore (`sin`) with one persiste
 | `TRUST_FLY_PROXY` | Set `1` only behind Fly Proxy, with no directly exposed app port: replace `X-Forwarded-For` with Fly's `Fly-Client-IP`. Otherwise use the socket address and ignore forwarded headers. |
 | `DATABASE_URL` | Optional. Absent: `ai-status.projects=false`, project API unavailable, local drafts continue. Present: projects enabled, existing handlers report database errors normally. No automatic migration at startup. |
 | `ALLOWED_ORIGINS` | Existing API CORS allowlist; with the gate on, exact browser origins allowed on every API, including catalogue/model responses. |
-| `API_ACCESS_KEYS` | Optional standalone gate: runtime JSON of per-person SHA-256 hashes. Unset preserves current behavior; invalid settings fail startup. See below. |
+| `API_ACCESS_KEYS` | Optional standalone gate: runtime JSON of per-person SHA-256 hashes, each with an optional expiry date (AD-123). Unset preserves current behavior; invalid settings fail startup. See below. |
 
 Do not set `VERCEL` or `VERCEL_ENV` on this server: startup rejects them, avoiding Vercel lifecycle hooks and the preview-only in-memory generative quota path. Existing AI feature/provider environment variables still apply. No provider keys are built into the image. AI report logs use the existing sentence-free stdout backend, rather than the development JSONL files. Supply secrets at runtime; never put them in the repo, image build arguments or deployment examples.
 
 ## Optional per-person API access gate (AD-106)
 
-Only the standalone `npm start` entry installs this gate. Set `API_ACCESS_KEYS` to a JSON object of operator labels and **lowercase SHA-256 hex hashes**, in the same format as `CATALOG_ADMIN_KEYS`:
+Only the standalone `npm start` entry installs this gate. Set `API_ACCESS_KEYS` to a JSON object of operator labels. Each value is either an entry with an expiry date (AD-123) or, in the older AD-106 format, a bare **lowercase SHA-256 hex hash** with no expiry:
 
 ```text
-API_ACCESS_KEYS={"person-a":"<64 lowercase hex characters>","person-b":"<another unique SHA-256 hash>"}
+API_ACCESS_KEYS={"person-a":{"hash":"<64 lowercase hex characters>","expires":"2027-03-11"},"person-b":"<another unique SHA-256 hash>"}
 ```
 
-Unset means the existing behavior, including public catalogue CORS, is unchanged. A present empty/malformed setting, non-hash value or duplicate hash stops startup with a generic configuration error; it never silently disables protection or echoes the setting. The development entry (including 5181) and individual Vercel functions do not install the gate, even if that variable exists in their environment. Do not put actual keys, hashes identifying real people, or secret settings in this public repo, image build arguments or frontend builds.
+`expires` is the **last day the key works, in Taiwan time (UTC+8)**: the key is refused from 00:00 the next day. New keys get 90 days by default (see below); a person's date can be set individually. An expired key gets exactly the same `401` as a missing or wrong key (the response never says which), so the frontend asks for a key again as it does for any gate `401` (AD-107). `/health` is not affected. Expiry is checked on every request, so a key stops working at midnight without a restart.
 
-Each person runs the existing catalogue-admin key-generation command **on their own computer**:
+Old-format entries (no expiry) keep working, so an existing setting starts unchanged. At startup the server logs **counts only**, never names, keys or hashes: how many keys have no expiry date, how many have already expired and how many expire within 14 days. Reissue old-format keys with an expiry date as each person next rotates.
 
-```sh
-node -e "const k=require('crypto').randomBytes(32).toString('base64url');console.log(k, require('crypto').createHash('sha256').update(k).digest('hex'))"
-```
+Unset means the existing behavior, including public catalogue CORS, is unchanged. A present empty/malformed setting, non-hash value, duplicate hash, unknown field, missing `hash` or `expires`, or a date that is not a real `YYYY-MM-DD` calendar date stops startup with a generic configuration error; it never silently disables protection or echoes the setting. The development entry (including 5181) and individual Vercel functions do not install the gate, even if that variable exists in their environment. Do not put actual keys, hashes identifying real people, or secret settings in this public repo, image build arguments or frontend builds.
 
-The first output is their private key; keep it locally and enter it only into the approved frontend. Send **only the second output, the hash**, and an agreed operator label to SRE. SRE supplies the hash mapping through the deployment's runtime secret configuration; this implementation task does not set any real secret or create cloud resources. Generate a different key per person. To revoke one person, remove only their entry and restart/redeploy the process with the changed environment. There are no server-side access sessions to invalidate: subsequent requests require a currently configured hash. Rotate a key by replacing its hash and restarting.
+### Keys: issue, list, reissue, revoke (AD-123)
+
+`scripts/access-keys.mjs` has three commands. None of them contacts a server or changes a secret; they print text.
+
+| Command | Who runs it, where | What it prints |
+| --- | --- | --- |
+| `new --name <label> [--days 90 \| --expires YYYY-MM-DD]` | The person, **on their own computer** | Their private key, then one line to send to SRE: `{"<label>":{"hash":"…","expires":"…"}}` |
+| `list [--json] [--stdin]` | SRE, where `API_ACCESS_KEYS` is set (or the JSON on stdin). Read-only | Each label, last valid day, days left and `ok` / `expiring` (under 14 days) / `expired` / `no-expiry`. Never keys or hashes |
+| `update [--set '<line>'] [--remove <label>]` | SRE, with the current setting on stdin | The new setting on stdout; what changed on stderr |
+
+`update` validates the result with the server's own rules. It refuses a duplicate hash, a bad or past date, an unknown label to remove, and a change that would leave no keys at all. **Never unset `API_ACCESS_KEYS` to remove the last person: an unset gate is open to everyone.**
+
+**Issue or reissue a key for one person** (also the routine before a key expires):
+
+1. The person runs, on their own computer:
+   ```sh
+   node scripts/access-keys.mjs new --name <their label>
+   ```
+   They keep the first output, the private key, on their computer and paste it only into the app. They send **only the last line** (label, hash and expiry date) to SRE. Nobody sends, asks for or accepts the key itself.
+2. SRE takes the current setting, applies the line, and checks the result (labels and dates only):
+   ```sh
+   node scripts/access-keys.mjs update --set '<the line they sent>' < current.json > new.json
+   node scripts/access-keys.mjs list --stdin < new.json
+   ```
+   A reissue under the same label replaces the old entry. The old key stops working as soon as the server runs with the new setting; other people are not affected.
+3. SRE replaces the runtime secret with the whole content of `new.json` and lets the server restart, then checks `/health` (200), the person's new key (200) and the old key (401). Delete `current.json` and `new.json` afterwards. They hold hashes, not keys, but stay out of the repo.
+
+**Revoke one person** (left the team, lost a device, key may have leaked):
+
+1. ```sh
+   node scripts/access-keys.mjs update --remove <their label> < current.json > new.json
+   ```
+2. Same as step 3 above: replace the secret, restart, check that their key gets 401 and another person's key still gets 200.
+
+A server-side session does not exist, so there is nothing else to invalidate: every request needs a key whose hash is configured and not expired. An expired key that someone reuses as a project-owner or catalogue-admin credential is still refused (a gate key never doubles as an inner credential).
+
+Where the current setting comes from and how the secret is replaced are deployment details; for the Fly test environment see [fly-test-environment.md](fly-test-environment.md).
 
 All `/api/*` requests, including aliases, catalogue documents, textures, models, unknown API routes and trailing slashes, require:
 
@@ -108,7 +142,7 @@ Fly deployment, TLS/domain setup, catalogue/model transfer, volume backups and a
 
 ## Verification
 
-`test/server/production-server.test.mjs` compares every API filename and public rewrite against the development server (GET, OPTIONS, malformed POST and parsed JSON POST), checks alias query handling, tests missing/defined `DATABASE_URL`, durable quota expiry/reopen, fail-closed behavior, a process restart, forwarding/body limits and SIGTERM during an active response. `test/server/api-access.test.mjs` additionally covers every protected route and alias, uniform denials, hash-only configuration and revocation, credential-free preflight, catalogue/model CORS and private caching, owner/admin credential separation (including real PostgreSQL project reads), and refusal to reuse a gate key as an inner credential. Existing API/server tests keep their expectations. Run the full server suite against a disposable local PostgreSQL instance, unit tests and the browser suites against this entry before handoff.
+`test/server/production-server.test.mjs` compares every API filename and public rewrite against the development server (GET, OPTIONS, malformed POST and parsed JSON POST), checks alias query handling, tests missing/defined `DATABASE_URL`, durable quota expiry/reopen, fail-closed behavior, a process restart, forwarding/body limits and SIGTERM during an active response. `test/server/api-access.test.mjs` additionally covers every protected route and alias, uniform denials, hash-only configuration and revocation, credential-free preflight, catalogue/model CORS and private caching, owner/admin credential separation (including real PostgreSQL project reads), and refusal to reuse a gate key as an inner credential; AD-123 adds expiry at Taiwan midnight, identical 401s for expired keys, old-format settings with a count-only warning, and refused startup for bad dates. `test/server/access-keys.test.mjs` covers the `new`/`list`/`update` commands. Existing API/server tests keep their expectations. Run the full server suite against a disposable local PostgreSQL instance, unit tests and the browser suites against this entry before handoff.
 
 Node HTTP lifecycle reference: https://nodejs.org/docs/latest-v22.x/api/http.html#serverclosecallback
 SQLite API reference: https://nodejs.org/docs/latest-v22.x/api/sqlite.html

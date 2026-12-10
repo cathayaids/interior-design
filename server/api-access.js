@@ -5,39 +5,92 @@ import { allowedOrigins } from './api-http.js';
 const gatedRequests = new WeakMap();
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]{32,128})$/i;
-const CONFIG_ERROR = 'API_ACCESS_KEYS must be a non-empty JSON object of names to SHA-256 hex hashes';
+const CONFIG_ERROR = 'API_ACCESS_KEYS must be a non-empty JSON object of names to SHA-256 hex hashes or {"hash","expires":"YYYY-MM-DD"} entries';
 const METHODS = 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS';
 const HEADERS = new Set(['authorization', 'content-type', 'if-none-match', 'x-project-owner-key', 'x-catalog-admin-key']);
+const NAME = /^[\w .-]{1,40}$/;
+const HASH = /^[0-9a-f]{64}$/;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DAY_MS = 86_400_000;
 
-/** Unset disables the gate; a present but invalid setting must never open the API. */
+/**
+ * AD-123: `expires` is the last valid day in Taiwan time (UTC+8). The key works until 23:59:59.999 that day and is
+ * refused from 00:00 the next day. Returns that first refused instant in epoch ms, or NaN for anything that is not a
+ * real calendar date.
+ */
+export function expiryInstant(date) {
+  const m = typeof date === 'string' ? DATE.exec(date) : null;
+  if (!m) return NaN;
+  const [y, mo, d] = m.slice(1).map(Number);
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (y < 2000 || day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return NaN;
+  return day.getTime() + DAY_MS - 8 * 3_600_000;
+}
+
+/**
+ * Unset disables the gate; a present but invalid setting must never open the API.
+ * Each value is a legacy hash string (no expiry, AD-106) or {"hash": "<hex>", "expires": "YYYY-MM-DD"} (AD-123).
+ * Returns [{ name, hash: Buffer, expires: 'YYYY-MM-DD' | null, notAfter: epoch ms | null }].
+ */
 export function accessKeys(value) {
   if (value === undefined) return null;
   let parsed;
   try { parsed = JSON.parse(value); } catch { throw new Error(CONFIG_ERROR); }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(CONFIG_ERROR);
-  const entries = Object.entries(parsed);
-  if (!entries.length || entries.some(([name, hash]) => !/^[\w .-]{1,40}$/.test(name) || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash))) {
-    throw new Error(CONFIG_ERROR);
-  }
-  if (new Set(entries.map(([, hash]) => hash)).size !== entries.length) throw new Error(CONFIG_ERROR);
-  return entries.map(([, hash]) => Buffer.from(hash, 'hex'));
+  const entries = Object.entries(parsed).map(([name, entry]) => {
+    if (!NAME.test(name) || name === '__proto__') throw new Error(CONFIG_ERROR);
+    if (typeof entry === 'string') {
+      if (!HASH.test(entry)) throw new Error(CONFIG_ERROR);
+      return { name, hex: entry, expires: null, notAfter: null };
+    }
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(CONFIG_ERROR);
+    const fields = Object.keys(entry).sort().join();
+    if (fields !== 'expires,hash' || typeof entry.hash !== 'string' || !HASH.test(entry.hash)) throw new Error(CONFIG_ERROR);
+    const notAfter = expiryInstant(entry.expires);
+    if (Number.isNaN(notAfter)) throw new Error(CONFIG_ERROR);
+    return { name, hex: entry.hash, expires: entry.expires, notAfter };
+  });
+  if (!entries.length) throw new Error(CONFIG_ERROR);
+  if (new Set(entries.map(e => e.hex)).size !== entries.length) throw new Error(CONFIG_ERROR);
+  return entries.map(({ hex, ...rest }) => ({ ...rest, hash: Buffer.from(hex, 'hex') }));
 }
 
-/** Compare the digest with every configured digest, without stopping at a matching person. */
-export function hasAccess(req, hashes) {
+/** Counts for the startup log: never names, keys or hashes. */
+export function keySummary(keys, now = Date.now(), soonDays = 14) {
+  const summary = { total: keys.length, noExpiry: 0, expired: 0, expiringSoon: 0 };
+  for (const { notAfter } of keys) {
+    if (notAfter === null) summary.noExpiry++;
+    else if (notAfter <= now) summary.expired++;
+    else if (notAfter - now <= soonDays * DAY_MS) summary.expiringSoon++;
+  }
+  return summary;
+}
+
+const digestOf = token => createHash('sha256').update(token ?? '').digest();
+
+/**
+ * Compare the digest with every configured digest, without stopping at a matching person.
+ * With `ignoreExpiry`, an expired key still counts as configured (used to refuse it as an inner credential).
+ */
+export function hasAccess(req, keys, now = Date.now(), { ignoreExpiry = false } = {}) {
   const value = req.headers.authorization;
   const token = typeof value === 'string' ? BEARER.exec(value)?.[1] : null;
-  const digest = createHash('sha256').update(token ?? '').digest();
+  const digest = digestOf(token);
   let matched = 0;
-  for (const expected of hashes) matched |= Number(timingSafeEqual(digest, expected));
+  for (const { hash, notAfter } of keys) {
+    const current = ignoreExpiry || notAfter === null || now < notAfter;
+    matched |= Number(timingSafeEqual(digest, hash)) & Number(current);
+  }
   return Boolean(token && matched);
 }
 
+/** A configured gate key, expired or not: it must never double as a project/admin credential. */
+const isConfiguredKey = (key, keys) => hasAccess({ headers: { authorization: `Bearer ${key}` } }, keys, 0, { ignoreExpiry: true });
 
 /** Used by project creation, whose owner credential lives in the body instead of a header. */
 export function isGateCredential(req, key) {
-  const hashes = gatedRequests.get(req);
-  return hashes ? hasAccess({ headers: { authorization: `Bearer ${key}` } }, hashes) : false;
+  const keys = gatedRequests.get(req);
+  return keys ? isConfiguredKey(key, keys) : false;
 }
 
 const vary = value => [...new Set(['Origin', 'Authorization', ...String(value ?? '').split(',').map(x => x.trim()).filter(Boolean)])].join(', ');
@@ -71,9 +124,14 @@ function deny(res, status = 401) {
 }
 
 /** Returns true only when the gate has completed the response (401/403 or a valid CORS preflight). */
-export function createApiAccess({ keys = process.env.API_ACCESS_KEYS, origins } = {}) {
-  const hashes = accessKeys(keys);
-  if (hashes === null) return null;
+export function createApiAccess({ keys = process.env.API_ACCESS_KEYS, origins, now = Date.now, warn = console.warn } = {}) {
+  const configured = accessKeys(keys);
+  if (configured === null) return null;
+  // AD-123: counts only. Names, keys and hashes stay out of the logs.
+  const { total, noExpiry, expired, expiringSoon } = keySummary(configured, now());
+  if (noExpiry) warn(`API access gate: ${noExpiry} of ${total} key(s) have no expiry date (legacy format); reissue them with one.`);
+  if (expired) warn(`API access gate: ${expired} of ${total} key(s) have expired and are refused.`);
+  if (expiringSoon) warn(`API access gate: ${expiringSoon} of ${total} key(s) expire within 14 days.`);
   const originSet = new Set(origins ?? allowedOrigins());
   return (req, res, path) => {
     const origin = typeof req.headers.origin === 'string' && originSet.has(req.headers.origin) ? req.headers.origin : null;
@@ -90,9 +148,9 @@ export function createApiAccess({ keys = process.env.API_ACCESS_KEYS, origins } 
       res.end();
       return true;
     }
-    if (!hasAccess(req, hashes)) return deny(res);
+    if (!hasAccess(req, configured, now())) return deny(res);
     if (req.headers.origin !== undefined && !origin) return deny(res, 403);
-    gatedRequests.set(req, hashes);
+    gatedRequests.set(req, configured);
     // Authorization belongs only to the outer gate. Preserve each handler's original credential contract.
     const route = path.replace(/\/+$/, '').split('/').pop();
     const credentialHeader = route === 'catalog-admin' ? 'x-catalog-admin-key'
@@ -102,8 +160,8 @@ export function createApiAccess({ keys = process.env.API_ACCESS_KEYS, origins } 
     delete req.headers['x-project-owner-key'];
     delete req.headers['x-catalog-admin-key'];
     if (typeof inner === 'string') {
-      // Even another person's gate key must never double as a project/admin credential.
-      if (hasAccess({ headers: { authorization: `Bearer ${inner}` } }, hashes)) return deny(res);
+      // Even another person's gate key, expired or not, must never double as a project/admin credential.
+      if (isConfiguredKey(inner, configured)) return deny(res);
       req.headers.authorization = `Bearer ${inner}`;
     }
     return false;

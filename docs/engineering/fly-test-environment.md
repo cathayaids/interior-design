@@ -29,9 +29,11 @@ on 2026-12-09 (AD-104 proposal v3, step 3).
   Do not add local origins with `fly deploy -e`.
 - Expected: `/health` 200; an API request without a key or with a wrong key 401.
 
-Add or remove a person: they create the key on their own machine and send only the
-hash (production-server.md); update `API_ACCESS_KEYS` with the full list. Never ask for
-or accept the key itself.
+Add, reissue or remove a person: they create the key on their own machine with
+`node scripts/access-keys.mjs new` and send only the printed line (hash and expiry date,
+90 days by default); SRE builds the full list with `access-keys.mjs update` and replaces
+`API_ACCESS_KEYS` (production-server.md, "Keys: issue, list, reissue, revoke"). Never ask
+for or accept the key itself, and never unset the secret: an unset gate is open.
 
 To go private again: `fly ips release <ipv4> <ipv6>` (keep the private Flycast address)
 and set `force_https = false`.

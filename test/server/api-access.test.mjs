@@ -7,7 +7,8 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { resetTestDatabase } from '../../scripts/db-test-reset.mjs';
-import { accessKeys, hasAccess } from '../../server/api-access.js';
+import { accessKeys, createApiAccess, expiryInstant, hasAccess, keySummary } from '../../server/api-access.js';
+import { addDays, taiwanDate } from '../../scripts/access-keys.mjs';
 
 // Deliberately public dummy credentials for tests, never deployment secrets.
 const alice = 'test-alice-'.padEnd(43,'a'), bob = 'test-bob-'.padEnd(43,'b');
@@ -170,13 +171,15 @@ test('real catalogue admin and project handlers preserve inner authentication an
   let url;
   try { url=await resetTestDatabase(); }
   catch(error) { if(error.code!=='ECONNREFUSED')throw error;t.skip('no local disposable PostgreSQL');return; }
-  const app=await start({DATABASE_URL:url,CATALOG_ADMIN_KEYS:JSON.stringify({admin:digest(admin)})});
+  const expired='test-expired-'.padEnd(43,'e');
+  const app=await start({DATABASE_URL:url,CATALOG_ADMIN_KEYS:JSON.stringify({admin:digest(admin)}),
+    API_ACCESS_KEYS:JSON.stringify({alice:digest(alice),bob:digest(bob),expired:{hash:digest(expired),expires:'2020-01-01'}})});
   try {
     const headers={...auth(alice),origin,'content-type':'application/json'};
     const created=await fetch(app.base+'/api/projects',{method:'POST',headers,body:JSON.stringify({ownerKey:owner,name:'Gate test',rooms:[{key:'living',space:'客廳',geometry:{w:5,d:4,h:2.8},state:{v:1}}]})});
     assert.equal(created.status,201,await created.clone().text());
     const id=(await created.json()).project.id;
-    for(const gate of [alice,bob]) {
+    for(const gate of [alice,bob,expired]) {
       const reused=await fetch(app.base+'/api/projects',{method:'POST',headers,body:JSON.stringify({ownerKey:gate,name:'Rejected reuse',rooms:[{key:'living',space:'客廳',geometry:{w:5,d:4,h:2.8},state:{v:1}}]})});
       assert.equal(reused.status,401,'gate key cannot become owner at project creation');
     }
@@ -185,6 +188,7 @@ test('real catalogue admin and project handlers preserve inner authentication an
     assert.equal((await fetch(app.base+path,{headers:{...headers,'x-project-owner-key':owner}})).status,200);
     assert.equal((await fetch(app.base+path,{headers:{...headers,'x-project-owner-key':wrong}})).status,404,'wrong owner retains original not-found policy');
     assert.equal((await fetch(app.base+path,{headers:{...headers,'x-project-owner-key':alice}})).status,401,'access key never doubles as owner');
+    assert.equal((await fetch(app.base+path,{headers:{...headers,'x-project-owner-key':expired}})).status,401,'nor does an expired one (AD-123)');
     const adminCall=inner=>fetch(app.base+'/api/catalog-admin',{method:'POST',headers:{...headers,...(inner?{'x-catalog-admin-key':inner}:{})},body:JSON.stringify({action:'list'})});
     assert.equal((await adminCall(admin)).status,200);
     assert.equal((await adminCall(wrong)).status,401);
@@ -192,4 +196,92 @@ test('real catalogue admin and project handlers preserve inner authentication an
     assert.equal((await adminCall(bob)).status,401,'another gate key is not an admin key');
     assert.doesNotMatch(app.output(),new RegExp(alice+'|'+bob+'|'+owner+'|'+admin));
   } finally { await app.stop(); }
+});
+
+// AD-123: expiry dates on gate keys.
+const carol = 'test-carol-'.padEnd(43,'c');
+const today = taiwanDate();
+const dated = (key, expires) => ({hash:digest(key),expires});
+
+test('AD-123 settings accept dated and legacy entries, and refuse bad dates without echoing them',()=>{
+  const parsed=accessKeys(JSON.stringify({alice:dated(alice,'2027-03-11'),bob:digest(bob)}));
+  assert.deepEqual(parsed.map(({name,expires})=>({name,expires})),[{name:'alice',expires:'2027-03-11'},{name:'bob',expires:null}]);
+  assert.equal(parsed[0].notAfter,Date.parse('2027-03-12T00:00:00+08:00'),'the last valid day ends at midnight Taiwan time');
+  assert.equal(parsed[1].notAfter,null);
+  for(const entry of [
+    {hash:digest(alice)}, {expires:'2027-03-11'}, {hash:digest(alice),expires:'2027-02-30'}, {hash:digest(alice),expires:'2027-13-01'},
+    {hash:digest(alice),expires:'2027-3-11'}, {hash:digest(alice),expires:'11/03/2027'}, {hash:digest(alice),expires:'2027-03-11T00:00:00Z'},
+    {hash:digest(alice),expires:20270311}, {hash:digest(alice),expires:null}, {hash:digest(alice),expires:'1999-12-31'},
+    {hash:'sensitive-hash',expires:'2027-03-11'}, {hash:digest(alice),expires:'2027-03-11',note:'x'}, [digest(alice)], null,
+  ]) assert.throws(()=>accessKeys(JSON.stringify({alice:entry})),error=>/API_ACCESS_KEYS must be/.test(error.message)&&!/sensitive|2027|1999/.test(error.message),JSON.stringify(entry));
+  assert.throws(()=>accessKeys(JSON.stringify({alice:dated(alice,'2027-03-11'),bob:digest(alice)})),/API_ACCESS_KEYS must be/,'one hash, two people');
+  assert.ok(Number.isNaN(expiryInstant('2026-02-29')));assert.equal(expiryInstant('2028-02-29'),Date.parse('2028-03-01T00:00:00+08:00'));
+});
+
+test('AD-123 an expired key is refused from midnight Taiwan time, exactly like a wrong key, and still never becomes an inner credential',()=>{
+  const keys=accessKeys(JSON.stringify({alice:dated(alice,'2027-03-11'),bob:digest(bob)}));
+  const end=Date.parse('2027-03-12T00:00:00+08:00');
+  assert.equal(hasAccess({headers:auth(alice)},keys,end-1),true,'23:59:59.999 on the last day');
+  assert.equal(hasAccess({headers:auth(alice)},keys,end),false,'00:00 the next day');
+  assert.equal(hasAccess({headers:auth(bob)},keys,end+3650*86400000),true,'legacy entries never expire');
+  assert.equal(hasAccess({headers:auth(alice)},keys,end+86400000,{ignoreExpiry:true}),true,'ignoreExpiry still recognises an expired key');
+  assert.throws(()=>accessKeys(JSON.stringify({['__proto__']:digest(alice)})),/API_ACCESS_KEYS must be/);
+  assert.throws(()=>accessKeys('{"__proto__":{"hash":"'+digest(alice)+'","expires":"2027-03-11"}}'),/API_ACCESS_KEYS must be/);
+  assert.deepEqual(keySummary(keys,end),{total:2,noExpiry:1,expired:1,expiringSoon:0});
+  assert.deepEqual(keySummary(keys,end-86400000),{total:2,noExpiry:1,expired:0,expiringSoon:1});
+  const bodies=[];
+  let clock=end-1;
+  const gate=createApiAccess({keys:JSON.stringify({alice:dated(alice,'2027-03-11'),bob:digest(bob)}),origins:[],now:()=>clock,warn:()=>{}});
+  const call=(headers,path='/api/catalog')=>{
+    const res={headers:{},setHeader(n,v){this.headers[n.toLowerCase()]=v;return this;},removeHeader(n){delete this.headers[n.toLowerCase()];},end(b){this.body=b;}};
+    const req={method:'GET',headers:{...headers}};
+    const done=gate(req,res,path);
+    return {done,res,req};
+  };
+  assert.equal(call(auth(alice)).done,false,'valid before midnight');
+  clock=end;
+  for(const headers of [auth(alice),auth('wrong'.padEnd(43,'x')),{}]){const {done,res}=call(headers);assert.equal(done,true);assert.equal(res.statusCode,401);bodies.push(res.body+res.headers['www-authenticate']);}
+  assert.equal(new Set(bodies).size,1,'expired, wrong and missing keys get the same answer');
+  const reused=call({...auth(bob),'x-project-owner-key':alice},'/api/projects');
+  assert.equal(reused.done,true);assert.equal(reused.res.statusCode,401,'an expired gate key is still refused as a project owner key');
+  assert.equal(call({...auth(bob)},'/api/catalog').done,false,'other people are not affected');
+});
+
+test('AD-123 server: expired key 401 with the gate message, legacy and dated keys work, /health 200, warnings count only',async()=>{
+  const setting=JSON.stringify({alice:dated(alice,addDays(today,-1)),bob:dated(bob,addDays(today,90)),carol:digest(carol)});
+  const app=await start({API_ACCESS_KEYS:setting});
+  try {
+    const expired=await fetch(app.base+'/api/catalog',{headers:{...auth(alice),origin}});
+    const wrong=await fetch(app.base+'/api/catalog',{headers:{...auth('wrong'.padEnd(43,'w')),origin}});
+    assert.equal(expired.status,401);assert.equal(expired.headers.get('www-authenticate'),'Bearer');
+    const body=await expired.text();
+    assert.deepEqual(JSON.parse(body),{error:{code:'unauthorized',message:'API access is required.'}},'AD-107 re-prompts on exactly this body');
+    assert.equal(body,await wrong.text(),'does not reveal expired versus wrong');
+    assert.equal((await fetch(app.base+'/api/catalog',{headers:{...auth(bob),origin}})).status,200);
+    assert.equal((await fetch(app.base+'/api/catalog',{headers:{...auth(carol),origin}})).status,200,'legacy entry still works');
+    for(const [route,field] of [['projects','x-project-owner-key'],['catalog-admin','x-catalog-admin-key']]) {
+      const reused=await fetch(app.base+'/api/'+route,{headers:{...auth(bob),origin,[field]:alice}});
+      assert.equal(reused.status,401,route+': an expired gate key is not an inner credential');assert.equal(await reused.text(),body,'refused by the gate itself');
+    }
+    assert.equal((await fetch(app.base+'/health')).status,200);
+    assert.match(app.output(),/1 of 3 key\(s\) have no expiry date/);
+    assert.match(app.output(),/1 of 3 key\(s\) have expired/);
+    for(const secret of [alice,bob,carol,digest(alice),digest(bob),digest(carol),'alice','carol']) assert.ok(!app.output().includes(secret),'log leaks '+secret.slice(0,8));
+  } finally { await app.stop(); }
+});
+
+test('AD-123 server: a legacy-only setting starts with one warning; an unparseable date stops startup without echoing it',async()=>{
+  const app=await start();
+  try {
+    assert.equal((await fetch(app.base+'/api/catalog',{headers:auth(alice)})).status,200);
+    assert.match(app.output(),/2 of 2 key\(s\) have no expiry date/);
+    assert.ok(!app.output().includes(digest(alice)));
+  } finally { await app.stop(); }
+  for(const bad of [JSON.stringify({alice:{hash:digest(alice),expires:'2027-02-30'}}),JSON.stringify({alice:{hash:digest(alice),expires:'next spring'}}),JSON.stringify({alice:{hash:digest(alice)}})]) {
+    await assert.rejects(start({API_ACCESS_KEYS:bad}),error=>{
+      assert.match(error.message,/Server startup failed: API_ACCESS_KEYS must be/);
+      assert.doesNotMatch(error.message,/2027-02-30|next spring|production server http/);
+      assert.ok(!error.message.includes(digest(alice)));return true;
+    });
+  }
 });
