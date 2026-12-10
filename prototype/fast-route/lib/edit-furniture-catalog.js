@@ -203,6 +203,18 @@ export function piecesFor(space) {
   return { ...PIECES, chair: space === '客廳' ? PIECES.chair : roomChair, sideboard };
 }
 
+/**
+ * #179: the pieces whose built-in variants (示意款) have a picture rendered from their own 3D model, with the kind of
+ * room it is rendered in (scripts/render-piece-thumbnails.mjs writes imagery/pieces/<key>-<index>.webp).
+ */
+export const PIECE_PICTURES = { rug: '客廳', dtable: '餐廳', counter: '廚房', vanity: '衛浴', toilet: '衛浴', shower: '衛浴', bed: '臥室', desk: '書房' };
+
+/** The 示意款 picture of one variant (path from the site root), or null when that piece has none. */
+export function piecePicture(key, index = 0) {
+  if (!Object.hasOwn(PIECE_PICTURES, key) || !piecesFor(PIECE_PICTURES[key])[key].variants[index]) return null;
+  return `./imagery/pieces/${key}-${index}.webp`;
+}
+
 /** Size override (metres, base orientation) for a variant, or null when the variant keeps the generated size. */
 export function variantSize(space, key, index) {
   const info = piecesFor(space)[key];

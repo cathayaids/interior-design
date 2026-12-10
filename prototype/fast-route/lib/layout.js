@@ -84,6 +84,8 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   const st = layoutEdits(edits, removed, positions);
   const gone = (key) => st.removed.has(key);
   // Variant size: keep whichever edge touches a wall, so a bigger bed still sits against the headboard wall.
+  // A variant that changes how a fixture looks, not its size (馬桶、淋浴間、流理台檯面): scene.js draws `variant`.
+  const styled = (key, item) => (item && st.variants[key] ? { ...item, variant: st.variants[key] } : item);
   const sized = (key, item) => {
     const size = variantSize(space, key, st.variants[key]);
     if (!item || !size || item.curated) return item;   // a catalogue product keeps its own size
@@ -209,7 +211,7 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   if (space === '廚房') {
     // 一字型：流理台沿左牆，上面是吊櫃，前端放冰箱。不放地毯和窗簾
     const fridge = d >= 2.6, cl = Math.max(ROOM_MIN.counter, d - 0.1 - (fridge ? 0.78 : 0)), cz = B + 0.05 + cl / 2;
-    const anchor = box('counter', L + 0.31, cz, 0.62, cl);
+    const anchor = styled('counter', box('counter', L + 0.31, cz, 0.62, cl));
     const island = openKitchen && w >= 3 ? box('island', R - 0.7, 0, 0.62, Math.min(d - 0.8, 1.5)) : null;
     const result = done({ ...empty, sideboard: null, plant: null, rug: null, pendant: { x: Math.min(L + 1.5, R - 0.5), z: 0 }, anchor, noCabinet: true, noCurtain: true,
       fixtures: [anchor, box('upper', L + 0.18, cz, 0.36, cl), ...(island && !designFurniture ? [island] : []),
@@ -229,8 +231,8 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
   }
   if (space === '衛浴') {
     // 乾濕分離：洗手台與馬桶沿左牆，淋浴間在右後角。不放地毯和窗簾
-    const vz = B + 0.25 + 0.4, anchor = sized('vanity', box('vanity', L + 0.26, vz, 0.52, 0.8)), toilet = box('toilet', L + 0.36, Math.min(anchor.z + anchor.sz / 2 + 0.2 + 0.2, F - 0.25), 0.7, 0.4);
-    const ss = Math.min(0.95, w - 0.9, d - 0.3), shower = ss >= ROOM_MIN.shower ? box('shower', R - ss / 2 - 0.02, B + ss / 2 + 0.02, ss, ss) : null;
+    const vz = B + 0.25 + 0.4, anchor = sized('vanity', box('vanity', L + 0.26, vz, 0.52, 0.8)), toilet = styled('toilet', box('toilet', L + 0.36, Math.min(anchor.z + anchor.sz / 2 + 0.2 + 0.2, F - 0.25), 0.7, 0.4));
+    const ss = Math.min(0.95, w - 0.9, d - 0.3), shower = ss >= ROOM_MIN.shower ? styled('shower', box('shower', R - ss / 2 - 0.02, B + ss / 2 + 0.02, ss, ss)) : null;
     return done({ ...empty, sideboard: null, plant: null, rug: null, pendant: { x: 0, z: 0.1 * d }, anchor, noCabinet: true, noCurtain: true,
       fixtures: [anchor, toilet, ...(shower ? [shower] : [])] });
   }
