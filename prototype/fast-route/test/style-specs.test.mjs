@@ -6,7 +6,7 @@ import test from 'node:test';
 import { STYLE_CASES, STYLE_CATEGORIES } from '../lib/style-cases.js';
 import { ROOM_PHOTOS } from '../lib/room-photos.js';
 import { PALETTE_OF_INDEX, paletteFor } from '../lib/style-palettes.js';
-import { cardSwatches, materialBoard, photoRoomType, ROOM_SLUGS, ROOM_TYPES, roomPhoto, roomPhotoSrc, STYLE_FAMILIES, STYLE_SPECS, stylePhotoKey, styleWall, wallRoomType } from '../lib/style-specs.js';
+import { cardSwatches, materialBoard, photoRoomOf, photoRoomType, ROOM_SLUGS, ROOM_TYPES, roomPhoto, roomPhotoSrc, STYLE_FAMILIES, STYLE_SPECS, stylePhotoKey, styleWall, wallRoomType } from '../lib/style-specs.js';
 
 const ids = STYLE_CATEGORIES.map(category => category.index);
 const named = list => list.map(id => STYLE_CATEGORIES.find(category => category.index === id).name);
@@ -93,6 +93,19 @@ test('a single room ranks the wall by its type; a whole home by the living room'
   assert.equal(wallRoomType([]), '客廳');
 });
 
+test('the wall and the screens after it show the photos of the same room (#175)', () => {
+  assert.equal(photoRoomOf([{kind:'書房'}]), '書房');
+  assert.equal(photoRoomOf([{kind:'衛浴'}, {kind:'臥室'}]), '客廳', 'a whole home: the living room, as the wall is ranked');
+  assert.equal(photoRoomOf([]), '客廳');
+  // A single 儲藏室, 走道 or 自訂空間 has no photos: its wall is ranked as a living room but shows boards, like the next screens.
+  for (const kind of ['儲藏室', '走道', '自訂空間']) {
+    assert.equal(wallRoomType([{kind}]), '客廳');
+    for (const id of ids) assert.equal(roomPhoto(id, photoRoomOf([{kind}])), null, `${id} in ${kind}`);
+    for (const id of ids) assert.equal(stylePhotoKey(id, photoRoomOf([{kind}])), null, `${id} in ${kind}`);
+  }
+  assert.equal(photoRoomOf([{}]), null, 'a room without a type: boards');
+});
+
 test('each card has five colours from its 3D palette (a board card\'s backdrop while its tiles load)', () => {
   for (const id of ids) {
     const swatches = cardSwatches(id);
@@ -126,8 +139,10 @@ test('every case and preview photo is of the room its label or request names; el
   // resort) show their boards rather than another room's photo.
   assert.deepEqual(STYLE_CASES.map(item => stylePhotoKey(item.index, item.space)),
     ['living/wabi', 'study/nordic', null, null, null, null]);
-  // A request with no room is the living room's; a room with no photos (陽台) gets the board.
-  assert.equal(stylePhotoKey(5), 'living/nordic');
+  // A caller that drops the room gets the board, never the living room's photo (#175); so does a room with no photos (陽台).
+  assert.equal(stylePhotoKey(5), null);
+  assert.equal(stylePhotoKey(5, '客廳'), 'living/nordic');
+  assert.equal(stylePhotoKey(5, '儲藏室'), null);
   assert.equal(stylePhotoKey(5, '陽台'), null);
   assert.equal(stylePhotoKey(2), null, '墨綠復古 has no photo');
 });
