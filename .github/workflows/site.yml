@@ -87,6 +87,8 @@ jobs:
             # The board's back-button check runs the phone in WebKit (Safari's engine).
             npx playwright install --with-deps webkit
             node prototype/wireframe/board-editor.e2e.mjs http://127.0.0.1:5173/
+            # Where-to-start entry, on the phone in WebKit and on desktop (#168).
+            node prototype/wireframe/entry-where.e2e.mjs http://127.0.0.1:5173/ both
           else
             node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/ "${{ matrix.suite }}"
           fi
