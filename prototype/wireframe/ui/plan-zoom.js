@@ -145,7 +145,8 @@ export function planZoom(viewport, target, {key = '', className = ''} = {}) {
   // A frame that changes size (a turned phone, a closed panel) keeps the drawing within its new edges.
   // A frame dropped by a redraw lets go of its observer.
   if (typeof ResizeObserver === 'function') {
-    const frame = new ResizeObserver(() => viewport.isConnected ? view.s > 1 && show(view) : frame.disconnect());
+    // The work waits for the next frame: changing the page inside the observer's call makes WebKit report a loop.
+    const frame = new ResizeObserver(() => requestAnimationFrame(() => viewport.isConnected ? view.s > 1 && show(view) : frame.disconnect()));
     frame.observe(viewport);
   }
 
@@ -196,7 +197,22 @@ export function readablePlan(img, build, min = 11) {
   for (const plan of livePlans) plan.prune();
   let seen = false;
   const changed = () => { if (!img.isConnected) return stop(); seen = true; draw(); };
-  const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(changed) : null;
+  // A new picture can change the image's size, so a redraw inside the observer's call would make WebKit report a loop
+  // ("ResizeObserver loop completed with undelivered notifications"). The redraw waits for the next frame, and only a
+  // real change of size redraws.
+  let size = '', queued = false;
+  const resized = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      const next = img.clientWidth + 'x' + img.clientHeight;
+      if (next === size && img.isConnected) return;
+      size = next;
+      changed();
+    });
+  };
+  const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(resized) : null;
   const plan = {prune: () => seen && !img.isConnected && stop()};
   const stop = () => { sized?.disconnect(); phone.removeEventListener?.('change', changed); livePlans.delete(plan); };
   livePlans.add(plan);
