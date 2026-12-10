@@ -4606,6 +4606,8 @@ dialog.photo-render .button {width:100%}
 /* Dark controls keep a clear light edge on the evening and night card. */
 .focused-result[data-home]:has(.whole-home-3d:is([data-home-light="evening"],[data-home-light="night"])) :is(.button.primary,[aria-pressed="true"]) {
   box-shadow:0 0 0 2px rgba(255,255,255,.75)}
+#screen .focused-result[data-quick-result][data-home]:has(.whole-home-3d:is([data-home-light="evening"],[data-home-light="night"])) .quick-result-top-actions .button.primary {
+  box-shadow:0 0 0 2px rgba(255,255,255,.75)}
 /* At night the selected room turns into a white chip with dark text and a ring, so it stands out as much as by day. */
 #screen .focused-result[data-quick-result][data-home]:has(.whole-home-3d[data-home-light="night"]) .home-overview-rooms .pill-btn[aria-pressed=true] {
   background:#FFFFFF;color:var(--ink);box-shadow:0 0 0 2px #1F1D1A,0 0 0 4px #FFFFFF}
