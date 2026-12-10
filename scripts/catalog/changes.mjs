@@ -29,11 +29,11 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'n
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
 import { backupDirFor, openCatalogWriter } from '../../server/catalog-admin.js';
 import { isMasterPath } from '../../server/catalog-db.js';
 import { writeLegacyFiles } from '../../server/catalog-legacy.js';
 import { seedCatalog } from '../catalog-fixture.mjs';
+import { isMain } from '../lib/is-main.mjs';
 import {
   CHANGES_DIR, changesMarkdown, compareCatalogues, differencesMarkdown, fileError, planFiles, publishFile, readChangeFiles, titleFor,
 } from './change-files.mjs';
@@ -249,7 +249,7 @@ function printSummary(markdown, env = process.env) {
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
   const usage = 'usage: catalog:changes -- lint | check | status --db <catalogue> | apply --db <catalogue> [--allow-master] [--no-legacy]';

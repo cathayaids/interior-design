@@ -7,9 +7,8 @@
 //
 // test/server/catalog-admin.test.mjs checks that the triggers in a fresh catalogue match what this generator makes
 // from it, so a forgotten column fails the tests.
-import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
+import { isMain } from '../lib/is-main.mjs';
 
 /** Content tables whose every change is logged in catalog_change. */
 export const LOGGED_TABLES = Object.freeze([
@@ -54,7 +53,7 @@ export function keyFrozenSql(db, table) {
     `BEGIN SELECT RAISE(ABORT, '${table}: ids never change; add a new row instead'); END;`;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const i = args.indexOf('--db');
   if (i < 0 || !args[i + 1]) { console.error('usage: node scripts/catalog/log-triggers.mjs --db <catalog.sqlite> [table …]'); process.exit(2); }

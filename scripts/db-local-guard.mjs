@@ -7,6 +7,7 @@
 //
 //   node scripts/db-local-guard.mjs     exits 1 with the reason when TEST_DATABASE_URL (or the default) or an inherited
 //                                       DATABASE_URL is not local; `npm run test:server` runs it first.
+import { isMain } from './lib/is-main.mjs';
 export const DEFAULT_TEST_URL = 'postgres://interior:interior-local-only@127.0.0.1:55432/interior_test';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -54,7 +55,7 @@ export function checkTestEnvironment(env = process.env) {
   if (env.DATABASE_URL_UNPOOLED) assertLocalDatabase(env.DATABASE_URL_UNPOOLED, 'DATABASE_URL_UNPOOLED');
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   try {
     checkTestEnvironment();
   } catch (error) {

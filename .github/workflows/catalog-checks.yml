@@ -14,7 +14,8 @@
 #                 migrations → change files the fixture does not hold) and list every change file's before and
 #                 after in the job summary. An ordinary pull request may not edit catalog/fixtures/catalog.sql;
 #                 one with the label catalog-fixture-refresh must hold exactly what npm run catalog:fixture-refresh
-#                 writes. Engineers' guide: docs/engineering/catalog-changes.md.
+#                 writes from the base branch's fixture (so a row edited by hand after the refresh fails).
+#                 Engineers' guide: docs/engineering/catalog-changes.md.
 #   server        (SRE) site.yml skips change files alone (no browser tests for a data change), but the seed applies
 #                 change files, so the server tests run here whenever catalog/changes is touched.
 name: Catalogue checks
@@ -98,13 +99,17 @@ jobs:
           echo "::error file=catalog/fixtures/catalog.sql::catalog/fixtures/catalog.sql: an ordinary pull request does not edit the fixture. Remove this change; the seed already applies the change files. The fixture is rewritten only by npm run catalog:fixture-refresh, in a pull request with the label catalog-fixture-refresh."
           exit 1
 
-      - name: A fixture refresh holds exactly what catalog:fixture-refresh writes
+      # From the base branch's fixture, not this pull request's: a refresh keeps the rows of change files the fixture
+      # already holds, so refreshing the pull request's own fixture would keep a row edited by hand after the refresh.
+      # A refresh gives its revisions fixed times, so the comparison is byte for byte.
+      - name: A fixture refresh holds exactly what catalog:fixture-refresh writes from the base branch's fixture
         if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'catalog-fixture-refresh')
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          node --no-warnings scripts/catalog-fixture.mjs refresh
-          if git diff --quiet -- catalog/fixtures/catalog.sql; then exit 0; fi
-          echo "::error file=catalog/fixtures/catalog.sql::catalog/fixtures/catalog.sql is not what npm run catalog:fixture-refresh writes from this commit (edited by hand, or a change file merged since). Run it again on this branch and commit the result."
-          git diff --stat -- catalog/fixtures/catalog.sql
+          git show "$BASE:catalog/fixtures/catalog.sql" > "$RUNNER_TEMP/base-catalog.sql"
+          if node --no-warnings scripts/catalog-fixture.mjs verify-refresh --base "$RUNNER_TEMP/base-catalog.sql"; then exit 0; fi
+          echo "::error file=catalog/fixtures/catalog.sql::catalog/fixtures/catalog.sql is not what npm run catalog:fixture-refresh writes from the base branch's fixture (edited by hand, or a change file merged since). Put the base branch's fixture back, run the refresh again and commit the result; the differences are in the log above."
           exit 1
 
       - name: Seed → later migrations → change files

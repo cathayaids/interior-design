@@ -12,6 +12,7 @@
 // chosen and by whom.
 import '../prototype/fast-route/test/three-env.mjs';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { isMain } from './lib/is-main.mjs';
 
 const root = new URL('../', import.meta.url);
 const at = (p) => new URL(p, root);
@@ -191,7 +192,7 @@ export function measurePieces() {
   };
 }
 
-if (import.meta.url === new URL(process.argv[1], 'file:').href) {
+if (isMain(import.meta.url)) {
   const text = JSON.stringify(measurePieces(), null, 1) + '\n';
   if (process.argv.includes('--check')) {
     const now = existsSync(at(OUT)) ? readFileSync(at(OUT), 'utf8') : '';

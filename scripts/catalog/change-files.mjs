@@ -149,13 +149,26 @@ export function publishFile(db, { file, resume = null }, { approver, title, note
   return { id, revision };
 }
 
+// What to do after a failed file, by error code. Only the codes of the file's own content (its operations fail a
+// check) send the engineer back to the file; the others are the catalogue or the machine, and the file is fine.
+const FIX_THE_FILE = '  Fix the file in its pull request. Once merged and not yet published, it may only be fixed in a pull request with the label catalog-change-fix.';
+const NEXT_STEP = {
+  'invalid-ops': FIX_THE_FILE,
+  'checks-failed': FIX_THE_FILE,
+  'invalid-input': FIX_THE_FILE,
+  'backup-failed': '  The file is fine: the copy of the catalogue taken before publishing could not be written (the reason is above). ' +
+    'Make room or fix the permissions of the backup folder (next to the catalogue, backups/; it needs about the catalogue\'s size free), then run the deploy again. It carries on from this file.',
+  busy: '  The file is fine: another publish (the management API or another deploy) held the catalogue at the same moment. Run the deploy again once it has finished.',
+  'schema-not-current': '  The file is fine: the catalogue is on an older schema than this commit. Run npm run catalog:migrate on it (the deploy does this before applying), then apply again.',
+};
+const OTHER_STEP = '  This is not a problem in the file\'s operations. Run the deploy again; if it fails the same way, send this summary to the catalogue owner (dev-backend).';
+
 /** One error message for a failed file: the problems, then what to do. */
 export function fileError(file, error) {
   const problems = error.problems?.length ? error.problems : [error.message];
   const list = problems.slice(0, 10).map((p) => `  - ${p.replace(/^ops\[(\d+)\]/, (_, i) => `operation ${Number(i) + 1}`)}`);
   if (problems.length > 10) list.push(`  - … and ${problems.length - 10} more`);
-  return `${rel(file.name)}: not published (${error.code ?? 'error'}).\n${list.join('\n')}\n` +
-    '  Fix the file in its pull request. Once merged and not yet published, it may only be fixed in a pull request with the label catalog-change-fix.';
+  return `${rel(file.name)}: not published (${error.code ?? 'error'}).\n${list.join('\n')}\n${NEXT_STEP[error.code] ?? OTHER_STEP}`;
 }
 
 /**

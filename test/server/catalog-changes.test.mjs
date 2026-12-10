@@ -2,16 +2,17 @@
 // and the fixture refresh. Every test works on copies in a temporary folder; the repo's fixture is only read.
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { FIXTURE, fixtureHeader, refreshFixture, seedCatalog } from '../../scripts/catalog-fixture.mjs';
-import { ledger, readChangeFiles, titleFor } from '../../scripts/catalog/change-files.mjs';
+import { FIXTURE, fixtureHeader, refreshedText, refreshFixture, seedCatalog, verifyRefresh } from '../../scripts/catalog-fixture.mjs';
+import { fileError, ledger, readChangeFiles, titleFor } from '../../scripts/catalog/change-files.mjs';
 import { apply, applyMarkdown, check, checkMarkdown, prsFromEnv, statusOf } from '../../scripts/catalog/changes.mjs';
 import { logTriggerSql } from '../../scripts/catalog/log-triggers.mjs';
+import { isMain } from '../../scripts/lib/is-main.mjs';
 import { admin } from '../../server/catalog-admin.js';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
@@ -313,5 +314,119 @@ describe('catalog:fixture-refresh', () => {
     const r3 = run({ db: flyDb, changesDir: third, fixture });
     assert.ok(r3.ok, r3.problems.join('\n'));
     assert.deepEqual(r3.done.map((d) => d.revision), ['r8']);
+  });
+
+  // QA F5: the same base fixture and change files give the same file, byte for byte.
+  test('is reproducible: two refreshes of one fixture are the same bytes, with made-up times after the base', () => {
+    const base = readFileSync(FIXTURE, 'utf8');
+    const dir = changes({ '0001-price.json': price(5200), '0002-tag.json': tag('綠意') });
+    const one = refreshedText(base, { changesDir: dir });
+    assert.equal(refreshedText(base, { changesDir: dir }), one);
+    const h = fixtureHeader(one), b = fixtureHeader(base);
+    assert.equal(h.revision, 7);
+    assert.ok(Date.parse(h.published) > Date.parse(b.published));
+    // Refreshing a refreshed fixture changes nothing.
+    assert.equal(refreshedText(one, { changesDir: dir }), one);
+  });
+
+  // QA F1: the CI check rebuilds from the base branch's fixture, so a row edited by hand after the refresh fails.
+  test('verify-refresh: a clean refresh passes; a row edited by hand after the refresh fails, with the line', () => {
+    const fixture = join(fresh('fixture'), 'catalog.sql');
+    mkdirSync(join(fixture, '..'));
+    copyFileSync(FIXTURE, fixture);
+    const base = readFileSync(FIXTURE, 'utf8');
+    const dir = changes({ '0001-price.json': price(5200) });
+    refreshFixture({ fixture, changesDir: dir });
+    assert.deepEqual(verifyRefresh({ base, fixture, changesDir: dir }), { ok: true, differences: [] });
+
+    const clean = readFileSync(fixture, 'utf8');
+    const handEdited = clean.replace(/^(INSERT INTO offer .*'mock-chair-02', )7600,/m, '$17950,');
+    assert.notEqual(handEdited, clean);
+    writeFileSync(fixture, handEdited);
+    // The old check (refresh the pull request's own fixture, then compare) let this through: a refresh keeps the row.
+    refreshFixture({ fixture, changesDir: dir });
+    assert.equal(readFileSync(fixture, 'utf8'), handEdited);
+    const r = verifyRefresh({ base, fixture, changesDir: dir });
+    assert.equal(r.ok, false);
+    assert.equal(r.differences.length, 1);
+    assert.match(r.differences[0].expected, /'mock-chair-02', 7600,/);
+    assert.match(r.differences[0].actual, /'mock-chair-02', 7950,/);
+
+    // A change file merged on the base after the refresh also fails it: the fixture does not hold it.
+    writeFileSync(fixture, clean);
+    const later = changes({ '0001-price.json': price(5200), '0002-tag.json': tag('綠意') });
+    assert.equal(verifyRefresh({ base, fixture, changesDir: later }).ok, false);
+  });
+
+  test('verify-refresh command: exit 0 for the repo fixture, exit 1 with the differences for an edited base', () => {
+    const ok = spawnSync(process.execPath, ['--no-warnings', 'scripts/catalog-fixture.mjs', 'verify-refresh', '--base', FIXTURE], { cwd: REPO, encoding: 'utf8' });
+    assert.equal(ok.status, 0, ok.stderr);
+    const edited = join(root, 'edited-base.sql');
+    writeFileSync(edited, readFileSync(FIXTURE, 'utf8').replace(/^(INSERT INTO offer .*'mock-chair-02', )7600,/m, '$17950,'));
+    const bad = spawnSync(process.execPath, ['--no-warnings', 'scripts/catalog-fixture.mjs', 'verify-refresh', '--base', edited], { cwd: REPO, encoding: 'utf8' });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /is not what npm run catalog:fixture-refresh writes from the base branch's fixture/);
+    assert.match(bad.stderr, /'mock-chair-02', 7950,[\s\S]*→ .*'mock-chair-02', 7600,/);
+  });
+});
+
+// QA F4: only a problem in the file's operations sends the engineer back to the file.
+describe('what a failed file asks for', () => {
+  test('backup-failed says the file is fine and what to fix, and nothing is published', () => {
+    const db = fly();
+    const notADir = join(root, 'not-a-folder');
+    writeFileSync(notADir, '');
+    const r = run({ db, changesDir: changes({ '0001-price.json': price(5200) }), backupDir: join(notADir, 'backups') });
+    assert.equal(r.ok, false);
+    const text = r.problems.join('\n');
+    assert.match(text, /not published \(backup-failed\)/);
+    assert.match(text, /The file is fine: the copy of the catalogue taken before publishing could not be written/);
+    assert.doesNotMatch(text, /Fix the file/);
+    assert.equal(head(db), 5);
+    assert.equal(chairPrice(db), 4800);
+  });
+
+  test('each code gets its own next step; an unknown code does not blame the file', () => {
+    const file = { name: '0001-x.json' };
+    const say = (code) => fileError(file, Object.assign(new Error('x'), { code }));
+    assert.match(say('checks-failed'), /Fix the file in its pull request/);
+    assert.match(say('invalid-ops'), /Fix the file in its pull request/);
+    assert.match(say('busy'), /The file is fine: another publish/);
+    assert.match(say('schema-not-current'), /The file is fine: .*catalog:migrate/);
+    assert.match(say(undefined), /not a problem in the file's operations/);
+    assert.doesNotMatch(say(undefined), /Fix the file/);
+  });
+});
+
+// QA F2: a script started through a symlinked path ran nothing and exited 0.
+describe('scripts started through a symlink', () => {
+  test('isMain compares real paths', () => {
+    const link = join(root, 'repo-link');
+    symlinkSync(REPO, link, 'dir');
+    const script = join(REPO, 'scripts/catalog/changes.mjs');
+    const url = new URL(`file://${script}`).href;
+    assert.equal(isMain(url, script), true);
+    assert.equal(isMain(url, join(link, 'scripts/catalog/changes.mjs')), true);
+    assert.equal(isMain(url, join(REPO, 'scripts/catalog-fixture.mjs')), false);
+    assert.equal(isMain(url, undefined), false);
+  });
+
+  test('catalog:changes apply through a symlink still checks its input (exit 2), not a silent exit 0', () => {
+    const link = join(root, 'repo-link-2');
+    symlinkSync(REPO, link, 'dir');
+    const env = { ...process.env, CATALOG_APPROVER: '' };
+    delete env.GITHUB_STEP_SUMMARY;
+    const r = spawnSync(process.execPath, ['--no-warnings', join(link, 'scripts/catalog/changes.mjs'), 'apply', '--db', fly()], { env, encoding: 'utf8' });
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /CATALOG_APPROVER/);
+  });
+
+  test('no script compares import.meta.url with process.argv[1] itself; they all use isMain', () => {
+    const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? walk(join(dir, e.name)) : /\.(mjs|js|cjs)$/.test(e.name) ? [join(dir, e.name)] : []);
+    const offenders = walk(join(REPO, 'scripts')).filter((f) => !f.endsWith('lib/is-main.mjs'))
+      .filter((f) => /process\.argv\[1\]/.test(readFileSync(f, 'utf8')) && /import\.meta\.url/.test(readFileSync(f, 'utf8'))
+        && /^if \(.*process\.argv\[1\]/m.test(readFileSync(f, 'utf8')));
+    assert.deepEqual(offenders, []);
   });
 });

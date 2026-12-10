@@ -23,8 +23,9 @@
 // Exit code: 0 all good, 1 a rule is broken (each problem is printed), 2 bad arguments or git failed.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isMain } from './lib/is-main.mjs';
 
 export const FOLDERS = {
   'catalog/migrations': { pattern: /^\d{4}_[A-Za-z0-9_]+\.sql$/, example: '0006_add_colour.sql', sequential: true },
@@ -127,7 +128,7 @@ export function checkAll({ root = ROOT, base, allowChangeFix = false } = {}) {
   return [...checkFiles(root), ...(base ? checkAgainstBase(root, base, { allowChangeFix }) : [])];
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const i = args.indexOf('--base');
   const base = i >= 0 ? args[i + 1] : undefined;

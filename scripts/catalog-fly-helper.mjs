@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, statSync, statfsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './lib/is-main.mjs';
 
 export const CHANGE_FILE = /^\d{4}-[a-z0-9-]{1,48}\.json$/;
 const one = (db, sql) => Object.values(db.prepare(sql).get() ?? {})[0];
@@ -61,7 +61,7 @@ export function backup(dbPath, dir, label, now = new Date()) {
   return { path, bytes: statSync(path).size };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
   try {

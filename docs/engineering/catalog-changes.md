@@ -41,7 +41,7 @@ PR：migration 和／或 catalog/changes/NNNN-說明.json
 ## 2. 改結構：寫一個 migration
 
 檔名 `catalog/migrations/NNNN_名稱.sql`，編號接下去，檔案裡設 `PRAGMA user_version = NNNN`。已套用過的 migration 不能改。
-加欄位到有修訂紀錄的表時，要重建那張表的紀錄觸發器（見 [scripts/catalog/log-triggers.mjs](../../scripts/catalog/log-triggers.mjs) 開頭的說明）。
+加欄位到有修訂紀錄的表時，要重建那張表的紀錄觸發器（見 [scripts/catalog/log-triggers.mjs](../../scripts/catalog/log-triggers.mjs) 開頭的說明）。這支腳本只產生 `CREATE TRIGGER`，前面的 `DROP TRIGGER` 要自己寫進 migration；漏了的話 `catalog-admin` 測試會失敗。
 
 **新舊結構都要能跑。** 部署時新程式先上線，migrate 要等核准後才跑，中間新程式會對著舊結構。所以：
 - migration 只能「加」：加表、加欄位（允許 NULL 或有預設值）、加索引；
@@ -60,7 +60,7 @@ npm run catalog:changes -- status --db <副本>         # 這個家具庫已發�
 npm run catalog:fixture-refresh                       # 整理 fixture（只在專門的 PR 用，見第 5 節）
 ```
 
-`apply`（真的發布）是部署 job 在 Fly 上用的。對本機的副本也能跑；遇到正本（`prod/`）一律拒絕，除非加 `--allow-master`，那只給部署用。
+`apply`（真的發布）是部署 job 在 Fly 上用的。對本機的副本也能跑；遇到正本（`prod/`）一律拒絕，除非加 `--allow-master`，那只給部署用。在本機跑 `apply` 會改寫 repo 根目錄下被 gitignore 的過渡期檔案（`catalog.js`、`library.json`、asset records）；不想動它們就加 `--no-legacy`。
 
 ## 4. 部署時發生什麼
 
@@ -85,7 +85,9 @@ env CATALOG_APPROVER=<按核准的人的 GitHub 帳號> CATALOG_RUN_URL=<這次�
 `catalog/fixtures/catalog.sql` 是測試庫的資料，一般的 PR 不改它；改了 CI 會失敗。seed 會自己套用還沒收進 fixture 的變更檔，所以測試、e2e、Vercel 預覽看到的都是最新資料。
 
 - fixture 開頭的 `-- change:` 行列出已經收進去的變更檔和它們的雜湊。
-- **整理 fixture**：累積約 10 個變更檔或有新的 migration 時，一個人開專門的 PR，跑 `npm run catalog:fixture-refresh` 並提交結果，加上 label `catalog-fixture-refresh`。CI 會重跑一次，確認檔案和指令產生的完全一樣。不整理也不會出錯，只是 seed 每次要多套用幾個檔。
+- **整理 fixture**：累積約 10 個變更檔或有新的 migration 時，一個人開專門的 PR，跑 `npm run catalog:fixture-refresh` 並提交結果，加上 label `catalog-fixture-refresh`。整理完不要再手改任何一列。不整理也不會出錯，只是 seed 每次要多套用幾個檔。
+- CI 怎麼檢查整理 PR：拿目標分支（base）的 fixture，用這個 PR 的 migration 和變更檔重新整理一次，結果要和 PR 裡的 fixture 逐位元組相同（`node scripts/catalog-fixture.mjs verify-refresh --base <base 的 fixture>`）。從 base 開始，才抓得到整理後又手改的列。
+- 整理時新加的修訂，發布時間是假的：從 fixture 原本的 `published` 時間起，每一步加 1 秒。所以同一個 base 和同一批檔案，整理出來一定是同一個檔。測試庫的時間本來就不是正本的時間；Fly 發布時用的是真實時間。
 - 合併後 Vercel 預覽和測試會先看到新資料；Fly 要等核准後才更新。
 
 ## 6. 錯誤訊息怎麼看
@@ -98,3 +100,7 @@ env CATALOG_APPROVER=<按核准的人的 GitHub 帳號> CATALOG_RUN_URL=<這次�
 | `Rehearsal on a copy (nothing was written …)` | 在副本上就失敗，Fly 沒被改到。照下面列的檔和原因改 |
 | `Drift: … would differ from the fixture + change files in N rows` | 有人沒透過變更檔改了 Fly。找 SRE 確認，再用一個新的變更檔把兩邊對齊 |
 | `catalog/fixtures/catalog.sql: an ordinary pull request does not edit the fixture` | 拿掉對 fixture 的修改 |
+| `catalog/fixtures/catalog.sql is not what npm run catalog:fixture-refresh writes from the base branch's fixture` | 整理 PR 裡有手改的列，或整理後 base 又合併了新的變更檔。`git checkout origin/<base> -- catalog/fixtures/catalog.sql`，重跑整理再提交 |
+| `not published (backup-failed)` 加上 `The file is fine` | 檔案沒問題，是發布前的備份寫不進去（空間不夠或沒權限）。找 SRE 處理備份資料夾，再重新部署，會從這個檔接著跑 |
+| `not published (busy)` | 檔案沒問題，同一時間有另一個發布。等它結束再重新部署 |
+| `not published (schema-not-current)` | 檔案沒問題，家具庫的結構比這個 commit 舊。先跑 `catalog:migrate`（部署會自己先跑） |

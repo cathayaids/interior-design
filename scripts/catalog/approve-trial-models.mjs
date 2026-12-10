@@ -10,7 +10,7 @@
 // On the master only with CATALOG_ALLOW_MASTER=1 (SRE); the publish backs it up first.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain } from '../lib/is-main.mjs';
 
 export const REVIEW = new URL('../../catalog/reviews/AD-077-trial-models.json', import.meta.url);
 export const loadReview = (url = REVIEW) => JSON.parse(readFileSync(url, 'utf8'));
@@ -32,7 +32,7 @@ export function approvalOps(db, review = loadReview()) {
   return ops;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const arg = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   const { openCatalogWriter, admin } = await import('../../server/catalog-admin.js');

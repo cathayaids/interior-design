@@ -4,6 +4,7 @@
 //   npm run catalog:export-fixture -- --db <catalog.sqlite>     write catalog/fixtures/catalog.sql from a catalogue copy
 //   npm run catalog:seed [-- --out <dir>]                        build <dir>/catalog.sqlite: fixture + migrations + change files
 //   npm run catalog:fixture-refresh                              rewrite the fixture from the newest seed (AD-121)
+//   node scripts/catalog-fixture.mjs verify-refresh --base <f>   CI: the fixture is what a refresh of <f> writes
 //
 // The fixture is a copy of one revision, not the master: tests, CI and previews use it and never reach a server
 // (catalog-schema-assessment.md §4.4). Only INSERT statements, tables in a fixed order and rows sorted by primary key,
@@ -20,9 +21,10 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { CHANGES_DIR, fileError, ledger, publishFile, readChangeFiles, titleFor } from './catalog/change-files.mjs';
 import { LOGGED_TABLES, tableColumns } from './catalog/log-triggers.mjs';
+import { isMain } from './lib/is-main.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const FIXTURE = join(REPO, 'catalog/fixtures/catalog.sql');
@@ -82,10 +84,12 @@ export function fixtureHeader(text) {
  * published change set of its revision (logged under it), the later migrations, then (unless `changes` is false) each
  * change file in `changesDir` the fixture does not hold, published as one revision each by `approver`. Foreign keys
  * and integrity are checked. Returns the header with `migrated` (migration files run after the fixture) and `applied`
- * ([{ name, revision }]). A change file that fails throws with the fileError text (error.file: its name).
+ * ([{ name, revision }]). A change file that fails throws with the fileError text (error.file: its name). `now`: the
+ * clock for those change sets (a function returning an ISO time; the real time by default).
  */
 export function seedCatalog({
   db: dbPath, fixture = FIXTURE, changes = true, changesDir = CHANGES_DIR, approver = 'catalog:seed', migrationsDir = MIGRATIONS,
+  now = undefined,
 }) {
   const text = readFileSync(fixture, 'utf8');
   const header = fixtureHeader(text);
@@ -140,7 +144,7 @@ export function seedCatalog({
     const applied = [];
     for (const file of pending) {
       try {
-        const { revision } = publishFile(db, { file }, { approver, title: titleFor({ file, commit: 'seed' }), backupDir: null });
+        const { revision } = publishFile(db, { file }, { approver, title: titleFor({ file, commit: 'seed' }), backupDir: null, ...(now ? { now } : {}) });
         applied.push({ name: file.name, revision });
       } catch (error) {
         throw Object.assign(new Error(fileError(file, error)), { file: file.name, applied, migrated, cause: error });
@@ -161,27 +165,63 @@ export function seedCatalog({
 }
 
 /**
- * Rewrite the fixture from a fresh seed (fixture + later migrations + all change files): newest schema, every change
- * file listed. Only in a pull request of its own (label catalog-fixture-refresh). Returns { before, after }.
+ * The clock of a refresh: one second after the fixture's `published` time per step. The revisions a refresh adds
+ * get made-up but fixed times, so the same fixture and change files always give the same file, byte for byte (the
+ * test catalogue's times are not the master's; Fly publishes at the real time).
  */
-export function refreshFixture({ fixture = FIXTURE, changesDir = CHANGES_DIR, migrationsDir = MIGRATIONS } = {}) {
-  const before = fixtureHeader(readFileSync(fixture, 'utf8'));
+const refreshClock = (published) => {
+  let t = Date.parse(published);
+  if (!Number.isFinite(t)) throw new Error(`fixture header: published is not a time (${published})`);
+  return () => new Date(t += 1000).toISOString();
+};
+
+/** The fixture text a refresh writes from the fixture text `from`: fixture + later migrations + all change files. */
+export function refreshedText(from, { changesDir = CHANGES_DIR, migrationsDir = MIGRATIONS } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'catalog-refresh-'));
   try {
+    const source = join(dir, 'fixture.sql');
+    writeFileSync(source, from);
     const dbPath = join(dir, 'catalog.sqlite');
-    seedCatalog({ db: dbPath, fixture, changesDir, migrationsDir });
+    seedCatalog({ db: dbPath, fixture: source, changesDir, migrationsDir, now: refreshClock(fixtureHeader(from).published) });
     const { files } = readChangeFiles(changesDir);
-    const text = exportFixture(dbPath, { changes: files.map((f) => ({ name: f.name, hash: f.hash })) });
-    const tmp = `${fixture}.${process.pid}.tmp`;
-    writeFileSync(tmp, text);
-    renameSync(tmp, fixture);
-    return { before, after: fixtureHeader(text) };
+    return exportFixture(dbPath, { changes: files.map((f) => ({ name: f.name, hash: f.hash })) });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+/**
+ * Rewrite the fixture from a fresh seed (fixture + later migrations + all change files): newest schema, every change
+ * file listed. Only in a pull request of its own (label catalog-fixture-refresh). Returns { before, after }.
+ */
+export function refreshFixture({ fixture = FIXTURE, changesDir = CHANGES_DIR, migrationsDir = MIGRATIONS } = {}) {
+  const from = readFileSync(fixture, 'utf8');
+  const text = refreshedText(from, { changesDir, migrationsDir });
+  const tmp = `${fixture}.${process.pid}.tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, fixture);
+  return { before: fixtureHeader(from), after: fixtureHeader(text) };
+}
+
+/**
+ * The check of a refresh pull request: the fixture must be exactly what a refresh writes from the base branch's
+ * fixture (`base`: its text) with this commit's migrations and change files. Starting from the base, not from the
+ * pull request's own fixture, catches a row edited by hand after the refresh (a refresh keeps the rows of change
+ * files the fixture already holds). Returns { ok, differences: [{ line, expected, actual }] } (at most `limit`).
+ */
+export function verifyRefresh({ base, fixture = FIXTURE, changesDir = CHANGES_DIR, migrationsDir = MIGRATIONS, limit = 10 }) {
+  const expected = refreshedText(base, { changesDir, migrationsDir });
+  const actual = readFileSync(fixture, 'utf8');
+  if (actual === expected) return { ok: true, differences: [] };
+  const want = expected.split('\n'), have = actual.split('\n');
+  const differences = [];
+  for (let i = 0; i < Math.max(want.length, have.length) && differences.length < limit; i++) {
+    if (want[i] !== have[i]) differences.push({ line: i + 1, expected: want[i] ?? '(end of file)', actual: have[i] ?? '(end of file)' });
+  }
+  return { ok: false, differences };
+}
+
+if (isMain(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   const arg = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   try {
@@ -200,8 +240,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     } else if (command === 'refresh') {
       const { before, after } = refreshFixture();
       console.log(`wrote ${FIXTURE}: r${before.revision} schema ${before.schema} with ${before.changes.length} change files → r${after.revision} schema ${after.schema} with ${after.changes.length}`);
+    } else if (command === 'verify-refresh') {
+      const base = arg('--base');
+      if (!base) throw new Error('usage: node scripts/catalog-fixture.mjs verify-refresh --base <the base branch\'s catalog.sql>');
+      const { ok, differences } = verifyRefresh({ base: readFileSync(base, 'utf8') });
+      if (ok) {
+        console.log(`${FIXTURE} is what catalog:fixture-refresh writes from the base branch's fixture`);
+      } else {
+        console.error([
+          'catalog/fixtures/catalog.sql is not what npm run catalog:fixture-refresh writes from the base branch\'s fixture with this commit\'s files',
+          '(a row edited by hand after the refresh, or a change file or migration merged since). Put the base branch\'s fixture back',
+          '(git checkout origin/<base> -- catalog/fixtures/catalog.sql), run npm run catalog:fixture-refresh, commit the result, and edit nothing by hand.',
+          'First differences (line: expected → in the pull request):',
+          ...differences.map((d) => `  ${d.line}: ${d.expected}\n  ${' '.repeat(String(d.line).length)}→ ${d.actual}`),
+        ].join('\n'));
+        process.exit(1);
+      }
     } else {
-      throw new Error('usage: node scripts/catalog-fixture.mjs export --db <catalog.sqlite> | seed [--out <dir>] | refresh');
+      throw new Error('usage: node scripts/catalog-fixture.mjs export --db <catalog.sqlite> | seed [--out <dir>] | refresh | verify-refresh --base <file>');
     }
   } catch (error) {
     console.error(`catalog fixture: ${error.message}`);

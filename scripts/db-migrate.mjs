@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import pg from 'pg';
+import { isMain } from './lib/is-main.mjs';
 
 const defaultDir = new URL('../db/migrations/', import.meta.url);
 const MIGRATION_NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
@@ -66,7 +67,7 @@ export async function migrate(url, { log = console.log, dir = defaultDir } = {})
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const i = process.argv.indexOf('--url');
   const url = i > 0 ? process.argv[i + 1] : process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
   if (!url) { console.error('Set DATABASE_URL_UNPOOLED (or DATABASE_URL), or pass --url.'); process.exit(2); }

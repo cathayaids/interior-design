@@ -1,4 +1,4 @@
-import { pathToFileURL } from 'node:url';
+import { isMain } from './lib/is-main.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { evaluatePlacements } from '../prototype/fast-route/lib/placement-validation.js';
@@ -22,7 +22,7 @@ export function comparePlacementRules(before, after) {
   return { before: before.version, after: after.version, roomsChecked: fixtureRooms.length, differences };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   if (process.argv.length !== 4) {
     console.error('Usage: node scripts/compare-placement-rules.mjs before.json after.json');
     process.exitCode = 2;
