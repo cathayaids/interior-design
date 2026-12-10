@@ -226,7 +226,7 @@ function sizeMark(room, key, index) {
   // The room as the swap would leave it: v1 keeps the style in `variants`, v2 on the placement's selection (#188).
   let piece = null;
   try { piece = findPiece(roomLayout({...room, edits:applyEdit(room.edits, {op:'swap', target:key, variant:index}, room)}).layout, key); }
-  catch { return null; }
+  catch (error) { console.warn('換一款尺寸標示：', key, index, error); return null; }   // a card without a mark, not a broken board
   return piece ? mark[0] + ' ' + Math.round(mark[1](piece.sx, piece.sz) * 100) : null;
 }
 const millimetres = size => size.width + ' × ' + size.depth + ' × ' + size.height + ' mm';
