@@ -55,6 +55,9 @@ jobs:
         suite: [fast-route, desktop-journey, phone-journey, desktop-scenarios, phone-scenarios, overflow]
     # Pinned: Playwright 1.49.1's WebKit needs system packages that ubuntu 26.04 (ubuntu-latest) no longer ships.
     runs-on: ubuntu-24.04
+    # A hung shard otherwise runs to GitHub's 6-hour default. Longest of 206 passing shards
+    # (30 runs, 2026-12-10) was phone-scenarios at 20.8 min; 20.8 x 1.5 = 31.2, rounded up.
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
