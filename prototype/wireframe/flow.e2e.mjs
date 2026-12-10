@@ -27,6 +27,14 @@ const catalogPath = join(catalogDir, 'asset-catalog.sqlite');
 createDemoCatalog(catalogPath);
 const browser = await chromium.launch();
 const failures = [];
+// #161 (user 12/09): no page may load a generated style picture (imagery/styles/*, imagery/case-*), in any context a
+// step opens, not only its main one.
+const guardStylePictures = target => target.on('request', request => {
+  if (/\/imagery\/(styles\/|case-)/.test(request.url())) failures.push('generated style picture: ' + request.url());
+});
+const [newContext, newPage] = [browser.newContext.bind(browser), browser.newPage.bind(browser)];
+browser.newContext = async options => { const context = await newContext(options); guardStylePictures(context); return context; };
+browser.newPage = async options => { const page = await newPage(options); guardStylePictures(page); return page; };
 
 for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
   const {width} = viewport;
@@ -6555,7 +6563,9 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         const compact = '.idea-composer, .reference-votes, .edit-form, .room-edit-tools, .space-custom, .focused-space-actions, .space-tabs, .focused-result .focus-header-action';
         const actions = [...root.querySelectorAll('.primary, .premium-action, .secondary, .start-upload')].filter(shown);
         return {
-          primary:actions.filter(node => node.matches('.primary, .premium-action, .start-upload') && !node.closest(compact)).map(look),
+          // The style wall's 下一步 is a black pill, as on IKEA's pages (user 12/09): radius 24 instead of 16.
+          primary:actions.filter(node => node.matches('.primary, .premium-action, .start-upload') && !node.closest(compact))
+            .map(node => ({...look(node), pill:Boolean(node.closest('.category-styles-footer'))})),
           secondary:actions.filter(node => node.matches('.secondary:not([aria-pressed="true"])') && !node.closest(compact)).map(look),
           selected:[...root.querySelectorAll(':is(.seg-btn, .pill-btn, .space-chip, .space-tabs button, .view-modes button, .focus-modes button)[aria-pressed="true"]')].filter(shown)
             // Tech Lead D2: the filters in CAPSULE_SELECTED_SCOPE are a white capsule; everything else stays ink.
@@ -6569,7 +6579,8 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
         };
       }, CAPSULE_SELECTED_SCOPE);
       for (const item of found.primary) {
-        const want = item.disabled ? [LINEN, FAINT, '16px', '600'] : [INK, WHITE, '16px', '600'];
+        const radius = item.pill ? '24px' : '16px';
+        const want = item.disabled ? [LINEN, FAINT, radius, '600'] : [INK, WHITE, radius, '600'];
         assert.deepEqual([item.bg, item.color, item.radius, item.weight], want, where + ' 主要動作「' + item.text + '」');
         assert.ok(item.height >= 52, where + ' 主要動作「' + item.text + '」高度 ' + item.height);
       }

@@ -6,7 +6,6 @@ import { roomLayout } from '../lib/layout.js';
 import { STYLE_CASES, STYLE_CATEGORIES } from '../lib/style-cases.js';
 import { STYLE_PHOTOS } from '../lib/style-photos.js';
 import { paletteFor } from '../lib/style-palettes.js';
-import { existsSync } from 'node:fs';
 
 test('proposal validates choices and keeps manually selected furniture', () => {
   const choice = designProposal({palette:'warm',floor:'oak',desk:'window'});
@@ -51,19 +50,16 @@ test('onboarding categories keep existing style IDs and apply 21 distinct room f
   for (const original of STYLE_CASES) assert.equal(STYLE_LABELS[original.index], original.name);
 });
 
-test('every category has its own wall photo, sized before it loads', () => {
+test('no category points at its old generated photo; each keeps that photo\'s colour data', () => {
+  // #161 (user 12/09): a style shows a real room photo or its material board (style-specs.js), never this picture.
   const photos = new Set();
   for (const category of STYLE_CATEGORIES) {
-    const photo = STYLE_PHOTOS[category.photo];
-    assert.ok(photo, category.name + ' has a photo');
-    assert.equal(category.image, 'styles/' + category.photo + '-1000.webp');
-    assert.ok(photo.ratio >= 0.5 && photo.ratio <= 2, category.name + ' ratio');
-    assert.match(photo.tone, /^#[0-9a-f]{6}$/);
-    assert.match(photo.blur, /^data:image\/webp;base64,/);
-    for (const size of [600, 1000]) assert.ok(existsSync(new URL(`../../wireframe/imagery/${'styles/' + category.photo}-${size}.webp`, import.meta.url)), category.name + ' ' + size);
+    assert.equal(category.image, undefined, category.name);
+    assert.ok(STYLE_PHOTOS[category.photo]?.colors.length, category.name + ' colour data');
     photos.add(category.photo);
   }
   assert.equal(photos.size, 21);
+  for (const original of STYLE_CASES) assert.equal(original.image, undefined, original.name);
 });
 
 test('window desk keeps sofa placement and rejects missing windows and collisions', () => {

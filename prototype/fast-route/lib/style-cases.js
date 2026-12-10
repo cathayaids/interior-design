@@ -2,28 +2,27 @@
 export const STYLE_CASES = [
   {index:6, name:'日式木質', title:'午後木影', space:'客廳', tags:['侘寂','日式','木質'],
     photoPrompt:'matte greige mineral walls, smoked oak, muted beige linen, and restrained Japanese styling',
-    image:'case-japanese-wood.webp', note:'米灰礦物牆、煙燻橡木、低彩亞麻'},
+    note:'米灰礦物牆、煙燻橡木、低彩亞麻'},
   {index:7, name:'北歐清新', title:'窗邊淺藍', space:'書房', tags:['北歐','清新','簡約'],
     photoPrompt:'soft white walls, pale ash wood, muted blue linen accents, and open Nordic styling',
-    image:'case-nordic-fresh.webp', note:'柔白牆、白蠟木、霧藍布料'},
+    note:'柔白牆、白蠟木、霧藍布料'},
   {index:8, name:'日式跳色', title:'青橘唱片間', space:'客餐廳', tags:['日式','復古','跳色'],
     photoPrompt:'sage-teal walls, deep warm timber, rust-orange velvet, and low-profile Japanese vintage furnishings',
-    image:'case-retro-color.webp', note:'灰青牆、深木地板、橘紅絨布'},
+    note:'灰青牆、深木地板、橘紅絨布'},
   {index:9, name:'現代黑白', title:'光影留白', space:'臥室', tags:['現代','簡約','黑白'],
     photoPrompt:'soft white walls, mineral-gray surfaces, clean black trim, and charcoal textiles in a monochrome palette',
-    image:'case-modern-monochrome.webp', note:'礦灰地面、柔白牆、墨黑線條'},
+    note:'礦灰地面、柔白牆、墨黑線條'},
   {index:10, name:'度假混搭', title:'海風長桌', space:'餐廳', tags:['度假','混搭','木質'],
     photoPrompt:'sand-colored tile, gray-green walls, woven rattan, warm wood, and natural linen in a tropical resort mix',
-    image:'case-resort-mix.webp', note:'沙色地面、灰綠牆、藤木與亞麻'},
+    note:'沙色地面、灰綠牆、藤木與亞麻'},
   {index:11, name:'沈穩輕奢', title:'暮光絨語', space:'臥室', tags:['沈穩','輕奢','現代'],
     photoPrompt:'warm taupe walls, dark walnut, dusty mauve velvet, and restrained brushed brass',
-    image:'case-quiet-luxe.webp', note:'暖褐牆、胡桃木、灰紫絨布'},
+    note:'暖褐牆、胡桃木、灰紫絨布'},
 ];
 
 export const styleCase = index => STYLE_CASES[index - STYLE_CASES[0].index];
 
-// Category IDs are also stored in drafts. The six original cases above retain their IDs and gallery entries; the
-// categories' wall photos are their own (12/07 風格要美), so a case keeps its picture in 原創案例.
+// Category IDs are also stored in drafts. The six original cases above retain their IDs and gallery entries.
 const [japanese, nordic, retro, monochrome, resort, luxe] = STYLE_CASES;
 // How each style looks in 3D comes from its palette (style-palettes.js), looked up by index.
 const categories = [
@@ -50,16 +49,13 @@ const categories = [
   ['鄉村', 'country', '灰綠櫥櫃、石材地與自然木', 'sage-green shaker cabinets, a limestone floor, dark timber beams, and natural wood'],
 ];
 
-// Each category shows one photo on the 挑風格 wall (imagery/styles/<photo>-600|1000.webp, sources in ASSETS.md).
+// `photo` names the style's old generated picture; it is kept for its colour data (style-photos.js) and never shown
+// (#161, user 12/09: a style shows a real room photo or its material board, style-specs.js).
 export const STYLE_CATEGORIES = categories.map(([name,photo,note,photoPrompt], order) => ({
-  index:12 + order, name, photo, image:'styles/' + photo + '-1000.webp', note, photoPrompt,
+  index:12 + order, name, photo, note, photoPrompt,
 }));
 
-// The order of the 挑風格 wall (display only; the numbers above never move). A phone's first screen mixes a dark and a
-// colourful photo (工業, 跳色) in with the calm ones, so the wall does not open as six beige rooms (QA 52fbcdb).
-const WALL_ORDER = ['侘寂', '北歐', '工業', '日式', '木質', '跳色', '現代', '簡約', '黑白', '復古', '美式', '輕奢', '韓系', '度假', '歐式',
-  '沈穩', '波西米亞', '混搭', '清新', '粉色', '鄉村'];
-export const STYLE_WALL = WALL_ORDER.map(name => STYLE_CATEGORIES.find(category => category.name === name));
+// The 挑風格 wall's order, families, blurbs and room fit: style-specs.js.
 
 export const STYLE_PRESETS = [...STYLE_CASES, ...STYLE_CATEGORIES];
 export const stylePreset = index => STYLE_PRESETS[index - STYLE_PRESETS[0].index];
