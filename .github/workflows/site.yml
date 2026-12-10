@@ -81,6 +81,9 @@ jobs:
             node prototype/wireframe/library-styles.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/draft-v2.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/trial-products-v2.e2e.mjs http://127.0.0.1:5173/
+            # The board's back-button check runs the phone in WebKit (Safari's engine).
+            npx playwright install --with-deps webkit
+            node prototype/wireframe/board-editor.e2e.mjs http://127.0.0.1:5173/
           else
             node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/ "${{ matrix.suite }}"
           fi
