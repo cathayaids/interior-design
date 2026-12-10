@@ -5235,8 +5235,14 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await main.locator('[aria-label="要設計的空間"]').waitFor();
     briefOverride = null;
     const heardSizes = await main.locator('[aria-label="要設計的空間"] li').evaluateAll(list => list.map(li => li.querySelector('span').textContent + '：' + li.querySelector('small').textContent));
-    assert.deepEqual(heardSizes.slice(0, 4), ['主臥：尺寸待補', '次臥：尺寸待補', '客廳：尺寸待補', '廚房：尺寸待補']);
-    assert.match(heardSizes[4], /^書房：.*4 × 3 公尺/);
+    // #174: one side alone (主臥 w=4) is not a size, so the plan estimates 坪; both sides (書房) show as said.
+    assert.deepEqual(heardSizes.slice(0, 4).map(text => text.split('：')[0]), ['主臥', '次臥', '客廳', '廚房']);
+    for (const text of heardSizes.slice(0, 4)) assert.match(text.split('：')[1], /^(約 )?[\d.]+ 坪$/, text);
+    assert.equal(heardSizes[4], '書房：4 × 3 公尺');
+    await main.locator('.concept-plan').waitFor({state:'visible'});
+    assert.equal(await main.locator('.flow-heard-panel .flow-chips').count(), 0, '房間清單換成平面圖');
+    const planText = await main.locator('.concept-plan').evaluate(svg => [...svg.querySelectorAll('.cp-name, .cp-area')].map(node => node.textContent));
+    assert.ok(planText.includes('書房') && planText.includes('4 × 3 公尺'), '平面圖上看得到書房和說過的尺寸');
     await page.evaluate(() => { window.noWebGL = true; });
     await button('先看初稿').click();
     await at('#first-draft?');

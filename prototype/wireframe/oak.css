@@ -4358,10 +4358,45 @@ dialog.photo-render .button {width:100%}
 }
 .flow-look-status {margin:0;font-size:14px;color:var(--muted)}
 #screen .flow-look-status strong {font-weight:600;color:var(--ink)}
-/* #112 B2 選風格 on a phone: the sketch and the heard needs stay on wider screens, so the six looks come up sooner. */
+/* #112 B2 選風格 on a phone: the heard needs stay on wider screens, so the six looks come up sooner. #174: the plan
+   stays on a phone too (it is what the owner checks before picking a look). */
 @media (max-width:767px) {
-  .flow-heard-panel :is(.flow-brief-diagram,.flow-heard-facts) {display:none}
+  .flow-heard-panel .flow-heard-facts {display:none}
+  /* The whole plan shows without scrolling inside the panel; the sentence and the room count are in the sheet below. */
+  .flow-heard .flow-heard-panel:has(.flow-brief-diagram) {height:auto;overflow:visible}
+  .flow-heard-panel:has(.flow-brief-diagram) :is(.flow-said,.flow-summary) {display:none}
 }
+/* #174 B2 我聽懂的: the concept plan, drawn like a designer's plan (thin lines, real wall thickness, white space). */
+.flow-brief-diagram {display:grid;gap:8px;margin:0;padding:16px;border-radius:16px;background:#FFFFFF}
+.flow-brief-diagram figcaption {font-size:13px;color:rgba(31,29,26,.62)}
+/* Narrow columns (phone, tablet) trim the card's padding so the plan draws larger; wide screens cap it so its text stays at a reading size. */
+@media (max-width:1023px) {.flow-heard-panel .flow-brief-diagram {padding:8px}}
+.concept-plan {display:block;width:100%;max-width:600px;height:auto;justify-self:center;font-family:inherit}
+.concept-plan * {vector-effect:non-scaling-stroke}
+.concept-plan .cp-floor-dry {fill:rgba(201,167,124,.16)}
+.concept-plan .cp-floor-wet {fill:var(--linen)}
+.concept-plan .cp-tile {stroke:rgba(31,29,26,.1);stroke-width:1px}
+.concept-plan .cp-zone {fill:rgba(111,127,104,.22)}
+.concept-plan .cp-walls {opacity:.86}
+.concept-plan .cp-wall {fill:var(--ink)}
+.concept-plan .cp-window {fill:#FFFFFF;stroke:var(--ink);stroke-width:1px}
+.concept-plan .cp-glass {stroke:var(--ink);stroke-width:1px}
+.concept-plan .cp-leaf {stroke:var(--ink);stroke-width:1.25px}
+.concept-plan .cp-swing {fill:none;stroke:rgba(31,29,26,.4);stroke-width:1px}
+.concept-plan .cp-arrow {stroke:var(--ink);stroke-width:1.25px}
+.concept-plan .cp-arrow-head {fill:var(--ink)}
+.concept-plan .cp-furn {fill:#FFFFFF;stroke:rgba(31,29,26,.55);stroke-width:1px}
+.concept-plan .cp-fine {stroke:rgba(31,29,26,.3)}
+.concept-plan .cp-scale {fill:var(--ink);stroke:var(--ink);stroke-width:1px}
+.concept-plan .cp-scale-blank {fill:#FFFFFF}
+/* A halo in the floor's colour keeps the room names clear of tile lines and door swings. */
+.concept-plan :is(.cp-name,.cp-area,.cp-work) {paint-order:stroke;stroke:var(--paper);stroke-width:3px;stroke-linejoin:round}
+.concept-plan .cp-on-wet {stroke:var(--linen)}
+.concept-plan .cp-name {fill:var(--ink);font-weight:600}
+.concept-plan .cp-area, .concept-plan .cp-dim-text {fill:rgba(31,29,26,.62);font-weight:400}
+.concept-plan .cp-name.cp-unheard {fill:rgba(31,29,26,.62);font-weight:400}
+.concept-plan .cp-entry {fill:var(--ink);font-weight:600}
+.concept-plan .cp-work {fill:var(--moss);font-weight:600}
 .flow-draft-toggle {position:absolute;top:16px;right:16px;z-index:2}
 .flow-draft-note {position:absolute;bottom:16px;left:16px;right:16px}
 .flow-draft-visual .whole-home-3d {min-height:min(70dvh,560px)}
