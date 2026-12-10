@@ -2,23 +2,81 @@
 # fly-test-deploy.yml on every push before anything reaches Fly. Only the files in the repo are used: no secrets, so a
 # pull request from a fork runs it too.
 #
-#   check-migrations  (SRE, AD-119) the file rules of catalog/migrations, db/migrations and catalog/changes
-#   change-files      (dev-backend, AD-121) build the test catalogue the way Fly is updated (fixture → later
-#                     migrations → change files the fixture does not hold) and list every change file's before and
-#                     after in the job summary. An ordinary pull request may not edit catalog/fixtures/catalog.sql;
-#                     one with the label catalog-fixture-refresh must hold exactly what npm run catalog:fixture-refresh
-#                     writes. Engineers' guide: docs/engineering/catalog-changes.md.
+#   numbers       (SRE, AD-119) the file rules of catalog/migrations, db/migrations and catalog/changes, compared with
+#                 the target branch (pull request) or the commit before the push (push): numbers must not clash,
+#                 catalogue migrations must not skip a number and must set PRAGMA user_version, existing files must
+#                 not be edited, renamed or deleted, and a new file must be numbered above every file already there.
+#                 The label catalog-change-fix allows editing (only editing) a change file that is stuck and not yet
+#                 published; once published, apply refuses it by its hash. On a push the label is read from the pull
+#                 request the commit came from, when there is one. The push check is the last line of defence: two
+#                 pull requests can each add 0006 and pass on their own.
+#   change-files  (dev-backend, AD-121) build the test catalogue the way Fly is updated (fixture → later
+#                 migrations → change files the fixture does not hold) and list every change file's before and
+#                 after in the job summary. An ordinary pull request may not edit catalog/fixtures/catalog.sql;
+#                 one with the label catalog-fixture-refresh must hold exactly what npm run catalog:fixture-refresh
+#                 writes. Engineers' guide: docs/engineering/catalog-changes.md.
+#   server        (SRE) site.yml skips change files alone (no browser tests for a data change), but the seed applies
+#                 change files, so the server tests run here whenever catalog/changes is touched.
 name: Catalogue checks
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_call:
+    inputs:
+      base:
+        description: The commit to compare with (the commit before the push). Empty or all zeros checks names and numbers only.
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
+  numbers:
+    name: Migration and change-file numbers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check migration and change-file numbers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_FIX_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'catalog-change-fix') }}
+          CALL_BASE: ${{ inputs.base }}
+        run: |
+          args=()
+          if [ "$EVENT" = pull_request ]; then
+            base=$PR_BASE
+            fix=$PR_FIX_LABEL
+          else
+            base=$CALL_BASE
+            # The pull request this commit came from, if any (a direct push has none).
+            fix=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+              --jq '[.[] | select(.merged_at != null) | .labels[].name] | any(. == "catalog-change-fix")' 2>/dev/null || echo false)
+          fi
+          if [ -n "$base" ] && [ "$base" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            args+=(--base "$base")
+          else
+            echo "::notice title=Catalogue checks::No earlier commit to compare with; checked names and numbers only."
+          fi
+          if [ "$fix" = true ]; then
+            args+=(--allow-change-fix)
+            echo "::notice title=Catalogue checks::Label catalog-change-fix: editing an existing change file is allowed."
+          fi
+          node scripts/check-migrations.mjs "${args[@]}"
+
   change-files:
     name: Catalogue change files on the test catalogue
     runs-on: ubuntu-latest
@@ -51,3 +109,49 @@ jobs:
 
       - name: Seed → later migrations → change files
         run: node --no-warnings scripts/catalog/changes.mjs check
+
+  server:
+    name: Server tests when change files changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: interior
+          POSTGRES_PASSWORD: interior-local-only
+          POSTGRES_DB: interior_dev
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U interior -d interior_dev" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Did this change touch catalog/changes?
+        id: touched
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          CALL_BASE: ${{ inputs.base }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then base=$PR_BASE; range="$PR_BASE...HEAD"; else base=$CALL_BASE; range="$CALL_BASE..HEAD"; fi
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"   # nothing to compare with: run them
+          elif git diff --quiet "$range" -- catalog/changes; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No change files touched; site.yml runs the server tests for code changes."
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.touched.outputs.run == 'true'
+        with:
+          node-version: 22
+      - if: steps.touched.outputs.run == 'true'
+        run: npm ci
+      - name: Server tests (fails if they were skipped for lack of a database)
+        if: steps.touched.outputs.run == 'true'
+        run: |
+          npm run -s test:server 2>&1 | tee server-tests.log
+          grep -Eq '^(ℹ|#) pass [1-9]' server-tests.log && grep -Eq '^(ℹ|#) fail 0$' server-tests.log && grep -Eq '^(ℹ|#) skipped 0$' server-tests.log

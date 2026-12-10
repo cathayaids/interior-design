@@ -1,29 +1,77 @@
 name: fly-test-deploy
 
-# AD-118: every push to the integration branch that passes all checks is deployed to the Fly test environment.
+# AD-118 + AD-119: every push to the integration branch that passes its checks is deployed to the Fly test
+# environment; catalogue migrations and change files are applied to the furniture catalogue on Fly after one approval.
 #   trigger   push to feat/3d-asset-manager only. Pull requests (also from forks), main and every other branch never
 #             start this workflow.
-#   checks    the same jobs as site.yml (unit tests, build, all six browser shards, Postgres server tests), called as a
-#             reusable workflow and given no secrets. If any of them fails, the deploy job does not run.
-#   token     FLY_API_TOKEN is a deploy token limited to this one Fly app. It is kept as a secret of the GitHub
-#             environment `fly-test`, whose deployment branch rule allows only feat/3d-asset-manager, so a workflow on
-#             any other branch cannot read it. Until it is set, the deploy step is skipped with a note and the run stays
-#             green.
-#   safety    one deploy at a time; a newer push replaces a deploy that is still waiting. When a deploy fails, Fly keeps
-#             the previous release. The image is labelled with the short commit, so any earlier commit can be put back:
+#   classify  what the push changed, compared with the commit before it. Pushes that only add or fix change files
+#             (catalog/changes/**) or docs skip the browser checks and the code deploy.
+#   checks    site.yml (unit tests, build, six browser shards, Postgres server tests) when code changed, and
+#             catalog-checks.yml (migration and change-file numbers) on every push. No secrets are passed.
+#   inventory reads Fly (read-only): how many catalogue migrations ran (PRAGMA user_version) and which change files
+#             are published. Environment fly-test.
+#   deploy    environment fly-test, automatic: when code changed, all checks passed and no migration is waiting.
+#   catalog   environment fly-catalog, waits for one approval (the user or the colleague; approving your own push is
+#             allowed): re-reads Fly, checks free space, backs up to /data/backups/before-migrate, deploys this commit
+#             when a migration needs it, migrates, runs catalog:check (a failed migrate deploys the previous image
+#             back), then applies the change files with scripts/catalog/changes.mjs (AD-121) and puts its report in
+#             the summary. The approver's login is passed to apply as CATALOG_APPROVER.
+#   token     FLY_API_TOKEN is a deploy token limited to this one Fly app, kept in the environments fly-test and
+#             fly-catalog; their deployment branch rule allows only feat/3d-asset-manager. Until it is set, the Fly
+#             jobs are skipped with a note and the run stays green.
+#   safety    deploy and catalog share one concurrency group, so only one of them touches Fly at a time; a newer
+#             push replaces a run that is still waiting, and every run reads Fly afresh, so nothing is skipped. Images
+#             are labelled with the short commit:
 #             fly deploy -a interior-design-test --image registry.fly.io/interior-design-test:<commit>
-#   scope     deploys the code only: machine size, region, volume, CORS, keys and the furniture catalogue stay as they are
-#             (fly.toml, docs/engineering/fly-test-environment.md).
+#   scope     machine size, region, volume, CORS and keys stay as they are (fly.toml,
+#             docs/engineering/fly-test-environment.md). The catalogue admin API stays closed (CATALOG_ADMIN_KEYS unset).
 on:
   push:
     branches: [feat/3d-asset-manager]
-    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "catalog/**", "package*.json", "db/**", "test/server/**", "scripts/db-*.mjs", "fly.toml", ".github/workflows/site.yml", ".github/workflows/fly-test-deploy.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "scripts/check-migrations.mjs", "scripts/fly-ci.sh", "catalog/**", "package*.json", "db/**", "test/server/**", "scripts/db-*.mjs", "fly.toml", ".github/workflows/site.yml", ".github/workflows/catalog-checks.yml", ".github/workflows/fly-test-deploy.yml"]
 
 permissions:
   contents: read
 
+env:
+  APP: interior-design-test
+
 jobs:
+  classify:
+    if: github.ref == 'refs/heads/feat/3d-asset-manager' && github.repository == 'cathayaids/interior-design'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      base: ${{ steps.diff.outputs.base }}
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: What did this push change?
+        id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$BEFORE" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base=$BEFORE
+            files=$(git diff --name-only "$base" "$GITHUB_SHA")
+            # Code = anything but change files and docs (the product-design docs are built into the site).
+            code=$(printf '%s\n' "$files" | awk 'NF && !/^catalog\/changes\// && !(/^docs\// && !/^docs\/proposal\/product-design\//) {f=1} END {print f ? "true" : "false"}')
+            release=$(printf '%s\n' "$files" | grep -E '^(\.github/workflows/(fly-test-deploy|catalog-checks)\.yml|scripts/(fly-ci\.sh|check-migrations\.mjs|catalog-[a-z-]+\.mjs|catalog/[a-z-]+\.mjs)|server/catalog-[a-z-]+\.js|fly\.toml|Dockerfile)$' || true)
+          else
+            base=""; code=true; release="(no earlier commit to compare with)"
+          fi
+          { echo "base=$base"; echo "code=$code"; } >> "$GITHUB_OUTPUT"
+          echo "Code changed: **$code** (false = only change files or docs: no browser checks, no code deploy)." >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$release" ]; then
+            echo "::warning title=Release code changed::This push also changes the deploy or catalogue release code. Before approving fly-catalog, ask SRE to look at it."
+            { echo; echo "> **⚠ This push also changes the deploy or catalogue release code. Before approving \`fly-catalog\`, ask SRE to look at it:**"; echo; printf '%s\n' "$release" | while read -r f; do echo "> - \`$f\`"; done; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   checks:
+    needs: classify
+    if: needs.classify.outputs.code == 'true'
     # The ceiling a called workflow may ask for. site.yml keeps contents: read for every job that runs on a push;
     # only its automerge job asks for more, and that job never runs here (it needs a pull request). No secrets are passed.
     permissions:
@@ -32,9 +80,61 @@ jobs:
       actions: write
     uses: ./.github/workflows/site.yml
 
+  catalog-checks:
+    needs: classify
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/catalog-checks.yml
+    with:
+      base: ${{ needs.classify.outputs.base }}
+
+  inventory:
+    needs: classify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: fly-test
+    outputs:
+      token: ${{ steps.token.outputs.token }}
+      migrations: ${{ steps.read.outputs.migrations }}
+      changes: ${{ steps.read.outputs.changes }}
+    env:
+      HAS_TOKEN: ${{ secrets.FLY_API_TOKEN != '' }}
+    steps:
+      - id: token
+        run: echo "token=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.HAS_TOKEN == 'true'
+      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
+        if: env.HAS_TOKEN == 'true'
+        with:
+          version: 0.5.20
+      - name: Read the catalogue on Fly (read-only)
+        id: read
+        if: env.HAS_TOKEN == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          . scripts/fly-ci.sh
+          fly_wake
+          helper="/tmp/catalog-fly-helper-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-inventory.mjs"
+          fly_put scripts/catalog-fly-helper.mjs "$helper"
+          inv=$(fly_inventory "$helper")
+          fly_pending "$inv" > "$RUNNER_TEMP/pending"
+          cat "$RUNNER_TEMP/pending" >> "$GITHUB_OUTPUT"
+          . "$RUNNER_TEMP/pending"
+          {
+            echo "Fly catalogue: schema **$fly_schema** (this commit has $repo_schema), revision **$(jq -r .revision <<<"$inv")**."
+            echo "Waiting for fly-catalog: migrations **$migrations**, change files **${changes:-none}**."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   deploy:
-    needs: checks
-    if: github.ref == 'refs/heads/feat/3d-asset-manager' && github.repository == 'cathayaids/interior-design'
+    needs: [classify, checks, catalog-checks, inventory]
+    if: >-
+      !cancelled() && needs.classify.outputs.code == 'true' && needs.checks.result == 'success' &&
+      needs.catalog-checks.result == 'success' && needs.inventory.result == 'success' &&
+      needs.inventory.outputs.migrations != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -44,7 +144,6 @@ jobs:
       group: fly-deploy-interior-design-test
       cancel-in-progress: false
     env:
-      APP: interior-design-test
       HAS_TOKEN: ${{ secrets.FLY_API_TOKEN != '' }}
     steps:
       - name: Skip the deploy while FLY_API_TOKEN is not set
@@ -54,10 +153,19 @@ jobs:
           echo "All checks passed. **Deploy skipped**: FLY_API_TOKEN is not set in the \`fly-test\` environment." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: env.HAS_TOKEN == 'true'
+        with:
+          fetch-depth: 0
       - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
         if: env.HAS_TOKEN == 'true'
         with:
           version: 0.5.20
+      - name: Never deploy an older commit over a newer one
+        if: env.HAS_TOKEN == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          . scripts/fly-ci.sh
+          fly_newer_or_same
       - name: Deploy to Fly (interior-design-test)
         if: env.HAS_TOKEN == 'true'
         env:
@@ -74,3 +182,212 @@ jobs:
           release=$(flyctl releases -a "$APP" --json | jq -r '.[0].Version')
           test "$tag" = "${GITHUB_SHA::7}" || { echo "::error::Fly runs image $tag, expected ${GITHUB_SHA::7}"; exit 1; }
           echo "Deployed **${GITHUB_SHA::7}** to interior-design-test as release **v$release**; /health returned 200." >> "$GITHUB_STEP_SUMMARY"
+
+  catalog:
+    needs: [classify, checks, catalog-checks, inventory, deploy]
+    if: >-
+      !cancelled() && needs.catalog-checks.result == 'success' && needs.inventory.result == 'success' &&
+      needs.inventory.outputs.token == 'true' &&
+      (needs.inventory.outputs.migrations == 'true' || needs.inventory.outputs.changes != '') &&
+      (needs.checks.result == 'success' || (needs.checks.result == 'skipped' && needs.classify.outputs.code == 'false')) &&
+      (needs.deploy.result == 'success' || needs.deploy.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: fly-catalog
+      url: https://interior-design-test.fly.dev/health
+    concurrency:
+      group: fly-deploy-interior-design-test
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read          # who approved this run
+      pull-requests: read    # which pull request added each change file
+    env:
+      CODE_CHANGED: ${{ needs.classify.outputs.code }}
+    steps:
+      - name: FLY_API_TOKEN is set in fly-catalog
+        env:
+          HAS_TOKEN: ${{ secrets.FLY_API_TOKEN != '' }}
+        run: |
+          [ "$HAS_TOKEN" = true ] || { echo "::error::FLY_API_TOKEN is set in fly-test but not in fly-catalog. Add it there too; nothing was changed."; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be # 1.5
+        with:
+          version: 0.5.20
+      - name: Who approved
+        id: approver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          login=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            --jq '[.[] | select(.state == "approved" and any(.environments[]; .name == "fly-catalog"))] | last | .user.login // ""')
+          if ! printf '%s' "$login" | grep -Eq '^[A-Za-z0-9-]{1,39}$'; then
+            echo "::error::No approval for fly-catalog found. Set Required reviewers on the fly-catalog environment; nothing was changed."
+            exit 1
+          fi
+          echo "login=$login" >> "$GITHUB_OUTPUT"
+          echo "Approved by **$login**." >> "$GITHUB_STEP_SUMMARY"
+      - name: Read Fly again, check free space
+        id: plan
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          . scripts/fly-ci.sh
+          fly_wake
+          helper="/tmp/catalog-fly-helper-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-catalog.mjs"
+          fly_put scripts/catalog-fly-helper.mjs "$helper"
+          inv=$(fly_inventory "$helper")
+          fly_pending "$inv" > "$RUNNER_TEMP/pending"
+          . "$RUNNER_TEMP/pending"
+          db=$(jq -r .dbBytes <<<"$inv"); free=$(jq -r .freeBytes <<<"$inv")
+          if [ "$free" -lt $((db * 5)) ]; then
+            echo "::error::Only $free bytes free on /data; backup and apply need at least 5 x the catalogue ($db bytes). Nothing was changed."
+            exit 1
+          fi
+          # Fly runs <tag>. Never go back to an older commit. Deploy this commit only when it is safe: its code passed the
+          # checks in this run, or it differs from the running image in change files and docs only.
+          fly_newer_or_same
+          tag=$(flyctl image show -a "$APP" --json | jq -r '.[0].Tag')
+          prev=$(flyctl image show -a "$APP" --json | jq -r '.[0] | "\(.Registry)/\(.Repository):\(.Tag)"')
+          deploy=false
+          if [ "$tag" != "${GITHUB_SHA::7}" ]; then
+            deploy=true
+            if [ "$CODE_CHANGED" != true ]; then
+              if ! git cat-file -e "$tag^{commit}" 2>/dev/null; then
+                echo "::error::Fly runs image $tag, which is not a commit of this branch, so this run cannot tell whether its code was checked. Push a code change (or re-run the last code push) first."
+                exit 1
+              fi
+              other=$(git diff --name-only "$tag" "$GITHUB_SHA" | awk 'NF && !/^catalog\/changes\// && !(/^docs\// && !/^docs\/proposal\/product-design\//)')
+              if [ -n "$other" ]; then
+                echo "::error::Fly runs $tag; between it and this commit there is code that was not checked and deployed: $(echo "$other" | head -5 | tr '\n' ' '). Fix the last failing code push first."
+                exit 1
+              fi
+            fi
+          fi
+          { cat "$RUNNER_TEMP/pending"; echo "deploy=$deploy"; echo "prev=$prev"; echo "helper=$helper"; } >> "$GITHUB_OUTPUT"
+          {
+            echo "Before: schema **$fly_schema**, revision **$(jq -r .revision <<<"$inv")**, image **$tag**; $db bytes, $free bytes free."
+            echo "To do: deploy **$deploy**, migrations **$migrations** ($fly_schema → $repo_schema), change files **${changes:-none}**."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Back up before migrate
+        if: steps.plan.outputs.migrations == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          HELPER: ${{ steps.plan.outputs.helper }}
+          FROM: ${{ steps.plan.outputs.fly_schema }}
+        run: |
+          . scripts/fly-ci.sh
+          out=$(fly_run "node --no-warnings $HELPER backup --db /data/catalog.sqlite --dir /data/backups/before-migrate --label run$GITHUB_RUN_ID-schema$FROM") || { echo "$out"; exit 1; }
+          b=$(fly_line CATALOG_BACKUP "$out")
+          echo "Backup: \`$(jq -r .path <<<"$b")\` ($(jq -r .bytes <<<"$b") bytes, integrity ok)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Deploy this commit
+        id: deploy
+        if: steps.plan.outputs.deploy == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          flyctl deploy --remote-only -a "$APP" --image-label "${GITHUB_SHA::7}" --wait-timeout 5m
+          curl -fsS --retry 12 --retry-delay 5 --retry-all-errors --max-time 10 "https://$APP.fly.dev/health" >/dev/null
+          tag=$(flyctl image show -a "$APP" --json | jq -r '.[0].Tag')
+          test "$tag" = "${GITHUB_SHA::7}" || { echo "::error::Fly runs image $tag, expected ${GITHUB_SHA::7}"; exit 1; }
+          echo "Deployed **${GITHUB_SHA::7}**." >> "$GITHUB_STEP_SUMMARY"
+      - name: Migrate
+        id: migrate
+        if: steps.plan.outputs.migrations == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FROM: ${{ steps.plan.outputs.fly_schema }}
+          TO: ${{ steps.plan.outputs.repo_schema }}
+        run: |
+          . scripts/fly-ci.sh
+          if out=$(fly_run "node --no-warnings scripts/catalog-migrate.mjs --db /data/catalog.sqlite --allow-master"); then
+            echo "$out"
+            # Exit 0 alone is not enough (a script that never ran its main part also exits 0): look for its report.
+            if printf '%s\n' "$out" | grep -q "^schema $FROM → $TO: applied "; then exit 0; fi
+            echo "::error::catalog-migrate exited 0 but did not report schema $FROM → $TO."
+          fi
+          echo "$out"
+          echo "::error::Migrate failed. It runs in one transaction; the next step reads the schema to see whether it changed."
+          { echo "**Migrate failed.**"; echo '```'; printf '%s\n' "$out" | tail -20; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: Put the previous code back
+        # Only when this job deployed new code and the deploy or the migrate then failed. The old code is safe only on
+        # the old schema, so read the schema first.
+        if: >-
+          failure() && steps.plan.outputs.deploy == 'true' && steps.deploy.outcome != 'skipped' &&
+          (steps.deploy.outcome == 'failure' || steps.migrate.outcome == 'failure')
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          PREV: ${{ steps.plan.outputs.prev }}
+          FROM: ${{ steps.plan.outputs.fly_schema }}
+        run: |
+          . scripts/fly-ci.sh
+          helper="/tmp/catalog-fly-helper-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-rollback.mjs"
+          fly_put scripts/catalog-fly-helper.mjs "$helper"
+          now=$(fly_inventory "$helper" | jq -r .schema)
+          if [ "$now" != "$FROM" ]; then
+            echo "::error::The schema is now $now (it was $FROM), so the old code cannot go back. The new code stays; ask SRE."
+            echo "**Schema is now $now, not $FROM: the new code stays. Ask SRE.**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Schema still $FROM. Deploying the previous image back: $PREV"
+          flyctl deploy -a "$APP" --image "$PREV" --wait-timeout 5m
+          echo "Schema unchanged ($FROM); deployed the previous image **$PREV** back." >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the catalogue
+        if: steps.plan.outputs.migrations == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          . scripts/fly-ci.sh
+          rc=0
+          out=$(fly_run "node --no-warnings scripts/catalog-check.mjs --db /data/catalog.sqlite --models-dir /data/models") || rc=$?
+          if [ "$rc" != 0 ] || ! printf '%s\n' "$out" | grep -q '^ok  ' || printf '%s\n' "$out" | grep -q '^FAIL'; then
+            echo "$out"
+            echo "::error::catalog:check failed (or reported nothing) after migrate. Change files were not applied. The backup from this run is in /data/backups/before-migrate; ask SRE."
+            exit 1
+          fi
+          echo "$out" | tail -5
+      - name: Apply change files
+        if: steps.plan.outputs.changes != ''
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          CHANGES: ${{ steps.plan.outputs.changes }}
+          APPROVER: ${{ steps.approver.outputs.login }}
+        run: |
+          . scripts/fly-ci.sh
+          test -f scripts/catalog/changes.mjs || { echo "::error::catalog/changes has files, but scripts/catalog/changes.mjs (AD-121) is missing."; exit 1; }
+          # The commit that added each file, and its pull request when there is one; a pushed file has none
+          # (title #direct) and is applied all the same.
+          prs='{}'
+          for f in ${CHANGES//,/ }; do
+            c=$(git log --diff-filter=A --format=%H -1 -- "catalog/changes/$f")
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$c/pulls" --jq 'first(.[] | select(.merged_at != null)) | {pr: .number, author: .user.login}' 2>/dev/null || true)
+            prs=$(jq -c --arg f "$f" --arg c "$c" --argjson p "${pr:-"{}"}" '. + {($f): ({commit: $c} + $p)}' <<<"$prs")
+          done
+          printf '%s\n' "$prs" > "$RUNNER_TEMP/catalog-prs.json"
+          remote="/tmp/catalog-prs-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          fly_put "$RUNNER_TEMP/catalog-prs.json" "$remote"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          rc=0
+          out=$(fly_run "env CATALOG_APPROVER=$APPROVER CATALOG_RUN_URL=$run_url CATALOG_COMMIT=$GITHUB_SHA CATALOG_CHANGES_PRS_FILE=$remote node --no-warnings scripts/catalog/changes.mjs apply --db /data/catalog.sqlite --allow-master") || rc=$?
+          echo "$out"
+          printf '%s\n' "$out" | sed -n '/^CATALOG_SUMMARY_BEGIN$/,/^CATALOG_SUMMARY_END$/{/^CATALOG_SUMMARY_/d;p;}' >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" = 0 ] || { echo "::error::apply failed (exit $rc). Files published before the failure stay published; the rest wait for the next run."; exit 1; }
+          # Exit 0 alone is not enough (a script that never ran its main part also exits 0): its summary must be there.
+          printf '%s\n' "$out" | grep -qx CATALOG_SUMMARY_END || { echo "::error::apply exited 0 but printed no summary, so nothing is known to be applied. Ask SRE."; exit 1; }
+      - name: Read Fly after
+        if: always() && steps.plan.outcome == 'success'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          . scripts/fly-ci.sh
+          fly_wake
+          tag=$(flyctl image show -a "$APP" --json | jq -r '.[0].Tag')
+          helper="/tmp/catalog-fly-helper-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-after.mjs"
+          fly_put scripts/catalog-fly-helper.mjs "$helper"
+          inv=$(fly_inventory "$helper")
+          echo "After: schema **$(jq -r .schema <<<"$inv")**, revision **$(jq -r .revision <<<"$inv")**, image **$tag**, published change files: $(jq -r '.published | join(", ") | if . == "" then "none" else . end' <<<"$inv")." >> "$GITHUB_STEP_SUMMARY"
