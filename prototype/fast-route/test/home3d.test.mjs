@@ -300,3 +300,53 @@ test('整戶依房型鋪地板、有底座和每間的夜燈，陽台放植栽',
     assert.ok(lamps.every(lamp => lamp.intensity > 0), 'lamps are on at night');
   } finally { overview.dispose(); }
 });
+
+test('剖面跟著視角：背對鏡頭的外牆升到全高、面向鏡頭的外牆與隔間保持低矮', async () => {
+  const { TALL_HEIGHT } = await import('../lib/home-cutaway.js');
+  const home = plan();
+  const overview = buildHomeOverview(home, {sizeForRoom: room => roomGeometry(home, room.id)});
+  try {
+    const top = wall => {
+      const solid = overview.model.getObjectByName('wall:' + wall.id).children[0];
+      solid.geometry.computeBoundingBox();
+      return solid.geometry.boundingBox.max.y;
+    };
+    const outer = home.walls.filter(wall => !(wall.left && wall.right));
+    assert.ok(outer.every(wall => Math.abs(top(wall) - CUT_HEIGHT) < 1e-6), 'no camera yet: every wall is cut');
+    const camera = new T.Vector3(0.7, 1, 1);
+    assert.equal(overview.setView(camera), true);
+    const center = overview.bounds.getCenter(new T.Vector3());
+    const facing = wall => {
+      const mid = new T.Vector3((wall.a[0] + wall.b[0]) / 2, 0, (wall.a[1] + wall.b[1]) / 2).sub(center);
+      return mid.x * camera.x + mid.z * camera.z;
+    };
+    const back = outer.filter(wall => facing(wall) < -1), front = outer.filter(wall => facing(wall) > 1);
+    assert.ok(back.length && front.length);
+    for (const wall of back) assert.ok(Math.abs(top(wall) - TALL_HEIGHT) < 1e-6, wall.id + ' stands full height behind the rooms');
+    for (const wall of front) assert.ok(Math.abs(top(wall) - CUT_HEIGHT) < 1e-6, wall.id + ' stays cut in front of the rooms');
+    for (const wall of home.walls.filter(item => item.left && item.right)) assert.ok(top(wall) <= CUT_HEIGHT + 1e-6, 'partitions stay cut');
+    assert.equal(overview.setView(camera.clone().multiplyScalar(2)), false, 'the same direction moves nothing');
+    // turned half round, the walls swap
+    overview.setView(new T.Vector3(-0.7, 1, -1));
+    for (const wall of back) assert.ok(Math.abs(top(wall) - CUT_HEIGHT) < 1e-6, wall.id + ' lowers once the camera is on its side');
+    for (const wall of front) assert.ok(Math.abs(top(wall) - TALL_HEIGHT) < 1e-6, wall.id + ' rises once it is behind');
+  } finally { overview.dispose(); }
+});
+
+test('全高外牆掛上客廳畫作與冷氣、廚房吊櫃，夜晚有燈光洗牆，低矮時收起', () => {
+  const home = plan();
+  const overview = buildHomeOverview(home, {sizeForRoom: room => roomGeometry(home, room.id)});
+  try {
+    const living = home.rooms.find(room => room.type === '客廳'), kitchen = home.rooms.find(room => room.type === '廚房');
+    const decor = overview.model.getObjectByName('decor:' + living.id);
+    assert.ok(decor, 'the living room hangs a print and an air conditioner');
+    assert.ok(overview.model.getObjectByName('cabinets:' + kitchen.id), 'the kitchen keeps its wall cabinets');
+    assert.equal(decor.visible, false, 'folded away while every wall is cut');
+    for (const direction of [[0, 1, 1], [1, 1, 0], [0, 1, -1], [-1, 1, 0]]) {
+      overview.setView(new T.Vector3(...direction));
+      decor.geometry.computeBoundingBox();
+      if (decor.visible) { assert.ok(decor.geometry.boundingBox.max.y > 2, 'hung high on a full-height wall'); return; }
+    }
+    assert.fail('the decor shows from some side');
+  } finally { overview.dispose(); }
+});

@@ -20,6 +20,7 @@ import { finishRoughness } from './style-palettes.js';
 import { createPainter, isSurface } from './materials3d.js';
 import { createModelLibrary } from './model-library.js';
 import { COVER_ASPECT, fitHomeOverview, renderSceneCover, scheduleSceneCover } from './scene-cover.js';
+import { TALL_HEIGHT, tagCut, createCutaway, outwardNormal, buildRoomDecor } from './home-cutaway.js';
 export { fitHomeOverview } from './scene-cover.js';
 
 /** Walls are drawn at true scale and cut here (metres), so furniture and rooms stay visible from above. */
@@ -204,6 +205,9 @@ const GLOWS = /^(lamp|night|pendant)/;
  * above walls cut at 1.1 m it floats as a white block that hides the room behind it.
  */
 const keepHanging = (key, room) => key === 'pendant' && room.type === '餐廳';
+/** #184 cutaway: the kitchen's wall cabinets come along hidden; the room's decor hangs them on a full-height wall. */
+const isUpper = (key, item) => /^upper(:|$)/.test(key) || item.t === 'upper';
+const underHung = part => { for (let p = part; p; p = p.parent) if (p.userData.hung) return true; return false; };
 
 /** A material's look, so code-built pieces that made their own copy of the same finish share one draw call. */
 function finishKey(material) {
@@ -363,12 +367,14 @@ function furnishRoom(room, size, look, assets, materials, request) {
     }
     for (const [key, pivot] of built.pieces) {
       const item = pivot.userData.item ?? {};
-      if (excluded.has(key) || item.wall || item.hidden || (item.hanging && !keepHanging(key, room))) continue;
+      const upper = item.hanging && isUpper(key, item);
+      if (excluded.has(key) || item.wall || item.hidden || (item.hanging && !keepHanging(key, room) && !upper)) continue;
+      if (upper) { pivot.userData.hung = true; pivot.visible = false; }
       moved.push(pivot);
     }
     for (const pivot of moved) dressPivot(pivot);
     for (const pivot of moved) group.add(pivot);
-    merged = mergeRoom(group);
+    merged = mergeRoom(group, part => !underHung(part));
   } catch {
     for (const mesh of merged) { group.remove(mesh); mesh.geometry.dispose(); }
     merged = [];
@@ -534,14 +540,27 @@ export function buildHomeOverview(home, {
     wall.solid.material = left === right ? left : [left, right];
   };
 
+  const roomsById = new Map(home.rooms.map(room => [room.id, room]));
+  const cutWalls = new Map();   // room id → its full-height outer walls, for the decor that hangs on them
   for (const wall of home.walls ?? []) {
     const [x, z] = wall.a;
     const dx = wall.b[0] - x, dz = wall.b[1] - z;
     const length = Math.hypot(dx, dz);
     if (length <= SPAN_EPSILON) continue;
     const fullHeight = wall.height ?? (Math.max(wallHeight.get(wall.left) ?? 0, wallHeight.get(wall.right) ?? 0) || defaultHeight);
-    const height = Math.min(fullHeight, CUT_HEIGHT);
+    // #184 cutaway: an outer wall is built at full height and lowers when it faces the camera (setView). Partitions
+    // stay cut: standing tall between small rooms they would hide them from the overview's angle.
+    const outside = outwardNormal(wall, roomsById);
+    const cutaway = outside && floorKind(roomsById.get(wall.left ?? wall.right)) !== 'balcony' && fullHeight > CUT_HEIGHT + 0.2;
+    const height = cutaway ? Math.min(fullHeight, TALL_HEIGHT) : Math.min(fullHeight, CUT_HEIGHT);
+    const [nx, nz] = cutaway ? outside : [0, 0];
+    const tag = (geometry, depth = 0) => tagCut(geometry, nx, nz, cutaway ? height : 0, depth);
     const {parts, cuts} = wallParts(length, height, openingsByWall.get(wall.id) ?? []);
+    if (cutaway) {
+      const info = {a: wall.a, u: [dx / length, dz / length], n: outside, length, thickness: wall.thickness, tall: height,
+        cuts: cuts.map(({start, end, sill, head}) => ({start, end, sill, head}))};
+      for (const id of new Set([wall.left, wall.right])) if (id) { if (!cutWalls.has(id)) cutWalls.set(id, []); cutWalls.get(id).push(info); }
+    }
     const leftId = wall.left ?? wall.right;
     const rightId = wall.right ?? wall.left;
     const wallGroup = new T.Group();
@@ -551,6 +570,7 @@ export function buildHomeOverview(home, {
     model.add(wallGroup);
     if (parts.length) {
       const geometry = wallGeometry(parts, wall.thickness);
+      if (cutaway) tag(geometry);
       const solid = new T.Mesh(geometry, capMaterial);
       const neighbors = [rooms.get(leftId), rooms.get(rightId)];
       const wallView = {id: wall.id, solid, rooms: neighbors};
@@ -566,7 +586,7 @@ export function buildHomeOverview(home, {
       if (tops.length) {
         const caps = tops.map(({start, end}) => new T.BoxGeometry(end - start, CAP_DEPTH, wall.thickness + 0.004)
           .translate((start + end) / 2, height + CAP_DEPTH / 2, 0));
-        const capGeometry = mergeGeometries(caps);
+        const capGeometry = tag(mergeGeometries(caps));
         for (const cap of caps) cap.dispose();
         const cap = new T.Mesh(capGeometry, capMaterial);
         cap.name = `cap:${wall.id}`;
@@ -579,6 +599,7 @@ export function buildHomeOverview(home, {
       const paneHeight = Math.max(0.01, head - sill);
       const insert = new T.Mesh(new T.BoxGeometry(end - start, window ? paneHeight : 0.006,
         window ? Math.min(0.02, wall.thickness * 0.45) : wall.thickness), window ? glass : threshold);
+      tag(insert.geometry);
       insert.name = `opening:${opening.id}`;
       insert.position.set((start + end) / 2, window ? sill + paneHeight / 2 : sill + 0.003, 0);
       wallGroup.add(insert);
@@ -594,13 +615,13 @@ export function buildHomeOverview(home, {
         if (head <= height) pieces.push([w, f, depth, mid, head - f / 2]);
         for (const [sx, sy, sz, px, py] of pieces) {
           if (sy <= 0) continue;
-          const bar = new T.Mesh(new T.BoxGeometry(sx, sy, sz), frameMaterial);
+          const bar = new T.Mesh(tag(new T.BoxGeometry(sx, sy, sz)), frameMaterial);
           bar.position.set(px, py, 0);
           bar.name = `frame:${opening.id}`;
           bar.castShadow = true;
           wallGroup.add(bar);
         }
-        const ledge = new T.Mesh(new T.BoxGeometry(w + 0.08, 0.03, wall.thickness + 0.06), sillMaterial);
+        const ledge = new T.Mesh(tag(new T.BoxGeometry(w + 0.08, 0.03, wall.thickness + 0.06)), sillMaterial);
         ledge.position.set(mid, sill - 0.015, 0);
         ledge.name = `sill:${opening.id}`;
         ledge.receiveShadow = ledge.castShadow = true;
@@ -735,6 +756,34 @@ export function buildHomeOverview(home, {
   }
   refreshPools();
 
+  // #184 dollhouse cutaway: every wall part tagged above moves with the camera (setView). The decor that hangs on the
+  // full-height walls (prints, air conditioners, the kitchen's wall cabinets, lamp light at night) moves with them.
+  const cutaway = createCutaway(CUT_HEIGHT);
+  model.traverse(part => { if (part.isMesh) cutaway.add(part); });
+  const decorGroup = new T.Group();
+  decorGroup.name = 'wall-decor';
+  model.add(decorGroup);
+  const decorMaterial = new T.MeshStandardMaterial({vertexColors: true, roughness: 0.82});
+  const washMaterial = new T.MeshBasicMaterial({map: pools.material.map, color: '#ff9d4d', transparent: true, opacity: 0,
+    depthWrite: false, blending: T.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
+  washMaterial.visible = false;
+  const decorOrder = new Map();
+  for (const view of rooms.values()) if (view.highlight && /客廳|臥/.test(`${view.room.type}${view.room.name ?? ''}`)) decorOrder.set(view.room.id, decorOrder.size);
+  const dropDecor = view => {
+    for (const mesh of view.decor ?? []) { decorGroup.remove(mesh); cutaway.remove(mesh); mesh.geometry.dispose(); }
+    view.decor = [];
+  };
+  const hangDecor = view => {
+    dropDecor(view);
+    if (!view.highlight) return;
+    model.updateMatrixWorld(true);
+    const {meshes, washes} = buildRoomDecor({room: view.room, walls: cutWalls.get(view.room.id) ?? [], pieces: view.pieces,
+      order: decorOrder.get(view.room.id) ?? 0, decorMaterial, washMaterial, modelSpace: model});
+    for (const mesh of meshes) { decorGroup.add(mesh); cutaway.add(mesh, {hung: mesh !== washes}); }
+    view.decor = meshes;
+  };
+  for (const view of rooms.values()) hangDecor(view);
+
   model.updateMatrixWorld(true);
   const bounds = new T.Box3().setFromObject(model);
   const ray = new T.Raycaster();
@@ -761,6 +810,8 @@ export function buildHomeOverview(home, {
     // keep the cut wall tops readable as light plaster at night, as the reference does
     capMaterial.emissive.set(WARM_WHITE);
     capMaterial.emissiveIntensity = level * 0.3;
+    washMaterial.opacity = Math.min(1, level) * 0.5;
+    washMaterial.visible = level > 0.01;
   }
   /** Halo size in CSS pixels for one metre on screen (the camera's current scale). */
   function setHaloScale(pixelsPerMetre) {
@@ -785,6 +836,10 @@ export function buildHomeOverview(home, {
   return {
     model, bounds, setSelectedRoom, lamps, framePoints,
     setLamps, setHaloScale,
+    /** Raise the walls on the far side of `direction` (target → camera) and lower the near ones; true when any moved. */
+    setView: direction => cutaway.setView(direction ?? null),
+    /** How tall an outer wall with outward normal [nx, nz] stands now, 0 (cut) … 1 (full height). */
+    wallRise: (nx, nz) => cutaway.factor(nx, nz),
     applyRoomAssets(id, assets) {
       const view = rooms.get(id);
       if (disposed || !view || view.room.type === '走道' || view.assets === assets) return;
@@ -795,6 +850,7 @@ export function buildHomeOverview(home, {
       view.floor.material = floorMaterial(view);
       for (const wall of view.walls) refreshWall(wall);
       oldFloor.dispose();
+      dropDecor(view);
       if (previous) {
         model.remove(previous.group);
         previous.release();
@@ -803,6 +859,7 @@ export function buildHomeOverview(home, {
         model.add(view.pieces.group);
         view.pieces.group.updateWorldMatrix(false, true);
       }
+      hangDecor(view);
       refreshPools();
       if (view.pieces) setLamps(lampLevel);
     },
@@ -819,6 +876,7 @@ export function buildHomeOverview(home, {
     dispose() {
       if (disposed) return;
       disposed = true;
+      for (const view of rooms.values()) dropDecor(view);
       for (const {pieces} of rooms.values()) {
         if (pieces) {
           model.remove(pieces.group);
@@ -827,7 +885,7 @@ export function buildHomeOverview(home, {
       }
       rooms.clear();
       const geometries = new Set();
-      const materials = new Set([glass, threshold, capMaterial, frameMaterial, sillMaterial, baseMaterial, columnMaterial, ...Object.values(selectionMaterials), ...wallMaterials.values()]);
+      const materials = new Set([glass, threshold, capMaterial, frameMaterial, sillMaterial, baseMaterial, columnMaterial, decorMaterial, washMaterial, ...Object.values(selectionMaterials), ...wallMaterials.values()]);
       model.traverse(object => {
         if (object.geometry) geometries.add(object.geometry);
         if (object.material) for (const material of [object.material].flat()) materials.add(material);
@@ -1126,12 +1184,23 @@ export function mountHome3D(container, home, options = {}) {
     if (composer) { composer.setPixelRatio(ratio); composer.setSize(view.width, view.height); }
   };
   const startOrbit = () => { orbiting = true; if (coarse) applyRatio(1); };
-  const endOrbit = () => { orbiting = false; inputIdleAt = performance.now() + 80; if (coarse) applyRatio(baseRatio()); invalidate(); };
+  // #184 cutaway: on a phone the walls' shadows catch up when the finger lets go, not on every frame of the drag.
+  let shadowsBehind = false;
+  const endOrbit = () => {
+    orbiting = false; inputIdleAt = performance.now() + 80; if (coarse) applyRatio(baseRatio());
+    if (shadowsBehind) { renderer.shadowMap.needsUpdate = true; shadowsBehind = false; }
+    invalidate();
+  };
   const invalidate = () => {
     if (disposed || frame !== null) return;
     frame = requestAnimationFrame(() => {
       frame = null;
       if (!view) return;
+      // the walls on the camera's side lower and the far ones rise as the view turns
+      if (overview.setView?.(camera.position.clone().sub(controls.target))) {
+        if (orbiting && coarse) shadowsBehind = true;
+        else renderer.shadowMap.needsUpdate = true;
+      }
       fitHomeViewport(camera, overview.bounds, view, framePadding, frameAreas, overview.framePoints?.());
       overview.setHaloScale?.(view.height * camera.zoom / (camera.top - camera.bottom));
       renderer.info.reset();
@@ -1200,10 +1269,15 @@ export function mountHome3D(container, home, options = {}) {
       if (!isCurrent() || renderer.getContext().isContextLost()) return null;
       if (orbiting || performance.now() < inputIdleAt) { queueCover(isCurrent); return null; }
       const coverCamera = new T.OrthographicCamera();
-      fitHomeOverview(coverCamera, overview.bounds, COVER_ASPECT, initialDirection(overview.bounds, COVER_ASPECT));
+      const coverDirection = initialDirection(overview.bounds, COVER_ASPECT);
+      fitHomeOverview(coverCamera, overview.bounds, COVER_ASPECT, coverDirection);
       overview.setSelectedRoom(null);
+      if (overview.setView?.(coverDirection)) renderer.shadowMap.needsUpdate = true;
       try { return renderSceneCover(renderer, scene, coverCamera); }
-      finally { overview.setSelectedRoom(selectedId); }
+      finally {
+        overview.setSelectedRoom(selectedId);
+        if (overview.setView?.(camera.position.clone().sub(controls.target))) renderer.shadowMap.needsUpdate = true;
+      }
     }, image => { if (isCurrent()) options.onCover(image); });
   };
   // Let the drawn version take the first frame before fetching scans. Keep the shell and camera during upgrades.
