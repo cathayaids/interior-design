@@ -50,7 +50,8 @@ jobs:
       fail-fast: false
       matrix:
         suite: [fast-route, desktop-journey, phone-journey, desktop-scenarios, phone-scenarios, overflow]
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.49.1's WebKit needs system packages that ubuntu 26.04 (ubuntu-latest) no longer ships.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
