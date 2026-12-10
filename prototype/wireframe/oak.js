@@ -27,6 +27,8 @@ import { heardTags, guessMark } from './fast-route/lib/feel.js';
 import { furnitureBounds } from './fast-route/lib/layout.js';
 import { hasSpaceRules, homeFindings, orientationFindings, spaceFindings } from './fast-route/lib/fengshui.js';
 import { headingFrom, ROUGH_DIRECTIONS, steadyReader } from './fast-route/lib/fengshui/compass.js';
+import { planOrientationFindings } from './fast-route/lib/fengshui/plan-findings.js';
+import { LayoutMismatchError, planOverlay } from './fast-route/lib/fengshui/plan-overlay.js';
 import { aisleWidth, apply as applyEdit, describe as describeEdit, dragValidator, editableItems, emptyRoomState,
   findPiece, nameOf, normalizeRoomState, replacementVerdict, snapSize, validate as validateEdit } from './fast-route/lib/edit-commands.js';
 import { ADDABLE, editedLook, FINISHES, installEditFurniture, PIECE_PICTURES, RESIZE, piecePicture, piecesFor } from './fast-route/lib/edit-furniture-catalog.js';
@@ -1915,9 +1917,18 @@ function reviewHomePlan(spaces, {current, shaded = current, notes = []}) {
   const pins = notes.filter(note => Number.isFinite(note.x) && Number.isFinite(note.z))
     .map(note => ({...note, point:fromFrame([note.x,note.z], frame)}));
   const label = home.storeys.length > 1 ? '目前樓層平面' : '整戶平面';
-  const build = floor => wholeHomePlan({...home, rooms:floorRooms, walls}, shaded, pins, floor);
-  return {markup:build(0), build, label:label + '・本案設計',
+  const overlay = document.body.dataset.page === 'feng' && draft.fengOn ? fengPlanOverlay() : null;
+  const build = floor => wholeHomePlan({...home, rooms:floorRooms, walls, overlay:overlay ?? undefined}, shaded, pins, floor);
+  return {markup:build(0), build, label:label + '・本案設計' + (overlay ? '・九宮分界、八方標示，大門為推定' : ''),
     description:unplaced.length ? '尚未在平面上定位：' + unplaced.join('、') : ''};
+}
+
+/** 風水頁平面圖的九宮、八方與推定大門；grid 與 home 取自同一次 fengPlan()，萬一不是同一份格局就不畫。 */
+function fengPlanOverlay() {
+  const plan = fengPlan();
+  if (!plan.grid) return null;
+  try { return planOverlay(plan.grid, plan.home); }
+  catch (error) { if (error instanceof LayoutMismatchError) return null; throw error; }
 }
 
 function projectReviewPlan(options) {
@@ -2196,6 +2207,16 @@ function baseComplianceFindings() {
       detail:'依這個範例的空間資料，沒有撒水頭。', status:'沒問題'},
   ];
 }
+/** 整戶格局的方位對照（九宮、八宅、飛星、流年），依資料組合表決定列哪些；grid、home 給平面圖畫九宮。
+ *  房名跟平面圖一樣用專案裡改過的名字（reviewHomePlan 的 names），清單才不會留著格局裡的舊名。 */
+function fengPlan() {
+  const names = new Map((namedProjectSpaces() ?? []).map(space => [space.id, space.name]));
+  const homeModel = draft.homeModel && names.size
+    ? {...draft.homeModel, rooms:draft.homeModel.rooms.map(room => names.has(room.id) ? {...room, name:names.get(room.id)} : room)}
+    : draft.homeModel;
+  return planOrientationFindings({homeModel, manualLayout:draft.manualLayout, facing:draft.facing,
+    approx:draft.facingApprox, moveInYear:draft.moveInYear, fengOn:draft.fengOn, now:new Date()});
+}
 /**
  * 風水 findings. For a real room they come from evaluate()'s feng-shui module (geometry-based example rules) in the
  * shared findings format, plus the fields this page shows (name, where, status, advice, adopt).
@@ -2215,7 +2236,8 @@ function fengFindings() {
       ...finding, where:space.name + '・本案共用大門',
       ...(finding.id === 'door' ? {id:'facing', name:'大門方位', orientationForm:true} : {}),
     }));
-    return [...layout, ...orientation];
+    // The plan items keep their own where (a room or a direction), not the shared-door label above.
+    return [...layout, ...orientation, ...fengPlan().findings];
   }
   const pins = {stove:[80, 22], hall:[25, 12]};
   const [stove, ...layout] = homeFindings(draft.fengAnswers, draft.changes).map(({remedy, ...finding}) => ({...finding,
@@ -2230,6 +2252,7 @@ function fengFindings() {
     ...layout,
     ...orientationFindings(draft.facing, draft.moveInYear, {approx:draft.facingApprox}).map(finding =>
       finding.id === 'door' ? {...finding, pin:[52, 10], orientationForm:true} : finding),
+    ...fengPlan().findings,
   ];
 }
 /* #92 空間評估: the same findings as 法規細評 and 風水評估, for the room on screen, read as one short line per kind
