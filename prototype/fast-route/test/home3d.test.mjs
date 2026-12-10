@@ -278,12 +278,13 @@ test('初始視角讓整戶長邊順著螢幕長邊', async () => {
   assert.equal(across(long, .46), false, 'portrait phone: long side runs up the screen');
 });
 
-test('整戶依房型鋪地板、有底座', async () => {
-  const { floorKind } = await import('../lib/home3d.js');
+test('整戶依房型鋪地板、有底座和每間的夜燈', async () => {
+  const { floorKind, HOME_LIGHTS } = await import('../lib/home3d.js');
   assert.equal(floorKind({type: '衛浴'}), 'bath');
   assert.equal(floorKind({type: '廚房'}), 'kitchen');
   assert.equal(floorKind({type: '陽台'}), 'balcony');
   assert.equal(floorKind({type: '主臥'}), 'room');
+  assert.deepEqual(Object.keys(HOME_LIGHTS), ['day', 'evening', 'night']);
   // Tile is only the default: a floor the owner picked in a bathroom is drawn as picked.
   assert.equal(floorKind({type: '衛浴', name: '浴室'}, {floorType: 'wood', floorPicked: true}), 'room', 'picked wood in 浴室 stays wood');
   assert.equal(floorKind({type: '衛浴', name: '浴室'}, {floorType: 'wood'}), 'bath', 'no pick: 浴室 gets tile');
@@ -293,6 +294,12 @@ test('整戶依房型鋪地板、有底座', async () => {
   const overview = buildHomeOverview(withBalcony);
   try {
     assert.ok(overview.model.getObjectByName('base'), 'the home stands on a slab');
+    const lamps = overview.model.children.filter(item => item.isPointLight);
+    assert.equal(lamps.length, withBalcony.rooms.filter(room => room.type !== '走道').length);
+    overview.setLamps(0);
+    assert.ok(lamps.every(lamp => lamp.intensity === 0), 'lamps are off by day');
+    overview.setLamps(1);
+    assert.ok(lamps.every(lamp => lamp.intensity > 0), 'lamps are on at night');
   } finally { overview.dispose(); }
 });
 

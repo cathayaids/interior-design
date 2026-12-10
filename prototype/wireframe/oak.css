@@ -4594,6 +4594,27 @@ dialog.photo-render .button {width:100%}
 .result-home-stage>.result-home {height:100%;padding:8px}
 .result-home-stage .whole-home-3d {min-height:240px}
 .result-home-stage .whole-home-3d canvas {visibility:visible}
+/* Whole-home light presets (home3d.js sets data-home-light on the holder). Evening and night darken the whole result
+   card in the single-room night tone, corners included, so no dark box sits inside the light card. */
+.focus-scene-stage.result-home-stage {isolation:isolate}
+.focus-scene-stage.result-home-stage::before {content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;
+  pointer-events:none;opacity:0;background:linear-gradient(160deg,rgba(255,255,255,.05),rgba(255,255,255,0) 75%),#1F1D1A;transition:opacity .4s ease}
+.result-home-stage:has(.whole-home-3d[data-home-light="evening"])::before {opacity:.25}
+.result-home-stage:has(.whole-home-3d[data-home-light="night"])::before {opacity:1}
+.result-home-stage .whole-home-3d:is([data-home-light="evening"],[data-home-light="night"]) {background:transparent}
+@media(prefers-reduced-motion:reduce) {.focus-scene-stage.result-home-stage::before {transition:none}}
+/* Dark controls keep a clear light edge on the evening and night card. */
+.focused-result[data-home]:has(.whole-home-3d:is([data-home-light="evening"],[data-home-light="night"])) :is(.button.primary,[aria-pressed="true"]) {
+  box-shadow:0 0 0 2px rgba(255,255,255,.75)}
+#screen .focused-result[data-quick-result][data-home]:has(.whole-home-3d:is([data-home-light="evening"],[data-home-light="night"])) .quick-result-top-actions .button.primary {
+  box-shadow:0 0 0 2px rgba(255,255,255,.75)}
+/* At night the selected room turns into a white chip with dark text and a ring, so it stands out as much as by day. */
+#screen .focused-result[data-quick-result][data-home]:has(.whole-home-3d[data-home-light="night"]) .home-overview-rooms .pill-btn[aria-pressed=true] {
+  background:#FFFFFF;color:var(--ink);box-shadow:0 0 0 2px #1F1D1A,0 0 0 4px #FFFFFF}
+#screen .focused-result[data-quick-result][data-home]:has(.whole-home-3d[data-home-light="evening"]) .home-overview-rooms .pill-btn[aria-pressed=true] {
+  box-shadow:0 0 0 2px #FFFFFF,var(--scene-shadow)}
+/* Outside the result card the night view fades into the page instead of ending at a hard edge. */
+.whole-home-3d[data-home-light="night"] {background:radial-gradient(closest-side,#1F1D1A 60%,transparent)}
 .focused-result[data-home] .focus-time {display:none}
 .home-overview-note {padding-inline:8px}
 
