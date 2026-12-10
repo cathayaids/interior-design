@@ -542,6 +542,7 @@ export function buildHomeOverview(home, {
 
   const roomsById = new Map(home.rooms.map(room => [room.id, room]));
   const cutWalls = new Map();   // room id → its full-height outer walls, for the decor that hangs on them
+  const tallSolids = [];
   for (const wall of home.walls ?? []) {
     const [x, z] = wall.a;
     const dx = wall.b[0] - x, dz = wall.b[1] - z;
@@ -579,6 +580,7 @@ export function buildHomeOverview(home, {
       solid.castShadow = solid.receiveShadow = true;
       wallGroup.add(solid);
       targets.push(solid);
+      if (cutaway) tallSolids.push(solid);
       // A dark band on the cut edge reads as a drawn section, like the plan's wall line.
       // A window cut through the section line gets the same light cap, so the wall top reads unbroken instead of a dark slot.
       const tops = [...parts.filter(part => Math.abs(part.top - height) < 1e-6),
@@ -831,6 +833,15 @@ export function buildHomeOverview(home, {
       if (box.isEmpty()) return;
       for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) points.push(new T.Vector3(x, y, z));
     });
+    // #184 cutaway: a raised outer wall throws a long shadow on the ground; keep it in the frame (day sun, so the
+    // framing does not jump between light presets)
+    const sun = new T.Vector3(...HOME_LIGHTS.day.dir);
+    for (const solid of tallSolids) {
+      box.setFromObject(solid);
+      if (box.isEmpty() || box.max.y < CUT_HEIGHT + 0.05) continue;
+      const t = box.max.y / sun.y;
+      for (const x of [box.min.x, box.max.x]) for (const z of [box.min.z, box.max.z]) points.push(new T.Vector3(x - sun.x * t, 0, z - sun.z * t));
+    }
     return points.length ? points : null;
   }
   return {
