@@ -147,20 +147,29 @@ try {
   const whole = (box, within, label, width = 390) => assert.ok(box.y >= within.y && box.y + box.height <= within.y + within.height,
     `${width}px ${label}: ${box.y}–${box.y + box.height}px, allowed ${within.y}–${within.y + within.height}px`);
   // A tall phone and short ones (375×667 with and without the notice, 320×640): the picture gets shorter, not the sheet.
-  for (const [width, height, offline] of [[390, 844, true], [375, 667, true], [375, 667, false], [320, 640, true]]) {
+  // An iPhone SE in Safari (375×553 under the toolbars, #165) and a phone on its side (844×390): the page itself never
+  // scrolls; where the sheet cannot fit (375×553 under the notice, landscape) its body scrolls to the 更多 row instead.
+  for (const [width, height, offline, fits = true] of [[390, 844, true], [375, 667, true], [375, 667, false], [320, 640, true],
+    [375, 553, false], [375, 553, true, false], [844, 390, true, false]]) {
     const { ctx, tab } = await quickHome('#edit?project=demo-91', [width, height], { offline });
     await tab.locator('.board-picked:not([hidden])').waitFor();
     if (!offline) assert.equal(await tab.getByText(notice, { exact: true }).count(), 0, `${width}×${height}: no catalogue notice`);
+    const page = await tab.evaluate(() => document.scrollingElement.scrollHeight);
+    assert.ok(page <= height, `${width}×${height} board: the page does not scroll: ${page} > ${height}px`);
     const go = await tab.getByRole('link', { name: '拍成高清照片', exact: true }).boundingBox();
     whole(go, { y: 0, height }, 'board: 拍成高清照片 stays whole with a piece selected', width);
     whole(go, await tab.locator('.board-sheet').boundingBox(), 'board: 拍成高清照片 is not clipped by its sheet', width);
     // Tall phone and short one alike (#160): the 更多 row keeps its height, each link is whole inside the sheet
     // (所有工具 too, without scrolling the row), and nothing covers it, so 施工圖 and 整戶報價 can be tapped.
+    const [scrolled, shown] = await tab.locator('.board-sheet-body').evaluate(node => [node.scrollHeight, node.clientHeight]);
+    if (fits) assert.ok(scrolled <= shown, `${width}×${height} board: the sheet fits without scrolling: ${scrolled} > ${shown}px`);
+    else {
+      assert.ok(shown >= 100, `${width}×${height} board: the sheet body keeps room to scroll: ${shown}px`);
+      await tab.locator('.board-sheet-body').evaluate(node => { node.scrollTop = node.scrollHeight; });
+    }
     const sheet = await tab.locator('.board-sheet-body').boundingBox();
     const row = await tab.locator('.board-more').boundingBox();
-    const [scrolled, shown] = await tab.locator('.board-sheet-body').evaluate(node => [node.scrollHeight, node.clientHeight]);
-    assert.ok(scrolled <= shown, `${width}×${height} board: the sheet fits without scrolling: ${scrolled} > ${shown}px`);
-    for (const name of ['施工圖', '整戶報價', '所有工具']) {
+    for (const name of ['施工圖', '整戶報價', '法規', '風水', '所有工具']) {
       const link = tab.locator('.board-more-link', { hasText: name });
       const box = await link.boundingBox();
       whole(box, sheet, `board: ${name} stays inside the sheet`, width);
