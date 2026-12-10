@@ -2,6 +2,7 @@
 // answer format (as SAMPLE_PLAN_ANALYSIS in quick-plan.js), so a picked layout goes through the same parsing as an
 // uploaded plan. Pure data and functions: no DOM, no storage.
 import { PING } from './quick-plan.js';
+import { PLAN_FONT } from './plan-font.js';
 
 const r2 = n => Math.round(n * 100) / 100;
 
@@ -164,7 +165,7 @@ export function layoutSvg(layout, {labels = false, label = layout.name} = {}) {
     `<rect x="${x0}" y="${z0}" width="${r2(x1 - x0)}" height="${r2(z1 - z0)}" fill="${fillOf(name)}" stroke="#1F1D1A" stroke-width="${r2(thin)}"/>`
     + (labels ? `<text x="${r2((x0 + x1) / 2)}" y="${r2((z0 + z1) / 2)}" font-size="${r2(Math.min(.42, (x1 - x0) / 5))}" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="#1F1D1A">${escape(name)}</text>` : ''));
   const pad = thick / 2;
-  return `<svg class="where-layout-svg" viewBox="${-pad} ${-pad} ${r2(width + thick)} ${r2(depth + thick)}" preserveAspectRatio="xMidYMid meet"`
+  return `<svg class="where-layout-svg" viewBox="${-pad} ${-pad} ${r2(width + thick)} ${r2(depth + thick)}" font-family="${PLAN_FONT}" preserveAspectRatio="xMidYMid meet"`
     + (labels ? ` role="img" aria-label="${escape(label)}"` : ' aria-hidden="true"') + '>'
     + rects.join('') + `<rect x="0" y="0" width="${width}" height="${depth}" fill="none" stroke="#1F1D1A" stroke-width="${r2(thick)}"/></svg>`;
 }

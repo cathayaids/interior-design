@@ -1054,6 +1054,8 @@ const loadHDRI = () => (hdri ??= new EXRLoader().loadAsync(new URL('../assets/en
 export const preload = (look) => { loadAssets(look).catch(() => {}); loadHDRI().catch(() => {}); };
 
 const DEFAULT_ZOOM_INDEX = 1;
+/** The least sky light where software WebGL has no HDRI environment: an evening or night room keeps a lit look. */
+const SOFTWARE_SKY = 0.63;
 const DAYLIGHT = {
   morning: {color:'#ffe1b2', sun:2.6, sky:0.55, env:0.48, x:-0.4, y:0.75},
   noon: {color:'#fff0d6', sun:3.2, sky:0.65, env:0.55, x:0.3, y:1.2},
@@ -1490,7 +1492,10 @@ export function mountRoom3D(container, look, view = 'A', size = DEFAULT_ROOM, on
     }
     if (room.windowBloom) room.windowBloom.material.opacity = {morning:0.34, noon:0.42, evening:0.19, night:0}[lightTime];
     room.scene.traverse((object) => {   // lamps hang inside their furniture's group
-      if (object.isHemisphereLight) object.intensity = preset.sky;
+      // Software WebGL loads no HDRI, so the environment's share of the light is missing: a floor on the sky light makes
+      // it up, or a night room drew near black on a machine without a GPU (91–94% dark pixels in CI, against a lit room).
+      // Day already has that much sky light, so it looks as before.
+      if (object.isHemisphereLight) object.intensity = software ? Math.max(preset.sky, SOFTWARE_SKY) : preset.sky;
       if (object.isPointLight) {
         object.userData.installedIntensity ??= object.intensity;
         object.intensity = lightsOn ? object.userData.installedIntensity * 3 : 0;
