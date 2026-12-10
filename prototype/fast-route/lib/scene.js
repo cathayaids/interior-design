@@ -3,6 +3,7 @@
 // (scripts/render-refs.mjs, closed room + path tracing). No downloads besides one small HDRI.
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -434,9 +435,11 @@ const unturned = (it) => (it && oddTurn(it.turn) && it.sx != null ? { ...it, sx:
  *   assets: result of loadAssets(look). Without it the room falls back to hand-built furniture and painted textures.
  *   geometry: roomLayout(size) when the caller already has it (the live view does, to diff later edits).
  *   furnitureOnly: the whole-home view already draws its own shell and only needs the keyed furniture.
+ *   cut: the whole-home view's wall height (CUT_HEIGHT); wardrobes, bookshelves and shower screens are built no taller,
+ *     so they do not rise above the cut walls as white blocks or cast a shower head's shadow outside the home.
  * Returns `pieces`: key → pivot Group for every piece in pieceItems(geometry).
  */
-export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, geometry, softDaylight = false, quietOak = false, windowBloom = false, furnitureOnly = false } = {}) {
+export function buildScene(look, { closed = false, pathtrace = false, assets: A = null, size = DEFAULT_ROOM, geometry, softDaylight = false, quietOak = false, windowBloom = false, furnitureOnly = false, cut = Infinity } = {}) {
   seed = 97;
   useRoom(size, geometry);
   const ITEMS = pieceItems({ layout: LAYOUT, room: ROOM });
@@ -858,6 +861,46 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         tag(put(g, new T.BoxGeometry(f.sx - 0.05, 0.86, f.sz - 0.05), doorMat, [0, 0.43, 0]), 'cabinet:door');
         tag(put(g, soft(f.sx, 0.05, f.sz, 0.013), stone, [0, 0.885, 0]), 'cabinet:top');
       }
+      else if (f.t === 'wardrobe') {
+        // IKEA-style two- or three-door wardrobe (PAX-like, 2.01 m): white carcass, light-oak handles, dark door seams
+        const doors = Math.max(2, Math.round(f.sz / 0.5)), dark = std({ color: '#3a352f', roughness: 0.9 });
+        const bh = Math.min(1.94, cut - 0.07), less = 1.94 - bh;   // body height: capped at the whole-home cut
+        put(g, new T.BoxGeometry(f.sx - 0.04, 0.07, f.sz - 0.04), dark, [0, 0.035, 0]);
+        tag(put(g, soft(f.sx, bh, f.sz, 0.008), white, [0, 0.07 + bh / 2, 0]), 'cabinet:door');
+        for (let i = 1; i < doors; i++) put(g, new T.BoxGeometry(0.006, bh - 0.08, 0.006), dark, [f.sx / 2 + 0.002, 1.04 - less / 2, -f.sz / 2 + i * f.sz / doors], { cast: false });
+        for (let i = 0; i < doors; i++) put(g, new T.BoxGeometry(0.022, 0.32, 0.022), accentWood, [f.sx / 2 + 0.012, 1.1 - less * 0.55, -f.sz / 2 + (i + (i % 2 ? 0.12 : 0.88)) * f.sz / doors]);
+      }
+      else if (f.t === 'tvunit') {
+        // low TV bench (BESTÅ-like) on oak legs, two light-oak drawer fronts, a 55" TV on a small foot
+        put(g, new T.BoxGeometry(f.sx, 0.36, f.sz), white, [0, 0.12 + 0.18, 0]);
+        for (const side of [-1, 1]) put(g, new T.BoxGeometry(0.012, 0.3, f.sz / 2 - 0.04), accentWood, [f.sx / 2 + 0.006, 0.3, side * f.sz / 4]);
+        legs(g, f.sx - 0.02, f.sz - 0.04, 0.12);
+        const tvW = Math.min(1.23, f.sz - 0.1), screen = std({ color: '#121314', roughness: 0.18, metalness: 0.2 });
+        put(g, new T.BoxGeometry(0.035, 0.71, tvW), screen, [-0.04, 0.48 + 0.06 + 0.355, 0]);
+        put(g, new T.BoxGeometry(0.16, 0.02, 0.3), screen, [-0.03, 0.49, 0]); put(g, new T.BoxGeometry(0.03, 0.08, 0.06), screen, [-0.05, 0.53, 0]);
+      }
+      else if (f.t === 'bookshelf') {
+        // BILLY-like white shelves (2.02 m), books as one vertex-coloured mesh per shelf unit
+        const units = Math.max(1, Math.round(f.sz / 0.8)), t = 0.018, H = Math.min(2.02, cut), parts = [], spines = [];
+        for (let u = 0; u < units; u++) {
+          const z0 = -f.sz / 2 + u * f.sz / units, uw = f.sz / units;
+          parts.push(new T.BoxGeometry(f.sx, H, t).translate(0, H / 2, z0 + t / 2), new T.BoxGeometry(f.sx, H, t).translate(0, H / 2, z0 + uw - t / 2));
+          for (const y of [...[0.06, 0.42, 0.78, 1.14, 1.5, 1.86].filter(y => y < H - 0.1), H - t / 2]) parts.push(new T.BoxGeometry(f.sx, t, uw - 2 * t).translate(0, y, z0 + uw / 2));
+          for (const [k, y] of [0.07, 0.43, 0.79, 1.15, 1.51].filter(y => y + 0.3 < H).entries()) {
+            let z = z0 + t + 0.02;
+            while (z < z0 + uw - t - 0.06 && (k + Math.floor(z * 10)) % 7 !== 6) {
+              const th = 0.022 + rand() * 0.02, bh = 0.2 + rand() * 0.09, depth = 0.17 + rand() * 0.05;
+              const c = new T.Color(BOOK_COLOURS[Math.floor(rand() * BOOK_COLOURS.length)]);
+              const b = new T.BoxGeometry(depth, bh, th).translate(-f.sx / 2 + depth / 2 + 0.02, y + t / 2 + bh / 2, z + th / 2).toNonIndexed();
+              b.setAttribute('color', new T.Float32BufferAttribute(Array.from({ length: b.attributes.position.count }, () => [c.r, c.g, c.b]).flat(), 3));
+              spines.push(b); z += th + 0.003;
+            }
+          }
+        }
+        parts.push(new T.BoxGeometry(0.006, H, f.sz).translate(-f.sx / 2 + 0.003, H / 2, 0));
+        put(g, mergeGeometries(parts), white, [0, 0, 0]); for (const part of parts) part.dispose();
+        if (spines.length) { put(g, mergeGeometries(spines), std({ vertexColors: true, roughness: 0.85 }), [0, 0, 0]); for (const b of spines) b.dispose(); }
+      }
       else if (f.t === 'fridge') { put(g, soft(f.sx, 1.82, f.sz, 0.02), steel, [0, 0.91, 0]); put(g, new T.BoxGeometry(0.01, 0.5, 0.02), metal, [f.sx / 2 + 0.006, 1.2, f.sz / 2 - 0.08]); }
       else if (f.t === 'vanity') {
         tag(put(g, new T.BoxGeometry(f.sx - 0.03, 0.5, f.sz), doorMat, [-0.015, 0.55, 0]), 'cabinet:door'); tag(put(g, new T.BoxGeometry(f.sx, 0.03, f.sz), stone, [0, 0.815, 0]), 'cabinet:top');
@@ -872,23 +915,27 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         put(g, new T.BoxGeometry(0.006, 0.12, 0.1), ceramic, [-0.294, 0.66, -0.058]); put(g, new T.BoxGeometry(0.006, 0.12, 0.1), ceramic, [-0.294, 0.66, 0.058]);
       } else if (f.t === 'toilet') { put(g, soft(0.5, 0.38, 0.36, 0.1), ceramic, [0.08, 0.21, 0]); put(g, soft(0.18, 0.4, 0.38, 0.04), ceramic, [-0.25, 0.6, 0]); put(g, soft(0.44, 0.03, 0.36, 0.014), ceramic, [0.1, 0.41, 0]); }
       else if (f.t === 'shower') {
-        put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), ceramic, [0, 0.02, 0]);
+        // ry turns the tray into another corner; sx/sz are the world footprint, so swap them on a quarter turn
+        const [sx, sz] = Math.abs(Math.round((f.ry ?? 0) / (Math.PI / 2))) % 2 ? [f.sz, f.sx] : [f.sx, f.sz];
+        put(g, new T.BoxGeometry(sx, 0.04, sz), ceramic, [0, 0.02, 0]);
+        const gh = Math.min(1.95, cut - 0.03), ph = Math.min(1.9, cut - 0.06);   // glass heights, capped at the whole-home cut
         if (f.variant === 1) {
           // 固定隔屏: one fixed panel from the back wall, the front left open as the way in, held by a bar to the wall
-          const len = f.sz * 0.6;
-          put(g, new T.BoxGeometry(0.012, 1.95, len), glass, [-f.sx / 2, 1.0, -f.sz / 2 + len / 2], { cast: false });
-          put(g, new T.BoxGeometry(0.02, 0.03, len), steel, [-f.sx / 2, 0.02, -f.sz / 2 + len / 2]);
-          put(g, new T.CylinderGeometry(0.008, 0.008, f.sx, 8), steel, [0, 1.95, -f.sz / 2 + len], { rot: [0, 0, Math.PI / 2] });
+          const len = sz * 0.6;
+          put(g, new T.BoxGeometry(0.012, gh, len), glass, [-sx / 2, 1.0 - (1.95 - gh) / 2, -sz / 2 + len / 2], { cast: false });
+          put(g, new T.BoxGeometry(0.02, 0.03, len), steel, [-sx / 2, 0.02, -sz / 2 + len / 2]);
+          put(g, new T.CylinderGeometry(0.008, 0.008, sx, 8), steel, [0, Math.min(1.95, cut - 0.03), -sz / 2 + len], { rot: [0, 0, Math.PI / 2] });
         } else {
           // 拉門: a fixed side panel and two overlapping sliding panels on a top rail
-          put(g, new T.BoxGeometry(0.012, 1.95, f.sz), glass, [-f.sx / 2, 1.0, 0], { cast: false });
-          const pw = f.sx * 0.56;
-          put(g, new T.BoxGeometry(pw, 1.9, 0.01), glass, [-f.sx / 2 + pw / 2, 0.99, f.sz / 2 - 0.012], { cast: false });
-          put(g, new T.BoxGeometry(pw, 1.9, 0.01), glass, [f.sx / 2 - pw / 2, 0.99, f.sz / 2 + 0.012], { cast: false });
-          put(g, new T.BoxGeometry(f.sx + 0.02, 0.04, 0.06), steel, [0, 1.97, f.sz / 2]);                       // 上軌
-          put(g, new T.BoxGeometry(0.02, 0.3, 0.02), steel, [f.sx / 2 - pw + 0.04, 1.05, f.sz / 2 + 0.03]);     // 把手
+          put(g, new T.BoxGeometry(0.012, gh, sz), glass, [-sx / 2, 1.0 - (1.95 - gh) / 2, 0], { cast: false });
+          const pw = sx * 0.56;
+          put(g, new T.BoxGeometry(pw, ph, 0.01), glass, [-sx / 2 + pw / 2, 0.99 - (1.9 - ph) / 2, sz / 2 - 0.012], { cast: false });
+          put(g, new T.BoxGeometry(pw, ph, 0.01), glass, [sx / 2 - pw / 2, 0.99 - (1.9 - ph) / 2, sz / 2 + 0.012], { cast: false });
+          put(g, new T.BoxGeometry(sx + 0.02, 0.04, 0.06), steel, [0, Math.min(1.97, cut - 0.02), sz / 2]);   // 上軌
+          put(g, new T.BoxGeometry(0.02, 0.3, 0.02), steel, [sx / 2 - pw + 0.04, Math.min(1.05, cut - 0.25), sz / 2 + 0.03]);     // 把手
         }
-        put(g, new T.CylinderGeometry(0.01, 0.01, 1.1, 8), steel, [f.sx / 2 - 0.08, 1.5, -f.sz / 2 + 0.08]); put(g, new T.CylinderGeometry(0.09, 0.09, 0.02, 20), steel, [f.sx / 2 - 0.2, 2.02, -f.sz / 2 + 0.2]);
+        // riser and rain head (up to 2.05 m): left out under a lower cut, where their shadow fell outside the home
+        if (cut >= 2.05) { put(g, new T.CylinderGeometry(0.01, 0.01, 1.1, 8), steel, [sx / 2 - 0.08, 1.5, -sz / 2 + 0.08]); put(g, new T.CylinderGeometry(0.09, 0.09, 0.02, 20), steel, [sx / 2 - 0.2, 2.02, -sz / 2 + 0.2]); }
       }
     }));
   }

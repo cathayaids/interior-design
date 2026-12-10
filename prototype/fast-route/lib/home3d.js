@@ -193,11 +193,82 @@ const overviewPieces = {
   counter:[.9,'cabinet'], island:[.9,'cabinet'], fridge:[1.7,'metal'],
   vanity:[.85,'cabinet'], toilet:[.55,'wall'], shower:[.1,'accent'],
   petPerch:[.86,'cabinet'], storageWall:[1.85,'cabinet'],
+  wardrobe:[2.01,'cabinet'], tvunit:[.48,'cabinet'], bookshelf:[2.02,'cabinet'],
 };
 
 // Lamp shades and bulbs glow with the lamps (setLamps); a little by day so a shade still reads as fabric with light behind it.
 const GLOW_DAY = 0.12, GLOW_NIGHT = 1.25, SHADE_GLOW = '#ffc07a';
 const GLOWS = /^(lamp|night|pendant)/;
+/**
+ * The one hanging piece the whole-home view keeps: the dining pendant over its table. The kitchen's upper run stays out:
+ * above walls cut at 1.1 m it floats as a white block that hides the room behind it.
+ */
+const keepHanging = (key, room) => key === 'pendant' && room.type === '餐廳';
+
+/** A material's look, so code-built pieces that made their own copy of the same finish share one draw call. */
+function finishKey(material) {
+  if (material.type !== 'MeshStandardMaterial') return material.uuid;
+  const m = material, hex = c => c ? c.getHexString() : '-', id = t => t?.uuid ?? '-';
+  return [m.type, hex(m.color), m.roughness, m.metalness, hex(m.emissive), m.emissiveIntensity, m.transparent, m.opacity,
+    m.side, m.vertexColors, m.depthWrite, m.alphaTest, m.envMapIntensity, m.bumpScale, m.userData.glow ?? '-',
+    id(m.map), id(m.normalMap), id(m.roughnessMap), id(m.bumpMap), id(m.emissiveMap), id(m.metalnessMap), id(m.aoMap)].join('|');
+}
+/** The attribute layout a merge needs to match (names, sizes and an index or not); null when it cannot merge. */
+function layoutKey(geometry) {
+  if (Object.keys(geometry.morphAttributes).length) return null;
+  return Object.keys(geometry.attributes).sort().map(name => `${name}:${geometry.attributes[name].itemSize}`).join(',')
+    + (geometry.index ? ':i' : ':n');
+}
+/** A plain float copy of a geometry: scanned models keep quantised or interleaved attributes that cannot take a bake. */
+function floatGeometry(geometry) {
+  const copy = new T.BufferGeometry();
+  for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    const {count, itemSize} = attribute, array = new Float32Array(count * itemSize);
+    for (let i = 0; i < count; i++) for (let k = 0; k < itemSize; k++) array[i * itemSize + k] = attribute.getComponent(i, k);
+    copy.setAttribute(name, new T.BufferAttribute(array, itemSize));
+  }
+  if (geometry.index) copy.setIndex(geometry.index.clone());
+  return copy;
+}
+
+/**
+ * tech-plan §draw calls: bake a furnished room's static meshes into one mesh per finish (and shadow flags). The
+ * originals stay in place but hidden, so picking a room, the lamps' glow and release() work on them as before.
+ * Returns the merged meshes (the caller frees their geometry).
+ */
+function mergeRoom(group, accept = () => true) {
+  group.updateMatrixWorld(true);
+  const toGroup = new T.Matrix4().copy(group.matrixWorld).invert(), relative = new T.Matrix4();
+  const buckets = new Map();
+  group.traverse(part => {
+    if (!part.isMesh || part.isInstancedMesh || part.isSkinnedMesh || Array.isArray(part.material) || !part.visible || !accept(part)) return;
+    const layout = layoutKey(part.geometry);
+    if (!layout) return;
+    relative.multiplyMatrices(toGroup, part.matrixWorld);
+    if (relative.determinant() <= 0) return;
+    const key = `${finishKey(part.material)}#${layout}#${part.castShadow}${part.receiveShadow}`;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push({part, matrix: relative.clone()});
+  });
+  const merged = [];
+  for (const parts of buckets.values()) {
+    if (parts.length < 2) continue;
+    const geometries = parts.map(({part, matrix}) => floatGeometry(part.geometry).applyMatrix4(matrix));
+    const geometry = mergeGeometries(geometries, false);
+    for (const g of geometries) g.dispose();
+    if (!geometry) continue;
+    const mesh = new T.Mesh(geometry, parts[0].part.material);
+    mesh.castShadow = parts[0].part.castShadow;
+    mesh.receiveShadow = parts[0].part.receiveShadow;
+    mesh.name = 'merged';
+    mesh.raycast = () => {};
+    for (const {part} of parts) part.visible = false;
+    group.add(mesh);
+    merged.push(mesh);
+  }
+  return merged;
+}
+
 /** A soft round falloff (warm centre to clear edge) for the floor light pools; data, so no canvas is needed. */
 function poolTexture(size = 64) {
   const data = new Uint8Array(size * size * 4);
@@ -210,6 +281,29 @@ function poolTexture(size = 64) {
   texture.magFilter = texture.minFilter = T.LinearFilter;
   texture.needsUpdate = true;
   return texture;
+}
+
+/** Even-odd test: is the point [x, z] inside the polygon? */
+function insidePolygon(polygon, x, z) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, zi] = polygon[i], [xj, zj] = polygon[j];
+    if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Plants in the group whose footprint leaves the room's floor (kept clear of the wall's half thickness). */
+export function strayPlants(group, room) {
+  const floor = insetPolygon(room.polygon, 0.1), box = new T.Box3();
+  group.updateMatrixWorld(true);
+  return group.children.filter(pivot => {
+    if (!/^plant/.test(pivot.userData.key ?? pivot.name)) return false;
+    box.setFromObject(pivot);
+    if (box.isEmpty()) return false;
+    return [[box.min.x, box.min.z], [box.max.x, box.min.z], [box.max.x, box.max.z], [box.min.x, box.max.z]]
+      .some(([x, z]) => !insidePolygon(floor, x, z));
+  });
 }
 
 /** The room's frame as a transform: a child at frame [x, z] lands where fromFrame puts it. */
@@ -240,13 +334,31 @@ function furnishWithBlocks(group, pieces, excluded, look) {
 }
 
 /**
+ * AESTHETIC-BAR palette for the whole-home view only: one or two muted accents per room on its textiles (sofa, duvet,
+ * cushions and throw, rug), IKEA warm Scandinavian. The single-room view keeps the style's own colours.
+ */
+const TEXTILES = {
+  客廳: [{sofa:'#8f9b80', accent:'#c0714f', rug:'#c4ab86', chairFabric:'#c9a26b'}, {sofa:'#b8785b', accent:'#7f909e', rug:'#c9b694', chairFabric:'#a9b39a'}],
+  臥室: [{bed:'#9eafbd', accent:'#c8955a', rug:'#c2ae90'}, {bed:'#a9b397', accent:'#b9704f', rug:'#c6b293'},
+    {bed:'#d4b68c', accent:'#7d93a4', rug:'#bfae95'}, {bed:'#c9a59b', accent:'#8e9a7f', rug:'#c5b498'}],
+  書房: [{accent:'#c8955a', rug:'#c0ae92'}],
+  餐廳: [{accent:'#8f9b80'}],
+};
+/** The n-th room of a type gets the n-th textile set, so a home's bedrooms differ and keep their colours on every load. */
+function textileLook(look, room, order = 0) {
+  const choices = TEXTILES[room.type];
+  if (!choices || !look) return look;
+  return {...look, ...choices[order % choices.length]};
+}
+
+/**
  * Furnish one room with the single-room view's own pieces (scene.js buildScene): the same models, fabrics and
  * woods as that room in 3D. Only floor pieces are kept; hanging lamps, wall art and the room's own shell stay out.
  * Returns {group, release} where release() frees what the build made, or null when the room has no shape.
  */
 function furnishRoom(room, size, look, assets, materials, request) {
   if (!size?.shape || size.shape.roomId !== room.id) return null;
-  const geometry = roomLayout(size);
+  const geometry = roomLayout({...size, dress: true});
   const excluded = new Set(fitToShape(size, geometry).map(issue => issue.key));
   const group = frameGroup(size.shape.frame);
   group.name = `furniture:${room.id}`;
@@ -255,9 +367,10 @@ function furnishRoom(room, size, look, assets, materials, request) {
   let painter = null;
   const surfaces = new Map();
   const moved = [];
+  let merged = [];
   try {
     const targets = Object.keys(materials ?? {});
-    built = buildScene(look, {size, geometry, assets, furnitureOnly: !targets.some(isSurface)});
+    built = buildScene(look, {size, geometry, assets, furnitureOnly: !targets.some(isSurface), cut: CUT_HEIGHT});
     if (targets.length) {
       painter = createPainter({request});
       painter.set(built, materials);
@@ -273,12 +386,17 @@ function furnishRoom(room, size, look, assets, materials, request) {
     }
     for (const [key, pivot] of built.pieces) {
       const item = pivot.userData.item ?? {};
-      if (excluded.has(key) || item.hanging || item.wall || item.hidden) continue;
+      if (excluded.has(key) || item.wall || item.hidden || (item.hanging && !keepHanging(key, room))) continue;
       moved.push(pivot);
     }
     for (const pivot of moved) dressPivot(pivot);
     for (const pivot of moved) group.add(pivot);
+    // A plant that pokes into a wall shows its leaves on the wall's far face or above its cut top: leave it out here.
+    for (const pivot of strayPlants(group, room)) { moved.splice(moved.indexOf(pivot), 1); built.scene.add(pivot); }
+    merged = mergeRoom(group);
   } catch {
+    for (const mesh of merged) { group.remove(mesh); mesh.geometry.dispose(); }
+    merged = [];
     painter?.dispose();
     painter = null;
     surfaces.clear();
@@ -290,6 +408,8 @@ function furnishRoom(room, size, look, assets, materials, request) {
     furnishWithBlocks(group, shapePieces(geometry), excluded, look);
   }
   const release = () => {
+    for (const mesh of merged) { group.remove(mesh); mesh.geometry.dispose(); }
+    merged = [];
     painter?.dispose();
     if (built) {
       // Hand the pieces back to their build so its own dispose frees exactly what it made, once.
@@ -377,7 +497,10 @@ export function buildHomeOverview(home, {
     if (!['tile', 'carpet', 'concrete'].includes(look.floorType)) wood.color.multiply(new T.Color(FLOOR_WARMTH));
     return wood;
   };
-  const renderPieces = ({room, size, look, assets, materials}) => furnishRoom(room, size, look, assets, materials, requestRender);
+  const textileOrder = new Map(), seen = {};
+  for (const room of home.rooms ?? []) textileOrder.set(room.id, (seen[room.type] = (seen[room.type] ?? -1) + 1));
+  const renderPieces = ({room, size, look, assets, materials}) =>
+    furnishRoom(room, size, textileLook(look, room, textileOrder.get(room.id)), assets, materials, requestRender);
 
   for (const room of home.rooms) {
     const look = lookForRoom(room) ?? STYLES.muji;
@@ -511,6 +634,11 @@ export function buildHomeOverview(home, {
     }
   }
 
+  // The walls' caps, window frames, sills, panes and door thresholds share five finishes: one draw call each.
+  const trims = new Set([capMaterial, frameMaterial, sillMaterial, threshold, glass]);
+  const trimMeshes = mergeRoom(model, part => trims.has(part.material) && part.name !== 'merged');
+  for (const mesh of trimMeshes) mesh.name = 'merged:trim';
+
   const columnMaterial = matte(warmWall(color(STYLES.muji.wall)));
   for (const column of home.columns ?? []) {
     const height = Math.min(column.height ?? storeys.get(column.storey)?.height ?? defaultHeight, CUT_HEIGHT);
@@ -545,8 +673,37 @@ export function buildHomeOverview(home, {
     lamp.position.set((Math.max(...xs) + Math.min(...xs)) / 2, 2.1, (Math.max(...zs) + Math.min(...zs)) / 2);
     lamp.name = `lamp:${view.room.id}`;
     lamp.userData.power = 2.2 + w * d * 0.35;
+    // off by day: a hidden light leaves the daytime shaders' light loop, which phones feel with ~7 rooms
+    lamp.visible = false;
     model.add(lamp);
     lamps.push(lamp);
+  }
+
+  // Balconies get a few code-built potted plants along their walls (no download; a CC0 plant GLB can replace them).
+  const potMaterial = new T.MeshStandardMaterial({color:'#b9886a', roughness:0.85});
+  const leafMaterial = new T.MeshStandardMaterial({color:'#5f7d4e', roughness:0.8});
+  const potGeometry = new T.CylinderGeometry(0.17, 0.13, 0.34, 16);
+  const leafGeometry = new T.IcosahedronGeometry(0.26, 1);
+  for (const view of rooms.values()) {
+    if (floorKind(view.room) !== 'balcony') continue;
+    const xs = view.room.polygon.map(([x]) => x), zs = view.room.polygon.map(([, z]) => z);
+    const [x0, x1, z0, z1] = [Math.min(...xs) + 0.3, Math.max(...xs) - 0.3, Math.min(...zs) + 0.3, Math.max(...zs) - 0.3];
+    // the spots come from the bounding box: on an L-shaped balcony a corner can be outside it, so keep the floor's
+    const floor = insetPolygon(view.room.polygon, 0.25);
+    const spots = (x1 - x0 >= z1 - z0 ? [[x0, z0], [(x0 + x1) / 2, z0], [x1, z0]] : [[x0, z0], [x0, (z0 + z1) / 2], [x0, z1]])
+      .filter(([x, z]) => insidePolygon(floor, x, z));
+    spots.forEach(([x, z], i) => {
+      const plant = new T.Group();
+      plant.name = `plant:${view.room.id}:${i}`;
+      const pot = new T.Mesh(potGeometry, potMaterial);
+      pot.position.y = 0.17;
+      const crown = new T.Mesh(leafGeometry, leafMaterial);
+      crown.position.y = 0.55 + (i % 2) * 0.12;
+      crown.scale.set(1, 1.25 + (i % 2) * 0.3, 1);
+      for (const part of [pot, crown]) { part.castShadow = part.receiveShadow = true; plant.add(part); }
+      plant.position.set(x, 0, z);
+      model.add(plant);
+    });
   }
 
   // Night: a soft warm pool of light on the floor under each lamp, bedside lamp and kept pendant, faked with one
@@ -620,7 +777,7 @@ export function buildHomeOverview(home, {
   function setLamps(level) {
     lampLevel = level;
     // the rooms' ceiling lights stay soft at night so the lamps' own pools read, as in a lived-in evening
-    for (const lamp of lamps) lamp.intensity = lamp.userData.power * level * 0.6;
+    for (const lamp of lamps) { lamp.intensity = lamp.userData.power * level * 0.6; lamp.visible = level > 0; }
     for (const view of rooms.values()) view.pieces?.group.traverse(part => {
       if (!part.isMesh) return;
       for (const material of [part.material].flat()) if (material?.userData.glow !== undefined) {
