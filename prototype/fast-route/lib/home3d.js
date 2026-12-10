@@ -775,7 +775,8 @@ export function mountHome3D(container, home, options = {}) {
     renderer.setSize(view.width, view.height, false);
     if (composer) { composer.setPixelRatio(ratio); composer.setSize(view.width, view.height); }
   };
-  const startOrbit = () => { orbiting = true; if (coarse) applyRatio(1); };
+  // A new pixel ratio resizes (and so clears) the canvas: draw again at once, or a tap without a drag shows a blank frame.
+  const startOrbit = () => { orbiting = true; if (coarse) applyRatio(1); invalidate(); };
   const endOrbit = () => { orbiting = false; inputIdleAt = performance.now() + 80; if (coarse) applyRatio(baseRatio()); invalidate(); };
   const invalidate = () => {
     if (disposed || frame !== null) return;
