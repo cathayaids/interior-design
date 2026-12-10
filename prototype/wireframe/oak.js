@@ -2182,9 +2182,14 @@ function baseComplianceFindings() {
       detail:'依這個範例的空間資料，沒有撒水頭。', status:'沒問題'},
   ];
 }
-/** 整戶格局的方位對照（九宮、八宅、飛星、流年），依資料組合表決定列哪些；grid、home 給平面圖畫九宮。 */
+/** 整戶格局的方位對照（九宮、八宅、飛星、流年），依資料組合表決定列哪些；grid、home 給平面圖畫九宮。
+ *  房名跟平面圖一樣用專案裡改過的名字（reviewHomePlan 的 names），清單才不會留著格局裡的舊名。 */
 function fengPlan() {
-  return planOrientationFindings({homeModel:draft.homeModel, manualLayout:draft.manualLayout, facing:draft.facing,
+  const names = new Map((namedProjectSpaces() ?? []).map(space => [space.id, space.name]));
+  const homeModel = draft.homeModel && names.size
+    ? {...draft.homeModel, rooms:draft.homeModel.rooms.map(room => names.has(room.id) ? {...room, name:names.get(room.id)} : room)}
+    : draft.homeModel;
+  return planOrientationFindings({homeModel, manualLayout:draft.manualLayout, facing:draft.facing,
     approx:draft.facingApprox, moveInYear:draft.moveInYear, fengOn:draft.fengOn, now:new Date()});
 }
 /**
