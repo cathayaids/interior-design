@@ -30,9 +30,12 @@ export function planZoom(viewport, target, {key = '', className = ''} = {}) {
     return {cx:p.left + (parent?.clientLeft ?? 0) + target.offsetLeft + w / 2, cy:p.top + (parent?.clientTop ?? 0) + target.offsetTop + h / 2,
       w, h, dw:a ? Math.min(w, h * a) : w, dh:a ? Math.min(h, w / a) : h};
   };
-  // The drawing's own shape: the viewBox of an SVG picture, else the picture's size.
+  // The drawing's own shape: the viewBox of an SVG (inline or a picture's), else the picture's size.
   let shape = null;
   const aspect = () => {
+    // An inline SVG drawing: its own viewBox.
+    const vb = target.viewBox?.baseVal;
+    if (vb?.width && vb.height) return vb.width / vb.height;
     const src = target.currentSrc || target.src || '';
     if (shape?.src !== src) {
       const vb = src.startsWith('data:image/svg+xml') && decodeURIComponent(src).match(/viewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/);
@@ -221,3 +224,25 @@ export function readablePlan(img, build, min = 11) {
   return draw;
 }
 
+
+/**
+ * #181: readablePlan for an inline SVG plan whose rooms take the mouse (ui/plan-rooms.js). Redrawing the whole plan would
+ * drop the rooms' handlers, so only its label layer (`<g pointer-events="none">`) is swapped for one drawn by `build(floor)`
+ * at the phone floor, a frame after the plan is laid out and when its size changes. Off the page, the observer lets go.
+ */
+export function readableLabels(plan, build, min = 11) {
+  if (typeof ResizeObserver !== 'function') return;
+  const phone = matchMedia('(max-width: 720px)');
+  let size = '';
+  const draw = () => {
+    const w = plan.clientWidth, h = plan.clientHeight, box = plan.viewBox.baseVal;
+    const key = w + 'x' + h + phone.matches;
+    if (!w || !h || !box?.width || key === size) return;
+    size = key;
+    const floor = phone.matches ? min / Math.min(w / box.width, h / box.height) : 0;
+    const next = new DOMParser().parseFromString(build(floor), 'image/svg+xml').querySelector('svg > g[pointer-events]');
+    if (next) plan.querySelector(':scope > g[pointer-events]')?.replaceWith(document.importNode(next, true));
+  };
+  const sized = new ResizeObserver(() => plan.isConnected ? requestAnimationFrame(draw) : sized.disconnect());
+  sized.observe(plan);
+}

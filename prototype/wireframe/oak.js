@@ -69,7 +69,8 @@ import { clearAccessKey, installAccessKey, saveAccessKey, validAccessKey } from 
 import { applyEditStep, checkEdit, convertFirstEdit, editLabel, recordStep, restoredEdits, snapshotOf, toV2Command, undoStep } from './fast-route/lib/edit-session.js';
 import { actions, button, el, picker, pill, proseParts, stack, svg } from './ui/dom.js';
 import { brandMark, IC, ic, liangBubble, liangSvg } from './ui/icons.js';
-import { planZoom, readablePlan } from './ui/plan-zoom.js';
+import { planZoom, readableLabels, readablePlan } from './ui/plan-zoom.js';
+import { pickableRooms } from './ui/plan-rooms.js';
 import { bumpDraft, changeDraft, draft, dropProject, nextProjectNumber, noteProjectNumber, projectCount, projectId, projects, putDraft, putProject,
   selectPiece, setDraft, setProjectId, showProject, startStore } from './app/state/store.js';
 import { briefTags, newDraft } from './app/state/new-draft.js';
@@ -403,9 +404,8 @@ const workspaceGrid = (left, right, extra = '') => {
     scoped && focusedHeader(phase ?? 3, phase === undefined ? undefined : phaseDefs.map(([label]) => label)), left, right);
 };
 const href = (page, id = projectId) => '#' + page + '?project=' + id;
-const room3DLink = (label, className) => el('a', {
-  href:draft.seen3D ? href('result') + '&view=orbit' : href('generating'), class:className,
-}, label);
+const room3DHref = () => draft.seen3D ? href('result') + '&view=orbit' : href('generating');
+const room3DLink = (label, className) => el('a', {href:room3DHref(), class:className}, label);
 // The plan of a room is a view of its 3D (平面); only a plan with several rooms keeps its own check page (B5′).
 const wholePlanCheck = () => detachedManualRooms() ? homeOverviewAvailable()
   : Boolean(draft.homeModel) || isWholeHomeBrief(draft.idea) ||
@@ -10784,17 +10784,20 @@ function homeOverview({onPick, className = '', compact = false}) {
     homeScene = undefined;
     const rooms = home.rooms.map(room => ({...room, name:byId.get(room.id)?.name || room.name}));
     const plan = svg(wholeHomePlan({...home, rooms}, current?.id));
-    plan.addEventListener('click', event => {
-      const id = event.target.closest?.('[data-plan-room]')?.dataset.planRoom;
-      if (id) pick(id);
-    });
     holder.replaceChildren(plan);
+    readableLabels(plan, floor => wholeHomePlan({...home, rooms}, current?.id, [], floor));
+    pickableRooms(plan, holder, {onOpen:pick, bar:action, describe:id => {
+      const room = rooms.find(item => item.id === id);
+      return byId.has(id) && room ? {name:byId.get(id).name, ping:roomPingOf(room.polygon)} : null;
+    }});
     holder.dataset.fallback = 'plan';
     note.textContent = message;
     if (hint) hint.textContent = '點一間看平面配置';
     homePlanOnly.add(projectId);
   };
   const hint = compact && el('small', {class:'quick-overview-hint'}, '點一間看設計・拖曳旋轉');
+  // #181: a tap's 進入… button on the plan fallback, in a row of its own under the plan.
+  const action = el('div', {class:'home-overview-action'});
   if (homePlanOnly.has(projectId)) queueMicrotask(() => toPlan('這個裝置目前無法打開 3D，先看整戶平面。'));
   else import('./fast-route/lib/home3d.js').then(module => {
     if (!holder.isConnected) return;
@@ -10826,6 +10829,7 @@ function homeOverview({onPick, className = '', compact = false}) {
   }).catch(() => toPlan('整戶 3D 現在打不開，先看整戶平面。'));
   return el('div', {class:'home-overview ' + className},
     holder,
+    action,
     hint,
     el('div', {class:'home-overview-rooms', role:'group', 'aria-label':'整戶的房間'},
       spaces.map(space => el('button', {type:'button', class:'pill-btn', 'data-home-room':space.id,
@@ -10833,12 +10837,15 @@ function homeOverview({onPick, className = '', compact = false}) {
     detachedManualRooms() && el('small', {class:'home-overview-note'}, manualOverviewNote),
     note);
 }
+/** A room's floor area in 坪, to a tenth, for the plan's room label (#181). */
+const roomPingOf = polygon => Math.round(Math.abs(signedArea(polygon)) / 3.3058 * 10) / 10;
 function wholeLayoutPage(home) {
   const detached = detachedManualRooms();
   const selected = activeSpace();
   const byId = new Map(draft.spaces.map(space => [space.id, space]));
   const rooms = home.rooms.map(room => ({...room, name:byId.get(room.id)?.name || room.name}));
   const drawn = svg(wholeHomePlan({...home, rooms}, selected?.id));
+  readableLabels(drawn, floor => wholeHomePlan({...home, rooms}, selected?.id, [], floor));
   const proposed = home.source.kind === 'brief';
   const roomLink = selected && room3DLink('看' + selected.name + ' 3D','button primary');
   const editLink = selected && draft.unlocked && link('編輯' + selected.name,'edit','button secondary');
@@ -10859,10 +10866,23 @@ function wholeLayoutPage(home) {
     render(false);
     [...screen.querySelectorAll('[data-pick-room]')].find(button => button.dataset.pickRoom === id)?.focus({preventScroll:true});
   };
-  drawn.addEventListener('click', event => {
-    const id = event.target.closest('[data-plan-room]')?.dataset.planRoom;
-    if (id) choose(id);
-  });
+  // #181: a room on the plan opens that room's 3D (the list below still only picks one).
+  const openRoom = id => {
+    const index = draft.spaces.findIndex(space => space.id === id);
+    if (index < 0) return;
+    putDraft('activeSpace', index);
+    useSelectedSpace();
+    saveProjects();
+    location.hash = room3DHref();
+  };
+  // The zoom buttons and a tap's 進入… button sit in the row under the plan, beside the legend, so neither covers a room.
+  const planFrame = el('div', {class:'plan-room-frame'}, drawn);
+  const planFoot = el('div', {class:'whole-layout-foot'}, el('p', {class:'home-plan-legend'}, '深色線是牆，棕色線是通道，藍色線是窗。'),
+    planZoom(planFrame, drawn, {key:['layout', projectId].join('|'), className:'layout-plan-zoom'}));
+  pickableRooms(drawn, planFrame, {onOpen:openRoom, bar:planFoot, describe:id => {
+    const room = rooms.find(item => item.id === id);
+    return room && room.type !== '走道' && byId.has(id) ? {name:byId.get(id).name, ping:roomPingOf(room.polygon)} : null;
+  }});
   const area = home.rooms.reduce((sum, room) => sum + signedArea(room.polygon), 0);
   const confirmedArea = !detached && !proposed && home.scale.method !== 'estimated';
   const hasHallway = rooms.some(room => room.type === '走道');
@@ -10902,8 +10922,8 @@ function wholeLayoutPage(home) {
       onContextLost:() => backToPlan('整戶 3D 停止了（顯示卡資源不足），先看平面；房間清單一樣可以選。')});
     if (!homeScene) backToPlan('這個裝置目前無法打開整戶 3D，仍可看平面與房間清單。');
   }).catch(() => backToPlan('整戶 3D 現在打不開，先看平面；也可以選房看那一間的 3D。'));
-  const visual = el('div', {class:'focused-layout-drawing focus-flow-visual whole-layout-visual'}, holder || drawn,
-    !holder && el('p', {class:'home-plan-legend'}, '深色線是牆，棕色線是通道，藍色線是窗。'));
+  const visual = el('div', {class:'focused-layout-drawing focus-flow-visual whole-layout-visual'}, holder || planFrame,
+    !holder && planFoot);
   return focusedFlow('focused-layout-review whole-layout-review', 1, visual, [
     el('h1', {}, detached ? '各房間的尺寸示意' : partial ? '所選空間的平面配置' : '整戶的平面配置'),
     el('strong', {}, detached ? manualOverviewNote : draft.manualLayout === 'ready' ? '現有平面配置・請核對尺寸' : generatedHome() ? '依你的需求與' + designStylesOf(draft).map(item => DESIGN_STYLES[item.index][0]).join('＋') + '生成・尺寸是暫估的，可以改'
