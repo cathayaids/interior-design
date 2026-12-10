@@ -3,6 +3,7 @@
 // 八方字放在「中心往該宮方向」的射線上、剛好離開平面圖外接矩形的位置。大門用同一份 HomeModel 的開口中點與朝外方向。
 import { COORD_EPSILON, frontDoor, palaceGrid } from './plan-grid.js';
 import { DIRECTION_NAMES } from './liqi.js';
+import { PLAN_FONT } from '../plan-font.js';
 
 const EXACT = 1e-9;
 /** 方位字字級＝整張圖寬的 1/28（390 寬的圖約 318px，換算約 11.4px）；同一份比例在各種格局的畫面字高相同。 */
@@ -30,8 +31,9 @@ export const DIRECTION_SLOTS = Object.freeze({
   north:[0, -1], northeast:[1, -1], east:[1, 0], southeast:[1, 1], south:[0, 1], southwest:[-1, 1], west:[-1, 0], northwest:[-1, -1],
 });
 const COLORS = {line:'#6f7f68', text:'#302b24', door:'#8f6944'};
-/** 方位字自帶字型，不跟平面圖根 <svg> 的字型走：textHalfSize 的估計框是照這幾套中文字型量的，換根字型也不會擠出框。 */
-export const OVERLAY_FONT = "'PingFang TC','Noto Sans TC','Noto Sans CJK TC','Microsoft JhengHei',sans-serif";
+/** 方位字和整張平面圖同一套無襯線字（PLAN_FONT，#178），房名、釘號與方位字因此一致。方位字的 <g> 仍自帶這個字型，根 <svg>
+ *  換成別的字型時方位字也不會跟著變；textHalfSize 的估計框（寬 1.1、高 1.5 字級）涵蓋這幾套中文字型。 */
+export const OVERLAY_FONT = PLAN_FONT;
 
 const escape = value => String(value).replace(/[&<>"']/g, char =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
@@ -363,8 +365,8 @@ function fitFont(grid, home, door) {
 /**
  * @param grid planGridPrerequisites 回 ok 的分宮結果
  * @param home 算出這份 grid 的同一份 HomeModel
- * @returns {{markup:string, points:number[][], font:number, family:string, shrunk?:true}|null} font：方位字的字級（平面圖單位），wholeHomePlan
- *   讓房名不小於它，擴框後房名在手機上仍 ≥ 11px。family：方位字的字型，wholeHomePlan 讓房名與釘號用同一套無襯線字。shrunk：走了例外，平面圖比 5bb7783 小（見 fitFont）。
+ * @returns {{markup:string, points:number[][], font:number, shrunk?:true}|null} font：方位字的字級（平面圖單位），wholeHomePlan
+ *   讓房名不小於它，擴框後房名在手機上仍 ≥ 11px。shrunk：走了例外，平面圖比 5bb7783 小（見 fitFont）。
  *   連例外都排不出時回 null，頁面只畫平面圖（同對不上格局時）。
  */
 export function planOverlay(grid, home) {
@@ -389,7 +391,6 @@ export function planOverlay(grid, home) {
       + '</g>',
     points:view.points,
     font,
-    family:OVERLAY_FONT,
     ...(shrunk ? {shrunk} : {}),
   };
 }

@@ -1,4 +1,5 @@
 import { pointInPolygon } from './home-model.js';
+import { PLAN_FONT } from './plan-font.js';
 
 const escape = value => String(value).replace(/[&<>"']/g, char =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[char]);
@@ -46,14 +47,16 @@ function labelPosition(polygon) {
 
 /**
  * Interactive pointer targets reflect the room polygons. An adjacent HTML list provides all keyboard actions.
- * home.overlay ({markup, points, font, family}, optional; the feng shui page passes it) is drawn under the walls and the view
+ * `labelFloor`: the smallest room name, in metres, so names stay readable where the plan is shown small (a phone); a
+ * name never grows past what its room holds with a margin, and a corridor too narrow for its name there goes unnamed.
+ * home.overlay ({markup, points, font}, optional; the feng shui page passes it) is drawn under the walls and the view
  * grows to hold its points. So that the wider view does not shrink them on a phone, room names are then at least the
  * overlay's font (which planOverlay keeps >= 11px on a 318px-wide image) and pins keep their on-screen size; room names
- * also get a halo in their room's floor colour, so the dashed palace lines never run through a name, and room names and
- * pin numbers use the overlay's sans family, so they match the direction labels. With no overlay
- * the output is unchanged. It rides on `home` rather than a parameter so the signature stays free for other options.
+ * also get a halo in their room's floor colour, so the dashed palace lines never run through a name. Room names and pin
+ * numbers take the plan's sans font from the root <svg>, like every other plan. With no overlay the output is unchanged.
+ * It rides on `home` rather than a parameter so the signature stays free for other options.
  */
-export function wholeHomePlan(home, selected, notes = []) {
+export function wholeHomePlan(home, selected, notes = [], labelFloor = 0) {
   const {overlay} = home;
   const roomPoints = home.rooms.flatMap(room => room.polygon);
   const planPoints = [...roomPoints, ...home.walls.flatMap(wall => [wall.a, wall.b])];
@@ -65,14 +68,18 @@ export function wholeHomePlan(home, selected, notes = []) {
     const tag = circulation ? ' class="home-plan-circulation"' : ` data-plan-room="${escape(room.id)}"`;
     return `<polygon${tag} points="${escape(room.polygon.map(point => point.join(',')).join(' '))}" fill="${floorFill(room)}"/>`;
   });
-  const size = Math.max(Math.min(.44, Math.max(.27, bounds[2] / 27)), overlay ? overlay.font : 0);
-  const halo = room => overlay ? ` stroke="${floorFill(room)}" stroke-width="${size / 4}" stroke-linejoin="round" paint-order="stroke"` : '';
-  const labels = home.rooms.map(room => {
+  const base = Math.max(Math.min(.44, Math.max(.27, bounds[2] / 27)), overlay ? overlay.font : 0);
+  const halo = (room, size) => overlay ? ` stroke="${floorFill(room)}" stroke-width="${size / 4}" stroke-linejoin="round" paint-order="stroke"` : '';
+  const labels = home.rooms.flatMap(room => {
     const [x,z] = labelPosition(room.polygon);
-    return `<text x="${escape(x)}" y="${escape(z)}" font-size="${size}" text-anchor="middle" dominant-baseline="central" fill="#302b24"${halo(room)}>${escape(room.name)}</text>`;
+    const xs = room.polygon.map(point => point[0]), zs = room.polygon.map(point => point[1]);
+    const fits = Math.min((Math.max(...xs) - Math.min(...xs)) / ([...room.name].length + 1), (Math.max(...zs) - Math.min(...zs)) / 2);
+    if (room.type === '走道' && labelFloor > base && fits < labelFloor) return [];
+    const size = Math.max(base, Math.min(labelFloor, fits));
+    return `<text x="${escape(x)}" y="${escape(z)}" font-size="${size}" text-anchor="middle" dominant-baseline="central" fill="#302b24"${halo(room, size)}>${escape(room.name)}</text>`;
   });
   const walls = home.walls.map(wall => wallDiagram(wall, home.openings));
-  const radius = view[2] / 45;
+  const radius = Math.max(view[2] / 45, labelFloor);
   const pins = notes.map(({point:[x,z], n, ok}) => `<g class="home-plan-review-pin"><circle cx="${x}" cy="${z}" r="${radius}" fill="${ok ? '#6f7f68' : '#a04937'}" stroke="#fff" stroke-width="${radius / 5}"/><text x="${x}" y="${z}" text-anchor="middle" dominant-baseline="central" font-size="${radius}" fill="#fff">${escape(n)}</text></g>`);
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="whole-home-plan" viewBox="${view.join(' ')}" aria-hidden="true">${roomShapes.join('')}<g pointer-events="none"${overlay ? ` font-family="${overlay.family}"` : ''}>${overlay ? overlay.markup : ''}${walls.join('')}${labels.join('')}${pins.join('')}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="whole-home-plan" viewBox="${view.join(' ')}" font-family="${PLAN_FONT}" aria-hidden="true">${roomShapes.join('')}<g pointer-events="none">${overlay ? overlay.markup : ''}${walls.join('')}${labels.join('')}${pins.join('')}</g></svg>`;
 }

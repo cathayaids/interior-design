@@ -720,7 +720,12 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await drawPlan();
     await viewMode('平面').click();
     const planImage = main.locator('.focus-scene-plan');
-    const original = await planImage.getAttribute('src');
+    // A phone redraws the plan with its readable labels in the frame after the plan is laid out: read it after that.
+    const planSource = async () => {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      return planImage.getAttribute('src');
+    };
+    const original = await planSource();
     await subscribe();
     await openPaid();
     await title('編輯房間');
@@ -743,7 +748,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     await link('查看平面').click();
     assert.equal(await route(), 'result');
     assert.equal(await viewMode('平面').getAttribute('aria-pressed'), 'true');
-    const updated = await planImage.getAttribute('src');
+    const updated = await planSource();
     assert.notEqual(updated, original);
     await link('編輯空間').click();
     await link('改好了，出施工平面圖').click();
@@ -778,7 +783,7 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     assert.equal(await route(), 'result');
     assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
     await viewMode('平面').click();
-    assert.equal(await main.locator('.focus-scene-plan').getAttribute('src'), updated);
+    assert.equal(await planSource(), updated);
     await viewMode('環繞').click();
     assert.equal(await viewMode('環繞').getAttribute('aria-pressed'), 'true');
     await viewMode('平面').click();

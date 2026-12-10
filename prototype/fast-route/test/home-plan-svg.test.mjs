@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { planBounds, wholeHomePlan } from '../lib/home-plan-svg.js';
 import { planGridPrerequisites } from '../lib/fengshui/plan-grid.js';
 import { planOverlay, OVERLAY_FONT } from '../lib/fengshui/plan-overlay.js';
+import { PLAN_FONT } from '../lib/plan-font.js';
 import { CASES } from './fixtures/home-plan-svg/cases.mjs';
 
 const baseline = name => readFileSync(new URL(`./fixtures/home-plan-svg/${name}.svg`, import.meta.url), 'utf8');
@@ -47,11 +48,14 @@ test('有 overlay：手機上房名不因擴框縮小（≥ 方位字字級、�
     const points = [...home.rooms.flatMap(room => room.polygon), ...home.walls.flatMap(wall => [wall.a, wall.b]), ...overlay.points];
     assert.deepEqual(viewBoxOf(svg), planBounds(points, .55));
     assert.notDeepEqual(viewBoxOf(svg), viewBoxOf(before));
-    const group = `<g pointer-events="none" font-family="${OVERLAY_FONT}">`, at = svg.indexOf('data-feng-overlay');
-    assert.equal(overlay.family, OVERLAY_FONT);
+    const group = '<g pointer-events="none">', at = svg.indexOf('data-feng-overlay');
     assert.ok(svg.indexOf(group) > 0 && at > svg.indexOf(group) && at < svg.indexOf('data-wall='), `${facing} under the walls, no pointer events`);
-    // 房名與 pin 數字都在這個 <g> 裡、沒有自己的 font-family，所以和方位字同一套無襯線字（AESTHETIC-BAR：2D 標示用無襯線）。
-    assert.equal(svg.split('font-family=').length - 1, 2, `${facing} only the label group and the overlay set a font`);
+    // 房名與 pin 數字沒有自己的 font-family，跟著根 <svg> 的 PLAN_FONT；方位字的 <g> 自帶同一套字（OVERLAY_FONT 就是 PLAN_FONT），
+    // 所以三者同一套無襯線字（AESTHETIC-BAR：2D 標示用無襯線）。整張圖只有這兩處設字型。
+    assert.ok(svg.startsWith(`<svg xmlns="http://www.w3.org/2000/svg" class="whole-home-plan" viewBox="${vx} ${vz} ${vw} ${vd}" font-family="${PLAN_FONT}"`), `${facing} root font`);
+    assert.equal(svg.split('font-family=').length - 1, 2, `${facing} only the root and the overlay set a font`);
+    assert.equal(OVERLAY_FONT, PLAN_FONT);
+    assert.ok(svg.includes(`data-feng-overlay="" font-family="${PLAN_FONT}"`));
     const labelsAndPins = svg.slice(svg.indexOf(group));
     assert.ok(home.rooms.every(room => labelsAndPins.includes(`>${room.name}</text>`)) && notes.every(({n}) => labelsAndPins.includes(`>${n}</text>`)));
     // 房間與牆和基準逐字相同；只有 viewBox、房名與 pin 的大小、房名描邊與字型跟著 overlay 變。
