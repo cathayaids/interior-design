@@ -21,8 +21,8 @@ export const SPREAD_SHARE = 0.05;
 export const MESSAGES = Object.freeze({
   brief: '文字配置的房間位置還沒核對，上傳平面圖或選常見格局後才能對照。',
   unknown: '房間相對位置未知，上傳平面圖後才能對照。',
-  noDoor: '平面圖上找不到唯一的大門',
-  doorOutside: '平面圖上大門的位置對不上房間範圍，請確認平面圖',
+  noDoor: '平面圖上找不到唯一的大門。',
+  doorOutside: '平面圖上大門的位置對不上房間範圍，請確認平面圖。',
 });
 
 /** 九宮的固定順序：比例相同時依這個順序排。 */

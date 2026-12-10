@@ -104,9 +104,9 @@ test('第 4 列：格局不能分宮 → 一條「方位對照」，說明用 pl
 test('第 5 列：找不到唯一大門或大門對不上範圍 → 一條「方位對照」；大約方位也一樣', () => {
   assert.equal(planGridPrerequisites({homeModel:noDoor, facing:180}).candidates, 0);
   assert.equal(planGridPrerequisites({homeModel:twoDoors, facing:180}).candidates, 2);
-  expectPending({homeModel:noDoor, facing:180}, 5, '平面圖上找不到唯一的大門', 'no-unique-door', 'no door');
-  expectPending({homeModel:twoDoors, facing:180, moveInYear:2024}, 5, '平面圖上找不到唯一的大門', 'no-unique-door', 'two doors');
-  expectPending({homeModel:doorOutside, facing:180}, 5, '平面圖上大門的位置對不上房間範圍，請確認平面圖', 'door-outside', 'door outside');
+  expectPending({homeModel:noDoor, facing:180}, 5, '平面圖上找不到唯一的大門。', 'no-unique-door', 'no door');
+  expectPending({homeModel:twoDoors, facing:180, moveInYear:2024}, 5, '平面圖上找不到唯一的大門。', 'no-unique-door', 'two doors');
+  expectPending({homeModel:doorOutside, facing:180}, 5, '平面圖上大門的位置對不上房間範圍，請確認平面圖。', 'door-outside', 'door outside');
   expectPending({homeModel:doorOutside, facing:180, approx:true}, 5, MESSAGES.doorOutside, 'door-outside', 'door outside + approx');
 });
 
