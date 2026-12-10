@@ -223,7 +223,10 @@ const SIZE_MARKS = {rug:['寬', Math.min], dtable:['寬', Math.max], vanity:['�
 function sizeMark(room, key, index) {
   const mark = SIZE_MARKS[key];
   if (!mark) return null;
-  const piece = findPiece(roomLayout({...room, edits:{...room.edits, variants:{...room.edits?.variants, [key]:index}}}).layout, key);
+  // The room as the swap would leave it: v1 keeps the style in `variants`, v2 on the placement's selection (#188).
+  let piece = null;
+  try { piece = findPiece(roomLayout({...room, edits:applyEdit(room.edits, {op:'swap', target:key, variant:index}, room)}).layout, key); }
+  catch { return null; }
   return piece ? mark[0] + ' ' + Math.round(mark[1](piece.sx, piece.sz) * 100) : null;
 }
 const millimetres = size => size.width + ' × ' + size.depth + ' × ' + size.height + ' mm';

@@ -161,23 +161,18 @@ function marble(size = 512) {
   x.filter = 'none';
   return toTexture(c);
 }
-// 石英石: fine even speckle with a few faint veins, a touch warmer and greyer than the plain solid surface.
-// Its own random stream, so drawing it does not shift the rest of the scene's textures.
+// 石英石: a grey stone full of charcoal and pale grains, so it reads apart from the plain pale 人造石 at card size
+// and across a room (#188). The texture is the grains on near-white and the grey is the material's colour, so a
+// picked counter colour replaces the grey and keeps the grains (materials3d paint keeps a `pattern` map).
+// Its own random stream, so drawing it does not shift the scene's textures.
 function speckle(size = 512) {
   const c = canvas(size), x = c.getContext('2d');
   let s = 7; const r = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
-  x.fillStyle = '#ddd8cf'; x.fillRect(0, 0, size, size);
-  for (let i = 0; i < 9000; i++) {
-    const dark = r() < 0.6, d = 0.8 + r() * 2.2;
-    x.fillStyle = dark ? `rgba(70,64,56,${0.25 + r() * 0.45})` : `rgba(255,255,255,${0.4 + r() * 0.5})`;
+  x.fillStyle = '#f4f1ec'; x.fillRect(0, 0, size, size);
+  for (let i = 0; i < 7000; i++) {
+    const dark = r() < 0.5, d = 1.5 + r() * 3.5;
+    x.fillStyle = dark ? `rgba(38,34,30,${0.55 + r() * 0.4})` : `rgba(150,144,136,${0.5 + r() * 0.4})`;
     x.fillRect(r() * size, r() * size, d, d);
-  }
-  for (let v = 0; v < 4; v++) {
-    let px = 0, py = r() * size;
-    x.strokeStyle = `rgba(120,112,100,${0.18 + r() * 0.2})`; x.lineWidth = 0.6 + r() * 1.2;
-    x.beginPath(); x.moveTo(px, py);
-    while (px < size) { px += 18 + r() * 36; py += (r() - 0.5) * 30; x.lineTo(px, py); }
-    x.stroke();
   }
   return toTexture(c);
 }
@@ -844,11 +839,12 @@ export function buildScene(look, { closed = false, pathtrace = false, assets: A 
         }
       }
       else if (f.t === 'counter') {
-        // variant 0 人造石: one flat, even tone. Variant 1 石英石: fine speckle and faint veins, a little warmer.
-        // The speckle repeats about every 60 cm, so a long counter is not stretched.
+        // variant 0 人造石: one flat, even pale tone. Variant 1 石英石: grey with white and charcoal grains (#188).
+        // The grains repeat about every 60 cm, so a long counter is not stretched.
         const quartz = f.variant === 1 && tex(speckle());
         if (quartz) quartz.repeat.set(Math.max(1, f.sx / 0.6), Math.max(1, f.sz / 0.6));
-        const top = quartz ? role(std({ map: quartz, roughness: 0.18 }), 'stone') : role(std({ color: '#efede8', roughness: 0.32 }), 'stone');
+        const top = quartz ? role(std({ map: quartz, color: '#aaa59d', roughness: 0.18 }), 'stone') : role(std({ color: '#efede8', roughness: 0.32 }), 'stone');
+        if (quartz) top.userData.pattern = true;
         tag(put(g, new T.BoxGeometry(f.sx - 0.04, 0.78, f.sz), doorMat, [-0.02, 0.49, 0]), 'cabinet:door'); put(g, new T.BoxGeometry(f.sx - 0.1, 0.1, f.sz), std({ color: '#2a2622', roughness: 0.9 }), [-0.05, 0.05, 0]);
         tag(put(g, new T.BoxGeometry(f.sx, 0.04, f.sz), top, [0, 0.9, 0]), 'cabinet:top');
         for (let z = -f.sz / 2 + 0.3; z < f.sz / 2 - 0.1; z += 0.6) tag(put(g, new T.BoxGeometry(0.02, 0.014, 0.16), handleMat, [f.sx / 2 - 0.012, 0.8, z]), 'cabinet:handle');

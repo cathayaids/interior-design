@@ -7019,7 +7019,9 @@ body:has(main>.scan-board)>.site-header {display:none}
 #screen .board-card {display:flex;flex-direction:column;gap:4px;min-width:0;padding:6px;border:0;border-radius:16px;background:#FFFFFF;box-shadow:0 0 0 1px var(--linen);
   font:inherit;color:var(--ink);text-align:left;align-items:stretch;justify-content:flex-start;cursor:pointer}
 #screen .board-card[aria-pressed="true"] {box-shadow:0 0 0 2px var(--ink)}
-#screen .board-card:disabled {opacity:.5;cursor:not-allowed}
+/* #188: a card that does not fit keeps the app's disabled fill, but its name and price stay readable (≥ 3:1 on linen). */
+#screen .board-card:disabled {cursor:not-allowed}
+#screen .board-card:disabled :is(b,strong) {color:var(--muted)}
 #screen .board-card .lib-thumb {display:block;width:100%;height:96px;border-radius:12px;background-color:var(--linen);overflow:hidden}
 #screen .board-card .lib-thumb img {width:100%;height:100%;object-fit:cover}
 /* #179: a piece picture is drawn whole (a short card on a phone would cut a tall shower in half). */
