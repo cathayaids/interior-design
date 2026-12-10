@@ -234,7 +234,8 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
     const vz = B + 0.25 + 0.4, anchor = sized('vanity', box('vanity', L + 0.26, vz, 0.52, 0.8)), toilet = styled('toilet', box('toilet', L + 0.36, Math.min(anchor.z + anchor.sz / 2 + 0.2 + 0.2, F - 0.25), 0.7, 0.4));
     const ss = Math.min(0.95, w - 0.9, d - 0.3);
     let shower = ss >= ROOM_MIN.shower ? styled('shower', box('shower', R - ss / 2 - 0.02, B + ss / 2 + 0.02, ss, ss)) : null;
-    if (shower && shape && !shape.legacy && !hasPose('fixture:2')) shower = fitShower(geometry, {room:{w, d, h}, window, cabinet,
+    // whole-home 3D only (dress): the single-room editor keeps the template corner, as it always has
+    if (dress && shower && shape && !shape.legacy && !hasPose('fixture:2')) shower = fitShower(geometry, {room:{w, d, h}, window, cabinet,
       layout:{...empty, noCabinet:true, fixtures:[anchor, toilet]}}, shower, [anchor, toilet]);
     return done({ ...empty, sideboard: null, plant: null, rug: null, pendant: { x: 0, z: 0.1 * d }, anchor, noCabinet: true, noCurtain: true,
       fixtures: [anchor, toilet, ...(shower ? [shower] : [])] });
@@ -361,7 +362,8 @@ function roomLayoutBase({ w, d, h, space = '客廳', openKitchen = false, window
       break;
     }
   }
-  if (space === '客廳' && shape && !shape.legacy) refitSeating(geometry, current, curated, hasPose);
+  // whole-home 3D only (dress): in the single-room editor the sofa stays on its template wall, as it always has
+  if (dress && space === '客廳' && shape && !shape.legacy) refitSeating(geometry, current, curated, hasPose);
   const result = finish(current, st, space);
   if (space === '客廳' && [4,6].includes(designFurniture?.tableSeats)) {
     addOpenDining(geometry, result, designFurniture.tableSeats, place, st);

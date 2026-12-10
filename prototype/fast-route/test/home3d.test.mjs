@@ -297,11 +297,62 @@ test('整戶依房型鋪地板、有底座和每間的夜燈，陽台放植栽',
     assert.equal(overview.model.children.filter(item => item.name.startsWith('plant:' + balcony.id)).length, 3);
     const lamps = overview.model.children.filter(item => item.isPointLight);
     assert.equal(lamps.length, withBalcony.rooms.filter(room => room.type !== '走道').length);
+    assert.ok(lamps.every(lamp => !lamp.visible), 'by day the room lights are hidden, so the day shaders skip them');
     overview.setLamps(0);
-    assert.ok(lamps.every(lamp => lamp.intensity === 0), 'lamps are off by day');
+    assert.ok(lamps.every(lamp => lamp.intensity === 0 && !lamp.visible), 'lamps are off by day');
     overview.setLamps(1);
-    assert.ok(lamps.every(lamp => lamp.intensity > 0), 'lamps are on at night');
+    assert.ok(lamps.every(lamp => lamp.intensity > 0 && lamp.visible), 'lamps are on at night');
+    overview.setLamps(0);
+    assert.ok(lamps.every(lamp => !lamp.visible), 'and hidden again by day');
   } finally { overview.dispose(); }
+});
+
+test('L 形陽台的植栽只放在陽台地板上，不會落到外框的空角', () => {
+  const home = plan();
+  const room = home.rooms.find(item => item.type === '書房');
+  const xs = room.polygon.map(([x]) => x), zs = room.polygon.map(([, z]) => z);
+  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  // cut away the half of the low-z side at the high-x end: the bounding box keeps a corner that is not balcony
+  const [xm, zm] = [(x0 + x1) / 2, (z0 + z1) / 2];
+  const polygon = [[x0, z0], [xm, z0], [xm, zm], [x1, zm], [x1, z1], [x0, z1]];
+  const inside = ([x, z]) => {
+    let hit = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const [xi, zi] = polygon[i], [xj, zj] = polygon[j];
+      if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) hit = !hit;
+    }
+    return hit;
+  };
+  const balcony = {...home, rooms: home.rooms.map(item => item === room ? {...item, type: '陽台', name: '陽台', polygon} : item)};
+  const overview = buildHomeOverview(balcony);
+  try {
+    const plants = overview.model.children.filter(item => item.name.startsWith('plant:' + room.id));
+    assert.ok(plants.length >= 1 && plants.length < 3, 'the spot in the missing corner is left out');
+    for (const plant of plants) assert.ok(inside([plant.position.x, plant.position.z]), plant.name + ' stands on the balcony floor');
+  } finally { overview.dispose(); }
+});
+
+test('整戶裡的衣櫃、書櫃和淋浴隔屏不高過剖牆，淋浴頭不畫（影子不會落到屋外）', async () => {
+  const { LAYOUTS, layoutAnalysis } = await import('../lib/entry-presets.js');
+  const seen = new Set();
+  // the sample layouts have bedrooms and baths; house A has the study that gets a bookshelf
+  const homes = [['house A', plan()], ...['3房2廳', '套房'].map(name => {
+    const layout = LAYOUTS.find(item => item.name === name);
+    return [name, planResponseFromAnalysis(layoutAnalysis(layout.id, layout.pings.at(-1))).homeModel];
+  })];
+  for (const [name, home] of homes) {
+    const overview = buildHomeOverview(home, {sizeForRoom: room => roomGeometry(home, room.id)});
+    try {
+      overview.model.traverse(pivot => {
+        const type = pivot.parent?.name?.startsWith('furniture:') && (pivot.userData.item?.t ?? pivot.name);
+        if (!['wardrobe', 'bookshelf', 'shower'].includes(type)) return;
+        seen.add(type);
+        const top = new T.Box3().setFromObject(pivot).max.y;
+        assert.ok(top <= CUT_HEIGHT + 0.01, `${name} ${type} top ${top.toFixed(2)} m stays at the ${CUT_HEIGHT} m cut`);
+      });
+    } finally { overview.dispose(); }
+  }
+  assert.deepEqual([...seen].sort(), ['bookshelf', 'shower', 'wardrobe']);
 });
 
 test('選中的房間只鋪一層淡色地面，整片落在牆內，不會從門洞或床邊露出線條', () => {

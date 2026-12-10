@@ -370,7 +370,7 @@ function furnishRoom(room, size, look, assets, materials, request) {
   let merged = [];
   try {
     const targets = Object.keys(materials ?? {});
-    built = buildScene(look, {size, geometry, assets, furnitureOnly: !targets.some(isSurface)});
+    built = buildScene(look, {size, geometry, assets, furnitureOnly: !targets.some(isSurface), cut: CUT_HEIGHT});
     if (targets.length) {
       painter = createPainter({request});
       painter.set(built, materials);
@@ -673,6 +673,8 @@ export function buildHomeOverview(home, {
     lamp.position.set((Math.max(...xs) + Math.min(...xs)) / 2, 2.1, (Math.max(...zs) + Math.min(...zs)) / 2);
     lamp.name = `lamp:${view.room.id}`;
     lamp.userData.power = 2.2 + w * d * 0.35;
+    // off by day: a hidden light leaves the daytime shaders' light loop, which phones feel with ~7 rooms
+    lamp.visible = false;
     model.add(lamp);
     lamps.push(lamp);
   }
@@ -686,7 +688,10 @@ export function buildHomeOverview(home, {
     if (floorKind(view.room) !== 'balcony') continue;
     const xs = view.room.polygon.map(([x]) => x), zs = view.room.polygon.map(([, z]) => z);
     const [x0, x1, z0, z1] = [Math.min(...xs) + 0.3, Math.max(...xs) - 0.3, Math.min(...zs) + 0.3, Math.max(...zs) - 0.3];
-    const spots = x1 - x0 >= z1 - z0 ? [[x0, z0], [(x0 + x1) / 2, z0], [x1, z0]] : [[x0, z0], [x0, (z0 + z1) / 2], [x0, z1]];
+    // the spots come from the bounding box: on an L-shaped balcony a corner can be outside it, so keep the floor's
+    const floor = insetPolygon(view.room.polygon, 0.25);
+    const spots = (x1 - x0 >= z1 - z0 ? [[x0, z0], [(x0 + x1) / 2, z0], [x1, z0]] : [[x0, z0], [x0, (z0 + z1) / 2], [x0, z1]])
+      .filter(([x, z]) => insidePolygon(floor, x, z));
     spots.forEach(([x, z], i) => {
       const plant = new T.Group();
       plant.name = `plant:${view.room.id}:${i}`;
@@ -772,7 +777,7 @@ export function buildHomeOverview(home, {
   function setLamps(level) {
     lampLevel = level;
     // the rooms' ceiling lights stay soft at night so the lamps' own pools read, as in a lived-in evening
-    for (const lamp of lamps) lamp.intensity = lamp.userData.power * level * 0.6;
+    for (const lamp of lamps) { lamp.intensity = lamp.userData.power * level * 0.6; lamp.visible = level > 0; }
     for (const view of rooms.values()) view.pieces?.group.traverse(part => {
       if (!part.isMesh) return;
       for (const material of [part.material].flat()) if (material?.userData.glow !== undefined) {
