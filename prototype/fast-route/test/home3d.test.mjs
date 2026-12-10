@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const T = await import('three');
-const { buildHomeOverview, fitHomeOverview, CUT_HEIGHT, strayPlants } = await import('../lib/home3d.js');
+const { buildHomeOverview, fitHomeOverview, CUT_HEIGHT, strayPlants, isSoftwareRenderer } = await import('../lib/home3d.js');
 const { roomGeometry } = await import('../lib/home-model.js');
 const { STYLES } = await import('../lib/taste.js');
 const { fitModel } = await import('../lib/model-library.js');
@@ -335,4 +335,12 @@ test('植栽的範圍伸進牆裡就從整戶畫面拿掉，房內的植栽留�
   const inside = plant('plant:a', 1.5, 1.5), inWall = plant('plant:b', 1.5, 2.95), chair = plant('chair', 1.5, 2.95);
   group.add(inside, inWall, chair);
   assert.deepEqual(strayPlants(group, room), [inWall]);
+});
+
+test('a software WebGL renderer is told apart from a GPU, so it gets the light tier', () => {
+  const gl = name => ({getExtension: () => (name == null ? null : {UNMASKED_RENDERER_WEBGL: 1}), getParameter: () => name});
+  assert.equal(isSoftwareRenderer(gl('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)')), true);
+  assert.equal(isSoftwareRenderer(gl('llvmpipe (LLVM 15.0.7, 256 bits)')), true);
+  assert.equal(isSoftwareRenderer(gl('ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)')), false);
+  assert.equal(isSoftwareRenderer(gl(null)), false, 'no renderer name: assume a GPU');
 });
