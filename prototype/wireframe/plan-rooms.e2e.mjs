@@ -2,15 +2,17 @@
 // real shape (an L included) and names it with its size; the highlight goes straight from room to room over the walls;
 // the hallway gets nothing; a click opens the room, also once zoomed. A finger's first tap only shows the highlight and a
 // 進入… button, a second tap opens. Tab and Enter do the same as the mouse. Seeded project, no AI calls.
+// The first tap also selects the room, so the plan, the list and the page's buttons name only that room. A tap off the
+// plan lets it go. Runs in Chromium and WebKit, phones at 390 and 320.
 //   node prototype/wireframe/plan-rooms.e2e.mjs http://127.0.0.1:5173/ [screenshot folder]
 import { strict as assert } from 'node:assert';
-import { chromium } from 'playwright';
+import { chromium, webkit } from 'playwright';
 import { wholeHomeFromBrief } from '../fast-route/lib/whole-home-brief.js';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
 const shots = process.argv[3];
 const origin = new URL(base).origin;
-let failed = 0;
+let failed = 0, engine = '';
 
 const spaces = [['living', '客廳', '客廳', 5.4, 4.6], ['kitchen', '廚房', '廚房', 3, 2.6], ['bath', '衛浴', '衛浴', 2.4, 1.8],
   ['bed', '主臥', '臥室', 3.6, 3.2], ['bed2', '次臥', '臥室', 3, 2.8]]
@@ -50,8 +52,8 @@ async function open(browser, [width, height]) {
 }
 
 const step = async (label, body) => {
-  try { await body(); console.log('PASS', label); }
-  catch (error) { failed++; console.log('FAIL', label, '\n ', error.message.split('\n').slice(0, 6).join('\n  ')); }
+  try { await body(); console.log('PASS', engine, label); }
+  catch (error) { failed++; console.log('FAIL', engine, label, '\n ', error.message.split('\n').slice(0, 6).join('\n  ')); }
 };
 
 const layout = async page => {
@@ -84,6 +86,16 @@ const covered = (page, selector) => page.evaluate(selector => {
     return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   }).map(room => room.dataset.planRoom || 'hallway');
 }, selector);
+// What the page says is chosen: rooms drawn in a fill other than the floor's, the list's pressed room, and the dark
+// buttons' words, so a tap that lights one room while another stays chosen shows up.
+const chosen = page => page.evaluate(() => ({
+  filled:[...document.querySelectorAll('.whole-home-plan [data-plan-room]')]
+    .filter(room => getComputedStyle(room).fill !== 'rgb(248, 243, 232)').map(room => room.dataset.planRoom),
+  list:[...document.querySelectorAll('[data-pick-room][aria-pressed="true"]')].map(button => button.textContent),
+  primary:[...document.querySelectorAll('#screen :is(.primary, .plan-room-enter)')].filter(node => node.offsetParent)
+    .map(node => node.textContent.trim()),
+  labelsHidden:document.querySelector('.whole-home-plan > g[pointer-events]')?.getAttribute('aria-hidden'),
+}));
 const opened = async (page, name) => {
   await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:15000});
   // A phone's board keeps the room's h1 out of sight (its name is in the view), so it is read from the page, not by role.
@@ -156,7 +168,7 @@ async function desktop(browser) {
     assert.deepEqual(now.lit, []);
     assert.equal(now.tip, null);
   });
-  if (shots) {
+  if (shots && engine === 'chromium') {
     await page.mouse.move(...await at(page, 'bed'));
     await page.screenshot({path:`${shots}/after-181-hover-1440.png`});
   }
@@ -207,9 +219,31 @@ async function desktop(browser) {
   await context.close();
 }
 
-async function phone(browser) {
-  const {context, page, errors} = await open(browser, [390, 844]);
+async function phone(browser, [width, height]) {
+  const {context, page, errors} = await open(browser, [width, height]);
   await layout(page);
+  await step(width + ': a first tap on 主臥 makes it the one chosen room: one fill, the list on 主臥, no button for 客廳', async () => {
+    assert.deepEqual((await chosen(page)).filled, ['living'], 'starts on 客廳');
+    await page.touchscreen.tap(...await at(page, 'bed'));
+    await page.getByRole('button', {name:'進入主臥 →', exact:true}).waitFor();
+    // Past the frame where readableLabels draws the names again at the phone size.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const now = await chosen(page);
+    assert.deepEqual(now.filled, ['bed'], 'one room has the chosen fill');
+    assert.deepEqual(now.list, ['主臥']);
+    assert.ok(now.primary.length > 0 && now.primary.every(text => !text.includes('客廳')), 'buttons: ' + now.primary.join(' / '));
+    assert.equal((await state(page)).route, '#layout-preview');
+    // The drawn names are for the eye; each room's own name is its button's.
+    assert.equal(now.labelsHidden, 'true');
+  });
+  if (shots) await page.screenshot({path:`${shots}/after-208-tap-bed-${width}-${engine}.png`});
+  await step(width + ': a tap off the plan lets the room go and hides its button', async () => {
+    await page.getByRole('heading', {level:1, name:'整戶的平面配置'}).tap();
+    assert.deepEqual((await state(page)).lit, []);
+    assert.equal(await page.locator('.plan-room-enter').count(), 0);
+    assert.deepEqual((await chosen(page)).list, ['主臥'], 'the chosen room stays');
+  });
+  if (width < 390) return context.close();
   await step('390: room names are at least 11 px, and the zoom buttons cover no room', async () => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const sizes = await page.evaluate(() => {
@@ -225,6 +259,7 @@ async function phone(browser) {
   });
   await step('390: a first tap lights the room and offers 進入主臥 without leaving the page', async () => {
     await page.touchscreen.tap(...await at(page, 'bed'));
+    await page.getByRole('button', {name:'進入主臥 →', exact:true}).waitFor();
     const now = await state(page);
     assert.deepEqual(now.lit, ['bed']);
     assert.equal(now.route, '#layout-preview');
@@ -233,11 +268,11 @@ async function phone(browser) {
     assert.ok(box.height >= 44, 'a finger-sized button');
     assert.deepEqual(await covered(page, '.plan-room-action'), [], 'the button covers no room');
   });
-  if (shots) await page.screenshot({path:`${shots}/after-181-tap-390.png`});
+  if (shots && engine === 'chromium') await page.screenshot({path:`${shots}/after-181-tap-390.png`});
   await step('390: tapping another room moves the highlight; the hallway clears it', async () => {
     await page.touchscreen.tap(...await at(page, 'kitchen'));
-    assert.deepEqual((await state(page)).lit, ['kitchen']);
     await page.getByRole('button', {name:'進入廚房 →', exact:true}).waitFor();
+    assert.deepEqual((await state(page)).lit, ['kitchen']);
     const box = await hallway(page).boundingBox();
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     const now = await state(page);
@@ -262,12 +297,16 @@ async function phone(browser) {
   await context.close();
 }
 
-const browser = await chromium.launch();
-try {
-  await desktop(browser);
-  await phone(browser);
-} finally {
-  await browser.close();
+for (const type of [chromium, webkit]) {
+  engine = type.name();
+  const browser = await type.launch();
+  try {
+    await desktop(browser);
+    await phone(browser, [390, 844]);
+    await phone(browser, [320, 568]);
+  } finally {
+    await browser.close();
+  }
 }
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

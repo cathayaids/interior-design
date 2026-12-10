@@ -1,17 +1,19 @@
 // #181: the rooms of a whole-home plan (an inline SVG from wholeHomePlan) as targets. A mouse over a room tints it,
 // outlines its real shape and names it (主臥・約 3.5 坪 →); a click opens it. A finger's first tap only shows the same
 // highlight with a 進入主臥 button, so a stray tap does not leave the page; a second tap on the room, or the button,
-// opens it. Tab reaches each room with the same highlight as its focus ring, and Enter opens it. A room `describe`
-// does not know (the hallway) gets nothing: no highlight, no pointer, no tab stop.
+// opens it. With `onArm`, the first tap hands the room to the page instead (it makes that room the selected one and
+// draws the plan again with `armed` set to it), so the plan, the room list and the page's buttons name one room. Tab
+// reaches each room with the same highlight as its focus ring, and Enter opens it. A room `describe` does not know
+// (the hallway) gets nothing: no highlight, no pointer, no tab stop.
 import { el } from './dom.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /**
  * `plan`: the SVG. `holder`: a positioned element around it (the zoom frame, when the plan zooms), which gets the label. `describe(id)`: {name, ping} for a
  * room that opens, else null. `onOpen(id)` opens a room. `bar`: where a tap's 進入… button goes, outside the plan; without one it waits at the
- * foot of the holder. Returns the plan.
+ * foot of the holder. `onArm(id)`: see above; `armed`: the room id a fresh plan starts armed on. Returns the plan.
  */
-export function pickableRooms(plan, holder, {describe, onOpen, bar}) {
+export function pickableRooms(plan, holder, {describe, onOpen, bar, onArm, armed: armedId}) {
   const rooms = new Map();
   for (const shape of plan.querySelectorAll('[data-plan-room]')) {
     const info = describe(shape.dataset.planRoom);
@@ -21,6 +23,8 @@ export function pickableRooms(plan, holder, {describe, onOpen, bar}) {
     Object.entries({tabindex:'0', role:'button', 'data-plan-pickable':'', 'aria-label':'進入' + info.name + size}).forEach(([name, value]) => shape.setAttribute(name, value));
   }
   plan.removeAttribute('aria-hidden');
+  // The rooms carry their names; the drawn names (the hallway's too) are for the eye only. readableLabels keeps this.
+  plan.querySelector(':scope > g[pointer-events]')?.setAttribute('aria-hidden', 'true');
   plan.setAttribute('role', 'group');
   plan.setAttribute('aria-label', '整戶平面：選一間進入');
 
@@ -109,10 +113,18 @@ export function pickableRooms(plan, holder, {describe, onOpen, bar}) {
       if (touch) show(null);
       return;
     }
-    if (touch && !(armed && current === hit.shape)) show(hit.shape, true);
-    else open(hit.shape);
+    if (!touch || (armed && current === hit.shape)) open(hit.shape);
+    else if (onArm) onArm(hit.shape.dataset.planRoom);
+    else show(hit.shape, true);
   });
-  plan.addEventListener('focusin', event => { if (rooms.has(event.target)) show(event.target); });
+  // A tap anywhere off the plan and off its button lets go of the armed room. The listener goes with the plan.
+  const leave = new AbortController();
+  document.addEventListener('pointerdown', event => {
+    if (!plan.isConnected) return leave.abort();
+    if (armed && !holder.contains(event.target) && !action.contains(event.target)) show(null);
+  }, {capture:true, signal:leave.signal});
+  // A tap focuses the room it lands on: an armed room keeps its button through that.
+  plan.addEventListener('focusin', event => { if (rooms.has(event.target) && !(armed && event.target === current)) show(event.target); });
   plan.addEventListener('focusout', event => {
     // Focus leaving the plan clears it, also when the mouse lit another room meanwhile.
     if (current && !armed && !holder.contains(event.relatedTarget)) show(null);
@@ -125,5 +137,7 @@ export function pickableRooms(plan, holder, {describe, onOpen, bar}) {
   // The plan zooms and pans with a transform (ui/plan-zoom.js): the label follows the room.
   if (typeof MutationObserver === 'function') new MutationObserver(place).observe(plan, {attributes:true, attributeFilter:['style']});
   plan.addEventListener('transitionend', place);
+  const start = [...rooms.keys()].find(shape => shape.dataset.planRoom === armedId);
+  if (start) show(start, true);
   return plan;
 }

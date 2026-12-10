@@ -241,7 +241,10 @@ export function readableLabels(plan, build, min = 11) {
     size = key;
     const floor = phone.matches ? min / Math.min(w / box.width, h / box.height) : 0;
     const next = new DOMParser().parseFromString(build(floor), 'image/svg+xml').querySelector('svg > g[pointer-events]');
-    if (next) plan.querySelector(':scope > g[pointer-events]')?.replaceWith(document.importNode(next, true));
+    const old = plan.querySelector(':scope > g[pointer-events]');
+    if (!next || !old) return;
+    if (old.hasAttribute('aria-hidden')) next.setAttribute('aria-hidden', old.getAttribute('aria-hidden'));
+    old.replaceWith(document.importNode(next, true));
   };
   const sized = new ResizeObserver(() => plan.isConnected ? requestAnimationFrame(draw) : sized.disconnect());
   sized.observe(plan);

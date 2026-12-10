@@ -10765,6 +10765,8 @@ function wholeBriefPrompt() {
 // #98 整戶 3D: the shared component (fast-route/lib/home3d.js, built separately) is loaded only when asked for.
 let homeScene;
 let wholeView = 'plan';
+/** #181: the room a tap on the whole-layout plan armed, for the plan drawn again right after it (read once). */
+let armedPlanRoom = null;
 
 /* #112 「整戶」 in the single-room 3D and the editor. The home's rooms are built from the same draft data the room
  * views use (focusedRoomGeometry with the room's edits, roomLookBase with its materials), so an edit made in a room
@@ -10876,6 +10878,8 @@ function wholeLayoutPage(home) {
   const byId = new Map(draft.spaces.map(space => [space.id, space]));
   const rooms = home.rooms.map(room => ({...room, name:byId.get(room.id)?.name || room.name}));
   const drawn = svg(wholeHomePlan({...home, rooms}, selected?.id));
+  const armed = armedPlanRoom;
+  armedPlanRoom = null;
   readableLabels(drawn, floor => wholeHomePlan({...home, rooms}, selected?.id, [], floor));
   const proposed = home.source.kind === 'brief';
   const roomLink = selected && room3DLink('看' + selected.name + ' 3D','button primary');
@@ -10910,7 +10914,9 @@ function wholeLayoutPage(home) {
   const planFrame = el('div', {class:'plan-room-frame'}, drawn);
   const planFoot = el('div', {class:'whole-layout-foot'}, el('p', {class:'home-plan-legend'}, '深色線是牆，棕色線是通道，藍色線是窗。'),
     planZoom(planFrame, drawn, {key:['layout', projectId].join('|'), className:'layout-plan-zoom'}));
-  pickableRooms(drawn, planFrame, {onOpen:openRoom, bar:planFoot, describe:id => {
+  // A tap picks the room the way the list does (the fill, the list and 看○○ 3D follow), and the new plan keeps it armed.
+  const armRoom = id => { armedPlanRoom = id; choose(id); armedPlanRoom = null; };
+  pickableRooms(drawn, planFrame, {onOpen:openRoom, onArm:armRoom, armed, bar:planFoot, describe:id => {
     const room = rooms.find(item => item.id === id);
     return room && room.type !== '走道' && byId.has(id) ? {name:byId.get(id).name, ping:roomPingOf(room.polygon)} : null;
   }});
@@ -10966,7 +10972,7 @@ function wholeLayoutPage(home) {
     el('div', {class:'segmented whole-view-toggle', role:'group', 'aria-label':'整戶檢視'},
       [['plan', '平面'], ['3d', '整戶 3D']].map(([key, label]) => button(label, () => { wholeView = key; render(false); focusView(); }, wholeView === key, 'seg-btn'))),
     el('small', {class:'whole-view-note', role:'status'}),
-    el('p', {}, wholeView === '3d' ? '在 3D 或下方點一間，再看那一間的設計。' : '點圖面或從下方選房，再看那一間的設計。'),
+    el('p', {}, wholeView === '3d' ? '在 3D 或下方點一間，再看那一間的設計。' : '點圖面上的房間，進入那一間的設計；也可以從下方選房。'),
     el('div', {class:'home-plan-rooms', role:'group', 'aria-label':'選擇房間'}, designRooms.map(room => el('button', {
         type:'button', 'data-pick-room':room.id, 'aria-pressed':String(room.id === selected?.id), onclick:() => choose(room.id),
       }, byId.get(room.id).name))),
