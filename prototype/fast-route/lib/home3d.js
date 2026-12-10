@@ -47,8 +47,12 @@ export const HOME_LIGHTS = {
 
 const DAY_SUN = new T.Vector3(...HOME_LIGHTS.day.dir);
 
-/** Room kind from its type or name: decides the floor finish when the owner has not picked one. */
-export function floorKind(room) {
+/**
+ * Room kind from its type or name: decides the floor finish when the owner has not picked one.
+ * A floor the owner picked (or a photo showed), `look.floorPicked`, makes it 'room', so that floor is drawn as chosen.
+ */
+export function floorKind(room, look) {
+  if (look?.floorPicked) return 'room';
   const text = `${room.type ?? ''} ${room.name ?? ''}`;
   if (/衛|浴|廁/.test(text)) return 'bath';
   if (/廚/.test(text)) return 'kitchen';
@@ -363,7 +367,7 @@ export function buildHomeOverview(home, {
     // A hallway shares the home's colour, a little lighter so it reads as passage.
     if (room.type === '走道') return drawnSurface(look.floorType, tint.lerp(new T.Color('#ffffff'), 0.3));
     // Kitchens, bathrooms and balconies get tiles, the way they are built, unless the owner chose a floor there.
-    const kind = floorKind(room);
+    const kind = floorKind(room, look);
     if (kind !== 'room') {
       const tile = new T.MeshStandardMaterial({...proceduralSurface(kind === 'balcony' ? 'concrete' : 'tile'), color: new T.Color(TILE_TINT[kind])});
       tile.roughness = kind === 'bath' ? 0.35 : 0.5;
