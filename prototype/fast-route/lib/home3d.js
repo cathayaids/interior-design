@@ -323,17 +323,15 @@ const TEXTILES = {
   書房: [{accent:'#c8955a', rug:'#c0ae92'}],
   餐廳: [{accent:'#8f9b80'}],
 };
-function textileLook(look, room) {
+/** The n-th room of a type gets the n-th textile set, so a home's bedrooms differ and keep their colours on every load. */
+function textileLook(look, room, order = 0) {
   const choices = TEXTILES[room.type];
   if (!choices || !look) return look;
-  let hash = 7;
-  for (const ch of String(room.id ?? room.name ?? '')) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  return {...look, ...choices[hash % choices.length]};
+  return {...look, ...choices[order % choices.length]};
 }
 
 function furnishRoom(room, size, look, assets, materials, request) {
   if (!size?.shape || size.shape.roomId !== room.id) return null;
-  look = textileLook(look, room);
   const geometry = roomLayout({...size, dress: true});
   const excluded = new Set(fitToShape(size, geometry).map(issue => issue.key));
   const group = frameGroup(size.shape.frame);
@@ -480,7 +478,10 @@ export function buildHomeOverview(home, {
     if (!['tile', 'carpet', 'concrete'].includes(look.floorType)) wood.color.multiply(new T.Color(FLOOR_WARMTH));
     return wood;
   };
-  const renderPieces = ({room, size, look, assets, materials}) => furnishRoom(room, size, look, assets, materials, requestRender);
+  const textileOrder = new Map(), seen = {};
+  for (const room of home.rooms ?? []) textileOrder.set(room.id, (seen[room.type] = (seen[room.type] ?? -1) + 1));
+  const renderPieces = ({room, size, look, assets, materials}) =>
+    furnishRoom(room, size, textileLook(look, room, textileOrder.get(room.id)), assets, materials, requestRender);
 
   for (const room of home.rooms) {
     const look = lookForRoom(room) ?? STYLES.muji;
@@ -772,8 +773,23 @@ export function buildHomeOverview(home, {
     halos.material.size = Math.max(6, 0.75 * pixelsPerMetre);
   }
   setSelectedRoom(selectedRoomId);
+  /**
+   * Corners of every visible mesh's box: a much tighter outline than the home's one box, whose far top corners
+   * (lifted to the tallest wardrobe) are empty air and would make the framing leave a band of empty view.
+   */
+  function framePoints() {
+    const points = [], box = new T.Box3();
+    model.updateMatrixWorld(true);
+    model.traverseVisible(part => {
+      if (!part.isMesh || part.name.startsWith('selection:')) return;
+      box.setFromObject(part);
+      if (box.isEmpty()) return;
+      for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) points.push(new T.Vector3(x, y, z));
+    });
+    return points.length ? points : null;
+  }
   return {
-    model, bounds, setSelectedRoom, lamps,
+    model, bounds, setSelectedRoom, lamps, framePoints,
     setLamps, setHaloScale,
     applyRoomAssets(id, assets) {
       const view = rooms.get(id);
@@ -874,13 +890,15 @@ function hullHitsRect(poly, rect) {
  * its box corners as seen from the camera), not its bounding rectangle, has to keep clear of the page's cards, so the
  * empty corners of an oblique view may tuck in beside a card. The ground shadow may run under a card.
  */
-function fitHomeViewport(camera, bounds, view, groundY, padding, obstacles) {
+function fitHomeViewport(camera, bounds, view, padding, obstacles, points = null) {
   camera.updateMatrixWorld();
   const extent = new T.Box2();
   const point = new T.Vector3();
   const corners = [];
-  for (const x of [bounds.min.x, bounds.max.x]) for (const z of [bounds.min.z, bounds.max.z]) for (const y of [bounds.min.y, bounds.max.y]) {
-    point.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+  const world = points ?? [];
+  if (!points) for (const x of [bounds.min.x, bounds.max.x]) for (const z of [bounds.min.z, bounds.max.z]) for (const y of [bounds.min.y, bounds.max.y]) world.push(new T.Vector3(x, y, z));
+  for (const p of world) {
+    point.copy(p).applyMatrix4(camera.matrixWorldInverse);
     extent.expandByPoint(point);
     corners.push({x:point.x, y:point.y});
   }
@@ -925,7 +943,7 @@ function fitHomeViewport(camera, bounds, view, groundY, padding, obstacles) {
 export function initialDirection(bounds, aspect = 1) {
   const size = bounds.getSize(new T.Vector3());
   const acrossX = (size.x >= size.z) === (aspect >= 1);
-  return acrossX ? new T.Vector3(0.35, 0.9, 1) : new T.Vector3(1, 0.9, 0.35);
+  return acrossX ? new T.Vector3(0.6, 0.85, 1) : new T.Vector3(1, 0.85, 0.35);
 }
 
 /** Aim the sun's shadow camera at the whole home so every room casts and receives soft shadows. */
@@ -1120,7 +1138,7 @@ export function mountHome3D(container, home, options = {}) {
     frame = requestAnimationFrame(() => {
       frame = null;
       if (!view) return;
-      fitHomeViewport(camera, overview.bounds, view, ground.position.y, framePadding, frameAreas);
+      fitHomeViewport(camera, overview.bounds, view, framePadding, frameAreas, overview.framePoints?.());
       overview.setHaloScale?.(view.height * camera.zoom / (camera.top - camera.bottom));
       renderer.info.reset();
       // AO only on a still frame: a drag skips the AO pass, the frame after it lets go adds the contact shadows. Stay on
@@ -1319,8 +1337,8 @@ export function mountHome3D(container, home, options = {}) {
   // AESTHETIC-BAR framing: the share of the 3D area's width and height the home's outline spans (walls and slab, no shadow).
   const readFraming = () => {
     if (!view) return null;
-    const b = overview.bounds, ndc = new T.Box2(), p = new T.Vector3();
-    for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) ndc.expandByPoint(p.set(x, y, z).project(camera));
+    const ndc = new T.Box2(), p = new T.Vector3();
+    for (const q of overview.framePoints()) ndc.expandByPoint(p.copy(q).project(camera));
     const w = Math.min(ndc.max.x, 1) - Math.max(ndc.min.x, -1), h = Math.min(ndc.max.y, 1) - Math.max(ndc.min.y, -1);
     return {width: +(w / 2).toFixed(3), height: +(h / 2).toFixed(3)};
   };
