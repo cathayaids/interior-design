@@ -284,6 +284,9 @@ test('整戶依房型鋪地板、有底座', async () => {
   assert.equal(floorKind({type: '廚房'}), 'kitchen');
   assert.equal(floorKind({type: '陽台'}), 'balcony');
   assert.equal(floorKind({type: '主臥'}), 'room');
+  // Tile is only the default: a floor the owner picked in a bathroom is drawn as picked.
+  assert.equal(floorKind({type: '衛浴', name: '浴室'}, {floorType: 'wood', floorPicked: true}), 'room', 'picked wood in 浴室 stays wood');
+  assert.equal(floorKind({type: '衛浴', name: '浴室'}, {floorType: 'wood'}), 'bath', 'no pick: 浴室 gets tile');
   const home = plan();
   const balcony = home.rooms.find(room => room.type !== '走道');
   const withBalcony = {...home, rooms: home.rooms.map(room => room === balcony ? {...room, type: '陽台', name: '陽台'} : room)};
