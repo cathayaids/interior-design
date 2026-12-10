@@ -371,6 +371,7 @@ startStore([
 // A press in progress on C1 (see endPress, #113): redraws of that page wait until it ends.
 const PRESS_PAGES = ['gather'];
 let pressHold = null;
+let pressedKept = null;   // the data-keep-node control under the finger or mouse button, see keptAnchor
 const photo = roomScene(0);
 const image = (n = draft.style) => [photo, './imagery/hq-living-fog.jpg', './imagery/hq-living-green.jpg'][n];
 const premium = ['unlocked', 'edit', 'own', 'quiz', 'profile', 'compliance', 'feng', 'drawings', 'team', 'sent', 'notices', 'model-stills'];
@@ -15695,12 +15696,29 @@ function redrawPlace() {
   const key = active && screen.contains(active) ? active.closest('[data-focus-key]')?.dataset.focusKey : undefined;
   const caret = key && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
   const panel = screen.querySelector('.focus-flow-content');
-  return {key, caret, panelScroll:panel?.scrollTop ?? 0, pageScroll:window.scrollY};
+  return {key, caret, panelScroll:panel?.scrollTop ?? 0, pageScroll:window.scrollY, anchor:keptAnchor(active)};
+}
+/** The kept control the user is pressing (else the focused one) and where it sits. #174: on a phone the 我聽懂的
+ *  panel above the looks grows when the reading comes back; the look under the finger stays put. Nothing pressed or
+ *  focused: the page keeps its scroll. */
+function keptAnchor(active) {
+  const node = [pressedKept, active?.closest?.('[data-keep-node]')].find(item => item?.isConnected && screen.contains(item));
+  const box = node?.getBoundingClientRect();
+  return box && box.height > 0 && box.bottom > 0 && box.top < innerHeight ? {node, key:node.dataset.keepNode, top:box.top} : null;
+}
+function holdAnchor(anchor) {
+  const node = !anchor ? null : anchor.node.isConnected ? anchor.node : screen.querySelector('[data-keep-node="' + CSS.escape(anchor.key) + '"]');
+  const box = node?.getBoundingClientRect();
+  if (!box || box.height === 0 || Math.abs(box.top - anchor.top) < 1) return;
+  let scroller = node.parentElement;
+  while (scroller && scroller !== screen && !(/auto|scroll/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) scroller = scroller.parentElement;
+  (scroller && scroller !== screen ? scroller : window).scrollBy(0, box.top - anchor.top);
 }
 function restorePlace(place) {
   const panel = screen.querySelector('.focus-flow-content');
   if (panel && place.panelScroll) panel.scrollTop = place.panelScroll;
   if (Math.abs(window.scrollY - place.pageScroll) > 1) window.scrollTo(window.scrollX, place.pageScroll);
+  holdAnchor(place.anchor);
   if (!place.key) return;
   const target = screen.querySelector('[data-focus-key="' + CSS.escape(place.key) + '"]');
   if (!target) return;
@@ -15730,17 +15748,19 @@ function endPress(event) {
   if (fresh && !fresh.disabled) fresh.click();
 }
 document.addEventListener('pointerdown', event => {
+  pressedKept = event.isPrimary && screen.contains(event.target) ? event.target.closest('[data-keep-node]') : null;
   endPress();   // a press whose release never reached the page (let go outside the window) gives back its redraw first
   const entrySubmit = ['entry', 'where'].includes(lastPage) && event.target.closest('[data-focus-key="entry-send"]');
   if (event.isPrimary && (entrySubmit || PRESS_PAGES.includes(lastPage)) && screen.contains(event.target)) pressHold = {held:false};
 }, true);
-window.addEventListener('blur', () => endPress());
+window.addEventListener('blur', () => { pressedKept = null; endPress(); });
 document.addEventListener('pointerup', event => {
+  if (event.isPrimary) pressedKept = null;
   if (!pressHold || !event.isPrimary) return;
   clearTimeout(pressHold.timer);
   pressHold.timer = setTimeout(() => endPress(), 600);   // released where no click follows
 }, true);
-document.addEventListener('pointercancel', () => endPress(), true);
+document.addEventListener('pointercancel', () => { pressedKept = null; endPress(); }, true);
 document.addEventListener('click', event => endPress(event), true);
 
 function render(focus = true) {
