@@ -199,8 +199,11 @@ const overviewPieces = {
 // Lamp shades and bulbs glow with the lamps (setLamps); a little by day so a shade still reads as fabric with light behind it.
 const GLOW_DAY = 0.12, GLOW_NIGHT = 1.25, SHADE_GLOW = '#ffc07a';
 const GLOWS = /^(lamp|night|pendant)/;
-/** The hanging pieces the whole-home view keeps: the dining pendant over its table and the kitchen's upper run. */
-const keepHanging = (key, room) => key.startsWith('upper') || (key === 'pendant' && room.type === '餐廳');
+/**
+ * The one hanging piece the whole-home view keeps: the dining pendant over its table. The kitchen's upper run stays out:
+ * above walls cut at 1.1 m it floats as a white block that hides the room behind it.
+ */
+const keepHanging = (key, room) => key === 'pendant' && room.type === '餐廳';
 
 /** A material's look, so code-built pieces that made their own copy of the same finish share one draw call. */
 function finishKey(material) {
@@ -399,13 +402,13 @@ function furnishRoom(room, size, look, assets, materials, request) {
 /**
  * Ready one room piece for the whole home: its own point lights go (the home lights each room once, and pools of
  * light on the floor stand in for the lamps), its shades and bulbs are tagged to glow with setLamps, a pendant gets a
- * bulb under its shade, and the kitchen's upper run gets the tiled wall it hangs on (the home's walls stop at 1.1 m).
+ * bulb under its shade.
  */
 function dressPivot(pivot) {
   const lights = [];
   pivot.traverse(part => { if (part.isLight) lights.push(part); });
   for (const light of lights) { light.removeFromParent(); light.dispose?.(); }
-  const key = pivot.userData.key ?? pivot.name, item = pivot.userData.item ?? {};
+  const key = pivot.userData.key ?? pivot.name;
   if (GLOWS.test(key)) {
     pivot.traverse(part => {
       if (!part.isMesh || part.userData.shared) return;
@@ -426,15 +429,6 @@ function dressPivot(pivot) {
       bulb.name = 'pendant:bulb';
       pivot.add(bulb);
     }
-  }
-  if (key.startsWith('upper')) {
-    const odd = Math.abs(Math.round((item.turn ?? 0) / (Math.PI / 2))) % 2;
-    const [sx, sz] = odd ? [item.sz, item.sx] : [item.sx, item.sz];
-    const back = new T.Mesh(new T.BoxGeometry(0.02, 1.35, sz + 0.02), new T.MeshStandardMaterial({color:'#efebe4', roughness:0.45}));
-    back.position.set(-sx / 2 - 0.011, 0.9 + 1.35 / 2, 0);
-    back.name = 'upper:backsplash';
-    back.castShadow = back.receiveShadow = true;
-    pivot.add(back);
   }
 }
 
