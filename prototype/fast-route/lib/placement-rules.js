@@ -54,6 +54,7 @@ export const RULE = Object.freeze({
   'placement.column': '家具與柱子重疊。',
   'placement.wall': '家具背面需要貼合可用的牆段。',
   'placement.required': '方案缺少必需的家具。',
+  'placement.support': '家具超出支撐面的範圍，或下方沒有可用的支撐面。',
   'placement.no-candidate': '這次沒有可供驗證的配置。',
   'placement.locked': '方案移動或更換了鎖定的家具。',
 });

@@ -251,6 +251,43 @@ function checkRoomMeasurements(pieces, measurements, thresholds, { assess, add }
   }
 }
 
+function checkSupport(pieces, { add, assess }) {
+  for (const piece of pieces) {
+    if (['ceiling', 'mounted'].includes(piece.wall)) continue;
+    if (!piece.band || !piece.box) {
+      if (piece.wall === 'on-surface') assess('placement.support', [piece.id, 'support'], 'unverified');
+      continue;
+    }
+    if (piece.band[0] <= EPSILON) continue;
+    const candidates = pieces.filter((other) => other !== piece && other.box && other.band
+      && Math.abs(other.band[1] - piece.band[0]) <= EPSILON
+      && planarOverlap(piece.box, other.box) > EPSILON);
+    if (!candidates.length) {
+      add('placement.support', [piece.id, 'support'], piece.data, {
+        hard: true,
+        suggestion: '將家具放回支撐面範圍內，或移至地面擺放。',
+      });
+      continue;
+    }
+    let bestSupport = candidates[0];
+    let minDeficit = outsideRoom(piece.box, bestSupport.box);
+    for (const candidate of candidates.slice(1)) {
+      const deficit = outsideRoom(piece.box, candidate.box);
+      if (deficit < minDeficit) {
+        minDeficit = deficit;
+        bestSupport = candidate;
+      }
+    }
+    if (minDeficit > EPSILON) {
+      add('placement.support', [piece.id, bestSupport.id], combineData(piece.data, bestSupport.data), {
+        hard: true,
+        deficit: minDeficit,
+        suggestion: '家具尺寸超出支撐面，請換較大的支撐面或改放地面。',
+      });
+    }
+  }
+}
+
 function resolvedGeometry(geometry) {
   const boxOf = (record) => validSize(record.w, record.d) && [record.x, record.z, record.turn ?? 0].every(Number.isFinite)
     ? footprint(record) : null;
@@ -303,6 +340,7 @@ export function evaluatePlacements({ placements, geometry = {}, profile = PLACEM
   const record = findings(report, profile, { mode, previous });
   checkRequirements(pieces, { requiredIds: required, lockedIds: new Set(lockedIds), current }, record);
   for (const piece of pieces) checkRoom(piece, room, record);
+  checkSupport(pieces, record);
   checkSolidPairs(pieces, record);
   checkClearances(pieces, room, record);
   checkRoomMeasurements(pieces, room.measurements, profile.room, record);
