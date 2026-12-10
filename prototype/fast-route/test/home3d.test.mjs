@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const T = await import('three');
-const { buildHomeOverview, fitHomeOverview, CUT_HEIGHT } = await import('../lib/home3d.js');
+const { buildHomeOverview, fitHomeOverview, CUT_HEIGHT, isSoftwareRenderer } = await import('../lib/home3d.js');
 const { roomGeometry } = await import('../lib/home-model.js');
 const { STYLES } = await import('../lib/taste.js');
 const { fitModel } = await import('../lib/model-library.js');
@@ -276,4 +276,51 @@ test('初始視角讓整戶長邊順著螢幕長邊', async () => {
   };
   assert.equal(across(long, 1.6), true, 'wide screen: long side runs across');
   assert.equal(across(long, .46), false, 'portrait phone: long side runs up the screen');
+});
+
+test('整戶依房型鋪地板、有底座', async () => {
+  const { floorKind } = await import('../lib/home3d.js');
+  assert.equal(floorKind({type: '衛浴'}), 'bath');
+  assert.equal(floorKind({type: '廚房'}), 'kitchen');
+  assert.equal(floorKind({type: '陽台'}), 'balcony');
+  assert.equal(floorKind({type: '主臥'}), 'room');
+  // Tile is only the default: a floor the owner picked in a bathroom is drawn as picked.
+  assert.equal(floorKind({type: '衛浴', name: '浴室'}, {floorType: 'wood', floorPicked: true}), 'room', 'picked wood in 浴室 stays wood');
+  assert.equal(floorKind({type: '衛浴', name: '浴室'}, {floorType: 'wood'}), 'bath', 'no pick: 浴室 gets tile');
+  const home = plan();
+  const balcony = home.rooms.find(room => room.type !== '走道');
+  const withBalcony = {...home, rooms: home.rooms.map(room => room === balcony ? {...room, type: '陽台', name: '陽台'} : room)};
+  const overview = buildHomeOverview(withBalcony);
+  try {
+    assert.ok(overview.model.getObjectByName('base'), 'the home stands on a slab');
+  } finally { overview.dispose(); }
+});
+
+test('選中的房間只鋪一層淡色地面，整片落在牆內，不會從門洞或床邊露出線條', () => {
+  const home = plan();
+  const room = home.rooms.find(item => item.type !== '走道');
+  const overview = buildHomeOverview(home, {selectedRoomId:room.id});
+  try {
+    const selection = overview.model.getObjectByName('selection:' + room.id);
+    const meshes = [];
+    selection.traverse(part => { if (part.isMesh) meshes.push(part); });
+    assert.equal(meshes.length, 1, 'one floor tint, no drawn ring');
+    assert.ok(meshes[0].material.transparent && meshes[0].material.opacity < 0.5, 'a light tint, not a painted floor');
+    const xs = room.polygon.map(([x]) => x), zs = room.polygon.map(([, z]) => z);
+    const at = meshes[0].geometry.attributes.position;
+    for (let i = 0; i < at.count; i++) {
+      const p = selection.localToWorld(new T.Vector3().fromBufferAttribute(at, i));
+      assert.ok(p.x > Math.min(...xs) + .05 && p.x < Math.max(...xs) - .05 && p.z > Math.min(...zs) + .05 && p.z < Math.max(...zs) - .05,
+        'tint stays inside the walls');
+      assert.ok(p.y < .05, 'tint lies on the floor');
+    }
+  } finally { overview.dispose(); }
+});
+
+test('a software WebGL renderer is told apart from a GPU, so it gets the light tier', () => {
+  const gl = name => ({getExtension: () => (name == null ? null : {UNMASKED_RENDERER_WEBGL: 1}), getParameter: () => name});
+  assert.equal(isSoftwareRenderer(gl('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)')), true);
+  assert.equal(isSoftwareRenderer(gl('llvmpipe (LLVM 15.0.7, 256 bits)')), true);
+  assert.equal(isSoftwareRenderer(gl('ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)')), false);
+  assert.equal(isSoftwareRenderer(gl(null)), false, 'no renderer name: assume a GPU');
 });
