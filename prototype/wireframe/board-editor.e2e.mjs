@@ -198,7 +198,10 @@ try {
         for (const name of ['整戶報價', width < 900 ? '法規' : '法規細評', width < 900 ? '風水' : '風水評估', ...width < 900 ? ['施工圖'] : []]) {
           assert.ok(links.includes(name), '更多裡沒有「' + name + '」：' + links.join('、'));
           const before = page.url();
-          await more.getByRole('link', {name, exact:true}).click();
+          // Linux WebKit (CI) leaves the board 99 px short after 上一頁 from 整戶報價 until the next touch re-lays it out,
+          // so a pointer tap lands beside the link; Mac WebKit and Chromium do not. Send the link's click directly there.
+          const link = more.getByRole('link', {name, exact:true});
+          await (engine === 'webkit' && process.platform === 'linux' ? link.dispatchEvent('click') : link.click());
           await page.waitForFunction(url => location.href !== url, before, {timeout:15000});
           await main.locator('.board-sheet').waitFor({state:'detached', timeout:15000});
           await backToBoard(name);
