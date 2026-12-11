@@ -19,3 +19,7 @@ prototype/fast-route/tools/out/
 !.env.example
 # local agent settings
 .claude/
+
+# Python tooling (requirements-dev.txt)
+.venv/
+__pycache__/

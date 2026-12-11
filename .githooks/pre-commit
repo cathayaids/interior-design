@@ -49,12 +49,12 @@ fi
 # --- Python: isort + black ---
 stage_copy "$tmp/py" '*.py'
 if [ -n "$(ls -A "$tmp/py")" ]; then
-  # Use the checkers on PATH, or the ones in a repo-local .venv.
-  isort=isort
-  black=black
+  # Prefer the pinned checkers in a repo-local .venv (requirements-dev.txt, same versions as CI), else the ones on PATH.
+  isort="$root/.venv/bin/isort"
+  black="$root/.venv/bin/black"
   if ! { "$isort" --version && "$black" --version; } >/dev/null 2>&1; then
-    isort="$root/.venv/bin/isort"
-    black="$root/.venv/bin/black"
+    isort=isort
+    black=black
   fi
   if ! { "$isort" --version && "$black" --version; } >/dev/null 2>&1; then
     echo "pre-commit: warning: isort/black are not installed, so the staged Python files were not checked." >&2

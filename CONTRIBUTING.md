@@ -29,7 +29,7 @@ Every change starts from a GitHub issue and ends in a reviewed, tested pull requ
 - `npm run lint` checks the whole repo; `npm run lint:fix` applies the safe fixes. Errors fail; warnings are printed only.
 - `npm ci` / `npm install` installs the hook: it sets `git config core.hooksPath .githooks`. Check with `git config core.hooksPath`.
 - The hook `.githooks/pre-commit` lints the staged content of the staged files (not unstaged edits) and blocks the commit on any error. Skip it once on purpose with `git commit --no-verify`; the `lint` CI job still runs on every PR to `main` and `dev`.
-- Python: the few `*.py` scripts must pass isort and black (settings in `pyproject.toml`, versions pinned in `requirements-dev.txt`). Install them with `python3 -m pip install -r requirements-dev.txt` (or into a repo-local `.venv`); fix with `isort <file> && black <file>`. The hook checks staged `*.py` files, and the `python-format` CI job checks all of them.
+- Python: the few `*.py` scripts must pass isort and black (settings in `pyproject.toml`, versions pinned in `requirements-dev.txt`). Install them into a repo-local `.venv` (`python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt`; the hook prefers it, and it is git-ignored) or with `python3 -m pip install -r requirements-dev.txt`; fix with `isort <file> && black <file>`. The hook checks staged `*.py` files, and the `python-format` CI job checks all of them.
 - `core.hooksPath` is shared by every worktree of a clone. In a checkout without Biome or isort/black installed, the hook only prints a warning for those files and lets the commit through; the CI jobs stay the gate.
 
 ## 3. Pull requests
