@@ -6572,7 +6572,7 @@ const sayIcon = () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 32);
    The pictures are ours (imagery/home-looks/SOURCES.md); 示意 says it is an example, not the user's home. */
 const HOME_LAYERS = [['nord', 'high'], ['oak', 'low'], ['wabi', 'low']];
 const HOME_LOOKS = [['oak', '木質'], ['nord', '北歐'], ['wabi', '侘寂']];
-const HOME_SIZES = '(min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 100vw';
+const HOME_SIZES = '(min-width: 560px) and (max-width: 1023px) and (max-height: 500px) 50vw, (min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 100vw';
 function entryHomeScene() {
   // The browser picks the file for the shown width and pixel ratio. sizes comes before srcset and src comes last: WebKit
   // starts loading as soon as either is set, and without sizes it took the image as 100vw wide and fetched the 2560 files.

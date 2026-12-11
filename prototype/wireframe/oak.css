@@ -1,3 +1,4 @@
+/* entry-css: start (scripts/inline-entry-css.mjs copies this part into the page, so B0 paints before the rest arrives) */
 :root{
   color-scheme:light;
   --ink:#1F1D1A;
@@ -35,6 +36,7 @@ small,.muted{font-size:13px;color:var(--muted)}
 :where(button,a,input,textarea,select,summary,[tabindex="-1"]):focus-visible{
   outline:var(--focus-ring);outline-offset:2px;
 }
+/* entry-css: end */
 
 @keyframes dcScanY{0%{top:8%;opacity:.85}50%{top:88%;opacity:1}100%{top:8%;opacity:.85}}
 @keyframes dcPop1{0%,14%{opacity:0;transform:translateY(10px)}22%,100%{opacity:1;transform:none}}
@@ -157,15 +159,19 @@ input:focus,textarea:focus{background:#FFFFFF;border-color:var(--ink)}
 .rail,.project-menu{display:none}
 
 /* Entry / Browse / Tool / Homes standalone pages hide top site-header because each renders its own header inside its frame */
+/* entry-css: start */
 body[data-page="entry"] .site-header,
 body[data-page="browse"] .site-header,
 body[data-page="tool"] .site-header,
 body[data-page="homes"] .site-header,
 body[data-page="home"] .site-header,
 body[data-page="camera"] .site-header{display:none}
+/* #228: B0 before the shell's body script marks the page (a paint can come between) */
+html[data-entry-preview] .site-header,html[data-entry-preview] #screen>.storage-notice{display:none}
 
 /* ===== ① ENTRY (NE_Entry / NM01_Entry) ===== */
 body[data-page="entry"] main{min-height:100svh;display:flex;flex-direction:column}
+/* entry-css: end */
 .hero{
   --entry-gutter:clamp(40px,6.5vw,112px);
   position:relative;flex:1;min-height:100svh;overflow:hidden;
@@ -6044,6 +6050,7 @@ a.team-demo-case:hover {box-shadow:0 0 0 1.5px var(--ink)}
 .library-note { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .library-note p { margin:0; }
 /* ===== 12/07 B0 首頁 (NH0_Home / NMH0_Home), #223: one furnished home that changes its finishes in 15 s, CSS only ===== */
+/* entry-css: start */
 body[data-page="where"] .site-header{display:none}
 body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:column}
 /* 北歐 stays underneath; 木質 fades in over it at 4 s, 侘寂 over that at 9 s, and 侘寂 fades back to 北歐 at 14 s. */
@@ -6163,6 +6170,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-look{font-size:14px}
   #screen .home0-more{font-size:13px}
 }
+/* entry-css: end */
 
 /* ===== 12/06 B1 選格局 (NE_Entry / NE_Local / NM01_Entry / NMS1_Local / NMS1_Mine) ===== */
 #screen .where{flex:1;min-height:100svh;display:flex;gap:16px;padding:16px;background:var(--paper)}

@@ -89,6 +89,48 @@ async function run(browser) {
       assert.ok(page0.apart, label + ' 開始設計不壓到風格標籤');
     }, size);
   }
+  // #228: B0 paints from the CSS in the page, before oak.css and oak.js; when oak.css arrives nothing moves or changes colour.
+  for (const size of [{width:320, height:568}, phone, {width:844, height:390}, {width:768, height:1024}, desktop, {width:1920, height:1080}]) {
+    const context = await browser.newContext({viewport:size, hasTouch:size.width < 768});
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await context.route('**/oak.css*', async route => { await gate; await route.continue(); });
+    await context.route('**/oak.js*', route => route.abort());
+    const page = await context.newPage();
+    const look = () => page.evaluate(() => [...document.querySelectorAll('.home0 h1, .home0 p, .home0-scene, .home0-house, .home0-looks, .home0-start, .home0-mine')]
+      .map(node => { const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+        return [node.className, Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height), style.color, style.backgroundColor, style.fontSize, style.fontWeight]; }));
+    await page.goto(url.href, {waitUntil:'commit'});
+    await page.locator('[data-entry-preview]').waitFor();
+    await page.waitForFunction(() => document.querySelector('img.home0-nord')?.complete);
+    const before = await look();
+    assert.ok(before.length >= 6, size.width + ' 首頁元素都在');
+    release();
+    await page.waitForFunction(() => [...document.styleSheets].some(sheet => sheet.href?.includes('oak.css') && sheet.media.mediaText === 'all'));
+    assert.deepEqual(await look(), before, size.width + '×' + size.height + ' oak.css 到之前與之後一樣');
+    await context.close();
+  }
+  // #228: on B0 the app starts after the page's load event (so 北歐 and the first paint do not wait for it); other pages start it at once.
+  for (const [hash, afterLoad] of [['#entry', true], ['#where', false]]) {
+    const context = await browser.newContext({viewport:phone});
+    // A slow style sheet, so "side by side" does not pass just because it arrived in a few ms.
+    await context.route('**/oak.css*', async route => { await new Promise(done => setTimeout(done, 400)); await route.continue(); });
+    const page = await context.newPage();
+    await page.goto(url.href.replace('#entry', hash));
+    await page.waitForFunction(() => window.draftStore);
+    const timing = await page.evaluate(() => ({
+      app:performance.getEntriesByType('resource').find(entry => entry.name.includes('/oak.js')).startTime,
+      css:performance.getEntriesByType('resource').find(entry => entry.name.includes('/oak.css')).responseEnd,
+      load:performance.getEntriesByType('navigation')[0].loadEventStart,
+      paint:performance.getEntriesByName('first-contentful-paint')[0]?.startTime,
+      waiting:[...document.querySelectorAll('link[rel=stylesheet]')].filter(link => link.href.includes('oak.css') && link.media && link.media !== 'all').length,
+    }));
+    if (afterLoad) assert.ok(timing.app >= timing.load && timing.app >= timing.paint, hash + ' oak.js 在 load 與第一次繪製之後才抓：' + JSON.stringify(timing));
+    // Elsewhere oak.js and oak.css load side by side (the app does not wait for the whole style sheet first).
+    else assert.ok(timing.app < timing.css, hash + ' oak.js 與 oak.css 同時抓：' + JSON.stringify(timing));
+    assert.equal(timing.waiting, 0, hash + ' oak.css 已套用');
+    await context.close();
+  }
   // A press before the script goes on once it arrives.
   await delayedScript(browser, async (page, release) => {
     await start(page).click();
@@ -297,8 +339,8 @@ async function run(browser) {
   // The browser takes the file that covers the shown width at the screen's pixel ratio (sharp on 2×), and only that one:
   // the three looks once each on the first load (the shell's markup, then the script takes over), and nothing of another
   // size when B0 is built again by the script.
-  for (const size of [phone, desktop, {width:1920, height:1080}]) {
-    const context = await browser.newContext({viewport:size, deviceScaleFactor:2, hasTouch:size === phone});
+  for (const size of [phone, {width:844, height:390}, desktop, {width:1920, height:1080}]) {
+    const context = await browser.newContext({viewport:size, deviceScaleFactor:2, hasTouch:size.width < 1024});
     const page = await context.newPage();
     let asked = [];
     const nordDone = [];
@@ -315,6 +357,8 @@ async function run(browser) {
     const file = pictures[0].file.match(/-(\d+\.(?:avif|webp))$/)[1];
     assert.deepEqual(pictures.map(picture => picture.file), LAYERS.map(layer => layer + '-' + file), size.width + ' 三張同一尺寸、同一格式');
     assert.ok(pictures.every(picture => picture.natural >= Math.min(2560, picture.shown * 2) - 1), size.width + ' 2× 不放大：' + JSON.stringify(pictures));
+    // A phone on its side shows the home at about half the width, so it does not need the 2560 files (#228).
+    if (size.width === 844) assert.ok(pictures[0].natural <= 1280, '844×390 不抓 2560：' + pictures[0].file);
     assert.deepEqual(asked.sort(), pictures.map(picture => picture.file).sort(), size.width + ' 第一次只抓 3 張');
     assert.equal(nordDone[0], 1, size.width + ' 北歐先單獨載完，木質和侘寂之後才抓');
     asked = [];
