@@ -1,4 +1,4 @@
-// 12/07 B0 首頁（畫板 NH0_Home／NMH0_Home）：浮動的客餐廳 14 秒依序蓋起、換三種風格，標籤同步；JS 載入前後不位移。
+// 12/07 B0 首頁（畫板 NH0_Home／NMH0_Home），#223：同一個佈置好的家，15 秒換北歐、木質、侘寂，標籤同步；JS 載入前後不位移。
 // node prototype/wireframe/home.e2e.mjs http://127.0.0.1:5173/
 import {strict as assert} from 'node:assert';
 import {chromium, webkit} from 'playwright';
@@ -8,7 +8,7 @@ url.searchParams.set('flow', 'quick');
 url.hash = '#entry';
 const phone = {width:390, height:844};
 const desktop = {width:1440, height:900};
-const LAYERS = ['slab', 'walls', 'oak', 'nord', 'wabi'];
+const LAYERS = ['nord', 'oak', 'wabi'];
 const LOOKS = ['oak', 'nord', 'wabi'];
 const start = page => page.getByRole('link', {name:'開始設計', exact:true});
 const scripted = page => page.locator('.home0:not([data-entry-preview])').waitFor();
@@ -20,12 +20,13 @@ const at = (page, seconds) => page.evaluate(ms => {
   for (const animation of document.querySelector('.home0').getAnimations({subtree:true})) { animation.pause(); animation.currentTime = ms; }
 }, seconds * 1000);
 const shown = page => page.evaluate(([layers, looks]) => ({
+  opacity:Object.fromEntries(layers.map(name => [name, Number(getComputedStyle(document.querySelector('.home0-' + name)).opacity)])),
   layers:layers.filter(name => Number(getComputedStyle(document.querySelector('.home0-' + name)).opacity) > .5),
   full:layers.filter(name => Number(getComputedStyle(document.querySelector('.home0-' + name)).opacity) > .99),
   look:looks.find(name => Number(getComputedStyle(document.querySelector('.home0-look-' + name)).opacity) > .9
     && new DOMMatrix(getComputedStyle(document.querySelector('.home0-look-' + name), '::after').transform).a > .9) ?? null,
 }), [LAYERS, LOOKS]);
-const layersIn = page => page.evaluate(() => Promise.all([...document.querySelectorAll('.home0-layer img')].map(img => img.decode().then(() => img.naturalWidth > 0, () => false))));
+const layersIn = page => page.evaluate(() => Promise.all([...document.querySelectorAll('img.home0-layer')].map(img => img.decode().then(() => img.naturalWidth > 0, () => false))));
 
 async function delayedScript(browser, action, size = phone) {
   const context = await browser.newContext({viewport:size, deviceScaleFactor:2, hasTouch:size.width < 768});
@@ -57,7 +58,7 @@ async function run(browser) {
       // The script must take over the very nodes on screen, so the loop keeps its clock.
       const clock = await page.evaluate(async () => {
         window.__homeScene = document.querySelector('.home0-scene');
-        const animation = document.querySelector('.home0-slab').getAnimations()[0];
+        const animation = document.querySelector('.home0-oak').getAnimations()[0];
         await animation?.ready;
         return animation?.startTime ?? null;
       });
@@ -71,7 +72,7 @@ async function run(browser) {
         near(after.y, before[key].y, `${size.width} ${key} y`, 0.5);
       }
       assert.equal(await page.evaluate(() => document.querySelector('.home0-scene') === window.__homeScene), true, '同一個場景節點');
-      assert.equal(await page.evaluate(() => document.querySelector('.home0-slab').getAnimations()[0]?.startTime ?? null), clock, '動畫沒有重新開始');
+      assert.equal(await page.evaluate(() => document.querySelector('.home0-oak').getAnimations()[0]?.startTime ?? null), clock, '動畫沒有重新開始');
       const page0 = await page.evaluate(() => {
         const rect = selector => document.querySelector(selector).getBoundingClientRect();
         const cta = rect('.home0-start'), looks = rect('.home0-looks'), house = rect('.home0-house');
@@ -108,8 +109,8 @@ async function run(browser) {
   }
 
   // The board's numbers (NH0 1440×900, NMH0 390×844), with every animation at the start of the loop.
-  for (const [size, board] of [[desktop, {h1:[96, 210], start:[96, 571, 160, 60], scene:[470, 70, 980, 735], looksBottom:844, looksRight:1190}],
-    [phone, {h1:[22, 76], start:[16, 735, 358, 58], scene:[-30, 268, 450, 338], looksTop:622}]]) {
+  for (const [size, board] of [[desktop, {h1:[96, 210], start:[96, 571, 160, 60], scene:[568, 154, 840, 560], looksTop:726}],
+    [phone, {h1:[22, 76], start:[16, 735, 358, 58], scene:[-8, 301, 406, 270], looksTop:587}]]) {
     const context = await browser.newContext({viewport:size, hasTouch:size === phone});
     try {
       const page = await context.newPage();
@@ -117,7 +118,7 @@ async function run(browser) {
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(url.href);
       await scripted(page);
-      assert.ok((await layersIn(page)).every(Boolean), '五層圖都載入');
+      assert.ok((await layersIn(page)).every(Boolean), '三張圖都載入');
       await at(page, 0);
       const h1 = await box(page, '.home0 h1'), cta = await box(page, '.home0-start'), house = await box(page, '.home0-house'), looks = await box(page, '.home0-looks');
       near(h1.x, board.h1[0], size.width + ' 標題 x'); near(h1.y, board.h1[1], size.width + ' 標題 y');
@@ -126,26 +127,29 @@ async function run(browser) {
       if (size === phone) near(cta.width, board.start[2], '390 開始設計寬');
       near(house.x, board.scene[0], size.width + ' 房屋 x'); near(house.y, board.scene[1], size.width + ' 房屋 y');
       near(house.width, board.scene[2], size.width + ' 房屋寬'); near(house.height, board.scene[3], size.width + ' 房屋高');
-      if (board.looksTop) near(looks.y, board.looksTop, '390 風格標籤 y');
-      if (board.looksBottom) { near(looks.bottom, board.looksBottom, '1440 風格標籤底'); near(looks.right, board.looksRight, '1440 風格標籤右'); }
+      near(looks.y, board.looksTop, size.width + ' 風格標籤 y');
       const links = await page.locator('.home0 a:visible').evaluateAll(items => items.map(item => [item.textContent.trim(), item.getAttribute('href')]));
       assert.deepEqual(links, size === phone ? [['', '#entry'], ['我的家', '#homes'], ['開始設計', '#where']]
         : [['', '#entry'], ['方案', '#pricing'], ['我的家', '#homes'], ['開始設計', '#where']]);
       for (const gone of ['.home0-build', '.home0-styles', '.home0-steps', '.home0-how', 'video']) assert.equal(await page.locator(gone).count(), 0, gone + ' 已拿掉');
-      // 14 s: floor → walls → 木質 → 北歐 → 侘寂, the label lit and underlined with its layer; the same over two loops.
+      // 15 s: 北歐 → 木質 → 侘寂 → 北歐, a furnished home in every frame (北歐 always full underneath), the label lit and
+      // underlined with the look on top; the same over two loops. 5 s shows 木質.
       const seen = [];
-      for (let t = 0; t < 28; t += 0.5) {
+      for (let t = 0; t < 30; t += 0.5) {
         await at(page, t);
         const now = await shown(page);
-        const top = now.layers.at(-1) ?? null;
-        if (top && seen.at(-1) !== top) seen.push(top);
-        if (LOOKS.includes(top) && now.full.includes(top) && now.layers.filter(layer => LOOKS.includes(layer)).length === 1) assert.equal(now.look, top, `t=${t} 標籤跟著 ${top}`);
-        if (!LOOKS.includes(top)) assert.notEqual(now.look, 'nord', `t=${t}`);
+        assert.equal(now.opacity.nord, 1, `t=${t} 北歐一直在底下`);
+        const top = now.layers.at(-1);
+        if (seen.at(-1) !== top) seen.push(top);
+        const settled = Object.values(now.opacity).every(value => value < .01 || value > .99);
+        if (settled) assert.equal(now.look, top, `t=${t} 標籤跟著 ${top}`);
+        if (t === 0) assert.equal(top, 'nord', '第一格就是佈置好的北歐');
+        if (t === 5) assert.equal(top, 'oak', '5 秒是木質');
       }
-      assert.deepEqual(seen, [...LAYERS, ...LAYERS], '兩輪都依序五層');
+      assert.deepEqual(seen, [...LAYERS, ...LAYERS, 'nord'], '兩輪都依序北歐、木質、侘寂');
       const clocks = await page.evaluate(() => document.querySelector('.home0').getAnimations({subtree:true})
         .map(animation => [animation.effect.getComputedTiming().duration, animation.effect.getComputedTiming().iterations]));
-      assert.ok(clocks.every(([duration, iterations]) => [7000, 14000].includes(duration) && iterations === Infinity), '同一個 14 秒循環、不停');
+      assert.ok(clocks.every(([duration, iterations]) => duration === 15000 && iterations === Infinity), '同一個 15 秒循環、不停');
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
@@ -201,7 +205,7 @@ async function run(browser) {
     await context.close();
   }
 
-  // Reduced motion: still, on 木質, 木質 lit.
+  // Reduced motion: still, on 北歐, 北歐 lit.
   {
     const context = await browser.newContext({viewport:phone, reducedMotion:'reduce'});
     const page = await context.newPage();
@@ -209,14 +213,14 @@ async function run(browser) {
     await scripted(page);
     assert.equal(await page.evaluate(() => document.querySelector('.home0').getAnimations({subtree:true}).length), 0, '減少動態不動');
     const still = await shown(page);
-    assert.deepEqual([still.layers, still.look], [['slab', 'walls', 'oak'], 'oak']);
+    assert.deepEqual([still.layers, still.look], [['nord'], 'nord']);
     await context.close();
   }
 
   // Slow pictures (+3 s) and blocked ones: the page and 開始設計 work, nothing moves when they arrive.
   for (const [label, handle] of [['慢圖', async route => { await new Promise(done => setTimeout(done, 3000)); await route.continue(); }], ['圖被擋', route => route.abort()]]) {
     const context = await browser.newContext({viewport:phone, hasTouch:true});
-    await context.route(/\/home-layers\//, handle);
+    await context.route(/\/home-looks\//, handle);
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -238,7 +242,7 @@ async function run(browser) {
     const context = await browser.newContext({viewport:phone});
     const page = await context.newPage();
     const asked = [];
-    page.on('request', request => { if (request.url().includes('/home-layers/')) asked.push(request.url()); });
+    page.on('request', request => { if (request.url().includes('/home-looks/')) asked.push(request.url()); });
     await page.goto(url.href.replace('#entry', '#where'));
     await page.getByRole('heading', {name:'你要設計哪裡？'}).waitFor();
     await page.waitForTimeout(500);
@@ -265,23 +269,26 @@ async function run(browser) {
     assert.deepEqual(markup.scriptLinks, markup.shellLinks, '首頁連結：頁殼與程式一致');
     await context.close();
   }
-  // Phone pictures are the 700 px ones, wider screens take 1400 px — and only those: the five layers once each, on the
-  // first load (the shell's markup, then the script takes over) and again when B0 is built by the script.
-  for (const [size, file] of [[phone, '-700.webp'], [desktop, '-1400.webp']]) {
-    const context = await browser.newContext({viewport:size, deviceScaleFactor:3, hasTouch:size === phone});
+  // The browser takes the file that covers the shown width at the screen's pixel ratio (sharp on 2×), and only that one:
+  // the three looks once each on the first load (the shell's markup, then the script takes over), and nothing of another
+  // size when B0 is built again by the script.
+  for (const size of [phone, desktop, {width:1920, height:1080}]) {
+    const context = await browser.newContext({viewport:size, deviceScaleFactor:2, hasTouch:size === phone});
     const page = await context.newPage();
     let asked = [];
-    page.on('request', request => { if (request.url().includes('/home-layers/')) asked.push(new URL(request.url()).pathname.split('/').pop()); });
-    const expected = LAYERS.map(layer => layer + file).sort();
+    page.on('request', request => { if (request.url().includes('/home-looks/')) asked.push(new URL(request.url()).pathname.split('/').pop()); });
     await page.goto(url.href);
     await scripted(page);
     await page.waitForFunction(() => window.draftStore);
     await layersIn(page);
     await page.waitForTimeout(800);
-    assert.deepEqual(asked.sort(), expected, size.width + ' 第一次只抓 5 張 ' + file);
-    const sources = await page.locator('.home0-layer img').evaluateAll(items => items.map(item => item.currentSrc));
-    assert.ok(sources.every(source => source.endsWith(file)), size.width + ' 用 ' + file);
-    // Leave B0 and come back: the script builds the scene; nothing of the other size is asked for.
+    // naturalWidth is in CSS px once srcset picks a file (file width ÷ its density), so read the file's width from its name.
+    const pictures = await page.locator('img.home0-layer').evaluateAll(items => items.map(item => ({file:item.currentSrc.split('/').pop(),
+      natural:Number(item.currentSrc.match(/-(\d+)\.webp$/)[1]), shown:item.getBoundingClientRect().width})));
+    const width = pictures[0].file.match(/-(\d+)\.webp$/)[1];
+    assert.deepEqual(pictures.map(picture => picture.file), LAYERS.map(layer => layer + '-' + width + '.webp'), size.width + ' 三張同一尺寸');
+    assert.ok(pictures.every(picture => picture.natural >= Math.min(2560, picture.shown * 2) - 1), size.width + ' 2× 不放大：' + JSON.stringify(pictures));
+    assert.deepEqual(asked.sort(), pictures.map(picture => picture.file).sort(), size.width + ' 第一次只抓 3 張');
     asked = [];
     await start(page).click();
     await page.getByRole('heading', {name:'你要設計哪裡？'}).waitFor();
@@ -289,10 +296,10 @@ async function run(browser) {
     await scripted(page);
     await layersIn(page);
     await page.waitForTimeout(800);
-    assert.ok(asked.every(name => name.endsWith(file)) && asked.length <= 5, size.width + ' 回首頁不抓別的尺寸：' + asked.join(','));
+    assert.ok(asked.every(name => name.endsWith('-' + width + '.webp')) && asked.length <= 3, size.width + ' 回首頁不抓別的尺寸：' + asked.join(','));
     await context.close();
   }
-  console.log('PASS', name, '首頁：版位對畫板、14 秒五層與標籤同步、JS 前後不位移、減少動態、隱藏暫停、慢圖與擋圖、深連結');
+  console.log('PASS', name, '首頁：版位、15 秒三種風格與標籤同步、2× 清晰、JS 前後不位移、減少動態、隱藏暫停、慢圖與擋圖、深連結');
 }
 
 for (const engine of [chromium, webkit]) {

@@ -6032,22 +6032,18 @@ a.team-demo-case:hover {box-shadow:0 0 0 1.5px var(--ink)}
 /* AD-110 AC7: why the library sofa styles are off in the living room, and the way to 換一件. */
 .library-note { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .library-note p { margin:0; }
-/* ===== 12/07 B0 首頁 (NH0_Home / NMH0_Home): the house built and dressed in 14 s, CSS only ===== */
+/* ===== 12/07 B0 首頁 (NH0_Home / NMH0_Home), #223: one furnished home that changes its finishes in 15 s, CSS only ===== */
 body[data-page="where"] .site-header{display:none}
 body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:column}
-@keyframes h0Slab{0%{opacity:0;transform:translateY(40px)}6%{opacity:1;transform:none}92%{opacity:1}100%{opacity:0}}
-@keyframes h0Walls{0%,6%{opacity:0;transform:translateY(18px)}16%,92%{opacity:1;transform:none}100%{opacity:0}}
-@keyframes h0Oak{0%,18%{opacity:0;transform:translateY(-14px)}28%,46%{opacity:1;transform:none}52%,100%{opacity:0}}
-@keyframes h0Nord{0%,46%{opacity:0}52%,68%{opacity:1}74%,100%{opacity:0}}
-@keyframes h0Wabi{0%,68%{opacity:0}74%,90%{opacity:1}96%,100%{opacity:0}}
-@keyframes h0Float{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
-@keyframes h0LOak{0%,20%{opacity:.45}26%,46%{opacity:1}52%,100%{opacity:.45}}
-@keyframes h0LNord{0%,46%{opacity:.45}52%,68%{opacity:1}74%,100%{opacity:.45}}
-@keyframes h0LWabi{0%,68%{opacity:.45}74%,90%{opacity:1}96%,100%{opacity:.45}}
-@keyframes h0UOak{0%,20%{transform:scaleX(0)}26%,46%{transform:scaleX(1)}52%,100%{transform:scaleX(0)}}
-@keyframes h0UNord{0%,46%{transform:scaleX(0)}52%,68%{transform:scaleX(1)}74%,100%{transform:scaleX(0)}}
-@keyframes h0UWabi{0%,68%{transform:scaleX(0)}74%,90%{transform:scaleX(1)}96%,100%{transform:scaleX(0)}}
-@keyframes h0Cap{0%,4%{opacity:0}8%,18%{opacity:1}22%,100%{opacity:0}}
+/* 北歐 stays underneath; 木質 fades in over it at 4 s, 侘寂 over that at 9 s, and 侘寂 fades back to 北歐 at 14 s. */
+@keyframes h0Oak{0%,26.667%{opacity:0}30%,63.333%{opacity:1}66.667%,100%{opacity:0}}
+@keyframes h0Wabi{0%,60%{opacity:0}63.333%,93.333%{opacity:1}100%{opacity:0}}
+@keyframes h0LNord{0%,26.667%{opacity:1}30%,93.333%{opacity:.45}100%{opacity:1}}
+@keyframes h0LOak{0%,26.667%{opacity:.45}30%,60%{opacity:1}63.333%,100%{opacity:.45}}
+@keyframes h0LWabi{0%,60%{opacity:.45}63.333%,93.333%{opacity:1}100%{opacity:.45}}
+@keyframes h0UNord{0%,26.667%{transform:scaleX(1)}30%,93.333%{transform:scaleX(0)}100%{transform:scaleX(1)}}
+@keyframes h0UOak{0%,26.667%{transform:scaleX(0)}30%,60%{transform:scaleX(1)}63.333%,100%{transform:scaleX(0)}}
+@keyframes h0UWabi{0%,60%{transform:scaleX(0)}63.333%,93.333%{transform:scaleX(1)}100%{transform:scaleX(0)}}
 /* The phone (NMH0) first: a column whose house takes the room left between the words and 開始設計. */
 #screen .home0{position:relative;flex:1;display:flex;flex-direction:column;height:100svh;min-height:480px;overflow:hidden;
   padding:14px 0 calc(22px + env(safe-area-inset-bottom));
@@ -6058,28 +6054,24 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 #screen .home0-header nav{display:flex;align-items:center;gap:30px;margin-left:auto}
 #screen .home0-nav-link{display:inline-flex;align-items:center;margin:-12px 0;padding:12px 0;font-size:14px;color:var(--muted);text-decoration:none}
 #screen .home0-nav-link:hover{color:var(--ink)}
-#screen .home0-pricing,#screen .home0-wide,#screen .home0-cap{display:none}
+#screen .home0-pricing,#screen .home0-wide{display:none}
 #screen .home0-copy{display:contents}
 #screen .home0 h1{flex:none;margin:32px 22px 0;font-size:38px;font-weight:600;line-height:1.15;letter-spacing:-.03em;color:var(--ink)}
 #screen .home0-copy>p{flex:none;margin:15px 22px 0;font-size:15px;line-height:1.6;color:var(--muted)}
 #screen .home0-scene{flex:1 1 0;min-height:0;container-type:size;display:flex;flex-direction:column;align-items:center;padding-top:22px}
-/* The house takes what is left of the visible height (svh: Safari with its toolbars) after the labels (43 px) and at
+/* The home takes what is left of the visible height (svh: Safari with its toolbars) after the labels (43 px) and at
    least 20 px down to 開始設計, so nothing ever meets. A taller screen than the board (390×844) shares the extra
-   height above and below; up to the board's height it stays where NMH0 puts it. */
-#screen .home0-house{position:relative;flex:none;width:min(115.385vw,calc((100cqh - 63px) * 4 / 3));aspect-ratio:4/3;
-  margin-top:max(0px,calc((100cqh - min(86.539vw,100cqh - 63px) - 131px) / 2));animation:h0Float 7s ease-in-out infinite}
-#screen .home0-shadow{position:absolute;left:14%;right:14%;bottom:6%;height:16%;
-  background:radial-gradient(closest-side,rgba(31,29,26,.2),rgba(31,29,26,0))}
-#screen .home0-layer{position:absolute;inset:0;animation:14s ease-in-out infinite}
-#screen .home0-layer img{display:block;width:100%;height:100%;object-fit:contain}
-#screen .home0-slab{animation-name:h0Slab}
-#screen .home0-walls{animation-name:h0Walls}
+   height above and below. The pictures are 3:2 with a see-through background and their own soft shadow. */
+#screen .home0-house{position:relative;flex:none;width:min(104vw,calc((100cqh - 63px) * 3 / 2));aspect-ratio:3/2;
+  margin-top:max(0px,calc((100cqh - min(69.333vw,100cqh - 63px) - 131px) / 2))}
+#screen .home0-layer{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;animation:15s ease-in-out infinite}
 #screen .home0-oak{animation-name:h0Oak}
-#screen .home0-nord{animation-name:h0Nord}
 #screen .home0-wabi{animation-name:h0Wabi}
+#screen .home0-tag{position:absolute;left:4%;top:8%;padding:2px 10px;border-radius:12px;background:#FFFFFF;
+  box-shadow:0 0 0 1px rgba(31,29,26,.09);color:var(--muted);font-size:12px;line-height:1.6}
 #screen .home0-looks{flex:none;display:flex;align-items:baseline;gap:18px;margin-top:16px}
-#screen .home0-look{position:relative;padding-bottom:6px;font-size:13px;font-weight:600;line-height:1.6;color:var(--ink);animation:14s ease-in-out infinite}
-#screen .home0-look::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ink);transform-origin:left;animation:14s ease-in-out infinite}
+#screen .home0-look{position:relative;padding-bottom:6px;font-size:13px;font-weight:600;line-height:1.6;color:var(--ink);animation:15s ease-in-out infinite}
+#screen .home0-look::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ink);transform-origin:left;animation:15s ease-in-out infinite}
 #screen .home0-look-oak{animation-name:h0LOak}
 #screen .home0-look-oak::after{animation-name:h0UOak}
 #screen .home0-look-nord{animation-name:h0LNord}
@@ -6093,15 +6085,15 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 #screen .home0-start:hover{background:rgba(31,29,26,.86);color:#FFFFFF}
 #screen .home0-start svg{flex:none;pointer-events:none}
 #screen .home0-go small{font-size:12px;line-height:1.6;color:var(--muted)}
-/* Paused while the page is hidden; still on 木質 with reduced motion. */
+/* Paused while the page is hidden; still on 北歐 with reduced motion. */
 html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{animation-play-state:paused}
 @media (prefers-reduced-motion:reduce){
-  #screen .home0 :is(.home0-house,.home0-layer,.home0-look,.home0-cap),#screen .home0 .home0-look::after{animation:none}
-  #screen .home0 :is(.home0-nord,.home0-wabi,.home0-cap){opacity:0}
+  #screen .home0 :is(.home0-layer,.home0-look),#screen .home0 .home0-look::after{animation:none}
+  #screen .home0 :is(.home0-oak,.home0-wabi){opacity:0}
   #screen .home0-look{opacity:.45}
   #screen .home0-look::after{transform:scaleX(0)}
-  #screen .home0 .home0-look-oak{opacity:1}
-  #screen .home0 .home0-look-oak::after{transform:scaleX(1)}
+  #screen .home0 .home0-look-nord{opacity:1}
+  #screen .home0 .home0-look-nord::after{transform:scaleX(1)}
 }
 @media (max-width:1023px) and (max-height:700px){
   #screen .home0 h1{margin-top:24px;font-size:32px}
@@ -6117,7 +6109,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-header{margin:18px 32px 0}
   #screen .home0 h1{margin:48px 48px 0;font-size:56px}
   #screen .home0-copy>p{margin:18px 48px 0;font-size:18px}
-  #screen .home0-house{width:min(760px,calc((100cqh - 43px) * 4 / 3));margin-top:0}
+  #screen .home0-house{width:min(760px,calc((100cqh - 43px) * 3 / 2));margin-top:0}
   #screen .home0-looks{gap:26px}
   #screen .home0-go{align-self:center;width:min(420px,calc(100% - 32px))}
 }
@@ -6131,10 +6123,10 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-go{grid-column:1;grid-row:4;align-self:start;align-items:flex-start;margin:14px 22px 0;gap:6px}
   #screen .home0-start{align-self:auto;min-height:52px}
   #screen .home0-scene{grid-column:2;grid-row:2/6;padding-top:4px}
-  #screen .home0-house{width:min(100cqw,calc((100cqh - 43px) * 4 / 3));margin-top:0}
+  #screen .home0-house{width:min(100cqw,calc((100cqh - 43px) * 3 / 2));margin-top:0}
 }
-/* Wider (NH0): the words on the left, the house floating on the right; the same numbers as the board at 1440×900.
-   On a short window the house also shrinks with the height, so the style names under it stay on screen. */
+/* Wider (NH0): the words on the left, the home large on the right (840 px at 1440, 1280 px at 1920).
+   On a short window it also shrinks with the height, so the style names under it stay on screen. */
 @media (min-width:1024px){
   #screen .home0{display:block;min-height:640px;padding:0;
     background:radial-gradient(1100px 760px at 66% 52%,#FFFFFF 0%,rgba(255,255,255,.35) 40%,rgba(238,234,227,.55) 100%),var(--paper)}
@@ -6149,12 +6141,11 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-go{flex-direction:row;gap:18px;margin:8px 0 0}
   #screen .home0-start{align-self:auto;min-height:60px}
   #screen .home0-go small{font-size:14px}
-  #screen .home0-scene{position:absolute;right:-10px;top:max(56px,calc(50svh - 380px));width:min(980px,calc(100vw - 460px),calc((100svh - 110px) * 1.3));
-    aspect-ratio:4/3;display:block;padding:0;container-type:normal}
+  #screen .home0-scene{--w:min(1280px,calc(100vw - 600px),calc((100svh - 150px) * 1.5));position:absolute;right:32px;
+    top:max(72px,calc(50svh - var(--w) / 3 - 16px));width:var(--w);aspect-ratio:3/2;display:block;padding:0;container-type:normal}
   #screen .home0-house{width:100%;margin-top:0}
-  #screen .home0-cap{display:block;position:absolute;right:37.755%;top:6.803%;padding:6px 12px;border-radius:12px;background:#FFFFFF;
-    box-shadow:0 0 0 1px rgba(31,29,26,.09);color:var(--muted);font-size:13px;line-height:1.6;white-space:nowrap;animation:h0Cap 14s ease-in-out infinite}
-  #screen .home0-looks{position:absolute;right:26.53%;top:101.4%;margin:0;gap:26px}
+  #screen .home0-tag{font-size:13px}
+  #screen .home0-looks{position:absolute;left:0;right:0;top:calc(100% + 12px);justify-content:center;margin:0;gap:26px}
   #screen .home0-look{font-size:14px}
   #screen .home0-more{font-size:13px}
 }
