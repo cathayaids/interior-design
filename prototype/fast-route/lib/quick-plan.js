@@ -77,6 +77,16 @@ export function fitPlanSizes(spaces, ping) {
   });
 }
 
+// #222: a total printed on an ad is usually the deed area (權狀), which counts shared space (公設); indoors is about 70 %.
+export const DEED_INDOOR = 0.7;
+/** The 坪 the guessed rooms are spread over: the indoor part of a deed total, or the total itself. */
+export const indoorPing = size => size?.basis === 'deed' ? tenth(size.ping * DEED_INDOOR) : size?.ping;
+/**
+ * Sizes the guessed rooms to the home's total (`size` is {ping, basis?}). A measured outline already has its sizes, so
+ * its rooms are never resized: the list and the quote must stay the size the plan and 3D draw.
+ */
+export const sizeRoomsToTotal = (spaces, size, {measured}) => measured || !size ? spaces : fitPlanSizes(spaces, indoorPing(size));
+
 function labelAt(polygon) {
   const [x, z, w, d] = planBounds(polygon, 0);
   return [x + w / 2, z + d / 2];

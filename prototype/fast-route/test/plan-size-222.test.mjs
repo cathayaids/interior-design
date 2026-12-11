@@ -3,9 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PLAN_PROMPT, PLAN_SCHEMA, planResponseFromAnalysis, printedPing, roomsFromPlan } from '../lib/plan.js';
-import { fitPlanSizes, PING } from '../lib/quick-plan.js';
+import { fitPlanSizes, indoorPing, PING, sizeRoomsToTotal } from '../lib/quick-plan.js';
+import { houseAAnalysis } from './fixtures/plan/house-a.mjs';
 
-const room = (name, length_m, width_m, size_source = 'guessed') => ({ name, length_m, width_m, size_source });
+const room = (name, length_m, width_m, size_source = 'guessed', master_bath = false) => ({ name, length_m, width_m, size_source, master_bath });
 const box = (room_number, x0, z0, x1, z1) => ({ room_number, polygon: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]] });
 
 test('the total printed on the plan is read in 坪, and a missing or odd total gives nothing', () => {
@@ -66,4 +67,54 @@ test('guessed rooms are sized to the confirmed total; read and typed sizes stay'
   // nothing guessed, or no total: unchanged
   assert.equal(fitPlanSizes(spaces, 0), spaces);
   assert.equal(fitPlanSizes([spaces[0]], 30)[0], spaces[0]);
+});
+
+test('without an outline, the one bath the read marks master_bath is 主衛; no 主臥 never makes one', () => {
+  // the ad plan: no-trace, the model named both baths 客衛
+  const ad = [room('客廳', 6, 4), room('主臥', 4, 3.6), room('次臥', 3.4, 3), room('客衛 1', 2.2, 1.6, 'guessed', true), room('客衛 2', 2.2, 1.6)];
+  const names = roomsFromPlan({ is_floor_plan: true, rooms: ad, geometry: null }).map(r => r.name);
+  assert.deepEqual(names.slice(3), ['主衛', '客衛']);
+  assert.equal(names.filter(name => name === '主衛').length, 1);
+  assert.match(PLAN_PROMPT, /master_bath/);
+  assert.ok(PLAN_SCHEMA.properties.rooms.items.required.includes('master_bath'));
+  // no 主臥, or two baths marked: nothing is renamed
+  const noSuite = [room('客廳', 6, 4), room('臥室', 4, 3.6), ...ad.slice(2)];
+  assert.deepEqual(roomsFromPlan({ is_floor_plan: true, rooms: noSuite, geometry: null }).map(r => r.name).slice(3), ['客衛 1', '客衛 2']);
+  const both = [...ad.slice(0, 4), room('客衛 2', 2.2, 1.6, 'guessed', true)];
+  assert.deepEqual(roomsFromPlan({ is_floor_plan: true, rooms: both, geometry: null }).map(r => r.name).slice(3), ['客衛 1', '客衛 2']);
+  // with an outline the drawing decides, not the mark
+  const geometry = { rooms: [box(1, 0, 0, 500, 400), box(2, 500, 0, 900, 360), box(3, 0, 400, 340, 700),
+    box(4, 340, 400, 560, 560), box(5, 900, 0, 1000, 220)] };
+  assert.deepEqual(roomsFromPlan({ is_floor_plan: true, rooms: ad, geometry }).map(r => r.name).slice(3), ['客衛', '主衛']);
+});
+
+test('a measured plan with a printed total keeps its scaled rooms when the owner changes 48 to 33', () => {
+  const raw = { ...houseAAnalysis, total_area: { value: 48, unit: '坪' },
+    rooms: houseAAnalysis.rooms.map(r => r.name === '客廳' ? r : { ...r, size_source: 'scaled' }) };
+  const plan = planResponseFromAnalysis(raw);
+  assert.equal(plan.homeModel?.source?.kind, 'plan');
+  assert.equal(plan.printedPing, 48);
+  const spaces = plan.rooms.map(r => ({ name: r.name, kind: r.name, w: r.len, d: r.wid, ...(r.unsure ? { unsure: true } : {}) }));
+  assert.deepEqual(spaces.filter(space => space.unsure).map(space => space.name), ['書房', '廚房']);
+  for (const size of [{ ping: 48, source: 'printed', basis: 'deed' }, { ping: 33, source: 'confirmed', basis: 'indoor' }]) {
+    const kept = sizeRoomsToTotal(spaces, size, { measured: true });
+    assert.equal(kept, spaces);
+    assert.deepEqual(kept.map(space => [space.name, space.w, space.d]), [['客廳', '4', '3'], ['書房', '3', '3'], ['廚房', '3', '3']]);
+  }
+  // the same rooms without an outline are sized to the total
+  assert.notEqual(sizeRoomsToTotal(spaces, { ping: 33, source: 'confirmed' }, { measured: false })[1].w, '3');
+});
+
+test('a printed 權狀 total sizes the rooms to about 70 % of it; 室內 uses it as is', () => {
+  assert.equal(indoorPing({ ping: 48, basis: 'deed' }), 33.6);
+  assert.equal(indoorPing({ ping: 48, basis: 'indoor' }), 48);
+  assert.equal(indoorPing({ ping: 18, source: 'confirmed' }), 18);
+  const spaces = [
+    { name: '客廳', kind: '客廳', w: '3', d: '3', unsure: true },
+    { name: '主臥', kind: '臥室', w: '3', d: '3', unsure: true },
+    { name: '衛浴', kind: '衛浴', w: '2', d: '2', unsure: true },
+  ];
+  const ping = list => list.reduce((sum, space) => sum + space.w * space.d, 0) / PING;
+  assert.ok(Math.abs(ping(sizeRoomsToTotal(spaces, { ping: 48, basis: 'deed' }, { measured: false })) - 33.6) < 0.6);
+  assert.ok(Math.abs(ping(sizeRoomsToTotal(spaces, { ping: 48, basis: 'indoor' }, { measured: false })) - 48) < 0.6);
 });

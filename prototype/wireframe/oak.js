@@ -10,7 +10,7 @@ import { PLAN_FONT } from './fast-route/lib/plan-font.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
 import { PLAN_ERRORS, MEDIA, planResponseFromAnalysis, savedPlanRoomSize } from './fast-route/lib/plan.js';
 import { ALBUM_MAX, ALBUM_MIN, ALBUM_TYPES, photoDigest, readPlan, readRoomPhotos, readSpaceImage } from './fast-route/lib/plan-client.js';
-import { factsText, fitPlanSizes, planFacts, planSvg, roomPing, SAMPLE_PLAN_ANALYSIS, swatchSvg, whiteModelSvg } from './fast-route/lib/quick-plan.js';
+import { factsText, indoorPing, planFacts, planSvg, roomPing, SAMPLE_PLAN_ANALYSIS, sizeRoomsToTotal, swatchSvg, whiteModelSvg } from './fast-route/lib/quick-plan.js';
 import { PHOTO_RENDER_LIMIT, createPhotoRenderClient, newProjectKey } from './fast-route/lib/photo-render-client.js';
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
@@ -7075,22 +7075,25 @@ function applySpaceFile(state, file, result, {preferReference = false, syncSelec
 /**
  * #222: the home's total size after a read. A total printed on the plan is used as read; without one, a size worked out
  * from guessed rooms is only 暫估 until the owner confirms it. A measured outline needs neither: its size is measured.
- * The guessed rooms are spread over a printed or confirmed total, so the quote follows that total.
+ * The guessed rooms are spread over a printed or confirmed total, so the quote follows that total. A printed total is
+ * taken as 權狀 (basis 'deed') until the owner says it is indoor, so 公設 does not inflate the rooms.
  */
 function readPlanSize(state, printed) {
   const measured = Boolean(measuredHome(state));
   for (const space of state.spaces) delete space.sizedToTotal;
   if (printed) {
-    if (!measured) fitPlanRooms(state, printed);
-    return {ping:printed, source:'printed'};
+    const size = {ping:printed, source:'printed', basis:'deed'};
+    fitPlanRooms(state, size);
+    return size;
   }
   if (measured || !state.spaces.some(space => space.unsure)) return undefined;
   const ping = planFacts(null, state.spaces.map(space => ({kind:space.kind, w:space.w, d:space.d}))).ping;
   return ping ? {ping, source:'guessed'} : undefined;
 }
 // Fitted sizes follow the owner's total: generation keeps them (sizeSource 'plan'), like sizes read from the plan.
-function fitPlanRooms(state, ping) {
-  fitPlanSizes(state.spaces, ping).forEach((fitted, index) => {
+// A measured outline keeps its sizes, so the list and the quote match the plan and 3D.
+function fitPlanRooms(state, size) {
+  sizeRoomsToTotal(state.spaces, size, {measured:Boolean(measuredHome(state))}).forEach((fitted, index) => {
     const space = state.spaces[index];
     if (fitted === space) return;
     Object.assign(space, {w:fitted.w, d:fitted.d, sizedToTotal:true});
@@ -9202,10 +9205,12 @@ function quickReadPanel(state, id, run, note) {
       : el('p', {class:'quick-plan-note'}, picked ? '依你選的大小排這一間。' : '這張圖只讀到房名和大小，3D 會先用示意格局排。'),
     el('ul', {class:'quick-room-list', 'aria-label':'讀到的空間'}, rooms.map(space => {
       const ping = roomPing(home, space), index = state.spaces.indexOf(space);
+      // A guessed room under a guessed or 權狀 total is 暫估 too, not read.
+      const guess = !home && space.unsure && !space.manualDimensions?.size && (!size || size.source === 'guessed' || size.basis === 'deed');
       return el('li', {}, el('button', {type:'button', class:'quick-room', 'aria-pressed':String(index === state.activeSpace), 'data-focus-key':'room:' + space.id,
-        onclick:() => { state.activeSpace = index; render(false); }}, el('span', {}, space.name), el('small', {}, ping ? '約 ' + ping + ' 坪' : '大小待補')));
+        onclick:() => { state.activeSpace = index; render(false); }}, el('span', {}, space.name), el('small', {}, ping ? (guess ? '暫估 ' : '約 ') + ping + ' 坪' : '大小待補')));
     })),
-    size && planSizeForm(state, size),
+    size && !home && planSizeForm(state, size),
     leftOutNote(state, picked),
     el('div', {class:'quick-read-actions'},
       el('a', {href:href('plan-check', id), class:'text-link link-button quick-fix'}, '讀錯了？點這裡改'),
@@ -9231,8 +9236,8 @@ function planSizeForm(state, size) {
     event.preventDefault();
     const ping = Math.round(Number(input.value) * 10) / 10;
     if (!(ping >= 3 && ping <= 300)) { input.reportValidity(); return; }
-    state.wholePlan.size = {ping, source:'confirmed'};
-    fitPlanRooms(state, ping);
+    state.wholePlan.size = {ping, source:'confirmed', ...(size.basis ? {basis:size.basis} : {})};
+    fitPlanRooms(state, state.wholePlan.size);
     saveProjects();
     render(false);
   }},
@@ -9240,8 +9245,13 @@ function planSizeForm(state, size) {
   el('span', {class:'quick-plan-size-tag' + (size.source === 'guessed' ? '' : ' is-confirmed')},
     {printed:'圖上標', confirmed:'已確認', guessed:'暫估'}[size.source]),
   el('button', {type:'submit', class:'button secondary'}, size.source === 'printed' ? '改' : '確認'),
-  // A printed total is often the deed area (權狀), which counts shared space and the balcony.
-  size.source === 'printed' && el('small', {class:'quick-plan-size-note'}, '圖上的坪數可能含公設，可改成室內坪數。'));
+  // A printed total is usually the deed area (權狀), which counts 公設; one tap says it is indoor instead.
+  size.basis && el('span', {class:'quick-plan-basis', role:'group', 'aria-label':'圖上的坪數是'},
+    [['deed', '權狀'], ['indoor', '室內']].map(([basis, label]) => el('button', {type:'button', 'aria-pressed':String(size.basis === basis),
+      onclick:() => { state.wholePlan.size = {...size, basis}; fitPlanRooms(state, state.wholePlan.size); saveProjects(); render(false); }}, label))),
+  size.basis && el('small', {class:'quick-plan-size-note'}, size.basis === 'deed'
+    ? '權狀坪數含公設（大樓共用的地方），房間先用室內約 ' + indoorPing(size) + ' 坪暫估，可改。'
+    : '室內坪數不含公設，房間照這個坪數排。'));
 }
 function assignBriefRooms(state, rooms) {
   if (!(state.spaces ?? []).every(space => space.fromBrief || space.assumed)) return;

@@ -17,12 +17,14 @@ export const PLAN_SCHEMA = {
     rooms: {
       type: 'array',
       items: {
-        type: 'object', additionalProperties: false, required: ['name', 'length_m', 'width_m', 'size_source'],
+        type: 'object', additionalProperties: false, required: ['name', 'length_m', 'width_m', 'size_source', 'master_bath'],
         properties: {
           name: { type: 'string', description: '房間名稱，繁體中文，8 個字以內，例如 客廳、餐廳、廚房、主臥、次臥 1、書房、主衛、客衛' },
           length_m: { type: 'number', description: '室內淨長邊，公尺' },
           width_m: { type: 'number', description: '室內淨短邊，公尺' },
           size_source: { type: 'string', enum: ['labeled', 'scaled', 'guessed'], description: 'labeled＝圖上直接標了這間的尺寸；scaled＝用圖上其他標註、比例尺或坪數換算；guessed＝圖上沒有可換算的依據，只能照常見大小估' },
+          // #222: said by the read itself, so the 主衛 is known even when no outline could be traced.
+          master_bath: { type: 'boolean', description: '這間是衛浴，而且在主臥裡面或門開在主臥（含主臥更衣間）裡才填 true；其他都填 false' },
         },
       },
     },
@@ -37,6 +39,7 @@ rooms 清單要列的：客廳、餐廳、廚房、每一間臥室、書房、�
 客餐廳沒有隔間時，仍然分成「客廳」「餐廳」兩筆，各給自己那一塊的大小。
 
 名稱用繁體中文。臥室最大的叫「主臥」，其餘叫「次臥 1」「次臥 2」；只有一間就叫「臥室」。衛浴在主臥裡面、或門開在主臥裡的叫「主衛」，其餘叫「客衛」；只有一間就叫「衛浴」。圖上有寫名字就照圖上的意思。
+master_bath：衛浴在主臥裡面、或門開在主臥或主臥更衣間裡才填 true，其餘房間都填 false。沒有主臥套房就全部填 false。
 
 圖上若直接印了整戶的總面積（例如「48坪」「室內 158 m²」），照印的數字和單位填 total_area；沒印就填 null。不要把房間加起來，也不要自己估。
 
@@ -159,7 +162,7 @@ export function roomsFromPlan(raw, sourceRooms) {
     if (!r || typeof r.name !== 'string') continue;
     let name = r.name.replace(/[<>&"'\s]+/g, ' ').trim().slice(0, 8);
     if (index === master) name = '主衛';
-    else if (master >= 0 && BATH.test(name) && !/客衛|客浴/.test(name)) name = '客衛';
+    else if (master >= 0 && BATH.test(name)) name = '客衛';
     if (!name) continue;
     const a = Number(r.length_m), b = Number(r.width_m), ok = Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0;
     const hi = ok ? Math.max(a, b) : 3, lo = ok ? Math.min(a, b) : 3;
@@ -188,8 +191,9 @@ const bounds = polygon => {
 };
 /**
  * #222: with two or more baths and none named 主衛, the bath inside the master bedroom or sharing the longest wall with
- * it on the drawing (geometry, in the plan's 0–1000 canvas) is the 主衛. Without a drawing the model's names stay.
- * The other baths are then 客衛. Returns the index in raw.rooms, or -1.
+ * it on the drawing (geometry, in the plan's 0–1000 canvas) is the 主衛. Without an outline of the master bedroom, the
+ * one bath the read marked master_bath is. Without either, or with no 主臥, the names stay. The other baths are then
+ * 客衛. Returns the index in raw.rooms, or -1.
  */
 export function masterBathIndex(raw) {
   const names = raw.rooms.map(room => typeof room?.name === 'string' ? room.name.trim() : '');
@@ -203,7 +207,10 @@ export function masterBathIndex(raw) {
       ? bounds(polygon) : null;
   };
   const bedroom = outline(master);
-  if (!bedroom) return -1;
+  if (!bedroom) {
+    const marked = baths.filter(index => raw.rooms[index]?.master_bath === true);
+    return marked.length === 1 ? marked[0] : -1;
+  }
   const touch = 12;   // canvas units (long side 1000): a drawn wall's thickness
   const overlap = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
   let best = -1, bestShared = 0;

@@ -1,4 +1,5 @@
-// #222 plan reader: a guessed total is 暫估 and confirmed in one step before the quote, a printed total is used as read,
+// #222 plan reader: a guessed total is 暫估 and confirmed in one step before the quote, a printed total is taken as 權狀
+// (rooms sized to about 70 %) until one tap says 室內, guessed rooms say 暫估 until the total is confirmed,
 // 陽台 and 玄關 are said to be left out, and the room view's 平面 shows the home's plan with that room marked.
 // The AI services are answered here with synthetic plans; nothing is sent anywhere.
 //   node prototype/wireframe/plan-reader.e2e.mjs http://127.0.0.1:5173/ [1440|1920|390 ...]
@@ -51,6 +52,8 @@ async function run(width) {
     await main.locator('.quick-read-facts').waitFor();
   };
   const facts = () => main.locator('.quick-read-facts').innerText();
+  const chips = () => main.locator('.quick-room small').allInnerTexts();
+  const roomPing = async () => (await stored(page, projectOf(page))).draft.spaces.reduce((sum, space) => sum + space.w * space.d, 0) / 3.305785;
   const confirm = async ping => {
     const form = main.locator('.quick-plan-size');
     await form.getByLabel('整戶坪數').fill(String(ping));
@@ -69,6 +72,7 @@ async function run(width) {
   await upload();
   assert.doesNotMatch(await facts(), /坪/, 'a guessed total is not shown as read');
   await main.locator('.quick-plan-size-tag', {hasText:'暫估'}).waitFor();
+  assert.ok((await chips()).every(text => /^暫估 [\d.]+ 坪$/.test(text)), 'guessed rooms under a guessed total say 暫估: ' + await chips());
   await main.getByText('陽台、玄關不算在房間清單和報價裡。', {exact:true}).waitFor();
   await shot('p222-read-guessed');
   await confirm(30);
@@ -76,6 +80,7 @@ async function run(width) {
   assert.deepEqual(first.draft.wholePlan.size, {ping:30, source:'confirmed'});
   const area = first.draft.spaces.reduce((sum, space) => sum + space.w * space.d, 0) / 3.305785;
   assert.ok(Math.abs(area - 30) < 0.6, 'rooms come to ' + area + ' 坪');
+  assert.ok((await chips()).every(text => /^約 [\d.]+ 坪$/.test(text)), 'confirmed: ' + await chips());
   await shot('p222-read-confirmed');
   const firstQuote = await quote();
   const drawn = await stored(page, projectOf(page));
@@ -109,17 +114,27 @@ async function run(width) {
   await modes.getByRole('button', {name:'環繞', exact:true}).click();
   await page.waitForFunction(() => /view=orbit/.test(location.hash) && !document.querySelector('.focus-home-plan'));
 
-  // 4. A total printed on the plan is used as read and the rooms are sized to it.
+  // 4. A total printed on the plan is read as 權狀 by default: it includes 公設, so the rooms get about 70 % (暫估).
   answer = PRINTED;
   await upload();
   assert.match(await facts(), /圖上標 30 坪/);
   await main.locator('.quick-plan-size-tag', {hasText:'圖上標'}).waitFor();
-  const printed = await stored(page, projectOf(page));
-  assert.deepEqual(printed.draft.wholePlan.size, {ping:30, source:'printed'});
+  const basis = main.getByRole('group', {name:'圖上的坪數是'});
+  assert.equal(await basis.getByRole('button', {name:'權狀', exact:true}).getAttribute('aria-pressed'), 'true');
+  await main.getByText('權狀坪數含公設（大樓共用的地方），房間先用室內約 21 坪暫估，可改。', {exact:true}).waitFor();
+  assert.deepEqual((await stored(page, projectOf(page))).draft.wholePlan.size, {ping:30, source:'printed', basis:'deed'});
+  assert.ok(Math.abs(await roomPing() - 21) < 0.6, 'rooms come to the indoor estimate, not the deed total');
+  assert.ok((await chips()).every(text => text.startsWith('暫估 ')), 'rooms under a 權狀 total say 暫估: ' + await chips());
   await shot('p222-read-printed');
-  // A printed deed total can be corrected in the same one step.
+  // One tap says the number is indoor: the rooms use it as is.
+  await basis.getByRole('button', {name:'室內', exact:true}).click();
+  await main.getByText('室內坪數不含公設，房間照這個坪數排。', {exact:true}).waitFor();
+  assert.ok(Math.abs(await roomPing() - 30) < 0.6);
+  assert.ok((await chips()).every(text => text.startsWith('約 ')));
+  await shot('p222-read-printed-indoor');
+  // A printed total can be corrected in the same one step and keeps what the owner said it is.
   await confirm(26);
-  assert.deepEqual((await stored(page, projectOf(page))).draft.wholePlan.size, {ping:26, source:'confirmed'});
+  assert.deepEqual((await stored(page, projectOf(page))).draft.wholePlan.size, {ping:26, source:'confirmed', basis:'indoor'});
 
   assert.deepEqual(errors, []);
   await browser.close();
