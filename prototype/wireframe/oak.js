@@ -6572,18 +6572,36 @@ const sayIcon = () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 32);
    The pictures are ours (imagery/home-looks/SOURCES.md); 示意 says it is an example, not the user's home. */
 const HOME_LAYERS = [['nord', 'high'], ['oak', 'low'], ['wabi', 'low']];
 const HOME_LOOKS = [['oak', '木質'], ['nord', '北歐'], ['wabi', '侘寂']];
-const HOME_SIZES = '(min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 104vw';
+const HOME_SIZES = '(min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 100vw';
 function entryHomeScene() {
   // The browser picks the file for the shown width and pixel ratio. sizes comes before srcset and src comes last: WebKit
   // starts loading as soon as either is set, and without sizes it took the image as 100vw wide and fetched the 2560 files.
+  // Each look is a <picture>: AVIF (about half the bytes) where the browser takes it, WebP otherwise.
+  // 木質 and 侘寂 (low) hold their files in data-srcset／data-src until the page has loaded, as in index.html, so 北歐
+  // (the largest paint) does not share the line with them; a scene built later wakes them at once.
   const layer = ([name, priority]) => {
+    const files = type => [900, 1200, 1800, 2560].map(width => './imagery/home-looks/' + name + '-' + width + '.' + type + ' ' + width + 'w').join(', ');
+    const src = './imagery/home-looks/' + name + '-1200.webp';
+    const later = priority === 'low';
+    const set = type => later ? {'data-srcset':files(type)} : {srcset:files(type)};
     const img = el('img', {class:'home0-layer home0-' + name, alt:'', width:1536, height:1024, decoding:'async', fetchpriority:priority, sizes:HOME_SIZES,
-      srcset:[900, 1200, 1800, 2560].map(width => './imagery/home-looks/' + name + '-' + width + '.webp ' + width + 'w').join(', ')});
-    img.setAttribute('src', './imagery/home-looks/' + name + '-1200.webp');
-    return img;
+      ...(later ? {'data-srcset':files('webp'), 'data-src':src} : {})});
+    const picture = el('picture', {}, el('source', {type:'image/avif', sizes:HOME_SIZES, ...set('avif')}), img);
+    // Files only once the img is inside its <picture>: WebKit picks at once and would fetch the WebP as well.
+    if (!later) { img.setAttribute('srcset', files('webp')); img.setAttribute('src', src); }
+    return picture;
   };
+  const house = el('div', {class:'home0-house'}, HOME_LAYERS.map(layer), el('span', {class:'home0-tag', 'aria-hidden':'true'}, '示意'));
+  const wake = () => {
+    if (!house.isConnected) return;
+    for (const node of house.querySelectorAll('[data-srcset]:not([srcset])')) {
+      node.srcset = node.dataset.srcset;
+      if (node.dataset.src) node.src = node.dataset.src;
+    }
+  };
+  if (document.readyState === 'complete') requestAnimationFrame(wake); else addEventListener('load', wake, {once:true});
   return el('div', {class:'home0-scene', role:'img', 'aria-label':'示意：同一個兩房一廳的家，換成北歐、木質、侘寂風格', 'data-keep-node':'home-scene'},
-    el('div', {class:'home0-house'}, HOME_LAYERS.map(layer), el('span', {class:'home0-tag', 'aria-hidden':'true'}, '示意')),
+    house,
     el('div', {class:'home0-looks'}, HOME_LOOKS.map(([key, name]) => el('span', {class:'home0-look home0-look-' + key}, name)),
       el('span', {class:'home0-more'}, '還有 ' + (STYLE_CATEGORIES.length - HOME_LOOKS.length) + ' 種')));
 }

@@ -6072,13 +6072,14 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 #screen .home0-scene{flex:1 1 0;min-height:0;container-type:size;display:flex;flex-direction:column;align-items:center;padding-top:22px}
 /* The home takes what is left of the visible height (svh: Safari with its toolbars) after the labels (43 px) and at
    least 20 px down to 開始設計, so nothing ever meets. A taller screen than the board (390×844) shares the extra
-   height above and below. The pictures are 3:2 with a see-through background and their own soft shadow. */
-#screen .home0-house{position:relative;flex:none;width:min(104vw,calc((100cqh - 63px) * 3 / 2));aspect-ratio:3/2;
-  margin-top:max(0px,calc((100cqh - min(69.333vw,100cqh - 63px) - 131px) / 2))}
+   height above and below. It keeps 16 px from each side of the screen. The pictures are 3:2 with a see-through background and their own soft shadow. */
+#screen .home0-house{position:relative;flex:none;width:min(calc(100vw - 32px),calc((100cqh - 63px) * 3 / 2));aspect-ratio:3/2;
+  margin-top:max(0px,calc((100cqh - min((100vw - 32px) * 2 / 3,100cqh - 63px) - 131px) / 2))}
 #screen .home0-layer{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;animation:15s ease-in-out infinite}
 #screen .home0-oak{animation-name:h0Oak}
 #screen .home0-wabi{animation-name:h0Wabi}
-#screen .home0-tag{position:absolute;left:4%;top:8%;padding:2px 10px;border-radius:12px;background:#FFFFFF;
+/* 示意 sits just above the home's right corner on phones and tablets, off the picture and clear of the words. */
+#screen .home0-tag{position:absolute;right:0;bottom:calc(100% + 4px);padding:2px 10px;border-radius:12px;background:#FFFFFF;
   box-shadow:0 0 0 1px rgba(31,29,26,.09);color:var(--muted);font-size:12px;line-height:1.6}
 #screen .home0-looks{flex:none;display:flex;align-items:baseline;gap:18px;margin-top:16px}
 #screen .home0-look{position:relative;padding-bottom:6px;font-size:13px;font-weight:600;line-height:1.6;color:var(--ink);animation:15s ease-in-out infinite}
@@ -6134,7 +6135,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-go{grid-column:1;grid-row:4;align-self:start;align-items:flex-start;margin:14px 22px 0;gap:6px}
   #screen .home0-start{align-self:auto;min-height:52px}
   #screen .home0-scene{grid-column:2;grid-row:2/6;padding-top:4px}
-  #screen .home0-house{width:min(100cqw,calc((100cqh - 43px) * 3 / 2));margin-top:0}
+  #screen .home0-house{width:min(calc(100cqw - 32px),calc((100cqh - 43px) * 3 / 2));margin-top:0}
 }
 /* Wider (NH0): the words on the left, the home large on the right (840 px at 1440, 1280 px at 1920).
    On a short window it also shrinks with the height, so the style names under it stay on screen. */
@@ -6155,7 +6156,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-scene{--w:min(1280px,calc(100vw - 600px),calc((100svh - 150px) * 1.5));position:absolute;right:32px;
     top:max(72px,calc(50svh - var(--w) / 3 - 16px));width:var(--w);aspect-ratio:3/2;display:block;padding:0;container-type:normal}
   #screen .home0-house{width:100%;margin-top:0}
-  #screen .home0-tag{font-size:13px}
+  #screen .home0-tag{left:4%;top:8%;right:auto;bottom:auto;font-size:13px}
   #screen .home0-looks{position:absolute;left:0;right:0;top:calc(100% + 12px);justify-content:center;margin:0;gap:26px}
   #screen .home0-look{font-size:14px}
   #screen .home0-more{font-size:13px}
