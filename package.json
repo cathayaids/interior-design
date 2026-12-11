@@ -10,6 +10,7 @@
     "sharp": "0.35.6"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@gltf-transform/core": "4.5.1",
     "@nhatnguyet/fengshui": "0.4.0",
     "esbuild": "0.25.12",
@@ -17,6 +18,9 @@
     "qrcode": "1.5.4"
   },
   "scripts": {
+    "lint": "biome check",
+    "lint:fix": "biome check --write",
+    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true",
     "db:up": "docker compose up -d db",
     "db:migrate": "node scripts/db-migrate.mjs",
     "db:test-reset": "node scripts/db-test-reset.mjs",

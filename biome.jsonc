@@ -1,0 +1,54 @@
+// Biome lint config (issue #215). `npm run lint` checks the repo, the pre-commit hook checks staged files, and the
+// `lint` CI job gates PRs. Errors fail; warnings and infos are printed only.
+// Every rule turned off below floods the existing code; the count is the hits on main 7e6afdc. Turn one back on in
+// its own PR together with the fixes (fixes under prototype/ change the built site, so they need a normal UI review).
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+	"files": {
+		"ignoreUnknown": true,
+		// vendor: third-party three.js copies; catalog/legacy/baseline: a frozen generated file kept for a comparison test
+		"includes": ["**", "!**/vendor", "!catalog/legacy/baseline"]
+	},
+	// Off until the separate whole-repo reformat PR; turning it on now would flag almost every file.
+	"formatter": { "enabled": false },
+	"assist": { "enabled": false },
+	// Out of scope for #215 (JS/MJS/CSS/JSON). HTML would add ~300 a11y errors, mostly in the archived proposal decks.
+	"html": { "linter": { "enabled": false } },
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"suspicious": {
+				// 64: `while ((m = re.exec(s)))` and `(cache[k] ||= ...)` are house idioms
+				"noAssignInExpressions": "off",
+				// 70: `forEach(x => list.push(x))` style arrows; the returned value is ignored on purpose
+				"useIterableCallbackReturn": "off",
+				// 6: modules define a local HTML `escape()` helper; the global `escape` is deprecated and unused
+				"noShadowRestrictedNames": "off",
+				// 3: scripts/apply-visual-spec.mjs uses \x00 / \u0000 on purpose as placeholder markers
+				"noControlCharactersInRegex": "off"
+			},
+			// 4: `[^]` is used on purpose in e2e regexes to mean "any character, newlines included"
+			"correctness": { "noEmptyCharacterClassInRegex": "off" },
+			"style": {
+				// 2651: string concatenation is everywhere; style only
+				"useTemplate": "off",
+				// 1357: oak.css orders rules by screen, not by specificity; reordering risks visual changes
+				"noDescendingSpecificity": "off"
+			},
+			// 64: oak.css uses !important for phone and state overrides
+			"complexity": { "noImportantStyles": "off" },
+			// 201: code and tests read innerText on purpose (rendered, visible text, not textContent)
+			"performance": { "useDomNodeTextContent": "off" }
+		}
+	},
+	"overrides": [
+		{
+			// One known duplicate `check` icon (two identical entries). Kept as a warning here and an error everywhere
+			// else, because removing it would change a built file; fix it in a normal UI PR.
+			"includes": ["prototype/wireframe/ui/icons.js"],
+			"linter": { "rules": { "suspicious": { "noDuplicateObjectKeys": "warn" } } }
+		}
+	]
+}
