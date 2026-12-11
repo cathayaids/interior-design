@@ -1,0 +1,33 @@
+#!/bin/sh
+# Lints the staged content of each staged file (the index, not the working tree) with Biome (biome.jsonc) and blocks
+# the commit on any lint error. Warnings are printed but do not block. To skip it once on purpose: git commit --no-verify
+# Installed by `npm ci` / `npm install` (the `prepare` script sets core.hooksPath to .githooks). core.hooksPath is shared
+# by every worktree of a clone, so where Biome is not installed the hook only warns; the `lint` CI job stays the gate.
+root=$(git rev-parse --show-toplevel) || exit 1
+biome="$root/node_modules/.bin/biome"
+if ! "$biome" --version >/dev/null 2>&1; then
+  echo "pre-commit: warning: Biome is not installed in this checkout, so the staged files were not linted." >&2
+  echo "pre-commit: run 'npm ci' to turn the check on. The lint CI job still checks every PR." >&2
+  exit 0
+fi
+cd "$root" || exit 1
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/pre-commit-lint.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' INT TERM
+
+# Copy the staged version of every added, copied, modified or renamed file that Biome lints into $tmp, keeping its repo
+# path (deleted files have nothing to lint). NUL-separated, so any file name works. No stash: the work tree is untouched.
+git diff --cached --name-only --diff-filter=ACMR -z -- \
+  '*.js' '*.mjs' '*.cjs' '*.jsx' '*.ts' '*.tsx' '*.json' '*.jsonc' '*.css' |
+  git checkout-index -z --stdin --prefix="$tmp/" || exit 1
+[ -n "$(ls -A "$tmp")" ] || exit 0
+# Lint with the staged biome.jsonc, or the one on disk when it is not in the index.
+[ -e "$tmp/biome.jsonc" ] || git checkout-index --prefix="$tmp/" -- biome.jsonc 2>/dev/null || cp biome.jsonc "$tmp/" || exit 1
+
+if ! (cd "$tmp" && "$biome" check --vcs-enabled=false --no-errors-on-unmatched .); then
+  echo >&2
+  echo "pre-commit: commit blocked by the lint errors above, found in the staged version of these files." >&2
+  echo "pre-commit: fix them, stage the fix with 'git add', and commit again ('npx biome check --write <file>' applies the safe fixes)." >&2
+  exit 1
+fi

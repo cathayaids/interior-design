@@ -24,6 +24,13 @@ Every change starts from a GitHub issue and ends in a reviewed, tested pull requ
 - Commit author `cathayaids` (Vercel Hobby deploys only that author). Messages say what users get and end with `Refs #<issue>`.
 - No force-push or history rewrite on shared branches.
 
+### Lint and the pre-commit hook
+- Linter: [Biome](https://biomejs.dev), pinned in `package.json`, rules in `biome.jsonc` (the recommended set; each turned-off rule has its reason there). The formatter is off until a separate reformat PR.
+- `npm run lint` checks the whole repo; `npm run lint:fix` applies the safe fixes. Errors fail; warnings are printed only.
+- `npm ci` / `npm install` installs the hook: it sets `git config core.hooksPath .githooks`. Check with `git config core.hooksPath`.
+- The hook `.githooks/pre-commit` lints the staged content of the staged files (not unstaged edits) and blocks the commit on any error. Skip it once on purpose with `git commit --no-verify`; the `lint` CI job still runs on every PR to `main` and `dev`.
+- `core.hooksPath` is shared by every worktree of a clone. In a checkout without Biome installed (no or an old `node_modules`), the hook only prints a warning and lets the commit through; CI lint stays the gate.
+
 ## 3. Pull requests
 - Use the PR template (`.github/pull_request_template.md`). Title: `<type>(<scope>): <imperative summary, ≤ 72 chars>`, type one of feat | fix | perf | refactor | docs | test | build | ci | chore | revert. A reviewer with zero context must understand what changed and why within 2 minutes without reading the diff. Fill Summary, Motivation (`Closes #n`), Changes, Design decisions & alternatives, Test plan, Results (before → after; screenshots at 390 and 1440 for UI), Risk & rollout, Security, Reviewer notes (same-head sign-off) and the Author checklist; delete other sections that do not apply, but never the sign-off block.
 - Required before merge, all on the same head SHA:

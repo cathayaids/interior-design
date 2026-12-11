@@ -1,0 +1,32 @@
+name: lint
+
+# Biome lint (biome.jsonc) on every pull request to main and dev, with no path filter, so the `lint` job can be a
+# required check. The same check runs locally as `npm run lint` and, on staged files, in the pre-commit hook.
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # Biome ships as a prebuilt binary; no install scripts are needed. Only errors fail the job, so only errors are
+      # printed; run `npm run lint` locally to see the warnings too.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run lint -- --diagnostic-level=error --reporter=github --reporter=default
