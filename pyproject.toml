@@ -1,0 +1,10 @@
+# Tool settings only: this repo has no Python package. The few Python scripts are checked by isort and black in the
+# pre-commit hook (.githooks/pre-commit) and in the `python-format` job of .github/workflows/lint.yml.
+# The pinned versions live in requirements-dev.txt.
+
+[tool.black]
+line-length = 120
+
+[tool.isort]
+profile = "black"
+line_length = 120

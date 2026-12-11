@@ -1,7 +1,7 @@
 name: lint
 
-# Biome lint (biome.jsonc) on every pull request to main and dev, with no path filter, so the `lint` job can be a
-# required check. The same check runs locally as `npm run lint` and, on staged files, in the pre-commit hook.
+# Biome lint (biome.jsonc) and Python format checks on every pull request to main and dev, with no path filter, so both jobs can be
+# required checks. The same checks run locally (`npm run lint`, isort, black) and, on staged files, in the pre-commit hook.
 on:
   pull_request:
     branches: [main, dev]
@@ -30,3 +30,17 @@ jobs:
       # printed; run `npm run lint` locally to see the warnings too.
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run lint -- --diagnostic-level=error --reporter=github --reporter=default
+
+  # isort + black in check mode on every tracked Python file (settings in pyproject.toml, versions pinned in
+  # requirements-dev.txt). Same check as the pre-commit hook; no path filter, so it can be a required check.
+  python-format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+      - run: git ls-files -z '*.py' | xargs -0 isort --check-only --diff
+      - run: git ls-files -z '*.py' | xargs -0 black --check --diff

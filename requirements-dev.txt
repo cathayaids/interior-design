@@ -1,0 +1,4 @@
+# Python format checkers for the pre-commit hook and the `python-format` CI job. Install with:
+#   python3 -m pip install -r requirements-dev.txt
+black==24.10.0
+isort==5.13.2

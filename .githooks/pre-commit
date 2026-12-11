@@ -1,33 +1,73 @@
 #!/bin/sh
-# Lints the staged content of each staged file (the index, not the working tree) with Biome (biome.jsonc) and blocks
-# the commit on any lint error. Warnings are printed but do not block. To skip it once on purpose: git commit --no-verify
+# Checks the staged content of each staged file (the index, not the working tree) and blocks the commit on any error:
+#   - JS/TS/JSON/CSS: Biome lint (biome.jsonc). Warnings are printed but do not block.
+#   - Python: isort and black in check mode (settings in pyproject.toml, versions in requirements-dev.txt).
+# To skip it once on purpose: git commit --no-verify
 # Installed by `npm ci` / `npm install` (the `prepare` script sets core.hooksPath to .githooks). core.hooksPath is shared
-# by every worktree of a clone, so where Biome is not installed the hook only warns; the `lint` CI job stays the gate.
+# by every worktree of a clone, so where a checker is not installed the hook only warns; the lint CI jobs stay the gate.
 root=$(git rev-parse --show-toplevel) || exit 1
-biome="$root/node_modules/.bin/biome"
-if ! "$biome" --version >/dev/null 2>&1; then
-  echo "pre-commit: warning: Biome is not installed in this checkout, so the staged files were not linted." >&2
-  echo "pre-commit: run 'npm ci' to turn the check on. The lint CI job still checks every PR." >&2
-  exit 0
-fi
 cd "$root" || exit 1
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pre-commit-lint.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
-trap 'exit 1' INT TERM
+trap 'exit 1' HUP INT TERM
+failed=0
 
-# Copy the staged version of every added, copied, modified or renamed file that Biome lints into $tmp, keeping its repo
-# path (deleted files have nothing to lint). NUL-separated, so any file name works. No stash: the work tree is untouched.
-git diff --cached --name-only --diff-filter=ACMR -z -- \
-  '*.js' '*.mjs' '*.cjs' '*.jsx' '*.ts' '*.tsx' '*.json' '*.jsonc' '*.css' |
-  git checkout-index -z --stdin --prefix="$tmp/" || exit 1
-[ -n "$(ls -A "$tmp")" ] || exit 0
-# Lint with the staged biome.jsonc, or the one on disk when it is not in the index.
-[ -e "$tmp/biome.jsonc" ] || git checkout-index --prefix="$tmp/" -- biome.jsonc 2>/dev/null || cp biome.jsonc "$tmp/" || exit 1
+# Copies the staged version of every added, copied, modified or renamed file that matches the given pathspecs into
+# the directory $1, keeping its repo path (deleted files have nothing to check). NUL-separated, so any file name works.
+# No stash: the work tree is untouched.
+stage_copy() {
+  dir=$1
+  shift
+  mkdir -p "$dir" || exit 1
+  git diff --cached --name-only --diff-filter=ACMR -z -- "$@" | git checkout-index -z --stdin --prefix="$dir/" || exit 1
+}
 
-if ! (cd "$tmp" && "$biome" check --vcs-enabled=false --no-errors-on-unmatched .); then
-  echo >&2
-  echo "pre-commit: commit blocked by the lint errors above, found in the staged version of these files." >&2
-  echo "pre-commit: fix them, stage the fix with 'git add', and commit again ('npx biome check --write <file>' applies the safe fixes)." >&2
-  exit 1
+# Copies the staged version of a config file into $1, or the one on disk when it is not in the index.
+stage_config() {
+  [ -e "$1/$2" ] || git checkout-index --prefix="$1/" -- "$2" 2>/dev/null || cp "$2" "$1/" || exit 1
+}
+
+# --- JS/TS/JSON/CSS: Biome ---
+stage_copy "$tmp/js" '*.js' '*.mjs' '*.cjs' '*.jsx' '*.ts' '*.tsx' '*.json' '*.jsonc' '*.css'
+if [ -n "$(ls -A "$tmp/js")" ]; then
+  biome="$root/node_modules/.bin/biome"
+  if ! "$biome" --version >/dev/null 2>&1; then
+    echo "pre-commit: warning: Biome is not installed in this checkout, so the staged JS/JSON/CSS files were not linted." >&2
+    echo "pre-commit: run 'npm ci' to turn the check on. The lint CI job still checks every PR." >&2
+  else
+    stage_config "$tmp/js" biome.jsonc
+    if ! (cd "$tmp/js" && "$biome" check --vcs-enabled=false --no-errors-on-unmatched .); then
+      echo >&2
+      echo "pre-commit: commit blocked by the lint errors above, found in the staged version of these files." >&2
+      echo "pre-commit: fix them, stage the fix with 'git add', and commit again ('npx biome check --write <file>' applies the safe fixes)." >&2
+      failed=1
+    fi
+  fi
 fi
+
+# --- Python: isort + black ---
+stage_copy "$tmp/py" '*.py'
+if [ -n "$(ls -A "$tmp/py")" ]; then
+  # Use the checkers on PATH, or the ones in a repo-local .venv.
+  isort=isort
+  black=black
+  if ! { "$isort" --version && "$black" --version; } >/dev/null 2>&1; then
+    isort="$root/.venv/bin/isort"
+    black="$root/.venv/bin/black"
+  fi
+  if ! { "$isort" --version && "$black" --version; } >/dev/null 2>&1; then
+    echo "pre-commit: warning: isort/black are not installed, so the staged Python files were not checked." >&2
+    echo "pre-commit: run 'python3 -m pip install -r requirements-dev.txt' to turn the check on. The python-format CI job still checks every PR." >&2
+  else
+    stage_config "$tmp/py" pyproject.toml
+    if ! (cd "$tmp/py" && "$isort" --check-only --diff . && "$black" --check --diff .); then
+      echo >&2
+      echo "pre-commit: commit blocked: the staged Python files above are not formatted." >&2
+      echo "pre-commit: run 'isort <file> && black <file>', stage the result with 'git add', and commit again." >&2
+      failed=1
+    fi
+  fi
+fi
+
+exit "$failed"
