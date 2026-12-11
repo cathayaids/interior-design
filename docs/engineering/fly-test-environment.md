@@ -73,8 +73,12 @@ Since 2026-12-10 `/data/catalog.sqlite` is the one master copy of the furniture 
   against the commit before it: no number twice, no gap in catalogue migrations, no edited, renamed or deleted file
   (label `catalog-change-fix` allows editing an unpublished change file), new numbers above the highest one.
 - After the push to `main` (a merge), `fly-test-deploy.yml` reads Fly (schema and published change files). When something waits, the job
-  `catalog` in the GitHub environment **`fly-catalog`** waits for one approval (anyone with write access: vic4code,
-  mikachiu, Even-s, chrisccpai, cathayaids; approving your own merge is allowed). Then: read Fly again → stop if Fly already runs a commit this one does not contain (an
+  `catalog` runs in the GitHub environment **`fly-catalog`**. During early development it has no Required reviewers
+  (AD-128, user decision 2026-12-11; to be reconsidered before going public, AD-026): the job starts at once and the
+  person who merged or pushed (`github.actor`) is recorded on each change set and in the summary as
+  「未設核准，由 gh:<login> 觸發」. If reviewers are set again (any of vic4code, mikachiu, Even-s, chrisccpai,
+  cathayaids; approving your own merge allowed), the job waits for one approval and records the approver, with no
+  code change. A login that is not a plain GitHub login (a bot) stops the job before anything changes. Then: read Fly again → stop if Fly already runs a commit this one does not contain (an
   older or re-run job never goes back) → at least 5 × the catalogue free → back up to `/data/backups/before-migrate/`
   → deploy this commit when Fly runs another one (only if its code passed the checks in this run, or it differs from
   the running image in change files and docs only) → `catalog-migrate.mjs --allow-master` → `catalog-check.mjs` →
@@ -82,21 +86,22 @@ Since 2026-12-10 `/data/catalog.sqlite` is the one master copy of the furniture 
 - When this job deployed new code and the deploy or the migrate then failed, it reads the schema again: unchanged →
   it deploys the previous image back; changed → the new code stays and the run says "ask SRE". A failed apply does
   not roll the code back (files published before the failure stay published).
-- While a migration waits for approval, the code deploy waits too (the new code needs the new schema). The normal
+- While a migration waits (for an approval, when reviewers are set, or for the `catalog` job), the code deploy waits too (the new code needs the new schema). The normal
   deploy job runs only when nothing waits for a migration; it also refuses to put an older commit over a newer one.
 - A push with only change files or docs skips the browser checks and the normal deploy; the `catalog` job deploys it
-  (after the approval) only when Fly runs an older image whose code differs from this commit only in change files and
-  docs. Such a push fails, with a message, while an earlier migration still waits or was rejected: approve or fix that
-  first.
+  (after the approval, when reviewers are set) only when Fly runs an older image whose code differs from this commit only in change files and
+  docs. Such a push fails, with a message, while an earlier migration still waits, was rejected or failed: approve or
+  fix that first.
 - Change file names must match `NNNN-lowercase-words.json`; any other name in `catalog/changes/` stops the run.
 - Each step on the machine counts as done only when the script also printed its report (`schema A → B: applied …`,
   `ok` lines from `catalog-check`, the `CATALOG_SUMMARY_END` line from `apply`), not on exit code 0 alone.
-- **What the approval protects, and what not.** It is a "look before the catalogue changes" step for people, not a
+- **What the approval protects, and what not** (when reviewers are set; now there are none, so the protections are
+  the backup, the free-space check, `catalog:check` and the rollback of a failed migrate). It is a "look before the catalogue changes" step for people, not a
   security wall against someone who can merge or push to `main`: before the approval, the read-only inventory
   step already runs this commit's `scripts/fly-ci.sh` and `scripts/catalog-fly-helper.mjs` on the machine, and a
   normal code push deploys new server code without approval. The run summary flags pushes that change the release
-  code (workflows, `fly.toml`, `Dockerfile`, `scripts/fly-ci.sh`, `scripts/catalog*`, `server/catalog-*.js`); then
-  ask SRE before you approve.
+  code (workflows, `fly.toml`, `Dockerfile`, `scripts/fly-ci.sh`, `scripts/catalog*`, `server/catalog-*.js`); SRE
+  should review such a pull request before it is merged (and before approving, when reviewers are set).
 - The catalogue admin API stays closed: no `CATALOG_ADMIN_KEYS`, `POST /api/catalog-admin` answers 503.
 - Never upload over the master or run `catalog-migrate`, `catalog-import` or `sqlite3` writes on the machine by hand.
   If it must happen (a restore), SRE backs up first and records it on the board.
@@ -143,7 +148,8 @@ same checks as `site.yml` (unit, build, six browser shards, Postgres server test
 `flyctl deploy --remote-only --image-label <short commit>`, then checks `/health` and that the machine runs that image.
 One deploy at a time; a newer push replaces a waiting one. The token is `FLY_API_TOKEN`, a deploy token for this app
 only, kept as a secret of the GitHub environments `fly-test` and `fly-catalog` (deployment branches:
-`main` only; `fly-catalog` also has Required reviewers: the five people with write access). Without it the Fly jobs are skipped and the
+`main` only; `fly-catalog` has no Required reviewers during early development, AD-128). Without it the Fly jobs are
+skipped and the
 run stays green. The code deploy and the catalogue job share one concurrency group, so they never touch Fly at once.
 
 Roll back to an earlier commit (a failed deploy keeps the previous release by itself). First check the schema with the

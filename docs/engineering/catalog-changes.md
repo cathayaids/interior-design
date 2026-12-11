@@ -6,7 +6,8 @@
 PR：migration 和／或 catalog/changes/NNNN-說明.json
   → CI 在測試庫上試跑（fixture → 之後的 migration → 變更檔），summary 列出修改前後
   → 合併進 main（或直接推送到 main；整合分支 feat/3d-asset-manager 不會部署，AD-127）
-  → 部署：碰到家具庫的合併要有一位有寫入權限的人在 GitHub 的 fly-catalog 環境按核准（自己核准也可以）
+  → 部署：前期開發不設核准人（AD-128，使用者 12-11 決定；對外開放前重新評估，AD-026），合併後自動套用，
+    紀錄寫「未設核准，由 gh:<合併的人> 觸發」。以後 fly-catalog 重新設核准人，就改成等一位有寫入權限的人按核准
   → Fly：備份 → migrate → 在副本上預演並比對 → 逐檔發布，每檔 r+1
 ```
 
@@ -43,7 +44,7 @@ PR：migration 和／或 catalog/changes/NNNN-說明.json
 檔名 `catalog/migrations/NNNN_名稱.sql`，編號接下去，檔案裡設 `PRAGMA user_version = NNNN`。已套用過的 migration 不能改。
 加欄位到有修訂紀錄的表時，要重建那張表的紀錄觸發器（見 [scripts/catalog/log-triggers.mjs](../../scripts/catalog/log-triggers.mjs) 開頭的說明）。這支腳本只產生 `CREATE TRIGGER`，前面的 `DROP TRIGGER` 要自己寫進 migration；漏了的話 `catalog-admin` 測試會失敗。
 
-**新舊結構都要能跑。** 部署時新程式先上線，migrate 要等核准後才跑，中間新程式會對著舊結構。所以：
+**新舊結構都要能跑。** 部署時新程式先上線，migrate 在後面才跑（設了核准人時還要等核准），中間新程式會對著舊結構。所以：
 - migration 只能「加」：加表、加欄位（允許 NULL 或有預設值）、加索引；
 - 讀新欄位的程式，在欄位還不存在時要退回舊的行為，不能回 500；
 - 改名、刪欄位、改型別要分兩次部署：先加新的並搬資料，下一次再拿掉舊的。
@@ -67,7 +68,7 @@ npm run catalog:fixture-refresh                       # 整理 fixture（只在�
 SRE 的 job 依序：部署新映像 → 盤點 Fly → 備份 → `catalog:migrate` → 下面這個指令。
 
 ```sh
-env CATALOG_APPROVER=<按核准的人的 GitHub 帳號> CATALOG_RUN_URL=<這次執行的網址> \
+env CATALOG_APPROVER=<GitHub 帳號> CATALOG_APPROVAL=<approved 或 none> CATALOG_RUN_URL=<這次執行的網址> \
     CATALOG_CHANGES_PRS_FILE=<PR 對照表> CATALOG_COMMIT=<部署的 commit> \
     node --no-warnings scripts/catalog/changes.mjs apply --db /data/catalog.sqlite --allow-master
 ```
@@ -78,7 +79,12 @@ env CATALOG_APPROVER=<按核准的人的 GitHub 帳號> CATALOG_RUN_URL=<這次�
 4. 重新產生過渡期的 `catalog.js`、`library.json`。
 5. summary（Markdown）印在 `CATALOG_SUMMARY_BEGIN` 和 `CATALOG_SUMMARY_END` 兩行之間。結束碼 0 是成功或沒事要做，1 是失敗，2 是參數不對。
 
-每個變更集的作者記成 `catalog:changes`，核准和發布記成 `gh:<按核准的人>`，備註寫 PR 號碼、PR 作者（或直接推送和 commit）和執行網址。所以寫變更檔的人也可以自己核准部署。
+每個變更集的作者記成 `catalog:changes`，核准和發布記成 `gh:<帳號>`，備註寫 PR 號碼、PR 作者（或直接推送和 commit）和執行網址。帳號是誰：
+
+- 前期（現在，fly-catalog 沒設 Required reviewers）：`CATALOG_APPROVAL=none`，帳號是觸發這次 main 推送或合併的人，備註寫「未設核准，由 gh:<帳號> 觸發」。
+- 設了核准人時：`CATALOG_APPROVAL=approved`（預設），帳號是按核准的人，備註寫 `deploy approved by gh:<帳號>`。寫變更檔的人也可以自己核准部署。
+
+帳號不是一般 GitHub 帳號格式（例如機器人 `xxx[bot]`）時，job 在改任何東西前就停下。
 
 ## 5. fixture
 
@@ -88,7 +94,7 @@ env CATALOG_APPROVER=<按核准的人的 GitHub 帳號> CATALOG_RUN_URL=<這次�
 - **整理 fixture**：累積約 10 個變更檔或有新的 migration 時，一個人開專門的 PR，跑 `npm run catalog:fixture-refresh` 並提交結果，加上 label `catalog-fixture-refresh`。整理完不要再手改任何一列。不整理也不會出錯，只是 seed 每次要多套用幾個檔。
 - CI 怎麼檢查整理 PR：拿目標分支（base）的 fixture，用這個 PR 的 migration 和變更檔重新整理一次，結果要和 PR 裡的 fixture 逐位元組相同（`node scripts/catalog-fixture.mjs verify-refresh --base <base 的 fixture>`）。從 base 開始，才抓得到整理後又手改的列。
 - 整理時新加的修訂，發布時間是假的：從 fixture 原本的 `published` 時間起，每一步加 1 秒。所以同一個 base 和同一批檔案，整理出來一定是同一個檔。測試庫的時間本來就不是正本的時間；Fly 發布時用的是真實時間。
-- 合併後 Vercel 預覽和測試會先看到新資料；Fly 要等核准後才更新。
+- 合併後 Vercel 預覽和測試會先看到新資料；Fly 在部署的 catalog job 跑完後更新（設了核准人時要等核准）。
 
 ## 6. 錯誤訊息怎麼看
 

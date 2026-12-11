@@ -242,6 +242,25 @@ describe('catalog:changes apply (the deploy job on Fly)', () => {
     assert.match(r.notes.join('\n'), /0004-price\.json comes after catalog\/changes\/0005-tag\.json/);
   });
 
+  test('AD-128: with no reviewers on fly-catalog, the person who triggered the run is recorded as such', () => {
+    const db = fly();
+    const dir = changes({ '0001-price.json': price(5200) });
+    const r = run({ db, changesDir: dir, approver: 'gh:bob', approval: 'none', commit: 'abcdef1234', runUrl: 'https://github.com/o/r/actions/runs/3' });
+    assert.ok(r.ok, r.problems.join('\n'));
+    assert.equal(chairPrice(db), 5200);
+    const [set] = read(db, 'SELECT c.reviewed_by, c.review_note, r.published_by FROM change_set c JOIN catalog_revision r ON r.change_set_id = c.id WHERE r.revision > 5');
+    assert.deepEqual([set.reviewed_by, set.published_by], ['gh:bob', 'gh:bob']);
+    assert.match(set.review_note, /; 未設核准，由 gh:bob 觸發 in https:\/\/github\.com\/o\/r\/actions\/runs\/3$/);
+    assert.doesNotMatch(set.review_note, /approved/);
+    const md = applyMarkdown(r);
+    assert.match(md, /^- 未設核准，由 gh:bob 觸發 \(\[run\]/m);
+    assert.doesNotMatch(md, /Approved by/);
+    assert.match(applyMarkdown(run({ db: fly(), changesDir: changes({}) })), /^- Approved by gh:alice\.$/m);
+    const bad = run({ db: fly(), changesDir: dir, approval: 'skip' });
+    assert.match(bad.problems[0], /CATALOG_APPROVAL must be approved or none/);
+    assert.equal(chairPrice(bad.db), chairPrice(base), "nothing written");
+  });
+
   test('refuses the master copy without --allow-master, and a run without an approver', () => {
     const prod = fresh('prod');
     mkdirSync(prod);
@@ -284,6 +303,12 @@ describe('catalog:changes apply (the deploy job on Fly)', () => {
     assert.match(summary, /Approved by gh:alice \(\[run\]\(https:\/\/github\.com\/o\/r\/actions\/runs\/2\)\)/);
     const noApprover = spawnSync(process.execPath, ['--no-warnings', 'scripts/catalog/changes.mjs', 'apply', '--db', db], { cwd: REPO, env: { ...env, CATALOG_APPROVER: '' }, encoding: 'utf8' });
     assert.equal(noApprover.status, 2);
+    const none = spawnSync(process.execPath, ['--no-warnings', 'scripts/catalog/changes.mjs', 'apply', '--db', db, '--no-legacy'], { cwd: REPO, env: { ...env, CATALOG_APPROVAL: 'none' }, encoding: 'utf8' });
+    assert.equal(none.status, 0, none.stderr);
+    assert.match(none.stdout, /^- 未設核准，由 gh:alice 觸發 \(\[run\]/m);
+    const badApproval = spawnSync(process.execPath, ['--no-warnings', 'scripts/catalog/changes.mjs', 'apply', '--db', db], { cwd: REPO, env: { ...env, CATALOG_APPROVAL: 'yes' }, encoding: 'utf8' });
+    assert.equal(badApproval.status, 2);
+    assert.match(badApproval.stderr, /CATALOG_APPROVAL must be approved or none/);
     const badUsage = spawnSync(process.execPath, ['--no-warnings', 'scripts/catalog/changes.mjs', 'nope'], { cwd: REPO, env, encoding: 'utf8' });
     assert.equal(badUsage.status, 2);
   });

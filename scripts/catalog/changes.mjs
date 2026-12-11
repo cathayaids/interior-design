@@ -15,13 +15,17 @@
 //
 // apply reads (none of them secret):
 //   CATALOG_APPROVER            GitHub login of the person who approved the deploy (required); recorded as gh:<login>
+//   CATALOG_APPROVAL            approved (default) or none. none (AD-128): fly-catalog has no required reviewers during
+//                               early development, so CATALOG_APPROVER is the person whose push or merge into main
+//                               started the run, and the change set says 未設核准，由 gh:<login> 觸發 instead
 //   CATALOG_RUN_URL             the workflow run, recorded on each change set
 //   CATALOG_CHANGES_PRS_FILE    JSON file {"0003-x.json": {"pr": 41, "author": "login", "commit": "<sha>"}} (all optional);
 //                               a file not in it is a direct push and is applied all the same
 //   CATALOG_CHANGES_PRS         the same JSON inline; CATALOG_PR_NUMBER / CATALOG_PR_AUTHOR for every pending file
 //   CATALOG_COMMIT              the deployed commit, for files whose commit the table does not give
 // The change sets are written by catalog:changes and approved and published by gh:<approver>, so the person who
-// wrote a file may approve its deploy (user decision 2026-12-10).
+// wrote a file may approve its deploy (user decision 2026-12-10). Without reviewers (AD-128, user decision 2026-12-11)
+// the same person is recorded, as the one who triggered it; reviewers are to be reconsidered before AD-026.
 //
 // Output: the Markdown summary between the lines CATALOG_SUMMARY_BEGIN and CATALOG_SUMMARY_END (also appended to
 // $GITHUB_STEP_SUMMARY when set). Exit code: 0 done or nothing to do, 1 failed, 2 bad arguments.
@@ -39,6 +43,9 @@ import {
 } from './change-files.mjs';
 
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+/** How the deploy was let through, for the change set note: approved by a reviewer, or (AD-128) no reviewers set. */
+const APPROVALS = ['approved', 'none'];
+const approvalText = (approver, approval) => (approval === 'none' ? `未設核准，由 ${approver} 觸發` : `deploy approved by ${approver}`);
 const one = (db, sql) => Object.values(db.prepare(sql).get() ?? {})[0];
 const quote = (p) => `'${p.replaceAll("'", "''")}'`;
 
@@ -126,13 +133,14 @@ export function checkMarkdown(r) {
 
 /** Publish the pending files to the catalogue at `db` (see the header). Returns a result for applyMarkdown. */
 export function apply({
-  db: dbPath, allowMaster = false, approver, runUrl = null, prs = { map: new Map(), single: null }, commit = null,
+  db: dbPath, allowMaster = false, approver, approval = 'approved', runUrl = null, prs = { map: new Map(), single: null }, commit = null,
   changesDir = CHANGES_DIR, fixture, legacy = true, legacyRoot, backupDir, env = process.env, now,
 }) {
-  const r = { ok: false, db: dbPath, approver, runUrl, schema: null, from: null, to: null, published: [], pending: [], done: [], problems: [], notes: [], drift: null, legacy: null };
+  const r = { ok: false, db: dbPath, approver, approval, runUrl, schema: null, from: null, to: null, published: [], pending: [], done: [], problems: [], notes: [], drift: null, legacy: null };
   if (isMasterPath(dbPath, env) && !allowMaster) { r.problems.push(`${dbPath} is the master copy; only the deploy job applies to it (--allow-master)`); return r; }
   if (!existsSync(dbPath)) { r.problems.push(`no database at ${dbPath}`); return r; }
   if (!approver || !/^[a-z]+:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(approver)) { r.problems.push('CATALOG_APPROVER: the GitHub login of the person who approved the deploy is needed'); return r; }
+  if (!APPROVALS.includes(approval)) { r.problems.push(`CATALOG_APPROVAL must be ${APPROVALS.join(' or ')}`); return r; }
   const { files, problems } = readChangeFiles(changesDir);
   if (problems.length) { r.problems.push(...problems); return r; }
   let db;
@@ -151,7 +159,7 @@ export function apply({
     };
     r.pending = plan.pending.map((p) => ({ name: p.file.name, resume: p.resume?.id ?? null, source: source(p.file.name) }));
     if (!plan.pending.length) { r.ok = true; return r; }
-    const note = (name) => `AD-121 ${name} (${sourceText(source(name))}); deploy approved by ${approver}${runUrl ? ` in ${runUrl}` : ''}`.slice(0, 2000);
+    const note = (name) => `AD-121 ${name} (${sourceText(source(name))}); ${approvalText(approver, approval)}${runUrl ? ` in ${runUrl}` : ''}`.slice(0, 2000);
     const title = (file) => { const s = source(file.name); return titleFor({ file, pr: s.pr, commit: s.commit }); };
 
     // 1. Rehearsal on a scratch copy, compared with a fresh seed of the fixture + every change file.
@@ -214,7 +222,7 @@ export function apply({
 export function applyMarkdown(r) {
   const lines = ['## Furniture catalogue: change files on Fly (AD-121)', ''];
   lines.push(`- Catalogue: \`${r.db}\`${r.schema !== null ? `, schema ${r.schema}` : ''}${r.from !== null ? `, r${r.from}${r.to !== r.from ? ` → r${r.to}` : ''}` : ''}.`);
-  lines.push(`- Approved by ${r.approver ?? '—'}${r.runUrl ? ` ([run](${r.runUrl}))` : ''}.`);
+  lines.push(`- ${r.approval === 'none' ? approvalText(r.approver ?? '—', 'none') : `Approved by ${r.approver ?? '—'}`}${r.runUrl ? ` ([run](${r.runUrl}))` : ''}.`);
   lines.push(`- Already published: ${r.published.length}. Pending: ${r.pending.length ? r.pending.map((p) => `\`${p.name}\` (${sourceText(p.source)}${p.resume ? `, carrying on with change set ${p.resume}` : ''})`).join(', ') : 'none'}.`);
   if (r.pending.length && !r.problems.length) lines.push('- Rehearsal on a copy: the result equals the fixture + change files.');
   lines.push(`- Result: ${r.ok ? (r.done.length ? `**published ${r.done.length}**` : '**nothing to do**') : '**failed**'}`);
@@ -275,12 +283,14 @@ if (isMain(import.meta.url)) {
       const env = process.env;
       const login = env.CATALOG_APPROVER?.trim();
       if (!login || !LOGIN.test(login)) { console.error('CATALOG_APPROVER: the GitHub login of the person who approved the deploy'); process.exit(2); }
+      const approval = env.CATALOG_APPROVAL?.trim() || 'approved';
+      if (!APPROVALS.includes(approval)) { console.error(`CATALOG_APPROVAL must be ${APPROVALS.join(' or ')}`); process.exit(2); }
       const runUrl = env.CATALOG_RUN_URL?.trim() || null;
       if (runUrl && !/^https:\/\/\S+$/.test(runUrl)) { console.error('CATALOG_RUN_URL must be an https:// address'); process.exit(2); }
       const commit = env.CATALOG_COMMIT?.trim() || null;
       if (commit && !/^[0-9a-f]{7,40}$/.test(commit)) { console.error('CATALOG_COMMIT must be a commit hash'); process.exit(2); }
       const prs = prsFromEnv(env);
-      const r = apply({ db: opt('db'), allowMaster: args.includes('--allow-master'), approver: `gh:${login}`, runUrl, prs, commit, legacy: !args.includes('--no-legacy') });
+      const r = apply({ db: opt('db'), allowMaster: args.includes('--allow-master'), approver: `gh:${login}`, approval, runUrl, prs, commit, legacy: !args.includes('--no-legacy') });
       printSummary(applyMarkdown(r));
       process.exit(r.ok ? 0 : 1);
     } else {

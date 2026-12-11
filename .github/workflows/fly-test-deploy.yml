@@ -1,8 +1,9 @@
 name: fly-test-deploy
 
-# AD-118 + AD-119 + AD-127: every push to main (a merged pull request, or a direct push) that passes its checks is
+# AD-118 + AD-119 + AD-127 + AD-128: every push to main (a merged pull request, or a direct push) that passes its checks is
 # deployed to the Fly test environment; catalogue migrations and change files are applied to the furniture catalogue
-# on Fly after one approval. Since AD-127 (2026-12-11) the integration branch feat/3d-asset-manager no longer deploys:
+# on Fly (no approval during early development, AD-128). Since AD-127 (2026-12-11) the integration branch
+# feat/3d-asset-manager no longer deploys:
 # its pull request into main runs site.yml and catalog-checks.yml as usual, and Fly changes when it is merged.
 #   trigger   push to main only. Pull requests (also from forks), feat/3d-asset-manager and every other branch never
 #             start this workflow. Anyone who merges into main deploys too.
@@ -14,12 +15,14 @@ name: fly-test-deploy
 #   inventory reads Fly (read-only): how many catalogue migrations ran (PRAGMA user_version) and which change files
 #             are published. Environment fly-test.
 #   deploy    environment fly-test, automatic: when code changed, all checks passed and no migration is waiting.
-#   catalog   environment fly-catalog, waits for one approval (anyone with write access: vic4code, mikachiu, Even-s,
-#             chrisccpai, cathayaids; approving your own merge is allowed): re-reads Fly, checks free space, backs up
-#             to /data/backups/before-migrate, deploys this commit when a migration needs it, migrates, runs
-#             catalog:check (a failed migrate deploys the previous image back), then applies the change files with
-#             scripts/catalog/changes.mjs (AD-121) and puts its report in the summary. The approver's login is passed
-#             to apply as CATALOG_APPROVER.
+#   catalog   environment fly-catalog: re-reads Fly, checks free space, backs up to /data/backups/before-migrate,
+#             deploys this commit when a migration needs it, migrates, runs catalog:check (a failed migrate deploys the
+#             previous image back), then applies the change files with scripts/catalog/changes.mjs (AD-121) and puts its
+#             report in the summary. Approval (AD-128, user decision 2026-12-11): during early development fly-catalog
+#             has no required reviewers, so the job starts at once and the person whose push or merge started the run
+#             (github.actor) is recorded: "未設核准，由 gh:<login> 觸發". When required reviewers are set again (to be
+#             reconsidered before going public, AD-026) the job waits for one approval and records the approver, as
+#             before. The login goes to apply as CATALOG_APPROVER, the kind (approved or none) as CATALOG_APPROVAL.
 #   token     FLY_API_TOKEN is a deploy token limited to this one Fly app, kept in the environments fly-test and
 #             fly-catalog; their deployment branch rule allows only main. Until it is set, the Fly jobs are skipped
 #             with a note and the run stays green.
@@ -72,8 +75,8 @@ jobs:
           { echo "base=$base"; echo "code=$code"; } >> "$GITHUB_OUTPUT"
           echo "Code changed: **$code** (false = only change files or docs: no browser checks, no code deploy)." >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$release" ]; then
-            echo "::warning title=Release code changed::This push also changes the deploy or catalogue release code. Before approving fly-catalog, ask SRE to look at it."
-            { echo; echo "> **⚠ This push also changes the deploy or catalogue release code. Before approving \`fly-catalog\`, ask SRE to look at it:**"; echo; printf '%s\n' "$release" | while read -r f; do echo "> - \`$f\`"; done; } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Release code changed::This push also changes the deploy or catalogue release code. SRE should look at it before the merge (fly-catalog has no reviewers now, AD-128) or, when it has reviewers, before approving."
+            { echo; echo "> **⚠ This push also changes the deploy or catalogue release code. SRE should look at it before the merge, or before approving \`fly-catalog\` when it has reviewers:**"; echo; printf '%s\n' "$release" | while read -r f; do echo "> - \`$f\`"; done; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
   checks:
@@ -208,7 +211,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      actions: read          # who approved this run
+      actions: read          # who approved this run, if anyone
       pull-requests: read    # which pull request added each change file
     env:
       CODE_CHANGED: ${{ needs.classify.outputs.code }}
@@ -228,15 +231,31 @@ jobs:
         id: approver
         env:
           GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          RERUN_BY: ${{ github.triggering_actor }}
         run: |
+          # A failed API call stops here (bash -e): only an answer with no approval in it falls back to the actor.
           login=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
             --jq '[.[] | select(.state == "approved" and any(.environments[]; .name == "fly-catalog"))] | last | .user.login // ""')
+          if [ -n "$login" ]; then
+            approval=approved
+          else
+            # AD-128: fly-catalog has no required reviewers (early development); record who pushed or merged.
+            approval=none
+            login=$ACTOR
+          fi
           if ! printf '%s' "$login" | grep -Eq '^[A-Za-z0-9-]{1,39}$'; then
-            echo "::error::No approval for fly-catalog found. Set Required reviewers on the fly-catalog environment; nothing was changed."
+            echo "::error::'$login' is not a GitHub login (approval: $approval), so it cannot be recorded; nothing was changed."
             exit 1
           fi
-          echo "login=$login" >> "$GITHUB_OUTPUT"
-          echo "Approved by **$login**." >> "$GITHUB_STEP_SUMMARY"
+          { echo "login=$login"; echo "approval=$approval"; } >> "$GITHUB_OUTPUT"
+          if [ "$approval" = approved ]; then
+            echo "Approved by **$login**." >> "$GITHUB_STEP_SUMMARY"
+          else
+            note=""
+            [ "$RERUN_BY" = "$ACTOR" ] || note=" (re-run by $RERUN_BY)"
+            echo "未設核准，由 **$login** 觸發$note. fly-catalog has no required reviewers (AD-128); reconsider before going public (AD-026)." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Read Fly again, check free space
         id: plan
         env:
@@ -364,6 +383,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHANGES: ${{ steps.plan.outputs.changes }}
           APPROVER: ${{ steps.approver.outputs.login }}
+          APPROVAL: ${{ steps.approver.outputs.approval }}
         run: |
           . scripts/fly-ci.sh
           test -f scripts/catalog/changes.mjs || { echo "::error::catalog/changes has files, but scripts/catalog/changes.mjs (AD-121) is missing."; exit 1; }
@@ -380,7 +400,7 @@ jobs:
           fly_put "$RUNNER_TEMP/catalog-prs.json" "$remote"
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           rc=0
-          out=$(fly_run "env CATALOG_APPROVER=$APPROVER CATALOG_RUN_URL=$run_url CATALOG_COMMIT=$GITHUB_SHA CATALOG_CHANGES_PRS_FILE=$remote node --no-warnings scripts/catalog/changes.mjs apply --db /data/catalog.sqlite --allow-master") || rc=$?
+          out=$(fly_run "env CATALOG_APPROVER=$APPROVER CATALOG_APPROVAL=$APPROVAL CATALOG_RUN_URL=$run_url CATALOG_COMMIT=$GITHUB_SHA CATALOG_CHANGES_PRS_FILE=$remote node --no-warnings scripts/catalog/changes.mjs apply --db /data/catalog.sqlite --allow-master") || rc=$?
           echo "$out"
           printf '%s\n' "$out" | sed -n '/^CATALOG_SUMMARY_BEGIN$/,/^CATALOG_SUMMARY_END$/{/^CATALOG_SUMMARY_/d;p;}' >> "$GITHUB_STEP_SUMMARY"
           [ "$rc" = 0 ] || { echo "::error::apply failed (exit $rc). Files published before the failure stay published; the rest wait for the next run."; exit 1; }
