@@ -1,6 +1,6 @@
 // Biome lint config (issue #215). `npm run lint` checks the repo, the pre-commit hook checks staged files, and the
 // `lint` CI job gates PRs. Errors fail; warnings and infos are printed only.
-// Every rule turned off below floods the existing code; the count is the hits on main 7e6afdc. Turn one back on in
+// Every rule turned off or lowered below floods the existing code; the count is the hits on main 7e6afdc. Turn one on in
 // its own PR together with the fixes (fixes under prototype/ change the built site, so they need a normal UI review).
 {
 	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
@@ -22,8 +22,9 @@
 			"suspicious": {
 				// 64: `while ((m = re.exec(s)))` and `(cache[k] ||= ...)` are house idioms
 				"noAssignInExpressions": "off",
-				// 70: `forEach(x => list.push(x))` style arrows; the returned value is ignored on purpose
-				"useIterableCallbackReturn": "off",
+				// 70: mostly `forEach(x => list.push(x))` arrows. A warning, not off, so a `map` callback that returns
+				// nothing still shows up.
+				"useIterableCallbackReturn": "warn",
 				// 6: modules define a local HTML `escape()` helper; the global `escape` is deprecated and unused
 				"noShadowRestrictedNames": "off",
 				// 3: scripts/apply-visual-spec.mjs uses \x00 / \u0000 on purpose as placeholder markers
