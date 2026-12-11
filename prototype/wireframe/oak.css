@@ -6121,7 +6121,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-header{margin:18px 32px 0}
   #screen .home0 h1{margin:48px 48px 0;font-size:56px}
   #screen .home0-copy>p{margin:18px 48px 0;font-size:18px}
-  #screen .home0-house{width:min(760px,calc((100cqh - 43px) * 3 / 2));margin-top:0}
+  #screen .home0-house{width:min(760px,calc(100vw - 32px),calc((100cqh - 43px) * 3 / 2));margin-top:0}
   #screen .home0-looks{gap:26px}
   #screen .home0-go{align-self:center;width:min(420px,calc(100% - 32px))}
 }
@@ -6136,6 +6136,8 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-start{align-self:auto;min-height:52px}
   #screen .home0-scene{grid-column:2;grid-row:2/6;padding-top:4px}
   #screen .home0-house{width:min(calc(100cqw - 32px),calc((100cqh - 43px) * 3 / 2));margin-top:0}
+  /* Above the home it would meet 我的家 in the header, so 示意 sits in the picture's empty top-left, as on desktop. */
+  #screen .home0-tag{left:4%;top:8%;right:auto;bottom:auto}
 }
 /* Wider (NH0): the words on the left, the home large on the right (840 px at 1440, 1280 px at 1920).
    On a short window it also shrinks with the height, so the style names under it stay on screen. */

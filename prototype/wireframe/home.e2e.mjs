@@ -162,7 +162,7 @@ async function run(browser) {
   // the title, line, house, style labels and 開始設計 never meet, the labels keep at least 12 px above 開始設計 and share
   // one baseline, through the whole float of the house.
   for (const size of [{width:393, height:659}, {width:393, height:740}, {width:375, height:553}, phone, {width:430, height:932},
-    {width:390, height:664}, {width:375, height:667}, {width:320, height:568}, {width:844, height:390}, {width:932, height:430}, {width:667, height:375}]) {
+    {width:390, height:664}, {width:375, height:667}, {width:320, height:568}, {width:844, height:390}, {width:932, height:430}, {width:667, height:375}, {width:768, height:1024}]) {
     const context = await browser.newContext({viewport:size, hasTouch:true});
     try {
       const page = await context.newPage();
@@ -184,7 +184,12 @@ async function run(browser) {
         for (const [name, part] of Object.entries(parts)) assert.ok(part.left >= -60 && part.bottom <= size.height + 0.5, `${label} ${name}在畫面內`);
         // The whole home inside the width with a margin, and 示意 off the picture (#227).
         assert.ok(parts['房屋'].left >= 12 && parts['房屋'].right <= size.width - 12, `${label} 房屋左右留邊：${Math.round(parts['房屋'].left)}–${Math.round(parts['房屋'].right)}`);
-        assert.ok(parts['示意'].bottom <= parts['房屋'].top && parts['示意'].right <= size.width - 12, `${label} 示意不壓在圖上`);
+        // Upright, 示意 sits above the home; on its side the header is right above, so it sits in the picture's empty top-left.
+        if (size.width < size.height) assert.ok(parts['示意'].bottom <= parts['房屋'].top && parts['示意'].right <= size.width - 12, `${label} 示意不壓在圖上`);
+        else assert.ok(parts['示意'].top >= parts['房屋'].top && parts['示意'].right <= parts['房屋'].left + parts['房屋'].width * 0.25, `${label} 示意在圖左上的空白`);
+        const links = await page.evaluate(() => [...document.querySelectorAll('.home0-header :is(a, button)')].map(node => node.getBoundingClientRect().toJSON()).filter(rect => rect.width > 0));
+        assert.ok(links.length && links.every(link => Math.min(link.right, parts['示意'].right) - Math.max(link.left, parts['示意'].left) <= 0.5
+          || Math.min(link.bottom, parts['示意'].bottom) - Math.max(link.top, parts['示意'].top) <= 0.5), `${label} 示意不碰到頁首連結`);
         const words = await page.evaluate(() => [...document.querySelectorAll('.home0 h1, .home0-copy>p')].flatMap(node => {
           const range = document.createRange();
           range.selectNodeContents(node);
@@ -193,7 +198,7 @@ async function run(browser) {
         const tag = parts['示意'];
         assert.ok(words.every(word => Math.min(word.right, tag.right) - Math.max(word.left, tag.left) <= 0.5
           || Math.min(word.bottom, tag.bottom) - Math.max(word.top, tag.top) <= 0.5), `${label} 示意不碰到標題和說明的字`);
-        if (size.width < size.height) assert.ok(parts['開始設計'].top - parts['風格標籤'].bottom >= 12, `${label} 風格標籤離開始設計 ≥ 12 px`);
+        if (size.width < Math.min(size.height, 768)) assert.ok(parts['開始設計'].top - parts['風格標籤'].bottom >= 12, `${label} 風格標籤離開始設計 ≥ 12 px`);
       }
       const baselines = await page.locator('.home0-looks :is(.home0-look, .home0-more)').evaluateAll(items => items.map(item => {
         const range = document.createRange();
