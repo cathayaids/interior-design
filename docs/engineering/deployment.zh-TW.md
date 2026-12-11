@@ -10,8 +10,25 @@
 
 **未來。** 前端、API 與資料可分開部署。前端透過 Edge 接 DNS、TLS 與 CDN。API 負責讀圖、型錄與權限，模型仍由伺服器呼叫。PostgreSQL 存型錄與專案資料，圖片和 3D 大檔放物件儲存。
 
-- **現行部署。** 採用和 Music Taste Match 相同的 GitHub → Vercel 模式。`main` 建置正式站，PR 建置預覽。[建置腳本](../../scripts/build-site.sh) · [Vercel 設定](../../vercel.json) · [目前原型](https://interior-design-gules-pi.vercel.app/)
-- **免費起步。** 建議保留既有 Vercel，先平行驗證 Cloudflare Pages Free 的靜態展示。在 repo 根目錄用 `npm ci` 安裝依賴，建置命令為 `sh scripts/build-site.sh`，發佈目錄為 `dist/`，先用附的 `*.pages.dev` 網址。靜態請求免費且不限量，免費版每月 500 次建置、單檔上限 25 MiB。切換前先確認組織 repo 授權，並比對 `vercel.json` 的回應標頭。Fast Route 真實 AI 讀圖需要另外接 API 並編列用量預算。Vercel Hobby 限個人非商用，且無法直接連接 GitHub 組織擁有的 repo。[Pages 限額](https://developers.cloudflare.com/pages/platform/limits/) · [Pages 計費](https://developers.cloudflare.com/pages/functions/pricing/) · [GitHub 整合](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/) · [Vercel 方案](https://vercel.com/pricing) · [Git 整合限制](https://vercel.com/docs/limits#git)
+- **現行部署。** 採用和 Music Taste Match 相同的 GitHub → Vercel 模式。`main` 建置正式站，`dev` 建置預覽；其他分支與 PR 不部署。[建置腳本](../../scripts/build-site.sh) · [Vercel 設定](../../vercel.json) · [目前原型](https://interior-design-gules-pi.vercel.app/)
+- **免費起步。** 建議保留既有 Vercel，同一份 `dist/` 由 Cloudflare 提供靜態展示，見下方 [Cloudflare Workers 靜態資產](#cloudflare-workers-靜態資產vercel-暫停期間)。靜態檔案的請求免費且不限量，單檔上限 25 MiB。Fast Route 真實 AI 讀圖需要另外接 API 並編列用量預算。Vercel Hobby 限個人非商用，且無法直接連接 GitHub 組織擁有的 repo。[Workers 靜態資產](https://developers.cloudflare.com/workers/static-assets/) · [靜態資產計費與限制](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) · [Vercel 方案](https://vercel.com/pricing) · [Git 整合限制](https://vercel.com/docs/limits#git)
+
+## Cloudflare Workers 靜態資產（Vercel 暫停期間）
+
+Vercel Hobby 超過 edge request 用量後暫停了正式站，所以同一份 `dist/` 改由 Cloudflare Worker 的靜態資產提供，用免費方案（#217）。[`wrangler.jsonc`](../../wrangler.jsonc) 把 Worker 命名為 `interior-design`（就是正式站那個，網址 `interior-design.<帳號子網域>.workers.dev`），提供 `./dist`。這裡不跑 `api/` 的 Function。
+
+| 分支 | [Cloudflare 工作流程](../../.github/workflows/cloudflare.yml)做的事 |
+| --- | --- |
+| `main` | 建置後執行 `wrangler deploy`（正式的 `*.workers.dev` 網站） |
+| `dev` | 建置後執行 `wrangler versions upload --preview-alias dev`（預覽，正式站不變） |
+| 其他分支、PR | 不執行 |
+
+- **Secrets。** 工作流程需要 repo secrets `CLOUDFLARE_API_TOKEN`（權限 Workers Scripts: Edit）和 `CLOUDFLARE_ACCOUNT_ID`。兩個都設好才會部署，否則只建置，所以設好 secrets 前推送也不會失敗。Wrangler 不加進 App 的相依套件。它的確切版本和底下每個套件都鎖在 `deploy/cloudflare/package-lock.json`。工作流程在沒有 secrets 的步驟用 `npm ci` 安裝，部署時直接用這份安裝，所以帶著 token 的步驟不會解析或安裝任何套件。
+- **建置。** `node scripts/seed-demo-catalog.mjs && V120_PUBLIC_DEFAULT=1 DESIGN_SERVICE=off sh scripts/build-site.sh`，Node 22。就是 Vercel 的建置命令再加 `DESIGN_SERVICE=off`。
+- **回應標頭。** `build-site.sh` 會把 [`_headers`](../../deploy/cloudflare/_headers) 複製到 `dist/`，Cloudflare 會讀取它，但不會把它當檔案提供。內容和 `vercel.json` 相同，`/capture/` 一樣只開相機的 Permissions-Policy。兩個檔案要一起改。
+- **結尾斜線。** `"html_handling": "auto-trailing-slash"` 讓資料夾網址跟 `"trailingSlash": true` 一樣加上結尾斜線：`/capture` 會轉到 `/capture/` 並保留查詢字串，`/oak.js` 這類檔案網址不加斜線。差異：轉址是 307（Vercel 是 308），`/index.html` 會轉到 `/`，`/style-studio/prototype/looks.html` 會轉到 `…/looks`。這個網址下頁面的相對路徑腳本照樣載得到；`force-trailing-slash` 會轉到 `…/looks/`，`catalog.js`、`room3d.js` 就會 404。不存在的路徑兩邊都是 404（`"not_found_handling": "none"`）。
+- **沒有 API。** 設了 `DESIGN_SERVICE=off`，`build-site.sh` 會在 `index.html` 加上 `data-design-service="off"`。有這個標記時，網站會隱藏上傳平面圖、拍一圈和說一句；後面頁面留下的上傳按鈕會說明這個版本不讀檔案；挑完風格後，直接在瀏覽器打開基本 3D 配置。範例平面圖、基本配置、手填尺寸和估價照常可用，型錄改用內建的那份。Vercel 和 Fly 的建置不設 `DESIGN_SERVICE`，所以不受影響。
+- **本機檢查。** 執行上面的建置命令，再執行 `npm ci --prefix deploy/cloudflare` 和 `deploy/cloudflare/node_modules/.bin/wrangler dev`，打開它顯示的網址。
 
 重畫總圖需先安裝 Graphviz，再執行 `uvx --from diagrams==0.25.1 python docs/visual/deployment/render.py`。[圖檔原始碼](../../docs/visual/deployment/render.py)
 

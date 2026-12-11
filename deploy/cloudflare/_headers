@@ -1,0 +1,11 @@
+# Cloudflare response headers (Workers static assets, wrangler.jsonc): the same as "headers" in vercel.json.
+# Keep the two in sync. scripts/build-site.sh copies this file to dist/_headers; Cloudflare reads it and does not serve it.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: microphone=(self), camera=(), geolocation=(), accelerometer=(self), gyroscope=(self), magnetometer=(self)
+
+# The room-capture page uses the camera, not the microphone or motion sensors.
+/capture/*
+  ! Permissions-Policy
+  Permissions-Policy: microphone=(), camera=(self), geolocation=(), accelerometer=(), gyroscope=(), magnetometer=()
