@@ -75,7 +75,7 @@ Unset means the existing behavior, including public catalogue CORS, is unchanged
 
 A server-side session does not exist, so there is nothing else to invalidate: every request needs a key whose hash is configured and not expired. An expired key that someone reuses as a project-owner or catalogue-admin credential is still refused (a gate key never doubles as an inner credential).
 
-Where the current setting comes from and how the secret is replaced are deployment details; for the Fly test environment see [fly-test-environment.md](fly-test-environment.md).
+Where the current setting comes from and how the secret is replaced are deployment details; for the Fly test environment see [fly-test-environment.md](fly-test-environment.md). Replacing the secret and restarting does not depend on a branch; code reaches Fly only from `main` (AD-127).
 
 All `/api/*` requests, including aliases, catalogue documents, textures, models, unknown API routes and trailing slashes, require:
 
@@ -140,7 +140,7 @@ docker stop --time 35 interior-api-local
 
 The directory must contain `catalog.sqlite` and `models/` and be writable by the image's `node` user (uid 1000); do not run as root to hide volume permission problems. The image defaults to `/data/catalog.sqlite`, `/data/models`, and `/data/request-quota.sqlite`. It builds the static site from source, runs Node 22 as a non-root user and includes a health check and SIGTERM stop signal. The build context excludes local databases, environment files, logs, dependencies and git metadata. No volume is provisioned by the Dockerfile.
 
-Fly deployment, TLS/domain setup, catalogue/model transfer, volume backups and a real cold-start rehearsal belong to the SRE deployment card. Keep one machine, mount `/data`, set the region to `sin`, enable automatic stop/start and set minimum running machines to zero there. Do not configure cloud resources from this preparation card.
+Fly deployment, TLS/domain setup, catalogue/model transfer, volume backups and a real cold-start rehearsal belong to the SRE deployment card. Since AD-127 the Fly test app deploys itself when a pull request is merged into `main` (`.github/workflows/fly-test-deploy.yml`; see [fly-test-environment.md](fly-test-environment.md#deploy)); pushes to the integration branch no longer deploy. Keep one machine, mount `/data`, set the region to `sin`, enable automatic stop/start and set minimum running machines to zero there. Do not configure cloud resources from this preparation card.
 
 ## Verification
 

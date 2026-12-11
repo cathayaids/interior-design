@@ -1,33 +1,40 @@
 name: fly-test-deploy
 
-# AD-118 + AD-119: every push to the integration branch that passes its checks is deployed to the Fly test
-# environment; catalogue migrations and change files are applied to the furniture catalogue on Fly after one approval.
-#   trigger   push to feat/3d-asset-manager only. Pull requests (also from forks), main and every other branch never
-#             start this workflow.
-#   classify  what the push changed, compared with the commit before it. Pushes that only add or fix change files
-#             (catalog/changes/**) or docs skip the browser checks and the code deploy.
+# AD-118 + AD-119 + AD-127: every push to main (a merged pull request, or a direct push) that passes its checks is
+# deployed to the Fly test environment; catalogue migrations and change files are applied to the furniture catalogue
+# on Fly after one approval. Since AD-127 (2026-12-11) the integration branch feat/3d-asset-manager no longer deploys:
+# its pull request into main runs site.yml and catalog-checks.yml as usual, and Fly changes when it is merged.
+#   trigger   push to main only. Pull requests (also from forks), feat/3d-asset-manager and every other branch never
+#             start this workflow. Anyone who merges into main deploys too.
+#   classify  what the push changed, compared with the commit before it (for a merged pull request: the main it was
+#             merged into). Pushes that only add or fix change files (catalog/changes/**) or docs skip the browser
+#             checks and the code deploy.
 #   checks    site.yml (unit tests, build, six browser shards, Postgres server tests) when code changed, and
 #             catalog-checks.yml (migration and change-file numbers) on every push. No secrets are passed.
 #   inventory reads Fly (read-only): how many catalogue migrations ran (PRAGMA user_version) and which change files
 #             are published. Environment fly-test.
 #   deploy    environment fly-test, automatic: when code changed, all checks passed and no migration is waiting.
-#   catalog   environment fly-catalog, waits for one approval (the user or the colleague; approving your own push is
-#             allowed): re-reads Fly, checks free space, backs up to /data/backups/before-migrate, deploys this commit
-#             when a migration needs it, migrates, runs catalog:check (a failed migrate deploys the previous image
-#             back), then applies the change files with scripts/catalog/changes.mjs (AD-121) and puts its report in
-#             the summary. The approver's login is passed to apply as CATALOG_APPROVER.
+#   catalog   environment fly-catalog, waits for one approval (anyone with write access: vic4code, mikachiu, Even-s,
+#             chrisccpai, cathayaids; approving your own merge is allowed): re-reads Fly, checks free space, backs up
+#             to /data/backups/before-migrate, deploys this commit when a migration needs it, migrates, runs
+#             catalog:check (a failed migrate deploys the previous image back), then applies the change files with
+#             scripts/catalog/changes.mjs (AD-121) and puts its report in the summary. The approver's login is passed
+#             to apply as CATALOG_APPROVER.
 #   token     FLY_API_TOKEN is a deploy token limited to this one Fly app, kept in the environments fly-test and
-#             fly-catalog; their deployment branch rule allows only feat/3d-asset-manager. Until it is set, the Fly
-#             jobs are skipped with a note and the run stays green.
+#             fly-catalog; their deployment branch rule allows only main. Until it is set, the Fly jobs are skipped
+#             with a note and the run stays green.
 #   safety    deploy and catalog share one concurrency group, so only one of them touches Fly at a time; a newer
 #             push replaces a run that is still waiting, and every run reads Fly afresh, so nothing is skipped. Images
-#             are labelled with the short commit:
+#             are labelled with the short commit, and a run never deploys over a commit it does not contain:
 #             fly deploy -a interior-design-test --image registry.fly.io/interior-design-test:<commit>
+#             Merge with "Create a merge commit": a squash or rebase merge leaves the commit Fly runs (deployed
+#             by hand from the integration branch) outside main, and the first main run then stops with
+#             "does not contain" (docs/engineering/fly-test-environment.md, Deploy).
 #   scope     machine size, region, volume, CORS and keys stay as they are (fly.toml,
 #             docs/engineering/fly-test-environment.md). The catalogue admin API stays closed (CATALOG_ADMIN_KEYS unset).
 on:
   push:
-    branches: [feat/3d-asset-manager]
+    branches: [main]
     paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "scripts/check-migrations.mjs", "scripts/fly-ci.sh", "catalog/**", "package*.json", "db/**", "test/server/**", "scripts/db-*.mjs", "fly.toml", ".github/workflows/site.yml", ".github/workflows/catalog-checks.yml", ".github/workflows/fly-test-deploy.yml"]
 
 permissions:
@@ -38,7 +45,7 @@ env:
 
 jobs:
   classify:
-    if: github.ref == 'refs/heads/feat/3d-asset-manager' && github.repository == 'cathayaids/interior-design'
+    if: github.ref == 'refs/heads/main' && github.repository == 'cathayaids/interior-design'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

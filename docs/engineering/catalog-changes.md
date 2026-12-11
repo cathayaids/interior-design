@@ -5,8 +5,8 @@
 ```
 PR：migration 和／或 catalog/changes/NNNN-說明.json
   → CI 在測試庫上試跑（fixture → 之後的 migration → 變更檔），summary 列出修改前後
-  → 合併（或直接推送）
-  → 部署：碰到家具庫的推送要有人在 GitHub 的 fly-catalog 環境按核准（自己核准也可以）
+  → 合併進 main（或直接推送到 main；整合分支 feat/3d-asset-manager 不會部署，AD-127）
+  → 部署：碰到家具庫的合併要有一位有寫入權限的人在 GitHub 的 fly-catalog 環境按核准（自己核准也可以）
   → Fly：備份 → migrate → 在副本上預演並比對 → 逐檔發布，每檔 r+1
 ```
 

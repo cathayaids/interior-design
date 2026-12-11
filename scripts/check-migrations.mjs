@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // AD-119: the file rules for everything that changes the furniture catalogue or the PostgreSQL schema. CI runs this on
-// every pull request and on every push to feat/3d-asset-manager before anything is deployed.
+// every pull request and on every push to main before anything is deployed.
 //
 //   node scripts/check-migrations.mjs [--base <git commit>] [--allow-change-fix]
 //

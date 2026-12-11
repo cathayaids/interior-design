@@ -68,13 +68,13 @@ Since 2026-12-10 `/data/catalog.sqlite` is the one master copy of the furniture 
 
 - **Structure** changes are catalogue migrations, `catalog/migrations/NNNN_name.sql`: numbered with no gap, additive
   only, each ending with `PRAGMA user_version = N;`. **Data** changes are change files, `catalog/changes/NNNN-name.json`
-  (AD-121, dev-backend). Both go in with a normal push or pull request to `feat/3d-asset-manager`.
+  (AD-121, dev-backend). Both go in with a pull request; they reach Fly when it is merged into `main` (AD-127).
 - `scripts/check-migrations.mjs` checks the files on every pull request (`catalog-checks.yml`) and again on the push,
   against the commit before it: no number twice, no gap in catalogue migrations, no edited, renamed or deleted file
   (label `catalog-change-fix` allows editing an unpublished change file), new numbers above the highest one.
-- After the push, `fly-test-deploy.yml` reads Fly (schema and published change files). When something waits, the job
-  `catalog` in the GitHub environment **`fly-catalog`** waits for one approval (the user or the colleague; approving
-  your own push is allowed). Then: read Fly again → stop if Fly already runs a commit this one does not contain (an
+- After the push to `main` (a merge), `fly-test-deploy.yml` reads Fly (schema and published change files). When something waits, the job
+  `catalog` in the GitHub environment **`fly-catalog`** waits for one approval (anyone with write access: vic4code,
+  mikachiu, Even-s, chrisccpai, cathayaids; approving your own merge is allowed). Then: read Fly again → stop if Fly already runs a commit this one does not contain (an
   older or re-run job never goes back) → at least 5 × the catalogue free → back up to `/data/backups/before-migrate/`
   → deploy this commit when Fly runs another one (only if its code passed the checks in this run, or it differs from
   the running image in change files and docs only) → `catalog-migrate.mjs --allow-master` → `catalog-check.mjs` →
@@ -92,7 +92,7 @@ Since 2026-12-10 `/data/catalog.sqlite` is the one master copy of the furniture 
 - Each step on the machine counts as done only when the script also printed its report (`schema A → B: applied …`,
   `ok` lines from `catalog-check`, the `CATALOG_SUMMARY_END` line from `apply`), not on exit code 0 alone.
 - **What the approval protects, and what not.** It is a "look before the catalogue changes" step for people, not a
-  security wall against someone who can push to `feat/3d-asset-manager`: before the approval, the read-only inventory
+  security wall against someone who can merge or push to `main`: before the approval, the read-only inventory
   step already runs this commit's `scripts/fly-ci.sh` and `scripts/catalog-fly-helper.mjs` on the machine, and a
   normal code push deploys new server code without approval. The run summary flags pushes that change the release
   code (workflows, `fly.toml`, `Dockerfile`, `scripts/fly-ci.sh`, `scripts/catalog*`, `server/catalog-*.js`); then
@@ -128,15 +128,22 @@ fly deploy -a interior-design-test     # builds the Dockerfile, rolling restart
 fly status -a interior-design-test     # 1 machine, health check passing
 ```
 
-Deploy only commits from `feat/3d-asset-manager` that passed the integration checks. While a catalogue migration is
-waiting (see above), do not deploy by hand: the new code expects the new schema.
+Deploy only commits from `main` that passed the checks. Until PR #212 (the integration branch) is merged, `main` has
+no `fly-test-deploy.yml`, so nothing deploys by itself: the AD-119 steps that must run on Fly are rehearsed with a
+manual deploy of a checked `feat/3d-asset-manager` commit, and each step is approved by the user first. While a
+catalogue migration is waiting (see above), do not deploy by hand: the new code expects the new schema.
 
-Automatic (AD-118): every push to `feat/3d-asset-manager` runs `.github/workflows/fly-test-deploy.yml`. It runs the
+Merge PR #212 (and every pull request into `main`) with **Create a merge commit**. A squash or rebase merge leaves
+the commit Fly runs outside `main`, and the first `main` run then stops with "does not contain" and changes
+nothing; SRE then deploys that `main` commit by hand once (with the user's approval) and later runs pass again.
+
+Automatic (AD-118, AD-127): every push to `main` (a merged pull request, or a direct push by anyone with write
+access) runs `.github/workflows/fly-test-deploy.yml`; pushes to `feat/3d-asset-manager` no longer do. It runs the
 same checks as `site.yml` (unit, build, six browser shards, Postgres server tests); only when all pass does it run
 `flyctl deploy --remote-only --image-label <short commit>`, then checks `/health` and that the machine runs that image.
 One deploy at a time; a newer push replaces a waiting one. The token is `FLY_API_TOKEN`, a deploy token for this app
 only, kept as a secret of the GitHub environments `fly-test` and `fly-catalog` (deployment branches:
-`feat/3d-asset-manager` only; `fly-catalog` also has Required reviewers). Without it the Fly jobs are skipped and the
+`main` only; `fly-catalog` also has Required reviewers: the five people with write access). Without it the Fly jobs are skipped and the
 run stays green. The code deploy and the catalogue job share one concurrency group, so they never touch Fly at once.
 
 Roll back to an earlier commit (a failed deploy keeps the previous release by itself). First check the schema with the

@@ -8,7 +8,7 @@ name: site
 #              starts the workflow again (pull_request_review), so no re-run is needed. A new push needs a new approval;
 #              any "changes requested" or the `hold` label keeps it open. Other pull requests are merged by a person.
 #   deploy     Vercel's Git integration builds main (production) and every pull request (preview); see vercel.json
-#              pushes to feat/3d-asset-manager that pass these checks go to the Fly test environment: fly-test-deploy.yml
+#              pushes to main that pass these checks go to the Fly test environment: fly-test-deploy.yml (AD-127)
 #   catalogue  change files (catalog/changes/**) alone do not start these checks; catalog-checks.yml checks them (AD-119)
 on:
   pull_request:
