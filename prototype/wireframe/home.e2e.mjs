@@ -97,14 +97,23 @@ async function run(browser) {
     await context.route('**/oak.css*', async route => { await gate; await route.continue(); });
     await context.route('**/oak.js*', route => route.abort());
     const page = await context.newPage();
-    const look = () => page.evaluate(() => [...document.querySelectorAll('.home0 h1, .home0 p, .home0-scene, .home0-house, .home0-looks, .home0-start, .home0-mine')]
-      .map(node => { const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
-        return [node.className, Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height), style.color, style.backgroundColor, style.fontSize, style.fontWeight]; }));
+    // Every visible element on the screen: its box and the properties that change how it looks.
+    const look = () => page.evaluate(() => {
+      const props = ['display', 'position', 'color', 'backgroundColor', 'backgroundImage', 'opacity', 'visibility', 'fontFamily', 'fontSize',
+        'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign', 'textDecorationLine', 'textTransform', 'borderTopWidth', 'borderTopColor',
+        'borderRadius', 'boxShadow', 'outlineStyle', 'paddingTop', 'paddingLeft', 'marginTop', 'objectFit', 'objectPosition', 'transform', 'zIndex'];
+      return [...document.querySelectorAll('#screen *')].filter(node => node.checkVisibility()).map(node => {
+        const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+        return [node.tagName + '.' + node.className, ...[rect.x, rect.y, rect.width, rect.height].map(Math.round), ...props.map(prop => style[prop])];
+      });
+    });
     await page.goto(url.href, {waitUntil:'commit'});
     await page.locator('[data-entry-preview]').waitFor();
     await page.waitForFunction(() => document.querySelector('img.home0-nord')?.complete);
+    // One moment of the loop, so the cross-fade (from 4 s) cannot fall between the two reads.
+    await at(page, 0);
     const before = await look();
-    assert.ok(before.length >= 6, size.width + ' 首頁元素都在');
+    assert.ok(before.length >= 30, size.width + ' 首頁元素都在：' + before.length);
     release();
     await page.waitForFunction(() => [...document.styleSheets].some(sheet => sheet.href?.includes('oak.css') && sheet.media.mediaText === 'all'));
     assert.deepEqual(await look(), before, size.width + '×' + size.height + ' oak.css 到之前與之後一樣');
@@ -140,6 +149,17 @@ async function run(browser) {
     await page.getByRole('heading', {name:'你要設計哪裡？'}).waitFor();
     assert.equal(await page.locator('main').evaluate(main => document.activeElement === main), true);
   });
+  // 我的家 and 方案 say so at once too (方案 shows from 768 px).
+  for (const [label, hash, text, size] of [['我的家', '#homes', '正在開啟我的家…', phone], ['方案', '#pricing', '正在開啟方案…', desktop]]) {
+    await delayedScript(browser, async (page, release) => {
+      await page.getByRole('link', {name:label, exact:true}).click();
+      assert.equal(new URL(page.url()).hash, hash);
+      await page.getByRole('status').filter({hasText:text}).waitFor({timeout:1000});
+      release();
+      await page.waitForFunction(() => window.draftStore && !document.querySelector('[data-entry-preview]'));
+      assert.equal(new URL(page.url()).hash, hash, label + ' 程式到了仍在這頁');
+    }, size);
+  }
   for (const [label, destination] of [['開始設計', '你要設計哪裡？'], ['我的家', '我的家']]) {
     await delayedScript(browser, async (page, release) => {
       const target = await page.getByRole('link', {name:label, exact:true}).boundingBox();
@@ -339,8 +359,8 @@ async function run(browser) {
   // The browser takes the file that covers the shown width at the screen's pixel ratio (sharp on 2×), and only that one:
   // the three looks once each on the first load (the shell's markup, then the script takes over), and nothing of another
   // size when B0 is built again by the script.
-  for (const size of [phone, {width:844, height:390}, desktop, {width:1920, height:1080}]) {
-    const context = await browser.newContext({viewport:size, deviceScaleFactor:2, hasTouch:size.width < 1024});
+  for (const [size, dpr] of [[phone, 2], [{width:844, height:390}, 2], [{width:844, height:390}, 3], [desktop, 2], [{width:1920, height:1080}, 2]]) {
+    const context = await browser.newContext({viewport:size, deviceScaleFactor:dpr, hasTouch:size.width < 1024});
     const page = await context.newPage();
     let asked = [];
     const nordDone = [];
@@ -356,9 +376,9 @@ async function run(browser) {
       natural:Number(item.currentSrc.match(/-(\d+)\.(?:avif|webp)$/)[1]), shown:item.getBoundingClientRect().width})));
     const file = pictures[0].file.match(/-(\d+\.(?:avif|webp))$/)[1];
     assert.deepEqual(pictures.map(picture => picture.file), LAYERS.map(layer => layer + '-' + file), size.width + ' 三張同一尺寸、同一格式');
-    assert.ok(pictures.every(picture => picture.natural >= Math.min(2560, picture.shown * 2) - 1), size.width + ' 2× 不放大：' + JSON.stringify(pictures));
-    // A phone on its side shows the home at about half the width, so it does not need the 2560 files (#228).
-    if (size.width === 844) assert.ok(pictures[0].natural <= 1280, '844×390 不抓 2560：' + pictures[0].file);
+    assert.ok(pictures.every(picture => picture.natural >= Math.min(2560, picture.shown * dpr) - 1), size.width + ' ' + dpr + '× 不放大：' + JSON.stringify(pictures));
+    // A phone on its side shows the home at half the width less the margin, so it needs neither 2560 nor, at 3×, 1800 (#228).
+    if (size.width === 844) assert.ok(pictures[0].natural <= 1280, '844×390@' + dpr + ' 不抓 1800 或 2560：' + pictures[0].file);
     assert.deepEqual(asked.sort(), pictures.map(picture => picture.file).sort(), size.width + ' 第一次只抓 3 張');
     assert.equal(nordDone[0], 1, size.width + ' 北歐先單獨載完，木質和侘寂之後才抓');
     asked = [];
