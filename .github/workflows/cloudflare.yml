@@ -1,0 +1,49 @@
+name: site (Cloudflare)
+
+# #217: builds dist/ and deploys it to Cloudflare Workers static assets (wrangler.jsonc) while Vercel Hobby is paused.
+# main -> the live Worker; dev -> a preview version with the alias "dev" (the live site is unchanged).
+# Needs the repository secrets CLOUDFLARE_API_TOKEN (Workers Scripts: Edit) and CLOUDFLARE_ACCOUNT_ID. Without both,
+# the job only builds, so pushes do not fail before the secrets exist. The first deploy must come from main: a dev
+# preview needs the Worker to exist.
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    env:
+      HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --include=dev --no-audit --no-fund
+      # The same build as vercel.json, plus DESIGN_SERVICE=off: this host has no /api, so the page offers only what runs
+      # in the browser (see docs/engineering/deployment.md).
+      - name: Build site
+        run: node scripts/seed-demo-catalog.mjs && V120_PUBLIC_DEFAULT=1 DESIGN_SERVICE=off sh scripts/build-site.sh
+      - name: Deploy (main)
+        if: env.HAS_TOKEN == 'true' && github.ref == 'refs/heads/main'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.173.1 deploy
+      - name: Preview (dev)
+        if: env.HAS_TOKEN == 'true' && github.ref == 'refs/heads/dev'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.173.1 versions upload --preview-alias dev
+      - name: No token yet
+        if: env.HAS_TOKEN != 'true'
+        run: echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set, so the site was built but not deployed."

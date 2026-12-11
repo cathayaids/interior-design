@@ -4664,6 +4664,37 @@ for (const viewport of [{width:1440,height:900}, {width:390,height:844}]) {
     }
   });
 
+  await step('#217 靜態站（沒有 /api）：新訪客不會看到讀圖入口，挑完風格直接看基本 3D 配置，不送任何 POST', async () => {
+    const statik = await browser.newContext({viewport, hasTouch:mobile, reducedMotion:'reduce'});
+    // The page as the Cloudflare build serves it (scripts/build-site.sh with DESIGN_SERVICE=off).
+    await statik.route(url => url.pathname === '/', async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace('<html lang="zh-Hant"', '<html lang="zh-Hant" data-design-service="off"');
+      await route.fulfill({response, body});
+    });
+    try {
+      const tab = await statik.newPage(), sent = [];
+      tab.on('request', request => { if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/api/')) sent.push(request.method() + ' ' + request.url()); });
+      await tab.goto(base + '?flow=quick#where');
+      await tab.getByRole('button', {name:'先用範例平面圖試試'}).waitFor();
+      for (const name of ['拍一圈', '人在現場：拍一圈', '說一句', '我有圖']) assert.equal(await tab.getByRole('button', {name, exact:true}).count(), 0, name + ' 需要設計服務，不顯示');
+      assert.equal(await tab.getByLabel('上傳平面圖', {exact:true}).count(), 0, '上傳平面圖需要設計服務，不顯示');
+      await tab.getByRole('button', {name:'下一步：挑風格'}).click();
+      await tab.getByRole('button', {name:'侘寂'}).first().click();
+      assert.equal(await tab.getByText('換成我家的平面圖').count(), 0, '換成我家的平面圖需要設計服務，不顯示');
+      await tab.getByRole('button', {name:'看基本 3D 配置'}).click();
+      await tab.waitForURL(/#result\?project=[^&]+&view=/);
+      await tab.locator('.focus-scene-stage').waitFor();
+      // An upload left on a later page (#space) says it is not read here, without calling the reading service.
+      await tab.goto(base + '?flow=quick#space?project=' + new URL(tab.url()).hash.match(/project=([^&]+)/)[1]);
+      await tab.locator('input[type=file]').first().setInputFiles({name:'plan.png', mimeType:'image/png', buffer:Buffer.from('iVBORw0KGgo=', 'base64')});
+      await tab.getByText('這個版本不讀檔案').waitFor();
+      assert.deepEqual(sent, [], '沒有設計服務時不呼叫 /api');
+    } finally {
+      await statik.close();
+    }
+  });
+
   await step('v120：點報價與重點外側收起，放開後回到入口', async () => {
     if (!touch) return;
     await say('想要一間書房', base + '?flow=classic#entry');

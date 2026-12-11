@@ -11,6 +11,7 @@ node_modules/
 /prototype/fast-route/lib/asset-records.generated.js
 /docs/proposal/product-design/prototype/asset-records.generated.js
 .vercel/
+.wrangler/
 .DS_Store
 prototype/fast-route/tools/out/
 # local secrets: never commit keys

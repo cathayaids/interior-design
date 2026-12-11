@@ -97,6 +97,9 @@ const editRoom = (space = activeSpace()) => createRoomInputs(draft).editRoom(spa
 const spaceSize = space => createRoomInputs(draft).spaceSize(space);
 
 const screen = document.querySelector('#screen');
+// #217: a static-only host (Cloudflare, wrangler.jsonc) has no /api, and its build marks the page (build-site.sh). The page
+// then offers only what runs in the browser: no plan, photo or sentence reading, and 變成 3D opens the basic layout.
+const designServiceOff = document.documentElement.dataset.designService === 'off';
 const catalogueBackend = indexedDbBackend('interior-design.catalogue');
 const catalogueOrigin = apiBase({meta:document.querySelector('meta[name="api-base"]')?.content, storage:localStorage});
 // AD-107: a shared API on another server lets in only requests with an access key. Installed before the first request,
@@ -4618,7 +4621,8 @@ function editPage() {
   const shapes = shapesOf(item);
   const swapSection = entry => oneShape(entry) && ['sofa', 'chair'].includes(entry.key) && living && entry.piece && !entry.removed ? '換一件' : '換一款';
   const removed = item.removed;
-  const canSwapCatalog = living && Boolean(item.piece) && !removed && ['sofa','table','chair'].includes(item.key);
+  // #217: the trial catalogue is read from /api/curate-space; without it the board offers the 示意款 only.
+  const canSwapCatalog = !designServiceOff && living && Boolean(item.piece) && !removed && ['sofa','table','chair'].includes(item.key);
   const quickCatalog = draft.quickDesign && canSwapCatalog;
   const variantNow = legacy ? Number(itemChanged(item.key)) : edits.variants[item.key] ?? 0;
   // A trial catalogue product on this piece takes the place of every illustrative variant.
@@ -6740,6 +6744,7 @@ function wherePage() {
   if (whereChoice.from && !new URLSearchParams(location.hash.split('?')[1] ?? '').get('project')) Object.assign(whereChoice, WHERE_START);
   whereHome();
   const choice = whereChoice;
+  if (designServiceOff && choice.mode === 'mine') Object.assign(choice, {mode:'floor', say:false});
   const note = el('small', {class:'where-note', role:'status'}, entryNote);
   entryNote = '';
   const pick = change => () => { Object.assign(choice, change); render(false); };
@@ -6799,7 +6804,8 @@ function wherePage() {
   const older = el('p', {class:'where-older'},
     button('先用範例平面圖試試', () => beginQuickSample(undefined, entryExtra('sample')), null, 'text-link link-button'),
     el('a', {href:'#browse', class:'text-link'}, '逛風格範例'));
-  const mine = [el('div', {class:'where-grid where-mine'}, upload, scan, say),
+  // #217: with no design service there is nothing to read a plan, photos or a sentence, so only the sample is offered.
+  const mine = designServiceOff ? [note, older] : [el('div', {class:'where-grid where-mine'}, upload, scan, say),
     el('small', {id:'where-upload-privacy', class:'where-privacy'}, '選擇平面圖後會送至 AI 讀圖服務。'), note, older];
   const age = el('div', {class:'where-age'},
     el('span', {class:'where-label', id:'where-age-label'}, '屋況'),
@@ -6820,9 +6826,10 @@ function wherePage() {
     el('p', {}, phone ? '點一下就好' : '點一下就好，接著挑風格，馬上看到 3D。'));
   if (phone) {
     const tabs = el('div', {class:'where-segment where-tabs', role:'group', 'aria-label':'要設計的範圍'},
-      [['floor', IC.home(), '整層'], ['room', roomIcon('客廳', 20), '一間'], ['mine', IC.upload(), '我有圖']].map(([mode, icon, name]) =>
+      [['floor', IC.home(), '整層'], ['room', roomIcon('客廳', 20), '一間'], !designServiceOff && ['mine', IC.upload(), '我有圖']].filter(Boolean).map(([mode, icon, name]) =>
         keyed(button([icon, name], pick({mode}), choice.mode === mode), 'mode:' + mode)));
-    const body = choice.mode === 'floor' ? [layouts, ...floorSettings] : choice.mode === 'room' ? [rooms, ...roomSettings] : [...mine, sayPanel];
+    const extra = designServiceOff ? mine : [];
+    const body = choice.mode === 'floor' ? [layouts, ...floorSettings, ...extra] : choice.mode === 'room' ? [rooms, ...roomSettings, ...extra] : [...mine, sayPanel];
     return el('section', {class:'where where-phone', 'aria-labelledby':'where-title-text'},
       header, title, tabs, ...body,
       choice.mode !== 'mine' && el('div', {class:'where-bar'}, next));
@@ -6839,7 +6846,7 @@ function wherePage() {
     el('div', {class:'where-main'}, header, title,
       el('div', {class:'where-section'}, el('h2', {}, '整層', el('small', {}, '新成屋、中古屋都可以')), layouts),
       el('div', {class:'where-section'}, el('h2', {}, '只做一間'), rooms),
-      el('div', {class:'where-section'}, el('h2', {}, '我有自己的', el('small', {}, '最準')), ...mine)),
+      el('div', {class:'where-section'}, !designServiceOff && el('h2', {}, '我有自己的', el('small', {}, '最準')), ...mine)),
     el('aside', {class:'where-panel', 'aria-label':'你選的'}, ...panel,
       (choice.mode === 'floor' || choice.mode === 'room') && el('div', {class:'where-panel-go'}, next)));
 }
@@ -6892,6 +6899,12 @@ function spaceFileReader(state, {onRead, onPlan, fromStyleCard = false} = {}) {
     selectedMobilePhoto = mobilePhoto;
     name.textContent = file.name;
     name.hidden = false;
+    // #217: a static-only host has no reading service; the upload entries left on later pages say so instead of failing.
+    if (designServiceOff) {
+      feedback.dataset.uploadState = 'failed';
+      error.textContent = '這個版本不讀檔案，' + (fromStyleCard ? '可先用預設空間。' : '可直接改下面的尺寸。');
+      return;
+    }
     if (!MEDIA.includes(file.type) && !(!file.type && /\.pdf$/i.test(file.name))) {
       error.textContent = '請選擇 JPG、PNG、WebP、GIF 或 PDF。';
       return;
@@ -7241,7 +7254,7 @@ function ownSpaceUpload() {
       } : null}),
     planName && el('small', {class:'own-space-given'}, '已讀取平面圖：' + planName),
     reader.feedback,
-    el('small', {id:'space-image-privacy', class:'muted'}, '沒有也沒關係，先用範例空間。選檔後會送至 AI 讀圖服務。'));
+    el('small', {id:'space-image-privacy', class:'muted'}, '沒有也沒關係，先用範例空間。' + (designServiceOff ? '這個版本不讀照片或平面圖。' : '選檔後會送至 AI 讀圖服務。')));
 }
 
 // ← and → swipe the top card wherever the focus is, except in a field.
@@ -7621,6 +7634,8 @@ try {
   if (FLOWS.includes(asked)) sessionStorage.setItem(FLOW_KEY, asked);
 } catch { /* storage may be off: the flag is then only read from the address */ }
 function chosenFlow() {
+  // #217: the other flows start from a sentence the design service reads; a static-only host keeps the quick flow.
+  if (designServiceOff) return 'quick';
   const asked = new URLSearchParams(location.search).get('flow');
   if (FLOWS.includes(asked)) return asked;
   try {
@@ -8829,6 +8844,7 @@ const fixedPlanOf = state => fixedHomePlan(state.homeModel) ? state.homeModel : 
 const quickInputPage = state => state.quickStylePicker ? 'styles'
   : state.entry?.path === 'scan' || quickRooms(state).some(hasPlanRoom) ? 'pick' : 'heard';
 function quickBasicReason(rooms) {
+  if (designServiceOff) return '這個版本先看基本配置';
   if (rooms.length > MAX_BRIEF_ROOMS) return '這張圖超過 ' + MAX_BRIEF_ROOMS + ' 間，先看整戶基本配置';
   if (rooms.some(room => !GENERATION_ROOM_KINDS.includes(room.kind))) return '包含自訂房型，先看整戶基本配置';
   return '';
@@ -9037,6 +9053,7 @@ async function finishQuickRead(id, run, result) {
   });
 }
 function quickPlanInput(id, label, className) {
+  if (designServiceOff) return null;
   return el('label', {class:className}, el('input', {type:'file', accept:MEDIA.join(','), 'aria-label':label, onchange:event => {
     const file = event.target.files[0];
     event.target.value = '';
@@ -10295,23 +10312,27 @@ function gatherPage() {
     : localCapture.phase === 'complete' ? '查看巡拍・' + capturedFrames + ' 張照片' : '繼續巡拍・已存 ' + capturedFrames + ' 張';
   const captureAction = el('button', {type:'button', class:'button secondary flow-source-card',
     'data-pending':handheld ? null : 'walkthrough', onclick:openCapture}, IC.resize(), captureLabel);
+  const sizesButton = el('button', {type:'button', class:'button secondary flow-source-card', 'aria-expanded':String(Boolean(showSizes)),
+    'aria-controls':showSizes ? 'flow-room-dimensions' : null, onclick:typeSizes}, IC.resize(), '手填尺寸');
+  // #217: photos, the walk-around and plans are read by the design service; without it only typed sizes are offered.
+  const otherWays = designServiceOff ? [!showSizes && sizesButton] : [
+    el('button', {type:'button', class:'text-link link-button flow-other-toggle', 'aria-expanded':String(othersOpen), onclick:toggleOthers,
+      ...(othersOpen ? {'aria-controls':'flow-other-ways'} : {})}, othersOpen ? '收起其他方式' : '其他方式'),
+    othersOpen && el('div', {id:'flow-other-ways', class:'flow-sources', role:'group', 'aria-label':'其他方式'},
+      el('button', {type:'button', class:'button secondary flow-source-card', onclick:() => go('photo-album')},
+        IC.camera(), '照片'),
+      !resumeCapture && captureAction,
+      sizesButton),
+    el('small', {id:'space-image-privacy', class:'muted'}, '選擇平面圖後會送至 AI 讀圖服務。')];
   return focusedFlow('flow-gather', 1, null,
     [
       el('h1', {tabindex:'-1'}, '用什麼尺寸畫？'),
-      el('p', {class:'space-hint flow-source-intro'}, '可以先用暫估尺寸，或上傳你家的平面圖。'),
+      el('p', {class:'space-hint flow-source-intro'}, designServiceOff ? '先用暫估尺寸，知道的話可以自己填。' : '可以先用暫估尺寸，或上傳你家的平面圖。'),
       state.manualLayout && el('p', {class:'muted', role:'status'}, '先用手填或暫估的尺寸看示意配置，這一步不需要設計服務。'),
       choice && planScopeChoice(state, choice),
       resumeCapture && captureAction,
       !showSizes && el('p', {class:'flow-gather-summary'}, state.spaces.length + ' 個空間：' + state.spaces.map(space => space.name).join('、') + '。'),
-      el('button', {type:'button', class:'text-link link-button flow-other-toggle', 'aria-expanded':String(othersOpen), onclick:toggleOthers,
-        ...(othersOpen ? {'aria-controls':'flow-other-ways'} : {})}, othersOpen ? '收起其他方式' : '其他方式'),
-      othersOpen && el('div', {id:'flow-other-ways', class:'flow-sources', role:'group', 'aria-label':'其他方式'},
-        el('button', {type:'button', class:'button secondary flow-source-card', onclick:() => go('photo-album')},
-          IC.camera(), '照片'),
-        !resumeCapture && captureAction,
-        el('button', {type:'button', class:'button secondary flow-source-card', 'aria-expanded':String(Boolean(showSizes)),
-          'aria-controls':showSizes ? 'flow-room-dimensions' : null, onclick:typeSizes}, IC.resize(), '手填尺寸')),
-      el('small', {id:'space-image-privacy', class:'muted'}, '選擇平面圖後會送至 AI 讀圖服務。'),
+      ...otherWays,
       reader.feedback,
       note,
       showSizes && rooms,
@@ -10346,7 +10367,7 @@ function gatherPage() {
       ] : []),
     ],
     el('div', {class:'space-actions flow-gather-actions'},
-      el('label', {class:'button secondary flow-upload-plan'}, reader.input('上傳平面圖', MEDIA.join(',')), '上傳平面圖'),
+      !designServiceOff && el('label', {class:'button secondary flow-upload-plan'}, reader.input('上傳平面圖', MEDIA.join(',')), '上傳平面圖'),
       primary));
 }
 
@@ -11336,7 +11357,7 @@ function importedFloorSize(space, state = draft) {
 // D3. The panel keeps room edits and files in memory until 「套用」, then redraws in place.
 const SPACE_KINDS = ['客廳', '臥室', '廚房', '餐廳', '衛浴', '書房', '儲藏室'];
 let closeOpenSpaceEditor = null;
-function openSpaceEditor(onApplied, {focus, sources = true} = {}) {
+function openSpaceEditor(onApplied, {focus, sources = !designServiceOff} = {}) {
   const state = draft;
   const working = {...state, spaces:structuredClone(state.spaces)};
   const uploads = new Map();
@@ -11579,7 +11600,7 @@ function focusedSpacePage() {
     named.length > 1 && el('div', {class:'space-tabs', 'aria-label':'本案空間', role:'group'}, spaces.map((space, index) =>
       space.name && button(space.name, refresh(() => { state.activeSpace = index; useSelectedSpace(); }), space === selected))),
     sources,
-    el('small', {id:'space-image-privacy', class:'muted'}, '選檔後會送至 AI 讀圖服務。'),
+    el('small', {id:'space-image-privacy', class:'muted'}, designServiceOff ? '這個版本不讀照片或平面圖，請直接填尺寸。' : '選檔後會送至 AI 讀圖服務。'),
     reader.feedback,
     selected.source === 'photo' && !reading() && photoAdoptionChoices(selected, active, field => {
       if (reading()) return;
@@ -15130,7 +15151,7 @@ const pages = {
     let options = [['省一點', undefined, blocked || '沒有更省的合適款'], ['好一點', undefined, blocked || '沒有更好的合適款']], catalogueNote = '';
     if (piece && !blocked) {
       // Asked once: a catalogue that does not answer is said on the page and tried again only with the button below.
-      if (!furnitureCatalogCache.has(piece.key) && !furnitureCatalogState.get(piece.key)) loadFurnitureCatalog(piece.key);
+      if (!designServiceOff && !furnitureCatalogCache.has(piece.key) && !furnitureCatalogState.get(piece.key)) loadFurnitureCatalog(piece.key);
       const products = furnitureCatalogCache.get(piece.key) ?? [];
       catalogueNote = furnitureCatalogState.get(piece.key) ?? '';
       // Only products that fit this room next to everything else in it are offered.

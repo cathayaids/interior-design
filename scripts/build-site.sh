@@ -21,6 +21,15 @@ cp -R prototype/wireframe/app dist/app
 if [ "${V120_PUBLIC_DEFAULT:-}" = '1' ]; then
   sed 's/data-default-flow="classic"/data-default-flow="generative"/' prototype/wireframe/index.html > dist/index.html
 fi
+# #217: Cloudflare (wrangler.jsonc) serves dist/ with no /api. DESIGN_SERVICE=off marks the page to offer only what runs
+# in the browser; the Cloudflare deploy workflow sets it. Without it (Vercel, the Fly server) nothing changes.
+if [ "${DESIGN_SERVICE:-}" = 'off' ]; then
+  sed -i.bak 's/<html lang="zh-Hant"/<html lang="zh-Hant" data-design-service="off"/' dist/index.html
+  rm dist/index.html.bak
+  grep -q 'data-design-service="off"' dist/index.html || { echo 'build-site: could not mark dist/index.html (DESIGN_SERVICE=off)' >&2; exit 1; }
+fi
+# Response headers for Cloudflare. Vercel and the Fly server do not read it and serve it as a plain file (no secrets).
+cp deploy/cloudflare/_headers dist/
 mkdir -p dist/capture
 cp prototype/wireframe/room-capture.html dist/capture/index.html
 cp prototype/wireframe/room-capture.js dist/capture/
