@@ -6562,28 +6562,28 @@ const ROOM_ICONS = {
 const roomIcon = (name, size = 32) => ic(ROOM_ICONS[name] ?? ROOM_ICONS.客廳, size);
 const sayIcon = () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 32);
 
-/* ---- 12/07 B0 首頁 (boards NH0_Home／NMH0_Home) ----
-   One picture: a cut-away living and dining room floating on the page. In 14 s it is built and dressed in turn:
-   the floor rises, the white walls, then 木質, 北歐 and 侘寂; the label of the look on show lights up and is underlined.
-   It is CSS only (transform and opacity), so it runs before the script arrives: index.html has the same markup in
+/* ---- 12/07 B0 首頁 (boards NH0_Home／NMH0_Home), #223 hero ----
+   One picture: a furnished two-bedroom home seen from above with the roof off, from the first frame. In 15 s it changes its finishes
+   with the same camera and layout: 北歐, then 木質, then 侘寂; the label of the look on show lights up and is underlined.
+   北歐 stays underneath and the other two fade in over it, so once 北歐 has loaded no frame is empty or half see-through.
+   It is CSS only (opacity), so it runs before the script arrives: index.html has the same markup in
    #quick-entry-preview and render keeps that scene (data-keep-node="home-scene"), so it never restarts or moves.
-   Reduced motion: it stands still on 木質. A hidden page pauses it (html[data-hidden], set in index.html). */
-const HOME_LAYERS = [['slab', 'high'], ['walls', 'high'], ['oak', 'low'], ['nord', 'low'], ['wabi', 'low']];
+   Reduced motion: it stands still on 北歐. A hidden page pauses it (html[data-hidden], set in index.html).
+   The pictures are ours (imagery/home-looks/SOURCES.md); 示意 says it is an example, not the user's home. */
+const HOME_LAYERS = [['nord', 'high'], ['oak', 'low'], ['wabi', 'low']];
 const HOME_LOOKS = [['oak', '木質'], ['nord', '北歐'], ['wabi', '侘寂']];
+const HOME_SIZES = '(min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 104vw';
 function entryHomeScene() {
-  // The phone takes the 700 px pictures, wider screens the 1400 px ones. The floor and walls are asked for first.
-  // src is set only once the <img> sits in its <picture> after the <source>: WebKit starts loading a detached <img> as
-  // soon as it has a src, so setting it earlier fetched the 1400 px file on phones too.
+  // The browser picks the file for the shown width and pixel ratio. sizes comes before srcset and src comes last: WebKit
+  // starts loading as soon as either is set, and without sizes it took the image as 100vw wide and fetched the 2560 files.
   const layer = ([name, priority]) => {
-    const img = el('img', {alt:'', width:1400, height:1050, decoding:'async', fetchpriority:priority});
-    const picture = el('picture', {class:'home0-layer home0-' + name},
-      el('source', {media:'(max-width: 767px)', srcset:'./imagery/home-layers/' + name + '-700.webp'}), img);
-    img.setAttribute('src', './imagery/home-layers/' + name + '-1400.webp');
-    return picture;
+    const img = el('img', {class:'home0-layer home0-' + name, alt:'', width:1536, height:1024, decoding:'async', fetchpriority:priority, sizes:HOME_SIZES,
+      srcset:[900, 1200, 1800, 2560].map(width => './imagery/home-looks/' + name + '-' + width + '.webp ' + width + 'w').join(', ')});
+    img.setAttribute('src', './imagery/home-looks/' + name + '-1200.webp');
+    return img;
   };
-  return el('div', {class:'home0-scene', role:'img', 'aria-label':'同一間客餐廳，從地板、白牆蓋起，再換成木質、北歐、侘寂風格', 'data-keep-node':'home-scene'},
-    el('div', {class:'home0-house'}, el('span', {class:'home0-shadow'}), HOME_LAYERS.map(layer)),
-    el('span', {class:'home0-cap'}, '照你的格局，一間一間蓋起來'),
+  return el('div', {class:'home0-scene', role:'img', 'aria-label':'示意：同一個兩房一廳的家，換成北歐、木質、侘寂風格', 'data-keep-node':'home-scene'},
+    el('div', {class:'home0-house'}, HOME_LAYERS.map(layer), el('span', {class:'home0-tag', 'aria-hidden':'true'}, '示意')),
     el('div', {class:'home0-looks'}, HOME_LOOKS.map(([key, name]) => el('span', {class:'home0-look home0-look-' + key}, name)),
       el('span', {class:'home0-more'}, '還有 ' + (STYLE_CATEGORIES.length - HOME_LOOKS.length) + ' 種')));
 }
