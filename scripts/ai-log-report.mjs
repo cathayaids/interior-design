@@ -4,6 +4,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { taipeiDateBefore } from '../server/taipei-day.js';
+import { isMain } from './lib/is-main.mjs';
 
 export function summarize(records) {
   const count = (fn) => records.reduce((m, r) => { for (const k of [].concat(fn(r))) m[k] = (m[k] ?? 0) + 1; return m; }, {});
@@ -45,4 +46,4 @@ async function main() {
   if (Object.keys(s.fallbacks).length) console.log('退回規則', s.fallbacks);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+if (isMain(import.meta.url)) main();

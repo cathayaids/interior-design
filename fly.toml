@@ -1,7 +1,9 @@
 # Fly.io test environment for the API and furniture catalogue (AD-104). One machine in Singapore that stops when idle.
 # The catalogue SQLite, model files and request quotas live on the volume at /data: never run more than one machine.
-# No secrets here: the test environment sets none (no AI keys, no DATABASE_URL, no CATALOG_ADMIN_KEYS).
-# Operations, upload, backup and limits: docs/engineering/fly-test-environment.md.
+# AD-119 (2026-12-10): the catalogue on this volume is the master copy. Migrations and change files reach it only
+# through the fly-catalog job of .github/workflows/fly-test-deploy.yml, after one approval.
+# No secrets here: the test environment sets none (no AI keys, no DATABASE_URL, no CATALOG_ADMIN_KEYS: the catalogue
+# admin API answers 503). Operations, upload, backup and limits: docs/engineering/fly-test-environment.md.
 
 app = "interior-design-test"
 primary_region = "sin"
@@ -12,7 +14,9 @@ kill_timeout = "30s"            # longer than SHUTDOWN_TIMEOUT_MS
   dockerfile = "Dockerfile"
 
 [env]
-  APP_ENV = "preview"           # reads a preview copy of the catalogue, never the master
+  APP_ENV = "production"        # AD-119: /data/catalog.sqlite is the master copy; a missing path stops the server
+  CATALOG_PROD_DIR = "/data"    # import and migrate on the machine refuse /data without --allow-master
+  CATALOG_BACKUP_DIR = "/data/backups/before-publish"   # a publish backs up here first and stops if that fails
   CATALOG_DB_PATH = "/data/catalog.sqlite"
   CATALOG_MODELS_DIR = "/data/models"
   QUOTA_DB_PATH = "/data/request-quota.sqlite"

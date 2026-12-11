@@ -8,16 +8,19 @@ name: site
 #              starts the workflow again (pull_request_review), so no re-run is needed. A new push needs a new approval;
 #              any "changes requested" or the `hold` label keeps it open. Other pull requests are merged by a person.
 #   deploy     Vercel's Git integration builds main (production) and every pull request (preview); see vercel.json
+#              pushes to main that pass these checks go to the Fly test environment: fly-test-deploy.yml (AD-127)
+#   catalogue  change files (catalog/changes/**) alone do not start these checks; catalog-checks.yml checks them (AD-119)
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
-    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "catalog/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "catalog/**", "!catalog/changes/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
   push:
     branches: [main]
-    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "catalog/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "catalog/**", "!catalog/changes/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
   pull_request_review:
     types: [submitted]
   workflow_dispatch:
+  workflow_call:              # AD-118: fly-test-deploy.yml runs these same checks before it deploys
 
 concurrency:
   # An eligible review queues behind the PR event run. Other reviews and
@@ -52,6 +55,11 @@ jobs:
         suite: [fast-route, desktop-journey, phone-journey, desktop-scenarios, phone-scenarios, overflow]
     # Pinned: Playwright 1.49.1's WebKit needs system packages that ubuntu 26.04 (ubuntu-latest) no longer ships.
     runs-on: ubuntu-24.04
+    # A hung shard otherwise runs to GitHub's 6-hour default. Longest of 206 passing shards
+    # (30 runs, 2026-12-10) was phone-scenarios at 20.8 min; 20.8 x 1.5 = 31.2, rounded up.
+    # A runner that is slow now and then (about 0.7% of shards in 7 days ran 37 min) gets
+    # stopped too: re-run just that shard ("Re-run failed jobs" or gh run rerun <id> --failed).
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -84,6 +92,7 @@ jobs:
             node prototype/wireframe/library-styles.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/draft-v2.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/trial-products-v2.e2e.mjs http://127.0.0.1:5173/
+            node prototype/wireframe/multi-move.e2e.mjs http://127.0.0.1:5173/
             node prototype/wireframe/plan-view.e2e.mjs http://127.0.0.1:5173/
             # The board's back-button check runs the phone in WebKit (Safari's engine).
             npx playwright install --with-deps webkit

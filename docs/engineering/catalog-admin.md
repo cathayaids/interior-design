@@ -7,6 +7,7 @@
   - [server/catalog-admin.js](../../server/catalog-admin.js)：流程和檢查；
   - [catalog/migrations/0004_catalog_rules.sql](../../catalog/migrations/0004_catalog_rules.sql)：資料庫規則。
 - 相關文件：表的欄位見 [catalog-tables.md](catalog-tables.md)，共用規則見 [module-conventions.md](module-conventions.md)。
+- **AD-121 起，工程團隊改資料用 PR 裡的資料變更檔**（[catalog-changes.md](catalog-changes.md)），部署時在 Fly 的機器上用同一套流程發布，不經過這支 API，也不用管理金鑰。每個變更檔的作者記成 `catalog:changes`，核准和發布記成 `gh:<按核准的人>`。Fly 上的這支 API 平常關閉，只在演練時打開。
 
 ## 1. 開啟和金鑰
 
@@ -128,5 +129,5 @@ create → draft ──submit──▶ in_review ──approve──▶ approved
 ## 7. 還沒做的
 
 - 管理後台介面：目前要直接呼叫 API。
-- 命令列版本：目前批次匯入仍用 `scripts/catalog-import.mjs`，它只建新資料庫，寫成 r1。
+- 命令列版本：批次匯入仍用 `scripts/catalog-import.mjs`，它只建新資料庫，寫成 r1。發布既有家具庫的資料改用資料變更檔（`npm run catalog:changes`，AD-121）。
 - 每次發布後自動備份（SRE 的 `catalog-backup.sh`）。

@@ -44,6 +44,12 @@ Related: <!-- design doc / RFC / ticket / incident link -->
 # commands run, inputs used, and observed results
 ```
 
+## Furniture catalogue (only when this changes catalog/migrations or catalog/changes)
+
+- [ ] Migrations only add (tables, nullable or defaulted columns, indexes); code that reads a new column still works before the migration runs (docs/engineering/catalog-changes.md §2)
+- [ ] `npm run catalog:changes -- check` passes; the before / after in the summary is what was intended
+- [ ] catalog/fixtures/catalog.sql untouched (unless this is a catalog-fixture-refresh pull request)
+
 ## Results / evidence
 
 <!-- Benchmarks, eval metrics (before → after), screenshots, logs.

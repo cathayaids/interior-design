@@ -8,7 +8,7 @@
 // master up first (backups/before-publish/, see catalog-admin.js) and publishes nothing when that backup fails.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain } from '../lib/is-main.mjs';
 
 const names = JSON.parse(readFileSync(new URL('../../catalog/model-style-names.json', import.meta.url), 'utf8'));
 export function styleNameOps(db) {
@@ -26,7 +26,7 @@ export function styleNameOps(db) {
   return ops;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const arg = name => args[args.indexOf(name) + 1];
   const dbPath = args.includes('--db') && arg('--db');

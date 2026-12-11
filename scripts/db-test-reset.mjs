@@ -9,6 +9,7 @@
 import pg from 'pg';
 import { migrate } from './db-migrate.mjs';
 import { assertLocalDatabase, DEFAULT_TEST_URL } from './db-local-guard.mjs';
+import { isMain } from './lib/is-main.mjs';
 
 export { DEFAULT_TEST_URL };
 
@@ -37,7 +38,7 @@ export async function resetTestDatabase(url = process.env.TEST_DATABASE_URL || D
   return url;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   resetTestDatabase(undefined, { log: console.log })
     .then((url) => console.log(`TEST_DATABASE_URL=${url}`))
     .catch((error) => { console.error('reset failed:', error.message); process.exit(1); });

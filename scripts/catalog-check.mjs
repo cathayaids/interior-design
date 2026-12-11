@@ -11,9 +11,9 @@
 // Exit code: 0 all good, 1 a check failed, 2 bad arguments. The database is opened read-only.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
+import { isMain } from './lib/is-main.mjs';
 
 const MIGRATIONS = new URL('../catalog/migrations/', import.meta.url);
 const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -58,7 +58,7 @@ export function checkCatalog({ db: dbPath, modelsDir = null }) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const arg = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   const dbPath = arg('--db');

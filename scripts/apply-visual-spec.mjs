@@ -8,7 +8,7 @@
 //   node scripts/apply-visual-spec.mjs            rewrite prototype/wireframe/oak.css and the inline styles in oak.js and its modules
 //   node scripts/apply-visual-spec.mjs --check    exit 1 and list what is off-spec, change nothing
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isMain } from './lib/is-main.mjs';
 
 export const PALETTE = {ink:'#1F1D1A', oak:'#C9A77C', brick:'#A8482F', moss:'#6F7F68', linen:'#EEEAE3', paper:'#F6F4EF', card:'#FFFFFF'};
 // Brand colours allowed only as these exact hex values (Owner 12/08, see SPEC.md). Not part of the palette: nothing is mapped to them.
@@ -274,7 +274,7 @@ export function wireframeScripts(root = new URL('../prototype/wireframe/', impor
   return ['oak.js', ...modules.sort()];
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const root = new URL('../prototype/wireframe/', import.meta.url);
   const css = new URL('oak.css', root), scripts = wireframeScripts(root);
   if (process.argv.includes('--check')) {

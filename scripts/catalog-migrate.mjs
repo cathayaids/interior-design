@@ -9,10 +9,11 @@
 // (local-catalog-sqlite.md §7). Run catalog:check afterwards.
 // Exit code: 0 done (or nothing to do), 1 failed, 2 bad arguments.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { isMasterPath } from '../server/catalog-db.js';
+import { isMain } from './lib/is-main.mjs';
 
 const MIGRATIONS = fileURLToPath(new URL('../catalog/migrations/', import.meta.url));
 
@@ -50,7 +51,7 @@ export function migrateCatalog({ db: dbPath, dryRun = false, allowMaster = false
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const i = args.indexOf('--db');
   const dbPath = i >= 0 ? args[i + 1] : undefined;

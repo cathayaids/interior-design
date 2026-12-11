@@ -1,13 +1,13 @@
 // Production single-process entry. The API modules remain usable as independent Vercel functions.
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { existsSync, realpathSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 import { catalogConfig, openCatalog } from '../server/catalog-db.js';
 import { createAppServer } from '../server/http-server.js';
 import { sqliteQuota } from '../server/sqlite-quota.js';
 import { setQuotaBackend } from '../server/design-quota.js';
 import { closeDb } from '../server/db.js';
 import { createApiAccess } from '../server/api-access.js';
+import { isMain } from './lib/is-main.mjs';
 
 function integer(value, fallback, min, max, name) {
   const n = value === undefined ? fallback : Number(value);
@@ -89,7 +89,7 @@ export function startServer() {
   return { server, stop };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   try { startServer(); }
   catch (error) { console.error('Server startup failed:', error.message); process.exitCode = 78; }
 }

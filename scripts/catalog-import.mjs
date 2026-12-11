@@ -27,6 +27,7 @@ const MOCK_STYLE_WORDS = { 日式: '無印日式', 北歐: '日光北歐', 復�
 
 // The master-copy test lives in server/catalog-db.js, shared with the server and catalog:migrate (AD-072).
 import { isMasterPath } from '../server/catalog-db.js';
+import { isMain } from './lib/is-main.mjs';
 export { isMasterPath };
 
 /** Model files are content-addressed and never overwritten (SRE rule, backend-design 9.5): <asset key>-<sha256 first 12>.glb. */
@@ -310,7 +311,7 @@ ${derived.map(([detail, whats]) => `- ${detail}：${whats.length} 項${whats.len
 `;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
   const dbPath = arg('--db');
   if (!dbPath) { console.error('usage: node scripts/catalog-import.mjs --db <new file> [--models-dir <dir>] [--report <file>] [--allow-master]'); process.exit(2); }

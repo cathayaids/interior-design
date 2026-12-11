@@ -8,9 +8,9 @@
 //
 // On the master only with CATALOG_ALLOW_MASTER=1 (SRE, after migrating it to schema 5); the publish backs it up first.
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { catalogueFootprint } from '../../prototype/fast-route/lib/catalog-frame.js';
 import { piecesFor, variantSize } from '../../prototype/fast-route/lib/edit-furniture-catalog.js';
+import { isMain } from '../lib/is-main.mjs';
 
 const SPACES = ['客廳', '臥室', '餐廳', '廚房', '衛浴', '書房'];
 const mm = (m) => Math.round(m * 1000);
@@ -47,7 +47,7 @@ export function variantFootprintOps(db) {
   return ops.sort((a, b) => a.key.item_id.localeCompare(b.key.item_id) || a.key.idx - b.key.idx);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const arg = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   const { openCatalogWriter, admin } = await import('../../server/catalog-admin.js');
