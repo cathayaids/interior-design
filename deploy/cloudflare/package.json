@@ -1,0 +1,8 @@
+{
+  "name": "interior-design-cloudflare-deploy",
+  "private": true,
+  "description": "#217: the wrangler version that deploys the site to Cloudflare, locked apart from the app's dependencies.",
+  "dependencies": {
+    "wrangler": "4.173.1"
+  }
+}

@@ -15,20 +15,20 @@
 
 ## Cloudflare Workers 靜態資產（Vercel 暫停期間）
 
-Vercel Hobby 超過 edge request 用量後暫停了正式站，所以同一份 `dist/` 改由 Cloudflare Worker 的靜態資產提供，用免費方案（#217）。[`wrangler.jsonc`](../../wrangler.jsonc) 把 Worker 命名為 `interior-design-site`，提供 `./dist`。這裡不跑 `api/` 的 Function。
+Vercel Hobby 超過 edge request 用量後暫停了正式站，所以同一份 `dist/` 改由 Cloudflare Worker 的靜態資產提供，用免費方案（#217）。[`wrangler.jsonc`](../../wrangler.jsonc) 把 Worker 命名為 `interior-design`（就是正式站那個，網址 `interior-design.<帳號子網域>.workers.dev`），提供 `./dist`。這裡不跑 `api/` 的 Function。
 
 | 分支 | [Cloudflare 工作流程](../../.github/workflows/cloudflare.yml)做的事 |
 | --- | --- |
-| `main` | 建置後執行 `npx wrangler deploy`（正式的 `*.workers.dev` 網站） |
-| `dev` | 建置後執行 `npx wrangler versions upload --preview-alias dev`（預覽，正式站不變） |
+| `main` | 建置後執行 `wrangler deploy`（正式的 `*.workers.dev` 網站） |
+| `dev` | 建置後執行 `wrangler versions upload --preview-alias dev`（預覽，正式站不變） |
 | 其他分支、PR | 不執行 |
 
-- **Secrets。** 工作流程需要 repo secrets `CLOUDFLARE_API_TOKEN`（權限 Workers Scripts: Edit）和 `CLOUDFLARE_ACCOUNT_ID`。兩個都設好才會部署，否則只建置，所以設好 secrets 前推送也不會失敗。第一次部署要從 `main` 來，因為 `dev` 預覽需要 Worker 已經存在。Wrangler 不加進相依套件，工作流程用 `npx wrangler@<版本>` 固定版本。
+- **Secrets。** 工作流程需要 repo secrets `CLOUDFLARE_API_TOKEN`（權限 Workers Scripts: Edit）和 `CLOUDFLARE_ACCOUNT_ID`。兩個都設好才會部署，否則只建置，所以設好 secrets 前推送也不會失敗。Wrangler 不加進 App 的相依套件。它的確切版本和底下每個套件都鎖在 `deploy/cloudflare/package-lock.json`。工作流程在沒有 secrets 的步驟用 `npm ci` 安裝，部署時直接用這份安裝，所以帶著 token 的步驟不會解析或安裝任何套件。
 - **建置。** `node scripts/seed-demo-catalog.mjs && V120_PUBLIC_DEFAULT=1 DESIGN_SERVICE=off sh scripts/build-site.sh`，Node 22。就是 Vercel 的建置命令再加 `DESIGN_SERVICE=off`。
 - **回應標頭。** `build-site.sh` 會把 [`_headers`](../../deploy/cloudflare/_headers) 複製到 `dist/`，Cloudflare 會讀取它，但不會把它當檔案提供。內容和 `vercel.json` 相同，`/capture/` 一樣只開相機的 Permissions-Policy。兩個檔案要一起改。
-- **結尾斜線。** `"html_handling": "force-trailing-slash"` 對應 `"trailingSlash": true`：`/capture` 會轉到 `/capture/` 並保留查詢字串，`/oak.js` 這類檔案網址不加斜線。差異：轉址是 307（Vercel 是 308），`/index.html` 會轉到 `/`，`/style-studio/prototype/looks.html` 會轉到 `…/looks/`。不存在的路徑兩邊都是 404（`"not_found_handling": "none"`）。
+- **結尾斜線。** `"html_handling": "auto-trailing-slash"` 讓資料夾網址跟 `"trailingSlash": true` 一樣加上結尾斜線：`/capture` 會轉到 `/capture/` 並保留查詢字串，`/oak.js` 這類檔案網址不加斜線。差異：轉址是 307（Vercel 是 308），`/index.html` 會轉到 `/`，`/style-studio/prototype/looks.html` 會轉到 `…/looks`。這個網址下頁面的相對路徑腳本照樣載得到；`force-trailing-slash` 會轉到 `…/looks/`，`catalog.js`、`room3d.js` 就會 404。不存在的路徑兩邊都是 404（`"not_found_handling": "none"`）。
 - **沒有 API。** 設了 `DESIGN_SERVICE=off`，`build-site.sh` 會在 `index.html` 加上 `data-design-service="off"`。有這個標記時，網站會隱藏上傳平面圖、拍一圈和說一句；後面頁面留下的上傳按鈕會說明這個版本不讀檔案；挑完風格後，直接在瀏覽器打開基本 3D 配置。範例平面圖、基本配置、手填尺寸和估價照常可用，型錄改用內建的那份。Vercel 和 Fly 的建置不設 `DESIGN_SERVICE`，所以不受影響。
-- **本機檢查。** 執行上面的建置命令，再執行 `npx wrangler@4.173.1 dev`，打開它顯示的網址。
+- **本機檢查。** 執行上面的建置命令，再執行 `npm ci --prefix deploy/cloudflare` 和 `deploy/cloudflare/node_modules/.bin/wrangler dev`，打開它顯示的網址。
 
 重畫總圖需先安裝 Graphviz，再執行 `uvx --from diagrams==0.25.1 python docs/visual/deployment/render.py`。[圖檔原始碼](../../docs/visual/deployment/render.py)
 

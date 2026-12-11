@@ -1,13 +1,16 @@
 // #217: the site on Cloudflare Workers static assets, while Vercel Hobby is paused. Only the built dist/ is served; no
-// api/ function runs here. Build first (see docs/engineering/deployment.md), then `npx wrangler deploy`.
+// api/ function runs here. Build first (see docs/engineering/deployment.md), then deploy with the locked wrangler in
+// deploy/cloudflare (.github/workflows/cloudflare.yml).
 {
-  "name": "interior-design-site",
+  // The live Worker (interior-design.<account subdomain>.workers.dev). Renaming it would deploy a second Worker.
+  "name": "interior-design",
   "compatibility_date": "2026-12-08",
   "assets": {
     "directory": "./dist",
-    // Same as "trailingSlash": true in vercel.json: a page address ends with "/" (/capture -> /capture/), and files such
-    // as /oak.js keep their names.
-    "html_handling": "force-trailing-slash",
+    // Folders get a trailing slash, as with "trailingSlash": true in vercel.json (/capture -> /capture/). A single .html
+    // page loses its extension instead (looks.html -> looks), so its relative scripts still resolve; force-trailing-slash
+    // would send it to looks/ and break them. Files such as /oak.js keep their names.
+    "html_handling": "auto-trailing-slash",
     // Same as Vercel: an unknown path is a 404. The app routes by #hash, so nothing links to one.
     "not_found_handling": "none"
   },

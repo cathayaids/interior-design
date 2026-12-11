@@ -15,20 +15,20 @@ Read the diagram from entry through delivery and backend to data and external se
 
 ## Cloudflare Workers static assets (while Vercel is paused)
 
-Vercel Hobby paused the production site after it went over the edge-request limit, so the same `dist/` is served by a Cloudflare Worker with static assets on the free plan (#217). [`wrangler.jsonc`](../../wrangler.jsonc) names the Worker `interior-design-site` and serves `./dist`. No `api/` function runs there.
+Vercel Hobby paused the production site after it went over the edge-request limit, so the same `dist/` is served by a Cloudflare Worker with static assets on the free plan (#217). [`wrangler.jsonc`](../../wrangler.jsonc) names the Worker `interior-design` (the live one, at `interior-design.<account subdomain>.workers.dev`) and serves `./dist`. No `api/` function runs there.
 
 | Branch | What [the Cloudflare workflow](../../.github/workflows/cloudflare.yml) does |
 | --- | --- |
-| `main` | Builds and runs `npx wrangler deploy` (the live `*.workers.dev` site) |
-| `dev` | Builds and runs `npx wrangler versions upload --preview-alias dev` (a preview; the live site is unchanged) |
+| `main` | Builds and runs `wrangler deploy` (the live `*.workers.dev` site) |
+| `dev` | Builds and runs `wrangler versions upload --preview-alias dev` (a preview; the live site is unchanged) |
 | Other branches, pull requests | Nothing |
 
-- **Secrets.** The workflow needs the repository secrets `CLOUDFLARE_API_TOKEN` (a token with Workers Scripts: Edit) and `CLOUDFLARE_ACCOUNT_ID`. Without both it builds and stops, so pushes do not fail before the secrets exist. The first deploy must come from `main`, because a `dev` preview needs the Worker to exist. Wrangler is not a dependency; the workflow pins it with `npx wrangler@<version>`.
+- **Secrets.** The workflow needs the repository secrets `CLOUDFLARE_API_TOKEN` (a token with Workers Scripts: Edit) and `CLOUDFLARE_ACCOUNT_ID`. Without both it builds and stops, so pushes do not fail before the secrets exist. Wrangler is not an app dependency. Its exact version and every package under it are locked in `deploy/cloudflare/package-lock.json`. The workflow installs them with `npm ci` in a step without secrets and deploys from that install, so the steps that hold the token resolve and install nothing.
 - **Build.** `node scripts/seed-demo-catalog.mjs && V120_PUBLIC_DEFAULT=1 DESIGN_SERVICE=off sh scripts/build-site.sh`, on Node 22. This is the Vercel build command plus `DESIGN_SERVICE=off`.
 - **Headers.** `build-site.sh` copies [`_headers`](../../deploy/cloudflare/_headers) into `dist/`. Cloudflare reads it and does not serve it. It sets the same headers as `vercel.json`, including the camera-only Permissions-Policy on `/capture/`. Change both files together.
-- **Trailing slash.** `"html_handling": "force-trailing-slash"` matches `"trailingSlash": true`: `/capture` redirects to `/capture/` with the query kept, and files such as `/oak.js` keep their names. Differences: the redirect is 307 (Vercel uses 308), `/index.html` redirects to `/`, and `/style-studio/prototype/looks.html` redirects to `…/looks/`. An unknown path is a 404 on both (`"not_found_handling": "none"`).
+- **Trailing slash.** `"html_handling": "auto-trailing-slash"` gives folders the trailing slash of `"trailingSlash": true`: `/capture` redirects to `/capture/` with the query kept, and files such as `/oak.js` keep their names. Differences: the redirect is 307 (Vercel uses 308), `/index.html` redirects to `/`, and `/style-studio/prototype/looks.html` redirects to `…/looks`. That last address keeps the page's relative scripts working; `force-trailing-slash` would send it to `…/looks/`, where `catalog.js` and `room3d.js` are 404s. An unknown path is a 404 on both (`"not_found_handling": "none"`).
 - **No API.** With `DESIGN_SERVICE=off`, `build-site.sh` marks `index.html` with `data-design-service="off"`. With the mark, the site hides plan upload, the walk-around and the one-sentence entry. An upload button that is still on a later page says the file is not read. After a style is picked, the site opens the basic 3D layout in the browser. The sample plan, the basic layout, typed sizes and the estimate still work. The catalogue uses the bundled copy. Vercel and Fly builds do not set `DESIGN_SERVICE`, so they are unchanged.
-- **Check locally.** Run the build command, then `npx wrangler@4.173.1 dev` and open the printed address.
+- **Check locally.** Run the build command, then `npm ci --prefix deploy/cloudflare` and `deploy/cloudflare/node_modules/.bin/wrangler dev`, and open the printed address.
 
 Regenerate the diagram with Graphviz on your PATH and `uvx --from diagrams==0.25.1 python docs/visual/deployment/render.py`. [Diagram source](../../docs/visual/deployment/render.py)
 

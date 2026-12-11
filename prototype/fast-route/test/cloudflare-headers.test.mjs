@@ -45,8 +45,19 @@ test('#217: the Cloudflare _headers file sends what vercel.json sends, including
   assert.match(vercelHeaders('/')['permissions-policy'], /camera=\(\)/);
 });
 
-test('#217: wrangler.jsonc serves dist/ with a trailing slash on pages and a 404 for unknown paths, like vercel.json', () => {
-  const {assets} = JSON.parse(read('wrangler.jsonc').replace(/^\s*\/\/.*$/gm, ''));
+test('#217: wrangler.jsonc deploys the live Worker, serves dist/ with a trailing slash on folders and a 404 for unknown paths', () => {
+  const {name, assets} = JSON.parse(read('wrangler.jsonc').replace(/^\s*\/\/.*$/gm, ''));
+  assert.equal(name, 'interior-design', 'another name would deploy a second Worker beside the live one');
   assert.equal(JSON.parse(read('vercel.json')).trailingSlash, true);
-  assert.deepEqual(assets, {directory:'./dist', html_handling:'force-trailing-slash', not_found_handling:'none'});
+  // auto, not force: force sends looks.html to looks/, where its relative catalog.js and room3d.js are 404s.
+  assert.deepEqual(assets, {directory:'./dist', html_handling:'auto-trailing-slash', not_found_handling:'none'});
+});
+
+test('#217: the deploy uses an exact wrangler version from its own lockfile', () => {
+  const {wrangler} = JSON.parse(read('deploy/cloudflare/package.json')).dependencies;
+  assert.match(wrangler, /^\d+\.\d+\.\d+$/);
+  assert.equal(JSON.parse(read('deploy/cloudflare/package-lock.json')).packages['node_modules/wrangler'].version, wrangler);
+  const workflow = read('.github/workflows/cloudflare.yml');
+  assert.doesNotMatch(workflow, /npx/, 'npx would resolve wrangler again in the step that holds the token');
+  assert.match(workflow, /npm ci --prefix deploy\/cloudflare/);
 });
