@@ -10,7 +10,7 @@ import { PLAN_FONT } from './fast-route/lib/plan-font.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
 import { PLAN_ERRORS, MEDIA, planResponseFromAnalysis, savedPlanRoomSize } from './fast-route/lib/plan.js';
 import { ALBUM_MAX, ALBUM_MIN, ALBUM_TYPES, photoDigest, readPlan, readRoomPhotos, readSpaceImage } from './fast-route/lib/plan-client.js';
-import { factsText, planFacts, planSvg, roomPing, SAMPLE_PLAN_ANALYSIS, swatchSvg, whiteModelSvg } from './fast-route/lib/quick-plan.js';
+import { factsText, fitPlanSizes, planFacts, planSvg, roomPing, SAMPLE_PLAN_ANALYSIS, swatchSvg, whiteModelSvg } from './fast-route/lib/quick-plan.js';
 import { PHOTO_RENDER_LIMIT, createPhotoRenderClient, newProjectKey } from './fast-route/lib/photo-render-client.js';
 import { parseHome } from './fast-route/lib/intake.js';
 import { designEstimate } from './fast-route/lib/estimate.js';
@@ -7065,10 +7065,38 @@ function applySpaceFile(state, file, result, {preferReference = false, syncSelec
       state.spaces = [...read, ...own];
       state.wholePlan = {name:file.name, rooms:read.length, mediaId:result.mediaId, layoutStatus:result.layoutStatus};
       state.homeModel = matchPlanToProject(result.homeModel, result.rooms, read);
+      state.wholePlan.size = readPlanSize(state, result.printedPing);
       state.activeSpace = Math.max(0, state.spaces.indexOf(selected));
     }
   }
   if (syncSelection) useSelectedSpace();
+}
+
+/**
+ * #222: the home's total size after a read. A total printed on the plan is used as read; without one, a size worked out
+ * from guessed rooms is only 暫估 until the owner confirms it. A measured outline needs neither: its size is measured.
+ * The guessed rooms are spread over a printed or confirmed total, so the quote follows that total.
+ */
+function readPlanSize(state, printed) {
+  const measured = Boolean(measuredHome(state));
+  for (const space of state.spaces) delete space.sizedToTotal;
+  if (printed) {
+    if (!measured) fitPlanRooms(state, printed);
+    return {ping:printed, source:'printed'};
+  }
+  if (measured || !state.spaces.some(space => space.unsure)) return undefined;
+  const ping = planFacts(null, state.spaces.map(space => ({kind:space.kind, w:space.w, d:space.d}))).ping;
+  return ping ? {ping, source:'guessed'} : undefined;
+}
+// Fitted sizes follow the owner's total: generation keeps them (sizeSource 'plan'), like sizes read from the plan.
+function fitPlanRooms(state, ping) {
+  fitPlanSizes(state.spaces, ping).forEach((fitted, index) => {
+    const space = state.spaces[index];
+    if (fitted === space) return;
+    Object.assign(space, {w:fitted.w, d:fitted.d, sizedToTotal:true});
+    space.estimated?.delete('w');
+    space.estimated?.delete('d');
+  });
 }
 
 function styleRequest(brief) {
@@ -7599,6 +7627,7 @@ const hasPlanRoom = space => space.source === 'plan' || space.planRoomName !== u
 function sizeSource(space, field, state = draft) {
   if (!space[field]) return 'usual';
   if (space.manualDimensions?.has(field)) return 'typed';
+  if (field !== 'h' && space.sizedToTotal) return 'plan';
   if (space.estimated?.has(field)) return 'estimate';
   if (field !== 'h' && hasPlanRoom(space)) {
     return !space.unsure || savedPlanRoomSize(state.homeModel, space.id)?.[field] === Number(space[field])
@@ -9159,8 +9188,11 @@ function quickReadPanel(state, id, run, note) {
   const active = state.spaces[state.activeSpace];
   // Picked on B1 (a common layout or one room), not read from a drawing.
   const picked = ['preset', 'room'].includes(state.entry?.path);
+  const size = !picked && livePlanSize(state, facts);
+  const printed = size?.source === 'printed';
   return [
-    el('p', {class:'quick-read-facts'}, IC.check(), el('strong', {}, (picked ? '選了：' : '讀到：') + factsText(facts)),
+    el('p', {class:'quick-read-facts'}, IC.check(), el('strong', {}, (picked ? '選了：' : '讀到：')
+      + factsText({...facts, ping:size ? null : facts.ping}) + (printed ? '・圖上標 ' + size.ping + ' 坪' : '')),
       state.samplePlan && el('small', {}, '範例平面圖'), state.entry?.path === 'preset' && el('small', {}, '常見格局'),
       state.entry?.path === 'room' && el('small', {}, '只做這一間')),
     home ? el('figure', {class:'quick-plan-figure'}, svg(planSvg(home, {kinds:new Map(rooms.map(space => [space.id, space.kind])),
@@ -9173,12 +9205,43 @@ function quickReadPanel(state, id, run, note) {
       return el('li', {}, el('button', {type:'button', class:'quick-room', 'aria-pressed':String(index === state.activeSpace), 'data-focus-key':'room:' + space.id,
         onclick:() => { state.activeSpace = index; render(false); }}, el('span', {}, space.name), el('small', {}, ping ? '約 ' + ping + ' 坪' : '大小待補')));
     })),
+    size && planSizeForm(state, size),
+    leftOutNote(state, picked),
     el('div', {class:'quick-read-actions'},
       el('a', {href:href('plan-check', id), class:'text-link link-button quick-fix'}, '讀錯了？點這裡改'),
       picked && !state.generated && !state.seen3D && el('a', {href:href('where', id), class:'text-link'}, '改選格局'),
       !state.samplePlan && !picked && quickPlanInput(id, '換一張圖', 'text-link quick-reupload'),
       (state.samplePlan || picked) && quickPlanInput(id, '換成我家的平面圖', 'text-link quick-reupload')),
   ];
+}
+// Said only for a whole plan read, and only while the owner has not added a 陽台 or 玄關 of their own.
+const leftOutNote = (state, picked) => !picked && state.wholePlan && !state.spaces.some(space => /陽台|露台|玄關/.test(space.name ?? ''))
+  && el('p', {class:'quick-plan-note'}, '陽台、玄關不算在房間清單和報價裡。');
+/** The stored size, except that a guess is worked out again from the rooms as they are now. */
+const livePlanSize = (state, facts) => {
+  const size = state.wholePlan?.size;
+  return size?.source === 'guessed' ? (facts.ping ? {...size, ping:facts.ping} : undefined) : size;
+};
+/** #222: a total that was only estimated says so, and the owner confirms or corrects it here, before the quote. A total
+ *  printed on the plan can be corrected the same way. */
+function planSizeForm(state, size) {
+  const input = el('input', {type:'number', inputmode:'decimal', min:'3', max:'300', step:'0.1', value:String(size.ping),
+    'aria-label':'整戶坪數', 'data-focus-key':'plan-total', required:''});
+  return el('form', {class:'quick-plan-size', onsubmit:event => {
+    event.preventDefault();
+    const ping = Math.round(Number(input.value) * 10) / 10;
+    if (!(ping >= 3 && ping <= 300)) { input.reportValidity(); return; }
+    state.wholePlan.size = {ping, source:'confirmed'};
+    fitPlanRooms(state, ping);
+    saveProjects();
+    render(false);
+  }},
+  el('label', {}, el('span', {}, '整戶'), input, el('span', {}, '坪')),
+  el('span', {class:'quick-plan-size-tag' + (size.source === 'guessed' ? '' : ' is-confirmed')},
+    {printed:'圖上標', confirmed:'已確認', guessed:'暫估'}[size.source]),
+  el('button', {type:'submit', class:'button secondary'}, size.source === 'printed' ? '改' : '確認'),
+  // A printed total is often the deed area (權狀), which counts shared space and the balcony.
+  size.source === 'printed' && el('small', {class:'quick-plan-size-note'}, '圖上的坪數可能含公設，可改成室內坪數。'));
 }
 function assignBriefRooms(state, rooms) {
   if (!(state.spaces ?? []).every(space => space.fromBrief || space.assumed)) return;
@@ -9274,6 +9337,12 @@ function planCheckLayout(rooms) {
   const [beds, livings, baths] = [count(['臥室']), count(['客廳', '餐廳']), count(['衛浴'])];
   return beds ? word(beds) + '房' + word(livings) + '廳' + (baths ? word(baths) + '衛' : '') : rooms.length + ' 個空間';
 }
+// #222: a printed total says so, a guessed one says 暫估; only a measured or typed size is 約.
+function planCheckSize(state, facts, picked) {
+  const size = !picked && livePlanSize(state, facts);
+  if (size) return '・' + {printed:'圖上標 ', guessed:'暫估 ', confirmed:'你確認 '}[size.source] + size.ping + ' 坪';
+  return facts.ping && ['・', el('span', {class:'plan-check-wide'}, '室內'), '約 ' + facts.ping + ' 坪'];
+}
 function planCheckPage() {
   const state = draft, id = projectId;
   const rooms = quickRooms(state);
@@ -9357,9 +9426,10 @@ function planCheckPage() {
       el('div', {class:'focus-flow-content plan-check-content'},
         el('a', {href:href('pick', id), class:'plan-check-back'}, '‹ 換一種方式'),
         el('h1', {tabindex:'-1'}, '讀到的格局'),
-        el('p', {class:'plan-check-summary'}, planCheckLayout(rooms), facts.ping && ['・', el('span', {class:'plan-check-wide'}, '室內'), '約 ' + facts.ping + ' 坪'],
+        el('p', {class:'plan-check-summary'}, planCheckLayout(rooms), planCheckSize(state, facts, picked),
           el('span', {class:'plan-check-wide'}, '。點平面圖上的房間可以改尺寸。')),
         el('div', {class:'plan-check-rows'}, rows),
+        leftOutNote(state, picked),
         editing && planCheckEditor(state, editing, () => { planCheckRoom = null; render(false); }),
         el('div', {class:'plan-check-scope'},
           el('b', {class:'plan-check-wide'}, '要做哪裡？'),
@@ -10826,6 +10896,26 @@ function overviewRoomSize(home, space) {
 const homePlanOnly = new Set();   // projectId: the whole-home 3D failed here (no WebGL, GPU lost): the plan stays
 const homeOverviewAvailable = () => detachedManualRooms() ? overviewSpaces().length > 1
   : (draft.homeModel?.rooms ?? []).filter(room => room.type !== '走道').length > 1 && overviewSpaces().length > 0;
+/** #222: the room view's 平面 on a home of two or more rooms: the home's plan with this room marked. Another room opens
+ *  in the same 平面 (onPick gets its index); 環繞 goes back to the 3D. */
+function homeRoomPlan(current, onPick) {
+  const home = homeForOverview();
+  const byId = new Map(overviewSpaces(home).map(space => [space.id, space]));
+  const rooms = home.rooms.map(room => ({...room, name:byId.get(room.id)?.name || room.name}));
+  const draw = floor => wholeHomePlan({...home, rooms}, current?.id, [], floor);
+  const plan = svg(draw());
+  const holder = el('div', {class:'focus-home-plan', 'data-room':current?.id ?? ''}, plan);
+  readableLabels(plan, draw);
+  pickableRooms(plan, holder, {onOpen:id => {
+    const index = draft.spaces.findIndex(space => space.id === id);
+    if (index >= 0 && id !== current?.id) onPick(index);
+  }, describe:id => {
+    const room = rooms.find(item => item.id === id);
+    return byId.has(id) && room && id !== current?.id ? {name:byId.get(id).name, ping:roomPingOf(room.polygon)} : null;
+  }});
+  plan.setAttribute('aria-label', '整戶平面：' + (current?.name ?? '') + ' 已標出，點別間看它的平面');
+  return holder;
+}
 function homeOverview({onPick, className = '', compact = false}) {
   const home = homeForOverview();
   const current = activeSpace();
@@ -12623,6 +12713,8 @@ function focusedResultPage() {
   // 12/08 D1, D2, D4, D5 (N4_Result, N43_Info, N44_Save, N41_Walk and the phone NM05, NM053, NM044, NM051): a quick
   // result's room is drawn to the boards. 360° (環景) keeps its own controls.
   const board = quickResult && !wholeHome && !pano;
+  // #222: on the boards, a home's 平面 is the whole plan with this room marked, not the room alone.
+  const homePlan = board && mode === 'plan' && homeOverviewAvailable() && overviewSpaces(homeForOverview()).some(item => item.id === space.id);
   let map;
   let onPose;
   if (mode === 'walk') {
@@ -12642,9 +12734,10 @@ function focusedResultPage() {
       useSelectedSpace();
       switchMode('orbit');
     }}))
-    : el('div', {class:'focus-scene-stage', 'data-mode':pano ? 'walk' : mode, 'data-light':draft.daylight}, plan);
+    : el('div', {class:'focus-scene-stage', 'data-mode':pano ? 'walk' : mode, 'data-light':draft.daylight},
+      homePlan ? homeRoomPlan(space, index => { putDraft('activeSpace', index); useSelectedSpace(); render(false); }) : plan);
   // #178: the room's 平面 zooms and pans in its frame (the board keeps its controls with its other tools).
-  const planControls = mode === 'plan' && !wholeHome && !pano
+  const planControls = mode === 'plan' && !wholeHome && !pano && !homePlan
     && planZoom(stage, plan, {key:['result', projectId, space?.id ?? draft.activeSpace ?? '-'].join('|'), className:board ? 'board-plan-zoom' : 'focus-plan-zoom'});
   if (planControls && !board) stage.append(planControls);
   // 環景's direction and width, readable on the stage (the end-to-end test turns it a full circle).
@@ -13329,7 +13422,7 @@ function focusedResultPage() {
   const boardModes = board && el('div', {class:'board-modes', role:'group', 'aria-label':'房間檢視'},
     modes.filter(([key]) => key !== 'home').map(([key, label, icon]) => el('button', {type:'button',
       'aria-pressed':String(key === mode),
-      onclick:() => key === 'plan' && homeOverviewAvailable() ? switchMode('home') : switchMode(key)}, ic(icon, 16), label)));
+      onclick:() => switchMode(key)}, ic(icon, 16), label)));
   const boardAction = () => draft.unlocked
     ? el('a', {href:href('edit'), class:'board-unlock'}, IC.pen(), '編輯空間')
     : el('a', {href:href('pricing'), class:'board-unlock'}, IC.lock(16), '解鎖完整設計');

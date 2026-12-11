@@ -3,9 +3,17 @@ import { homeModelFromPlan, PLAN_GEOMETRY_PROMPT, PLAN_GEOMETRY_SCHEMA } from '.
 
 /** 模型要照這個格式回答。 */
 export const PLAN_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['is_floor_plan', 'rooms', 'geometry'],
+  type: 'object', additionalProperties: false, required: ['is_floor_plan', 'total_area', 'rooms', 'geometry'],
   properties: {
     is_floor_plan: { type: 'boolean', description: '這張圖是不是住宅平面圖' },
+    // #222: the size printed on the plan (an ad's 48 坪), kept apart from the room sizes so a sum or a guess is never shown as read.
+    total_area: { anyOf: [{ type: 'null' }, {
+      type: 'object', additionalProperties: false, required: ['value', 'unit'],
+      properties: {
+        value: { type: 'number', description: '圖上直接印出的整戶總面積數字' },
+        unit: { type: 'string', enum: ['坪', 'm2'] },
+      },
+    }], description: '圖上直接印了整戶坪數或平方公尺才填；沒印就 null，不要用房間加總或自己估' },
     rooms: {
       type: 'array',
       items: {
@@ -28,7 +36,9 @@ rooms 清單要列的：客廳、餐廳、廚房、每一間臥室、書房、�
 不要列的：陽台、露台、玄關走道、樓梯間、電梯、管道間、公共區域。
 客餐廳沒有隔間時，仍然分成「客廳」「餐廳」兩筆，各給自己那一塊的大小。
 
-名稱用繁體中文。臥室最大的叫「主臥」，其餘叫「次臥 1」「次臥 2」；只有一間就叫「臥室」。衛浴在主臥裡的叫「主衛」，其餘叫「客衛」；只有一間就叫「衛浴」。圖上有寫名字就照圖上的意思。
+名稱用繁體中文。臥室最大的叫「主臥」，其餘叫「次臥 1」「次臥 2」；只有一間就叫「臥室」。衛浴在主臥裡面、或門開在主臥裡的叫「主衛」，其餘叫「客衛」；只有一間就叫「衛浴」。圖上有寫名字就照圖上的意思。
+
+圖上若直接印了整戶的總面積（例如「48坪」「室內 158 m²」），照印的數字和單位填 total_area；沒印就填 null。不要把房間加起來，也不要自己估。
 
 尺寸是室內淨尺寸，單位公尺，長邊在前。圖上的標註常用公分或公釐（例如 420、4200），請換成公尺。
 - 圖上直接標了這間的尺寸：照標註，size_source 填 labeled。
@@ -144,10 +154,12 @@ export function roomPhotosFromAnalysis(raw, count) {
  */
 export function roomsFromPlan(raw, sourceRooms) {
   if (!raw || typeof raw !== 'object' || raw.is_floor_plan !== true || !Array.isArray(raw.rooms)) return null;
-  const seen = new Map(), out = [];
+  const seen = new Map(), out = [], master = masterBathIndex(raw);
   for (const [index, r] of raw.rooms.slice(0, 30).entries()) {
     if (!r || typeof r.name !== 'string') continue;
     let name = r.name.replace(/[<>&"'\s]+/g, ' ').trim().slice(0, 8);
+    if (index === master) name = '主衛';
+    else if (master >= 0 && BATH.test(name) && !/客衛|客浴/.test(name)) name = '客衛';
     if (!name) continue;
     const a = Number(r.length_m), b = Number(r.width_m), ok = Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0;
     const hi = ok ? Math.max(a, b) : 3, lo = ok ? Math.min(a, b) : 3;
@@ -169,13 +181,62 @@ export function roomsFromPlan(raw, sourceRooms) {
   return out.length ? out : null;
 }
 
+const BATH = /衛|浴|廁/;
+const bounds = polygon => {
+  const xs = polygon.map(point => point[0]), zs = polygon.map(point => point[1]);
+  return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
+};
+/**
+ * #222: with two or more baths and none named 主衛, the bath inside the master bedroom or sharing the longest wall with
+ * it on the drawing (geometry, in the plan's 0–1000 canvas) is the 主衛. Without a drawing the model's names stay.
+ * The other baths are then 客衛. Returns the index in raw.rooms, or -1.
+ */
+export function masterBathIndex(raw) {
+  const names = raw.rooms.map(room => typeof room?.name === 'string' ? room.name.trim() : '');
+  const baths = names.flatMap((name, index) => BATH.test(name) ? [index] : []);
+  const master = names.findIndex(name => /主臥/.test(name) && !BATH.test(name));
+  // 主浴 or 主臥衛浴 on the drawing already names the master bath.
+  if (baths.length < 2 || master < 0 || names.some(name => /主(?:衛|浴)|主臥.*(?:衛|浴|廁)/.test(name))) return -1;
+  const outline = index => {
+    const polygon = raw.geometry?.rooms?.find(room => room?.room_number === index + 1)?.polygon;
+    return Array.isArray(polygon) && polygon.length >= 3 && polygon.every(point => Array.isArray(point) && point.every(Number.isFinite))
+      ? bounds(polygon) : null;
+  };
+  const bedroom = outline(master);
+  if (!bedroom) return -1;
+  const touch = 12;   // canvas units (long side 1000): a drawn wall's thickness
+  const overlap = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+  let best = -1, bestShared = 0;
+  for (const index of baths) {
+    const box = outline(index);
+    if (!box) continue;
+    const [x0, z0, x1, z1] = box, [mx0, mz0, mx1, mz1] = bedroom;
+    const inside = x0 >= mx0 - touch && z0 >= mz0 - touch && x1 <= mx1 + touch && z1 <= mz1 + touch;
+    const sideBySide = (Math.abs(x1 - mx0) <= touch || Math.abs(mx1 - x0) <= touch) ? overlap(z0, z1, mz0, mz1) : 0;
+    const aboveBelow = (Math.abs(z1 - mz0) <= touch || Math.abs(mz1 - z0) <= touch) ? overlap(x0, x1, mx0, mx1) : 0;
+    const shared = inside ? Infinity : Math.max(sideBySide, aboveBelow);
+    if (shared > bestShared) { best = index; bestShared = shared; }
+  }
+  return best;
+}
+
+/** #222: the total size printed on the plan, in 坪, or null when none was printed (a sum or a guess never counts). */
+export function printedPing(raw) {
+  const area = raw?.total_area;
+  const value = Number(area?.value);
+  if (!Number.isFinite(value) || !['坪', 'm2'].includes(area.unit)) return null;
+  const ping = area.unit === 'm2' ? value / 3.305785 : value;
+  return ping >= 3 && ping <= 300 ? Math.round(ping * 10) / 10 : null;
+}
+
 // The room list is still usable when the source does not support a coherent measured outline.
 export function planResponseFromAnalysis(raw, onGeometryRejected) {
   const sourceRooms = new Map();
   const rooms = roomsFromPlan(raw, sourceRooms);
   if (!rooms) return null;
   const homeModel = homeModelFromPlan(raw.geometry, sourceRooms, onGeometryRejected);
-  return homeModel ? {rooms, homeModel} : {rooms};
+  const ping = printedPing(raw);
+  return {rooms, ...(homeModel ? {homeModel} : {}), ...(ping ? {printedPing:ping} : {})};
 }
 
 /** Recover the long and short sides of a rectangular room in a calibrated saved plan. */

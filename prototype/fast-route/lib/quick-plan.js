@@ -47,6 +47,36 @@ export function factsText(facts) {
     .filter(Boolean).join('・');
 }
 
+// #222: a size that was guessed is spread over the rooms by kind. Weights are each kind's usual share of a home; the
+// shape is its usual long ÷ short side. The numbers only need to be plausible and the same on every read.
+const SHARE = {客廳:1, 餐廳:.6, 廚房:.45, 臥室:.6, 衛浴:.25, 書房:.5, 儲藏室:.2};
+const ASPECT = {客廳:1.4, 餐廳:1.2, 廚房:1.6, 臥室:1.25, 衛浴:1.4};
+const shareOf = space => /主臥/.test(space.name ?? '') ? .8 : SHARE[space.kind] ?? .4;
+const tenth = value => Math.round(value * 10) / 10;
+
+/**
+ * Sizes the rooms whose size was only guessed so that all rooms together come to `ping` 坪. A room read from the plan or
+ * typed in by hand keeps its size. Same rooms and same `ping` give the same sizes, so the quote does not change between
+ * two reads of one plan. Returns new room objects; the others are returned as they were.
+ */
+export function fitPlanSizes(spaces, ping) {
+  const fixed = space => !space.unsure || Boolean(space.manualDimensions?.size);
+  const area = space => Number(space.w) > 0 && Number(space.d) > 0 ? Number(space.w) * Number(space.d) : 0;
+  const open = spaces.filter(space => !fixed(space));
+  if (!(ping > 0) || !open.length) return spaces;
+  const left = Math.max(0, ping * PING - spaces.filter(fixed).reduce((sum, space) => sum + area(space), 0));
+  const total = open.reduce((sum, space) => sum + shareOf(space), 0);
+  return spaces.map(space => {
+    if (fixed(space)) return space;
+    const min = space.kind === '衛浴' ? 1.2 : 2;
+    const aspect = ASPECT[space.kind] ?? 1.3;
+    const target = left * shareOf(space) / total;
+    const w = Math.max(min, tenth(Math.sqrt(target * aspect)));
+    const d = Math.max(min, tenth(target / w));
+    return {...space, w:String(Math.max(w, d)), d:String(Math.min(w, d))};
+  });
+}
+
 function labelAt(polygon) {
   const [x, z, w, d] = planBounds(polygon, 0);
   return [x + w / 2, z + d / 2];
