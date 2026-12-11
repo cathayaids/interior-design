@@ -78,7 +78,9 @@ Since 2026-12-10 `/data/catalog.sqlite` is the one master copy of the furniture 
   person who merged or pushed (`github.actor`) is recorded on each change set and in the summary as
   「未設核准，由 gh:<login> 觸發」. If reviewers are set again (any of vic4code, mikachiu, Even-s, chrisccpai,
   cathayaids; approving your own merge allowed), the job waits for one approval and records the approver, with no
-  code change. A login that is not a plain GitHub login (a bot) stops the job before anything changes. Then: read Fly again → stop if Fly already runs a commit this one does not contain (an
+  code change. A login that is not a plain GitHub login (a bot) stops the job before anything changes. A `claude/*`
+  pull request merged by `site.yml`'s automerge (with the workflow token) does not start this workflow at all, so its
+  catalogue changes wait for the next merge or push to `main` by a person, and that person is recorded. Then: read Fly again → stop if Fly already runs a commit this one does not contain (an
   older or re-run job never goes back) → at least 5 × the catalogue free → back up to `/data/backups/before-migrate/`
   → deploy this commit when Fly runs another one (only if its code passed the checks in this run, or it differs from
   the running image in change files and docs only) → `catalog-migrate.mjs --allow-master` → `catalog-check.mjs` →
