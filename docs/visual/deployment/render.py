@@ -14,7 +14,6 @@ from diagrams.programming.framework import Vercel
 from diagrams.programming.language import NodeJS
 from diagrams.saas.cdn import Cloudflare
 
-
 OUTPUT = Path(__file__).with_name("component-stack")
 INK = "#1f1d1a"
 PAPER = "#f6f4ef"
@@ -57,10 +56,7 @@ def component(icon, name, role, proposed=False):
 
 
 def row(group, *components):
-    left, right = (
-        Node("", shape="point", style="invis", width="0.01", height="0.01")
-        for _ in range(2)
-    )
+    left, right = (Node("", shape="point", style="invis", width="0.01", height="0.01") for _ in range(2))
     ordered = (left, *components, right)
     with group.dot.subgraph() as same_rank:
         same_rank.attr(rank="same")
@@ -83,7 +79,7 @@ with Diagram(
     show=False,
     graph_attr={
         "label": '< <B>Interior Design · deployment components</B><BR ALIGN="LEFT"/>'
-                 '<FONT POINT-SIZE="12">Solid: current deployment    ·    Dashed: proposed components and routes</FONT> >',
+        '<FONT POINT-SIZE="12">Solid: current deployment    ·    Dashed: proposed components and routes</FONT> >',
         "bgcolor": PAPER,
         "fontcolor": INK,
         "fontname": "Helvetica",
