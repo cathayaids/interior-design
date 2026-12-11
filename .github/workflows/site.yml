@@ -11,10 +11,10 @@ name: site
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
-    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "catalog/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/inline-entry-css.mjs", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "catalog/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
   push:
     branches: [main]
-    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "catalog/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
+    paths: ["prototype/**", "api/**", "server/**", "docs/proposal/product-design/**", "scripts/build-site.sh", "scripts/inline-entry-css.mjs", "scripts/bundle-room.mjs", "scripts/serve-web01.mjs", "scripts/product-model-api.mjs", "scripts/import-room-glb.mjs", "scripts/build-example-room.mjs", "scripts/seed-demo-catalog.mjs", "scripts/dev-server.mjs", "scripts/start-server.mjs", "Dockerfile", ".dockerignore", "scripts/catalog-*.mjs", "scripts/catalog/**", "catalog/**", "package*.json", "vercel.json", "db/**", "test/server/**", "scripts/db-*.mjs", ".github/workflows/site.yml"]
   pull_request_review:
     types: [submitted]
   workflow_dispatch:
@@ -91,6 +91,8 @@ jobs:
             node prototype/wireframe/plan-rooms.e2e.mjs http://127.0.0.1:5173/
             # Where-to-start entry, on the phone in WebKit and on desktop (#168).
             node prototype/wireframe/entry-where.e2e.mjs http://127.0.0.1:5173/ both
+            # The home page (B0): before the app, picture sizes, and early taps (#223, #228).
+            node prototype/wireframe/home.e2e.mjs http://127.0.0.1:5173/
           else
             node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/ "${{ matrix.suite }}"
           fi
