@@ -129,12 +129,13 @@
       const hidden = () => document.documentElement.toggleAttribute('data-hidden', document.hidden);
       document.addEventListener('visibilitychange', hidden);
       hidden();
-      // #233 after load: each look builds up on its bare shell (shell, then the big pieces, then the soft things) and lifts
+      // #233 once the app runs (after load): each look builds up on its bare shell (shell, then the big pieces, then the soft things) and lifts
       // off for the next. The pieces are the finished picture through a mask, so they land exactly where it has them.
       // Nothing changes until every part has decoded; a part that fails leaves the still 北歐. Reduced motion: still 北歐.
       window.homeStack = scene => {
         const house = scene && scene.querySelector('.home0-house');
-        if (!house || house.querySelector('[data-part]') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (!house || 'stackTried' in house.dataset || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        house.dataset.stackTried = ''; // once per house: a failed build-up is not fetched again on each redraw
         const file = name => new URL('./imagery/home-looks/' + name, document.baseURI).href;
         const parts = [], waits = [];
         for (const finished of house.querySelectorAll('picture > .home0-layer')) {
@@ -178,13 +179,14 @@
         });
         document.body.dataset.page = 'entry';
         document.getElementById('screen').replaceChildren(section);
-        // 木質 and 侘寂 wait for the page's load event, so 北歐 (the largest paint) has the line to itself.
+        // 木質 and 侘寂 wait for the page's load event, so 北歐 (the largest paint) has the line to itself. The build-up's
+        // files wait longer: oak.js starts them once it runs (entryHomeScene's wake), so they never share the line with
+        // 北歐 or with the app itself.
         addEventListener('load', () => {
           for (const node of document.querySelectorAll('#screen .home0-house [data-srcset]:not([srcset])')) {
             node.srcset = node.dataset.srcset;
             if (node.dataset.src) node.src = node.dataset.src;
           }
-          homeStack(document.querySelector('#screen .home0-scene'));
         }, {once:true});
       }
     }

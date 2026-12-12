@@ -21,7 +21,7 @@ const box = (page, selector) => page.locator(selector).first().evaluate(node => 
 const at = (page, seconds) => page.evaluate(ms => {
   for (const animation of document.querySelector('.home0').getAnimations({subtree:true})) { animation.pause(); animation.currentTime = ms; }
 }, seconds * 1000);
-// The build-up has started (index.html, after load, once every part has decoded): times below count from then.
+// The build-up has started (after load, once oak.js runs and every part has decoded): times below count from then.
 const stacked = page => page.locator('.home0-house[data-stack]').waitFor({state:'attached', timeout:15000});
 // Opacity of one part of a look: the finished picture (null), or its shell, big pieces or soft things.
 const part = (page, look, kind) => page.evaluate(([look, kind]) => Number(getComputedStyle(document.querySelector('.home0-' + look
@@ -64,18 +64,23 @@ async function run(browser) {
     await delayedScript(browser, async (page, release) => {
       await start(page).focus();
       const before = {start:await box(page, '.home0-start'), scene:await box(page, '.home0-scene'), looks:await box(page, '.home0-looks')};
-      // The script must take over the very nodes on screen, so the loop keeps its clock.
+      // The build-up waits for the script (QA PR #234): its files never share the line with 北歐 or with oak.js.
+      await page.waitForLoadState('load');
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator('[data-part]').count(), 0, '程式到之前不疊加');
+      await page.evaluate(() => { window.__homeScene = document.querySelector('.home0-scene'); });
+      release();
+      await scripted(page);
+      assert.equal(await start(page).evaluate(link => link === document.activeElement), true, '焦點留在開始設計');
+      // The script takes over the very nodes on screen and builds up on them, on one clock.
       await stacked(page);
       const clock = await page.evaluate(async () => {
-        window.__homeScene = document.querySelector('.home0-scene');
         const animation = document.querySelector('.home0-oak').getAnimations()[0];
         await animation?.ready;
         return animation?.startTime ?? null;
       });
-      assert.notEqual(clock, null, '頁殼的動畫已經開始');
-      release();
-      await scripted(page);
-      assert.equal(await start(page).evaluate(link => link === document.activeElement), true, '焦點留在開始設計');
+      assert.notEqual(clock, null, '疊加的動畫已經開始');
+      await page.waitForTimeout(500);
       for (const key of ['start', 'scene', 'looks']) {
         const after = await box(page, '.home0-' + key);
         near(after.x, before[key].x, `${size.width} ${key} x`, 0.5);
@@ -426,8 +431,10 @@ async function run(browser) {
       size.width + ' 疊加：空屋同一尺寸與兩張遮罩');
     assert.ok(await page.evaluate(() => {
       const load = performance.getEntriesByType('navigation')[0].loadEventStart;
-      return performance.getEntriesByType('resource').filter(entry => /-(shell-\d+|big-mask|soft-mask)\./.test(entry.name)).every(entry => entry.startTime >= load);
-    }), size.width + ' 疊加的圖在 load 之後才抓');
+      const app = performance.getEntriesByType('resource').find(entry => /\/oak\.js/.test(entry.name))?.responseEnd ?? Infinity;
+      return performance.getEntriesByType('resource').filter(entry => /-(shell-\d+|big-mask|soft-mask)\./.test(entry.name))
+        .every(entry => entry.startTime >= load && entry.startTime >= app);
+    }), size.width + ' 疊加的圖在 load 與 oak.js 之後才抓');
     if (size === phone && dpr === 3) assert.ok(extra.reduce((sum, bytes) => sum + bytes, 0) <= 300 * 1024, '390@3 疊加多抓 ≤ 300 KB：' + extra);
     // Every layer, finished or part, fills the same box: they line up to the pixel.
     await at(page, 4.4);

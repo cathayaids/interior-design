@@ -6566,8 +6566,8 @@ const sayIcon = () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 32);
    One picture: a furnished two-bedroom home seen from above with the roof off, from the first frame (北歐, the largest paint).
    After load (#233) it changes look every 5 s with the same camera and layout, 北歐 → 木質 → 侘寂, built up in layers:
    the furniture lifts off, the next look's bare shell comes, its big pieces drop in, then its soft things; the label of
-   the look being built lights up and is underlined. index.html (homeStack) adds the parts; it runs before the script
-   arrives: index.html has the same markup in #quick-entry-preview and render keeps that scene (data-keep-node="home-scene"),
+   the look being built lights up and is underlined. index.html (homeStack) adds the parts; this script starts it after load
+   (entryHomeScene's wake), so its files never share the line with 北歐 or this script. index.html has the same markup in #quick-entry-preview and render keeps that scene (data-keep-node="home-scene"),
    so it never restarts or moves.
    Reduced motion: it stands still on 北歐. A hidden page pauses it (html[data-hidden], set in index.html).
    The pictures are ours (imagery/home-looks/SOURCES.md); 示意 says it is an example, not the user's home. */
@@ -6593,13 +6593,17 @@ function entryHomeScene() {
     return picture;
   };
   const house = el('div', {class:'home0-house'}, HOME_LAYERS.map(layer), el('span', {class:'home0-tag', 'aria-hidden':'true'}, '示意'));
+  // The build-up (#233, homeStack in index.html) starts here, after load and once this script runs, also on the scene
+  // index.html drew before it (render keeps that one, so this house is then never shown): its files would otherwise
+  // share the line with 北歐 (the largest paint) and with this script.
   const wake = () => {
-    if (!house.isConnected) return;
-    for (const node of house.querySelectorAll('[data-srcset]:not([srcset])')) {
+    const shown = house.isConnected ? house : document.querySelector('#screen .home0-house');
+    if (!shown) return;
+    for (const node of shown.querySelectorAll('[data-srcset]:not([srcset])')) {
       node.srcset = node.dataset.srcset;
       if (node.dataset.src) node.src = node.dataset.src;
     }
-    globalThis.homeStack?.(house.parentNode);   // the build-up (#233), from index.html
+    globalThis.homeStack?.(shown.parentNode);
   };
   if (document.readyState === 'complete') requestAnimationFrame(wake); else addEventListener('load', wake, {once:true});
   return el('div', {class:'home0-scene', role:'img', 'aria-label':'示意：同一個兩房一廳的家，換成北歐、木質、侘寂風格', 'data-keep-node':'home-scene'},
