@@ -85,7 +85,7 @@ async function run(mode) {
       }
     });
 
-    await step('B0：一句話、一個開始設計、我的家；同一間客餐廳蓋起來，木質、北歐、侘寂與還有 18 種', async () => {
+    await step('B0：一句話、一個開始設計、我的家；示意的同一個家，木質、北歐、侘寂與還有 18 種', async () => {
       await page.goto(at('?flow=quick', '#entry'));
       await main.getByRole('heading', {level:1, name:/^一分鐘，\s*看見你家\s*裝好的樣子。$/}).waitFor();
       const start = main.getByRole('link', {name:'開始設計'});
@@ -97,11 +97,13 @@ async function run(mode) {
       else assert.equal(await pricing.getAttribute('href'), '#pricing');
       for (const gone of ['怎麼運作']) assert.equal(await main.getByText(gone).count(), 0, gone + ' is gone');
       assert.equal(await main.locator('video, .home0-styles, .home0-steps').count(), 0);
-      const scene = main.getByRole('img', {name:/同一間客餐廳/});
-      assert.equal(await scene.locator('.home0-layer img').count(), 5);
+      const scene = main.getByRole('img', {name:/^示意：同一個兩房一廳的家/});
+      assert.equal(await scene.locator('img.home0-layer').count(), 3);
+      assert.equal(await scene.locator('.home0-tag').innerText(), '示意');
       assert.deepEqual((await scene.locator('.home0-looks > span').allInnerTexts()).map(text => text.trim()), ['木質', '北歐', '侘寂', '還有 18 種']);
-      assert.ok(await scene.locator('.home0-layer img').evaluateAll(images => Promise.all(images.map(image => image.decode().then(() => image.naturalWidth > 0)))
-        .then(loaded => loaded.every(Boolean))), 'the five pictures load');
+      await page.waitForFunction(() => document.querySelectorAll('img.home0-layer[srcset]').length === 3);
+      assert.ok(await scene.locator('img.home0-layer').evaluateAll(images => Promise.all(images.map(image => image.decode().then(() => image.naturalWidth > 0)))
+        .then(loaded => loaded.every(Boolean))), 'the three pictures load');
       await start.click();
       await page.waitForFunction(() => location.hash.startsWith('#where'));
     });

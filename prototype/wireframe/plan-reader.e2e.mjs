@@ -1,0 +1,144 @@
+// #222 plan reader: a guessed total is 暫估 and confirmed in one step before the quote, a printed total is taken as 權狀
+// (rooms sized to about 70 %) until one tap says 室內, guessed rooms say 暫估 until the total is confirmed,
+// 陽台 and 玄關 are said to be left out, and the room view's 平面 shows the home's plan with that room marked.
+// The AI services are answered here with synthetic plans; nothing is sent anywhere.
+//   node prototype/wireframe/plan-reader.e2e.mjs http://127.0.0.1:5173/ [1440|1920|390 ...]
+import { strict as assert } from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { chromium, webkit } from 'playwright';
+import { fakeGenerate, fakeUnderstand } from './fixtures/generate-fixture.mjs';
+
+const base = process.argv[2] ?? 'http://127.0.0.1:5173/';
+const widths = (process.argv.slice(3).length ? process.argv.slice(3) : ['1440', '1920', '390']).map(Number);
+const shots = process.env.SHOTS;   // a folder for screenshots, when set
+const picture = readFileSync(new URL('./imagery/hq-study.jpg', import.meta.url));
+const projectOf = page => new URLSearchParams(new URL(page.url()).hash.split('?')[1] ?? '').get('project');
+const stored = (page, id) => page.evaluate(async id => { await window.draftStore.idle(); return window.draftStore.read(id); }, id);
+
+// The same synthetic two-bedroom plan read twice: no printed total, every size guessed, and the guesses differ.
+const guessed = sizes => ({rooms:[['客廳', ...sizes[0]], ['主臥', ...sizes[1]], ['次臥', ...sizes[2]], ['廚房', ...sizes[3]], ['衛浴', ...sizes[4]]]
+  .map(([name, len, wid]) => ({name, len:String(len), wid:String(wid), unsure:true}))});
+const READS = [
+  guessed([[5, 4], [3.6, 3.2], [3, 2.8], [3, 2.4], [2.2, 1.6]]),
+  guessed([[6.2, 4.4], [4, 3.4], [3.4, 3], [3.2, 2.6], [2.4, 1.8]]),
+];
+const PRINTED = {...guessed([[5, 4], [3.6, 3.2], [3, 2.8], [3, 2.4], [2.2, 1.6]]), printedPing:30};
+
+async function run(width) {
+  const phone = width < 600;
+  const browser = await (phone ? webkit : chromium).launch();
+  const context = await browser.newContext({viewport:{width, height:phone ? 844 : width >= 1920 ? 1080 : 900}, hasTouch:phone, reducedMotion:'reduce'});
+  let answer = READS[0];
+  await context.route('**/api/read-plan', route => route.fulfill({json:answer}));
+  await context.route('**/api/generate-space', route => {
+    const body = route.request().postDataJSON();
+    if (body.step === 'understand') return route.fulfill({json:fakeUnderstand(body.idea)});
+    const result = fakeGenerate(body);
+    // Like a real generator that could not use the hints: every room comes back larger than asked.
+    const rooms = result.rooms?.map(room => ({...room, ...(room.w ? {w:Math.round(room.w * 12.5) / 10} : {}), ...(room.d ? {d:Math.round(room.d * 12.5) / 10} : {})}));
+    return route.fulfill({json:{...result, rooms, homeModel:body.conditions?.homeModel ?? result.homeModel}});
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push('console: ' + message.text()); });
+  const main = page.locator('main');
+  const shot = async name => shots && page.screenshot({path:`${shots}/${name}-${width}.png`});
+  const upload = async () => {
+    await page.goto(base + '?flow=quick#where');
+    if (phone) await main.locator('.where-tabs').getByRole('button', {name:'我有圖', exact:true}).click();
+    await main.getByLabel('上傳平面圖').setInputFiles({name:'plan.jpg', mimeType:'image/jpeg', buffer:picture});
+    await page.waitForFunction(() => location.hash.startsWith('#pick?'));
+    await main.locator('.quick-read-facts').waitFor();
+  };
+  const facts = () => main.locator('.quick-read-facts').innerText();
+  const chips = () => main.locator('.quick-room small').allInnerTexts();
+  const roomPing = async () => (await stored(page, projectOf(page))).draft.spaces.reduce((sum, space) => sum + space.w * space.d, 0) / 3.305785;
+  const confirm = async ping => {
+    const form = main.locator('.quick-plan-size');
+    await form.getByLabel('整戶坪數').fill(String(ping));
+    await form.getByRole('button', {name:/^(確認|改)$/}).click();
+    await main.locator('.quick-plan-size-tag', {hasText:'已確認'}).waitFor();
+  };
+  const quote = async () => {
+    await main.getByRole('button', {name:'變成 3D'}).click();
+    await page.waitForFunction(() => location.hash.startsWith('#result?'), null, {timeout:30000});
+    const card = main.locator('.quick-quote-card strong, .board-quote strong').first();
+    await card.waitFor({timeout:20000});
+    return card.innerText();
+  };
+
+  // 1. Guessed: the total is 暫估, never in the ✓ line; one step confirms it; the rooms come to the confirmed total.
+  await upload();
+  assert.doesNotMatch(await facts(), /坪/, 'a guessed total is not shown as read');
+  await main.locator('.quick-plan-size-tag', {hasText:'暫估'}).waitFor();
+  assert.ok((await chips()).every(text => /^暫估 [\d.]+ 坪$/.test(text)), 'guessed rooms under a guessed total say 暫估: ' + await chips());
+  await main.getByText('陽台、玄關不算在房間清單和報價裡。', {exact:true}).waitFor();
+  await shot('p222-read-guessed');
+  await confirm(30);
+  const first = await stored(page, projectOf(page));
+  assert.deepEqual(first.draft.wholePlan.size, {ping:30, source:'confirmed'});
+  const area = first.draft.spaces.reduce((sum, space) => sum + space.w * space.d, 0) / 3.305785;
+  assert.ok(Math.abs(area - 30) < 0.6, 'rooms come to ' + area + ' 坪');
+  assert.ok((await chips()).every(text => /^約 [\d.]+ 坪$/.test(text)), 'confirmed: ' + await chips());
+  await shot('p222-read-confirmed');
+  const firstQuote = await quote();
+  const drawn = await stored(page, projectOf(page));
+  assert.deepEqual(drawn.draft.spaces.map(space => [space.w, space.d]), first.draft.spaces.map(space => [space.w, space.d]),
+    'the design keeps the sizes fitted to the confirmed total');
+
+  // 2. The same plan read again, guessed differently: the same confirmed total gives the same quote.
+  answer = READS[1];
+  await upload();
+  await confirm(30);
+  assert.equal(await quote(), firstQuote, 'two reads, one confirmed size, one quote');
+
+  // 3. The room view's 平面 is the home's plan with this room marked; another room opens in 平面; 環繞 is the 3D again.
+  const modes = main.locator('.board-modes');
+  await page.waitForTimeout(500);
+  if (await main.locator('.result-home').count()) await page.getByRole('button', {name:'房間', exact:true}).first().click();
+  await modes.getByRole('button', {name:'平面', exact:true}).click();
+  const plan = main.locator('.focus-home-plan');
+  await plan.locator('svg').waitFor();
+  assert.match(page.url(), /view=plan/);
+  const marked = await plan.getAttribute('data-room');
+  assert.ok(marked);
+  assert.ok(await plan.locator('[data-plan-pickable]').count() >= 4);
+  await shot('p222-room-plan');
+  const other = await plan.locator('[data-plan-pickable]').evaluateAll((rooms, marked) =>
+    rooms.map(room => room.dataset.planRoom).find(id => id !== marked), marked);
+  await plan.locator(`[data-plan-room="${other}"]`).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(other => document.querySelector('.focus-home-plan')?.dataset.room === other, other);
+  assert.match(page.url(), /view=plan/);
+  await modes.getByRole('button', {name:'環繞', exact:true}).click();
+  await page.waitForFunction(() => /view=orbit/.test(location.hash) && !document.querySelector('.focus-home-plan'));
+
+  // 4. A total printed on the plan is read as 權狀 by default: it includes 公設, so the rooms get about 70 % (暫估).
+  answer = PRINTED;
+  await upload();
+  assert.match(await facts(), /圖上標 30 坪/);
+  await main.locator('.quick-plan-size-tag', {hasText:'圖上標'}).waitFor();
+  const basis = main.getByRole('group', {name:'圖上的坪數是'});
+  assert.equal(await basis.getByRole('button', {name:'權狀', exact:true}).getAttribute('aria-pressed'), 'true');
+  await main.getByText('權狀坪數含公設（大樓共用的地方），房間先用室內約 21 坪暫估，可改。', {exact:true}).waitFor();
+  assert.deepEqual((await stored(page, projectOf(page))).draft.wholePlan.size, {ping:30, source:'printed', basis:'deed'});
+  assert.ok(Math.abs(await roomPing() - 21) < 0.6, 'rooms come to the indoor estimate, not the deed total');
+  assert.ok((await chips()).every(text => text.startsWith('暫估 ')), 'rooms under a 權狀 total say 暫估: ' + await chips());
+  await shot('p222-read-printed');
+  // One tap says the number is indoor: the rooms use it as is.
+  await basis.getByRole('button', {name:'室內', exact:true}).click();
+  await main.getByText('室內坪數不含公設，房間照這個坪數排。', {exact:true}).waitFor();
+  assert.ok(Math.abs(await roomPing() - 30) < 0.6);
+  assert.ok((await chips()).every(text => text.startsWith('約 ')));
+  await shot('p222-read-printed-indoor');
+  // A printed total can be corrected in the same one step and keeps what the owner said it is.
+  await confirm(26);
+  assert.deepEqual((await stored(page, projectOf(page))).draft.wholePlan.size, {ping:26, source:'confirmed', basis:'indoor'});
+
+  assert.deepEqual(errors, []);
+  await browser.close();
+  console.log('ok', width);
+}
+
+for (const width of widths) await run(width);
