@@ -2,7 +2,7 @@
 // All plans here are synthetic.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PLAN_PROMPT, PLAN_SCHEMA, planResponseFromAnalysis, printedPing, roomsFromPlan } from '../lib/plan.js';
+import { MASTER_BATH, PLAN_PROMPT, PLAN_SCHEMA, planResponseFromAnalysis, printedPing, roomsFromPlan } from '../lib/plan.js';
 import { fitPlanSizes, indoorPing, PING, sizeRoomsToTotal } from '../lib/quick-plan.js';
 import { houseAAnalysis } from './fixtures/plan/house-a.mjs';
 
@@ -44,6 +44,11 @@ test('with two baths, the one in or against the master bedroom is 主衛 and the
   assert.deepEqual(roomsFromPlan({ is_floor_plan: true, rooms: noMaster, geometry }).map(r => r.name).slice(3), ['衛浴', '衛浴 2']);
   const broken = { rooms: [geometry.rooms[0], { room_number: 2, polygon: [[0, 0]] }, ...geometry.rooms.slice(2)] };
   assert.deepEqual(roomsFromPlan({ is_floor_plan: true, rooms, geometry: broken }).map(r => r.name).slice(3), ['衛浴', '衛浴 2']);
+});
+
+test('#229: one rule names the master bath, for the plan read and the 主衛/客衛 switch', () => {
+  for (const name of ['主衛', '主浴', '主臥衛浴', '主臥浴室', '主臥廁所']) assert.ok(MASTER_BATH.test(name), name);
+  for (const name of ['客衛', '客衛 2', '衛浴', '浴室', '主臥', '主臥旁客衛']) assert.ok(!MASTER_BATH.test(name), name);
 });
 
 test('guessed rooms are sized to the confirmed total; read and typed sizes stay', () => {

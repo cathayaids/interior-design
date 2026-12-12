@@ -8,7 +8,7 @@ import { pingFromDims } from './fast-route/lib/context.js';
 import { planBounds, wholeHomePlan } from './fast-route/lib/home-plan-svg.js';
 import { PLAN_FONT } from './fast-route/lib/plan-font.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
-import { PLAN_ERRORS, MEDIA, planResponseFromAnalysis, savedPlanRoomSize } from './fast-route/lib/plan.js';
+import { MASTER_BATH, PLAN_ERRORS, MEDIA, planResponseFromAnalysis, savedPlanRoomSize } from './fast-route/lib/plan.js';
 import { ALBUM_MAX, ALBUM_MIN, ALBUM_TYPES, photoDigest, readPlan, readRoomPhotos, readSpaceImage } from './fast-route/lib/plan-client.js';
 import { planMismatches, readSummary, sourceImageFrame } from './fast-route/lib/plan-compare.js';
 import { factsText, indoorPing, planFacts, planSvg, roomPing, SAMPLE_PLAN_ANALYSIS, sizeRoomsToTotal, swatchSvg, whiteModelSvg } from './fast-route/lib/quick-plan.js';
@@ -9276,9 +9276,15 @@ function planSizeForm(state, size) {
     {printed:'圖上標', confirmed:'已確認', guessed:'暫估'}[size.source]),
   el('button', {type:'submit', class:'button secondary'}, size.source === 'printed' ? '改' : '確認'),
   // A printed total is usually the deed area (權狀), which counts 公設; one tap says it is indoor instead.
-  size.basis && el('span', {class:'quick-plan-basis', role:'group', 'aria-label':asking ? asking + ' 坪是' : '圖上的坪數是'},
+  size.basis && el('span', {class:'quick-plan-basis', role:'group', 'aria-label':asking ? asking + ' 坪是' : '圖上的坪數是', ...(asking ? {'data-asking':''} : {})},
     [['deed', '權狀'], ['indoor', '室內']].map(([basis, label]) => el('button', {type:'button', 'aria-pressed':String(!asking && size.basis === basis),
-      onclick:() => apply(asking ? {ping:asking, source:'confirmed', basis} : {...size, basis})}, label))),
+      onclick:() => {
+        // The number in the box is the one the tap answers for, also when it changed after the question came up.
+        const ping = Math.round(Number(input.value) * 10) / 10;
+        if (!asking && ping === size.ping) return apply({...size, basis});
+        if (!(ping >= 3 && ping <= 300)) { input.reportValidity(); return; }
+        apply({ping, source:'confirmed', basis});
+      }}, label))),
   size.basis && el('small', {class:'quick-plan-size-note', ...(asking ? {role:'status'} : {})}, asking
     ? asking + ' 坪是權狀（含公設）還是室內？點一下，房間才照新坪數排。'
     : size.basis === 'deed'
@@ -9363,7 +9369,12 @@ function pickPage() {
       !basic && quickOfflineStatus(id),
       basic && ready && el('p', {class:'quick-over', role:'note'}, basic),
       el('button', {type:'button', class:'button primary', 'data-focus-key':'quick-go', 'data-keep-node':'quick-go',
-        ...(ready ? {} : {'aria-disabled':'true', 'aria-describedby':'quick-go-note'}), onclick:() => pressQuickDesign()}, basic ? '看整戶配置' : '變成 3D'),
+        ...(ready ? {} : {'aria-disabled':'true', 'aria-describedby':'quick-go-note'}), onclick:() => {
+          // A typed total still waiting for 權狀 or 室內 is answered first, so the quote never goes on the old number.
+          const asked = screen.querySelector('.quick-plan-basis[data-asking] button');
+          if (asked) { asked.scrollIntoView({block:'center'}); asked.focus({focusVisible:true, preventScroll:true}); return; }
+          pressQuickDesign();
+        }}, basic ? '看整戶配置' : '變成 3D'),
       !ready && el('small', {id:'quick-go-note', class:'quick-go-note'}, run?.status === 'failed' ? '換一張讀得到的平面圖就能按。' : run || note ? '讀完平面圖就能按。' : '先放一張平面圖。')));
 }
 /* C1 讀到的格局 (boards N14_PlanUp, NM024_PlanUp), opened from B2's 「讀錯了？點這裡改」: what the reading found, said in
@@ -9501,7 +9512,7 @@ function planCheckPage() {
 }
 /** #229: with two or more baths, each is 主衛 or 客衛 in one tap; at most one is 主衛, and the rest are 客衛, 客衛 2, …
  *  The name is what the plan, the room list, the 3D and the quote show, so renaming here is enough. */
-const isMasterBath = space => /^主(衛|浴)/.test(space.name);
+const isMasterBath = space => MASTER_BATH.test(space.name);   // the same rule the plan read uses (主衛, 主浴, 主臥衛浴 …)
 /** Only the baths whose role changes get a new 房型; guest baths still called 客衛 or 客衛 N are numbered again in
  *  order. A name the owner typed (浴室, 主浴 …) and the 房型 of a bath that keeps its role stay. */
 function setMasterBath(state, masterId) {
