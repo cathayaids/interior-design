@@ -129,6 +129,41 @@
       const hidden = () => document.documentElement.toggleAttribute('data-hidden', document.hidden);
       document.addEventListener('visibilitychange', hidden);
       hidden();
+      // #233 after load: each look builds up on its bare shell (shell, then the big pieces, then the soft things) and lifts
+      // off for the next. The pieces are the finished picture through a mask, so they land exactly where it has them.
+      // Nothing changes until every part has decoded; a part that fails leaves the still 北歐. Reduced motion: still 北歐.
+      window.homeStack = scene => {
+        const house = scene && scene.querySelector('.home0-house');
+        if (!house || house.querySelector('[data-part]') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const file = name => new URL('./imagery/home-looks/' + name, document.baseURI).href;
+        const parts = [], waits = [];
+        for (const finished of house.querySelectorAll('picture > .home0-layer')) {
+          const look = finished.className.match(/home0-(\w+)$/)[1];
+          const shell = new Image();
+          Object.assign(shell, {className:finished.className, alt:'', width:1536, height:1024, decoding:'async', sizes:finished.sizes});
+          shell.srcset = [900, 1200, 1800, 2560].map(width => file(look + '-shell-' + width + '.avif') + ' ' + width + 'w').join(', ');
+          shell.dataset.part = 'shell';
+          parts.push(shell);
+          for (const part of ['big', 'soft']) {
+            // The img goes into its <picture> before it has files, and src comes last: WebKit picks a file as soon as
+            // srcset or src is set, and a copy made whole (cloneNode) fetched the WebP as well.
+            const picture = document.createElement('picture'), piece = new Image();
+            picture.append(finished.previousElementSibling.cloneNode(true), piece);
+            for (const name of ['class', 'alt', 'width', 'height', 'decoding', 'sizes', 'srcset', 'src']) piece.setAttribute(name, finished.getAttribute(name) ?? '');
+            piece.dataset.part = part;
+            piece.style.setProperty('-webkit-mask-image', 'url("' + file(look + '-' + part + '-mask.avif') + '")');
+            piece.style.setProperty('mask-image', 'url("' + file(look + '-' + part + '-mask.avif') + '")');
+            const mask = new Image();
+            mask.crossOrigin = 'anonymous';   // as CSS asks for a mask, so it is one request
+            mask.src = file(look + '-' + part + '-mask.avif');
+            parts.push(picture);
+            waits.push(mask.decode(), piece.decode());
+          }
+          waits.push(shell.decode());
+        }
+        house.querySelector('.home0-tag').before(...parts);
+        Promise.all(waits).then(() => { house.dataset.stack = ''; }, () => { for (const part of parts) part.remove(); });
+      };
       if ('entryPreview' in document.documentElement.dataset) {
         delete document.documentElement.dataset.entryPreview;
         const section = document.getElementById('quick-entry-preview').content.cloneNode(true);
@@ -149,6 +184,7 @@
             node.srcset = node.dataset.srcset;
             if (node.dataset.src) node.src = node.dataset.src;
           }
+          homeStack(document.querySelector('#screen .home0-scene'));
         }, {once:true});
       }
     }

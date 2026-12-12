@@ -6563,11 +6563,12 @@ const roomIcon = (name, size = 32) => ic(ROOM_ICONS[name] ?? ROOM_ICONS.客廳, 
 const sayIcon = () => ic('<path d="M4 5h16v11H9l-5 4z"/>', 32);
 
 /* ---- 12/07 B0 首頁 (boards NH0_Home／NMH0_Home), #223 hero ----
-   One picture: a furnished two-bedroom home seen from above with the roof off, from the first frame. In 15 s it changes its finishes
-   with the same camera and layout: 北歐, then 木質, then 侘寂; the label of the look on show lights up and is underlined.
-   北歐 stays underneath and the other two fade in over it, so once 北歐 has loaded no frame is empty or half see-through.
-   It is CSS only (opacity), so it runs before the script arrives: index.html has the same markup in
-   #quick-entry-preview and render keeps that scene (data-keep-node="home-scene"), so it never restarts or moves.
+   One picture: a furnished two-bedroom home seen from above with the roof off, from the first frame (北歐, the largest paint).
+   After load (#233) it changes look every 5 s with the same camera and layout, 北歐 → 木質 → 侘寂, built up in layers:
+   the furniture lifts off, the next look's bare shell comes, its big pieces drop in, then its soft things; the label of
+   the look being built lights up and is underlined. index.html (homeStack) adds the parts; it runs before the script
+   arrives: index.html has the same markup in #quick-entry-preview and render keeps that scene (data-keep-node="home-scene"),
+   so it never restarts or moves.
    Reduced motion: it stands still on 北歐. A hidden page pauses it (html[data-hidden], set in index.html).
    The pictures are ours (imagery/home-looks/SOURCES.md); 示意 says it is an example, not the user's home. */
 const HOME_LAYERS = [['nord', 'high'], ['oak', 'low'], ['wabi', 'low']];
@@ -6598,6 +6599,7 @@ function entryHomeScene() {
       node.srcset = node.dataset.srcset;
       if (node.dataset.src) node.src = node.dataset.src;
     }
+    globalThis.homeStack?.(house.parentNode);   // the build-up (#233), from index.html
   };
   if (document.readyState === 'complete') requestAnimationFrame(wake); else addEventListener('load', wake, {once:true});
   return el('div', {class:'home0-scene', role:'img', 'aria-label':'示意：同一個兩房一廳的家，換成北歐、木質、侘寂風格', 'data-keep-node':'home-scene'},
