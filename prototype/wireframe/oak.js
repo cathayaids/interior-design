@@ -11019,6 +11019,7 @@ async function showSourceImage(image) {
   if (draft.wholePlan?.mediaId !== mediaId) return;
   for (const shown of image.isConnected ? [image] : document.querySelectorAll('.plan-compare-image')) {
     if (sourceImage.url) shown.setAttribute('href', sourceImage.url);
+    else if (!sourceImage.pending) shown.removeAttribute('href');   // e.g. back from the cache, the drawing gone meanwhile
     shown.closest('.focus-home-plan')?.toggleAttribute('data-source-loaded', Boolean(sourceImage.url));
   }
   const note = document.querySelector('.plan-compare-note');

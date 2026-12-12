@@ -154,6 +154,13 @@ async function run(width) {
   // Leaving the page lets it go too.
   await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', {persisted:false})));
   assert.equal(await readable(again), false, 'pagehide revokes the blob');
+  // Back from the back-forward cache, the overlay still showing reads the drawing again.
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true})));
+  await page.waitForFunction(old => {
+    const href = document.querySelector('.plan-compare-image')?.getAttribute('href');
+    return href?.startsWith('blob:') && href !== old;
+  }, again);
+  assert.ok(await readable(await plan.locator('.plan-compare-image').getAttribute('href')), 'restored page shows a live blob');
   // The two probes of a revoked blob are the only failed loads the browser reports here.
   const probes = errors.filter(error => error === 'console: Failed to load resource: net::ERR_FILE_NOT_FOUND');
   assert.equal(probes.length, 2, errors.join('\n'));
