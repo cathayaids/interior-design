@@ -24,6 +24,9 @@ const READS = [
 ];
 const TWO_BATHS = {rooms:[['客廳', 5, 4], ['主臥', 3.6, 3.2], ['次臥', 3, 2.8], ['廚房', 3, 2.4], ['客衛', 2.4, 1.8], ['客衛 2', 2.2, 1.6]]
   .map(([name, len, wid]) => ({name, len:String(len), wid:String(wid)}))};
+// The drawing names the master bath 主臥衛浴 (as plan.js keeps it); the other is just 衛浴.
+const NAMED_MASTER = {rooms:[['客廳', 5, 4], ['主臥', 3.6, 3.2], ['次臥', 3, 2.8], ['廚房', 3, 2.4], ['主臥衛浴', 2.4, 1.8], ['衛浴', 2.2, 1.6]]
+  .map(([name, len, wid]) => ({name, len:String(len), wid:String(wid)}))};
 const PRINTED = {...guessed([[5, 4], [3.6, 3.2], [3, 2.8], [3, 2.4], [2.2, 1.6]]), printedPing:30};
 
 async function run(width) {
@@ -172,6 +175,22 @@ async function run(width) {
   await confirm(40);
   assert.deepEqual(await size(), {ping:40, source:'confirmed', basis:'deed'});
   assert.deepEqual(await sizes(), deedSizes);
+  // A question left open: 變成 3D goes to it first and nothing goes on with the old number; the number in the box when
+  // 權狀 or 室內 is tapped is the one stored, also when it changed after the question came up.
+  const sizeForm = main.locator('.quick-plan-size');
+  await sizeForm.getByLabel('整戶坪數').fill('36');
+  await sizeForm.getByRole('button', {name:/^(確認|改)$/}).click();
+  const open = main.getByRole('group', {name:'36 坪是'});
+  await open.waitFor();
+  await main.getByRole('button', {name:'變成 3D'}).click();
+  await page.waitForFunction(() => document.activeElement?.closest('.quick-plan-basis[data-asking]'));
+  assert.match(page.url(), /#pick\?/, '變成 3D waits for the answer');
+  assert.deepEqual(await size(), {ping:40, source:'confirmed', basis:'deed'});
+  await sizeForm.getByLabel('整戶坪數').fill('35');
+  await open.getByRole('button', {name:'室內', exact:true}).click();
+  await main.getByText('室內坪數不含公設，房間照這個坪數排。', {exact:true}).waitFor();
+  assert.deepEqual(await size(), {ping:35, source:'confirmed', basis:'indoor'}, 'the number typed after the question is kept');
+  assert.equal(await sizeForm.getByLabel('整戶坪數').inputValue(), '35');
 
   // 5. #229: two baths read as 客衛 and 客衛 2. On 讀到的格局 each is 主衛 or 客衛 in one tap, at most one 主衛, and the
   // room list, the plan, the 3D and the quote use the new names.
@@ -209,6 +228,21 @@ async function run(width) {
   const designed = (await stored(page, projectOf(page))).draft;
   assert.deepEqual(designed.spaces.filter(space => space.kind === '衛浴').map(space => space.name), ['客衛', '主衛'], 'the design keeps the names');
   assert.ok(await main.getByText('主衛', {exact:true}).count() > 0, 'the result shows 主衛');
+
+  // 6. A bath the drawing calls 主臥衛浴 is the 主衛 (the plan read's rule): the switch starts on it, and making the other
+  // one 主衛 leaves one 主衛 only.
+  answer = NAMED_MASTER;
+  await upload();
+  await main.getByRole('link', {name:'讀錯了？點這裡改'}).click();
+  await page.waitForFunction(() => location.hash.startsWith('#plan-check?'));
+  await baths.waitFor();
+  assert.deepEqual(await names(), ['主臥衛浴', '衛浴']);
+  await shown(['主衛', '客衛']);
+  await bath(2).getByRole('radio', {name:'主衛'}).click();
+  await shown(['客衛', '主衛']);
+  const roles = await names();
+  assert.equal(roles.filter(name => /主(?:衛|浴)|主臥.*(?:衛|浴|廁)/.test(name)).length, 1, 'one 主衛: ' + roles);
+  assert.deepEqual(roles, ['客衛', '主衛']);
 
   assert.deepEqual(errors, []);
   await browser.close();

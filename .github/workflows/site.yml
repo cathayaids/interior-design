@@ -93,6 +93,8 @@ jobs:
             node prototype/wireframe/entry-where.e2e.mjs http://127.0.0.1:5173/ both
             # The home page (B0): before the app, picture sizes, and early taps (#223, #228).
             node prototype/wireframe/home.e2e.mjs http://127.0.0.1:5173/
+            # Reading a whole plan: total size, 權狀/室內 and 主衛/客衛 (#222, #229).
+            node prototype/wireframe/plan-reader.e2e.mjs http://127.0.0.1:5173/
           else
             node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/ "${{ matrix.suite }}"
           fi

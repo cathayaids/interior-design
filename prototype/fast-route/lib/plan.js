@@ -185,6 +185,8 @@ export function roomsFromPlan(raw, sourceRooms) {
 }
 
 const BATH = /衛|浴|廁/;
+/** A bath named as the master bath on the drawing or by the owner: 主衛, 主浴, 主臥衛浴, 主臥廁所 … (the app's 主衛/客衛 switch uses it too). */
+export const MASTER_BATH = /^(?!.*客).*(?:主(?:衛|浴)|主臥.*(?:衛|浴|廁))/;   // 主臥旁客衛 is a guest bath
 const bounds = polygon => {
   const xs = polygon.map(point => point[0]), zs = polygon.map(point => point[1]);
   return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
@@ -200,7 +202,7 @@ export function masterBathIndex(raw) {
   const baths = names.flatMap((name, index) => BATH.test(name) ? [index] : []);
   const master = names.findIndex(name => /主臥/.test(name) && !BATH.test(name));
   // 主浴 or 主臥衛浴 on the drawing already names the master bath.
-  if (baths.length < 2 || master < 0 || names.some(name => /主(?:衛|浴)|主臥.*(?:衛|浴|廁)/.test(name))) return -1;
+  if (baths.length < 2 || master < 0 || names.some(name => MASTER_BATH.test(name))) return -1;
   const outline = index => {
     const polygon = raw.geometry?.rooms?.find(room => room?.room_number === index + 1)?.polygon;
     return Array.isArray(polygon) && polygon.length >= 3 && polygon.every(point => Array.isArray(point) && point.every(Number.isFinite))
