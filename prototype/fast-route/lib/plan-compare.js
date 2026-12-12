@@ -1,6 +1,7 @@
 // #235 對照原圖: lays the uploaded plan under the home's top-down plan, says what the reading found and where the model
 // and the drawing disagree. Pure functions: numbers and plain records, no DOM.
 import { signedArea } from './home-model.js';
+import { MASTER_BATH } from './plan.js';
 import { DEED_INDOOR, PING } from './quick-plan.js';
 
 /** The share a room's model area may differ from the size read off the drawing before it is flagged. */
@@ -32,7 +33,7 @@ export function readSummary(spaces, size, measuredPing = null) {
   const from = space => space.source === 'plan' && !space.roomChosenByOwner ? 'plan' : 'owner';
   const count = (rooms, label) => ({label, n:rooms.length, source:rooms.some(space => from(space) === 'owner') ? 'owner' : 'plan'});
   const baths = read.filter(space => space.kind === '衛浴');
-  const masters = baths.filter(space => /^主(衛|浴)/.test(space.name)).length;
+  const masters = baths.filter(space => MASTER_BATH.test(space.name)).length;
   const total = size?.ping > 0 ? size : measuredPing > 0 ? {ping:measuredPing, source:'measured'} : null;
   const source = {printed:'plan', confirmed:'owner'}[total?.source] ?? 'estimate';
   const deed = total?.basis === 'deed';

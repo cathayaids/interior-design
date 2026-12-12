@@ -131,20 +131,61 @@ async function run(width) {
   assert.equal(await plan.locator('.plan-compare-image').getAttribute('opacity'), '0.8');
   // Zoom: two fingers on a phone, + on a desktop.
   const frame = plan.locator('.plan-compare-frame');
+  // The whole plan is on screen beside the card (#240 F4: a near-square plan ran past the bottom); a shorter window
+  // makes house-A's run past it the same way.
+  const fits = () => page.waitForFunction(() => {
+    const svg = document.querySelector('.plan-compare-frame svg').getBoundingClientRect();
+    const box = document.querySelector('.focus-home-plan').getBoundingClientRect();
+    return svg.height > 100 && svg.top >= box.top - 1 && svg.bottom <= Math.min(innerHeight, box.bottom) + 1;
+  }, null, {timeout:3000}).catch(async () => assert.fail('the plan is on screen: ' + JSON.stringify(await frame.locator('svg').boundingBox()) + ' in ' + JSON.stringify(page.viewportSize())));
+  await fits();
+  if (!phone) {
+    const size = page.viewportSize();
+    await page.setViewportSize({width:size.width, height:600});
+    await fits();
+    await page.setViewportSize(size);
+    await fits();
+  }
+  const unzoomed = await frame.locator('svg').boundingBox();
   if (phone) {
     const box = await frame.boundingBox();
     await pinch(page, {x:box.x + box.width / 2, y:box.y + box.height / 2}, 30, 110);
   } else await plan.getByRole('button', {name:'放大平面'}).click();
   await page.waitForFunction(() => Number(document.querySelector('.plan-compare-frame')?.dataset.planZoom) > 1.4);
+  // The drawing itself grows, not just the number (#240 F1: a pinch moved data-plan-zoom while the plan stayed put).
+  await page.waitForFunction(before => {
+    const now = document.querySelector('.plan-compare-frame svg').getBoundingClientRect().width;
+    return now > before * Number(document.querySelector('.plan-compare-frame').dataset.planZoom) * 0.95;
+  }, unzoomed.width, {timeout:3000}).catch(async () => assert.fail('the plan is drawn larger: ' + JSON.stringify(await frame.locator('svg').boundingBox()) + ' vs ' + JSON.stringify(unzoomed)));
   const overflow = await page.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
   assert.ok(overflow <= 0, 'no sideways scroll: ' + overflow);
   await plan.getByRole('button', {name:'適合畫面'}).click();
   await shot('p235-compare');
-  // Off again: the plan is plain, the switch stays.
+  // Off again: the plan is plain, the switch stays, and the drawing's blob is let go; on again reads it afresh.
+  const blob = await plan.locator('.plan-compare-image').getAttribute('href');
+  const readable = url => page.evaluate(url => fetch(url).then(() => true, () => false), url);
+  assert.ok(blob.startsWith('blob:') && await readable(blob), 'the drawing is a live blob while shown');
   await toggle.click();
   await page.waitForFunction(() => !document.querySelector('.plan-compare-image'));
+  assert.equal(await readable(blob), false, 'turning 對照原圖 off revokes the blob');
   await toggle.click();
-  await plan.locator('.plan-compare-image').waitFor();
+  await page.waitForFunction(() => document.querySelector('.focus-home-plan[data-source-loaded] .plan-compare-image')?.getAttribute('href')?.startsWith('blob:'));
+  const again = await plan.locator('.plan-compare-image').getAttribute('href');
+  assert.ok(again !== blob && await readable(again), 'on again shows a fresh blob');
+  // Leaving the page lets it go too.
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', {persisted:false})));
+  assert.equal(await readable(again), false, 'pagehide revokes the blob');
+  // Back from the back-forward cache, the overlay still showing reads the drawing again.
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true})));
+  await page.waitForFunction(old => {
+    const href = document.querySelector('.plan-compare-image')?.getAttribute('href');
+    return href?.startsWith('blob:') && href !== old;
+  }, again);
+  assert.ok(await readable(await plan.locator('.plan-compare-image').getAttribute('href')), 'restored page shows a live blob');
+  // The two probes of a revoked blob are the only failed loads the browser reports here.
+  const probes = errors.filter(error => error === 'console: Failed to load resource: net::ERR_FILE_NOT_FOUND');
+  assert.equal(probes.length, 2, errors.join('\n'));
+  errors.splice(0, errors.length, ...errors.filter(error => !probes.includes(error)));
 
   // 3. The wrong read: 書房 is flagged red, and its link opens 書房 on 讀到的格局.
   answer = WRONG;
@@ -160,7 +201,8 @@ async function run(width) {
   await page.waitForFunction(() => document.activeElement?.id === 'plan-check-editor-title');
   assert.equal(await main.locator('#plan-check-editor-title').innerText(), '書房');
   // Its walls come from the drawing: the room says which two sizes disagree and what can fix it.
-  assert.match(await main.locator('.plan-check-mismatch').innerText(), /圖上寫的大小約 4.1 坪，照牆線量是 2.7 坪/);
+  // The first way out it names is the one that clears the flag (#240 F3: 改房型 changes no size).
+  assert.match(await main.locator('.plan-check-mismatch').innerText(), /圖上寫的大小約 4.1 坪，照牆線量是 2.7 坪。要讓兩者對上，請換一張較清楚的平面圖/);
   await shot('p235-fix');
 
   assert.deepEqual(errors, []);

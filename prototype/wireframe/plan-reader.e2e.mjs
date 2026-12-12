@@ -149,6 +149,7 @@ async function run(width) {
     await ask.waitFor();
     await main.getByText(ping + ' 坪是權狀（含公設）還是室內？點一下，房間才照新坪數排。', {exact:true}).waitFor();
     assert.deepEqual(await ask.locator('[aria-pressed="true"]').count(), 0, 'neither basis is taken for the new number');
+    assert.equal((await main.locator('.quick-plan-size-tag').textContent()).trim(), '待確認', 'the typed number is not 已確認 yet');
     assert.deepEqual(await size(), before, 'nothing is stored until a basis is tapped');
     if (answer === 'asked') await shot('p229-size-ask');
     await ask.getByRole('button', {name:answer === 'asked' ? '室內' : answer, exact:true}).click();
@@ -170,6 +171,20 @@ async function run(width) {
   await main.getByText('室內坪數不含公設，房間照這個坪數排。', {exact:true}).waitFor();
   await main.getByRole('group', {name:'圖上的坪數是'}).getByRole('button', {name:'權狀', exact:true}).click();
   await main.getByText(/^權狀坪數含公設/).waitFor();
+  // From the keyboard, 權狀's focus ring shows whole inside the rounded box (#229 QA: it was clipped), on the dark
+  // pressed button too.
+  // (A desktop check: the phone run's touch page leaves the keyboard's Tab no path into the form.)
+  const keyFocus = async (group, name) => {
+    if (phone) return;
+    // Tab from the number box to 權狀: the ring a keyboard user sees.
+    const button = group.getByRole('button', {name:'權狀', exact:true});
+    await main.locator('.quick-plan-size').getByLabel('整戶坪數').focus();
+    for (let step = 0; step < 6 && !await button.evaluate(node => node === document.activeElement); step++) await page.keyboard.press('Tab');
+    assert.ok(await button.evaluate(node => node === document.activeElement && node.matches(':focus-visible')),
+      name + ' has the keyboard ring: ' + await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+    await shot(name);
+  };
+  await keyFocus(main.getByRole('group', {name:'圖上的坪數是'}), 'p229-focus-pressed');
   assert.deepEqual(await sizes(), deedSizes);
   // The same number again needs no question.
   await confirm(40);
@@ -184,6 +199,7 @@ async function run(width) {
   await open.waitFor();
   await main.getByRole('button', {name:'變成 3D'}).click();
   await page.waitForFunction(() => document.activeElement?.closest('.quick-plan-basis[data-asking]'));
+  await keyFocus(open, 'p229-focus-ask');
   assert.match(page.url(), /#pick\?/, '變成 3D waits for the answer');
   assert.deepEqual(await size(), {ping:40, source:'confirmed', basis:'deed'});
   await sizeForm.getByLabel('整戶坪數').fill('35');
