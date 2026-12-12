@@ -20,6 +20,14 @@ test('the drawing is placed in metres from the read scale, so its walls fall on 
   assert.ok(Math.abs(west - 0.6) < 0.01, 'west wall at ' + west);
 });
 
+test('the summary knows a master bath by the shared MASTER_BATH rule, so 主臥衛浴 + 衛浴 is 1 主衛 and 1 客衛', () => {
+  const home = names => names.map(([name, kind], index) => ({id:'r' + index, name, kind, source:'plan'}));
+  const bedrooms = [['主臥', '臥室'], ['次臥', '臥室']];
+  assert.deepEqual(readSummary(home([...bedrooms, ['主臥衛浴', '衛浴'], ['衛浴', '衛浴']]), undefined).baths, {master:1, guest:1});
+  // a guest bath next to the master bedroom is still a guest bath
+  assert.equal(readSummary(home([...bedrooms, ['主臥旁客衛', '衛浴'], ['衛浴', '衛浴']]), undefined).baths, null);
+});
+
 test('a home not read from an image has no drawing to compare', () => {
   assert.equal(sourceImageFrame({...read.homeModel, source:{kind:'brief'}}), null);
   assert.equal(sourceImageFrame(undefined), null);
