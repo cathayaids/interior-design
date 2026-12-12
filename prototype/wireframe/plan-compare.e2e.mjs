@@ -140,11 +140,24 @@ async function run(width) {
   assert.ok(overflow <= 0, 'no sideways scroll: ' + overflow);
   await plan.getByRole('button', {name:'適合畫面'}).click();
   await shot('p235-compare');
-  // Off again: the plan is plain, the switch stays.
+  // Off again: the plan is plain, the switch stays, and the drawing's blob is let go; on again reads it afresh.
+  const blob = await plan.locator('.plan-compare-image').getAttribute('href');
+  const readable = url => page.evaluate(url => fetch(url).then(() => true, () => false), url);
+  assert.ok(blob.startsWith('blob:') && await readable(blob), 'the drawing is a live blob while shown');
   await toggle.click();
   await page.waitForFunction(() => !document.querySelector('.plan-compare-image'));
+  assert.equal(await readable(blob), false, 'turning 對照原圖 off revokes the blob');
   await toggle.click();
-  await plan.locator('.plan-compare-image').waitFor();
+  await page.waitForFunction(() => document.querySelector('.focus-home-plan[data-source-loaded] .plan-compare-image')?.getAttribute('href')?.startsWith('blob:'));
+  const again = await plan.locator('.plan-compare-image').getAttribute('href');
+  assert.ok(again !== blob && await readable(again), 'on again shows a fresh blob');
+  // Leaving the page lets it go too.
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', {persisted:false})));
+  assert.equal(await readable(again), false, 'pagehide revokes the blob');
+  // The two probes of a revoked blob are the only failed loads the browser reports here.
+  const probes = errors.filter(error => error === 'console: Failed to load resource: net::ERR_FILE_NOT_FOUND');
+  assert.equal(probes.length, 2, errors.join('\n'));
+  errors.splice(0, errors.length, ...errors.filter(error => !probes.includes(error)));
 
   // 3. The wrong read: 書房 is flagged red, and its link opens 書房 on 讀到的格局.
   answer = WRONG;

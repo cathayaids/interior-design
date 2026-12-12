@@ -10993,6 +10993,17 @@ const homeOverviewAvailable = () => detachedManualRooms() ? overviewSpaces().len
 const sourceCompareOn = new Set();   // projectId
 let sourceOpacity = 0.5;
 let sourceImage = null;   // {mediaId, url} for the drawing shown, or {mediaId, note} when it cannot be shown
+/** Let the drawing's blob go when the switch turns off or the page is left; a page restored from the back-forward
+ *  cache reads it again for a plan still showing it. */
+function dropSourceImage() {
+  if (sourceImage?.url) URL.revokeObjectURL(sourceImage.url);
+  sourceImage = null;
+}
+addEventListener('pagehide', dropSourceImage);
+addEventListener('pageshow', event => {
+  const image = event.persisted && draft.wholePlan?.mediaId && document.querySelector('.plan-compare-image');
+  if (image) showSourceImage(image);
+});
 const sourceCompareAvailable = () => Boolean(draft.wholePlan?.mediaId && sourceImageFrame(draft.homeModel));
 async function showSourceImage(image) {
   const {mediaId} = draft.wholePlan;
@@ -13743,7 +13754,7 @@ function focusedResultPage() {
       boardZoom && el('div', {class:'board-tools'}, boardHint, boardZoom),
       planControls,
       compareOffered && sourceComparePanel(comparing, () => {
-        if (comparing) sourceCompareOn.delete(projectId); else sourceCompareOn.add(projectId);
+        if (comparing) { sourceCompareOn.delete(projectId); dropSourceImage(); } else sourceCompareOn.add(projectId);
         if (mode === 'plan') render(false); else switchMode('plan');
         screen.querySelector('.plan-compare-toggle')?.focus({preventScroll:true});
       }),
