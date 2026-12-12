@@ -132,10 +132,11 @@
       // #233 once the app runs (after load): each look builds up on its bare shell (shell, then the big pieces, then the soft things) and lifts
       // off for the next. The pieces are the finished picture through a mask, so they land exactly where it has them.
       // Nothing changes until every part has decoded; a part that fails leaves the still 北歐. Reduced motion: still 北歐.
+      const stackTried = new WeakSet();   // once per house: a failed build-up is not fetched again on each redraw
       window.homeStack = scene => {
         const house = scene && scene.querySelector('.home0-house');
-        if (!house || 'stackTried' in house.dataset || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-        house.dataset.stackTried = ''; // once per house: a failed build-up is not fetched again on each redraw
+        if (!house || stackTried.has(house) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        stackTried.add(house);
         const file = name => new URL('./imagery/home-looks/' + name, document.baseURI).href;
         const parts = [], waits = [];
         for (const finished of house.querySelectorAll('picture > .home0-layer')) {
