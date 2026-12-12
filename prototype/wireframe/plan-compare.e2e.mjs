@@ -131,11 +131,32 @@ async function run(width) {
   assert.equal(await plan.locator('.plan-compare-image').getAttribute('opacity'), '0.8');
   // Zoom: two fingers on a phone, + on a desktop.
   const frame = plan.locator('.plan-compare-frame');
+  // The whole plan is on screen beside the card (#240 F4: a near-square plan ran past the bottom); a shorter window
+  // makes house-A's run past it the same way.
+  const fits = () => page.waitForFunction(() => {
+    const svg = document.querySelector('.plan-compare-frame svg').getBoundingClientRect();
+    const box = document.querySelector('.focus-home-plan').getBoundingClientRect();
+    return svg.height > 100 && svg.top >= box.top - 1 && svg.bottom <= Math.min(innerHeight, box.bottom) + 1;
+  }, null, {timeout:3000}).catch(async () => assert.fail('the plan is on screen: ' + JSON.stringify(await frame.locator('svg').boundingBox()) + ' in ' + JSON.stringify(page.viewportSize())));
+  await fits();
+  if (!phone) {
+    const size = page.viewportSize();
+    await page.setViewportSize({width:size.width, height:600});
+    await fits();
+    await page.setViewportSize(size);
+    await fits();
+  }
+  const unzoomed = await frame.locator('svg').boundingBox();
   if (phone) {
     const box = await frame.boundingBox();
     await pinch(page, {x:box.x + box.width / 2, y:box.y + box.height / 2}, 30, 110);
   } else await plan.getByRole('button', {name:'放大平面'}).click();
   await page.waitForFunction(() => Number(document.querySelector('.plan-compare-frame')?.dataset.planZoom) > 1.4);
+  // The drawing itself grows, not just the number (#240 F1: a pinch moved data-plan-zoom while the plan stayed put).
+  await page.waitForFunction(before => {
+    const now = document.querySelector('.plan-compare-frame svg').getBoundingClientRect().width;
+    return now > before * Number(document.querySelector('.plan-compare-frame').dataset.planZoom) * 0.95;
+  }, unzoomed.width, {timeout:3000}).catch(async () => assert.fail('the plan is drawn larger: ' + JSON.stringify(await frame.locator('svg').boundingBox()) + ' vs ' + JSON.stringify(unzoomed)));
   const overflow = await page.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
   assert.ok(overflow <= 0, 'no sideways scroll: ' + overflow);
   await plan.getByRole('button', {name:'適合畫面'}).click();
@@ -180,7 +201,8 @@ async function run(width) {
   await page.waitForFunction(() => document.activeElement?.id === 'plan-check-editor-title');
   assert.equal(await main.locator('#plan-check-editor-title').innerText(), '書房');
   // Its walls come from the drawing: the room says which two sizes disagree and what can fix it.
-  assert.match(await main.locator('.plan-check-mismatch').innerText(), /圖上寫的大小約 4.1 坪，照牆線量是 2.7 坪/);
+  // The first way out it names is the one that clears the flag (#240 F3: 改房型 changes no size).
+  assert.match(await main.locator('.plan-check-mismatch').innerText(), /圖上寫的大小約 4.1 坪，照牆線量是 2.7 坪。要讓兩者對上，請換一張較清楚的平面圖/);
   await shot('p235-fix');
 
   assert.deepEqual(errors, []);

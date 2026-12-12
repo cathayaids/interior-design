@@ -186,8 +186,12 @@ async function desktop(browser) {
   await step('1440: zoomed in, the room under the mouse still lights and a click opens it', async () => {
     await layout(page);
     const zoom = page.locator('.layout-plan-zoom');
+    const width = () => page.evaluate(() => document.querySelector('.plan-room-frame svg').getBoundingClientRect().width);
+    const before = await width();
     await zoom.getByRole('button', {name:'放大平面'}).click();
     await page.waitForFunction(() => document.querySelector('.plan-room-frame')?.dataset.planZoom === '1.50');
+    // The drawing itself is larger, not just the number (#240 F1: an inline SVG plan never got its transform).
+    await page.waitForFunction(before => document.querySelector('.plan-room-frame svg').getBoundingClientRect().width > before * 1.4, before);
     // A drag that pans the plan and lets go over a room stays on the page.
     await page.mouse.move(...await at(page, 'kitchen'));
     await page.mouse.down();

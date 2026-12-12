@@ -6610,7 +6610,8 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
 #screen .focused-result[data-board] .focus-home-plan>.plan-room-action {position:absolute;z-index:4;left:50%;bottom:-52px;transform:translateX(-50%)}
 @media (max-width:1024px) {#screen .focused-result[data-board] .focus-home-plan {inset:72px 12px 152px}}
 /* #235 對照原圖: the drawing under the plan, its switch and what was read, top right of the board. */
-#screen .focused-result[data-board] .plan-compare-frame {width:100%;height:100%;display:grid;place-items:center;overflow:clip}
+/* It fills the plan's box (#240 F4: a grid cell's height:100% read as auto, so a near-square plan grew past the screen). */
+#screen .focused-result[data-board] .plan-compare-frame {position:absolute;inset:0;display:grid;place-items:center;overflow:clip}
 #screen .focused-result[data-board] .plan-compare-frame>svg {width:100%;height:100%}
 #screen .focused-result[data-board] .plan-compare-zoom {right:0;bottom:0}
 #screen .focused-result[data-board] .plan-compare {position:absolute;z-index:3;top:112px;right:var(--b-in);display:flex;flex-direction:column;align-items:flex-end;gap:10px;max-width:min(340px,calc(100% - 2 * var(--b-in)))}

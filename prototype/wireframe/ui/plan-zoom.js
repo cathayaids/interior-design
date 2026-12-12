@@ -25,10 +25,17 @@ export function planZoom(viewport, target, {key = '', className = ''} = {}) {
   // The drawing's box before the transform, from its layout (not its on-screen box, which is mid-animation after a
   // button): its centre in the page, its size, and the part the picture fills (object-fit:contain leaves bands).
   const box = () => {
+    const a = aspect(), sized = (w, h) => ({w, h, dw:a ? Math.min(w, h * a) : w, dh:a ? Math.min(h, w / a) : h});
+    // An inline SVG has no offset box (#240 F1: a pinch got NaN and the browser dropped the transform). Its on-screen
+    // box less the transform it shows now (mid-animation too: both are read at the same moment) is the laid-out box:
+    // the transform scales about the centre, so only its translation moves the centre.
+    if (target.offsetWidth === undefined) {
+      const r = target.getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(target).transform === 'none' ? undefined : getComputedStyle(target).transform);
+      return {cx:r.left + r.width / 2 - m.e, cy:r.top + r.height / 2 - m.f, ...sized(target.clientWidth, target.clientHeight)};
+    }
     const parent = target.offsetParent, p = parent?.getBoundingClientRect() ?? {left:0, top:0};
-    const w = target.offsetWidth, h = target.offsetHeight, a = aspect();
-    return {cx:p.left + (parent?.clientLeft ?? 0) + target.offsetLeft + w / 2, cy:p.top + (parent?.clientTop ?? 0) + target.offsetTop + h / 2,
-      w, h, dw:a ? Math.min(w, h * a) : w, dh:a ? Math.min(h, w / a) : h};
+    const w = target.offsetWidth, h = target.offsetHeight;
+    return {cx:p.left + (parent?.clientLeft ?? 0) + target.offsetLeft + w / 2, cy:p.top + (parent?.clientTop ?? 0) + target.offsetTop + h / 2, ...sized(w, h)};
   };
   // The drawing's own shape: the viewBox of an SVG (inline or a picture's), else the picture's size.
   let shape = null;

@@ -9579,10 +9579,10 @@ function planCheckEditor(state, space, close) {
     })}, kinds.map(kind => el('option', {value:kind, selected:kind === current}, kind)))),
     row('長 × 寬', number('w', '長（公尺）', space.defaults[0]), el('span', {'aria-hidden':'true'}, '×'), number('d', '寬（公尺）', space.defaults[1]), el('span', {}, '公尺')),
     planSize && el('small', {class:'muted'}, '長寬依整戶圖面，換平面圖可一併更新隔間。'),
-    // #235: a room flagged by 對照原圖 says which two sizes disagree; its walls come from the drawing, so the fix is the
-    // room type here or a clearer drawing.
+    // #235: a room flagged by 對照原圖 says which two sizes disagree. Its walls come from the drawing, so only a clearer
+    // drawing clears the flag (#240 F3): that comes first; the room type is a side note, as it changes no size.
     planSize && planMismatches(state.homeModel, [space]).map(flag => flag.kind === 'area' && el('p', {class:'plan-check-mismatch', role:'note'},
-      (flag.from === 'owner' ? '你填的大小約 ' : '圖上寫的大小約 ') + flag.read + ' 坪，照牆線量是 ' + flag.model + ' 坪。模型照牆線畫；若房型讀錯，在上面改房型；若牆線不對，請換一張較清楚的平面圖。')),
+      (flag.from === 'owner' ? '你填的大小約 ' : '圖上寫的大小約 ') + flag.read + ' 坪，照牆線量是 ' + flag.model + ' 坪。要讓兩者對上，請換一張較清楚的平面圖，模型會照新圖的牆線重畫；房型讀錯可在上面改，大小不會變。')),
     row('天花板高度', number('h', '天花板高度（公尺）', 2.8), el('span', {}, '公尺')),
     row('窗型', el('select', {'aria-label':'窗型', 'data-focus-key':'plan-window', onchange:event => save(() => {
       rejectAppliedPhotoField(space, 'windowType');
@@ -11729,10 +11729,10 @@ function openSpaceEditor(onApplied, {focus, sources = !designServiceOff} = {}) {
         row('房型', kindSelect),
         row('長 × 寬', sizes.w, el('span', {'aria-hidden':'true'}, '×'), sizes.d, el('span', {}, '公尺')),
         planSize && el('small', {class:'muted'}, '長寬依整戶圖面，換平面圖可一併更新隔間。'),
-    // #235: a room flagged by 對照原圖 says which two sizes disagree; its walls come from the drawing, so the fix is the
-    // room type here or a clearer drawing.
+    // #235: a room flagged by 對照原圖 says which two sizes disagree. Its walls come from the drawing, so only a clearer
+    // drawing clears the flag (#240 F3): that comes first; the room type is a side note, as it changes no size.
     planSize && planMismatches(state.homeModel, [space]).map(flag => flag.kind === 'area' && el('p', {class:'plan-check-mismatch', role:'note'},
-      (flag.from === 'owner' ? '你填的大小約 ' : '圖上寫的大小約 ') + flag.read + ' 坪，照牆線量是 ' + flag.model + ' 坪。模型照牆線畫；若房型讀錯，在上面改房型；若牆線不對，請換一張較清楚的平面圖。')),
+      (flag.from === 'owner' ? '你填的大小約 ' : '圖上寫的大小約 ') + flag.read + ' 坪，照牆線量是 ' + flag.model + ' 坪。要讓兩者對上，請換一張較清楚的平面圖，模型會照新圖的牆線重畫；房型讀錯可在上面改，大小不會變。')),
         row('天花板高度', sizes.h, el('span', {}, '公尺')),
         row('窗型', windowSelect),
         modeledSpace(selected, working) && el('small', {class:'muted'}, windowPlacementNote(selected)),
