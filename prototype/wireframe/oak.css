@@ -6049,19 +6049,25 @@ a.team-demo-case:hover {box-shadow:0 0 0 1.5px var(--ink)}
 /* AD-110 AC7: why the library sofa styles are off in the living room, and the way to 換一件. */
 .library-note { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .library-note p { margin:0; }
-/* ===== 12/07 B0 首頁 (NH0_Home / NMH0_Home), #223: one furnished home that changes its finishes in 15 s, CSS only ===== */
+/* ===== 12/07 B0 首頁 (NH0_Home / NMH0_Home), #223: one furnished home that changes its finishes in 15 s, built up in layers (#233) ===== */
 /* entry-css: start */
 body[data-page="where"] .site-header{display:none}
 body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:column}
-/* 北歐 stays underneath; 木質 fades in over it at 4 s, 侘寂 over that at 9 s, and 侘寂 fades back to 北歐 at 14 s. */
-@keyframes h0Oak{0%,26.667%{opacity:0}30%,63.333%{opacity:1}66.667%,100%{opacity:0}}
-@keyframes h0Wabi{0%,60%{opacity:0}63.333%,93.333%{opacity:1}100%{opacity:0}}
-@keyframes h0LNord{0%,26.667%{opacity:1}30%,93.333%{opacity:.45}100%{opacity:1}}
-@keyframes h0LOak{0%,26.667%{opacity:.45}30%,60%{opacity:1}63.333%,100%{opacity:.45}}
-@keyframes h0LWabi{0%,60%{opacity:.45}63.333%,93.333%{opacity:1}100%{opacity:.45}}
-@keyframes h0UNord{0%,26.667%{transform:scaleX(1)}30%,93.333%{transform:scaleX(0)}100%{transform:scaleX(1)}}
-@keyframes h0UOak{0%,26.667%{transform:scaleX(0)}30%,60%{transform:scaleX(1)}63.333%,100%{transform:scaleX(0)}}
-@keyframes h0UWabi{0%,60%{transform:scaleX(0)}63.333%,93.333%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+/* #233 after load (index.html sets data-stack on the house once every part has decoded): each look builds up on its bare shell, the
+   shell and walls, then the big pieces drop in, then the soft things, then the finished picture takes over; at the end of
+   its 5 s the pieces lift off for the next look. One 15 s loop per part; --d puts 北歐 at its finished moment (3 s in),
+   木質 2 s and 侘寂 7 s after the start. Steps of .001% are cuts: the parts hide while the finished picture covers them. */
+@keyframes h0Shell{0%,4%{opacity:0;transform:translateY(-1.5%);z-index:2}7.333%{opacity:1;transform:none}18.333%{opacity:1}
+  18.334%,33.332%{opacity:0}33.333%,37.333%{opacity:1;z-index:2}37.334%,40.667%{opacity:1;z-index:1}40.668%,100%{opacity:0;z-index:1}}
+@keyframes h0Big{0%,8%{opacity:0;transform:translateY(-6%);animation-timing-function:cubic-bezier(.2,.7,.3,1)}10%{opacity:1}
+  12%{transform:none}18.333%{opacity:1}18.334%,33.332%{opacity:0}33.333%{opacity:1;transform:none;animation-timing-function:ease-in}
+  37.333%,100%{opacity:0;transform:translateY(-5%)}}
+@keyframes h0Soft{0%,11%{opacity:0;transform:translateY(-5%);animation-timing-function:cubic-bezier(.2,.7,.3,1)}13%{opacity:1}
+  15.333%{transform:none}18.333%{opacity:1}18.334%,33.332%{opacity:0}33.333%{opacity:1;transform:none;animation-timing-function:ease-in}
+  36%,100%{opacity:0;transform:translateY(-4%)}}
+@keyframes h0Done{0%,16.333%{opacity:0}18.333%,33.333%{opacity:1}34.333%,100%{opacity:0}}
+@keyframes h0Lit{0%,3%{opacity:.45}5%,36.333%{opacity:1}38.333%,100%{opacity:.45}}
+@keyframes h0Line{0%,3%{transform:scaleX(0)}5%,36.333%{transform:scaleX(1)}38.333%,100%{transform:scaleX(0)}}
 /* The phone (NMH0) first: a column whose house takes the room left between the words and 開始設計. */
 #screen .home0{position:relative;flex:1;display:flex;flex-direction:column;height:100svh;min-height:480px;overflow:hidden;
   padding:14px 0 calc(22px + env(safe-area-inset-bottom));
@@ -6082,21 +6088,21 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
    height above and below. It keeps 16 px from each side of the screen. The pictures are 3:2 with a see-through background and their own soft shadow. */
 #screen .home0-house{position:relative;flex:none;width:min(calc(100vw - 32px),calc((100cqh - 63px) * 3 / 2));aspect-ratio:3/2;
   margin-top:max(0px,calc((100cqh - min((100vw - 32px) * 2 / 3,100cqh - 63px) - 131px) / 2))}
-#screen .home0-layer{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;animation:15s ease-in-out infinite}
-#screen .home0-oak{animation-name:h0Oak}
-#screen .home0-wabi{animation-name:h0Wabi}
+#screen .home0-layer{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
+#screen .home0-house{isolation:isolate}
+#screen :is(.home0-oak,.home0-wabi),#screen .home0-layer[data-part]{opacity:0}
+#screen .home0-layer:is([data-part=big],[data-part=soft]){-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
+#screen :is(.home0-nord,.home0-look-nord){--d:-3s}
+#screen :is(.home0-oak,.home0-look-oak){--d:2s}
+#screen :is(.home0-wabi,.home0-look-wabi){--d:7s}
 /* 示意 sits just above the home's right corner on phones and tablets, off the picture and clear of the words. */
 #screen .home0-tag{position:absolute;right:0;bottom:calc(100% + 4px);padding:2px 10px;border-radius:12px;background:#FFFFFF;
-  box-shadow:0 0 0 1px rgba(31,29,26,.09);color:var(--muted);font-size:12px;line-height:1.6}
+  box-shadow:0 0 0 1px rgba(31,29,26,.09);color:var(--muted);font-size:12px;line-height:1.6;z-index:5}
 #screen .home0-looks{flex:none;display:flex;align-items:baseline;gap:18px;margin-top:16px}
-#screen .home0-look{position:relative;padding-bottom:6px;font-size:13px;font-weight:600;line-height:1.6;color:var(--ink);animation:15s ease-in-out infinite}
-#screen .home0-look::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ink);transform-origin:left;animation:15s ease-in-out infinite}
-#screen .home0-look-oak{animation-name:h0LOak}
-#screen .home0-look-oak::after{animation-name:h0UOak}
-#screen .home0-look-nord{animation-name:h0LNord}
-#screen .home0-look-nord::after{animation-name:h0UNord}
-#screen .home0-look-wabi{animation-name:h0LWabi}
-#screen .home0-look-wabi::after{animation-name:h0UWabi}
+#screen .home0-look{position:relative;padding-bottom:6px;font-size:13px;font-weight:600;line-height:1.6;color:var(--ink);opacity:.45}
+#screen .home0-look::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ink);transform-origin:left;transform:scaleX(0)}
+#screen .home0 .home0-look-nord{opacity:1}
+#screen .home0 .home0-look-nord::after{transform:scaleX(1)}
 #screen .home0-more{font-size:12px;line-height:1.6;color:var(--muted)}
 #screen .home0-go{order:1;flex:none;display:flex;flex-direction:column;align-items:center;gap:10px;margin:0 16px}
 #screen .home0-start{align-self:stretch;display:flex;align-items:center;justify-content:center;gap:10px;min-height:58px;padding:0 32px;border-radius:24px;
@@ -6104,15 +6110,19 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 #screen .home0-start:hover{background:rgba(31,29,26,.86);color:#FFFFFF}
 #screen .home0-start svg{flex:none;pointer-events:none}
 #screen .home0-go small{font-size:12px;line-height:1.6;color:var(--muted)}
-/* Paused while the page is hidden; still on 北歐 with reduced motion. */
+/* Paused while the page is hidden; with reduced motion nothing starts (still 北歐). */
 html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{animation-play-state:paused}
-@media (prefers-reduced-motion:reduce){
-  #screen .home0 :is(.home0-layer,.home0-look),#screen .home0 .home0-look::after{animation:none}
-  #screen .home0 :is(.home0-oak,.home0-wabi){opacity:0}
-  #screen .home0-look{opacity:.45}
-  #screen .home0-look::after{transform:scaleX(0)}
-  #screen .home0 .home0-look-nord{opacity:1}
-  #screen .home0 .home0-look-nord::after{transform:scaleX(1)}
+@media (prefers-reduced-motion:no-preference){
+  /* on the house, not the scene: a redraw resets the scene's own attributes */
+  #screen [data-stack] .home0-layer,#screen [data-stack]+.home0-looks .home0-look,#screen [data-stack]+.home0-looks .home0-look::after{
+    animation-duration:15s;animation-timing-function:linear;animation-delay:var(--d);animation-iteration-count:infinite;
+    animation-fill-mode:backwards}   /* longhands: the pause above keeps its say */
+  #screen [data-stack] .home0-layer{z-index:4;animation-name:h0Done}
+  #screen [data-stack] .home0-layer[data-part=shell]{animation-name:h0Shell}
+  #screen [data-stack] .home0-layer[data-part=big]{z-index:3;animation-name:h0Big}
+  #screen [data-stack] .home0-layer[data-part=soft]{z-index:3;animation-name:h0Soft}
+  #screen [data-stack]+.home0-looks .home0-look{animation-name:h0Lit}
+  #screen [data-stack]+.home0-looks .home0-look::after{animation-name:h0Line}
 }
 @media (max-width:1023px) and (max-height:700px){
   #screen .home0 h1{margin-top:24px;font-size:32px}

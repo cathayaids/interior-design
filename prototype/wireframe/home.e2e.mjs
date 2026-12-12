@@ -1,7 +1,9 @@
 // 12/07 B0 首頁（畫板 NH0_Home／NMH0_Home），#223：同一個佈置好的家，15 秒換北歐、木質、侘寂，標籤同步；JS 載入前後不位移。
+// #233：load 之後每換一種風格就疊一次：家具升起、空屋、牆地、大件落下、軟裝落下，各層與完成圖像素對齊。
 // node prototype/wireframe/home.e2e.mjs http://127.0.0.1:5173/
 import {strict as assert} from 'node:assert';
 import {chromium, webkit} from 'playwright';
+import sharp from 'sharp';
 
 const url = new URL(process.argv[2] ?? 'http://127.0.0.1:5173/');
 url.searchParams.set('flow', 'quick');
@@ -19,6 +21,11 @@ const box = (page, selector) => page.locator(selector).first().evaluate(node => 
 const at = (page, seconds) => page.evaluate(ms => {
   for (const animation of document.querySelector('.home0').getAnimations({subtree:true})) { animation.pause(); animation.currentTime = ms; }
 }, seconds * 1000);
+// The build-up has started (index.html, after load, once every part has decoded): times below count from then.
+const stacked = page => page.locator('.home0-house[data-stack]').waitFor({state:'attached', timeout:15000});
+// Opacity of one part of a look: the finished picture (null), or its shell, big pieces or soft things.
+const part = (page, look, kind) => page.evaluate(([look, kind]) => Number(getComputedStyle(document.querySelector('.home0-' + look
+  + (kind ? '[data-part=' + kind + ']' : ':not([data-part])'))).opacity), [look, kind]);
 const shown = page => page.evaluate(([layers, looks]) => ({
   opacity:Object.fromEntries(layers.map(name => [name, Number(getComputedStyle(document.querySelector('.home0-' + name)).opacity)])),
   layers:layers.filter(name => Number(getComputedStyle(document.querySelector('.home0-' + name)).opacity) > .5),
@@ -27,8 +34,8 @@ const shown = page => page.evaluate(([layers, looks]) => ({
     && new DOMMatrix(getComputedStyle(document.querySelector('.home0-look-' + name), '::after').transform).a > .9) ?? null,
 }), [LAYERS, LOOKS]);
 // 木質 and 侘寂 get their files when the page has loaded.
-const layersIn = page => page.waitForFunction(() => document.readyState === 'complete' && document.querySelectorAll('img.home0-layer[srcset]').length === 3)
-  .then(() => page.evaluate(() => Promise.all([...document.querySelectorAll('img.home0-layer')].map(img => img.decode().then(() => img.naturalWidth > 0, () => false)))));
+const layersIn = page => page.waitForFunction(() => document.readyState === 'complete' && document.querySelectorAll('img.home0-layer:not([data-part])[srcset]').length === 3)
+  .then(() => page.evaluate(() => Promise.all([...document.querySelectorAll('img.home0-layer:not([data-part])')].map(img => img.decode().then(() => img.naturalWidth > 0, () => false)))));
 
 async function delayedScript(browser, action, size = phone) {
   const context = await browser.newContext({viewport:size, deviceScaleFactor:2, hasTouch:size.width < 768});
@@ -58,6 +65,7 @@ async function run(browser) {
       await start(page).focus();
       const before = {start:await box(page, '.home0-start'), scene:await box(page, '.home0-scene'), looks:await box(page, '.home0-looks')};
       // The script must take over the very nodes on screen, so the loop keeps its clock.
+      await stacked(page);
       const clock = await page.evaluate(async () => {
         window.__homeScene = document.querySelector('.home0-scene');
         const animation = document.querySelector('.home0-oak').getAnimations()[0];
@@ -96,13 +104,14 @@ async function run(browser) {
     const gate = new Promise(resolve => { release = resolve; });
     await context.route('**/oak.css*', async route => { await gate; await route.continue(); });
     await context.route('**/oak.js*', route => route.abort());
+    await context.route(/-(shell-\d+|big-mask|soft-mask)\.avif/, route => route.abort());   // no build-up between the two reads
     const page = await context.newPage();
     // Every visible element on the screen: its box and the properties that change how it looks.
     const look = () => page.evaluate(() => {
       const props = ['display', 'position', 'color', 'backgroundColor', 'backgroundImage', 'opacity', 'visibility', 'fontFamily', 'fontSize',
         'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign', 'textDecorationLine', 'textTransform', 'borderTopWidth', 'borderTopColor',
         'borderRadius', 'boxShadow', 'outlineStyle', 'paddingTop', 'paddingLeft', 'marginTop', 'objectFit', 'objectPosition', 'transform', 'zIndex'];
-      return [...document.querySelectorAll('#screen *')].filter(node => node.checkVisibility()).map(node => {
+      return [...document.querySelectorAll('#screen *')].filter(node => node.checkVisibility() && !node.closest('picture:has([data-part]), [data-part]')).map(node => {
         const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
         return [node.tagName + '.' + node.className, ...[rect.x, rect.y, rect.width, rect.height].map(Math.round), ...props.map(prop => style[prop])];
       });
@@ -196,21 +205,38 @@ async function run(browser) {
       assert.deepEqual(links, size === phone ? [['', '#entry'], ['我的家', '#homes'], ['開始設計', '#where']]
         : [['', '#entry'], ['方案', '#pricing'], ['我的家', '#homes'], ['開始設計', '#where']]);
       for (const gone of ['.home0-build', '.home0-styles', '.home0-steps', '.home0-how', 'video']) assert.equal(await page.locator(gone).count(), 0, gone + ' 已拿掉');
-      // 15 s: 北歐 → 木質 → 侘寂 → 北歐, a furnished home in every frame (北歐 always full underneath), the label lit and
-      // underlined with the look on top; the same over two loops. 5 s shows 木質.
+      // #233, 15 s from when the build-up starts: each look is finished for a while, then its pieces lift off, its next
+      // look's bare shell comes, the big pieces drop in, then the soft things, then the finished picture. Some layer of the
+      // home is always fully there; the label lit and underlined is the look being built or shown; the same over two loops.
+      await stacked(page);
       const seen = [];
-      for (let t = 0; t < 30; t += 0.5) {
+      for (let t = 0; t < 30; t += 0.25) {
         await at(page, t);
         const now = await shown(page);
-        assert.equal(now.opacity.nord, 1, `t=${t} 北歐一直在底下`);
-        const top = now.layers.at(-1);
-        if (seen.at(-1) !== top) seen.push(top);
-        const settled = Object.values(now.opacity).every(value => value < .01 || value > .99);
-        if (settled) assert.equal(now.look, top, `t=${t} 標籤跟著 ${top}`);
+        const shells = await Promise.all(LAYERS.map(look => part(page, look, 'shell')));
+        assert.ok(Math.max(...Object.values(now.opacity), ...shells) > .99, `t=${t} 一直看得到家（完成圖或空屋）`);
+        const top = now.full.at(-1);
+        if (top && seen.at(-1) !== top) seen.push(top);
+        if (top) assert.equal(now.look, top, `t=${t} 標籤跟著 ${top}`);
         if (t === 0) assert.equal(top, 'nord', '第一格就是佈置好的北歐');
-        if (t === 5) assert.equal(top, 'oak', '5 秒是木質');
+        if (t === 5.5) assert.equal(top, 'oak', '5.5 秒是佈置好的木質');
       }
       assert.deepEqual(seen, [...LAYERS, ...LAYERS, 'nord'], '兩輪都依序北歐、木質、侘寂');
+      // The stack-up of 木質 (北歐 lifts off at 2 s): [time, finished, shell, big, soft] opacities, and the label.
+      for (const [t, done, shell, big, soft, label] of [[2.3, 0, 1, '<1', '<1', 'nord'], [3.1, 0, 1, 0, 0, 'oak'], [3.8, 0, 1, 1, '<1', 'oak'],
+        [4.4, 0, 1, 1, 1, 'oak'], [5.5, 1, 0, 0, 0, 'oak']]) {
+        await at(page, t);
+        const look = t < 2.6 ? 'nord' : 'oak';
+        const values = [await part(page, look), await part(page, look, 'shell'), await part(page, look, 'big'), await part(page, look, 'soft')];
+        for (const [i, want] of [done, shell, big, soft].entries()) {
+          if (want === '<1') assert.ok(values[i] < .99 && values[i] > .01, `t=${t} ${look} 第 ${i} 層在動：${values}`);
+          else near(values[i], want, `t=${t} ${look} 第 ${i} 層`, .01);
+        }
+        assert.equal((await shown(page)).look, label, `t=${t} 標籤是 ${label}`);
+      }
+      // Lifting off moves the pieces up; landing, they sit where the finished picture has them.
+      await at(page, 2.3);
+      assert.ok(await page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('.home0-nord[data-part=big]')).transform).f < -1), '北歐的大件往上升');
       const clocks = await page.evaluate(() => document.querySelector('.home0').getAnimations({subtree:true})
         .map(animation => [animation.effect.getComputedTiming().duration, animation.effect.getComputedTiming().iterations]));
       assert.ok(clocks.every(([duration, iterations]) => duration === 15000 && iterations === Infinity), '同一個 15 秒循環、不停');
@@ -279,6 +305,7 @@ async function run(browser) {
     const page = await context.newPage();
     await page.goto(url.href);
     await scripted(page);
+    await stacked(page);
     const t0 = await page.evaluate(() => document.querySelector('.home0-oak').getAnimations()[0].currentTime);
     await page.waitForTimeout(700);
     assert.ok(await page.evaluate(() => document.querySelector('.home0-oak').getAnimations()[0].currentTime) > t0 + 300, '動畫在跑');
@@ -291,8 +318,14 @@ async function run(browser) {
   {
     const context = await browser.newContext({viewport:phone, reducedMotion:'reduce'});
     const page = await context.newPage();
+    const asked = [];
+    page.on('request', request => { if (/-(shell-\d+|big-mask|soft-mask)\./.test(request.url())) asked.push(request.url()); });
     await page.goto(url.href);
     await scripted(page);
+    await layersIn(page);
+    await page.waitForTimeout(500);
+    assert.deepEqual(asked, [], '減少動態不抓疊加的圖');
+    assert.equal(await page.locator('[data-part]').count(), 0, '減少動態沒有疊加層');
     assert.equal(await page.evaluate(() => document.querySelector('.home0').getAnimations({subtree:true}).length), 0, '減少動態不動');
     const still = await shown(page);
     assert.deepEqual([still.layers, still.look], [['nord'], 'nord']);
@@ -346,6 +379,9 @@ async function run(browser) {
       const clean = node => {
         const copy = node.cloneNode(true);
         for (const node of copy.querySelectorAll('[data-srcset]')) { node.removeAttribute('srcset'); node.removeAttribute('src'); }
+        // The build-up (#233) adds its parts after load.
+        for (const node of copy.querySelectorAll('picture:has([data-part]), [data-part]')) node.remove();
+        for (const node of copy.querySelectorAll('[data-stack]')) node.removeAttribute('data-stack');
         return copy.outerHTML.replace(/>\s+</g, '><').trim();
       };
       const shell = document.getElementById('quick-entry-preview').content;
@@ -359,27 +395,47 @@ async function run(browser) {
   // The browser takes the file that covers the shown width at the screen's pixel ratio (sharp on 2×), and only that one:
   // the three looks once each on the first load (the shell's markup, then the script takes over), and nothing of another
   // size when B0 is built again by the script.
-  for (const [size, dpr] of [[phone, 2], [{width:844, height:390}, 2], [{width:844, height:390}, 3], [desktop, 2], [{width:1920, height:1080}, 2]]) {
+  for (const [size, dpr] of [[phone, 2], [phone, 3], [{width:844, height:390}, 2], [{width:844, height:390}, 3], [desktop, 2], [{width:1920, height:1080}, 2]]) {
     const context = await browser.newContext({viewport:size, deviceScaleFactor:dpr, hasTouch:size.width < 1024});
     const page = await context.newPage();
     let asked = [];
-    const nordDone = [];
+    const nordDone = [], extra = [];
+    const stackFile = name => /-(shell-\d+|big-mask|soft-mask)\./.test(name);
     page.on('request', request => { if (request.url().includes('/home-looks/')) asked.push(new URL(request.url()).pathname.split('/').pop()); });
+    // #233: what the build-up adds, in bytes.
+    page.on('response', async response => { if (stackFile(response.url())) extra.push((await response.body().catch(() => Buffer.alloc(0))).length); });
     page.on('requestfinished', request => { if (request.url().includes('/home-looks/nord-')) nordDone.push(asked.length); });
     await page.goto(url.href);
     await scripted(page);
     await page.waitForFunction(() => window.draftStore);
     await layersIn(page);
+    await stacked(page);
     await page.waitForTimeout(800);
     // naturalWidth is in CSS px once srcset picks a file (file width ÷ its density), so read the file's width from its name.
-    const pictures = await page.locator('img.home0-layer').evaluateAll(items => items.map(item => ({file:item.currentSrc.split('/').pop(),
+    const pictures = await page.locator('img.home0-layer:not([data-part])').evaluateAll(items => items.map(item => ({file:item.currentSrc.split('/').pop(),
       natural:Number(item.currentSrc.match(/-(\d+)\.(?:avif|webp)$/)[1]), shown:item.getBoundingClientRect().width})));
     const file = pictures[0].file.match(/-(\d+\.(?:avif|webp))$/)[1];
     assert.deepEqual(pictures.map(picture => picture.file), LAYERS.map(layer => layer + '-' + file), size.width + ' 三張同一尺寸、同一格式');
     assert.ok(pictures.every(picture => picture.natural >= Math.min(2560, picture.shown * dpr) - 1), size.width + ' ' + dpr + '× 不放大：' + JSON.stringify(pictures));
     // A phone on its side shows the home at half the width less the margin, so it needs neither 2560 nor, at 3×, 1800 (#228).
     if (size.width === 844) assert.ok(pictures[0].natural <= 1280, '844×390@' + dpr + ' 不抓 1800 或 2560：' + pictures[0].file);
-    assert.deepEqual(asked.sort(), pictures.map(picture => picture.file).sort(), size.width + ' 第一次只抓 3 張');
+    assert.deepEqual(asked.filter(name => !stackFile(name)).sort(), pictures.map(picture => picture.file).sort(), size.width + ' 第一次只抓 3 張');
+    // The build-up: each look's shell at the same width (AVIF), and its two masks, asked only after the load event.
+    const width = file.match(/^\d+/)[0];
+    assert.deepEqual(asked.filter(stackFile).sort(), LAYERS.flatMap(look => [look + '-big-mask.avif', look + '-shell-' + width + '.avif', look + '-soft-mask.avif']).sort(),
+      size.width + ' 疊加：空屋同一尺寸與兩張遮罩');
+    assert.ok(await page.evaluate(() => {
+      const load = performance.getEntriesByType('navigation')[0].loadEventStart;
+      return performance.getEntriesByType('resource').filter(entry => /-(shell-\d+|big-mask|soft-mask)\./.test(entry.name)).every(entry => entry.startTime >= load);
+    }), size.width + ' 疊加的圖在 load 之後才抓');
+    if (size === phone && dpr === 3) assert.ok(extra.reduce((sum, bytes) => sum + bytes, 0) <= 300 * 1024, '390@3 疊加多抓 ≤ 300 KB：' + extra);
+    // Every layer, finished or part, fills the same box: they line up to the pixel.
+    await at(page, 4.4);
+    const boxes = await page.locator('img.home0-layer').evaluateAll(items => items.map(item => JSON.stringify([item.offsetLeft, item.offsetTop, item.offsetWidth, item.offsetHeight])));
+    assert.equal(boxes.length, 12, size.width + ' 12 層');
+    assert.equal(new Set(boxes).size, 1, size.width + ' 各層同一個框');
+    assert.deepEqual(await page.locator('img.home0-layer').evaluateAll(items => items.filter(item => getComputedStyle(item).opacity > 0)
+      .map(item => getComputedStyle(item).transform)), ['none', 'none', 'none'], size.width + ' 看得到的三層（木質空屋、大件、軟裝）都落定');
     assert.equal(nordDone[0], 1, size.width + ' 北歐先單獨載完，木質和侘寂之後才抓');
     asked = [];
     await start(page).click();
@@ -388,10 +444,41 @@ async function run(browser) {
     await scripted(page);
     await layersIn(page);
     await page.waitForTimeout(800);
-    assert.ok(asked.every(name => name.endsWith('-' + file)) && asked.length <= 3, size.width + ' 回首頁不抓別的尺寸：' + asked.join(','));
+    asked = asked.filter(name => !name.includes('-mask.'));
+    assert.ok(asked.every(name => name.endsWith('-' + file) || name.endsWith('-' + width + '.avif')) && asked.length <= 6, size.width + ' 回首頁不抓別的尺寸：' + asked.join(','));
     await context.close();
   }
-  console.log('PASS', name, '首頁：版位、15 秒三種風格與標籤同步、2× 清晰、JS 前後不位移、減少動態、隱藏暫停、慢圖與擋圖、深連結');
+  // #233 the stack at rest lines up with the finished picture: where 木質's big pieces and soft things stand (their masks),
+  // the pieces at rest and the finished picture are the same pixels, at five screens. A shift of one screen pixel is the
+  // yardstick: lined up must be far closer than that.
+  for (const size of [{width:1920, height:1080}, {width:1440, height:900}, phone, {width:844, height:390}, {width:768, height:1024}]) {
+    const context = await browser.newContext({viewport:size, deviceScaleFactor:2});
+    const page = await context.newPage();
+    await page.goto(url.href);
+    await scripted(page);
+    await stacked(page);
+    const clip = await box(page, '.home0-house');
+    const shot = async t => { await at(page, t); await page.waitForTimeout(100); return sharp(await page.screenshot({clip})).raw().toBuffer({resolveWithObject:true}); };
+    const [rest, done] = [await shot(4.4), await shot(5.5)];
+    const {width, height} = rest.info;
+    const masks = await Promise.all(['big', 'soft'].map(kind => sharp(new URL('./imagery/home-looks/oak-' + kind + '-mask.avif', import.meta.url).pathname)
+      .resize(width, height, {fit:'fill'}).extractChannel(3).raw().toBuffer()));
+    const diff = shift => {
+      let sum = 0, count = 0;
+      for (let y = 0; y < height; y++) for (let x = 1; x < width - 1; x++) {
+        const at = y * width + x;
+        if (Math.max(masks[0][at], masks[1][at]) < 250) continue;
+        const i = at * rest.info.channels, j = (at + shift) * rest.info.channels;
+        sum += Math.max(...[0, 1, 2].map(c => Math.abs(rest.data[i + c] - done.data[j + c]))); count++;
+      }
+      return sum / count;
+    };
+    const [lined, off] = [diff(0), diff(1)];
+    console.log('stack vs finished', size.width + '×' + size.height, lined.toFixed(2), 'one px off', off.toFixed(2));
+    assert.ok(lined < off / 3, `${size.width}×${size.height} 疊好的家具與完成圖對齊：差 ${lined.toFixed(2)}，偏 1 px 是 ${off.toFixed(2)}`);
+    await context.close();
+  }
+  console.log('PASS', name, '首頁：版位、15 秒三種風格與標籤同步、疊加對齊、2× 清晰、JS 前後不位移、減少動態、隱藏暫停、慢圖與擋圖、深連結');
 }
 
 for (const engine of [chromium, webkit]) {
