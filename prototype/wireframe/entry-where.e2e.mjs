@@ -101,6 +101,7 @@ async function run(mode) {
       assert.equal(await scene.locator('img.home0-layer').count(), 3);
       assert.equal(await scene.locator('.home0-tag').innerText(), '示意');
       assert.deepEqual((await scene.locator('.home0-looks > span').allInnerTexts()).map(text => text.trim()), ['木質', '北歐', '侘寂', '還有 18 種']);
+      await page.waitForFunction(() => document.querySelectorAll('img.home0-layer[srcset]').length === 3);
       assert.ok(await scene.locator('img.home0-layer').evaluateAll(images => Promise.all(images.map(image => image.decode().then(() => image.naturalWidth > 0)))
         .then(loaded => loaded.every(Boolean))), 'the three pictures load');
       await start.click();

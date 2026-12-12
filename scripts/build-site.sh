@@ -46,4 +46,6 @@ if [ -n "${API_BASE:-}" ]; then
   '
 fi
 cp -R docs/proposal/product-design/. dist/style-studio/
+# #228: B0's part of oak.css goes into the page, so the homepage paints before the whole style sheet arrives.
+node scripts/inline-entry-css.mjs dist/index.html prototype/wireframe/oak.css
 echo "built dist/: $(find dist -type f | wc -l) files"

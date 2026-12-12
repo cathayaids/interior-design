@@ -4,7 +4,56 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>居家空間設計｜把家的想像變成真的</title>
-  <link rel="stylesheet" href="./oak.css?v=style-beauty-1">
+  <style data-entry-css></style>
+  <!-- Before any module (the app below), or the browser ignores it. -->
+  <script type="importmap">{"imports":{"three":"./fast-route/vendor/three.module.min.js","three/addons/":"./fast-route/vendor/addons/"}}</script>
+  <script>
+    {
+      // The quick flow opens on B0 (#entry or no hash). Its first picture (北歐) starts at once; the body script below
+      // shows the page shell. Deep links fetch none of B0's pictures.
+      // #228: B0 paints from its own rules, copied into the <style> above at build time (scripts/inline-entry-css.mjs),
+      // so there the whole oak.css loads without holding the first paint, and the app (oak.js and its modules) starts
+      // after the page's load event and its first paint, so 北歐 does not wait behind it either (on a fast line load can
+      // come before the first paint; a hidden tab does not paint, so 1 s after load there). B0's links work before
+      // that: the app opens whatever the address says when it starts. Every other page loads both at once, as before.
+      const css = './oak.css?v=style-beauty-1';
+      const app = './oak.js?v=style-beauty-1';
+      const preloads = ['./style-studio/prototype/catalog.js', './style-studio/prototype/reco.js'];
+      const known = ['classic', 'generative', 'quick'];
+      let flow = new URLSearchParams(location.search).get('flow');
+      if (!known.includes(flow)) {
+        try { flow = sessionStorage.getItem('interior-design.flow'); } catch {}
+      }
+      const quick = known.includes(flow) ? flow === 'quick' : document.documentElement.dataset.defaultFlow === 'generative';
+      if (quick && (!location.hash || location.hash === '#entry')) {
+        document.documentElement.dataset.entryPreview = '';
+        const link = Object.assign(document.createElement('link'), {rel:'preload', as:'image', type:'image/avif', fetchPriority:'high',
+          imageSizes:'(min-width: 560px) and (max-width: 1023px) and (max-height: 500px) calc(50vw - 32px), (min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 100vw',
+          imageSrcset:[900, 1200, 1800, 2560].map(width => './imagery/home-looks/nord-' + width + '.avif ' + width + 'w').join(', ')});
+        document.head.append(link);
+        const sheet = Object.assign(document.createElement('link'), {rel:'stylesheet', href:css, media:'print'});
+        sheet.addEventListener('load', () => { sheet.media = 'all'; }, {once:true});
+        document.head.append(sheet);
+        let started = false;
+        const start = () => {
+          if (started) return;
+          started = true;
+          for (const href of preloads) document.head.append(Object.assign(document.createElement('link'), {rel:'preload', as:'script', href}));
+          document.body.append(Object.assign(document.createElement('script'), {type:'module', src:app}));
+        };
+        const painted = new Promise(done => {
+          if (!globalThis.PerformanceObserver?.supportedEntryTypes?.includes('paint')) done();
+          else new PerformanceObserver((list, observer) => { observer.disconnect(); done(); }).observe({type:'paint', buffered:true});
+        });
+        addEventListener('load', () => { painted.then(() => setTimeout(start)); setTimeout(start, 1000); }, {once:true});
+      } else {
+        document.write('<link rel="stylesheet" href="' + css + '">'
+          + preloads.map(href => '<link rel="preload" as="script" href="' + href + '">').join('')
+          + '<script type="module" src="' + app + '"><\/script>');
+      }
+    }
+  </script>
+  <noscript><link rel="stylesheet" href="./oak.css?v=style-beauty-1"></noscript>
 </head>
 <body>
   <header class="site-header">
@@ -65,9 +114,9 @@
       </div>
       <div class="home0-scene" role="img" aria-label="示意：同一個兩房一廳的家，換成北歐、木質、侘寂風格" data-keep-node="home-scene">
         <div class="home0-house">
-          <img class="home0-layer home0-nord" alt="" width="1536" height="1024" decoding="async" fetchpriority="high" sizes="(min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 104vw" srcset="./imagery/home-looks/nord-900.webp 900w, ./imagery/home-looks/nord-1200.webp 1200w, ./imagery/home-looks/nord-1800.webp 1800w, ./imagery/home-looks/nord-2560.webp 2560w" src="./imagery/home-looks/nord-1200.webp">
-          <img class="home0-layer home0-oak" alt="" width="1536" height="1024" decoding="async" fetchpriority="low" sizes="(min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 104vw" srcset="./imagery/home-looks/oak-900.webp 900w, ./imagery/home-looks/oak-1200.webp 1200w, ./imagery/home-looks/oak-1800.webp 1800w, ./imagery/home-looks/oak-2560.webp 2560w" src="./imagery/home-looks/oak-1200.webp">
-          <img class="home0-layer home0-wabi" alt="" width="1536" height="1024" decoding="async" fetchpriority="low" sizes="(min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 104vw" srcset="./imagery/home-looks/wabi-900.webp 900w, ./imagery/home-looks/wabi-1200.webp 1200w, ./imagery/home-looks/wabi-1800.webp 1800w, ./imagery/home-looks/wabi-2560.webp 2560w" src="./imagery/home-looks/wabi-1200.webp">
+          <picture><source type="image/avif" sizes="(min-width: 560px) and (max-width: 1023px) and (max-height: 500px) calc(50vw - 32px), (min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 100vw" srcset="./imagery/home-looks/nord-900.avif 900w, ./imagery/home-looks/nord-1200.avif 1200w, ./imagery/home-looks/nord-1800.avif 1800w, ./imagery/home-looks/nord-2560.avif 2560w"><img class="home0-layer home0-nord" alt="" width="1536" height="1024" decoding="async" fetchpriority="high" sizes="(min-width: 560px) and (max-width: 1023px) and (max-height: 500px) calc(50vw - 32px), (min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 100vw" srcset="./imagery/home-looks/nord-900.webp 900w, ./imagery/home-looks/nord-1200.webp 1200w, ./imagery/home-looks/nord-1800.webp 1800w, ./imagery/home-looks/nord-2560.webp 2560w" src="./imagery/home-looks/nord-1200.webp"></picture>
+          <picture><source type="image/avif" sizes="(min-width: 560px) and (max-width: 1023px) and (max-height: 500px) calc(50vw - 32px), (min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 100vw" data-srcset="./imagery/home-looks/oak-900.avif 900w, ./imagery/home-looks/oak-1200.avif 1200w, ./imagery/home-looks/oak-1800.avif 1800w, ./imagery/home-looks/oak-2560.avif 2560w"><img class="home0-layer home0-oak" alt="" width="1536" height="1024" decoding="async" fetchpriority="low" sizes="(min-width: 560px) and (max-width: 1023px) and (max-height: 500px) calc(50vw - 32px), (min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 100vw" data-srcset="./imagery/home-looks/oak-900.webp 900w, ./imagery/home-looks/oak-1200.webp 1200w, ./imagery/home-looks/oak-1800.webp 1800w, ./imagery/home-looks/oak-2560.webp 2560w" data-src="./imagery/home-looks/oak-1200.webp"></picture>
+          <picture><source type="image/avif" sizes="(min-width: 560px) and (max-width: 1023px) and (max-height: 500px) calc(50vw - 32px), (min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 100vw" data-srcset="./imagery/home-looks/wabi-900.avif 900w, ./imagery/home-looks/wabi-1200.avif 1200w, ./imagery/home-looks/wabi-1800.avif 1800w, ./imagery/home-looks/wabi-2560.avif 2560w"><img class="home0-layer home0-wabi" alt="" width="1536" height="1024" decoding="async" fetchpriority="low" sizes="(min-width: 560px) and (max-width: 1023px) and (max-height: 500px) calc(50vw - 32px), (min-width: 1880px) 1280px, (min-width: 1024px) calc(100vw - 600px), (min-width: 768px) 760px, 100vw" data-srcset="./imagery/home-looks/wabi-900.webp 900w, ./imagery/home-looks/wabi-1200.webp 1200w, ./imagery/home-looks/wabi-1800.webp 1800w, ./imagery/home-looks/wabi-2560.webp 2560w" data-src="./imagery/home-looks/wabi-1200.webp"></picture>
           <span class="home0-tag" aria-hidden="true">示意</span>
         </div>
         <div class="home0-looks"><span class="home0-look home0-look-oak">木質</span><span class="home0-look home0-look-nord">北歐</span><span class="home0-look home0-look-wabi">侘寂</span><span class="home0-more">還有 18 種</span></div>
@@ -80,27 +129,29 @@
       const hidden = () => document.documentElement.toggleAttribute('data-hidden', document.hidden);
       document.addEventListener('visibilitychange', hidden);
       hidden();
-      const known = ['classic', 'generative', 'quick'];
-      let flow = new URLSearchParams(location.search).get('flow');
-      if (!known.includes(flow)) {
-        try { flow = sessionStorage.getItem('interior-design.flow'); } catch {}
-      }
-      const quick = known.includes(flow) ? flow === 'quick' : document.documentElement.dataset.defaultFlow === 'generative';
-      if (quick && (!location.hash || location.hash === '#entry')) {
+      if ('entryPreview' in document.documentElement.dataset) {
+        delete document.documentElement.dataset.entryPreview;
         const section = document.getElementById('quick-entry-preview').content.cloneNode(true);
-        section.querySelector('.home0-start').addEventListener('click', event => {
+        // A tap before the app arrives says at once that it is on its way (the app opens the page when it starts).
+        const opening = {'.home0-start':'正在開啟設計…', '.home0-homes':'正在開啟我的家…', '.home0-pricing':'正在開啟方案…'};
+        const status = section.querySelector('.home0-start + [role=status]');
+        for (const [selector, text] of Object.entries(opening)) section.querySelector(selector).addEventListener('click', event => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           if (!event.currentTarget.closest('[data-entry-preview]')) return;
-          event.currentTarget.nextElementSibling.textContent = '正在開啟設計…';
+          event.currentTarget.setAttribute('aria-busy', 'true');
+          status.textContent = text;
         });
         document.body.dataset.page = 'entry';
         document.getElementById('screen').replaceChildren(section);
+        // 木質 and 侘寂 wait for the page's load event, so 北歐 (the largest paint) has the line to itself.
+        addEventListener('load', () => {
+          for (const node of document.querySelectorAll('#screen .home0-house [data-srcset]:not([srcset])')) {
+            node.srcset = node.dataset.srcset;
+            if (node.dataset.src) node.src = node.dataset.src;
+          }
+        }, {once:true});
       }
     }
   </script>
-  <script type="importmap">{"imports":{"three":"./fast-route/vendor/three.module.min.js","three/addons/":"./fast-route/vendor/addons/"}}</script>
-  <link rel="preload" as="script" href="./style-studio/prototype/catalog.js">
-  <link rel="preload" as="script" href="./style-studio/prototype/reco.js">
-  <script type="module" src="./oak.js?v=style-beauty-1"></script>
 </body>
 </html>

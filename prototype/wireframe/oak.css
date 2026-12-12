@@ -1,3 +1,4 @@
+/* entry-css: start (scripts/inline-entry-css.mjs copies this part into the page, so B0 paints before the rest arrives) */
 :root{
   color-scheme:light;
   --ink:#1F1D1A;
@@ -35,6 +36,7 @@ small,.muted{font-size:13px;color:var(--muted)}
 :where(button,a,input,textarea,select,summary,[tabindex="-1"]):focus-visible{
   outline:var(--focus-ring);outline-offset:2px;
 }
+/* entry-css: end */
 
 @keyframes dcScanY{0%{top:8%;opacity:.85}50%{top:88%;opacity:1}100%{top:8%;opacity:.85}}
 @keyframes dcPop1{0%,14%{opacity:0;transform:translateY(10px)}22%,100%{opacity:1;transform:none}}
@@ -157,15 +159,19 @@ input:focus,textarea:focus{background:#FFFFFF;border-color:var(--ink)}
 .rail,.project-menu{display:none}
 
 /* Entry / Browse / Tool / Homes standalone pages hide top site-header because each renders its own header inside its frame */
+/* entry-css: start */
 body[data-page="entry"] .site-header,
 body[data-page="browse"] .site-header,
 body[data-page="tool"] .site-header,
 body[data-page="homes"] .site-header,
 body[data-page="home"] .site-header,
 body[data-page="camera"] .site-header{display:none}
+/* #228: B0 before the shell's body script marks the page (a paint can come between) */
+html[data-entry-preview] .site-header,html[data-entry-preview] #screen>.storage-notice{display:none}
 
 /* ===== ① ENTRY (NE_Entry / NM01_Entry) ===== */
 body[data-page="entry"] main{min-height:100svh;display:flex;flex-direction:column}
+/* entry-css: end */
 .hero{
   --entry-gutter:clamp(40px,6.5vw,112px);
   position:relative;flex:1;min-height:100svh;overflow:hidden;
@@ -6044,6 +6050,7 @@ a.team-demo-case:hover {box-shadow:0 0 0 1.5px var(--ink)}
 .library-note { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .library-note p { margin:0; }
 /* ===== 12/07 B0 首頁 (NH0_Home / NMH0_Home), #223: one furnished home that changes its finishes in 15 s, CSS only ===== */
+/* entry-css: start */
 body[data-page="where"] .site-header{display:none}
 body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:column}
 /* 北歐 stays underneath; 木質 fades in over it at 4 s, 侘寂 over that at 9 s, and 侘寂 fades back to 北歐 at 14 s. */
@@ -6072,13 +6079,14 @@ body[data-page="where"] main{min-height:100svh;display:flex;flex-direction:colum
 #screen .home0-scene{flex:1 1 0;min-height:0;container-type:size;display:flex;flex-direction:column;align-items:center;padding-top:22px}
 /* The home takes what is left of the visible height (svh: Safari with its toolbars) after the labels (43 px) and at
    least 20 px down to 開始設計, so nothing ever meets. A taller screen than the board (390×844) shares the extra
-   height above and below. The pictures are 3:2 with a see-through background and their own soft shadow. */
-#screen .home0-house{position:relative;flex:none;width:min(104vw,calc((100cqh - 63px) * 3 / 2));aspect-ratio:3/2;
-  margin-top:max(0px,calc((100cqh - min(69.333vw,100cqh - 63px) - 131px) / 2))}
+   height above and below. It keeps 16 px from each side of the screen. The pictures are 3:2 with a see-through background and their own soft shadow. */
+#screen .home0-house{position:relative;flex:none;width:min(calc(100vw - 32px),calc((100cqh - 63px) * 3 / 2));aspect-ratio:3/2;
+  margin-top:max(0px,calc((100cqh - min((100vw - 32px) * 2 / 3,100cqh - 63px) - 131px) / 2))}
 #screen .home0-layer{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;animation:15s ease-in-out infinite}
 #screen .home0-oak{animation-name:h0Oak}
 #screen .home0-wabi{animation-name:h0Wabi}
-#screen .home0-tag{position:absolute;left:4%;top:8%;padding:2px 10px;border-radius:12px;background:#FFFFFF;
+/* 示意 sits just above the home's right corner on phones and tablets, off the picture and clear of the words. */
+#screen .home0-tag{position:absolute;right:0;bottom:calc(100% + 4px);padding:2px 10px;border-radius:12px;background:#FFFFFF;
   box-shadow:0 0 0 1px rgba(31,29,26,.09);color:var(--muted);font-size:12px;line-height:1.6}
 #screen .home0-looks{flex:none;display:flex;align-items:baseline;gap:18px;margin-top:16px}
 #screen .home0-look{position:relative;padding-bottom:6px;font-size:13px;font-weight:600;line-height:1.6;color:var(--ink);animation:15s ease-in-out infinite}
@@ -6120,7 +6128,7 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-header{margin:18px 32px 0}
   #screen .home0 h1{margin:48px 48px 0;font-size:56px}
   #screen .home0-copy>p{margin:18px 48px 0;font-size:18px}
-  #screen .home0-house{width:min(760px,calc((100cqh - 43px) * 3 / 2));margin-top:0}
+  #screen .home0-house{width:min(760px,calc(100vw - 32px),calc((100cqh - 43px) * 3 / 2));margin-top:0}
   #screen .home0-looks{gap:26px}
   #screen .home0-go{align-self:center;width:min(420px,calc(100% - 32px))}
 }
@@ -6134,7 +6142,9 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-go{grid-column:1;grid-row:4;align-self:start;align-items:flex-start;margin:14px 22px 0;gap:6px}
   #screen .home0-start{align-self:auto;min-height:52px}
   #screen .home0-scene{grid-column:2;grid-row:2/6;padding-top:4px}
-  #screen .home0-house{width:min(100cqw,calc((100cqh - 43px) * 3 / 2));margin-top:0}
+  #screen .home0-house{width:min(calc(100cqw - 32px),calc((100cqh - 43px) * 3 / 2));margin-top:0}
+  /* Above the home it would meet 我的家 in the header, so 示意 sits in the picture's empty top-left, as on desktop. */
+  #screen .home0-tag{left:4%;top:8%;right:auto;bottom:auto}
 }
 /* Wider (NH0): the words on the left, the home large on the right (840 px at 1440, 1280 px at 1920).
    On a short window it also shrinks with the height, so the style names under it stay on screen. */
@@ -6155,11 +6165,12 @@ html[data-hidden] #screen .home0 *,html[data-hidden] #screen .home0 *::after{ani
   #screen .home0-scene{--w:min(1280px,calc(100vw - 600px),calc((100svh - 150px) * 1.5));position:absolute;right:32px;
     top:max(72px,calc(50svh - var(--w) / 3 - 16px));width:var(--w);aspect-ratio:3/2;display:block;padding:0;container-type:normal}
   #screen .home0-house{width:100%;margin-top:0}
-  #screen .home0-tag{font-size:13px}
+  #screen .home0-tag{left:4%;top:8%;right:auto;bottom:auto;font-size:13px}
   #screen .home0-looks{position:absolute;left:0;right:0;top:calc(100% + 12px);justify-content:center;margin:0;gap:26px}
   #screen .home0-look{font-size:14px}
   #screen .home0-more{font-size:13px}
 }
+/* entry-css: end */
 
 /* ===== 12/06 B1 選格局 (NE_Entry / NE_Local / NM01_Entry / NMS1_Local / NMS1_Mine) ===== */
 #screen .where{flex:1;min-height:100svh;display:flex;gap:16px;padding:16px;background:var(--paper)}
