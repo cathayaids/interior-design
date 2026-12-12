@@ -7552,6 +7552,11 @@ button.plan-check-row {cursor:pointer}
 .plan-check-segments button {min-height:40px;padding:0 16px;border:0;border-radius:24px;background:transparent;color:var(--ink);font:inherit;font-size:14px;font-weight:400}
 .plan-check-segments [role=radio][aria-checked="true"] {background:var(--card);color:var(--ink);font-weight:600}
 .plan-check-scope-note:empty {display:none}
+.plan-check-baths {display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+.plan-check-baths > b {font-size:14px;font-weight:600}
+.plan-check-bath {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.plan-check-bath > span {display:flex;gap:8px;align-items:baseline;font-size:14px}
+.plan-check-bath small, .plan-check-baths > small {color:var(--muted);font-size:13px}
 .flow-plan-check .focus-flow-footer > .button {min-height:52px;border-radius:16px;font-size:15px;font-weight:600}
 @media (max-width:1023px) {
   .flow-plan-check .plan-check-header {display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:12px;height:52px;padding:0 8px 0 8px;background:transparent}

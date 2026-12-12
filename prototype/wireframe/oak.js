@@ -9246,28 +9246,39 @@ const livePlanSize = (state, facts) => {
   return size?.source === 'guessed' ? (facts.ping ? {...size, ping:facts.ping} : undefined) : size;
 };
 /** #222: a total that was only estimated says so, and the owner confirms or corrects it here, before the quote. A total
- *  printed on the plan can be corrected the same way. */
+ *  printed on the plan can be corrected the same way. #229: a new number typed over a 權狀/室內 total is not taken as
+ *  the old basis (34 typed as indoor would become 23.8 under 權狀): the form asks which it is, and nothing changes
+ *  until one is tapped. */
+const planSizeAsks = new WeakMap();   // the plan read → the typed total waiting for 權狀 or 室內 (a new upload drops it)
 function planSizeForm(state, size) {
-  const input = el('input', {type:'number', inputmode:'decimal', min:'3', max:'300', step:'0.1', value:String(size.ping),
+  const asking = size.basis && planSizeAsks.get(state.wholePlan);
+  const input = el('input', {type:'number', inputmode:'decimal', min:'3', max:'300', step:'0.1', value:String(asking ?? size.ping),
     'aria-label':'整戶坪數', 'data-focus-key':'plan-total', required:''});
+  const apply = next => {
+    planSizeAsks.delete(state.wholePlan);
+    state.wholePlan.size = next;
+    fitPlanRooms(state, next);
+    saveProjects();
+    render(false);
+  };
   return el('form', {class:'quick-plan-size', onsubmit:event => {
     event.preventDefault();
     const ping = Math.round(Number(input.value) * 10) / 10;
     if (!(ping >= 3 && ping <= 300)) { input.reportValidity(); return; }
-    state.wholePlan.size = {ping, source:'confirmed', ...(size.basis ? {basis:size.basis} : {})};
-    fitPlanRooms(state, state.wholePlan.size);
-    saveProjects();
-    render(false);
+    if (size.basis && ping !== size.ping) { planSizeAsks.set(state.wholePlan, ping); render(false); return; }
+    apply({ping, source:'confirmed', ...(size.basis ? {basis:size.basis} : {})});
   }},
   el('label', {}, el('span', {}, '整戶'), input, el('span', {}, '坪')),
   el('span', {class:'quick-plan-size-tag' + (size.source === 'guessed' ? '' : ' is-confirmed')},
     {printed:'圖上標', confirmed:'已確認', guessed:'暫估'}[size.source]),
   el('button', {type:'submit', class:'button secondary'}, size.source === 'printed' ? '改' : '確認'),
   // A printed total is usually the deed area (權狀), which counts 公設; one tap says it is indoor instead.
-  size.basis && el('span', {class:'quick-plan-basis', role:'group', 'aria-label':'圖上的坪數是'},
-    [['deed', '權狀'], ['indoor', '室內']].map(([basis, label]) => el('button', {type:'button', 'aria-pressed':String(size.basis === basis),
-      onclick:() => { state.wholePlan.size = {...size, basis}; fitPlanRooms(state, state.wholePlan.size); saveProjects(); render(false); }}, label))),
-  size.basis && el('small', {class:'quick-plan-size-note'}, size.basis === 'deed'
+  size.basis && el('span', {class:'quick-plan-basis', role:'group', 'aria-label':asking ? asking + ' 坪是' : '圖上的坪數是'},
+    [['deed', '權狀'], ['indoor', '室內']].map(([basis, label]) => el('button', {type:'button', 'aria-pressed':String(!asking && size.basis === basis),
+      onclick:() => apply(asking ? {ping:asking, source:'confirmed', basis} : {...size, basis})}, label))),
+  size.basis && el('small', {class:'quick-plan-size-note', ...(asking ? {role:'status'} : {})}, asking
+    ? asking + ' 坪是權狀（含公設）還是室內？點一下，房間才照新坪數排。'
+    : size.basis === 'deed'
     ? '權狀坪數含公設（大樓共用的地方），房間先用室內約 ' + indoorPing(size) + ' 坪暫估，可改。'
     : '室內坪數不含公設，房間照這個坪數排。'));
 }
@@ -9457,6 +9468,7 @@ function planCheckPage() {
         el('p', {class:'plan-check-summary'}, planCheckLayout(rooms), planCheckSize(state, facts, picked),
           el('span', {class:'plan-check-wide'}, '。點平面圖上的房間可以改尺寸。')),
         el('div', {class:'plan-check-rows'}, rows),
+        bathNames(state, rooms),
         leftOutNote(state, picked),
         editing && planCheckEditor(state, editing, () => { planCheckRoom = null; render(false); }),
         el('div', {class:'plan-check-scope'},
@@ -9472,6 +9484,40 @@ function planCheckPage() {
           el('small', {class:'plan-check-scope-note', role:'status'}))),
       el('footer', {class:'focus-flow-footer'},
         el('button', {type:'button', class:'button primary', 'data-focus-key':'plan-check-go', onclick:draw}, '畫出平面配置'))));
+}
+/** #229: with two or more baths, each is 主衛 or 客衛 in one tap; at most one is 主衛, and the rest are 客衛, 客衛 2, …
+ *  The name is what the plan, the room list, the 3D and the quote show, so renaming here is enough. */
+const isMasterBath = space => /^主(衛|浴)/.test(space.name);
+/** Only the baths whose role changes get a new 房型; guest baths still called 客衛 or 客衛 N are numbered again in
+ *  order. A name the owner typed (浴室, 主浴 …) and the 房型 of a bath that keeps its role stay. */
+function setMasterBath(state, masterId) {
+  const baths = quickRooms(state).filter(space => space.kind === '衛浴');
+  const changed = baths.filter(space => isMasterBath(space) !== (space.id === masterId));
+  if (!changed.length) return;
+  let guest = 0;
+  for (const space of baths) {
+    const master = space.id === masterId;
+    if (!changed.includes(space) && (master || !/^客衛( \d+)?$/.test(space.name))) continue;
+    const name = master ? '主衛' : ++guest > 1 ? '客衛 ' + guest : '客衛';
+    Object.assign(space, {name}, changed.includes(space) ? {room:master ? 5 : 3, assumed:false, roomChosenByOwner:true} : {});
+  }
+  if (state.homeModel?.source.kind === 'brief') buildBriefPlan();
+  useSelectedSpace();
+  saveProjects();
+  render(false);
+}
+function bathNames(state, rooms) {
+  const baths = rooms.filter(space => space.kind === '衛浴');
+  if (baths.length < 2) return null;
+  const master = baths.find(isMasterBath);
+  return el('div', {class:'plan-check-baths'},
+    el('b', {}, '哪間是主衛？'),
+    baths.map((space, index) => el('div', {class:'plan-check-bath', role:'radiogroup', 'aria-label':'第 ' + (index + 1) + ' 間衛浴'},
+      el('span', {}, '第 ' + (index + 1) + ' 間', el('small', {}, roomPing(measuredHome(state), space) ? '約 ' + roomPing(measuredHome(state), space) + ' 坪' : '')),
+      el('div', {class:'plan-check-segments'}, [['主衛', true], ['客衛', false]].map(([label, isMaster]) =>
+        el('button', {type:'button', role:'radio', 'aria-checked':String((space === master) === isMaster), 'data-focus-key':'bath:' + space.id + ':' + label,
+          onclick:() => setMasterBath(state, isMaster ? space.id : space === master ? null : master?.id)}, label))))),
+    el('small', {}, '主衛是主臥裡面或門開在主臥的那間。'));
 }
 /** C1's size form for one room: what the 修改空間 panel asked (房型, 長 × 寬, 天花板高度, 窗型), saved as each field changes. */
 function planCheckEditor(state, space, close) {
