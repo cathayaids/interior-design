@@ -1,6 +1,6 @@
 // #222 plan reader: a guessed total is 暫估 and confirmed in one step before the quote, a printed total is taken as 權狀
 // (rooms sized to about 70 %) until one tap says 室內, guessed rooms say 暫估 until the total is confirmed,
-// 陽台 and 玄關 are said to be left out, and the room view's 平面 shows the home's plan with that room marked.
+// 陽台 and 玄關 are said to be left out, a typed total over 權狀/室內 asks which it is and each bath is 主衛 or 客衛 (#229), and the room view's 平面 shows the home's plan with that room marked.
 // The AI services are answered here with synthetic plans; nothing is sent anywhere.
 //   node prototype/wireframe/plan-reader.e2e.mjs http://127.0.0.1:5173/ [1440|1920|390 ...]
 import { strict as assert } from 'node:assert';
@@ -22,6 +22,8 @@ const READS = [
   guessed([[5, 4], [3.6, 3.2], [3, 2.8], [3, 2.4], [2.2, 1.6]]),
   guessed([[6.2, 4.4], [4, 3.4], [3.4, 3], [3.2, 2.6], [2.4, 1.8]]),
 ];
+const TWO_BATHS = {rooms:[['客廳', 5, 4], ['主臥', 3.6, 3.2], ['次臥', 3, 2.8], ['廚房', 3, 2.4], ['客衛', 2.4, 1.8], ['客衛 2', 2.2, 1.6]]
+  .map(([name, len, wid]) => ({name, len:String(len), wid:String(wid)}))};
 const PRINTED = {...guessed([[5, 4], [3.6, 3.2], [3, 2.8], [3, 2.4], [2.2, 1.6]]), printedPing:30};
 
 async function run(width) {
@@ -132,9 +134,81 @@ async function run(width) {
   assert.ok(Math.abs(await roomPing() - 30) < 0.6);
   assert.ok((await chips()).every(text => text.startsWith('約 ')));
   await shot('p222-read-printed-indoor');
-  // A printed total can be corrected in the same one step and keeps what the owner said it is.
-  await confirm(26);
-  assert.deepEqual((await stored(page, projectOf(page))).draft.wholePlan.size, {ping:26, source:'confirmed', basis:'indoor'});
+  // #229: a new number typed over a 權狀/室內 total is not taken as the old basis: the form asks, and nothing changes
+  // until 權狀 or 室內 is tapped.
+  const size = async () => (await stored(page, projectOf(page))).draft.wholePlan.size;
+  const retype = async (ping, answer) => {
+    const form = main.locator('.quick-plan-size');
+    const before = await size();
+    await form.getByLabel('整戶坪數').fill(String(ping));
+    await form.getByRole('button', {name:/^(確認|改)$/}).click();
+    const ask = main.getByRole('group', {name:ping + ' 坪是'});
+    await ask.waitFor();
+    await main.getByText(ping + ' 坪是權狀（含公設）還是室內？點一下，房間才照新坪數排。', {exact:true}).waitFor();
+    assert.deepEqual(await ask.locator('[aria-pressed="true"]').count(), 0, 'neither basis is taken for the new number');
+    assert.deepEqual(await size(), before, 'nothing is stored until a basis is tapped');
+    if (answer === 'asked') await shot('p229-size-ask');
+    await ask.getByRole('button', {name:answer === 'asked' ? '室內' : answer, exact:true}).click();
+    await main.locator('.quick-plan-size-tag', {hasText:'已確認'}).waitFor();
+  };
+  await basis.getByRole('button', {name:'權狀', exact:true}).click();
+  await main.getByText('權狀坪數含公設（大樓共用的地方），房間先用室內約 21 坪暫估，可改。', {exact:true}).waitFor();
+  // The Tech Lead's case: 權狀 shown, the owner types their indoor 34 and taps 改.
+  await retype(34, 'asked');
+  assert.deepEqual(await size(), {ping:34, source:'confirmed', basis:'indoor'});
+  assert.ok(Math.abs(await roomPing() - 34) < 0.6, 'indoor 34 is not cut to 23.8: ' + await roomPing());
+  await retype(40, '權狀');
+  assert.deepEqual(await size(), {ping:40, source:'confirmed', basis:'deed'});
+  assert.ok(Math.abs(await roomPing() - 28) < 0.6, '權狀 40 is about 28 indoor: ' + await roomPing());
+  // The same total and basis give the same sizes, however it was reached.
+  const sizes = async () => (await stored(page, projectOf(page))).draft.spaces.map(space => [space.w, space.d]);
+  const deedSizes = await sizes();
+  await main.getByRole('group', {name:'圖上的坪數是'}).getByRole('button', {name:'室內', exact:true}).click();
+  await main.getByText('室內坪數不含公設，房間照這個坪數排。', {exact:true}).waitFor();
+  await main.getByRole('group', {name:'圖上的坪數是'}).getByRole('button', {name:'權狀', exact:true}).click();
+  await main.getByText(/^權狀坪數含公設/).waitFor();
+  assert.deepEqual(await sizes(), deedSizes);
+  // The same number again needs no question.
+  await confirm(40);
+  assert.deepEqual(await size(), {ping:40, source:'confirmed', basis:'deed'});
+  assert.deepEqual(await sizes(), deedSizes);
+
+  // 5. #229: two baths read as 客衛 and 客衛 2. On 讀到的格局 each is 主衛 or 客衛 in one tap, at most one 主衛, and the
+  // room list, the plan, the 3D and the quote use the new names.
+  answer = TWO_BATHS;
+  await upload();
+  await main.getByRole('link', {name:'讀錯了？點這裡改'}).click();
+  await page.waitForFunction(() => location.hash.startsWith('#plan-check?'));
+  const baths = main.locator('.plan-check-baths');
+  await baths.waitFor();
+  const bath = n => baths.getByRole('radiogroup', {name:'第 ' + n + ' 間衛浴'});
+  const names = async () => (await stored(page, projectOf(page))).draft.spaces.filter(space => space.kind === '衛浴').map(space => space.name);
+  assert.deepEqual(await names(), ['客衛', '客衛 2']);
+  // What each bath's switch shows, in order.
+  const shown = want => page.waitForFunction(want => [...document.querySelectorAll('.plan-check-baths [role=radio][aria-checked="true"]')]
+    .map(radio => radio.textContent).join() === want.join(), want);
+  await shown(['客衛', '客衛']);
+  await bath(2).getByRole('radio', {name:'主衛'}).click();
+  await shown(['客衛', '主衛']);
+  assert.deepEqual(await names(), ['客衛', '主衛']);
+  await shot('p229-baths');
+  await bath(1).getByRole('radio', {name:'主衛'}).click();
+  await shown(['主衛', '客衛']);
+  assert.deepEqual(await names(), ['主衛', '客衛'], 'at most one 主衛');
+  assert.equal(await bath(2).getByRole('radio', {name:'客衛'}).getAttribute('aria-checked'), 'true');
+  await bath(1).getByRole('radio', {name:'客衛'}).click();
+  await shown(['客衛', '客衛']);
+  assert.deepEqual(await names(), ['客衛', '客衛 2'], 'both back to 客衛');
+  await bath(2).getByRole('radio', {name:'主衛'}).click();
+  await shown(['客衛', '主衛']);
+  await main.getByRole('button', {name:'畫出平面配置'}).click();
+  await page.waitForFunction(() => location.hash.startsWith('#pick?'));
+  const listed = await main.locator('.quick-room span').allInnerTexts();
+  assert.ok(listed.includes('主衛') && listed.includes('客衛'), 'room list: ' + listed);
+  await quote();
+  const designed = (await stored(page, projectOf(page))).draft;
+  assert.deepEqual(designed.spaces.filter(space => space.kind === '衛浴').map(space => space.name), ['客衛', '主衛'], 'the design keeps the names');
+  assert.ok(await main.getByText('主衛', {exact:true}).count() > 0, 'the result shows 主衛');
 
   assert.deepEqual(errors, []);
   await browser.close();
