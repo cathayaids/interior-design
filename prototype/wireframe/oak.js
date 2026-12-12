@@ -11082,7 +11082,7 @@ function homeRoomPlan(current, onPick, compare = false) {
   plan.setAttribute('aria-label', '整戶平面：' + (current?.name ?? '') + ' 已標出，點別間看它的平面');
   return holder;
 }
-function homeOverview({onPick, className = '', compact = false}) {
+function homeOverview({onPick, className = '', compact = false, tour = false}) {
   const home = homeForOverview();
   const current = activeSpace();
   const spaces = overviewSpaces(home);
@@ -11101,6 +11101,8 @@ function homeOverview({onPick, className = '', compact = false}) {
     if (!holder.isConnected) return;
     homeScene?.dispose?.();
     homeScene = undefined;
+    homeTourScene?.dispose();   // the walk goes with the 3D it walks through
+    homeTourScene = null;
     const rooms = home.rooms.map(room => ({...room, name:byId.get(room.id)?.name || room.name}));
     const plan = svg(wholeHomePlan({...home, rooms}, current?.id));
     holder.replaceChildren(plan);
@@ -11115,16 +11117,22 @@ function homeOverview({onPick, className = '', compact = false}) {
     homePlanOnly.add(projectId);
   };
   const hint = compact && el('small', {class:'quick-overview-hint'}, '點一間看設計・拖曳旋轉');
+  // #236 自動導覽 and 下載影片, in the 3D's corner; the walk's code loads only on a tap.
+  const tourBar = tour && homeTourBar(holder, home, {selectableRoomIds:[...byId.keys()],
+    lookForRoom:room => { const space = byId.get(room.id); return space ? homeRoomLook(draft, space) : null; },
+    sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
+    materialsForRoom:room => { const space = byId.get(room.id); return space ? libraryMaterials(space) : null; }});
   // #181: a tap's 進入… button on the plan fallback, in a row of its own under the plan.
   const action = el('div', {class:'home-overview-action'});
   if (homePlanOnly.has(projectId)) queueMicrotask(() => toPlan('這個裝置目前無法打開 3D，先看整戶平面。'));
   else import('./fast-route/lib/home3d.js').then(module => {
     if (!holder.isConnected) return;
-    holder.replaceChildren();
+    holder.replaceChildren(...(tourBar ? [tourBar] : []));
+    const footer = compact ? [...holder.closest('.focused-result')?.querySelectorAll(
+      '.focus-scene-footer :is(.result-assessment-preview, .quick-quote-card, .quick-tune-card)') ?? []] : [];
     homeScene = module.mountHome3D(holder, home, {selectedRoomId:current?.id, selectableRoomIds:[...byId.keys()],
       framePadding:compact ? 1.09 : undefined,
-      frameControls:compact ? holder.closest('.focused-result')?.querySelectorAll(
-        '.focus-scene-footer :is(.result-assessment-preview, .quick-quote-card, .quick-tune-card)') : undefined,
+      frameControls:compact || tourBar ? [...footer, ...(tourBar ? [tourBar] : [])] : undefined,
       onCover,
       lookForRoom:room => { const space = byId.get(room.id); return space ? homeRoomLook(draft, space) : null; },
       sizeForRoom:room => { const space = byId.get(room.id); return space ? overviewRoomSize(home, space) : null; },
@@ -11157,6 +11165,84 @@ function homeOverview({onPick, className = '', compact = false}) {
     note);
 }
 /** A room's floor area in 坪, to a tenth, for the plan's room label (#181). */
+/* #236 自動導覽: a walk from the front door through every room at eye height, played in place over the 3D; a tap or
+ * drag stops it and hands the 3D back. 下載影片 records the same walk on this device (no upload). With reduced motion
+ * the walk never plays on screen: 下載影片 alone is offered and the recording is drawn out of sight. */
+let homeTourScene = null;
+function homeTourBar(holder, home, options) {
+  // a page drawn again leaves the old walk behind: free its WebGL before the new bar can start one
+  homeTourScene?.dispose();
+  homeTourScene = null;
+  const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+  // always in the page (empty hides it), so a screen reader hears each message
+  const status = el('span', {class:'home-tour-status', role:'status'});
+  let tour = null, opening = null, recording = false;
+  const say = text => { status.textContent = text; };
+  const close = () => {
+    tour?.dispose();
+    if (homeTourScene === tour) homeTourScene = null;
+    tour = null;
+    delete holder.dataset.touring;
+    playButton.textContent = '自動導覽';
+  };
+  // one walk at a time: a second tap while the code loads waits for the same one
+  const open = () => tour ? Promise.resolve(tour) : opening ??= (async () => {
+    say('準備導覽…');
+    const module = await import('./fast-route/lib/home-tour.js');
+    if (!holder.isConnected) return null;
+    tour = module.mountHomeTour(holder, home, {...options, hidden:still,
+      onStop:() => { if (!recording) { close(); say(''); } },
+      onEnd:() => { close(); say(''); },
+      onContextLost:() => { tour = null; close(); say('導覽停止了，請再試一次。'); }});
+    if (!tour) { say('這個家目前排不出導覽路線。'); return null; }
+    homeTourScene = tour;
+    return tour;
+  })().finally(() => { opening = null; });
+  // a tap made while the code loaded can be handled only after the walk began (the page was busy): it is a
+  // double tap, not a stop, so only a tap made after the walk started stops it
+  let startedAt = 0;
+  const playButton = el('button', {type:'button', 'data-home-tour':'play', hidden:still, onclick:async event => {
+    if (recording) return;
+    if (tour?.playing()) { if (event.timeStamp >= startedAt) { close(); say(''); } return; }
+    const walk = await open().catch(() => null);
+    if (!walk) { if (!status.textContent || status.textContent === '準備導覽…') say('導覽現在打不開，請再試一次。'); return; }
+    await walk.ready;
+    if (walk !== tour || recording) return;
+    say('');
+    if (walk.playing()) return;   // a second tap while it loaded
+    holder.dataset.touring = 'play';
+    playButton.textContent = '停止導覽';
+    startedAt = performance.now();
+    walk.play({from:0});
+  }}, '自動導覽');
+  const downloadButton = el('button', {type:'button', 'data-home-tour':'download', onclick:async () => {
+    if (recording) return;
+    recording = true;
+    downloadButton.disabled = playButton.disabled = true;
+    try {
+      const walk = await open();
+      if (!walk) return;
+      holder.dataset.touring = 'record';
+      say('正在錄影… 0%');
+      const video = await walk.record({onProgress:share => say('正在錄影… ' + Math.round(share * 100) + '%')});
+      const url = URL.createObjectURL(video.blob);
+      const save = el('a', {href:url, download:'整戶導覽.' + video.extension, hidden:true});
+      document.body.append(save);
+      save.click();
+      save.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      close();
+      say('影片已下載（' + Math.max(0.1, Math.round(video.blob.size / 1e5) / 10) + ' MB）');
+    } catch (error) {
+      close();
+      say(error?.message === 'unsupported' ? '這個瀏覽器不支援錄影，請改用 Chrome 或 Safari。' : '錄影沒有完成，請再試一次。');
+    } finally {
+      recording = false;
+      downloadButton.disabled = playButton.disabled = false;
+    }
+  }}, '下載影片');
+  return el('div', {class:'home-tour-bar', role:'group', 'aria-label':'自動導覽'}, playButton, downloadButton, status);
+}
 const roomPingOf = polygon => Math.round(Math.abs(signedArea(polygon)) / 3.3058 * 10) / 10;
 function wholeLayoutPage(home) {
   const detached = detachedManualRooms();
@@ -12903,7 +12989,7 @@ function focusedResultPage() {
   const drawPlan = readablePlan(plan, floor => roomReferencePlan(size, look, false, true, null, [], floor));
   // 整戶 takes the plan view's place on the page; a room picked there opens in 環繞, the room's own 3D.
   const stage = wholeHome ? el('div', {class:'focus-scene-stage result-home-stage', 'data-mode':'plan', 'data-light':draft.daylight},
-    homeOverview({className:'result-home', compact:quickResult, onPick:index => {
+    homeOverview({className:'result-home', compact:quickResult, tour:true, onPick:index => {
       putDraft('activeSpace', index);
       useSelectedSpace();
       switchMode('orbit');

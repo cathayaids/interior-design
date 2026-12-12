@@ -4609,6 +4609,19 @@ dialog.photo-render .button {width:100%}
 .home-overview .whole-home-3d {min-height:0;height:100%}
 .home-overview .whole-home-3d>svg {width:100%;height:100%;max-height:100%}
 .home-overview-rooms {display:flex;gap:6px;min-width:0;overflow-x:auto;padding:2px;scrollbar-width:none}
+/* #236 自動導覽: two small pills in the 3D's top-left corner (bottom-left on a phone, where the light pills take the top),
+ * above the walk while it plays */
+.home-tour-bar {position:absolute;left:12px;bottom:12px;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:calc(100% - 24px);pointer-events:none}
+.home-tour-bar button {pointer-events:auto;min-height:36px;padding:0 14px;border:0;border-radius:24px;background:rgba(255,255,255,.9);color:var(--ink);
+  font-family:inherit;font-size:13px;font-weight:600;line-height:1;box-shadow:var(--shadow-float);cursor:pointer}
+.home-tour-bar button[aria-pressed=true] {background:var(--ink);color:var(--card)}
+.home-tour-bar button:disabled {opacity:.6;cursor:default}
+.home-tour-bar button:focus-visible {outline:var(--focus-ring);outline-offset:2px}
+.home-tour-status {padding:6px 10px;border-radius:12px;background:rgba(31,29,26,.72);color:var(--card);font-size:13px;line-height:1.3}
+.home-tour-status:empty {display:none}
+@media (min-width:721px) {.home-tour-bar {top:12px;bottom:auto}}
+.home-tour-room {position:absolute;left:16px;top:60px;z-index:4;margin:0;padding:6px 12px;border-radius:12px;background:rgba(31,29,26,.72);
+  color:var(--card);font-size:14px;font-weight:600;line-height:1.3;pointer-events:none}
 .home-overview-rooms .pill-btn {flex:none}
 .home-overview-note:empty {display:none}
 .edit-stage>.edit-home {flex:none;height:min(62svh,620px);min-height:300px;padding:8px}

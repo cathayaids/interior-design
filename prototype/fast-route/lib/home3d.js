@@ -356,7 +356,7 @@ function textileLook(look, room, order = 0) {
  * woods as that room in 3D. Only floor pieces are kept; hanging lamps, wall art and the room's own shell stay out.
  * Returns {group, release} where release() frees what the build made, or null when the room has no shape.
  */
-function furnishRoom(room, size, look, assets, materials, request) {
+function furnishRoom(room, size, look, assets, materials, request, cut = CUT_HEIGHT) {
   if (!size?.shape || size.shape.roomId !== room.id) return null;
   const geometry = roomLayout({...size, dress: true});
   const excluded = new Set(fitToShape(size, geometry).map(issue => issue.key));
@@ -370,7 +370,7 @@ function furnishRoom(room, size, look, assets, materials, request) {
   let merged = [];
   try {
     const targets = Object.keys(materials ?? {});
-    built = buildScene(look, {size, geometry, assets, furnitureOnly: !targets.some(isSurface), cut: CUT_HEIGHT});
+    built = buildScene(look, {size, geometry, assets, furnitureOnly: !targets.some(isSurface), cut});
     if (targets.length) {
       painter = createPainter({request});
       painter.set(built, materials);
@@ -465,6 +465,8 @@ function dressPivot(pivot) {
 export function buildHomeOverview(home, {
   selectedRoomId, selectableRoomIds, lookForRoom = () => STYLES.muji, sizeForRoom,
   materialsForRoom, assetsForRoom = () => null, requestRender,
+  // #236 the walk-through tour stands inside the home: walls at full height and a ceiling over every room
+  cut = CUT_HEIGHT, ceilings = false,
 } = {}) {
   const model = new T.Group();
   const rooms = new Map();
@@ -500,7 +502,7 @@ export function buildHomeOverview(home, {
   const textileOrder = new Map(), seen = {};
   for (const room of home.rooms ?? []) textileOrder.set(room.id, (seen[room.type] = (seen[room.type] ?? -1) + 1));
   const renderPieces = ({room, size, look, assets, materials}) =>
-    furnishRoom(room, size, textileLook(look, room, textileOrder.get(room.id)), assets, materials, requestRender);
+    furnishRoom(room, size, textileLook(look, room, textileOrder.get(room.id)), assets, materials, requestRender, cut);
 
   for (const room of home.rooms) {
     const look = lookForRoom(room) ?? STYLES.muji;
@@ -565,7 +567,7 @@ export function buildHomeOverview(home, {
     const length = Math.hypot(dx, dz);
     if (length <= SPAN_EPSILON) continue;
     const fullHeight = wall.height ?? (Math.max(wallHeight.get(wall.left) ?? 0, wallHeight.get(wall.right) ?? 0) || defaultHeight);
-    const height = Math.min(fullHeight, CUT_HEIGHT);
+    const height = Math.min(fullHeight, cut);
     const {parts, cuts} = wallParts(length, height, openingsByWall.get(wall.id) ?? []);
     const leftId = wall.left ?? wall.right;
     const rightId = wall.right ?? wall.left;
@@ -641,12 +643,21 @@ export function buildHomeOverview(home, {
 
   const columnMaterial = matte(warmWall(color(STYLES.muji.wall)));
   for (const column of home.columns ?? []) {
-    const height = Math.min(column.height ?? storeys.get(column.storey)?.height ?? defaultHeight, CUT_HEIGHT);
+    const height = Math.min(column.height ?? storeys.get(column.storey)?.height ?? defaultHeight, cut);
     const solid = new T.Mesh(slabGeometry(column.polygon, {depth: height, up: false}), columnMaterial);
     solid.name = `column:${column.id}`;
     solid.castShadow = true;
     model.add(solid);
     targets.push(solid);
+  }
+  if (ceilings) {
+    const ceilingMaterial = matte('#f6f3ee');
+    for (const room of home.rooms) {
+      const ceiling = new T.Mesh(slabGeometry(room.polygon, {y: Math.min(wallHeight.get(room.id), cut), depth: 0.08, up: false}), ceilingMaterial);
+      ceiling.name = `ceiling:${room.id}`;
+      ceiling.receiveShadow = true;
+      model.add(ceiling);
+    }
   }
 
   // The home stands on its own floor slab, a little wider than the outer walls, so it reads as a built model.

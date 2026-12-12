@@ -93,6 +93,8 @@ jobs:
             node prototype/wireframe/entry-where.e2e.mjs http://127.0.0.1:5173/ both
             # The home page (B0): before the app, picture sizes, and early taps (#223, #228).
             node prototype/wireframe/home.e2e.mjs http://127.0.0.1:5173/
+            # 自動導覽 on the whole-home 3D: loads on tap, walks from the door, a tap stops it (#236).
+            node prototype/wireframe/home-tour.e2e.mjs http://127.0.0.1:5173/ check
           else
             node prototype/wireframe/flow.e2e.mjs http://127.0.0.1:5173/ "${{ matrix.suite }}"
           fi

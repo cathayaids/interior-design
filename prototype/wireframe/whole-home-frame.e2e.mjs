@@ -15,7 +15,7 @@ let failed = 0;
 /** The drawn home (walls, floors, furniture, shadow) from a screenshot of the 3D with every control hidden: its box,
  *  its distance to the 3D frame's edges, and how many of its pixels each visible control covers. */
 async function drawnHome(page) {
-  const overlays = '.quick-result-header, .focus-scene-footer, .home-overview-rooms, .quick-overview-hint, .home-overview-note';
+  const overlays = '.quick-result-header, .focus-scene-footer, .home-overview-rooms, .quick-overview-hint, .home-overview-note, .home-tour-bar';
   const controls = await page.evaluate(selector => [...document.querySelectorAll(selector)].flatMap(node =>
     (node.matches('.quick-result-header, .focus-scene-footer') ? [...node.querySelectorAll('a, button, summary, section, .quick-quote-card, h1')] : [node])
       .filter(part => part.getClientRects().length && !part.closest('details:not([open]) > :not(summary)'))
