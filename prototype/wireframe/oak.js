@@ -9249,13 +9249,13 @@ const livePlanSize = (state, facts) => {
  *  printed on the plan can be corrected the same way. #229: a new number typed over a 權狀/室內 total is not taken as
  *  the old basis (34 typed as indoor would become 23.8 under 權狀): the form asks which it is, and nothing changes
  *  until one is tapped. */
-const planSizeAsks = new Map();   // project id → the typed total waiting for 權狀 or 室內
+const planSizeAsks = new WeakMap();   // the plan read → the typed total waiting for 權狀 or 室內 (a new upload drops it)
 function planSizeForm(state, size) {
-  const asking = size.basis && planSizeAsks.get(projectId);
+  const asking = size.basis && planSizeAsks.get(state.wholePlan);
   const input = el('input', {type:'number', inputmode:'decimal', min:'3', max:'300', step:'0.1', value:String(asking ?? size.ping),
     'aria-label':'整戶坪數', 'data-focus-key':'plan-total', required:''});
   const apply = next => {
-    planSizeAsks.delete(projectId);
+    planSizeAsks.delete(state.wholePlan);
     state.wholePlan.size = next;
     fitPlanRooms(state, next);
     saveProjects();
@@ -9265,7 +9265,7 @@ function planSizeForm(state, size) {
     event.preventDefault();
     const ping = Math.round(Number(input.value) * 10) / 10;
     if (!(ping >= 3 && ping <= 300)) { input.reportValidity(); return; }
-    if (size.basis && ping !== size.ping) { planSizeAsks.set(projectId, ping); render(false); return; }
+    if (size.basis && ping !== size.ping) { planSizeAsks.set(state.wholePlan, ping); render(false); return; }
     apply({ping, source:'confirmed', ...(size.basis ? {basis:size.basis} : {})});
   }},
   el('label', {}, el('span', {}, '整戶'), input, el('span', {}, '坪')),
@@ -9487,11 +9487,19 @@ function planCheckPage() {
 }
 /** #229: with two or more baths, each is 主衛 or 客衛 in one tap; at most one is 主衛, and the rest are 客衛, 客衛 2, …
  *  The name is what the plan, the room list, the 3D and the quote show, so renaming here is enough. */
+const isMasterBath = space => /^主(衛|浴)/.test(space.name);
+/** Only the baths whose role changes get a new 房型; guest baths still called 客衛 or 客衛 N are numbered again in
+ *  order. A name the owner typed (浴室, 主浴 …) and the 房型 of a bath that keeps its role stay. */
 function setMasterBath(state, masterId) {
+  const baths = quickRooms(state).filter(space => space.kind === '衛浴');
+  const changed = baths.filter(space => isMasterBath(space) !== (space.id === masterId));
+  if (!changed.length) return;
   let guest = 0;
-  for (const space of quickRooms(state).filter(space => space.kind === '衛浴')) {
-    const name = space.id === masterId ? '主衛' : ++guest > 1 ? '客衛 ' + guest : '客衛';
-    Object.assign(space, {name, room:namedSpace(name).room, assumed:false, roomChosenByOwner:true});
+  for (const space of baths) {
+    const master = space.id === masterId;
+    if (!changed.includes(space) && (master || !/^客衛( \d+)?$/.test(space.name))) continue;
+    const name = master ? '主衛' : ++guest > 1 ? '客衛 ' + guest : '客衛';
+    Object.assign(space, {name}, changed.includes(space) ? {room:master ? 5 : 3, assumed:false, roomChosenByOwner:true} : {});
   }
   if (state.homeModel?.source.kind === 'brief') buildBriefPlan();
   useSelectedSpace();
@@ -9501,7 +9509,7 @@ function setMasterBath(state, masterId) {
 function bathNames(state, rooms) {
   const baths = rooms.filter(space => space.kind === '衛浴');
   if (baths.length < 2) return null;
-  const master = baths.find(space => space.name === '主衛');
+  const master = baths.find(isMasterBath);
   return el('div', {class:'plan-check-baths'},
     el('b', {}, '哪間是主衛？'),
     baths.map((space, index) => el('div', {class:'plan-check-bath', role:'radiogroup', 'aria-label':'第 ' + (index + 1) + ' 間衛浴'},
