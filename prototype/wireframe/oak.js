@@ -10,6 +10,7 @@ import { PLAN_FONT } from './fast-route/lib/plan-font.js';
 import { isWholeHomeBrief, wholeHomeFromBrief } from './fast-route/lib/whole-home-brief.js';
 import { PLAN_ERRORS, MEDIA, planResponseFromAnalysis, savedPlanRoomSize } from './fast-route/lib/plan.js';
 import { ALBUM_MAX, ALBUM_MIN, ALBUM_TYPES, photoDigest, readPlan, readRoomPhotos, readSpaceImage } from './fast-route/lib/plan-client.js';
+import { planMismatches, readSummary, sourceImageFrame } from './fast-route/lib/plan-compare.js';
 import { factsText, indoorPing, planFacts, planSvg, roomPing, SAMPLE_PLAN_ANALYSIS, sizeRoomsToTotal, swatchSvg, whiteModelSvg } from './fast-route/lib/quick-plan.js';
 import { PHOTO_RENDER_LIMIT, createPhotoRenderClient, newProjectKey } from './fast-route/lib/photo-render-client.js';
 import { parseHome } from './fast-route/lib/intake.js';
@@ -9368,6 +9369,7 @@ function pickPage() {
  * 請確認 row) shows its type, sizes and window here; this replaces the 修改空間 panel on this path. 要做哪裡 narrows the job
  * the way C3's scope choice does, only when 畫出平面配置 is pressed; until then nothing about it is stored. */
 const planCheckScopes = new Map();   // project id → {mode:'whole'|'living'|'some', ids:[room ids]}
+let planCheckAsked = null;           // #235: the address whose room (&room=, from 對照原圖) was opened already
 let planCheckRoom = null;            // the room id shown in the size form, for this visit of C1
 const CN_COUNT = ['零', '一', '兩', '三', '四', '五', '六', '七', '八', '九'];
 function planCheckLayout(rooms) {
@@ -9387,6 +9389,16 @@ function planCheckPage() {
   const rooms = quickRooms(state);
   if (!state.quickDesign || !rooms.length || state.entry?.path === 'scan') { location.replace(state.quickDesign ? href('pick', id) : '#entry'); return el('div'); }
   if (lastPage !== 'plan-check') { planCheckRoom = null; planCheckScopes.delete(id); }
+  // #235: 對照原圖's 讀錯了？點這裡改 opens the room it flagged, once.
+  // The room comes in the address (it survives a reload or a new tab), and opens once for that address.
+  const roomAsked = new URLSearchParams(location.hash.split('?')[1]).get('room');
+  const asked = roomAsked && planCheckAsked !== location.hash && rooms.find(space => space.id === roomAsked);
+  if (roomAsked) planCheckAsked = location.hash;
+  if (asked) {
+    planCheckRoom = asked.id;
+    state.activeSpace = state.spaces.indexOf(asked);
+    later(() => screen.querySelector('.plan-check-editor h2')?.focus({preventScroll:false}));
+  }
   const home = measuredHome(state);
   const facts = planFacts(home, rooms.map(space => ({id:space.id, kind:space.kind, w:space.w, d:space.d})));
   const picked = ['preset', 'room'].includes(state.entry?.path);
@@ -9553,6 +9565,10 @@ function planCheckEditor(state, space, close) {
     })}, kinds.map(kind => el('option', {value:kind, selected:kind === current}, kind)))),
     row('長 × 寬', number('w', '長（公尺）', space.defaults[0]), el('span', {'aria-hidden':'true'}, '×'), number('d', '寬（公尺）', space.defaults[1]), el('span', {}, '公尺')),
     planSize && el('small', {class:'muted'}, '長寬依整戶圖面，換平面圖可一併更新隔間。'),
+    // #235: a room flagged by 對照原圖 says which two sizes disagree; its walls come from the drawing, so the fix is the
+    // room type here or a clearer drawing.
+    planSize && planMismatches(state.homeModel, [space]).map(flag => flag.kind === 'area' && el('p', {class:'plan-check-mismatch', role:'note'},
+      (flag.from === 'owner' ? '你填的大小約 ' : '圖上寫的大小約 ') + flag.read + ' 坪，照牆線量是 ' + flag.model + ' 坪。模型照牆線畫；若房型讀錯，在上面改房型；若牆線不對，請換一張較清楚的平面圖。')),
     row('天花板高度', number('h', '天花板高度（公尺）', 2.8), el('span', {}, '公尺')),
     row('窗型', el('select', {'aria-label':'窗型', 'data-focus-key':'plan-window', onchange:event => save(() => {
       rejectAppliedPhotoField(space, 'windowType');
@@ -10970,15 +10986,89 @@ function overviewRoomSize(home, space) {
 const homePlanOnly = new Set();   // projectId: the whole-home 3D failed here (no WebGL, GPU lost): the plan stays
 const homeOverviewAvailable = () => detachedManualRooms() ? overviewSpaces().length > 1
   : (draft.homeModel?.rooms ?? []).filter(room => room.type !== '走道').length > 1 && overviewSpaces().length > 0;
+/* #235 對照原圖: on a home read from an uploaded plan, the drawing under the room view's 平面, what was read, and the
+ * rooms where model and drawing disagree. The drawing stays on this device (read from its own media store). */
+const sourceCompareOn = new Set();   // projectId
+let sourceOpacity = 0.5;
+let sourceImage = null;   // {mediaId, url} for the drawing shown, or {mediaId, note} when it cannot be shown
+const sourceCompareAvailable = () => Boolean(draft.wholePlan?.mediaId && sourceImageFrame(draft.homeModel));
+async function showSourceImage(image) {
+  const {mediaId} = draft.wholePlan;
+  if (sourceImage?.mediaId !== mediaId) {
+    if (sourceImage?.url) URL.revokeObjectURL(sourceImage.url);
+    sourceImage = {mediaId, pending:true};
+    const record = await draftStore.readProjectMedia(mediaId, projectMediaScope(projects.get(projectId))).catch(() => null);
+    if (sourceImage?.mediaId !== mediaId || !sourceImage.pending) return;   // another plan was asked for meanwhile
+    sourceImage = !record?.blob ? {mediaId, note:'這台裝置沒有存原圖，請重新上傳平面圖。'}
+      : !record.blob.type.startsWith('image/') ? {mediaId, note:'PDF 原圖不能疊在平面上，可在平面配置頁下載核對。'}
+        : {mediaId, url:URL.createObjectURL(record.blob)};
+  }
+  if (draft.wholePlan?.mediaId !== mediaId) return;
+  for (const shown of image.isConnected ? [image] : document.querySelectorAll('.plan-compare-image')) {
+    if (sourceImage.url) shown.setAttribute('href', sourceImage.url);
+    shown.closest('.focus-home-plan')?.toggleAttribute('data-source-loaded', Boolean(sourceImage.url));
+  }
+  const note = document.querySelector('.plan-compare-note');
+  if (note && !sourceImage.pending) note.textContent = sourceImage.note ?? '';
+}
+const SOURCE_TAG = {plan:'圖上', owner:'你改的', estimate:'暫估'};
+/** The 對照原圖 switch, and while it is on: the drawing's strength, what was read, and the rooms to check. */
+function sourceComparePanel(comparing, onToggle) {
+  const toggle = el('button', {type:'button', class:'plan-compare-toggle', 'aria-pressed':String(comparing), onclick:onToggle}, '對照原圖');
+  if (!comparing) return el('div', {class:'plan-compare'}, toggle);
+  const rooms = quickRooms(draft);
+  const facts = planFacts(measuredHome(draft), rooms);
+  const summary = readSummary(rooms, livePlanSize(draft, facts), facts.ping);
+  const value = (text, source) => el('span', {class:'plan-compare-value', 'data-source':source}, text, el('small', {}, SOURCE_TAG[source]));
+  const counts = summary.counts.map(({n, label}) => n + ' ' + label).join(' ')
+    + (summary.baths ? '（主衛 ' + summary.baths.master + '、客衛 ' + summary.baths.guest + '）' : '');
+  const countSource = summary.counts.some(count => count.source === 'owner') ? 'owner' : 'plan';
+  const flags = planMismatches(draft.homeModel, rooms);
+  const fix = flag => el('a', {class:'text-link', href:href('plan-check') + '&room=' + encodeURIComponent(flag.id), 'aria-label':'讀錯了？改' + flag.name,
+    onclick:() => { planCheckAsked = null; }}, '讀錯了？點這裡改');
+  const slider = el('input', {type:'range', min:'10', max:'90', step:'5', value:String(Math.round(sourceOpacity * 100)), 'aria-label':'原圖濃淡',
+    oninput:() => {
+      sourceOpacity = Number(slider.value) / 100;
+      document.querySelectorAll('.plan-compare-image').forEach(image => image.setAttribute('opacity', sourceOpacity));
+    }});
+  // On a phone the plan starts below the card, however many rooms it flags.
+  later(() => {
+    const card = screen.querySelector('.plan-compare[data-open]'), board = card?.closest('.focused-result');
+    if (board) board.style.setProperty('--compare-top', Math.ceil(card.getBoundingClientRect().bottom - board.getBoundingClientRect().top + 12) + 'px');
+  });
+  return el('section', {class:'plan-compare', 'data-open':'', 'aria-label':'對照原圖'}, toggle,
+    el('label', {class:'plan-compare-opacity'}, el('span', {}, '原圖濃淡'), slider),
+    el('small', {class:'plan-compare-note', role:'status'}, sourceImage?.note ?? ''),
+    el('p', {class:'plan-compare-read'}, el('b', {}, '讀到：'), value(counts, countSource),
+      summary.deed ? [value('權狀 ' + summary.deed.ping + ' 坪', summary.deed.source), value('室內 ' + summary.indoor.ping + ' 坪', summary.indoor.source)]
+        : value('坪數待補', 'estimate')),
+    flags.length
+      ? el('ul', {class:'plan-compare-flags', 'aria-label':'和原圖對不上的房間'}, flags.map(flag => el('li', {'data-flag':flag.kind, 'data-room':flag.id},
+        el('span', {}, el('b', {}, flag.name), flag.kind === 'missing' ? '圖上有，模型裡沒有'
+          : (flag.from === 'owner' ? '你填約 ' : '圖上約 ') + flag.read + ' 坪，模型約 ' + flag.model + ' 坪'), fix(flag))))
+      : el('small', {class:'plan-compare-ok'}, '每間大小都和原圖對得上。'));
+}
 /** #222: the room view's 平面 on a home of two or more rooms: the home's plan with this room marked. Another room opens
  *  in the same 平面 (onPick gets its index); 環繞 goes back to the 3D. */
-function homeRoomPlan(current, onPick) {
+function homeRoomPlan(current, onPick, compare = false) {
   const home = homeForOverview();
   const byId = new Map(overviewSpaces(home).map(space => [space.id, space]));
   const rooms = home.rooms.map(room => ({...room, name:byId.get(room.id)?.name || room.name}));
   const draw = floor => wholeHomePlan({...home, rooms}, current?.id, [], floor);
   const plan = svg(draw());
-  const holder = el('div', {class:'focus-home-plan', 'data-room':current?.id ?? ''}, plan);
+  // #235: the uploaded drawing lies over the floors and under the walls (the label layer is redrawn, this is not),
+  // and the plan zooms in its own frame so a phone can pinch into a corner.
+  const frame = compare && el('div', {class:'plan-compare-frame'}, plan);
+  if (compare) {
+    const box = sourceImageFrame(home);
+    const image = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+    for (const [name, value] of Object.entries({class:'plan-compare-image', x:box.x, y:box.z, width:box.width, height:box.height,
+      preserveAspectRatio:'none', opacity:sourceOpacity, 'pointer-events':'none'})) image.setAttribute(name, value);
+    plan.insertBefore(image, plan.querySelector(':scope > g[pointer-events]'));
+    showSourceImage(image);
+  }
+  const holder = el('div', {class:'focus-home-plan', 'data-room':current?.id ?? ''}, frame || plan,
+    frame && planZoom(frame, plan, {key:['compare', projectId].join('|'), className:'plan-compare-zoom'}));
   readableLabels(plan, draw);
   pickableRooms(plan, holder, {onOpen:id => {
     const index = draft.spaces.findIndex(space => space.id === id);
@@ -11613,6 +11703,10 @@ function openSpaceEditor(onApplied, {focus, sources = !designServiceOff} = {}) {
         row('房型', kindSelect),
         row('長 × 寬', sizes.w, el('span', {'aria-hidden':'true'}, '×'), sizes.d, el('span', {}, '公尺')),
         planSize && el('small', {class:'muted'}, '長寬依整戶圖面，換平面圖可一併更新隔間。'),
+    // #235: a room flagged by 對照原圖 says which two sizes disagree; its walls come from the drawing, so the fix is the
+    // room type here or a clearer drawing.
+    planSize && planMismatches(state.homeModel, [space]).map(flag => flag.kind === 'area' && el('p', {class:'plan-check-mismatch', role:'note'},
+      (flag.from === 'owner' ? '你填的大小約 ' : '圖上寫的大小約 ') + flag.read + ' 坪，照牆線量是 ' + flag.model + ' 坪。模型照牆線畫；若房型讀錯，在上面改房型；若牆線不對，請換一張較清楚的平面圖。')),
         row('天花板高度', sizes.h, el('span', {}, '公尺')),
         row('窗型', windowSelect),
         modeledSpace(selected, working) && el('small', {class:'muted'}, windowPlacementNote(selected)),
@@ -12788,7 +12882,11 @@ function focusedResultPage() {
   // result's room is drawn to the boards. 360° (環景) keeps its own controls.
   const board = quickResult && !wholeHome && !pano;
   // #222: on the boards, a home's 平面 is the whole plan with this room marked, not the room alone.
-  const homePlan = board && mode === 'plan' && homeOverviewAvailable() && overviewSpaces(homeForOverview()).some(item => item.id === space.id);
+  const homePlanReady = board && homeOverviewAvailable() && overviewSpaces(homeForOverview()).some(item => item.id === space.id);
+  const homePlan = homePlanReady && mode === 'plan';
+  // #235: 對照原圖 only on a home read from an uploaded drawing; turning it on shows the 平面.
+  const compareOffered = homePlanReady && (mode === 'plan' || mode === 'orbit') && !pano && sourceCompareAvailable();
+  const comparing = homePlan && compareOffered && sourceCompareOn.has(projectId);
   let map;
   let onPose;
   if (mode === 'walk') {
@@ -12809,7 +12907,7 @@ function focusedResultPage() {
       switchMode('orbit');
     }}))
     : el('div', {class:'focus-scene-stage', 'data-mode':pano ? 'walk' : mode, 'data-light':draft.daylight},
-      homePlan ? homeRoomPlan(space, index => { putDraft('activeSpace', index); useSelectedSpace(); render(false); }) : plan);
+      homePlan ? homeRoomPlan(space, index => { putDraft('activeSpace', index); useSelectedSpace(); render(false); }, comparing) : plan);
   // #178: the room's 平面 zooms and pans in its frame (the board keeps its controls with its other tools).
   const planControls = mode === 'plan' && !wholeHome && !pano && !homePlan
     && planZoom(stage, plan, {key:['result', projectId, space?.id ?? draft.activeSpace ?? '-'].join('|'), className:board ? 'board-plan-zoom' : 'focus-plan-zoom'});
@@ -13642,6 +13740,11 @@ function focusedResultPage() {
       boardDock,
       boardZoom && el('div', {class:'board-tools'}, boardHint, boardZoom),
       planControls,
+      compareOffered && sourceComparePanel(comparing, () => {
+        if (comparing) sourceCompareOn.delete(projectId); else sourceCompareOn.add(projectId);
+        if (mode === 'plan') render(false); else switchMode('plan');
+        screen.querySelector('.plan-compare-toggle')?.focus({preventScroll:true});
+      }),
     ] : [
     mode === 'orbit' ? el('div', {class:'focus-orbit-frame'}, stage, !visibleChecks && zoomControls) : stage,
     mode === 'walk' && el('span', {class:'focus-walk-target','aria-hidden':'true'}),
