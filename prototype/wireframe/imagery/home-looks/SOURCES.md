@@ -29,8 +29,8 @@ The build-up layers (#233):
 2. Then the same steps 1 and 2 as above (Real-ESRGAN x4, Lanczos to 3072×2048, background made see-through), and AVIF at
    the same four widths and the same quality (50 at 900 px, 62 above). AVIF only: a browser without it keeps the still 北歐.
 3. The masks: the furniture of each look from its magenta matte, kept only where the shell edit took something away
-   (the door, curtains and railing stay with the shell); big pieces are those still there after the soft-things edit, so
-   cushions drop with their sofa. Each mask reaches a few pixels past the piece (its contact shadow) and stays inside the outer walls.
+   (the door and the balcony railing stay with the shell; the shell edit took the curtains away, so they drop in with the
+   big pieces); big pieces are those still there after the soft-things edit, so cushions drop with their sofa. Each mask reaches a few pixels past the piece (its contact shadow) and stays inside the outer walls.
    On the page the big and soft pieces are the finished picture seen through these masks, so they land on its pixels.
 4. sharp writes no EXIF or other metadata.
 
