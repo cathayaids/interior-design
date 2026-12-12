@@ -149,6 +149,7 @@ async function run(width) {
     await ask.waitFor();
     await main.getByText(ping + ' 坪是權狀（含公設）還是室內？點一下，房間才照新坪數排。', {exact:true}).waitFor();
     assert.deepEqual(await ask.locator('[aria-pressed="true"]').count(), 0, 'neither basis is taken for the new number');
+    assert.equal((await main.locator('.quick-plan-size-tag').textContent()).trim(), '待確認', 'the typed number is not 已確認 yet');
     assert.deepEqual(await size(), before, 'nothing is stored until a basis is tapped');
     if (answer === 'asked') await shot('p229-size-ask');
     await ask.getByRole('button', {name:answer === 'asked' ? '室內' : answer, exact:true}).click();

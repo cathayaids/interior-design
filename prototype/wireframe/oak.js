@@ -9272,8 +9272,9 @@ function planSizeForm(state, size) {
     apply({ping, source:'confirmed', ...(size.basis ? {basis:size.basis} : {})});
   }},
   el('label', {}, el('span', {}, '整戶'), input, el('span', {}, '坪')),
-  el('span', {class:'quick-plan-size-tag' + (size.source === 'guessed' ? '' : ' is-confirmed')},
-    {printed:'圖上標', confirmed:'已確認', guessed:'暫估'}[size.source]),
+  // a typed number waiting for 權狀 or 室內 is not confirmed yet
+  el('span', {class:'quick-plan-size-tag' + (size.source === 'guessed' || asking ? '' : ' is-confirmed')},
+    asking ? '待確認' : {printed:'圖上標', confirmed:'已確認', guessed:'暫估'}[size.source]),
   el('button', {type:'submit', class:'button secondary'}, size.source === 'printed' ? '改' : '確認'),
   // A printed total is usually the deed area (權狀), which counts 公設; one tap says it is indoor instead.
   size.basis && el('span', {class:'quick-plan-basis', role:'group', 'aria-label':asking ? asking + ' 坪是' : '圖上的坪數是', ...(asking ? {'data-asking':''} : {})},
